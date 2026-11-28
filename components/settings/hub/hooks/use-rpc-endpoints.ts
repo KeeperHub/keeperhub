@@ -10,6 +10,8 @@ import {
   orgRpcApi,
   type RpcChainOption,
   type UpdateRpcConfigBody,
+  type VerifyRpcUrlsBody,
+  type VerifyRpcUrlsResult,
 } from "@/lib/rpc/org-rpc-client";
 import { useSettingsContext } from "../settings-context";
 import { cacheRead, cacheWrite } from "./settings-cache";
@@ -33,6 +35,8 @@ export type RpcEndpointsState = {
   ) => Promise<OrgRpcConfigView>;
   remove: (configId: string) => Promise<void>;
   test: (configId: string) => Promise<boolean>;
+  /** Checks URLs against their chain without saving them. */
+  verifyUrls: (body: VerifyRpcUrlsBody) => Promise<VerifyRpcUrlsResult>;
   setOwnRpcOnly: (chainId: number, ownRpcOnly: boolean) => Promise<void>;
 };
 
@@ -139,6 +143,12 @@ export function useRpcEndpoints(): RpcEndpointsState {
     [requireOrg, key]
   );
 
+  const verifyUrls = useCallback(
+    (body: VerifyRpcUrlsBody): Promise<VerifyRpcUrlsResult> =>
+      orgRpcApi.verifyUrls(requireOrg(), body),
+    [requireOrg]
+  );
+
   const setOwnRpcOnly = useCallback(
     async (chainId: number, ownRpcOnly: boolean): Promise<void> => {
       try {
@@ -160,6 +170,7 @@ export function useRpcEndpoints(): RpcEndpointsState {
     update,
     remove,
     test,
+    verifyUrls,
     setOwnRpcOnly,
   };
 }

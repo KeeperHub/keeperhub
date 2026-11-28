@@ -94,6 +94,7 @@ const state: RpcEndpointsState = {
   update: vi.fn(),
   remove: vi.fn(),
   test: vi.fn(),
+  verifyUrls: vi.fn(),
   setOwnRpcOnly: vi.fn(),
 };
 

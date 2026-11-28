@@ -57,6 +57,15 @@ export const createRpcConfigBody = z.object({
   }),
 });
 
+export const verifyRpcUrlsBody = z.object({
+  chainId: z.number().int().positive(),
+  urls: createRpcConfigBody.shape.urls
+    .partial()
+    .refine((urls) => Object.values(urls).some(Boolean), {
+      message: "Enter at least one URL to test.",
+    }),
+});
+
 const urlChange = urlField.nullable().optional();
 
 export const updateRpcConfigBody = z.object({

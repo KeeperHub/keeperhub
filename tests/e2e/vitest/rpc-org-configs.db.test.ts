@@ -519,4 +519,21 @@ describe.skipIf(SKIP)("organization RPC configs (Postgres)", () => {
       RpcConfigUrlSlot.PRIVATE_TX,
     ]);
   });
+
+  it("tests unsaved URLs without storing or repeating them", async () => {
+    const before = await service.listOrgRpcConfigs(ORG_ID);
+    const checked = await service.checkUnsavedRpcUrls({
+      chainId: SEPOLIA,
+      urls: { httpPrimary: "https://unsaved.example.com/v2/unsavedkey0123" },
+    });
+    expect(checked).toMatchObject({ ok: true, allOk: true });
+    expect(JSON.stringify(checked)).not.toContain("unsaved");
+    expect(await service.listOrgRpcConfigs(ORG_ID)).toEqual(before);
+
+    const unknownChain = await service.checkUnsavedRpcUrls({
+      chainId: 999_999_999,
+      urls: { httpPrimary: "https://unsaved.example.com/" },
+    });
+    expect(unknownChain).toMatchObject({ ok: false });
+  });
 });

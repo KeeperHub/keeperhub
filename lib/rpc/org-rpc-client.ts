@@ -10,6 +10,7 @@ import type { CoverageGap } from "@/lib/rpc/engine/org/coverage";
 import type {
   createRpcConfigBody,
   updateRpcConfigBody,
+  verifyRpcUrlsBody,
 } from "@/lib/rpc/engine/org/http";
 import type {
   OrgRpcConfigView,
@@ -20,6 +21,11 @@ import { RpcChainType } from "@/lib/rpc/engine/types";
 
 export type CreateRpcConfigBody = z.input<typeof createRpcConfigBody>;
 export type UpdateRpcConfigBody = z.input<typeof updateRpcConfigBody>;
+export type VerifyRpcUrlsBody = z.input<typeof verifyRpcUrlsBody>;
+export type VerifyRpcUrlsResult = {
+  allOk: boolean;
+  verification: RpcConfigVerification;
+};
 
 /** A chain an organization can add endpoints for. */
 export type RpcChainOption = {
@@ -171,6 +177,17 @@ export const orgRpcApi = {
   ): Promise<{ config: OrgRpcConfigView; allOk: boolean }> {
     return call(`${configPath(organizationId, configId)}/test`, {
       method: "POST",
+    });
+  },
+
+  /** Checks URLs against their chain without saving them. */
+  verifyUrls(
+    organizationId: string,
+    body: VerifyRpcUrlsBody
+  ): Promise<VerifyRpcUrlsResult> {
+    return call(`${configsPath(organizationId)}/verify`, {
+      method: "POST",
+      body: JSON.stringify(body),
     });
   },
 

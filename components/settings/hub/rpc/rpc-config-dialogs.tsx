@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { CheckCircle2 } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -22,6 +23,8 @@ import type {
   CreateRpcConfigBody,
   RpcChainOption,
   UpdateRpcConfigBody,
+  VerifyRpcUrlsBody,
+  VerifyRpcUrlsResult,
 } from "@/lib/rpc/org-rpc-client";
 import {
   AutoFallbackChange,
@@ -89,11 +92,14 @@ function UrlField({
   onChange,
   cleared = false,
   onToggleClear,
+  passed = false,
 }: {
   slot: RpcConfigUrlSlot;
   value: string;
   placeholder: string;
   error: string | undefined;
+  /** The last connection test reached this URL on the right chain. */
+  passed?: boolean;
   onChange: (next: string) => void;
   cleared?: boolean;
   /** Offered for a saved optional URL: mark it for removal, or undo that. */
@@ -135,7 +141,109 @@ function UrlField({
         value={cleared ? "" : value}
       />
       <FieldError id={errorId} message={error} />
+      {passed && !error ? (
+        <p className="flex items-center gap-1 text-muted-foreground text-xs">
+          <CheckCircle2
+            aria-hidden="true"
+            className="size-3 text-keeperhub-green"
+          />
+          Connected and on the right chain
+        </p>
+      ) : null}
     </div>
+  );
+}
+
+type VerifyUrls = (body: VerifyRpcUrlsBody) => Promise<VerifyRpcUrlsResult>;
+
+/** The URLs typed into a dialog, trimmed, empty ones left out. */
+function typedUrls(urls: UrlDraft): VerifyRpcUrlsBody["urls"] {
+  const typed: VerifyRpcUrlsBody["urls"] = {};
+  for (const [slot, value] of Object.entries(urls)) {
+    const trimmed = value?.trim();
+    if (trimmed) {
+      typed[slot as RpcConfigUrlSlot] = trimmed;
+    }
+  }
+  return typed;
+}
+
+type ConnectionTest = {
+  testing: boolean;
+  passed: ReadonlySet<RpcConfigUrlSlot>;
+  run: (chainId: number, urls: UrlDraft) => Promise<void>;
+  forget: (slot: RpcConfigUrlSlot) => void;
+  reset: () => void;
+};
+
+/**
+ * Tests a dialog's typed URLs against their chain before saving. Passed URLs
+ * are marked; failed ones get their reason as the field's error.
+ */
+function useConnectionTest(
+  onVerify: VerifyUrls,
+  setErrors: (update: (current: RpcFormErrors) => RpcFormErrors) => void
+): ConnectionTest {
+  const [testing, setTesting] = useState(false);
+  const [passed, setPassed] = useState<ReadonlySet<RpcConfigUrlSlot>>(
+    () => new Set()
+  );
+
+  const run = async (chainId: number, urls: UrlDraft): Promise<void> => {
+    setTesting(true);
+    setPassed(new Set());
+    try {
+      const result = await onVerify({ chainId, urls: typedUrls(urls) });
+      const ok = new Set<RpcConfigUrlSlot>();
+      const failed: RpcFormErrors["slots"] = {};
+      for (const [slot, check] of Object.entries(result.verification)) {
+        if (check?.ok) {
+          ok.add(slot as RpcConfigUrlSlot);
+        } else if (check) {
+          failed[slot as RpcConfigUrlSlot] =
+            check.error ?? "This URL did not pass the check.";
+        }
+      }
+      setPassed(ok);
+      setErrors((current) => ({ ...current, form: undefined, slots: failed }));
+    } catch (error) {
+      setErrors(() => formErrorsFrom(error, "Could not test the URLs."));
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const forget = (slot: RpcConfigUrlSlot): void =>
+    setPassed((current) => {
+      const next = new Set(current);
+      next.delete(slot);
+      return next;
+    });
+
+  const reset = useCallback((): void => setPassed(new Set()), []);
+
+  return { testing, passed, run, forget, reset };
+}
+
+function TestConnectionButton({
+  disabled,
+  testing,
+  onClick,
+}: {
+  disabled: boolean;
+  testing: boolean;
+  onClick: () => void;
+}): React.ReactElement {
+  return (
+    <Button
+      className="sm:mr-auto"
+      disabled={disabled || testing}
+      onClick={onClick}
+      type="button"
+      variant="outline"
+    >
+      {testing ? "Testing..." : "Test connection"}
+    </Button>
   );
 }
 
@@ -224,38 +332,47 @@ export function AddRpcConfigDialog({
   chains,
   chainName,
   onCreate,
+  onVerify,
 }: {
   open: boolean;
   onOpenChange: (next: boolean) => void;
   chains: readonly RpcChainOption[];
   chainName: (chainId: number) => string;
   onCreate: (body: CreateRpcConfigBody) => Promise<unknown>;
+  onVerify: VerifyUrls;
 }): React.ReactElement {
   const [draft, setDraft] = useState<CreateDraft>(EMPTY_CREATE);
   const [errors, setErrors] = useState<RpcFormErrors>(NO_FORM_ERRORS);
   const [saving, setSaving] = useState(false);
   const chainSelectId = useId();
+  const connection = useConnectionTest(onVerify, setErrors);
+  const resetConnection = connection.reset;
 
   useEffect(() => {
     if (open) {
       setDraft(EMPTY_CREATE);
       setErrors(NO_FORM_ERRORS);
+      resetConnection();
     }
-  }, [open]);
+  }, [open, resetConnection]);
 
   // Typed URLs carry API keys, so they are dropped as the dialog closes.
   const changeOpen = (next: boolean): void => {
     if (!next) {
       setDraft(EMPTY_CREATE);
       setErrors(NO_FORM_ERRORS);
+      resetConnection();
     }
     onOpenChange(next);
   };
+  const testableChainId = draft.chain?.chainId ?? null;
+  const hasTypedUrl = Object.keys(typedUrls(draft.urls)).length > 0;
 
   const body = buildCreateBody(draft);
   const slots = draft.chain ? slotsForChainType(draft.chain.chainType) : [];
 
   const setUrl = (slot: RpcConfigUrlSlot, value: string): void => {
+    connection.forget(slot);
     setDraft((current) => ({
       ...current,
       urls: { ...current.urls, [slot]: value },
@@ -323,6 +440,7 @@ export function AddRpcConfigDialog({
                 error={errors.slots[slot]}
                 key={slot}
                 onChange={(value) => setUrl(slot, value)}
+                passed={connection.passed.has(slot)}
                 placeholder={slotPlaceholder(slot)}
                 slot={slot}
                 value={draft.urls[slot] ?? ""}
@@ -344,6 +462,15 @@ export function AddRpcConfigDialog({
           </div>
 
           <DialogFooter>
+            <TestConnectionButton
+              disabled={testableChainId === null || !hasTypedUrl || saving}
+              onClick={() => {
+                if (testableChainId !== null) {
+                  connection.run(testableChainId, draft.urls);
+                }
+              }}
+              testing={connection.testing}
+            />
             <Button
               disabled={saving}
               onClick={() => changeOpen(false)}
@@ -352,7 +479,10 @@ export function AddRpcConfigDialog({
             >
               Cancel
             </Button>
-            <Button disabled={!body || saving} type="submit">
+            <Button
+              disabled={!body || saving || connection.testing}
+              type="submit"
+            >
               {saving ? "Testing and saving..." : "Save"}
             </Button>
           </DialogFooter>
@@ -376,6 +506,7 @@ export function EditRpcConfigDialog({
   onOpenChange,
   chainName,
   onUpdate,
+  onVerify,
 }: {
   /** Open while set. */
   config: OrgRpcConfigView | null;
@@ -385,6 +516,7 @@ export function EditRpcConfigDialog({
   onOpenChange: (next: boolean) => void;
   chainName: (chainId: number) => string;
   onUpdate: (configId: string, body: UpdateRpcConfigBody) => Promise<unknown>;
+  onVerify: VerifyUrls;
 }): React.ReactElement {
   const [draft, setDraft] = useState<EditDraft | null>(null);
   const [prompt, setPrompt] = useState<{
@@ -393,11 +525,17 @@ export function EditRpcConfigDialog({
   } | null>(null);
   const [errors, setErrors] = useState<RpcFormErrors>(NO_FORM_ERRORS);
   const [saving, setSaving] = useState(false);
+  const connection = useConnectionTest(onVerify, setErrors);
+  const resetConnection = connection.reset;
 
   useEffect(() => {
     setDraft(config ? editDraftFor(config) : null);
     setErrors(NO_FORM_ERRORS);
-  }, [config]);
+    resetConnection();
+  }, [config, resetConnection]);
+  // Saved URLs are tested from the list; here only the ones typed in.
+  const hasTypedUrl =
+    draft !== null && Object.keys(typedUrls(draft.urls)).length > 0;
 
   const body = useMemo<UpdateRpcConfigBody | null>(
     () => (config && draft ? buildUpdateBody(config, draft) : null),
@@ -407,6 +545,7 @@ export function EditRpcConfigDialog({
   const canSave = Boolean(body && hasChanges(body)) && !nameMissing;
 
   const setUrl = (slot: RpcConfigUrlSlot, value: string): void => {
+    connection.forget(slot);
     setDraft((current) =>
       current ? { ...current, urls: { ...current.urls, [slot]: value } } : null
     );
@@ -540,6 +679,7 @@ export function EditRpcConfigDialog({
                           ? () => toggleClear(slot)
                           : undefined
                       }
+                      passed={connection.passed.has(slot)}
                       placeholder={
                         saved ? SAVED_URL_PLACEHOLDER : slotPlaceholder(slot)
                       }
@@ -581,6 +721,11 @@ export function EditRpcConfigDialog({
               </div>
 
               <DialogFooter>
+                <TestConnectionButton
+                  disabled={!hasTypedUrl || saving}
+                  onClick={() => connection.run(config.chainId, draft.urls)}
+                  testing={connection.testing}
+                />
                 <Button
                   disabled={saving}
                   onClick={() => onOpenChange(false)}
@@ -589,7 +734,10 @@ export function EditRpcConfigDialog({
                 >
                   Cancel
                 </Button>
-                <Button disabled={!canSave || saving} type="submit">
+                <Button
+                  disabled={!canSave || saving || connection.testing}
+                  type="submit"
+                >
                   {saving ? "Saving..." : "Save changes"}
                 </Button>
               </DialogFooter>

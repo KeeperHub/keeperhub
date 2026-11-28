@@ -688,6 +688,27 @@ export async function deleteOrgRpcConfig(input: {
   return { ok: true, config: toView(row) };
 }
 
+/**
+ * Check URLs against their chain before they are saved, the same way saving
+ * does. Nothing is stored, and the result never repeats a URL.
+ */
+export async function checkUnsavedRpcUrls(input: {
+  chainId: number;
+  urls: Partial<RpcConfigUrls>;
+}): Promise<
+  OrgRpcResult<{ allOk: boolean; verification: RpcConfigVerification }>
+> {
+  const record = await loadEnabledChain(input.chainId);
+  if (!record) {
+    return failure(
+      OrgRpcErrorCode.CHAIN_UNAVAILABLE,
+      `Chain ${input.chainId} is not supported.`
+    );
+  }
+  const checked = await verifyRpcConfigUrls(input.urls, record.chain);
+  return { ok: true, allOk: checked.ok, verification: checked.verification };
+}
+
 /** Call every stored URL again and record the outcome. */
 export async function retestOrgRpcConfig(input: {
   organizationId: string;

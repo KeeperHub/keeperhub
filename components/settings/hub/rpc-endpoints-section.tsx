@@ -313,6 +313,7 @@ export function RpcEndpointsSection(): React.ReactElement {
               toast.success(`Added ${config.name}`);
             }}
             onOpenChange={setAdding}
+            onVerify={rpc.verifyUrls}
             open={adding}
           />
           <EditRpcConfigDialog
@@ -324,6 +325,7 @@ export function RpcEndpointsSection(): React.ReactElement {
               const config = await rpc.update(configId, body);
               toast.success(`Saved ${config.name}`);
             }}
+            onVerify={rpc.verifyUrls}
             ownRpcOnly={editing ? ownRpcOnlyOn(editing.chainId) : false}
           />
           <ConfirmDeleteDialog
