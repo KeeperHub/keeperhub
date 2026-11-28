@@ -44,7 +44,16 @@ Returns a bare JSON array of chain objects. The response is not wrapped in a `da
     "isEnabled": true,
     "usePrivateMempoolRpc": false,
     "bundleBuilders": ["flashbots", "buildernet", "titan"],
-    "tipLimitGwei": 500
+    "tipLimitGwei": 500,
+    "bundleBuilderOf": {
+      "flashbots": "buildernet",
+      "buildernet": "buildernet",
+      "titan": "titan"
+    },
+    "bundleBuilderShares": {
+      "measuredAt": "2026-11-28T03:20:41.000Z",
+      "shares": { "buildernet": 0.24, "titan": 0.5 }
+    }
   },
   {
     "id": "chain_2",
@@ -60,7 +69,9 @@ Returns a bare JSON array of chain objects. The response is not wrapped in a `da
     "isEnabled": true,
     "usePrivateMempoolRpc": false,
     "bundleBuilders": [],
-    "tipLimitGwei": 500
+    "tipLimitGwei": 500,
+    "bundleBuilderOf": {},
+    "bundleBuilderShares": null
   }
 ]
 ```
@@ -83,6 +94,8 @@ Returns a bare JSON array of chain objects. The response is not wrapped in a `da
 | `usePrivateMempoolRpc` | boolean | Whether this chain offers a configured private relay (Flashbots Protect): `true` only when the relay is switched on and its URL is set. This does not enable private routing by default. |
 | `bundleBuilders` | string[] | Names of the block builders that take transaction bundles on this chain, in KeeperHub's order (never their URLs): the builders Send as Bundle can send to. Empty on chains without them. |
 | `tipLimitGwei` | number \| null | The highest priority fee (tip), in gwei, that KeeperHub's gas estimate picks on this chain. A bundle step's rising tips stop there too (see [Send as Bundle](/plugins/web3#send-as-bundle)). |
+| `bundleBuilderOf` | object | The builder each `bundleBuilders` name reaches, the key to look up in `bundleBuilderShares.shares`: `flashbots` and `beaverbuild` both forward bundles into `buildernet`, so BuilderNet's blocks stay reachable while any of the three is picked. A name it leaves out reaches no measured builder. Empty on chains without builders or whose builders are not measured. |
+| `bundleBuilderShares` | object \| null | For information only: the share of blocks each builder built, measured daily. The sample is about 600 blocks: every 12th block of the 24 hours (7,200 blocks) up to the last finalized block when the job ran (about 03:17 UTC). The rest are blocks that validators built themselves, blocks from other builders, and blocks that could not be matched to a listed builder. `measuredAt` is when the daily job measured the shares (ISO 8601). `shares` maps a builder (not a `bundleBuilders` name; see `bundleBuilderOf`) to a fraction from 0 to 1, rounded to 4 decimals. Several names can reach the same builder, so count each builder once. `btcs` is recognized by its block tag, as it has no fee recipient of its own. A builder missing from `shares` is not measured. `null` on chains without builders or without a measurement in the last 30 days. It is not a chance of inclusion and does not change which builders get a bundle. A bundle can land only in blocks built by a builder that got it; unticking a builder gives up its blocks, unless another ticked name reaches the same builder. |
 
 RPC endpoint URLs (`defaultPrimaryRpc`, `defaultFallbackRpc`) are not returned by this endpoint. They may embed provider API keys and are read server-side only; client code should use the user-configurable RPC preferences API instead.
 

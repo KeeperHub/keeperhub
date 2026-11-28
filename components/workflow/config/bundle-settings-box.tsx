@@ -1,7 +1,10 @@
 "use client";
 
 import { useId } from "react";
-import { MultiSelectPicker } from "@/components/workflow/config/multi-select-field";
+import {
+  type MultiSelectChoice,
+  MultiSelectPicker,
+} from "@/components/workflow/config/multi-select-field";
 import { UnixTimeField } from "@/components/workflow/config/unix-time-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,6 +15,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  type BuilderShares,
+  builderShareDetails,
+  sharesCaption,
+  usableShares,
+} from "@/lib/web3/bundles/builder-shares";
 import { bundleTipsText } from "@/lib/web3/bundles/editor-text";
 import {
   WAITING_RUN_COUNTS_TEXT,
@@ -261,12 +270,34 @@ function sendAheadHelp(ahead: number | undefined, range: string): string {
   return `${range} Sends up to ${ahead} ${ahead === 1 ? "block" : "blocks"} before the first allowed block, so the builders already hold the bundle when it starts. ${lands}`;
 }
 
+/** The Builders rows in config order, each with its block share when measured. */
+function builderChoices(
+  builders: readonly string[] | undefined,
+  shares: BuilderShares | undefined
+): MultiSelectChoice[] | undefined {
+  if (!builders) {
+    return;
+  }
+  const details = builderShareDetails(builders, shares?.shares);
+  return builders.map((name) => {
+    const choice = { value: name, label: builderDisplayName(name) };
+    const found = details.get(name);
+    if (!found) {
+      return choice;
+    }
+    const { rank, ...detail } = found;
+    return { ...choice, detail, rank };
+  });
+}
+
 type BundleSettingsBoxProps = {
   config: Record<string, unknown>;
   onUpdateConfig: Update;
   disabled?: boolean;
   /** The network's builder names; undefined while the network is not known. */
   builders: readonly string[] | undefined;
+  /** Each builder's share of recent blocks, for information only. */
+  builderShares?: BuilderShares | null;
   /** The network's tip limit in gwei; undefined while not known. */
   tipLimitGwei?: number;
 };
@@ -277,6 +308,7 @@ export function BundleSettingsBox({
   onUpdateConfig,
   disabled,
   builders,
+  builderShares,
   tipLimitGwei,
 }: BundleSettingsBoxProps) {
   const headingId = useId();
@@ -288,6 +320,8 @@ export function BundleSettingsBox({
   const notBeforeField = fieldOf(BUNDLE_SETTING_KEYS.notBefore);
   const aheadField = fieldOf(BUNDLE_SETTING_KEYS.sendAheadBlocks);
   const fallbackField = fieldOf(BUNDLE_SETTING_KEYS.fallback);
+  const now = Date.now();
+  const shares = usableShares(builderShares, now);
   const blocksValue = config[blocksField.key];
   const tipValue = config[tipField.key];
   const notBeforeValue = config[notBeforeField.key];
@@ -396,10 +430,7 @@ export function BundleSettingsBox({
       <MultiSelectPicker
         allHint={buildersField.helpText ?? ""}
         allLabel="All builders"
-        choices={builders?.map((name) => ({
-          value: name,
-          label: builderDisplayName(name),
-        }))}
+        choices={builderChoices(builders, shares)}
         disabled={disabled}
         label={buildersField.label}
         max={buildersField.max}
@@ -407,6 +438,11 @@ export function BundleSettingsBox({
           `Not on this network: ${names.join(", ")}. Runs skip ${names.length === 1 ? "it" : "them"}; changing these settings is refused until ${names.length === 1 ? "it is" : "they are"} removed.`
         }
         missingSuffix="not on this network"
+        note={
+          builders && builders.length > 0
+            ? sharesCaption(shares, now)
+            : undefined
+        }
         noun="builders"
         onChange={(next) => onUpdateConfig(buildersField.key, next)}
         testId="bundle-builders"

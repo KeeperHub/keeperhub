@@ -1,4 +1,5 @@
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
+import type { BuilderShares } from "@/lib/web3/bundles/builder-shares";
 import {
   isLegacyPrivateRelayConfig,
   resolveSendMode,
@@ -13,6 +14,8 @@ export type EditorChain = SendModeChain & {
   name?: string;
   // The network's tip limit in gwei, as /api/chains gives it.
   tipLimitGwei?: number | null;
+  // Each builder's share of recent blocks, for information only.
+  bundleBuilderShares?: BuilderShares | null;
 };
 
 // The editor's chain list, shared by every Send as reader in the tab.

@@ -20,27 +20,37 @@ vi.mock("server-only", () => ({}));
 // Mock database
 let mockQueryResult: unknown[] = [];
 
-// Create a thenable object that also has .where() method
-const createQueryBuilder = () => {
-  const promise = Promise.resolve(mockQueryResult);
-  const queryBuilder = Object.assign(promise, {
-    where: vi.fn(() => Promise.resolve(mockQueryResult)),
-  });
-  return queryBuilder;
-};
-
-vi.mock("@/lib/db", () => ({
-  db: {
-    select: vi.fn(() => ({
-      from: vi.fn(() => ({
-        leftJoin: vi.fn(() => createQueryBuilder()),
-      })),
-    })),
-  },
+// One db object for every import, so a fresh route module (vi.resetModules) shares it.
+const { mockWhere, mockLogWarn, mockDb } = vi.hoisted(() => ({
+  mockWhere: vi.fn(),
+  mockLogWarn: vi.fn(),
+  mockDb: { select: vi.fn() },
 }));
 
+// A builder that takes any number of left joins, then where().
+const createQueryBuilder = (): {
+  leftJoin: () => unknown;
+  where: (condition: unknown) => Promise<unknown[]>;
+} => ({
+  leftJoin: vi.fn(() => createQueryBuilder()),
+  where: mockWhere,
+});
+
+vi.mock("@/lib/logging", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/logging")>()),
+  logWarn: mockLogWarn,
+}));
+
+mockDb.select.mockImplementation(() => ({
+  from: vi.fn(() => createQueryBuilder()),
+}));
+
+vi.mock("@/lib/db", () => ({ db: mockDb }));
+
 // Import route after mocks are set up
+import { eq } from "drizzle-orm";
 import { GET } from "@/app/api/chains/route";
+import { chains } from "@/lib/db/schema";
 
 // Test fixtures
 const mockChains = {
@@ -141,6 +151,8 @@ describe("/api/chains route", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockQueryResult = [];
+    mockWhere.mockReset();
+    mockWhere.mockImplementation(() => Promise.resolve(mockQueryResult));
   });
 
   describe("GET /api/chains", () => {
@@ -189,6 +201,14 @@ describe("/api/chains route", () => {
       );
       expect(tempoChain).toBeDefined();
       expect(tempoChain.isEnabled).toBe(false);
+      // No filter at all.
+      expect(mockWhere).toHaveBeenCalledWith(undefined);
+    });
+
+    it("filters on enabled chains by default", async () => {
+      await GET(createRequest("/api/chains"));
+      expect(mockWhere).toHaveBeenCalledTimes(1);
+      expect(mockWhere.mock.calls[0][0]).toEqual(eq(chains.isEnabled, true));
     });
 
     it("should return correct response format for ChainResponse", async () => {
@@ -390,6 +410,197 @@ describe("/api/chains route", () => {
 
       expect(evmChains).toHaveLength(2);
       expect(solanaChains).toHaveLength(1);
+    });
+  });
+
+  describe("bundleBuilderShares", () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const mainnet = (sharesMeasuredAt: Date | null, shares: unknown) => ({
+      ...mockChains.ethereumWithExplorer,
+      chain: {
+        ...mockChains.ethereumWithExplorer.chain,
+        builderRpcUrls: [
+          {
+            label: "titan",
+            url: "https://titan.builder.example",
+            methods: ["bundle"],
+          },
+        ],
+      },
+      sharesMeasuredAt,
+      shares,
+    });
+
+    it("maps each listed label to the builder it reaches", async () => {
+      mockQueryResult = [
+        {
+          ...mockChains.ethereumWithExplorer,
+          chain: {
+            ...mockChains.ethereumWithExplorer.chain,
+            builderRpcUrls: ["flashbots", "beaverbuild", "titan", "custom"].map(
+              (label) => ({
+                label,
+                url: `https://${label}.builder.example`,
+                methods: ["bundle"],
+              })
+            ),
+          },
+          sharesMeasuredAt: null,
+          shares: null,
+        },
+        mockChains.sepoliaWithExplorer,
+      ];
+      const data = await (await GET(createRequest("/api/chains"))).json();
+      expect(data[0].bundleBuilderOf).toEqual({
+        flashbots: "buildernet",
+        beaverbuild: "buildernet",
+        titan: "titan",
+      });
+      expect(data[1].bundleBuilderOf).toEqual({});
+    });
+
+    it("maps no label on a chain whose builders are not measured", async () => {
+      mockQueryResult = [
+        {
+          ...mockChains.ethereumWithExplorer,
+          chain: {
+            ...mockChains.ethereumWithExplorer.chain,
+            chainId: 990_003,
+            builderRpcUrls: [
+              {
+                label: "titan",
+                url: "https://titan.builder.example",
+                methods: ["bundle"],
+              },
+            ],
+          },
+          sharesMeasuredAt: null,
+          shares: null,
+        },
+      ];
+      const data = await (await GET(createRequest("/api/chains"))).json();
+      expect(data[0].bundleBuilders).toEqual(["titan"]);
+      expect(data[0].bundleBuilderOf).toEqual({});
+    });
+
+    it("gives the measurement time and numeric shares, selecting no ops column", async () => {
+      const measured = new Date(Date.now() - DAY);
+      mockQueryResult = [
+        mainnet(measured, { titan: 0.5, buildernet: 0.25, bad: "x" }),
+        {
+          ...mockChains.sepoliaWithExplorer,
+          sharesMeasuredAt: measured,
+          shares: { titan: 0.5 },
+        },
+      ];
+      const data = await (await GET(createRequest("/api/chains"))).json();
+      expect(data[0].bundleBuilderShares).toEqual({
+        measuredAt: measured.toISOString(),
+        shares: { titan: 0.5, buildernet: 0.25 },
+      });
+      // No builders: no shares.
+      expect(data[1].bundleBuilderShares).toBeNull();
+      const { db } = await import("@/lib/db");
+      expect(Object.keys(vi.mocked(db.select).mock.calls[0][0] ?? {})).toEqual([
+        "chain",
+        "explorer",
+        "sharesMeasuredAt",
+        "shares",
+      ]);
+      expect(JSON.stringify(data)).not.toMatch(
+        /tagOnly|tag_only|topUnattributed|unattributed|coverage|lastError|lowRuns|runState/
+      );
+    });
+
+    it("is null when never measured or measured over 30 days ago", async () => {
+      mockQueryResult = [
+        mainnet(null, null),
+        mainnet(new Date(Date.now() - 31 * DAY), { titan: 0.5 }),
+        mainnet(new Date(Date.now() - 29 * DAY), { titan: 0.5 }),
+      ];
+      const data = await (await GET(createRequest("/api/chains"))).json();
+      expect(
+        data.map(
+          (chain: { bundleBuilderShares: unknown }) =>
+            chain.bundleBuilderShares !== null
+        )
+      ).toEqual([false, false, true]);
+    });
+
+    it("keeps shares exactly 30 days old and drops them 1 ms later", async () => {
+      const now = Date.parse("2026-11-28T12:00:00Z");
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(now);
+      try {
+        mockQueryResult = [
+          mainnet(new Date(now - 30 * DAY), { titan: 0.5 }),
+          mainnet(new Date(now - 30 * DAY - 1), { titan: 0.5 }),
+        ];
+        const data = await (await GET(createRequest("/api/chains"))).json();
+        expect(
+          data.map(
+            (chain: { bundleBuilderShares: unknown }) =>
+              chain.bundleBuilderShares !== null
+          )
+        ).toEqual([true, false]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // drizzle wraps the Postgres error; the SQLSTATE is on its cause.
+    const sqlError = (code: string) =>
+      Object.assign(new Error("Failed query"), {
+        cause: Object.assign(new Error("postgres"), { code }),
+      });
+
+    // A fresh route module, so its once-per-process log flag starts unset.
+    const freshGet = async (): Promise<typeof GET> => {
+      vi.resetModules();
+      return (await import("@/app/api/chains/route")).GET;
+    };
+
+    it.each(["42P01", "42703"])(
+      "lists the chains without shares while builder_coverage is missing (%s)",
+      async (code) => {
+        const get = await freshGet();
+        mockWhere.mockImplementationOnce(() => Promise.reject(sqlError(code)));
+        mockQueryResult = [mockChains.ethereumWithExplorer];
+        const response = await get(createRequest("/api/chains"));
+        expect(response.status).toBe(200);
+        const data = await response.json();
+        expect(data).toHaveLength(1);
+        expect(data[0].bundleBuilderShares).toBeNull();
+        expect(mockWhere).toHaveBeenCalledTimes(2);
+        expect(mockLogWarn).toHaveBeenCalledTimes(1);
+        expect(mockLogWarn.mock.calls[0][0]).toBe(
+          `[Chains] Builder shares unavailable (${code})`
+        );
+      }
+    );
+
+    it("logs the missing table once per process, not on every request", async () => {
+      const get = await freshGet();
+      mockWhere.mockImplementation(
+        (): Promise<unknown[]> =>
+          mockWhere.mock.calls.length % 2 === 1
+            ? Promise.reject(sqlError("42P01"))
+            : Promise.resolve([mockChains.ethereumWithExplorer])
+      );
+      for (let request = 0; request < 3; request++) {
+        const response = await get(createRequest("/api/chains"));
+        expect(response.status).toBe(200);
+      }
+      expect(mockWhere).toHaveBeenCalledTimes(6);
+      expect(mockLogWarn).toHaveBeenCalledTimes(1);
+    });
+
+    it("fails on any other error, without a second query", async () => {
+      mockWhere.mockImplementationOnce(() => Promise.reject(sqlError("57014")));
+      const response = await GET(createRequest("/api/chains"));
+      expect(response.status).toBe(500);
+      expect(mockWhere).toHaveBeenCalledTimes(1);
+      expect(mockLogWarn).not.toHaveBeenCalled();
     });
   });
 

@@ -560,6 +560,7 @@ export function SendModeField({
       {isBundleMode(mode) &&
         !unsupportedSendMode(config.actionType, mode) && (
           <BundleSettingsBox
+            builderShares={chain?.bundleBuilderShares}
             builders={chain?.bundleBuilders ?? undefined}
             config={config}
             tipLimitGwei={chain?.tipLimitGwei ?? undefined}

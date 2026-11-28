@@ -13,7 +13,26 @@ import {
 import { cn } from "@/lib/utils";
 import { readNameList } from "@/lib/web3/bundles/settings";
 
-type MultiSelectChoice = { value: string; label: string };
+export type MultiSelectChoice = {
+  value: string;
+  label: string;
+  /** Shown after the label: visible text (muted if asked), and its copy for screen readers. */
+  detail?: { text: string; srText: string; muted?: boolean };
+  /** Rows sort by this, highest first; rows without one follow in their order. */
+  rank?: number;
+};
+
+/** The rows as shown: ranked first, highest first; ties and the rest keep their order. */
+function sortedRows(rows: readonly MultiSelectChoice[]): MultiSelectChoice[] {
+  return rows
+    .map((row, index) => ({ row, index }))
+    .sort(
+      (a, b) =>
+        (b.row.rank ?? Number.NEGATIVE_INFINITY) -
+          (a.row.rank ?? Number.NEGATIVE_INFINITY) || a.index - b.index
+    )
+    .map(({ row }) => row);
+}
 
 type MultiSelectPickerProps = {
   label: string;
@@ -30,6 +49,8 @@ type MultiSelectPickerProps = {
   /** Shown after a stored value the choices do not list. */
   missingSuffix: string;
   unknownNote: string;
+  /** A line under the field that describes it. */
+  note?: string;
   max?: number;
   disabled?: boolean;
   /** Prefix of the list's and the unchecked note's test ids. */
@@ -50,6 +71,7 @@ export function MultiSelectPicker({
   missingNote,
   missingSuffix,
   unknownNote,
+  note,
   noun,
   max,
   disabled,
@@ -61,6 +83,7 @@ export function MultiSelectPicker({
   const listId = useId();
   const lastId = useId();
   const allHintId = useId();
+  const noteId = useId();
   // A malformed list shows as all; the save says what is wrong with it.
   const picked = readNameList(value, max) ?? undefined;
   const all = picked === undefined;
@@ -72,10 +95,12 @@ export function MultiSelectPicker({
       ? []
       : (picked ?? []).filter((name) => !knownValues.includes(name));
   const unlisted = choices === undefined ? (picked ?? []) : missing;
-  const rows: MultiSelectChoice[] = [
+  // Picks are stored in this order (the choices', then unlisted values), not the rows'.
+  const listed: MultiSelectChoice[] = [
     ...known,
     ...unlisted.map((name) => ({ value: name, label: name })),
   ];
+  const rows = [...sortedRows(known), ...listed.slice(known.length)];
   const checked = (name: string): boolean => all || picked.includes(name);
   const checkedCount = rows.filter((row) => checked(row.value)).length;
 
@@ -94,8 +119,9 @@ export function MultiSelectPicker({
     const next = on
       ? [...current, name]
       : current.filter((entry) => entry !== name);
-    // Keep the choices' order, then any values they do not list.
-    onChange(rows.map((row) => row.value).filter((row) => next.includes(row)));
+    onChange(
+      listed.map((row) => row.value).filter((row) => next.includes(row))
+    );
   };
 
   return (
@@ -107,6 +133,7 @@ export function MultiSelectPicker({
         <PopoverTrigger asChild>
           <Button
             aria-controls={open ? listId : undefined}
+            aria-describedby={note ? noteId : undefined}
             aria-expanded={open}
             className="h-auto min-h-9 w-full justify-between whitespace-normal px-3 py-2 text-left font-normal"
             disabled={disabled || rows.length === 0}
@@ -124,11 +151,14 @@ export function MultiSelectPicker({
         </PopoverTrigger>
         <PopoverContent
           align="start"
-          className="w-(--radix-popover-trigger-width) min-w-56 p-1"
+          className="max-h-(--radix-popover-content-available-height) w-(--radix-popover-trigger-width) min-w-56 max-w-sm overflow-y-auto p-1"
           data-testid={`${testId}-list`}
           id={listId}
         >
-          <fieldset className="space-y-0.5">
+          <fieldset
+            aria-describedby={note ? noteId : undefined}
+            className="space-y-0.5"
+          >
             <legend className="sr-only">{label}</legend>
             <PickerRow
               checked={all}
@@ -151,6 +181,7 @@ export function MultiSelectPicker({
                 <PickerRow
                   checked={isChecked}
                   describedBy={onlyOne ? lastId : undefined}
+                  detail={row.detail}
                   disabled={disabled}
                   key={row.value}
                   label={
@@ -175,6 +206,15 @@ export function MultiSelectPicker({
           )}
         </PopoverContent>
       </Popover>
+      {note && (
+        <p
+          className="ml-1 text-muted-foreground text-xs"
+          data-testid={`${testId}-note`}
+          id={noteId}
+        >
+          {note}
+        </p>
+      )}
       {missing.length > 0 && (
         <p className="ml-1 text-destructive text-xs">{missingNote(missing)}</p>
       )}
@@ -195,6 +235,7 @@ function PickerRow({
   disabled,
   locked,
   label,
+  detail,
   describedBy,
   onChange,
 }: {
@@ -203,6 +244,7 @@ function PickerRow({
   // Stays focusable and announced, but cannot be unticked.
   locked?: boolean;
   label: string;
+  detail?: MultiSelectChoice["detail"];
   describedBy?: string;
   onChange: (checked: boolean) => void;
 }) {
@@ -227,10 +269,24 @@ function PickerRow({
         }}
       />
       <Label
-        className="min-w-0 flex-1 cursor-pointer break-words py-1 font-normal"
+        className="min-w-0 flex-1 cursor-pointer flex-wrap justify-between gap-x-2 py-1 font-normal"
         htmlFor={id}
       >
-        {label}
+        <span className="min-w-0 break-words">{label}</span>
+        {detail && (
+          <>
+            <span
+              aria-hidden="true"
+              className={cn(
+                "ml-auto text-right text-xs tabular-nums",
+                detail.muted && "text-muted-foreground"
+              )}
+            >
+              {detail.text}
+            </span>
+            <span className="sr-only">{detail.srText}</span>
+          </>
+        )}
       </Label>
     </div>
   );
