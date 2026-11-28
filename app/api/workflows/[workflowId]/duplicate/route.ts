@@ -19,6 +19,10 @@ import { clearStrayToggles } from "@/lib/workflow/validation/action-config";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
 import { stripOrgRpcSelection } from "@/lib/workflow/strip-org-rpc-selection";
 import { workflowCoverageResponse } from "@/lib/rpc/engine/org/http";
+import {
+  isWorkflowRetired,
+  orgDeactivatedColumn,
+} from "@/lib/workflow/executable";
 // Node type for type-safe node manipulation
 type WorkflowNodeLike = {
   id: string;
@@ -142,16 +146,18 @@ export async function POST(
     }
 
     // Find the workflow to duplicate
-    const sourceWorkflow = await db.query.workflows.findFirst({
+    const row = await db.query.workflows.findFirst({
       where: eq(workflows.id, workflowId),
+      extras: { orgDeactivated: orgDeactivatedColumn() },
     });
 
-    if (!sourceWorkflow) {
+    if (!row) {
       return NextResponse.json(
         { error: "Workflow not found" },
         { status: 404 }
       );
     }
+    const { orgDeactivated, ...sourceWorkflow } = row;
 
     const access = await getWorkflowAccess(sourceWorkflow, {
       userId,
@@ -167,8 +173,13 @@ export async function POST(
       );
     }
 
-    // KEEP-440: a soft-deleted workflow cannot be duplicated.
-    if (access.isDeleted) {
+    // A soft-deleted workflow cannot be duplicated, and nobody outside the
+    // org can copy one that is deactivated or whose org is.
+    if (
+      access.isDeleted ||
+      (!access.hasFullAccess &&
+        isWorkflowRetired({ ...sourceWorkflow, orgDeactivated }))
+    ) {
       return NextResponse.json(
         { error: "Workflow not found" },
         { status: 404 }
