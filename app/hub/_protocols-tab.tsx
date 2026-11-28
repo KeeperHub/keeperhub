@@ -9,7 +9,7 @@ import {
   type ProtocolDefinition,
 } from "@/lib/protocol-registry";
 import type { IntegrationType } from "@/lib/types/integration";
-import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
+import { workflowNotRetiredConditions } from "@/lib/workflow/executable";
 import {
   flattenConfigFields,
   getIntegration,
@@ -58,7 +58,7 @@ function withPluginActions(protocol: ProtocolDefinition): ProtocolDefinition {
 
 async function fetchProtocolWorkflowCounts(): Promise<Record<string, number>> {
   // Mirrors /api/workflows/public?featuredProtocol=<slug> visibility filter
-  // (public + non-null featured slug). Single GROUP BY — protocol count is
+  // (public, non-null featured slug, not retired). Single GROUP BY — protocol count is
   // small, no pagination needed.
   const rows = await db
     .select({
@@ -70,7 +70,7 @@ async function fetchProtocolWorkflowCounts(): Promise<Record<string, number>> {
       and(
         eq(workflows.visibility, "public"),
         isNotNull(workflows.featuredProtocol),
-        workflowNotDeleted()
+        workflowNotRetiredConditions()
       )
     )
     .groupBy(workflows.featuredProtocol);

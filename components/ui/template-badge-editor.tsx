@@ -72,6 +72,15 @@ export function isBadgeClipped({ right, visibleWidth }: BadgeExtent): boolean {
   return visibleWidth > 0 && right > visibleWidth;
 }
 
+// Placeholders can carry workflow data (an ABI input type), so they are set as
+// text and never parsed as HTML.
+export function createPlaceholderNode(placeholder: string | undefined): HTMLSpanElement {
+  const span = document.createElement("span");
+  span.className = "text-muted-foreground pointer-events-none";
+  span.textContent = placeholder ?? "";
+  return span;
+}
+
 export type TemplateBadgeEditorMultilineOptions = {
   rows: number;
   /** When set, limits visible height to this many rows and makes content scrollable */
@@ -472,7 +481,7 @@ export function TemplateBadgeEditor({
 
     if (!text && !isFocused) {
       // Show placeholder
-      container.innerHTML = `<span class="text-muted-foreground pointer-events-none">${placeholder || ""}</span>`;
+      container.appendChild(createPlaceholderNode(placeholder));
       return;
     }
 
