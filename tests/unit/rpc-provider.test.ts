@@ -954,6 +954,55 @@ describe("RpcProviderManager", () => {
     });
   });
 
+  describe("executeOnActive", () => {
+    function twoEndpointManager(): RpcProviderManager {
+      return new RpcProviderManager({
+        config: {
+          primaryRpcUrl: "https://primary.example.com",
+          fallbackRpcUrl: "https://fallback.example.com",
+          maxRetries: 3,
+          timeoutMs: 100,
+          chainName: "Ethereum",
+        },
+        metricsCollector,
+      });
+    }
+
+    it("tries the serving endpoint once and never fails over", async () => {
+      const manager = twoEndpointManager();
+      const operation = vi.fn().mockRejectedValue(new Error("unsupported"));
+
+      await expect(manager.executeOnActive(operation)).rejects.toThrow();
+
+      expect(operation).toHaveBeenCalledTimes(1);
+      expect(metricsCollector.recordPrimaryAttempt).toHaveBeenCalledTimes(1);
+      expect(metricsCollector.recordFallbackAttempt).not.toHaveBeenCalled();
+      expect(metricsCollector.recordFailoverEvent).not.toHaveBeenCalled();
+      expect(manager.isCurrentlyUsingFallback()).toBe(false);
+    });
+
+    it("runs on the fallback while the route is on it", async () => {
+      const manager = twoEndpointManager();
+      let calls = 0;
+      await manager.executeWithFailover(() => {
+        calls += 1;
+        return calls <= 3
+          ? Promise.reject(new Error("primary down"))
+          : Promise.resolve("ok");
+      });
+      expect(manager.isCurrentlyUsingFallback()).toBe(true);
+      vi.mocked(metricsCollector.recordFallbackAttempt).mockClear();
+
+      const result = await manager.executeOnActive(() =>
+        Promise.resolve("traced")
+      );
+
+      expect(result).toBe("traced");
+      expect(metricsCollector.recordFallbackAttempt).toHaveBeenCalledTimes(1);
+      expect(manager.isCurrentlyUsingFallback()).toBe(true);
+    });
+  });
+
   describe("setFailoverStateChangeCallback", () => {
     it("should update the callback", async () => {
       const manager = new RpcProviderManager({

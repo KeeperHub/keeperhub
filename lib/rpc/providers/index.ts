@@ -721,6 +721,31 @@ export class RpcProviderManager {
     ]);
   }
 
+  /**
+   * One attempt on the endpoint serving calls now: no retry, no failover, and
+   * the failover state is left as it is. For optional reads, where a failure
+   * says nothing about the endpoint's health, such as a method it lacks.
+   */
+  async executeOnActive<T>(
+    operation: (provider: ethers.JsonRpcProvider) => Promise<T>,
+    operationType: RpcOperationType = RpcOperationType.READ
+  ): Promise<T> {
+    this.metrics.totalRequests += 1;
+    const position = this.getCurrentProviderType();
+    const result = await this.tryProvider(
+      this.getProvider(),
+      operation,
+      position,
+      1,
+      operationType
+    );
+    if (!result.success) {
+      throw new Error(result.error ?? "RPC call failed");
+    }
+    this.telemetry.success(position, operationType);
+    return result.result as T;
+  }
+
   getMetrics(): Readonly<RpcProviderMetrics> {
     return { ...this.metrics };
   }

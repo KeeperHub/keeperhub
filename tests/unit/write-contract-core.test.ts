@@ -298,8 +298,7 @@ vi.mock("@/lib/safe/execute-as-safe", () => ({
 
 const mockTraceExecutedCall = vi.fn();
 vi.mock("@/lib/web3/trace-executed-call", () => ({
-  traceExecutedCallWithFailover: (...args: unknown[]) =>
-    mockTraceExecutedCall(...args),
+  traceExecutedCall: (...args: unknown[]) => mockTraceExecutedCall(...args),
 }));
 
 // Capture txContext passed to withNonceSession

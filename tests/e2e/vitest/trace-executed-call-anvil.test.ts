@@ -53,7 +53,7 @@ async function isAnvilReachable(): Promise<boolean> {
 const skipForCi = process.env.SKIP_INFRA_TESTS === "true";
 const shouldSkip = skipForCi || !(await isAnvilReachable());
 
-describe.skipIf(shouldSkip)("traceExecutedCallWithFailover (anvil E2E)", () => {
+describe.skipIf(shouldSkip)("traceExecutedCall (anvil E2E)", () => {
   let provider: ethers.JsonRpcProvider;
   let rpcManager: RpcProviderManager;
   let wallet: ethers.Wallet;
@@ -97,15 +97,11 @@ describe.skipIf(shouldSkip)("traceExecutedCallWithFailover (anvil E2E)", () => {
   }, async () => {
     const hash = await sendTransfer(TARGET);
 
-    const executed = await trace.traceExecutedCallWithFailover(
-      rpcManager,
-      hash,
-      {
-        target: TARGET,
-        abi: ABI,
-        functionName: "transfer",
-      }
-    );
+    const executed = await trace.traceExecutedCall(rpcManager, hash, {
+      target: TARGET,
+      abi: ABI,
+      functionName: "transfer",
+    });
 
     expect(executed).toMatchObject({
       contractAddress: TARGET,
@@ -125,15 +121,11 @@ describe.skipIf(shouldSkip)("traceExecutedCallWithFailover (anvil E2E)", () => {
   }, async () => {
     const hash = await sendTransfer(WRAPPER);
 
-    const executed = await trace.traceExecutedCallWithFailover(
-      rpcManager,
-      hash,
-      {
-        target: TARGET,
-        abi: ABI,
-        functionName: "transfer",
-      }
-    );
+    const executed = await trace.traceExecutedCall(rpcManager, hash, {
+      target: TARGET,
+      abi: ABI,
+      functionName: "transfer",
+    });
 
     expect(executed).toMatchObject({
       contractAddress: TARGET,

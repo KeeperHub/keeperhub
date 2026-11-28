@@ -166,7 +166,7 @@ vi.mock("@/lib/safe/execute-as-safe", () => ({
 }));
 
 vi.mock("@/lib/web3/trace-executed-call", () => ({
-  traceExecutedCallWithFailover: vi.fn(),
+  traceExecutedCall: vi.fn(),
 }));
 
 vi.mock("@/lib/web3/sponsored-transaction-manager", () => ({

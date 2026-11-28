@@ -222,8 +222,7 @@ vi.mock("@/lib/web3/sponsored-transaction-manager", () => ({
 
 const mockTraceExecutedCall = vi.fn();
 vi.mock("@/lib/web3/trace-executed-call", () => ({
-  traceExecutedCallWithFailover: (...args: unknown[]) =>
-    mockTraceExecutedCall(...args),
+  traceExecutedCall: (...args: unknown[]) => mockTraceExecutedCall(...args),
 }));
 
 // Mock ethers
@@ -521,7 +520,7 @@ describe("approve-token - executedCall on direct send", () => {
     }
   });
 
-  it("calls traceExecutedCallWithFailover with correct args", async () => {
+  it("calls traceExecutedCall with correct args", async () => {
     setupMocks();
     mockTraceExecutedCall.mockResolvedValue(undefined);
 

@@ -61,7 +61,7 @@ import {
 import { resolveSponsoredSendError } from "@/lib/web3/sponsored-send-error";
 import { executeSponsoredContractTransaction } from "@/lib/web3/sponsored-transaction-manager";
 import type { ExecutedCall } from "@/lib/web3/trace-decode";
-import { traceExecutedCallWithFailover } from "@/lib/web3/trace-executed-call";
+import { traceExecutedCall } from "@/lib/web3/trace-executed-call";
 import { shouldTrySponsorship } from "@/lib/web3/sponsorship-eligibility";
 import {
   type TransactionContext,
@@ -511,7 +511,7 @@ async function transferTokenCoreImpl(
           ? getTransactionUrl(explorerConfig, sponsoredResult.transactionHash)
           : "";
 
-        const executedCall = await traceExecutedCallWithFailover(
+        const executedCall = await traceExecutedCall(
           rpcManager,
           sponsoredResult.transactionHash,
           { target: tokenAddress, abi: ERC20_ABI, functionName: TRANSFER_FUNCTION }
@@ -793,7 +793,7 @@ async function transferTokenCoreImpl(
     }
   });
   if (isMinedSend(sent)) {
-    const executedCall = await traceExecutedCallWithFailover(rpcManager, sent.hash, {
+    const executedCall = await traceExecutedCall(rpcManager, sent.hash, {
       target: tokenAddress,
       abi: ERC20_ABI,
       functionName: TRANSFER_FUNCTION,

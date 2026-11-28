@@ -81,7 +81,7 @@ import { resolveOrganizationContext } from "@/lib/web3/resolve-org-context";
 import { executeSponsoredContractTransaction } from "@/lib/web3/sponsored-transaction-manager";
 import type { BroadcastInfo } from "@/lib/web3/submit-signed";
 import type { ExecutedCall } from "@/lib/web3/trace-decode";
-import { traceExecutedCallWithFailover } from "@/lib/web3/trace-executed-call";
+import { traceExecutedCall } from "@/lib/web3/trace-executed-call";
 import {
   broadcastTransactionHash,
   isOnChainPendingError,
@@ -686,7 +686,7 @@ async function writeContractCoreImpl(
           ? getTransactionUrl(explorerConfig, sponsoredResult.transactionHash)
           : "";
 
-        const executedCall = await traceExecutedCallWithFailover(
+        const executedCall = await traceExecutedCall(
           rpcManager,
           sponsoredResult.transactionHash,
           { target: contractAddress, abi: parsedAbi, functionName: abiFunction }
@@ -962,7 +962,7 @@ async function writeContractCoreImpl(
     }
   });
   if (isMinedSend(sent)) {
-    const executedCall = await traceExecutedCallWithFailover(rpcManager, sent.hash, {
+    const executedCall = await traceExecutedCall(rpcManager, sent.hash, {
       target: contractAddress,
       abi: parsedAbi,
       functionName: abiFunction,

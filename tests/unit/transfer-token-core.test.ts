@@ -192,8 +192,7 @@ vi.mock("@/lib/web3/transaction-manager", () => ({
 
 const mockTraceExecutedCall = vi.fn();
 vi.mock("@/lib/web3/trace-executed-call", () => ({
-  traceExecutedCallWithFailover: (...args: unknown[]) =>
-    mockTraceExecutedCall(...args),
+  traceExecutedCall: (...args: unknown[]) => mockTraceExecutedCall(...args),
 }));
 
 vi.mock("ethers", async () => {
@@ -354,7 +353,7 @@ describe("transfer-token-core - executedCall on direct send", () => {
     }
   });
 
-  it("calls traceExecutedCallWithFailover with correct target and functionName", async () => {
+  it("calls traceExecutedCall with correct target and functionName", async () => {
     await transferTokenCore(makeInput());
 
     expect(mockTraceExecutedCall).toHaveBeenCalledWith(
