@@ -66,13 +66,12 @@ You can turn it on for a chain once every workflow step and trigger on that chai
 
 ## Usage and transparency
 
-The **Analytics** page has an **RPC usage** section that shows, for the selected time range:
+On the **Analytics** page, switch the chart to **RPC requests** to see, for the selected time range:
 
-- requests sent through your endpoints and through KeeperHub's
+- requests sent through your endpoints and through KeeperHub's, over time
 - errors, timeouts, rate-limit responses and fallbacks
 - average and highest response time
-- a breakdown by config and chain
 
-For each chain that uses your endpoints only, the section confirms how many requests on that chain went through KeeperHub's providers in the range. Each run's step details also show which endpoint served the step and whether it moved to a fallback.
+For each chain that uses your endpoints only, it confirms how many requests on that chain went through KeeperHub's providers in the range. The runs table can be filtered by the endpoint that served a run, and each run's step details show which endpoints served the step, how many calls each took, and whether the step moved to a fallback.
 
 Usage on your endpoints is recorded for your organization only. KeeperHub's own monitoring does not collect logs or metrics about them.

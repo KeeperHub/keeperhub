@@ -12,7 +12,6 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { STATUS_DISPLAY } from "@/lib/analytics/status-display";
 import {
   analyticsLoadingAtom,
@@ -221,7 +220,8 @@ function TimeSeriesContent({
   );
 }
 
-export function TimeSeriesChart(): ReactNode {
+/** Runs per bucket, by status: the analytics chart's executions view. */
+export function ExecutionTimeline(): ReactNode {
   const timeSeries = useAtomValue(analyticsTimeSeriesAtom);
   const intervalMs = useAtomValue(analyticsTimeSeriesIntervalAtom);
   const loading = useAtomValue(analyticsLoadingAtom);
@@ -238,17 +238,12 @@ export function TimeSeriesChart(): ReactNode {
   const isReady = !(loading && chartData.length === 0);
 
   return (
-    <Card data-ready={String(isReady)} data-testid="time-series-chart">
-      <CardHeader>
-        <CardTitle>Execution Timeline</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <TimeSeriesContent
-          chartData={chartData}
-          intervalMs={intervalMs}
-          loading={loading}
-        />
-      </CardContent>
-    </Card>
+    <div data-ready={String(isReady)} data-testid="time-series-chart">
+      <TimeSeriesContent
+        chartData={chartData}
+        intervalMs={intervalMs}
+        loading={loading}
+      />
+    </div>
   );
 }

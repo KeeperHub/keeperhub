@@ -11,13 +11,12 @@ import {
   analyticsSummaryAtom,
 } from "@/lib/atoms/analytics";
 import { useSession } from "@/lib/auth-client";
+import { AnalyticsChart } from "./analytics-chart";
 import { AnalyticsHeader } from "./analytics-header";
 import { EmptyState } from "./empty-state";
 import { KpiCards } from "./kpi-cards";
-import { RpcUsageSection } from "./rpc-usage-section";
 import { RunsFilters } from "./runs-filters";
 import { RunsTable } from "./runs-table";
-import { TimeSeriesChart } from "./time-series-chart";
 import { useAnalytics } from "./use-analytics";
 
 function AuthGate({ error }: { error: string }): ReactNode {
@@ -97,8 +96,7 @@ export function AnalyticsPage(): ReactNode {
           <AnalyticsHeader onRefetch={refetch} />
 
           <KpiCards />
-          <TimeSeriesChart />
-          <RpcUsageSection />
+          <AnalyticsChart />
 
           <RunsFilters />
           <RunsTable />
