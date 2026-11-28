@@ -217,7 +217,7 @@ export function RpcEndpointsSection(): React.ReactElement {
             </Button>
           )
         }
-        description="Use your own RPC providers instead of KeeperHub's, chain by chain."
+        description="Every chain runs on KeeperHub's managed endpoints by default. Add your own to route a chain through your provider. Steps can still pick KeeperHub's endpoints, unless the chain is set to your endpoints only."
         title="RPC endpoints"
       />
 

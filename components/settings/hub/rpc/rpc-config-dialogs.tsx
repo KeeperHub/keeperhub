@@ -65,7 +65,7 @@ const DEFAULT_HINT =
 const SAVED_URL_PLACEHOLDER = "Saved. Paste a new URL to replace it.";
 
 const URL_NOTE =
-  "Each URL is tested against the chain before it is saved. Saved URLs are never shown again, not even in part.";
+  "Paste each URL as your provider gives it, API key included; it is stored encrypted. Each URL is tested against the chain before it is saved, and saved URLs are never shown again, not even in part.";
 
 function FieldError({
   id,

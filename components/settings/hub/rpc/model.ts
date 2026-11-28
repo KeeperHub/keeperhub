@@ -56,8 +56,11 @@ export function slotsForChainType(
   return RPC_CONFIG_SLOTS_BY_CHAIN_TYPE[chainType];
 }
 
+/** A full example URL, so it is clear the provider's key goes in it. */
 export function slotPlaceholder(slot: RpcConfigUrlSlot): string {
-  return SLOT_TRANSPORT[slot] === RpcTransport.WSS ? "wss://" : "https://";
+  return SLOT_TRANSPORT[slot] === RpcTransport.WSS
+    ? "wss://your-provider.example/ws/v2/YOUR_API_KEY"
+    : "https://your-provider.example/v2/YOUR_API_KEY";
 }
 
 /** Slots a saved config has a URL in, in display order. */
