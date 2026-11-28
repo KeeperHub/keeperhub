@@ -387,40 +387,36 @@ describe("the waiting row's words", () => {
     ]);
   });
 
-  it("says a mixed group's other steps sent transactions, from hashes or gas", () => {
+  it("keeps a waiting run whose other steps sent transactions (hashes or gas) on its own row", () => {
     const sent = {
-      ...waiting("w2", "2026-12-01T12:07:48Z"),
+      ...waiting("w3", "2026-12-01T12:07:48Z"),
       transactionHashes: [{ hash: "0x1" }],
     };
     const paid = {
-      ...waiting("w2", "2026-12-01T12:07:48Z"),
+      ...waiting("w2", "2026-12-01T12:04:00Z"),
       gasUsedWei: "21000",
     };
     const zero = {
-      ...waiting("w2", "2026-12-01T12:07:48Z"),
+      ...waiting("w1", "2026-12-01T12:02:00Z"),
       gasUsedWei: "0",
       transactionHashes: [],
     };
-    const older = waiting("w1", "2026-12-01T12:00:36Z");
-    const mixedLine =
-      "The runs' other steps still ran; some sent transactions. Only the latest run's steps are shown.";
-    for (const run of [sent, paid]) {
-      const lines = waitingDetails(
-        onlyGroup([older, run].reverse(), 2),
-        options
-      );
-      expect(lines[1]).toBe(mixedLine);
-      expect(lines).toHaveLength(5);
-    }
-    // An older run's work counts too, and a lone run is worded on its own.
-    expect(waitingDetails(onlyGroup([older, sent], 2), options)[1]).toBe(
-      mixedLine
-    );
-    expect(waitingDetails(onlyGroup([sent], 1), options)[1]).toBe(
-      "The run's other steps still ran and sent transactions."
-    );
-    expect(waitingDetails(onlyGroup([zero, older], 2), options)).not.toContain(
-      mixedLine
+    const older = waiting("w0", "2026-12-01T12:00:36Z");
+
+    const entries = groupWaitingRuns([sent, paid, zero, older], 4);
+
+    expect(entries.map((entry) => entry.kind)).toEqual([
+      "run",
+      "run",
+      "waiting",
+    ]);
+    expect(entries[0]).toMatchObject({ run: sent, number: 4 });
+    expect(entries[1]).toMatchObject({ run: paid, number: 3 });
+    // Runs that sent nothing still share a row, which says nothing of other sends.
+    const group = entries[2] as WaitingGroup<GroupableRun>;
+    expect(group.runs).toEqual([zero, older]);
+    expect(waitingDetails(group, options).join(" ")).not.toContain(
+      "sent transactions"
     );
   });
 

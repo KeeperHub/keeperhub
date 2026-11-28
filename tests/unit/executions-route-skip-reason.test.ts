@@ -5,6 +5,7 @@ vi.mock("server-only", () => ({}));
 const findManyMock = vi.fn();
 const findFirstMock = vi.fn();
 const loadWaitingMock = vi.fn();
+const loadWaitingGasMock = vi.fn().mockResolvedValue(new Map());
 
 // The summary view's bounded count: select().from(select().from().where().limit().as()).
 const countQuery = () => ({
@@ -42,6 +43,7 @@ vi.mock("@/lib/workflow/executor/waiting-runs", async (importOriginal) => ({
     typeof import("@/lib/workflow/executor/waiting-runs")
   >()),
   loadWaitingRunInfo: (...args: unknown[]) => loadWaitingMock(...args),
+  loadRunGasCost: (...args: unknown[]) => loadWaitingGasMock(...args),
 }));
 
 import { RUN_OUTCOME_REASON } from "@/lib/workflow/executor/run-outcome-keys";
@@ -77,7 +79,11 @@ describe("runs list: skipReason and waiting, for grouping waiting runs", () => {
   ])(
     "the %s keys each run and carries a waiting run's outputs",
     async (_name, url) => {
-      findFirstMock.mockResolvedValueOnce({ id: "wf_1", userId: "user_1" });
+      findFirstMock.mockResolvedValueOnce({
+        id: "wf_1",
+        userId: "user_1",
+        organizationId: "org_1",
+      });
       findManyMock.mockResolvedValueOnce(
         rows().map((row) => ({
           ...row,
@@ -110,4 +116,59 @@ describe("runs list: skipReason and waiting, for grouping waiting runs", () => {
       );
     }
   );
+
+  it("the summary view carries every run's sponsored gas, read for the whole page, so the Runs panel keeps a paying waiting run its own row", async () => {
+    findFirstMock.mockResolvedValueOnce({
+      id: "wf_1",
+      userId: "user_1",
+      organizationId: "org_1",
+    });
+    findManyMock.mockResolvedValueOnce(
+      rows().map((row) => ({
+        ...row,
+        startedAtKey: "2026-11-27 00:00:00.000000",
+      }))
+    );
+    loadWaitingMock.mockResolvedValueOnce(new Map([["wait_1", INFO]]));
+    loadWaitingGasMock.mockClear();
+    loadWaitingGasMock.mockResolvedValueOnce(
+      new Map([
+        ["wait_1", "4200"],
+        ["ok_1", "900"],
+      ])
+    );
+    const { GET } = await import(
+      "@/app/api/workflows/[workflowId]/executions/route"
+    );
+    const response = await GET(
+      new Request("http://test/executions?view=summary"),
+      { params: Promise.resolve({ workflowId: "wf_1" }) }
+    );
+    const { executions } = (await response.json()) as {
+      executions: Record<string, unknown>[];
+    };
+    expect(executions.map((run) => [run.id, run.gasCostWei])).toEqual([
+      ["wait_1", "4200"],
+      ["skip_1", null],
+      ["ok_1", "900"],
+    ]);
+    // One read for every run of the page, waiting or not.
+    expect(loadWaitingGasMock).toHaveBeenCalledTimes(1);
+    // Read within the workflow's organization only.
+    expect(loadWaitingGasMock.mock.calls[0][0]).toBe("org_1");
+    expect(
+      (loadWaitingGasMock.mock.calls[0][1] as { id: string }[]).map(
+        (run) => run.id
+      )
+    ).toEqual(["wait_1", "skip_1", "ok_1"]);
+    const { groupWaitingRuns } = await import(
+      "@/lib/workflow/waiting-run-groups"
+    );
+    expect(
+      groupWaitingRuns(
+        executions as unknown as Parameters<typeof groupWaitingRuns>[0],
+        3
+      )[0]
+    ).toMatchObject({ kind: "run", run: { id: "wait_1" } });
+  });
 });

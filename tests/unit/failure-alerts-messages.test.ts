@@ -1489,7 +1489,7 @@ describe("bundles not landing", () => {
       "No builder included it",
       "A higher tip (Priority Fee or the tip increase) or more builders can help.",
       "a tip is paid only up to what Max Fee leaves above the base fee",
-      "most likely because someone else made it first",
+      "most likely someone else made it first (normal when racing others), or its Gas Limit does not fit",
       "could not be checked; these may still land",
       "It could not be checked yet, and it may still land within about a day.",
       "A public copy that no RPC knows any more ends Not landed too: most often its fee cap was below the base fee, or an RPC rejected it, so raise Max Fee or leave it empty, and check the wallet's balance.",
@@ -1497,6 +1497,9 @@ describe("bundles not landing", () => {
     ]) {
       expect(message.text).toContain(cause);
     }
+    // The racing note is put in by a text replace: it must be there.
+    expect(message.text).toContain("(normal when racing others)");
+    expect(message.text).not.toContain("That is normal when racing others");
     // Plain words only: no output key names in the alert.
     expect(message.text).not.toContain("notIncludedReason");
     expect(message.text).not.toContain("same wallet");

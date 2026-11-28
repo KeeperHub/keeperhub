@@ -16,6 +16,7 @@ import {
   relayUseOf,
   resolveSendMode,
   sendAsSubject,
+  sendsAsBundle,
   USE_NORMAL_HINT,
   unknownSendModeIssue,
 } from "@/lib/web3/send-mode";
@@ -84,7 +85,7 @@ export async function getSendRpcProvider(
   return {
     rpcManager,
     relayRequested: relay !== "none",
-    bundleRequested: isBundleMode(resolveSendMode(input)),
+    bundleRequested: sendsAsBundle(input),
   };
 }
 

@@ -14,7 +14,10 @@ import {
   type SkipReason,
   skipReasonOf,
 } from "@/lib/workflow/executor/run-outcome-keys";
-import { loadWaitingRunInfo } from "@/lib/workflow/executor/waiting-runs";
+import {
+  loadRunGasCost,
+  loadWaitingRunInfo,
+} from "@/lib/workflow/executor/waiting-runs";
 import { skippedRefusalsSql } from "@/lib/workflow/refused-runs";
 import {
   decodeExecutionsCursor,
@@ -156,9 +159,10 @@ function parseSummaryQuery(
  */
 async function summaryResponse(
   request: Request,
-  workflowId: string,
+  workflow: { id: string; organizationId: string },
   { limit, cursor }: SummaryQuery
 ): Promise<NextResponse> {
+  const workflowId = workflow.id;
   const scope = and(
     eq(workflowExecutions.workflowId, workflowId),
     isNull(workflowExecutions.deletedAt)
@@ -213,12 +217,17 @@ async function summaryResponse(
 
   const resolveVersion = await buildRanVersionResolver(workflowId, pageRows);
   const withReasons = withSkipReasons(pageRows);
-  const waiting = await loadWaitingRunInfo(withReasons);
+  const [waiting, gasCost] = await Promise.all([
+    loadWaitingRunInfo(withReasons),
+    loadRunGasCost(workflow.organizationId, withReasons),
+  ]);
   const executions = withReasons.map(
     // biome-ignore lint/correctness/noUnusedVariables: destructure-to-omit pattern
     ({ startedAtKey: _startedAtKey, ...execution }) => ({
       ...execution,
       waiting: waiting.get(execution.id) ?? null,
+      // Sponsored gas from the gas ledger; null when it has none.
+      gasCostWei: gasCost.get(execution.id) ?? null,
       totalSteps: parseIntOrNull(execution.totalSteps),
       completedSteps: parseIntOrNull(execution.completedSteps),
       ranVersion: resolveVersion(
@@ -293,7 +302,7 @@ export async function GET(
     }
 
     if (summaryQuery !== null) {
-      return await summaryResponse(request, workflowId, summaryQuery);
+      return await summaryResponse(request, workflow, summaryQuery);
     }
 
     // Fetch executions, excluding runs whose history was purged. A run's

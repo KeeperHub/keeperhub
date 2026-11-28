@@ -1,9 +1,11 @@
 import "server-only";
 import { ethers, isError } from "ethers";
+import { logWarn } from "@/lib/logging";
 import { isConnectionRefusal } from "@/lib/rpc/connection-refusal";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import type { BuilderRpcUrls } from "@/lib/rpc/rpc-config";
 import { RPC_ENDPOINT, type RpcEndpoint } from "@/lib/rpc/rpc-endpoint";
+import { redactAllUrls } from "@/lib/rpc/scrub-rpc-urls";
 import { sleep } from "@/lib/sleep";
 import {
   type BuilderBroadcastResult,
@@ -11,6 +13,7 @@ import {
 } from "@/lib/web3/builder-broadcast";
 import { broadcastToExtraRpcs } from "@/lib/web3/extra-broadcast";
 import { type Delivery, isDuplicateMessage } from "@/lib/web3/json-rpc-answer";
+import { nonceUseProof } from "@/lib/web3/nonce-use";
 import {
   isOnChainPendingError,
   OnChainPendingError,
@@ -146,7 +149,9 @@ export function isPreBroadcastNetworkError(
  *      copy may have gone out (an extra URL, or an earlier managed attempt
  *      with no clear answer, such as a timeout) -> OnChainPendingError with
  *      the hash. A refused connection is a clear answer: nothing went out.
- *   4. Neither found AND error looks like nonce conflict -> NonceConflictError.
+ *   4. Neither found AND error looks like nonce conflict -> NonceConflictError;
+ *      with a builder that may hold the bytes, only on proof that another
+ *      hash used the nonce (else OnChainPendingError with the hash).
  *   5. Neither found AND other error      -> reconcile by certainty: a
  *      definite pre-broadcast refusal is tagged PreBroadcastNetworkError,
  *      anything else carries the hash as OnChainPendingError, because the
@@ -331,7 +336,11 @@ export async function submitRawSignedWithFailover(
         extraDeliveries.includes("unknown") ||
           attempts.some((attempt) => attempt.delivery === "unknown") ||
           (builders.some((builder) => builder.accepted === null) &&
-            !isNonceExpiredError(err))
+            !isNonceExpiredError(err)),
+        // A builder that may hold our bytes: a nonce conflict only on proof.
+        builders.some((builder) => builder.accepted === null)
+          ? signedHex
+          : undefined
       );
       report.route = routeIf(true);
       const withBuilders: BroadcastResult =
@@ -406,13 +415,16 @@ async function watchForReplacement(
 const BOUNDED_READ_TIMEOUT_MS = 2000;
 
 // Best effort, bounded: undefined when the read fails or is slow.
-async function boundedRead<T>(read: () => Promise<T>): Promise<T | undefined> {
+async function boundedRead<T>(
+  read: () => Promise<T>,
+  timeoutMs = BOUNDED_READ_TIMEOUT_MS
+): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       read(),
       new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), BOUNDED_READ_TIMEOUT_MS);
+        timer = setTimeout(() => resolve(undefined), timeoutMs);
         timer.unref?.();
       }),
     ]);
@@ -429,8 +441,14 @@ function currentBlockNumber(
   return boundedRead(() => provider.getBlockNumber());
 }
 
-// True only when the sender's mined nonce count is past ours and, asked
-// again after that, the network still does not know our hash (best effort).
+// One deadline for every read of the proof.
+const NONCE_PROOF_TIMEOUT_MS = 6000;
+
+/**
+ * True only on proof that another transaction used our nonce (`nonceUseProof`,
+ * every read on one provider). Our receipt, or a proof that cannot be read, is
+ * not a conflict (the caller keeps the hash).
+ */
 async function nonceMinedElsewhere(
   rpcManager: RpcProviderManager,
   signedHex: string,
@@ -441,23 +459,33 @@ async function nonceMinedElsewhere(
   if (typeof nonce !== "number" || !from) {
     return false;
   }
-  const minedCount = await boundedRead(() =>
-    rpcManager.executeWithFailover(
-      (provider) => provider.getTransactionCount(from, "latest"),
-      "read"
-    )
+  const deadline = Date.now() + NONCE_PROOF_TIMEOUT_MS;
+  const proof = await boundedRead(
+    () =>
+      rpcManager.executeWithFailover(
+        (provider) =>
+          nonceUseProof(
+            {
+              head: () => provider.getBlockNumber(),
+              count: (block) => provider.getTransactionCount(from, block),
+              receipt: (hash) => provider.getTransactionReceipt(hash),
+              transaction: (hash) => provider.getTransaction(hash),
+              block: (block) => provider.getBlock(block, true),
+            },
+            from,
+            nonce,
+            expectedHash,
+            deadline
+          ),
+        "read"
+      ),
+    NONCE_PROOF_TIMEOUT_MS
   );
-  if (!(typeof minedCount === "number" && minedCount > nonce)) {
-    return false;
-  }
-  const ours = await boundedRead(() =>
-    rpcManager.executeWithFailover(
-      (provider) => provider.getTransaction(expectedHash),
-      "read"
-    )
-  );
-  return ours === null;
+  return proof === "conflict";
 }
+
+// How much of a wrong hash answer the warning keeps.
+const WRONG_HASH_LOG_CHARS = 200;
 
 /**
  * The send request alone. ethers' broadcastTransaction also reads the block
@@ -478,9 +506,12 @@ async function sendRawTransaction(
     typeof hash !== "string" ||
     hash.toLowerCase() !== expectedHash.toLowerCase()
   ) {
-    throw new Error(
-      `The send was answered with another transaction hash (${String(hash)})`
-    );
+    // The answer stays out of the message (refusal checks read its text); the log keeps it.
+    logWarn("[Send] The send was answered with another transaction hash", {
+      expected_hash: expectedHash,
+      answer: redactAllUrls(String(hash)).slice(0, WRONG_HASH_LOG_CHARS),
+    });
+    throw new Error("The send was answered with another transaction hash");
   }
   return provider._wrapTransactionResponse(
     ethers.Transaction.from(
@@ -522,17 +553,19 @@ async function reconcile(
   expectedHash: string,
   nonce: number | null | undefined,
   originalError: unknown,
-  mayHaveSent = false
+  mayHaveSent = false,
+  conflictProofHex?: string
 ): Promise<BroadcastResult> {
   let receipt: ethers.TransactionReceipt | null;
   let pending: ethers.TransactionResponse | null;
   try {
-    receipt = await rpcManager.executeWithFailover(
-      (provider) => provider.getTransactionReceipt(expectedHash),
-      "read"
-    );
-    pending = await rpcManager.executeWithFailover(
-      (provider) => provider.getTransaction(expectedHash),
+    // One callback, one endpoint; a load-balanced URL may still answer each read from another node.
+    [receipt, pending] = await rpcManager.executeWithFailover(
+      (provider) =>
+        Promise.all([
+          provider.getTransactionReceipt(expectedHash),
+          provider.getTransaction(expectedHash),
+        ]),
       "read"
     );
   } catch (reconcileError) {
@@ -556,6 +589,18 @@ async function reconcile(
   if (
     isDuplicateMessage(errorMessage(originalError)) ||
     (mayHaveSent && isNonceConflictError(originalError))
+  ) {
+    throw pendingBroadcast(expectedHash, originalError);
+  }
+  if (
+    conflictProofHex &&
+    isNonceConflictError(originalError) &&
+    !(await nonceMinedElsewhere(
+      rpcManager,
+      conflictProofHex,
+      expectedHash,
+      nonce
+    ))
   ) {
     throw pendingBroadcast(expectedHash, originalError);
   }

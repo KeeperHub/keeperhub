@@ -114,8 +114,14 @@ export function markTemplatedNotBefore(
   }
 }
 
+// Blank text, or an empty list, is unset (the editor's empty check also trims).
 export function isUnset(value: unknown): boolean {
-  return value === undefined || value === null || value === "";
+  return (
+    value === undefined ||
+    value === null ||
+    (typeof value === "string" && value.trim() === "") ||
+    (Array.isArray(value) && value.length === 0)
+  );
 }
 
 /** A whole number in range, from a number or its decimal text; else undefined. */

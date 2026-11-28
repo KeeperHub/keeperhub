@@ -919,6 +919,45 @@ describe("Send as Bundle at save", () => {
     }
   );
 
+  it("reads a blank value as unset, as the editor does", async () => {
+    enable();
+    // A Not before of one space shows an empty field: saved as unset, not "Use unix seconds".
+    expect(
+      (
+        await check([
+          write("a", { network: "1", sendMode: "bundle", notBefore: " " }),
+        ])
+      ).issues
+    ).toEqual([]);
+    // An empty list in Bundle mode is unset too, never "Use unix seconds" or a range error.
+    for (const config of [
+      { notBefore: [] },
+      { sendAheadBlocks: [] },
+      { bundleBlocks: [] },
+      { bundleTipIncreasePercent: [] },
+    ]) {
+      const result = await check([
+        write("a", { network: "1", sendMode: "bundle", ...config }),
+      ]);
+      expect(result.issues).toEqual([]);
+    }
+    // Hidden after switching Send as away from Bundle: blank or empty is not a stray value.
+    for (const config of [
+      { notBefore: " " },
+      { sendAheadBlocks: "  " },
+      { bundleFallback: " " },
+      { notBefore: [] },
+      { notBefore: [""] },
+      { sendAheadBlocks: [" "] },
+      { bundleFallback: [""] },
+    ]) {
+      const result = await check([
+        write("a", { network: "1", sendMode: "transaction", ...config }),
+      ]);
+      expect(result.issues).toEqual([]);
+    }
+  });
+
   it("names Bundle and public in its refusals, from the step's own mode", async () => {
     const both = (config: Record<string, unknown> = {}, action?: string) =>
       write(
@@ -1239,5 +1278,58 @@ describe("Send as Bundle at save", () => {
       { id: "e1", source: "outer", target: "a", sourceHandle: "loop" },
     ];
     expect((await check(nodes, { edges: single })).issues).toEqual([]);
+  });
+
+  it("saves a bundle step a loop back runs again, after a loop exit or before the loop: each pass sends its own bundle", async () => {
+    enable();
+    const trigger = {
+      id: "t",
+      type: "trigger",
+      data: {
+        type: "trigger",
+        label: "Trigger",
+        config: { triggerType: "Manual" },
+      },
+    };
+    const step = (id: string, label: string, actionType = "HTTP Request") => ({
+      id,
+      type: "action",
+      data: { type: "action", label, config: { actionType } },
+    });
+    const nodes = [
+      trigger,
+      step("check", "Check price"),
+      step("ready", "Ready?", "Condition"),
+      step("wait", "Wait"),
+      bundle(),
+    ];
+    // Poll until ready, then send: t -> check -> ready; true -> a; false -> wait -> back to check.
+    const pollThenSend = [
+      { id: "e1", source: "t", target: "check" },
+      { id: "e2", source: "check", target: "ready" },
+      { id: "e3", source: "ready", target: "a", sourceHandle: "true" },
+      { id: "e4", source: "ready", target: "wait", sourceHandle: "false" },
+      { id: "e5", source: "wait", target: "check" },
+    ];
+    // On the cycle: t -> check -> a -> wait -> back to check.
+    const onCycle = [
+      { id: "e1", source: "t", target: "check" },
+      { id: "e2", source: "check", target: "a" },
+      { id: "e3", source: "a", target: "wait" },
+      { id: "e4", source: "wait", target: "check" },
+    ];
+    // Before the loop: t -> a -> check -> wait -> back to check.
+    const beforeLoop = [
+      { id: "e1", source: "t", target: "a" },
+      { id: "e2", source: "a", target: "check" },
+      { id: "e3", source: "check", target: "wait" },
+      { id: "e4", source: "wait", target: "check" },
+    ];
+    for (const edges of [pollThenSend, onCycle, beforeLoop]) {
+      expect((await check(nodes, { edges })).issues).toEqual([]);
+      expect((await check(nodes, { edges, savedNodes: nodes })).issues).toEqual(
+        []
+      );
+    }
   });
 });

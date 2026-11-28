@@ -242,6 +242,23 @@ describe("prepareBundleRoute", () => {
     expect((await prepare({ context: { iterationIndex: 0 } })).ok).toBe(true);
   });
 
+  it("runs a step on a loop-back pass, which goes into its node key (pass 0 adds nothing)", async () => {
+    const second = await prepare({
+      context: { iterationIndex: 1, loopPass: 2 },
+    });
+    expect(second.ok && second.route.node).toEqual({
+      id: "write-1",
+      name: "Kick",
+      iterationIndex: 1,
+      loopPass: 2,
+    });
+    const first = await prepare({ context: { loopPass: 0 } });
+    expect(first.ok && first.route.node).toEqual({
+      id: "write-1",
+      name: "Kick",
+    });
+  });
+
   it("names the step's loop iteration", async () => {
     const prepared = await prepare({ context: { iterationIndex: 4 } });
     expect(prepared.ok && prepared.route.node).toEqual({
@@ -449,11 +466,21 @@ describe("writeAsBundle", () => {
         workflowId: "wf-1",
         chainId: 1,
         walletAddress: `0x${"aa".repeat(20)}`,
-        step: {
-          executionId: "exec-1",
-          nodeId: "write-1",
-          iterationIndex: undefined,
-        },
+        step: { executionId: "exec-1", nodeId: "write-1" },
+      })
+    );
+  });
+
+  it("matches its own earlier send by its loop-back pass too", async () => {
+    h.inFlight.mockResolvedValue({ kind: "other", untilBlock: 15 });
+    const second = await prepare({ context: { loopPass: 2 } });
+    if (!second.ok) {
+      throw new Error("expected a route");
+    }
+    await write({ route: second.route });
+    expect(h.inFlight).toHaveBeenCalledWith(
+      expect.objectContaining({
+        step: { executionId: "exec-1", nodeId: "write-1", loopPass: 2 },
       })
     );
   });
@@ -592,14 +619,44 @@ describe("writeAsBundle", () => {
       nonce: 7,
       missed: "not-picked",
     });
-    const replayRoute = { ...(await route()), valueReservationId: "res-2" };
-    await write({ route: replayRoute });
+    const valueLease = {
+      at: async () => ({ allowed: true as const, reservationId: "res-2" }),
+    };
+    await write({ route: { ...(await route()), valueLease } });
     expect(h.links).toEqual([
       [
         "res-2",
         { chainId: 1, walletAddress: `0x${"aa".repeat(20)}`, nonce: 7 },
       ],
     ]);
+  });
+
+  it("hands the send its lease as is; a reused reservation is never re-linked by a replay", async () => {
+    h.send.mockResolvedValue({
+      kind: "not-included",
+      reason: "not-picked",
+      report: REPORT,
+    });
+    const valueLease = {
+      reusedAt: {
+        chainId: 1,
+        walletAddress: `0x${"aa".repeat(20)}`,
+        nonce: 7,
+      },
+      at: async () => ({ allowed: true as const, reservationId: "res-fresh" }),
+    };
+    await write({ route: { ...(await route()), valueLease } });
+    const sent = h.send.mock.calls[0][0] as { valueLease?: unknown };
+    // One adapter: the send asks the lease itself at the signing key.
+    expect(sent.valueLease).toBe(valueLease);
+
+    h.inFlight.mockResolvedValue({
+      kind: "replay",
+      nonce: 9,
+      missed: "not-picked",
+    });
+    await write({ route: { ...(await route()), valueLease } });
+    expect(h.links).toEqual([]);
   });
 
   it("a replay with no reservation (no value) links nothing", async () => {
@@ -1103,6 +1160,30 @@ describe("Bundle and public and the public fallback in Write Contract", () => {
       new RegExp(
         `^Most likely another transaction made the call first: your public copy \\(${PUBLIC_HASH}\\) was mined in block 21,400,422 and reverted \\(.+\\), and the wallet paid 0\\.00006 ETH \\(30,000 gas units\\) in gas\\.$`
       )
+    );
+  });
+
+  it("a copy mined out of gas says so, never that another transaction made the call first", async () => {
+    h.send.mockResolvedValue({
+      kind: "included",
+      gasLimit: BigInt(60_000),
+      mined: {
+        hash: PUBLIC_HASH,
+        blockNumber: 12,
+        succeeded: false,
+        gasUnits: BigInt(60_000),
+        feeWei: BigInt(60_000) * BigInt(2e9),
+      },
+      report: { ...REPORT, publicCopy: COPY },
+      // lostRace reads a copy that used all its gas as out of gas.
+      paidRevert: { lostRace: false },
+    });
+    const result = await write({ route: await publicRoute() });
+    expect(!result.success && result.error).toContain(
+      "used all 60000 gas, likely out of gas"
+    );
+    expect(!result.success && result.error).not.toContain(
+      "another transaction made the call first"
     );
   });
 
@@ -1812,6 +1893,28 @@ describe("writeAsBundle with Not before", () => {
     expect(result).toMatchObject({
       success: false,
       errorClass: ExecutionErrorType.EXTERNAL,
+      broadcastAttempted: false,
+      error: expect.stringContaining("check Not before"),
+    });
+    expect(h.sessions).toBe(0);
+  });
+
+  it("keeps a user RPC preference's class when the latest block cannot be read", async () => {
+    const { RpcUserEndpointError } = await import("@/lib/rpc/providers");
+    const redirecting = {
+      executeWithFailover: async () => {
+        throw new RpcUserEndpointError(
+          "RPC failed on both endpoints: redirect"
+        );
+      },
+    } as never;
+    const result = await write({
+      route: await aheadRoute(LATEST_TIME + 60),
+      rpcManager: redirecting,
+    });
+    expect(result).toMatchObject({
+      success: false,
+      errorClass: ExecutionErrorType.USER,
       broadcastAttempted: false,
       error: expect.stringContaining("check Not before"),
     });

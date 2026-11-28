@@ -466,12 +466,14 @@ async function reconcileWorkflow(
     : undefined;
   const { allVerified, results } = swapped?.verified ?? verified;
   const settledHashes = swapped?.entries ?? logged?.hashes;
+  // Every settle writes the receipts it read: a step's shown outcome reads its entry's receiptStatus.
+  const readHashes = mergeReceiptResults(settledHashes ?? entries, results);
 
   if (allVerified && !failureOrigin) {
     // A step that did not land keeps the run not landed; a skipped bundle step skips it.
     const { signals } =
       logged ?? (await loadSuccessLogFacts(execution.id, false));
-    await settleByOutcome(execution, signals, settledHashes);
+    await settleByOutcome(execution, signals, readHashes);
     return "completed";
   }
 
@@ -487,11 +489,8 @@ async function reconcileWorkflow(
       execution,
       "not_landed",
       publicCopyNotLandedReason(copies.end),
-      mergeReceiptResults(
-        (settledHashes ?? entries).filter(
-          (entry) => !copies.hashes.has(entry.hash.toLowerCase())
-        ),
-        results
+      readHashes.filter(
+        (entry) => !copies.hashes.has(entry.hash.toLowerCase())
       ),
       undefined,
       // Not if a copy was mined (its row confirmed) after it was read as ended.
@@ -508,7 +507,7 @@ async function reconcileWorkflow(
   // enriched transaction_hashes entries rather than overwriting the reason
   // the run actually failed.
   if (failureOrigin) {
-    await settleWorkflow(execution, settledStatus, originalError);
+    await settleWorkflow(execution, settledStatus, originalError, readHashes);
     return "failed";
   }
 
@@ -520,7 +519,7 @@ async function reconcileWorkflow(
           DROPPED_AFTER_MS / 3_600_000
         )}h`
       : verificationFailure(results, bundleSent),
-    settledHashes
+    readHashes
   );
   return "failed";
 }
@@ -646,9 +645,12 @@ async function swapMinedBundleHashes(
   if (swaps.size === 0) {
     return;
   }
+  // The replaced hash stays as signedAs: a pending step row still matches its own.
   const next = entries.map((entry) => {
     const mined = swaps.get(entry.hash);
-    return mined ? { ...entry, hash: mined } : entry;
+    return mined
+      ? { ...entry, hash: mined, signedAs: entry.signedAs ?? entry.hash }
+      : entry;
   });
   return {
     entries: next,

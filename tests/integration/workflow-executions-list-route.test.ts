@@ -65,6 +65,8 @@ import {
 import { decodeExecutionsCursor } from "@/lib/workflow/executions-cursor";
 
 const WORKFLOW_ID = "wf_1";
+// The gas ledger's sum for one run of the page; the others have none.
+const GAS_ROWS = [{ executionId: "exec_59", gasCostWei: "4200" }];
 const HISTORY_ROWS = [
   { version: 3, contentHash: "hash-a", createdAt: new Date("2026-01-01") },
 ];
@@ -148,11 +150,18 @@ let countedSource: { alias: string } | null = null;
 let countRows: Array<{ total: number }> = [{ total: 46 }];
 
 /**
- * Stand in for the three select shapes the route issues: the bounded
+ * Stand in for the four select shapes the route issues: the bounded
  * subquery of run ids (select id ... limit n ... as alias), the count over
- * that subquery, and the history lookup for ran versions.
+ * that subquery, the page's sponsored gas, and the history lookup for ran versions.
  */
 function selectChain(fields: Record<string, unknown>) {
+  if ("gasCostWei" in fields) {
+    return {
+      from: () => ({
+        where: () => ({ groupBy: () => Promise.resolve(GAS_ROWS) }),
+      }),
+    };
+  }
   if ("total" in fields) {
     return {
       from: (source: { alias: string }) => {
@@ -268,6 +277,12 @@ describe("GET /api/workflows/[workflowId]/executions", () => {
         completedSteps: 2,
         ranVersion: 3,
       });
+      // Every run carries its ledger gas; null when it has none.
+      expect(body.executions.map((run) => run.gasCostWei)).toEqual([
+        "4200",
+        null,
+        null,
+      ]);
     });
 
     it("excludes the heavy columns at the query and over-fetches one row", async () => {

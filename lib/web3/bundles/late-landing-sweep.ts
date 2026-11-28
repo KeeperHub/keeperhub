@@ -24,13 +24,13 @@ import { logInfo, logWarn } from "@/lib/logging";
 import { getRpcProvider } from "@/lib/rpc/provider-factory";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { extraRpcHasTransaction } from "@/lib/web3/extra-broadcast";
+import { laggedMinedCount } from "@/lib/web3/nonce-use";
 import type { PublicCopyEnd } from "@/lib/workflow/executor/run-outcome-keys";
 import {
   confirmRow,
   findMinedHash,
   historyHashes,
   LATE_BUNDLE_CHECK_MS,
-  laggedMinedCount,
   livePublicCopy,
   livePublicCopySql,
   MAX_BUNDLE_WINDOW_MS,

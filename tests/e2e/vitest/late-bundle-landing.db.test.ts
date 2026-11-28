@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import postgres from "postgres";
 import {
   afterAll,
@@ -11,6 +11,10 @@ import {
   vi,
 } from "vitest";
 import type { WorkflowExecutionStatus } from "../../../lib/errors/execution-status";
+import {
+  stepOutcomeOf,
+  stepPassesOf,
+} from "../../../lib/workflow/executor/run-outcome-keys";
 
 vi.mock("server-only", () => ({}));
 // tests/setup.ts stubs @/lib/db; these tests must read Postgres.
@@ -349,11 +353,15 @@ function failoverAfterNonce(view: ChainView) {
 }
 
 /** A bundle the run recorded at `nonce`, then gave up on (not landed). */
+type BundleRunNode = NonNullable<
+  import("@/lib/db/schema-extensions").BundleRun["node"]
+>;
+
 async function droppedBundle(
   executionId: string,
   nonce: number,
   hashes: string[],
-  node?: { id: string; name: string }
+  node?: BundleRunNode
 ): Promise<void> {
   const manager = new nonces.NonceManager();
   const { session } = await manager.startSession(
@@ -406,7 +414,7 @@ async function logStep(
   outputRaw: object,
   extra: {
     nodeType?: string;
-    status?: "success" | "error";
+    status?: "success" | "error" | "running";
     output?: object;
   } = {}
 ) {
@@ -435,6 +443,30 @@ async function missedStep(
     name: "Write Contract",
   });
   await logStep(executionId, nodeId, NOT_INCLUDED);
+}
+
+/** Each log row's shown outcome in log order, as the Runs panel reads it: passes from all the run's rows. */
+async function labelsOf(executionId: string): Promise<(string | undefined)[]> {
+  const execution = await executionOf(executionId);
+  const rows = await db
+    .select()
+    .from(schema.workflowExecutionLogs)
+    .where(eq(schema.workflowExecutionLogs.executionId, executionId))
+    .orderBy(asc(schema.workflowExecutionLogs.startedAt));
+  const passesOf = stepPassesOf(rows);
+  return rows.map((row) =>
+    stepOutcomeOf(
+      {
+        nodeId: row.nodeId,
+        nodeType: row.nodeType,
+        status: row.status,
+        output: row.outputRaw,
+        iterationIndex: row.iterationIndex,
+        passes: passesOf(row),
+      },
+      execution
+    )
+  );
 }
 
 describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
@@ -1247,6 +1279,62 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       expect((await rowAt(7))?.bundleRuns.at(-1)?.missed).toBeUndefined();
     });
 
+    it("tells a loop-back pass only its own hashes at a nonce an earlier pass of the step missed", async () => {
+      const loopRun = await run("running");
+      await startedLongAgo(loopRun);
+      const manager = new nonces.NonceManager();
+      const signAt7 = async (signed: string, loopPass: number) => {
+        const { session } = await manager.startSession(
+          WALLET,
+          CHAIN_ID,
+          loopRun,
+          provider({ transactionCount: 7, latestBlock: 100 }) as never
+        );
+        const step = await manager.recordBundle(session, 7, {
+          hashes: [signed],
+          lastTargetBlock: 102,
+          workflowId: WORKFLOW_ID,
+          node: {
+            id: "write-1",
+            name: "Write Contract",
+            iterationIndex: 0,
+            ...(loopPass > 0 && { loopPass }),
+          },
+        });
+        if (loopPass === 0) {
+          await manager.markNonceDropped(session, 7, "not-picked");
+        }
+        await manager.endSession(session);
+        return step;
+      };
+      // Pass 0 misses at 7 (dropped); pass 1 signs at 7 again.
+      expect(await signAt7(hash("1"), 0)).toEqual([hash("1")]);
+      // Its re-check reads only these: pass 0's transaction is never taken for its landing.
+      expect(await signAt7(hash("2"), 1)).toEqual([hash("2")]);
+
+      // Pass 0's transaction mined at 7 is pass 0's landing, not pass 1's.
+      await setRow(7, { status: "confirmed", txHash: hash("1") });
+      const checkPass = (loopPass: number) =>
+        inFlight.bundleInFlight({
+          workflowId: WORKFLOW_ID,
+          chainId: CHAIN_ID,
+          walletAddress: WALLET,
+          step: {
+            executionId: loopRun,
+            nodeId: "write-1",
+            iterationIndex: 0,
+            ...(loopPass > 0 && { loopPass }),
+          },
+          readLatestBlock: async () => 500,
+        });
+      expect(await checkPass(1)).toEqual({ kind: "none" });
+      expect(await checkPass(0)).toEqual({
+        kind: "replay",
+        nonce: 7,
+        landedHash: hash("1"),
+      });
+    });
+
     it("signs again for a row proved replaced", async () => {
       const bundleRun = await run("running");
       await startedLongAgo(bundleRun);
@@ -1650,6 +1738,532 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       expect((await rowAt(7))?.status).toBe("confirmed");
       expect(await statusOf(bundleRun)).toBe("not_landed");
     });
+
+    it("never takes a later loop-back pass's on-time landing for an earlier pass's miss of the same step", async () => {
+      const loopRun = await run("not_landed");
+      // Highest nonce first. Pass 2 of the step landed on time at 8.
+      await droppedBundle(loopRun, 8, [hash("2")], {
+        id: "write-1",
+        name: "Write Contract",
+        loopPass: 2,
+      });
+      await setRow(8, {
+        status: "confirmed",
+        txHash: hash("2"),
+        confirmedAt: new Date(),
+      });
+      // Pass 1 missed (not-picked) at 7; its bundle is never mined.
+      await droppedBundle(loopRun, 7, [hash("1")], {
+        id: "write-1",
+        name: "Write Contract",
+        loopPass: 1,
+      });
+      await logStep(loopRun, "write-1", NOT_INCLUDED);
+      await logStep(loopRun, "write-1", {
+        route: "bundle",
+        included: true,
+        transactionHash: hash("2"),
+      });
+
+      sweepChain.view = {
+        transactionCount: 9,
+        latestBlock: 600,
+        mined: { [hash("2")]: 1 },
+      };
+      expect((await sweep()).runsChecked).toBe(1);
+
+      // The log row cannot tell the passes apart: the run keeps its not landed outcome.
+      const execution = await executionOf(loopRun);
+      expect(execution?.status).toBe("not_landed");
+      expect(execution?.transactionHashes ?? []).toEqual([]);
+    });
+
+    /**
+     * One loop-back pass of write-1 at `nonce`: on time (confirmed, logged with its hash, `loggedHash`
+     * if given), reverted on time (confirmed, a failed row with its mined hash), missed (dropped, logged
+     * not included), failed with a hash never mined (dropped, a failed row with that hash), or dropped
+     * and logged as a success row with `included` false or as a failed sponsored row with `included` true.
+     */
+    async function passAt(
+      executionId: string,
+      nonce: number,
+      loopPass: number,
+      signed: string,
+      end:
+        | "on-time"
+        | "reverted-on-time"
+        | "missed"
+        | "failed-unmined"
+        | "logged-not-included"
+        | "sponsored-revert",
+      loggedHash = signed
+    ): Promise<string[]> {
+      const manager = new nonces.NonceManager();
+      const { session } = await manager.startSession(
+        WALLET,
+        CHAIN_ID,
+        executionId,
+        provider({ transactionCount: nonce, latestBlock: 100 }) as never
+      );
+      const stepHashes = await manager.recordBundle(session, nonce, {
+        hashes: [signed],
+        lastTargetBlock: 102,
+        node: {
+          id: "write-1",
+          name: "Write Contract",
+          ...(loopPass > 0 && { loopPass }),
+        },
+      });
+      if (end === "on-time" || end === "reverted-on-time") {
+        await manager.confirmNonce(session, nonce, signed);
+      } else {
+        await manager.markNonceDropped(session, nonce, "not-picked");
+      }
+      await manager.endSession(session);
+      if (end === "missed") {
+        await logStep(executionId, "write-1", NOT_INCLUDED);
+      } else {
+        const failed = end !== "on-time" && end !== "logged-not-included";
+        await logStep(
+          executionId,
+          "write-1",
+          {
+            ...(failed && { success: false, error: "failed" }),
+            route: end === "sponsored-revert" ? "sponsored" : "bundle",
+            included: end !== "failed-unmined" && end !== "logged-not-included",
+            transactionHash: loggedHash,
+          },
+          { status: failed ? "error" : "success" }
+        );
+      }
+      return stepHashes;
+    }
+
+    it("a loop sending every pass: passes 1 and 2 on time, pass 3 missed and mined late settles the run with pass 3's hash and fee", async () => {
+      const loopRun = await run("not_landed");
+      await passAt(loopRun, 5, 1, hash("1"), "on-time");
+      await passAt(loopRun, 6, 2, hash("2"), "on-time");
+      await passAt(loopRun, 7, 3, hash("3"), "missed");
+
+      sweepChain.view = {
+        transactionCount: 8,
+        latestBlock: 600,
+        mined: { [hash("1")]: 1, [hash("2")]: 1, [hash("3")]: 1 },
+      };
+      await sweep();
+
+      expect((await rowAt(7))?.status).toBe("confirmed");
+      const execution = await executionOf(loopRun);
+      expect(execution?.status).toBe("success");
+      expect(execution?.transactionHashes).toEqual([
+        expect.objectContaining({
+          hash: hash("3"),
+          nodeId: "write-1",
+          missedPass: true,
+          receiptStatus: "success",
+        }),
+      ]);
+      expect(execution?.gasUsedWei).toBe(String(FEE_WEI));
+      expect(await labelsOf(loopRun)).toEqual([
+        undefined,
+        undefined,
+        "landed-late",
+      ]);
+    });
+
+    it("one missed pass among several mined late while another step still misses: Not landed, the missed row Landed late", async () => {
+      const loopRun = await run("not_landed");
+      // Highest nonce first: write-b never lands, write-1's pass 2 is mined late.
+      await missedStep(loopRun, 8, [hash("b")], "write-b");
+      await passAt(loopRun, 7, 2, hash("2"), "missed");
+      await passAt(loopRun, 6, 1, hash("1"), "on-time");
+
+      sweepChain.view = {
+        transactionCount: 9,
+        latestBlock: 600,
+        mined: { [hash("1")]: 1, [hash("2")]: 1 },
+      };
+      await sweep();
+
+      const execution = await executionOf(loopRun);
+      expect(execution?.status).toBe("not_landed");
+      expect(execution?.transactionHashes).toEqual([
+        expect.objectContaining({
+          hash: hash("2"),
+          nodeId: "write-1",
+          missedPass: true,
+          receiptStatus: "success",
+        }),
+      ]);
+      expect(execution?.transactionHashes[0]).not.toHaveProperty("loopPass");
+      // write-b, write-1 pass 2 (missed, landed late), write-1 pass 1 (on time).
+      expect(await labelsOf(loopRun)).toEqual([
+        "not-included",
+        "landed-late",
+        undefined,
+      ]);
+    });
+
+    it("a crash replay that wrote two rows for one pass (the crashed one left running): the late revert still labels the missed row", async () => {
+      const loopRun = await run("not_landed");
+      // Pass 2's crashed attempt left its row running; the replay logged the miss.
+      await logStep(loopRun, "write-1", {}, { status: "running" });
+      await passAt(loopRun, 7, 2, hash("2"), "missed");
+      await passAt(loopRun, 6, 1, hash("1"), "on-time");
+
+      sweepChain.view = {
+        transactionCount: 8,
+        latestBlock: 600,
+        mined: { [hash("1")]: 1, [hash("2")]: 0 },
+      };
+      await sweep();
+
+      const execution = await executionOf(loopRun);
+      expect(execution?.status).toBe("error");
+      expect(execution?.transactionHashes).toEqual([
+        expect.objectContaining({
+          hash: hash("2"),
+          missedPass: true,
+          receiptStatus: "reverted",
+        }),
+      ]);
+      expect(await labelsOf(loopRun)).toEqual([
+        undefined,
+        "landed-late-reverted",
+        undefined,
+      ]);
+    });
+
+    it("two passes missed, one mined late: the run stays not landed with that hash and fee, and no step row is relabelled", async () => {
+      const loopRun = await run("not_landed");
+      // Highest nonce first.
+      await passAt(loopRun, 8, 2, hash("2"), "missed");
+      await passAt(loopRun, 7, 1, hash("1"), "missed");
+
+      sweepChain.view = {
+        transactionCount: 8,
+        latestBlock: 600,
+        mined: { [hash("1")]: 1 },
+      };
+      await sweep();
+
+      expect((await rowAt(7))?.status).toBe("confirmed");
+      const execution = await executionOf(loopRun);
+      expect(execution?.status).toBe("not_landed");
+      expect(execution?.transactionHashes).toEqual([
+        expect.objectContaining({
+          hash: hash("1"),
+          nodeId: "write-1",
+          loopPass: 1,
+          receiptStatus: "success",
+        }),
+      ]);
+      expect(execution?.gasUsedWei).toBe(String(FEE_WEI));
+      expect(execution?.transactionHashes[0]).not.toHaveProperty("missedPass");
+      expect(await labelsOf(loopRun)).toEqual(["not-included", "not-included"]);
+      // Which of the two miss rows it is, is unknown: both still show Not included.
+      expect(
+        stepOutcomeOf(
+          {
+            nodeId: "write-1",
+            nodeType: "web3/write-contract",
+            status: "success",
+            output: NOT_INCLUDED,
+          },
+          execution
+        )
+      ).toBe("not-included");
+    });
+
+    it("pass 1 missed at nonce 7 and pass 2 signed again at 7 and landed on time: the run stays not landed, no hash", async () => {
+      const loopRun = await run("not_landed");
+      await passAt(loopRun, 7, 1, hash("1"), "missed");
+      await passAt(loopRun, 7, 2, hash("2"), "on-time");
+      const row = await rowAt(7);
+      expect(row?.status).toBe("confirmed");
+      expect(row?.bundleRuns.map((entry) => entry.node?.loopPass)).toEqual([
+        1, 2,
+      ]);
+
+      sweepChain.view = {
+        transactionCount: 8,
+        latestBlock: 600,
+        mined: { [hash("2")]: 1 },
+      };
+      await sweep();
+
+      const execution = await executionOf(loopRun);
+      expect(execution?.status).toBe("not_landed");
+      expect(execution?.transactionHashes ?? []).toEqual([]);
+      expect(execution?.gasUsedWei ?? null).toBeNull();
+    });
+
+    it("a late revert of a step's one missed pass ends the run Error with that hash, though another pass landed on time", async () => {
+      const loopRun = await run("not_landed");
+      await passAt(loopRun, 6, 1, hash("1"), "on-time");
+      await passAt(loopRun, 7, 2, hash("2"), "missed");
+
+      sweepChain.view = {
+        transactionCount: 8,
+        latestBlock: 600,
+        mined: { [hash("1")]: 1, [hash("2")]: 0 },
+      };
+      await sweep();
+
+      const execution = await executionOf(loopRun);
+      expect(execution?.status).toBe("error");
+      expect(execution?.transactionHashes).toEqual([
+        expect.objectContaining({
+          hash: hash("2"),
+          nodeId: "write-1",
+          missedPass: true,
+          receiptStatus: "reverted",
+        }),
+      ]);
+      expect(execution?.gasUsedWei).toBe(String(FEE_WEI));
+      // Pass 1 (on time), then pass 2: its row shows the late revert.
+      expect(await labelsOf(loopRun)).toEqual([
+        undefined,
+        "landed-late-reverted",
+      ]);
+    });
+
+    it("a late revert of a step that missed on two passes ends the run Error with that hash and fee; the step row is not relabelled", async () => {
+      const loopRun = await run("not_landed");
+      await passAt(loopRun, 8, 2, hash("2"), "missed");
+      await passAt(loopRun, 7, 1, hash("1"), "missed");
+
+      sweepChain.view = {
+        transactionCount: 8,
+        latestBlock: 600,
+        mined: { [hash("1")]: 0 },
+      };
+      await sweep();
+
+      const execution = await executionOf(loopRun);
+      expect(execution?.status).toBe("error");
+      expect(execution?.error).toContain(hash("1"));
+      expect(execution?.transactionHashes).toEqual([
+        expect.objectContaining({
+          hash: hash("1"),
+          loopPass: 1,
+          receiptStatus: "reverted",
+        }),
+      ]);
+      expect(execution?.gasUsedWei).toBe(String(FEE_WEI));
+      expect(
+        stepOutcomeOf(
+          {
+            nodeId: "write-1",
+            nodeType: "web3/write-contract",
+            status: "success",
+            output: NOT_INCLUDED,
+          },
+          execution
+        )
+      ).toBe("not-included");
+    });
+
+    it("an on-time reverted pass counts as landed on time: one missed pass that lands late settles the run", async () => {
+      const loopRun = await run("not_landed");
+      // Pass 1's step continues on failure, so its revert did not end the run.
+      await passAt(loopRun, 8, 2, hash("2"), "missed");
+      await passAt(loopRun, 7, 1, hash("1"), "reverted-on-time");
+
+      sweepChain.view = {
+        transactionCount: 9,
+        latestBlock: 600,
+        mined: { [hash("1")]: 0, [hash("2")]: 1 },
+      };
+      await sweep();
+
+      const execution = await executionOf(loopRun);
+      expect(execution?.status).toBe("success");
+      expect(execution?.transactionHashes).toEqual([
+        expect.objectContaining({ hash: hash("2"), receiptStatus: "success" }),
+      ]);
+      expect(execution?.transactionHashes[0]).not.toHaveProperty("loopPass");
+      expect(execution?.gasUsedWei).toBe(String(FEE_WEI));
+    });
+
+    it("an on-time reverted pass whose log hash is in upper case still counts as on time: the run settles Success", async () => {
+      const loopRun = await run("not_landed");
+      await passAt(loopRun, 8, 2, hash("b"), "missed");
+      await passAt(
+        loopRun,
+        7,
+        1,
+        hash("a"),
+        "reverted-on-time",
+        `0x${"A".repeat(64)}`
+      );
+
+      sweepChain.view = {
+        transactionCount: 9,
+        latestBlock: 600,
+        mined: { [hash("a")]: 0, [hash("b")]: 1 },
+      };
+      await sweep();
+
+      const execution = await executionOf(loopRun);
+      expect(execution?.status).toBe("success");
+      expect(execution?.transactionHashes.map((entry) => entry.hash)).toEqual([
+        hash("b"),
+      ]);
+    });
+
+    it.each([
+      ["a success row with included false", "logged-not-included"],
+      ["a failed sponsored row with included true", "sponsored-revert"],
+    ] as const)(
+      "%s and a hash never mined is no on-time landing: with one missed pass mined late the run stays not landed",
+      async (_name, end) => {
+        const loopRun = await run("not_landed");
+        await passAt(loopRun, 8, 2, hash("2"), "missed");
+        await passAt(loopRun, 7, 1, hash("1"), end);
+
+        sweepChain.view = {
+          transactionCount: 9,
+          latestBlock: 600,
+          mined: { [hash("2")]: 1 },
+        };
+        await sweep();
+
+        const execution = await executionOf(loopRun);
+        expect(execution?.status).toBe("not_landed");
+        expect(execution?.transactionHashes).toEqual([
+          expect.objectContaining({ hash: hash("2"), loopPass: 2 }),
+        ]);
+      }
+    );
+
+    it("pass 1 on time, passes 2 and 3 missed, pass 2 mined late: only pass 2's hash and one fee", async () => {
+      const loopRun = await run("not_landed");
+      // Highest nonce first.
+      await passAt(loopRun, 8, 3, hash("3"), "missed");
+      await passAt(loopRun, 7, 2, hash("2"), "missed");
+      await passAt(loopRun, 6, 1, hash("1"), "on-time");
+
+      sweepChain.view = {
+        transactionCount: 9,
+        latestBlock: 600,
+        mined: { [hash("1")]: 1, [hash("2")]: 1 },
+      };
+      await sweep();
+
+      expect((await rowAt(7))?.status).toBe("confirmed");
+      // Pass 3's own bundle was not mined: its row stays dropped, never confirmed.
+      expect((await rowAt(8))?.status).toBe("dropped");
+      const execution = await executionOf(loopRun);
+      expect(execution?.status).toBe("not_landed");
+      expect(execution?.transactionHashes).toEqual([
+        expect.objectContaining({
+          hash: hash("2"),
+          nodeId: "write-1",
+          loopPass: 2,
+          receiptStatus: "success",
+        }),
+      ]);
+      expect(execution?.gasUsedWei).toBe(String(FEE_WEI));
+    });
+
+    it("a pass that failed with a hash never mined is unlanded: with one missed pass landing late the run stays not landed", async () => {
+      const loopRun = await run("not_landed");
+      await passAt(loopRun, 8, 2, hash("2"), "missed");
+      await passAt(loopRun, 7, 1, hash("1"), "failed-unmined");
+
+      sweepChain.view = {
+        transactionCount: 9,
+        latestBlock: 600,
+        mined: { [hash("2")]: 1 },
+      };
+      await sweep();
+
+      const execution = await executionOf(loopRun);
+      expect(execution?.status).toBe("not_landed");
+      expect(execution?.transactionHashes.map((entry) => entry.hash)).toEqual([
+        hash("2"),
+      ]);
+    });
+
+    it("two miss rows alone keep the run not landed: pass 1's entry pruned, pass 2 mined late is listed with its fee", async () => {
+      const loopRun = await run("not_landed");
+      await passAt(loopRun, 8, 2, hash("2"), "missed");
+      await passAt(loopRun, 7, 1, hash("1"), "missed");
+      // Only pass 2's entry is left, so just the log's two miss rows make it ambiguous.
+      await setRow(7, { bundleRuns: [] });
+
+      sweepChain.view = {
+        transactionCount: 9,
+        latestBlock: 600,
+        mined: { [hash("2")]: 1 },
+      };
+      await sweep();
+
+      const execution = await executionOf(loopRun);
+      expect(execution?.status).toBe("not_landed");
+      expect(execution?.transactionHashes).toEqual([
+        expect.objectContaining({ hash: hash("2"), loopPass: 2 }),
+      ]);
+      expect(execution?.gasUsedWei).toBe(String(FEE_WEI));
+    });
+
+    it("matches an on-time pass whose log hash is in mixed case", async () => {
+      const loopRun = await run("not_landed");
+      await passAt(loopRun, 8, 2, hash("b"), "missed");
+      await passAt(loopRun, 7, 1, hash("a"), "on-time", `0x${"A".repeat(64)}`);
+
+      sweepChain.view = {
+        transactionCount: 9,
+        latestBlock: 600,
+        mined: { [hash("a")]: 1, [hash("b")]: 1 },
+      };
+      await sweep();
+
+      const execution = await executionOf(loopRun);
+      expect(execution?.status).toBe("success");
+      expect(execution?.transactionHashes.map((entry) => entry.hash)).toEqual([
+        hash("b"),
+      ]);
+    });
+
+    it.each([{ listed: false }, { listed: true }])(
+      "fails closed when the missed pass's entry was pruned and another pass landed on time (its hash listed: $listed)",
+      async ({ listed }) => {
+        const loopRun = await run("not_landed");
+        await passAt(loopRun, 8, 2, hash("2"), "on-time");
+        await passAt(loopRun, 7, 1, hash("1"), "missed");
+        // Later reuse pruned pass 1's entry out of the row at 7.
+        await setRow(7, { bundleRuns: [] });
+        if (listed) {
+          await setRun(loopRun, {
+            transactionHashes: [
+              {
+                hash: hash("2"),
+                nodeId: "write-1",
+                nodeName: "Write Contract",
+                chainId: CHAIN_ID,
+                verified: true,
+                receiptStatus: "success",
+              },
+            ],
+          });
+        }
+
+        sweepChain.view = {
+          transactionCount: 9,
+          latestBlock: 600,
+          mined: { [hash("2")]: 1 },
+        };
+        await sweep();
+
+        const execution = await executionOf(loopRun);
+        expect(execution?.status).toBe("not_landed");
+        expect(execution?.transactionHashes.map((entry) => entry.hash)).toEqual(
+          listed ? [hash("2")] : []
+        );
+      }
+    );
 
     it("appends only the late hash and its fee next to one that landed on time", async () => {
       const bundleRun = await run("not_landed");
@@ -2065,10 +2679,36 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
     const usedToday = (): Promise<bigint> =>
       onBackdatedDay(() => ledger.sumOrgValueTodayWei(db, ORG_ID));
 
+    // A bundle step's reservation ref, as Write Contract sets it.
+    const stepRef = (
+      executionId: string,
+      iterationIndex?: number,
+      loopPass?: number
+    ): string =>
+      ledger.bundleStepRef({
+        executionId,
+        nodeId: "write-1",
+        ...(iterationIndex !== undefined && { iterationIndex }),
+        ...(loopPass !== undefined && { loopPass }),
+      });
+
     const reserve = (valueWei: string) =>
       onBackdatedDay(() =>
         ledger.reserveOrgValue({ organizationId: ORG_ID, valueWei })
       );
+
+    type Lease = import("@/lib/execute/value-ledger").ValueLease;
+    const keyAt = (nonce = 7) => ({
+      chainId: CHAIN_ID,
+      walletAddress: WALLET,
+      nonce,
+    });
+
+    /** The reservation a run's lease records at `nonce`, as the bundle send asks for it. */
+    async function idAt(lease?: Lease, nonce = 7): Promise<string | undefined> {
+      const at = await lease?.at(keyAt(nonce));
+      return at?.allowed ? at.reservationId : undefined;
+    }
 
     async function statusOfReservation(id: string): Promise<string> {
       const [row] = await db
@@ -2086,6 +2726,8 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
         nonce?: number;
         hashes?: string[];
         missed?: "not-picked" | "no-builder-accepted";
+        iterationIndex?: number;
+        loopPass?: number;
       } = {}
     ): Promise<void> {
       const nonce = options.nonce ?? 7;
@@ -2099,7 +2741,14 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       await manager.recordBundle(session, nonce, {
         hashes: options.hashes ?? [hash("1")],
         lastTargetBlock: 102,
-        node: { id: "write-1", name: "Write Contract" },
+        node: {
+          id: "write-1",
+          name: "Write Contract",
+          ...(options.iterationIndex !== undefined && {
+            iterationIndex: options.iterationIndex,
+          }),
+          ...(options.loopPass !== undefined && { loopPass: options.loopPass }),
+        },
         ...(options.reservationId && {
           valueReservationId: options.reservationId,
         }),
@@ -2115,7 +2764,13 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
     /** A bundle step whose miss is decided, as Write Contract ends it. */
     async function missAtCap(
       executionId: string,
-      options: { valueWei?: string; nonce?: number; hashes?: string[] } = {}
+      options: {
+        valueWei?: string;
+        nonce?: number;
+        hashes?: string[];
+        iterationIndex?: number;
+        loopPass?: number;
+      } = {}
     ): Promise<string> {
       let reservationId: string | undefined;
       const { bundleReservationEnd } = await import(
@@ -2125,9 +2780,10 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
         {
           organizationId: ORG_ID,
           valueWei: options.valueWei ?? CAP_WEI,
-          ref: executionId,
+          ref: stepRef(executionId, options.iterationIndex, options.loopPass),
         },
-        async (id) => {
+        async (lease) => {
+          const id = await idAt(lease, options.nonce);
           reservationId = id;
           await recordMiss(executionId, { ...options, reservationId: id });
           return { success: true, ...NOT_INCLUDED, included: false };
@@ -2190,7 +2846,7 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       const reserved = await ledger.reserveOrgValue({
         organizationId: ORG_ID,
         valueWei: CAP_WEI,
-        ref: bundleRun,
+        ref: stepRef(bundleRun),
       });
       if (!reserved.allowed) {
         throw new Error("expected a reservation");
@@ -2221,7 +2877,7 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       const first = await ledger.reserveOrgValue({
         organizationId: ORG_ID,
         valueWei: "400",
-        ref: bundleRun,
+        ref: stepRef(bundleRun),
       });
       if (!first.allowed) {
         throw new Error("expected a reservation");
@@ -2234,8 +2890,9 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       );
       let replayId: string | undefined;
       await ledger.withValueCap(
-        { organizationId: ORG_ID, valueWei: "400", ref: bundleRun },
-        async (id) => {
+        { organizationId: ORG_ID, valueWei: "400", ref: stepRef(bundleRun) },
+        async (lease) => {
+          const id = await idAt(lease);
           replayId = id;
           const found = await inFlight.bundleInFlight({
             workflowId: WORKFLOW_ID,
@@ -2279,8 +2936,9 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       );
       let reservationId: string | undefined;
       await ledger.withValueCap(
-        { organizationId: ORG_ID, valueWei: CAP_WEI, ref: bundleRun },
-        async (id) => {
+        { organizationId: ORG_ID, valueWei: CAP_WEI, ref: stepRef(bundleRun) },
+        async (lease) => {
+          const id = await idAt(lease);
           reservationId = id;
           await recordMiss(bundleRun, {
             reservationId: id,
@@ -2350,8 +3008,9 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       await missAtCap(await run("not_landed"), { valueWei: "600" });
       const retryRun = await run("running");
       await ledger.withValueCap(
-        { organizationId: ORG_ID, valueWei: "300", ref: retryRun },
-        async (id) => {
+        { organizationId: ORG_ID, valueWei: "300", ref: stepRef(retryRun) },
+        async (lease) => {
+          const id = await idAt(lease);
           const manager = new nonces.NonceManager();
           const { session } = await manager.startSession(
             WALLET,
@@ -2372,6 +3031,930 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       );
       await backdateAll();
       expect(await usedToday()).toBe(BigInt(300));
+    });
+
+    it("matches a landing to its own step: a For Each iteration that lands at a nonce another iteration missed counts alone", async () => {
+      const loopRun = await run("running");
+      // Iteration 0 sends 600 and is decided not-picked: its nonce is dropped, its value held.
+      await missAtCap(loopRun, {
+        valueWei: "600",
+        hashes: [hash("1")],
+        iterationIndex: 0,
+      });
+      // Iteration 1 of the same run reuses that nonce, sends 300 and lands.
+      await ledger.withValueCap(
+        { organizationId: ORG_ID, valueWei: "300", ref: stepRef(loopRun, 1) },
+        async (lease) => {
+          const id = await idAt(lease);
+          const manager = new nonces.NonceManager();
+          const { session } = await manager.startSession(
+            WALLET,
+            CHAIN_ID,
+            loopRun,
+            provider({ transactionCount: 7, latestBlock: 100 }) as never
+          );
+          await manager.recordBundle(session, 7, {
+            hashes: [hash("2")],
+            lastTargetBlock: 102,
+            node: { id: "write-1", name: "Write Contract", iterationIndex: 1 },
+            ...(id && { valueReservationId: id }),
+          });
+          await manager.confirmNonce(session, 7, hash("2"));
+          await manager.endSession(session);
+          return { success: true, route: "bundle", included: true };
+        }
+      );
+      await backdateAll();
+      expect(await usedToday()).toBe(BigInt(300));
+
+      // A refusal names only value that may still land: another run's miss at nonce 8.
+      await missAtCap(await run("not_landed"), {
+        valueWei: "100",
+        nonce: 8,
+        hashes: [hash("3")],
+      });
+      expect(await usedToday()).toBe(BigInt(400));
+      expect((await reserve("600")).allowed).toBe(true);
+      const refused = await reserve("1");
+      const reason = refused.allowed ? "" : refused.reason;
+      expect(reason).toMatch(/^Daily spending cap exceeded: /);
+      expect(reason).toContain("0.0000000000000001 ");
+      expect(reason).not.toContain("0.0000000000000006");
+    });
+
+    it("a crash replay reuses its step's linked reservation: never refused by its own value, and the replay still runs", async () => {
+      const bundleRun = await run("running");
+      const reserved = await ledger.reserveOrgValue({
+        organizationId: ORG_ID,
+        valueWei: "600",
+        ref: stepRef(bundleRun),
+      });
+      if (!reserved.allowed) {
+        throw new Error("expected a reservation");
+      }
+      // The bundle is recorded (and linked), then the pod dies: nothing ends the reservation.
+      const manager = new nonces.NonceManager();
+      const { session } = await manager.startSession(
+        WALLET,
+        CHAIN_ID,
+        bundleRun,
+        provider({ transactionCount: 7, latestBlock: 100 }) as never
+      );
+      await manager.recordBundle(session, 7, {
+        hashes: [hash("1")],
+        lastTargetBlock: 102,
+        node: { id: "write-1", name: "Write Contract" },
+        valueReservationId: reserved.reservationId,
+      });
+      await manager.endSession(session);
+
+      // The retry goes through the cap again, as Write Contract does (cap 1000).
+      let replayedWith: string | undefined;
+      const result = await ledger.withStepValueCap(
+        {
+          organizationId: ORG_ID,
+          stepFunction: "writeContractStep",
+          config: { ethValue: "0.0000000000000006" },
+          executionId: bundleRun,
+          bundleStep: { nodeId: "write-1" },
+        },
+        async (lease) => {
+          replayedWith = await idAt(lease);
+          const found = await inFlight.bundleInFlight({
+            workflowId: WORKFLOW_ID,
+            chainId: CHAIN_ID,
+            walletAddress: WALLET,
+            step: { executionId: bundleRun, nodeId: "write-1" },
+            readLatestBlock: async () => 100,
+          });
+          return { success: found.kind === "replay" };
+        }
+      );
+
+      expect(result).toEqual({ success: true });
+      expect(replayedWith).toBe(reserved.reservationId);
+      const rows = await db
+        .select()
+        .from(ext.orgValueReservations)
+        .where(eq(ext.orgValueReservations.organizationId, ORG_ID));
+      expect(rows).toHaveLength(1);
+      expect(await usedToday()).toBe(BigInt(600));
+    });
+
+    describe("loop-back passes of one step", () => {
+      const ETH_400 = "0.0000000000000004";
+      const ETH_600 = "0.0000000000000006";
+      const stepAt = (executionId: string, loopPass: number) => ({
+        executionId,
+        nodeId: "write-1",
+        ...(loopPass > 0 && { loopPass }),
+      });
+      const checkPass = (executionId: string, loopPass: number) =>
+        inFlight.bundleInFlight({
+          workflowId: WORKFLOW_ID,
+          chainId: CHAIN_ID,
+          walletAddress: WALLET,
+          step: stepAt(executionId, loopPass),
+          readLatestBlock: async () => 100,
+        });
+      // The pass's step through the cap, as Write Contract keys it.
+      const passThroughCap = (
+        executionId: string,
+        loopPass: number,
+        valueEth: string,
+        run: (
+          lease?: Lease
+        ) => Promise<{ success: boolean } & Record<string, unknown>>
+      ) =>
+        onBackdatedDay(async () => {
+          const { bundleReservationEnd } = await import(
+            "@/lib/workflow/executor/run-outcome-keys"
+          );
+          return await ledger.withStepValueCap(
+            {
+              organizationId: ORG_ID,
+              stepFunction: "writeContractStep",
+              config: { ethValue: valueEth },
+              executionId,
+              bundleStep: {
+                nodeId: "write-1",
+                ...(loopPass > 0 && { loopPass }),
+              },
+            },
+            run,
+            bundleReservationEnd
+          );
+        });
+
+      /** The pass signs at `nonce` and lands there, unless it already sent (then it replays). */
+      const landPass = (
+        executionId: string,
+        loopPass: number,
+        nonce: number,
+        valueEth: string
+      ) =>
+        passThroughCap(executionId, loopPass, valueEth, async (lease) => {
+          const found = await checkPass(executionId, loopPass);
+          if (found.kind !== "none") {
+            return { success: true, replayed: found };
+          }
+          const id = await idAt(lease, nonce);
+          const manager = new nonces.NonceManager();
+          const { session } = await manager.startSession(
+            WALLET,
+            CHAIN_ID,
+            executionId,
+            provider({ transactionCount: nonce, latestBlock: 100 }) as never
+          );
+          await manager.recordBundle(session, nonce, {
+            hashes: [hash(String(loopPass))],
+            lastTargetBlock: 102,
+            node: {
+              id: "write-1",
+              name: "Write Contract",
+              ...(loopPass > 0 && { loopPass }),
+            },
+            ...(id && { valueReservationId: id }),
+          });
+          await manager.confirmNonce(session, nonce, hash(String(loopPass)));
+          await manager.endSession(session);
+          return { success: true, route: "bundle", included: true };
+        });
+
+      const ETH_300 = "0.0000000000000003";
+      /** A step (node, pass) sends at nonce 7 through the cap, then misses (not-picked, held) or lands there. */
+      const sendAt7 = (
+        executionId: string,
+        step: { nodeId: string; loopPass: number },
+        valueEth: string,
+        signed: string,
+        end: "missed" | "landed"
+      ) =>
+        onBackdatedDay(async () => {
+          const { bundleReservationEnd } = await import(
+            "@/lib/workflow/executor/run-outcome-keys"
+          );
+          return await ledger.withStepValueCap(
+            {
+              organizationId: ORG_ID,
+              stepFunction: "writeContractStep",
+              config: { ethValue: valueEth },
+              executionId,
+              bundleStep: {
+                nodeId: step.nodeId,
+                ...(step.loopPass > 0 && { loopPass: step.loopPass }),
+              },
+            },
+            async (lease) => {
+              const id = await idAt(lease, 7);
+              const manager = new nonces.NonceManager();
+              const { session } = await manager.startSession(
+                WALLET,
+                CHAIN_ID,
+                executionId,
+                provider({ transactionCount: 7, latestBlock: 100 }) as never
+              );
+              await manager.recordBundle(session, 7, {
+                hashes: [signed],
+                lastTargetBlock: 102,
+                node: {
+                  id: step.nodeId,
+                  name: "Write Contract",
+                  ...(step.loopPass > 0 && { loopPass: step.loopPass }),
+                },
+                ...(id && { valueReservationId: id }),
+              });
+              if (end === "missed") {
+                await manager.markNonceDropped(session, 7, "not-picked");
+              } else {
+                await manager.confirmNonce(session, 7, signed);
+              }
+              await manager.endSession(session);
+              return end === "missed"
+                ? { success: true, ...NOT_INCLUDED, included: false }
+                : { success: true, route: "bundle", included: true };
+            },
+            bundleReservationEnd
+          );
+        });
+
+      it("pass 1 sends 600 and is not picked at nonce 7 (held), pass 2 sends 300 at 7 and lands: the day's total is 300", async () => {
+        const loopRun = await run("running");
+        await sendAt7(
+          loopRun,
+          { nodeId: "write-1", loopPass: 1 },
+          ETH_600,
+          hash("1"),
+          "missed"
+        );
+        await backdateAll();
+        expect(await usedToday()).toBe(BigInt(600));
+        await sendAt7(
+          loopRun,
+          { nodeId: "write-1", loopPass: 2 },
+          ETH_300,
+          hash("2"),
+          "landed"
+        );
+        await backdateAll();
+        expect(await usedToday()).toBe(BigInt(300));
+      });
+
+      it.each([
+        {
+          missed: "write-1",
+          missedPass: 2,
+          landed: "write-1:2",
+          landedPass: 0,
+        },
+        {
+          missed: "write-1:2",
+          missedPass: 0,
+          landed: "write-1",
+          landedPass: 2,
+        },
+      ])(
+        "node $missed on pass $missedPass and node $landed on pass $landedPass are two steps: only the landed one counts",
+        async ({ missed, missedPass, landed, landedPass }) => {
+          expect(
+            ledger.bundleStepRef({
+              executionId: "e",
+              nodeId: missed,
+              loopPass: missedPass,
+            })
+          ).not.toBe(
+            ledger.bundleStepRef({
+              executionId: "e",
+              nodeId: landed,
+              loopPass: landedPass,
+            })
+          );
+          const loopRun = await run("running");
+          await sendAt7(
+            loopRun,
+            { nodeId: missed, loopPass: missedPass },
+            ETH_600,
+            hash("1"),
+            "missed"
+          );
+          await backdateAll();
+          await sendAt7(
+            loopRun,
+            { nodeId: landed, loopPass: landedPass },
+            ETH_300,
+            hash("2"),
+            "landed"
+          );
+          await backdateAll();
+          expect(await usedToday()).toBe(BigInt(300));
+        }
+      );
+
+      it("a second pass at another nonce is a second send: not pass 1's replay, and both count", async () => {
+        const loopRun = await run("running");
+        expect(await landPass(loopRun, 1, 7, ETH_400)).toMatchObject({
+          included: true,
+        });
+        // Pass 2 sends its own bundle: it never reads pass 1's landing as its own.
+        expect(await landPass(loopRun, 2, 8, ETH_400)).toMatchObject({
+          included: true,
+        });
+        await backdateAll();
+        expect(await usedToday()).toBe(BigInt(800));
+        // Each pass still finds its own send.
+        expect(await checkPass(loopRun, 1)).toEqual({
+          kind: "replay",
+          nonce: 7,
+          landedHash: hash("1"),
+        });
+        expect(await checkPass(loopRun, 2)).toEqual({
+          kind: "replay",
+          nonce: 8,
+          landedHash: hash("2"),
+        });
+      });
+
+      it("a second pass that does not fit under the cap is refused before it sends", async () => {
+        const loopRun = await run("running");
+        await landPass(loopRun, 1, 7, ETH_600);
+        let ran = false;
+        const result = await passThroughCap(loopRun, 2, ETH_600, async () => {
+          ran = true;
+          return { success: true };
+        });
+        expect(ran).toBe(false);
+        expect(result).toMatchObject({
+          success: false,
+          error: expect.stringMatching(/^Daily spending cap exceeded/),
+        });
+        await backdateAll();
+        expect(await usedToday()).toBe(BigInt(600));
+      });
+
+      it("a crash replay within one pass reuses that pass's reservation and replays its bundle", async () => {
+        const loopRun = await run("running");
+        const reserved = await ledger.reserveOrgValue({
+          organizationId: ORG_ID,
+          valueWei: "600",
+          ref: stepRef(loopRun, undefined, 2),
+        });
+        if (!reserved.allowed) {
+          throw new Error("expected a reservation");
+        }
+        const manager = new nonces.NonceManager();
+        const { session } = await manager.startSession(
+          WALLET,
+          CHAIN_ID,
+          loopRun,
+          provider({ transactionCount: 7, latestBlock: 100 }) as never
+        );
+        await manager.recordBundle(session, 7, {
+          hashes: [hash("1")],
+          lastTargetBlock: 102,
+          node: { id: "write-1", name: "Write Contract", loopPass: 2 },
+          valueReservationId: reserved.reservationId,
+        });
+        await manager.endSession(session);
+
+        let replayedWith: string | undefined;
+        let found: Awaited<ReturnType<typeof checkPass>> | undefined;
+        const result = await ledger.withStepValueCap(
+          {
+            organizationId: ORG_ID,
+            stepFunction: "writeContractStep",
+            config: { ethValue: ETH_600 },
+            executionId: loopRun,
+            bundleStep: { nodeId: "write-1", loopPass: 2 },
+          },
+          async (lease) => {
+            replayedWith = await idAt(lease);
+            found = await checkPass(loopRun, 2);
+            return { success: found.kind === "replay" };
+          }
+        );
+        expect(result).toEqual({ success: true });
+        expect(replayedWith).toBe(reserved.reservationId);
+        expect(found).toEqual({ kind: "replay", nonce: 7 });
+        // Another pass (and the step's pass 0) is not this send.
+        expect(await checkPass(loopRun, 3)).toEqual({ kind: "none" });
+        expect(await checkPass(loopRun, 0)).toEqual({ kind: "none" });
+        expect(await usedToday()).toBe(BigInt(600));
+      });
+    });
+
+    describe("crash replay under the cap", () => {
+      const ETH_600 = "0.0000000000000006";
+
+      /** A reservation of the step, recorded at `nonce` as its current send, then the pod dies. */
+      async function crashedAt(
+        executionId: string,
+        valueWei: string,
+        options: { nonce?: number; iterationIndex?: number } = {}
+      ): Promise<string> {
+        const reserved = await ledger.reserveOrgValue({
+          organizationId: ORG_ID,
+          valueWei,
+          ref: stepRef(executionId, options.iterationIndex),
+        });
+        if (!reserved.allowed) {
+          throw new Error("expected a reservation");
+        }
+        const nonce = options.nonce ?? 7;
+        const manager = new nonces.NonceManager();
+        const { session } = await manager.startSession(
+          WALLET,
+          CHAIN_ID,
+          executionId,
+          provider({ transactionCount: nonce, latestBlock: 100 }) as never
+        );
+        await manager.recordBundle(session, nonce, {
+          hashes: [hash("1")],
+          lastTargetBlock: 102,
+          node: {
+            id: "write-1",
+            name: "Write Contract",
+            ...(options.iterationIndex !== undefined && {
+              iterationIndex: options.iterationIndex,
+            }),
+          },
+          valueReservationId: reserved.reservationId,
+        });
+        await manager.endSession(session);
+        return reserved.reservationId;
+      }
+
+      /** The step runs again through the cap, as Write Contract does, ended as Write Contract ends it. */
+      async function replay(
+        executionId: string,
+        run: (lease?: Lease) => Promise<{
+          success: boolean;
+          route?: string;
+          included?: boolean;
+          broadcastAttempted?: boolean;
+        }>,
+        valueEth = ETH_600
+      ) {
+        const { bundleReservationEnd } = await import(
+          "@/lib/workflow/executor/run-outcome-keys"
+        );
+        return await ledger.withStepValueCap(
+          {
+            organizationId: ORG_ID,
+            stepFunction: "writeContractStep",
+            config: { ethValue: valueEth },
+            executionId,
+            bundleStep: { nodeId: "write-1" },
+          },
+          run,
+          bundleReservationEnd
+        );
+      }
+
+      async function reservationRows() {
+        return await db
+          .select()
+          .from(ext.orgValueReservations)
+          .where(eq(ext.orgValueReservations.organizationId, ORG_ID));
+      }
+
+      it("never releases a reused reservation when the replay fails before sending", async () => {
+        const bundleRun = await run("running");
+        const crashed = await crashedAt(bundleRun, "600");
+        let ranWith: string | undefined;
+        const result = await replay(bundleRun, async (lease) => {
+          ranWith = await idAt(lease);
+          return { success: false };
+        });
+
+        expect(result).toEqual({ success: false });
+        expect(ranWith).toBe(crashed);
+        expect(await statusOfReservation(crashed)).toBe("reserved");
+        expect(await usedToday()).toBe(BigInt(600));
+        // Another 600 does not fit: the cap still sees the crashed attempt.
+        expect((await reserve("600")).allowed).toBe(false);
+      });
+
+      it("never releases a reused reservation when the replay throws", async () => {
+        const bundleRun = await run("running");
+        const crashed = await crashedAt(bundleRun, "600");
+        await expect(
+          replay(bundleRun, () => Promise.reject(new Error("RPC unavailable")))
+        ).rejects.toThrow("RPC unavailable");
+
+        expect(await statusOfReservation(crashed)).toBe("reserved");
+        expect(await usedToday()).toBe(BigInt(600));
+      });
+
+      it("releases the fresh reservation a reused lease took at another nonce when the replay then throws", async () => {
+        const bundleRun = await run("running");
+        const crashed = await crashedAt(bundleRun, "600");
+        let fresh: string | undefined;
+        await expect(
+          replay(
+            bundleRun,
+            async (lease) => {
+              // Signing at nonce 8, not the crashed attempt's 7: a fresh, cap-checked one.
+              fresh = await idAt(lease, 8);
+              throw new Error("RPC unavailable");
+            },
+            "0.0000000000000003"
+          )
+        ).rejects.toThrow("RPC unavailable");
+
+        expect(fresh).toBeDefined();
+        expect(fresh).not.toBe(crashed);
+        expect(fresh && (await statusOfReservation(fresh))).toBe("released");
+        expect(await statusOfReservation(crashed)).toBe("reserved");
+        expect(await usedToday()).toBe(BigInt(600));
+      });
+
+      it.each(["900", "500"])(
+        "does not reuse when another transaction used the old nonce: the cap is checked (%s used since)",
+        async (usedWei) => {
+          const bundleRun = await run("running");
+          await crashedAt(bundleRun, "600");
+          // Another transaction is mined at nonce 7: the crashed attempt counts 0.
+          const manager = new nonces.NonceManager();
+          const { session } = await manager.startSession(
+            WALLET,
+            CHAIN_ID,
+            bundleRun,
+            provider({ transactionCount: 7, latestBlock: 100 }) as never
+          );
+          await manager.confirmNonce(session, 7, hash("9"));
+          await manager.endSession(session);
+          expect(await usedToday()).toBe(BigInt(0));
+          expect((await reserve(usedWei)).allowed).toBe(true);
+          expect(await usedToday()).toBe(BigInt(usedWei));
+
+          let ran = false;
+          const result = await replay(bundleRun, async () => {
+            ran = true;
+            return { success: true, route: "bundle", included: false };
+          });
+
+          expect(ran).toBe(false);
+          expect(result).toMatchObject({ success: false });
+          expect((result as { error?: string }).error).toMatch(
+            /^Daily spending cap exceeded/
+          );
+          expect(await usedToday()).toBe(BigInt(usedWei));
+        }
+      );
+
+      it("does not reuse when another run took over the row", async () => {
+        const bundleRun = await run("running");
+        const crashed = await crashedAt(bundleRun, "600");
+        await setRow(7, { status: "dropped" });
+        // Another run's bundle at the same nonce: the row's current send is no longer this step's.
+        await droppedBundle(await run("running"), 7, [hash("2")], {
+          id: "write-1",
+          name: "Write Contract",
+        });
+        await setRow(7, { status: "pending" });
+
+        let ranWith: string | undefined;
+        await replay(
+          bundleRun,
+          async (lease) => {
+            ranWith = await idAt(lease);
+            return { success: false };
+          },
+          "0.0000000000000003"
+        );
+        expect(ranWith).toBeDefined();
+        expect(ranWith).not.toBe(crashed);
+        expect(await statusOfReservation(crashed)).toBe("reserved");
+        // The fresh one ended with the failed run; the row still counts the crashed 600.
+        expect(ranWith && (await statusOfReservation(ranWith))).toBe(
+          "released"
+        );
+        expect(await usedToday()).toBe(BigInt(600));
+      });
+
+      it.each([
+        ["another run", true],
+        ["the same run", false],
+      ])(
+        "does not reuse once a plain send of %s took over the row",
+        async (_name, otherRun) => {
+          const bundleRun = await run("running");
+          const crashed = await crashedAt(bundleRun, "600");
+          // A plain send keeps the bundle history but has no target block.
+          await setRow(7, {
+            status: "pending",
+            lastTargetBlock: null,
+            executionId: otherRun ? await run("running") : bundleRun,
+            txHash: hash("9"),
+          });
+          let ranWith: string | undefined;
+          // 300 fits beside the crashed 600 the row still counts.
+          await replay(
+            bundleRun,
+            async (lease) => {
+              ranWith = await idAt(lease);
+              return { success: false };
+            },
+            "0.0000000000000003"
+          );
+          expect(ranWith).toBeDefined();
+          expect(ranWith).not.toBe(crashed);
+          expect(ranWith && (await statusOfReservation(ranWith))).toBe(
+            "released"
+          );
+          expect(await statusOfReservation(crashed)).toBe("reserved");
+          expect(await usedToday()).toBe(BigInt(600));
+        }
+      );
+
+      it("reuses a landed attempt whatever the replay's value: the replay runs and shows the landed result, total 600", async () => {
+        const bundleRun = await run("running");
+        const crashed = await crashedAt(bundleRun, "600");
+        await setRow(7, { status: "confirmed", txHash: hash("1") });
+        let landed: string | undefined;
+        const result = await replay(
+          bundleRun,
+          async () => {
+            const found = await inFlight.bundleInFlight({
+              workflowId: WORKFLOW_ID,
+              chainId: CHAIN_ID,
+              walletAddress: WALLET,
+              step: { executionId: bundleRun, nodeId: "write-1" },
+              readLatestBlock: async () => 100,
+            });
+            landed = found.kind === "replay" ? found.landedHash : undefined;
+            return { success: true, route: "bundle", included: true };
+          },
+          "0.0000000000000007"
+        );
+
+        expect(result).toMatchObject({ success: true, included: true });
+        expect(landed).toBe(hash("1"));
+        expect(await reservationRows()).toHaveLength(1);
+        expect(await statusOfReservation(crashed)).toBe("settled");
+        expect(await usedToday()).toBe(BigInt(600));
+      });
+
+      it("reuses the same reservation after the row was confirmed with this step's hash, and settles it", async () => {
+        const bundleRun = await run("running");
+        const crashed = await crashedAt(bundleRun, "600");
+        await setRow(7, { status: "confirmed", txHash: hash("1") });
+        let ranWith: string | undefined;
+        const result = await replay(bundleRun, async (lease) => {
+          ranWith = await idAt(lease);
+          return { success: true, route: "bundle", included: true };
+        });
+
+        expect(result).toMatchObject({ success: true });
+        expect(ranWith).toBe(crashed);
+        expect(await statusOfReservation(crashed)).toBe("settled");
+        expect(await usedToday()).toBe(BigInt(600));
+      });
+
+      it("a reused reservation signs again at its nonce only for a value not above it; a larger one is fresh and cap-checked", async () => {
+        const bundleRun = await run("running");
+        const crashed = await crashedAt(bundleRun, "600");
+
+        // 700 at the same nonce: a fresh reservation, refused beside the 600 counted.
+        let larger: unknown;
+        await replay(
+          bundleRun,
+          async (lease) => {
+            larger = await lease?.at(keyAt(7));
+            return { success: false };
+          },
+          "0.0000000000000007"
+        );
+        expect(larger).toMatchObject({ allowed: false });
+        expect((larger as { reason?: string }).reason).toMatch(
+          /^Daily spending cap exceeded/
+        );
+        expect(await reservationRows()).toHaveLength(1);
+        expect(await statusOfReservation(crashed)).toBe("reserved");
+        expect(await usedToday()).toBe(BigInt(600));
+
+        // 300 at the same nonce: the reused one, nothing new.
+        let smaller: string | undefined;
+        await replay(
+          bundleRun,
+          async (lease) => {
+            smaller = await idAt(lease);
+            return { success: false };
+          },
+          "0.0000000000000003"
+        );
+        expect(smaller).toBe(crashed);
+        expect(await reservationRows()).toHaveLength(1);
+        expect(await usedToday()).toBe(BigInt(600));
+      });
+
+      it("refuses a halted organization on reuse", async () => {
+        const bundleRun = await run("running");
+        await crashedAt(bundleRun, "600");
+        await db
+          .update(schema.organization)
+          .set({ haltedAt: new Date() })
+          .where(eq(schema.organization.id, ORG_ID));
+        try {
+          let ran = false;
+          const result = await replay(bundleRun, async () => {
+            ran = true;
+            return { success: true };
+          });
+          expect(ran).toBe(false);
+          expect((result as { error?: string }).error).toMatch(
+            /circuit breaker/
+          );
+        } finally {
+          await db
+            .update(schema.organization)
+            .set({ haltedAt: null })
+            .where(eq(schema.organization.id, ORG_ID));
+        }
+      });
+
+      it("does not reuse a released reservation", async () => {
+        const bundleRun = await run("running");
+        const crashed = await crashedAt(bundleRun, "600");
+        await db
+          .update(ext.orgValueReservations)
+          .set({ status: "released" })
+          .where(eq(ext.orgValueReservations.id, crashed));
+        let ranWith: string | undefined;
+        await replay(bundleRun, async (lease) => {
+          ranWith = await idAt(lease);
+          return { success: false };
+        });
+        expect(ranWith).toBeDefined();
+        expect(ranWith).not.toBe(crashed);
+        expect(ranWith && (await statusOfReservation(ranWith))).toBe(
+          "released"
+        );
+        expect(await usedToday()).toBe(BigInt(0));
+      });
+
+      it("does not reuse yesterday's reservation", async () => {
+        const bundleRun = await run("running");
+        const crashed = await crashedAt(bundleRun, "600");
+        // The day before the one usedToday reads (backdatedTo's), so also before the replay's today.
+        const yesterday = new Date(backdatedTo);
+        yesterday.setUTCHours(0, 0, 0, 0);
+        yesterday.setUTCHours(-1);
+        await db
+          .update(ext.orgValueReservations)
+          .set({ createdAt: yesterday })
+          .where(eq(ext.orgValueReservations.id, crashed));
+        let ranWith: string | undefined;
+        await replay(bundleRun, async (lease) => {
+          ranWith = await idAt(lease);
+          return { success: false };
+        });
+        expect(ranWith).toBeDefined();
+        expect(ranWith).not.toBe(crashed);
+        expect(ranWith && (await statusOfReservation(ranWith))).toBe(
+          "released"
+        );
+        expect(await usedToday()).toBe(BigInt(0));
+      });
+
+      it("does not reuse another organization's reservation of the same step", async () => {
+        const otherOrg = `${PREFIX}org-other`;
+        await db
+          .insert(schema.organization)
+          .values({
+            id: otherOrg,
+            name: "Other",
+            slug: otherOrg.replaceAll("_", "-"),
+            createdAt: new Date(),
+          })
+          .onConflictDoNothing();
+        const bundleRun = await run("running");
+        const crashed = await crashedAt(bundleRun, "600");
+        await db
+          .update(ext.orgValueReservations)
+          .set({ organizationId: otherOrg })
+          .where(eq(ext.orgValueReservations.id, crashed));
+        let ranWith: string | undefined;
+        await replay(bundleRun, async (lease) => {
+          ranWith = await idAt(lease);
+          return { success: false };
+        });
+        expect(ranWith).toBeDefined();
+        expect(ranWith).not.toBe(crashed);
+        expect(ranWith && (await statusOfReservation(ranWith))).toBe(
+          "released"
+        );
+        expect(await usedToday()).toBe(BigInt(0));
+      });
+
+      it("never moves a reused reservation: signing at another nonce takes a fresh, cap-checked one", async () => {
+        const bundleRun = await run("running");
+        const crashed = await crashedAt(bundleRun, "600");
+        const other = { chainId: CHAIN_ID, walletAddress: WALLET, nonce: 8 };
+
+        // 600 more does not fit beside the reused 600: refused, nothing changes.
+        let refused: unknown;
+        await replay(bundleRun, async (lease) => {
+          refused = await lease?.at(other);
+          return { success: false };
+        });
+        expect(refused).toMatchObject({ allowed: false });
+        expect(await statusOfReservation(crashed)).toBe("reserved");
+
+        // 300 fits: the fresh one is recorded at nonce 8 and settled; the reused one stays at 7.
+        let freshId: string | undefined;
+        await replay(
+          bundleRun,
+          async (lease) => {
+            const fresh = await lease?.at(other);
+            freshId = fresh?.allowed ? fresh.reservationId : undefined;
+            if (freshId) {
+              await nonces.linkBundleReservation(freshId, other);
+            }
+            return { success: true, route: "bundle", included: true };
+          },
+          "0.0000000000000003"
+        );
+        expect(freshId).toBeDefined();
+        expect(freshId).not.toBe(crashed);
+        const rows = await reservationRows();
+        const reused = rows.find((row) => row.id === crashed);
+        expect(reused).toMatchObject({ status: "reserved", bundleNonce: 7 });
+        expect(rows.find((row) => row.id === freshId)).toMatchObject({
+          status: "settled",
+          bundleNonce: 8,
+        });
+      });
+
+      it("the link refuses to move a reservation recorded at another nonce", async () => {
+        const bundleRun = await run("running");
+        const crashed = await crashedAt(bundleRun, "600");
+        expect(
+          await nonces.linkBundleReservation(crashed, {
+            chainId: CHAIN_ID,
+            walletAddress: WALLET,
+            nonce: 8,
+          })
+        ).toBe(false);
+        expect(
+          await nonces.linkBundleReservation(crashed, {
+            chainId: CHAIN_ID,
+            walletAddress: WALLET,
+            nonce: 7,
+          })
+        ).toBe(true);
+
+        const manager = new nonces.NonceManager();
+        const { session } = await manager.startSession(
+          WALLET,
+          CHAIN_ID,
+          bundleRun,
+          provider({ transactionCount: 8, latestBlock: 110 }) as never
+        );
+        await expect(
+          manager.recordBundle(session, 8, {
+            hashes: [hash("2")],
+            lastTargetBlock: 112,
+            node: { id: "write-1", name: "Write Contract" },
+            valueReservationId: crashed,
+          })
+        ).rejects.toThrow("recorded at another nonce");
+        await manager.endSession(session);
+        expect(await rowAt(8)).toBeUndefined();
+        const [row] = (await reservationRows()).filter(
+          (reservation) => reservation.id === crashed
+        );
+        expect(row.bundleNonce).toBe(7);
+      });
+
+      it("never links a released reservation, and settle or hold never revive one", async () => {
+        const released = await ledger.reserveOrgValue({
+          organizationId: ORG_ID,
+          valueWei: "600",
+          ref: stepRef(await run("running")),
+        });
+        if (!released.allowed) {
+          throw new Error("expected a reservation");
+        }
+        await ledger.releaseReservation(released.reservationId);
+
+        expect(
+          await nonces.linkBundleReservation(released.reservationId, keyAt(7))
+        ).toBe(false);
+        await ledger.settleReservation(released.reservationId);
+        expect(await statusOfReservation(released.reservationId)).toBe(
+          "released"
+        );
+        await ledger.holdReservation(released.reservationId);
+        expect(await statusOfReservation(released.reservationId)).toBe(
+          "released"
+        );
+        const [row] = (await reservationRows()).filter(
+          (reservation) => reservation.id === released.reservationId
+        );
+        expect(row.bundleNonce).toBeNull();
+        expect(await usedToday()).toBe(BigInt(0));
+      });
     });
 
     it("keeps the hold when later sends push its entry out of the row's history", async () => {

@@ -3,6 +3,11 @@ import "server-only";
 import { withPluginMetrics } from "@/lib/metrics/instrumentation/plugin";
 import { withStepValueCap } from "@/lib/execute/value-ledger";
 import { resolveExplorerLink } from "@/lib/web3/explorer-link";
+import {
+  type BundleStepPosition,
+  bundleStepPosition,
+  sendsAsBundle,
+} from "@/lib/web3/send-mode";
 import { type StepInput, withStepLogging } from "@/lib/workflow/executor/step-handler";
 import { bundleReservationEnd } from "@/lib/workflow/executor/run-outcome-keys";
 import {
@@ -22,6 +27,19 @@ export type WriteContractInput = StepInput &
     // qualify.
     failOnError?: boolean;
   };
+
+/** A Send as Bundle step's node, iteration and loop-back pass, which key its value reservation. */
+function bundleStepOf(
+  input: WriteContractInput
+): { bundleStep?: { nodeId: string } & BundleStepPosition } {
+  const nodeId = input._context?.nodeId;
+  if (!(nodeId && sendsAsBundle(input))) {
+    return {};
+  }
+  return {
+    bundleStep: { nodeId, ...bundleStepPosition(input._context ?? {}) },
+  };
+}
 
 /**
  * Write Contract Step
@@ -67,8 +85,9 @@ export async function writeContractStep(
             config: { ethValue: input.ethValue },
             executionId: input._context?.executionId,
             valueCapReserved: input._context?.valueCapReserved,
+            ...bundleStepOf(input),
           },
-          async (valueReservationId) => {
+          async (valueLease) => {
             // payerParam is an internal core option: only protocolWriteStep and
             // the protocol execute route set it, and both build the core input
             // themselves. A generic write-contract config must never reach it,
@@ -79,8 +98,8 @@ export async function writeContractStep(
               ...coreInput,
               allowBundle: true,
               // A bundle records it, so a held miss counts while it may land.
-              ...(valueReservationId && {
-                _context: { ...coreInput._context, valueReservationId },
+              ...(valueLease && {
+                _context: { ...coreInput._context, valueLease },
               }),
             });
             return coreResult;

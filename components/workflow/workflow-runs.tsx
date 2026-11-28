@@ -38,6 +38,9 @@ import {
 } from "@/lib/notifications/failure-alerts/view-types";
 import {
   fallbackNotSentText,
+  LOOP_PASS_PAID_TEXT,
+  loopPassEntryOf,
+  loopPassPaidRunText,
   NOT_LANDED_STEP_POINTER,
   NOT_MINED_YET_TEXT,
   type NodeOutcome,
@@ -51,6 +54,7 @@ import {
   skippedStepSentence,
   skippedStepTitle,
   stepOutcomeTitle,
+  stepPassesOf,
   unconfirmedRunNote,
   WAITING_STEP_TEXT,
   waitingStepSentence,
@@ -86,6 +90,7 @@ import { refusalSummary } from "@/lib/workflow/refusal-summary";
 import { runLogsDue } from "@/lib/workflow/run-polling";
 import {
   groupWaitingRuns,
+  WAITING_STEPS_HEADING,
   type WaitingGroup,
   waitingChipText,
   waitingDetails,
@@ -94,6 +99,7 @@ import {
 } from "@/lib/workflow/waiting-run-groups";
 import {
   currentWorkflowIdAtom,
+  type ExecutionLogEntry,
   executionLogsAtom,
   propertiesPanelActiveTabAtom,
   runsRefreshTriggerAtom,
@@ -123,6 +129,10 @@ type ExecutionLog = {
   laterStepRan?: boolean;
   // A pending step's line once its run settled without it (dropped, replaced, a day passed).
   settledReason?: string;
+  // Not included, while the run lists a late landing of one of its loop-back passes.
+  loopPassPaid?: true;
+  // That landing's step name: the row's own, else the run's entry's.
+  loopPassStep?: string;
 };
 
 type WorkflowExecution = ExecutionSummary;
@@ -184,26 +194,14 @@ function isSponsoredOutput(output: unknown): boolean {
 // For nodes that appear multiple times (e.g., For Each body nodes),
 // this intentionally keeps only the last entry -- used by template
 // autocomplete which only needs the most recent output.
-function createExecutionLogsMap(logs: ExecutionLog[]): Record<
-  string,
-  {
-    nodeId: string;
-    nodeName: string;
-    nodeType: string;
-    status: NodeExecutionStatus;
-    output?: unknown;
-  }
-> {
-  const logsMap: Record<
-    string,
-    {
-      nodeId: string;
-      nodeName: string;
-      nodeType: string;
-      status: NodeExecutionStatus;
-      output?: unknown;
-    }
-  > = {};
+function createExecutionLogsMap(
+  logs: ExecutionLog[]
+): Record<string, ExecutionLogEntry> {
+  const logsMap: Record<string, ExecutionLogEntry> = {};
+  // Any entry of the node (a For Each iteration too); the badge adds it only when Not included.
+  const loopPassPaid = new Set(
+    logs.filter((log) => log.loopPassPaid).map((log) => log.nodeId)
+  );
   for (const log of logs) {
     logsMap[log.nodeId] = {
       nodeId: log.nodeId,
@@ -211,6 +209,7 @@ function createExecutionLogsMap(logs: ExecutionLog[]): Record<
       nodeType: log.nodeType,
       status: log.status,
       output: log.output,
+      ...(loopPassPaid.has(log.nodeId) && { loopPassPaid: true }),
     };
   }
   return logsMap;
@@ -955,7 +954,9 @@ function outcomeTitle(
     case "not-included":
       return stepOutcomeTitle(
         outcome,
-        notIncludedReasonText(log.output) ?? log.settledReason,
+        log.loopPassPaid
+          ? LOOP_PASS_PAID_TEXT
+          : (notIncludedReasonText(log.output) ?? log.settledReason),
         later
       );
     default:
@@ -967,12 +968,21 @@ function outcomeTitle(
 function notLandedReasons(logs: readonly ExecutionLog[]): string[] {
   const reasons = logs
     .filter((log) => log.outcome === "not-included")
-    .flatMap((log) => [
-      notIncludedReasonText(log.output),
-      fallbackNotSentText(log.output),
-    ])
+    .flatMap((log) =>
+      log.loopPassPaid
+        ? [loopPassPaidRunText(log.loopPassStep)]
+        : [notIncludedReasonText(log.output), fallbackNotSentText(log.output)]
+    )
     .filter((text): text is string => text !== undefined);
   return [...new Set(reasons)];
+}
+
+/** A late-reverted run's lines in its error box when a step's loop-back pass landed: as its Not included step says. */
+function loopPassReasons(logs: readonly ExecutionLog[]): string[] {
+  const lines = logs
+    .filter((log) => log.loopPassPaid)
+    .map((log) => loopPassPaidRunText(log.loopPassStep));
+  return [...new Set(lines)];
 }
 
 /** A skipped run's note: behind a public copy, the step's own sentence naming it; else the stored reason. */
@@ -1349,17 +1359,28 @@ export function WorkflowRuns({
             error?: string | null;
           })
         | undefined
-    ): ExecutionLog[] =>
-      logEntries.map((log) => {
-        const outcome = nodeOutcomeOf(log, run);
+    ): ExecutionLog[] => {
+      const passesOf = stepPassesOf(logEntries);
+      return logEntries.map((log) => {
+        const outcome = nodeOutcomeOf(
+          { ...log, passes: passesOf(log) },
+          run
+        );
         const started = new Date(log.startedAt).getTime();
         const settledReason =
           outcome === "not-included" && run
             ? settledPendingReason(log.output, run)
             : undefined;
+        const loopPass =
+          outcome === "not-included" ? loopPassEntryOf(log, run) : undefined;
+        const loopPassStep = log.nodeName.trim()
+          ? log.nodeName
+          : loopPass?.nodeName;
         return {
           outcome,
           ...(settledReason && { settledReason }),
+          ...(loopPass && { loopPassPaid: true }),
+          ...(loopPass && loopPassStep && { loopPassStep }),
           // Another step, not a later iteration of this one.
           laterStepRan:
             outcome !== undefined &&
@@ -1382,7 +1403,8 @@ export function WorkflowRuns({
           iterationIndex: log.iterationIndex ?? null,
           forEachNodeId: log.forEachNodeId ?? null,
         };
-      }),
+      });
+    },
     []
   );
 
@@ -1810,7 +1832,7 @@ export function WorkflowRuns({
             {latestLogs.length > 0 && (
               <>
                 <div className="px-4 pt-4 font-mono text-muted-foreground text-xs">
-                  Steps of the latest waiting run
+                  {WAITING_STEPS_HEADING}
                 </div>
                 {renderSteps(latestLogs)}
               </>
@@ -1867,6 +1889,13 @@ export function WorkflowRuns({
           (log) => log.status === "error"
         );
         const showRunError = Boolean(runErrorMessage) && !hasFailedStep;
+        const runErrorReasons =
+          execution.status === "error" ? loopPassReasons(executionLogs) : [];
+        // A late revert is its own event, not the failed step's: its message shows with its loop-back line.
+        const showRunMessage =
+          showRunError ||
+          (Boolean(runErrorMessage) && runErrorReasons.length > 0);
+        const showRunErrorBox = showRunMessage || runErrorReasons.length > 0;
         // Skipped or not landed: say why, and how often a refused row counted it.
         let shownReason: string | null = null;
         const stepReasons =
@@ -1974,19 +2003,31 @@ export function WorkflowRuns({
 
             {isExpanded && (
               <div className="border-t bg-muted/20">
-                {showRunError && (
+                {showRunErrorBox && (
                   <div className={cn("p-4", executionLogs.length > 0 && "pb-0")}>
                     <Alert
                       className="border-destructive/30 bg-destructive/10"
+                      data-testid="run-error"
                       variant="destructive"
                     >
                       <TriangleAlert />
                       <AlertDescription className="flex flex-col items-start gap-1.5">
-                        {/* A transaction hash has no break points of its own. */}
-                        <span className="min-w-0 max-w-full wrap-anywhere">
-                          {runErrorMessage}
-                        </span>
-                        {fix && organizationId && (
+                        {showRunMessage && (
+                          // A transaction hash has no break points of its own.
+                          <span className="min-w-0 max-w-full wrap-anywhere">
+                            {runErrorMessage}
+                          </span>
+                        )}
+                        {runErrorReasons.map((reason) => (
+                          <span
+                            className="min-w-0 max-w-full wrap-anywhere"
+                            data-testid="run-outcome-step-reason"
+                            key={reason}
+                          >
+                            {reason}
+                          </span>
+                        ))}
+                        {showRunError && fix && organizationId && (
                           <RefusalFixAnchor
                             link={fix}
                             organizationId={organizationId}
@@ -2014,13 +2055,14 @@ export function WorkflowRuns({
                           </span>
                         )}
                         {stepReasons.map((reason) => (
-                            <span
-                              data-testid="run-outcome-step-reason"
-                              key={reason}
-                            >
-                              {reason}
-                            </span>
-                          ))}
+                          <span
+                            className="min-w-0 max-w-full wrap-anywhere"
+                            data-testid="run-outcome-step-reason"
+                            key={reason}
+                          >
+                            {reason}
+                          </span>
+                        ))}
                         {refusedLine && (
                           <span data-testid="run-refusal-count">
                             {refusedLine}.
@@ -2037,7 +2079,7 @@ export function WorkflowRuns({
                   </div>
                 )}
                 {executionLogs.length === 0 ? (
-                  showRunError || showSkipped ? null : (
+                  showRunErrorBox || showSkipped ? null : (
                     <div className="py-8 text-center text-muted-foreground text-xs">
                       No steps recorded
                     </div>

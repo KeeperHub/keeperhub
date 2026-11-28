@@ -5,6 +5,12 @@ import { ErrorCategory, logSystemError, logWarn } from "@/lib/logging";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { redactAllUrls } from "@/lib/rpc/scrub-rpc-urls";
 import { minBlockGapSeconds } from "@/lib/web3/beacon-slots";
+import {
+  isGasLimitTooHighError,
+  isGasLimitTooLowError,
+  isOutOfGasAnswer,
+  isRevertAnswer,
+} from "@/lib/web3/gas-limit-error";
 import { simulateSendAtNextBlock } from "@/lib/web3/next-block-simulation";
 import { getNonceManager } from "@/lib/web3/nonce-manager";
 import { isOnChainPendingError } from "@/lib/web3/onchain-revert";
@@ -35,31 +41,46 @@ function logPublicCopy(message: string, error: unknown, chainId: number): void {
 
 const LOST_RACE_CHECK_MS = 5000;
 
-/** Whether the call reverts on the state after `mined`'s block: someone made it first. */
+/**
+ * Whether the call reverts on the state after `mined`'s block, with the signed gas limit: someone made it first.
+ * A copy that used all its gas, or a re-check out of gas, ran out of gas instead.
+ */
 export async function lostRace(
   input: BundleSendInput,
-  mined: MinedHash
+  mined: MinedHash,
+  gasLimit: bigint
 ): Promise<boolean> {
-  if (mined.blockNumber === null) {
+  if (
+    mined.blockNumber === null ||
+    (mined.gasUnits !== null && mined.gasUnits >= gasLimit)
+  ) {
     return false;
   }
   const blockTag = mined.blockNumber;
   try {
     await beforeDeadline(
       input.rpcManager.executeWithFailover((provider) =>
-        provider.call({ ...input.call, blockTag })
+        provider.call({ ...input.call, gasLimit, blockTag })
       ),
       Date.now() + LOST_RACE_CHECK_MS
     );
     return false;
   } catch (error) {
-    return isError(error, "CALL_EXCEPTION");
+    return isRevertAnswer(error) && !isOutOfGasAnswer(error);
   }
 }
 
-export type StillNeeded = "pass" | "no-longer-needed" | "unchecked";
+export type StillNeeded =
+  | "pass"
+  | "no-longer-needed"
+  | "gas-limit-too-high"
+  | "unchecked";
 
-/** The send check for the block after `head`, with the signed gas limit: a revert means no longer needed. */
+/**
+ * The send check for the block after `head`, with the signed gas limit: a revert means no longer needed
+ * (any other node error is unchecked);
+ * a limit above the block's can never be mined, and a live copy would hold the wallet's next bundles.
+ */
 export async function stillNeeded(
   input: BundleSendInput,
   recorded: Recorded,
@@ -79,7 +100,13 @@ export async function stillNeeded(
     );
     return "pass";
   } catch (error) {
-    return isError(error, "CALL_EXCEPTION") ? "no-longer-needed" : "unchecked";
+    if (isGasLimitTooHighError(error)) {
+      return "gas-limit-too-high";
+    }
+    // Out of gas under the signed limit fails on chain as a revert would.
+    return isRevertAnswer(error) || isGasLimitTooLowError(error)
+      ? "no-longer-needed"
+      : "unchecked";
   }
 }
 
@@ -222,12 +249,14 @@ export async function sendPublicCopy(
       PUBLIC_COPY_ERRORS.gate
     );
   }
-  if (
-    !options.checked &&
-    (await stillNeeded(input, recorded, head.number, deadline)) ===
-      "no-longer-needed"
-  ) {
+  const check = options.checked
+    ? "pass"
+    : await stillNeeded(input, recorded, head.number, deadline);
+  if (check === "no-longer-needed") {
     return copyNotSent("no-longer-needed", PUBLIC_COPY_ERRORS.needed);
+  }
+  if (check === "gas-limit-too-high") {
+    return copyNotSent("gas-limit-too-high", PUBLIC_COPY_ERRORS.gasLimit);
   }
   let marked = false;
   try {
@@ -275,9 +304,9 @@ export async function sendPublicCopy(
 // How much of an unclear send's error message the warning keeps.
 const SEND_ERROR_MESSAGE_CHARS = 200;
 
-// A node's definite rejection of the bytes: it never pooled them.
+// A node's definite rejection of the bytes: it never pooled them ("transaction gas limit too high": EIP-7825).
 const NODE_REJECTION_RE =
-  /insufficient funds|intrinsic gas too low|invalid sender/i;
+  /insufficient funds|intrinsic gas too low|invalid sender|exceeds block gas limit|transaction gas limit too high/i;
 
 /** Every endpoint definitely rejected it: no attempt may have sent it, no node knows it, and a node said why. */
 function definitelyRejected(error: unknown): boolean {

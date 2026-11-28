@@ -1,5 +1,4 @@
 import { and, eq, type SQL, sql } from "drizzle-orm";
-import type { ethers } from "ethers";
 import { db } from "@/lib/db";
 import {
   type BundlePublicCopy,
@@ -73,25 +72,6 @@ export function provedReplaced(check: {
     check.minedCount !== null &&
     check.minedCount > check.nonce &&
     check.now - sentAt >= REPLACED_AFTER_MS
-  );
-}
-
-// A load-balanced URL's nodes can be a block or two apart. Counts blocks, not
-// time: fine for the bundle chains, whose block times are similar.
-const NONCE_LAG_BLOCKS = 3;
-
-/**
- * The wallet's mined count a few blocks behind the head: any node that then
- * answers a receipt read holds the block where that nonce was used.
- */
-export async function laggedMinedCount(
-  provider: ethers.Provider,
-  address: string
-): Promise<number> {
-  const head = await provider.getBlockNumber();
-  return await provider.getTransactionCount(
-    address,
-    Math.max(0, head - NONCE_LAG_BLOCKS)
   );
 }
 

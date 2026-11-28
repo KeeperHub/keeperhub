@@ -184,16 +184,26 @@ async function openBlockRange(
   }
 
   // Resolve block range (uses RPC for latest block number)
-  const blockRangeResult = await rpcManager.executeWithFailover(
-    async (provider) =>
-      resolveBlockRange(
-        provider,
-        input.fromBlock,
-        input.toBlock,
-        input.blockCount,
-        headMargin
-      )
-  );
+  let blockRangeResult: Awaited<ReturnType<typeof resolveBlockRange>>;
+  try {
+    blockRangeResult = await rpcManager.executeWithFailover(
+      async (provider) =>
+        resolveBlockRange(
+          provider,
+          input.fromBlock,
+          input.toBlock,
+          input.blockCount,
+          headMargin
+        )
+    );
+  } catch (error) {
+    // The latest-block read keeps its class, as the event read does.
+    return {
+      success: false,
+      error: `Could not read the latest block: ${getErrorMessage(error)}`,
+      ...declaredErrorClass(error),
+    };
+  }
   if (!blockRangeResult.success) {
     return { success: false, error: blockRangeResult.error };
   }

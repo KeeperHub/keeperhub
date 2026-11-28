@@ -152,6 +152,8 @@ export type ExecutionSummary = {
   /** What the run's steps sent, so a waiting row can say other steps did work. */
   transactionHashes?: TransactionHashEntry[];
   gasUsedWei?: string | null;
+  /** A waiting run's sponsored gas (the gas ledger); null otherwise. */
+  gasCostWei?: string | null;
 };
 
 export type ExecutionSummaryPage = {
@@ -947,10 +949,16 @@ export const workflowApi = {
         startedAt: Date;
         completedAt: Date | null;
         duration: string | null;
-        // Hashes a late landing adds name the step they landed for.
+        // Hashes a late landing adds name the step they landed for (and, unmatched, its loop-back pass).
         transactionHashes?: Array<{
+          hash?: string;
+          signedAs?: string;
           nodeId?: string;
+          nodeName?: string;
           iterationIndex?: number;
+          loopPass?: number;
+          missedPass?: true;
+          receiptStatus?: string;
         }> | null;
         workflow: {
           id: string;
@@ -1007,6 +1015,7 @@ export const workflowApi = {
         nodeName: string;
         chainId?: number;
         network?: string;
+        loopPass?: number;
       }>;
     }>(`/api/workflows/executions/${executionId}/status`),
 

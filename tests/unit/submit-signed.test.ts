@@ -227,6 +227,45 @@ describe("submitSignedTransactionWithFailover", () => {
     expect(result.preExistingReceipt).toBe(receipt);
   });
 
+  it("reads the receipt and the transaction from one node, so a lagging node cannot split them", async () => {
+    const { signer } = makeMockSigner();
+    const receipt = makeMockReceipt(EXPECTED_HASH);
+    const minedResponse = makeMockTxResponse(EXPECTED_HASH);
+    const nonceUsed = makeError("nonce has already been used", "NONCE_EXPIRED");
+    const behind = asProvider({
+      sendRawTransaction: vi.fn().mockRejectedValue(nonceUsed),
+      getTransactionReceipt: vi.fn().mockResolvedValue(null),
+      getTransaction: vi.fn().mockResolvedValue(null),
+    });
+    const ahead = asProvider({
+      sendRawTransaction: vi.fn().mockRejectedValue(nonceUsed),
+      getTransactionReceipt: vi.fn().mockResolvedValue(receipt),
+      getTransaction: vi.fn().mockResolvedValue(minedResponse),
+    });
+    // Each failover call is answered by the next node, as primary then fallback can.
+    const nodes = [behind, ahead];
+    let calls = 0;
+    const rpcManager = {
+      executeWithFailover: vi.fn(
+        async (op: (p: ethers.JsonRpcProvider) => Promise<unknown>) => {
+          const node = nodes[calls % nodes.length];
+          calls += 1;
+          return await op(node);
+        }
+      ),
+      ...NO_EXTRA_ROUTING,
+    } as unknown as RpcProviderManager;
+
+    const result = await submitSignedTransactionWithFailover(
+      signer,
+      TEST_TX_REQUEST,
+      rpcManager
+    );
+
+    expect(result.response).toBe(minedResponse);
+    expect(result.preExistingReceipt).toBe(receipt);
+  });
+
   it("returns success when broadcast fails but tx is in mempool", async () => {
     const { signer } = makeMockSigner();
     const pendingResponse = makeMockTxResponse(EXPECTED_HASH);

@@ -7,6 +7,7 @@ import "server-only";
 import { ethers } from "ethers";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { getNativeSymbol } from "@/lib/execute/native-balance";
+import type { ValueLease } from "@/lib/execute/value-ledger";
 import {
   ErrorCategory,
   logInfo,
@@ -70,8 +71,10 @@ import {
 import { minedRevertError } from "@/lib/web3/onchain-revert";
 import {
   type BundleSendMode,
+  type BundleStepPosition,
   bundleModeOf,
   bundleSafeRefusal,
+  bundleStepPosition,
   SEND_MODE,
   sendAsSubject,
   USE_NORMAL_HINT,
@@ -117,8 +120,8 @@ export type BundleRoute = {
   searcher: ethers.Wallet;
   workflowId: string;
   executionId: string;
-  node: { id: string; name: string; iterationIndex?: number };
-  valueReservationId?: string;
+  node: { id: string; name: string } & BundleStepPosition;
+  valueLease?: ValueLease;
 };
 
 function userFailure(error: string): { ok: false; failure: Failure } {
@@ -225,13 +228,9 @@ export async function prepareBundleRoute(options: {
       node: {
         id: context.nodeId,
         name: context.nodeName || context.nodeId,
-        ...(context.iterationIndex !== undefined && {
-          iterationIndex: context.iterationIndex,
-        }),
+        ...bundleStepPosition(context),
       },
-      ...(context.valueReservationId && {
-        valueReservationId: context.valueReservationId,
-      }),
+      ...(context.valueLease && { valueLease: context.valueLease }),
     },
   };
 }
@@ -704,7 +703,9 @@ async function waitingCheck(write: BundleWrite): Promise<AheadCheck> {
         error: isTriggerBlockNotReached(error)
           ? TRIGGER_NOT_REACHED_ERROR
           : `The latest block could not be read to check Not before, so nothing was sent: ${getErrorMessage(error)}`,
-        errorClass: ExecutionErrorType.EXTERNAL,
+        // A redirecting RPC preference of the user's stays their fault.
+        errorClass:
+          declaredErrorClass(error).errorClass ?? ExecutionErrorType.EXTERNAL,
         broadcastAttempted: false,
       },
     };
@@ -741,23 +742,28 @@ function skippedResult(
 }
 
 /**
- * This attempt's reservation takes the replayed row's key, so the cap counts
- * it with the crashed attempt's at that nonce, once (value-ledger).
+ * A replay that reused the crashed attempt's reservation leaves it where it is.
+ * A new one takes the replayed row's key, so the cap counts both at that nonce once.
  */
 async function linkReplayReservation(
   write: BundleWrite,
   nonce: number
 ): Promise<void> {
-  const reservationId = write.route.valueReservationId;
-  if (!reservationId) {
+  const { valueLease } = write.route;
+  if (!valueLease || valueLease.reusedAt) {
     return;
   }
+  const key = {
+    chainId: write.chainId,
+    walletAddress: write.walletAddress.toLowerCase(),
+    nonce,
+  };
   try {
-    await linkBundleReservation(reservationId, {
-      chainId: write.chainId,
-      walletAddress: write.walletAddress.toLowerCase(),
-      nonce,
-    });
+    // Not reused: the lease gives the step's own reservation, with no cap check.
+    const own = await valueLease.at(key);
+    if (own.allowed) {
+      await linkBundleReservation(own.reservationId, key);
+    }
   } catch (error) {
     // Unlinked, a held or settled reservation counts all day: the safe side.
     logSystemError(
@@ -886,7 +892,7 @@ function checkInFlight(
     step: {
       executionId: route.executionId,
       nodeId: route.node.id,
-      iterationIndex: route.node.iterationIndex,
+      ...bundleStepPosition(route.node),
     },
     readLatestBlock: () =>
       rpcManager.executeWithFailover((provider) => provider.getBlockNumber()),
@@ -1077,7 +1083,7 @@ function sendInSession(
           searcher: route.searcher,
           workflowId: route.workflowId,
           node: route.node,
-          valueReservationId: route.valueReservationId,
+          ...(route.valueLease && { valueLease: route.valueLease }),
           runDeadline,
           progress,
         });

@@ -43,6 +43,7 @@ import { validateArgsForAbi } from "@/lib/abi/validate-args";
 import { db } from "@/lib/db";
 import { explorerConfigs, workflowExecutions } from "@/lib/db/schema";
 import { checkStablecoinContractCall } from "@/lib/execute/stablecoin-cap";
+import type { ValueLease } from "@/lib/execute/value-ledger";
 import { getTransactionUrl } from "@/lib/explorer";
 import { ErrorCategory, logSystemWarn, logUserError } from "@/lib/logging";
 import { getChainBuilderRpcUrls } from "@/lib/rpc/config-service";
@@ -94,7 +95,7 @@ import {
 } from "@/lib/web3/next-block-simulation";
 import { maxFeeCapFailure } from "@/lib/web3/max-fee-cap-failure";
 import { resolveOrganizationContext } from "@/lib/web3/resolve-org-context";
-import { isBundleMode, resolveSendMode } from "@/lib/web3/send-mode";
+import { sendsAsBundle } from "@/lib/web3/send-mode";
 import { executeSponsoredContractTransaction } from "@/lib/web3/sponsored-transaction-manager";
 import type { BroadcastInfo } from "@/lib/web3/submit-signed";
 import type { ExecutedCall } from "@/lib/web3/trace-decode";
@@ -183,8 +184,10 @@ export type WriteContractCoreInput = {
     nodeType?: string;
     iterationIndex?: number;
     loopDepth?: number;
-    // The step's value reservation; a bundle records it on its row.
-    valueReservationId?: string;
+    // Loop-back traversals admitted in the run when the step was dispatched; unset is 0.
+    loopPass?: number;
+    // The step's value reservation, as a lease: a bundle records what it gives at the signing nonce.
+    valueLease?: ValueLease;
   };
 };
 
@@ -397,7 +400,7 @@ async function writeContractCoreImpl(
 
   // Simulate at is hidden and ignored with Bundle: a stale stored value cannot fail the step.
   const simulationSettings =
-    isBundleMode(resolveSendMode(input))
+    sendsAsBundle(input)
       ? undefined
       : readSimulationSettings(
           simulateAt,

@@ -25,6 +25,7 @@ import {
   type NodeOutcome,
   nodeOutcomeOf,
   RUN_OUTCOME_OUTPUT,
+  stepPassesOf,
 } from "@/lib/workflow/executor/run-outcome-keys";
 
 type NodeStatus = {
@@ -162,17 +163,21 @@ export async function GET(
         route: keys.route.as("route"),
         notIncludedReason: keys.notIncludedReason.as("not_included_reason"),
         pending: keys.pending.as("pending"),
+        transactionHash: keys.transactionHash.as("transaction_hash"),
       },
     });
 
+    const passesOf = stepPassesOf(logs);
     const nodeStatuses: NodeStatus[] = logs.map((log) => {
       const outcome = nodeOutcomeOf(
         {
           ...log,
+          passes: passesOf(log),
           output: {
             [RUN_OUTCOME_OUTPUT.routeKey]: log.route,
             [RUN_OUTCOME_OUTPUT.notIncludedReasonKey]: log.notIncludedReason,
             [RUN_OUTCOME_OUTPUT.pendingKey]: log.pending === true,
+            transactionHash: log.transactionHash,
           },
         },
         execution

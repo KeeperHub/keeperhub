@@ -50,6 +50,8 @@ export type StepContext = {
   forEachNodeId?: string;
   // Set inside a nested For Each body: how many loops enclose the step.
   loopDepth?: number;
+  // Loop-back traversals admitted in the run when the step was dispatched; unset is 0.
+  loopPass?: number;
   organizationId?: string;
   // Set by direct-execution routes that already reserved this execution's
   // native value against the daily cap (checkAndReserveExecution). Tells a

@@ -9,6 +9,11 @@ import {
   pendingTransactions,
 } from "@/lib/db/schema-extensions";
 import {
+  type BundleStepKey,
+  bundleEntryStep,
+  sameBundleStep,
+} from "@/lib/web3/send-mode";
+import {
   BUNDLE_WINDOW_MARGIN_BLOCKS,
   LATE_BUNDLE_CHECK_MS,
   livePublicCopy,
@@ -24,12 +29,8 @@ type InFlightRow = {
   submittedAt: Date | null;
 };
 
-/** The step sending now: its run, and the node and loop iteration in it. */
-type BundleStep = {
-  executionId: string;
-  nodeId: string;
-  iterationIndex?: number;
-};
+/** The step sending now: its run, and the node, For Each iteration and loop-back pass in it. */
+type BundleStep = BundleStepKey;
 
 /** Another run's bundle may land (skip), or this very step sent one already (a replay). */
 export type InFlight =
@@ -47,11 +48,8 @@ export type InFlight =
     };
 
 function isStep(run: BundleRun | undefined, step: BundleStep): boolean {
-  return (
-    run?.executionId === step.executionId &&
-    run.node?.id === step.nodeId &&
-    run.node.iterationIndex === step.iterationIndex
-  );
+  const recorded = run && bundleEntryStep(run);
+  return recorded !== undefined && sameBundleStep(recorded, step);
 }
 
 // Pod clocks differ: a row recorded by this run is never this much older than its start.

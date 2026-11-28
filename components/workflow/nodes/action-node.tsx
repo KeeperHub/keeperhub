@@ -33,6 +33,7 @@ import {
 import { cn } from "@/lib/utils";
 import { hasSendModeField } from "@/lib/workflow/editor/send-mode-editor";
 import {
+  LOOP_PASS_PAID_TEXT,
   notIncludedReasonText,
   publicPendingSentence,
   STEP_OUTCOME_TEXT,
@@ -201,7 +202,7 @@ type OutcomeBadge = {
   Icon: typeof Check;
   label: string;
   // From the step's output when a run is selected, else undefined.
-  title: (output: unknown) => string;
+  title: (output: unknown, loopPassPaid?: boolean) => string;
   error?: boolean;
 };
 
@@ -215,13 +216,21 @@ function stepOutcomeBadge(
     Icon,
     label: STEP_OUTCOME_TEXT[outcome].label,
     // Only a missed bundle has a reason worth adding.
-    title: (output) =>
-      stepOutcomeTitle(
-        outcome,
-        outcome === "not-included" ? notIncludedReasonText(output) : undefined
-      ),
+    title: (output, loopPassPaid) =>
+      stepOutcomeTitle(outcome, notIncludedLine(outcome, output, loopPassPaid)),
     error: outcome === "landed-late-reverted",
   };
+}
+
+function notIncludedLine(
+  outcome: StepOutcome,
+  output: unknown,
+  loopPassPaid: boolean | undefined
+): string | undefined {
+  if (outcome !== "not-included") {
+    return;
+  }
+  return loopPassPaid ? LOOP_PASS_PAID_TEXT : notIncludedReasonText(output);
 }
 
 const OUTCOME_BADGES: Partial<Record<NodeRunStatus, OutcomeBadge>> = {
@@ -258,9 +267,11 @@ const OUTCOME_BADGES: Partial<Record<NodeRunStatus, OutcomeBadge>> = {
 const StatusBadge = ({
   status,
   output,
+  loopPassPaid,
 }: {
   status?: NodeRunStatus;
   output?: unknown;
+  loopPassPaid?: boolean;
 }) => {
   // Don't show badge for idle or running (running has BorderBeam animation)
   if (!status || status === "idle" || status === "running") {
@@ -278,7 +289,7 @@ const StatusBadge = ({
             : "border-muted-foreground/50 bg-muted text-foreground"
         )}
         data-testid={badge.testId}
-        title={badge.title(output)}
+        title={badge.title(output, loopPassPaid)}
       >
         <Icon
           aria-hidden="true"
@@ -497,6 +508,7 @@ export const ActionNode = memo(({ data, selected, id }: ActionNodeProps) => {
 
       {/* Status indicator badge in top right */}
       <StatusBadge
+        loopPassPaid={selectedExecutionId ? nodeLog?.loopPassPaid : undefined}
         output={selectedExecutionId ? nodeLog?.output : undefined}
         status={status}
       />

@@ -18,7 +18,7 @@ export type ErrorStatus = (typeof ERROR_STATUSES)[number];
 
 /** Why a not landed run may still change: only a bundle that could not be checked can land later. */
 export const NOT_LANDED_LATER =
-  "A bundle that could not be checked can still land within about a day; then the run changes to Success, or to Error if the call reverted.";
+  "A bundle that could not be checked can still land within about a day; then the run changes to Success (or, if one of its steps missed on more than one loop-back pass, stays Not landed and lists the transaction and its fee), or to Error if the call reverted.";
 
 /** Which skipped runs count, for the Analytics Skipped tooltips and the digest email. */
 export const SKIPPED_BILLING_TEXT =

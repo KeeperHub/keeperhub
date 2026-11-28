@@ -251,6 +251,8 @@ export type ExecutionLogEntry = {
   nodeType: string;
   status: NodeExecutionStatus;
   output?: unknown;
+  // Not included, while the run lists a late landing of one of its loop-back passes.
+  loopPassPaid?: true;
 };
 
 // Map of nodeId -> execution log entry for the currently selected execution

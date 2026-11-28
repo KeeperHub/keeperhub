@@ -1,3 +1,4 @@
+import { isError } from "ethers";
 import { ETHEREUM_L1_CHAIN_IDS } from "@/lib/web3/ethereum-l1";
 import { extractRevertData, rpcErrorOf } from "@/lib/web3/revert-data";
 
@@ -15,6 +16,13 @@ const MIXED_BLOCK_SIZE_CHAIN_IDS: ReadonlySet<number> = new Set([999, 998]);
 // evidence that a limit is too low.
 const OUT_OF_GAS_PATTERN =
   /out of gas|outofgas|\boog\b|reentrancysentryoog|intrinsic gas|gas required exceeds allowance/i;
+
+// The node's revert words; older Nethermind's "VM execution error" covers any EVM failure, all of which fail as signed.
+// Ethers' own "missing revert data" is not one of them.
+const REVERT_TEXT_PATTERN =
+  /\brevert(?:ed)?\b(?! data)|invalid opcode|VM execution error/i;
+// JSON-RPC code 3: "execution reverted".
+const EXECUTION_REVERTED_CODE = 3;
 
 /**
  * A fixed Gas Limit below what the call needs, found by a pre-send check:
@@ -57,6 +65,22 @@ class GasLimitTooHighError extends Error {
     );
     this.gasLimit = gasLimit;
   }
+}
+
+/** The call fails under the signed Gas Limit and passes without one (by kind, not class). */
+export function isGasLimitTooLowError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error as { kind?: unknown }).kind === GAS_LIMIT_TOO_LOW
+  );
+}
+
+/** The signed Gas Limit is above what the network accepts (by kind, not class). */
+export function isGasLimitTooHighError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error as { kind?: unknown }).kind === GAS_LIMIT_TOO_HIGH
+  );
 }
 
 /** Either Gas Limit error: both come from a pre-send check. */
@@ -109,11 +133,45 @@ export function nodeMessageOf(error: unknown): string {
   return typeof text === "string" ? text : "";
 }
 
+/** Revert data with at least one byte; "0x" alone says nothing. */
+function hasRevertBytes(error: unknown): boolean {
+  const data = extractRevertData(error);
+  return data !== undefined && data.length > 2;
+}
+
 /** A capped failure that could be the limit: revert data or out-of-gas words. */
 export function hasOutOfGasEvidence(error: unknown): boolean {
-  const data = extractRevertData(error);
+  return hasRevertBytes(error) || OUT_OF_GAS_PATTERN.test(nodeMessageOf(error));
+}
+
+/** Non-hex `data` the node sent beside its error, such as Nethermind's "Reverted 0x". */
+function textDataOf(error: unknown): string {
+  const data = rpcErrorOf(error)?.data;
+  return typeof data === "string" && !data.startsWith("0x") ? data : "";
+}
+
+/**
+ * The node says the call fails: revert bytes, code 3, or revert or out-of-gas
+ * words. ethers gives any other node error on eth_call CALL_EXCEPTION too.
+ */
+export function isRevertAnswer(error: unknown): boolean {
+  if (!isError(error, "CALL_EXCEPTION")) {
+    return false;
+  }
+  const message = nodeMessageOf(error);
   return (
-    (data !== undefined && data.length > 2) ||
+    hasRevertBytes(error) ||
+    rpcErrorOf(error)?.code === EXECUTION_REVERTED_CODE ||
+    REVERT_TEXT_PATTERN.test(message) ||
+    REVERT_TEXT_PATTERN.test(textDataOf(error)) ||
+    OUT_OF_GAS_PATTERN.test(message)
+  );
+}
+
+/** The node says the call ran out of gas. */
+export function isOutOfGasAnswer(error: unknown): boolean {
+  return (
+    isError(error, "CALL_EXCEPTION") &&
     OUT_OF_GAS_PATTERN.test(nodeMessageOf(error))
   );
 }

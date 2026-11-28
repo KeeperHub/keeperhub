@@ -172,8 +172,12 @@ describe("writeContractStep value cap for bundles", () => {
   });
 
   const ENDED = { settle: "settled", release: "released", hold: "held" };
+  // A lease that records "res-1" wherever the bundle signs.
+  const LEASE = {
+    at: async () => ({ allowed: true as const, reservationId: "res-1" }),
+  };
 
-  // Mirrors withValueCap: run with the reservation id, then end it as `ends` says.
+  // Mirrors withValueCap: run with the reservation's lease, then end it as `ends` says.
   async function capOutcome(
     core: object
   ): Promise<"settled" | "released" | "held"> {
@@ -182,13 +186,13 @@ describe("writeContractStep value cap for bundles", () => {
     mockWithStepValueCap.mockImplementation(
       async (
         _args: unknown,
-        run: (reservationId?: string) => Promise<{ success: boolean }>,
+        run: (lease?: unknown) => Promise<{ success: boolean }>,
         ends: (result: {
           success: boolean;
         }) => "settle" | "release" | "hold" = (result) =>
           result.success ? "settle" : "release"
       ) => {
-        const result = await run("res-1");
+        const result = await run(LEASE);
         outcome = ENDED[ends(result)] as "settled" | "released" | "held";
         return result;
       }
@@ -270,12 +274,48 @@ describe("writeContractStep value cap for bundles", () => {
     expect(await capOutcome(core)).toBe(expected);
   });
 
-  it("passes the reservation id to the core, for the bundle row", async () => {
+  it.each([
+    ["bundle", undefined, { nodeId: "node-1" }],
+    ["bundle-and-public", 2, { nodeId: "node-1", iterationIndex: 2 }],
+    ["transaction", 2, undefined],
+    [undefined, undefined, undefined],
+  ])(
+    "keys the reservation by step for Send as %s (iteration %s)",
+    async (sendMode, iterationIndex, bundleStep) => {
+      mockWithStepValueCap.mockImplementation(async () => ({ success: true }));
+      await writeContractStep({
+        contractAddress: "0x1234567890123456789012345678901234567890",
+        network: "ethereum",
+        abi: "[]",
+        abiFunction: "kick",
+        ethValue: "1",
+        ...(sendMode && { sendMode }),
+        _context: {
+          nodeId: "node-1",
+          nodeName: "Write",
+          nodeType: "web3/write-contract",
+          organizationId: "org-1",
+          executionId: "exec-1",
+          ...(iterationIndex !== undefined && { iterationIndex }),
+        },
+      } as WriteContractInput);
+      const [args] = mockWithStepValueCap.mock.calls[0] as [
+        { bundleStep?: unknown },
+      ];
+      expect(args.bundleStep).toEqual(bundleStep);
+    }
+  );
+
+  it("passes the reservation's lease, and only the lease, to the core for the bundle row", async () => {
     await capOutcome({ success: true, ...sent, included: true });
     expect(mockWriteContractCore).toHaveBeenCalledWith(
       expect.objectContaining({
-        _context: expect.objectContaining({ valueReservationId: "res-1" }),
+        _context: expect.objectContaining({ valueLease: LEASE }),
       })
     );
+    const [coreInput] = mockWriteContractCore.mock.calls[0] as [
+      { _context: Record<string, unknown> },
+    ];
+    expect(coreInput._context).not.toHaveProperty("valueReservationId");
   });
 });

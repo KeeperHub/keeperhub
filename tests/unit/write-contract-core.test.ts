@@ -2224,7 +2224,8 @@ describe("writeContractCore route and included", () => {
 
     const result = await writeContractCore(input);
 
-    expect(result.success).toBe(false);
+    // The refused send itself, not an earlier failure.
+    expect(result).toMatchObject({ success: false, broadcastAttempted: false });
     expect("route" in result).toBe(false);
     expect("included" in result).toBe(false);
   });

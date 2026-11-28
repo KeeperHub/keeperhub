@@ -149,6 +149,30 @@ import {
 
 type BundleSendInput = Parameters<typeof sendBundleInSession>[0];
 
+/** An eth_call error as ethers v6 builds it from a node's JSON-RPC error answer: CALL_EXCEPTION, whatever it says. */
+function nodeCallError(answer: {
+  code: number;
+  message: string;
+  data?: string;
+}): Error {
+  const provider = new ethers.JsonRpcProvider("http://127.0.0.1:1", 1, {
+    staticNetwork: true,
+  });
+  try {
+    return provider.getRpcError(
+      {
+        method: "eth_call",
+        params: [{ to: `0x${"cc".repeat(20)}`, data: "0x" }],
+        id: 1,
+        jsonrpc: "2.0",
+      },
+      { id: 1, error: answer }
+    );
+  } finally {
+    provider.destroy();
+  }
+}
+
 const gwei = (value: string): bigint => ethers.parseUnits(value, "gwei");
 const wallet = new ethers.Wallet(`0x${"11".repeat(32)}`);
 const LATEST = 1000;
@@ -163,8 +187,12 @@ type Chain = {
   balance: bigint;
   receipts: Map<string, { status: number; blockNumber: number }>;
   callReverts: boolean;
+  // The call runs out of gas under this limit and passes without one.
+  callNeedsGas?: bigint;
   // The re-check eth_call fails without a revert (an RPC error).
   callFails: boolean;
+  // Or fails with this error.
+  callError?: unknown;
   readsFail: boolean;
   // Reads that never answer (RPC failover stuck), after the bundle went out.
   readsHang: boolean;
@@ -276,11 +304,18 @@ function stubProvider() {
         ? { ...receipt, gasUsed: BigInt(40_000), gasPrice: gwei("11") }
         : null;
     },
-    call: async () => {
+    call: async (tx: { gasLimit?: bigint }) => {
       if (chain.callHangs) {
         return await new Promise<string>(() => undefined);
       }
-      if (chain.callReverts) {
+      const outOfGas =
+        chain.callNeedsGas !== undefined &&
+        tx.gasLimit !== undefined &&
+        tx.gasLimit < chain.callNeedsGas;
+      if (chain.callError) {
+        throw chain.callError;
+      }
+      if (chain.callReverts || outOfGas) {
         throw Object.assign(new Error("execution reverted"), {
           code: "CALL_EXCEPTION",
         });
@@ -396,6 +431,7 @@ beforeEach(() => {
     balance: ethers.parseEther("10"),
     receipts: new Map(),
     callReverts: false,
+    callNeedsGas: undefined,
     callFails: false,
     readsFail: false,
     readsHang: false,
@@ -600,6 +636,58 @@ describe("sendBundleInSession", () => {
       reason: "no-longer-needed",
     });
   });
+
+  it("no longer needed: the call now runs out of gas at the signed gas limit", async () => {
+    chain.callNeedsGas = BigInt(10_000_000);
+    const outcome = await sendBundleInSession(input());
+    expect(outcome).toMatchObject({
+      kind: "not-included",
+      reason: "no-longer-needed",
+    });
+  });
+
+  it.each([
+    ["header not found", { code: -32_000, message: "header not found" }],
+    [
+      "header not found and empty data",
+      { code: -32_000, message: "header not found", data: "0x" },
+    ],
+    ["a rate limit", { code: -32_005, message: "rate limit exceeded" }],
+  ])(
+    "a re-check the node answers with %s (CALL_EXCEPTION in ethers) is not-picked, not a revert",
+    async (_name, answer) => {
+      chain.callError = nodeCallError(answer);
+      const outcome = await sendBundleInSession(input());
+      expect(outcome).toMatchObject({
+        kind: "not-included",
+        reason: "not-picked",
+      });
+    }
+  );
+
+  it.each([
+    ["revert data", { code: 3, message: "execution reverted", data: "0x" }],
+    [
+      "revert data and no revert words",
+      { code: -32_000, message: "call failed", data: "0xdeadbeef" },
+    ],
+    [
+      "Nethermind's VM execution error",
+      { code: -32_015, message: "VM execution error.", data: "Reverted 0x" },
+    ],
+    ["code 3 and no words", { code: 3, message: "" }],
+    ["out-of-gas words", { code: -32_000, message: "out of gas" }],
+  ])(
+    "a re-check the node answers with %s is no longer needed",
+    async (_name, answer) => {
+      chain.callError = nodeCallError(answer);
+      const outcome = await sendBundleInSession(input());
+      expect(outcome).toMatchObject({
+        kind: "not-included",
+        reason: "no-longer-needed",
+      });
+    }
+  );
 
   it("a decided miss whose re-check fails is not-picked, never not-checked: the nonce is released", async () => {
     chain.callFails = true;
@@ -872,6 +960,52 @@ describe("sendBundleInSession", () => {
       "could not be read consistently"
     );
     nothingSigned(progress);
+  });
+
+  it("records the reservation the lease gives once at the signing key, and refuses before signing when the cap does", async () => {
+    const asked: unknown[] = [];
+    await sendBundleInSession(
+      input({
+        valueLease: {
+          at: async (key) => {
+            asked.push(key);
+            return { allowed: true, reservationId: "res-fresh" };
+          },
+        },
+      })
+    );
+    expect(asked).toEqual([
+      {
+        chainId: 1,
+        walletAddress: wallet.address.toLowerCase(),
+        nonce: NONCE,
+      },
+    ]);
+    expect(h.recordBundle.mock.calls[0][2]).toMatchObject({
+      valueReservationId: "res-fresh",
+    });
+
+    h.recordBundle.mockClear();
+    h.events = [];
+    const progress = { sent: false };
+    const outcome = await sendBundleInSession(
+      input({
+        progress,
+        valueLease: {
+          at: async () => ({
+            allowed: false,
+            reason: "Daily spending cap exceeded",
+          }),
+        },
+      })
+    );
+    expect(outcome).toMatchObject({
+      kind: "refused",
+      errorClass: "user",
+      error: "Daily spending cap exceeded",
+    });
+    nothingSigned(progress);
+    expect(h.recordBundle).not.toHaveBeenCalled();
   });
 
   it("names a failed row write as such: nothing was sent", async () => {

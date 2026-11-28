@@ -42,8 +42,9 @@ const h = vi.hoisted(() => ({
   pendingPublicCopyHash: vi.fn(),
   rawSend: vi.fn(),
   getGasConfig: vi.fn(),
-  // The blockTag of every eth_call.
+  // The blockTag and gas limit of every eth_call.
   callTags: [] as unknown[],
+  callGasLimits: [] as unknown[],
   // Heads not yet read when the copy was marked.
   headsLeftAtMark: [] as number[],
 }));
@@ -152,17 +153,22 @@ type Chain = {
   block: number;
   sent: boolean;
   minedCount: number;
-  receipts: Map<string, { status: number; blockNumber: number }>;
+  receipts: Map<
+    string,
+    { status: number; blockNumber: number; gasUsed?: bigint }
+  >;
   // The call reverts (eth_call at any block).
   callReverts: boolean;
+  // Or eth_call fails with this error.
+  callError?: unknown;
   // The next head reads (getBlock latest) before `block`: a number, or one with its own time.
   heads?: (number | { number: number; timestamp: number })[];
   // The base fee once the bundle went out; 10 gwei before.
   baseFeeAfterSend?: bigint;
   // A raw send mines its bytes this many blocks later, with this status.
   minePublic?: { after: number; status: number };
-  // Scheduled: the hash to mine, and the block.
-  publicMine?: { hash: string; at: number; status: number };
+  // Scheduled: the hash to mine, and the block (and the gas it used).
+  publicMine?: { hash: string; at: number; status: number; gasUsed?: bigint };
   relay: boolean;
   // The step's endpoints are the user's own RPC preference.
   userRpc?: boolean;
@@ -204,6 +210,7 @@ function stubProvider() {
         chain.receipts.set(mine.hash, {
           status: mine.status,
           blockNumber: mine.at,
+          ...(mine.gasUsed !== undefined && { gasUsed: mine.gasUsed }),
         });
         chain.minedCount = NONCE + 1;
         chain.publicMine = undefined;
@@ -215,11 +222,19 @@ function stubProvider() {
     getTransactionReceipt: async (hash: string) => {
       const receipt = chain.receipts.get(hash);
       return receipt
-        ? { ...receipt, gasUsed: BigInt(40_000), gasPrice: gwei("11") }
+        ? {
+            ...receipt,
+            gasUsed: receipt.gasUsed ?? BigInt(40_000),
+            gasPrice: gwei("11"),
+          }
         : null;
     },
-    call: async (request: { blockTag?: unknown }) => {
+    call: async (request: { blockTag?: unknown; gasLimit?: unknown }) => {
       h.callTags.push(request.blockTag);
+      h.callGasLimits.push(request.gasLimit);
+      if (chain.callError) {
+        throw chain.callError;
+      }
       if (chain.callReverts) {
         throw Object.assign(new Error("execution reverted"), {
           code: "CALL_EXCEPTION",
@@ -286,7 +301,44 @@ const withFallback = (overrides: Partial<BundleSendInput> = {}) =>
 const accept = () => [{ builder: "alpha", delivery: "accepted" }];
 const refuse = () => [{ builder: "alpha", delivery: "refused", error: "nope" }];
 
+// Read by kind, as module copies can differ: a plain Error, not the class.
+const outOfGasUnderLimit = (): Error =>
+  Object.assign(new Error("Gas Limit 60000 is too low for this call"), {
+    kind: "gas-limit-too-low",
+  });
+const gasLimitAboveBlock = (): Error =>
+  Object.assign(new Error("Gas Limit 60000 is above the network's limit"), {
+    kind: "gas-limit-too-high",
+  });
+
 const hashOf = (raw: string): string => ethers.keccak256(raw);
+
+/** An eth_call error as ethers v6 builds it from a node's JSON-RPC error answer: CALL_EXCEPTION, whatever it says. */
+function nodeCallError(answer: {
+  code: number;
+  message: string;
+  data?: string;
+}): Error {
+  const provider = new ethers.JsonRpcProvider("http://127.0.0.1:1", 1, {
+    staticNetwork: true,
+  });
+  try {
+    return provider.getRpcError(
+      {
+        method: "eth_call",
+        params: [{ to: OTHER_HASH.slice(0, 42), data: "0x" }],
+        id: 1,
+        jsonrpc: "2.0",
+      },
+      { id: 1, error: answer }
+    );
+  } finally {
+    provider.destroy();
+  }
+}
+
+const HEADER_NOT_FOUND = { code: -32_000, message: "header not found" };
+const RATE_LIMITED = { code: -32_005, message: "rate limit exceeded" };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -294,6 +346,7 @@ beforeEach(() => {
   h.check = undefined;
   h.checkGasLimits = [];
   h.callTags = [];
+  h.callGasLimits = [];
   h.headsLeftAtMark = [];
   h.sendBundle.mockImplementation(accept);
   h.markPublicCopy.mockResolvedValue(true);
@@ -646,8 +699,118 @@ describe("Bundle and public", () => {
       "included"
     );
     expect(outcome.paidRevert).toEqual({ lostRace: true });
-    // The re-check ran at the mined block, not latest.
+    // The re-check ran at the mined block, not latest, with the signed gas limit.
     expect(h.callTags.at(-1)).toBe(outcome.mined.blockNumber);
+    expect(h.callGasLimits.at(-1)).toBe(h.checkGasLimits.at(-1));
+    expect(h.callGasLimits.at(-1)).toEqual(expect.any(BigInt));
+  });
+
+  /** The copy mined with status 0 (using `gasUsed`), then the re-check at its block fails with `callError`. */
+  async function minedRevert(
+    callError: unknown,
+    gasUsed?: bigint
+  ): Promise<Extract<BundleSendOutcome, { kind: "included" }>> {
+    chain.minePublic = { after: 1, status: 0 };
+    h.rawSend.mockImplementation(async (raw: string) => {
+      chain.publicMine = {
+        hash: hashOf(raw),
+        at: chain.block + 1,
+        status: 0,
+        ...(gasUsed !== undefined && { gasUsed }),
+      };
+      chain.callError = callError;
+      return { hash: hashOf(raw) };
+    });
+    return expectKind(await sendBundleInSession(bundleAndPublic()), "included");
+  }
+
+  it.each([
+    ["header not found", HEADER_NOT_FOUND],
+    ["header not found and empty data", { ...HEADER_NOT_FOUND, data: "0x" }],
+    ["a rate limit", RATE_LIMITED],
+  ])(
+    "a mined revert whose re-check the node answers with %s is no lost race",
+    async (_name, answer) => {
+      const outcome = await minedRevert(nodeCallError(answer));
+      expect(outcome.paidRevert).toEqual({ lostRace: false });
+    }
+  );
+
+  it.each([
+    ["revert words", { code: 3, message: "execution reverted", data: "0x" }],
+    [
+      "revert data and no revert words",
+      { code: -32_000, message: "call failed", data: "0xdeadbeef" },
+    ],
+  ])(
+    "a mined revert whose re-check carries %s is a lost race",
+    async (_name, answer) => {
+      const outcome = await minedRevert(nodeCallError(answer));
+      expect(outcome.paidRevert).toEqual({ lostRace: true });
+    }
+  );
+
+  it("a copy mined out of gas (it used all its gas) is no lost race, whatever the re-check says", async () => {
+    const outcome = await minedRevert(
+      nodeCallError({ code: 3, message: "execution reverted", data: "0x" }),
+      BigInt(60_000)
+    );
+    expect(outcome.paidRevert).toEqual({ lostRace: false });
+  });
+
+  it("a re-check that runs out of gas is no lost race", async () => {
+    const outcome = await minedRevert(
+      nodeCallError({ code: -32_000, message: "out of gas" })
+    );
+    expect(outcome.paidRevert).toEqual({ lostRace: false });
+  });
+
+  it.each([
+    ["header not found", HEADER_NOT_FOUND],
+    ["a rate limit", RATE_LIMITED],
+  ])(
+    "a send check the node answers with %s is unchecked: the copy still goes out",
+    async (_name, answer) => {
+      chain.minePublic = { after: 1, status: 1 };
+      h.check = nodeCallError(answer);
+      await sendBundleInSession(bundleAndPublic());
+      expect(h.rawSend).toHaveBeenCalled();
+    }
+  );
+
+  it("a copy not sent for a gas limit above the block's makes the bundle's miss no-longer-needed, never would-still-have-worked", async () => {
+    h.check = gasLimitAboveBlock();
+    const outcome = expectKind(
+      await sendBundleInSession(bundleAndPublic()),
+      "not-included"
+    );
+    expect(h.rawSend).not.toHaveBeenCalled();
+    expect(outcome.report.publicCopy).toMatchObject({
+      accepted: false,
+      error:
+        "the signed gas limit is above the network's limit for one transaction",
+    });
+    expect(outcome.reason).toBe("no-longer-needed");
+    expect(h.events).toContain("dropped:no-longer-needed");
+  });
+
+  it("a copy not sent for a gas limit above the network's limit ends Not landed at once, though a builder accepted (no builder can include it either)", async () => {
+    h.check = gasLimitAboveBlock();
+    const outcome = expectKind(
+      await sendBundleInSession(bundleAndPublic()),
+      "not-included"
+    );
+    expect(outcome.reason).toBe("no-longer-needed");
+    // Decided right after the one send check: no watch of the window, no miss re-check.
+    expect(h.events.filter((e) => e.startsWith("check:"))).toHaveLength(1);
+    expect(h.events.at(-1)).toBe("dropped:no-longer-needed");
+    const lastTarget = Math.max(
+      ...h.events
+        .filter((e) => e.startsWith("send:"))
+        .map((e) => Number(e.slice("send:".length)))
+    );
+    expect(chain.block).toBeLessThan(lastTarget);
+    expect(h.rawSend).not.toHaveBeenCalled();
   });
 });
 
@@ -676,6 +839,76 @@ describe('Bundle with "Send publicly if still needed"', () => {
     h.check = Object.assign(new Error("execution reverted"), {
       code: "CALL_EXCEPTION",
     });
+    const outcome = expectKind(
+      await sendBundleInSession(withFallback()),
+      "not-included"
+    );
+    expect(outcome.reason).toBe("no-longer-needed");
+    expect(outcome.report).toMatchObject({
+      fallbackSent: false,
+      fallbackNotSentReason: "no-longer-needed",
+    });
+    expect(h.rawSend).not.toHaveBeenCalled();
+    expect(h.events).toContain("dropped:no-longer-needed");
+  });
+
+  it("is not sent when the signed gas limit is above the network's limit for one transaction, with that reason: no-longer-needed", async () => {
+    h.check = gasLimitAboveBlock();
+    const outcome = expectKind(
+      await sendBundleInSession(withFallback()),
+      "not-included"
+    );
+    expect(outcome.reason).toBe("no-longer-needed");
+    expect(outcome.report).toMatchObject({
+      fallbackSent: false,
+      fallbackNotSentReason: "gas-limit-too-high",
+    });
+    expect(h.rawSend).not.toHaveBeenCalled();
+    expect(h.events).toContain("dropped:no-longer-needed");
+  });
+
+  it.each([
+    ["header not found", HEADER_NOT_FOUND],
+    ["a rate limit", RATE_LIMITED],
+  ])(
+    "is not sent when the node answers the check with %s: not-checked, check-failed (never no-longer-needed)",
+    async (_name, answer) => {
+      h.check = nodeCallError(answer);
+      const outcome = expectKind(
+        await sendBundleInSession(withFallback()),
+        "not-included"
+      );
+      expect(outcome.reason).toBe("not-checked");
+      expect(outcome.report).toMatchObject({
+        fallbackSent: false,
+        fallbackNotSentReason: "check-failed",
+      });
+      expect(h.rawSend).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ["revert data", { code: 3, message: "execution reverted", data: "0x" }],
+    [
+      "revert data and no revert words",
+      { code: -32_000, message: "call failed", data: "0xdeadbeef" },
+    ],
+    ["out-of-gas words", { code: -32_000, message: "out of gas" }],
+  ])(
+    "is not sent when the node answers the check with %s: no-longer-needed",
+    async (_name, answer) => {
+      h.check = nodeCallError(answer);
+      const outcome = expectKind(
+        await sendBundleInSession(withFallback()),
+        "not-included"
+      );
+      expect(outcome.reason).toBe("no-longer-needed");
+      expect(outcome.report.fallbackNotSentReason).toBe("no-longer-needed");
+    }
+  );
+
+  it("is not sent when the call now runs out of gas under the signed limit: no-longer-needed, as a revert", async () => {
+    h.check = outOfGasUnderLimit();
     const outcome = expectKind(
       await sendBundleInSession(withFallback()),
       "not-included"
@@ -995,6 +1228,38 @@ describe("review round 1", () => {
     expect(h.rawSend).not.toHaveBeenCalled();
   });
 
+  it("Bundle and public sends no copy whose signed gas limit is above the network's limit: with no builder accepting, Not landed no-longer-needed", async () => {
+    h.sendBundle.mockImplementation(refuse);
+    h.check = gasLimitAboveBlock();
+    const outcome = expectKind(
+      await sendBundleInSession(bundleAndPublic()),
+      "not-included"
+    );
+    // No builder holds it either: nothing can land, and it is no run error.
+    expect(outcome.reason).toBe("no-longer-needed");
+    expect(h.events).toContain("dropped:no-longer-needed");
+    expect(h.rawSend).not.toHaveBeenCalled();
+    expect(outcome.report).toMatchObject({
+      publicCopy: {
+        accepted: false,
+        error:
+          "the signed gas limit is above the network's limit for one transaction",
+      },
+    });
+  });
+
+  it("Bundle and public with the call now out of gas under the signed limit: no copy is sent, Not landed no-longer-needed", async () => {
+    h.sendBundle.mockImplementation(refuse);
+    h.check = outOfGasUnderLimit();
+    const outcome = expectKind(
+      await sendBundleInSession(bundleAndPublic()),
+      "not-included"
+    );
+    expect(outcome.reason).toBe("no-longer-needed");
+    expect(h.events).toContain("dropped:no-longer-needed");
+    expect(h.rawSend).not.toHaveBeenCalled();
+  });
+
   it("the gate reads Not before from the head's time: a head at T1 - 1 whose next slot is early sends nothing", async () => {
     const notBefore = blockTime(LATEST + 3);
     // T1 - 1 by number, but 5 s early by time: its next slot is before Not before.
@@ -1118,6 +1383,8 @@ describe("adaptPublicSendError", () => {
     ["insufficient funds", "insufficient funds for gas * price + value"],
     ["intrinsic gas too low", "intrinsic gas too low: have 0, want 21000"],
     ["an invalid sender", "invalid sender"],
+    ["a gas limit above the block's", "exceeds block gas limit"],
+    ["a gas limit above EIP-7825's cap", "transaction gas limit too high"],
   ])("a flagged definite rejection (%s) is refused", (_name, message) => {
     expect(adaptPublicSendError(flagged(message))).toBe("refused");
   });

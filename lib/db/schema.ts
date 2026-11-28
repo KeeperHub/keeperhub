@@ -678,6 +678,13 @@ export type TransactionHashEntry = {
   chainId?: number;
   network?: string;
   iterationIndex?: number;
+  // A late landing of a step that missed on several loop-back passes: the pass that sent it.
+  // Its step's log rows do not record their pass, so no step row is matched to it.
+  loopPass?: number;
+  // A late landing pinned to its step's one missed pass: with several log rows, only the missed row shows it.
+  missedPass?: true;
+  // The hash this entry was signed and listed as, when a reconcile swapped in a sibling hash that was mined.
+  signedAs?: string;
   // KEEP-966: independent on-chain verification result for this hash,
   // populated by logWorkflowCompleteDb/selfHealWorkflowAfterLateStepCommit at
   // finalize time. Named receiptStatus (not `status`) to avoid colliding with

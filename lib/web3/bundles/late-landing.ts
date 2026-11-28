@@ -16,6 +16,7 @@ import {
 } from "@/lib/metrics/collectors/prometheus";
 import { NA_ERROR_TYPE } from "@/lib/metrics/metric-constants";
 import { resolveOrgSlugForCounter } from "@/lib/metrics/org-slug.server";
+import { bundleStepPosition } from "@/lib/web3/send-mode";
 import {
   NOT_LANDED_PARTLY_REASON,
   type PublicCopyEnd,
@@ -23,6 +24,7 @@ import {
 } from "@/lib/workflow/executor/run-outcome-keys";
 import {
   loadSuccessLogFacts,
+  type SuccessLogFacts,
   stepKey,
 } from "@/lib/workflow/executor/success-log-facts";
 import {
@@ -45,6 +47,10 @@ type Landing = {
   chainId: number;
   mined: MinedHash;
   node: BundleRun["node"];
+  // Its step missed on more than one pass: listed with its pass, so no step row is relabelled.
+  unmatched?: true;
+  // Pinned to its step's one missed pass: that log row may show it.
+  missedPass?: true;
 };
 
 const fromNotLanded = (executionId: string): SQL | undefined =>
@@ -92,17 +98,37 @@ export async function settleLateLanding(
     await addToLateReverted(owner.executionId, readReceipt, { chainId, mined });
     return;
   }
-  const reverted = { chainId, mined, node: owner.node };
+  const facts = await loadSuccessLogFacts(owner.executionId, false);
   // Other steps of the run that already landed late are written too, with their fees.
   const found = await missedStepLandings(
     owner.executionId,
-    (await loadSuccessLogFacts(owner.executionId, false)).notIncludedSteps,
+    facts,
     readReceipt,
-    { known: { chainId, mined }, all: false }
+    {
+      known: { chainId, mined },
+      all: false,
+    }
   );
-  const others = found.landings.filter(
-    (landing) => landing.mined.hash !== mined.hash
+  const matched = found.landings.find(
+    (landing) => landing.mined.hash === mined.hash
   );
+  // The same match as a success for a step that logged a miss: only its one missed pass's send.
+  if (
+    !matched &&
+    owner.node &&
+    facts.notIncludedSteps.includes(
+      stepKey(owner.node.id, owner.node.iterationIndex)
+    )
+  ) {
+    logStaysNotLanded(
+      owner.executionId,
+      "the reverted send is not matched to one missed pass of its step"
+    );
+    return;
+  }
+  const reverted = matched ?? { chainId, mined, node: owner.node };
+  // Landings are one per hash, and `reverted` is either one of them or not in the list at all.
+  const others = found.landings.filter((landing) => landing !== reverted);
   await resettleToError(
     owner.executionId,
     run.hashes,
@@ -144,7 +170,7 @@ export async function settleRun(
   // Hashes already listed (a partial landing written before) are not read again.
   const { landings, missing } = await missedStepLandings(
     executionId,
-    facts.notIncludedSteps,
+    facts,
     readReceipt,
     { known, all: false, listed: run.hashes }
   );
@@ -163,6 +189,57 @@ export async function settleRun(
   await resettleToSuccess(executionId, run.hashes, landings);
 }
 
+type StepFacts = Pick<
+  SuccessLogFacts,
+  "notIncludedSteps" | "notIncludedRows" | "landedHashes"
+>;
+
+const passOf = (node: NonNullable<BundleRun["node"]>): number =>
+  bundleStepPosition(node).loopPass ?? 0;
+
+/**
+ * The loop-back pass whose send a step's (stepKey) late landing can be: the
+ * one pass of the step's entries in the run none of whose hashes was mined
+ * while the run ran (landedHashes). Ambiguous, with every such pass, when the
+ * log has more than one miss of the step or there is more than one such pass;
+ * none when no entry is left (pruned). Identical re-signs of two passes share
+ * a hash: one landing on time marks both on time, so the step fails closed (nothing is matched).
+ * A pass mined on time whose failed row lacks `included` (receipt timeout, nonce conflict) counts
+ * as missed, so its listed revert may read "later". If the missed pass's own record was
+ * pruned, such a pass can be the one missed pass and is pinned instead (very unlikely).
+ */
+function missedPassOf(
+  rows: readonly { bundleRuns: BundleRun[] }[],
+  executionId: string,
+  key: string,
+  facts: StepFacts
+): { pass: number } | { ambiguous: number[] } | "none" {
+  const landedOnTime = new Set(facts.landedHashes);
+  const sent = new Set<number>();
+  const onTime = new Set<number>();
+  for (const { bundleRuns } of rows) {
+    for (const { executionId: runId, node, hashes } of bundleRuns) {
+      if (
+        runId !== executionId ||
+        node === undefined ||
+        stepKey(node.id, node.iterationIndex) !== key
+      ) {
+        continue;
+      }
+      sent.add(passOf(node));
+      if (hashes.some((hash) => landedOnTime.has(hash.toLowerCase()))) {
+        onTime.add(passOf(node));
+      }
+    }
+  }
+  const missed = [...sent].filter((pass) => !onTime.has(pass));
+  if (missed.length > 1 || (facts.notIncludedRows[key] ?? 0) > 1) {
+    return { ambiguous: missed };
+  }
+  const [pass] = missed;
+  return pass === undefined ? "none" : { pass };
+}
+
 /**
  * The late landings of a run's missed steps (node and iteration), from its
  * confirmed bundle rows. `missing` says why a step has none; with `all` the
@@ -171,7 +248,7 @@ export async function settleRun(
  */
 async function missedStepLandings(
   executionId: string,
-  steps: readonly string[],
+  facts: StepFacts,
   readReceipt: ChainReceiptReader,
   options: {
     known?: { chainId: number; mined: MinedHash };
@@ -193,19 +270,49 @@ async function missedStepLandings(
       sql`${pendingTransactions.bundleRuns} @> ${JSON.stringify([{ executionId }])}::jsonb`
     );
 
-  // Rows that landed on time name steps that were never missed, so they match no key.
   let missing: string | undefined;
   const landed = new Map<string, Omit<Landing, "mined"> & { hash: string }>();
-  for (const key of steps) {
-    const row = rows.find((candidate) => {
-      const owner = ownerOf(candidate.bundleRuns, candidate.txHash);
-      return (
-        candidate.status === "confirmed" &&
-        owner?.executionId === executionId &&
-        owner.node !== undefined &&
-        stepKey(owner.node.id, owner.node.iterationIndex) === key
-      );
-    });
+  const ownedBy = (
+    candidate: (typeof rows)[number],
+    key: string,
+    passes: readonly number[]
+  ): boolean => {
+    const owner = ownerOf(candidate.bundleRuns, candidate.txHash);
+    return (
+      candidate.status === "confirmed" &&
+      owner?.executionId === executionId &&
+      owner.node !== undefined &&
+      stepKey(owner.node.id, owner.node.iterationIndex) === key &&
+      passes.includes(passOf(owner.node))
+    );
+  };
+  for (const key of facts.notIncludedSteps) {
+    const missed = missedPassOf(rows, executionId, key, facts);
+    if (typeof missed === "object" && "ambiguous" in missed) {
+      // Its log rows do not record the pass: which miss a landing belongs to is unknown.
+      missing ??= "a step that missed on more than one loop-back pass";
+      if (all) {
+        return { landings: [], missing };
+      }
+      // Still the run's own send: its hash and fee are listed, the run stays not landed.
+      for (const row of rows.filter((candidate) =>
+        ownedBy(candidate, key, missed.ambiguous)
+      )) {
+        landed.set(`${row.chainId}:${row.txHash}`, {
+          chainId: row.chainId,
+          hash: row.txHash,
+          node: ownerOf(row.bundleRuns, row.txHash)?.node,
+          unmatched: true,
+        });
+      }
+      continue;
+    }
+    // Exact only behind the guard above: one missed pass, so a confirmed row
+    // it owns is that miss's (an on-time or same-nonce send of another pass is not).
+    const row =
+      missed === "none"
+        ? undefined
+        : rows.find((candidate) => ownedBy(candidate, key, [missed.pass]));
     if (!row) {
       missing ??= "another send in it has not landed";
       if (all) {
@@ -217,6 +324,7 @@ async function missedStepLandings(
       chainId: row.chainId,
       hash: row.txHash,
       node: ownerOf(row.bundleRuns, row.txHash)?.node,
+      missedPass: true,
     });
   }
 
@@ -259,7 +367,7 @@ async function addToLateReverted(
   }
   const { landings } = await missedStepLandings(
     executionId,
-    (await loadSuccessLogFacts(executionId, false)).notIncludedSteps,
+    await loadSuccessLogFacts(executionId, false),
     readReceipt,
     { known, all: false, listed: run.hashes }
   );
@@ -454,7 +562,7 @@ function landedColumns(
 }
 
 function hashEntry(
-  { chainId, mined, node }: Landing,
+  { chainId, mined, node, unmatched, missedPass }: Landing,
   receiptStatus: "success" | "reverted"
 ): TransactionHashEntry | undefined {
   if (!node) {
@@ -468,6 +576,8 @@ function hashEntry(
     ...(node.iterationIndex !== undefined && {
       iterationIndex: node.iterationIndex,
     }),
+    ...(unmatched && { loopPass: passOf(node) }),
+    ...(missedPass && { missedPass }),
     verified: true,
     receiptStatus,
     ...(mined.blockNumber !== null && { blockNumber: mined.blockNumber }),

@@ -55,6 +55,8 @@ export type IterationMeta = {
   forEachNodeId: string;
   // For Each loops around this body when nested (2 or more); unset is one.
   loopDepth?: number;
+  // The run's loop-back pass when the For Each ran; unset is 0.
+  loopPass?: number;
 };
 
 /** Loops around the body of a For Each started inside the body `outer` describes. */
@@ -384,6 +386,9 @@ export async function runBodyNode(
       forEachNodeId: ctx.iterationMeta?.forEachNodeId,
       ...(ctx.iterationMeta?.loopDepth !== undefined && {
         loopDepth: ctx.iterationMeta.loopDepth,
+      }),
+      ...(ctx.iterationMeta?.loopPass !== undefined && {
+        loopPass: ctx.iterationMeta.loopPass,
       }),
     };
 

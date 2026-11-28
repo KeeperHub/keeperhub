@@ -1,6 +1,6 @@
 import "server-only";
 
-import { ethers, isError } from "ethers";
+import { ethers } from "ethers";
 import { markBroadcast } from "@/keeperhub-executor/lib/broadcast-marker";
 import type { BundleMiss, BundleRun } from "@/lib/db/schema-extensions";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
@@ -8,12 +8,14 @@ import {
   describeNativeShortfall,
   getNativeSymbol,
 } from "@/lib/execute/native-balance";
+import type { ValueLease } from "@/lib/execute/value-ledger";
 import { ErrorCategory, logInfo, logSystemError, logWarn } from "@/lib/logging";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { getErrorMessage } from "@/lib/utils";
 import { minBlockGapSeconds } from "@/lib/web3/beacon-slots";
 import type { GasOverrides } from "@/lib/web3/chain-adapter/types";
 import { fixedGasLimit, MAX_FEE_GWEI } from "@/lib/web3/gas-defaults";
+import { isRevertAnswer } from "@/lib/web3/gas-limit-error";
 import { getGasStrategy } from "@/lib/web3/gas-strategy";
 import type { TriggerBlock } from "@/lib/web3/next-block-limits";
 import {
@@ -25,8 +27,12 @@ import {
   TargetBlockPassedError,
 } from "@/lib/web3/next-block-simulation";
 import { getNonceManager, type NonceSession } from "@/lib/web3/nonce-manager";
+import { type BlockReads, hashAtNonce } from "@/lib/web3/nonce-use";
 import { type BundleSendMode, SEND_MODE } from "@/lib/web3/send-mode";
-import type { FallbackNotSentReason } from "@/lib/workflow/executor/run-outcome-keys";
+import {
+  type FallbackNotSentReason,
+  PUBLIC_COPY_ERRORS,
+} from "@/lib/workflow/executor/run-outcome-keys";
 import type { BuilderEndpoint } from "./builders";
 import {
   BUNDLE_PRE_RECORD_MS,
@@ -172,14 +178,30 @@ export type BundleSendInput = {
   searcher: ethers.Signer;
   workflowId: string;
   node: NonNullable<BundleRun["node"]>;
-  // The step's value reservation: the record stores the row's key on it.
-  valueReservationId?: string;
+  // The step's value reservation, asked once at the signing key; the record stores it. A refusal sends nothing.
+  valueLease?: ValueLease;
   // When the run is stopped (epoch ms), if known: the hold must end before it.
   runDeadline?: number;
   // Set once signed bytes may leave the platform, with what was sent.
   progress: { sent: boolean; report?: BundleReport };
   timing?: { pollMs?: number; windowMs?: number; slotMs?: number };
 };
+
+/** The reservation the record links at `nonce`, from the step's lease; none without a value. */
+async function reservationFor(
+  input: BundleSendInput,
+  nonce: number
+): Promise<
+  { allowed: true; reservationId?: string } | { allowed: false; reason: string }
+> {
+  return input.valueLease
+    ? await input.valueLease.at({
+        chainId: input.chainId,
+        walletAddress: input.session.walletAddress.toLowerCase(),
+        nonce,
+      })
+    : { allowed: true };
+}
 
 /** Signing failed (Turnkey or the local key): nothing was sent. */
 export class BundleSigningError extends Error {
@@ -407,22 +429,32 @@ function inclusionReads(input: BundleSendInput): InclusionReads {
   };
 }
 
-/** Re-run the call on the latest state: a revert means it is no longer needed. */
+/**
+ * Re-run the call on the latest state with the signed gas limit: a revert (or out of gas) means it is no longer needed.
+ * So does a public copy not sent for a gas limit above the block's: it could never be mined.
+ */
 async function missReason(
   input: BundleSendInput,
-  deadline: number
+  recorded: Pick<Recorded, "gasLimit" | "windowEnd" | "report">
 ): Promise<Exclude<NotIncludedReason, "not-checked">> {
+  if (recorded.report.publicCopy?.error === PUBLIC_COPY_ERRORS.gasLimit) {
+    return "no-longer-needed";
+  }
   try {
     await beforeDeadline(
       input.rpcManager.executeWithFailover((provider) =>
-        provider.call({ ...input.call, blockTag: "latest" })
+        provider.call({
+          ...input.call,
+          gasLimit: recorded.gasLimit,
+          blockTag: "latest",
+        })
       ),
-      deadline
+      recorded.windowEnd
     );
     return "not-picked";
   } catch (error) {
     // The miss is decided by the chain; an unreadable re-check only loses the detail.
-    return isError(error, "CALL_EXCEPTION") ? "no-longer-needed" : "not-picked";
+    return isRevertAnswer(error) ? "no-longer-needed" : "not-picked";
   }
 }
 
@@ -779,6 +811,15 @@ async function sendInBudget(
   if (refusal) {
     return { ...refusal, report: { ...refusal.report, ...aheadReport } };
   }
+  const reserved = await reservationFor(input, nonce);
+  if (!reserved.allowed) {
+    return {
+      kind: "refused",
+      error: reserved.reason,
+      errorClass: ExecutionErrorType.USER,
+      report: { ...aheadReport },
+    };
+  }
   if (Date.now() >= preRecordEnd) {
     return TOO_SLOW;
   }
@@ -831,8 +872,8 @@ async function sendInBudget(
       workflowId: input.workflowId,
       gasPrice: maxFee.toString(),
       node: input.node,
-      ...(input.valueReservationId && {
-        valueReservationId: input.valueReservationId,
+      ...(reserved.reservationId && {
+        valueReservationId: reserved.reservationId,
       }),
     });
   } catch (error) {
@@ -1038,11 +1079,12 @@ async function afterRecord(
     if (copy.kind === "out" || copy.kind === "nonce-used") {
       return await watchAndSettle(input, recorded);
     }
-    // Nothing can land: the call now reverts and no builder holds the bundle.
+    // Nothing can land: the call now fails as signed and no builder holds the bundle, or the first
+    // target's copy (every copy signs one gas limit) is above the network's limit (no builder can include it).
     if (
-      noneAccepted &&
       copy.kind === "not-sent" &&
-      copy.reason === "no-longer-needed"
+      (copy.reason === "gas-limit-too-high" ||
+        (noneAccepted && copy.reason === "no-longer-needed"))
     ) {
       await dropNonce(input, nonce, "no-longer-needed");
       return { kind: "not-included", reason: "no-longer-needed", report };
@@ -1109,7 +1151,9 @@ async function settleWatch(
         gasLimit: recorded.gasLimit,
         report,
         ...(paid && {
-          paidRevert: { lostRace: await lostRace(input, watched.mined) },
+          paidRevert: {
+            lostRace: await lostRace(input, watched.mined, recorded.gasLimit),
+          },
         }),
       };
     }
@@ -1118,7 +1162,7 @@ async function settleWatch(
         return await missWithFallback(input, recorded);
       }
       // The window end on purpose: a miss decided in the last poll skips the re-check (not-picked).
-      const reason = await missReason(input, recorded.windowEnd);
+      const reason = await missReason(input, recorded);
       await dropNonce(input, nonce, reason);
       return { kind: "not-included", reason, report };
     }
@@ -1176,11 +1220,17 @@ async function missWithFallback(
       await dropNonce(input, nonce);
       return { kind: "not-included", reason: "not-checked", report };
     }
+    // A gas limit above the block's could never be mined: no longer needed as signed.
     const reason =
-      check === "no-longer-needed" ? "no-longer-needed" : "not-picked";
+      check === "no-longer-needed" || check === "gas-limit-too-high"
+        ? "no-longer-needed"
+        : "not-picked";
     await dropNonce(input, nonce, reason);
     return { kind: "not-included", reason, report };
   };
+  if (check === "gas-limit-too-high") {
+    return await endNotSent("gas-limit-too-high");
+  }
   if (check !== "pass") {
     return await endNotSent(
       check === "no-longer-needed" ? "no-longer-needed" : "check-failed"
@@ -1217,11 +1267,8 @@ async function missWithFallback(
   }
 }
 
-type RecheckReads = {
+type RecheckReads = BlockReads & {
   receipt: (hash: string) => Promise<ReceiptView>;
-  head: () => Promise<number>;
-  // A block with its transactions; null when the node does not have it.
-  block: (block: number) => Promise<ethers.Block | null>;
 };
 
 /** The fallback endpoint when there is one, else the primary with failover. */
@@ -1245,30 +1292,6 @@ function recheckReads(input: BundleSendInput): RecheckReads {
         provider.getBlock(block, true)
       ),
   };
-}
-
-/**
- * The hash mined from `from` at `nonce`, read block by block from `oldestBlock`
- * up to the head (it is usually near the start); a block the node lacks is skipped.
- */
-async function hashAtNonce(
-  reads: RecheckReads,
-  from: string,
-  nonce: number,
-  oldestBlock: number
-): Promise<string | undefined> {
-  const sender = from.toLowerCase();
-  const head = await reads.head();
-  for (let block = oldestBlock; block <= head; block += 1) {
-    const found = await reads.block(block);
-    const used = found?.prefetchedTransactions.find(
-      (tx) => tx.from.toLowerCase() === sender && tx.nonce === nonce
-    );
-    if (used) {
-      return used.hash.toLowerCase();
-    }
-  }
-  return;
 }
 
 /**
@@ -1306,7 +1329,8 @@ async function recheckUsedElsewhere(
             reads,
             input.call.from,
             recorded.nonce,
-            recorded.scanFrom
+            recorded.scanFrom,
+            recorded.windowEnd
           ),
         };
       })(),

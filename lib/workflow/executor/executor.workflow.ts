@@ -2909,6 +2909,12 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     }
     return node.data.type;
   }
+
+  /** The run's loop-back pass at dispatch (traversals admitted so far), set only above 0; the same on replay. */
+  function loopPassMark(): { loopPass?: number } {
+    const pass = loopTracker.totalTraversals();
+    return pass > 0 ? { loopPass: pass } : {};
+  }
   /**
    * Process a node's config by resolving templates and handling special fields
    * (condition, dbQuery). Shared by executeNode and executeBodyNode.
@@ -3138,6 +3144,10 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
           forEachNode: nestedForEachNode,
           processedConfig,
           loopDepth: nestedLoopDepth(iterationMeta),
+          loopPass:
+            iterationMeta?.loopPass === undefined
+              ? {}
+              : { loopPass: iterationMeta.loopPass },
           currentOutputs: scopedOutputs,
           currentResults: bodyResults,
           currentVisited: bodyVisited,
@@ -3188,6 +3198,8 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     currentOutputs: NodeOutputs;
     currentResults: Record<string, ExecutionResult>;
     currentVisited: Set<string>;
+    // The run's loop-back pass when the For Each was dispatched; every body step shares it.
+    loopPass: { loopPass?: number };
     /**
      * Dispatch downstream of a Collect node once iterations finish. Used for
      * both the canonical `done`-handle Collect and legacy in-body Collect.
@@ -3213,6 +3225,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       continueAfterCollect,
       continueWithDoneTargets,
     } = params;
+    const forEachPass = params.loopPass;
 
     // 1. Resolve array
     const resolvedArray = resolveArraySource(
@@ -3294,6 +3307,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
         iterationIndex: index,
         forEachNodeId,
         ...(loopDepth > 1 && { loopDepth }),
+        ...forEachPass,
       };
 
       // Parallel For Each iterations are vulnerable to the same SDK
@@ -3715,7 +3729,8 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
   async function runTopLevelForEach(
     nodeId: string,
     node: WorkflowNode,
-    visited: Set<string>
+    visited: Set<string>,
+    loopPass: { loopPass?: number }
   ): Promise<void> {
     startedForEachLoops.add(nodeId);
     // KEEP-468: same strict-mode treatment as action steps so an
@@ -3741,6 +3756,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       forEachNode: node,
       processedConfig: forEachConfig,
       loopDepth: 1,
+      loopPass,
       currentOutputs: outputs,
       currentResults: results,
       currentVisited: visited,
@@ -3785,6 +3801,8 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     }
     visited.add(nodeId);
     attemptedNodes.add(nodeId);
+    // Before any await: a loop on a parallel branch may admit traversals while this node waits.
+    const pass = loopPassMark();
 
     const node = nodeMap.get(nodeId);
     if (!node) {
@@ -4009,6 +4027,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
           nodeName: getNodeName(node),
           nodeType: actionType,
           triggerType: workflowTriggerType,
+          ...pass,
         };
 
         // Execute the action step with stepHandler (logging is handled inside)
@@ -4088,7 +4107,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
             : undefined;
 
         if (currentActionType === "For Each") {
-          await runTopLevelForEach(nodeId, node, visited);
+          await runTopLevelForEach(nodeId, node, visited, pass);
         } else if (currentActionType === "Condition") {
           // For condition nodes, route to true/false handle targets
           const conditionResult = (result.data as { condition?: boolean })
@@ -4216,7 +4235,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
         } else if (recoveredActionType === "For Each") {
           // The loop's body edges are not top-level downstream edges.
           try {
-            await runTopLevelForEach(nodeId, node, visited);
+            await runTopLevelForEach(nodeId, node, visited, pass);
           } catch (loopError) {
             results[nodeId] = {
               success: false,

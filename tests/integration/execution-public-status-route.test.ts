@@ -282,6 +282,7 @@ describe("GET /api/workflows/executions/[executionId]/status public access", () 
         "route",
         "notIncludedReason",
         "pending",
+        "transactionHash",
       ]);
       // Rows of other step types never touch (detoast) their output.
       const dialect = new PgDialect();
@@ -353,6 +354,36 @@ describe("GET /api/workflows/executions/[executionId]/status public access", () 
       );
       expect(nodeStatuses).toEqual([
         { nodeId: "missed", status: "success", outcome: "landed-late" },
+      ]);
+    });
+
+    it("a step with two passes: only the pending pass's own hash relabels, and only that row", async () => {
+      const nodeStatuses = await statuses(
+        {
+          status: "not_landed",
+          transactionHashes: [
+            {
+              hash: "0xown",
+              nodeId: "loop",
+              nodeName: "W",
+              receiptStatus: "success",
+            },
+          ],
+        },
+        [
+          {
+            ...missed,
+            nodeId: "loop",
+            notIncludedReason: null,
+            pending: true,
+            transactionHash: "0xown",
+          },
+          { ...missed, nodeId: "loop" },
+        ]
+      );
+      expect(nodeStatuses).toEqual([
+        { nodeId: "loop", status: "success", outcome: "landed-late" },
+        { nodeId: "loop", status: "success", outcome: "not-included" },
       ]);
     });
 

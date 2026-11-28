@@ -241,6 +241,62 @@ export function resolveSendMode(config: SendModeConfig): SendMode {
     : SEND_MODE.TRANSACTION;
 }
 
+/** The step sends as a bundle: one reading for its value reservation key and its send route. */
+export function sendsAsBundle(config: SendModeConfig): boolean {
+  return isBundleMode(resolveSendMode(config));
+}
+
+/** Where a bundle step runs within its run, past its node: For Each iteration, loop-back pass. */
+export type BundleStepPosition = { iterationIndex?: number; loopPass?: number };
+
+/** The step key's position fields: the pass only above 0, so a run without a loop back keeps its keys. */
+export function bundleStepPosition(step: {
+  iterationIndex?: number;
+  loopPass?: number;
+}): BundleStepPosition {
+  return {
+    ...(step.iterationIndex !== undefined && {
+      iterationIndex: step.iterationIndex,
+    }),
+    ...(step.loopPass !== undefined &&
+      step.loopPass > 0 && { loopPass: step.loopPass }),
+  };
+}
+
+/** One bundle step: its run, node and position in the run. */
+export type BundleStepKey = {
+  executionId: string;
+  nodeId: string;
+} & BundleStepPosition;
+
+/** The same bundle step: run, node, For Each iteration and loop-back pass (pass 0 equals unset). */
+export function sameBundleStep(a: BundleStepKey, b: BundleStepKey): boolean {
+  if (a.executionId !== b.executionId || a.nodeId !== b.nodeId) {
+    return false;
+  }
+  const left = bundleStepPosition(a);
+  const right = bundleStepPosition(b);
+  return (
+    left.iterationIndex === right.iterationIndex &&
+    left.loopPass === right.loopPass
+  );
+}
+
+/** The step a recorded bundle entry names; undefined when it names no node. */
+export function bundleEntryStep(entry: {
+  executionId: string;
+  node?: { id: string } & BundleStepPosition;
+}): BundleStepKey | undefined {
+  if (!entry.node) {
+    return;
+  }
+  return {
+    executionId: entry.executionId,
+    nodeId: entry.node.id,
+    ...bundleStepPosition(entry.node),
+  };
+}
+
 /** Saved with the old "(Flashbots)" network entry and not edited since. */
 export function isLegacyPrivateRelayConfig(config: SendModeConfig): boolean {
   return (

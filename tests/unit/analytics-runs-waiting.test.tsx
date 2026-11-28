@@ -53,6 +53,23 @@ function run(
   };
 }
 
+const STEP = {
+  id: "log-1",
+  nodeId: "write-1",
+  nodeName: "Write Contract",
+  nodeType: "web3/write-contract",
+  status: "success",
+  startedAt: new Date().toISOString(),
+  completedAt: new Date().toISOString(),
+  durationMs: 10,
+  error: null,
+  iterationIndex: null,
+  forEachNodeId: null,
+  network: null,
+  gasCostWei: null,
+  sponsored: false,
+};
+
 function waiting(id: string, minutesAgo: number, workflowId = "wf-a") {
   return run(id, minutesAgo, {
     status: "skipped",
@@ -243,7 +260,7 @@ describe("waiting runs in the Analytics runs table", () => {
     );
   });
 
-  it("sums the group's gas and says the other steps sent transactions", async () => {
+  it("keeps a waiting run that paid gas or sent a transaction on its own row", async () => {
     const gas = (wei: string) => ({
       gasUsedWei: wei,
       networks: ["1"],
@@ -251,78 +268,80 @@ describe("waiting runs in the Analytics runs table", () => {
       transactionHashes: [{ hash: "0x1", nodeId: "n", nodeName: "Pay" }],
     });
     await render([
-      { ...waiting("w3", 1), ...gas("1000000000000000") },
-      waiting("w2", 2),
-      { ...waiting("w1", 3), ...gas("2000000000000000") },
+      { ...waiting("w4", 1), ...gas("1000000000000000") },
+      waiting("w3", 2),
+      waiting("w2", 3),
+      {
+        ...waiting("w1", 4),
+        gasUsedWei: "2000000000000000",
+        networks: ["1"],
+        gasNetworks: ["1"],
+      },
     ]);
-    const cell = () =>
+    // Only the two runs that sent nothing share a row; its gas cell stays empty.
+    expect(groups()).toHaveLength(1);
+    expect(
+      container.querySelector('[data-testid="analytics-waiting-count"]')
+        ?.textContent
+    ).toBe("2 Waiting");
+    expect(
       container.querySelector('[data-testid="analytics-waiting-gas"]')
-        ?.textContent ?? "";
-    expect(cell()).toMatch(/^0\.003\b/);
-    const title = () =>
-      container
-        .querySelector('[data-testid="analytics-waiting-gas"]')
-        ?.getAttribute("title");
-    // A single-chain total names how many runs it sums.
-    expect(title()).toBe("Total for the 3 runs in this row");
+        ?.textContent
+    ).toBe("-");
+    // The latest waiting run has one step to show.
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify([STEP]), { status: 200 })
+    );
     await act(async () => {
       groups()[0].querySelector("button")?.click();
     });
     expect(
       container.querySelector('[data-testid="analytics-waiting-details"]')
         ?.textContent
-    ).toContain(
-      "The runs' other steps still ran; some sent transactions. Only the latest run's steps are shown."
+    ).not.toContain("sent transactions");
+    // The expanded row says whose steps it shows, as the Runs panel does.
+    expect(
+      container.querySelector('[data-testid="analytics-waiting-steps-heading"]')
+        ?.textContent
+    ).toBe("Steps of the latest waiting run");
+
+    // The run that sent has its own row with its own gas, and opens its own steps.
+    const own = [...container.querySelectorAll("tbody tr")].find(
+      (row) =>
+        !row.closest('[data-testid="analytics-waiting-group"]') &&
+        row.getAttribute("data-testid") !== "analytics-waiting-group" &&
+        /0\.001 ETH/.test(row.textContent ?? "")
     );
-    // No run paid: the cell stays empty.
-    await render([waiting("v2", 1), waiting("v1", 2)]);
-    expect(cell()).toBe("-");
-    expect(title()).toBeNull();
-    await render([{ ...waiting("s1", 1), ...gas("1000000000000000") }]);
-    expect(title()).toBe("Total for the 1 run in this row");
+    expect(own).toBeDefined();
+    await act(async () => {
+      (own as HTMLElement | undefined)?.click();
+    });
+    expect(fetch).toHaveBeenCalledWith("/api/analytics/runs/w4/steps");
   });
 
-  it("shows Composed for a group that paid gas on two chains, its tooltip about these runs", async () => {
-    const paid = (chain: string) => ({
-      gasUsedWei: "1000000000000000",
-      networks: [chain],
-      gasNetworks: [chain],
+  it("shows the steps heading only when the latest waiting run has steps", async () => {
+    await render([waiting("w2", 1), waiting("w1", 2)]);
+    await act(async () => {
+      groups()[0].querySelector("button")?.click();
     });
-    await render([
-      { ...waiting("x2", 1), ...paid("1") },
-      { ...waiting("x1", 2), ...paid("137") },
-    ]);
-    const gas = container.querySelector<HTMLElement>(
-      '[data-testid="analytics-waiting-gas"]'
-    );
-    expect(gas?.textContent).toBe("Composed");
-    // Composed has no single total, so no total title.
-    expect(gas?.getAttribute("title")).toBeNull();
-    // The focused trigger opens its tooltip, which Radix measures with an observer jsdom lacks.
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe(): void {
-          // jsdom does no layout
-        }
-        unobserve(): void {
-          // jsdom does no layout
-        }
-        disconnect(): void {
-          // jsdom does no layout
-        }
-      }
+    expect(fetch).toHaveBeenCalledWith("/api/analytics/runs/w2/steps");
+    expect(
+      container.querySelector('[data-testid="analytics-waiting-steps-heading"]')
+    ).toBeNull();
+  });
+
+  it("shows the steps heading while the latest waiting run's steps load", async () => {
+    await render([waiting("w2", 1), waiting("w1", 2)]);
+    // The steps never arrive in this test: they are still loading.
+    vi.mocked(fetch).mockReturnValueOnce(
+      new Promise<Response>(() => undefined)
     );
     await act(async () => {
-      gas
-        ?.querySelector<HTMLElement>("span")
-        ?.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      groups()[0].querySelector("button")?.click();
     });
-    const tip = document.body.textContent ?? "";
-    expect(tip).toContain("These runs spent gas on ");
-    expect(tip).toContain(
-      "Those networks have different native tokens, so there is no single total to show."
-    );
-    expect(tip).not.toContain("Expand the run");
+    expect(
+      container.querySelector('[data-testid="analytics-waiting-steps-heading"]')
+        ?.textContent
+    ).toBe("Steps of the latest waiting run");
   });
 });

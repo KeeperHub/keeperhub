@@ -4,7 +4,7 @@
  * each one's reason key and waiting outputs back. Needs Postgres (DATABASE_URL, migrated).
  */
 import "dotenv/config";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -92,6 +92,7 @@ async function cleanup(): Promise<void> {
   const client = postgres(DATABASE_URL, { max: 1 });
   try {
     await client`DELETE FROM pending_transactions WHERE wallet_address = ${PUBLIC_WALLET}`;
+    await client`DELETE FROM gas_credit_usage WHERE organization_id LIKE ${`${PREFIX}%`}`;
     await client`DELETE FROM workflow_execution_logs WHERE execution_id LIKE ${`${PREFIX}%`}`;
     await client`DELETE FROM workflow_executions WHERE workflow_id LIKE ${`${PREFIX}%`}`;
     await client`DELETE FROM workflows WHERE id LIKE ${`${PREFIX}%`}`;
@@ -585,6 +586,85 @@ describe.skipIf(SKIP)("runs that waited for Not before", () => {
     ).toEqual(new Map());
   });
 
+  it("reads each run's sponsored gas from the gas ledger, waiting or not, in one query", async () => {
+    const paid = await newRun();
+    await logStep(paid, "write-1", WAITING_OUTPUT);
+    await finalize(paid);
+    const unpaid = await newRun();
+    await logStep(unpaid, "write-1", WAITING_OUTPUT);
+    await finalize(unpaid);
+    const ext = await import("@/lib/db/schema-extensions");
+    for (const [txHash, gasCostWei] of [
+      [`0x${"a1".repeat(32)}`, "3000"],
+      [`0x${"a2".repeat(32)}`, "1200"],
+    ]) {
+      await db.insert(ext.gasCreditUsage).values({
+        organizationId: ORG_ID,
+        chainId: 1,
+        txHash,
+        executionId: paid,
+        gasUsed: "21000",
+        gasPriceWei: "1",
+        gasCostWei,
+        gasCostMicroUsd: "1",
+        ethPriceUsd: "3000",
+      });
+    }
+    // A text row that is not a whole number (or is empty, or longer than a uint256) is skipped, never a failed list.
+    const unreadable = ["n/a", "", "1".repeat(79)];
+    for (const [index, gasCostWei] of unreadable.entries()) {
+      await db.insert(ext.gasCreditUsage).values({
+        organizationId: ORG_ID,
+        chainId: 1,
+        txHash: `0x${String(index).repeat(2)}${"a3".repeat(31)}`,
+        executionId: paid,
+        gasUsed: "21000",
+        gasPriceWei: "1",
+        gasCostWei,
+        gasCostMicroUsd: "1",
+        ethPriceUsd: "3000",
+      });
+    }
+    // Another organization's row for the same run id is not counted.
+    const otherOrg = `${PREFIX}org_other`;
+    await db.insert(schema.organization).values({
+      id: otherOrg,
+      name: "Other",
+      slug: otherOrg.replaceAll("_", "-"),
+      createdAt: new Date(),
+    });
+    await db.insert(ext.gasCreditUsage).values({
+      organizationId: otherOrg,
+      chainId: 1,
+      txHash: `0x${"a4".repeat(32)}`,
+      executionId: paid,
+      gasUsed: "21000",
+      gasPriceWei: "1",
+      gasCostWei: "5000",
+      gasCostMicroUsd: "1",
+      ethPriceUsd: "3000",
+    });
+    const gas = await waiting.loadRunGasCost(ORG_ID, [
+      { id: paid },
+      { id: unpaid },
+    ]);
+    expect(gas.get(paid)).toBe("4200");
+    expect(gas.has(unpaid)).toBe(false);
+    // Any run, not only a waiting one: null then means no ledger gas.
+    expect(await waiting.loadRunGasCost(ORG_ID, [{ id: paid }])).toEqual(
+      new Map([[paid, "4200"]])
+    );
+    // Only this list reads such a row safely; the other tests use the org's ledger too.
+    await db
+      .delete(ext.gasCreditUsage)
+      .where(
+        and(
+          eq(ext.gasCreditUsage.organizationId, ORG_ID),
+          inArray(ext.gasCreditUsage.gasCostWei, unreadable)
+        )
+      );
+  });
+
   it("both run lists load when a skipped run's output holds a refusals that is not a whole number", async () => {
     const odd = await Promise.all(
       ["many", 1.5, -2, "12", { n: 1 }, 12_345_678_901].map((refusals) =>
@@ -701,6 +781,94 @@ describe.skipIf(SKIP)("runs that waited for Not before", () => {
       expect(row.transactionHashes?.map((entry) => entry.hash)).toEqual([
         minedHash,
       ]);
+    });
+
+    describe("a loop-back step: pass 1's copy pending, pass 2 missed", () => {
+      const MISSED_OUTPUT = {
+        success: true,
+        route: "bundle",
+        included: false,
+        notIncludedReason: "not-picked",
+      };
+      const loopRun = async (): Promise<string> => {
+        receipts.status[PUBLIC_HASH] = "not_found";
+        const run = await newRun({
+          startedAt: new Date(Date.now() - 60 * 60 * 1000),
+        });
+        await logStep(run, "write-1", PENDING_OUTPUT);
+        await logStep(run, "write-1", MISSED_OUTPUT);
+        expect((await finalize(run)).status).toBe("unconfirmed");
+        return run;
+      };
+      // Each row's shown outcome in log order, passes from all the run's rows.
+      const labelsOf = async (run: string) => {
+        const execution = await rowOf(run);
+        const rows = await db
+          .select()
+          .from(schema.workflowExecutionLogs)
+          .where(eq(schema.workflowExecutionLogs.executionId, run))
+          .orderBy(asc(schema.workflowExecutionLogs.startedAt));
+        const passesOf = keys.stepPassesOf(rows);
+        return rows.map((row) =>
+          keys.stepOutcomeOf(
+            {
+              nodeId: row.nodeId,
+              nodeType: row.nodeType,
+              status: row.status,
+              output: row.outputRaw,
+              iterationIndex: row.iterationIndex,
+              passes: passesOf(row),
+            },
+            execution
+          )
+        );
+      };
+
+      it("pass 1's copy mined later: Not landed, pass 1 Landed late, pass 2 stays Not included", async () => {
+        const run = await loopRun();
+        receipts.status[PUBLIC_HASH] = "success";
+        await reconcile();
+        expect((await rowOf(run)).status).toBe("not_landed");
+        expect(await labelsOf(run)).toEqual(["landed-late", "not-included"]);
+      });
+
+      it("pass 1's copy swapped for its mined sibling, which reverted: Error, pass 1 Reverted late by signedAs, pass 2 Not included", async () => {
+        const run = await loopRun();
+        const minedHash = `0x${"cb".repeat(32)}`;
+        const ext = await import("@/lib/db/schema-extensions");
+        await db.insert(ext.pendingTransactions).values({
+          walletAddress: PUBLIC_WALLET,
+          chainId: 1,
+          nonce: 900,
+          txHash: minedHash,
+          executionId: run,
+          status: "confirmed",
+          lastTargetBlock: 100,
+          bundleRuns: [
+            {
+              executionId: run,
+              hashes: [PUBLIC_HASH, minedHash],
+              signedAt: Date.now(),
+              node: { id: "write-1", name: "write-1", loopPass: 1 },
+            },
+          ],
+        });
+        receipts.status[minedHash] = "reverted";
+        await reconcile();
+        const row = await rowOf(run);
+        expect(row.status).toBe("error");
+        expect(row.transactionHashes).toEqual([
+          expect.objectContaining({
+            hash: minedHash,
+            signedAs: PUBLIC_HASH,
+            receiptStatus: "reverted",
+          }),
+        ]);
+        expect(await labelsOf(run)).toEqual([
+          "landed-late-reverted",
+          "not-included",
+        ]);
+      });
     });
 
     /** The copy's row as the sweep or a session ended it; older than a day, so the late sweep leaves it alone. */

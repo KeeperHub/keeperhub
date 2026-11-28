@@ -63,6 +63,7 @@ type FakeProvider = {
   getTransaction?: ReturnType<typeof vi.fn>;
   getTransactionCount?: ReturnType<typeof vi.fn>;
   getBlockNumber?: ReturnType<typeof vi.fn>;
+  getBlock?: ReturnType<typeof vi.fn>;
 };
 
 // The calls a send makes: eth_sendRawTransaction, then the response wrap.
@@ -261,18 +262,57 @@ function refused(): Error {
   });
 }
 
-async function sendWith(
-  sendError: Error,
-  builders: { name: string; accepted: boolean | null; error?: string }[],
-  report: SendReport = {},
-  minedNonceCount?: number
-): Promise<unknown> {
-  const fake = {
+const HEAD = 100;
+// The proof reads the count 3 blocks behind the head.
+const LAGGED = HEAD - 3;
+// Blocks before LAGGED the proof searches.
+const WINDOW = 64;
+const NONCE = TX_REQUEST.nonce as number;
+
+/** Where our nonce was used: from block `at` the count passes it; that block shows `by` (when set). */
+type NonceUse = { at: number; by?: string };
+
+/** The chain at block 100, consistent at every block: the count passes our nonce only from the block that used it. */
+function chainWith(
+  use?: NonceUse
+): Pick<
+  Required<FakeProvider>,
+  "getBlockNumber" | "getBlock" | "getTransactionCount"
+> {
+  const sender = ethers.Transaction.from(SIGNED_HEX).from as string;
+  return {
+    getBlockNumber: vi.fn().mockResolvedValue(HEAD),
+    getTransactionCount: vi.fn(async (_from: string, block: number) =>
+      use && block >= use.at ? NONCE + 1 : NONCE
+    ),
+    getBlock: vi.fn(async (block: number) => ({
+      number: block,
+      prefetchedTransactions:
+        use?.by && block === use.at
+          ? [{ from: sender, nonce: NONCE, hash: use.by }]
+          : [],
+    })),
+  };
+}
+
+const OTHER_HASH = `0x${"ee".repeat(32)}`;
+// A use the lagged count already sees.
+const USED = LAGGED - 1;
+
+function fakeChain(sendError: Error, use?: NonceUse) {
+  return {
     sendRaw: vi.fn().mockRejectedValue(sendError),
     getTransactionReceipt: vi.fn().mockResolvedValue(null),
     getTransaction: vi.fn().mockResolvedValue(null),
-    getTransactionCount: vi.fn().mockResolvedValue(minedNonceCount),
+    ...chainWith(use),
   };
+}
+
+async function sendOn(
+  fake: FakeProvider,
+  builders: { name: string; accepted: boolean | null; error?: string }[],
+  report: SendReport = {}
+): Promise<unknown> {
   mockBroadcastToBuilders.mockResolvedValue(builders);
   return await submitSignedTransactionWithFailover(
     makeSigner(),
@@ -281,6 +321,15 @@ async function sendWith(
     report,
     { builderRpcUrls: BUILDERS }
   ).catch((caught: unknown) => caught);
+}
+
+async function sendWith(
+  sendError: Error,
+  builders: { name: string; accepted: boolean | null; error?: string }[],
+  report: SendReport = {},
+  use?: NonceUse
+): Promise<unknown> {
+  return await sendOn(fakeChain(sendError, use), builders, report);
 }
 
 const pendingHash = (error: unknown): string | undefined =>
@@ -325,12 +374,42 @@ describe("the outcome when the RPC failed and builders were sent the bytes", () 
     expect(report.route).toBeUndefined();
   });
 
-  it("a nonce already used, with a builder that gave no clear answer, stays a nonce conflict", async () => {
-    const error = await sendWith(new Error("nonce too low"), [
-      { name: "titan", accepted: null, error: "HTTP 503" },
-    ]);
+  it("a nonce already used, with a builder that gave no clear answer, is a nonce conflict only on proof", async () => {
+    const unclear = [{ name: "titan", accepted: null, error: "HTTP 503" }];
+    // No transaction of ours or another found at the nonce: the builder's copy may have landed.
+    const unproven = await sendWith(
+      new Error("nonce too low"),
+      unclear,
+      {},
+      {
+        at: USED,
+      }
+    );
+    expect(unproven).not.toBeInstanceOf(NonceConflictError);
+    expect(pendingHash(unproven)).toBe(HASH);
 
-    expect(error).toBeInstanceOf(NonceConflictError);
+    const proven = await sendWith(
+      new Error("nonce too low"),
+      unclear,
+      {},
+      {
+        at: USED,
+        by: OTHER_HASH,
+      }
+    );
+    expect(proven).toBeInstanceOf(NonceConflictError);
+
+    // Our own hash at the nonce is no conflict.
+    const ours = await sendWith(
+      new Error("nonce too low"),
+      unclear,
+      {},
+      {
+        at: USED,
+        by: HASH,
+      }
+    );
+    expect(pendingHash(ours)).toBe(HASH);
   });
 
   it("a nonce already used, with a builder that took our hash, keeps the hash", async () => {
@@ -343,12 +422,10 @@ describe("the outcome when the RPC failed and builders were sent the bytes", () 
   });
 
   it("a nonce already used, with a builder that took our hash, stays pending while the nonce is not mined", async () => {
-    const error = await sendWith(
-      new Error("nonce too low"),
-      [{ name: "titan", accepted: true }],
-      {},
-      TX_REQUEST.nonce as number
-    );
+    // The count never passes our nonce.
+    const error = await sendWith(new Error("nonce too low"), [
+      { name: "titan", accepted: true },
+    ]);
 
     expect(pendingHash(error)).toBe(HASH);
   });
@@ -359,7 +436,7 @@ describe("the outcome when the RPC failed and builders were sent the bytes", () 
       new Error("nonce too low"),
       [{ name: "titan", accepted: true }],
       report,
-      (TX_REQUEST.nonce as number) + 1
+      { at: USED, by: OTHER_HASH }
     );
 
     expect(error).toBeInstanceOf(NonceConflictError);
@@ -367,18 +444,26 @@ describe("the outcome when the RPC failed and builders were sent the bytes", () 
     expect(report.route).toBeUndefined();
   });
 
-  it("keeps the hash when our transaction shows up after the nonce read", async () => {
+  it("a nonce past ours without proof of the transaction that used it keeps the hash", async () => {
+    const error = await sendWith(
+      new Error("nonce too low"),
+      [{ name: "titan", accepted: true }],
+      {},
+      { at: USED }
+    );
+
+    expect(error).not.toBeInstanceOf(NonceConflictError);
+    expect(pendingHash(error)).toBe(HASH);
+  });
+
+  it("keeps the hash when our receipt is found after the nonce read, whatever the block scan says", async () => {
     const fake = {
       sendRaw: vi.fn().mockRejectedValue(new Error("nonce too low")),
-      getTransaction: vi
+      getTransaction: vi.fn().mockResolvedValue(null),
+      getTransactionReceipt: vi
         .fn()
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce(null)
-        .mockResolvedValue({ hash: HASH }),
-      getTransactionCount: vi
-        .fn()
-        .mockResolvedValue((TX_REQUEST.nonce as number) + 1),
+        .mockResolvedValue({ hash: HASH, blockNumber: 99, status: 1 }),
+      ...chainWith({ at: USED, by: OTHER_HASH }),
     };
     mockBroadcastToBuilders.mockResolvedValue([
       { name: "titan", accepted: true },
@@ -393,8 +478,96 @@ describe("the outcome when the RPC failed and builders were sent the bytes", () 
     ).catch((caught: unknown) => caught);
 
     expect(fake.getTransactionCount).toHaveBeenCalled();
+    expect(fake.getTransactionReceipt).toHaveBeenCalledWith(HASH);
     expect(error).not.toBeInstanceOf(NonceConflictError);
     expect(pendingHash(error)).toBe(HASH);
+  });
+
+  /** Two nodes behind one URL: each failover call is answered by the next node, as primary then fallback can. */
+  async function sendOnSplit(
+    ahead: FakeProvider,
+    behind: FakeProvider
+  ): Promise<unknown> {
+    const nodes = [asProvider(ahead), asProvider(behind)];
+    let calls = 0;
+    const manager = {
+      ...makeManager(nodes[0]),
+      executeWithFailover: vi.fn(
+        async (op: (p: ethers.JsonRpcProvider) => Promise<unknown>) => {
+          const node = nodes[calls % nodes.length];
+          calls += 1;
+          return await op(node);
+        }
+      ),
+    } as unknown as RpcProviderManager;
+    mockBroadcastToBuilders.mockResolvedValue([
+      { name: "titan", accepted: true },
+    ]);
+    return await submitSignedTransactionWithFailover(
+      makeSigner(),
+      TX_REQUEST,
+      manager,
+      {},
+      { builderRpcUrls: BUILDERS }
+    ).catch((caught: unknown) => caught);
+  }
+
+  it("a use the lagged count sees on the node ahead, with our receipt there, is read on that node alone and keeps the hash", async () => {
+    // Ahead: a builder included ours a few blocks back, and its receipt is served.
+    const ahead = {
+      sendRaw: vi.fn().mockRejectedValue(new Error("nonce too low")),
+      getTransactionReceipt: vi
+        .fn()
+        .mockResolvedValue({ hash: HASH, blockNumber: USED, status: 1 }),
+      getTransaction: vi.fn().mockResolvedValue(null),
+      ...chainWith({ at: USED, by: HASH }),
+    };
+    // Behind: knows nothing of it.
+    const behind = {
+      sendRaw: vi.fn().mockRejectedValue(new Error("nonce too low")),
+      getTransactionReceipt: vi.fn().mockResolvedValue(null),
+      getTransaction: vi.fn().mockResolvedValue(null),
+      ...chainWith(),
+    };
+
+    const error = await sendOnSplit(ahead, behind);
+
+    expect(error).not.toBeInstanceOf(NonceConflictError);
+    expect(pendingHash(error)).toBe(HASH);
+    // The proof reached our receipt, and every read of it went to the node ahead.
+    expect(ahead.getTransactionReceipt).toHaveBeenCalledWith(HASH);
+    // Our receipt ends the proof: no block is scanned.
+    expect(ahead.getBlock).not.toHaveBeenCalled();
+    expect(behind.getTransactionCount).not.toHaveBeenCalled();
+    expect(behind.getTransactionReceipt).not.toHaveBeenCalled();
+    expect(behind.getBlock).not.toHaveBeenCalled();
+  });
+
+  it("a use within the last 3 blocks stays pending: the lagged count does not see it, so nothing more is read", async () => {
+    const receipt = { hash: HASH, blockNumber: HEAD, status: 1 };
+    const ahead = {
+      sendRaw: vi.fn().mockRejectedValue(new Error("nonce too low")),
+      getTransactionReceipt: vi.fn().mockResolvedValue(receipt),
+      getTransaction: vi.fn().mockResolvedValue(null),
+      ...chainWith({ at: HEAD, by: HASH }),
+    };
+    const behind = {
+      sendRaw: vi.fn().mockRejectedValue(new Error("nonce too low")),
+      getTransactionReceipt: vi.fn().mockResolvedValue(null),
+      getTransaction: vi.fn().mockResolvedValue(null),
+      ...chainWith(),
+    };
+
+    const error = await sendOnSplit(ahead, behind);
+
+    expect(error).not.toBeInstanceOf(NonceConflictError);
+    expect(pendingHash(error)).toBe(HASH);
+    expect(ahead.getTransactionCount).toHaveBeenCalledWith(
+      expect.any(String),
+      LAGGED
+    );
+    expect(ahead.getTransactionReceipt).not.toHaveBeenCalled();
+    expect(behind.getTransactionReceipt).not.toHaveBeenCalled();
   });
 
   it("a replacement answer, with a builder that took our hash, keeps the hash even past the mined nonce", async () => {
@@ -402,7 +575,7 @@ describe("the outcome when the RPC failed and builders were sent the bytes", () 
       new Error("replacement transaction underpriced"),
       [{ name: "titan", accepted: true }],
       {},
-      (TX_REQUEST.nonce as number) + 1
+      { at: USED }
     );
 
     expect(pendingHash(error)).toBe(HASH);
@@ -482,6 +655,103 @@ describe("the outcome when the RPC failed and builders were sent the bytes", () 
       expect(isPreBroadcastNetworkError(withBuilder)).toBe(false);
     }
   );
+});
+
+describe("the nonce conflict proof after 'nonce too low', with a builder that took our hash", () => {
+  const took = [{ name: "titan", accepted: true }];
+  const tooLow = () => new Error("nonce too low");
+
+  beforeEach(() => {
+    mockBroadcastToBuilders.mockReset();
+  });
+
+  it.each([1, 5, 40])(
+    "another transaction %i blocks before the lagged head is a conflict, read from that one block",
+    async (before) => {
+      const fake = fakeChain(tooLow(), { at: LAGGED - before, by: OTHER_HASH });
+      const error = await sendOn(fake, took);
+
+      expect(error).toBeInstanceOf(NonceConflictError);
+      const sender = ethers.Transaction.from(SIGNED_HEX).from;
+      expect(fake.getTransactionCount).toHaveBeenNthCalledWith(
+        1,
+        sender,
+        LAGGED
+      );
+      expect(fake.getBlock).toHaveBeenCalledTimes(1);
+      expect(fake.getBlock).toHaveBeenCalledWith(LAGGED - before, true);
+      // The lagged count, the window's first block, then six halvings.
+      expect(fake.getTransactionCount.mock.calls.length).toBeLessThanOrEqual(8);
+    }
+  );
+
+  it("a nonce used before the search window is a conflict, with no block read", async () => {
+    const fake = fakeChain(tooLow(), {
+      at: LAGGED - WINDOW - 10,
+      by: OTHER_HASH,
+    });
+    const error = await sendOn(fake, took);
+
+    expect(error).toBeInstanceOf(NonceConflictError);
+    expect(fake.getBlock).not.toHaveBeenCalled();
+  });
+
+  it("a use the lagged count does not see yet (inside the last 3 blocks) keeps the hash", async () => {
+    const error = await sendOn(
+      fakeChain(tooLow(), { at: HEAD - 1, by: OTHER_HASH }),
+      took
+    );
+
+    expect(error).not.toBeInstanceOf(NonceConflictError);
+    expect(pendingHash(error)).toBe(HASH);
+  });
+
+  it("our own hash in the block that used the nonce keeps the hash", async () => {
+    const error = await sendOn(
+      fakeChain(tooLow(), { at: LAGGED - 5, by: HASH }),
+      took
+    );
+
+    expect(pendingHash(error)).toBe(HASH);
+  });
+
+  it("an unreadable block keeps the hash", async () => {
+    const fake = fakeChain(tooLow(), { at: LAGGED - 5, by: OTHER_HASH });
+    fake.getBlock.mockResolvedValue(null);
+    const error = await sendOn(fake, took);
+
+    expect(fake.getBlock).toHaveBeenCalledTimes(1);
+    expect(pendingHash(error)).toBe(HASH);
+  });
+
+  it("gives up at its deadline with the hash, and reads nothing after it", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = fakeChain(tooLow(), { at: LAGGED - 5, by: OTHER_HASH });
+      // The lagged count (already past our nonce) answers only after the proof's 6 s.
+      fake.getTransactionCount.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(() => resolve(NONCE + 1), 7000);
+          })
+      );
+      const sent = sendOn(fake, took);
+      await vi.advanceTimersByTimeAsync(6500);
+      const error = await sent;
+
+      expect(error).not.toBeInstanceOf(NonceConflictError);
+      expect(pendingHash(error)).toBe(HASH);
+      const reads = () =>
+        fake.getTransactionCount.mock.calls.length +
+        fake.getTransactionReceipt.mock.calls.length +
+        fake.getBlock.mock.calls.length;
+      const atGiveUp = reads();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(reads()).toBe(atGiveUp);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("a bare 4xx from every raw endpoint, with the RPC refused", () => {

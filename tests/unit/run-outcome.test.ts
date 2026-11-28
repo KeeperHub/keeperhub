@@ -5,6 +5,7 @@ vi.mock("server-only", () => ({}));
 
 import { workflowExecutionLogs } from "@/lib/db/schema";
 import {
+  minedFailedStepLogSql,
   NO_RUN_OUTCOME_SIGNALS,
   runOutcomeCode,
   runOutcomeLogSql,
@@ -21,6 +22,7 @@ import {
   FALLBACK_NOT_SENT_TEXT,
   fallbackNotSentText,
   isBundleRoute,
+  loopPassEntryOf,
   NEVER_MINED_RUN_ERROR,
   NOT_INCLUDED_REASON_TEXT,
   nodeOutcomeOf,
@@ -39,6 +41,7 @@ import {
   skippedStepTitle,
   skipReasonOf,
   stepOutcomeOf,
+  stepPassesOf,
   unconfirmedRunNote,
   WAITING_STEP_TEXT,
   waitingStepSentence,
@@ -56,6 +59,8 @@ import {
 } from "@/lib/workflow/run-polling";
 
 const WRITE = "web3/write-contract";
+const loopPassPaidOf = (...args: Parameters<typeof loopPassEntryOf>): boolean =>
+  loopPassEntryOf(...args) !== undefined;
 // The bundleSent condition's route list, as rendered SQL.
 const BUNDLE_SENT_ROUTES_RE = /->>'route' IN \(([^)]*)\)/;
 const NOT_BUNDLE_ROUTES = [
@@ -215,6 +220,17 @@ describe("bundle routes: TS and SQL agree", () => {
     expect(listed).toEqual([...BUNDLE_ROUTES]);
   });
 
+  it("an on-time revert is read only from a bundle route: a sponsored revert also sets included and a hash", () => {
+    const text = new PgDialect()
+      .sqlToQuery(minedFailedStepLogSql(workflowExecutionLogs))
+      .sql.replace(/\s+/g, " ");
+    const listed = BUNDLE_SENT_ROUTES_RE.exec(text)?.[1]
+      .split(", ")
+      .map((quoted) => quoted.slice(1, -1));
+    expect(listed).toEqual([...BUNDLE_ROUTES]);
+    expect(text).toContain("'included' = 'true'::jsonb");
+  });
+
   it.each(BUNDLE_ROUTES)("route %s is a sent bundle in TS", (route) => {
     expect(isBundleRoute(route)).toBe(true);
     expect(signalsOfStep(WRITE, { route }).bundleSent).toBe(true);
@@ -261,6 +277,256 @@ describe("Bundle and public outputs", () => {
       "public-pending"
     );
     expect(bundleReservationEnd(output)).toBe("settle");
+  });
+
+  it("a late landing that names its loop-back pass relabels no step row: still not included", () => {
+    const missed = {
+      nodeId: "n",
+      nodeType: WRITE,
+      status: "success",
+      output: { route: "bundle", notIncludedReason: "not-picked" },
+    };
+    for (const receiptStatus of ["success", "reverted"]) {
+      expect(
+        stepOutcomeOf(missed, {
+          status: receiptStatus === "success" ? "not_landed" : "error",
+          transactionHashes: [{ nodeId: "n", receiptStatus, loopPass: 1 }],
+        })
+      ).toBe("not-included");
+    }
+  });
+
+  it("names the step whose loop-back pass a late landing listed: same node and iteration only", () => {
+    const listed = (entry: Record<string, unknown>) => ({
+      transactionHashes: [{ receiptStatus: "success", ...entry }],
+    });
+    expect(
+      loopPassPaidOf({ nodeId: "n" }, listed({ nodeId: "n", loopPass: 2 }))
+    ).toBe(true);
+    expect(
+      loopPassPaidOf(
+        { nodeId: "n", iterationIndex: 1 },
+        listed({ nodeId: "n", iterationIndex: 1, loopPass: 0 })
+      )
+    ).toBe(true);
+    // Another iteration, another node, or a matched landing (no pass): not this case.
+    expect(
+      loopPassPaidOf(
+        { nodeId: "n", iterationIndex: null },
+        listed({ nodeId: "n", iterationIndex: 1, loopPass: 2 })
+      )
+    ).toBe(false);
+    expect(
+      loopPassPaidOf({ nodeId: "n" }, listed({ nodeId: "m", loopPass: 2 }))
+    ).toBe(false);
+    expect(loopPassPaidOf({ nodeId: "n" }, listed({ nodeId: "n" }))).toBe(
+      false
+    );
+    expect(loopPassPaidOf({ nodeId: "n" })).toBe(false);
+  });
+
+  describe("a step that ran more than one loop-back pass: an entry is matched only by a row's own hash", () => {
+    const OWN = `0x${"a1".repeat(32)}`;
+    const OTHER = `0x${"b2".repeat(32)}`;
+    const pendingPass = {
+      nodeId: "n",
+      nodeType: WRITE,
+      status: "success",
+      passes: 2,
+      output: {
+        route: "bundle-and-public",
+        included: false,
+        pending: true,
+        transactionHash: OWN,
+      },
+    };
+    const missedPass = {
+      nodeId: "n",
+      nodeType: WRITE,
+      status: "success",
+      passes: 2,
+      output: { route: "bundle", notIncludedReason: "not-picked" },
+    };
+    const listed = (status: string, hash: string, receiptStatus?: string) => ({
+      status,
+      transactionHashes: [
+        { hash, nodeId: "n", ...(receiptStatus && { receiptStatus }) },
+      ],
+    });
+
+    it("pass 1's public copy listed from the start and mined later: pass 1 landed late, pass 2 stays Not included", () => {
+      // The reconciler's end state: Not landed for pass 2, pass 1's own entry read as mined.
+      const run = listed("not_landed", OWN.toUpperCase(), "success");
+      expect(stepOutcomeOf(pendingPass, run)).toBe("landed-late");
+      expect(stepOutcomeOf(missedPass, run)).toBe("not-included");
+      // Before it is mined the run is unconfirmed: still no relabel of pass 2.
+      const unconfirmed = listed("unconfirmed", OWN, "not_found");
+      expect(stepOutcomeOf(pendingPass, unconfirmed)).toBe("public-pending");
+      expect(stepOutcomeOf(missedPass, unconfirmed)).toBe("not-included");
+    });
+
+    it("pass 1's copy reverted later: only pass 1 is Reverted late", () => {
+      const run = listed("error", OWN, "reverted");
+      expect(stepOutcomeOf(pendingPass, run)).toBe("landed-late-reverted");
+      expect(stepOutcomeOf(missedPass, run)).toBe("not-included");
+    });
+
+    it("another pass's hash (on time, or a late landing it cannot be told apart from) relabels neither row", () => {
+      for (const receiptStatus of ["success", "reverted"]) {
+        const run = listed("not_landed", OTHER, receiptStatus);
+        expect(stepOutcomeOf(pendingPass, run)).toBe("not-included");
+        expect(stepOutcomeOf(missedPass, run)).toBe("not-included");
+      }
+    });
+
+    it("a row without its own hash matches nothing; a Success run still shows the missed pass landed late", () => {
+      const noHash = { ...pendingPass.output, transactionHash: undefined };
+      expect(
+        stepOutcomeOf(
+          { ...pendingPass, output: noHash },
+          listed("not_landed", OWN, "success")
+        )
+      ).toBe("not-included");
+      expect(stepOutcomeOf(missedPass, listed("success", OTHER))).toBe(
+        "landed-late"
+      );
+    });
+
+    it("one pass keeps the step's match by node and iteration", () => {
+      const run = listed("not_landed", OTHER, "success");
+      expect(stepOutcomeOf({ ...missedPass, passes: 1 }, run)).toBe(
+        "landed-late"
+      );
+      expect(stepOutcomeOf({ ...missedPass, passes: undefined }, run)).toBe(
+        "landed-late"
+      );
+    });
+
+    it("counts a step's rows by node and iteration", () => {
+      const passesOf = stepPassesOf([
+        { nodeId: "n" },
+        { nodeId: "n", iterationIndex: null },
+        { nodeId: "n", iterationIndex: 0 },
+        { nodeId: "m" },
+      ]);
+      expect(passesOf({ nodeId: "n" })).toBe(2);
+      expect(passesOf({ nodeId: "n", iterationIndex: 0 })).toBe(1);
+      expect(passesOf({ nodeId: "m", iterationIndex: null })).toBe(1);
+      expect(passesOf({ nodeId: "x" })).toBe(0);
+    });
+
+    describe("the server's marks", () => {
+      const entryOf = (extra: Record<string, unknown>) => ({
+        hash: OTHER,
+        nodeId: "n",
+        ...extra,
+      });
+      const ran = (status: string, ...entries: Record<string, unknown>[]) => ({
+        status,
+        transactionHashes: entries.map(entryOf),
+      });
+
+      it("one missed pass among several: an entry pinned to it (missedPass) labels the missed row, late success and late revert", () => {
+        expect(
+          stepOutcomeOf(
+            missedPass,
+            ran("not_landed", { missedPass: true, receiptStatus: "success" })
+          )
+        ).toBe("landed-late");
+        expect(
+          stepOutcomeOf(
+            missedPass,
+            ran("error", { missedPass: true, receiptStatus: "reverted" })
+          )
+        ).toBe("landed-late-reverted");
+        // Another iteration's pinned entry is not this row's.
+        expect(
+          stepOutcomeOf(
+            missedPass,
+            ran("error", {
+              missedPass: true,
+              iterationIndex: 1,
+              receiptStatus: "reverted",
+            })
+          )
+        ).toBe("not-included");
+      });
+
+      it("an old entry without the mark fails closed; a pending row never takes the missed row's mark", () => {
+        expect(
+          stepOutcomeOf(missedPass, ran("error", { receiptStatus: "reverted" }))
+        ).toBe("not-included");
+        expect(
+          stepOutcomeOf(
+            pendingPass,
+            ran("error", { missedPass: true, receiptStatus: "reverted" })
+          )
+        ).toBe("not-included");
+      });
+
+      it("two missed passes: entries with loopPass relabel no row, and the step gets the loop line", () => {
+        const run = ran(
+          "not_landed",
+          { loopPass: 1, receiptStatus: "success" },
+          { hash: OWN, loopPass: 2, receiptStatus: "success" }
+        );
+        expect(stepOutcomeOf(missedPass, run)).toBe("not-included");
+        expect(loopPassPaidOf(missedPass, run)).toBe(true);
+      });
+
+      it("a swapped public copy of pass 1 that reverts: its row matches by signedAs, whatever loopPass says", () => {
+        for (const extra of [{}, { loopPass: 1 }]) {
+          const run = ran("error", {
+            signedAs: OWN.toUpperCase(),
+            receiptStatus: "reverted",
+            ...extra,
+          });
+          expect(stepOutcomeOf(pendingPass, run)).toBe("landed-late-reverted");
+          expect(stepOutcomeOf(missedPass, run)).toBe("not-included");
+        }
+      });
+
+      it("the pass-1-copy / pass-2-missed mislabel stays fixed: pass 1's own entry never labels pass 2", () => {
+        const run = ran("not_landed", { hash: OWN, receiptStatus: "success" });
+        expect(stepOutcomeOf(pendingPass, run)).toBe("landed-late");
+        expect(stepOutcomeOf(missedPass, run)).toBe("not-included");
+      });
+
+      it("an upper-case row hash still matches its own entry", () => {
+        const upper = {
+          ...pendingPass,
+          output: { ...pendingPass.output, transactionHash: OWN.toUpperCase() },
+        };
+        expect(
+          stepOutcomeOf(
+            upper,
+            ran("error", { hash: OWN, receiptStatus: "reverted" })
+          )
+        ).toBe("landed-late-reverted");
+      });
+
+      it("a crash replay's two rows for one pass (the crashed row left running): the missed row is still labelled", () => {
+        const rows = [
+          { nodeId: "n", status: "running" },
+          { nodeId: "n", status: "success" },
+        ];
+        const passesOf = stepPassesOf(rows);
+        const replay = { ...missedPass, passes: passesOf(rows[1]) };
+        expect(replay.passes).toBe(2);
+        expect(
+          stepOutcomeOf(
+            replay,
+            ran("error", { missedPass: true, receiptStatus: "reverted" })
+          )
+        ).toBe("landed-late-reverted");
+        expect(
+          stepOutcomeOf(
+            { ...replay, status: "running" },
+            ran("error", { missedPass: true, receiptStatus: "reverted" })
+          )
+        ).toBeUndefined();
+      });
+    });
   });
 
   describe("a public copy not mined when its step ended, once the run settles", () => {
@@ -457,6 +723,7 @@ describe("stepOutcomeKeysSql", () => {
     for (const [part, key] of [
       [keys.route, "route"],
       [keys.notIncludedReason, "notIncludedReason"],
+      [keys.transactionHash, "transactionHash"],
     ] as const) {
       const text = dialect.sqlToQuery(part).sql.replace(/\s+/g, " ");
       // The node type is checked first, so no other row's output is read.
@@ -579,6 +846,22 @@ describe("review round 1 texts", () => {
       undefined
     );
     expect(fallbackNotSentText({})).toBeUndefined();
+  });
+
+  it("no-longer-needed names a call made first and a Gas Limit that does not fit either way; no gas was paid", () => {
+    expect(NOT_INCLUDED_REASON_TEXT["no-longer-needed"]).toBe(
+      "The call would now fail as signed: most likely someone else made it first, or its Gas Limit does not fit (raise it if the call ran out of gas; lower it or leave it empty if it is above the network's limit for one transaction); no gas was paid."
+    );
+    // The Runs panel shows it beside the reason above: no repeat.
+    expect(FALLBACK_NOT_SENT_TEXT["no-longer-needed"]).toBe(
+      "The public fallback was not sent: the call would now fail as signed."
+    );
+    expect(FALLBACK_NOT_SENT_TEXT["gas-limit-too-high"]).toBe(
+      "The public fallback was not sent: the signed gas limit is above the network's limit for one transaction, so it could never be mined. Lower Gas Limit or leave it empty."
+    );
+    expect(NOT_INCLUDED_REASON_TEXT["no-longer-needed"]).not.toContain(
+      "would still have worked"
+    );
   });
 
   it("says a dropped public copy's nonce is free for the wallet's next transaction", () => {

@@ -549,8 +549,14 @@ export type BundleRun = {
   hashes: string[];
   // Epoch ms; entries older than the late-landing window are pruned on reuse.
   signedAt: number;
-  // Lets a late landing name its hash on the run.
-  node?: { id: string; name: string; iterationIndex?: number };
+  // Lets a late landing name its hash on the run; loopPass (above 0 only) is the loop-back pass.
+  // The run's hash entry can carry loopPass 0 (the pass before the first loop back); this stores it only above 0.
+  node?: {
+    id: string;
+    name: string;
+    iterationIndex?: number;
+    loopPass?: number;
+  };
   // Set when the step decided the miss and dropped the row, so a replay returns it.
   missed?: BundleMiss;
   // The step's value reservation, for audit; the reservation carries this row's key.
@@ -897,8 +903,8 @@ export const orgValueReservations = pgTable(
     status: text("status").notNull().default("reserved"), // reserved | settled | released | held
     // Origin of the value-moving execution, for audit only.
     source: text("source"), // direct | workflow | protocol
-    // Correlation id (executionId when available). A bundle reservation's
-    // landing is matched to its run by it.
+    // Correlation id (executionId when available). A bundle step's is its run, For Each
+    // iteration, node and loop-back pass (bundleStepRef), which its landing is matched by.
     ref: text("ref"),
     // Where the step's bundle was recorded (pending_transactions' key), set
     // with the record; null for every other reservation.

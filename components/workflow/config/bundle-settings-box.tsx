@@ -249,10 +249,6 @@ const NOT_BEFORE_HINTS = [
   </>,
 ] as const;
 
-function isSetText(value: unknown): boolean {
-  return typeof value === "string" ? value.trim() !== "" : !isUnset(value);
-}
-
 function sendAheadHelp(ahead: number | undefined, range: string): string {
   const lands =
     "Each bundle still lands only in its own block, never before Not before.";
@@ -306,7 +302,7 @@ export function BundleSettingsBox({
   const blocksRange = rangeOf(blocksField);
   const tipRange = rangeOf(tipField);
   const aheadRange = rangeOf(aheadField);
-  const notBeforeSet = isSetText(notBeforeValue);
+  const notBeforeSet = !isUnset(notBeforeValue);
   // Hidden without Not before, unless it holds a value a save would refuse.
   const showAhead =
     notBeforeSet || (!isUnset(aheadValue) && aheadRead === undefined);

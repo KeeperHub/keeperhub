@@ -23,7 +23,7 @@ export type GroupableRun = {
   workflowId?: string | null;
   // A same-workflow run still active may yet end waiting, so it does not anchor a row's key.
   status?: string | null;
-  // What the run's other steps sent, so a waiting row can say they did work.
+  // What the run's other steps sent or paid: such a run keeps its own row.
   transactionHashes?: readonly unknown[] | null;
   gasUsedWei?: string | null;
   gasCostWei?: string | null;
@@ -84,8 +84,8 @@ function stateKeyOf(
 /**
  * The list's rows, newest first. A run is numbered `total - index`. Waiting
  * runs next to each other with the same Not before share one row, with any
- * skipped-while-running rows between them; any other run, or another Not
- * before, starts a new row.
+ * skipped-while-running rows between them; any other run, a waiting run whose
+ * other steps sent transactions, or another Not before, starts a new row.
  */
 export function groupWaitingRuns<T extends GroupableRun>(
   runs: readonly T[],
@@ -114,7 +114,8 @@ export function groupWaitingRuns<T extends GroupableRun>(
       held.push({ run, number });
       continue;
     }
-    if (!isWaiting(run)) {
+    // A run whose other steps sent transactions keeps its own row, so they stay reachable.
+    if (!isWaiting(run) || sentTransactions(run)) {
       release();
       entries.push({ kind: "run", run, number });
       continue;
@@ -149,6 +150,9 @@ export function groupWaitingRuns<T extends GroupableRun>(
 
 // `numbered: false` leaves run numbers out, where a list does not number runs.
 type TextOptions = { now: Date; timeZone?: string; numbered?: boolean };
+
+/** The heading above an expanded waiting row's steps, in the Runs panel and Analytics. */
+export const WAITING_STEPS_HEADING = "Steps of the latest waiting run";
 
 /** What a waiting run costs, as the editor hint and the waiting row say it. */
 export const WAITING_RUN_COUNTS_TEXT =
@@ -266,13 +270,6 @@ export function waitingDetails(
   const lines = [
     `${time} The waiting Write Contract step sent nothing and did not touch the wallet.`,
   ];
-  if (group.runs.some(sentTransactions)) {
-    lines.push(
-      group.runs.length === 1
-        ? "The run's other steps still ran and sent transactions."
-        : "The runs' other steps still ran; some sent transactions. Only the latest run's steps are shown."
-    );
-  }
   lines.push(
     `${runSpan(group, options)}${group.runs.length === 1 ? "" : ", shown as one row"}. Waiting runs end Skipped and do not count as failures.`,
     `${WAITING_RUN_COUNTS_TEXT} ${WAITING_RUN_FEWER_TEXT}`

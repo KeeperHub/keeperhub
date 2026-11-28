@@ -68,13 +68,16 @@ Add `view=summary` for a lighter, paginated list. Each run omits `input`, `outpu
       "transactionHashes": [...],
       "ranVersion": 2,
       "skipReason": null,
-      "waiting": null
+      "waiting": null,
+      "gasCostWei": null
     }
   ],
   "nextCursor": "WyIyMDI0LTAxLTAxIDAwOjAwOjAwIiwibjVseXkwNjZ6enBsdjY0Z2lqbTB5Il0",
   "total": 46
 }
 ```
+
+Each summary run also has `gasCostWei`: the gas KeeperHub sponsored for the run from gas credits, in wei as a decimal string, or `null` when none was recorded; gas your own wallet paid is not included (Send as Bundle is never sponsored).
 
 `nextCursor` is opaque and `null` on the last page. `total` counts the workflow's runs across all pages; it is exact up to 10,000 and reported as 10,000 for a workflow with more. Summary responses carry an `ETag`; send it back in `If-None-Match` to receive `304 Not Modified` when nothing has changed.
 
@@ -124,7 +127,7 @@ Returns real-time execution status with progress tracking.
 }
 ```
 
-A `nodeStatuses` entry for a Write Contract step sent with Send as Bundle can also carry `outcome`: `"not-included"` when the step succeeded but its bundle was not included in any of its blocks (its `notIncludedReason` says why), `"skipped-in-flight"` when it sent nothing because an earlier bundle from the workflow could still land, `"landed-late"` when its bundle was missed but its transaction was mined later and the run re-settled (the run's `transactionHashes` then list it), and `"landed-late-reverted"` when that late transaction reverted (the run is then `error`), and `"waiting"` when it sent nothing because its Not before time was still too far ahead (the run is then `skipped`, unless another bundle step in it sent a bundle). Once a late revert has made the run `error`, later late landings of its other steps are still recorded (the run's `transactionHashes` and fee) and those steps show `"landed-late"`; the run stays `error`. Its `status` stays `success`; the editor shows such a step as Not included, Skipped, Landed late, Reverted late (in red) or Waiting rather than plain green. More values may be added. The public read-only view carries `outcome` too.
+A `nodeStatuses` entry for a Write Contract step sent with Send as Bundle can also carry `outcome`: `"not-included"` when the step succeeded but its bundle was not included in any of its blocks (its `notIncludedReason` says why), `"skipped-in-flight"` when it sent nothing because an earlier bundle from the workflow could still land, `"landed-late"` when its bundle was missed but its transaction was mined later and the run re-settled (the run's `transactionHashes` then list it), and `"landed-late-reverted"` when that late transaction reverted (the run is then `error`), and `"waiting"` when it sent nothing because its Not before time was still too far ahead (the run is then `skipped`, unless another bundle step in it sent a bundle). For a step that ran more than once through a loop back, `"landed-late"` has exceptions (see [Status Values](#status-values)). Once a late revert has made the run `error`, later late landings of its other steps are still recorded (the run's `transactionHashes` and fee) and those steps show `"landed-late"`; the run stays `error`. Its `status` stays `success`; the editor shows such a step as Not included, Skipped, Landed late, Reverted late (in red) or Waiting rather than plain green. More values may be added. The public read-only view carries `outcome` too.
 
 ### Status Values
 
@@ -140,7 +143,7 @@ A `nodeStatuses` entry for a Write Contract step sent with Send as Bundle can al
 | `skipped` | Refused before it started, skipped behind a run that was still going, or a Send as Bundle or Bundle and public step sent no transaction because an earlier run's bundle (or public copy) could still land or its Not before time was still too far ahead (the run's other steps still ran, and may have sent transactions; `skipReason` says which). Not a failure. A waiting run counts toward your plan's runs like any other run, and so do skips behind an earlier run's bundle (or public copy) ([Billing in the Web3 docs](/plugins/web3#send-as-bundle)) | yes |
 | `not_landed` | Finished, but a bundle in it was not seen in its target blocks (for example no block builder picked it up). Neither a success nor a failure, and counts toward your plan's runs. A bundle that could not be checked (`notIncludedReason` `not-checked`) can still land within about a day (less for a workflow that sends very often from one wallet, which keeps a shorter history); then the run changes to `success`, or to `error` if the call reverted. Re-read the run if that matters, and put a deadline in the calldata of calls that must not run late | yes, but see below: it can still change within about a day |
 
-`not_landed` is the only terminal status that can still change: when a bundle reported `not-checked` lands later (within about a day), the run becomes `success`, or `error` if the call reverted. `pollIntervalHint` is `0` for it, so a poller stops there; re-read the run later if a late landing matters to you. A run can also change while it stays `not_landed`: when one of its bundles is mined late while another is still missing, its `transactionHashes` and `gasUsedWei` gain that transaction and its fee, its `error` reason changes to say a bundle was mined later and paid gas, and the step shows `landed-late`; if that transaction reverted, the run becomes `error` at once.
+`not_landed` is the only terminal status that can still change: a bundle that could not be checked can still land within about a day; then the run changes to `success` (or, if one of its steps missed on more than one loop-back pass, stays `not_landed` and lists the transaction and its fee), or to `error` if the call reverted (see [Loops in the Web3 docs](/plugins/web3#send-as-bundle)). `pollIntervalHint` is `0` for it, so a poller stops there; re-read the run later if a late landing matters to you. A run can also change while it stays `not_landed`: when one of its bundles is mined late while another is still missing, its `transactionHashes` and `gasUsedWei` gain that transaction and its fee, its `error` reason changes to say a bundle was mined later and paid gas, and the step shows `landed-late` (not for an entry with `loopPass`; for a step with more than one log row, only the missed row (entry has `missedPass`) or the row whose `transactionHash` equals the entry's `hash` or `signedAs`); if that transaction reverted, the run becomes `error` at once.
 
 Treat this list as a lower bound rather than a closed set, and decide terminality from the `pollIntervalHint` response body field (or the `X-Poll-Interval-Hint` response header) rather than from the status string. The server computes that hint from its own terminal set, so it stays correct for statuses added after your client shipped; `0` means terminal. A client that routes an unrecognised status into a failing `default` branch reports a failure for a run that is still settling.
 
@@ -156,7 +159,10 @@ Treat this list as a lower bound rather than a closed set, and decide terminalit
 | `chainId` | number (optional) | EIP-155 chain id, when emitted by the step |
 | `network` | string (optional) | Network slug (e.g. `mainnet`, `arbitrum`) |
 | `iterationIndex` | number (optional) | 0-based For-Each loop index; present only for entries produced inside a For-Each iteration |
-| `verified` | boolean (optional) | Whether this hash positively confirmed on-chain. An execution settles as `success` only when every entry is `true` |
+| `loopPass` | number (optional) | Present only on a Send as Bundle or Bundle and public transaction mined late for a step that missed on more than one loop-back pass: the pass that sent it (0 before the first loop back). The step's `outcome` stays `not-included`; step logs and `nodeStatuses` carry no pass, so it names the step (`nodeId`, `iterationIndex`) but not which of the step's log rows (passes) it belongs to |
+| `missedPass` | boolean (optional) | `true` on a Send as Bundle or Bundle and public transaction mined late that KeeperHub matched to its step's one missed pass; it is also set on ordinary one-pass late landings. When the step has more than one log row, only that missed row shows `landed-late` or `landed-late-reverted` from this entry; with more than one log row, without the field the row stays `not-included` |
+| `signedAs` | string (optional) | Present when the hash first listed was not found but another transaction the run signed for the same bundle was mined: `hash` is the mined one and `signedAs` the one first listed (the step's logged `transactionHash`) |
+| `verified` | boolean (optional) | Whether this hash positively confirmed on-chain. Every entry must be `true` for the execution to settle as `success`, but that alone is not enough |
 | `receiptStatus` | string (optional) | `success`, `reverted`, `safe_inner_failure`, `not_found`, or `timeout` |
 | `blockNumber` | number (optional) | Block the transaction was mined in, read from the fetched receipt |
 | `gasUsed` | string (optional) | Gas used, read from the fetched receipt |

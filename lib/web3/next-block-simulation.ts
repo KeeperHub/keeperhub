@@ -626,7 +626,11 @@ async function trySimulateV1(
   }
   if (call.status !== "0x1") {
     const revertData = simulatedRevertData(call);
-    const exception = callException("call", tx, revertData, call.error ?? {});
+    // A failed call with no data or words is still a revert, never ethers' "missing revert data".
+    const exception = callException("call", tx, revertData, {
+      ...call.error,
+      message: call.error?.message || "execution reverted",
+    });
     throw tagNextBlockSimulation(exception, {
       ...prepared.simulation,
       rpcMethod: "eth_simulateV1",

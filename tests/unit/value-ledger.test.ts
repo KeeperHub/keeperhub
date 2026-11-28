@@ -162,6 +162,7 @@ import {
 import {
   reserveOrgSolanaValue,
   reserveOrgValue,
+  type ValueLease,
   withSolanaValueCap,
   withStepValueCap,
   withValueCap,
@@ -392,12 +393,18 @@ describe("withValueCap", () => {
     ]);
   });
 
-  it("passes the reservation id to the run and holds when the caller says so", async () => {
+  it("passes the reservation's lease to the run and holds when the caller says so", async () => {
     state.caps = [{ dailyValueCapWei: "1000" }];
     state.returningId = "res_9";
-    const run = vi
-      .fn<(id?: string) => Promise<{ success: boolean }>>()
-      .mockResolvedValue({ success: true });
+    let recorded: unknown;
+    const run = vi.fn(async (lease?: ValueLease) => {
+      recorded = await lease?.at({
+        chainId: 1,
+        walletAddress: "0xa",
+        nonce: 7,
+      });
+      return { success: true };
+    });
 
     await withValueCap(
       { organizationId: "org_1", valueWei: "100" },
@@ -405,7 +412,8 @@ describe("withValueCap", () => {
       () => "hold"
     );
 
-    expect(run).toHaveBeenCalledWith("res_9");
+    // Not reused: the lease gives the run's own reservation at any nonce.
+    expect(recorded).toEqual({ allowed: true, reservationId: "res_9" });
     expect(state.updates).toEqual([
       expect.objectContaining({ status: "held" }),
     ]);

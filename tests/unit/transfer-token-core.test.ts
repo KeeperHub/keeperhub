@@ -435,7 +435,11 @@ describe("transfer-token-core - a redirecting RPC", () => {
       new Error("RPC failed on both endpoints: redirect")
     );
     const result = await transferTokenCore(makeInput());
-    expect(result.success).toBe(false);
+    expect(result).toMatchObject({
+      success: false,
+      error:
+        "Failed to read token metadata or balance: RPC failed on both endpoints: redirect",
+    });
     expect((result as { errorClass?: unknown }).errorClass).toBeUndefined();
   });
 });

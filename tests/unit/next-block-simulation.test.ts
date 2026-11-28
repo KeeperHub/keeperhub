@@ -8,7 +8,11 @@ vi.mock("@/lib/sleep", () => ({ sleep: () => Promise.resolve() }));
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { isNonRetryableError } from "@/lib/rpc/providers/error-classification";
 import { formatContractError } from "@/lib/web3/decode-revert-error";
-import { isGasLimitError, nodeMessageOf } from "@/lib/web3/gas-limit-error";
+import {
+  isGasLimitError,
+  isRevertAnswer,
+  nodeMessageOf,
+} from "@/lib/web3/gas-limit-error";
 import type { TriggerBlock } from "@/lib/web3/next-block-limits";
 import {
   clearSlotSecondsCache,
@@ -716,6 +720,28 @@ describe("next-block simulation", () => {
       expect((error as { shortMessage?: string }).shortMessage).toBe(
         "out of gas"
       );
+    });
+    it("reads an eth_simulateV1 failure with no data and no words as a revert, never ethers' missing revert data", async () => {
+      node.unlockAt = node.latestTimestamp + 30;
+      node.estimateOverrides = "rejected";
+      vi.spyOn(node, "handle").mockImplementation(function (
+        this: FakeNode,
+        method,
+        params
+      ) {
+        const answer = FakeNode.prototype.handle.call(this, method, params);
+        if (method === "eth_simulateV1" && "result" in answer) {
+          const [block] = answer.result as {
+            calls: Record<string, unknown>[];
+          }[];
+          block.calls[1] = { status: "0x0", gasUsed: "0x1", returnData: "0x" };
+        }
+        return answer;
+      });
+
+      const error = await send().catch((e: unknown) => e);
+      expect(nodeMessageOf(error)).toBe("execution reverted");
+      expect(isRevertAnswer(error)).toBe(true);
     });
   });
 

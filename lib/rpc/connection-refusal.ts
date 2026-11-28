@@ -12,9 +12,19 @@ const UNREACHED_TEXT = /enotfound/i;
 /** Why a request never reached a node. */
 type NeverReached = "refused" | "unreachable";
 
-/** A JSON-RPC error a node answered with: its text is the node's, not ours. */
+/** Any JSON-RPC answer from a node, whatever its code: its text is the node's, not ours. */
 function nodeAnswered(error: unknown): boolean {
-  return typeof rpcErrorOf(error)?.code === "number";
+  const e = error as {
+    error?: unknown;
+    info?: { error?: unknown };
+    payload?: unknown;
+  } | null;
+  return (
+    rpcErrorOf(error) !== undefined ||
+    typeof e?.error === "string" ||
+    typeof e?.info?.error === "string" ||
+    e?.payload !== undefined
+  );
 }
 
 /** An HTTP answer (ethers SERVER_ERROR): its body is a gateway's, not our connection. */
@@ -39,8 +49,8 @@ function socketCode(error: unknown): NeverReached | undefined {
     if (typeof code === "string" && UNREACHED_CODES.has(code)) {
       return "unreachable";
     }
-    const next = current as { cause?: unknown; error?: unknown };
-    current = next.cause ?? next.error;
+    // Only the cause: `.error` holds a node's JSON-RPC answer, never our socket's.
+    current = (current as { cause?: unknown }).cause;
   }
   return;
 }

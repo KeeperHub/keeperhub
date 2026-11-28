@@ -143,6 +143,20 @@ export function runOutcomeLogSql(log: LogColumns): SQL {
 }
 
 /**
+ * A failed bundle step whose transaction was mined while it ran (an on-time revert): a bundle
+ * route, `included` true and its hash. The one guard: the route check keeps out sponsored rows,
+ * which also set included and a hash.
+ */
+export function minedFailedStepLogSql(log: LogColumns): SQL {
+  const types = sql.join(BUNDLE_STEP_ACTION_TYPES.map(literal), sql`, `);
+  const bundleRoutes = sql.join(BUNDLE_ROUTES.map(literal), sql`, `);
+  return sql`(${log.nodeType} IN (${types})
+    AND ${log.outputRaw}->>${literal(RUN_OUTCOME_OUTPUT.routeKey)} IN (${bundleRoutes})
+    AND ${log.outputRaw}->'included' = 'true'::jsonb
+    AND jsonb_typeof(${log.outputRaw}->'transactionHash') = 'string')`;
+}
+
+/**
  * The output keys a run view's step outcome reads, as SQL text (no step body
  * read). Only Write Contract rows can carry them: the outer CASE keeps every
  * other row from touching (detoasting) its output.
@@ -154,6 +168,7 @@ export function stepOutcomeKeysSql(log: {
   route: SQL<string | null>;
   notIncludedReason: SQL<string | null>;
   pending: SQL<boolean | null>;
+  transactionHash: SQL<string | null>;
 } {
   const { nodeType, output } = log;
   const types = sql.join(BUNDLE_STEP_ACTION_TYPES.map(literal), sql`, `);
@@ -168,5 +183,7 @@ export function stepOutcomeKeysSql(log: {
     // Only a JSON true, as stepOutcomeOf reads it.
     pending: sql<boolean | null>`CASE WHEN ${nodeType} IN (${types})
       THEN ${output}->${literal(RUN_OUTCOME_OUTPUT.pendingKey)} = 'true'::jsonb END`,
+    // A pending row's own hash: with several passes of the step, only it is matched.
+    transactionHash: stringAt("transactionHash"),
   };
 }

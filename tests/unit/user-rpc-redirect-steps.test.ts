@@ -231,6 +231,8 @@ const ANSWERED: Record<string, string> = {
   eth_chainId: "0x1",
   eth_blockNumber: "0x100",
 };
+// Methods that redirect even though ANSWERED has them.
+const redirected = new Set<string>();
 
 let server: Server;
 
@@ -242,7 +244,7 @@ beforeAll(async () => {
     });
     req.on("end", () => {
       const { id, method } = JSON.parse(body) as { id: number; method: string };
-      const result = ANSWERED[method];
+      const result = redirected.has(method) ? undefined : ANSWERED[method];
       if (result === undefined) {
         res.statusCode = 307;
         res.setHeader("location", "https://elsewhere.example/");
@@ -301,6 +303,45 @@ describe("a redirecting RPC keeps its fault domain through each step's wrapper",
         errorType: ExecutionErrorType.SYSTEM,
         code: "N-0001",
       });
+    }
+  );
+});
+
+describe("Query Events keeps the class of its latest-block read", () => {
+  const queries = STEPS.filter(([name]) => name.startsWith("Query Events"));
+
+  it.each(queries)("%s: the user's own RPC preference", async (_name, run) => {
+    rpc.userRpc = true;
+    redirected.add("eth_blockNumber");
+    try {
+      const result = (await run()) as StepResult;
+
+      expect(result.success).toBe(false);
+      expect(result.error).toMatch(/^Could not read the latest block: /);
+      expect(result.error).toContain(
+        "Your RPC preference for Ethereum answered with a redirect"
+      );
+      expect(result.errorClass).toBe(ExecutionErrorType.USER);
+    } finally {
+      redirected.clear();
+    }
+  });
+
+  it.each(queries)(
+    "%s: a platform URL declares no class",
+    async (_name, run) => {
+      rpc.userRpc = false;
+      redirected.add("eth_blockNumber");
+      try {
+        const result = (await run()) as StepResult;
+
+        expect(result.success).toBe(false);
+        expect(result.error).toMatch(/^Could not read the latest block: /);
+        expect(result.error).toContain("redirect");
+        expect(result.errorClass).toBeUndefined();
+      } finally {
+        redirected.clear();
+      }
     }
   );
 });

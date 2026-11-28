@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { FetchRequest } from "ethers";
+import { FetchRequest, JsonRpcProvider } from "ethers";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -120,6 +120,58 @@ describe("a redirect from the real transport", () => {
       redirect.closeAllConnections();
       await new Promise((resolve) => redirect.close(resolve));
     }
+  });
+});
+
+describe("a node's answer on a plain object, by each way ethers can carry one", () => {
+  it.each([
+    [
+      "a string info.error",
+      Object.assign(new Error("connection refused"), {
+        info: { error: "connection refused" },
+      }),
+    ],
+    [
+      "an error object with no code",
+      Object.assign(new Error("upstream connect error: ECONNREFUSED"), {
+        error: { message: "upstream connect error: ECONNREFUSED" },
+      }),
+    ],
+    [
+      "a string error",
+      Object.assign(new Error("connection refused"), {
+        error: "connection refused",
+      }),
+    ],
+    [
+      "a payload only",
+      Object.assign(new Error("connection refused"), {
+        payload: { method: "eth_sendRawTransaction" },
+      }),
+    ],
+  ])("never reads %s as a refusal", (_label, error) => {
+    expect(neverReached(error)).toBeUndefined();
+    expect(isConnectionRefusal(error)).toBe(false);
+  });
+
+  it("still reads a real refused socket, as the transport throws it, as refused", async () => {
+    const gone = createServer();
+    const goneUrl = await listen(gone);
+    await new Promise((resolve) => gone.close(resolve));
+    const request = new FetchRequest(goneUrl);
+    request.getUrlFunc = safeEthersGetUrl;
+    const provider = new JsonRpcProvider(request, 1, { staticNetwork: true });
+    const error = await provider
+      .send("eth_sendRawTransaction", ["0x00"])
+      .then(
+        () => undefined,
+        (e: unknown) => e
+      )
+      .finally(() => provider.destroy());
+    // As ethers throws it: the socket's code on a cause, no node answer on `.error`.
+    expect(error).toBeDefined();
+    expect((error as { error?: unknown }).error).toBeUndefined();
+    expect(neverReached(error)).toBe("refused");
   });
 });
 

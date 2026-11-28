@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { logOutputField } from "@/lib/db/execution-log-fields";
 import {
@@ -9,6 +9,7 @@ import {
 } from "@/lib/db/schema";
 import {
   mergeSignals,
+  minedFailedStepLogSql,
   NO_RUN_OUTCOME_SIGNALS,
   type RunOutcomeSignals,
   runOutcomeLogSql,
@@ -91,6 +92,13 @@ export type SuccessLogFacts = {
   signals: RunOutcomeSignals;
   /** Steps that reported a not-included send or a public copy not mined yet, as stepKey values. */
   notIncludedSteps: string[];
+  /** How many such rows each of those steps has (more than one: it missed on several loop-back passes). */
+  notIncludedRows: Record<string, number>;
+  /**
+   * Hashes (lowercase) mined while their step ran: a success row that reports no miss and not
+   * `included` false, or a failed bundle step's row minedFailedStepLogSql selects (an on-time revert).
+   */
+  landedHashes: string[];
 };
 
 /** One step of a run: its node and, inside a loop, its iteration. */
@@ -103,7 +111,8 @@ export function stepKey(
 
 /**
  * One scan of a run's success logs: transaction hashes (when asked) and Write
- * Contract run-outcome signals. Throws on a query failure; callers decide.
+ * Contract run-outcome signals; on-time reverted bundle steps feed only landedHashes.
+ * Throws on a query failure; callers decide.
  */
 export async function loadSuccessLogFacts(
   executionId: string,
@@ -113,15 +122,25 @@ export async function loadSuccessLogFacts(
   const rows = await db.query.workflowExecutionLogs.findMany({
     where: and(
       eq(workflowExecutionLogs.executionId, executionId),
-      eq(workflowExecutionLogs.status, "success"),
-      withHashes
-        ? sql`(${workflowExecutionLogs.outputRaw}->>'transactionHash' IS NOT NULL OR ${outcomeRows})`
-        : outcomeRows
+      or(
+        and(
+          eq(workflowExecutionLogs.status, "success"),
+          withHashes
+            ? sql`(${workflowExecutionLogs.outputRaw}->>'transactionHash' IS NOT NULL OR ${outcomeRows})`
+            : outcomeRows
+        ),
+        // Read only for landedHashes: never a hash, signal or miss.
+        and(
+          eq(workflowExecutionLogs.status, "error"),
+          minedFailedStepLogSql(workflowExecutionLogs)
+        )
+      )
     ),
     columns: {
       nodeId: true,
       nodeName: true,
       nodeType: true,
+      status: true,
       iterationIndex: true,
       outputRaw: true,
     },
@@ -131,13 +150,32 @@ export async function loadSuccessLogFacts(
   const seen = new Set<string>();
   const hashes: TransactionHashEntry[] = [];
   const notIncluded = new Set<string>();
+  const notIncludedRows: Record<string, number> = {};
+  const landedHashes = new Set<string>();
   let signals: RunOutcomeSignals = NO_RUN_OUTCOME_SIGNALS;
   for (const row of rows) {
+    if (row.status === "error") {
+      // The SQL guard picked the row; here only its hash is read.
+      const mined = loggedHash(row.outputRaw);
+      if (mined) {
+        landedHashes.add(mined);
+      }
+      continue;
+    }
     const step = signalsOfStep(row.nodeType, row.outputRaw);
     signals = mergeSignals(signals, step);
     // A public copy not mined in time can still land late, as a miss can.
     if (step.notIncluded || isPublicPendingStep(row.nodeType, row.outputRaw)) {
-      notIncluded.add(stepKey(row.nodeId, row.iterationIndex));
+      const key = stepKey(row.nodeId, row.iterationIndex);
+      notIncluded.add(key);
+      notIncludedRows[key] = (notIncludedRows[key] ?? 0) + 1;
+    } else if (
+      (row.outputRaw as { included?: unknown } | null)?.included !== false
+    ) {
+      const sent = loggedHash(row.outputRaw);
+      if (sent) {
+        landedHashes.add(sent);
+      }
     }
     const entry = withHashes ? toHashEntry(row) : null;
     if (!entry || seen.has(entry.hash)) {
@@ -146,7 +184,20 @@ export async function loadSuccessLogFacts(
     seen.add(entry.hash);
     hashes.push(entry);
   }
-  return { hashes, signals, notIncludedSteps: [...notIncluded] };
+  return {
+    hashes,
+    signals,
+    notIncludedSteps: [...notIncluded],
+    notIncludedRows,
+    landedHashes: [...landedHashes],
+  };
+}
+
+/** A step output's transaction hash, lowercase. */
+function loggedHash(output: unknown): string | undefined {
+  const sent = (output as { transactionHash?: unknown } | null)
+    ?.transactionHash;
+  return typeof sent === "string" ? sent.toLowerCase() : undefined;
 }
 
 export type FinishLogFacts = {

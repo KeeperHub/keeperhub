@@ -12,7 +12,11 @@ vi.mock("@/components/workflow/add-step-button", () => ({
 }));
 
 import { ActionNode } from "@/components/workflow/nodes/action-node";
-import { WAITING_STEP_TEXT } from "@/lib/workflow/executor/run-outcome-keys";
+import {
+  LOOP_PASS_PAID_TEXT,
+  NOT_INCLUDED_REASON_TEXT,
+  WAITING_STEP_TEXT,
+} from "@/lib/workflow/executor/run-outcome-keys";
 import {
   canvasNodeStatus,
   executionLogsAtom,
@@ -37,7 +41,11 @@ afterEach(() => {
   container.remove();
 });
 
-function renderNode(status: NodeRunStatus, output?: unknown): void {
+function renderNode(
+  status: NodeRunStatus,
+  output?: unknown,
+  loopPassPaid?: true
+): void {
   const store = createStore();
   if (output !== undefined) {
     store.set(selectedExecutionIdAtom, "run-1");
@@ -48,6 +56,7 @@ function renderNode(status: NodeRunStatus, output?: unknown): void {
         nodeType: "web3/write-contract",
         status: "success",
         output,
+        ...(loopPassPaid && { loopPassPaid }),
       },
     });
   }
@@ -170,5 +179,45 @@ describe("a bundle step's public copy on the canvas node", () => {
     ).toBe(
       `Skipped: an earlier run's public copy (${hash}) is not mined yet, so this step sent nothing; no gas was paid. KeeperHub checks it every few minutes and stops waiting after a day.`
     );
+  });
+});
+
+describe("a Not included node one of whose loop-back passes was mined later", () => {
+  const MISSED = {
+    success: true,
+    route: "bundle",
+    included: false,
+    notIncludedReason: "not-picked",
+  };
+  const NOT_INCLUDED_TITLE =
+    "Not included: this step's bundle was not seen in any of its target blocks.";
+  const titleOf = (): string | null | undefined =>
+    container
+      .querySelector('[data-testid="node-not-included"]')
+      ?.getAttribute("title");
+
+  it("says a pass paid gas instead of the step's no-gas reason", () => {
+    renderNode("not-included", MISSED, true);
+    expect(titleOf()).toBe(`${NOT_INCLUDED_TITLE} ${LOOP_PASS_PAID_TEXT}`);
+    expect(titleOf()).not.toContain("no gas was paid");
+  });
+
+  it("keeps the step's own reason otherwise", () => {
+    renderNode("not-included", MISSED);
+    expect(titleOf()).toBe(
+      `${NOT_INCLUDED_TITLE} ${NOT_INCLUDED_REASON_TEXT["not-picked"]}`
+    );
+  });
+
+  it("adds the line only to a Not included badge: a For Each node whose last iteration landed late has none", () => {
+    // The flag is set when any iteration of the node has it.
+    renderNode("landed-late", MISSED, true);
+    const title = container
+      .querySelector('[data-testid="node-landed-late"]')
+      ?.getAttribute("title");
+    expect(title).toBe(
+      "Landed late: this step's bundle was not seen in its target blocks, but its transaction was mined later and paid gas."
+    );
+    expect(title).not.toContain(LOOP_PASS_PAID_TEXT);
   });
 });

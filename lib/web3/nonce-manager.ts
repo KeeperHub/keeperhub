@@ -56,7 +56,6 @@ import {
   historyHashes,
   LATE_BUNDLE_CHECK_MS,
   LONGEST_BUNDLE_HOLD_MS,
-  laggedMinedCount,
   livePublicCopy,
   livePublicCopySql,
   MAX_BUNDLE_RUNS,
@@ -66,6 +65,8 @@ import {
   type ReceiptView,
   SESSION_HISTORY_SCAN_MS,
 } from "@/lib/web3/bundles/bundle-history";
+import { laggedMinedCount } from "@/lib/web3/nonce-use";
+import { bundleEntryStep, sameBundleStep } from "@/lib/web3/send-mode";
 
 export type NonceSession = {
   walletAddress: string;
@@ -237,22 +238,40 @@ async function bundleWindowState(
 /**
  * Store the key a bundle was recorded at on its value reservation, so the
  * daily cap counts it by that row (value-ledger's linkedRowCounts). Run in the
- * record's transaction, and by a replay for its own reservation.
+ * record's transaction, and by a replay for its own reservation. A reservation
+ * already linked elsewhere, or released, is never linked: false, and nothing
+ * changes. A backstop: the run's value lease never asks for that.
  */
 export async function linkBundleReservation(
   reservationId: string,
   key: { chainId: number; walletAddress: string; nonce: number },
   executor: Pick<typeof db, "update"> = db
-): Promise<void> {
-  await executor
+): Promise<boolean> {
+  const walletAddress = key.walletAddress.toLowerCase();
+  const linked = await executor
     .update(orgValueReservations)
     .set({
       bundleChainId: key.chainId,
-      bundleWalletAddress: key.walletAddress,
+      bundleWalletAddress: walletAddress,
       bundleNonce: key.nonce,
       updatedAt: new Date(),
     })
-    .where(eq(orgValueReservations.id, reservationId));
+    .where(
+      and(
+        eq(orgValueReservations.id, reservationId),
+        ne(orgValueReservations.status, "released"),
+        or(
+          isNull(orgValueReservations.bundleNonce),
+          and(
+            eq(orgValueReservations.bundleChainId, key.chainId),
+            eq(orgValueReservations.bundleWalletAddress, walletAddress),
+            eq(orgValueReservations.bundleNonce, key.nonce)
+          )
+        )
+      )
+    )
+    .returning({ id: orgValueReservations.id });
+  return linked.length > 0;
 }
 
 export class NonceManager {
@@ -905,7 +924,7 @@ export class NonceManager {
     // cap never sees one without the other.
     const runs = valueReservationId
       ? await db.transaction(async (tx) => {
-          await linkBundleReservation(
+          const linked = await linkBundleReservation(
             valueReservationId,
             {
               chainId: session.chainId,
@@ -914,15 +933,26 @@ export class NonceManager {
             },
             tx
           );
+          if (!linked) {
+            throw new Error(
+              "The step's value reservation is recorded at another nonce"
+            );
+          }
           return await this.upsertPending(session, nonce, row, tx);
         })
       : await this.upsertPending(session, nonce, row);
-    const sameStep = runs.filter(
-      (run) =>
-        run.executionId === session.executionId &&
-        run.node?.id === bundle.node?.id &&
-        run.node?.iterationIndex === bundle.node?.iterationIndex
-    );
+    const sending = bundleEntryStep({
+      executionId: session.executionId,
+      node: bundle.node,
+    });
+    // Same run, node, iteration and loop-back pass; an entry with no node matches only one with none.
+    const sameStep = runs.filter((run) => {
+      const recorded = bundleEntryStep(run);
+      if (!(recorded && sending)) {
+        return run.executionId === session.executionId && !run.node && !sending;
+      }
+      return sameBundleStep(recorded, sending);
+    });
     return [...new Set(sameStep.flatMap((run) => run.hashes))];
   }
 

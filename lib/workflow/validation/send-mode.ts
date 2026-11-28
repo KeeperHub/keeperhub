@@ -39,6 +39,7 @@ import {
   unknownSendModeIssue,
   unsupportedSendMode,
 } from "@/lib/web3/send-mode";
+import { isConfigValueSet } from "@/lib/web3/unsponsored-only-fields";
 import { sendModeNetworkField } from "@/lib/workflow/editor/send-mode-editor";
 import { valueContainsTemplate } from "@/lib/workflow/template-ref";
 import type {
@@ -172,7 +173,8 @@ function strayBundleOnlyKeyIssue(
   node: Node,
   config: Config
 ): ActionConfigValidationIssue | undefined {
-  const stray = BUNDLE_ONLY_KEYS.find(([key]) => !isUnset(config[key]));
+  // As the editor clears them (isConfigValueSet): blank text, or a list holding one blank, is unset.
+  const stray = BUNDLE_ONLY_KEYS.find(([key]) => isConfigValueSet(config[key]));
   if (stray === undefined) {
     return;
   }

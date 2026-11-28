@@ -175,6 +175,36 @@ function byTestId(id: string): HTMLElement | null {
   return container.querySelector(`[data-testid="${id}"]`);
 }
 
+/** The run's own row (not a waiting row) opens its own steps. */
+async function openOwnRow(id: string, label: string): Promise<void> {
+  const own = [...container.querySelectorAll("button")].find(
+    (button) =>
+      button.textContent?.includes(label) &&
+      !button.closest('[data-testid="waiting-run-group"]')
+  );
+  expect(own).toBeDefined();
+  getExecutionLogs.mockResolvedValueOnce({
+    execution: { id, status: "skipped", transactionHashes: [] },
+    logs: [
+      {
+        ...step("pay", "Pay supplier", "web3/transfer-funds", {
+          success: true,
+          transactionHash: `0x${"ab".repeat(32)}`,
+        }),
+        executionId: id,
+      },
+    ],
+  });
+  await act(async () => {
+    own?.click();
+  });
+  await flush();
+  expect(getExecutionLogs).toHaveBeenCalledWith(id);
+  expect(container.textContent).toContain("Pay supplier");
+  // An ordinary Skipped row that still says why it skipped.
+  expect(byTestId("run-outcome-reason")?.textContent).toMatch(/Not before/i);
+}
+
 describe("waiting runs in the Runs panel", () => {
   it("collapses back-to-back waiting runs into one row with a count", async () => {
     await render();
@@ -317,22 +347,40 @@ describe("waiting runs in the Runs panel", () => {
     expect(byTestId("waiting-run-details")).not.toBeNull();
   });
 
-  it("says when a grouped run's other steps sent transactions", async () => {
-    const mixed =
-      "The runs' other steps still ran; some sent transactions. Only the latest run's steps are shown.";
+  it("keeps a waiting run whose other steps sent transactions on its own row", async () => {
     getExecutions.mockResolvedValueOnce({
       executions: [
         waitingRun("w3", 1),
         { ...waitingRun("w2", 2), gasUsedWei: "21000000000000" },
+        waitingRun("w1", 3),
       ],
       nextCursor: null,
-      total: 2,
+      total: 3,
     });
     await render();
-    await act(async () => {
-      byTestId("waiting-run-row")?.click();
+    // w3 and w1 are not back to back once w2 has its own row.
+    const rows = container.querySelectorAll('[data-testid="waiting-run-row"]');
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.textContent).not.toContain("2 waiting");
+    }
+    await openOwnRow("w2", "Run #2");
+  });
+
+  it("keeps a waiting run that paid gas only through the gas ledger on its own row", async () => {
+    getExecutions.mockResolvedValueOnce({
+      executions: [
+        waitingRun("w3", 1),
+        { ...waitingRun("w2", 2), gasCostWei: "21000000000000" },
+        waitingRun("w1", 3),
+      ],
+      nextCursor: null,
+      total: 3,
     });
-    await flush();
-    expect(byTestId("waiting-run-details")?.textContent).toContain(mixed);
+    await render();
+    expect(
+      container.querySelectorAll('[data-testid="waiting-run-row"]')
+    ).toHaveLength(2);
+    await openOwnRow("w2", "Run #2");
   });
 });

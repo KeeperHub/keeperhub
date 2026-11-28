@@ -543,7 +543,11 @@ describe("approve-token - error handling", () => {
         Promise.reject(new Error("RPC failed on both endpoints: redirect")),
     });
     const platform = await approveTokenCore(makeInput({}));
-    expect(platform).toMatchObject({ success: false });
+    expect(platform).toMatchObject({
+      success: false,
+      error:
+        "Failed to read token metadata: RPC failed on both endpoints: redirect",
+    });
     expect((platform as { errorClass?: unknown }).errorClass).toBeUndefined();
   });
 

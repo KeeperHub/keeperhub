@@ -1,6 +1,17 @@
 import "server-only";
 
-import { and, eq, gte, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  isNotNull,
+  isNull,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { formatEther, formatUnits } from "viem";
 import { db } from "@/lib/db";
 import { chains } from "@/lib/db/schema";
@@ -22,6 +33,10 @@ import {
   getDefaultDailyValueCapWei,
 } from "@/lib/execute/spend-cap-defaults";
 import { logSecurityEvent } from "@/lib/logging";
+import {
+  type BundleStepPosition,
+  bundleStepPosition,
+} from "@/lib/web3/send-mode";
 
 // In-flight rows older than this are treated as stale (crashed pod / lost
 // process) and drop out of the cap SUM, matching the direct-execution
@@ -38,9 +53,27 @@ const unlinkedRowCounts = sql`CASE
   ELSE false END`;
 
 /**
+ * A bundle step's reservation ref: its run, For Each iteration, loop-back pass
+ * (above 0 only, as "@pass") and node, so a landing is matched to the step that signed it.
+ */
+export function bundleStepRef(
+  step: { executionId: string; nodeId: string } & BundleStepPosition
+): string {
+  const { iterationIndex, loopPass } = bundleStepPosition(step);
+  // Before the node id, which may hold any character: the field ends at the first colon.
+  const pass = loopPass === undefined ? "" : `@${loopPass}`;
+  return `${step.executionId}:${iterationIndex ?? ""}${pass}:${step.nodeId}`;
+}
+
+// bundleStepRef of a bundle_runs entry, in SQL; a stored pass 0 reads as none, as bundleStepRef has it.
+const stepRefOf = (run: SQL): SQL =>
+  sql`(${run}->>'executionId') || ':' || COALESCE(${run}->'node'->>'iterationIndex', '') || COALESCE('@' || NULLIF(${run}->'node'->>'loopPass', '0'), '') || ':' || (${run}->'node'->>'id')`;
+const entryStepRef = stepRefOf(sql`entry.run`);
+
+/**
  * A reservation whose bundle was recorded at (chain, wallet, nonce) counts,
  * at any age, while that bundle may still move value: its row is pending or
- * dropped, or confirmed with a hash of the reservation's run. Once another
+ * dropped, or confirmed with a hash of the reservation's step. Once another
  * transaction uses the nonce it counts 0. Only one of them can be mined, so
  * the reservations at one nonce count once, as the largest (bundleNonceTotals).
  * Residuals that count 0: a landing whose entry was pruned from bundle_runs,
@@ -51,7 +84,12 @@ const linkedRowCounts = sql`(${pendingTransactions.status} IS NULL
   OR (${pendingTransactions.status} = 'confirmed' AND EXISTS (
     SELECT 1 FROM jsonb_array_elements(${pendingTransactions.bundleRuns}) AS entry(run)
     WHERE entry.run->'hashes' ? ${pendingTransactions.txHash}
-      AND entry.run->>'executionId' = ${orgValueReservations.ref})))`;
+      AND ${entryStepRef} = ${orgValueReservations.ref})))`;
+
+// The row's current send is the reservation's own step: a bundle (not a plain send) whose newest entry is the step's.
+// The upsert that sets lastTargetBlock also appends that entry and sets the row's run, so the run needs no check.
+const currentSendIsStep = sql`(${pendingTransactions.lastTargetBlock} IS NOT NULL
+  AND ${stepRefOf(sql`(${pendingTransactions.bundleRuns} -> -1)`)} = ${orgValueReservations.ref})`;
 
 /** One nonce's bundle value today: the largest reservation, and whether it may still land. */
 type BundleNonceTotal = {
@@ -468,13 +506,33 @@ export type ReserveResult =
   | { allowed: true; reservationId: string }
   | { allowed: false; reason: string };
 
+/** Where a bundle was recorded: pending_transactions' key. */
+export type BundleKey = {
+  chainId: number;
+  walletAddress: string;
+  nonce: number;
+};
+
+/**
+ * The reservation a run records where it signs. A replay's reused one (reusedAt)
+ * is never released or moved: `at` gives it only at its own key for a value not
+ * above it, else a fresh, cap-checked one, which the run then ends.
+ */
+export type ValueLease = {
+  readonly reusedAt?: BundleKey;
+  at: (key: BundleKey) => Promise<ReserveResult>;
+};
+
 type ReserveParams = {
   organizationId: string;
   // Native value being moved, in wei.
   valueWei: string;
-  // Origin of the execution and a correlation id, for audit only.
+  // Origin of the execution, for audit only.
   source?: string;
+  // Correlation id; a bundle step's (bundleStepRef) also matches its landing.
   ref?: string;
+  // A bundle step: a replay reuses its earlier attempt's linked reservation.
+  reuseLinked?: boolean;
 };
 
 /**
@@ -628,7 +686,7 @@ export async function reserveOrgSolanaValue(
   });
 }
 
-/** Mark a reservation as settled (broadcast succeeded); it counts all day. */
+/** Mark a reservation as settled (broadcast succeeded); it counts all day. A released one stays released. */
 export async function settleReservation(reservationId: string): Promise<void> {
   if (!reservationId) {
     return;
@@ -636,12 +694,18 @@ export async function settleReservation(reservationId: string): Promise<void> {
   await db
     .update(orgValueReservations)
     .set({ status: "settled", updatedAt: new Date() })
-    .where(eq(orgValueReservations.id, reservationId));
+    .where(
+      and(
+        eq(orgValueReservations.id, reservationId),
+        ne(orgValueReservations.status, "released")
+      )
+    );
 }
 
 /**
  * Hold a reservation: a bundle step's miss whose signed transactions can
  * still be mined. Its recorded nonce decides whether it counts (linkedRowCounts).
+ * A released one stays released.
  */
 export async function holdReservation(reservationId: string): Promise<void> {
   if (!reservationId) {
@@ -650,7 +714,12 @@ export async function holdReservation(reservationId: string): Promise<void> {
   await db
     .update(orgValueReservations)
     .set({ status: "held", updatedAt: new Date() })
-    .where(eq(orgValueReservations.id, reservationId));
+    .where(
+      and(
+        eq(orgValueReservations.id, reservationId),
+        ne(orgValueReservations.status, "released")
+      )
+    );
 }
 
 /** Release a reservation (denied or failed); it drops out of the cap SUM. */
@@ -670,43 +739,171 @@ export type ReservationEnd = "settle" | "release" | "hold";
 const endBySuccess = (result: { success: boolean }): ReservationEnd =>
   result.success ? "settle" : "release";
 
+/** A replay's reused reservation: where it is recorded and its value. */
+type Reused = { key: BundleKey; valueWei: bigint };
+
+/**
+ * A bundle step's replay (a crash retry): the newest reservation of its step
+ * from today whose recorded row is still the step's own (its current send, or
+ * mined with its hash) is reused instead of charging again, whatever the value;
+ * the lease decides when signing. Undefined when there is none: the caller
+ * reserves through the cap.
+ */
+async function linkedStepReservation(
+  params: ReserveParams
+): Promise<
+  | { allowed: true; reservationId: string; reused: Reused }
+  | { allowed: false; reason: string }
+  | undefined
+> {
+  if (!(params.reuseLinked && params.ref)) {
+    return;
+  }
+  const todayStart = new Date();
+  todayStart.setUTCHours(0, 0, 0, 0);
+  const reservations = orgValueReservations;
+  const [linked] = await db
+    .select({
+      id: reservations.id,
+      chainId: reservations.bundleChainId,
+      walletAddress: reservations.bundleWalletAddress,
+      nonce: reservations.bundleNonce,
+      valueWei: reservations.valueWei,
+    })
+    .from(reservations)
+    .innerJoin(
+      pendingTransactions,
+      and(
+        eq(pendingTransactions.walletAddress, reservations.bundleWalletAddress),
+        eq(pendingTransactions.chainId, reservations.bundleChainId),
+        eq(pendingTransactions.nonce, reservations.bundleNonce)
+      )
+    )
+    .where(
+      and(
+        eq(reservations.organizationId, params.organizationId),
+        eq(reservations.ref, params.ref),
+        ne(reservations.status, "released"),
+        gte(reservations.createdAt, todayStart),
+        isNotNull(reservations.bundleNonce),
+        linkedRowCounts,
+        or(eq(pendingTransactions.status, "confirmed"), currentSendIsStep)
+      )
+    )
+    .orderBy(desc(reservations.createdAt))
+    .limit(1);
+  if (
+    !(linked?.chainId != null && linked.walletAddress && linked.nonce != null)
+  ) {
+    return;
+  }
+  // A replay may sign again, so a halted org is still refused.
+  if (await isOrgHalted(db, params.organizationId)) {
+    logSecurityEvent("org_circuit_breaker_blocked", {
+      organizationId: params.organizationId,
+      surface: params.source ?? "value-ledger",
+      chainFamily: "evm",
+      reserved: params.valueWei,
+    });
+    return { allowed: false, reason: ORG_HALTED_REASON };
+  }
+  return {
+    allowed: true,
+    reservationId: linked.id,
+    reused: {
+      key: {
+        chainId: linked.chainId,
+        walletAddress: linked.walletAddress,
+        nonce: linked.nonce,
+      },
+      valueWei: BigInt(linked.valueWei),
+    },
+  };
+}
+
+const sameKey = (a: BundleKey, b: BundleKey): boolean =>
+  a.chainId === b.chainId &&
+  a.nonce === b.nonce &&
+  a.walletAddress.toLowerCase() === b.walletAddress.toLowerCase();
+
+/**
+ * The run's lease, and the reservation the run ends: its own, or the fresh one a
+ * reused lease took (signing at another key, or with a larger value). Undefined
+ * while only a reused one is held: it is settled or held, never released.
+ */
+function leaseOf(
+  reservation: { reservationId: string; reused?: Reused },
+  params: ReserveParams
+): { lease: ValueLease; ending: () => string | undefined } {
+  const { reused } = reservation;
+  let own = reused ? undefined : reservation.reservationId;
+  const lease: ValueLease = {
+    ...(reused && { reusedAt: reused.key }),
+    at: async (key) => {
+      if (own) {
+        return { allowed: true, reservationId: own };
+      }
+      if (
+        reused &&
+        sameKey(reused.key, key) &&
+        BigInt(params.valueWei) <= reused.valueWei
+      ) {
+        return { allowed: true, reservationId: reservation.reservationId };
+      }
+      const fresh = await reserveOrgValue(params);
+      if (fresh.allowed) {
+        own = fresh.reservationId;
+      }
+      return fresh;
+    },
+  };
+  return { lease, ending: () => own };
+}
+
 /**
  * Wrap a value-moving execution so it is charged against the org's daily cap.
- * Reserves `valueWei` before running `run` (which gets the reservation id),
+ * Reserves `valueWei` before running `run` (which gets the reservation's lease),
  * then settles on a successful result or releases on a failed result or a
- * thrown error. A zero value skips the cap. `ends` overrides how a result
- * ends its reservation. Returns the run result, or a cap-exceeded failure
- * without running.
+ * thrown error. A replay's reused reservation is only ever settled or held. A
+ * zero value skips the cap. `ends` overrides how a result ends its reservation.
+ * Returns the run result, or a cap-exceeded failure without running.
  */
 export async function withValueCap<T extends { success: boolean }>(
   params: ReserveParams,
-  run: (reservationId?: string) => Promise<T>,
+  run: (lease?: ValueLease) => Promise<T>,
   ends: (result: T) => ReservationEnd = endBySuccess
 ): Promise<T | { success: false; error: string }> {
   if (params.valueWei === "0" || BigInt(params.valueWei) <= BigInt(0)) {
     return await run();
   }
 
-  const reservation = await reserveOrgValue(params);
+  const reservation =
+    (await linkedStepReservation(params)) ?? (await reserveOrgValue(params));
   if (!reservation.allowed) {
     return { success: false, error: reservation.reason };
   }
+  // ending() stays undefined for a reused lease until lease.at() takes a fresh reservation.
+  const { lease, ending } = leaseOf(reservation, params);
 
   let result: T;
   try {
-    result = await run(reservation.reservationId);
+    result = await run(lease);
   } catch (error) {
-    await releaseReservation(reservation.reservationId);
+    const own = ending();
+    if (own) {
+      await releaseReservation(own);
+    }
     throw error;
   }
 
+  const own = ending();
   const end = ends(result);
   if (end === "settle") {
-    await settleReservation(reservation.reservationId);
+    await settleReservation(own ?? reservation.reservationId);
   } else if (end === "hold") {
-    await holdReservation(reservation.reservationId);
-  } else {
-    await releaseReservation(reservation.reservationId);
+    await holdReservation(own ?? reservation.reservationId);
+  } else if (own) {
+    await releaseReservation(own);
   }
   return result;
 }
@@ -761,6 +958,8 @@ type StepValueCapArgs = {
   // True when a direct-execution route already reserved this execution's value
   // (see StepContext.valueCapReserved); the step must not reserve again.
   valueCapReserved?: boolean;
+  // A Send as Bundle step: its reservation is keyed by step (bundleStepRef).
+  bundleStep?: { nodeId: string } & BundleStepPosition;
 };
 
 /** How an EVM result ends its reservation; default: settled on success. */
@@ -774,7 +973,7 @@ type Ends<T> = (result: T) => ReservationEnd;
  */
 export function withStepValueCap<T extends { success: boolean }>(
   args: StepValueCapArgs,
-  run: (reservationId?: string) => Promise<T>,
+  run: (lease?: ValueLease) => Promise<T>,
   ends?: Ends<T>
 ): Promise<T | { success: false; error: string }> {
   if (args.valueCapReserved || !args.organizationId) {
@@ -806,12 +1005,18 @@ export function withStepValueCap<T extends { success: boolean }>(
     return run();
   }
 
+  const { bundleStep, executionId } = args;
   return withValueCap(
     {
       organizationId: args.organizationId,
       valueWei: parsed.valueWei,
       source: args.source ?? "workflow",
-      ref: args.executionId,
+      ...(bundleStep && executionId
+        ? {
+            ref: bundleStepRef({ executionId, ...bundleStep }),
+            reuseLinked: true,
+          }
+        : { ref: args.executionId }),
     },
     run,
     ends

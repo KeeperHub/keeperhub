@@ -371,7 +371,7 @@ export function bundleOutputFields(): OutputField[] {
     },
     {
       field: "notIncludedReason",
-      description: `Bundle or Bundle and public only: why the bundle did not land in any of its blocks. not-picked: no builder included it, though the call would still succeed. no-longer-needed: the call would now revert, so no builder could include it. not-checked: KeeperHub could not tell whether it landed (the network could not be read in time, this step ran again after sending its bundle, or another transaction not mined yet holds its nonce); it may still land. With it, success is true, included is false, there is no transactionHash, and the run ends Not landed. No gas is paid unless it lands. ${NOT_LANDED_LATER} This step's output is not updated.`,
+      description: `Bundle or Bundle and public only: why the bundle did not land in any of its blocks. not-picked: no builder included it, though the call would still succeed. no-longer-needed: the call would now revert, or would run out of gas at its signed gas limit (raise Gas Limit if it should still run), or (Bundle and public, or the fallback) its signed gas limit is above the network's limit for one transaction (lower Gas Limit or leave it empty), so no builder could include it. not-checked: KeeperHub could not tell whether it landed (the network could not be read in time, this step ran again after sending its bundle, or another transaction not mined yet holds its nonce); it may still land. With it, success is true, included is false, there is no transactionHash, and the run ends Not landed. No gas is paid unless it lands. ${NOT_LANDED_LATER} This step's output is not updated.`,
     },
     {
       field: "pending",

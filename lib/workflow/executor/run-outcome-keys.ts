@@ -156,14 +156,26 @@ export function isPublicPendingStep(
 }
 
 type HashEntry = {
+  hash?: string;
+  signedAs?: string;
   nodeId?: string;
+  nodeName?: string;
   iterationIndex?: number | null;
+  loopPass?: number;
+  missedPass?: true;
   receiptStatus?: string;
 };
+
+/** A pending row's own hash, lowercased; undefined when its output has none. */
+function ownHashOf(output: unknown): string | undefined {
+  const hash = fieldsOf(output)?.transactionHash;
+  return typeof hash === "string" ? hash.toLowerCase() : undefined;
+}
 
 /**
  * The one rule for a step's shown outcome, as the finalizer reads its output.
  * A missed or pending step whose run re-settled landed late (reverted if that hash did).
+ * `passes` is the number of the run's log rows of this step (node and iteration), 1 when omitted.
  */
 export function stepOutcomeOf(
   step: {
@@ -172,6 +184,7 @@ export function stepOutcomeOf(
     status: string;
     output: unknown;
     iterationIndex?: number | null;
+    passes?: number;
   },
   run?: {
     status: string;
@@ -190,11 +203,32 @@ export function stepOutcomeOf(
     return;
   }
   const iteration = step.iterationIndex ?? null;
-  const lateHash = (run?.transactionHashes ?? []).find(
+  const entries = (run?.transactionHashes ?? []).filter(
     (entry) =>
       entry.nodeId === step.nodeId &&
       (entry.iterationIndex ?? null) === iteration
   );
+  // A pending row's own hash (or the one a swap replaced) is its own, whatever the pass.
+  // The first match is safe: a swap replaces every entry holding a not-found hash, so none still holds it.
+  const ownHash = pending ? ownHashOf(step.output) : undefined;
+  const own =
+    ownHash === undefined
+      ? undefined
+      : entries.find((entry) =>
+          [entry.hash, entry.signedAs].some(
+            (hash) => hash?.toLowerCase() === ownHash
+          )
+        );
+  // Several rows: only the server's mark pins an entry to the missed row (fails closed).
+  // An entry naming its loop-back pass is not matched by the fallback: the step's rows do not record theirs.
+  const severalPasses = (step.passes ?? 1) > 1;
+  const lateHash =
+    own ??
+    entries.find(
+      (entry) =>
+        entry.loopPass === undefined &&
+        (!severalPasses || (!pending && entry.missedPass === true))
+    );
   if (lateHash?.receiptStatus === "reverted") {
     return "landed-late-reverted";
   }
@@ -208,6 +242,50 @@ export function stepOutcomeOf(
   return pending && (run === undefined || run.status === "unconfirmed")
     ? "public-pending"
     : "not-included";
+}
+
+type StepRow = { nodeId: string; iterationIndex?: number | null };
+
+/** How many log rows each step (node and iteration) has in a run, of any status: stepOutcomeOf's `passes`. */
+export function stepPassesOf(
+  rows: readonly StepRow[]
+): (row: StepRow) => number {
+  const keyOf = (row: StepRow): string =>
+    `${row.nodeId}:${row.iterationIndex ?? ""}`;
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    counts.set(keyOf(row), (counts.get(keyOf(row)) ?? 0) + 1);
+  }
+  return (row) => counts.get(keyOf(row)) ?? 0;
+}
+
+const LOOP_PASS_PAID_TAIL =
+  "paid gas. KeeperHub cannot tell which miss it belongs to, so";
+
+/** A Not included step's line (tooltip, canvas badge) once the run lists a late landing of one of its loop-back passes. */
+export const LOOP_PASS_PAID_TEXT = `A late transaction from one of this step's loop-back passes ${LOOP_PASS_PAID_TAIL} the step still shows Not included.`;
+
+/** The same case in the run's Not landed and Error boxes, naming the step (quoted, no possessive) when known. */
+export function loopPassPaidRunText(stepName?: string): string {
+  const name = stepName?.trim();
+  const passes = name
+    ? `the loop-back passes of "${name}"`
+    : "a step's loop-back passes";
+  return `A late transaction from one of ${passes} ${LOOP_PASS_PAID_TAIL} that step still shows Not included.`;
+}
+
+/** The run's entry for a landing of one of the step's loop-back passes (an entry with loopPass). */
+export function loopPassEntryOf(
+  step: { nodeId: string; iterationIndex?: number | null },
+  run?: { transactionHashes?: readonly HashEntry[] | null }
+): HashEntry | undefined {
+  const iteration = step.iterationIndex ?? null;
+  return (run?.transactionHashes ?? []).find(
+    (entry) =>
+      entry.loopPass !== undefined &&
+      entry.nodeId === step.nodeId &&
+      (entry.iterationIndex ?? null) === iteration
+  );
 }
 
 /** A node's outcome in the status endpoint: a step outcome, or waiting for Not before. */
@@ -358,7 +436,7 @@ export const NOT_INCLUDED_REASON_TEXT: Readonly<Record<string, string>> = {
   "not-picked":
     "No builder included it, though the call would still have worked; no gas was paid. A higher tip (Priority Fee or the tip increase) or more builders can help.",
   "no-longer-needed":
-    "The call would now fail, most likely because someone else made it first; no gas was paid.",
+    "The call would now fail as signed: most likely someone else made it first, or its Gas Limit does not fit (raise it if the call ran out of gas; lower it or leave it empty if it is above the network's limit for one transaction); no gas was paid.",
   "not-checked":
     "It could not be checked yet, and it may still land within about a day.",
   "public-copy-dropped":
@@ -375,6 +453,8 @@ export const PUBLIC_COPY_ERRORS = {
   record: "it could not be recorded, so it was not sent",
   refused: "no public RPC could be reached or every RPC rejected it",
   nonceUsed: "another transaction holds this nonce",
+  gasLimit:
+    "the signed gas limit is above the network's limit for one transaction",
 } as const;
 
 /** How a public copy that will not be mined ends its run: found on no RPC, or its nonce used by another transaction. */
@@ -431,6 +511,7 @@ export const FALLBACK_NOT_SENT_REASONS = [
   "not-recorded",
   "refused",
   "nonce-used",
+  "gas-limit-too-high",
 ] as const;
 
 export type FallbackNotSentReason = (typeof FALLBACK_NOT_SENT_REASONS)[number];
@@ -440,7 +521,7 @@ export const FALLBACK_NOT_SENT_TEXT: Readonly<
   Record<FallbackNotSentReason, string>
 > = {
   "no-longer-needed":
-    "The public fallback was not sent: the call would now fail.",
+    "The public fallback was not sent: the call would now fail as signed.",
   "check-failed":
     "The public fallback was not sent: the call could not be checked.",
   "window-ending":
@@ -461,6 +542,8 @@ export const FALLBACK_NOT_SENT_TEXT: Readonly<
     "The public fallback was not sent: no public RPC could be reached or every RPC rejected it (for example for too little balance).",
   "nonce-used":
     "The public fallback was not sent: another transaction holds this nonce.",
+  "gas-limit-too-high":
+    "The public fallback was not sent: the signed gas limit is above the network's limit for one transaction, so it could never be mined. Lower Gas Limit or leave it empty.",
 };
 
 /** The plain sentence for a step output's fallbackNotSentReason, if it has a known one. */

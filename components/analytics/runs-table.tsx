@@ -22,7 +22,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { parseWei } from "@/lib/analytics/format-gas";
 import { buildRunsQuery, runsPageCount } from "@/lib/analytics/runs-query";
 import {
   normalizeRunsResponse,
@@ -70,6 +69,7 @@ import {
 } from "@/lib/workflow/executor/run-outcome-keys";
 import {
   groupWaitingRuns,
+  WAITING_STEPS_HEADING,
   type WaitingGroup,
   waitingChipText,
   waitingDetails,
@@ -200,12 +200,9 @@ function composedGasNetworks(run: UnifiedRun): string[] {
 function ComposedGasCell({
   chains,
   run,
-  grouped,
 }: {
   chains: ChainDisplay;
   run: UnifiedRun;
-  // A waiting row's sum over its runs, which cannot be expanded one by one.
-  grouped: boolean;
 }): ReactNode {
   const names = CHAIN_LIST.format(composedGasNetworks(run).map(chains.name));
   return (
@@ -216,9 +213,7 @@ function ComposedGasCell({
         </span>
       </TooltipTrigger>
       <TooltipContent className={cn(TOOLTIP_SURFACE, "max-w-xs text-left")}>
-        {grouped
-          ? `These runs spent gas on ${names}. Those networks have different native tokens, so there is no single total to show.`
-          : `This run spent gas on ${names}. Those networks have different native tokens, so there is no single total to show. Expand the run for the amount on each.`}
+        {`This run spent gas on ${names}. Those networks have different native tokens, so there is no single total to show. Expand the run for the amount on each.`}
       </TooltipContent>
     </Tooltip>
   );
@@ -230,50 +225,20 @@ function ComposedGasCell({
 // ledger would drop the rest.
 export function runGasDisplay(
   run: UnifiedRun,
-  chains: ChainDisplay = FALLBACK_CHAIN_DISPLAY,
-  grouped = false
+  chains: ChainDisplay = FALLBACK_CHAIN_DISPLAY
 ): ReactNode {
   const wei = run.gasUsedWei ?? run.gasCostWei;
   if (!wei) {
     return NO_VALUE;
   }
   if (runGasComposed(run)) {
-    return <ComposedGasCell chains={chains} grouped={grouped} run={run} />;
+    return <ComposedGasCell chains={chains} run={run} />;
   }
   return formatGasNative(
     wei,
     run.gasNetworks[0] ?? run.networks[0] ?? run.network,
     chains
   );
-}
-
-/** A waiting row's gas: the group's runs summed, on the union of their gas chains. */
-function groupGasRun(runs: readonly UnifiedRun[]): UnifiedRun {
-  let total = BigInt(0);
-  const gasNetworks = new Set<string>();
-  const networks = new Set<string>();
-  for (const run of runs) {
-    const wei = parseWei(run.gasUsedWei ?? run.gasCostWei) ?? BigInt(0);
-    total += wei;
-    for (const network of run.networks) {
-      networks.add(network);
-    }
-    // A ledger-only leg names no gas chain, so it borrows the run's own.
-    const paidOn =
-      run.gasNetworks.length > 0 || wei === BigInt(0)
-        ? run.gasNetworks
-        : run.networks;
-    for (const network of paidOn) {
-      gasNetworks.add(network);
-    }
-  }
-  return {
-    ...runs[0],
-    gasUsedWei: total > BigInt(0) ? total.toString() : null,
-    gasCostWei: null,
-    gasNetworks: [...gasNetworks],
-    networks: [...networks],
-  };
 }
 
 function formatTimeAgo(dateString: string): string {
@@ -797,12 +762,6 @@ function WaitingGroupRow({
   const runName = latest.workflowName ?? "Unnamed Workflow";
   const isDeleted = latest.workflowName === "(Deleted)";
   const ChevronIcon = expanded ? ChevronDown : ChevronRight;
-  const gasRun = groupGasRun(group.runs);
-  // A total only names a single-chain amount, not "-" or Composed.
-  const gasTitle =
-    gasRun.gasUsedWei && !runGasComposed(gasRun)
-      ? `Total for the ${group.runs.length} ${group.runs.length === 1 ? "run" : "runs"} in this row`
-      : undefined;
   return (
     <>
       <tr
@@ -864,9 +823,9 @@ function WaitingGroupRow({
         <td
           className="whitespace-nowrap py-3 pr-3 text-muted-foreground text-sm"
           data-testid="analytics-waiting-gas"
-          title={gasTitle}
         >
-          {runGasDisplay(gasRun, chains, true)}
+          {/* A run that paid gas has its own row, never a waiting one. */}
+          {NO_VALUE}
         </td>
         <td className="whitespace-nowrap py-3 pr-3 text-right text-muted-foreground text-sm">
           {formatTimeAgo(latest.startedAt)}
@@ -889,6 +848,19 @@ function WaitingGroupRow({
               </div>
             </td>
           </tr>
+          {/* Only over steps (or while they load), as in the Runs panel. */}
+          {steps.length > 0 || loadingSteps ? (
+            <tr>
+              <td className="p-0" colSpan={8}>
+                <div
+                  className="sticky left-0 w-[100cqw] pt-2 pr-3 pl-10 font-mono text-muted-foreground text-xs"
+                  data-testid="analytics-waiting-steps-heading"
+                >
+                  {WAITING_STEPS_HEADING}
+                </div>
+              </td>
+            </tr>
+          ) : null}
           <ExpandedStepRows
             loadingSteps={loadingSteps}
             retentionCutoff={retentionCutoff}

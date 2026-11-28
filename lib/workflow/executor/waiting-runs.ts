@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { workflowExecutionLogs } from "@/lib/db/schema";
+import { gasCreditUsage } from "@/lib/db/schema-extensions";
 import {
   BUNDLE_STEP_ACTION_TYPES,
   RUN_OUTCOME_OUTPUT,
@@ -63,6 +64,42 @@ export async function loadWaitingRunInfo(
         latestBlock: numberOr(row.latestBlock),
         sendAheadBlocks: numberOr(row.sendAheadBlocks),
       });
+    }
+  }
+  return found;
+}
+
+/**
+ * The sponsored gas each run paid (the gas ledger), by run id, for the whole
+ * page in one query; a run with none is absent. A waiting run with any keeps its own row.
+ */
+export async function loadRunGasCost(
+  organizationId: string,
+  runs: readonly { id: string }[]
+): Promise<Map<string, string>> {
+  const ids = runs.map((run) => run.id);
+  const found = new Map<string, string>();
+  if (ids.length === 0) {
+    return found;
+  }
+  const rows = await db
+    .select({
+      executionId: gasCreditUsage.executionId,
+      // A row that is not a whole number (up to 78 digits, a uint256) is skipped, so one bad row cannot fail the list.
+      gasCostWei: sql<string>`COALESCE(SUM(CASE WHEN ${gasCreditUsage.gasCostWei} ~ '^[0-9]{1,78}$' THEN CAST(${gasCreditUsage.gasCostWei} AS NUMERIC) END), 0)::text`,
+    })
+    .from(gasCreditUsage)
+    // The org prefix narrows the scan on the (organization_id, created_at) index; there is no execution_id index.
+    .where(
+      and(
+        eq(gasCreditUsage.organizationId, organizationId),
+        inArray(gasCreditUsage.executionId, ids)
+      )
+    )
+    .groupBy(gasCreditUsage.executionId);
+  for (const row of rows) {
+    if (row.executionId && row.gasCostWei !== "0") {
+      found.set(row.executionId, row.gasCostWei);
     }
   }
   return found;
