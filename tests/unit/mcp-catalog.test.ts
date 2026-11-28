@@ -57,6 +57,10 @@ vi.mock("@/lib/db/schema", () => ({
   },
 }));
 
+vi.mock("@/lib/workflow/executable", () => ({
+  workflowNotRetiredConditions: vi.fn(() => ({ type: "notRetired" })),
+}));
+
 vi.mock("@/lib/sanitize-description", () => ({
   sanitizeDescription: vi.fn((raw: string) => `SANITIZED:${raw}`),
 }));
@@ -157,6 +161,19 @@ describe("GET /api/mcp/workflows", () => {
 
     // eq should have been called with isListed = true
     expect(eq).toHaveBeenCalledWith("is_listed", true);
+  });
+
+  it("leaves out deleted, deactivated and deactivated-org workflows", async () => {
+    const { and } = await import("drizzle-orm");
+    const res = await GET(
+      makeRequest("http://localhost:3000/api/mcp/workflows")
+    );
+    expect(res.status).toBe(200);
+
+    expect(and).toHaveBeenCalledWith(
+      { type: "eq", col: "is_listed", val: true },
+      { type: "notRetired" }
+    );
   });
 
   it("response objects never contain nodes, edges, or userId keys", async () => {
