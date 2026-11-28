@@ -9,10 +9,10 @@ import { RpcChainType, RpcPurpose } from "@/lib/rpc/engine/types";
 
 const CHECKED_AT = "2026-01-01T00:00:00.000Z";
 
-const mocks = vi.hoisted(() => ({ isAdmin: true }));
+const mocks = vi.hoisted(() => ({ isAdmin: true, search: "" }));
 
 vi.mock("next/navigation", () => ({
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(mocks.search),
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock("@/components/settings/hub/settings-context", () => ({
@@ -147,6 +147,20 @@ function expandChain(): void {
 }
 
 describe("RPC endpoints section", () => {
+  afterEach(() => {
+    mocks.search = "";
+  });
+
+  it("opens and points at the config a link names", () => {
+    mocks.search = "config=cfg-default";
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    render();
+    const focused = container.querySelector('[data-focused="true"]');
+    expect(focused?.textContent).toContain("Primary provider");
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+
   it("shows each chain as a collapsed summary", () => {
     mocks.isAdmin = true;
     render();

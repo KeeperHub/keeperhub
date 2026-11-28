@@ -980,6 +980,7 @@ export const workflowApi = {
         iterationIndex: number | null;
         forEachNodeId: string | null;
         rpcOrigin: RpcOrigin | null;
+        rpcConfigId: string | null;
         rpcConfigName: string | null;
         rpcFailedOver: boolean | null;
         rpcEndpoints: RpcEndpointUsageView[];

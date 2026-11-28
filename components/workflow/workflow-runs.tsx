@@ -91,6 +91,7 @@ type ExecutionLog = {
   iterationIndex: number | null;
   forEachNodeId: string | null;
   rpcOrigin: RpcOrigin | null;
+  rpcConfigId: string | null;
   rpcConfigName: string | null;
   rpcFailedOver: boolean | null;
   rpcEndpoints: RpcEndpointUsageView[];
@@ -936,7 +937,7 @@ function ExecutionLogEntry({
               )
             )}
             {middleContent}
-            <StepRpcEndpoints endpoints={log.rpcEndpoints} />
+            <StepRpcEndpoints step={log} />
             {isTruncatedOutput(log.output) ? (
               <TruncatedDataNotice
                 bytes={log.output.originalSize}
@@ -1164,6 +1165,7 @@ export function WorkflowRuns({
         iterationIndex?: number | null;
         forEachNodeId?: string | null;
         rpcOrigin?: RpcOrigin | null;
+        rpcConfigId?: string | null;
         rpcConfigName?: string | null;
         rpcFailedOver?: boolean | null;
         rpcEndpoints?: RpcEndpointUsageView[];
@@ -1187,6 +1189,7 @@ export function WorkflowRuns({
         iterationIndex: log.iterationIndex ?? null,
         forEachNodeId: log.forEachNodeId ?? null,
         rpcOrigin: log.rpcOrigin ?? null,
+        rpcConfigId: log.rpcConfigId ?? null,
         rpcConfigName: log.rpcConfigName ?? null,
         rpcFailedOver: log.rpcFailedOver ?? null,
         rpcEndpoints: log.rpcEndpoints ?? [],

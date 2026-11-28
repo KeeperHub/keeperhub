@@ -430,8 +430,8 @@ function StepLogRow({ step }: StepLogRowProps): ReactNode {
               ({step.nodeType})
             </span>
           </span>
-          <StepRpcEndpoint step={step} />
-          <StepRpcEndpointsInline endpoints={step.rpcEndpoints} />
+          <StepRpcEndpoint linked step={step} />
+          <StepRpcEndpointsInline step={step} />
           {step.error ? <StepErrorMessage message={step.error} /> : null}
         </div>
       </td>

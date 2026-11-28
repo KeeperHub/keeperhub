@@ -236,6 +236,47 @@ export function rpcEndpointUsageLabel(usage: {
     : name;
 }
 
+/** What a step's details show about the endpoints that served it. */
+export type RpcStepDetail =
+  | { kind: "none" }
+  | { kind: "single"; endpoint: RpcEndpointUsageView }
+  | { kind: "list"; endpoints: RpcEndpointUsageView[] };
+
+/**
+ * One endpoint that served every call is named on its own; the breakdown is
+ * shown only when it says more, because several endpoints served the step
+ * or a call failed. Steps recorded before the breakdown was kept fall back
+ * to the endpoint the step was attributed to.
+ */
+export function rpcStepDetail(step: {
+  rpcOrigin: RpcOrigin | null;
+  rpcConfigId: string | null;
+  rpcConfigName: string | null;
+  rpcEndpoints: RpcEndpointUsageView[];
+}): RpcStepDetail {
+  const [only, ...others] = step.rpcEndpoints;
+  if (only && others.length === 0 && only.errors === 0) {
+    return { kind: "single", endpoint: only };
+  }
+  if (only) {
+    return { kind: "list", endpoints: step.rpcEndpoints };
+  }
+  if (step.rpcOrigin === null) {
+    return { kind: "none" };
+  }
+  return {
+    kind: "single",
+    endpoint: {
+      origin: step.rpcOrigin,
+      configId: step.rpcConfigId,
+      configName: step.rpcConfigName,
+      position: RpcRoutePosition.PRIMARY,
+      requests: 0,
+      errors: 0,
+    },
+  };
+}
+
 /** Share of `part` in `total` as a 0..1 fraction, null when total is zero. */
 export function shareOf(part: number, total: number): number | null {
   return total > 0 ? part / total : null;

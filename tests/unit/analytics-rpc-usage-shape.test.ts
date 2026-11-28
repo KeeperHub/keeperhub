@@ -14,6 +14,7 @@ import {
   type RpcUsageRow,
   rpcEndpointUsageLabel,
   rpcStepConfigIds,
+  rpcStepDetail,
   rpcStepEndpointLabel,
   rpcUsageBreakdown,
   rpcUsageBuckets,
@@ -21,6 +22,7 @@ import {
   summarizeRpcUsage,
 } from "@/lib/analytics/rpc-usage-shape";
 import { RpcOrigin, RpcRoutePosition } from "@/lib/rpc/engine/types";
+import { rpcConfigHref } from "@/lib/rpc/rpc-config-link";
 import { DAY_MS, HOUR_MS } from "@/lib/utils/duration";
 
 const H0 = "2026-01-01T00:00:00.000Z";
@@ -216,6 +218,76 @@ describe("labels", () => {
         },
       ]).sort()
     ).toEqual(["cfg-1", "cfg-2"]);
+  });
+
+  it("names one endpoint alone and breaks down several or failed calls", () => {
+    const own = {
+      origin: RpcOrigin.ORG,
+      configId: "cfg-1",
+      configName: "Main",
+      position: RpcRoutePosition.PRIMARY,
+      requests: 3,
+      errors: 0,
+    };
+    const step = {
+      rpcOrigin: RpcOrigin.ORG,
+      rpcConfigId: "cfg-1",
+      rpcConfigName: "Main",
+    };
+    expect(rpcStepDetail({ ...step, rpcEndpoints: [own] })).toEqual({
+      kind: "single",
+      endpoint: own,
+    });
+    expect(
+      rpcStepDetail({ ...step, rpcEndpoints: [{ ...own, errors: 1 }] }).kind
+    ).toBe("list");
+    expect(
+      rpcStepDetail({
+        ...step,
+        rpcEndpoints: [
+          own,
+          {
+            ...own,
+            origin: RpcOrigin.PLATFORM,
+            configId: null,
+            configName: null,
+            position: RpcRoutePosition.FALLBACK,
+          },
+        ],
+      }).kind
+    ).toBe("list");
+  });
+
+  it("falls back to the step's attribution for steps without a breakdown", () => {
+    expect(
+      rpcStepDetail({
+        rpcOrigin: RpcOrigin.ORG,
+        rpcConfigId: "cfg-1",
+        rpcConfigName: "Main",
+        rpcEndpoints: [],
+      })
+    ).toMatchObject({
+      kind: "single",
+      endpoint: {
+        origin: RpcOrigin.ORG,
+        configId: "cfg-1",
+        configName: "Main",
+      },
+    });
+    expect(
+      rpcStepDetail({
+        rpcOrigin: null,
+        rpcConfigId: null,
+        rpcConfigName: null,
+        rpcEndpoints: [],
+      })
+    ).toEqual({ kind: "none" });
+  });
+
+  it("links a config to its place in settings", () => {
+    expect(rpcConfigHref("org 1", "cfg/1")).toBe(
+      "/settings/org%201/rpc-endpoints?config=cfg%2F1"
+    );
   });
 
   it("computes shares without dividing by zero", () => {

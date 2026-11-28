@@ -1,6 +1,7 @@
 "use client";
 
 import { Plus } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import {
 } from "@/components/ui/select";
 import type { CoverageGap } from "@/lib/rpc/engine/org/coverage";
 import type { OrgRpcConfigView } from "@/lib/rpc/engine/org/service";
+import { RPC_CONFIG_PARAM } from "@/lib/rpc/rpc-config-link";
 import { ConfirmDeleteDialog } from "./confirm-delete-dialog";
 import { useRpcEndpoints } from "./hooks/use-rpc-endpoints";
 import {
@@ -51,6 +53,7 @@ export function RpcEndpointsSection(): React.ReactElement {
   const { isAdmin, roleLoading } = useSettingsContext();
   const canManage = isAdmin;
   const rpc = useRpcEndpoints();
+  const focusedConfigId = useSearchParams().get(RPC_CONFIG_PARAM);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<OrgRpcConfigView | null>(null);
   const [deleting, setDeleting] = useState<OrgRpcConfigView | null>(null);
@@ -298,6 +301,7 @@ export function RpcEndpointsSection(): React.ReactElement {
             busyId={busyId}
             canManage={canManage}
             chainName={chainName}
+            focusedConfigId={focusedConfigId}
             groups={visibleGroups}
           />
         )}

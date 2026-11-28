@@ -8,7 +8,7 @@ import {
   MoreHorizontal,
   XCircle,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -168,19 +168,31 @@ function ConfigLine({
   canManage,
   busy,
   actions,
+  focused,
 }: {
   config: OrgRpcConfigView;
   canManage: boolean;
   busy: boolean;
   actions: RpcConfigActions;
+  /** Opened from a link to this config, such as a run's step. */
+  focused: boolean;
 }): React.ReactElement {
+  const ref = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (focused) {
+      ref.current?.scrollIntoView({ block: "center" });
+    }
+  }, [focused]);
   return (
     <li
       className={cn(
         "flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5",
-        !config.enabled && "bg-muted/30"
+        !config.enabled && "bg-muted/30",
+        focused && "bg-accent"
       )}
+      data-focused={focused ? "true" : undefined}
       data-testid="rpc-config-row"
+      ref={ref}
     >
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
         <span className="font-medium text-sm">{config.name}</span>
@@ -262,14 +274,24 @@ function ChainRow({
   busyId,
   actions,
   chainName,
+  focusedConfigId,
 }: {
   group: RpcChainGroup;
   canManage: boolean;
   busyId: string | null;
   actions: RpcConfigActions;
   chainName: (chainId: number) => string;
+  focusedConfigId: string | null;
 }): React.ReactElement {
-  const [open, setOpen] = useState(false);
+  const holdsFocused = group.configs.some(
+    (config) => config.id === focusedConfigId
+  );
+  const [open, setOpen] = useState(holdsFocused);
+  useEffect(() => {
+    if (holdsFocused) {
+      setOpen(true);
+    }
+  }, [holdsFocused]);
   const defaultConfig = group.configs.find((config) => config.isDefault);
   return (
     <Collapsible
@@ -332,6 +354,7 @@ function ChainRow({
                 busy={busyId === config.id}
                 canManage={canManage}
                 config={config}
+                focused={config.id === focusedConfigId}
                 key={config.id}
               />
             ))}
@@ -348,12 +371,15 @@ export function RpcConfigList({
   busyId,
   actions,
   chainName,
+  focusedConfigId = null,
 }: {
   groups: readonly RpcChainGroup[];
   canManage: boolean;
   busyId: string | null;
   actions: RpcConfigActions;
   chainName: (chainId: number) => string;
+  /** A config to open and point at, from a link to it. */
+  focusedConfigId?: string | null;
 }): React.ReactElement {
   return (
     <div className="flex flex-col gap-2">
@@ -363,6 +389,7 @@ export function RpcConfigList({
           busyId={busyId}
           canManage={canManage}
           chainName={chainName}
+          focusedConfigId={focusedConfigId}
           group={group}
           key={group.chainId}
         />
