@@ -51,12 +51,6 @@ const mockDbQuery = {
   },
 };
 
-const mockIsRetiredFromPublicView = vi.fn();
-
-vi.mock("@/lib/workflow/public-view", () => ({
-  isRetiredFromPublicView: mockIsRetiredFromPublicView,
-}));
-
 const mockDbDelete = vi.fn().mockResolvedValue(undefined);
 const mockMemberLimit = vi.fn();
 
@@ -157,16 +151,15 @@ describe("Workflow duplicate API", () => {
     vi.clearAllMocks();
     mockDbQuery.workflows.findFirst.mockResolvedValue(sourceWorkflow);
     mockDbQuery.workflows.findMany.mockResolvedValue([]);
-    mockIsRetiredFromPublicView.mockResolvedValue(false);
     mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
   });
 
-  it("refuses to copy another org's public workflow once it is retired", async () => {
+  it("refuses to copy another org's public workflow once that org is deactivated", async () => {
     mockDbQuery.workflows.findFirst.mockResolvedValue({
       ...sourceWorkflow,
       organizationId: "org-other",
+      orgDeactivated: true,
     });
-    mockIsRetiredFromPublicView.mockResolvedValue(true);
     const { POST } = await import(
       "@/app/api/workflows/[workflowId]/duplicate/route"
     );
@@ -385,7 +378,6 @@ describe("Workflow duplicate API with a stray toggle value", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockDbQuery.workflows.findMany.mockResolvedValue([]);
-    mockIsRetiredFromPublicView.mockResolvedValue(false);
     mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
   });
 

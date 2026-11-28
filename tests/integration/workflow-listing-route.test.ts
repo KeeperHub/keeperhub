@@ -12,7 +12,6 @@ const {
   mockSelectFrom,
   mockValidateWorkflowIntegrations,
   mockExecutionsFindFirst,
-  mockIsRetiredFromPublicView,
   mockTransaction,
   capturedSet,
 } = vi.hoisted(() => ({
@@ -23,7 +22,6 @@ const {
   mockSelectFrom: vi.fn(),
   mockValidateWorkflowIntegrations: vi.fn(),
   mockExecutionsFindFirst: vi.fn(),
-  mockIsRetiredFromPublicView: vi.fn(),
   mockTransaction: vi.fn(),
   // Side-effect capture of the most recent db.update().set() argument so
   // workflowType-auto-flip tests can verify what the route actually persisted
@@ -34,10 +32,6 @@ const {
 
 vi.mock("@/lib/middleware/auth-helpers", () => ({
   getDualAuthContext: mockGetDualAuthContext,
-}));
-
-vi.mock("@/lib/workflow/public-view", () => ({
-  isRetiredFromPublicView: mockIsRetiredFromPublicView,
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -1553,7 +1547,6 @@ describe("GET /api/workflows/[workflowId] — description sanitization", () => {
     vi.clearAllMocks();
     mockSelectFrom.mockResolvedValue([]);
     mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
-    mockIsRetiredFromPublicView.mockResolvedValue(false);
   });
 
   it("LIST-06 + INFRA-05: non-owner GET on listed workflow receives sanitized description", async () => {
@@ -1606,7 +1599,6 @@ describe("GET /api/workflows/[workflowId] for a retired workflow", () => {
     vi.clearAllMocks();
     mockSelectFrom.mockResolvedValue([]);
     mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
-    mockIsRetiredFromPublicView.mockResolvedValue(false);
   });
 
   function asOutsider(): void {
@@ -1617,22 +1609,53 @@ describe("GET /api/workflows/[workflowId] for a retired workflow", () => {
     });
   }
 
-  it("hides a retired public workflow from outsiders", async () => {
+  it("hides a public workflow from outsiders once its org is deactivated", async () => {
     asOutsider();
-    const workflow = makeWorkflow({ visibility: "public" });
-    mockWorkflowsFindFirst.mockResolvedValue(workflow);
-    mockIsRetiredFromPublicView.mockResolvedValue(true);
+    mockWorkflowsFindFirst.mockResolvedValue(
+      makeWorkflow({ visibility: "public", orgDeactivated: true })
+    );
 
     const response = await GET(createRequest("GET"), { params: mockParams });
 
     expect(response.status).toBe(404);
-    expect(mockIsRetiredFromPublicView).toHaveBeenCalledWith(workflow);
   });
 
-  it("still serves a live public workflow to outsiders", async () => {
+  it("hides a deactivated unlisted workflow from outsiders", async () => {
     asOutsider();
     mockWorkflowsFindFirst.mockResolvedValue(
-      makeWorkflow({ visibility: "public" })
+      makeWorkflow({
+        visibility: "unlisted",
+        deactivatedAt: new Date(),
+        orgDeactivated: false,
+      })
+    );
+
+    const response = await GET(createRequest("GET"), { params: mockParams });
+
+    expect(response.status).toBe(404);
+  });
+
+  it("still serves a live public workflow without the org flag", async () => {
+    asOutsider();
+    mockWorkflowsFindFirst.mockResolvedValue(
+      makeWorkflow({ visibility: "public", orgDeactivated: false })
+    );
+
+    const response = await GET(createRequest("GET"), { params: mockParams });
+
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data).not.toHaveProperty("orgDeactivated");
+  });
+
+  it("keeps serving the workflow to its own org after deactivation", async () => {
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: "user-123",
+      organizationId: "org-123",
+      authMethod: "session",
+    });
+    mockWorkflowsFindFirst.mockResolvedValue(
+      makeWorkflow({ deactivatedAt: new Date(), orgDeactivated: true })
     );
 
     const response = await GET(createRequest("GET"), { params: mockParams });
@@ -1640,19 +1663,19 @@ describe("GET /api/workflows/[workflowId] for a retired workflow", () => {
     expect(response.status).toBe(200);
   });
 
-  it("never applies the check to the workflow's own org", async () => {
-    mockGetDualAuthContext.mockResolvedValue({
-      userId: "user-123",
-      organizationId: "org-123",
-      authMethod: "session",
-    });
-    mockWorkflowsFindFirst.mockResolvedValue(makeWorkflow());
-    mockIsRetiredFromPublicView.mockResolvedValue(true);
+  it("loads the org state in the same workflow query", async () => {
+    asOutsider();
+    mockWorkflowsFindFirst.mockResolvedValue(
+      makeWorkflow({ visibility: "public", orgDeactivated: false })
+    );
 
-    const response = await GET(createRequest("GET"), { params: mockParams });
+    await GET(createRequest("GET"), { params: mockParams });
 
-    expect(response.status).toBe(200);
-    expect(mockIsRetiredFromPublicView).not.toHaveBeenCalled();
+    expect(mockWorkflowsFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        extras: { orgDeactivated: expect.anything() },
+      })
+    );
   });
 });
 

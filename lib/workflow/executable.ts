@@ -1,4 +1,4 @@
-import { and, eq, isNull, type SQL } from "drizzle-orm";
+import { and, eq, isNull, not, type SQL, sql } from "drizzle-orm";
 import { organization, workflows } from "@/lib/db/schema";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
 
@@ -27,18 +27,39 @@ import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
  */
 
 /**
+ * True when the workflow's org is deactivated, which is what owner
+ * deactivation cascades to. A correlated subquery, so it needs no join and can
+ * also be selected as a column (see `orgDeactivatedColumn`).
+ *
+ * Written as raw identifiers on purpose: relational queries
+ * (`db.query.*.findFirst`) re-alias every column object in `where` and
+ * `extras` to the root table, which would turn `organization.id` into
+ * `workflows.id`, and they drop the table qualifier in a select list. Both
+ * query shapes name the root table "workflows".
+ */
+function orgDeactivatedSql(): SQL<boolean> {
+  return sql<boolean>`exists (select 1 from "organization" "retired_org" where "retired_org"."id" = "workflows"."organization_id" and "retired_org"."deactivated_at" is not null)`;
+}
+
+/**
+ * `orgDeactivated` as a selectable column, for fetch-then-gate sites that load
+ * the workflow and decide afterwards, so the org state costs no extra query.
+ */
+export function orgDeactivatedColumn(): SQL.Aliased<boolean> {
+  return orgDeactivatedSql().as("org_deactivated");
+}
+
+/**
  * Drizzle WHERE fragment for the permanent off-states only: not soft-deleted,
- * not deactivated, and owned by an active org. Unlike
- * `workflowReachableConditions` it ignores the reversible incident halt, so it
- * is the gate for showing a workflow to people outside its org (the public
- * feed). Carries the same join requirement: the caller MUST join
- * `organization`.
+ * not deactivated, and not owned by a deactivated org. It ignores the
+ * reversible incident halt, so it is the gate for showing a workflow to people
+ * outside its org (public feed, MCP catalog). It needs no join.
  */
 export function workflowNotRetiredConditions(): SQL {
   return and(
     workflowNotDeleted(),
     isNull(workflows.deactivatedAt),
-    isNull(organization.deactivatedAt)
+    not(orgDeactivatedSql())
   ) as SQL;
 }
 
@@ -46,16 +67,15 @@ export function workflowNotRetiredConditions(): SQL {
  * In-memory twin of `workflowNotRetiredConditions` for fetch-then-gate sites:
  * true when the workflow is soft-deleted, deactivated, or its org is.
  */
-export function isWorkflowRetired(
-  workflow: Pick<
-    WorkflowExecutabilityInput,
-    "deletedAt" | "deactivatedAt" | "orgDeactivatedAt"
-  >
-): boolean {
+export function isWorkflowRetired(workflow: {
+  deletedAt?: Date | null;
+  deactivatedAt?: Date | null;
+  orgDeactivated?: boolean | null;
+}): boolean {
   return (
     (workflow.deletedAt ?? null) !== null ||
     (workflow.deactivatedAt ?? null) !== null ||
-    (workflow.orgDeactivatedAt ?? null) !== null
+    workflow.orgDeactivated === true
   );
 }
 
@@ -75,7 +95,9 @@ export function isWorkflowRetired(
  */
 export function workflowReachableConditions(): SQL {
   return and(
-    workflowNotRetiredConditions(),
+    workflowNotDeleted(),
+    isNull(workflows.deactivatedAt),
+    isNull(organization.deactivatedAt),
     // Org incident circuit breaker: a halted org dispatches no new runs. The
     // per-write value gate (reserveOrgValue) is the authoritative stop for
     // in-flight value moves; this keeps new runs from starting at all.

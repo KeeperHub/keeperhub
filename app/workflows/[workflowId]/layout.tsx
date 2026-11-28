@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { db } from "@/lib/db";
 import { workflows } from "@/lib/db/schema";
-import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
+import { workflowNotRetiredConditions } from "@/lib/workflow/executable";
 
 type WorkflowLayoutProps = {
   children: ReactNode;
@@ -24,7 +24,7 @@ export async function generateMetadata({
 
   try {
     const workflow = await db.query.workflows.findFirst({
-      where: and(eq(workflows.id, workflowId), workflowNotDeleted()),
+      where: and(eq(workflows.id, workflowId), workflowNotRetiredConditions()),
       columns: {
         name: true,
         visibility: true,

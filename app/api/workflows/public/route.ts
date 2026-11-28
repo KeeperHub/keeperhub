@@ -4,7 +4,6 @@ import { auth } from "@/lib/auth";
 import type { PlanName } from "@/lib/billing/plans";
 import { db } from "@/lib/db";
 import {
-  organization,
   publicTags,
   workflowPublicTags,
   workflowRatings,
@@ -194,8 +193,8 @@ export async function GET(request: Request): Promise<NextResponse> {
 
     const isProtocolFeaturedRequest = Boolean(featuredProtocol);
 
-    // KEEP-440: soft-deleted workflows must never surface in the public feed,
-    // nor deactivated ones or those of a deactivated org.
+    // Soft-deleted and deactivated workflows, and those of a deactivated org,
+    // must never surface in the public feed.
     const conditions = [
       eq(workflows.visibility, "public"),
       workflowNotRetiredConditions(),
@@ -233,7 +232,6 @@ export async function GET(request: Request): Promise<NextResponse> {
         updatedAt: workflows.updatedAt,
       })
       .from(workflows)
-      .innerJoin(organization, eq(workflows.organizationId, organization.id))
       .where(and(...conditions))
       .orderBy(
         ...(isProtocolFeaturedRequest

@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { workflows } from "@/lib/db/schema";
-import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
+import { workflowNotRetiredConditions } from "@/lib/workflow/executable";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +13,7 @@ export async function GET(): Promise<Response> {
       workflowType: workflows.workflowType,
     })
     .from(workflows)
-    .where(and(eq(workflows.isListed, true), workflowNotDeleted()));
+    .where(and(eq(workflows.isListed, true), workflowNotRetiredConditions()));
 
   const resources: string[] = [];
   for (const row of rows) {

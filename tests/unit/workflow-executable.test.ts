@@ -207,7 +207,7 @@ describe("isWorkflowRetired", () => {
       isWorkflowRetired({
         deletedAt: null,
         deactivatedAt: null,
-        orgDeactivatedAt: null,
+        orgDeactivated: false,
       })
     ).toBe(false);
   });
@@ -219,7 +219,7 @@ describe("isWorkflowRetired", () => {
   it.each([
     ["soft-deleted", { deletedAt: new Date() }],
     ["deactivated", { deactivatedAt: new Date() }],
-    ["in a deactivated org", { orgDeactivatedAt: new Date() }],
+    ["in a deactivated org", { orgDeactivated: true }],
   ])("is true when the workflow is %s", (_label, input) => {
     expect(isWorkflowRetired(input)).toBe(true);
   });
