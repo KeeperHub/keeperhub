@@ -1,7 +1,7 @@
 /**
- * End-to-end auth check for the two cron routes this change migrated off
- * `CRON_SECRET`: the signature is verified by the REAL
- * authenticateInternalService, not a stand-in for it.
+ * End-to-end auth check for the cron routes signed by reaper.sh (the two
+ * migrated off `CRON_SECRET`, and builder-coverage): the signature is verified
+ * by the REAL authenticateInternalService, not a stand-in for it.
  *
  * The per-route contract tests (execution-reconciler-route, audit-retention-route)
  * mock the auth module, so they pin how a route handles a verdict but cannot
@@ -18,13 +18,17 @@ vi.mock("server-only", () => ({}));
 
 const SECRET = "test-internal-service-hmac-secret";
 
-const { mockReconcile, mockPurge, mockLogInternalAuthEvent } = vi.hoisted(
-  () => ({
-    mockReconcile: vi.fn(),
-    mockPurge: vi.fn(),
-    mockLogInternalAuthEvent: vi.fn(),
-  })
-);
+const {
+  mockReconcile,
+  mockPurge,
+  mockBuilderCoverage,
+  mockLogInternalAuthEvent,
+} = vi.hoisted(() => ({
+  mockReconcile: vi.fn(),
+  mockPurge: vi.fn(),
+  mockBuilderCoverage: vi.fn(),
+  mockLogInternalAuthEvent: vi.fn(),
+}));
 
 vi.mock("@/lib/internal-service-hmac-store", () => ({
   listActiveHmacSecrets: vi.fn(() =>
@@ -50,7 +54,12 @@ vi.mock("@/lib/security/audit-retention", () => ({
   purgeExpiredAuditEvents: mockPurge,
 }));
 
+vi.mock("@/lib/web3/bundles/builder-coverage-job", () => ({
+  runBuilderCoverage: mockBuilderCoverage,
+}));
+
 import { GET as auditRetentionGet } from "@/app/api/cron/audit-retention/route";
+import { GET as builderCoverageGet } from "@/app/api/cron/builder-coverage/route";
 import { GET as reconcilerGet } from "@/app/api/cron/execution-reconciler/route";
 
 const EMPTY_SUMMARY = {
@@ -74,6 +83,12 @@ const ROUTES = [
     handler: auditRetentionGet,
     handlerMock: mockPurge,
   },
+  {
+    name: "/api/cron/builder-coverage",
+    url: "http://localhost:3000/api/cron/builder-coverage",
+    handler: builderCoverageGet,
+    handlerMock: mockBuilderCoverage,
+  },
 ];
 
 beforeEach(() => {
@@ -83,6 +98,7 @@ beforeEach(() => {
     workflows: EMPTY_SUMMARY,
   });
   mockPurge.mockResolvedValue(0);
+  mockBuilderCoverage.mockResolvedValue([]);
   delete process.env.CRON_SECRET;
 });
 

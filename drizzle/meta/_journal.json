@@ -1247,6 +1247,13 @@
       "when": 1795800000000,
       "tag": "0177_bundle_reservation_nonce",
       "breakpoints": true
+    },
+    {
+      "idx": 178,
+      "version": "7",
+      "when": 1795810000000,
+      "tag": "0178_builder_coverage",
+      "breakpoints": true
     }
   ]
 }
