@@ -41,7 +41,8 @@ export function rpcSelectionField(networkKey: string): ActionConfigFieldBase {
     type: RPC_SELECTION_FIELD_TYPE,
     defaultValue: RpcSelectionMode.AUTO,
     networkField: networkKey,
-    helpTip: "Which RPC endpoints this node uses on its network.",
+    helpTip:
+      "Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none.",
   };
 }
 

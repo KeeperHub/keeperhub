@@ -60,7 +60,7 @@ const FIELDS_CLASS = "-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1";
 const DEFAULT_LABEL = "Default for this chain";
 
 const DEFAULT_HINT =
-  "Steps set to Auto use the chain's default endpoint. Without one, they use KeeperHub's endpoints.";
+  "Steps and triggers on this chain set to Chain default use this endpoint. Steps that pick a specific endpoint are not affected. A chain has one default; without one, Chain default uses KeeperHub's endpoints.";
 
 const SAVED_URL_PLACEHOLDER = "Saved. Paste a new URL to replace it.";
 
@@ -450,8 +450,8 @@ export function AddRpcConfigDialog({
             {draft.chain && (
               <SwitchField
                 checked={draft.isDefault}
-                hint="Steps set to Auto use the chain's default endpoint. The first endpoint on a chain becomes its default."
-                label="Make default for this chain"
+                hint={`${DEFAULT_HINT} The first endpoint you add on a chain becomes its default.`}
+                label={DEFAULT_LABEL}
                 onChange={(isDefault) =>
                   setDraft((current) => ({ ...current, isDefault }))
                 }
@@ -575,7 +575,7 @@ export function EditRpcConfigDialog({
   const patchDraft = (patch: Partial<EditDraft>): void =>
     setDraft((current) => (current ? { ...current, ...patch } : null));
 
-  /** Ask first when the change leaves Auto steps without this endpoint. */
+  /** Ask first when the change leaves Chain default steps without this endpoint. */
   const confirmFallback = (
     change: AutoFallbackChange,
     patch: Partial<EditDraft>

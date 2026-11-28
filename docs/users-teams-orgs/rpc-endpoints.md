@@ -37,16 +37,16 @@ A URL that fails a check is not saved, and the reason is shown next to it. Use *
 
 ### Default config per chain
 
-You can add several configs for the same chain, for example one for everyday use and one for archive reads. One config per chain can be the default, and steps set to **Auto** use it. The first config you add for a chain becomes its default automatically.
+You can add several configs for the same chain, for example one for everyday use and one for archive reads. One config per chain can be the default, and steps set to **Chain default** use it. The first config you add for a chain becomes its default automatically.
 
-You can also remove the default, or disable the config that holds it. KeeperHub asks you to confirm first, because steps and triggers on that chain set to **Auto** then run on KeeperHub's endpoints. On a chain that uses your endpoints only, they have no endpoint left, so the change is refused while a workflow depends on them.
+You can also remove the default, or disable the config that holds it. KeeperHub asks you to confirm first, because steps and triggers on that chain set to **Chain default** then run on KeeperHub's endpoints. On a chain that uses your endpoints only, they have no endpoint left, so the change is refused while a workflow depends on them.
 
 ## Choosing endpoints on a step
 
 Steps and triggers that call a chain have an **RPC endpoint** option under **Advanced**:
 
-- **Auto** uses your organization's default config for the step's network, or KeeperHub's endpoints when the chain has none.
-- **KeeperHub default** always uses KeeperHub's endpoints.
+- **Chain default** uses your organization's default config for the step's network, or KeeperHub's endpoints when the chain has none. The option shows which one that is, and the line under the field names the endpoint the step uses now.
+- **KeeperHub endpoints** always uses KeeperHub's endpoints.
 - A specific config uses that config's endpoints.
 
 When a step's endpoints fail, it moves to the fallback endpoint. If a config has no fallback, KeeperHub's endpoint is used as the fallback, unless the chain uses your endpoints only.
@@ -58,7 +58,7 @@ By default, KeeperHub's endpoints are the backup: a config without a fallback of
 **Your endpoints only** turns that backup off for one chain. Open the chain in **Settings > RPC endpoints** and turn it on to make sure KeeperHub never uses its own RPC providers on that chain for your organization. If your endpoints fail, the step fails instead. Other chains keep KeeperHub as their backup. On a chain with it on:
 
 - every step and trigger uses your configs, and a config's fallback is only the fallback you set
-- **KeeperHub default** is not available on steps for that network
+- **KeeperHub endpoints** is not available on steps for that network
 - the private mempool option is available only where your config has a private transaction URL
 - a write with **Next block** set is not also sent to the block builder endpoints KeeperHub configures for the network
 

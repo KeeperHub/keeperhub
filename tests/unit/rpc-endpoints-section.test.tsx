@@ -195,7 +195,7 @@ describe("RPC endpoints section", () => {
     expect(ownOnly?.hasAttribute("disabled")).toBe(true);
   });
 
-  it("asks before disabling the default, saying Auto steps move to KeeperHub", () => {
+  it("asks before disabling the default, saying Chain default steps move to KeeperHub", () => {
     mocks.isAdmin = true;
     vi.mocked(state.update).mockClear();
     render();

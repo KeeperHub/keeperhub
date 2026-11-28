@@ -24,6 +24,11 @@ function isOwnRpcOnly(
 
 export const PLATFORM_LABEL = "KeeperHub";
 
+/** The selector's default choice: whatever the chain's default endpoint is. */
+export const CHAIN_DEFAULT_LABEL = "Chain default";
+
+const PLATFORM_OPTION_LABEL = `${PLATFORM_LABEL} endpoints`;
+
 const MESSAGES = {
   notFound: "This RPC config no longer exists. Pick another one.",
   disabled: "This RPC config is disabled. Pick another one.",
@@ -96,6 +101,8 @@ export type RpcConfigOptions = {
   options: RpcConfigOption[];
   /** Why the stored selection gives the node no route, when it does not. */
   problem: string | null;
+  /** The endpoint the node uses now, once its network is known. */
+  inUse: string | null;
 };
 
 function parseChainId(value: unknown): number | null {
@@ -110,17 +117,37 @@ function parseChainId(value: unknown): number | null {
   return Number.isInteger(chainId) ? chainId : null;
 }
 
-function autoHint(resolution: NodeRpcResolution | null): string {
-  if (!resolution) {
-    return "Uses the organization default for the selected network";
+/** Names the endpoint a resolution leads to, or null when it leads nowhere. */
+function resolvedName(resolution: NodeRpcResolution | null): string | null {
+  if (resolution?.kind === "config") {
+    return resolution.config.name;
   }
-  if (resolution.kind === "config") {
-    return `Uses ${resolution.config.name}`;
+  if (resolution?.kind === "platform") {
+    return PLATFORM_LABEL;
   }
-  if (resolution.kind === "platform") {
-    return `Uses ${PLATFORM_LABEL}`;
+  return null;
+}
+
+function chainDefaultLabel(resolution: NodeRpcResolution | null): string {
+  const name = resolvedName(resolution);
+  return name ? `${CHAIN_DEFAULT_LABEL}: ${name}` : CHAIN_DEFAULT_LABEL;
+}
+
+function chainDefaultHint(resolution: NodeRpcResolution | null): string {
+  if (resolution?.kind === "invalid") {
+    return "No endpoint for this network";
   }
-  return "No RPC config for this network";
+  return "Follows the default endpoint set for this chain in organization settings";
+}
+
+function inUseText(resolution: NodeRpcResolution | null): string | null {
+  if (resolution?.kind === "config") {
+    return `In use: ${resolution.config.name} (your endpoint)`;
+  }
+  if (resolution?.kind === "platform") {
+    return `In use: ${PLATFORM_LABEL}'s endpoints`;
+  }
+  return null;
 }
 
 function pinnedProblem(
@@ -160,12 +187,12 @@ export function buildRpcConfigOptions(
   const options: RpcConfigOption[] = [
     {
       value: RpcSelectionMode.AUTO,
-      label: "Auto",
-      hint: autoHint(autoResolution),
+      label: chainDefaultLabel(autoResolution),
+      hint: chainDefaultHint(autoResolution),
     },
     {
       value: RpcSelectionMode.PLATFORM,
-      label: `${PLATFORM_LABEL} default`,
+      label: PLATFORM_OPTION_LABEL,
       disabled: ownOnly,
       hint: ownOnly ? MESSAGES.platformForbidden : undefined,
     },
@@ -183,12 +210,16 @@ export function buildRpcConfigOptions(
     }
   }
 
+  const inUse = inUseText(
+    chainId === null ? null : resolveNodeRpc(value, chainId, state)
+  );
   if (selection.mode === RpcSelectionMode.AUTO) {
     return {
       value: RpcSelectionMode.AUTO,
       options,
       problem:
         autoResolution?.kind === "invalid" ? autoResolution.message : null,
+      inUse,
     };
   }
   if (selection.mode === RpcSelectionMode.PLATFORM) {
@@ -196,6 +227,7 @@ export function buildRpcConfigOptions(
       value: RpcSelectionMode.PLATFORM,
       options,
       problem: ownOnly ? MESSAGES.platformForbidden : null,
+      inUse,
     };
   }
 
@@ -209,7 +241,7 @@ export function buildRpcConfigOptions(
       hint: problem ?? undefined,
     });
   }
-  return { value: selection.configId, options, problem };
+  return { value: selection.configId, options, problem, inUse };
 }
 
 export type PrivateMempoolVariant =

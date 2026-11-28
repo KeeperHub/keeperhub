@@ -11,7 +11,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
-/** Changes that leave a chain without a default endpoint for Auto steps. */
+/** Changes that leave a chain without a default endpoint for Chain default steps. */
 export const AutoFallbackChange = {
   UNSET_DEFAULT: "unset-default",
   DISABLE_DEFAULT: "disable-default",
@@ -41,17 +41,17 @@ const CONFIRM_LABEL: Readonly<Record<AutoFallbackChange, string>> = {
   [AutoFallbackChange.DISABLE_DEFAULT]: "Disable",
 };
 
-/** What Auto steps on the chain do once it has no default endpoint. */
+/** What Chain default steps on the chain do once it has no default endpoint. */
 export function autoFallbackConsequence(
   prompt: Pick<AutoFallbackPrompt, "chainName" | "ownRpcOnly">
 ): string {
   if (prompt.ownRpcOnly) {
-    return `${prompt.chainName} uses your endpoints only, so steps and triggers on it set to Auto will have no endpoint and will not run. If a workflow depends on them, the change is refused and the affected steps are listed.`;
+    return `${prompt.chainName} uses your endpoints only, so steps and triggers on it set to Chain default will have no endpoint and will not run. If a workflow depends on them, the change is refused and the affected steps are listed.`;
   }
-  return `${prompt.chainName} will have no default endpoint, so steps and triggers on it set to Auto will run on KeeperHub's endpoints instead. Make another endpoint the default to keep them on yours.`;
+  return `${prompt.chainName} will have no default endpoint, so steps and triggers on it set to Chain default will run on KeeperHub's endpoints instead. Make another endpoint the default to keep them on yours.`;
 }
 
-/** Confirms a change after which Auto steps on a chain lose their endpoint. */
+/** Confirms a change after which Chain default steps on a chain lose their endpoint. */
 export function AutoFallbackConfirm({
   prompt,
   onConfirm,

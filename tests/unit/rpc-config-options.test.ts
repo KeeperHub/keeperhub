@@ -4,6 +4,7 @@ import { RpcConfigUrlSlot } from "@/lib/rpc/engine/org/url-slots";
 import { RpcSelectionMode } from "@/lib/rpc/engine/types";
 import {
   buildRpcConfigOptions,
+  CHAIN_DEFAULT_LABEL,
   type OrgRpcEditorState,
   PLATFORM_LABEL,
   privateMempoolVariant,
@@ -59,14 +60,18 @@ describe("buildRpcConfigOptions", () => {
       "cfg_b",
       "cfg_main",
     ]);
-    expect(built.options[0].hint).toBe("Uses Main");
+    expect(built.options[0].label).toBe(`${CHAIN_DEFAULT_LABEL}: Main`);
     expect(built.problem).toBeNull();
+    expect(built.inUse).toBe("In use: Main (your endpoint)");
   });
 
   it("names KeeperHub when auto has no default config", () => {
     const built = buildRpcConfigOptions("", String(BASE), state([summary()]));
-    expect(built.options[0].hint).toBe(`Uses ${PLATFORM_LABEL}`);
+    expect(built.options[0].label).toBe(
+      `${CHAIN_DEFAULT_LABEL}: ${PLATFORM_LABEL}`
+    );
     expect(built.options[1]).toMatchObject({ disabled: false });
+    expect(built.inUse).toBe(`In use: ${PLATFORM_LABEL}'s endpoints`);
   });
 
   it("locks KeeperHub under own RPC only", () => {
@@ -210,5 +215,34 @@ describe("privateMempoolVariant", () => {
     expect(
       privateMempoolVariant(base, undefined, state([privateConfig], [BASE]))
     ).toMatchObject({ offered: true, disabledReason: null });
+  });
+});
+
+describe("rpc selector naming", () => {
+  it("names the pinned config in use and nothing before a network is set", () => {
+    const pinned = buildRpcConfigOptions(
+      "cfg_b",
+      String(MAINNET),
+      state([
+        summary(),
+        summary({ id: "cfg_b", name: "Archive", isDefault: false }),
+      ])
+    );
+    expect(pinned.inUse).toBe("In use: Archive (your endpoint)");
+
+    const noNetwork = buildRpcConfigOptions(undefined, "", state([summary()]));
+    expect(noNetwork.options[0].label).toBe(CHAIN_DEFAULT_LABEL);
+    expect(noNetwork.inUse).toBeNull();
+  });
+
+  it("names nothing in use when the selection leads nowhere", () => {
+    const built = buildRpcConfigOptions(
+      undefined,
+      String(BASE),
+      state([summary()], [BASE])
+    );
+    expect(built.problem).not.toBeNull();
+    expect(built.inUse).toBeNull();
+    expect(built.options[0].label).toBe(CHAIN_DEFAULT_LABEL);
   });
 });

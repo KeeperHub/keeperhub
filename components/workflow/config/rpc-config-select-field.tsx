@@ -85,13 +85,22 @@ export function RpcConfigSelectField({
           ))}
         </SelectContent>
       </Select>
-      {built.problem && (
+      {built.problem ? (
         <p
           className="text-destructive text-xs"
           data-testid={`rpc-config-problem-${field.key}`}
         >
           {built.problem}
         </p>
+      ) : (
+        built.inUse && (
+          <p
+            className="text-muted-foreground text-xs"
+            data-testid={`rpc-config-in-use-${field.key}`}
+          >
+            {built.inUse}
+          </p>
+        )
       )}
     </div>
   );

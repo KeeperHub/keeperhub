@@ -41,7 +41,7 @@ const MESSAGES: Record<RpcRouteErrorCode, (chainId: number) => string> = {
   [RpcRouteErrorCode.NOT_COVERED]: (chainId) =>
     `Chain ${chainId} is set to use only your organization's endpoints, and none of them can serve this kind of call. Add one in Settings > RPC endpoints.`,
   [RpcRouteErrorCode.PLATFORM_FORBIDDEN]: () =>
-    "This network is set to use only your organization's endpoints, so the KeeperHub default cannot be used.",
+    "This network is set to use only your organization's endpoints, so KeeperHub's endpoints cannot be used.",
   [RpcRouteErrorCode.NO_PRIVATE_URL]: (chainId) =>
     `Chain ${chainId} is set to use only your organization's endpoints, and none of them has a private transaction URL.`,
   [RpcRouteErrorCode.NO_SUBSCRIBE_ENDPOINT]: (chainId) =>
