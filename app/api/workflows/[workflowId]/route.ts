@@ -37,6 +37,7 @@ import {
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
 import { recordWorkflowSnapshot } from "@/lib/workflow/history";
+import { isRetiredFromPublicView } from "@/lib/workflow/public-view";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import {
   executionLogNotDeleted,
@@ -148,6 +149,15 @@ export async function GET(
     }
 
     const hasFullAccess = access.hasFullAccess;
+
+    // A deactivated workflow, or one whose org was deactivated, is gone for
+    // everyone outside the org, the same as a soft-deleted one.
+    if (!hasFullAccess && (await isRetiredFromPublicView(workflow))) {
+      return NextResponse.json(
+        { error: "Workflow not found" },
+        { status: 404 }
+      );
+    }
 
     // ?version=N returns a historical snapshot instead of the live row. It is
     // the edit history of a workflow the caller already has full access to, so

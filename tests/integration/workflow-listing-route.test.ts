@@ -12,6 +12,7 @@ const {
   mockSelectFrom,
   mockValidateWorkflowIntegrations,
   mockExecutionsFindFirst,
+  mockIsRetiredFromPublicView,
   mockTransaction,
   capturedSet,
 } = vi.hoisted(() => ({
@@ -22,6 +23,7 @@ const {
   mockSelectFrom: vi.fn(),
   mockValidateWorkflowIntegrations: vi.fn(),
   mockExecutionsFindFirst: vi.fn(),
+  mockIsRetiredFromPublicView: vi.fn(),
   mockTransaction: vi.fn(),
   // Side-effect capture of the most recent db.update().set() argument so
   // workflowType-auto-flip tests can verify what the route actually persisted
@@ -32,6 +34,10 @@ const {
 
 vi.mock("@/lib/middleware/auth-helpers", () => ({
   getDualAuthContext: mockGetDualAuthContext,
+}));
+
+vi.mock("@/lib/workflow/public-view", () => ({
+  isRetiredFromPublicView: mockIsRetiredFromPublicView,
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -1547,6 +1553,7 @@ describe("GET /api/workflows/[workflowId] — description sanitization", () => {
     vi.clearAllMocks();
     mockSelectFrom.mockResolvedValue([]);
     mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
+    mockIsRetiredFromPublicView.mockResolvedValue(false);
   });
 
   it("LIST-06 + INFRA-05: non-owner GET on listed workflow receives sanitized description", async () => {
@@ -1591,6 +1598,61 @@ describe("GET /api/workflows/[workflowId] — description sanitization", () => {
     const data = await response.json();
     expect(data.description).toBe("## Hello **world**");
     expect(data.description).not.toMatch(SANITIZED_PREFIX_RE);
+  });
+});
+
+describe("GET /api/workflows/[workflowId] for a retired workflow", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSelectFrom.mockResolvedValue([]);
+    mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
+    mockIsRetiredFromPublicView.mockResolvedValue(false);
+  });
+
+  function asOutsider(): void {
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: "other-user",
+      organizationId: "other-org",
+      authMethod: "session",
+    });
+  }
+
+  it("hides a retired public workflow from outsiders", async () => {
+    asOutsider();
+    const workflow = makeWorkflow({ visibility: "public" });
+    mockWorkflowsFindFirst.mockResolvedValue(workflow);
+    mockIsRetiredFromPublicView.mockResolvedValue(true);
+
+    const response = await GET(createRequest("GET"), { params: mockParams });
+
+    expect(response.status).toBe(404);
+    expect(mockIsRetiredFromPublicView).toHaveBeenCalledWith(workflow);
+  });
+
+  it("still serves a live public workflow to outsiders", async () => {
+    asOutsider();
+    mockWorkflowsFindFirst.mockResolvedValue(
+      makeWorkflow({ visibility: "public" })
+    );
+
+    const response = await GET(createRequest("GET"), { params: mockParams });
+
+    expect(response.status).toBe(200);
+  });
+
+  it("never applies the check to the workflow's own org", async () => {
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: "user-123",
+      organizationId: "org-123",
+      authMethod: "session",
+    });
+    mockWorkflowsFindFirst.mockResolvedValue(makeWorkflow());
+    mockIsRetiredFromPublicView.mockResolvedValue(true);
+
+    const response = await GET(createRequest("GET"), { params: mockParams });
+
+    expect(response.status).toBe(200);
+    expect(mockIsRetiredFromPublicView).not.toHaveBeenCalled();
   });
 });
 

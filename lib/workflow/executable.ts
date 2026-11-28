@@ -27,6 +27,39 @@ import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
  */
 
 /**
+ * Drizzle WHERE fragment for the permanent off-states only: not soft-deleted,
+ * not deactivated, and owned by an active org. Unlike
+ * `workflowReachableConditions` it ignores the reversible incident halt, so it
+ * is the gate for showing a workflow to people outside its org (the public
+ * feed). Carries the same join requirement: the caller MUST join
+ * `organization`.
+ */
+export function workflowNotRetiredConditions(): SQL {
+  return and(
+    workflowNotDeleted(),
+    isNull(workflows.deactivatedAt),
+    isNull(organization.deactivatedAt)
+  ) as SQL;
+}
+
+/**
+ * In-memory twin of `workflowNotRetiredConditions` for fetch-then-gate sites:
+ * true when the workflow is soft-deleted, deactivated, or its org is.
+ */
+export function isWorkflowRetired(
+  workflow: Pick<
+    WorkflowExecutabilityInput,
+    "deletedAt" | "deactivatedAt" | "orgDeactivatedAt"
+  >
+): boolean {
+  return (
+    (workflow.deletedAt ?? null) !== null ||
+    (workflow.deactivatedAt ?? null) !== null ||
+    (workflow.orgDeactivatedAt ?? null) !== null
+  );
+}
+
+/**
  * Drizzle WHERE fragment for "exists and is not gone": not soft-deleted, not
  * deactivated, and owned by an active org, but WITHOUT the `enabled` clause.
  * Used by the agent-call lookup, which surfaces a listed-but-disabled workflow
@@ -42,9 +75,7 @@ import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
  */
 export function workflowReachableConditions(): SQL {
   return and(
-    workflowNotDeleted(),
-    isNull(workflows.deactivatedAt),
-    isNull(organization.deactivatedAt),
+    workflowNotRetiredConditions(),
     // Org incident circuit breaker: a halted org dispatches no new runs. The
     // per-write value gate (reserveOrgValue) is the authoritative stop for
     // in-flight value moves; this keeps new runs from starting at all.

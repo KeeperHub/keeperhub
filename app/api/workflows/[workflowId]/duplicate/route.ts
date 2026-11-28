@@ -17,6 +17,7 @@ import { getWorkflowAccess } from "@/lib/workflow/access";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import { clearStrayToggles } from "@/lib/workflow/validation/action-config";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
+import { isRetiredFromPublicView } from "@/lib/workflow/public-view";
 // Node type for type-safe node manipulation
 type WorkflowNodeLike = {
   id: string;
@@ -165,8 +166,12 @@ export async function POST(
       );
     }
 
-    // KEEP-440: a soft-deleted workflow cannot be duplicated.
-    if (access.isDeleted) {
+    // KEEP-440: a soft-deleted workflow cannot be duplicated, and nobody
+    // outside the org can copy one that is deactivated or whose org is.
+    if (
+      access.isDeleted ||
+      (!access.hasFullAccess && (await isRetiredFromPublicView(sourceWorkflow)))
+    ) {
       return NextResponse.json(
         { error: "Workflow not found" },
         { status: 404 }

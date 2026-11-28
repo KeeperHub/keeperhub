@@ -21,7 +21,9 @@ vi.mock("@/lib/db/schema", () => ({
 
 import {
   getWorkflowExecutability,
+  isWorkflowRetired,
   workflowExecutableConditions,
+  workflowNotRetiredConditions,
   workflowReachableConditions,
 } from "@/lib/workflow/executable";
 
@@ -195,6 +197,39 @@ describe("workflowReachableConditions", () => {
   it("returns a fresh predicate instance per call (no shared mutable state)", () => {
     expect(workflowReachableConditions()).not.toBe(
       workflowReachableConditions()
+    );
+  });
+});
+
+describe("isWorkflowRetired", () => {
+  it("is false for a live workflow in an active org", () => {
+    expect(
+      isWorkflowRetired({
+        deletedAt: null,
+        deactivatedAt: null,
+        orgDeactivatedAt: null,
+      })
+    ).toBe(false);
+  });
+
+  it("treats absent timestamps as not set", () => {
+    expect(isWorkflowRetired({})).toBe(false);
+  });
+
+  it.each([
+    ["soft-deleted", { deletedAt: new Date() }],
+    ["deactivated", { deactivatedAt: new Date() }],
+    ["in a deactivated org", { orgDeactivatedAt: new Date() }],
+  ])("is true when the workflow is %s", (_label, input) => {
+    expect(isWorkflowRetired(input)).toBe(true);
+  });
+});
+
+describe("workflowNotRetiredConditions", () => {
+  it("returns a fresh SQL predicate per call", () => {
+    expect(workflowNotRetiredConditions()).toBeDefined();
+    expect(workflowNotRetiredConditions()).not.toBe(
+      workflowNotRetiredConditions()
     );
   });
 });

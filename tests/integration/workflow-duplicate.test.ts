@@ -51,6 +51,12 @@ const mockDbQuery = {
   },
 };
 
+const mockIsRetiredFromPublicView = vi.fn();
+
+vi.mock("@/lib/workflow/public-view", () => ({
+  isRetiredFromPublicView: mockIsRetiredFromPublicView,
+}));
+
 const mockDbDelete = vi.fn().mockResolvedValue(undefined);
 const mockMemberLimit = vi.fn();
 
@@ -151,7 +157,27 @@ describe("Workflow duplicate API", () => {
     vi.clearAllMocks();
     mockDbQuery.workflows.findFirst.mockResolvedValue(sourceWorkflow);
     mockDbQuery.workflows.findMany.mockResolvedValue([]);
+    mockIsRetiredFromPublicView.mockResolvedValue(false);
     mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
+  });
+
+  it("refuses to copy another org's public workflow once it is retired", async () => {
+    mockDbQuery.workflows.findFirst.mockResolvedValue({
+      ...sourceWorkflow,
+      organizationId: "org-other",
+    });
+    mockIsRetiredFromPublicView.mockResolvedValue(true);
+    const { POST } = await import(
+      "@/app/api/workflows/[workflowId]/duplicate/route"
+    );
+    const response = await POST(
+      new Request("http://localhost/api/workflows/source-wf-1/duplicate", {
+        method: "POST",
+      }),
+      { params: Promise.resolve({ workflowId: "source-wf-1" }) }
+    );
+
+    expect(response.status).toBe(404);
   });
 
   it("duplicates workflow and remaps template references to new node IDs", async () => {
@@ -359,6 +385,7 @@ describe("Workflow duplicate API with a stray toggle value", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockDbQuery.workflows.findMany.mockResolvedValue([]);
+    mockIsRetiredFromPublicView.mockResolvedValue(false);
     mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
   });
 
