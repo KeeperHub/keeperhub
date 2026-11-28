@@ -48,6 +48,12 @@ import {
   type UrlDraft,
 } from "./model";
 
+// Capped to the viewport so a short screen scrolls the fields while the
+// header and the actions stay in view.
+const DIALOG_CLASS = "flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-lg";
+const FORM_CLASS = "flex min-h-0 flex-col gap-4";
+const FIELDS_CLASS = "-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1";
+
 const DEFAULT_LABEL = "Default for this chain";
 
 const DEFAULT_HINT =
@@ -278,62 +284,64 @@ export function AddRpcConfigDialog({
 
   return (
     <Dialog onOpenChange={changeOpen} open={open}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className={DIALOG_CLASS}>
         <DialogHeader>
           <DialogTitle>Add RPC endpoint</DialogTitle>
           <DialogDescription>{URL_NOTE}</DialogDescription>
         </DialogHeader>
         <form
-          className="flex flex-col gap-4"
+          className={FORM_CLASS}
           onSubmit={(event) => {
             event.preventDefault();
             submit();
           }}
         >
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={chainSelectId}>Chain</Label>
-            <ChainPicker
-              chains={chains}
-              id={chainSelectId}
-              onChange={(chain) =>
-                setDraft((current) => ({ ...current, chain }))
-              }
-              value={draft.chain}
+          <div className={FIELDS_CLASS}>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={chainSelectId}>Chain</Label>
+              <ChainPicker
+                chains={chains}
+                id={chainSelectId}
+                onChange={(chain) =>
+                  setDraft((current) => ({ ...current, chain }))
+                }
+                value={draft.chain}
+              />
+            </div>
+
+            <NameField
+              error={errors.name}
+              onChange={(name) => {
+                setDraft((current) => ({ ...current, name }));
+                setErrors((current) => ({ ...current, name: undefined }));
+              }}
+              value={draft.name}
             />
+
+            {slots.map((slot) => (
+              <UrlField
+                error={errors.slots[slot]}
+                key={slot}
+                onChange={(value) => setUrl(slot, value)}
+                placeholder={slotPlaceholder(slot)}
+                slot={slot}
+                value={draft.urls[slot] ?? ""}
+              />
+            ))}
+
+            {draft.chain && (
+              <SwitchField
+                checked={draft.isDefault}
+                hint="Steps set to Auto use the chain's default endpoint. The first endpoint on a chain becomes its default."
+                label="Make default for this chain"
+                onChange={(isDefault) =>
+                  setDraft((current) => ({ ...current, isDefault }))
+                }
+              />
+            )}
+
+            <FormProblem chainName={chainName} errors={errors} />
           </div>
-
-          <NameField
-            error={errors.name}
-            onChange={(name) => {
-              setDraft((current) => ({ ...current, name }));
-              setErrors((current) => ({ ...current, name: undefined }));
-            }}
-            value={draft.name}
-          />
-
-          {slots.map((slot) => (
-            <UrlField
-              error={errors.slots[slot]}
-              key={slot}
-              onChange={(value) => setUrl(slot, value)}
-              placeholder={slotPlaceholder(slot)}
-              slot={slot}
-              value={draft.urls[slot] ?? ""}
-            />
-          ))}
-
-          {draft.chain && (
-            <SwitchField
-              checked={draft.isDefault}
-              hint="Steps set to Auto use the chain's default endpoint. The first endpoint on a chain becomes its default."
-              label="Make default for this chain"
-              onChange={(isDefault) =>
-                setDraft((current) => ({ ...current, isDefault }))
-              }
-            />
-          )}
-
-          <FormProblem chainName={chainName} errors={errors} />
 
           <DialogFooter>
             <Button
@@ -466,7 +474,7 @@ export function EditRpcConfigDialog({
   return (
     <>
       <Dialog onOpenChange={onOpenChange} open={config !== null}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className={DIALOG_CLASS}>
           <DialogHeader>
             <DialogTitle>Edit {config?.name ?? "RPC endpoint"}</DialogTitle>
             <DialogDescription>
@@ -475,96 +483,102 @@ export function EditRpcConfigDialog({
           </DialogHeader>
           {config && draft && (
             <form
-              className="flex flex-col gap-4"
+              className={FORM_CLASS}
               onSubmit={(event) => {
                 event.preventDefault();
                 submit();
               }}
             >
-              <div className="flex flex-col gap-1.5">
-                <span className="font-medium text-sm">Chain</span>
-                <div
-                  className="flex items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-2 text-sm"
-                  data-testid="rpc-edit-chain"
-                >
-                  <span className="truncate">{chainName(config.chainId)}</span>
-                  <ChainBadges chain={{ chainId: config.chainId, chainType }} />
+              <div className={FIELDS_CLASS}>
+                <div className="flex flex-col gap-1.5">
+                  <span className="font-medium text-sm">Chain</span>
+                  <div
+                    className="flex items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-2 text-sm"
+                    data-testid="rpc-edit-chain"
+                  >
+                    <span className="truncate">
+                      {chainName(config.chainId)}
+                    </span>
+                    <ChainBadges
+                      chain={{ chainId: config.chainId, chainType }}
+                    />
+                  </div>
+                  <p className="text-muted-foreground text-xs">
+                    An endpoint stays on its chain. Add a new one for another
+                    chain.
+                  </p>
                 </div>
-                <p className="text-muted-foreground text-xs">
-                  An endpoint stays on its chain. Add a new one for another
-                  chain.
-                </p>
-              </div>
 
-              {config.unreadable && (
-                <Notice tone="warning">
-                  The saved URLs can no longer be read. Paste every URL again,
-                  starting with the HTTPS primary; saving replaces them.
-                </Notice>
-              )}
+                {config.unreadable && (
+                  <Notice tone="warning">
+                    The saved URLs can no longer be read. Paste every URL again,
+                    starting with the HTTPS primary; saving replaces them.
+                  </Notice>
+                )}
 
-              <NameField
-                error={errors.name}
-                onChange={(name) => {
-                  setDraft((current) =>
-                    current ? { ...current, name } : null
+                <NameField
+                  error={errors.name}
+                  onChange={(name) => {
+                    setDraft((current) =>
+                      current ? { ...current, name } : null
+                    );
+                    setErrors((current) => ({ ...current, name: undefined }));
+                  }}
+                  value={draft.name}
+                />
+
+                {editableSlots(config, chainType).map((slot) => {
+                  const saved = config.slots.includes(slot);
+                  return (
+                    <UrlField
+                      cleared={draft.cleared.has(slot)}
+                      error={errors.slots[slot]}
+                      key={slot}
+                      onChange={(value) => setUrl(slot, value)}
+                      onToggleClear={
+                        saved && slot !== REQUIRED_SLOT
+                          ? () => toggleClear(slot)
+                          : undefined
+                      }
+                      placeholder={
+                        saved ? SAVED_URL_PLACEHOLDER : slotPlaceholder(slot)
+                      }
+                      slot={slot}
+                      value={draft.urls[slot] ?? ""}
+                    />
                   );
-                  setErrors((current) => ({ ...current, name: undefined }));
-                }}
-                value={draft.name}
-              />
+                })}
 
-              {editableSlots(config, chainType).map((slot) => {
-                const saved = config.slots.includes(slot);
-                return (
-                  <UrlField
-                    cleared={draft.cleared.has(slot)}
-                    error={errors.slots[slot]}
-                    key={slot}
-                    onChange={(value) => setUrl(slot, value)}
-                    onToggleClear={
-                      saved && slot !== REQUIRED_SLOT
-                        ? () => toggleClear(slot)
-                        : undefined
+                <SwitchField
+                  checked={draft.enabled}
+                  label="Enabled"
+                  onChange={(enabled) => {
+                    if (!enabled && draft.isDefault) {
+                      confirmFallback(AutoFallbackChange.DISABLE_DEFAULT, {
+                        enabled,
+                      });
+                      return;
                     }
-                    placeholder={
-                      saved ? SAVED_URL_PLACEHOLDER : slotPlaceholder(slot)
+                    patchDraft({ enabled });
+                  }}
+                />
+                <SwitchField
+                  checked={draft.isDefault}
+                  hint={DEFAULT_HINT}
+                  label={DEFAULT_LABEL}
+                  onChange={(isDefault) => {
+                    if (!isDefault && config.isDefault) {
+                      confirmFallback(AutoFallbackChange.UNSET_DEFAULT, {
+                        isDefault,
+                      });
+                      return;
                     }
-                    slot={slot}
-                    value={draft.urls[slot] ?? ""}
-                  />
-                );
-              })}
+                    patchDraft({ isDefault });
+                  }}
+                />
 
-              <SwitchField
-                checked={draft.enabled}
-                label="Enabled"
-                onChange={(enabled) => {
-                  if (!enabled && draft.isDefault) {
-                    confirmFallback(AutoFallbackChange.DISABLE_DEFAULT, {
-                      enabled,
-                    });
-                    return;
-                  }
-                  patchDraft({ enabled });
-                }}
-              />
-              <SwitchField
-                checked={draft.isDefault}
-                hint={DEFAULT_HINT}
-                label={DEFAULT_LABEL}
-                onChange={(isDefault) => {
-                  if (!isDefault && config.isDefault) {
-                    confirmFallback(AutoFallbackChange.UNSET_DEFAULT, {
-                      isDefault,
-                    });
-                    return;
-                  }
-                  patchDraft({ isDefault });
-                }}
-              />
-
-              <FormProblem chainName={chainName} errors={errors} />
+                <FormProblem chainName={chainName} errors={errors} />
+              </div>
 
               <DialogFooter>
                 <Button
@@ -607,7 +621,7 @@ export function CoverageRefusalDialog({
 }): React.ReactElement {
   return (
     <Dialog onOpenChange={onOpenChange} open={refusal !== null}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className={DIALOG_CLASS}>
         <DialogHeader>
           <DialogTitle>Change not saved</DialogTitle>
           <DialogDescription>
@@ -616,7 +630,7 @@ export function CoverageRefusalDialog({
           </DialogDescription>
         </DialogHeader>
         {refusal && (
-          <div className="max-h-96 overflow-y-auto">
+          <div className="min-h-0 overflow-y-auto">
             <CoverageGapList chainName={chainName} gaps={refusal.gaps} />
           </div>
         )}
