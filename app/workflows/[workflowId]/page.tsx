@@ -15,6 +15,7 @@ import {
 import { toast } from "sonner";
 import { ViewOnlyTooltip } from "@/components/organization/view-only-tooltip";
 import { Button } from "@/components/ui/button";
+import { DeletedWorkflowBanner } from "@/components/workflow/deleted-workflow-banner";
 import { NodeConfigPanel } from "@/components/workflow/node-config-panel";
 import { useGatedWorkflowWarning } from "@/hooks/use-features";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -76,6 +77,7 @@ import {
   updateNodeDataAtom,
   type WorkflowNode,
   type WorkflowVisibility,
+  workflowDeletedAtAtom,
   workflowNotFoundAtom,
 } from "@/lib/workflow/store";
 import {
@@ -211,6 +213,9 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
   );
   const [isOwner, setIsWorkflowOwner] = useAtom(isWorkflowOwnerAtom);
   const setIsWorkflowViewer = useSetAtom(isWorkflowViewerAtom);
+  const [workflowDeletedAt, setWorkflowDeletedAt] = useAtom(
+    workflowDeletedAtAtom
+  );
   const { isViewer } = useOrgAccess();
   const setIsWorkflowEnabled = useSetAtom(isWorkflowEnabled); // keeperhub custom field //
   const setCurrentWorkflowPublicTags = useSetAtom(
@@ -513,9 +518,13 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
       setCurrentWorkflowVisibility(
         (workflow.visibility as WorkflowVisibility) ?? "private"
       );
-      setIsWorkflowOwner(workflow.isOwner !== false); // Default to true if not set
+      // A deleted workflow opens read-only: run, save, delete, run history
+      // and alerts all refuse it server-side.
+      const isDeleted = Boolean(workflow.deletedAt);
+      setWorkflowDeletedAt(workflow.deletedAt ?? null);
+      setIsWorkflowOwner(!isDeleted && workflow.isOwner !== false); // Default to true if not set
       setIsWorkflowViewer(
-        workflow.isOwner === false && workflow.canRead === true
+        !isDeleted && workflow.isOwner === false && workflow.canRead === true
       );
       setIsWorkflowEnabled(workflow.enabled ?? false); // keeperhub custom field //
       setCurrentWorkflowProjectId(workflow.projectId ?? null);
@@ -554,6 +563,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     setCurrentWorkflowVisibility,
     setIsWorkflowOwner,
     setIsWorkflowViewer,
+    setWorkflowDeletedAt,
     setIsWorkflowEnabled, // keeperhub custom field //
     setCurrentWorkflowProjectId,
     setCurrentWorkflowPublicTags,
@@ -591,6 +601,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
       setCurrentWorkflowVisibility("private");
       setIsWorkflowOwner(true);
       setIsWorkflowViewer(false);
+      setWorkflowDeletedAt(null);
       setNodes([]);
       setEdges([]);
       setSelectedNode(null);
@@ -604,6 +615,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
       setCurrentWorkflowVisibility("private");
       setIsWorkflowOwner(true);
       setIsWorkflowViewer(false);
+      setWorkflowDeletedAt(null);
       setNodes([]);
       setEdges([]);
       setSelectedNode(null);
@@ -618,6 +630,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     setCurrentWorkflowVisibility,
     setIsWorkflowOwner,
     setIsWorkflowViewer,
+    setWorkflowDeletedAt,
     setNodes,
     setEdges,
     setSelectedNode,
@@ -735,7 +748,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
   // the button transitions back to "Run" automatically.
   const rehydratedWorkflowIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!currentWorkflowId) {
+    if (!currentWorkflowId || workflowDeletedAt) {
       return;
     }
     if (isExecuting) {
@@ -815,6 +828,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     };
   }, [
     currentWorkflowId,
+    workflowDeletedAt,
     isExecuting,
     setIsExecuting,
     setCurrentExecutionId,
@@ -1072,6 +1086,8 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden">
+      <DeletedWorkflowBanner />
+
       {/* Workflow not found overlay */}
       {workflowNotFound && !claimPending && (
         <div className="pointer-events-auto absolute inset-0 z-20 flex items-center justify-center">
