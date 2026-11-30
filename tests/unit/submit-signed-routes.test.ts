@@ -113,7 +113,10 @@ const rpcRefusal = (message: string): Error =>
 const accepted = (): Promise<ethers.TransactionResponse> =>
   Promise.resolve({ hash: HASH } as unknown as ethers.TransactionResponse);
 
-type Seen = { replaceableTransaction: ReturnType<typeof vi.fn> } | null;
+type Seen = {
+  hash?: string;
+  replaceableTransaction: ReturnType<typeof vi.fn>;
+} | null;
 
 function stubManaged(opts: {
   broadcast: (url: string) => Promise<unknown>;
@@ -159,9 +162,11 @@ function stubManaged(opts: {
   return { broadcastCalls, blockReads };
 }
 
-const seenTx = (): NonNullable<Seen> => ({
-  replaceableTransaction: vi.fn().mockReturnValue({ hash: "watched" }),
-});
+const seenTx = (hash: string = HASH): NonNullable<Seen> =>
+  ({
+    hash,
+    replaceableTransaction: vi.fn().mockReturnValue({ hash: "watched" }),
+  }) as NonNullable<Seen>;
 
 function manager(config: {
   primary?: string;
@@ -442,6 +447,16 @@ describe("broadcast to extra RPCs", () => {
     const out = await send(manager({ extras: [EXTRA_A] }));
 
     expect(out.result).toMatchObject({ hash: HASH });
+  });
+
+  it("never counts another transaction a node returns for our hash as ours: the outcome stays unknown", async () => {
+    stubManaged({
+      broadcast: () => Promise.reject(new Error("primary 500")),
+      seen: seenTx(`0x${"ee".repeat(32)}`),
+    });
+    const out = await send(manager({}));
+    expect(out.result).toBeUndefined();
+    expect(isOnChainPendingError(out.error)).toBe(true);
   });
 
   it("asks the managed RPC again before giving up on an extra's acceptance", async () => {

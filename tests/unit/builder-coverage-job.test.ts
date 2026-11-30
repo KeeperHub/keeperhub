@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { mockSelect, mockClaim, mockFinish, mockSafeFetch, logs } = vi.hoisted(
-  () => ({
+const { mockSelect, mockClaim, mockFinish, mockStale, mockSafeFetch, logs } =
+  vi.hoisted(() => ({
     mockSelect: vi.fn(),
     mockClaim: vi.fn(),
     mockFinish: vi.fn(),
+    mockStale: vi.fn(),
     mockSafeFetch: vi.fn(),
     logs: {
       error: vi.fn(),
@@ -14,8 +15,7 @@ const { mockSelect, mockClaim, mockFinish, mockSafeFetch, logs } = vi.hoisted(
       info: vi.fn(),
       plainWarn: vi.fn(),
     },
-  })
-);
+  }));
 
 vi.mock("@/lib/db", () => ({
   db: {
@@ -28,6 +28,7 @@ vi.mock("@/lib/db", () => ({
 vi.mock("@/lib/web3/bundles/builder-coverage-store", () => ({
   claimBuilderCoverageRun: mockClaim,
   finishBuilderCoverageRun: mockFinish,
+  takeStaleAlert: mockStale,
 }));
 
 vi.mock("@/lib/safe-fetch", () => ({ safeFetch: mockSafeFetch }));
@@ -47,6 +48,7 @@ import {
   type BlockReader,
   chainBlockReader,
   measureChain,
+  reportStaleMeasurement,
   reportTransition,
   runBuilderCoverage,
 } from "@/lib/web3/bundles/builder-coverage-job";
@@ -86,6 +88,7 @@ const reader =
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockStale.mockResolvedValue(undefined);
 });
 
 describe("measureChain", () => {
@@ -204,7 +207,7 @@ describe("reportTransition", () => {
 
   it("warns on low coverage with the range, top tags and tag-only counts, also as the error", () => {
     const detail =
-      'Low builder coverage on Ethereum, sampled blocks 10-7209: listed builders built 50%; top unattributed: "geth" 9, "say \\"hi\\"" 2; tag-only: titan 4';
+      'Low builder coverage on Ethereum, sampled blocks 10-7209: listed builders built 50%; top unattributed (untrusted extraData text): "geth" 9, "say \\"hi\\"" 2; tag-only (a tag anyone can copy): titan 4';
     reportTransition(
       CHAIN,
       {
@@ -241,7 +244,7 @@ describe("reportTransition", () => {
     );
     expect(logs.warn).toHaveBeenCalledTimes(1);
     expect(logs.warn.mock.calls[0][2].message).toBe(
-      'Low builder coverage on Ethereum, sampled blocks 10-7209: "quasar" tag on 78 blocks with an unknown fee recipient; top unattributed: "geth" 9; tag-only: quasar 78'
+      'Low builder coverage on Ethereum, sampled blocks 10-7209: "quasar" tag on 78 blocks with an unknown fee recipient; top unattributed (untrusted extraData text): "geth" 9; tag-only (a tag anyone can copy): quasar 78'
     );
   });
 
@@ -308,6 +311,43 @@ describe("reportTransition", () => {
     expect(logs.info).not.toHaveBeenCalled();
     expect(logs.warn).not.toHaveBeenCalled();
     expect(logs.error).not.toHaveBeenCalled();
+  });
+});
+
+describe("reportStaleMeasurement", () => {
+  const DAY = 86_400_000;
+  const NOW = Date.parse("2026-11-29T12:00:00Z");
+
+  it("alerts that the newest good measurement is over 2 days old, naming its time", () => {
+    reportStaleMeasurement(CHAIN, {
+      measuredAt: new Date(NOW - 3 * DAY),
+      firstRunAt: new Date(NOW - 9 * DAY),
+    });
+    expect(logs.error).toHaveBeenCalledWith(
+      "network_rpc",
+      "[BuilderCoverage] Block shares on Ethereum are over 2 days old",
+      expect.any(Error),
+      { chain_id: "1" }
+    );
+    expect(logs.error.mock.calls[0][2].message).toBe(
+      "Ethereum: the newest good block-share measurement is from 2026-11-26T12:00:00.000Z, over 2 days ago"
+    );
+  });
+
+  it("alerts that a chain was never measured, naming the first run", () => {
+    reportStaleMeasurement(CHAIN, {
+      measuredAt: null,
+      firstRunAt: new Date(NOW - 3 * DAY),
+    });
+    expect(logs.error).toHaveBeenCalledWith(
+      "network_rpc",
+      "[BuilderCoverage] Block shares on Ethereum were never measured",
+      expect.any(Error),
+      { chain_id: "1" }
+    );
+    expect(logs.error.mock.calls[0][2].message).toBe(
+      "Ethereum: no good block-share measurement since the first run at 2026-11-26T12:00:00.000Z, over 2 days ago"
+    );
   });
 });
 
@@ -395,6 +435,21 @@ describe("runBuilderCoverage", () => {
       runBuilderCoverage({ now: () => 0, readerFor: failing })
     ).resolves.toEqual([{ chainId: 1, status: "failed" }]);
     expect(logs.error).toHaveBeenCalledTimes(1);
+    expect(mockStale).toHaveBeenCalledWith(1, new Date(0));
+
+    // A failed run the store says is due a stale alert sends that too.
+    mockFinish.mockResolvedValueOnce({
+      next: { runState: "failed", coverageState: "ok", lowRuns: 0 },
+    });
+    mockStale.mockResolvedValueOnce({
+      measuredAt: new Date(-3 * 86_400_000),
+      firstRunAt: new Date(-9 * 86_400_000),
+    });
+    await runBuilderCoverage({ now: () => 0, readerFor: failing });
+    expect(logs.error).toHaveBeenCalledTimes(2);
+    expect(logs.error.mock.calls[1][1]).toBe(
+      "[BuilderCoverage] Block shares on Ethereum are over 2 days old"
+    );
 
     mockFinish.mockRejectedValueOnce(new Error("db down"));
     await expect(

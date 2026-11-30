@@ -184,7 +184,9 @@ let seq = 0;
 // Every log line the code under test wrote, for the secrets check.
 const logLines: string[] = [];
 
-const searcher = new ethers.Wallet(env.searcherKey);
+// The platform key, and the organization's key derived from it (set once orgId is).
+const master = new ethers.Wallet(env.searcherKey);
+let searcher: ethers.Wallet;
 
 async function rpc<T>(method: string, params: unknown[] = []): Promise<T> {
   return await anvilRpc<T>(ANVIL_URL, method, params);
@@ -285,6 +287,8 @@ function expectNoSecrets(value: unknown): void {
     expect(text).not.toContain(builder.url.toLowerCase());
   }
   expect(text).not.toContain(env.searcherKey.slice(2));
+  expect(text).not.toContain(master.address.slice(2).toLowerCase());
+  expect(text).not.toContain(searcher.privateKey.slice(2));
   expect(text).not.toContain(searcher.address.slice(2).toLowerCase());
 }
 
@@ -357,6 +361,12 @@ describe.skipIf(SKIP)("Send as Bundle (anvil, fake builders)", () => {
     wallet = new ethers.Wallet(env.walletKey);
     env.userId = `${PREFIX}user`;
     env.orgId = `${PREFIX}org`;
+    const { deriveSearcherKey } = await import(
+      "@/lib/web3/bundles/searcher-key"
+    );
+    searcher = new ethers.Wallet(
+      deriveSearcherKey(env.searcherKey.slice(2), env.orgId)
+    );
     await cleanup();
 
     builders = [

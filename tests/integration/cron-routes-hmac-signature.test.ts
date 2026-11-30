@@ -49,6 +49,12 @@ vi.mock("@/lib/execute/reconcile-executions", () => ({
   reconcileUnconfirmedExecutions: mockReconcile,
 }));
 
+vi.mock("@/lib/billing/payg/refund", () => ({
+  sweepOwedChargesOfFreeRuns: async () => 0,
+  alertStrandedCredits: async () => 0,
+  JOB_STATEMENT_TIMEOUT_MS: 5000,
+}));
+
 vi.mock("@/lib/security/audit-retention", () => ({
   AUDIT_RETENTION_DAYS: 730,
   purgeExpiredAuditEvents: mockPurge,

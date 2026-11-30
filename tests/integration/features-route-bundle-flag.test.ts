@@ -43,6 +43,8 @@ describe.each([
   beforeEach(() => {
     mocks.billing = billing;
     mocks.resolveOrganizationId.mockResolvedValue({ organizationId: "org-in" });
+    // Bundles are offered only with a usable searcher key.
+    vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", `0x${"33".repeat(32)}`);
   });
 
   afterEach(() => {
@@ -60,6 +62,19 @@ describe.each([
     vi.stubEnv("BUNDLE_SEND_ROLLOUT", "off");
     expect(await flag()).toBe(false);
   });
+
+  it.each([
+    ["missing", ""],
+    ["invalid", "0xnot-a-key"],
+    ["out of range", `0x${"00".repeat(32)}`],
+  ])(
+    "is false in the rollout while the searcher key is %s",
+    async (_why, key) => {
+      vi.stubEnv("BUNDLE_SEND_ROLLOUT", "all");
+      vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", key);
+      expect(await flag()).toBe(false);
+    }
+  );
 
   it("is false when no organization can be resolved", async () => {
     vi.stubEnv("BUNDLE_SEND_ROLLOUT", "all");

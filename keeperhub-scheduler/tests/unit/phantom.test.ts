@@ -79,6 +79,32 @@ describe("createPhantomExecution", () => {
     expect(body.skipIfRunning).toBe(true);
   });
 
+  it("marks a missed-slot run, and reports a platform pause as a refusal", async () => {
+    apiRequestWithAttempts.mockResolvedValue(
+      firstAttempt({
+        refused: true,
+        reason: "platform_paused",
+        error: "Missed-slot runs are paused on the platform",
+      }),
+    );
+
+    const result = await createPhantomExecution(
+      "wf_1",
+      "block",
+      "owner_1",
+      "slot:wf_1:1:99",
+      { missedSlot: true },
+    );
+
+    expect(result).toEqual({
+      alreadyExisted: false,
+      refused: "platform_paused",
+    });
+    const body = JSON.parse(apiRequestWithAttempts.mock.calls[0][1].body);
+    expect(body.missedSlot).toBe(true);
+    expect(body).not.toHaveProperty("skipIfRunning");
+  });
+
   it("reports alreadyExisted when the API returns it (dedup hit)", async () => {
     apiRequestWithAttempts.mockResolvedValue(
       firstAttempt({ executionId: "exec_existing", alreadyExisted: true }),

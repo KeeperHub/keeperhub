@@ -31,6 +31,7 @@ vi.mock("@/lib/safe-fetch", async (importOriginal) => {
 });
 
 import { type SafeFetchOptions, SsrfBlockedError } from "@/lib/safe-fetch";
+import { resetBuilderTurns } from "@/lib/web3/bundles/builder-rate";
 import { sendBundle } from "@/lib/web3/bundles/client";
 
 const searcher = new ethers.Wallet(`0x${"22".repeat(32)}`);
@@ -65,6 +66,7 @@ async function answerTo(response: Response): Promise<Record<string, unknown>> {
 
 beforeEach(() => {
   mockSafeFetch.mockReset();
+  resetBuilderTurns();
 });
 
 describe("builder answers (recorded probe answers)", () => {
@@ -312,7 +314,22 @@ describe("builder answers (HTTP shapes)", () => {
     [
       "a bare 429 from a CDN",
       new Response("Too Many Requests", { status: 429 }),
-      { delivery: "unknown", error: "HTTP 429" },
+      { delivery: "unknown", error: "rate limited", rateLimited: true },
+    ],
+    [
+      "a 429 with a JSON-RPC refusal: still a rate limit, never refused",
+      json(429, rpcError("bundle rejected")),
+      { delivery: "unknown", error: "rate limited", rateLimited: true },
+    ],
+    [
+      "200 with EIP-1474 limit exceeded",
+      json(200, rpcError("limit exceeded", -32_005)),
+      { delivery: "unknown", error: "rate limited", rateLimited: true },
+    ],
+    [
+      "400 with rate limit text",
+      json(400, rpcError("rate limit reached, retry later")),
+      { delivery: "unknown", error: "rate limited", rateLimited: true },
     ],
     [
       "404 with an empty error message",
@@ -591,6 +608,43 @@ describe("sendBundle", () => {
     expect(text).not.toContain("builder.example");
     expect(text).not.toContain("22".repeat(32));
     expect(text).not.toContain(SIGNED_TX);
+  });
+});
+
+describe("sendBundle per-builder budget (BUNDLE_BUILDER_RPS)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("sends nothing to a builder past this process's budget and says so", async () => {
+    vi.stubEnv("BUNDLE_BUILDER_RPS", "0.1");
+    const BETA = { name: "beta", url: "https://beta.builder.example" };
+    mockSafeFetch.mockImplementation(async () =>
+      json(200, { jsonrpc: "2.0", id: 1, result: { bundleHash: BUNDLE_HASH } })
+    );
+    const send = () =>
+      sendBundle({
+        builders: [ALPHA],
+        signedTxs: [SIGNED_TX],
+        targetBlock: 1,
+        searcher,
+      });
+    expect((await send())[0]).toMatchObject({ delivery: "accepted" });
+    expect((await send())[0]).toEqual({
+      builder: "alpha",
+      delivery: "refused",
+      error: "not sent: over the request rate for this builder",
+      notSent: true,
+    });
+    expect(mockSafeFetch).toHaveBeenCalledTimes(1);
+    // Each builder has its own budget.
+    const [beta] = await sendBundle({
+      builders: [BETA],
+      signedTxs: [SIGNED_TX],
+      targetBlock: 1,
+      searcher,
+    });
+    expect(beta).toMatchObject({ delivery: "accepted" });
   });
 });
 

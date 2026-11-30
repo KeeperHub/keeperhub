@@ -97,6 +97,12 @@ vi.mock("@/lib/workflow/skip-if-running", () => ({
   insertPhantomUnlessRunning,
 }));
 
+// Operator switches turned off; none by default.
+const switchesOff = new Set<string>();
+vi.mock("@/lib/platform-switches", () => ({
+  isSwitchedOff: vi.fn(async (name: string) => switchesOff.has(name)),
+}));
+
 vi.mock("@/lib/db", () => ({
   db: {
     query: {
@@ -223,6 +229,7 @@ const patchContext = {
 describe("POST /api/internal/executions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    switchesOff.clear();
     mockAuthResult.authenticated = true;
     mockWorkflow = {
       organizationId: "org_1",
@@ -454,6 +461,18 @@ describe("POST /api/internal/executions", () => {
       expect(insertPhantomUnlessRunning).not.toHaveBeenCalled();
     });
 
+    it("dispatches as if the option were off while an operator pauses it", async () => {
+      switchesOff.add("skip_if_running");
+      const response = await POST(blockDispatch(true));
+      expect(response.status).toBe(201);
+      expect(await response.json()).toEqual({
+        executionId: "exec_created",
+        alreadyExisted: false,
+      });
+      expect(insertPhantomUnlessRunning).not.toHaveBeenCalled();
+      expect(insertedValues?.status).toBe("phantom");
+    });
+
     it("answers a deactivated workflow with a coded 403 before the insert", async () => {
       mockWorkflow = {
         organizationId: "org_1",
@@ -518,6 +537,44 @@ describe("POST /api/internal/executions", () => {
         alreadyExisted: true,
         skipped: true,
       });
+    });
+  });
+
+  describe("missed-slot runs", () => {
+    const missedSlot = () =>
+      postRequest({
+        workflowId: "wf_1",
+        status: "phantom",
+        triggerSource: "block",
+        dispatchKey: "slot:wf_1:1:100",
+        missedSlot: true,
+      });
+
+    it("refuses one while an operator pauses them, writing nothing", async () => {
+      switchesOff.add("missed_slot_runs");
+      const response = await POST(missedSlot());
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        refused: true,
+        reason: "platform_paused",
+        error: "Missed-slot runs are paused on the platform",
+      });
+      expect(insertedValues).toBeNull();
+    });
+
+    it("creates one as usual otherwise, and a normal slot run while paused", async () => {
+      expect((await POST(missedSlot())).status).toBe(201);
+      switchesOff.add("missed_slot_runs");
+      const normal = await POST(
+        postRequest({
+          workflowId: "wf_1",
+          status: "phantom",
+          triggerSource: "block",
+          dispatchKey: "slot:wf_1:1:101",
+        })
+      );
+      expect(normal.status).toBe(201);
+      expect(insertedValues?.dispatchKey).toBe("slot:wf_1:1:101");
     });
   });
 

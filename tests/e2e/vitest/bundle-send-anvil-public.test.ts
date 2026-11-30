@@ -178,7 +178,9 @@ let seq = 0;
 // Every log line the code under test wrote, for the secrets check.
 const logLines: string[] = [];
 
-const searcher = new ethers.Wallet(env.searcherKey);
+// The platform key, and the organization's key derived from it (set once orgId is).
+const master = new ethers.Wallet(env.searcherKey);
+let searcher: ethers.Wallet;
 
 async function rpc<T>(method: string, params: unknown[] = []): Promise<T> {
   return await anvilRpc<T>(ANVIL_URL, method, params);
@@ -272,6 +274,8 @@ function expectNoSecrets(value: unknown): void {
     expect(text).not.toContain(builder.url.toLowerCase());
   }
   expect(text).not.toContain(env.searcherKey.slice(2));
+  expect(text).not.toContain(master.address.slice(2).toLowerCase());
+  expect(text).not.toContain(searcher.privateKey.slice(2));
   expect(text).not.toContain(searcher.address.slice(2).toLowerCase());
 }
 
@@ -342,6 +346,12 @@ describe.skipIf(SKIP)(
       wallet = new ethers.Wallet(env.walletKey);
       env.userId = `${PREFIX}user`;
       env.orgId = `${PREFIX}org`;
+      const { deriveSearcherKey } = await import(
+        "@/lib/web3/bundles/searcher-key"
+      );
+      searcher = new ethers.Wallet(
+        deriveSearcherKey(env.searcherKey.slice(2), env.orgId)
+      );
       await cleanup();
 
       builders = [
@@ -664,7 +674,7 @@ describe.skipIf(SKIP)(
       expect(row?.status).toBe("error");
     }, 120_000);
 
-    it("case 3: the fallback sends the last target's bytes publicly once no builder picked it, and lands", async () => {
+    it("case 3: the fallback sends the first target's bytes (the lowest tip) publicly once no builder picked it, and lands", async () => {
       const start = await head();
       const last = start.number + 3;
       const before = await kicks();
@@ -681,7 +691,7 @@ describe.skipIf(SKIP)(
         publicCopy: { accepted: true },
       });
       expect(result.success && result.transactionHash).toBe(
-        ethers.keccak256(rawFor(last))
+        ethers.keccak256(rawFor(start.number + 1))
       );
       expect(result.success && result.includedBlock).toBeGreaterThan(last);
       expect(await kicks()).toBe(before + 1);

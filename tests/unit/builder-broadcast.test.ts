@@ -182,12 +182,12 @@ describe("broadcastToBuilders", () => {
       {
         name: "slow",
         accepted: null,
-        error: "The operation was aborted due to timeout",
+        error: "no answer in time",
       },
       {
         name: "down",
         accepted: false,
-        error: "fetch failed: connect ECONNREFUSED 10.0.0.1:443",
+        error: "connection refused",
       },
       { name: "fast", accepted: true },
     ]);
@@ -200,7 +200,25 @@ describe("broadcastToBuilders", () => {
     // A bare 4xx may come from a CDN or WAF that read the signed bytes.
     [400, "bad request", null, "HTTP 400"],
     [403, "<html>forbidden</html>", null, "HTTP 403"],
-    [429, "", null, "HTTP 429"],
+    [429, "", null, "rate limited"],
+    [
+      429,
+      JSON.stringify({ error: { code: -32_000, message: "invalid sender" } }),
+      null,
+      "rate limited",
+    ],
+    [
+      200,
+      JSON.stringify({ error: { code: -32_005, message: "limit exceeded" } }),
+      null,
+      "rate limited",
+    ],
+    [
+      400,
+      JSON.stringify({ error: { message: "Too many requests, slow down" } }),
+      null,
+      "rate limited",
+    ],
     [
       400,
       JSON.stringify({ error: { code: -32_000, message: "invalid sender" } }),
@@ -220,6 +238,41 @@ describe("broadcastToBuilders", () => {
       expect(results).toEqual([{ name: "titan", accepted, error }]);
     }
   );
+
+  it("never stores a host, IP or URL from a failed connection or a builder's text", async () => {
+    // As safe-fetch's SsrfBlockedError carries it.
+    const blocked = Object.assign(
+      new Error("Blocked internal.example (10.1.2.3)"),
+      { code: "SSRF_BLOCKED", hostname: "internal.example" }
+    );
+    mockSafeFetch
+      .mockRejectedValueOnce(blocked)
+      .mockRejectedValueOnce(new Error("socket hang up at 10.9.9.9:8545"))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              message: `bad tx at https://titan.example/rpc?key=s3cret ${"0x".concat("ab".repeat(40))}`,
+            },
+          }),
+          { status: 400 }
+        )
+      );
+    const results = await broadcastToBuilders(SIGNED_HEX, HASH, {
+      blocked: "https://blocked.example",
+      hangup: "https://hangup.example",
+      titan: "https://titan.example",
+    });
+    expect(results).toEqual([
+      { name: "blocked", accepted: false, error: "host not reachable" },
+      { name: "hangup", accepted: null, error: "connection failed" },
+      {
+        name: "titan",
+        accepted: false,
+        error: "bad tx at [redacted] [redacted]",
+      },
+    ]);
+  });
 
   it("never re-sends the signed bytes to a redirect target (a real 307)", async () => {
     const { fetch } = await import("undici");

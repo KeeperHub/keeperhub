@@ -404,6 +404,8 @@ describe("Workflow duplicate API with a bundle step", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.unstubAllEnvs();
+    // Bundles are offered only with a usable searcher key.
+    vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", `0x${"33".repeat(32)}`);
     mockDbQuery.workflows.findFirst.mockResolvedValue(withBundle);
     mockDbQuery.workflows.findMany.mockResolvedValue([]);
     mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);

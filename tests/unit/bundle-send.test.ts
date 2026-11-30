@@ -11,6 +11,7 @@ vi.mock("server-only", () => ({}));
 const logs = vi.hoisted(() => ({
   logInfo: vi.fn(),
   logSystemError: vi.fn(),
+  logWarn: vi.fn(),
 }));
 vi.mock("@/lib/logging", () => ({
   ErrorCategory: {
@@ -19,7 +20,7 @@ vi.mock("@/lib/logging", () => ({
     EXTERNAL_SERVICE: "external_service",
   },
   logInfo: logs.logInfo,
-  logWarn: vi.fn(),
+  logWarn: logs.logWarn,
   logUserError: vi.fn(),
   logSystemError: logs.logSystemError,
   logSystemWarn: vi.fn(),
@@ -125,6 +126,7 @@ vi.mock("@/lib/web3/bundles/client", async (importOriginal) => {
 });
 
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { bundlePaidRevertsTotal } from "@/lib/metrics/collectors/prometheus";
 import { RpcProviderManager } from "@/lib/rpc/providers";
 import {
   BUNDLE_PRE_RECORD_MS,
@@ -136,6 +138,7 @@ import type { BuilderAnswer } from "@/lib/web3/bundles/client";
 import {
   BundleRecordError,
   BundleSigningError,
+  builderAnswerLabel,
   runTimeRefusal,
   STEP_HOLD,
   sendBundleInSession,
@@ -184,6 +187,8 @@ type Chain = {
   sent: boolean;
   stalled: boolean;
   minedCount: number;
+  // The block the nonce was used at: a count asked for an earlier block is the count before it was used.
+  usedAt?: number;
   balance: bigint;
   receipts: Map<string, { status: number; blockNumber: number }>;
   callReverts: boolean;
@@ -205,10 +210,14 @@ type Chain = {
   } | null;
   // Mines the first signed tx whose target equals the block once it is reached.
   mineAt?: number;
+  // The tx mined at mineAt reverted (status 0).
+  mineReverted?: boolean;
   // Mines a transaction that is not ours at this block.
   otherAt?: number;
   // The count moves at otherAt, but no block read shows the transaction (a lagging node).
   otherUnseen?: boolean;
+  // This hash's receipt shows from `head` on, after `misses` empty reads there (a lagging index).
+  lateReceipt?: { hash: () => string; head: number; misses: number };
   // Transactions from the wallet per block, as a block read with them returns.
   txs: Map<number, MinedTx[]>;
   // The latest block's base fee; 10 gwei when unset.
@@ -224,6 +233,7 @@ type Chain = {
 };
 
 const PARENT_HASH = "0xparent";
+const BUILDER_COINBASE = "0x00000000000000000000000000000000000b1d00";
 // Block LATEST's time; every block one 12 s slot after its parent.
 const LATEST_TIME = 1_800_000_000;
 const blockTime = (number: number): number =>
@@ -266,6 +276,8 @@ function stubProvider() {
         baseFeePerGas: chain.baseFee ?? gwei("10"),
         gasUsed: BigInt(15_000_000),
         gasLimit: BigInt(30_000_000),
+        miner: BUILDER_COINBASE,
+        extraData: "0x6275696c646572",
       };
     },
     getBlockNumber: async () => {
@@ -281,13 +293,15 @@ function stubProvider() {
       if (chain.mineAt !== undefined && chain.block === chain.mineAt) {
         const raw = signed[chain.mineAt - (chain.firstTarget ?? LATEST + 1)];
         chain.receipts.set(ethers.keccak256(raw), {
-          status: 1,
+          status: chain.mineReverted ? 0 : 1,
           blockNumber: chain.block,
         });
         chain.minedCount = NONCE + 1;
+        chain.usedAt ??= chain.block;
       }
       if (chain.otherAt !== undefined && chain.block === chain.otherAt) {
         chain.minedCount = NONCE + 1;
+        chain.usedAt ??= chain.block;
         if (!chain.otherUnseen) {
           chain.txs.set(chain.block, [
             { from: wallet.address, nonce: NONCE, hash: OTHER_HASH },
@@ -296,9 +310,30 @@ function stubProvider() {
       }
       return chain.block;
     },
-    getTransactionCount: async () => chain.minedCount,
+    getTransactionCount: async (_address: string, tag?: unknown) => {
+      // A node has no state for a block past its head.
+      if (typeof tag === "number" && tag > chain.block) {
+        throw new Error("header not found");
+      }
+      return typeof tag === "number" &&
+        chain.usedAt !== undefined &&
+        tag < chain.usedAt
+        ? NONCE
+        : chain.minedCount;
+    },
     getBalance: async () => chain.balance,
     getTransactionReceipt: async (hash: string) => {
+      const late = chain.lateReceipt;
+      if (late && late.hash() === hash && chain.block >= late.head) {
+        if (late.misses > 0) {
+          late.misses -= 1;
+          return null;
+        }
+        chain.receipts.set(hash, {
+          status: 1,
+          blockNumber: chain.otherAt ?? 0,
+        });
+      }
       const receipt = chain.receipts.get(hash);
       return receipt
         ? { ...receipt, gasUsed: BigInt(40_000), gasPrice: gwei("11") }
@@ -472,6 +507,50 @@ describe("sendBundleInSession", () => {
       targetTipsGwei: ["1", "1.2", "1.44"],
       builders: [{ name: "alpha", accepted: true }],
     });
+  });
+
+  it("a bundle transaction mined although it reverts, with no public copy, is paid: fee kept, builder logged and counted", async () => {
+    chain.mineAt = LATEST + 1;
+    chain.mineReverted = true;
+    const before =
+      (await bundlePaidRevertsTotal.get()).values.find(
+        (value) => value.labels.chain_id === "1"
+      )?.value ?? 0;
+    const outcome = await sendBundleInSession(input());
+    expect(outcome.kind).toBe("included");
+    if (outcome.kind !== "included") {
+      return;
+    }
+    expect(outcome.mined.succeeded).toBe(false);
+    expect(outcome.mined.gasUnits).toBe(BigInt(40_000));
+    expect(outcome.mined.feeWei).toBe(BigInt(40_000) * gwei("11"));
+    expect(outcome.paidRevert).toEqual({ publicCopy: false, lostRace: false });
+    expect(logs.logWarn).toHaveBeenCalledWith(
+      "[Bundle] A bundle transaction was mined although it reverts",
+      expect.objectContaining({
+        chain_id: "1",
+        tx_hash: ethers.keccak256(signed[0]),
+        block_number: String(LATEST + 1),
+        miner: BUILDER_COINBASE,
+        extra_data: "0x6275696c646572",
+        source: "platform",
+      })
+    );
+    const after = (await bundlePaidRevertsTotal.get()).values.find(
+      (value) => value.labels.chain_id === "1"
+    )?.value;
+    expect(after).toBe(before + 1);
+  });
+
+  it("a landed bundle that succeeded is no paid revert", async () => {
+    chain.mineAt = LATEST + 1;
+    const outcome = await sendBundleInSession(input());
+    expect(outcome.kind).toBe("included");
+    expect(outcome.kind === "included" && outcome.paidRevert).toBeUndefined();
+    expect(logs.logWarn).not.toHaveBeenCalledWith(
+      "[Bundle] A bundle transaction was mined although it reverts",
+      expect.anything()
+    );
   });
 
   it("signs one transaction per target at one nonce, rising 1x, 1.2x, 1.44x", async () => {
@@ -731,6 +810,83 @@ describe("sendBundleInSession", () => {
     ]);
   });
 
+  it("builders that only rate-limited or turned it down hold nothing: releases the nonce at once, reported as rate limited", async () => {
+    h.sendBundle.mockResolvedValue([
+      {
+        builder: "alpha",
+        delivery: "unknown",
+        rateLimited: true,
+        error: "rate limited",
+      },
+      { builder: "beta", delivery: "refused", error: "bad bundle" },
+      {
+        builder: "gamma",
+        delivery: "refused",
+        notSent: true,
+        error: "not sent: over the request rate for this builder",
+      },
+    ]);
+    const outcome = await sendBundleInSession(input());
+    expect(outcome).toMatchObject({
+      kind: "no-builder-accepted",
+      rateLimited: true,
+    });
+    expect(h.markNonceDropped).toHaveBeenCalledWith(
+      expect.anything(),
+      NONCE,
+      "no-builder-accepted"
+    );
+  });
+
+  it("ends early only when no answer could mean a builder holds the bundle (oracle over every pair of answers)", async () => {
+    const kinds: Record<string, BuilderAnswer> = {
+      accepted: { builder: "x", delivery: "accepted" },
+      refused: { builder: "x", delivery: "refused", error: "no" },
+      unknown: { builder: "x", delivery: "unknown", error: "HTTP 503" },
+      rateLimited: {
+        builder: "x",
+        delivery: "unknown",
+        rateLimited: true,
+        error: "rate limited",
+      },
+      notSent: {
+        builder: "x",
+        delivery: "refused",
+        notSent: true,
+        error: "not sent",
+      },
+    };
+    const holdsNothing = new Set(["refused", "rateLimited", "notSent"]);
+    for (const first of Object.keys(kinds)) {
+      for (const second of Object.keys(kinds)) {
+        vi.clearAllMocks();
+        h.sendBundle.mockResolvedValue([
+          { ...kinds[first], builder: "a" },
+          { ...kinds[second], builder: "b" },
+        ]);
+        chain.block = LATEST;
+        chain.sent = false;
+        const outcome = await sendBundleInSession(input());
+        const ends = holdsNothing.has(first) && holdsNothing.has(second);
+        expect({ first, second, kind: outcome.kind }).toEqual({
+          first,
+          second,
+          kind: ends
+            ? "no-builder-accepted"
+            : expect.not.stringMatching(/^no-builder-accepted$/),
+        });
+        const throttled = [first, second].includes("rateLimited");
+        expect({
+          first,
+          second,
+          rateLimited:
+            outcome.kind === "no-builder-accepted" &&
+            outcome.rateLimited === true,
+        }).toEqual({ first, second, rateLimited: ends && throttled });
+      }
+    }
+  });
+
   it("refuses before recording when the run's time left is under the row's window plus the margin", async () => {
     const progress = { sent: false };
     const outcome = await sendBundleInSession(
@@ -869,7 +1025,7 @@ describe("sendBundleInSession", () => {
     expect(outcome).toMatchObject({ kind: "refused", errorClass: "external" });
     // The next base fee is exactly 20000 gwei (half-full parent).
     expect(outcome.kind === "refused" && outcome.error).toBe(
-      "The fee cap of 10,000 gwei, the most a bundle step signs, is below the base fee the target blocks may reach (20,000 gwei), so nothing was sent. Run it again later."
+      "The fee cap of 10,000 gwei, the most a bundle step signs, is below the base fee the target blocks may reach (20,000 gwei), so nothing was sent. Run it again when the base fee is lower; scheduled runs try again on their own."
     );
     expect(h.events).not.toContain("nonce");
     nothingSigned(progress);
@@ -887,7 +1043,7 @@ describe("sendBundleInSession", () => {
     );
     expect(outcome).toMatchObject({ kind: "refused", errorClass: "external" });
     expect(outcome.kind === "refused" && outcome.error).toBe(
-      "Max fee 10,000 gwei is below the base fee the target blocks may reach (20,000 gwei), so nothing was sent. Run it again later."
+      "Max fee 10,000 gwei is below the base fee the target blocks may reach (20,000 gwei), so nothing was sent. Run it again when the base fee is lower; scheduled runs try again on their own."
     );
   });
 
@@ -1063,6 +1219,147 @@ describe("sendBundleInSession", () => {
     expect(h.markNonceDropped).not.toHaveBeenCalled();
   });
 
+  describe("with the user's own RPC, verdicts that change the value cap read the platform", () => {
+    // The platform's endpoints: a receipt map and blocks of their own.
+    function platform(options: {
+      receipts?: Map<string, unknown>;
+      blocks?: Map<number, MinedTx[]>;
+    }) {
+      const node = {
+        getTransactionReceipt: async (hash: string) =>
+          options.receipts?.get(hash) ?? null,
+        getBlockNumber: async () => chain.block,
+        getBlock: async (block: number) => ({
+          number: block,
+          prefetchedTransactions: options.blocks?.get(block) ?? [],
+        }),
+      };
+      return {
+        executeWithFailover: <T>(operation: (p: typeof node) => Promise<T>) =>
+          operation(node),
+        getFallbackProvider: () => null,
+      } as unknown as BundleSendInput["rpcManager"];
+    }
+
+    it("a nonce the user's RPC shows used by another transaction is never confirmed with it unless the platform shows it", async () => {
+      chain.otherAt = LATEST + 1;
+      const outcome = await sendBundleInSession(
+        input({ verdictRpc: platform({}) })
+      );
+      expect(outcome).toMatchObject({
+        kind: "not-included",
+        reason: "not-checked",
+      });
+      expect(h.confirmNonce).not.toHaveBeenCalled();
+    });
+
+    it("used elsewhere when the platform shows the other transaction at the nonce", async () => {
+      chain.otherAt = LATEST + 1;
+      const blocks = new Map<number, MinedTx[]>([
+        [
+          LATEST + 1,
+          [{ from: wallet.address, nonce: NONCE, hash: OTHER_HASH }],
+        ],
+      ]);
+      const outcome = await sendBundleInSession(
+        input({ verdictRpc: platform({ blocks }) })
+      );
+      expect(outcome.kind).toBe("used-elsewhere");
+      expect(h.confirmNonce).toHaveBeenCalledWith(
+        expect.anything(),
+        NONCE,
+        OTHER_HASH
+      );
+    });
+
+    it("a landing only the user's RPC shows is reported, but its row is left pending for the platform to confirm", async () => {
+      chain.mineAt = LATEST + 1;
+      const outcome = await sendBundleInSession(
+        input({ verdictRpc: platform({}) })
+      );
+      expect(outcome.kind).toBe("included");
+      expect(h.confirmNonce).not.toHaveBeenCalled();
+      expect(h.markNonceDropped).not.toHaveBeenCalled();
+    });
+
+    it("a landing the platform also shows confirms the row", async () => {
+      chain.mineAt = LATEST + 1;
+      const receipts = new Map<string, unknown>();
+      const verdictRpc = platform({ receipts });
+      // The platform has the mined hash's receipt once it is known.
+      receipts.get = (hash: string) =>
+        chain.receipts.has(hash)
+          ? { blockNumber: LATEST + 1, status: 1 }
+          : undefined;
+      const outcome = await sendBundleInSession(input({ verdictRpc }));
+      expect(outcome.kind).toBe("included");
+      expect(h.confirmNonce).toHaveBeenCalledTimes(1);
+    });
+
+    const paidReverts = async (): Promise<number> =>
+      (await bundlePaidRevertsTotal.get()).values.find(
+        (value) => value.labels.chain_id === "1"
+      )?.value ?? 0;
+
+    it("a paid revert only the user's RPC shows is logged as such, with no builder named, and not counted", async () => {
+      chain.mineAt = LATEST + 1;
+      chain.mineReverted = true;
+      const before = await paidReverts();
+      const outcome = await sendBundleInSession(
+        input({ verdictRpc: platform({}) })
+      );
+      expect(outcome.kind === "included" && outcome.paidRevert).toEqual({
+        publicCopy: false,
+        lostRace: false,
+      });
+      expect(logs.logWarn).toHaveBeenCalledWith(
+        "[Bundle] A bundle transaction was mined although it reverts",
+        expect.objectContaining({ source: "user-rpc" })
+      );
+      expect(await paidReverts()).toBe(before);
+    });
+
+    it("a revert the platform's receipt contradicts (it succeeded there) is not counted", async () => {
+      chain.mineAt = LATEST + 1;
+      chain.mineReverted = true;
+      const receipts = new Map<string, unknown>();
+      receipts.get = (hash: string) =>
+        chain.receipts.has(hash)
+          ? { blockNumber: LATEST + 1, status: 1 }
+          : undefined;
+      const before = await paidReverts();
+      await sendBundleInSession(input({ verdictRpc: platform({ receipts }) }));
+      expect(logs.logWarn).toHaveBeenCalledWith(
+        "[Bundle] A bundle transaction was mined although it reverts",
+        expect.objectContaining({ source: "user-rpc" })
+      );
+      expect(await paidReverts()).toBe(before);
+    });
+
+    it("a paid revert the platform's receipt shows is counted, with the block read on the platform", async () => {
+      chain.mineAt = LATEST + 1;
+      chain.mineReverted = true;
+      const receipts = new Map<string, unknown>();
+      receipts.get = (hash: string) =>
+        chain.receipts.has(hash)
+          ? { blockNumber: LATEST + 1, status: 0, gasUsed: BigInt(40_000) }
+          : undefined;
+      const verdictRpc = platform({ receipts });
+      const before = await paidReverts();
+      await sendBundleInSession(input({ verdictRpc }));
+      expect(logs.logWarn).toHaveBeenCalledWith(
+        "[Bundle] A bundle transaction was mined although it reverts",
+        expect.objectContaining({
+          source: "platform",
+          block_number: String(LATEST + 1),
+          // The platform's block has no miner: the user's RPC's is not used.
+          miner: "unknown",
+        })
+      );
+      expect(await paidReverts()).toBe(before + 1);
+    });
+  });
+
   it("still calls the nonce used elsewhere when confirming the row fails", async () => {
     chain.otherAt = LATEST + 1;
     h.confirmNonce.mockRejectedValueOnce(new Error("db down"));
@@ -1088,6 +1385,27 @@ describe("sendBundleInSession", () => {
     };
     const outcome = await sendBundleInSession(input());
     expect(outcome.kind).toBe("included");
+    expect(h.confirmNonce).toHaveBeenCalledWith(
+      expect.anything(),
+      NONCE,
+      ours()
+    );
+  });
+
+  it("is included when the recheck finds our receipt that showed only after the watch said used elsewhere", async () => {
+    // Our own transaction used the nonce at LATEST + 1; its receipt misses the watch's deciding read at LATEST + 3.
+    chain.otherAt = LATEST + 1;
+    chain.otherUnseen = true;
+    const ours = (): string => ethers.keccak256(signed[0]);
+    chain.lateReceipt = { hash: ours, head: LATEST + 3, misses: 1 };
+    const outcome = await sendBundleInSession(input());
+    // The watch decided at LATEST + 3 on a missed read (no later head was read); the recheck's read found it.
+    expect(chain.lateReceipt.misses).toBe(0);
+    expect(chain.block).toBe(LATEST + 3);
+    expect(outcome).toMatchObject({
+      kind: "included",
+      mined: { hash: ours() },
+    });
     expect(h.confirmNonce).toHaveBeenCalledWith(
       expect.anything(),
       NONCE,
@@ -1656,5 +1974,17 @@ describe("sendBundleInSession with Not before (send ahead)", () => {
     for (const [options] of h.sendBundle.mock.calls) {
       expect(options).not.toHaveProperty("minTimestamp");
     }
+  });
+});
+
+describe("builderAnswerLabel", () => {
+  it.each([
+    [{ builder: "a", delivery: "accepted" }, "accepted"],
+    [{ builder: "a", delivery: "refused" }, "refused"],
+    [{ builder: "a", delivery: "unknown" }, "unknown"],
+    [{ builder: "a", delivery: "unknown", rateLimited: true }, "rate_limited"],
+    [{ builder: "a", delivery: "refused", notSent: true }, "not_sent"],
+  ] as const)("counts %o as %s", (answer, label) => {
+    expect(builderAnswerLabel(answer as BuilderAnswer)).toBe(label);
   });
 });

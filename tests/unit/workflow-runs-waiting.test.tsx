@@ -294,6 +294,30 @@ describe("waiting runs in the Runs panel", () => {
     );
   });
 
+  it("gives a paused step its sentence alone, which already says paused", async () => {
+    getExecutionLogs.mockResolvedValue({
+      execution: { id: "w3", status: "skipped", transactionHashes: [] },
+      logs: [
+        step("keeper", "Keeper call", "web3/write-contract", {
+          success: true,
+          route: "waiting",
+          included: false,
+          paused: true,
+        }),
+      ],
+    });
+    await render();
+    await act(async () => {
+      byTestId("waiting-run-row")?.click();
+    });
+    await flush();
+    const chip = byTestId("step-waiting");
+    expect(chip?.textContent).toContain("Bundles paused");
+    expect(chip?.getAttribute("title")).toBe(
+      "KeeperHub had paused bundle sends, so this step sent no transaction and paid no gas. Runs send again once KeeperHub turns bundle sends back on."
+    );
+  });
+
   it("counts skipped-while-running rows between waiting runs in the row", async () => {
     getExecutions.mockResolvedValue({
       executions: [

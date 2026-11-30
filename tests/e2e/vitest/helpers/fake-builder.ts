@@ -232,6 +232,11 @@ export type Miner = {
 const BLOCK_SECONDS = 12;
 // Blocks mined past the last target, so a watcher sees it pass the margin.
 const BLOCKS_PAST_TARGET = 4;
+// Then, as a live chain keeps making blocks, TAIL_BLOCKS more, one per TAIL_BLOCK_MS (under the inclusion watch's
+// WATCH_POLL_MS, 3 s), so a watcher sees a higher head past the margin, as a miss needs. A pooled transaction
+// without minePool stops the tail, so a watch with no copy out then ends undecided.
+const TAIL_BLOCKS = 4;
+const TAIL_BLOCK_MS = 2000;
 
 type Header = { timestamp: string };
 
@@ -242,7 +247,9 @@ const IN_POOL_ERROR =
 /**
  * Drive anvil (automine and interval mining off): while any builder holds a
  * bundle for a block not yet past, mine one block per tick, 12 s apart; past
- * the targets, only while anvil's pool holds a transaction (minePool).
+ * the targets, a short tail of blocks over a few seconds (while the pool is
+ * empty, or with minePool), then only while anvil's pool holds a transaction
+ * (minePool).
  */
 export function startMiner(
   anvilUrl: string,
@@ -250,6 +257,7 @@ export function startMiner(
 ): Miner {
   let stopped = false;
   let running: Promise<void> = Promise.resolve();
+  let tailMinedAt = 0;
   const call = <T>(method: string, params: unknown[] = []) =>
     anvilRpc<T>(anvilUrl, method, params);
 
@@ -358,10 +366,19 @@ export function startMiner(
     const live = builders.flatMap((builder) => builder.received);
     const lastTarget = Math.max(0, ...live.map((bundle) => bundle.target));
     if (latest >= lastTarget + BLOCKS_PAST_TARGET) {
+      const pooled = await poolHasTransactions();
       // A public copy (or any pooled transaction) is mined from the pool, as on a real chain.
-      if (miner.minePool && (await poolHasTransactions())) {
+      if (miner.minePool && pooled) {
         await miner.beforeBlock?.(latest + 1);
         await mineOne();
+        return;
+      }
+      // The tail never mines a pooled transaction a test did not ask to mine.
+      const inTail = latest < lastTarget + BLOCKS_PAST_TARGET + TAIL_BLOCKS;
+      if (inTail && !pooled && Date.now() - tailMinedAt >= TAIL_BLOCK_MS) {
+        await miner.beforeBlock?.(latest + 1);
+        await mineOne();
+        tailMinedAt = Date.now();
       }
       return;
     }

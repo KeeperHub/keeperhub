@@ -180,6 +180,27 @@ describe("the shared readers", () => {
       expect(readNameList(bad, 1), JSON.stringify(bad)).toBeNull();
     }
   });
+
+  it("takes names shaped as operators label builders: lowercase, digits and hyphens, up to 32", () => {
+    const longest = `a${"b".repeat(31)}`;
+    expect(readNameList([longest, "9titan", "my-builder-2"], 16)).toEqual([
+      longest,
+      "9titan",
+      "my-builder-2",
+    ]);
+    for (const bad of [
+      `${longest}c`,
+      "Titan",
+      "x".repeat(100_000),
+      "-lead",
+      "two words",
+      "a.b",
+      "bad\u202e",
+      "<b>",
+    ]) {
+      expect(readNameList([bad], 16), bad.slice(0, 20)).toBeNull();
+    }
+  });
 });
 
 describe("bundleLoopRefusal", () => {

@@ -331,6 +331,8 @@ describe("Send as Bundle checks get the organization and the edges", () => {
     store.nodes = [];
     store.edges = [];
     vi.unstubAllEnvs();
+    // Bundles are offered only with a usable searcher key.
+    vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", `0x${"33".repeat(32)}`);
   });
 
   it.each([

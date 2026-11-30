@@ -58,13 +58,21 @@ vi.mock("@/lib/billing/payg/balance", () => ({
   hasSufficientUsdc: (...a: unknown[]) => hasSufficientUsdc(...a),
 }));
 
+const logSystemError = vi.fn();
+vi.mock("@/lib/logging", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/logging")>()),
+  logSystemError: (...a: unknown[]) => logSystemError(...a),
+}));
+
 // --- Payments helpers: spies configured per test. ---
 const findPaygPayment = vi.fn();
 const claimPaygPayment = vi.fn();
 const getPaygSpentRaw = vi.fn();
 const markPaygPaymentSettled = vi.fn();
 const releasePaygClaim = vi.fn();
+const payPaygClaimWithCredit = vi.fn();
 vi.mock("@/lib/billing/payg/payments", () => ({
+  payPaygClaimWithCredit: (...a: unknown[]) => payPaygClaimWithCredit(...a),
   findPaygPayment: (...a: unknown[]) => findPaygPayment(...a),
   claimPaygPayment: (...a: unknown[]) => claimPaygPayment(...a),
   getPaygSpentRaw: (...a: unknown[]) => getPaygSpentRaw(...a),
@@ -93,8 +101,9 @@ beforeEach(() => {
   findPaygPayment.mockResolvedValue(null);
   claimPaygPayment.mockResolvedValue(true);
   getPaygSpentRaw.mockResolvedValue(BigInt(0));
-  markPaygPaymentSettled.mockResolvedValue(undefined);
+  markPaygPaymentSettled.mockResolvedValue(true);
   releasePaygClaim.mockResolvedValue(undefined);
+  payPaygClaimWithCredit.mockResolvedValue({ kind: "none" });
   facilitatorSettle.mockResolvedValue({ success: true, transaction: "0xtx" });
   hasSufficientUsdc.mockResolvedValue(true);
 });
@@ -280,14 +289,68 @@ describe("autopayForExecution claim-before-settle", () => {
   });
 });
 
+describe("autopayForExecution recording a transfer", () => {
+  const UNRECORDED_LABELS = {
+    execution_id: "exec_1",
+    organization_id: "org_1",
+    tx_hash: "0xtx",
+    amount_raw: "10000",
+    chain_id: "8453",
+    payer_address: "0xabc",
+  };
+
+  it("logs that a settled transfer was not recorded on its charge, with the execution, org, tx, amount, chain and payer when no pending charge was left to record it", async () => {
+    markPaygPaymentSettled.mockResolvedValue(false);
+
+    const result = await autopayForExecution(PARAMS);
+
+    expect(result).toEqual({
+      ok: true,
+      txHash: "0xtx",
+      amountRaw: BigInt(10_000),
+    });
+    expect(logSystemError).toHaveBeenCalledTimes(1);
+    expect(logSystemError).toHaveBeenCalledWith(
+      "billing",
+      "[PAYG] A settled transfer was not recorded on its charge",
+      expect.any(Error),
+      UNRECORDED_LABELS
+    );
+  });
+
+  it("logs the same system error with the thrown error and rethrows it when the settle write throws after the transfer", async () => {
+    const dbDown = new Error("connection terminated");
+    markPaygPaymentSettled.mockRejectedValue(dbDown);
+
+    await expect(autopayForExecution(PARAMS)).rejects.toBe(dbDown);
+
+    expect(facilitatorSettle).toHaveBeenCalledTimes(1);
+    expect(logSystemError).toHaveBeenCalledTimes(1);
+    expect(logSystemError).toHaveBeenCalledWith(
+      "billing",
+      "[PAYG] A settled transfer was not recorded on its charge",
+      dbDown,
+      UNRECORDED_LABELS
+    );
+    expect(releasePaygClaim).not.toHaveBeenCalled();
+  });
+
+  it("stays quiet when the transfer was recorded", async () => {
+    await autopayForExecution(PARAMS);
+
+    expect(logSystemError).not.toHaveBeenCalled();
+  });
+});
+
 describe("autopayForExecution balance pre-check", () => {
-  it("blocks an unfunded wallet before claiming or signing", async () => {
+  it("blocks an unfunded wallet before signing, after the credit could not pay, and releases its claim", async () => {
     hasSufficientUsdc.mockResolvedValue(false);
 
     const result = await autopayForExecution(PARAMS);
 
     expect(result).toEqual({ ok: false, reason: "insufficient_funds" });
-    expect(claimPaygPayment).not.toHaveBeenCalled();
+    expect(payPaygClaimWithCredit).toHaveBeenCalledTimes(1);
+    expect(releasePaygClaim).toHaveBeenCalledWith("org_1", "exec_1");
     expect(facilitatorSettle).not.toHaveBeenCalled();
   });
 
@@ -312,5 +375,140 @@ describe("autopayForExecution balance pre-check", () => {
       amountRaw: BigInt(10_000),
     });
     expect(facilitatorSettle).toHaveBeenCalled();
+  });
+});
+
+describe("autopayForExecution credit", () => {
+  it("pays with an owed charge after the claim and caps, with no balance read and no transfer", async () => {
+    payPaygClaimWithCredit.mockResolvedValue({
+      kind: "credited",
+      creditId: "owed_1",
+    });
+
+    const result = await autopayForExecution(PARAMS);
+
+    expect(result).toEqual({
+      ok: true,
+      txHash: null,
+      amountRaw: BigInt(10_000),
+    });
+    expect(claimPaygPayment).toHaveBeenCalledTimes(1);
+    expect(getPaygSpentRaw).toHaveBeenCalled();
+    expect(payPaygClaimWithCredit).toHaveBeenCalledWith({
+      organizationId: "org_1",
+      executionId: "exec_1",
+      chainId: 8453,
+      amountRaw: BigInt(10_000),
+    });
+    expect(hasSufficientUsdc).not.toHaveBeenCalled();
+    expect(facilitatorSettle).not.toHaveBeenCalled();
+    expect(markPaygPaymentSettled).not.toHaveBeenCalled();
+    expect(releasePaygClaim).not.toHaveBeenCalled();
+  });
+
+  it("with no usable owed charge, reads the balance and transfers as usual", async () => {
+    const result = await autopayForExecution(PARAMS);
+
+    expect(result).toEqual({
+      ok: true,
+      txHash: "0xtx",
+      amountRaw: BigInt(10_000),
+    });
+    expect(hasSufficientUsdc).toHaveBeenCalledTimes(1);
+    expect(facilitatorSettle).toHaveBeenCalledTimes(1);
+  });
+
+  it("a claim that is no longer pending is refused, never transferred", async () => {
+    payPaygClaimWithCredit.mockResolvedValue({ kind: "claim_gone" });
+
+    const result = await autopayForExecution(PARAMS);
+
+    expect(result).toEqual({ ok: false, reason: "payment_failed" });
+    expect(hasSufficientUsdc).not.toHaveBeenCalled();
+    expect(facilitatorSettle).not.toHaveBeenCalled();
+    expect(markPaygPaymentSettled).not.toHaveBeenCalled();
+  });
+
+  it("a credit claim that fails transfers only while the claim is still pending", async () => {
+    payPaygClaimWithCredit.mockRejectedValue(new Error("connection lost"));
+    findPaygPayment.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      txHash: null,
+      amountRaw: "10000",
+      status: "pending",
+      creditedFromId: null,
+    });
+
+    const result = await autopayForExecution(PARAMS);
+
+    expect(result).toEqual({
+      ok: true,
+      txHash: "0xtx",
+      amountRaw: BigInt(10_000),
+    });
+    expect(facilitatorSettle).toHaveBeenCalledTimes(1);
+  });
+
+  it("a credit claim that failed after it was paid by credit never transfers on top", async () => {
+    payPaygClaimWithCredit.mockRejectedValue(new Error("connection lost"));
+    findPaygPayment.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      txHash: null,
+      amountRaw: "10000",
+      status: "settled",
+      creditedFromId: "owed_1",
+    });
+
+    const result = await autopayForExecution(PARAMS);
+
+    expect(result).toEqual({
+      ok: true,
+      txHash: null,
+      amountRaw: BigInt(10_000),
+    });
+    expect(facilitatorSettle).not.toHaveBeenCalled();
+  });
+
+  it("a credit claim that failed with the row unreadable is refused, never transferred", async () => {
+    payPaygClaimWithCredit.mockRejectedValue(new Error("connection lost"));
+    findPaygPayment
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error("still down"));
+
+    const result = await autopayForExecution(PARAMS);
+
+    expect(result).toEqual({ ok: false, reason: "payment_failed" });
+    expect(facilitatorSettle).not.toHaveBeenCalled();
+  });
+
+  it("an execution already paid, by credit, owed back or credited onward, is never charged again", async () => {
+    const rows = [
+      { txHash: null, status: "settled", creditedFromId: "owed_1" },
+      { txHash: "0xprev", status: "refund_due", creditedFromId: null },
+      { txHash: null, status: "refund_due", creditedFromId: "owed_1" },
+      { txHash: "0xprev", status: "credited", creditedFromId: null },
+    ];
+    for (const row of rows) {
+      findPaygPayment.mockResolvedValueOnce({ amountRaw: "10000", ...row });
+      expect(await autopayForExecution(PARAMS)).toEqual({
+        ok: true,
+        txHash: row.txHash,
+        amountRaw: BigInt(10_000),
+      });
+    }
+    expect(claimPaygPayment).not.toHaveBeenCalled();
+    expect(facilitatorSettle).not.toHaveBeenCalled();
+  });
+
+  it("a settled row with neither a transfer nor a credit is still refused", async () => {
+    findPaygPayment.mockResolvedValueOnce({
+      txHash: null,
+      amountRaw: "10000",
+      status: "settled",
+      creditedFromId: null,
+    });
+
+    expect(await autopayForExecution(PARAMS)).toEqual({
+      ok: false,
+      reason: "payment_failed",
+    });
   });
 });

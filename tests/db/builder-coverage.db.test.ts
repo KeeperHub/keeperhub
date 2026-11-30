@@ -12,9 +12,8 @@ vi.unmock("@/lib/db");
 
 const { db } = await import("@/lib/db");
 const { builderCoverage } = await import("@/lib/db/schema");
-const { claimBuilderCoverageRun, finishBuilderCoverageRun } = await import(
-  "@/lib/web3/bundles/builder-coverage-store"
-);
+const { claimBuilderCoverageRun, finishBuilderCoverageRun, takeStaleAlert } =
+  await import("@/lib/web3/bundles/builder-coverage-store");
 
 // Chain ids no real chain uses, so a shared database is safe.
 const CHAIN = 990_001;
@@ -106,6 +105,35 @@ describe("claimBuilderCoverageRun", () => {
       claimed: true,
     });
     expect((await row(CHAIN))?.lastRunAt).toEqual(at(20));
+  });
+
+  it("keeps a running run single flight for 30 minutes, then records it failed", async () => {
+    const MINUTE = 60_000;
+    expect(await claimBuilderCoverageRun(CHAIN, T0)).toEqual({ claimed: true });
+    expect(
+      await claimBuilderCoverageRun(CHAIN, new Date(T0.getTime() + 29 * MINUTE))
+    ).toEqual({ claimed: false });
+    expect(
+      await claimBuilderCoverageRun(CHAIN, new Date(T0.getTime() + 30 * MINUTE))
+    ).toMatchObject({
+      claimed: true,
+      crashed: {
+        error: `the run started at ${T0.toISOString()} never finished`,
+      },
+    });
+  });
+
+  it("lets a retry run at once after a failed run", async () => {
+    await claimBuilderCoverageRun(CHAIN, T0);
+    await finishBuilderCoverageRun(CHAIN, failed, at(0.05));
+    expect(await claimBuilderCoverageRun(CHAIN, at(0.1))).toEqual({
+      claimed: true,
+    });
+    expect(await row(CHAIN)).toMatchObject({
+      lastStatus: "running",
+      lastRunAt: at(0.1),
+      lastError: "9 of 84 block reads failed",
+    });
   });
 
   it("refuses a claim while another holds the chain's lock", async () => {
@@ -215,6 +243,12 @@ describe("claimBuilderCoverageRun", () => {
     });
   });
 
+  it("sets the first run time on the first claim only", async () => {
+    await claimBuilderCoverageRun(CHAIN, T0);
+    await finishBuilderCoverageRun(CHAIN, failed, at(0.1));
+    await claimBuilderCoverageRun(CHAIN, at(24));
+    expect(await row(CHAIN)).toMatchObject({ firstRunAt: T0 });
+  });
   it("keeps the last measurement when a later claim starts", async () => {
     await claimBuilderCoverageRun(CHAIN, T0);
     await finishBuilderCoverageRun(CHAIN, ok(0.9), at(0.1));
@@ -224,6 +258,50 @@ describe("claimBuilderCoverageRun", () => {
       measuredAt: at(0.1),
       coverage: 0.9,
     });
+  });
+});
+
+describe("takeStaleAlert", () => {
+  it("alerts once a day for a chain never measured over 2 days after its first run", async () => {
+    expect(await takeStaleAlert(CHAIN, at(100))).toBeUndefined();
+    await claimBuilderCoverageRun(CHAIN, T0);
+    await finishBuilderCoverageRun(CHAIN, failed, at(0.1));
+    expect(await takeStaleAlert(CHAIN, at(47))).toBeUndefined();
+    expect(await takeStaleAlert(CHAIN, at(49))).toEqual({
+      measuredAt: null,
+      firstRunAt: T0,
+    });
+    // The CronJob's retries the same day stay silent.
+    expect(await takeStaleAlert(CHAIN, at(49.2))).toBeUndefined();
+    expect(await takeStaleAlert(CHAIN, at(68.9))).toBeUndefined();
+    expect(await row(CHAIN)).toMatchObject({ staleAlertedAt: at(49) });
+    expect(await takeStaleAlert(CHAIN, at(69))).toEqual({
+      measuredAt: null,
+      firstRunAt: T0,
+    });
+  });
+
+  it("alerts on the newest good measurement once it is over 2 days old, kept through failed runs", async () => {
+    await claimBuilderCoverageRun(CHAIN, T0);
+    await finishBuilderCoverageRun(CHAIN, ok(0.9), at(0.1));
+    await claimBuilderCoverageRun(CHAIN, at(24));
+    await finishBuilderCoverageRun(CHAIN, failed, at(24.1));
+    expect(await takeStaleAlert(CHAIN, at(48.1))).toBeUndefined();
+    expect(await takeStaleAlert(CHAIN, at(48.2))).toEqual({
+      measuredAt: at(0.1),
+      firstRunAt: T0,
+    });
+    expect(await row(CHAIN)).toMatchObject({ staleAlertedAt: at(48.2) });
+  });
+
+  it("gives the day's alert to exactly one of two overlapping callers", async () => {
+    await claimBuilderCoverageRun(CHAIN, T0);
+    await finishBuilderCoverageRun(CHAIN, failed, at(0.1));
+    const both = await Promise.all([
+      takeStaleAlert(CHAIN, at(50)),
+      takeStaleAlert(CHAIN, at(50)),
+    ]);
+    expect(both.filter(Boolean)).toHaveLength(1);
   });
 });
 

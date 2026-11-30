@@ -15,6 +15,11 @@ vi.mock("@/lib/workflow/executor/step-handler", async () =>
   (await import("../mocks/step-mocks")).stepHandlerPassthrough()
 );
 vi.mock("@/lib/db", () => ({ db: {} }));
+// No switch row is read here; an unread bundle_send would stop the bundle before its reads.
+vi.mock("@/lib/platform-switches", () => ({
+  isSwitchedOff: async () => false,
+  switchState: async () => "on",
+}));
 vi.mock("@/lib/workflow/executor/helpers", () => ({
   getRpcPreferenceUserId: () => Promise.resolve("user-1"),
 }));
@@ -68,7 +73,7 @@ vi.mock("@/lib/web3/transaction-manager", async (importOriginal) => ({
     _context: unknown,
     _wallet: string,
     fn: (session: unknown) => Promise<unknown>
-  ) => fn({ currentNonce: 1 }),
+  ) => fn({ currentNonce: 1, startedAt: new Date() }),
 }));
 vi.mock("@/lib/web3/wallet-helpers", () => ({
   initializeWalletSigner: () => Promise.resolve({}),

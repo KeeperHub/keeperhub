@@ -38,6 +38,12 @@ describe("extra URL deliveries", () => {
     [403, "<html>forbidden</html>", "unknown"],
     [404, "", "unknown"],
     [429, "slow down", "unknown"],
+    // A node's JSON-RPC rate limit turned the bytes down before any send.
+    [
+      200,
+      JSON.stringify({ error: { code: -32_005, message: "limit exceeded" } }),
+      "refused",
+    ],
     [
       400,
       JSON.stringify({ error: { code: -32_000, message: "invalid sender" } }),
@@ -104,6 +110,32 @@ describe("extraRpcHasTransaction", () => {
       undefined,
     ],
     ["no result field", { jsonrpc: "2.0", id: 1 }, undefined],
+    [
+      "the transaction in upper case",
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        result: { hash: HASH.toUpperCase().replace("0X", "0x") },
+      },
+      true,
+    ],
+    [
+      "another transaction",
+      { jsonrpc: "2.0", id: 1, result: { hash: `0x${"b".repeat(64)}` } },
+      undefined,
+    ],
+    [
+      "an object with no hash",
+      { jsonrpc: "2.0", id: 1, result: {} },
+      undefined,
+    ],
+    ["true", { jsonrpc: "2.0", id: 1, result: true }, undefined],
+    ["a string", { jsonrpc: "2.0", id: 1, result: HASH }, undefined],
+    [
+      "an array",
+      { jsonrpc: "2.0", id: 1, result: [{ hash: HASH }] },
+      undefined,
+    ],
     ["a body that is not JSON", "<html>busy</html>", undefined],
   ] as const)("reads %s as %s", async (_name, body, expected) => {
     safeFetch.mockResolvedValue(answer(body));

@@ -1651,6 +1651,11 @@ describe("ChainMonitor", () => {
           targetSlotTimestamp: slotStart(S0 + 2),
         },
       });
+      // The phantom says it is a missed-slot run, so an operator switch can refuse it.
+      expect(createPhantomExecution.mock.calls[0]?.[4]).toEqual({
+        skipIfRunning: false,
+        missedSlot: true,
+      });
       await monitor.stop();
     });
 

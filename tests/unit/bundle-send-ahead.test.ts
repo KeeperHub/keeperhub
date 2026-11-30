@@ -381,16 +381,24 @@ describe("readBundleSettings: Not before and Send ahead", () => {
     );
   });
 
-  it("reads Not before with Send ahead 2 by default", () => {
+  it("reads Not before with Send ahead 0 by default, and keeps a saved value", () => {
     expect(readBundleSettings({ notBefore: "2026-12-01T12:00:00Z" })).toEqual({
       ok: true,
       settings: {
         blocks: 3,
         tipIncreasePercent: 0,
         fallback: "stop",
-        sendAhead: { notBefore: 1_796_126_400, blocks: 2 },
+        sendAhead: { notBefore: 1_796_126_400, blocks: 0 },
       },
     });
+    for (const saved of [1, 2, 3, "2"]) {
+      expect(
+        readBundleSettings(
+          { notBefore: 1_796_126_400, sendAheadBlocks: saved, bundleBlocks: 2 },
+          "run"
+        )
+      ).toMatchObject({ settings: { sendAhead: { blocks: Number(saved) } } });
+    }
     expect(
       readBundleSettings({ notBefore: 1_796_126_400, sendAheadBlocks: "0" })
         .ok &&
@@ -400,20 +408,24 @@ describe("readBundleSettings: Not before and Send ahead", () => {
 
   it("refuses Send ahead + Target blocks above 5, naming both", () => {
     expect(
-      readBundleSettings({ notBefore: 1_796_126_400, bundleBlocks: 4 })
+      readBundleSettings({
+        notBefore: 1_796_126_400,
+        bundleBlocks: 4,
+        sendAheadBlocks: 2,
+      })
     ).toEqual({
       ok: false,
       field: "sendAheadBlocks",
       error:
         "Send ahead (2) + Target blocks (4) is 6. Together they can be at most 5, so lower one of them (sendAheadBlocks, bundleBlocks).",
     });
+    // Unset Send ahead reads as 0, so 5 Target blocks fit.
     expect(
-      readBundleSettings({
-        notBefore: 1_796_126_400,
-        bundleBlocks: 5,
-        sendAheadBlocks: 0,
-      }).ok
+      readBundleSettings({ notBefore: 1_796_126_400, bundleBlocks: 5 }).ok
     ).toBe(true);
+    expect(
+      readBundleSettings({ notBefore: 1_796_126_400, bundleBlocks: 6 }).ok
+    ).toBe(false);
   });
 
   it.each([4, -1, 1.5, "{{@n:N.x}}", "two"])(
@@ -450,10 +462,16 @@ describe("readBundleSettings: Not before and Send ahead", () => {
     });
     // The sum rule holds for a template too, and stays an error at run time.
     expect(
-      readBundleSettings({ ...templated, bundleBlocks: 5 }, "save").ok
+      readBundleSettings(
+        { ...templated, bundleBlocks: 4, sendAheadBlocks: 2 },
+        "save"
+      ).ok
     ).toBe(false);
     expect(
-      readBundleSettings({ notBefore: "0", bundleBlocks: 5 }, "run")
+      readBundleSettings(
+        { notBefore: "0", bundleBlocks: 4, sendAheadBlocks: 2 },
+        "run"
+      )
     ).toMatchObject({ ok: false, field: "sendAheadBlocks" });
   });
 

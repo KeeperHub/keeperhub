@@ -158,7 +158,7 @@ describe("Not before in the bundle box", () => {
     );
     expect(label?.textContent).toBe("Not before");
     expect(describedBy(box)).toEqual([
-      "Optional. The bundle never lands in a block before this time. Unix seconds, such as 1796126400, or a date with a time zone, such as 2026-12-01T12:00:00Z. Can be a template, such as {{Read Contract.result}}. Empty: sends for the next blocks.",
+      "Optional. The earliest time for the bundle's block; when timing matters, also check block.timestamp in the contract. Unix seconds, such as 1796126400, or a date with a time zone, such as 2026-12-01T12:00:00Z. Can be a template, such as {{Read Contract.result}}. Empty: sends for the next blocks.",
       "A run that is too early sends nothing and ends Skipped (Waiting). A waiting run counts toward your plan's runs like any other run. With a Block trigger at every block, that is about 7,200 runs a day; to run fewer, use a Block Interval of up to Send ahead + 1. See Schedule advice.",
     ]);
     const advice = [...document.querySelectorAll("a")].find(
@@ -192,10 +192,10 @@ describe("Not before in the bundle box", () => {
 
     const ahead = setting("sendAheadBlocks");
     expect(ahead).not.toBeNull();
-    expect(ahead?.placeholder).toBe("2");
+    expect(ahead?.placeholder).toBe("0");
     expect(describedBy(ahead)).toEqual([
-      "0 to 3. Sends up to 2 blocks before the first allowed block, so the builders already hold the bundle when it starts. Each bundle still lands only in its own block, never before Not before.",
-      "Send ahead + Target blocks: at most 5 (now 2 + 3).",
+      "0 to 3. Sends nothing until the first allowed block is the next one, so no builder holds it earlier.",
+      "Send ahead + Target blocks: at most 5 (now 0 + 3).",
     ]);
     expect(boxText()).toContain(
       "Tries 3 blocks in a row, starting with the first block allowed by Not before, then the step ends."
@@ -282,8 +282,16 @@ describe("Send ahead", () => {
     expect(byTestId("bundleBlocks-shared-error")).toBeNull();
     expect(setting("bundleBlocks")?.getAttribute("aria-invalid")).toBeNull();
     expect(describedBy(setting("sendAheadBlocks"))[0]).toContain(
-      "Sends only once the first allowed block is the next one."
+      "Sends nothing until the first allowed block is the next one"
     );
+  });
+
+  it("says builders hold the bundle early above 0", async () => {
+    await render({ ...BUNDLE, notBefore: "1796126400", sendAheadBlocks: "2" });
+    expect(describedBy(setting("sendAheadBlocks"))).toEqual([
+      "0 to 3. Sends up to 2 blocks before the first allowed block, so the builders already hold the bundle when it starts.",
+      "Send ahead + Target blocks: at most 5 (now 2 + 3).",
+    ]);
   });
 
   it("has no sum rule without Not before", async () => {

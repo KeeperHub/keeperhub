@@ -554,6 +554,8 @@ describe("import: Send as Bundle checks and run states", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.unstubAllEnvs();
+    // Bundles are offered only with a usable searcher key.
+    vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", `0x${"33".repeat(32)}`);
     insertedRows.length = 0;
     mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
   });

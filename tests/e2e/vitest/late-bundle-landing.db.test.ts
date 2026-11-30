@@ -24,6 +24,29 @@ vi.mock("@/lib/logging", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/logging")>();
   return { ...actual, logWarn: vi.fn(actual.logWarn) };
 });
+// With `unread` on, the reconciler finds no receipt for any hash (no RPC); off, the real lookup.
+const receiptLookup = vi.hoisted(() => ({ unread: false }));
+vi.mock("@/lib/web3/verify-receipt", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/web3/verify-receipt")>();
+  return {
+    ...actual,
+    verifyExecutionReceipts: (
+      ...args: Parameters<typeof actual.verifyExecutionReceipts>
+    ) => {
+      if (!receiptLookup.unread) {
+        return actual.verifyExecutionReceipts(...args);
+      }
+      const results = args[0].map((entry) => ({
+        ...entry,
+        verified: false,
+        status: "not_found" as const,
+        verifiedAt: new Date().toISOString(),
+      }));
+      return Promise.resolve({ allVerified: false, results });
+    },
+  };
+});
 
 type Receipt = {
   hash: string;
@@ -41,6 +64,8 @@ type ChainView = {
   countAt?: (block: number) => number;
   latestBlock: number;
   mined?: Record<string, number>;
+  // The latest block's base fee, when set.
+  baseFee?: bigint;
 };
 
 // The count at a block tag: the pending count, or the mined count at a block.
@@ -55,12 +80,15 @@ const GAS_PRICE = BigInt(2);
 const FEE_WEI = 42_000;
 
 // The sweep's chain: one view behind getRpcProvider, counting receipt reads.
+// The coinbase of a block the sweep reads for a paid-revert warning.
+const SWEEP_MINER = `0x${"c0".repeat(20)}`;
 const sweepChain = vi.hoisted(() => {
   const state = {
     view: { transactionCount: 0, latestBlock: 0 } as {
       transactionCount: number;
       countAt?: (block: number) => number;
       latestBlock: number;
+      baseFee?: bigint;
       mined?: Record<string, number>;
     },
     receiptReads: 0,
@@ -83,6 +111,12 @@ const sweepChain = vi.hoisted(() => {
     noFallback: false,
     // getTransaction reads of a public copy, per endpoint.
     copyReads: { primary: 0, fallback: 0 },
+    // Sessions' getTransaction reads on the platform (through failover), and getRpcProvider calls.
+    sessionCopyReads: 0,
+    platformBuilds: 0,
+    // getRpcProvider throws (the chain cannot be set up on the platform), or never answers.
+    platformFails: false,
+    platformHangs: false,
   };
   const seenOn =
     (endpoint: "primary" | "fallback") =>
@@ -119,6 +153,21 @@ const sweepChain = vi.hoisted(() => {
         : state.view.transactionCount;
     },
     getBlockNumber: async () => state.view.latestBlock,
+    getBlock: async (tag?: unknown) =>
+      typeof tag === "number"
+        ? { number: tag, miner: SWEEP_MINER, extraData: "0x6275696c646572" }
+        : {
+            number: state.view.latestBlock,
+            baseFeePerGas: state.view.baseFee ?? null,
+          },
+    getTransaction: async (h: string) => {
+      state.sessionCopyReads += 1;
+      const answer = state.seen.primary;
+      if (answer === "error") {
+        throw new Error("node down");
+      }
+      return answer ? { hash: h } : null;
+    },
     getTransactionReceipt: async (h: string) => {
       if (state.receiptsElsewhere) {
         throw new Error("node down");
@@ -137,25 +186,36 @@ const sweepChain = vi.hoisted(() => {
   };
 });
 vi.mock("@/lib/rpc/provider-factory", () => ({
-  getRpcProvider: async () => ({
-    executeWithFailover: async (
-      operation: (provider: unknown) => Promise<unknown>
-    ) => {
-      try {
-        return await operation(sweepChain.node);
-      } catch {
-        return operation(sweepChain.otherNode);
-      }
-    },
-    // Failed over, the current provider is the fallback.
-    getProvider: () =>
-      sweepChain.failedOver ? sweepChain.fallbackNode : sweepChain.primaryNode,
-    getFallbackProvider: () =>
-      sweepChain.noFallback ? null : sweepChain.fallbackNode,
-    isCurrentlyUsingFallback: () => sweepChain.failedOver,
-    getBroadcastRpcUrls: () => sweepChain.extras,
-  }),
+  getRpcProvider: async () => {
+    sweepChain.platformBuilds += 1;
+    if (sweepChain.platformFails) {
+      throw new Error("Chain not found or not enabled");
+    }
+    if (sweepChain.platformHangs) {
+      return await new Promise<never>(() => undefined);
+    }
+    return sweepManager();
+  },
 }));
+// The platform's failover manager over sweepChain.
+const sweepManager = () => ({
+  executeWithFailover: async (
+    operation: (provider: unknown) => Promise<unknown>
+  ) => {
+    try {
+      return await operation(sweepChain.node);
+    } catch {
+      return operation(sweepChain.otherNode);
+    }
+  },
+  // Failed over, the current provider is the fallback.
+  getProvider: () =>
+    sweepChain.failedOver ? sweepChain.fallbackNode : sweepChain.primaryNode,
+  getFallbackProvider: () =>
+    sweepChain.noFallback ? null : sweepChain.fallbackNode,
+  isCurrentlyUsingFallback: () => sweepChain.failedOver,
+  getBroadcastRpcUrls: () => sweepChain.extras,
+});
 vi.mock("@/lib/web3/extra-broadcast", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/web3/extra-broadcast")>()),
   extraRpcHasTransaction: async () => {
@@ -186,6 +246,7 @@ let schema: Schema;
 let ext: Extensions;
 let nonces: Nonces;
 let late: Late;
+let history: typeof import("@/lib/web3/bundles/bundle-history");
 let inFlight: InFlightModule;
 let seq = 0;
 
@@ -278,6 +339,36 @@ async function sweep() {
   return await late.sweepLateBundles(new Date(), Date.now() + 10_000);
 }
 
+/** A sweep whose deadline passes after `rows` reads of `method`: each read takes 1 s of a fake clock. */
+async function cutSweep(
+  rows: number,
+  method: "getTransactionCount" | "getTransactionReceipt"
+) {
+  const realNow = Date.now.bind(Date);
+  let skew = 0;
+  const clock = vi
+    .spyOn(Date, "now")
+    .mockImplementation(() => realNow() + skew);
+  const node = sweepChain.node as Record<
+    string,
+    (...args: unknown[]) => Promise<unknown>
+  >;
+  const original = node[method];
+  node[method] = (...args) => {
+    skew += 1000;
+    return original(...args);
+  };
+  try {
+    return await late.sweepLateBundles(
+      new Date(),
+      realNow() + rows * 1000 - 500
+    );
+  } finally {
+    node[method] = original;
+    clock.mockRestore();
+  }
+}
+
 /** A session whose receipt reads each take 6 s of a fake clock. */
 async function slowSession(executionId: string, view: ChainView) {
   const realNow = Date.now.bind(Date);
@@ -313,6 +404,10 @@ function provider(view: ChainView, failReceiptRead?: number) {
     getTransactionCount: async (_address: string, tag?: string | number) =>
       countOf(view, tag),
     getBlockNumber: async () => view.latestBlock,
+    getBlock: async () => ({
+      number: view.latestBlock,
+      baseFeePerGas: view.baseFee ?? null,
+    }),
     getTransactionReceipt: async (h: string): Promise<Receipt> => {
       calls.receipts += 1;
       if (calls.receipts === failReceiptRead) {
@@ -478,6 +573,7 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
     ext = await import("@/lib/db/schema-extensions");
     nonces = await import("@/lib/web3/nonce-manager");
     late = await import("@/lib/web3/bundles/late-landing-sweep");
+    history = await import("@/lib/web3/bundles/bundle-history");
     inFlight = await import("@/lib/web3/bundles/in-flight");
     await db.insert(schema.users).values({
       id: USER_ID,
@@ -515,6 +611,11 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
     sweepChain.failedOver = false;
     sweepChain.noFallback = false;
     sweepChain.copyReads = { primary: 0, fallback: 0 };
+    sweepChain.sessionCopyReads = 0;
+    sweepChain.platformBuilds = 0;
+    sweepChain.platformFails = false;
+    sweepChain.platformHangs = false;
+    receiptLookup.unread = false;
     await db
       .delete(ext.pendingTransactions)
       .where(eq(ext.pendingTransactions.walletAddress, WALLET));
@@ -604,6 +705,86 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       expect(await statusOf(bundleRun)).toBe("not_landed");
     });
 
+    /** A session whose reads go through the user's own RPC showing `view`; verdicts read the platform (sweepChain). */
+    async function settleThroughUserRpc(view: ChainView): Promise<void> {
+      const node = provider(view);
+      const manager = new nonces.NonceManager();
+      seq += 1;
+      const { session } = await manager.startSession(
+        WALLET,
+        CHAIN_ID,
+        `${PREFIX}user${seq}`,
+        {
+          executeWithFailover: (operation: (p: unknown) => Promise<unknown>) =>
+            operation(node),
+          usesUserRpc: () => true,
+        } as never
+      );
+      await manager.endSession(session);
+    }
+
+    it("a user's RPC that hides a landing cannot mark the bundle replaced: the platform's receipt confirms it", async () => {
+      const bundleRun = await run("not_landed");
+      await droppedBundle(bundleRun, 7, [hash("1")]);
+      await setRow(7, { submittedAt: new Date(Date.now() - 11 * 60_000) });
+      // The platform sees the landing; the user's RPC shows the nonce used and no receipt.
+      sweepChain.view = {
+        transactionCount: 8,
+        latestBlock: 600,
+        mined: { [hash("1")]: 1 },
+      };
+      await settleThroughUserRpc({ transactionCount: 8, latestBlock: 600 });
+      expect(await rowAt(7)).toMatchObject({
+        status: "confirmed",
+        txHash: hash("1"),
+      });
+    });
+
+    it("when the platform's endpoints cannot be set up, a bundle row needing a verdict waits and the session goes on", async () => {
+      const bundleRun = await run("not_landed");
+      const manager = new nonces.NonceManager();
+      const { session } = await manager.startSession(
+        WALLET,
+        CHAIN_ID,
+        bundleRun,
+        provider({ transactionCount: 7, latestBlock: 100 }) as never
+      );
+      await manager.recordBundle(session, 7, {
+        hashes: [hash("1")],
+        lastTargetBlock: 102,
+        node: { id: "write-1", name: "Write Contract" },
+      });
+      await manager.endSession(session);
+      sweepChain.platformFails = true;
+      await settleThroughUserRpc({ transactionCount: 8, latestBlock: 600 });
+      expect(sweepChain.platformBuilds).toBeGreaterThan(0);
+      expect((await rowAt(7))?.status).toBe("pending");
+    });
+
+    it("a user's RPC that reports the nonce used cannot mark the bundle replaced while the platform's count has not passed it", async () => {
+      const bundleRun = await run("not_landed");
+      await droppedBundle(bundleRun, 7, [hash("1")]);
+      await setRow(7, { submittedAt: new Date(Date.now() - 11 * 60_000) });
+      sweepChain.view = { transactionCount: 7, latestBlock: 600 };
+      await settleThroughUserRpc({ transactionCount: 9, latestBlock: 600 });
+      expect((await rowAt(7))?.status).toBe("dropped");
+      // Its own receipts were read on the platform, never on the user's RPC alone.
+      expect(sweepChain.nonceReads).toBeGreaterThan(0);
+    });
+
+    it("a user's RPC that shows a landing the platform does not see cannot confirm the bundle with it", async () => {
+      const bundleRun = await run("not_landed");
+      await droppedBundle(bundleRun, 7, [hash("1")]);
+      sweepChain.view = { transactionCount: 7, latestBlock: 600 };
+      await settleThroughUserRpc({
+        transactionCount: 8,
+        latestBlock: 600,
+        mined: { [hash("1")]: 1 },
+      });
+      expect((await rowAt(7))?.status).toBe("dropped");
+      expect(await statusOf(bundleRun)).toBe("not_landed");
+    });
+
     it("leaves a dropped bundle dropped when its nonce passed only in the last few blocks", async () => {
       const bundleRun = await run("not_landed");
       await missedStep(bundleRun, 7, [hash("1")]);
@@ -659,6 +840,77 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       });
       expect(execution?.error).toContain("mined later and reverted");
       expect(execution?.error).toContain(hash("1"));
+    });
+
+    it("a late landing of a reverted bundle transaction counts a paid revert and logs the block's miner, once", async () => {
+      const { logWarn } = await import("@/lib/logging");
+      const { bundlePaidRevertsTotal } = await import(
+        "@/lib/metrics/collectors/prometheus"
+      );
+      const counted = async (): Promise<number> =>
+        (await bundlePaidRevertsTotal.get()).values.find(
+          (value) => value.labels.chain_id === String(CHAIN_ID)
+        )?.value ?? 0;
+      const warned = () =>
+        vi
+          .mocked(logWarn)
+          .mock.calls.filter(
+            ([message, labels]) =>
+              message ===
+                "[Bundle] A bundle transaction was mined although it reverts" &&
+              (labels as Record<string, string>)?.tx_hash === hash("1")
+          );
+      const before = await counted();
+      // Other tests log for the same hash: only this test's warnings count.
+      const warnedBefore = warned().length;
+      const bundleRun = await run("not_landed");
+      await droppedBundle(bundleRun, 7, [hash("1")]);
+      sweepChain.view = {
+        transactionCount: 8,
+        latestBlock: 600,
+        mined: { [hash("1")]: 0 },
+      };
+      await sweep();
+      await sweep();
+      expect((await rowAt(7))?.status).toBe("confirmed");
+      expect(await counted()).toBe(before + 1);
+      expect(warned()).toHaveLength(warnedBefore + 1);
+      expect(warned().at(-1)?.[1]).toMatchObject({
+        block_number: "500",
+        miner: SWEEP_MINER,
+        extra_data: "0x6275696c646572",
+      });
+    });
+
+    it("a late landing of a reverted public copy is no builder's paid revert", async () => {
+      const { bundlePaidRevertsTotal } = await import(
+        "@/lib/metrics/collectors/prometheus"
+      );
+      const counted = async (): Promise<number> =>
+        (await bundlePaidRevertsTotal.get()).values.find(
+          (value) => value.labels.chain_id === String(CHAIN_ID)
+        )?.value ?? 0;
+      const before = await counted();
+      const bundleRun = await run("not_landed");
+      await droppedBundle(bundleRun, 7, [hash("1"), hash("2")]);
+      await setRow(7, {
+        bundleRuns: (await rowAt(7))?.bundleRuns.map((entry) => ({
+          ...entry,
+          public: {
+            hash: hash("1").toUpperCase().replace("0X", "0x"),
+            kind: "fallback" as const,
+            at: Date.now(),
+          },
+        })),
+      });
+      sweepChain.view = {
+        transactionCount: 8,
+        latestBlock: 600,
+        mined: { [hash("1")]: 0 },
+      };
+      await sweep();
+      expect((await rowAt(7))?.status).toBe("confirmed");
+      expect(await counted()).toBe(before);
     });
 
     it("drops a closed-window bundle row without a mempool read, even when a fallback endpoint answered", async () => {
@@ -4008,6 +4260,271 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
     });
   });
 
+  describe("the sweep's round robin stamps", () => {
+    it("a pass that read fewer dropped rows than its limit writes no stamp", async () => {
+      const owner = await run("not_landed");
+      await missedStep(owner, 7, [hash("1")]);
+      sweepChain.view = { transactionCount: 7, latestBlock: 600 };
+      await sweep();
+      expect((await rowAt(7))?.status).toBe("dropped");
+      expect((await rowAt(7))?.bundleRuns.at(-1)?.sweptAt).toBeUndefined();
+    });
+
+    it("a pass that read fewer confirmed rows than its limit writes no stamp", async () => {
+      const owner = await run("not_landed");
+      await missedStep(owner, 7, [hash("1")]);
+      await setRow(7, { status: "confirmed", confirmedAt: new Date() });
+      sweepChain.view = { transactionCount: 8, latestBlock: 600 };
+      await sweep();
+      expect((await rowAt(7))?.bundleRuns.at(-1)?.sweptAt).toBeUndefined();
+    });
+
+    it("a pass cut by its deadline stamps the dropped rows it reached, so the next pass reaches the older ones", async () => {
+      const owner = await run("not_landed");
+      await missedStep(owner, 100, [hash("1")]);
+      await missedStep(await run("not_landed"), 101, [hash("2")]);
+      await missedStep(await run("not_landed"), 102, [hash("3")]);
+      // Newest first: 102, 101, then 100 (the one that landed).
+      for (const [nonce, ageMs] of [
+        [100, 30_000],
+        [101, 20_000],
+        [102, 10_000],
+      ]) {
+        await setRow(nonce, { submittedAt: new Date(Date.now() - ageMs) });
+      }
+      sweepChain.view = {
+        transactionCount: 101,
+        latestBlock: 600,
+        mined: { [hash("1")]: 1 },
+      };
+      expect((await cutSweep(2, "getTransactionCount")).examined).toBe(2);
+      expect((await rowAt(100))?.status).toBe("dropped");
+      expect((await rowAt(100))?.bundleRuns.at(-1)?.sweptAt).toBeUndefined();
+      for (const nonce of [101, 102]) {
+        expect((await rowAt(nonce))?.bundleRuns.at(-1)?.sweptAt).toEqual(
+          expect.any(Number)
+        );
+      }
+      await cutSweep(2, "getTransactionCount");
+      expect(await rowAt(100)).toMatchObject({
+        status: "confirmed",
+        txHash: hash("1"),
+      });
+    });
+
+    it("a pass cut by its deadline stamps the confirmed rows it reached, so the next pass settles the older run", async () => {
+      const older = await run("not_landed");
+      await missedStep(older, 100, [hash("1")]);
+      await missedStep(await run("not_landed"), 101, [hash("2")]);
+      await missedStep(await run("not_landed"), 102, [hash("3")]);
+      for (const [nonce, ageMs] of [
+        [100, 30_000],
+        [101, 20_000],
+        [102, 10_000],
+      ]) {
+        await setRow(nonce, {
+          status: "confirmed",
+          confirmedAt: new Date(Date.now() - ageMs),
+        });
+      }
+      sweepChain.view = {
+        transactionCount: 103,
+        latestBlock: 600,
+        mined: { [hash("1")]: 1 },
+      };
+      await cutSweep(2, "getTransactionReceipt");
+      expect(await statusOf(older)).toBe("not_landed");
+      expect((await rowAt(100))?.bundleRuns.at(-1)?.sweptAt).toBeUndefined();
+      expect((await rowAt(102))?.bundleRuns.at(-1)?.sweptAt).toEqual(
+        expect.any(Number)
+      );
+      await cutSweep(2, "getTransactionReceipt");
+      expect(await statusOf(older)).toBe("success");
+    });
+  });
+
+  describe("the sweep's round robin over dropped rows", () => {
+    it("an older dropped row that landed is reached behind 201 newer ones whose nonces never pass", async () => {
+      const owner = await run("not_landed");
+      await missedStep(owner, 7, [hash("1")]);
+      await setRow(7, { submittedAt: new Date(Date.now() - 30 * 60_000) });
+      const at = Date.now() - 60_000;
+      await db.insert(ext.pendingTransactions).values(
+        Array.from({ length: 201 }, (_, i) => ({
+          walletAddress: WALLET,
+          chainId: CHAIN_ID,
+          nonce: 100 + i,
+          txHash: hashOf(5000 + i),
+          executionId: owner,
+          workflowId: WORKFLOW_ID,
+          status: "dropped",
+          lastTargetBlock: 102,
+          submittedAt: new Date(at + i),
+          bundleRuns: [
+            { executionId: owner, hashes: [hashOf(5000 + i)], signedAt: at },
+          ],
+        }))
+      );
+      sweepChain.view = {
+        transactionCount: 8,
+        latestBlock: 600,
+        mined: { [hash("1")]: 1 },
+      };
+      await sweep();
+      // The 200 newest were read first, and stamped.
+      expect((await rowAt(7))?.status).toBe("dropped");
+      expect((await rowAt(300))?.bundleRuns.at(-1)?.sweptAt).toEqual(
+        expect.any(Number)
+      );
+      await sweep();
+      expect(await rowAt(7)).toMatchObject({
+        status: "confirmed",
+        txHash: hash("1"),
+      });
+    });
+  });
+
+  describe("the sweep's round robin over confirmed rows of runs not landed", () => {
+    it("an older confirmed row's run is settled behind 201 newer ones whose runs stay not landed", async () => {
+      const bundleRun = await run("not_landed");
+      await missedStep(bundleRun, 7, [hash("1")]);
+      await setRow(7, {
+        status: "confirmed",
+        confirmedAt: new Date(Date.now() - 30 * 60_000),
+      });
+      const at = Date.now() - 60_000;
+      const stuck: string[] = [];
+      for (let i = 0; i < 201; i += 1) {
+        stuck.push(await run("not_landed"));
+      }
+      await db.insert(ext.pendingTransactions).values(
+        stuck.map((owner, i) => ({
+          walletAddress: WALLET,
+          chainId: CHAIN_ID,
+          nonce: 100 + i,
+          txHash: hashOf(7000 + i),
+          executionId: owner,
+          workflowId: WORKFLOW_ID,
+          status: "confirmed",
+          confirmedAt: new Date(at + i),
+          lastTargetBlock: 102,
+          submittedAt: new Date(at),
+          bundleRuns: [
+            { executionId: owner, hashes: [hashOf(7000 + i)], signedAt: at },
+          ],
+        }))
+      );
+      sweepChain.view = {
+        transactionCount: 8,
+        latestBlock: 600,
+        mined: { [hash("1")]: 1 },
+      };
+      await sweep();
+      expect(await statusOf(bundleRun)).toBe("not_landed");
+      await sweep();
+      expect(await statusOf(bundleRun)).toBe("success");
+    });
+  });
+
+  describe("identical bytes signed by two runs at one nonce", () => {
+    const H1 = hash("1");
+    const H2 = hash("2");
+    const NODE = { id: "write-1", name: "Write Contract" };
+
+    /** Run A missed at nonce 7; run B signed the same bytes there and lists their landing. */
+    async function sharedHash(options: {
+      bConfirms: boolean;
+      aHashes?: string[];
+      // A's entry names no step (an older row).
+      aNoNode?: boolean;
+    }) {
+      const a = await run("not_landed");
+      if (options.aNoNode) {
+        await droppedBundle(a, 7, options.aHashes ?? [H1]);
+      } else {
+        await missedStep(a, 7, options.aHashes ?? [H1]);
+      }
+      const b = await run("success");
+      const { manager, session } = await startSession(b, {
+        transactionCount: 7,
+        latestBlock: 100,
+      });
+      await manager.recordBundle(session, 7, {
+        hashes: [H1],
+        lastTargetBlock: 102,
+        node: NODE,
+      });
+      if (options.bConfirms) {
+        await manager.confirmNonce(session, 7, H1);
+      } else {
+        await manager.markNonceDropped(session, 7);
+      }
+      await manager.endSession(session);
+      await setRun(b, {
+        transactionHashes: [
+          {
+            hash: H1,
+            nodeId: NODE.id,
+            nodeName: NODE.name,
+            chainId: CHAIN_ID,
+            verified: true,
+            receiptStatus: "success",
+          },
+        ],
+        gasUsedWei: "100",
+      });
+      expect(
+        (await rowAt(7))?.bundleRuns.map((entry) => entry.executionId)
+      ).toEqual([a, b]);
+      return { a, b };
+    }
+
+    it("a sweep never credits the landing to the older run too when the newer one lists it", async () => {
+      const { a, b } = await sharedHash({ bConfirms: true });
+      sweepChain.view = {
+        transactionCount: 8,
+        latestBlock: 600,
+        mined: { [H1]: 1 },
+      };
+      await sweep();
+      const older = await executionOf(a);
+      expect(older?.status).toBe("not_landed");
+      expect(older?.transactionHashes ?? []).toEqual([]);
+      expect(older?.gasUsedWei ?? null).toBeNull();
+      expect(String((await executionOf(b))?.gasUsedWei)).toBe("100");
+    });
+
+    it("a late landing of a dropped row is not credited to the older run when the newer one lists it", async () => {
+      const { a } = await sharedHash({ bConfirms: false });
+      sweepChain.view = {
+        transactionCount: 8,
+        latestBlock: 600,
+        mined: { [H1]: 0 },
+      };
+      await sweep();
+      expect((await rowAt(7))?.status).toBe("confirmed");
+      const older = await executionOf(a);
+      expect(older?.status).toBe("not_landed");
+      expect(older?.transactionHashes ?? []).toEqual([]);
+    });
+
+    it("a late revert of those bytes never ends the older run in error when the newer one lists them", async () => {
+      const { a } = await sharedHash({ bConfirms: false, aNoNode: true });
+      sweepChain.view = {
+        transactionCount: 8,
+        latestBlock: 600,
+        mined: { [H1]: 0 },
+      };
+      await sweep();
+      expect(await statusOf(a)).toBe("not_landed");
+    });
+
+    it("the reconciler's hash swap never moves a run onto bytes another run lists", async () => {
+      const { a } = await sharedHash({ bConfirms: true, aHashes: [H2, H1] });
+      expect(await history.minedBundleHashFor(a, CHAIN_ID, H2)).toBeUndefined();
+    });
+  });
+
   describe("public copies", () => {
     const H1 = hash("1");
     const H2 = hash("2");
@@ -4017,7 +4534,16 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
     /** A bundle `executionId` recorded at nonce 7 and sent publicly (the last target's bytes), `ageMs` ago. */
     async function publicRow(
       executionId: string,
-      options: { ageMs?: number; copy?: string; via?: "user" | "platform" } = {}
+      options: {
+        ageMs?: number;
+        copy?: string;
+        via?: "user" | "platform";
+        // The send got a clear yes.
+        accepted?: true;
+        // The latest block at the send, and the signed max fee per gas.
+        block?: number;
+        maxFee?: bigint;
+      } = {}
     ) {
       const manager = new nonces.NonceManager();
       const { session } = await manager.startSession(
@@ -4036,7 +4562,14 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
         hash: options.copy ?? H3,
         kind: "fallback",
         ...(options.via && { via: options.via }),
+        ...(options.block !== undefined && { block: options.block }),
+        ...(options.maxFee !== undefined && {
+          maxFee: options.maxFee.toString(),
+        }),
       });
+      if (options.accepted) {
+        await manager.markPublicCopyAccepted(session, 7);
+      }
       await manager.endSession(session);
       await setRow(7, {
         submittedAt: new Date(Date.now() - (options.ageMs ?? OLD_MS)),
@@ -4362,9 +4895,9 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       expect(String(settled?.gasUsedWei)).toBe(String(FEE_WEI));
     });
 
-    it("a copy sent through the user's own RPC never counts a miss and stays pending to the day's end", async () => {
+    it("a copy sent through the user's own RPC that went out is never miss-counted by the sweep and stays pending to the day's end", async () => {
       const bundleRun = await run("unconfirmed");
-      await publicRow(bundleRun, { via: "user" });
+      await publicRow(bundleRun, { via: "user", accepted: true });
       expect((await publicOf())?.via).toBe("user");
       sweepChain.view = { transactionCount: 7, latestBlock: 600 };
       for (let i = 0; i < late.PUBLIC_COPY_MISSES_TO_DROP + 1; i += 1) {
@@ -4384,6 +4917,660 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       await sweep();
       expect(await rowAt(7)).toMatchObject({ status: "confirmed", txHash: H3 });
     });
+
+    /** A session's reads through a manager: the user's own RPC when `userRpc`, a copy the node knows when `knows`. */
+    function sessionRpc(options: {
+      userRpc: boolean;
+      knows?: boolean;
+      // The copy read is answered by another node than the nonce read.
+      otherNode?: boolean;
+      // The user's node: its latest block and base fee.
+      latestBlock?: number;
+      baseFee?: bigint;
+    }) {
+      const view = {
+        transactionCount: 7,
+        latestBlock: options.latestBlock ?? 600,
+        ...(options.baseFee !== undefined && { baseFee: options.baseFee }),
+      };
+      const node = provider(view);
+      const other = provider(view);
+      for (const answering of [node, other]) {
+        answering.getTransaction = async () => {
+          answering.calls.getTransaction += 1;
+          return options.knows ? ({ hash: H3 } as never) : null;
+        };
+      }
+      let reads = 0;
+      return {
+        node,
+        rpc: {
+          // With otherNode, only the first read (the chain nonce) is the nonce's node.
+          executeWithFailover: (
+            operation: (p: unknown) => Promise<unknown>
+          ) => {
+            reads += 1;
+            return operation(options.otherNode && reads > 1 ? other : node);
+          },
+          usesUserRpc: () => options.userRpc,
+        },
+      };
+    }
+
+    async function sessionAt(
+      executionId: string,
+      rpc: unknown,
+      atMs: number = Date.now()
+    ): Promise<number> {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(atMs);
+      try {
+        const manager = new nonces.NonceManager();
+        const { session } = await manager.startSession(
+          WALLET,
+          CHAIN_ID,
+          executionId,
+          rpc as never
+        );
+        await manager.endSession(session);
+        return session.currentNonce;
+      } finally {
+        clock.mockRestore();
+      }
+    }
+
+    it("a copy sent through the user's RPC with no clear answer is dropped by the sweep once expired unseen, and its run ends Not landed", async () => {
+      const bundleRun = await run("unconfirmed");
+      await setRun(bundleRun, { transactionHashes: [copyEntry] });
+      await publicRow(bundleRun, { via: "user" });
+      sweepChain.view = { transactionCount: 7, latestBlock: 600 };
+      // Younger than the expiry: left pending, nothing read.
+      await sweep();
+      expect((await rowAt(7))?.status).toBe("pending");
+      expect(sweepChain.copyReads).toEqual({ primary: 0, fallback: 0 });
+      // Past it, and the platform does not see it either: dropped.
+      const at = (await publicOf())?.at as number;
+      await late.sweepLateBundles(
+        new Date(at + history.USER_COPY_UNCLEAR_MS),
+        Date.now() + 10_000
+      );
+      expect((await rowAt(7))?.status).toBe("dropped");
+      expect(await statusOf(bundleRun)).toBe("not_landed");
+    });
+
+    it("an expired unclear user-RPC copy the platform sees out is kept, and marked out so it never expires", async () => {
+      const bundleRun = await run("unconfirmed");
+      await publicRow(bundleRun, { via: "user" });
+      sweepChain.view = { transactionCount: 7, latestBlock: 600 };
+      sweepChain.seen = { primary: true, fallback: false, extra: false };
+      const at = (await publicOf())?.at as number;
+      await late.sweepLateBundles(
+        new Date(at + history.USER_COPY_UNCLEAR_MS),
+        Date.now() + 10_000
+      );
+      expect((await rowAt(7))?.status).toBe("pending");
+      expect(await publicOf()).toMatchObject({
+        accepted: true,
+        platformSeen: true,
+      });
+      // Seen on the platform once, it no longer expires after the hour, even unseen now.
+      sweepChain.seen = { primary: false, fallback: false, extra: false };
+      const later = (await publicOf())?.at as number;
+      await late.sweepLateBundles(
+        new Date(later + history.USER_COPY_UNSEEN_MAX_MS),
+        Date.now() + 10_000
+      );
+      expect((await rowAt(7))?.status).toBe("pending");
+    });
+
+    it("a session through the user's RPC counts a miss per minute when that node does not know the copy, drops it at the limit and reuses the nonce", async () => {
+      const bundleRun = await run("unconfirmed");
+      await setRun(bundleRun, { transactionHashes: [copyEntry] });
+      await publicRow(bundleRun, { via: "user", accepted: true });
+      const at = (await publicOf())?.at as number;
+      const { rpc } = sessionRpc({ userRpc: true });
+      // Within the first minute: no miss yet.
+      expect(await sessionAt(`${bundleRun}_s0`, rpc, at + 30_000)).toBe(8);
+      expect((await publicOf())?.misses).toBeUndefined();
+      for (let i = 1; i < late.PUBLIC_COPY_MISSES_TO_DROP; i += 1) {
+        const nonce = await sessionAt(
+          `${bundleRun}_s${i}`,
+          rpc,
+          at + i * history.USER_COPY_MISS_GAP_MS
+        );
+        expect(nonce).toBe(8);
+        expect((await publicOf())?.misses).toBe(i);
+        // A second session within the same minute adds nothing.
+        await sessionAt(
+          `${bundleRun}_t${i}`,
+          rpc,
+          at + i * history.USER_COPY_MISS_GAP_MS + 1000
+        );
+        expect((await publicOf())?.misses).toBe(i);
+      }
+      // The last miss drops the row: this session sends at the copy's nonce.
+      expect(
+        await sessionAt(
+          `${bundleRun}_last`,
+          rpc,
+          at + late.PUBLIC_COPY_MISSES_TO_DROP * history.USER_COPY_MISS_GAP_MS
+        )
+      ).toBe(7);
+      expect((await rowAt(7))?.status).toBe("dropped");
+      expect(await statusOf(bundleRun)).toBe("not_landed");
+    });
+
+    it("a session through the user's RPC that sees the copy marks it out and clears its misses", async () => {
+      const bundleRun = await run("unconfirmed");
+      await publicRow(bundleRun, { via: "user" });
+      await setRow(7, {
+        bundleRuns: (await rowAt(7))?.bundleRuns.map((entry) =>
+          entry.public
+            ? { ...entry, public: { ...entry.public, misses: 2 } }
+            : entry
+        ),
+      });
+      const { rpc } = sessionRpc({ userRpc: true, knows: true });
+      expect(await sessionAt(`${bundleRun}_s`, rpc)).toBe(8);
+      expect(await publicOf()).toMatchObject({ accepted: true, misses: 0 });
+    });
+
+    it("a no from a node other than the nonce's, or from the platform's RPC, counts no miss", async () => {
+      const bundleRun = await run("unconfirmed");
+      await publicRow(bundleRun, { via: "user", accepted: true });
+      const at = (await publicOf())?.at as number;
+      const elsewhere = sessionRpc({ userRpc: true, otherNode: true });
+      await sessionAt(
+        `${bundleRun}_a`,
+        elsewhere.rpc,
+        at + 5 * history.USER_COPY_MISS_GAP_MS
+      );
+      const platform = sessionRpc({ userRpc: false });
+      await sessionAt(
+        `${bundleRun}_b`,
+        platform.rpc,
+        at + 10 * history.USER_COPY_MISS_GAP_MS
+      );
+      expect(platform.node.calls.getTransaction).toBe(1);
+      expect((await publicOf())?.misses).toBeUndefined();
+      expect((await rowAt(7))?.status).toBe("pending");
+    });
+
+    it("a session drops an expired unclear user-RPC copy no read shows out, so its sends are not stuck behind it", async () => {
+      const bundleRun = await run("unconfirmed");
+      await publicRow(bundleRun, { via: "user" });
+      const at = (await publicOf())?.at as number;
+      const { rpc } = sessionRpc({ userRpc: false });
+      expect(await sessionAt(`${bundleRun}_early`, rpc, at + 60_000)).toBe(8);
+      expect(
+        await sessionAt(
+          `${bundleRun}_late`,
+          rpc,
+          at + history.USER_COPY_UNCLEAR_MS
+        )
+      ).toBe(7);
+      expect((await rowAt(7))?.status).toBe("dropped");
+    });
+
+    it("an accepted copy counts no miss before 30 blocks after its send, then counts one", async () => {
+      expect(history.USER_COPY_MISS_AFTER_BLOCKS).toBe(30);
+      const bundleRun = await run("unconfirmed");
+      await publicRow(bundleRun, { via: "user", accepted: true, block: 580 });
+      const at = (await publicOf())?.at as number;
+      // The platform's head decides, whatever the user's node reports.
+      sweepChain.view = { transactionCount: 0, latestBlock: 609 };
+      await sessionAt(
+        `${bundleRun}_a`,
+        sessionRpc({ userRpc: true, latestBlock: 700 }).rpc,
+        at + 5 * history.USER_COPY_MISS_GAP_MS
+      );
+      expect((await publicOf())?.misses).toBeUndefined();
+      sweepChain.view = { transactionCount: 0, latestBlock: 610 };
+      await sessionAt(
+        `${bundleRun}_b`,
+        sessionRpc({ userRpc: true, latestBlock: 0 }).rpc,
+        at + 6 * history.USER_COPY_MISS_GAP_MS
+      );
+      expect((await publicOf())?.misses).toBe(1);
+    });
+
+    it("counts no miss while the latest base fee is above the copy's signed max fee (it may be parked)", async () => {
+      const bundleRun = await run("unconfirmed");
+      await publicRow(bundleRun, { via: "user", maxFee: BigInt(30) });
+      const at = (await publicOf())?.at as number;
+      // The platform's base fee decides, whatever the user's node reports.
+      sweepChain.view = {
+        transactionCount: 0,
+        latestBlock: 600,
+        baseFee: BigInt(31),
+      };
+      await sessionAt(
+        `${bundleRun}_a`,
+        sessionRpc({ userRpc: true, baseFee: BigInt(1) }).rpc,
+        at + 2 * history.USER_COPY_MISS_GAP_MS
+      );
+      expect((await publicOf())?.misses).toBeUndefined();
+      sweepChain.view = {
+        transactionCount: 0,
+        latestBlock: 600,
+        baseFee: BigInt(30),
+      };
+      await sessionAt(
+        `${bundleRun}_b`,
+        sessionRpc({ userRpc: true, baseFee: BigInt(1000) }).rpc,
+        at + 3 * history.USER_COPY_MISS_GAP_MS
+      );
+      expect((await publicOf())?.misses).toBe(1);
+    });
+
+    it("a copy seen only by the user's RPC holds the nonce for an hour, then drops unless the platform sees it", async () => {
+      expect(history.USER_COPY_UNSEEN_MAX_MS).toBe(3_600_000);
+      const bundleRun = await run("unconfirmed");
+      await setRun(bundleRun, { transactionHashes: [copyEntry] });
+      await publicRow(bundleRun, { via: "user", accepted: true });
+      const at = (await publicOf())?.at as number;
+      const { rpc } = sessionRpc({ userRpc: true, knows: true });
+      expect(
+        await sessionAt(
+          `${bundleRun}_early`,
+          rpc,
+          at + history.USER_COPY_UNSEEN_MAX_MS - 1
+        )
+      ).toBe(8);
+      // The platform sees it: kept, and marked seen there for good.
+      sweepChain.seen = { primary: true, fallback: false, extra: false };
+      expect(
+        await sessionAt(
+          `${bundleRun}_seen`,
+          rpc,
+          at + history.USER_COPY_UNSEEN_MAX_MS
+        )
+      ).toBe(8);
+      expect(await publicOf()).toMatchObject({ platformSeen: true });
+      expect(sweepChain.sessionCopyReads).toBe(1);
+    });
+
+    it("a copy seen only by the user's RPC that the platform does not see drops after the hour", async () => {
+      const bundleRun = await run("unconfirmed");
+      await setRun(bundleRun, { transactionHashes: [copyEntry] });
+      await publicRow(bundleRun, { via: "user", accepted: true });
+      const at = (await publicOf())?.at as number;
+      const { rpc } = sessionRpc({ userRpc: true, knows: true });
+      expect(
+        await sessionAt(
+          `${bundleRun}_late`,
+          rpc,
+          at + history.USER_COPY_UNSEEN_MAX_MS
+        )
+      ).toBe(7);
+      expect((await rowAt(7))?.status).toBe("dropped");
+      expect(await statusOf(bundleRun)).toBe("not_landed");
+    });
+
+    it("never drops a user-RPC copy at the miss limit while the platform still sees it, or cannot be read", async () => {
+      const bundleRun = await run("unconfirmed");
+      await publicRow(bundleRun, { via: "user", accepted: true });
+      await setRow(7, {
+        bundleRuns: (await rowAt(7))?.bundleRuns.map((entry) =>
+          entry.public
+            ? { ...entry, public: { ...entry.public, misses: 2 } }
+            : entry
+        ),
+      });
+      const at = (await publicOf())?.at as number;
+      const { rpc } = sessionRpc({ userRpc: true });
+      sweepChain.seen = { primary: "error", fallback: false, extra: false };
+      expect(
+        await sessionAt(
+          `${bundleRun}_a`,
+          rpc,
+          at + 5 * history.USER_COPY_MISS_GAP_MS
+        )
+      ).toBe(8);
+      expect((await rowAt(7))?.status).toBe("pending");
+      sweepChain.seen = { primary: true, fallback: false, extra: false };
+      expect(
+        await sessionAt(
+          `${bundleRun}_b`,
+          rpc,
+          at + 10 * history.USER_COPY_MISS_GAP_MS
+        )
+      ).toBe(8);
+      expect((await rowAt(7))?.status).toBe("pending");
+      expect(await publicOf()).toMatchObject({ platformSeen: true, misses: 0 });
+    });
+
+    it("never drops an expired user-RPC copy while the mined count cannot be read", async () => {
+      const bundleRun = await run("unconfirmed");
+      await publicRow(bundleRun, { via: "user" });
+      const at = (await publicOf())?.at as number;
+      // The mined count is read on the platform: it fails there.
+      sweepChain.view = {
+        transactionCount: 7,
+        latestBlock: 600,
+        countAt: () => {
+          throw new Error("count read failed");
+        },
+      };
+      const { rpc } = sessionRpc({ userRpc: true });
+      expect(
+        await sessionAt(
+          `${bundleRun}_a`,
+          rpc,
+          at + history.USER_COPY_UNCLEAR_MS
+        )
+      ).toBe(8);
+      expect((await rowAt(7))?.status).toBe("pending");
+    });
+
+    it("a session on the user's RPC builds the platform's endpoints only when a bundle row needs a verdict", async () => {
+      const { rpc } = sessionRpc({ userRpc: true });
+      await sessionAt(`${PREFIX}plain`, rpc);
+      expect(sweepChain.platformBuilds).toBe(0);
+    });
+
+    it("a platform that cannot be set up leaves a bundle row pending and never breaks the session", async () => {
+      const bundleRun = await run("unconfirmed");
+      await publicRow(bundleRun, { via: "user", accepted: true });
+      const at = (await publicOf())?.at as number;
+      sweepChain.platformFails = true;
+      const { rpc } = sessionRpc({ userRpc: true, knows: true });
+      expect(
+        await sessionAt(
+          `${bundleRun}_a`,
+          rpc,
+          at + history.USER_COPY_UNSEEN_MAX_MS
+        )
+      ).toBe(8);
+      expect(sweepChain.platformBuilds).toBeGreaterThan(0);
+      expect((await rowAt(7))?.status).toBe("pending");
+    });
+
+    it("a user-RPC copy shown out at minute 11 gets the hour: kept then, dropped at the hour when the platform does not see it", async () => {
+      const bundleRun = await run("unconfirmed");
+      await setRun(bundleRun, { transactionHashes: [copyEntry] });
+      await publicRow(bundleRun, { via: "user" });
+      const at = (await publicOf())?.at as number;
+      const { rpc } = sessionRpc({ userRpc: true, knows: true });
+      expect(
+        await sessionAt(
+          `${bundleRun}_shown`,
+          rpc,
+          at + history.USER_COPY_UNCLEAR_MS + 60_000
+        )
+      ).toBe(8);
+      expect((await rowAt(7))?.status).toBe("pending");
+      expect(await publicOf()).toMatchObject({ accepted: true });
+      expect(
+        await sessionAt(
+          `${bundleRun}_hour`,
+          rpc,
+          at + history.USER_COPY_UNSEEN_MAX_MS
+        )
+      ).toBe(7);
+      expect((await rowAt(7))?.status).toBe("dropped");
+    });
+
+    it("a day after its send, a user-RPC copy drops when the platform cannot be set up, even while the user's RPC shows it; its run is left to the day rule", async () => {
+      expect(history.LATE_BUNDLE_CHECK_MS).toBe(24 * HOUR_MS);
+      const bundleRun = await run("unconfirmed");
+      await setRun(bundleRun, { transactionHashes: [copyEntry] });
+      await publicRow(bundleRun, { via: "user", accepted: true });
+      const at = (await publicOf())?.at as number;
+      sweepChain.platformFails = true;
+      const { rpc } = sessionRpc({ userRpc: true, knows: true });
+      expect(
+        await sessionAt(
+          `${bundleRun}_early`,
+          rpc,
+          at + history.LATE_BUNDLE_CHECK_MS - 1
+        )
+      ).toBe(8);
+      expect((await rowAt(7))?.status).toBe("pending");
+      expect(
+        await sessionAt(
+          `${bundleRun}_day`,
+          rpc,
+          at + history.LATE_BUNDLE_CHECK_MS
+        )
+      ).toBe(7);
+      expect((await rowAt(7))?.status).toBe("dropped");
+      // Not settled Not landed: the reconciler ends it Error as never mined, like any copy a day old.
+      expect(await statusOf(bundleRun)).toBe("unconfirmed");
+    });
+
+    it("a day after its send, a user-RPC copy drops when the platform's copy read gives no clear answer", async () => {
+      const bundleRun = await run("unconfirmed");
+      await publicRow(bundleRun, { via: "user", accepted: true });
+      const at = (await publicOf())?.at as number;
+      sweepChain.seen = { primary: "error", fallback: false, extra: false };
+      const { rpc } = sessionRpc({ userRpc: true });
+      expect(
+        await sessionAt(
+          `${bundleRun}_early`,
+          rpc,
+          at + history.LATE_BUNDLE_CHECK_MS - 1
+        )
+      ).toBe(8);
+      expect((await rowAt(7))?.status).toBe("pending");
+      expect(
+        await sessionAt(
+          `${bundleRun}_day`,
+          rpc,
+          at + history.LATE_BUNDLE_CHECK_MS
+        )
+      ).toBe(7);
+      expect((await rowAt(7))?.status).toBe("dropped");
+    });
+
+    it("a user-RPC copy the platform once saw drops a day after its send once the platform cannot be set up", async () => {
+      const bundleRun = await run("unconfirmed");
+      await publicRow(bundleRun, { via: "user", accepted: true });
+      const at = (await publicOf())?.at as number;
+      sweepChain.seen = { primary: true, fallback: true, extra: true };
+      const { rpc } = sessionRpc({ userRpc: true });
+      expect(
+        await sessionAt(
+          `${bundleRun}_seen`,
+          rpc,
+          at + history.LATE_BUNDLE_CHECK_MS - 1
+        )
+      ).toBe(8);
+      expect(await publicOf()).toMatchObject({ platformSeen: true });
+      sweepChain.platformFails = true;
+      expect(
+        await sessionAt(
+          `${bundleRun}_day`,
+          rpc,
+          at + history.LATE_BUNDLE_CHECK_MS
+        )
+      ).toBe(7);
+      expect((await rowAt(7))?.status).toBe("dropped");
+    });
+
+    it("a day after its send, a user-RPC copy the platform sees pending is kept, whatever the user's RPC answers, until a week after its send", async () => {
+      expect(history.USER_COPY_HOLD_MAX_MS).toBe(7 * 24 * HOUR_MS);
+      const bundleRun = await run("unconfirmed");
+      await publicRow(bundleRun, { via: "user", accepted: true });
+      const at = (await publicOf())?.at as number;
+      sweepChain.seen = { primary: true, fallback: true, extra: true };
+      expect(
+        await sessionAt(
+          `${bundleRun}_day`,
+          sessionRpc({ userRpc: true }).rpc,
+          at + history.LATE_BUNDLE_CHECK_MS
+        )
+      ).toBe(8);
+      expect((await rowAt(7))?.status).toBe("pending");
+      expect(await publicOf()).toMatchObject({ platformSeen: true });
+      expect(
+        await sessionAt(
+          `${bundleRun}_kept`,
+          sessionRpc({ userRpc: true }).rpc,
+          at + history.USER_COPY_HOLD_MAX_MS - 1
+        )
+      ).toBe(8);
+      expect((await rowAt(7))?.status).toBe("pending");
+      // At the week it is released like a plain copy a day old: nonce freed, run left to the day rule.
+      expect(
+        await sessionAt(
+          `${bundleRun}_week`,
+          sessionRpc({ userRpc: true }).rpc,
+          at + history.USER_COPY_HOLD_MAX_MS
+        )
+      ).toBe(7);
+      expect((await rowAt(7))?.status).toBe("dropped");
+      expect(await statusOf(bundleRun)).toBe("unconfirmed");
+    });
+
+    it("a session on the platform's RPC that sees a user-RPC copy keeps it until a week after its send, then releases it", async () => {
+      const bundleRun = await run("unconfirmed");
+      await publicRow(bundleRun, { via: "user", accepted: true });
+      const at = (await publicOf())?.at as number;
+      const platform = () => sessionRpc({ userRpc: false, knows: true }).rpc;
+      expect(
+        await sessionAt(
+          `${bundleRun}_kept`,
+          platform(),
+          at + history.USER_COPY_HOLD_MAX_MS - 1
+        )
+      ).toBe(8);
+      expect((await rowAt(7))?.status).toBe("pending");
+      expect(await publicOf()).toMatchObject({ platformSeen: true });
+      expect(
+        await sessionAt(
+          `${bundleRun}_week`,
+          platform(),
+          at + history.USER_COPY_HOLD_MAX_MS
+        )
+      ).toBe(7);
+      expect((await rowAt(7))?.status).toBe("dropped");
+      expect(await statusOf(bundleRun)).toBe("unconfirmed");
+    });
+
+    it("past the day, a user-RPC copy is released unless the platform sees it, and never past the week; its run is never settled", async () => {
+      const DAY = history.LATE_BUNDLE_CHECK_MS;
+      const WEEK = history.USER_COPY_HOLD_MAX_MS;
+      const platforms = {
+        seen: { primary: true, fallback: true, extra: true },
+        unclear: { primary: "error", fallback: false, extra: false },
+        missing: { primary: false, fallback: false, extra: false },
+      } as const;
+      for (const age of [DAY, DAY + HOUR_MS, WEEK - 1, WEEK, WEEK + DAY]) {
+        for (const [platform, seen] of Object.entries(platforms)) {
+          await db
+            .delete(ext.pendingTransactions)
+            .where(eq(ext.pendingTransactions.walletAddress, WALLET));
+          sweepChain.seen = { ...seen };
+          const bundleRun = await run("unconfirmed");
+          await publicRow(bundleRun, { via: "user", accepted: true });
+          const at = (await publicOf())?.at as number;
+          const released = platform !== "seen" || age >= WEEK;
+          const nonce = await sessionAt(
+            `${bundleRun}_s`,
+            sessionRpc({ userRpc: true, knows: true }).rpc,
+            at + age
+          );
+          const label = `${platform} at ${age} ms`;
+          expect(nonce, label).toBe(released ? 7 : 8);
+          expect((await rowAt(7))?.status, label).toBe(
+            released ? "dropped" : "pending"
+          );
+          expect(await statusOf(bundleRun), label).toBe("unconfirmed");
+        }
+      }
+    });
+
+    it("a user-RPC copy released at the day ends its run Error on the next reconcile pass, never Not landed", async () => {
+      const bundleRun = await run("unconfirmed");
+      await setRun(bundleRun, { transactionHashes: [copyEntry] });
+      await logStep(bundleRun, "write-1", {
+        route: "bundle",
+        included: false,
+        pending: true,
+        transactionHash: H3,
+      });
+      await publicRow(bundleRun, { via: "user", accepted: true });
+      const at = (await publicOf())?.at as number;
+      sweepChain.platformFails = true;
+      const { rpc } = sessionRpc({ userRpc: true, knows: true });
+      expect(
+        await sessionAt(
+          `${bundleRun}_day`,
+          rpc,
+          at + history.LATE_BUNDLE_CHECK_MS
+        )
+      ).toBe(7);
+      expect((await rowAt(7))?.status).toBe("dropped");
+      expect(await statusOf(bundleRun)).toBe("unconfirmed");
+      receiptLookup.unread = true;
+      const { reconcileUnconfirmedExecutions } = await import(
+        "@/lib/execute/reconcile-executions"
+      );
+      await reconcileUnconfirmedExecutions(
+        new Date(at + history.LATE_BUNDLE_CHECK_MS + 60_000),
+        500,
+        30_000
+      );
+      expect(await executionOf(bundleRun)).toMatchObject({
+        status: "error",
+        error: expect.stringContaining(
+          "never appeared on chain; treating them as dropped after 24h"
+        ),
+      });
+    });
+
+    it("past the day, a user-RPC copy is kept while its mined count passes the nonce or cannot be read anywhere", async () => {
+      const bundleRun = await run("unconfirmed");
+      await publicRow(bundleRun, { via: "user", accepted: true });
+      const at = (await publicOf())?.at as number;
+      sweepChain.platformFails = true;
+      // The user's node counts nonce 7 mined: the copy may have landed, so nothing drops.
+      const mined = sessionRpc({ userRpc: true });
+      mined.node.getTransactionCount = async () => 8;
+      await sessionAt(
+        `${bundleRun}_used`,
+        mined.rpc,
+        at + history.LATE_BUNDLE_CHECK_MS
+      );
+      expect((await rowAt(7))?.status).toBe("pending");
+      // Only the chain nonce is readable on the user's node; its mined count is not.
+      const unreadable = sessionRpc({ userRpc: true });
+      unreadable.node.getTransactionCount = async (
+        _address: string,
+        tag?: string | number
+      ) => {
+        if (tag === "pending") {
+          return 7;
+        }
+        throw new Error("count read failed");
+      };
+      await sessionAt(
+        `${bundleRun}_unread`,
+        unreadable.rpc,
+        at + history.LATE_BUNDLE_CHECK_MS
+      );
+      expect((await rowAt(7))?.status).toBe("pending");
+    });
+
+    it("a platform whose setup never answers is given up at the session's read deadline", async () => {
+      const bundleRun = await run("unconfirmed");
+      await publicRow(bundleRun, { via: "user" });
+      sweepChain.platformHangs = true;
+      const { rpc } = sessionRpc({ userRpc: true });
+      const manager = new nonces.NonceManager();
+      const ended = manager
+        .startSession(WALLET, CHAIN_ID, `${bundleRun}_s`, rpc as never, {
+          readBudgetMs: 300,
+        })
+        .then(async ({ session }) => {
+          await manager.endSession(session);
+          return "ended";
+        });
+      const hung = new Promise((resolve) => setTimeout(resolve, 5000, "hung"));
+      expect(await Promise.race([ended, hung])).toBe("ended");
+      expect(sweepChain.platformBuilds).toBe(1);
+      expect((await rowAt(7))?.status).toBe("pending");
+    }, 10_000);
 
     // The run as the finalizer left it: the copy's hash listed, unread.
     const copyEntry = {
@@ -4545,7 +5732,6 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
     });
 
     it("livePublicCopy and livePublicCopySql agree on every shape of row", async () => {
-      const history = await import("@/lib/web3/bundles/bundle-history");
       const mine = await run("unconfirmed");
       const other = await run("unconfirmed");
       const entry = (executionId: string, extra: object = {}) => ({
@@ -4662,6 +5848,7 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
                 kind: "with-bundle" as const,
                 at,
                 via: "user" as const,
+                accepted: true,
               },
             },
           ],
@@ -4682,6 +5869,57 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       expect((await rowAt(100))?.bundleRuns.at(-1)?.public?.checkedAt).toEqual(
         expect.any(Number)
       );
+    });
+
+    it("a pass that read fewer copies than its limit writes no checkedAt", async () => {
+      const bundleRun = await run("unconfirmed");
+      await publicRow(bundleRun, { ageMs: 15 * 60_000 });
+      sweepChain.view = { transactionCount: 7, latestBlock: 600 };
+      await sweep();
+      expect((await publicOf())?.misses).toBe(1);
+      expect((await publicOf())?.checkedAt).toBeUndefined();
+    });
+
+    it("a pass cut by its deadline stamps the copies it reached, so the next pass reaches the newer one", async () => {
+      const owner = await run("unconfirmed");
+      const at = Date.now() - 30 * 60_000;
+      await db.insert(ext.pendingTransactions).values(
+        [100, 101, 102].map((nonce) => ({
+          walletAddress: WALLET,
+          chainId: CHAIN_ID,
+          nonce,
+          txHash: hashOf(4000 + nonce),
+          executionId: owner,
+          workflowId: WORKFLOW_ID,
+          status: "pending",
+          lastTargetBlock: 102,
+          // Oldest first: 100, 101, then 102.
+          submittedAt: new Date(at + nonce),
+          bundleRuns: [
+            {
+              executionId: owner,
+              hashes: [hashOf(4000 + nonce)],
+              signedAt: at,
+              public: {
+                hash: hashOf(4000 + nonce),
+                kind: "with-bundle" as const,
+                at,
+              },
+            },
+          ],
+        }))
+      );
+      sweepChain.view = { transactionCount: 7, latestBlock: 600 };
+      const missesAt = async (nonce: number) =>
+        (await rowAt(nonce))?.bundleRuns.at(-1)?.public?.misses;
+      await cutSweep(2, "getTransactionCount");
+      expect(await missesAt(100)).toBe(1);
+      expect(await missesAt(102)).toBeUndefined();
+      expect(
+        (await rowAt(102))?.bundleRuns.at(-1)?.public?.checkedAt
+      ).toBeUndefined();
+      await cutSweep(2, "getTransactionCount");
+      expect(await missesAt(102)).toBe(1);
     });
 
     it("a newer droppable copy behind 201 older ones that never drop is reached on the next sweep", async () => {

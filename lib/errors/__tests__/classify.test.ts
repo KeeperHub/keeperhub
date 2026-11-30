@@ -591,6 +591,17 @@ describe("classifyExecutionError", () => {
       expect(r.errorType).toBe("user");
       expect(r.code).toBeNull();
     });
+
+    it("wallet busy (waiter limit): configuration + user, no code", async () => {
+      const { WalletBusyError } = await import("@/lib/web3/nonce-manager");
+      const r = classifyExecutionError(
+        new WalletBusyError("0xae36bc35098e24bbaed3dee86ec4653eb88a71a9", 1, 3)
+          .message
+      );
+      expect(r.errorCategory).toBe(ErrorCategory.CONFIGURATION);
+      expect(r.errorType).toBe("user");
+      expect(r.code).toBeNull();
+    });
   });
 
   describe("system: infra / deploy / secrets", () => {

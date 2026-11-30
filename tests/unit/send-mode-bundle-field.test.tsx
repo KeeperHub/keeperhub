@@ -227,6 +227,9 @@ describe("the bundle box", () => {
     expect(byTestId("bundle-settings-note")?.textContent).toContain(
       "put a deadline in the calldata"
     );
+    expect(
+      byTestId("bundle-settings-note")?.querySelector("a")?.getAttribute("href")
+    ).toBe("https://docs.keeperhub.com/plugins/web3#what-builders-can-do");
     openAdvanced();
     expect(container.querySelector("#simulateAt")).toBeNull();
     expect(container.querySelector("#simulateTimestampOffsetSec")).toBeNull();
@@ -465,9 +468,9 @@ describe("warnings and changes around Bundle", () => {
 
 const BUNDLE_AND_PUBLIC = { ...BUNDLE, sendMode: "bundle-and-public" };
 const PUBLIC_HINT =
-  "Sent to the block builders and to the public mempool too, from the first target block (or Not before, when set). Only one copy can be mined. If the public copy is mined and reverts, your wallet pays its gas. Anyone can see the public copy, and it stays valid until the wallet's next transaction.";
+  "Sent to the block builders and to the public mempool too, from the first target block (or Not before, when set). Only one copy can be mined. If the public copy is mined and reverts, your wallet pays its gas. Anyone can see the public copy, and it stays valid until the wallet's next transaction. Each builder sees the calldata and gets valid signed transactions.";
 const RISK_HINT =
-  "The public copy can be mined and revert; then your wallet pays its gas.";
+  "The public copy is visible in the mempool: anyone can read its calldata and trade around it before it is mined. Once mined it pays gas, up to Gas Limit x Max Fee, even if it reverts.";
 
 function describedText(element: Element | null | undefined): string[] {
   return (element?.getAttribute("aria-describedby") ?? "")
@@ -479,6 +482,44 @@ function describedText(element: Element | null | undefined): string[] {
 function fallbackTrigger(): HTMLElement | null {
   return container.querySelector('[data-setting="bundleFallback"]');
 }
+
+describe("what builders can do", () => {
+  const TRUST = /bundle rules|valid signed transactions|sees the calldata/g;
+
+  it("is said only in the Send as hint and the box note", async () => {
+    for (const sendMode of ["bundle", "bundle-and-public"]) {
+      act(() => root.unmount());
+      root = createRoot(container);
+      await render({
+        ...BUNDLE,
+        sendMode,
+        notBefore: "1796126400",
+        sendAheadBlocks: "2",
+        bundleFallback: "public",
+      });
+      const hint = byTestId("send-mode-field")?.querySelector("p");
+      const note = byTestId("bundle-settings-note");
+      expect(hint?.textContent?.match(TRUST), sendMode).not.toBeNull();
+      expect(note?.textContent?.match(TRUST), sendMode).not.toBeNull();
+      const rest = (container.textContent ?? "")
+        .replace(hint?.textContent ?? "", "")
+        .replace(note?.textContent ?? "", "");
+      expect(rest).toContain("Send ahead");
+      expect(rest.match(TRUST), sendMode).toBeNull();
+    }
+  });
+
+  it("is left out of the menu descriptions, which stay short enough for a phone", () => {
+    for (const option of availableSendModes(editorChainOf("1"))) {
+      expect(option.description.match(TRUST), option.value).toBeNull();
+      if (option.value !== SEND_MODE.PRIVATE_RELAY) {
+        expect(option.description.length, option.value).toBeLessThanOrEqual(
+          110
+        );
+      }
+    }
+  });
+});
 
 describe("Bundle and public in the Send as menu", () => {
   it("is offered where Bundle is, with its label, hint, badge and Sponsor gas notice", () => {
@@ -610,7 +651,7 @@ describe("If not included", () => {
     expect(trigger?.textContent).toBe("Send publicly if still needed");
     expect(byTestId("bundle-fallback-risk")?.textContent).toBe(RISK_HINT);
     expect(describedText(trigger)).toEqual([
-      "When no builder includes the bundle and the call still works, the last target block's transaction goes to the public mempool.",
+      "When no builder includes the bundle and the call still works, the first target block's transaction (the lowest tip) goes to the public mempool.",
       RISK_HINT,
     ]);
   });

@@ -19,6 +19,20 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 
+// The waiter queue is tested on a real database; here a waiter always gets a place.
+vi.mock("@/lib/web3/wallet-lock-queue", () => ({
+  firstInLine: () => ({}),
+  walletLockMaxWaiters: () => 3,
+  joinWaitQueue: async () => ({
+    key: "k",
+    walletAddress: "0x",
+    chainId: 1,
+    renewedAt: Date.now(),
+  }),
+  renewWaiter: async () => true,
+  leaveWaitQueue: async () => undefined,
+}));
+
 vi.mock("@/lib/db/schema-extensions", () => ({
   pendingTransactions: {
     walletAddress: "wallet_address",
@@ -241,6 +255,27 @@ describe("NonceManager", () => {
 
       // Acquire (insert) + release (update) both ran.
       expect(mockInsert).toHaveBeenCalled();
+      expect(mockUpdate).toHaveBeenCalled();
+    });
+
+    it("ends a read under the lock at the read budget and releases the lock", async () => {
+      const manager = new NonceManager();
+      const provider = createMockProvider();
+      provider.getTransactionCount.mockReturnValue(
+        new Promise(() => undefined)
+      );
+      const started = Date.now();
+      await expect(
+        manager.startSession(
+          "0x1234567890123456789012345678901234567890",
+          1,
+          "exec_budget",
+          provider as unknown as import("ethers").Provider,
+          { readBudgetMs: 50 }
+        )
+      ).rejects.toThrow("Deadline passed");
+      expect(Date.now() - started).toBeLessThan(2000);
+      // Acquire (insert) + release (update) both ran.
       expect(mockUpdate).toHaveBeenCalled();
     });
 
@@ -579,6 +614,59 @@ describe("NonceManager", () => {
           validation.reconciledCount > 0
       ).toBe(true);
     });
+
+    it.each([
+      ["another transaction", { hash: "0xother" }, false],
+      ["the transaction asked for", { hash: "0xASKED" }, false],
+      ["a clear null", null, true],
+    ])(
+      "a pooled row answered with %s is dropped only on a clear null",
+      async (_name, answer, dropped) => {
+        mockSelect.mockReturnValue({
+          from: vi.fn().mockReturnValue({
+            where: vi.fn().mockReturnValue({
+              orderBy: vi.fn().mockResolvedValue([
+                {
+                  walletAddress: "0x1234567890123456789012345678901234567890",
+                  chainId: 1,
+                  nonce: 5,
+                  txHash: "0xasked",
+                  lastTargetBlock: null,
+                  bundleRuns: [],
+                  status: "pending",
+                  submittedAt: new Date(),
+                },
+              ]),
+              limit: vi.fn().mockResolvedValue([]),
+            }),
+          }),
+        });
+        const provider = {
+          getTransactionCount: vi.fn().mockResolvedValue(5),
+          getTransactionReceipt: vi.fn().mockResolvedValue(null),
+          getTransaction: vi.fn().mockResolvedValue(answer),
+        };
+        const { validation } = await new NonceManager().startSession(
+          "0x1234567890123456789012345678901234567890",
+          1,
+          "exec_123",
+          provider as unknown as import("ethers").Provider
+        );
+        expect(
+          validation.warnings.some((w) => w.includes("dropped from mempool"))
+        ).toBe(dropped);
+        // Another transaction gets its own warning, never the different-endpoint one.
+        expect(validation.warnings).toEqual(
+          answer?.hash === "0xother"
+            ? [
+                "Transaction 0xasked (nonce 5): the RPC answered with a different transaction; left pending rather than treated as dropped",
+              ]
+            : expect.not.arrayContaining([
+                expect.stringContaining("different transaction"),
+              ])
+        );
+      }
+    );
 
     it("marks future-nonce row dropped when not in mempool (KEEP-348)", async () => {
       mockSelect.mockReturnValue({

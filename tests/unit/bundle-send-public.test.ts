@@ -105,6 +105,9 @@ vi.mock("@/lib/web3/nonce-manager", () => ({
       h.events.push("public-refused");
       await h.markPublicCopyRefused(...args);
     },
+    markPublicCopyAccepted: async () => {
+      h.events.push("public-accepted");
+    },
     pendingPublicCopyHash: (...args: unknown[]) =>
       h.pendingPublicCopyHash(...args),
   }),
@@ -152,7 +155,13 @@ const OTHER_HASH = `0x${"ee".repeat(32)}`;
 type Chain = {
   block: number;
   sent: boolean;
+  // The head stops moving here (a stalled chain).
+  stallAt?: number;
+  // From this block a transaction KeeperHub cannot see uses the nonce (no receipt, not in any block read).
+  unseenUseAt?: number;
   minedCount: number;
+  // The block the nonce was used at: a count asked for an earlier block is the count before it was used.
+  usedAt?: number;
   receipts: Map<
     string,
     { status: number; blockNumber: number; gasUsed?: bigint }
@@ -202,8 +211,15 @@ function stubProvider() {
       };
     },
     getBlockNumber: async () => {
-      if (chain.sent) {
+      if (
+        chain.sent &&
+        (chain.stallAt === undefined || chain.block < chain.stallAt)
+      ) {
         chain.block += 1;
+      }
+      if (chain.unseenUseAt !== undefined && chain.block >= chain.unseenUseAt) {
+        chain.minedCount = NONCE + 1;
+        chain.usedAt ??= chain.unseenUseAt;
       }
       const mine = chain.publicMine;
       if (mine && chain.block >= mine.at) {
@@ -213,11 +229,22 @@ function stubProvider() {
           ...(mine.gasUsed !== undefined && { gasUsed: mine.gasUsed }),
         });
         chain.minedCount = NONCE + 1;
+        chain.usedAt ??= mine.at;
         chain.publicMine = undefined;
       }
       return chain.block;
     },
-    getTransactionCount: async () => chain.minedCount,
+    getTransactionCount: async (_address: string, tag?: unknown) => {
+      // A node has no state for a block past its head.
+      if (typeof tag === "number" && tag > chain.block) {
+        throw new Error("header not found");
+      }
+      return typeof tag === "number" &&
+        chain.usedAt !== undefined &&
+        tag < chain.usedAt
+        ? NONCE
+        : chain.minedCount;
+    },
     getBalance: async () => ethers.parseEther("10"),
     getTransactionReceipt: async (hash: string) => {
       const receipt = chain.receipts.get(hash);
@@ -462,6 +489,8 @@ describe("Bundle and public", () => {
       hash: hashOf(signed[0]),
       kind: "with-bundle",
       via: "platform",
+      block: LATEST,
+      maxFee: ethers.Transaction.from(signed[0]).maxFeePerGas?.toString(),
     });
     // The send check ran for the block after the head, with the signed gas limit.
     expect(h.events).toContain(`check:${LATEST + 1}`);
@@ -471,6 +500,10 @@ describe("Bundle and public", () => {
       sentAtBlock: LATEST,
       accepted: true,
     });
+    // The clear yes is stored on the row, after the send.
+    expect(h.events.indexOf("public-accepted")).toBeGreaterThan(
+      h.events.indexOf("raw-send")
+    );
     expect(outcome.paidRevert).toBeUndefined();
     expect(outcome.report.fallbackSent).toBeUndefined();
   });
@@ -603,6 +636,8 @@ describe("Bundle and public", () => {
       expect(outcome.hash).toBe(hashOf(signed[0]));
       expect(outcome.report.publicCopy?.accepted).toBeNull();
       expect(h.events.some((e) => e.startsWith("dropped"))).toBe(false);
+      // Unclear: never stored as sent, so a copy sent through the user's RPC can expire.
+      expect(h.events).not.toContain("public-accepted");
     }
   );
 
@@ -632,6 +667,7 @@ describe("Bundle and public", () => {
     h.rawSend.mockImplementation(async (raw: string) => {
       chain.receipts.set(hashOf(raw), { status: 1, blockNumber: LATEST + 1 });
       chain.minedCount = NONCE + 1;
+      chain.usedAt = LATEST + 1;
       throw new NonceConflictError(
         hashOf(raw),
         NONCE,
@@ -644,6 +680,7 @@ describe("Bundle and public", () => {
   it("a nonce conflict with another transaction mined is used elsewhere", async () => {
     h.rawSend.mockImplementation(async (raw: string) => {
       chain.minedCount = NONCE + 1;
+      chain.usedAt = LATEST;
       chain.txs.set(LATEST, [
         { from: wallet.address, nonce: NONCE, hash: OTHER_HASH },
       ]);
@@ -659,6 +696,8 @@ describe("Bundle and public", () => {
   it("a nonce conflict with nothing found yet is not-checked, never pending on a copy no pool holds", async () => {
     h.rawSend.mockImplementation(async (raw: string) => {
       chain.minedCount = NONCE + 1;
+      // Used at LATEST, so a count read for an earlier block is the count before, as on a real node.
+      chain.usedAt = LATEST;
       throw new NonceConflictError(
         hashOf(raw),
         NONCE,
@@ -679,7 +718,7 @@ describe("Bundle and public", () => {
       "included"
     );
     expect(outcome.mined.succeeded).toBe(false);
-    expect(outcome.paidRevert).toEqual({ lostRace: false });
+    expect(outcome.paidRevert).toEqual({ publicCopy: true, lostRace: false });
   });
 
   it("a mined revert whose call now reverts at its block is a lost race", async () => {
@@ -698,7 +737,7 @@ describe("Bundle and public", () => {
       await sendBundleInSession(bundleAndPublic()),
       "included"
     );
-    expect(outcome.paidRevert).toEqual({ lostRace: true });
+    expect(outcome.paidRevert).toEqual({ publicCopy: true, lostRace: true });
     // The re-check ran at the mined block, not latest, with the signed gas limit.
     expect(h.callTags.at(-1)).toBe(outcome.mined.blockNumber);
     expect(h.callGasLimits.at(-1)).toBe(h.checkGasLimits.at(-1));
@@ -732,7 +771,7 @@ describe("Bundle and public", () => {
     "a mined revert whose re-check the node answers with %s is no lost race",
     async (_name, answer) => {
       const outcome = await minedRevert(nodeCallError(answer));
-      expect(outcome.paidRevert).toEqual({ lostRace: false });
+      expect(outcome.paidRevert).toEqual({ publicCopy: true, lostRace: false });
     }
   );
 
@@ -746,7 +785,7 @@ describe("Bundle and public", () => {
     "a mined revert whose re-check carries %s is a lost race",
     async (_name, answer) => {
       const outcome = await minedRevert(nodeCallError(answer));
-      expect(outcome.paidRevert).toEqual({ lostRace: true });
+      expect(outcome.paidRevert).toEqual({ publicCopy: true, lostRace: true });
     }
   );
 
@@ -755,14 +794,14 @@ describe("Bundle and public", () => {
       nodeCallError({ code: 3, message: "execution reverted", data: "0x" }),
       BigInt(60_000)
     );
-    expect(outcome.paidRevert).toEqual({ lostRace: false });
+    expect(outcome.paidRevert).toEqual({ publicCopy: true, lostRace: false });
   });
 
   it("a re-check that runs out of gas is no lost race", async () => {
     const outcome = await minedRevert(
       nodeCallError({ code: -32_000, message: "out of gas" })
     );
-    expect(outcome.paidRevert).toEqual({ lostRace: false });
+    expect(outcome.paidRevert).toEqual({ publicCopy: true, lostRace: false });
   });
 
   it.each([
@@ -815,24 +854,182 @@ describe("Bundle and public", () => {
 });
 
 describe('Bundle with "Send publicly if still needed"', () => {
-  it("on a real not-picked, sends the last target's signed bytes and lands", async () => {
+  it("on a real not-picked, sends the first target's signed bytes (the lowest tip) and lands", async () => {
     chain.minePublic = { after: 1, status: 1 };
     const outcome = expectKind(
       await sendBundleInSession(withFallback()),
       "included"
     );
-    expect(h.rawSend).toHaveBeenCalledWith(signed.at(-1));
-    expect(outcome.mined.hash).toBe(hashOf(signed.at(-1) as string));
+    expect(h.rawSend).toHaveBeenCalledWith(signed[0]);
+    // Three targets with a rising tip: the lowest went out.
+    expect(signed).toHaveLength(3);
+    expect(outcome.mined.hash).toBe(hashOf(signed[0]));
     expect(outcome.report.fallbackSent).toBe(true);
     expect(h.markPublicCopy).toHaveBeenCalledWith(expect.anything(), NONCE, {
-      hash: hashOf(signed.at(-1) as string),
+      hash: hashOf(signed[0]),
       kind: "fallback",
       via: "platform",
+      block: expect.any(Number),
+      maxFee: ethers.Transaction.from(signed[0]).maxFeePerGas?.toString(),
     });
     // One send check, at the block after the head, with the signed gas limit.
     expect(h.events.filter((e) => e.startsWith("check:"))).toHaveLength(1);
     expect(h.checkGasLimits).toEqual([BigInt(60_000)]);
     expect(h.events.some((e) => e.startsWith("dropped"))).toBe(false);
+  });
+
+  // The tests' last target: three targets from LATEST + 1.
+  const LAST_TARGET = LATEST + 3;
+  const reverted = () =>
+    Object.assign(new Error("execution reverted"), { code: "CALL_EXCEPTION" });
+
+  it("starts the send check on the first head past the margin, not a head later", async () => {
+    chain.minePublic = { after: 1, status: 1 };
+    expectKind(await sendBundleInSession(withFallback()), "included");
+    // The watch reads LAST_TARGET + 3 (the first past the margin), the check reads the next head and checks the one after.
+    expect(h.events.filter((e) => e.startsWith("check:"))).toEqual([
+      `check:${LAST_TARGET + 5}`,
+    ]);
+  });
+
+  it("a single lagging unused read past the margin starts the check but never drops the nonce: ours shows next", async () => {
+    // The node catches up a head later: our last target's transaction shows at the nonce.
+    h.sendBundle.mockImplementation(async () => {
+      chain.publicMine ??= {
+        hash: hashOf(signed[2]),
+        at: LAST_TARGET + 4,
+        status: 1,
+      };
+      return accept();
+    });
+    h.check = reverted();
+    const outcome = expectKind(
+      await sendBundleInSession(withFallback()),
+      "included"
+    );
+    expect(outcome.mined.hash).toBe(hashOf(signed[2]));
+    expect(h.events.some((e) => e.startsWith("check:"))).toBe(true);
+    expect(h.rawSend).not.toHaveBeenCalled();
+    expect(h.events.some((e) => e.startsWith("dropped"))).toBe(false);
+    // Landed: no fallback fields, as for a bundle included on time.
+    expect(outcome.report.fallbackSent).toBeUndefined();
+    expect(outcome.report.fallbackNotSentReason).toBeUndefined();
+  });
+
+  // Our last target's transaction shows a head after the first miss (a node that lagged).
+  const oursShowsNext = () =>
+    h.sendBundle.mockImplementation(async () => {
+      chain.publicMine ??= {
+        hash: hashOf(signed[2]),
+        at: LAST_TARGET + 4,
+        status: 1,
+      };
+      return accept();
+    });
+
+  it.each([
+    [
+      "refused by every RPC",
+      () =>
+        h.rawSend.mockRejectedValue(
+          new PreBroadcastNetworkError("connect ECONNREFUSED", new Error("x"))
+        ),
+      {},
+    ],
+    [
+      "window-ending",
+      () => undefined,
+      { timing: { pollMs: 1, windowMs: 2000, slotMs: 1500 } },
+    ],
+    ["not recorded", () => h.markPublicCopy.mockResolvedValue(false), {}],
+  ])(
+    "a copy %s on a first miss never drops the nonce: ours shows next, included",
+    async (_name, arrange, overrides) => {
+      oursShowsNext();
+      arrange();
+      const outcome = expectKind(
+        await sendBundleInSession(withFallback(overrides)),
+        "included"
+      );
+      expect(outcome.mined.hash).toBe(hashOf(signed[2]));
+      expect(h.events.some((e) => e.startsWith("dropped"))).toBe(false);
+      expect(outcome.report.fallbackSent).toBeUndefined();
+      expect(outcome.report.fallbackNotSentReason).toBeUndefined();
+    }
+  );
+
+  it("a copy rejected as nonce-used because ours landed settles included", async () => {
+    oursShowsNext();
+    h.rawSend.mockImplementation(async (raw: string) => {
+      throw new NonceConflictError(
+        hashOf(raw),
+        NONCE,
+        new Error("nonce too low")
+      );
+    });
+    const outcome = expectKind(
+      await sendBundleInSession(withFallback()),
+      "included"
+    );
+    expect(outcome.mined.hash).toBe(hashOf(signed[2]));
+    expect(h.events.some((e) => e.startsWith("dropped"))).toBe(false);
+    // Success carries no fallback fields, as when the bundle lands on time.
+    expect(outcome.report.fallbackSent).toBeUndefined();
+    expect(outcome.report.fallbackNotSentReason).toBeUndefined();
+  });
+
+  it("a copy not sent whose confirming watch sees the nonce used without proof: not-checked, reason kept, nonce held", async () => {
+    // After the first miss, a transaction KeeperHub cannot see uses the nonce: the recheck finds no proof.
+    chain.unseenUseAt = LAST_TARGET + 5;
+    h.check = reverted();
+    const outcome = expectKind(
+      await sendBundleInSession(withFallback()),
+      "not-included"
+    );
+    expect(outcome.reason).toBe("not-checked");
+    expect(outcome.report).toMatchObject({
+      fallbackSent: false,
+      fallbackNotSentReason: "no-longer-needed",
+    });
+    expect(h.events.some((e) => e.startsWith("dropped"))).toBe(false);
+    expect(h.events).not.toContain("confirm");
+  });
+
+  it("a refused copy whose miss no higher head confirms before the window ends: not-checked, reason kept, nonce held", async () => {
+    // The chain stalls at the first head past the margin.
+    chain.stallAt = LAST_TARGET + 3;
+    h.rawSend.mockRejectedValue(
+      new PreBroadcastNetworkError("connect ECONNREFUSED", new Error("x"))
+    );
+    const outcome = expectKind(
+      await sendBundleInSession(
+        withFallback({ timing: { pollMs: 1, windowMs: 1500, slotMs: 10 } })
+      ),
+      "not-included"
+    );
+    expect(outcome.reason).toBe("not-checked");
+    expect(outcome.report).toMatchObject({
+      fallbackSent: false,
+      fallbackNotSentReason: "refused",
+      publicCopy: { accepted: false },
+    });
+    expect(h.events.some((e) => e.startsWith("dropped"))).toBe(false);
+  });
+
+  it("drops the nonce only once a higher head confirms the miss after the check", async () => {
+    h.check = reverted();
+    let droppedAt: number | undefined;
+    h.markNonceDropped.mockImplementation(async () => {
+      droppedAt = chain.block;
+    });
+    expectKind(await sendBundleInSession(withFallback()), "not-included");
+    const checked = h.events.find((e) => e.startsWith("check:")) ?? "";
+    // The check ran at the head before its block; the drop came after a later head was read.
+    const checkHead = Number(checked.slice("check:".length)) - 1;
+    expect(droppedAt).toBeGreaterThan(checkHead);
+    expect(h.events.indexOf(checked)).toBeLessThan(
+      h.events.indexOf("dropped:no-longer-needed")
+    );
   });
 
   it("is not sent when the call now reverts: no-longer-needed, nonce dropped", async () => {
@@ -957,6 +1154,36 @@ describe('Bundle with "Send publicly if still needed"', () => {
     expect(h.rawSend).not.toHaveBeenCalled();
   });
 
+  it("a fee read that never answers ends as check-failed two slots before the window's end, never holding past it", async () => {
+    const hanging = manager();
+    hanging.executeWithFailover = (<T>(
+      operation: (p: ReturnType<typeof stubProvider>) => Promise<T>
+    ) => {
+      const provider = stubProvider();
+      return operation({
+        ...provider,
+        // The fee check's latest-block read hangs once the bundle is out.
+        getBlock: (tag?: unknown, prefetch?: boolean) =>
+          chain.sent && !prefetch
+            ? new Promise<never>(() => undefined)
+            : provider.getBlock(tag, prefetch),
+      });
+    }) as typeof hanging.executeWithFailover;
+    const started = Date.now();
+    const outcome = expectKind(
+      await sendBundleInSession(
+        withFallback({
+          rpcManager: hanging as unknown as BundleSendInput["rpcManager"],
+          timing: { pollMs: 1, windowMs: 2000, slotMs: 300 },
+        })
+      ),
+      "not-included"
+    );
+    expect(outcome.report.fallbackNotSentReason).toBe("check-failed");
+    expect(h.rawSend).not.toHaveBeenCalled();
+    expect(Date.now() - started).toBeLessThan(2000 - 300);
+  });
+
   it("is sent when the fee cap equals the next block's base fee", async () => {
     // A block exactly at target keeps the base fee: 30.44 gwei next.
     chain.baseFeeAfterSend = gwei("30.44");
@@ -1025,7 +1252,7 @@ describe('Bundle with "Send publicly if still needed"', () => {
       await sendBundleInSession(withFallback()),
       "public-pending"
     );
-    expect(outcome.hash).toBe(hashOf(signed.at(-1) as string));
+    expect(outcome.hash).toBe(hashOf(signed[0]));
     expect(outcome.report.fallbackSent).toBe(true);
     expect(h.events.some((e) => e.startsWith("dropped"))).toBe(false);
   });
@@ -1107,12 +1334,13 @@ describe("review round 1", () => {
       "public-pending"
     );
     expect(outcome.report.fallbackSent).toBe(true);
-    expect(outcome.hash).toBe(hashOf(signed.at(-1) as string));
+    expect(outcome.hash).toBe(hashOf(signed[0]));
   });
 
   it("Bundle and public: a nonce conflict marks the copy never sent, accepted false, and the watch decides", async () => {
     h.rawSend.mockImplementation(async (raw: string) => {
       chain.minedCount = NONCE + 1;
+      chain.usedAt = LATEST;
       chain.txs.set(LATEST, [
         { from: wallet.address, nonce: NONCE, hash: OTHER_HASH },
       ]);
@@ -1159,6 +1387,7 @@ describe("review round 1", () => {
   it("fallback: a nonce conflict is nonce-used, not sent", async () => {
     h.rawSend.mockImplementation(async (raw: string) => {
       chain.minedCount = NONCE + 1;
+      chain.usedAt = LATEST;
       chain.txs.set(LATEST, [
         { from: wallet.address, nonce: NONCE, hash: OTHER_HASH },
       ]);
@@ -1284,6 +1513,8 @@ describe("where the public copy went", () => {
       hash: hashOf(signed[0]),
       kind: "with-bundle",
       via: "user",
+      block: expect.any(Number),
+      maxFee: ethers.Transaction.from(signed[0]).maxFeePerGas?.toString(),
     });
   });
 });

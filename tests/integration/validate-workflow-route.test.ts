@@ -490,6 +490,11 @@ describe("/api/workflows/[workflowId]/validate", () => {
       workflowType: "write",
     };
 
+    beforeEach(() => {
+      // Bundles are offered only with a usable searcher key.
+      vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", `0x${"33".repeat(32)}`);
+    });
+
     afterEach(() => {
       vi.unstubAllEnvs();
     });
@@ -635,7 +640,11 @@ describe("/api/workflows/[workflowId]/validate", () => {
         }),
       ]);
       mockWorkflowRows = [
-        withConfig({ notBefore: "{{@r:Read.result}}", bundleBlocks: 5 }),
+        withConfig({
+          notBefore: "{{@r:Read.result}}",
+          bundleBlocks: 5,
+          sendAheadBlocks: 2,
+        }),
       ];
       expect(await sendModeErrors()).toEqual([
         expect.objectContaining({

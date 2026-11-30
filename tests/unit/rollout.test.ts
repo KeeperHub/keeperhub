@@ -1,14 +1,27 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const { mockLogWarn } = vi.hoisted(() => ({ mockLogWarn: vi.fn() }));
-vi.mock("@/lib/logging", () => ({ logWarn: mockLogWarn }));
+const { mockLogWarn, mockLogInfo, mockLogSystemError } = vi.hoisted(() => ({
+  mockLogWarn: vi.fn(),
+  mockLogInfo: vi.fn(),
+  mockLogSystemError: vi.fn(),
+}));
+vi.mock("@/lib/logging", () => ({
+  ErrorCategory: { CONFIGURATION: "configuration" },
+  logWarn: mockLogWarn,
+  logInfo: mockLogInfo,
+  logSystemError: mockLogSystemError,
+}));
 
 import {
   isEnabledForOrg,
   isRolloutActive,
   splitByRollout,
 } from "@/lib/rollout";
-import { isBundleSendEnabledForOrg } from "@/lib/web3/bundles/rollout";
+import {
+  bundlesOfferedToOrg,
+  isBundleSendEnabledForOrg,
+  reportBundleSetup,
+} from "@/lib/web3/bundles/rollout";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -155,5 +168,40 @@ describe("isBundleSendEnabledForOrg", () => {
     expect(isBundleSendEnabledForOrg("org-a", "percent:100")).toBe(false);
     expect(isBundleSendEnabledForOrg("org-a", " percent:100")).toBe(false);
     expect(mockLogWarn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("bundlesOfferedToOrg", () => {
+  const KEY = `0x${"33".repeat(32)}`;
+
+  it("needs both the rollout and a usable searcher key", () => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", "orgs:org-a");
+    vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", KEY);
+    expect(bundlesOfferedToOrg("org-a")).toBe(true);
+    expect(bundlesOfferedToOrg("org-b")).toBe(false);
+    for (const bad of ["", "0x12", `0x${"00".repeat(32)}`]) {
+      vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", bad);
+      expect(bundlesOfferedToOrg("org-a")).toBe(false);
+    }
+  });
+});
+
+describe("reportBundleSetup", () => {
+  it("says nothing with the rollout off, one info line with a good key, one error with a bad one", () => {
+    vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", "");
+    reportBundleSetup("off");
+    expect(mockLogInfo).not.toHaveBeenCalled();
+    expect(mockLogSystemError).not.toHaveBeenCalled();
+
+    vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", `0x${"33".repeat(32)}`);
+    reportBundleSetup("all");
+    expect(mockLogInfo).toHaveBeenCalledTimes(1);
+
+    vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", "0xbad");
+    reportBundleSetup("orgs:org-a");
+    expect(mockLogSystemError).toHaveBeenCalledTimes(1);
+    const [, message, error] = mockLogSystemError.mock.calls[0];
+    expect(message).toContain("BUNDLE_SEARCHER_PRIVATE_KEY is invalid");
+    expect(String(message) + String(error)).not.toContain("0xbad");
   });
 });

@@ -13,6 +13,7 @@ import {
   rejectSample,
   type SampleResult,
   sampleBlocks,
+  scrubHosts,
   scrubRunError,
   summarizeBlocks,
   tagOnlyOverLimit,
@@ -281,43 +282,48 @@ describe("summarizeBlocks", () => {
     expect(summary.topUnattributed).toEqual([{ tag: "b x [url]", count: 1 }]);
   });
 
-  it("stores a //host as [url] and the path after a bare host as [path], keeping version numbers", () => {
+  it("stores a //host as [url], a host as [host] and its path as [path], keeping version numbers", () => {
     const summary = summarizeBlocks(
       MAINNET,
       ["titan"],
       [{ miner: OTHER, extraData: hex("evil.com/x //h.io/y v1.2.3") }]
     );
     expect(summary.topUnattributed).toEqual([
-      { tag: "evil.com/[path] [url] v1.2.3", count: 1 },
+      { tag: "[host]/[path] [url] v1.2.3", count: 1 },
     ]);
   });
 
-  it("stores the path, query or fragment after a host with a port or an IPv4 host as [path]", () => {
+  it("stores a host with a port or an IPv4 host as [host], and what follows it as [path]", () => {
     const tags = [
-      ["node.example:8545/k", "node.example:8545/[path]"],
-      ["10.0.0.1/key", "10.0.0.1/[path]"],
-      ["10.0.0.1:8545/key", "10.0.0.1:8545/[path]"],
-      ["rpc.example?apikey=1", "rpc.example/[path]"],
-      ["frag.example#k", "frag.example/[path]"],
-      ["node.example:8545", "node.example:8545"],
+      "node.example:8545/k",
+      "10.0.0.1/key",
+      "10.0.0.1:8545/key",
+      "rpc.example?apikey=1",
+      "frag.example#k",
+      "x:node.example/k",
     ];
     const summary = summarizeBlocks(
       MAINNET,
       ["titan"],
-      tags.map(([tag]) => ({ miner: OTHER, extraData: hex(tag) }))
+      [
+        ...tags.map((tag) => ({ miner: OTHER, extraData: hex(tag) })),
+        { miner: OTHER, extraData: hex("(node.example:8545)") },
+      ]
     );
-    expect(summary.topUnattributed.map((entry) => entry.tag).sort()).toEqual(
-      tags.map(([, stored]) => stored).sort()
-    );
+    expect(summary.topUnattributed).toEqual([
+      { tag: "[host]/[path]", count: 5 },
+      { tag: "([host])", count: 1 },
+      { tag: "x:[host]/[path]", count: 1 },
+    ]);
   });
 
-  it("stores the path after localhost, a dotless host with a port, [IPv6] or a punycode TLD as [path]", () => {
+  it("stores localhost, a dotless host with a port, [IPv6] or a punycode TLD as [host]", () => {
     const tags = [
-      ["localhost/k", "localhost/[path]"],
-      ["localhost:8545/k", "localhost:8545/[path]"],
-      ["rpc-node:8545/x", "rpc-node:8545/[path]"],
-      ["[::1]:8545/x", "[::1]:8545/[path]"],
-      ["a.xn--p1ai/k", "a.xn--p1ai/[path]"],
+      ["localhost/k", "[host]/[path]"],
+      ["localhost:8545", "[host]"],
+      ["rpc-node:8545/x", "[host]/[path]"],
+      ["[::1]:8545/x", "[host]/[path]"],
+      ["a.xn--p1ai", "[host]"],
       ["rpc-node/x", "rpc-node/x"],
     ];
     const summary = summarizeBlocks(
@@ -325,12 +331,14 @@ describe("summarizeBlocks", () => {
       ["titan"],
       tags.map(([tag]) => ({ miner: OTHER, extraData: hex(tag) }))
     );
-    expect(summary.topUnattributed.map((entry) => entry.tag).sort()).toEqual(
-      tags.map(([, stored]) => stored).sort()
-    );
+    expect(summary.topUnattributed).toEqual([
+      { tag: "[host]/[path]", count: 3 },
+      { tag: "[host]", count: 2 },
+      { tag: "rpc-node/x", count: 1 },
+    ]);
   });
 
-  it("keeps bare host names as written", () => {
+  it("drops bare host names too (proposer text), keeping version numbers", () => {
     const tags = [
       "bobthebuilder.xyz",
       "bombora.build",
@@ -342,9 +350,117 @@ describe("summarizeBlocks", () => {
       ["titan"],
       tags.map((tag) => ({ miner: OTHER, extraData: hex(tag) }))
     );
-    expect(summary.topUnattributed.map((entry) => entry.tag).sort()).toEqual(
-      [...tags].sort()
-    );
+    expect(summary.topUnattributed).toEqual([
+      { tag: "[host]", count: 3 },
+      { tag: "geth go1.24.1", count: 1 },
+    ]);
+  });
+
+  it("scrubs hosts in linear time on 200,000 characters", () => {
+    const inputs = [
+      `${"a.".repeat(100_000)}/x`,
+      `${"a".repeat(200_000)}.com/x`,
+      `${"1.".repeat(100_000)}/x`,
+      `${"[::".repeat(66_000)}]/x`,
+      `${"a:1".repeat(66_000)}/x`,
+      `${"a/".repeat(100_000)}`,
+      `${"a.b ".repeat(50_000)}`,
+      `${"x:".repeat(100_000)}a.com/x`,
+      // Many separators, each after a long run of host characters with colons.
+      `${"a:".repeat(130)}b/`.repeat(760),
+      `${"a.b:1:".repeat(45)}c/`.repeat(740),
+      `${"a".repeat(269)}?`.repeat(740),
+    ];
+    for (const input of inputs) {
+      for (const drop of [true, false]) {
+        const started = performance.now();
+        scrubHosts(input, drop);
+        expect(performance.now() - started).toBeLessThan(200);
+      }
+    }
+  });
+
+  it("scrubs a host after an earlier separator or after several colons", () => {
+    const cases: [string, string, string][] = [
+      [
+        "via proxy/rpc.example.com/SECRETKEY",
+        "via proxy/rpc.example.com/[path]",
+        "via proxy/[host]/[path]",
+      ],
+      [
+        "x:y:rpc.example.com/SECRETKEY",
+        "x:y:rpc.example.com/[path]",
+        "x:y:[host]/[path]",
+      ],
+      [
+        "x:rpc.example.com:8545/SECRETKEY",
+        "x:rpc.example.com:8545/[path]",
+        "x:[host]/[path]",
+      ],
+      [
+        "a/b?c#10.0.0.1:8545/SECRETKEY",
+        "a/b?c#10.0.0.1:8545/[path]",
+        "a/b?c#[host]/[path]",
+      ],
+      ["via/rpc.example.com", "via/rpc.example.com", "via/[host]"],
+      ["(via/rpc.example.com)", "(via/rpc.example.com)", "(via/[host])"],
+      ["a/b/c", "a/b/c", "a/b/c"],
+      ["x:8545/k", "x:8545/[path]", "[host]/[path]"],
+    ];
+    for (const [input, kept, dropped] of cases) {
+      expect(scrubHosts(input, false), input).toBe(kept);
+      expect(scrubHosts(input, true), input).toBe(dropped);
+    }
+  });
+
+  it("never leaves a secret after a host, whatever comes before it (oracle)", () => {
+    const prefixes = [
+      "",
+      "via ",
+      "proxy/",
+      "a/b?c#",
+      "x:",
+      "x:y:",
+      "(",
+      "p:q/r:",
+    ];
+    const hosts = ["rpc.example.com", "10.0.0.1:8545", "[::1]", "n-1:80"];
+    for (const prefix of prefixes) {
+      for (const host of hosts) {
+        for (const sep of ["/", "?", "#"]) {
+          const input = `${prefix}${host}${sep}SECRETKEY`;
+          for (const drop of [false, true]) {
+            const out = scrubHosts(input, drop);
+            expect(out, `${input} ${drop}`).not.toContain("SECRETKEY");
+            expect(out.endsWith("/[path]"), input).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  it("scrubs a host the same way wherever it sits in the text (oracle)", () => {
+    const hosts = [
+      "a.example",
+      "10.0.0.1:8545",
+      "[::1]",
+      "localhost",
+      "n-1:80",
+    ];
+    for (const host of hosts) {
+      for (const [before, after] of [
+        ["", ""],
+        ["v1 ", " tail"],
+        ["(", ")"],
+      ]) {
+        expect(scrubHosts(`${before}${host}/secret${after}`, false)).toBe(
+          `${before}${host}/[path]${after.startsWith(" ") ? after : ""}`
+        );
+        expect(scrubHosts(`${before}${host}${after}`, true)).toBe(
+          `${before}[host]${after}`
+        );
+      }
+    }
   });
 
   it("keeps the 10 commonest unknown tags, ties by name", () => {

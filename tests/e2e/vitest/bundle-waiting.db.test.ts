@@ -44,6 +44,42 @@ vi.mock("@/lib/web3/verify-receipt", async (importOriginal) => ({
 }));
 
 // The executions list route reads Postgres; only its auth and access checks are stubbed.
+// Runs after the reconciler read a run and before it settles it: a late landing's gas added meanwhile.
+const lateGas = vi.hoisted(() => ({
+  add: undefined as ((executionId: string) => Promise<void>) | undefined,
+}));
+vi.mock("@/lib/workflow/executor/success-log-facts", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("@/lib/workflow/executor/success-log-facts")
+    >();
+  return {
+    ...actual,
+    loadSuccessLogFacts: async (
+      ...args: Parameters<typeof actual.loadSuccessLogFacts>
+    ) => {
+      const facts = await actual.loadSuccessLogFacts(...args);
+      await lateGas.add?.(args[0]);
+      return facts;
+    },
+  };
+});
+
+// Every pay-as-you-go refund that took effect (its operator warning), by execution id.
+const paygRefunds = vi.hoisted(() => ({ done: [] as string[] }));
+vi.mock("@/lib/logging", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/logging")>();
+  return {
+    ...actual,
+    logSystemWarn: (...args: Parameters<typeof actual.logSystemWarn>) => {
+      if (args[1].startsWith("[PAYG]") && args[3]?.execution_id) {
+        paygRefunds.done.push(args[3].execution_id);
+      }
+      actual.logSystemWarn(...args);
+    },
+  };
+});
+
 vi.mock("@/lib/middleware/auth-helpers", () => ({
   getDualAuthContext: async () => ({
     userId: USER_ID,
@@ -493,6 +529,584 @@ describe.skipIf(SKIP)("runs that waited for Not before", () => {
       });
     }
     expect(rows.filter((row) => row.sql)).toHaveLength(1);
+  });
+
+  it("a step paused by an operator ends the run Skipped with the paused reason and code, neutral, and not billed", async () => {
+    const run = await newRun();
+    await logStep(run, "write-1", {
+      success: true,
+      route: "waiting",
+      included: false,
+      paused: true,
+    });
+    await logStep(
+      run,
+      "http-1",
+      { success: true, status: 200 },
+      "HTTP Request"
+    );
+    const row = await finalize(run);
+    expect(row.status).toBe("skipped");
+    expect(row.error).toBe(keys.RUN_OUTCOME_REASON.paused);
+    expect(row.errorCode).toBe("bundle-paused");
+    expect(row.errorCategory).toBeNull();
+    expect(row.errorType).toBeNull();
+    // KeeperHub's pause: the run sent no transaction and paid no gas, so it is free.
+    expect(row.billable).toBe(false);
+    expect(keys.skipReasonOf(row)).toBe(keys.SKIP_REASON.bundlePaused);
+  });
+
+  const PAUSED_OUTPUT = {
+    success: true,
+    route: "waiting",
+    included: false,
+    paused: true,
+  };
+
+  const UNREAD_OUTPUT = {
+    success: true,
+    route: "waiting",
+    included: false,
+    switchUnread: true,
+  };
+
+  it("a step that could not read the bundle switch ends the run Skipped with its own code, neutral, and billed", async () => {
+    const run = await newRun();
+    await logStep(run, "write-1", UNREAD_OUTPUT);
+    const row = await finalize(run);
+    expect(row.status).toBe("skipped");
+    expect(row.error).toBe(keys.RUN_OUTCOME_REASON.switchUnread);
+    expect(row.errorCode).toBe("bundle-switch-unread");
+    expect(row.errorCategory).toBeNull();
+    expect(row.billable).toBe(true);
+    expect(keys.skipReasonOf(row)).toBe(keys.SKIP_REASON.bundleSwitchUnread);
+    // With an operator-paused step beside it, still billed: the unread code wins.
+    const mixed = await newRun();
+    await logStep(mixed, "write-1", PAUSED_OUTPUT);
+    await logStep(mixed, "write-2", UNREAD_OUTPUT);
+    const mixedRow = await finalize(mixed);
+    expect(mixedRow.errorCode).toBe("bundle-switch-unread");
+    expect(mixedRow.billable).toBe(true);
+    // The reconciler settles it the same way.
+    const reconciled = await newRun({
+      status: "unconfirmed",
+      startedAt: new Date(Date.now() - 60 * 60 * 1000),
+    });
+    await logStep(reconciled, "write-1", UNREAD_OUTPUT);
+    const { reconcileUnconfirmedExecutions } = await import(
+      "@/lib/execute/reconcile-executions"
+    );
+    await reconcileUnconfirmedExecutions(new Date(), 500, 30_000);
+    expect(await rowOf(reconciled)).toMatchObject({
+      status: "skipped",
+      errorCode: "bundle-switch-unread",
+      billable: true,
+    });
+  });
+
+  it("a paused run whose other step sent a transaction stays billable; a waiting run stays billable", async () => {
+    const sent = await newRun();
+    await logStep(sent, "write-1", PAUSED_OUTPUT);
+    await logStep(sent, "write-2", {
+      success: true,
+      route: "public",
+      transactionHash: HASH,
+      chainId: 1,
+      gasUsed: "50000",
+    });
+    const sentRow = await finalize(sent);
+    expect(sentRow.status).toBe("skipped");
+    expect(sentRow.errorCode).toBe("bundle-paused");
+    expect(sentRow.billable).toBe(true);
+    // A sent transaction whose gas is not known yet still counts as work.
+    const noGas = await newRun();
+    await logStep(noGas, "write-1", PAUSED_OUTPUT);
+    await logStep(noGas, "write-2", {
+      success: true,
+      route: "public",
+      transactionHash: HASH,
+      chainId: 1,
+    });
+    const noGasRow = await finalize(noGas);
+    expect(noGasRow.errorCode).toBe("bundle-paused");
+    expect(noGasRow.billable).toBe(true);
+    const waitingRun = await newRun();
+    await logStep(waitingRun, "write-1", WAITING_OUTPUT);
+    expect((await finalize(waitingRun)).billable).toBe(true);
+  });
+
+  it("a paused run that paid gas stays billable, even with no hash listed; the trigger's gas is not the run's", async () => {
+    const paid = await newRun();
+    await logStep(paid, "write-1", PAUSED_OUTPUT);
+    await logStep(
+      paid,
+      "other-1",
+      { success: true, gasUsed: "21000" },
+      "web3/transfer-funds"
+    );
+    const paidRow = await finalize(paid);
+    expect(paidRow.errorCode).toBe("bundle-paused");
+    expect(paidRow.transactionHashes).toEqual([]);
+    expect(paidRow.billable).toBe(true);
+    // The gas of the transaction that fired an on-chain trigger was not sent by this run.
+    const triggered = await newRun();
+    await logStep(triggered, "write-1", PAUSED_OUTPUT);
+    await logStep(triggered, "trigger", { triggerGasUsed: "21000" }, "trigger");
+    expect((await finalize(triggered)).billable).toBe(false);
+  });
+
+  it("the reconciler settles an unconfirmed paused run free, unless it paid gas", async () => {
+    const started = new Date(Date.now() - 60 * 60 * 1000);
+    const free = await newRun({ status: "unconfirmed", startedAt: started });
+    await logStep(free, "write-1", PAUSED_OUTPUT);
+    const paid = await newRun({
+      status: "unconfirmed",
+      startedAt: started,
+      gasUsedWei: "21000",
+    });
+    await logStep(paid, "write-1", PAUSED_OUTPUT);
+    const { reconcileUnconfirmedExecutions } = await import(
+      "@/lib/execute/reconcile-executions"
+    );
+    await reconcileUnconfirmedExecutions(new Date(), 500, 30_000);
+    expect(await rowOf(free)).toMatchObject({
+      status: "skipped",
+      errorCode: "bundle-paused",
+      billable: false,
+    });
+    expect(await rowOf(paid)).toMatchObject({
+      status: "skipped",
+      errorCode: "bundle-paused",
+      billable: true,
+    });
+  });
+
+  it("the reconciler does not free a paused run whose gas was added after it read the run; the next pass bills it", async () => {
+    const run = await newRun({
+      status: "unconfirmed",
+      startedAt: new Date(Date.now() - 60 * 60 * 1000),
+    });
+    await logStep(run, "write-1", PAUSED_OUTPUT);
+    lateGas.add = async (executionId) => {
+      if (executionId === run) {
+        await db
+          .update(schema.workflowExecutions)
+          .set({ gasUsedWei: "21000" })
+          .where(eq(schema.workflowExecutions.id, run));
+      }
+    };
+    const { reconcileUnconfirmedExecutions } = await import(
+      "@/lib/execute/reconcile-executions"
+    );
+    try {
+      await reconcileUnconfirmedExecutions(new Date(), 500, 30_000);
+      expect(await rowOf(run)).toMatchObject({
+        status: "unconfirmed",
+        billable: true,
+      });
+    } finally {
+      lateGas.add = undefined;
+    }
+    await reconcileUnconfirmedExecutions(new Date(), 500, 30_000);
+    expect(await rowOf(run)).toMatchObject({
+      status: "skipped",
+      errorCode: "bundle-paused",
+      billable: true,
+    });
+  });
+
+  it("a run healed from a spurious error after its paused step's late commit is free too", async () => {
+    const run = await newRun({
+      status: "error",
+      error: "Step did not record completion",
+      completedAt: new Date(),
+    });
+    const [log] = await db
+      .insert(schema.workflowExecutionLogs)
+      .values({
+        executionId: run,
+        nodeId: "write-1",
+        nodeName: "write-1",
+        nodeType: "web3/write-contract",
+        status: "running",
+      })
+      .returning({ id: schema.workflowExecutionLogs.id });
+    await logging.logStepCompleteDb({
+      logId: log.id,
+      executionId: run,
+      startTime: Date.now() - 1000,
+      status: "success",
+      output: PAUSED_OUTPUT,
+      outputRaw: PAUSED_OUTPUT,
+    });
+    expect(await rowOf(run)).toMatchObject({
+      status: "skipped",
+      errorCode: "bundle-paused",
+      billable: false,
+    });
+  });
+
+  describe("pay-as-you-go charges of paused runs", () => {
+    const PAYG_PRICE = "10000";
+
+    async function paygCharge(executionId: string): Promise<void> {
+      await db.insert(schema.paygPayments).values({
+        organizationId: ORG_ID,
+        executionId,
+        amountRaw: PAYG_PRICE,
+        txHash: `0x${"9a".repeat(32)}`,
+        chainId: 8453,
+        payerAddress: `0x${"0a".repeat(20)}`,
+        treasuryAddress: `0x${"0b".repeat(20)}`,
+        status: "settled",
+      });
+    }
+
+    async function paymentOf(executionId: string) {
+      const [row] = await db
+        .select()
+        .from(schema.paygPayments)
+        .where(eq(schema.paygPayments.executionId, executionId));
+      return row;
+    }
+
+    async function setRunRow(
+      executionId: string,
+      values: Partial<typeof schema.workflowExecutions.$inferInsert>
+    ): Promise<void> {
+      await db
+        .update(schema.workflowExecutions)
+        .set(values)
+        .where(eq(schema.workflowExecutions.id, executionId));
+    }
+
+    async function reconcile(): Promise<void> {
+      const { reconcileUnconfirmedExecutions } = await import(
+        "@/lib/execute/reconcile-executions"
+      );
+      await reconcileUnconfirmedExecutions(new Date(), 500, 30_000);
+    }
+
+    // The self-heal of a run finalized to a spurious error, as a late step commit runs it.
+    async function selfHeal(executionId: string): Promise<void> {
+      const [log] = await db
+        .insert(schema.workflowExecutionLogs)
+        .values({
+          executionId,
+          nodeId: "write-1",
+          nodeName: "write-1",
+          nodeType: "web3/write-contract",
+          status: "running",
+        })
+        .returning({ id: schema.workflowExecutionLogs.id });
+      await logging.logStepCompleteDb({
+        logId: log.id,
+        executionId,
+        startTime: Date.now() - 1000,
+        status: "success",
+        output: PAUSED_OUTPUT,
+        outputRaw: PAUSED_OUTPUT,
+      });
+    }
+
+    it("a free paused run gets its charge back once, though finalize, the self-heal and the reconciler each free it", async () => {
+      const { getPaygSpentRaw, getPaygUsage } = await import(
+        "@/lib/billing/payg/payments"
+      );
+      const since = new Date(Date.now() - 60 * 60 * 1000);
+      const spentBefore = await getPaygSpentRaw(ORG_ID, since);
+      const run = await newRun({ status: "unconfirmed", startedAt: since });
+      await logStep(run, "write-1", PAUSED_OUTPUT);
+      await paygCharge(run);
+      expect(await getPaygSpentRaw(ORG_ID, since)).toBe(
+        spentBefore + BigInt(PAYG_PRICE)
+      );
+
+      await reconcile();
+      expect(await rowOf(run)).toMatchObject({
+        status: "skipped",
+        billable: false,
+      });
+      expect((await paymentOf(run)).status).toBe("refund_due");
+
+      // Each writer again on the same run, each freeing it: no second refund.
+      await setRunRow(run, { status: "running", billable: true });
+      expect((await finalize(run)).billable).toBe(false);
+      await setRunRow(run, {
+        status: "error",
+        error: "Step did not record completion",
+        billable: true,
+      });
+      await selfHeal(run);
+      expect(await rowOf(run)).toMatchObject({
+        status: "skipped",
+        billable: false,
+      });
+      await setRunRow(run, { status: "unconfirmed", billable: true });
+      await reconcile();
+      expect((await rowOf(run)).billable).toBe(false);
+
+      expect(paygRefunds.done.filter((id) => id === run)).toEqual([run]);
+      expect((await paymentOf(run)).status).toBe("refund_due");
+      // Caps and usage readers no longer count it.
+      expect(await getPaygSpentRaw(ORG_ID, since)).toBe(spentBefore);
+      expect(
+        await getPaygSpentRaw(ORG_ID, since, undefined, {
+          includePending: true,
+        })
+      ).toBe(spentBefore);
+      expect((await getPaygUsage(ORG_ID, since)).spentRaw).toBe(spentBefore);
+    });
+
+    // Fails the refund of one run's charge in the database, as a broken statement would.
+    async function failRefundsOf(executionId: string | null): Promise<void> {
+      const client = postgres(DATABASE_URL, { max: 1 });
+      try {
+        await client.unsafe(
+          "DROP TRIGGER IF EXISTS bwt_fail_refund ON payg_payments"
+        );
+        if (!executionId) {
+          await client.unsafe("DROP FUNCTION IF EXISTS bwt_fail_refund()");
+        }
+        if (executionId) {
+          await client.unsafe(`CREATE OR REPLACE FUNCTION bwt_fail_refund() RETURNS trigger AS $$
+            BEGIN
+              IF NEW.status = 'refund_due' AND NEW.execution_id = '${executionId}' THEN
+                RAISE EXCEPTION 'refund failed on purpose';
+              END IF;
+              RETURN NEW;
+            END $$ LANGUAGE plpgsql`);
+          await client.unsafe(
+            "CREATE TRIGGER bwt_fail_refund BEFORE UPDATE ON payg_payments FOR EACH ROW EXECUTE FUNCTION bwt_fail_refund()"
+          );
+        }
+      } finally {
+        await client.end();
+      }
+    }
+
+    it("a refund that fails still lets the run end; the reconciler's sweep then owes the charge once", async () => {
+      const finalized = await newRun();
+      await logStep(finalized, "write-1", PAUSED_OUTPUT);
+      await paygCharge(finalized);
+      const reconciled = await newRun({
+        status: "unconfirmed",
+        startedAt: new Date(Date.now() - 60 * 60 * 1000),
+      });
+      await logStep(reconciled, "write-1", PAUSED_OUTPUT);
+      await paygCharge(reconciled);
+      const healed = await newRun({
+        status: "error",
+        error: "Step did not record completion",
+        completedAt: new Date(),
+      });
+      await paygCharge(healed);
+      try {
+        await failRefundsOf(finalized);
+        expect((await finalize(finalized)).billable).toBe(false);
+        await failRefundsOf(reconciled);
+        await reconcile();
+        await failRefundsOf(healed);
+        await selfHeal(healed);
+        // The billing flip went back alone: each run still ended free.
+        expect(await rowOf(finalized)).toMatchObject({
+          status: "skipped",
+          billable: false,
+        });
+        expect(await rowOf(reconciled)).toMatchObject({
+          status: "skipped",
+          billable: false,
+        });
+        expect(await rowOf(healed)).toMatchObject({
+          status: "skipped",
+          billable: false,
+        });
+        for (const run of [finalized, reconciled, healed]) {
+          expect((await paymentOf(run)).status).toBe("settled");
+          expect(paygRefunds.done).not.toContain(run);
+        }
+      } finally {
+        await failRefundsOf(null);
+      }
+      const { sweepOwedChargesOfFreeRuns } = await import(
+        "@/lib/billing/payg/refund"
+      );
+      await sweepOwedChargesOfFreeRuns();
+      await sweepOwedChargesOfFreeRuns();
+      for (const run of [finalized, reconciled, healed]) {
+        expect((await paymentOf(run)).status).toBe("refund_due");
+        expect(paygRefunds.done.filter((id) => id === run)).toEqual([run]);
+      }
+    });
+
+    it("a finalized free paused run gets its charge back", async () => {
+      const run = await newRun();
+      await logStep(run, "write-1", PAUSED_OUTPUT);
+      await paygCharge(run);
+      expect((await finalize(run)).billable).toBe(false);
+      expect((await paymentOf(run)).status).toBe("refund_due");
+      expect(paygRefunds.done).toContain(run);
+    });
+
+    it("a paused run freed by the self-heal after a spurious error gets its charge back", async () => {
+      const run = await newRun({
+        status: "error",
+        error: "Step did not record completion",
+        completedAt: new Date(),
+      });
+      await paygCharge(run);
+      await selfHeal(run);
+      expect(await rowOf(run)).toMatchObject({
+        status: "skipped",
+        billable: false,
+      });
+      expect((await paymentOf(run)).status).toBe("refund_due");
+      expect(paygRefunds.done).toContain(run);
+    });
+
+    it("a paused run that stays billable keeps its charge, whichever writer settles it", async () => {
+      const paid = await newRun();
+      await logStep(paid, "write-1", PAUSED_OUTPUT);
+      await logStep(
+        paid,
+        "other-1",
+        { success: true, gasUsed: "21000" },
+        "web3/transfer-funds"
+      );
+      await paygCharge(paid);
+      expect((await finalize(paid)).billable).toBe(true);
+      const reconciled = await newRun({
+        status: "unconfirmed",
+        startedAt: new Date(Date.now() - 60 * 60 * 1000),
+        gasUsedWei: "21000",
+      });
+      await logStep(reconciled, "write-1", PAUSED_OUTPUT);
+      await paygCharge(reconciled);
+      await reconcile();
+      expect(await rowOf(reconciled)).toMatchObject({
+        status: "skipped",
+        billable: true,
+      });
+      for (const run of [paid, reconciled]) {
+        expect((await paymentOf(run)).status).toBe("settled");
+        expect(paygRefunds.done).not.toContain(run);
+      }
+    });
+
+    it("a run that could not read the bundle switch keeps its charge: no credit", async () => {
+      const run = await newRun();
+      await logStep(run, "write-1", UNREAD_OUTPUT);
+      await paygCharge(run);
+      expect((await finalize(run)).billable).toBe(true);
+      expect((await paymentOf(run)).status).toBe("settled");
+      expect(paygRefunds.done).not.toContain(run);
+    });
+
+    it("a free paused run with no charge, and other runs' charges, are left alone", async () => {
+      const other = await newRun({ status: "success" });
+      await paygCharge(other);
+      const run = await newRun();
+      await logStep(run, "write-1", PAUSED_OUTPUT);
+      expect((await finalize(run)).billable).toBe(false);
+      expect(await paymentOf(run)).toBeUndefined();
+      expect(paygRefunds.done).not.toContain(run);
+      expect((await paymentOf(other)).status).toBe("settled");
+    });
+  });
+
+  it("a free paused run does not count toward the plan's monthly executions", async () => {
+    const { countMonthlyExecutions } = await import(
+      "@/lib/billing/execution-limit-core"
+    );
+    const before = await countMonthlyExecutions(db as never, ORG_ID);
+    const paused = await newRun();
+    await logStep(paused, "write-1", PAUSED_OUTPUT);
+    await finalize(paused);
+    const waitingRun = await newRun();
+    await logStep(waitingRun, "write-1", WAITING_OUTPUT);
+    await finalize(waitingRun);
+    expect(await countMonthlyExecutions(db as never, ORG_ID)).toBe(before + 1);
+  });
+
+  it("the SQL paused signal agrees with signalsOfStep", async () => {
+    const { runOutcomeSignalSql } = await import(
+      "@/lib/workflow/executor/run-outcome"
+    );
+    const outputs = [
+      { route: "waiting", paused: true },
+      { route: "waiting", paused: "true" },
+      { route: "waiting" },
+      { route: "bundle", paused: true },
+    ];
+    const run = await newRun();
+    for (const [index, output] of outputs.entries()) {
+      await logStep(run, `s${index}`, output);
+    }
+    await logStep(run, "http", outputs[0], "HTTP Request");
+    const rows = await db
+      .select({
+        nodeType: schema.workflowExecutionLogs.nodeType,
+        outputRaw: schema.workflowExecutionLogs.outputRaw,
+        sql: runOutcomeSignalSql(schema.workflowExecutionLogs).paused.mapWith(
+          Boolean
+        ),
+      })
+      .from(schema.workflowExecutionLogs)
+      .where(eq(schema.workflowExecutionLogs.executionId, run));
+    expect(rows).toHaveLength(outputs.length + 1);
+    for (const row of rows) {
+      const ts = keys.signalsOfStep(row.nodeType, row.outputRaw);
+      expect({ output: row.outputRaw, paused: row.sql }).toEqual({
+        output: row.outputRaw,
+        paused: ts.paused === true,
+      });
+    }
+    expect(rows.filter((row) => row.sql)).toHaveLength(1);
+  });
+
+  it("the SQL switchUnread signal agrees with signalsOfStep", async () => {
+    const { runOutcomeSignalSql } = await import(
+      "@/lib/workflow/executor/run-outcome"
+    );
+    const outputs = [
+      { route: "waiting", switchUnread: true },
+      { route: "waiting", switchUnread: "true" },
+      { route: "waiting", paused: true },
+      { route: "bundle", switchUnread: true },
+    ];
+    const run = await newRun();
+    for (const [index, output] of outputs.entries()) {
+      await logStep(run, `s${index}`, output);
+    }
+    await logStep(run, "http", outputs[0], "HTTP Request");
+    const rows = await db
+      .select({
+        nodeType: schema.workflowExecutionLogs.nodeType,
+        outputRaw: schema.workflowExecutionLogs.outputRaw,
+        sql: runOutcomeSignalSql(
+          schema.workflowExecutionLogs
+        ).switchUnread.mapWith(Boolean),
+      })
+      .from(schema.workflowExecutionLogs)
+      .where(eq(schema.workflowExecutionLogs.executionId, run));
+    expect(rows).toHaveLength(outputs.length + 1);
+    for (const row of rows) {
+      const ts = keys.signalsOfStep(row.nodeType, row.outputRaw);
+      expect({ output: row.outputRaw, unread: row.sql }).toEqual({
+        output: row.outputRaw,
+        unread: ts.switchUnread === true,
+      });
+    }
+    expect(rows.filter((row) => row.sql)).toHaveLength(1);
+    // Finalize's aggregate over every pod's logs carries it too.
+    const { loadFinishLogFacts } = await import(
+      "@/lib/workflow/executor/success-log-facts"
+    );
+    expect((await loadFinishLogFacts(run)).signals).toMatchObject({
+      waiting: true,
+      paused: true,
+      switchUnread: true,
+    });
   });
 
   it("a bundle that missed beside a waiting step ends Not landed, billed", async () => {

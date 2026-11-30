@@ -512,6 +512,18 @@ describe("/api/chains route", () => {
       );
     });
 
+    it("leaves out a share counted by a copyable tag alone (no fee recipient)", async () => {
+      const measured = new Date(Date.now() - DAY);
+      mockQueryResult = [
+        mainnet(measured, { titan: 0.4, btcs: 0.2, unknown: 0.1 }),
+      ];
+      const data = await (await GET(createRequest("/api/chains"))).json();
+      expect(data[0].bundleBuilderShares).toEqual({
+        measuredAt: measured.toISOString(),
+        shares: { titan: 0.4 },
+      });
+    });
+
     it("is null when never measured or measured over 30 days ago", async () => {
       mockQueryResult = [
         mainnet(null, null),

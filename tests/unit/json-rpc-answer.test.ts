@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   classifyRpcError,
+  isRateLimited,
   parseJsonRpcAnswer,
 } from "@/lib/web3/json-rpc-answer";
 
@@ -91,5 +92,43 @@ describe("classifyRpcError", () => {
     [{}],
   ])("reads %j as refused", (error) => {
     expect(classifyRpcError(error)).toBe("refused");
+  });
+});
+
+describe("rate limits", () => {
+  it.each([
+    [429, undefined],
+    [200, { code: -32_005, message: "limit exceeded" }],
+    [200, { code: "-32005", message: "" }],
+    [200, { code: 429, message: "slow down" }],
+    [400, { message: "rate limit reached" }],
+    [200, { message: "Rate-limited: try again" }],
+    [200, { message: "Too Many Requests" }],
+    [200, { message: "project ID request rate exceeded" }],
+    [200, { message: "request throttled" }],
+  ] as const)(
+    "reads HTTP %i with %o as a rate limit, which classifyRpcError keeps refused (normal sends)",
+    (status, error) => {
+      expect(isRateLimited(status, error)).toBe(true);
+      if (error) {
+        expect(classifyRpcError(error)).toBe("refused");
+      }
+    }
+  );
+
+  it.each([
+    { message: "exceeds block gas limit" },
+    { message: "nonce too low" },
+    { message: "insufficient funds for gas * price + value" },
+    { code: -32_000, message: "max fee per gas less than block base fee" },
+    { message: "unlimited" },
+  ])("keeps %o a refusal, not a rate limit", (error) => {
+    expect(isRateLimited(200, error)).toBe(false);
+    expect(classifyRpcError(error)).toBe("refused");
+  });
+
+  it("reads neither a 4xx other than 429 nor a missing error as one", () => {
+    expect(isRateLimited(400)).toBe(false);
+    expect(isRateLimited(undefined)).toBe(false);
   });
 });

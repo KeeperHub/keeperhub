@@ -23,7 +23,8 @@ vi.mock("@/lib/web3/bundles/builders", async (importOriginal) => ({
   ],
 }));
 vi.mock("@/lib/web3/bundles/searcher-key", () => ({
-  getSearcherWallet: () => new ethers.Wallet(`0x${"5".repeat(64)}`),
+  getOrgSearcherWallet: () => new ethers.Wallet(`0x${"5".repeat(64)}`),
+  SearcherKeyError: class extends Error {},
 }));
 // The core is replaced by the bundle step's own route and record: the real
 // write-contract.ts keys the reservation, the real write-contract-bundle.ts

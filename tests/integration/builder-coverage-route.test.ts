@@ -1,5 +1,5 @@
-// Contract test for GET /api/cron/builder-coverage: the scheduler only, 200 with each chain's
-// status (a failed run alerts on its own), 500 only when the run itself throws.
+// Contract test for GET /api/cron/builder-coverage: the scheduler only, each chain's status
+// (502 when a chain's run failed, so the CronJob retries), 500 when the run itself throws.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { InternalServiceAuthResult } from "@/lib/internal-service-auth";
@@ -54,15 +54,24 @@ describe("/api/cron/builder-coverage", () => {
     expect(authenticateInternalService).toHaveBeenCalledWith(request);
   });
 
-  it("answers 200 with each chain's status, failed runs included", async () => {
+  it("answers 502 with each chain's status when a chain's run failed, so the job retries", async () => {
     const response = await GET(new Request(URL));
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(502);
     expect(await response.json()).toEqual({
       chains: [
         { chainId: 1, status: "failed" },
         { chainId: 11_155_111, status: "skipped" },
       ],
     });
+  });
+
+  it("answers 200 when every chain ran ok or was skipped", async () => {
+    mockRun.mockResolvedValue([
+      { chainId: 1, status: "ok" },
+      { chainId: 11_155_111, status: "skipped" },
+    ]);
+    const response = await GET(new Request(URL));
+    expect(response.status).toBe(200);
   });
 
   it.each(["executor", "events", "mcp", "hub"] as const)(

@@ -69,6 +69,8 @@ beforeEach(() => {
   ];
   rows.queries = 0;
   vi.unstubAllEnvs();
+  // Bundles are offered only with a usable searcher key.
+  vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", `0x${"33".repeat(32)}`);
 });
 
 // The old two-argument shape: nodes, then the saved nodes.
@@ -709,6 +711,16 @@ describe("Send as Bundle at save", () => {
     expect((await check([bundle()])).issues).toHaveLength(1);
   });
 
+  it("refuses a new bundle step in the rollout while the searcher key is unusable", async () => {
+    enable();
+    for (const key of ["", "0xnot-a-key"]) {
+      vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", key);
+      const result = await check([bundle()]);
+      expect(result.issues).toHaveLength(1);
+      expect(result.issues[0].message).toContain("not turned on");
+    }
+  });
+
   it("keeps a step saved as a bundle saving after the rollout is turned off", async () => {
     vi.stubEnv("BUNDLE_SEND_ROLLOUT", "off");
     const saved = bundle({ bundleBlocks: "3" });
@@ -819,7 +831,7 @@ describe("Send as Bundle at save", () => {
     ],
     [{ notBefore: 123 }, "notBefore", "Not before (notBefore)"],
     [
-      { notBefore: 1_796_126_400, bundleBlocks: 4 },
+      { notBefore: 1_796_126_400, bundleBlocks: 4, sendAheadBlocks: 2 },
       "sendAheadBlocks",
       "Send ahead (2) + Target blocks (4) is 6. Together they can be at most 5, so lower one of them",
     ],
@@ -1182,14 +1194,23 @@ describe("Send as Bundle at save", () => {
     );
   });
 
-  it("cuts a long unknown builder name short in the message", async () => {
+  it("quotes an unknown builder name of the longest allowed length in full", async () => {
     enable();
-    const long = "x".repeat(500);
+    const long = "x".repeat(32);
     const result = await check([bundle({ bundleBuilders: [long] })]);
-    expect(result.issues[0].message).not.toContain(long);
-    expect(result.issues[0].message).toContain(`"${"x".repeat(39)}...`);
-    // `received` echoes only the unknown names, cut short too.
-    expect(result.issues[0].received).toEqual([`${"x".repeat(40)}...`]);
+    expect(result.issues[0].message).toContain(`"${long}"`);
+    // `received` echoes only the unknown names.
+    expect(result.issues[0].received).toEqual([long]);
+  });
+
+  it("refuses a builder name over 32 characters as malformed, without echoing it", async () => {
+    enable();
+    const long = "x".repeat(33);
+    const result = await check([bundle({ bundleBuilders: [long] })]);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0].message).toBe(
+      "Builders (bundleBuilders) must be a list of up to 16 builder names (lowercase letters, digits and hyphens, starting with a letter or digit, up to 32 characters each), with no templates."
+    );
   });
 
   it("a copy says why the step cannot run, without advice the copier cannot act on", async () => {

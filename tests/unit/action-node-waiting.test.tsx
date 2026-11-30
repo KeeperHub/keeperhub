@@ -119,6 +119,20 @@ describe("the Waiting pill on the canvas node", () => {
     );
   });
 
+  it("shows Bundles paused with its own sentence when an operator paused bundle sends", () => {
+    renderNode("waiting", {
+      success: true,
+      route: "waiting",
+      included: false,
+      paused: true,
+    });
+    const pill = container.querySelector('[data-testid="node-waiting"]');
+    expect(pill?.textContent).toBe("Bundles paused");
+    expect(pill?.getAttribute("title")).toBe(
+      "KeeperHub had paused bundle sends, so this step sent no transaction and paid no gas. Runs send again once KeeperHub turns bundle sends back on."
+    );
+  });
+
   it("keeps the other outcome pills", () => {
     renderNode("not-included");
     expect(

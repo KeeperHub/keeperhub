@@ -40,6 +40,60 @@ const h = vi.hoisted(() => ({
   realCapCheck: false,
   realSend: undefined as ((...args: unknown[]) => unknown) | undefined,
   signs: 0,
+  // When the nonce session took the lock; a signer init that never ends.
+  sessionStartedAt: undefined as Date | undefined,
+  signerHangs: false,
+  // What getRpcProvider was asked for (the platform's endpoints for verdicts).
+  platformAsks: [] as unknown[],
+  // Operator switches turned off, and the organization's bundle sends this hour.
+  switchesOff: new Set<string>(),
+  // Switches that count as off only because no read of them has worked yet.
+  switchesUnread: new Set<string>(),
+  // An operator pauses bundle sends while the step waits for the wallet.
+  pauseInSession: false,
+  // The hour's bundle sends the session reads once it holds the wallet.
+  sentInSession: undefined as number | undefined,
+  sentThisHour: 0 as number | Error,
+  sentEstimated: false,
+  sends: [] as [number, string][],
+  keyProblems: [] as string[],
+}));
+
+vi.mock("@/lib/platform-switches", () => ({
+  isSwitchedOff: async (name: string) =>
+    h.switchesOff.has(name) || h.switchesUnread.has(name),
+  switchState: async (name: string) => {
+    if (h.switchesUnread.has(name)) {
+      return "unread";
+    }
+    return h.switchesOff.has(name) ? "off" : "on";
+  },
+}));
+vi.mock("@/lib/web3/bundles/org-quota", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/web3/bundles/org-quota")>()),
+  orgBundleSendsInHour: async () => {
+    if (h.sentThisHour instanceof Error) {
+      throw h.sentThisHour;
+    }
+    return { sends: h.sentThisHour, estimated: h.sentEstimated };
+  },
+}));
+vi.mock("@/lib/metrics/bundle-metrics", () => ({
+  recordBundleSend: (chainId: number, outcome: string) => {
+    h.sends.push([chainId, outcome]);
+  },
+  recordSearcherKeyProblem: (reason: string) => {
+    h.keyProblems.push(reason);
+  },
+  recordBuilderAnswer: () => undefined,
+}));
+
+vi.mock("@/lib/rpc/provider-factory", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/rpc/provider-factory")>()),
+  getRpcProvider: async (options: unknown) => {
+    h.platformAsks.push(options);
+    return { platform: true };
+  },
 }));
 
 vi.mock("@/lib/web3/nonce-manager", async (importOriginal) => ({
@@ -118,17 +172,29 @@ vi.mock("@/lib/web3/transaction-manager", () => ({
       throw h.sessionError;
     }
     h.sessions += 1;
-    return await fn({ currentNonce: 1, startedAt: new Date() });
+    if (h.pauseInSession) {
+      h.switchesOff.add("bundle_send");
+    }
+    if (h.sentInSession !== undefined) {
+      h.sentThisHour = h.sentInSession;
+    }
+    return await fn({
+      currentNonce: 1,
+      startedAt: h.sessionStartedAt ?? new Date(),
+    });
   },
 }));
 vi.mock("@/lib/web3/wallet-helpers", () => ({
-  initializeWalletSigner: async () => ({
-    provider: {},
-    signTransaction: async () => {
-      h.signs += 1;
-      return "0x";
-    },
-  }),
+  initializeWalletSigner: async () =>
+    h.signerHangs
+      ? await new Promise<never>(() => undefined)
+      : {
+          provider: {},
+          signTransaction: async () => {
+            h.signs += 1;
+            return "0x";
+          },
+        },
 }));
 vi.mock("@/lib/execute/native-balance", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/execute/native-balance")>()),
@@ -141,25 +207,55 @@ vi.mock("@/lib/web3/chain-adapter", () => ({
   }),
 }));
 
+import { db } from "@/lib/db";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { logSystemError } from "@/lib/logging";
 import {
+  BUNDLE_PRE_RECORD_MS,
   BUNDLE_RUN_MARGIN_MS,
   LONGEST_BUNDLE_HOLD_MS,
 } from "@/lib/web3/bundles/bundle-history";
+import { DeadlinePassedError } from "@/lib/web3/bundles/inclusion";
+import { getOrgSearcherWallet } from "@/lib/web3/bundles/searcher-key";
 import {
   BundleRecordError,
   BundleSigningError,
+  TOO_SLOW_ERROR,
 } from "@/lib/web3/bundles/send-bundle";
-import { NonceLockWaitEndedError } from "@/lib/web3/nonce-manager";
-import { signalsOfStep } from "@/lib/workflow/executor/run-outcome";
+import {
+  NonceLockWaitEndedError,
+  WalletBusyError,
+} from "@/lib/web3/nonce-manager";
+import {
+  mergeSignals,
+  pausedRunIsFree,
+  runOutcomeCode,
+  runOutcomeOf,
+  runOutcomeReason,
+  signalsOfStep,
+} from "@/lib/workflow/executor/run-outcome";
 import {
   bundleReservationEnd,
+  RUN_OUTCOME_REASON,
+  SKIP_REASON,
+  skippedMetricReason,
+  skipReasonOf,
+  waitingStepLabel,
   waitingStepSentence,
+  waitingStepTitle,
 } from "@/lib/workflow/executor/run-outcome-keys";
-import { RUN_DEADLINE_AT_ENV } from "@/lib/workflow/executor/runner-constants";
+import {
+  DEFAULT_IN_APP_RUN_DEADLINE_MS,
+  inAppRunDeadlineMs,
+  RUN_DEADLINE_AT_ENV,
+} from "@/lib/workflow/executor/runner-constants";
+import {
+  bundleOutputFields,
+  sendRouteOutputFields,
+} from "@/plugins/field-fragments";
 import {
   type BundleRoute,
+  bundleSendOutcome,
   bundleSignerRefusal,
   prepareBundleRoute,
   writeAsBundle,
@@ -212,6 +308,17 @@ beforeEach(() => {
   h.capChecks = 0;
   h.realCapCheck = false;
   h.signs = 0;
+  h.sessionStartedAt = undefined;
+  h.signerHangs = false;
+  h.platformAsks = [];
+  h.switchesOff = new Set();
+  h.sentEstimated = false;
+  h.pauseInSession = false;
+  h.switchesUnread.clear();
+  h.sentInSession = undefined;
+  h.sentThisHour = 0;
+  h.sends = [];
+  h.keyProblems = [];
 });
 
 describe("prepareBundleRoute", () => {
@@ -326,7 +433,7 @@ describe("prepareBundleRoute", () => {
 
     const none = await prepare({ config: { bundleBuilders: ["ghost"] } });
     expect(!none.ok && none.failure.error).toBe(
-      "None of the picked builders (ghost) is in this network's builder list. Pick from: flashbots, titan."
+      'None of the picked builders ("ghost") is in this network\'s builder list. Pick from: flashbots, titan.'
     );
   });
 
@@ -338,6 +445,18 @@ describe("prepareBundleRoute", () => {
     });
     expect(JSON.stringify(prepared)).not.toContain("not-a-key");
     expect(logSystemError).toHaveBeenCalled();
+    expect(h.keyProblems).toEqual(["invalid"]);
+    vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", "");
+    expect((await prepare()).ok).toBe(false);
+    expect(h.keyProblems).toEqual(["invalid", "missing"]);
+  });
+
+  it("signs with the organization's own key, never the platform's", async () => {
+    const { searcher } = await route();
+    expect(searcher.address).toBe(
+      getOrgSearcherWallet("org-1", SEARCHER_KEY).address
+    );
+    expect(searcher.address).not.toBe(new ethers.Wallet(SEARCHER_KEY).address);
   });
 
   it("never puts a builder URL in a refusal", async () => {
@@ -444,6 +563,235 @@ const signals = (output: WriteContractResult) =>
   signalsOfStep("web3/write-contract", output);
 
 describe("writeAsBundle", () => {
+  it("while an operator pauses bundle sends, ends like a waiting run (Skipped, its own reason), nothing sent, counted refused", async () => {
+    h.switchesOff.add("bundle_send");
+    const result = await write();
+    expect(result).toEqual({
+      success: true,
+      route: "waiting",
+      included: false,
+      paused: true,
+    });
+    expect(h.sessions).toBe(0);
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.sends).toEqual([[1, "refused"]]);
+    // No failure: the run ends Skipped with the paused reason and code, and the value is released.
+    const runSignals = signals(result);
+    expect(runSignals).toMatchObject({ waiting: true, paused: true });
+    expect(runOutcomeOf(runSignals)).toBe("skipped");
+    expect(runOutcomeCode("skipped", runSignals)).toBe("bundle-paused");
+    expect(runOutcomeReason("skipped", runSignals)).toBe(
+      "Skipped: KeeperHub had paused bundle sends, so the bundle step sent no transaction and paid no gas. Runs send again once KeeperHub turns bundle sends back on."
+    );
+    expect(
+      skipReasonOf({
+        status: "skipped",
+        errorCode: "bundle-paused",
+        error: RUN_OUTCOME_REASON.paused,
+      })
+    ).toBe(SKIP_REASON.bundlePaused);
+    expect(
+      skippedMetricReason("bundle-paused", RUN_OUTCOME_REASON.paused)
+    ).toBe("bundle_paused");
+    expect(bundleReservationEnd(result)).toBe("release");
+    expect(waitingStepLabel(result)).toBe("Bundles paused");
+    expect(waitingStepSentence(result)).toBe(
+      "KeeperHub had paused bundle sends, so this step sent no transaction and paid no gas. Runs send again once KeeperHub turns bundle sends back on."
+    );
+  });
+
+  it("documents the paused output for API and MCP callers", () => {
+    const descriptionOf = (
+      fields: { field: string; description: string }[],
+      name: string
+    ) => fields.find((entry) => entry.field === name)?.description ?? "";
+    expect(descriptionOf(bundleOutputFields(), "paused")).toContain(
+      "true when KeeperHub had paused bundle sends"
+    );
+    expect(descriptionOf(sendRouteOutputFields(), "route")).toContain(
+      "KeeperHub had paused bundle sends, with paused true"
+    );
+    expect(descriptionOf(sendRouteOutputFields(), "included")).toContain(
+      "(a paused one included)"
+    );
+    expect(descriptionOf(bundleOutputFields(), "switchUnread")).toContain(
+      "skipReason bundle-switch-unread), billed like any run"
+    );
+    expect(descriptionOf(sendRouteOutputFields(), "route")).toContain(
+      "with switchUnread true"
+    );
+  });
+
+  it("checks the pause again inside the session, after the wallet wait, before anything is signed", async () => {
+    h.pauseInSession = true;
+    const result = await write();
+    expect(result).toEqual({
+      success: true,
+      route: "waiting",
+      included: false,
+      paused: true,
+    });
+    expect(h.sessions).toBe(1);
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.signs).toBe(0);
+    expect(h.sends).toEqual([[1, "refused"]]);
+  });
+
+  it("when the switch could not be read yet, sends nothing too, but with its own code: billed, not paused", async () => {
+    h.switchesUnread.add("bundle_send");
+    const result = await write();
+    expect(result).toEqual({
+      success: true,
+      route: "waiting",
+      included: false,
+      switchUnread: true,
+    });
+    expect(h.sessions).toBe(0);
+    expect(h.send).not.toHaveBeenCalled();
+    const runSignals = signals(result);
+    expect(runSignals).toMatchObject({ waiting: true, switchUnread: true });
+    expect(runSignals.paused).toBeUndefined();
+    expect(runOutcomeOf(runSignals)).toBe("skipped");
+    expect(runOutcomeCode("skipped", runSignals)).toBe("bundle-switch-unread");
+    expect(runOutcomeReason("skipped", runSignals)).toBe(
+      "Skipped: KeeperHub could not check whether bundle sends are on, so the bundle step sent no transaction and paid no gas. Run it again; scheduled runs try again on their own."
+    );
+    expect(
+      skipReasonOf({
+        status: "skipped",
+        errorCode: "bundle-switch-unread",
+        error: RUN_OUTCOME_REASON.switchUnread,
+      })
+    ).toBe(SKIP_REASON.bundleSwitchUnread);
+    expect(
+      skippedMetricReason(
+        "bundle-switch-unread",
+        RUN_OUTCOME_REASON.switchUnread
+      )
+    ).toBe("bundle_switch_unread");
+    expect(bundleReservationEnd(result)).toBe("release");
+    expect(waitingStepLabel(result)).toBe("Not sent");
+    expect(waitingStepTitle(result)).toBe(
+      "Not sent: KeeperHub could not check whether bundle sends are on, so this step sent no transaction and paid no gas. Run it again; scheduled runs try again on their own."
+    );
+  });
+
+  it("a run with an unread-switch step and an operator-paused one keeps the unread code, so it is not free", () => {
+    const merged = mergeSignals(
+      signals({
+        success: true,
+        route: "waiting",
+        included: false,
+        paused: true,
+      }),
+      signals({
+        success: true,
+        route: "waiting",
+        included: false,
+        switchUnread: true,
+      })
+    );
+    expect(runOutcomeCode("skipped", merged)).toBe("bundle-switch-unread");
+    expect(pausedRunIsFree(runOutcomeCode("skipped", merged), [], null)).toBe(
+      false
+    );
+  });
+
+  it("a Not before wait keeps its own code and label next to a paused step", () => {
+    const waiting = signals({
+      success: true,
+      route: "waiting",
+      included: false,
+    });
+    expect(waiting.paused).toBeUndefined();
+    expect(runOutcomeCode("skipped", waiting)).toBe("bundle-waiting");
+    expect(waitingStepLabel({ route: "waiting" })).toBe("Waiting");
+  });
+
+  it("refuses an organization at its hourly bundle limit before the wallet: a user error", async () => {
+    vi.stubEnv("BUNDLE_SEND_ORG_HOURLY_LIMIT", "5");
+    h.sentThisHour = 5;
+    const result = await write();
+    expect(result).toEqual({
+      success: false,
+      error:
+        'This step is set to Send as: Bundle (sendMode: "bundle"), but this organization made 5 bundle sends in the last hour (each run of a bundle step that sends counts once, whatever its number of blocks), and the limit is 5 an hour, so nothing was sent. Later runs send again once the hour\'s count is under 5, or set Send as to Normal transaction (sendMode: "transaction").',
+      errorClass: ExecutionErrorType.USER,
+      broadcastAttempted: false,
+    });
+    // An estimated count says so.
+    h.sentThisHour = 7;
+    h.sentEstimated = true;
+    const estimated = await write();
+    expect(!estimated.success && estimated.error).toContain(
+      "this organization made about 7 bundle sends in the last hour"
+    );
+    h.sentEstimated = false;
+    // One send reads in the singular.
+    vi.stubEnv("BUNDLE_SEND_ORG_HOURLY_LIMIT", "1");
+    h.sentThisHour = 1;
+    const single = await write();
+    expect(!single.success && single.error).toContain(
+      "this organization made 1 bundle send in the last hour"
+    );
+    vi.stubEnv("BUNDLE_SEND_ORG_HOURLY_LIMIT", "5");
+    expect(h.sessions).toBe(0);
+    h.sentThisHour = 4;
+    h.send.mockResolvedValue({
+      kind: "not-included",
+      reason: "not-included",
+      report: REPORT,
+    });
+    await write();
+    expect(h.sessions).toBe(1);
+  });
+
+  it("checks the hourly limit again inside the session: sends that filled the hour while it waited refuse it, nothing signed", async () => {
+    vi.stubEnv("BUNDLE_SEND_ORG_HOURLY_LIMIT", "5");
+    h.sentThisHour = 4;
+    h.sentInSession = 5;
+    const result = await write();
+    expect(result).toMatchObject({
+      success: false,
+      errorClass: ExecutionErrorType.USER,
+      broadcastAttempted: false,
+    });
+    expect(!result.success && result.error).toContain(
+      "this organization made 5 bundle sends in the last hour"
+    );
+    expect(h.sessions).toBe(1);
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.signs).toBe(0);
+  });
+
+  it("sends on when the hour's count cannot be read", async () => {
+    h.sentThisHour = new Error("db down");
+    h.send.mockResolvedValue({
+      kind: "not-included",
+      reason: "not-included",
+      report: REPORT,
+    });
+    await write();
+    expect(h.sessions).toBe(1);
+    expect(logSystemError).toHaveBeenCalled();
+  });
+
+  it("a replay still returns its result while paused or over the limit", async () => {
+    h.switchesOff.add("bundle_send");
+    h.sentThisHour = 10_000;
+    h.inFlight.mockResolvedValue({
+      kind: "replay",
+      nonce: 7,
+      missed: "no-longer-needed",
+    });
+    expect(await write()).toMatchObject({
+      success: true,
+      included: false,
+      notIncludedReason: "no-longer-needed",
+    });
+    expect(h.sends).toEqual([[1, "not_landed"]]);
+  });
+
   it("skips without the wallet lock while another run's bundle may land", async () => {
     h.inFlight.mockResolvedValue({ kind: "other", untilBlock: 15 });
     const result = await write();
@@ -551,6 +899,30 @@ describe("writeAsBundle", () => {
     expect(h.send).not.toHaveBeenCalled();
     expect(h.sessions).toBe(0);
     expect(bundleReservationEnd(result)).toBe("settle");
+  });
+
+  it("a replay of a confirmed bundle transaction that reverted keeps the paid gas and the builder text", async () => {
+    replayReceipt = {
+      blockNumber: 50,
+      status: 0,
+      gasUsed: BigInt(40_000),
+      gasPrice: BigInt(11),
+    };
+    h.inFlight.mockResolvedValue({
+      kind: "replay",
+      nonce: 7,
+      landedHash: "0xab",
+    });
+    const result = await write();
+    expect(result).toMatchObject({
+      success: false,
+      gasUsed: "440000",
+      gasUsedUnits: "40000",
+    });
+    expect(!result.success && result.error).toMatch(
+      /^The bundle's transaction \(0xab\) was mined in block 50 and reverted: a block builder broke the bundle rules/
+    );
+    expect(h.send).not.toHaveBeenCalled();
   });
 
   it("finds a landed replay under the lock too (reconcile confirmed it), and reads its receipt after the lock", async () => {
@@ -1122,7 +1494,7 @@ describe("Bundle and public and the public fallback in Write Contract", () => {
         feeWei: BigInt(30_000) * BigInt(2e9),
       },
       report: { ...REPORT, publicCopy: COPY },
-      paidRevert: { lostRace: false },
+      paidRevert: { publicCopy: true, lostRace: false },
     });
     const result = await write({ route: await publicRoute() });
     expect(result).toMatchObject({
@@ -1153,12 +1525,12 @@ describe("Bundle and public and the public fallback in Write Contract", () => {
         feeWei: BigInt(30_000) * BigInt(2e9),
       },
       report: { ...REPORT, publicCopy: COPY },
-      paidRevert: { lostRace: true },
+      paidRevert: { publicCopy: true, lostRace: true },
     });
     const result = await write({ route: await publicRoute() });
     expect(!result.success && result.error).toMatch(
       new RegExp(
-        `^Most likely another transaction made the call first: your public copy \\(${PUBLIC_HASH}\\) was mined in block 21,400,422 and reverted \\(.+\\), and the wallet paid 0\\.00006 ETH \\(30,000 gas units\\) in gas\\.$`
+        `^Most likely another transaction made the call first: your public copy \\(${PUBLIC_HASH}\\) was mined in block 21400422 and reverted \\(.+\\), and the wallet paid its gas: 0\\.00006 ETH \\(30,000 gas units\\)\\.$`
       )
     );
   });
@@ -1176,7 +1548,7 @@ describe("Bundle and public and the public fallback in Write Contract", () => {
       },
       report: { ...REPORT, publicCopy: COPY },
       // lostRace reads a copy that used all its gas as out of gas.
-      paidRevert: { lostRace: false },
+      paidRevert: { publicCopy: true, lostRace: false },
     });
     const result = await write({ route: await publicRoute() });
     expect(!result.success && result.error).toContain(
@@ -1187,22 +1559,55 @@ describe("Bundle and public and the public fallback in Write Contract", () => {
     );
   });
 
-  it("a plain bundle's mined revert keeps today's text and outputs", async () => {
+  it("a bundle transaction a builder included although it reverts says so and keeps the gas the wallet paid", async () => {
     h.send.mockResolvedValue({
       kind: "included",
       gasLimit: BigInt(60_000),
       mined: {
         hash: PUBLIC_HASH,
-        blockNumber: 12,
+        blockNumber: 21_400_422,
         succeeded: false,
         gasUnits: BigInt(30_000),
-        feeWei: BigInt(1),
+        feeWei: BigInt(30_000) * BigInt(2e9),
       },
       report: REPORT,
+      paidRevert: { publicCopy: false, lostRace: false },
     });
     const result = await write();
-    expect(result).not.toHaveProperty("gasUsed");
+    expect(result).toMatchObject({
+      success: false,
+      included: true,
+      gasUsed: "60000000000000",
+      gasUsedUnits: "30000",
+      broadcastAttempted: true,
+    });
+    expect(!result.success && result.error).toMatch(
+      new RegExp(
+        `^The bundle's transaction \\(${PUBLIC_HASH}\\) was mined in block 21400422 and reverted: a block builder broke the bundle rules by including it, or the signed transaction was passed on and mined outside the bundle\\. .+\\. The wallet paid its gas: 0\\.00006 ETH \\(30,000 gas units\\)\\.$`
+      )
+    );
     expect(!result.success && result.error).not.toContain("public copy");
+    // An unread fee names the gas units alone, never "gas units in gas".
+    h.send.mockResolvedValue({
+      kind: "included",
+      gasLimit: BigInt(60_000),
+      mined: {
+        hash: PUBLIC_HASH,
+        blockNumber: 21_400_422,
+        succeeded: false,
+        gasUnits: BigInt(30_000),
+        feeWei: null,
+      },
+      report: REPORT,
+      paidRevert: { publicCopy: false, lostRace: false },
+    });
+    const unread = await write();
+    expect(!unread.success && unread.error).toMatch(
+      /The wallet paid its gas: 30,000 gas units\.$/
+    );
+    expect(unread).not.toHaveProperty("gasUsed");
+    // Still an error: it counts toward failure alerts.
+    expect(bundleReservationEnd(result)).toBe("release");
   });
 
   it("a refused fallback is an external error that holds the value and names no reason", async () => {
@@ -1226,7 +1631,7 @@ describe("Bundle and public and the public fallback in Write Contract", () => {
       fallbackNotSentReason: "refused",
     });
     expect(!result.success && result.error).toBe(
-      "No public RPC could be reached or every RPC rejected it, so the fallback copy was not sent; nothing was mined and the nonce was released. Check the network's RPC and the wallet's balance."
+      "No public RPC could be reached or every RPC rejected it, so the fallback copy was not sent; nothing was mined and the wallet is free again. Check the network's RPC and the wallet's balance."
     );
     expect(bundleReservationEnd(result)).toBe("hold");
     // failOnError=false keeps the fallback outputs.
@@ -1264,6 +1669,28 @@ describe("Bundle and public and the public fallback in Write Contract", () => {
     const plain = await write();
     expect(!plain.success && plain.error).toBe(
       "No block builder accepted the bundle, so it is not expected to be included. See this step's builders output for each builder's answer."
+    );
+  });
+
+  it("builders that rate-limited the bundle: says so, an external error, in both modes", async () => {
+    h.send.mockResolvedValue({
+      kind: "no-builder-accepted",
+      report: REPORT,
+      rateLimited: true,
+    });
+    const plain = await write();
+    expect(plain).toMatchObject({
+      success: false,
+      errorClass: ExecutionErrorType.EXTERNAL,
+      included: false,
+      broadcastAttempted: true,
+    });
+    expect(!plain.success && plain.error).toBe(
+      "No block builder accepted the bundle: each builder turned it down, rate-limited the request, or was not sent it because of KeeperHub's own rate limit, so most likely no builder holds it and it is not expected to be included. Nothing was mined yet and the wallet is free again; a late landing still updates the run. Run it again; scheduled runs try again on their own. See this step's builders output for each builder's answer."
+    );
+    const both = await write({ route: await publicRoute() });
+    expect(!both.success && both.error).toBe(
+      "No block builder accepted the bundle: each builder turned it down, rate-limited the request, or was not sent it because of KeeperHub's own rate limit, and its public copy was not sent (see publicCopy.error), so most likely no builder holds it and it is not expected to be included. Nothing was mined yet and the wallet is free again; a late landing still updates the run. Run it again; scheduled runs try again on their own. See this step's builders output for each builder's answer."
     );
   });
 
@@ -1385,6 +1812,44 @@ describe("Bundle and public and the public fallback in Write Contract", () => {
   });
 
   it.each([
+    [
+      "the public copy (any case)",
+      PUBLIC_HASH.toUpperCase().replace("0X", "0x"),
+      true,
+    ],
+    ["another target's transaction", `0x${"cc".repeat(32)}`, false],
+  ])(
+    "a replay of a confirmed revert whose hash is %s keeps the paid gas, blamed accordingly",
+    async (_name, landedHash, publicCopy) => {
+      replayReceipt = {
+        blockNumber: 12,
+        status: 0,
+        gasUsed: BigInt(40_000),
+        gasPrice: BigInt(11),
+      };
+      h.inFlight.mockResolvedValue({
+        kind: "replay",
+        nonce: 1,
+        publicHash: PUBLIC_HASH,
+        landedHash,
+      });
+      const result = await write({ route: await publicRoute() });
+      expect(result).toMatchObject({
+        success: false,
+        gasUsed: "440000",
+        gasUsedUnits: "40000",
+      });
+      const error = result.success ? "" : (result.error ?? "");
+      expect(error.includes("a block builder broke the bundle rules")).toBe(
+        !publicCopy
+      );
+      expect(error.includes("public copy was mined and reverted")).toBe(
+        publicCopy
+      );
+    }
+  );
+
+  it.each([
     ["not mined yet", null],
     ["unreadable", new Error("rpc down")],
   ])(
@@ -1503,6 +1968,71 @@ describe("bundle step vs the run's time limit", () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.mocked(db.select).mockRestore();
+  });
+
+  /** A run in the app (no runner deadline) that started `agoMs` ago. */
+  function inAppRunStarted(agoMs: number): number {
+    const startedAt = Date.now() - agoMs;
+    vi.mocked(db.select).mockReturnValue({
+      from: () => ({
+        where: async () => [{ startedAt: new Date(startedAt) }],
+      }),
+    } as never);
+    return startedAt;
+  }
+
+  it("a run in the app gets a deadline 600 s from its start: the lock wait and the send are bounded by it", async () => {
+    const startedAt = inAppRunStarted(10_000);
+    h.send.mockResolvedValue(landed("0xab"));
+    await write();
+    const deadline = startedAt + DEFAULT_IN_APP_RUN_DEADLINE_MS;
+    expect(h.sessionOptions).toMatchObject({ waitUntil: deadline - NEED_MS });
+    expect(h.send.mock.calls[0][0]).toMatchObject({ runDeadline: deadline });
+  });
+
+  it("a run in the app with too little of its 600 s left refuses before the wallet's lock (a For Each's later bundle steps)", async () => {
+    inAppRunStarted(DEFAULT_IN_APP_RUN_DEADLINE_MS - NEED_MS + 5000);
+    const result = await write();
+    expect(result).toMatchObject({
+      success: false,
+      errorClass: ExecutionErrorType.USER,
+      broadcastAttempted: false,
+    });
+    expect(!result.success && result.error).toContain("before its time limit");
+    expect(h.sessions).toBe(0);
+    expect(h.send).not.toHaveBeenCalled();
+  });
+
+  it("a run in the app follows JOB_ACTIVE_DEADLINE when set; the runner's own deadline wins over both", async () => {
+    vi.stubEnv("JOB_ACTIVE_DEADLINE", "900");
+    const startedAt = inAppRunStarted(10_000);
+    h.send.mockResolvedValue(landed("0xab"));
+    await write();
+    expect(h.send.mock.calls[0][0]).toMatchObject({
+      runDeadline: startedAt + 900_000,
+    });
+    const runner = Date.now() + NEED_MS + 60_000;
+    vi.stubEnv(RUN_DEADLINE_AT_ENV, String(runner));
+    await write();
+    expect(h.send.mock.calls[1][0]).toMatchObject({ runDeadline: runner });
+  });
+
+  it.each([
+    [undefined, 600_000],
+    ["", 600_000],
+    ["abc", 600_000],
+    ["0", 600_000],
+    ["-5", 600_000],
+    ["300", 300_000],
+  ])("inAppRunDeadlineMs with JOB_ACTIVE_DEADLINE=%s is %i ms", (value, ms) => {
+    expect(
+      inAppRunDeadlineMs(
+        (value === undefined
+          ? {}
+          : { JOB_ACTIVE_DEADLINE: value }) as NodeJS.ProcessEnv
+      )
+    ).toBe(ms);
   });
 
   it("refuses before taking the wallet's lock when the run has less time left than a hold", async () => {
@@ -1524,7 +2054,10 @@ describe("bundle step vs the run's time limit", () => {
     vi.stubEnv(RUN_DEADLINE_AT_ENV, String(deadline));
     h.send.mockResolvedValue(landed("0xab"));
     await write();
-    expect(h.sessionOptions).toEqual({ waitUntil: deadline - NEED_MS });
+    expect(h.sessionOptions).toEqual({
+      waitUntil: deadline - NEED_MS,
+      readBudgetMs: BUNDLE_PRE_RECORD_MS,
+    });
     expect(h.send.mock.calls[0][0]).toMatchObject({ runDeadline: deadline });
   });
 
@@ -1540,6 +2073,81 @@ describe("bundle step vs the run's time limit", () => {
     expect(!result.success && result.error).toContain(
       "The wallet was busy with another send on this network"
     );
+    expect(h.send).not.toHaveBeenCalled();
+  });
+
+  it("a signer that has not answered by the end of the pre-record budget ends the step unsent, lock released", async () => {
+    h.sessionStartedAt = new Date(Date.now() - BUNDLE_PRE_RECORD_MS);
+    h.signerHangs = true;
+    const result = await write();
+    expect(result).toMatchObject({
+      success: false,
+      error: TOO_SLOW_ERROR,
+      errorClass: ExecutionErrorType.EXTERNAL,
+      broadcastAttempted: false,
+    });
+    expect(h.send).not.toHaveBeenCalled();
+  });
+
+  it("the in-flight check under the lock reads the chain within the pre-record budget, else counts it unreadable", async () => {
+    h.sessionStartedAt = new Date(Date.now() - BUNDLE_PRE_RECORD_MS);
+    const hanging = {
+      executeWithFailover: () => new Promise<never>(() => undefined),
+    } as never;
+    let underLock: Promise<unknown> | undefined;
+    h.inFlight.mockImplementation(
+      async (options: {
+        sessionNonce?: number;
+        readLatestBlock: () => Promise<number>;
+      }) => {
+        if (options.sessionNonce !== undefined) {
+          underLock = options.readLatestBlock();
+        }
+        return { kind: "none" };
+      }
+    );
+    h.send.mockResolvedValue(landed("0xab"));
+    await write({ rpcManager: hanging });
+    await expect(underLock).rejects.toBeInstanceOf(DeadlinePassedError);
+  });
+
+  it("a session start whose own chain reads ran past the budget ends unsent", async () => {
+    h.sessionError = new DeadlinePassedError("Deadline passed");
+    const result = await write();
+    expect(result).toMatchObject({
+      success: false,
+      error: TOO_SLOW_ERROR,
+      broadcastAttempted: false,
+    });
+  });
+
+  it("with the user's own RPC, hands the send the platform's endpoints for its verdicts; without, none", async () => {
+    h.send.mockResolvedValue(landed("0xab"));
+    const userRpc = {
+      executeWithFailover: async (
+        operation: (provider: unknown) => Promise<unknown>
+      ) => await operation({ getBlockNumber: async () => 10 }),
+      usesUserRpc: () => true,
+    } as never;
+    await write({ rpcManager: userRpc });
+    expect(h.platformAsks).toEqual([{ chainId: 1 }]);
+    expect(h.send.mock.calls[0][0]).toMatchObject({
+      verdictRpc: { platform: true },
+    });
+    await write();
+    expect(h.platformAsks).toHaveLength(1);
+    expect(h.send.mock.calls[1][0].verdictRpc).toBeUndefined();
+  });
+
+  it("a wallet with its queue full refuses at once with the wallet-busy text, nothing sent", async () => {
+    h.sessionError = new WalletBusyError("0xabc", 1, 3);
+    const result = await write();
+    expect(result).toMatchObject({
+      success: false,
+      errorClass: ExecutionErrorType.USER,
+      broadcastAttempted: false,
+    });
+    expect(!result.success && result.error).toMatch(/^Wallet is busy: /);
     expect(h.send).not.toHaveBeenCalled();
   });
 
@@ -1581,7 +2189,7 @@ describe("bundle step vs the run's time limit", () => {
   it("waits without a limit when the run's deadline is unknown", async () => {
     h.send.mockResolvedValue(landed("0xab"));
     await write();
-    expect(h.sessionOptions).toEqual({});
+    expect(h.sessionOptions).toEqual({ readBudgetMs: BUNDLE_PRE_RECORD_MS });
     expect(h.send.mock.calls[0][0]).toMatchObject({ runDeadline: undefined });
   });
 });
@@ -1609,8 +2217,12 @@ describe("writeAsBundle with Not before", () => {
         }),
     }) as never;
 
-  async function aheadRoute(notBefore: unknown): Promise<BundleRoute> {
-    const prepared = await prepare({ config: { notBefore } });
+  // Send ahead 2, saved on the step: a stored value is kept over the default 0.
+  async function aheadRoute(
+    notBefore: unknown,
+    sendAheadBlocks: unknown = 2
+  ): Promise<BundleRoute> {
+    const prepared = await prepare({ config: { notBefore, sendAheadBlocks } });
     if (!prepared.ok) {
       throw new Error("expected a route");
     }
@@ -1703,6 +2315,49 @@ describe("writeAsBundle with Not before", () => {
       success: true,
       notBefore: LATEST_TIME + 36,
     });
+  });
+
+  it("a pause that starts during the Not before check is caught inside the session: nothing signed", async () => {
+    const manager = chainManager() as unknown as {
+      executeWithFailover: (
+        operation: (provider: unknown) => Promise<unknown>
+      ) => Promise<unknown>;
+    };
+    const read = manager.executeWithFailover;
+    manager.executeWithFailover = async (operation) => {
+      const answer = await read(operation);
+      // The Not before read before the wallet lock: an operator pauses meanwhile.
+      h.switchesOff.add("bundle_send");
+      return answer;
+    };
+    const result = await write({
+      route: await aheadRoute(LATEST_TIME + 36),
+      rpcManager: manager as never,
+    });
+    expect(result).toEqual({
+      success: true,
+      route: "waiting",
+      included: false,
+      paused: true,
+    });
+    expect(h.sessions).toBe(1);
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.signs).toBe(0);
+  });
+
+  it("waits with Send ahead unset (0) where a saved Send ahead 2 sends", async () => {
+    // U = 999 + ceil(48 / 12) = 1003: within 2 + 1 of latest 1000, not within 0 + 1.
+    const result = await write({
+      route: await aheadRoute(LATEST_TIME + 36, ""),
+      rpcManager: chainManager(),
+    });
+    expect(result).toMatchObject({
+      route: "waiting",
+      firstAllowedBlock: 1003,
+      sendAheadBlocks: 0,
+    });
+    expect(h.sessions).toBe(0);
+    expect(h.send).not.toHaveBeenCalled();
   });
 
   it("ends waiting when U, worked out again under the lock, is still too far", async () => {
@@ -2071,7 +2726,7 @@ describe("writeAsBundle with Not before", () => {
       });
       expect(prepared.ok && prepared.route.settings.sendAhead).toEqual({
         notBefore: Number(notBefore),
-        blocks: 2,
+        blocks: 0,
       });
     }
   });
@@ -2160,5 +2815,26 @@ describe("writeAsBundle with Not before", () => {
       config: {},
     });
     expect(plain.ok).toBe(true);
+  });
+});
+
+describe("bundleSendOutcome", () => {
+  it.each([
+    [{ success: true, route: "skipped-in-flight", included: false }, "skipped"],
+    [{ success: true, route: "waiting", included: false }, "skipped"],
+    [{ success: true, route: "bundle", included: true }, "landed"],
+    [{ success: false, error: "reverted", included: true }, "landed"],
+    [{ success: true, route: "bundle", included: false }, "not_landed"],
+    [
+      { success: true, route: "bundle", included: false, pending: true },
+      "pending",
+    ],
+    [{ success: false, error: "x", included: false }, "not_landed"],
+    [{ success: false, error: "x", broadcastAttempted: false }, "refused"],
+    [{ success: false, error: "x" }, "failed"],
+  ] as const)("%o counts as %s", (result, outcome) => {
+    expect(bundleSendOutcome(result as unknown as WriteContractResult)).toBe(
+      outcome
+    );
   });
 });

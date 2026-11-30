@@ -397,13 +397,13 @@ describe.skipIf(SKIP)("skip if still running (real Postgres)", () => {
     });
     const output = rows[1].output as {
       refusals: number;
-      keys: Record<string, number>;
+      runs: Record<string, [number, number, number, number][]>;
     };
     expect(output.refusals).toBe(2);
-    expect(Object.keys(output.keys).sort()).toEqual([
-      `block:${workflowId}:1:2`,
-      `block:${workflowId}:1:3`,
-    ]);
+    // Blocks 2 and 3 as one run of step 1.
+    expect(
+      output.runs[`block:${workflowId}:1`].map((run) => run.slice(0, 3))
+    ).toEqual([[2, 3, 1]]);
   });
 
   it("a repeated dispatch of one block is a duplicate, not a skip", async () => {
@@ -542,42 +542,88 @@ describe.skipIf(SKIP)("skip if still running (real Postgres)", () => {
     const [row] = await skipRows(workflowId);
     expect(countOf(row)).toBe(2);
     expect(
-      Object.keys((row.output as { keys: Record<string, number> }).keys)
-    ).toEqual([`block:${workflowId}:1:501`]);
+      (row.output as { runs: Record<string, number[][]> }).runs[
+        `block:${workflowId}:1`
+      ].map((run) => run.slice(0, 3))
+    ).toEqual([[501, 501, 1]]);
   });
 
-  it("a skip onto a row holding the full 2,048 keys stays fast and keeps the newest", async () => {
+  it("a long block of skips (every block, then every 3rd, then gaps) keeps the row small and every key exact", async () => {
     const workflowId = await workflowWithRun("running");
-    const [blocker] = await rowsOf(workflowId);
-    const now = Date.now();
-    const keys = Object.fromEntries(
-      Array.from({ length: 2048 }, (_, i) => [
-        `block:${workflowId}:1:${i}`,
-        now - 60_000 + i,
-      ])
-    );
-    await db.insert(schema.workflowExecutions).values({
-      workflowId,
-      userId: USER_ID,
-      status: "skipped",
-      billable: false,
-      output: { refusals: 2048, keys },
-      dispatchKey: `skipped-behind:${blocker.id}`,
-      startedAt: new Date(now - 60_000),
-      completedAt: new Date(now - 1000),
-    });
-    const started = performance.now();
-    expect(await dispatch(workflowId, 5000)).toMatchObject({
+    const sent: number[] = [];
+    for (let block = 6000; block < 6400; block++) {
+      sent.push(block);
+    }
+    for (let block = 6400; block < 6700; block += 3) {
+      sent.push(block);
+    }
+    for (const block of [6705, 6712, 6713, 6714, 6730]) {
+      sent.push(block);
+    }
+    for (const block of sent) {
+      await dispatch(workflowId, block);
+    }
+    const [row] = await skipRows(workflowId);
+    expect(countOf(row)).toBe(sent.length);
+    expect(JSON.stringify(row.output).length).toBeLessThan(1000);
+    // Every counted key is a repeat, a key never sent is not (no run, a new count).
+    for (const block of [6000, 6250, 6399, 6403, 6697, 6713, 6730]) {
+      expect(await dispatch(workflowId, block)).toMatchObject({
+        skipped: true,
+        alreadyExisted: true,
+      });
+    }
+    expect(await dispatch(workflowId, 6401)).toMatchObject({
       skipped: true,
       alreadyExisted: false,
     });
-    expect(performance.now() - started).toBeLessThan(500);
-    const [row] = await skipRows(workflowId);
-    const kept = Object.keys((row.output as { keys: object }).keys);
-    expect(countOf(row)).toBe(2049);
-    expect(kept).toHaveLength(2048);
-    expect(kept).toContain(`block:${workflowId}:1:5000`);
-    expect(kept).not.toContain(`block:${workflowId}:1:0`);
+    expect(countOf((await skipRows(workflowId))[0])).toBe(sent.length + 1);
+  });
+
+  it("finds keys of a row whose blocker finished by the same rule in SQL as in code", async () => {
+    const workflowId = await workflowWithRun("running");
+    const sent = [7000, 7001, 7002, 7010, 7020, 7030, 7031, 7100];
+    for (const block of sent) {
+      await dispatch(workflowId, block);
+    }
+    await finish(workflowId);
+    // After the blocker ends only the SQL lookup can answer: counted keys stay skipped.
+    for (const block of sent) {
+      expect(await dispatch(workflowId, block)).toMatchObject({
+        skipped: true,
+        alreadyExisted: true,
+      });
+    }
+    // A key between counted ones starts a run.
+    expect(await dispatch(workflowId, 7015)).toMatchObject({
+      skipped: false,
+      alreadyExisted: false,
+    });
+  });
+
+  it("counts a key that is not numbered once, with the numbered ones", async () => {
+    const workflowId = await workflowWithRun("running");
+    const call = (dispatchKey: string) =>
+      skip.insertPhantomUnlessRunning(db, {
+        workflowId,
+        userId: USER_ID,
+        organizationId: ORG_ID,
+        status: "phantom",
+        dispatchKey,
+      });
+    const first = await call(`custom:${workflowId}:abc`);
+    expect(first).toMatchObject({ skipped: true, alreadyExisted: false });
+    expect(await call(`custom:${workflowId}:abc`)).toMatchObject({
+      skipped: true,
+      alreadyExisted: true,
+    });
+    await finish(workflowId);
+    expect(await call(`custom:${workflowId}:abc`)).toMatchObject({
+      id: first.id,
+      skipped: true,
+      alreadyExisted: true,
+    });
+    expect(countOf((await skipRows(workflowId))[0])).toBe(1);
   });
 
   it("ten concurrent dispatches give one phantom and one Skipped row counting nine", async () => {
@@ -679,10 +725,11 @@ describe.skipIf(SKIP)("skip if still running (real Postgres)", () => {
     let [row] = await skipRows(workflowId);
     expect(row.completedAt?.getTime()).toBe(t0);
     expect(countOf(row)).toBe(2);
-    expect(Object.keys((row.output as { keys: object }).keys).sort()).toEqual([
-      `block:${workflowId}:1:700`,
-      `block:${workflowId}:1:701`,
-    ]);
+    expect(
+      (row.output as { runs: Record<string, number[][]> }).runs[
+        `block:${workflowId}:1`
+      ].map((run) => run.slice(0, 3))
+    ).toEqual([[700, 701, 1]]);
     await dispatch(workflowId, 702, new Date(t0 + 61_000));
     [row] = await skipRows(workflowId);
     expect(row.completedAt?.getTime()).toBe(t0 + 61_000);
