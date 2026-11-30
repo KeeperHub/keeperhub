@@ -5061,6 +5061,313 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       });
     });
 
+    it("failures under a newer miss still alert: E, E, E, NL ending in one cycle hands over to a failure alert that turns it off", async () => {
+      const org = await countingOrg("notlandingtakeover");
+      const wf = await makeWorkflow(org, "Bundles then errors");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: wf,
+        organizationId: org.orgId,
+        disableWorkflow: true,
+      });
+      await notLanded(org, wf, 3, -20);
+      await runCycle();
+      const notLanding = await openIncident(wf);
+      expect(notLanding?.openedBy).toBe("not_landing");
+
+      // Several runs end before the next evaluation; the newest is a miss again.
+      await addFailures(org, wf, 3, -10);
+      await notLanded(org, wf, 1, -2);
+      await runCycle();
+      const failing = await openIncident(wf);
+      expect(failing).toMatchObject({ openedBy: "count", failureCount: 3 });
+      expect(failing?.workflowDisabledAt).not.toBeNull();
+      expect(await isEnabled(wf)).toBe(false);
+      expect((await incidentById(notLanding?.id))?.resolvedReason).toBe("ran");
+      const ofFailing = (await deliveriesOf(org.orgId)).filter(
+        (d) => d.incidentId === failing?.id
+      );
+      expect(
+        ofFailing.some((d) => d.kind === "alert" && d.state === "delivered")
+      ).toBe(true);
+      // The failure alert says it all: no recovery for the miss.
+      expect(await sentEmails(org, "recovery")).toHaveLength(0);
+    });
+
+    it("failures under a newer miss still alert when each cycle sees one error and one miss", async () => {
+      const org = await countingOrg("notlandingpairs");
+      const wf = await makeWorkflow(org, "Errors under misses");
+      await notLanded(org, wf, 3, -30);
+      await runCycle();
+      const notLanding = await openIncident(wf);
+      expect(notLanding?.openedBy).toBe("not_landing");
+      for (const minute of [-20, -15]) {
+        await addRun(org, wf, "error", { at: at(minute) });
+        await notLanded(org, wf, 1, minute + 1);
+        await runCycle();
+        expect((await openIncident(wf))?.id).toBe(notLanding?.id);
+      }
+      await addRun(org, wf, "error", { at: at(-10) });
+      await notLanded(org, wf, 1, -9);
+      await runCycle();
+      expect(await openIncident(wf)).toMatchObject({
+        openedBy: "count",
+        failureCount: 3,
+      });
+      expect(await sentEmails(org, "alert")).toHaveLength(2);
+    });
+
+    it("bundles not landing closed by a failed run is held too: NL, NL, NL, E, S repeating keeps one incident and sends no recovery", async () => {
+      const org = await countingOrg("notlandingheld");
+      const wf = await makeWorkflow(org, "Bundles failing between misses");
+      let first: string | undefined;
+      for (const start of [-40, -20]) {
+        await notLanded(org, wf, 3, start);
+        await runCycle();
+        const incident = await openIncident(wf);
+        expect(incident?.openedBy).toBe("not_landing");
+        first ??= incident?.id;
+        expect(incident?.id).toBe(first);
+        await addRun(org, wf, "error", { at: at(start + 5) });
+        await runCycle();
+        expect(await openIncident(wf)).toBeUndefined();
+        expect((await incidentById(first))?.resolvedReason).toBe("ran");
+        await addRun(org, wf, "success", { at: at(start + 6) });
+        await runCycle();
+      }
+      const all = await db
+        .select({ id: workflowFailureIncidents.id })
+        .from(workflowFailureIncidents)
+        .where(eq(workflowFailureIncidents.workflowId, wf));
+      expect(all).toHaveLength(1);
+      expect(await sentEmails(org, "alert")).toHaveLength(1);
+      expect(await sentEmails(org, "recovery")).toHaveLength(0);
+    });
+
+    const incidentsOf = async (wf: string) =>
+      await db
+        .select({
+          id: workflowFailureIncidents.id,
+          openedBy: workflowFailureIncidents.openedBy,
+        })
+        .from(workflowFailureIncidents)
+        .where(eq(workflowFailureIncidents.workflowId, wf));
+
+    it("a takeover inside a failure incident's hold continues that incident: its recovery is withdrawn, no second failure alert", async () => {
+      const org = await countingOrg("takeoverhold");
+      const wf = await makeWorkflow(org, "Failing, missing, failing");
+      await addFailures(org, wf, 3, -40);
+      await runCycle();
+      const failing = await openIncident(wf);
+      expect(failing?.openedBy).toBe("count");
+      await addRun(org, wf, "success", { at: at(-35) });
+      await runCycle();
+      expect(await openIncident(wf)).toBeUndefined();
+      await notLanded(org, wf, 3, -30);
+      await runCycle();
+      expect((await openIncident(wf))?.openedBy).toBe("not_landing");
+      await addFailures(org, wf, 3, -20);
+      await notLanded(org, wf, 1, -10);
+      await runCycle();
+      // The held failure incident continues: same id, its recovery withdrawn.
+      expect((await openIncident(wf))?.id).toBe(failing?.id);
+      const ofFailing = (await deliveriesOf(org.orgId)).filter(
+        (d) => d.incidentId === failing?.id
+      );
+      expect(
+        ofFailing.filter((d) => d.kind === "alert" && d.channel === "email")
+      ).toHaveLength(1);
+      expect(
+        ofFailing
+          .filter((d) => d.kind === "recovery")
+          .every((d) => d.state === "skipped")
+      ).toBe(true);
+      expect((await incidentsOf(wf)).map((i) => i.openedBy).sort()).toEqual([
+        "count",
+        "not_landing",
+      ]);
+      expect(await sentEmails(org, "recovery")).toHaveLength(0);
+    });
+
+    it("alternating kinds do not flap: NL, NL, NL, E, E, E, S twice keeps one incident of each kind", async () => {
+      const org = await countingOrg("alternating");
+      const wf = await makeWorkflow(org, "Missing then failing");
+      for (const start of [-60, -30]) {
+        await notLanded(org, wf, 3, start);
+        await runCycle();
+        for (let i = 0; i < 3; i++) {
+          await addRun(org, wf, "error", { at: at(start + 5 + i) });
+          await runCycle();
+        }
+        expect((await openIncident(wf))?.openedBy).toBe("count");
+        await addRun(org, wf, "success", { at: at(start + 10) });
+        await runCycle();
+        expect(await openIncident(wf)).toBeUndefined();
+      }
+      expect((await incidentsOf(wf)).map((i) => i.openedBy).sort()).toEqual([
+        "count",
+        "not_landing",
+      ]);
+      expect(await sentEmails(org, "alert")).toHaveLength(2);
+      expect(await sentEmails(org, "recovery")).toHaveLength(0);
+    });
+
+    it("a failure incident continued in its hold also withdraws the 'failed instead' recovery; its PagerDuty warning still resolves", async () => {
+      const org = await countingOrg("failedinsteadcontinue");
+      await makeChannel(org, "pagerduty", "always", "live");
+      const wf = await makeWorkflow(org, "Failing, missing, failing again");
+      await addFailures(org, wf, 3, -60);
+      await runCycle();
+      const failing = await openIncident(wf);
+      expect(failing?.openedBy).toBe("count");
+      await addRun(org, wf, "success", { at: at(-55) });
+      await runCycle();
+      await notLanded(org, wf, 3, -50);
+      await runCycle();
+      const missing = await openIncident(wf);
+      expect(missing?.openedBy).toBe("not_landing");
+      await addRun(org, wf, "error", { at: at(-40) });
+      await runCycle();
+      expect((await incidentById(missing?.id))?.resolvedReason).toBe("ran");
+      await addFailures(org, wf, 2, -35);
+      await runCycle();
+      // The held failure incident continues, and the miss alert's email recovery is withdrawn.
+      expect((await openIncident(wf))?.id).toBe(failing?.id);
+      await endRecoveryHold(org.orgId);
+      await runCycle();
+      expect(await sentEmails(org, "recovery")).toHaveLength(0);
+      const resolves = callsTo("events.pagerduty.com/v2/enqueue")
+        .map(
+          (c) =>
+            JSON.parse(c.body) as { event_action: string; dedup_key: string }
+        )
+        .filter(
+          (e) =>
+            e.event_action === "resolve" &&
+            e.dedup_key === `kh-fa-${missing?.id}`
+        );
+      expect(resolves).toHaveLength(1);
+    });
+
+    it("a failure alert withdraws the held 'failed instead' recovery of the miss alert a failed run closed", async () => {
+      const org = await countingOrg("failedinstead");
+      const wf = await makeWorkflow(org, "Missing then failing for good");
+      await notLanded(org, wf, 3, -30);
+      await runCycle();
+      const missing = await openIncident(wf);
+      expect(missing?.openedBy).toBe("not_landing");
+      await addRun(org, wf, "error", { at: at(-20) });
+      await runCycle();
+      expect((await incidentById(missing?.id))?.resolvedReason).toBe("ran");
+      await addFailures(org, wf, 2, -15);
+      await runCycle();
+      expect((await openIncident(wf))?.openedBy).toBe("count");
+      const recoveries = (await deliveriesOf(org.orgId)).filter(
+        (d) => d.incidentId === missing?.id && d.kind === "recovery"
+      );
+      expect(recoveries.length).toBeGreaterThan(0);
+      expect(recoveries.every((d) => d.state === "skipped")).toBe(true);
+      await endRecoveryHold(org.orgId);
+      await runCycle();
+      expect(await sentEmails(org, "recovery")).toHaveLength(0);
+    });
+
+    const failRun = async (
+      org: Org,
+      wf: string,
+      minute: number,
+      error: string
+    ): Promise<void> => {
+      const startedAt = at(minute);
+      await db.insert(workflowExecutions).values({
+        id: nextId("run_"),
+        workflowId: wf,
+        userId: org.userId,
+        organizationId: org.orgId,
+        status: "error",
+        triggerSource: "schedule",
+        startedAt,
+        completedAt: new Date(startedAt.getTime() + 1000),
+        error,
+      });
+    };
+
+    it("the takeover follows the time rule: two failures past the time limit under a newer miss open a time incident", async () => {
+      const org = await countingOrg("takeovertime", { timeLimitMinutes: 60 });
+      const wf = await makeWorkflow(org, "Slow failures under misses");
+      await notLanded(org, wf, 3, -200);
+      await runCycle();
+      const missing = await openIncident(wf);
+      expect(missing?.openedBy).toBe("not_landing");
+      await addRun(org, wf, "error", { at: at(-150) });
+      await addRun(org, wf, "error", { at: at(-140) });
+      await notLanded(org, wf, 1, -130);
+      await runCycle();
+      expect((await openIncident(wf))?.openedBy).toBe("time");
+      expect((await incidentById(missing?.id))?.resolvedReason).toBe("ran");
+    });
+
+    it("the takeover follows the out-of-funds rule", async () => {
+      const org = await countingOrg("takeoverfunds");
+      const wf = await makeWorkflow(org, "Out of funds under misses");
+      await notLanded(org, wf, 3, -30);
+      await runCycle();
+      expect((await openIncident(wf))?.openedBy).toBe("not_landing");
+      for (const minute of [-20, -15]) {
+        await failRun(
+          org,
+          wf,
+          minute,
+          "Insufficient ETH balance: the wallet holds 0.001 ETH and this run needs 0.01 ETH"
+        );
+      }
+      await notLanded(org, wf, 1, -10);
+      await runCycle();
+      expect((await openIncident(wf))?.openedBy).toBe("funding");
+    });
+
+    it("an org or workflow pause holds the takeover: the miss alert stays open, no failure alert, until it ends", async () => {
+      for (const scope of ["org", "workflow"] as const) {
+        const org = await countingOrg(`takeoverpause${scope}`);
+        const wf = await makeWorkflow(org, `Paused takeover ${scope}`);
+        await notLanded(org, wf, 3, -40);
+        await runCycle();
+        const missing = await openIncident(wf);
+        expect(missing?.openedBy).toBe("not_landing");
+        if (scope === "org") {
+          await db
+            .update(orgFailureAlertSettings)
+            .set({ pausedUntil: at(60) })
+            .where(eq(orgFailureAlertSettings.organizationId, org.orgId));
+        } else {
+          await db.insert(workflowFailureAlertOverrides).values({
+            workflowId: wf,
+            organizationId: org.orgId,
+            pausedUntil: at(60),
+          });
+        }
+        await addFailures(org, wf, 3, -20);
+        await notLanded(org, wf, 1, -10);
+        await runCycle();
+        expect((await openIncident(wf))?.id, scope).toBe(missing?.id);
+        expect(await sentEmails(org, "alert"), scope).toHaveLength(1);
+        // The pause ends: the next evaluation hands over to the failure alert.
+        if (scope === "org") {
+          await db
+            .update(orgFailureAlertSettings)
+            .set({ pausedUntil: at(-1) })
+            .where(eq(orgFailureAlertSettings.organizationId, org.orgId));
+        } else {
+          await db
+            .update(workflowFailureAlertOverrides)
+            .set({ pausedUntil: at(-1) })
+            .where(eq(workflowFailureAlertOverrides.workflowId, wf));
+        }
+        await notLanded(org, wf, 1, -5);
+        await runCycle();
+        expect((await openIncident(wf))?.openedBy, scope).toBe("count");
+      }
+    });
+
     it("bundles not landing: a person's not landed runs do not count", async () => {
       const org = await countingOrg("notlandingmanual");
       const wf = await makeWorkflow(org, "Bundles by hand");

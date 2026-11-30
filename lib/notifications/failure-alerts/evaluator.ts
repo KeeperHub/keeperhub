@@ -11,6 +11,8 @@ import {
   isNull,
   lt,
   lte,
+  ne,
+  type SQL,
   sql,
 } from "drizzle-orm";
 import { db } from "@/lib/db";
@@ -375,9 +377,24 @@ type HoldKind = "failure" | "refused" | "not_landing";
 const holdKindOf = (openedBy: string): HoldKind =>
   openedBy === "refused" || openedBy === "not_landing" ? openedBy : "failure";
 
+/** holdKindOf in SQL: incidents of this hold kind. */
+function holdKindSql(kind: HoldKind): SQL {
+  const by = workflowFailureIncidents.openedBy;
+  return kind === "failure"
+    ? sql`${by} NOT IN ('refused', 'not_landing')`
+    : sql`${by} = ${kind}`;
+}
+
+/** What closes an incident of this kind and holds its recovery: a not-landing one also by a failed run. */
+const HELD_CLOSES: Record<HoldKind, readonly FailureIncidentResolution[]> = {
+  failure: ["success"],
+  refused: ["ran"],
+  not_landing: ["success", "ran"],
+};
+
 /**
  * Reopen the incident of this kind a recent success (or, for a refused one, an
- * accepted run) closed, unless its recovery went out.
+ * accepted run; for a not-landing one, also a failed run) closed, unless its recovery went out.
  */
 async function reopenRecovered(
   workflowId: string,
@@ -385,22 +402,23 @@ async function reopenRecovered(
   now: Date,
   kind: HoldKind = "failure"
 ): Promise<IncidentRow | null> {
-  const refused = kind === "refused";
-  const closedBy = refused ? "ran" : "success";
+  // The newest of this kind: an incident of another kind closed since must not hide it (alternating kinds flap).
   const [last] = await db
     .select()
     .from(workflowFailureIncidents)
     .where(
       and(
         eq(workflowFailureIncidents.workflowId, workflowId),
-        isNotNull(workflowFailureIncidents.resolvedAt)
+        isNotNull(workflowFailureIncidents.resolvedAt),
+        holdKindSql(kind)
       )
     )
     .orderBy(desc(workflowFailureIncidents.resolvedAt))
     .limit(1);
+  const closedBy = last?.resolvedReason;
+  const heldClose = closedBy != null && HELD_CLOSES[kind].includes(closedBy);
   if (
-    !last?.resolvedAt ||
-    last.resolvedReason !== closedBy ||
+    !(last?.resolvedAt && heldClose) ||
     // Bundles that missed are their own condition: a failure never continues it.
     holdKindOf(last.openedBy) !== kind ||
     failedAt.getTime() >= last.resolvedAt.getTime() + RECOVERY_HOLD_MS
@@ -462,7 +480,7 @@ async function reopenRecovered(
         )
       )
       .returning();
-    if (row) {
+    if (row && (closedBy === "success" || closedBy === "ran")) {
       await reviveWithdrawn(tx, row, now, closedBy);
     }
     return row ?? null;
@@ -673,10 +691,8 @@ async function closeIncident(params: {
           eq(failureAlertDeliveries.kind, "recovery")
         )
       );
-    // A success (or a refused incident's accepted run) is announced only after the hold; a failure (refusal) in it reopens.
-    const held =
-      reason === "success" ||
-      (reason === "ran" && incident.openedBy === "refused");
+    // Held as reopenRecovered reads it: a failure (refusal, miss) in the hold reopens it.
+    const held = HELD_CLOSES[holdKindOf(incident.openedBy)].includes(reason);
     const sendAt = held ? new Date(now.getTime() + RECOVERY_HOLD_MS) : now;
     for (const row of prior) {
       const pagerDuty = row.channel === "pagerduty";
@@ -1044,6 +1060,79 @@ async function openIfNotLanding(
   return null;
 }
 
+/**
+ * Whether the failure rules would open (and send) a failure incident now, as the path below decides it
+ * with no incident open; else when to look again (time rule, or a pause holding it).
+ */
+function failureTakesOver(
+  policy: EffectivePolicy,
+  summary: ReturnType<typeof summarizeStreak>,
+  now: Date,
+  orgPause: Date | null
+): "take-over" | Date | null {
+  const decision = decide({
+    summary,
+    threshold: policy.threshold,
+    timeLimitMinutes: policy.timeLimitMinutes,
+    hasOpenIncident: false,
+    now,
+  });
+  if (decision.kind === "recheck") {
+    return decision.at;
+  }
+  if (decision.kind !== "open") {
+    return null;
+  }
+  // A pause that holds the failure alert holds the miss's too: keep it until the pause ends.
+  const disables = policy.disableWorkflow && decision.by !== "time";
+  if (orgPause && !disables) {
+    return orgPause;
+  }
+  if (isWorkflowAlertsPaused(policy, now) && !disables) {
+    return policy.workflowPausedUntil;
+  }
+  return "take-over";
+}
+
+/**
+ * A failure incident opened or continued: a held "the last run failed instead" recovery of a not-landing
+ * incident a failed run closed would arrive after the failure alert, so email and chat do not get it.
+ */
+async function withdrawFailedInsteadRecoveries(
+  workflowId: string,
+  now: Date
+): Promise<void> {
+  await db
+    .update(failureAlertDeliveries)
+    .set({
+      state: "skipped",
+      lastError: SKIP_REASON.failedAgain,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(failureAlertDeliveries.kind, "recovery"),
+        // A page is still resolved: the warning must not stay open in PagerDuty.
+        ne(failureAlertDeliveries.channel, "pagerduty"),
+        eq(failureAlertDeliveries.state, "pending"),
+        eq(failureAlertDeliveries.attempts, 0),
+        inArray(
+          failureAlertDeliveries.incidentId,
+          db
+            .select({ id: workflowFailureIncidents.id })
+            .from(workflowFailureIncidents)
+            .where(
+              and(
+                eq(workflowFailureIncidents.workflowId, workflowId),
+                eq(workflowFailureIncidents.openedBy, "not_landing"),
+                eq(workflowFailureIncidents.resolvedReason, "ran")
+              )
+            )
+        )
+      )
+    );
+}
+
 function earliest(...dates: (Date | null)[]): Date | null {
   let first: Date | null = null;
   for (const date of dates) {
@@ -1166,12 +1255,29 @@ async function evaluateWorkflow(
       // Now closed: the run that ended it may itself start a failing streak.
       return await evaluateWorkflow(workflowId, now, opened, stats);
     }
-    return null;
+    // Failed runs under a newer miss still count: a failure streak that would alert takes over.
+    const failing = failureTakesOver(policy, summary, now, orgPause);
+    if (failing === "take-over") {
+      await closeIncident({
+        incident: open,
+        reason: "ran",
+        resolvingExecutionId: summary.lastFailedRunId,
+        // The failure alert says it all: no recovery for the miss.
+        notifyRecovery: false,
+        now,
+        stats,
+      });
+      return await evaluateWorkflow(workflowId, now, opened, stats);
+    }
+    return failing;
   }
 
   // A failure inside the recovery hold continues that incident: no new alert or page.
   if (!open && summary.firstFailedAt) {
     open = await reopenRecovered(workflowId, summary.firstFailedAt, now);
+    if (open) {
+      await withdrawFailedInsteadRecoveries(workflowId, now);
+    }
   }
 
   // It works again: the pause ends, and everyone hears what it hid.
@@ -1303,6 +1409,7 @@ async function evaluateWorkflow(
   });
   if (result) {
     stats.incidentsOpened += 1;
+    await withdrawFailedInsteadRecoveries(workflowId, now);
     if (result.disabled) {
       await recordDisable(workflow, result.id, summary.failures);
     }
