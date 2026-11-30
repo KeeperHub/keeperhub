@@ -218,7 +218,7 @@ export async function autopayForExecution(params: {
     return { ok: false, reason: capBlock };
   }
 
-  // An owed charge of the org (a free paused run's) pays this one when it can: no transfer, no balance read.
+  // An owed charge of the org (a free run's) pays this one when it can: no transfer, no balance read.
   const credited = await payWithCredit({
     organizationId,
     executionId,

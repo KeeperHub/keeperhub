@@ -5271,6 +5271,81 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(await sentEmails(org, "recovery")).toHaveLength(0);
     });
 
+    it("busy runs the skip_if_running switch let through never alert or turn the workflow off, billed or free, and take no window slot", async () => {
+      const busyRun = async (
+        org: Org,
+        wf: string,
+        minute: number,
+        options: { free: boolean; marked?: boolean }
+      ): Promise<void> => {
+        const startedAt = at(minute);
+        await db.insert(workflowExecutions).values({
+          id: nextId("run_"),
+          workflowId: wf,
+          userId: org.userId,
+          organizationId: org.orgId,
+          status: "error",
+          triggerSource: "block",
+          startedAt,
+          completedAt: new Date(startedAt.getTime() + 1000),
+          error:
+            "Wallet is busy: a run of this workflow already waits to send from 0xabc on chain 1 while a bundle step holds it, so nothing was sent.",
+          errorType: "user",
+          errorCategory: "configuration",
+          skipSwitchOff: options.marked ?? true,
+          billable: !options.free,
+        });
+      };
+      const org = await countingOrg("switchoffbusy");
+      const wf = await makeWorkflow(org, "Busy while the switch is off");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: wf,
+        organizationId: org.orgId,
+        disableWorkflow: true,
+      });
+      // Free ones, and billed ones (a Condition and a Discord message ran first): none counts.
+      for (let i = 0; i < 5; i++) {
+        await busyRun(org, wf, -20 + i, { free: i % 2 === 0 });
+      }
+      await runCycle();
+      expect(await openIncident(wf)).toBeUndefined();
+      expect(await isEnabled(wf)).toBe(true);
+      // A marked failure with no error text is no busy refusal: it counts (SQL and JS agree).
+      const blank = await makeWorkflow(org, "Marked, no error text");
+      for (let i = 0; i < 3; i++) {
+        const startedAt = at(-20 + i);
+        await db.insert(workflowExecutions).values({
+          id: nextId("run_"),
+          workflowId: blank,
+          userId: org.userId,
+          organizationId: org.orgId,
+          status: "error",
+          triggerSource: "block",
+          startedAt,
+          completedAt: new Date(startedAt.getTime() + 1000),
+          error: null,
+          skipSwitchOff: true,
+        });
+      }
+      await runCycle();
+      expect((await openIncident(blank))?.openedBy).toBe("count");
+      // Unmarked, the same refusal is a failure.
+      const unmarked = await makeWorkflow(org, "Busy, switch on");
+      for (let i = 0; i < 3; i++) {
+        await busyRun(org, unmarked, -20 + i, { free: false, marked: false });
+      }
+      await runCycle();
+      expect((await openIncident(unmarked))?.openedBy).toBe("count");
+      // Three real failures under 60 newer busy runs still alert: the busy ones fill no window slot.
+      const buried = await makeWorkflow(org, "Failures under busy runs");
+      await addFailures(org, buried, 3, -100);
+      for (let i = 0; i < 60; i++) {
+        await busyRun(org, buried, -90 + i, { free: false });
+      }
+      await runCycle();
+      expect((await openIncident(buried))?.openedBy).toBe("count");
+    });
+
     const failRun = async (
       org: Org,
       wf: string,

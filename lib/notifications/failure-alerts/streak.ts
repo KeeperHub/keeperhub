@@ -1,4 +1,7 @@
-import { INSUFFICIENT_BALANCE_PATTERN } from "@/lib/errors/classify";
+import {
+  INSUFFICIENT_BALANCE_PATTERN,
+  isWalletBusyFailure,
+} from "@/lib/errors/classify";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { isFundingShortfall } from "@/lib/errors/funding-shortfall";
 import { ErrorCategory } from "@/lib/logging";
@@ -18,6 +21,8 @@ export type StreakRun = {
   errorType: string | null;
   errorCategory: string | null;
   billable: boolean | null;
+  // Dispatched while the skip_if_running switch was off (workflow_executions.skip_switch_off).
+  skipSwitchOff: boolean | null;
 };
 
 /** Our own platform failed the run: not the workflow's fault, so it is as if it never ran. */
@@ -36,6 +41,27 @@ export function isRefusedRun(
     (run.status === "error" &&
       run.errorCategory === ErrorCategory.BILLING &&
       run.billable === false)
+  );
+}
+
+/** Let through by the skip_if_running switch and only found the wallet busy: the override's cost, billed or not. */
+function isSwitchOffBusyRun(
+  run: Pick<StreakRun, "skipSwitchOff" | "status" | "error">
+): boolean {
+  return (
+    run.skipSwitchOff === true &&
+    run.status === "error" &&
+    isWalletBusyFailure(run.error)
+  );
+}
+
+/** Runs every streak steps over: a person's, our platform's errors, refusals and switch-off busy runs. */
+function steppedOver(run: StreakRun): boolean {
+  return (
+    !isAutomatedRun(run) ||
+    isPlatformError(run) ||
+    isRefusedRun(run) ||
+    isSwitchOffBusyRun(run)
   );
 }
 
@@ -98,7 +124,7 @@ export function summarizeStreak(
       ended = true;
       break;
     }
-    if (!isAutomatedRun(run) || isPlatformError(run) || isRefusedRun(run)) {
+    if (steppedOver(run)) {
       continue;
     }
     if (run.status === "success") {
@@ -159,7 +185,7 @@ export function summarizeNotLanding(
     if (countingSince && finishedAt < countingSince) {
       break;
     }
-    if (!isAutomatedRun(run) || isPlatformError(run) || isRefusedRun(run)) {
+    if (steppedOver(run)) {
       continue;
     }
     if (ENDS_NOT_LANDING.has(run.status)) {
@@ -197,7 +223,7 @@ export function landedSince(
     if (run.startedAt < since) {
       return null;
     }
-    if (!isAutomatedRun(run) || isPlatformError(run) || isRefusedRun(run)) {
+    if (steppedOver(run)) {
       continue;
     }
     if (run.status === "not_landed") {

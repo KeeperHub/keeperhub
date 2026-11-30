@@ -79,6 +79,10 @@ const CHAIN_REJECTION_PATTERNS: readonly RegExp[] = [
 /** The wallet holds less than the run needs; anchored so a quoted RPC body never matches. */
 export const INSUFFICIENT_BALANCE_PATTERN = /^Insufficient \S+ balance\b/i;
 
+// The nonce manager's refusal when the wallet's queue behind a bundle step is full (WalletBusyError).
+export const WALLET_BUSY_PATTERN =
+  /^Wallet is busy: .* on chain \d+ while a bundle step holds it/i;
+
 /**
  * Ordered list of rules. First match wins. Order matters when patterns
  * overlap; more specific patterns should come before broader ones.
@@ -532,7 +536,7 @@ const RULES: readonly Rule[] = [
   },
   // Too many runs, or one of the same workflow, already wait for the wallet: refused at once, nothing sent.
   {
-    pattern: /^Wallet is busy: .* on chain \d+ while a bundle step holds it/i,
+    pattern: WALLET_BUSY_PATTERN,
     errorCategory: ErrorCategory.CONFIGURATION,
     errorType: ExecutionErrorType.USER,
     code: null,
@@ -558,6 +562,18 @@ const RULES: readonly Rule[] = [
     code: "C-0003",
   },
 ];
+
+/** Whether the classifier reads this failure as the Wallet is busy refusal (the first rule it matches). */
+export function isWalletBusyFailure(
+  errorMessage: string | null | undefined
+): boolean {
+  const trimmed = errorMessage?.trim() ?? "";
+  return (
+    trimmed !== "" &&
+    RULES.find((rule) => rule.pattern.test(trimmed))?.pattern ===
+      WALLET_BUSY_PATTERN
+  );
+}
 
 /**
  * Classify a workflow execution error message into an `ErrorCategory` and a

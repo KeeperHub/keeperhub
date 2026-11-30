@@ -32,6 +32,7 @@ function runs(spec: string[], source = "schedule"): StreakRun[] {
       errorType: override === "system" ? "system" : null,
       errorCategory: null,
       billable: null,
+      skipSwitchOff: null,
     };
   });
 }
@@ -282,6 +283,7 @@ describe("wallet out of funds", () => {
     errorType: null,
     errorCategory: null,
     billable: null,
+    skipSwitchOff: null,
   });
   const shortfall = "insufficient funds for gas * price + value: have 4 want 6";
 
@@ -502,5 +504,41 @@ describe("bundles not landing", () => {
     expect(
       landedSince(runs(["not_landed", "success"]), list[0].startedAt)
     ).toBeNull();
+  });
+});
+
+describe("busy runs the skip_if_running switch let through", () => {
+  const BUSY =
+    "Wallet is busy: a run of this workflow already waits to send from 0xabc on chain 1 while a bundle step holds it, so nothing was sent.";
+  const run = (
+    minutesAgo: number,
+    fields: { error: string; skipSwitchOff: boolean | null; billable: boolean }
+  ) => ({
+    id: `b${minutesAgo}`,
+    status: "error",
+    triggerSource: "block",
+    credentialType: null,
+    startedAt: new Date(BASE - minutesAgo * 60 * 1000),
+    completedAt: new Date(BASE - minutesAgo * 60 * 1000),
+    errorType: null,
+    errorCategory: null,
+    ...fields,
+  });
+
+  it("are stepped over, billed or free; an unmarked busy run or a marked real failure still counts", () => {
+    const steppedOver = [
+      run(1, { error: BUSY, skipSwitchOff: true, billable: true }),
+      run(2, { error: BUSY, skipSwitchOff: true, billable: false }),
+    ];
+    expect(summarizeStreak(steppedOver, null, 10).failures).toBe(0);
+    const counted = [
+      run(1, { error: BUSY, skipSwitchOff: null, billable: true }),
+      run(2, {
+        error: "execution reverted",
+        skipSwitchOff: true,
+        billable: true,
+      }),
+    ];
+    expect(summarizeStreak(counted, null, 10).failures).toBe(2);
   });
 });

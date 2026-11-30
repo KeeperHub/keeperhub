@@ -61,6 +61,9 @@ vi.mock("@/lib/db", () => ({
       return {
         from: () => ({
           where: () => ({
+            // The switch mark read (freeRunBilling) awaits the where: no row, so no mark.
+            // biome-ignore lint/suspicious/noThenProperty: drizzle's builder is itself a thenable.
+            then: (resolve: (value: unknown) => unknown) => resolve([]),
             orderBy: (order: SQL) => {
               call.orderBy = order;
               return {

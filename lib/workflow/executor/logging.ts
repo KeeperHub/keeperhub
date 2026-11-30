@@ -61,7 +61,6 @@ import { pollForCompletedOutput } from "@/lib/workflow/executor/poll-for-output"
 import {
   mergeSignals,
   NO_RUN_OUTCOME_SIGNALS,
-  pausedRunBilling,
   type RunOutcome,
   runOutcomeCode,
   runOutcomeOf,
@@ -88,6 +87,7 @@ import {
   toHashEntry,
 } from "@/lib/workflow/executor/success-log-facts";
 import { computeTrulyFailedNodes } from "@/lib/workflow/executor/truly-failed-nodes";
+import { freeRunBilling } from "@/lib/workflow/switch-off-billing";
 
 // Statuses a late step write must never resurrect: the user stopped the run,
 // it never started (refused, or skipped behind a live run), or it ended as
@@ -624,11 +624,13 @@ async function selfHealWorkflowAfterLateStepCommit(
   }
   const transactionHashes = reconciled.hashes;
 
-  const billing = pausedRunBilling({
+  const billing = await freeRunBilling(executionId, {
     status: runOutcome ?? "success",
     code: outcomeCode,
+    error: outcomeReason ?? null,
     transactionHashes,
     gasUsedWei,
+    factsKnown: finishFacts.signalsKnown,
   });
   // CAS UPDATE: only flip if status is still 'error' (the state we just observed).
   // Drizzle's update returns the affected row count -- we use it to drive metrics.
@@ -1270,11 +1272,13 @@ export async function logWorkflowCompleteDb(
   // row (reaped by the reaper, or a duplicate _workflowComplete).
   const prevExecution = alias(workflowExecutions, "prev_execution");
   // KeeperHub's pause is not billed when the run did nothing else on chain; a classified failure has no outcome code.
-  const billing = pausedRunBilling({
+  const billing = await freeRunBilling(params.executionId, {
     status: executionStatus,
     code: persistedClassification ? null : resolvedCode,
+    error: resolvedError,
     transactionHashes: verifiedTransactionHashes,
     gasUsedWei,
+    factsKnown: finishFacts.signalsKnown,
   });
 
   // A free run's charge turns owed in the same transaction as this write.

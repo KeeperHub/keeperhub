@@ -42,7 +42,6 @@ import {
 } from "@/lib/web3/verify-receipt";
 import { mergeReceiptResults } from "@/lib/workflow/executor/logging";
 import {
-  pausedRunBilling,
   type RunOutcome,
   type RunOutcomeSignals,
   runOutcomeCode,
@@ -57,6 +56,7 @@ import {
   type RunOutcomeCode,
 } from "@/lib/workflow/executor/run-outcome-keys";
 import { loadSuccessLogFacts } from "@/lib/workflow/executor/success-log-facts";
+import { freeRunBilling } from "@/lib/workflow/switch-off-billing";
 
 /**
  * Settles executions left in `unconfirmed`: a transaction was broadcast but
@@ -347,11 +347,14 @@ async function settleWorkflow(
   guard?: SQL
 ): Promise<void> {
   // KeeperHub's pause is not billed when the run did nothing else on chain.
-  const billing = pausedRunBilling({
+  const billing = await freeRunBilling(execution.id, {
     status,
     code,
+    error,
     transactionHashes: transactionHashes ?? execution.transactionHashes,
     gasUsedWei: execution.gasUsedWei,
+    // freeRunBilling reads the run's gas and sends from its logs itself.
+    factsKnown: true,
   });
   // A free run's charge turns owed in the same transaction as this write.
   const updated = await writeRunEnd({

@@ -1588,7 +1588,7 @@ export const paygPayments = pgTable(
     payerAddress: text("payer_address").notNull(),
     treasuryAddress: text("treasury_address").notNull(),
     status: text("status").notNull().default("settled"),
-    // Set on a charge paid by an owed one of the same org (a free paused run's) instead of a transfer: that row's id.
+    // Set on a charge paid by an owed one of the same org (a free run's) instead of a transfer: that row's id.
     creditedFromId: text("credited_from_id"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },

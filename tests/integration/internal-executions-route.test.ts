@@ -471,6 +471,25 @@ describe("POST /api/internal/executions", () => {
       });
       expect(insertPhantomUnlessRunning).not.toHaveBeenCalled();
       expect(insertedValues?.status).toBe("phantom");
+      // Marked, so a run that only skips in flight or finds the wallet busy is not billed.
+      expect(insertedValues?.skipSwitchOff).toBe(true);
+    });
+
+    it("marks no run the switch did not let through", async () => {
+      await POST(blockDispatch());
+      expect(insertedValues).not.toHaveProperty("skipSwitchOff");
+      switchesOff.add("skip_if_running");
+      // A direct create never asked to skip, switch off or not.
+      await POST(
+        postRequest({ workflowId: "wf_1", userId: "u", skipIfRunning: true })
+      );
+      expect(insertedValues).not.toHaveProperty("skipSwitchOff");
+      switchesOff.clear();
+      await POST(blockDispatch(true));
+      expect(insertPhantomUnlessRunning).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.not.objectContaining({ skipSwitchOff: true })
+      );
     });
 
     it("answers a deactivated workflow with a coded 403 before the insert", async () => {

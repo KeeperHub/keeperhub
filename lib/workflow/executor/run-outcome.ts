@@ -89,40 +89,6 @@ export function runOutcomeCode(
 }
 
 /**
- * Whether a finishing run is not billed: skipped because KeeperHub had paused bundle sends, and it sent no
- * transaction and paid no gas. A run whose other steps sent stays billable, like any run that did work.
- */
-export function pausedRunIsFree(
-  code: RunOutcomeCode | null | undefined,
-  transactionHashes: readonly unknown[] | null | undefined,
-  gasUsedWei: string | null | undefined
-): boolean {
-  return (
-    code === RUN_OUTCOME_CODE.paused &&
-    (transactionHashes?.length ?? 0) === 0 &&
-    (gasUsedWei === null ||
-      gasUsedWei === undefined ||
-      Number(gasUsedWei) === 0)
-  );
-}
-
-/**
- * The billing write for a run ending with this status: `billable: false` when KeeperHub's pause made it free
- * (pausedRunIsFree), else nothing. Finalize, the self-heal and the reconciler all write it.
- */
-export function pausedRunBilling(run: {
-  status: string;
-  code: RunOutcomeCode | null | undefined;
-  transactionHashes: readonly unknown[] | null | undefined;
-  gasUsedWei: string | null | undefined;
-}): { billable?: false } {
-  return run.status === "skipped" &&
-    pausedRunIsFree(run.code, run.transactionHashes, run.gasUsedWei)
-    ? { billable: false }
-    : {};
-}
-
-/**
  * The short reason a not landed or skipped run carries in `error`, so the
  * runs list says why. A skip in flight wins over waiting. A late landing that
  * settles the run clears it.

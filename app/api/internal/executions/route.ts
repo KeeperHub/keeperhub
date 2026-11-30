@@ -219,6 +219,8 @@ export async function POST(request: Request): Promise<NextResponse> {
     isPhantom && body.skipIfRunning === true && dispatchKeyValue !== null;
   // Paused by an operator: every block dispatches as if the option were off.
   const skipIfRunning = skipAsked && !(await isSwitchedOff("skip_if_running"));
+  // Such a run that only skips in flight or finds the wallet busy is not billed (lib/workflow/switch-off-billing.ts).
+  const letThroughBySwitch = skipAsked && !skipIfRunning;
 
   // The skip check is an answer the dispatcher counts: refuse an inactive
   // workflow here, so a raw 42501 from the insert stays a failure (500).
@@ -286,6 +288,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     billable: !isPhantom,
     input: input || {},
     dispatchKey: dispatchKeyValue,
+    ...(letThroughBySwitch && { skipSwitchOff: true }),
     ...attribution,
     // Tie the run to the workflow version that fired it. For phantoms the
     // executor restamps this with the definition it actually loads at run

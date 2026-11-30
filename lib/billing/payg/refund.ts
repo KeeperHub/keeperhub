@@ -19,7 +19,7 @@ type RefundedCharge = {
 };
 
 const OWED_MESSAGE =
-  "[PAYG] A free paused run's charge is owed to the organization as credit for its next pay-as-you-go run";
+  "[PAYG] A free run's charge (paused, or let through by the skip_if_running switch) is owed to the organization as credit for its next pay-as-you-go run";
 
 /**
  * Turn the settled PAYG charge of a run that became free into refund_due, inside the caller's transaction.
@@ -134,7 +134,7 @@ async function logFlipFailed(
   }
   logSystemError(
     ErrorCategory.BILLING,
-    "[PAYG] A free paused run's charge could not be made owed; the reconciler's sweep usually retries it",
+    "[PAYG] A free run's charge (paused, or let through by the skip_if_running switch) could not be made owed; the reconciler's sweep usually retries it",
     error,
     { execution_id: executionId, organization_id: organizationId }
   );
@@ -152,8 +152,8 @@ export const JOB_STATEMENT_TIMEOUT_MS = 5000;
 const JOB_STATEMENT_TIMEOUT = sql.raw(`'${JOB_STATEMENT_TIMEOUT_MS}ms'`);
 
 /**
- * Repair job, repeat-safe: turn refund_due the settled charges of runs that ended free (skipped, billable
- * false, bundle-paused) in the last OWED_SWEEP_WINDOW_MS but whose flip failed. Driven from payg_payments
+ * Repair job, repeat-safe: turn refund_due the settled charges of runs that ended free (billable false: skipped
+ * bundle-paused, or let through by the skip_if_running switch) in the last OWED_SWEEP_WINDOW_MS but whose flip failed. Driven from payg_payments
  * (settled charges of the last 4 days, through idx_payg_payments_status_created) with each run and workflow
  * read by its primary key; the outer UPDATE re-checks settled after the lock.
  */
@@ -193,9 +193,10 @@ export async function sweepOwedChargesOfFreeRuns(
           SELECT run.organization_id, run.workflow_id
           FROM workflow_executions AS run
           WHERE run.id = r.execution_id
-            AND run.status = 'skipped'
             AND run.billable = false
-            AND run.error_code = ${RUN_OUTCOME_CODE.paused}
+            -- Free by KeeperHub's pause, or let through by the skip_if_running switch (switch-off-billing.ts).
+            AND ((run.status = 'skipped' AND run.error_code = ${RUN_OUTCOME_CODE.paused})
+              OR (run.status IN ('skipped', 'error') AND run.skip_switch_off))
             AND run.completed_at >= ${since.toISOString()}
           OFFSET 0
         ) AS e

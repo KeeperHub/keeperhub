@@ -7,8 +7,6 @@ import { workflowExecutionLogs } from "@/lib/db/schema";
 import {
   minedFailedStepLogSql,
   NO_RUN_OUTCOME_SIGNALS,
-  pausedRunBilling,
-  pausedRunIsFree,
   runOutcomeCode,
   runOutcomeLogSql,
   runOutcomeOf,
@@ -1048,56 +1046,5 @@ describe("review round 2 texts and outcomes", () => {
     expect(FALLBACK_NOT_SENT_TEXT["no-public-rpc"]).toBe(
       "The public fallback was not sent: the network's RPC for this step is a private relay, so there is nowhere public to send it."
     );
-  });
-});
-
-describe("pausedRunIsFree", () => {
-  const codes = [null, undefined, "bundle-waiting", "bundle-paused"] as const;
-  const hashLists = [null, undefined, [], [{ hash: "0xab" }]];
-  const gases = [null, undefined, "0", "0.0", "21000"];
-
-  it("is free exactly when the run was paused and sent nothing and paid no gas (every combination)", () => {
-    for (const code of codes) {
-      for (const hashes of hashLists) {
-        for (const gas of gases) {
-          const sentNothing = !hashes || hashes.length === 0;
-          const paidNothing =
-            gas === null || gas === undefined || Number(gas) === 0;
-          expect({
-            code,
-            hashes,
-            gas,
-            free: pausedRunIsFree(code, hashes, gas),
-          }).toEqual({
-            code,
-            hashes,
-            gas,
-            free: code === "bundle-paused" && sentNothing && paidNothing,
-          });
-        }
-      }
-    }
-  });
-
-  it("pausedRunBilling writes billable false only for a Skipped run pausedRunIsFree frees (every combination)", () => {
-    for (const status of ["skipped", "success", "error", "not_landed"]) {
-      for (const code of codes) {
-        for (const hashes of hashLists) {
-          for (const gas of gases) {
-            const free =
-              status === "skipped" && pausedRunIsFree(code, hashes, gas);
-            expect(
-              pausedRunBilling({
-                status,
-                code,
-                transactionHashes: hashes,
-                gasUsedWei: gas,
-              }),
-              JSON.stringify({ status, code, hashes, gas })
-            ).toEqual(free ? { billable: false } : {});
-          }
-        }
-      }
-    }
   });
 });

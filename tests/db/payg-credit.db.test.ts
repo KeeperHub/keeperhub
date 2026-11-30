@@ -717,6 +717,32 @@ describe.skipIf(SKIP)("pay-as-you-go credit", () => {
       }
     });
 
+    it("owes the charge of a run the skip_if_running switch let through, skipped or Wallet is busy, never without the mark", async () => {
+      const skipped = await freeRunWithSettledCharge({
+        errorCode: null,
+        skipSwitchOff: true,
+      });
+      const busy = await freeRunWithSettledCharge({
+        status: "error",
+        errorCode: null,
+        skipSwitchOff: true,
+      });
+      const unmarked = await freeRunWithSettledCharge({
+        status: "error",
+        errorCode: null,
+      });
+      const billed = await freeRunWithSettledCharge({
+        errorCode: null,
+        skipSwitchOff: true,
+        billable: true,
+      });
+      await refund.sweepOwedChargesOfFreeRuns();
+      expect((await paymentOf(skipped)).status).toBe("refund_due");
+      expect((await paymentOf(busy)).status).toBe("refund_due");
+      expect((await paymentOf(unmarked)).status).toBe("settled");
+      expect((await paymentOf(billed)).status).toBe("settled");
+    });
+
     it("skips a charge another pass holds instead of waiting for it", async () => {
       const free = await freeRunWithSettledCharge();
       const holder = postgres(DATABASE_URL, { max: 1 });
@@ -909,7 +935,7 @@ describe.skipIf(SKIP)("pay-as-you-go credit", () => {
     expect((await paymentOf(run)).status).toBe("settled");
     expect(logs.systemError).toHaveBeenCalledWith(
       "billing",
-      "[PAYG] A free paused run's charge could not be made owed; the reconciler's sweep usually retries it",
+      "[PAYG] A free run's charge (paused, or let through by the skip_if_running switch) could not be made owed; the reconciler's sweep usually retries it",
       expect.any(Error),
       { execution_id: run, organization_id: ORG_A }
     );

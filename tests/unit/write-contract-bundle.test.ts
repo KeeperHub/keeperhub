@@ -246,7 +246,6 @@ import {
 } from "@/lib/web3/nonce-manager";
 import {
   mergeSignals,
-  pausedRunIsFree,
   runOutcomeCode,
   runOutcomeOf,
   runOutcomeReason,
@@ -898,10 +897,8 @@ describe("writeAsBundle", () => {
         switchUnread: true,
       })
     );
+    // Not the paused code, so never free (switch-off-billing reads the paused code only).
     expect(runOutcomeCode("skipped", merged)).toBe("bundle-switch-unread");
-    expect(pausedRunIsFree(runOutcomeCode("skipped", merged), [], null)).toBe(
-      false
-    );
   });
 
   it("a Not before wait keeps its own code and label next to a paused step", () => {

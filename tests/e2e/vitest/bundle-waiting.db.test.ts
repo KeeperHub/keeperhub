@@ -161,7 +161,11 @@ async function logStep(
   nodeId: string,
   outputRaw: object,
   nodeType = "web3/write-contract",
-  extra: { status?: "success" | "error"; iterationIndex?: number } = {}
+  extra: {
+    status?: "success" | "error" | "running";
+    iterationIndex?: number;
+    startedAt?: Date;
+  } = {}
 ): Promise<void> {
   await db.insert(schema.workflowExecutionLogs).values({
     executionId,
@@ -171,6 +175,7 @@ async function logStep(
     status: extra.status ?? "success",
     output: outputRaw,
     outputRaw,
+    ...(extra.startedAt && { startedAt: extra.startedAt }),
     ...(extra.iterationIndex !== undefined && {
       iterationIndex: extra.iterationIndex,
       forEachNodeId: "loop-1",
@@ -463,6 +468,176 @@ describe.skipIf(SKIP)("runs that waited for Not before", () => {
     expect(row.billable).toBe(false);
   });
 
+  describe("runs the skip_if_running switch let through (skipSwitchOff)", () => {
+    const SKIPPED_IN_FLIGHT = {
+      success: true,
+      route: "skipped-in-flight",
+      included: false,
+    };
+    const BUSY =
+      'Wallet is busy: a run of this workflow already waits to send from 0xabc on chain 1 while a bundle step holds it, so nothing was sent. Send less often from this wallet, or spread the writes over more wallets; for a Block trigger, turn on "Skip if the previous run is still running".';
+
+    async function failBusy(executionId: string) {
+      await logStep(
+        executionId,
+        "write-1",
+        { success: false, error: BUSY },
+        "web3/write-contract",
+        { status: "error" }
+      );
+      await logging.logWorkflowCompleteDb({
+        executionId,
+        status: "error",
+        error: BUSY,
+        startTime: Date.now() - 1000,
+      });
+      return await rowOf(executionId);
+    }
+
+    it("a skip in flight that sent nothing is not billed; the same run not let through is", async () => {
+      const through = await newRun({ skipSwitchOff: true });
+      await logStep(through, "write-1", SKIPPED_IN_FLIGHT);
+      const row = await finalize(through);
+      expect(row.status).toBe("skipped");
+      expect(keys.skipReasonOf(row)).toBe("bundle-in-flight");
+      expect(row.billable).toBe(false);
+
+      const plain = await newRun();
+      await logStep(plain, "write-1", SKIPPED_IN_FLIGHT);
+      expect((await finalize(plain)).billable).toBe(true);
+    });
+
+    it("Wallet is busy with nothing sent is not billed; another failure of such a run is", async () => {
+      const busy = await newRun({ skipSwitchOff: true });
+      const row = await failBusy(busy);
+      expect(row.status).toBe("error");
+      expect(row.error).toMatch(/^Wallet is busy: /);
+      expect(row.billable).toBe(false);
+
+      const plain = await newRun();
+      expect((await failBusy(plain)).billable).toBe(true);
+
+      const other = await newRun({ skipSwitchOff: true });
+      await logStep(
+        other,
+        "write-1",
+        { success: false, error: "execution reverted" },
+        "web3/write-contract",
+        { status: "error" }
+      );
+      await logging.logWorkflowCompleteDb({
+        executionId: other,
+        status: "error",
+        error: "execution reverted",
+        startTime: Date.now() - 1000,
+      });
+      expect((await rowOf(other)).billable).toBe(true);
+    });
+
+    it("a send recorded before the busy refusal (hash, no gas read yet) is billed", async () => {
+      const sent = await newRun({ skipSwitchOff: true });
+      await logStep(sent, "write-0", {
+        success: true,
+        transactionHash: HASH,
+        chainId: 1,
+      });
+      expect((await failBusy(sent)).billable).toBe(true);
+    });
+
+    it("another step that did work (an order, a message) before the busy refusal is billed", async () => {
+      const worked = await newRun({ skipSwitchOff: true });
+      await logStep(worked, "trigger", { triggered: true }, "trigger");
+      await logStep(
+        worked,
+        "notify-1",
+        { success: true },
+        "discord/send-message"
+      );
+      expect((await failBusy(worked)).billable).toBe(true);
+      // The trigger and a Condition do not count.
+      const plain = await newRun({ skipSwitchOff: true });
+      await logStep(plain, "trigger", { triggered: true }, "trigger");
+      await logStep(plain, "cond-1", { result: true }, "Condition");
+      expect((await failBusy(plain)).billable).toBe(false);
+    });
+
+    it("its own reads bill a run whose step log carries a hash or gas, or that recorded a send, though the caller's lists are empty", async () => {
+      const { freeRunBilling } = await import(
+        "@/lib/workflow/switch-off-billing"
+      );
+      const ext = await import("@/lib/db/schema-extensions");
+      const busyEnd = {
+        status: "error",
+        code: null,
+        error: BUSY,
+        transactionHashes: [],
+        gasUsedWei: null,
+        factsKnown: true,
+      };
+      const plain = await newRun({ skipSwitchOff: true });
+      expect(await freeRunBilling(plain, busyEnd)).toEqual({ billable: false });
+      const hashed = await newRun({ skipSwitchOff: true });
+      await logStep(
+        hashed,
+        "write-0",
+        { success: false, transactionHash: HASH },
+        "web3/write-contract",
+        { status: "error" }
+      );
+      expect(await freeRunBilling(hashed, busyEnd)).toEqual({});
+      const gassed = await newRun({ skipSwitchOff: true });
+      await logStep(
+        gassed,
+        "write-0",
+        { success: false, gasUsed: "21000" },
+        "web3/write-contract",
+        { status: "error" }
+      );
+      expect(await freeRunBilling(gassed, busyEnd)).toEqual({});
+      const recorded = await newRun({ skipSwitchOff: true });
+      await db.insert(ext.pendingTransactions).values({
+        walletAddress: PUBLIC_WALLET,
+        chainId: 1,
+        nonce: 991,
+        txHash: HASH,
+        executionId: recorded,
+        status: "pending",
+      });
+      expect(await freeRunBilling(recorded, busyEnd)).toEqual({});
+    });
+
+    it("a run that paid gas stays billed", async () => {
+      const paid = await newRun({ skipSwitchOff: true });
+      await logStep(paid, "write-1", SKIPPED_IN_FLIGHT);
+      await logStep(
+        paid,
+        "write-0",
+        { success: true, gasUsed: "50000" },
+        "web3/transfer-funds"
+      );
+      const row = await finalize(paid);
+      expect(row.status).toBe("skipped");
+      expect(row.billable).toBe(true);
+    });
+
+    it("the reconciler settles such an unconfirmed skip in flight as not billed too", async () => {
+      const run = await newRun({
+        status: "unconfirmed",
+        startedAt: new Date(Date.now() - 60 * 60 * 1000),
+        skipSwitchOff: true,
+      });
+      await logStep(run, "write-1", SKIPPED_IN_FLIGHT);
+      const { reconcileUnconfirmedExecutions } = await import(
+        "@/lib/execute/reconcile-executions"
+      );
+      await reconcileUnconfirmedExecutions(new Date(), 500, 30_000);
+      expect(await rowOf(run)).toMatchObject({
+        status: "skipped",
+        billable: false,
+      });
+    });
+  });
+
   it("a skip in flight beside a waiting step keeps the in-flight reason and is billed", async () => {
     const run = await newRun();
     await logStep(run, "write-1", WAITING_OUTPUT);
@@ -533,6 +708,26 @@ describe.skipIf(SKIP)("runs that waited for Not before", () => {
 
   it("a step paused by an operator ends the run Skipped with the paused reason and code, neutral, and not billed", async () => {
     const run = await newRun();
+    await logStep(run, "trigger", { triggered: true }, "trigger");
+    await logStep(run, "write-1", {
+      success: true,
+      route: "waiting",
+      included: false,
+      paused: true,
+    });
+    const row = await finalize(run);
+    expect(row.status).toBe("skipped");
+    expect(row.error).toBe(keys.RUN_OUTCOME_REASON.paused);
+    expect(row.errorCode).toBe("bundle-paused");
+    expect(row.errorCategory).toBeNull();
+    expect(row.errorType).toBeNull();
+    // KeeperHub's pause: the run sent no transaction and paid no gas, so it is free.
+    expect(row.billable).toBe(false);
+    expect(keys.skipReasonOf(row)).toBe(keys.SKIP_REASON.bundlePaused);
+  });
+
+  it("a paused run whose other step did work is billed, though it sent nothing", async () => {
+    const run = await newRun();
     await logStep(run, "write-1", {
       success: true,
       route: "waiting",
@@ -546,14 +741,199 @@ describe.skipIf(SKIP)("runs that waited for Not before", () => {
       "HTTP Request"
     );
     const row = await finalize(run);
-    expect(row.status).toBe("skipped");
-    expect(row.error).toBe(keys.RUN_OUTCOME_REASON.paused);
     expect(row.errorCode).toBe("bundle-paused");
-    expect(row.errorCategory).toBeNull();
-    expect(row.errorType).toBeNull();
-    // KeeperHub's pause: the run sent no transaction and paid no gas, so it is free.
-    expect(row.billable).toBe(false);
-    expect(keys.skipReasonOf(row)).toBe(keys.SKIP_REASON.bundlePaused);
+    expect(row.billable).toBe(true);
+  });
+
+  it("only steps that act or cost bill a paused run: reads and logic beside it keep it free", async () => {
+    const pausedWith = async (steps: [string, string][]) => {
+      const run = await newRun();
+      await logStep(run, "trigger", { triggered: true }, "trigger");
+      for (const [nodeId, nodeType] of steps) {
+        await logStep(run, nodeId, { success: true }, nodeType);
+      }
+      await logStep(run, "write-1", {
+        success: true,
+        route: "waiting",
+        included: false,
+        paused: true,
+      });
+      return (await finalize(run)).billable;
+    };
+    const reads: [string, string][] = [
+      ["read-1", "web3/read-contract"],
+      ["cond-1", "Condition"],
+    ];
+    expect(await pausedWith(reads)).toBe(false);
+    expect(
+      await pausedWith([...reads, ["notify-1", "discord/send-message"]])
+    ).toBe(true);
+    expect(await pausedWith([["new-1", "someplugin/new-action"]])).toBe(true);
+  });
+
+  it("through the reconciler, with the real step registry: a protocol read beside a paused bundle stays free, a protocol write bills", async () => {
+    const started = new Date(Date.now() - 60 * 60 * 1000);
+    const pausedWith = async (nodeType: string) => {
+      const run = await newRun({ status: "unconfirmed", startedAt: started });
+      await logStep(run, "proto-1", { success: true }, nodeType);
+      await logStep(run, "write-1", {
+        success: true,
+        route: "waiting",
+        included: false,
+        paused: true,
+      });
+      return run;
+    };
+    const read = await pausedWith("aave-v3/get-user-account-data");
+    const write = await pausedWith("aave-v3/supply");
+    const { reconcileUnconfirmedExecutions } = await import(
+      "@/lib/execute/reconcile-executions"
+    );
+    await reconcileUnconfirmedExecutions(new Date(), 500, 30_000);
+    expect(await rowOf(read)).toMatchObject({
+      status: "skipped",
+      errorCode: "bundle-paused",
+      billable: false,
+    });
+    expect(await rowOf(write)).toMatchObject({
+      status: "skipped",
+      errorCode: "bundle-paused",
+      billable: true,
+    });
+  });
+
+  it("a step that ran and failed after acting bills a paused run, and so does one with no stored output", async () => {
+    const paused = async (extra: () => Promise<void>) => {
+      const run = await newRun();
+      await logStep(run, "write-1", {
+        success: true,
+        route: "waiting",
+        included: false,
+        paused: true,
+      });
+      await extra.call(null);
+      return run;
+    };
+    const failed = await paused(async () => undefined);
+    await logStep(
+      failed,
+      "risk-1",
+      { success: false, error: "model timeout" },
+      "web3/assess-risk",
+      { status: "error" }
+    );
+    expect((await finalize(failed)).billable).toBe(true);
+    const bare = await newRun();
+    await logStep(bare, "write-1", {
+      success: true,
+      route: "waiting",
+      included: false,
+      paused: true,
+    });
+    // A Write Contract that failed with no stored output: its route cannot be read, so it counts.
+    await db.insert(schema.workflowExecutionLogs).values({
+      executionId: bare,
+      nodeId: "write-0",
+      nodeName: "write-0",
+      nodeType: "web3/write-contract",
+      status: "error",
+      error: "execution reverted",
+    });
+    expect((await finalize(bare)).billable).toBe(true);
+  });
+
+  it("a failed earlier attempt of the step that then paused leaves the run free; another iteration's or a later failure bills", async () => {
+    const at = (seconds: number) =>
+      new Date(Date.now() - 60_000 + seconds * 1000);
+    const retried = async (
+      failure: { iterationIndex?: number; startedAt: Date },
+      pause: { iterationIndex?: number; startedAt: Date }
+    ) => {
+      const run = await newRun();
+      await logStep(
+        run,
+        "write-1",
+        { success: false, error: "could not reach the RPC" },
+        "web3/write-contract",
+        { status: "error", ...failure }
+      );
+      await logStep(
+        run,
+        "write-1",
+        PAUSED_OUTPUT,
+        "web3/write-contract",
+        pause
+      );
+      return (await finalize(run)).billable;
+    };
+    expect(await retried({ startedAt: at(0) }, { startedAt: at(1) })).toBe(
+      false
+    );
+    expect(
+      await retried(
+        { iterationIndex: 0, startedAt: at(0) },
+        { iterationIndex: 1, startedAt: at(1) }
+      )
+    ).toBe(true);
+    expect(await retried({ startedAt: at(2) }, { startedAt: at(1) })).toBe(
+      true
+    );
+    // A failed attempt of another acting step, before the pause, still bills.
+    const other = await newRun();
+    await logStep(
+      other,
+      "write-0",
+      { success: false, error: "execution reverted" },
+      "web3/write-contract",
+      { status: "error", startedAt: at(0) }
+    );
+    await logStep(other, "write-1", PAUSED_OUTPUT, "web3/write-contract", {
+      startedAt: at(1),
+    });
+    expect((await finalize(other)).billable).toBe(true);
+  });
+
+  it("through the reconciler, a step left running (its pod died) bills a paused run unless it neither acts nor costs or is the paused step's cut-off attempt", async () => {
+    // Finalize closes running rows first; the reconciler settles them as they are.
+    const withRunning = async (nodeType: string) => {
+      const run = await newRun({
+        status: "unconfirmed",
+        startedAt: new Date(Date.now() - 60 * 60 * 1000),
+      });
+      await logStep(run, "step-1", {}, nodeType, { status: "running" });
+      await logStep(run, "write-1", PAUSED_OUTPUT);
+      return run;
+    };
+    const acting = await withRunning("discord/send-message");
+    const neutral = await withRunning("web3/read-contract");
+    // A cut-off attempt of the bundle step itself (a re-fire), then its paused row: that step's retry.
+    const refired = await newRun({
+      status: "unconfirmed",
+      startedAt: new Date(Date.now() - 60 * 60 * 1000),
+    });
+    await logStep(refired, "write-1", {}, "web3/write-contract", {
+      status: "running",
+      startedAt: new Date(Date.now() - 50 * 60 * 1000),
+    });
+    await logStep(refired, "write-1", PAUSED_OUTPUT, "web3/write-contract", {
+      startedAt: new Date(Date.now() - 49 * 60 * 1000),
+    });
+    const { reconcileUnconfirmedExecutions } = await import(
+      "@/lib/execute/reconcile-executions"
+    );
+    await reconcileUnconfirmedExecutions(new Date(), 500, 30_000);
+    expect(await rowOf(refired)).toMatchObject({
+      errorCode: "bundle-paused",
+      billable: false,
+    });
+    expect(await rowOf(acting)).toMatchObject({
+      errorCode: "bundle-paused",
+      billable: true,
+    });
+    expect(await rowOf(neutral)).toMatchObject({
+      errorCode: "bundle-paused",
+      billable: false,
+    });
   });
 
   const PAUSED_OUTPUT = {
