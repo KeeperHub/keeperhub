@@ -298,6 +298,7 @@ vi.mock("@/lib/web3/trace-executed-call", () => ({
 const bundleStub = vi.hoisted(() => ({
   prepare: undefined as ((...args: unknown[]) => unknown) | undefined,
   write: undefined as ((...args: unknown[]) => unknown) | undefined,
+  replay: undefined as ((...args: unknown[]) => unknown) | undefined,
 }));
 vi.mock(
   "@/plugins/web3/steps/write-contract-bundle",
@@ -319,6 +320,12 @@ vi.mock(
           ? bundleStub.write(...args)
           : actual.writeAsBundle(
               ...(args as Parameters<typeof actual.writeAsBundle>)
+            ),
+      sentBundleResult: (...args: unknown[]) =>
+        bundleStub.replay
+          ? bundleStub.replay(...args)
+          : actual.sentBundleResult(
+              ...(args as Parameters<typeof actual.sentBundleResult>)
             ),
     };
   }
@@ -838,6 +845,105 @@ describe("writeContractCore maxFeeGwei cap", () => {
       bundleStub.write = undefined;
       mockMaxFeeBelowBaseFeeError.mockResolvedValue(undefined);
     }
+  });
+});
+
+describe("writeContractCore: a resumed bundle step that already sent its bundle", () => {
+  const STEP_CONTEXT = {
+    organizationId: "org-1",
+    executionId: "exec-1",
+    workflowId: "wf-1",
+    nodeId: "write-1",
+    nodeName: "Kick",
+    nodeType: "web3/write-contract",
+  };
+  const LANDED = { success: true, included: true, transactionHash: "0xab" };
+  const bundleInput = {
+    contractAddress: "0x1234567890123456789012345678901234567890",
+    network: "16602",
+    abi: VALID_ABI,
+    abiFunction: "transfer",
+    sendMode: "bundle",
+    allowBundle: true,
+    _context: STEP_CONTEXT,
+  };
+
+  afterEach(() => {
+    bundleStub.prepare = undefined;
+    bundleStub.write = undefined;
+    bundleStub.replay = undefined;
+  });
+
+  it("returns its bundle's result before the route, ceiling, wallet and signer checks", async () => {
+    const prepare = vi.fn();
+    bundleStub.prepare = prepare;
+    bundleStub.replay = vi.fn(async () => LANDED);
+    vi.mocked(resolveSignerForNode).mockClear();
+    stablecoinCeilingArgsAtCall = undefined;
+    expect(await writeContractCore(bundleInput)).toEqual(LANDED);
+    expect(bundleStub.replay).toHaveBeenCalledWith(
+      expect.objectContaining({
+        route: expect.objectContaining({
+          executionId: "exec-1",
+          mode: "bundle",
+        }),
+      })
+    );
+    expect(prepare).not.toHaveBeenCalled();
+    expect(stablecoinCeilingArgsAtCall).toBeUndefined();
+    expect(resolveSignerForNode).not.toHaveBeenCalled();
+  });
+
+  it("an early replay of a landed bundle traces the call once, like the send path", async () => {
+    mockTraceExecutedCall.mockClear();
+    mockTraceExecutedCall.mockResolvedValueOnce({ functionName: "transfer" });
+    bundleStub.replay = vi.fn(async (...args: unknown[]) => {
+      const [write] = args as [
+        { traceExecuted: (hash: string, options: unknown) => Promise<unknown> },
+      ];
+      return {
+        ...LANDED,
+        executedCall: await write.traceExecuted("0xab", {}),
+      };
+    });
+    expect(await writeContractCore(bundleInput)).toMatchObject({
+      ...LANDED,
+      executedCall: { functionName: "transfer" },
+    });
+    expect(mockTraceExecutedCall).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns it even when the network's RPC cannot be set up", async () => {
+    vi.mocked(getRpcProvider).mockRejectedValueOnce(
+      new Error("chain disabled")
+    );
+    const replay = vi.fn(async () => LANDED);
+    bundleStub.replay = replay;
+    expect(await writeContractCore(bundleInput)).toEqual(LANDED);
+    const [write] = replay.mock.calls[0] as unknown as [
+      { rpcManager: { executeWithFailover: () => Promise<unknown> } },
+    ];
+    await expect(write.rpcManager.executeWithFailover()).rejects.toThrow();
+  });
+
+  it("goes on as a first attempt when it sent none, and only a workflow's bundle step asks", async () => {
+    const prepare = vi.fn(async () => ({
+      ok: false,
+      failure: { success: false, error: "not enabled" },
+    }));
+    bundleStub.prepare = prepare;
+    const replay = vi.fn(async () => undefined);
+    bundleStub.replay = replay;
+    expect(await writeContractCore(bundleInput)).toMatchObject({
+      error: "not enabled",
+    });
+    expect(prepare).toHaveBeenCalled();
+    replay.mockClear();
+    await writeContractCore({
+      ...bundleInput,
+      _context: { organizationId: "org-1" },
+    });
+    expect(replay).not.toHaveBeenCalled();
   });
 });
 

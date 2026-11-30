@@ -57,6 +57,11 @@ const h = vi.hoisted(() => ({
   sentEstimated: false,
   sends: [] as [number, string][],
   keyProblems: [] as string[],
+  // Whether the nonce session (the wallet lock) is held, and receipts read while it was.
+  inSession: false,
+  receiptsInSession: 0,
+  // bundleInFlight calls (the full check: other runs' rows and chain reads), apart from replayOf.
+  fullChecks: 0,
 }));
 
 vi.mock("@/lib/platform-switches", () => ({
@@ -108,7 +113,15 @@ vi.mock("@/lib/web3/bundles/builders", async (importOriginal) => ({
   loadChainBuilders: async () => h.chainBuilders,
 }));
 vi.mock("@/lib/web3/bundles/in-flight", () => ({
-  bundleInFlight: (...args: unknown[]) => h.inFlight(...args),
+  bundleInFlight: (...args: unknown[]) => {
+    h.fullChecks += 1;
+    return h.inFlight(...args);
+  },
+  // The replay part alone: the same answers, a replay or nothing.
+  replayOf: async (...args: unknown[]) => {
+    const found = await h.inFlight(...args);
+    return found?.kind === "replay" ? found : undefined;
+  },
 }));
 vi.mock("@/lib/web3/bundles/send-bundle", async (importOriginal) => {
   const actual =
@@ -178,10 +191,15 @@ vi.mock("@/lib/web3/transaction-manager", () => ({
     if (h.sentInSession !== undefined) {
       h.sentThisHour = h.sentInSession;
     }
-    return await fn({
-      currentNonce: 1,
-      startedAt: h.sessionStartedAt ?? new Date(),
-    });
+    h.inSession = true;
+    try {
+      return await fn({
+        currentNonce: 1,
+        startedAt: h.sessionStartedAt ?? new Date(),
+      });
+    } finally {
+      h.inSession = false;
+    }
   },
 }));
 vi.mock("@/lib/web3/wallet-helpers", () => ({
@@ -209,7 +227,7 @@ vi.mock("@/lib/web3/chain-adapter", () => ({
 
 import { db } from "@/lib/db";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
-import { logSystemError } from "@/lib/logging";
+import { logInfo, logSystemError, logSystemWarn } from "@/lib/logging";
 import {
   BUNDLE_PRE_RECORD_MS,
   BUNDLE_RUN_MARGIN_MS,
@@ -258,6 +276,7 @@ import {
   bundleSendOutcome,
   bundleSignerRefusal,
   prepareBundleRoute,
+  sentBundleResult,
   writeAsBundle,
 } from "@/plugins/web3/steps/write-contract-bundle";
 import {
@@ -318,7 +337,194 @@ beforeEach(() => {
   h.sentInSession = undefined;
   h.sentThisHour = 0;
   h.sends = [];
+  h.inSession = false;
+  h.receiptsInSession = 0;
+  h.fullChecks = 0;
   h.keyProblems = [];
+});
+
+describe("sentBundleResult: a resumed step that already sent its bundle", () => {
+  const STEP = {
+    mode: "bundle" as const,
+    workflowId: "wf-1",
+    executionId: "exec-1",
+    node: { id: "write-1", name: "Kick" },
+  };
+  let receipt: () => Promise<unknown> = async () => replayReceipt;
+  const readWallet = vi.fn(async () => `0x${"aa".repeat(20)}`);
+  const early = () => ({
+    route: STEP,
+    chainId: 1,
+    organizationId: "org-1",
+    readWallet,
+    rpcManager: {
+      executeWithFailover: async (
+        operation: (provider: unknown) => Promise<unknown>
+      ) =>
+        await operation({
+          getBlockNumber: async () => 10,
+          getTransactionReceipt: () => receipt(),
+        }),
+    } as never,
+    traceExecuted: async () => undefined,
+    contractAddress: `0x${"cc".repeat(20)}`,
+    parsedAbi: ABI,
+    abiFunction: "kick",
+    gas: {},
+  });
+  // Whether a pending_transactions row this run recorded holds a bundle entry of it, and how many log rows
+  // this step has in the run (this attempt's own included).
+  function recorded(found: boolean, attempts = 1): void {
+    vi.mocked(db.select).mockImplementation(
+      (fields?: Record<string, unknown>) =>
+        ({
+          from: () => ({
+            where: () =>
+              Object.assign(Promise.resolve([]), {
+                limit: () =>
+                  fields && "walletAddress" in fields
+                    ? Promise.resolve(
+                        found ? [{ walletAddress: `0x${"bb".repeat(20)}` }] : []
+                      )
+                    : // The earlier-attempt read: a second log row of this step.
+                      {
+                        offset: async () =>
+                          attempts > 1 ? [{ id: "log-2" }] : [],
+                      },
+              }),
+          }),
+        }) as never
+    );
+  }
+
+  beforeEach(() => {
+    receipt = async () => replayReceipt;
+    // Reset, not clear: a test's unused mockRejectedValueOnce must not reach the next one.
+    readWallet.mockReset();
+    readWallet.mockResolvedValue(`0x${"aa".repeat(20)}`);
+  });
+
+  afterEach(() => {
+    vi.mocked(db.select).mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  it("a landed bundle: its landing, counted, before any refusal could run", async () => {
+    recorded(true);
+    replayReceipt = {
+      blockNumber: 50,
+      status: 1,
+      gasUsed: BigInt(40_000),
+      gasPrice: BigInt(11),
+    };
+    h.inFlight.mockResolvedValue({
+      kind: "replay",
+      nonce: 7,
+      landedHash: "0xab",
+    });
+    expect(await sentBundleResult(early())).toMatchObject({
+      success: true,
+      included: true,
+      transactionHash: "0xab",
+    });
+    expect(h.sends).toEqual([[1, "landed"]]);
+  });
+
+  it("a pending row still undecided: not-checked", async () => {
+    recorded(true);
+    h.inFlight.mockResolvedValue({ kind: "replay", nonce: 7 });
+    expect(await sentBundleResult(early())).toMatchObject({
+      included: false,
+      notIncludedReason: "not-checked",
+    });
+  });
+
+  it("a run that recorded no bundle row and a first attempt: two indexed reads, no wallet read, no replay query", async () => {
+    recorded(false);
+    expect(await sentBundleResult(early())).toBeUndefined();
+    expect(readWallet).not.toHaveBeenCalled();
+    expect(h.inFlight).not.toHaveBeenCalled();
+  });
+
+  it("uses the wallet the recorded row names: a failing wallet read does not hide the replay", async () => {
+    recorded(true);
+    readWallet.mockRejectedValueOnce(new Error("turnkey down"));
+    h.inFlight.mockResolvedValue({
+      kind: "replay",
+      nonce: 7,
+      missed: "not-picked",
+    });
+    expect(await sentBundleResult(early())).toMatchObject({
+      included: false,
+      notIncludedReason: "not-picked",
+    });
+    expect(readWallet).not.toHaveBeenCalled();
+    expect(h.inFlight.mock.calls[0][0]).toMatchObject({
+      walletAddress: `0x${"bb".repeat(20)}`,
+    });
+    // Only the replay part ran: no other-runs scan, no chain reads.
+    expect(h.fullChecks).toBe(0);
+  });
+
+  it("a row another run took over names that run: an earlier attempt of this step still finds the replay", async () => {
+    recorded(false, 2);
+    h.inFlight.mockResolvedValue({
+      kind: "replay",
+      nonce: 7,
+      publicHash: "0xcd",
+    });
+    replayReceipt = {
+      blockNumber: 50,
+      status: 1,
+      gasUsed: BigInt(40_000),
+      gasPrice: BigInt(11),
+    };
+    expect(await sentBundleResult(early())).toMatchObject({
+      included: true,
+      transactionHash: "0xcd",
+    });
+    expect(readWallet).toHaveBeenCalledTimes(1);
+  });
+
+  it("another run's bundle in flight is not a replay: nothing returned", async () => {
+    recorded(true);
+    h.inFlight.mockResolvedValue({ kind: "other", untilBlock: 12 });
+    expect(await sentBundleResult(early())).toBeUndefined();
+  });
+
+  it("an unreadable check is logged and the step goes on", async () => {
+    recorded(true);
+    h.inFlight.mockRejectedValue(new Error("db down"));
+    expect(await sentBundleResult(early())).toBeUndefined();
+    expect(logSystemWarn).toHaveBeenCalledWith(
+      "workflow_engine",
+      expect.stringContaining(
+        "Could not check whether this step already sent its bundle"
+      ),
+      expect.any(Error),
+      { chain_id: "1" }
+    );
+  });
+
+  it("a receipt that never comes is cut at the run's deadline: not-checked, not a stopped run", async () => {
+    recorded(true);
+    vi.stubEnv(
+      RUN_DEADLINE_AT_ENV,
+      String(Date.now() + BUNDLE_RUN_MARGIN_MS + 300)
+    );
+    receipt = () => new Promise(() => undefined);
+    h.inFlight.mockResolvedValue({
+      kind: "replay",
+      nonce: 7,
+      landedHash: "0xab",
+    });
+    const started = Date.now();
+    expect(await sentBundleResult(early())).toMatchObject({
+      included: false,
+      notIncludedReason: "not-checked",
+    });
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
 });
 
 describe("prepareBundleRoute", () => {
@@ -526,6 +732,7 @@ async function write(
         await operation({
           getBlockNumber: async () => 10,
           getTransactionReceipt: async () => {
+            h.receiptsInSession += h.inSession ? 1 : 0;
             if (replayReceipt instanceof Error) {
               throw replayReceipt;
             }
@@ -941,6 +1148,29 @@ describe("writeAsBundle", () => {
     });
     expect(h.send).not.toHaveBeenCalled();
     expect(h.sessions).toBe(1);
+    expect(logInfo).toHaveBeenCalledWith(
+      "[Bundle] Replay of a step that already sent its bundle",
+      expect.objectContaining({ workflow_id: "wf-1" })
+    );
+  });
+
+  it("finds a replay whose public copy went out under the lock, and reads its receipt after the lock", async () => {
+    replayReceipt = {
+      blockNumber: 50,
+      status: 1,
+      gasUsed: BigInt(40_000),
+      gasPrice: BigInt(11),
+    };
+    h.inFlight
+      .mockResolvedValueOnce({ kind: "none" })
+      .mockResolvedValueOnce({ kind: "replay", nonce: 7, publicHash: "0xcd" });
+    expect(await write()).toMatchObject({
+      included: true,
+      transactionHash: "0xcd",
+    });
+    expect(h.sessions).toBe(1);
+    expect(h.receiptsInSession).toBe(0);
+    expect(h.send).not.toHaveBeenCalled();
   });
 
   it("a replay of a decided miss returns that miss, signs nothing and holds its value", async () => {
@@ -1218,30 +1448,6 @@ describe("writeAsBundle", () => {
     expect(traceExecuted).toHaveBeenCalledTimes(1);
     expect(result.success).toBe(true);
     expect((result as { executedCall?: unknown }).executedCall).toBeUndefined();
-  });
-
-  it("a mined revert fails the step with the hash, as a normal send does", async () => {
-    const hash = `0x${"cd".repeat(32)}`;
-    h.send.mockResolvedValue({
-      kind: "included",
-      gasLimit: BigInt(60_000),
-      mined: {
-        hash,
-        blockNumber: 12,
-        succeeded: false,
-        gasUnits: BigInt(30_000),
-        feeWei: BigInt(1),
-      },
-      report: REPORT,
-    });
-    const result = await write();
-    expect(result).toMatchObject({
-      success: false,
-      included: true,
-      transactionHash: hash,
-      broadcastAttempted: true,
-    });
-    expect(!result.success && result.error).toContain("reverted on-chain");
   });
 
   it("no builder accepted: an external error that failOnError=false may soften", async () => {
@@ -1669,28 +1875,6 @@ describe("Bundle and public and the public fallback in Write Contract", () => {
     const plain = await write();
     expect(!plain.success && plain.error).toBe(
       "No block builder accepted the bundle, so it is not expected to be included. See this step's builders output for each builder's answer."
-    );
-  });
-
-  it("builders that rate-limited the bundle: says so, an external error, in both modes", async () => {
-    h.send.mockResolvedValue({
-      kind: "no-builder-accepted",
-      report: REPORT,
-      rateLimited: true,
-    });
-    const plain = await write();
-    expect(plain).toMatchObject({
-      success: false,
-      errorClass: ExecutionErrorType.EXTERNAL,
-      included: false,
-      broadcastAttempted: true,
-    });
-    expect(!plain.success && plain.error).toBe(
-      "No block builder accepted the bundle: each builder turned it down, rate-limited the request, or was not sent it because of KeeperHub's own rate limit, so most likely no builder holds it and it is not expected to be included. Nothing was mined yet and the wallet is free again; a late landing still updates the run. Run it again; scheduled runs try again on their own. See this step's builders output for each builder's answer."
-    );
-    const both = await write({ route: await publicRoute() });
-    expect(!both.success && both.error).toBe(
-      "No block builder accepted the bundle: each builder turned it down, rate-limited the request, or was not sent it because of KeeperHub's own rate limit, and its public copy was not sent (see publicCopy.error), so most likely no builder holds it and it is not expected to be included. Nothing was mined yet and the wallet is free again; a late landing still updates the run. Run it again; scheduled runs try again on their own. See this step's builders output for each builder's answer."
     );
   });
 

@@ -290,7 +290,7 @@ Suggested alerts are in lib/metrics/METRICS_REFERENCE.md, including growth of `k
 
 ## Rate-limited builders
 
-A builder's rate-limit answer is read as unclear. When no builder accepted and every answer was a refusal, a rate limit or `not_sent`, with at least one rate limit, KeeperHub assumes nobody holds the bundle (builder ingress such as BuilderNet's proxy throttles before it takes a request): the step ends at once as "no builder accepted" and releases the nonce. If a builder did hold it, the row is still swept for a late landing, which re-settles the run. Normal sends and extra-RPC broadcasts read a node's JSON-RPC rate limit as a refusal, as before bundles.
+A builder's rate-limit answer is read as unclear: the builder may have forwarded the bundle (a bare 429 from a CDN proves nothing), so the nonce is kept and the step watches the target blocks to their end. The step ends at once as "no builder accepted" and releases the nonce only when every answer was a refusal or `not_sent`. Normal sends and extra-RPC broadcasts read a node's JSON-RPC rate limit as a refusal, as before bundles.
 
 ## User-RPC public copies
 

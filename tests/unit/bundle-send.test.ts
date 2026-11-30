@@ -810,7 +810,7 @@ describe("sendBundleInSession", () => {
     ]);
   });
 
-  it("builders that only rate-limited or turned it down hold nothing: releases the nonce at once, reported as rate limited", async () => {
+  it("a rate-limited builder may hold the bundle: the nonce is kept and the targets are watched", async () => {
     h.sendBundle.mockResolvedValue([
       {
         builder: "alpha",
@@ -827,9 +827,32 @@ describe("sendBundleInSession", () => {
       },
     ]);
     const outcome = await sendBundleInSession(input());
+    // Nothing landed: the watch ends it as a miss, never "no builder accepted".
     expect(outcome).toMatchObject({
+      kind: "not-included",
+      reason: "not-picked",
+    });
+    expect(h.markNonceDropped).not.toHaveBeenCalledWith(
+      expect.anything(),
+      NONCE,
+      "no-builder-accepted"
+    );
+  });
+
+  it("refusals and unsent requests alone hold nothing: releases the nonce at once", async () => {
+    h.sendBundle.mockResolvedValue([
+      { builder: "beta", delivery: "refused", error: "bad bundle" },
+      {
+        builder: "gamma",
+        delivery: "refused",
+        notSent: true,
+        error: "not sent: over the request rate for this builder",
+      },
+    ]);
+    const outcome = await sendBundleInSession(input());
+    expect(outcome).toEqual({
       kind: "no-builder-accepted",
-      rateLimited: true,
+      report: expect.anything(),
     });
     expect(h.markNonceDropped).toHaveBeenCalledWith(
       expect.anything(),
@@ -856,7 +879,7 @@ describe("sendBundleInSession", () => {
         error: "not sent",
       },
     };
-    const holdsNothing = new Set(["refused", "rateLimited", "notSent"]);
+    const holdsNothing = new Set(["refused", "notSent"]);
     for (const first of Object.keys(kinds)) {
       for (const second of Object.keys(kinds)) {
         vi.clearAllMocks();
@@ -875,14 +898,13 @@ describe("sendBundleInSession", () => {
             ? "no-builder-accepted"
             : expect.not.stringMatching(/^no-builder-accepted$/),
         });
-        const throttled = [first, second].includes("rateLimited");
         expect({
           first,
           second,
-          rateLimited:
-            outcome.kind === "no-builder-accepted" &&
-            outcome.rateLimited === true,
-        }).toEqual({ first, second, rateLimited: ends && throttled });
+          dropped: h.markNonceDropped.mock.calls.some(
+            (call) => call[2] === "no-builder-accepted"
+          ),
+        }).toEqual({ first, second, dropped: ends });
       }
     }
   });

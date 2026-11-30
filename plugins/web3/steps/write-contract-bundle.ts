@@ -4,10 +4,14 @@
  */
 import "server-only";
 
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { ethers } from "ethers";
 import { db } from "@/lib/db";
-import { workflowExecutions } from "@/lib/db/schema";
+import {
+  pendingTransactions,
+  workflowExecutionLogs,
+  workflowExecutions,
+} from "@/lib/db/schema";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { getNativeSymbol } from "@/lib/execute/native-balance";
 import type { ValueLease } from "@/lib/execute/value-ledger";
@@ -15,6 +19,7 @@ import {
   ErrorCategory,
   logInfo,
   logSystemError,
+  logSystemWarn,
   logUserError,
 } from "@/lib/logging";
 import { getRpcProvider } from "@/lib/rpc/provider-factory";
@@ -39,7 +44,11 @@ import {
   type MinedHash,
   minedOf,
 } from "@/lib/web3/bundles/bundle-history";
-import { bundleInFlight, type InFlight } from "@/lib/web3/bundles/in-flight";
+import {
+  bundleInFlight,
+  type InFlight,
+  replayOf,
+} from "@/lib/web3/bundles/in-flight";
 import {
   beforeDeadline,
   DeadlinePassedError,
@@ -139,18 +148,22 @@ function setTo(mode: BundleSendMode): string {
 /** The step context a bundle needs: a workflow run of a Write Contract node. */
 type BundleStepContext = NonNullable<WriteContractCoreInput["_context"]>;
 
-/** Everything checked before the wallet is touched. */
-export type BundleRoute = {
+/** The workflow step a bundle belongs to: all a replay needs, so it is found even when the route is refused. */
+export type BundleStep = {
   // The step's mode, which is also its route output.
   mode: BundleSendMode;
-  settings: BundleSettings;
-  builders: BuilderEndpoint[];
-  unknownBuilders: string[];
-  searcher: ethers.Wallet;
   workflowId: string;
   executionId: string;
   node: { id: string; name: string } & BundleStepPosition;
   valueLease?: ValueLease;
+};
+
+/** Everything checked before the wallet is touched. */
+export type BundleRoute = BundleStep & {
+  settings: BundleSettings;
+  builders: BuilderEndpoint[];
+  unknownBuilders: string[];
+  searcher: ethers.Wallet;
 };
 
 function userFailure(error: string): { ok: false; failure: Failure } {
@@ -159,6 +172,47 @@ function userFailure(error: string): { ok: false; failure: Failure } {
     failure: { success: false, error, errorClass: ExecutionErrorType.USER },
   };
 }
+
+/** The bundle step this context runs, or undefined outside a workflow's Write Contract step. */
+function bundleStepOf(
+  mode: BundleSendMode,
+  context: BundleStepContext | undefined
+): BundleStep | undefined {
+  if (
+    !(
+      context?.executionId &&
+      context.workflowId &&
+      context.nodeId &&
+      context.nodeType &&
+      BUNDLE_STEP_ACTION_TYPES.includes(context.nodeType)
+    )
+  ) {
+    return;
+  }
+  return {
+    mode,
+    workflowId: context.workflowId,
+    executionId: context.executionId,
+    node: {
+      id: context.nodeId,
+      name: context.nodeName || context.nodeId,
+      ...bundleStepPosition(context),
+    },
+    ...(context.valueLease && { valueLease: context.valueLease }),
+  };
+}
+
+/** The bundle step this write runs: a workflow's Write Contract step; undefined anywhere else. */
+export function bundleStepFor(
+  config: { sendMode?: unknown; usePrivateMempool?: unknown },
+  context: BundleStepContext | undefined
+): BundleStep | undefined {
+  return bundleStepOf(bundleModeOf(config), context);
+}
+
+type PreparedRoute =
+  | { ok: true; route: BundleRoute }
+  | { ok: false; failure: Failure };
 
 /**
  * The refusals before anything is sent, in order: rollout, where the step
@@ -169,26 +223,17 @@ export async function prepareBundleRoute(options: {
   chainId: number;
   context: BundleStepContext | undefined;
   config: BundleSettingsInput & { sendMode?: unknown; usePrivateMempool?: unknown };
-}): Promise<
-  { ok: true; route: BundleRoute } | { ok: false; failure: Failure }
-> {
+}): Promise<PreparedRoute> {
   const mode = bundleModeOf(options.config);
   const setToBundle = setTo(mode);
+  const step = bundleStepOf(mode, options.context);
   if (!isBundleSendEnabledForOrg(options.organizationId)) {
     return userFailure(
       `${setToBundle} bundles are not enabled for this organization. ${USE_NORMAL_HINT}`
     );
   }
   const { context } = options;
-  if (
-    !(
-      context?.executionId &&
-      context.workflowId &&
-      context.nodeId &&
-      context.nodeType &&
-      BUNDLE_STEP_ACTION_TYPES.includes(context.nodeType)
-    )
-  ) {
+  if (!(step && context)) {
     return userFailure(
       `${setToBundle} bundles only run in a Write Contract step of a workflow, not from a direct API or MCP call. ${USE_NORMAL_HINT}`
     );
@@ -251,19 +296,11 @@ export async function prepareBundleRoute(options: {
   return {
     ok: true,
     route: {
-      mode,
+      ...step,
       settings: read.settings,
       builders: endpoints,
       unknownBuilders: unknown,
       searcher,
-      workflowId: context.workflowId,
-      executionId: context.executionId,
-      node: {
-        id: context.nodeId,
-        name: context.nodeName || context.nodeId,
-        ...bundleStepPosition(context),
-      },
-      ...(context.valueLease && { valueLease: context.valueLease }),
     },
   };
 }
@@ -315,8 +352,8 @@ export function bundleOutputsOf(
   };
 }
 
-type BundleWrite = {
-  route: BundleRoute;
+type BundleWrite<Route extends BundleStep = BundleRoute> = {
+  route: Route;
   chainId: number;
   organizationId: string;
   walletAddress: string;
@@ -340,6 +377,21 @@ type BundleWrite = {
   errorAbis?: string[];
 };
 
+/** What a replay reads and returns: nothing it does needs the settings, builders or the searcher key. */
+type ReplayWrite = Pick<
+  BundleWrite<BundleStep>,
+  | "route"
+  | "chainId"
+  | "organizationId"
+  | "walletAddress"
+  | "traceExecuted"
+  | "contractAddress"
+  | "parsedAbi"
+  | "abiFunction"
+  | "gas"
+  | "errorAbis"
+> & { rpcManager: Pick<RpcProviderManager, "executeWithFailover"> };
+
 async function linkOf(
   chainId: number,
   hash: string
@@ -360,7 +412,7 @@ const MIN_TRACE_MS = 2000;
  * less the margin to write the run, so a slow trace never gets the run stopped.
  */
 async function traceWithinRun(
-  write: BundleWrite,
+  write: ReplayWrite,
   hash: string
 ): Promise<ExecutedCall | undefined> {
   const trace = (): Promise<ExecutedCall | undefined> =>
@@ -416,7 +468,7 @@ async function paidGasText(
  * reverts after its block too), or a bundle transaction a builder included although it reverts.
  */
 async function paidRevertText(
-  write: BundleWrite,
+  write: ReplayWrite,
   mined: MinedHash,
   revert: string,
   paidRevert: { publicCopy: boolean; lostRace: boolean }
@@ -434,7 +486,7 @@ async function paidRevertText(
 }
 
 async function includedResult(
-  write: BundleWrite,
+  write: ReplayWrite,
   outcome: {
     mined: MinedHash;
     gasLimit: bigint | null;
@@ -468,12 +520,14 @@ async function includedResult(
       error,
       buildErrorDecodeInterface(contractInterface, write.errorAbis)
     );
-    if (!outcome.paidRevert) {
-      return { success: false, error: revert, broadcastAttempted: true, ...sent };
-    }
+    // Every mined revert sets paidRevert (settleWatch, the replays); a builder's inclusion unless it says otherwise.
+    const paidRevert = outcome.paidRevert ?? {
+      publicCopy: false,
+      lostRace: false,
+    };
     return {
       success: false,
-      error: await paidRevertText(write, mined, revert, outcome.paidRevert),
+      error: await paidRevertText(write, mined, revert, paidRevert),
       broadcastAttempted: true,
       ...sent,
       ...(mined.feeWei !== null && { gasUsed: mined.feeWei.toString() }),
@@ -502,26 +556,17 @@ async function includedResult(
 const NO_BUILDER_ACCEPTED =
   "No block builder accepted the bundle, so it is not expected to be included.";
 
-/**
- * Why no builder took the bundle. rateLimited: each one refused, rate-limited, or was held back by KeeperHub's
- * own rate limit (at least one rate limit). copyNotSent: Bundle and public, whose public copy did not go out either.
- */
-function noBuilderAcceptedText(
-  rateLimited: boolean,
-  copyNotSent: boolean
-): string {
+/** Why no builder took the bundle. copyNotSent: Bundle and public, whose public copy did not go out either. */
+function noBuilderAcceptedText(copyNotSent: boolean): string {
   const copy = copyNotSent
     ? ", and its public copy was not sent (see publicCopy.error)"
     : "";
-  const why = rateLimited
-    ? `: each builder turned it down, rate-limited the request, or was not sent it because of KeeperHub's own rate limit${copy}, so most likely no builder holds it and it is not expected to be included. Nothing was mined yet and the wallet is free again; a late landing still updates the run. Run it again; scheduled runs try again on their own.`
-    : `${copy}, so it is not expected to be included.`;
-  return `No block builder accepted the bundle${why} See this step's builders output for each builder's answer.`;
+  return `No block builder accepted the bundle${copy}, so it is not expected to be included. See this step's builders output for each builder's answer.`;
 }
 
 const OUTCOME_ERRORS = {
   "no-builder-accepted": {
-    error: noBuilderAcceptedText(false, false),
+    error: noBuilderAcceptedText(false),
     errorClass: ExecutionErrorType.EXTERNAL,
   },
   "used-elsewhere": {
@@ -548,7 +593,7 @@ function notIncludedResult(
 
 /** A public copy out and not mined yet: the one miss with a transactionHash, so the run ends unconfirmed. */
 async function publicPendingResult(
-  write: BundleWrite,
+  write: ReplayWrite,
   hash: string,
   report: Partial<BundleReport>
 ): Promise<WriteContractResult> {
@@ -614,7 +659,6 @@ async function resultOf(
         ...OUTCOME_ERRORS[outcome.kind],
         ...(outcome.kind === "no-builder-accepted" && {
           error: noBuilderAcceptedText(
-            outcome.rateLimited === true,
             write.route.mode === SEND_MODE.BUNDLE_AND_PUBLIC
           ),
         }),
@@ -818,7 +862,7 @@ function skippedResult(
  * A new one takes the replayed row's key, so the cap counts both at that nonce once.
  */
 async function linkReplayReservation(
-  write: BundleWrite,
+  write: ReplayWrite,
   nonce: number
 ): Promise<void> {
   const { valueLease } = write.route;
@@ -855,12 +899,14 @@ async function linkReplayReservation(
  * nonce, which counts it once whatever the result.
  */
 async function replayResult(
-  write: BundleWrite,
+  write: ReplayWrite,
   replay: Extract<InFlight, { kind: "replay" }>,
   contractInterface: ethers.Interface
 ): Promise<WriteContractResult> {
   await linkReplayReservation(write, replay.nonce);
   const { landedHash, missed, publicHash } = replay;
+  // Outside the lock, but still inside the run: a slow RPC must not take the run past its deadline.
+  const until = await replayReadsUntil(write.route.executionId);
   const { mode } = write.route;
   if (missed === "no-builder-accepted") {
     // A replay keeps no builders output: say so instead of pointing to it.
@@ -880,12 +926,15 @@ async function replayResult(
     return notIncludedResult(mode, missed, {});
   }
   if (publicHash && !landedHash) {
-    return await replayPublicCopy(write, publicHash, contractInterface);
+    return await replayPublicCopy(write, publicHash, contractInterface, until);
   }
   if (landedHash) {
     try {
-      const receipt = await write.rpcManager.executeWithFailover((provider) =>
-        provider.getTransactionReceipt(landedHash)
+      const receipt = await withinRun(
+        write.rpcManager.executeWithFailover((provider) =>
+          provider.getTransactionReceipt(landedHash)
+        ),
+        until
       );
       if (receipt) {
         const mined = minedOf(landedHash, receipt);
@@ -916,13 +965,17 @@ async function replayResult(
 
 /** A replay whose public copy went out: landed when mined (a revert was paid), else pending on its hash. */
 async function replayPublicCopy(
-  write: BundleWrite,
+  write: ReplayWrite,
   hash: string,
-  contractInterface: ethers.Interface
+  contractInterface: ethers.Interface,
+  until: number | undefined
 ): Promise<WriteContractResult> {
   try {
-    const receipt = await write.rpcManager.executeWithFailover((provider) =>
-      provider.getTransactionReceipt(hash)
+    const receipt = await withinRun(
+      write.rpcManager.executeWithFailover((provider) =>
+        provider.getTransactionReceipt(hash)
+      ),
+      until
     );
     if (receipt) {
       const mined = minedOf(hash, receipt);
@@ -945,9 +998,21 @@ async function replayPublicCopy(
   return await publicPendingResult(write, hash, {});
 }
 
+/** When a replay's reads must give up: the run's deadline less the margin to write the run; undefined when unknown. */
+async function replayReadsUntil(
+  executionId: string
+): Promise<number | undefined> {
+  const deadline = await bundleRunDeadline(executionId);
+  return deadline === undefined ? undefined : deadline - BUNDLE_RUN_MARGIN_MS;
+}
+
+function withinRun<T>(work: Promise<T>, until: number | undefined): Promise<T> {
+  return until === undefined ? work : beforeDeadline(work, until);
+}
+
 async function inFlightResult(
   inFlight: InFlight,
-  write: BundleWrite,
+  write: ReplayWrite,
   contractInterface: ethers.Interface
 ): Promise<WriteContractResult | undefined> {
   if (inFlight.kind === "none") {
@@ -968,7 +1033,7 @@ async function inFlightResult(
 }
 
 function checkInFlight(
-  write: BundleWrite,
+  write: ReplayWrite,
   sessionNonce?: number,
   // Under the lock: a chain read still out then counts as unreadable (in flight).
   readsUntil?: number
@@ -997,6 +1062,99 @@ function checkInFlight(
       ),
     sessionNonce,
   });
+}
+
+/** The early replay check reads the wallet only when no row of this run names it. */
+type EarlyReplayWrite = Omit<ReplayWrite, "walletAddress"> & {
+  readWallet: () => Promise<string>;
+};
+
+/** One read on idx_pending_tx_execution: the wallet of a row this run recorded with a bundle entry of it. */
+async function walletOfRecordedBundle(
+  executionId: string,
+  chainId: number
+): Promise<string | undefined> {
+  const [row] = await db
+    .select({ walletAddress: pendingTransactions.walletAddress })
+    .from(pendingTransactions)
+    .where(
+      and(
+        eq(pendingTransactions.executionId, executionId),
+        eq(pendingTransactions.chainId, chainId),
+        sql`${pendingTransactions.bundleRuns} @> ${JSON.stringify([{ executionId }])}::jsonb`
+      )
+    )
+    .limit(1);
+  return row?.walletAddress;
+}
+
+/** Whether this step (node and iteration) logged an earlier attempt in this run (idx_exec_logs_execution_id). */
+async function stepTriedBefore(step: BundleStep): Promise<boolean> {
+  // A second row: this attempt logged its own before it ran. A loop-back pass's rows count too (harmless).
+  const [second] = await db
+    .select({ id: workflowExecutionLogs.id })
+    .from(workflowExecutionLogs)
+    .where(
+      and(
+        eq(workflowExecutionLogs.executionId, step.executionId),
+        eq(workflowExecutionLogs.nodeId, step.node.id),
+        sql`${workflowExecutionLogs.iterationIndex} IS NOT DISTINCT FROM ${step.node.iterationIndex ?? null}`
+      )
+    )
+    .limit(1)
+    .offset(1);
+  return second !== undefined;
+}
+
+/** A resumed step that already sent its bundle: that bundle's result, before any refusal it could meet on its way.
+ * Undefined when it sent none, or when the check could not be read (the step then goes on as usual). */
+export async function sentBundleResult(
+  write: EarlyReplayWrite
+): Promise<WriteContractResult | undefined> {
+  const { route } = write;
+  try {
+    // A row another run took over no longer names this run: an earlier attempt in the logs still sends us on.
+    let walletAddress = await walletOfRecordedBundle(
+      route.executionId,
+      write.chainId
+    );
+    if (walletAddress === undefined) {
+      if (!(await stepTriedBefore(route))) {
+        return;
+      }
+      walletAddress = await write.readWallet();
+    }
+    const replay = await replayOf({
+      walletAddress: walletAddress.toLowerCase(),
+      chainId: write.chainId,
+      step: {
+        executionId: route.executionId,
+        nodeId: route.node.id,
+        ...bundleStepPosition(route.node),
+      },
+    });
+    if (!replay) {
+      return;
+    }
+    const replayWrite: ReplayWrite = { ...write, walletAddress };
+    const result = await inFlightResult(
+      replay,
+      replayWrite,
+      new ethers.Interface(write.parsedAbi as ethers.InterfaceAbi)
+    );
+    if (result) {
+      recordBundleSend(write.chainId, bundleSendOutcome(result));
+    }
+    return result;
+  } catch (error) {
+    logSystemWarn(
+      ErrorCategory.WORKFLOW_ENGINE,
+      "[Bundle] Could not check whether this step already sent its bundle; it goes on as a first attempt",
+      error,
+      { chain_id: String(write.chainId) }
+    );
+    return;
+  }
 }
 
 type SessionEnd =
@@ -1187,6 +1345,10 @@ async function sendAsBundle(write: BundleWrite): Promise<WriteContractResult> {
     return ended.done;
   }
   if ("replayOf" in ended) {
+    logInfo("[Bundle] Replay of a step that already sent its bundle", {
+      workflow_id: write.route.workflowId,
+      chain_id: String(write.chainId),
+    });
     return await replayResult(write, ended.replayOf, contractInterface);
   }
   if ("publicPending" in ended) {
@@ -1240,8 +1402,8 @@ async function sendInSession(
         session.currentNonce,
         preRecordEnd
       );
-      // A landed replay's receipt and trace are read after the lock.
-      if (inFlight.kind === "replay" && inFlight.landedHash) {
+      // A replay signs nothing: its receipt, trace and link reads run after the lock, never holding it.
+      if (inFlight.kind === "replay") {
         return { replayOf: inFlight };
       }
       const late = await inFlightResult(inFlight, write, contractInterface);

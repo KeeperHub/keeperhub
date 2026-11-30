@@ -90,8 +90,11 @@ export async function settleLateLanding(
   readReceipt: ChainReceiptReader,
   readBlock?: BlockReader
 ): Promise<void> {
-  // Counted once per row (called after its confirm), like the live watch; a public copy's revert is not a builder's.
+  const owner = ownerOf(bundleRuns, mined.hash);
+  // Counted once per row (called after its confirm), like the live watch. Only a bundle's own transaction: not a
+  // public copy's revert, nor a normal send that reused a dropped bundle's nonce (the row keeps its history).
   if (
+    owner &&
     !(
       mined.succeeded ||
       bundleRuns.some(
@@ -101,7 +104,6 @@ export async function settleLateLanding(
   ) {
     await reportPaidRevert(chainId, mined, readBlock);
   }
-  const owner = ownerOf(bundleRuns, mined.hash);
   // Another run signed the same bytes and already lists this landing: it is that run's, credited once.
   if (
     !owner ||

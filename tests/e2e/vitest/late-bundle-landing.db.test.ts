@@ -987,6 +987,52 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       expect(await statusOf(nextRun)).toBe("running");
     });
 
+    it("a normal send that reused a dropped bundle's nonce and reverted is no bundle's paid revert", async () => {
+      const { logWarn } = await import("@/lib/logging");
+      const { bundlePaidRevertsTotal } = await import(
+        "@/lib/metrics/collectors/prometheus"
+      );
+      const counted = async (): Promise<number> =>
+        (await bundlePaidRevertsTotal.get()).values.find(
+          (value) => value.labels.chain_id === String(CHAIN_ID)
+        )?.value ?? 0;
+      const warned = () =>
+        vi
+          .mocked(logWarn)
+          .mock.calls.filter(
+            ([message, labels]) =>
+              message ===
+                "[Bundle] A bundle transaction was mined although it reverts" &&
+              (labels as Record<string, string>)?.tx_hash === hash("9")
+          ).length;
+      const before = await counted();
+      const warnedBefore = warned();
+      const bundleRun = await run("not_landed");
+      await missedStep(bundleRun, 7, [hash("1"), hash("2")]);
+      const nextRun = await run("running");
+      const next = await startSession(nextRun, {
+        transactionCount: 7,
+        latestBlock: 600,
+      });
+      await next.manager.recordTransaction(next.session, 7, hash("9"));
+      await next.manager.endSession(next.session);
+
+      // The normal send is mined and reverts (its step threw before confirming the row).
+      await settleAt({
+        transactionCount: 8,
+        latestBlock: 700,
+        mined: { [hash("9")]: 0 },
+      });
+
+      expect(await rowAt(7)).toMatchObject({
+        status: "confirmed",
+        txHash: hash("9"),
+      });
+      expect(await counted()).toBe(before);
+      expect(warned()).toBe(warnedBefore);
+      expect(await statusOf(bundleRun)).toBe("not_landed");
+    });
+
     it("prunes entries older than a day by their own age, however recently the row was reused", async () => {
       const bundleRun = await run("not_landed");
       await droppedBundle(bundleRun, 7, [hash("1")]);
@@ -1310,6 +1356,177 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       });
 
       expect(await statusOf(bundleRun)).toBe("not_landed");
+    });
+  });
+
+  describe("a resumed step's early replay check, before its refusals", () => {
+    it("finds a landing on a row another run took over, from this step's earlier attempt in the logs", async () => {
+      const { sentBundleResult } = await import(
+        "@/plugins/web3/steps/write-contract-bundle"
+      );
+      const bundleRun = await run("running");
+      await missedStep(bundleRun, 7, [hash("1")]);
+      // Another run takes the dropped nonce (the row now names it), then the bundle's hash is mined there.
+      const other = await run("running");
+      const next = await startSession(other, {
+        transactionCount: 7,
+        latestBlock: 600,
+      });
+      await next.manager.recordTransaction(next.session, 7, hash("9"));
+      await next.manager.endSession(next.session);
+      await settleAt({
+        transactionCount: 8,
+        latestBlock: 700,
+        mined: { [hash("1")]: 1 },
+      });
+      expect(await rowAt(7)).toMatchObject({
+        status: "confirmed",
+        txHash: hash("1"),
+        executionId: other,
+      });
+      const write = (readWallet: () => Promise<string>) => ({
+        route: {
+          mode: "bundle" as const,
+          workflowId: WORKFLOW_ID,
+          executionId: bundleRun,
+          node: { id: "write-1", name: "Write Contract" },
+        },
+        chainId: CHAIN_ID,
+        organizationId: ORG_ID,
+        readWallet,
+        rpcManager: {
+          executeWithFailover: async (
+            operation: (provider: unknown) => Promise<unknown>
+          ) =>
+            await operation({
+              getTransactionReceipt: async () => ({
+                hash: hash("1"),
+                status: 1,
+                blockNumber: 650,
+                gasUsed: GAS_UNITS,
+                gasPrice: GAS_PRICE,
+              }),
+            }),
+        } as never,
+        traceExecuted: async () => undefined,
+        contractAddress: `0x${"cc".repeat(20)}`,
+        parsedAbi: ["function kick()"],
+        abiFunction: "kick",
+        gas: {},
+      });
+      // The first attempt only: no earlier attempt, so no wallet read and nothing found.
+      const readWallet = vi.fn(async () => WALLET);
+      expect(await sentBundleResult(write(readWallet))).toBeUndefined();
+      expect(readWallet).not.toHaveBeenCalled();
+      // The resumed attempt logs its own row: the earlier one sends the check on, and it finds the landing.
+      await logStep(bundleRun, "write-1", {}, { status: "running" });
+      expect(await sentBundleResult(write(readWallet))).toMatchObject({
+        success: true,
+        included: true,
+        transactionHash: hash("1"),
+      });
+      expect(readWallet).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("the early replay check's filters", () => {
+    const earlyWrite = (
+      executionId: string,
+      options: { chainId?: number; iterationIndex?: number } = {}
+    ) => ({
+      route: {
+        mode: "bundle" as const,
+        workflowId: WORKFLOW_ID,
+        executionId,
+        node: {
+          id: "write-1",
+          name: "Write Contract",
+          ...(options.iterationIndex !== undefined && {
+            iterationIndex: options.iterationIndex,
+          }),
+        },
+      },
+      chainId: options.chainId ?? CHAIN_ID,
+      organizationId: ORG_ID,
+      readWallet: async () => WALLET,
+      rpcManager: {
+        executeWithFailover: () => Promise.reject(new Error("no RPC here")),
+      } as never,
+      traceExecuted: async () => undefined,
+      contractAddress: `0x${"cc".repeat(20)}`,
+      parsedAbi: ["function kick()"],
+      abiFunction: "kick",
+      gas: {},
+    });
+
+    it("reads the recorded wallet only on its own chain", async () => {
+      const { sentBundleResult } = await import(
+        "@/plugins/web3/steps/write-contract-bundle"
+      );
+      const bundleRun = await run("running");
+      const pending = await startSession(bundleRun, {
+        transactionCount: 7,
+        latestBlock: 100,
+      });
+      await pending.manager.recordBundle(pending.session, 7, {
+        hashes: [hash("1")],
+        lastTargetBlock: 102,
+        node: { id: "write-1", name: "Write Contract" },
+      });
+      await pending.manager.endSession(pending.session);
+      // Its own chain: the pending bundle is found (not checked without an RPC).
+      expect(await sentBundleResult(earlyWrite(bundleRun))).toMatchObject({
+        included: false,
+        notIncludedReason: "not-checked",
+      });
+      // Another chain: no row there, and a first attempt: nothing to replay.
+      expect(
+        await sentBundleResult(earlyWrite(bundleRun, { chainId: 999_001 }))
+      ).toBeUndefined();
+    });
+
+    it("counts earlier attempts of the same For Each iteration only", async () => {
+      const { sentBundleResult } = await import(
+        "@/plugins/web3/steps/write-contract-bundle"
+      );
+      const bundleRun = await run("running");
+      for (const iterationIndex of [0, 1]) {
+        await db.insert(schema.workflowExecutionLogs).values({
+          executionId: bundleRun,
+          nodeId: "write-1",
+          nodeName: "Write Contract",
+          nodeType: "web3/write-contract",
+          status: "running",
+          iterationIndex,
+          forEachNodeId: "loop-1",
+        });
+      }
+      const readWallet = vi.fn(async () => WALLET);
+      // One row per iteration: neither has an earlier attempt, so no wallet read.
+      for (const iterationIndex of [0, 1, 2]) {
+        expect(
+          await sentBundleResult({
+            ...earlyWrite(bundleRun, { iterationIndex }),
+            readWallet,
+          })
+        ).toBeUndefined();
+      }
+      expect(readWallet).not.toHaveBeenCalled();
+      // A second row of iteration 1: its earlier attempt sends the check on.
+      await db.insert(schema.workflowExecutionLogs).values({
+        executionId: bundleRun,
+        nodeId: "write-1",
+        nodeName: "Write Contract",
+        nodeType: "web3/write-contract",
+        status: "running",
+        iterationIndex: 1,
+        forEachNodeId: "loop-1",
+      });
+      await sentBundleResult({
+        ...earlyWrite(bundleRun, { iterationIndex: 1 }),
+        readWallet,
+      });
+      expect(readWallet).toHaveBeenCalledTimes(1);
     });
   });
 

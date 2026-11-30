@@ -27,7 +27,9 @@ import {
   type BundleRoute,
   bundleOutputsOf,
   bundleSignerRefusal,
+  bundleStepFor,
   prepareBundleRoute,
+  sentBundleResult,
   writeAsBundle,
 } from "./write-contract-bundle";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
@@ -554,19 +556,17 @@ async function writeContractCoreImpl(
     log: { tag: "[Write Contract]", action: "write-contract" },
     fallbackClass: ExecutionErrorType.SYSTEM,
   });
-  if (!resolved.ok) {
-    return { success: false, ...resolved.failure };
-  }
-  const { rpcManager, rpcUrl, relayRequested: usePrivateMempool } =
-    resolved.rpc;
   // The trace's read RPC is resolved only after the send: a failure there skips the trace.
   const traceExecuted = async (
     hash: string,
     options: TraceExecutedCallOptions
   ): Promise<ExecutedCall | undefined> => {
+    if (!resolved.ok) {
+      return;
+    }
     let readRpc: RpcProviderManager;
     try {
-      readRpc = await readRpcFor(rpcManager, { chainId, userId });
+      readRpc = await readRpcFor(resolved.rpc.rpcManager, { chainId, userId });
     } catch (error) {
       logSystemWarn(
         ErrorCategory.NETWORK_RPC,
@@ -580,6 +580,40 @@ async function writeContractCoreImpl(
     return await traceExecutedCallWithFailover(readRpc, hash, options);
   };
 
+  // A resumed bundle step that already sent its bundle returns it before any refusal below (RPC set-up included).
+  const bundleStep =
+    input.allowBundle === true && sendsAsBundle(input)
+      ? bundleStepFor(input, _context)
+      : undefined;
+  if (bundleStep) {
+    const sent = await sentBundleResult({
+      route: bundleStep,
+      chainId,
+      organizationId,
+      readWallet: () => getOrganizationWalletAddress(organizationId),
+      // Without an RPC the replay still returns its decided miss, or not-checked for a later check to settle.
+      rpcManager: resolved.ok ? resolved.rpc.rpcManager : NO_RPC,
+      traceExecuted,
+      contractAddress,
+      parsedAbi,
+      abiFunction,
+      gas: {
+        multiplierOverride,
+        gasLimitOverride,
+        priorityFeeOverride,
+        maxFeeOverride,
+      },
+      errorAbis,
+    });
+    if (sent) {
+      return sent;
+    }
+  }
+  if (!resolved.ok) {
+    return { success: false, ...resolved.failure };
+  }
+  const { rpcManager, rpcUrl, relayRequested: usePrivateMempool } =
+    resolved.rpc;
   let bundleRoute: BundleRoute | undefined;
   if (resolved.rpc.bundleRequested) {
     const prepared = await prepareBundleRoute({
@@ -1117,6 +1151,12 @@ async function writeContractCoreImpl(
   }
   return sent;
 }
+
+// A replay with no RPC for the network: every read fails, so it returns its decided miss or not-checked.
+const NO_RPC = {
+  executeWithFailover: (): Promise<never> =>
+    Promise.reject(new Error("No RPC could be set up for this network")),
+};
 
 /**
  * Explicitly marks every hashless early return as pre-broadcast evidence. This

@@ -72,7 +72,7 @@ async function runStartFloor(executionId: string): Promise<Date | undefined> {
  * bundle may have landed. A dropped row whose nonce is still unused signs
  * again at that same nonce. A row another send took over is not this step's.
  */
-async function replayOf(options: {
+export async function replayOf(options: {
   walletAddress: string;
   chainId: number;
   step: BundleStep;

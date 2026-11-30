@@ -149,8 +149,7 @@ export type BundleSendOutcome =
   | { kind: "fallback-refused"; report: BundleReport }
   // Only "not-checked" leaves the row pending: the bundle may still land.
   | { kind: "not-included"; reason: NotIncludedReason; report: BundleReport }
-  // rateLimited: at least one builder throttled the request, and none of the others took the bundle.
-  | { kind: "no-builder-accepted"; report: BundleReport; rateLimited?: true }
+  | { kind: "no-builder-accepted"; report: BundleReport }
   // Another transaction took the nonce while the bundle waited.
   | { kind: "used-elsewhere"; report: BundleReport }
   // Not before is still too far ahead: nothing was signed or sent.
@@ -1088,16 +1087,11 @@ async function afterRecord(
     recordBuilderAnswer(input.chainId, answer.builder, label);
   }
   report.builders = aggregateBuilders(answers ?? [], input.unknownBuilders);
-  // Builders throttle before taking a request, so a rate-limited builder most likely does not hold the
-  // bundle: with every other answer a refusal, treat it as held by nobody (a late landing is still swept).
+  // Only a refusal or an unsent request holds nothing: a rate-limited builder may have forwarded it, so it is watched.
   const noneAccepted =
     answers !== undefined &&
     answers.length > 0 &&
-    answers.every(
-      (answer) => answer.delivery === "refused" || answer.rateLimited === true
-    );
-  const throttled =
-    noneAccepted && (answers ?? []).some((answer) => answer.rateLimited);
+    answers.every((answer) => answer.delivery === "refused");
 
   if (isPublicMode(input)) {
     // The first target's transaction, once its block is next; its result decides even with no builder.
@@ -1127,11 +1121,7 @@ async function afterRecord(
       report.fallbackNotSentReason = "no-builder-accepted";
     }
     await dropNonce(input, nonce, "no-builder-accepted");
-    return {
-      kind: "no-builder-accepted",
-      report,
-      ...(throttled && { rateLimited: true as const }),
-    };
+    return { kind: "no-builder-accepted", report };
   }
   return await watchAndSettle(input, recorded);
 }
