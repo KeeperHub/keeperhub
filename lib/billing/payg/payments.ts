@@ -1,6 +1,17 @@
 import "server-only";
 
-import { and, count, desc, eq, ilike, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  ilike,
+  inArray,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import { db } from "@/lib/db";
 import { workflowExecutions, workflows } from "@/lib/db/schema";
 import { type NewPaygPayment, paygPayments } from "@/lib/db/schema-extensions";
@@ -10,6 +21,8 @@ export type PaygPaymentRow = {
   executionId: string;
   amountRaw: string;
   txHash: string | null;
+  status: string;
+  creditedFromId: string | null;
   chainId: number;
   createdAt: Date;
   workflowId: string | null;
@@ -35,21 +48,103 @@ export async function claimPaygPayment(
   return rows.length > 0;
 }
 
-/** Flip a claimed row from `pending` to `settled` with its on-chain tx hash. */
+/** Flip a claimed row from `pending` to `settled` with its on-chain tx hash; false when no pending row matched. */
 export async function markPaygPaymentSettled(
   organizationId: string,
   executionId: string,
   txHash: string
-): Promise<void> {
-  await db
+): Promise<boolean> {
+  const rows = await db
     .update(paygPayments)
     .set({ status: PAYG_PAYMENT_STATUS.settled, txHash })
     .where(
       and(
         eq(paygPayments.organizationId, organizationId),
-        eq(paygPayments.executionId, executionId)
+        eq(paygPayments.executionId, executionId),
+        eq(paygPayments.status, PAYG_PAYMENT_STATUS.pending)
       )
-    );
+    )
+    .returning({ id: paygPayments.id });
+  return rows.length > 0;
+}
+
+/** What paying a claim with credit came to: paid by an owed row, no usable owed row, or the claim is gone. */
+export type PaygCreditOutcome =
+  | { kind: "credited"; creditId: string }
+  | { kind: "none" }
+  | { kind: "claim_gone" };
+
+/**
+ * Pay this execution's pending claim with one owed charge (refund_due) of the same org, chain and amount,
+ * oldest first, instead of a transfer. In one transaction the claim is locked first, then the owed row turns
+ * credited and the claim turns settled with credited_from_id and no tx hash. "none" when no owed row is free
+ * (the caller transfers); "claim_gone" when the claim is no longer pending (the caller must not transfer).
+ */
+export async function payPaygClaimWithCredit(params: {
+  organizationId: string;
+  executionId: string;
+  chainId: number;
+  amountRaw: bigint;
+}): Promise<PaygCreditOutcome> {
+  return await db.transaction(async (tx): Promise<PaygCreditOutcome> => {
+    const claim = await tx
+      .select({ id: paygPayments.id })
+      .from(paygPayments)
+      .where(
+        and(
+          eq(paygPayments.organizationId, params.organizationId),
+          eq(paygPayments.executionId, params.executionId),
+          eq(paygPayments.status, PAYG_PAYMENT_STATUS.pending)
+        )
+      )
+      .for("update");
+    if (claim.length === 0) {
+      return { kind: "claim_gone" };
+    }
+    const owed = await tx
+      .select({ id: paygPayments.id })
+      .from(paygPayments)
+      .where(
+        and(
+          eq(paygPayments.organizationId, params.organizationId),
+          eq(paygPayments.status, PAYG_PAYMENT_STATUS.refundDue),
+          eq(paygPayments.chainId, params.chainId),
+          sql`${paygPayments.amountRaw}::numeric = ${params.amountRaw.toString()}::numeric`,
+          ne(paygPayments.executionId, params.executionId)
+        )
+      )
+      .orderBy(asc(paygPayments.createdAt), asc(paygPayments.id))
+      .limit(1)
+      .for("update", { skipLocked: true });
+    const creditId = owed[0]?.id;
+    if (!creditId) {
+      return { kind: "none" };
+    }
+    // The locking read already re-checked refund_due; the status guard repeats it.
+    const used = await tx
+      .update(paygPayments)
+      .set({ status: PAYG_PAYMENT_STATUS.credited })
+      .where(
+        and(
+          eq(paygPayments.id, creditId),
+          eq(paygPayments.status, PAYG_PAYMENT_STATUS.refundDue)
+        )
+      )
+      .returning({ id: paygPayments.id });
+    if (used.length === 0) {
+      return { kind: "none" };
+    }
+    // The claim row is locked above, so it is still pending here.
+    await tx
+      .update(paygPayments)
+      .set({
+        status: PAYG_PAYMENT_STATUS.settled,
+        txHash: null,
+        creditedFromId: creditId,
+      })
+      .where(eq(paygPayments.id, claim[0].id));
+    return { kind: "credited", creditId };
+  });
 }
 
 /**
@@ -84,12 +179,14 @@ export async function findPaygPayment(
   txHash: string | null;
   amountRaw: string;
   status: string;
+  creditedFromId: string | null;
 } | null> {
   const rows = await db
     .select({
       txHash: paygPayments.txHash,
       amountRaw: paygPayments.amountRaw,
       status: paygPayments.status,
+      creditedFromId: paygPayments.creditedFromId,
     })
     .from(paygPayments)
     .where(
@@ -152,11 +249,15 @@ export async function listPaygPaymentsPage(
         ilike(workflows.name, like)
       )
     : undefined;
-  // Only settled charges: an in-flight or stuck `pending` claim is not a
-  // completed charge and must not surface in the history as a tx-less row.
+  // Completed charges, owed or credited ones included (their transfer happened); an in-flight or stuck
+  // `pending` claim is not a completed charge and must not surface in the history as a tx-less row.
   const where = and(
     eq(paygPayments.organizationId, organizationId),
-    eq(paygPayments.status, PAYG_PAYMENT_STATUS.settled),
+    inArray(paygPayments.status, [
+      PAYG_PAYMENT_STATUS.settled,
+      PAYG_PAYMENT_STATUS.refundDue,
+      PAYG_PAYMENT_STATUS.credited,
+    ]),
     searchFilter
   );
 
@@ -180,6 +281,8 @@ export async function listPaygPaymentsPage(
         executionId: paygPayments.executionId,
         amountRaw: paygPayments.amountRaw,
         txHash: paygPayments.txHash,
+        status: paygPayments.status,
+        creditedFromId: paygPayments.creditedFromId,
         chainId: paygPayments.chainId,
         createdAt: paygPayments.createdAt,
         workflowId: workflowExecutions.workflowId,

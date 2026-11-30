@@ -1,6 +1,7 @@
 import "server-only";
 
-import { and, asc, desc, eq, isNotNull, lt, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, lt, type SQL, sql } from "drizzle-orm";
+import { writeRunEnd } from "@/lib/billing/payg/refund";
 import { db } from "@/lib/db";
 import {
   type DirectExecution,
@@ -41,6 +42,7 @@ import {
 } from "@/lib/web3/verify-receipt";
 import { mergeReceiptResults } from "@/lib/workflow/executor/logging";
 import {
+  pausedRunBilling,
   type RunOutcome,
   type RunOutcomeSignals,
   runOutcomeCode,
@@ -135,6 +137,8 @@ type UnconfirmedWorkflowExecution = {
   errorType: string | null;
   errorCategory: string | null;
   error: string | null;
+  // As finalize wrote it; a settle that frees a paused run needs it still unpaid.
+  gasUsedWei: string | null;
 };
 
 function emptySummary(): ReconcileSummary {
@@ -342,23 +346,42 @@ async function settleWorkflow(
   // An extra condition the write must still meet.
   guard?: SQL
 ): Promise<void> {
-  const updated = await db
-    .update(workflowExecutions)
-    .set({
-      status,
-      error,
-      completedAt: new Date(),
-      ...(transactionHashes && { transactionHashes }),
-      ...(code !== undefined && { errorCode: code }),
-    })
-    .where(
-      and(
-        eq(workflowExecutions.id, execution.id),
-        eq(workflowExecutions.status, "unconfirmed"),
-        guard
-      )
-    )
-    .returning({ id: workflowExecutions.id });
+  // KeeperHub's pause is not billed when the run did nothing else on chain.
+  const billing = pausedRunBilling({
+    status,
+    code,
+    transactionHashes: transactionHashes ?? execution.transactionHashes,
+    gasUsedWei: execution.gasUsedWei,
+  });
+  // A free run's charge turns owed in the same transaction as this write.
+  const updated = await writeRunEnd({
+    executionId: execution.id,
+    free: billing.billable === false,
+    write: (q) =>
+      q
+        .update(workflowExecutions)
+        .set({
+          status,
+          error,
+          completedAt: new Date(),
+          ...(transactionHashes && { transactionHashes }),
+          ...(code !== undefined && { errorCode: code }),
+          ...billing,
+        })
+        .where(
+          and(
+            eq(workflowExecutions.id, execution.id),
+            eq(workflowExecutions.status, "unconfirmed"),
+            guard,
+            // Gas added since the read (a late landing) leaves the run to the next pass, which bills it.
+            billing.billable === false
+              ? sql`coalesce(${workflowExecutions.gasUsedWei}, 0) = 0`
+              : undefined
+          )
+        )
+        .returning({ id: workflowExecutions.id }),
+    wrote: (rows) => rows.length > 0,
+  });
   if (updated.length > 0) {
     await recordSettled(
       execution.workflowId,
@@ -772,6 +795,7 @@ export async function reconcileUnconfirmedExecutions(
     errorType: workflowExecutions.errorType,
     errorCategory: workflowExecutions.errorCategory,
     error: workflowExecutions.error,
+    gasUsedWei: workflowExecutions.gasUsedWei,
   };
   const workflowEligible = and(
     eq(workflowExecutions.status, "unconfirmed"),

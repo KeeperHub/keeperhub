@@ -16,6 +16,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { writeRunEnd } from "@/lib/billing/payg/refund";
 import { db } from "@/lib/db";
 import {
   extractLogGasUsedWei,
@@ -60,6 +61,7 @@ import { pollForCompletedOutput } from "@/lib/workflow/executor/poll-for-output"
 import {
   mergeSignals,
   NO_RUN_OUTCOME_SIGNALS,
+  pausedRunBilling,
   type RunOutcome,
   runOutcomeCode,
   runOutcomeOf,
@@ -501,6 +503,15 @@ async function resolveFinishFacts(
   }
 }
 
+/** Whether an UPDATE matched a row: pg reports rowCount, postgres-js a count; unknown counts as matched. */
+function updateMatched(result: unknown): boolean {
+  const counts = result as { rowCount?: number | null; count?: number };
+  if (typeof counts.rowCount === "number") {
+    return counts.rowCount > 0;
+  }
+  return typeof counts.count === "number" ? counts.count > 0 : true;
+}
+
 /**
  * KEEP-431 follow-up: self-healing reconciliation when a step's success commit
  * lands AFTER the workflow has already been finalized to a spurious error.
@@ -613,39 +624,46 @@ async function selfHealWorkflowAfterLateStepCommit(
   }
   const transactionHashes = reconciled.hashes;
 
+  const billing = pausedRunBilling({
+    status: runOutcome ?? "success",
+    code: outcomeCode,
+    transactionHashes,
+    gasUsedWei,
+  });
   // CAS UPDATE: only flip if status is still 'error' (the state we just observed).
   // Drizzle's update returns the affected row count -- we use it to drive metrics.
-  const result = await db
-    .update(workflowExecutions)
-    .set({
-      status: runOutcome ?? "success",
-      error: outcomeReason ?? null,
-      // The classification columns are written alongside `error` at finalize.
-      // Clearing only the message left a success row still labelled with the
-      // spurious failure (e.g. E-0002), which the UI reads as a failed run.
-      errorCategory: null,
-      errorType: null,
-      errorCode: outcomeCode,
-      completedAt: new Date(),
-      duration: newDuration,
-      currentNodeId: null,
-      currentNodeName: null,
-      transactionHashes,
-      gasUsedWei,
-    })
-    .where(
-      and(
-        eq(workflowExecutions.id, executionId),
-        inArray(workflowExecutions.status, [...ERROR_STATUSES])
-      )
-    );
-
-  // pg driver returns rowCount on the underlying QueryResult; Drizzle exposes
-  // it as result.rowCount on the awaited UPDATE.
-  const flipped =
-    (result as unknown as { rowCount?: number }).rowCount === undefined
-      ? true
-      : (result as unknown as { rowCount: number }).rowCount > 0;
+  const result = await writeRunEnd({
+    executionId,
+    free: billing.billable === false,
+    write: (q) =>
+      q
+        .update(workflowExecutions)
+        .set({
+          status: runOutcome ?? "success",
+          error: outcomeReason ?? null,
+          // The classification columns are written alongside `error` at finalize.
+          // Clearing only the message left a success row still labelled with the
+          // spurious failure (e.g. E-0002), which the UI reads as a failed run.
+          errorCategory: null,
+          errorType: null,
+          errorCode: outcomeCode,
+          completedAt: new Date(),
+          duration: newDuration,
+          currentNodeId: null,
+          currentNodeName: null,
+          transactionHashes,
+          gasUsedWei,
+          ...billing,
+        })
+        .where(
+          and(
+            eq(workflowExecutions.id, executionId),
+            inArray(workflowExecutions.status, [...ERROR_STATUSES])
+          )
+        ),
+    wrote: (written) => updateMatched(written),
+  });
+  const flipped = updateMatched(result);
 
   if (flipped) {
     // Also clear the stale STEP_INCOMPLETE_ERROR that closeOrphanedRunningLogs
@@ -1251,46 +1269,61 @@ export async function logWorkflowCompleteDb(
   // first terminal transition or a re-finalization of an already-terminal
   // row (reaped by the reaper, or a duplicate _workflowComplete).
   const prevExecution = alias(workflowExecutions, "prev_execution");
+  // KeeperHub's pause is not billed when the run did nothing else on chain; a classified failure has no outcome code.
+  const billing = pausedRunBilling({
+    status: executionStatus,
+    code: persistedClassification ? null : resolvedCode,
+    transactionHashes: verifiedTransactionHashes,
+    gasUsedWei,
+  });
 
-  const updated = await db
-    .update(workflowExecutions)
-    .set({
-      status: executionStatus,
-      // The run's output is the last node's data, which the step wrapper has
-      // already capped; bounding it here is the backstop for any writer that
-      // reaches this function with an oversized value.
-      output: boundStoredOutput(params.output).value,
-      error: resolvedError,
-      errorCategory: persistedClassification?.errorCategory ?? null,
-      errorType: persistedClassification?.errorType ?? null,
-      errorCode: persistedClassification?.code ?? resolvedCode,
-      completedAt: new Date(),
-      duration: duration.toString(),
-      // Clear current step on completion
-      currentNodeId: null,
-      currentNodeName: null,
-      transactionHashes: verifiedTransactionHashes,
-      gasUsedWei,
-    })
-    .from(prevExecution)
-    .where(
-      and(
-        eq(workflowExecutions.id, params.executionId),
-        eq(prevExecution.id, workflowExecutions.id),
-        notInArray(workflowExecutions.status, TERMINAL_STATUS_LIST),
-        // KEEP-431 follow-up: defense in depth. If selfHealWorkflowAfterLateStepCommit
-        // already CAS-flipped status to 'success', a stray late call to
-        // logWorkflowCompleteDb (e.g. a duplicate triggerStep _workflowComplete from
-        // an executor catch path) must not overwrite the healed state with another
-        // 'error'. Excluding the 'success' state from the WHERE makes this UPDATE
-        // a no-op once self-heal has won the race.
-        ne(workflowExecutions.status, "success")
-      )
-    )
-    .returning({
-      workflowId: workflowExecutions.workflowId,
-      previousStatus: prevExecution.status,
-    });
+  // A free run's charge turns owed in the same transaction as this write.
+  const updated = await writeRunEnd({
+    executionId: params.executionId,
+    free: billing.billable === false,
+    write: (q) =>
+      q
+        .update(workflowExecutions)
+        .set({
+          status: executionStatus,
+          // The run's output is the last node's data, which the step wrapper has
+          // already capped; bounding it here is the backstop for any writer that
+          // reaches this function with an oversized value.
+          output: boundStoredOutput(params.output).value,
+          error: resolvedError,
+          errorCategory: persistedClassification?.errorCategory ?? null,
+          errorType: persistedClassification?.errorType ?? null,
+          errorCode: persistedClassification?.code ?? resolvedCode,
+          completedAt: new Date(),
+          duration: duration.toString(),
+          // Clear current step on completion
+          currentNodeId: null,
+          currentNodeName: null,
+          transactionHashes: verifiedTransactionHashes,
+          gasUsedWei,
+          ...billing,
+        })
+        .from(prevExecution)
+        .where(
+          and(
+            eq(workflowExecutions.id, params.executionId),
+            eq(prevExecution.id, workflowExecutions.id),
+            notInArray(workflowExecutions.status, TERMINAL_STATUS_LIST),
+            // KEEP-431 follow-up: defense in depth. If selfHealWorkflowAfterLateStepCommit
+            // already CAS-flipped status to 'success', a stray late call to
+            // logWorkflowCompleteDb (e.g. a duplicate triggerStep _workflowComplete from
+            // an executor catch path) must not overwrite the healed state with another
+            // 'error'. Excluding the 'success' state from the WHERE makes this UPDATE
+            // a no-op once self-heal has won the race.
+            ne(workflowExecutions.status, "success")
+          )
+        )
+        .returning({
+          workflowId: workflowExecutions.workflowId,
+          previousStatus: prevExecution.status,
+        }),
+    wrote: (rows) => rows.length > 0,
+  });
 
   // Only once this UPDATE actually moved the row to a terminal state can no
   // further replay legitimately claim one of its steps. An empty `updated`
