@@ -127,26 +127,6 @@ export function withOnlySafeWeb3Connections<T>(nodes: T[]): T[] {
   });
 }
 
-/**
- * The nodes with every ignored Web3 Connection dropped, so an editor save
- * never sends a stale one the server would refuse.
- */
-export function withoutIgnoredWeb3Connections<T>(nodes: T[]): T[] {
-  return nodes.map((node) => {
-    if (!isRecord(node) || node.type === "trigger") {
-      return node;
-    }
-    const data = node.data;
-    if (!(isRecord(data) && isRecord(data.config))) {
-      return node;
-    }
-    const config = withoutIgnoredWeb3Connection(data.config);
-    return config === data.config
-      ? node
-      : ({ ...node, data: { ...data, config } } as T);
-  });
-}
-
 function isSolanaNetwork(network: unknown): boolean {
   if (typeof network !== "string" && typeof network !== "number") {
     return false;

@@ -122,7 +122,6 @@ vi.mock("next/cache", () => ({
 import { GET, PATCH } from "@/app/api/workflows/[workflowId]/route";
 import { EOA_NEEDS_EDITOR_MESSAGE } from "@/lib/workflow/validation/action-config";
 import { eoaWorkflowLockedMessage } from "@/lib/workflow/validation/eoa-workflow-lock";
-import { withoutIgnoredWeb3Connections } from "@/lib/workflow/web3-connection";
 
 function makeRequest(body: Record<string, unknown>): Request {
   return new Request("http://localhost:3000/api/workflows/wf-1", {
@@ -499,13 +498,12 @@ describe("PATCH /api/workflows/[workflowId] with a Web3 Connection", () => {
 
   it("saves twice from the editor a workflow with a legacy key on Aave", async () => {
     storedAs([WEBHOOK, step({ ...AAVE, web3Connection: "eoa" })]);
-    // The open editor still holds the key after the first save strips it.
+    // The open editor still holds the key and sends it on every save.
     const inEditor = [WEBHOOK, step({ ...AAVE, web3Connection: "eoa" })];
     for (const save of [0, 1]) {
-      const response = await PATCH(
-        makeRequest({ nodes: withoutIgnoredWeb3Connections(inEditor) }),
-        { params }
-      );
+      const response = await PATCH(makeRequest({ nodes: inEditor }), {
+        params,
+      });
       expect(response.status).toBe(200);
       const { nodes } = mockUpdateSet.mock.calls[save][0] as {
         nodes: unknown[];

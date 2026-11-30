@@ -15,7 +15,6 @@ import {
   web3ConnectionProblem,
   withOnlySafeWeb3Connections,
   withoutIgnoredWeb3Connection,
-  withoutIgnoredWeb3Connections,
 } from "@/lib/workflow/web3-connection";
 import { getAllActions } from "@/plugins/registry";
 
@@ -323,36 +322,6 @@ describe("withOnlySafeWeb3Connections on a step that takes no Safe", () => {
       { actionType: "aave-v3/supply" },
       { actionType: "Write Contract", web3Connection: "safe:s1" },
     ]);
-  });
-});
-
-describe("withoutIgnoredWeb3Connections", () => {
-  it("drops a stale key from action nodes only", () => {
-    const aave = {
-      id: "a",
-      type: "action",
-      data: {
-        config: { actionType: "aave-v3/supply", web3Connection: "eoa" },
-      },
-    };
-    const write = {
-      id: "w",
-      type: "action",
-      data: {
-        config: { actionType: "web3/write-contract", web3Connection: "eoa" },
-      },
-    };
-    const trigger = { id: "t", type: "trigger", data: { config: {} } };
-    const out = withoutIgnoredWeb3Connections([aave, write, trigger]);
-    expect(out[0]).toEqual({
-      id: "a",
-      type: "action",
-      data: { config: { actionType: "aave-v3/supply" } },
-    });
-    expect(out[1]).toBe(write);
-    expect(out[2]).toBe(trigger);
-    // The editor's in-memory node is not mutated.
-    expect(aave.data.config.web3Connection).toBe("eoa");
   });
 });
 
