@@ -8,6 +8,7 @@ import {
 } from "@/lib/errors/api-envelope";
 import { HttpStatus } from "@/lib/http-status";
 import { createAccessToken } from "@/lib/mcp/oauth-auth";
+import { roleScopeCeiling, scopeExceeds } from "@/lib/mcp/oauth-scopes";
 import {
   deleteAuthCode,
   deleteRefreshToken,
@@ -160,19 +161,27 @@ function verifyClientAuthentication(
 }
 
 /**
- * Org-scoped tokens go only to current members. A viewer is issued one too; it
- * reads only, because every use applies the holder's current role.
+ * Org-scoped tokens go only to current members, and a viewer's only to a grant
+ * that reads. A grant made with more, before a downgrade, is not renewed: the
+ * viewer connects again and consent offers them read only.
  */
 async function grantRoleError(
   request: Request,
-  userId: string,
-  organizationId: string
+  grant: { userId: string; organizationId: string; scope: string }
 ): Promise<Response | null> {
-  const role = await getOrgRole(userId, organizationId);
+  const role = await getOrgRole(grant.userId, grant.organizationId);
   if (role === null) {
     return routeError(
       request,
       "User is no longer a member of this organization",
+      HttpStatus.UNAUTHORIZED,
+      "invalid_grant"
+    );
+  }
+  if (scopeExceeds(grant.scope, roleScopeCeiling(role))) {
+    return routeError(
+      request,
+      "This connection was granted more than view-only access. Connect again to continue with read access.",
       HttpStatus.UNAUTHORIZED,
       "invalid_grant"
     );
@@ -273,11 +282,7 @@ async function handleAuthorizationCode(
     );
   }
 
-  const roleError = await grantRoleError(
-    request,
-    authCode.userId,
-    authCode.organizationId
-  );
+  const roleError = await grantRoleError(request, authCode);
   if (roleError) {
     return roleError;
   }
@@ -389,11 +394,7 @@ async function handleRefreshToken(
   // single access token, so without this a user removed from (or who left)
   // the org could keep cycling the refresh token into fresh org-scoped
   // access tokens indefinitely.
-  const roleError = await grantRoleError(
-    request,
-    entry.userId,
-    entry.organizationId
-  );
+  const roleError = await grantRoleError(request, entry);
   if (roleError) {
     return roleError;
   }

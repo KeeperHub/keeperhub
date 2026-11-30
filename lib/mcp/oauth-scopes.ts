@@ -250,6 +250,25 @@ export function clampScope(scope: string, ceiling: string | null): string {
 }
 
 /**
+ * True when a session opened with `sessionScope` could do more than the
+ * credential presented now allows, so it has to be opened again rather than
+ * keep the access it started with. `undefined` is an unscoped credential,
+ * which is full access.
+ */
+export function scopeOutgrows(
+  sessionScope: string | undefined,
+  currentScope: string | undefined
+): boolean {
+  if (currentScope === undefined) {
+    return false;
+  }
+  if (sessionScope === undefined) {
+    return true;
+  }
+  return scopeExceeds(sessionScope, currentScope);
+}
+
+/**
  * The most a member's role lets a credential do: a viewer reads only, every
  * other role is bounded by the organization's ceilings alone. Read is the
  * lowest level, so this ceiling always binds when it is set.

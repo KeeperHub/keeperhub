@@ -399,6 +399,60 @@ describe("POST /mcp — authed session-resume forwards parsedBody", () => {
     expect(handleRequest).not.toHaveBeenCalled();
   });
 
+  it("drops a cached session opened with more scope than the caller now has", async () => {
+    mockAuthenticate.mockResolvedValue({
+      authenticated: true,
+      organizationId: "org-1",
+      apiKeyId: "key-1",
+      scope: "mcp:read",
+    });
+    const handleRequest = vi.fn();
+    mockGetSession.mockReturnValue({
+      organizationId: "org-1",
+      apiKeyId: "key-1",
+      scope: "mcp:write",
+      transport: { handleRequest },
+    });
+
+    const request = makeRequest(
+      "POST",
+      { "mcp-session-id": "session-abc" },
+      JSON.stringify({ jsonrpc: "2.0", id: 13, method: "tools/list" })
+    );
+    const response = await POST(request);
+
+    expect(response.status).not.toBe(200);
+    expect(handleRequest).not.toHaveBeenCalled();
+  });
+
+  it("keeps a cached session opened at the caller's current scope", async () => {
+    mockAuthenticate.mockResolvedValue({
+      authenticated: true,
+      organizationId: "org-1",
+      apiKeyId: "key-1",
+      scope: "mcp:read",
+    });
+    const handleRequest = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 200 }));
+    mockGetSession.mockReturnValue({
+      organizationId: "org-1",
+      apiKeyId: "key-1",
+      scope: "mcp:read",
+      transport: { handleRequest },
+    });
+
+    const request = makeRequest(
+      "POST",
+      { "mcp-session-id": "session-abc" },
+      JSON.stringify({ jsonrpc: "2.0", id: 14, method: "tools/list" })
+    );
+    const response = await POST(request);
+
+    expect(response.status).toBe(200);
+    expect(handleRequest).toHaveBeenCalledTimes(1);
+  });
+
   it("returns 400 when an authed POST has a malformed body (cannot reach transport)", async () => {
     const handleRequest = vi.fn();
     mockGetSession.mockReturnValue({

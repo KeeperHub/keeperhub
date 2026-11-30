@@ -8,7 +8,7 @@ import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { logSecurityEvent } from "@/lib/logging";
 import { touchConnection } from "@/lib/mcp/connections";
-import { clampScope, roleScopeCeiling } from "@/lib/mcp/oauth-scopes";
+import { roleScopeCeiling, scopeExceeds } from "@/lib/mcp/oauth-scopes";
 import {
   DEFAULT_EPOCH,
   effectiveScope,
@@ -288,9 +288,18 @@ export async function authenticateOAuthToken(
     };
   }
 
-  // A viewer's token reads and never writes, including one issued before the
-  // downgrade, so the role is applied on every call like the ceilings below.
+  // A viewer's connection reads and never writes. One granted more than that,
+  // before a downgrade, is ended rather than narrowed: the client has to
+  // connect again, and a new connection is read only.
   const roleCeiling = roleScopeCeiling(role);
+  if (roleCeiling && scopeExceeds(payload.scope, roleCeiling)) {
+    return {
+      authenticated: false,
+      error:
+        "This connection was granted more than view-only access. Connect again to continue with read access.",
+      statusCode: 401,
+    };
+  }
   if (roleCeiling && isViewerRefusedRequest(request)) {
     return {
       authenticated: false,
@@ -302,14 +311,14 @@ export async function authenticateOAuthToken(
 
   // What the token says it may do is what the person consented to for
   // themselves. What it may actually do is that, bounded by the ceilings the
-  // organization's owners and admins set and by the person's role. Applying
-  // them here rather than trusting the minted scope is what stops a person
-  // handing themselves a wider token by reconnecting, and it takes effect
-  // without waiting for the old token to expire.
+  // organization's owners and admins set. Applying them here rather than
+  // trusting the minted scope is what stops a person handing themselves a
+  // wider token by reconnecting, and it takes effect without waiting for the
+  // old token to expire.
   return {
     authenticated: true,
     userId: payload.sub,
     organizationId: payload.org,
-    scope: clampScope(effectiveScope(payload.scope, policy), roleCeiling),
+    scope: effectiveScope(payload.scope, policy),
   };
 }

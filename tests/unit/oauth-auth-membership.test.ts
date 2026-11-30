@@ -102,25 +102,41 @@ describe("authenticateOAuthToken -- org membership re-check", () => {
     expect(result.scope).toBe("read");
   });
 
-  it("lets a viewer's token read, capped at mcp:read", async () => {
+  it("ends a viewer's connection that was granted write", async () => {
     const token = await createAccessToken({
       sub: "user-1",
       org: "org-1",
-      scope: "mcp:write",
+      scope: "mcp:read mcp:write",
     });
     mockGetRole.mockResolvedValue("viewer");
 
     const result = await authenticateOAuthToken(buildRequestWithToken(token));
 
+    expect(result.authenticated).toBe(false);
+    expect(result.statusCode).toBe(401);
+  });
+
+  it("lets a viewer's read-only connection read", async () => {
+    const token = await createAccessToken({
+      sub: "user-1",
+      org: "org-1",
+      scope: "mcp:read",
+    });
+    mockGetRole.mockResolvedValue("viewer");
+
+    const result = await authenticateOAuthToken(
+      buildRequestWithToken(token, { method: "POST", path: "/mcp" })
+    );
+
     expect(result.authenticated).toBe(true);
     expect(result.scope).toBe("mcp:read");
   });
 
-  it("refuses a viewer's token on a write", async () => {
+  it("refuses a viewer's read-only connection on a write", async () => {
     const token = await createAccessToken({
       sub: "user-1",
       org: "org-1",
-      scope: "mcp:admin",
+      scope: "mcp:read",
     });
     mockGetRole.mockResolvedValue("viewer");
 
@@ -131,21 +147,5 @@ describe("authenticateOAuthToken -- org membership re-check", () => {
     expect(result.authenticated).toBe(false);
     expect(result.statusCode).toBe(403);
     expect(result.code).toBe("viewer_read_only");
-  });
-
-  it("admits a viewer's token on the MCP endpoint with read scope", async () => {
-    const token = await createAccessToken({
-      sub: "user-1",
-      org: "org-1",
-      scope: "mcp:write",
-    });
-    mockGetRole.mockResolvedValue("viewer");
-
-    const result = await authenticateOAuthToken(
-      buildRequestWithToken(token, { method: "POST", path: "/mcp" })
-    );
-
-    expect(result.authenticated).toBe(true);
-    expect(result.scope).toBe("mcp:read");
   });
 });
