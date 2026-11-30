@@ -55,7 +55,7 @@ export function actionTakesSafeSender(actionType: unknown): boolean {
 const SAFE_CONNECTION = /^safe:[A-Za-z0-9_-]+$/;
 
 /** Empty, default, eoa or safe:<id>. A template anywhere is refused. */
-export function isValidWeb3Connection(value: unknown): boolean {
+function isValidWeb3Connection(value: unknown): boolean {
   if (typeof value !== "string") {
     return false;
   }

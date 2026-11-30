@@ -3,15 +3,21 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { evaluateShowWhen } from "@/lib/workflow/editor/show-when";
 import {
-  BATCH_EOA_NEEDS_EDITOR_MESSAGE,
-  DUPLICATE_NODE_ID_MESSAGE,
-  EOA_NEEDS_EDITOR_MESSAGE,
   formatActionConfigValidationResponse,
   hasDraftActionNodes,
   isKnownConfigKeyForAction,
   validateWorkflowActionConfigs,
 } from "@/lib/workflow/validation/action-config";
 import { findActionById } from "@/plugins/registry";
+
+const EOA_NEEDS_EDITOR_MESSAGE =
+  "Only someone in the editor can set or change a step that sends from the EOA; API and MCP callers can send a stored EOA step back exactly as stored, or use default or a Safe.";
+
+const BATCH_EOA_NEEDS_EDITOR_MESSAGE =
+  "Only someone in the editor can set or change a step that sends from the EOA; API and MCP callers can send a stored EOA step back exactly as stored, or use default.";
+
+const DUPLICATE_NODE_ID_MESSAGE =
+  "Another step has the same id; API and MCP callers must give each step its own id when one sets web3Connection.";
 
 function actionNode(
   actionType: string,

@@ -120,8 +120,14 @@ vi.mock("next/cache", () => ({
 }));
 
 import { GET, PATCH } from "@/app/api/workflows/[workflowId]/route";
-import { EOA_NEEDS_EDITOR_MESSAGE } from "@/lib/workflow/validation/action-config";
-import { eoaWorkflowLockedMessage } from "@/lib/workflow/validation/eoa-workflow-lock";
+
+const EOA_NEEDS_EDITOR_MESSAGE =
+  "Only someone in the editor can set or change a step that sends from the EOA; API and MCP callers can send a stored EOA step back exactly as stored, or use default or a Safe.";
+// The lock refusal for a workflow whose EOA step is "step-1".
+const EOA_LOCKED =
+  'This workflow has a step that sends from the EOA ("step-1"), so only someone in the editor can change it. Ask the user to make this change in the editor. API and MCP callers can send the workflow back exactly as stored, or, in a request of its own, remove the EOA choice (set those steps to default or a Safe, or delete them; Batch Write Contract takes default only), which changes the wallet they send from.';
+const EOA_EXPOSURE_LOCKED =
+  'This workflow has a step that sends from the EOA ("step-1"), so only someone in the editor can change it, and API and MCP callers cannot list it, price it or make it more visible. Ask the user to make this change in the editor. API and MCP callers can send the workflow back exactly as stored, or, in a request of its own, remove the EOA choice (set those steps to default or a Safe, or delete them; Batch Write Contract takes default only), which changes the wallet they send from.';
 
 function makeRequest(body: Record<string, unknown>): Request {
   return new Request("http://localhost:3000/api/workflows/wf-1", {
@@ -898,10 +904,7 @@ describe("PATCH /api/workflows/[workflowId] with a Web3 Connection", () => {
       };
       expect(json.invalidFields).toContainEqual(
         expect.objectContaining({
-          message: eoaWorkflowLockedMessage(
-            ["step-1"],
-            EXPOSURE_PATHS.has(path)
-          ),
+          message: EXPOSURE_PATHS.has(path) ? EOA_EXPOSURE_LOCKED : EOA_LOCKED,
           path,
         })
       );
@@ -930,7 +933,7 @@ describe("PATCH /api/workflows/[workflowId] with a Web3 Connection", () => {
       };
       expect(json.invalidFields ?? []).not.toContainEqual(
         expect.objectContaining({
-          message: eoaWorkflowLockedMessage(["step-1"], true),
+          message: EOA_EXPOSURE_LOCKED,
         })
       );
     });

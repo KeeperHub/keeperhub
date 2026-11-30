@@ -10,7 +10,6 @@ import {
   actionTakesWeb3Connection,
   fixedSenderNote,
   isUnsetWeb3Connection,
-  isValidWeb3Connection,
   stepTakesWeb3Connection,
   web3ConnectionProblem,
   withOnlySafeWeb3Connections,
@@ -109,7 +108,7 @@ describe("actions that take a Web3 Connection", () => {
   });
 });
 
-describe("isValidWeb3Connection", () => {
+describe("web3ConnectionProblem grammar", () => {
   it.each([
     "",
     "default",
@@ -118,7 +117,7 @@ describe("isValidWeb3Connection", () => {
     "safe:0a1b2c3d4e5f6g7h8i9j0",
     "safe:safe-1",
   ])("accepts %j", (value) => {
-    expect(isValidWeb3Connection(value)).toBe(true);
+    expect(web3ConnectionProblem("web3/write-contract", value)).toBe(null);
   });
 
   it.each([
@@ -133,9 +132,12 @@ describe("isValidWeb3Connection", () => {
     "x",
     1,
     null,
-    undefined,
   ])("refuses %j", (value) => {
-    expect(isValidWeb3Connection(value)).toBe(false);
+    expect(web3ConnectionProblem("web3/write-contract", value)).toEqual({
+      expected: 'empty, "default", "eoa" or "safe:<safeWalletId>"',
+      message:
+        'Web3 Connection must be empty, "default", "eoa" or "safe:<safeWalletId>", with no templates, on action "web3/write-contract".',
+    });
   });
 });
 

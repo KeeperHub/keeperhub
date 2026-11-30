@@ -51,7 +51,7 @@ function eoaStepIds(storedNodes: unknown): string[] {
     .map((node) => String(node.id));
 }
 
-export function eoaWorkflowLockedMessage(
+function eoaWorkflowLockedMessage(
   stepIds: readonly string[],
   exposure = false
 ): string {
@@ -234,7 +234,7 @@ function nodeDifference(
   return null;
 }
 
-export type EoaWorkflowLockCheck = {
+type EoaWorkflowLockCheck = {
   // The request's nodes and edges as sent; the stored ones when left out.
   incomingNodes: unknown;
   incomingEdges: unknown;

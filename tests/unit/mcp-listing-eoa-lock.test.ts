@@ -24,7 +24,10 @@ import {
   updateWorkflowListing,
 } from "@/lib/mcp/listing";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
-import { eoaWorkflowLockedMessage } from "@/lib/workflow/validation/eoa-workflow-lock";
+
+// The lock refusal for a workflow whose EOA step is "step-1".
+const EOA_EXPOSURE_LOCKED =
+  'This workflow has a step that sends from the EOA ("step-1"), so only someone in the editor can change it, and API and MCP callers cannot list it, price it or make it more visible. Ask the user to make this change in the editor. API and MCP callers can send the workflow back exactly as stored, or, in a request of its own, remove the EOA choice (set those steps to default or a Safe, or delete them; Batch Write Contract takes default only), which changes the wallet they send from.';
 
 const { POST, PATCH, DELETE } = await import(
   "@/app/api/mcp/workflows/[slug]/listing/route"
@@ -93,9 +96,7 @@ describe("MCP listing routes on a workflow with an EOA step", () => {
     auth("api-key");
     const res = await POST(request("POST", { slug: "eoa-flow" }), params);
     expect(res.status).toBe(422);
-    expect(await lockedMessage(res)).toBe(
-      eoaWorkflowLockedMessage(["step-1"], true)
-    );
+    expect(await lockedMessage(res)).toBe(EOA_EXPOSURE_LOCKED);
     expect(listWorkflow).not.toHaveBeenCalled();
   });
 

@@ -1004,7 +1004,7 @@ export type ActionConfigValidationOptions = {
   web3Connections?: NewWeb3ConnectionCheck;
 };
 
-export type NewWeb3ConnectionCheck = {
+type NewWeb3ConnectionCheck = {
   // The request's nodes in the sanitized shape with every Web3 Connection
   // kept (sanitizeNodesKeepingWeb3Connection), index for index.
   incomingNodes: readonly unknown[];
@@ -1014,13 +1014,13 @@ export type NewWeb3ConnectionCheck = {
   editorSession: boolean;
 };
 
-export const EOA_NEEDS_EDITOR_MESSAGE =
+const EOA_NEEDS_EDITOR_MESSAGE =
   "Only someone in the editor can set or change a step that sends from the EOA; API and MCP callers can send a stored EOA step back exactly as stored, or use default or a Safe.";
 
-export const BATCH_EOA_NEEDS_EDITOR_MESSAGE =
+const BATCH_EOA_NEEDS_EDITOR_MESSAGE =
   "Only someone in the editor can set or change a step that sends from the EOA; API and MCP callers can send a stored EOA step back exactly as stored, or use default.";
 
-export const DUPLICATE_NODE_ID_MESSAGE =
+const DUPLICATE_NODE_ID_MESSAGE =
   "Another step has the same id; API and MCP callers must give each step its own id when one sets web3Connection.";
 
 function nodeConfig(node: unknown): Record<string, unknown> | undefined {

@@ -52,7 +52,10 @@ vi.mock("next/cache", () => ({
 }));
 
 import { PUT } from "@/app/api/workflows/[workflowId]/go-live/route";
-import { eoaWorkflowLockedMessage } from "@/lib/workflow/validation/eoa-workflow-lock";
+
+// The lock refusal for a workflow whose EOA step is "step-1".
+const EOA_EXPOSURE_LOCKED =
+  'This workflow has a step that sends from the EOA ("step-1"), so only someone in the editor can change it, and API and MCP callers cannot list it, price it or make it more visible. Ask the user to make this change in the editor. API and MCP callers can send the workflow back exactly as stored, or, in a request of its own, remove the EOA choice (set those steps to default or a Safe, or delete them; Batch Write Contract takes default only), which changes the wallet they send from.';
 
 const WORKFLOW = {
   id: "wf_1",
@@ -183,7 +186,7 @@ describe("PUT /api/workflows/[workflowId]/go-live with an EOA step", () => {
     expect(body.invalidFields).toEqual([
       expect.objectContaining({
         path: "isListed",
-        message: eoaWorkflowLockedMessage(["step-1"], true),
+        message: EOA_EXPOSURE_LOCKED,
       }),
     ]);
     expect(mockTransaction).not.toHaveBeenCalled();

@@ -84,7 +84,9 @@ vi.mock("@/lib/security/audit-log", () => ({
 import { NextResponse } from "next/server";
 import { POST } from "@/app/api/workflows/create/route";
 import { enforceWorkflowFeatures } from "@/lib/features/route-guard";
-import { EOA_NEEDS_EDITOR_MESSAGE } from "@/lib/workflow/validation/action-config";
+
+const EOA_NEEDS_EDITOR_MESSAGE =
+  "Only someone in the editor can set or change a step that sends from the EOA; API and MCP callers can send a stored EOA step back exactly as stored, or use default or a Safe.";
 
 function request(body: Record<string, unknown>): Request {
   return new Request("http://localhost:3000/api/workflows/create", {
