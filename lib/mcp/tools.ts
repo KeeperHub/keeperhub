@@ -1008,7 +1008,7 @@ export function registerTools(
         .boolean()
         .optional()
         .describe(
-          "Whether the workflow is active. Disabled workflows are skipped by schedule/event/block triggers and webhook calls return 410 Gone."
+          "Whether the workflow is active. Disabled workflows are skipped by schedule/event/block triggers and webhook calls return 410 Gone. An API or MCP caller cannot turn on a paused workflow that has a step sending from the EOA; ask the user to do it in the editor."
         ),
       projectId: z
         .string()
