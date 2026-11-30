@@ -1258,16 +1258,43 @@ describe.skipIf(SKIP)("runs that waited for Not before", () => {
       gasCostMicroUsd: "1",
       ethPriceUsd: "3000",
     });
+    const startOf = async (id: string) => {
+      const [row] = await db
+        .select({ startedAt: schema.workflowExecutions.startedAt })
+        .from(schema.workflowExecutions)
+        .where(eq(schema.workflowExecutions.id, id));
+      return { id, startedAt: row.startedAt };
+    };
     const gas = await waiting.loadRunGasCost(ORG_ID, [
-      { id: paid },
-      { id: unpaid },
+      await startOf(paid),
+      await startOf(unpaid),
     ]);
     expect(gas.get(paid)).toBe("4200");
     expect(gas.has(unpaid)).toBe(false);
     // Any run, not only a waiting one: null then means no ledger gas.
-    expect(await waiting.loadRunGasCost(ORG_ID, [{ id: paid }])).toEqual(
+    expect(await waiting.loadRunGasCost(ORG_ID, [await startOf(paid)])).toEqual(
       new Map([[paid, "4200"]])
     );
+    // A row written before the page's earliest start (less the clock slack) is outside the read range.
+    const early = `0x${"a5".repeat(32)}`;
+    await db.insert(ext.gasCreditUsage).values({
+      organizationId: ORG_ID,
+      chainId: 1,
+      txHash: early,
+      executionId: paid,
+      gasUsed: "21000",
+      gasPriceWei: "1",
+      gasCostWei: "7",
+      gasCostMicroUsd: "1",
+      ethPriceUsd: "3000",
+      createdAt: new Date((await startOf(paid)).startedAt.getTime() - 120_000),
+    });
+    expect(await waiting.loadRunGasCost(ORG_ID, [await startOf(paid)])).toEqual(
+      new Map([[paid, "4200"]])
+    );
+    await db
+      .delete(ext.gasCreditUsage)
+      .where(eq(ext.gasCreditUsage.txHash, early));
     // Only this list reads such a row safely; the other tests use the org's ledger too.
     await db
       .delete(ext.gasCreditUsage)

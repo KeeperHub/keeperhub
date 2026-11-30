@@ -296,7 +296,7 @@ describe("autopayForExecution recording a transfer", () => {
     tx_hash: "0xtx",
     amount_raw: "10000",
     chain_id: "8453",
-    payer_address: "0xabc",
+    wallet_address: "0xabc",
   };
 
   it("logs that a settled transfer was not recorded on its charge, with the execution, org, tx, amount, chain and payer when no pending charge was left to record it", async () => {

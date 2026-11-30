@@ -264,7 +264,8 @@ export async function autopayForExecution(params: {
       tx_hash: settlement.txHash,
       amount_raw: priceRaw.toString(),
       chain_id: String(config.chainId),
-      payer_address: wallet.walletAddress,
+      // wallet_address: kept in the log line, scrubbed from Sentry (SENTRY_PII_LABELS).
+      wallet_address: wallet.walletAddress,
     });
   let recorded: boolean;
   try {

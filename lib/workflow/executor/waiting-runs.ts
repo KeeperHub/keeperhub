@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { workflowExecutionLogs } from "@/lib/db/schema";
 import { gasCreditUsage } from "@/lib/db/schema-extensions";
@@ -69,19 +69,27 @@ export async function loadWaitingRunInfo(
   return found;
 }
 
+// A ledger row's created_at (the database clock) against a run's start (a pod's clock).
+const GAS_LEDGER_CLOCK_SLACK_MS = 60_000;
+
 /**
  * The sponsored gas each run paid (the gas ledger), by run id, for the whole
  * page in one query; a run with none is absent. A waiting run with any keeps its own row.
  */
 export async function loadRunGasCost(
   organizationId: string,
-  runs: readonly { id: string }[]
+  runs: readonly { id: string; startedAt: Date }[]
 ): Promise<Map<string, string>> {
   const ids = runs.map((run) => run.id);
   const found = new Map<string, string>();
   if (ids.length === 0) {
     return found;
   }
+  // A run's gas is written after it starts: the page's earliest start bounds the (organization_id, created_at) range.
+  const since = new Date(
+    Math.min(...runs.map((run) => run.startedAt.getTime())) -
+      GAS_LEDGER_CLOCK_SLACK_MS
+  );
   const rows = await db
     .select({
       executionId: gasCreditUsage.executionId,
@@ -89,10 +97,11 @@ export async function loadRunGasCost(
       gasCostWei: sql<string>`COALESCE(SUM(CASE WHEN ${gasCreditUsage.gasCostWei} ~ '^[0-9]{1,78}$' THEN CAST(${gasCreditUsage.gasCostWei} AS NUMERIC) END), 0)::text`,
     })
     .from(gasCreditUsage)
-    // The org prefix narrows the scan on the (organization_id, created_at) index; there is no execution_id index.
+    // There is no execution_id index: the org and created_at bound read a range of idx_gas_usage_org_created.
     .where(
       and(
         eq(gasCreditUsage.organizationId, organizationId),
+        gte(gasCreditUsage.createdAt, since),
         inArray(gasCreditUsage.executionId, ids)
       )
     )

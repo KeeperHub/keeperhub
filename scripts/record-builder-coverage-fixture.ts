@@ -1,10 +1,13 @@
 // Records the builder attribution fixture from the seed's public mainnet RPC (read-only, no keys).
-// Re-record when builders' on-chain behaviour changes: pnpm tsx scripts/record-builder-coverage-fixture.ts
+// Re-record when builders' on-chain behaviour changes (safe-fetch is server-only, hence the condition):
+//   pnpm tsx --conditions=react-server scripts/record-builder-coverage-fixture.ts
 
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PUBLIC_RPCS } from "@/lib/rpc/rpc-config";
+import { safeFetch } from "@/lib/safe-fetch";
 import { COVERAGE_WINDOW_BLOCKS } from "@/lib/web3/bundles/builder-coverage";
+import { readCappedBody } from "@/lib/web3/capped-body";
 
 const OUT_FILE = resolve(
   __dirname,
@@ -17,13 +20,24 @@ const PAUSE_MS = 250;
 
 type RpcBlock = { number: string; miner: string; extraData: string };
 
+// Each read is cut off, so one stalled request cannot hang the recording; a block without transactions is small.
+const READ_TIMEOUT_MS = 10_000;
+const MAX_BODY_BYTES = 512 * 1024;
+
 async function call<T>(method: string, params: unknown[]): Promise<T> {
-  const response = await fetch(PUBLIC_RPCS.ETH_MAINNET, {
+  const response = await safeFetch(PUBLIC_RPCS.ETH_MAINNET, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    redirect: "error",
+    plugin: "rpc-evm",
+    signal: AbortSignal.timeout(READ_TIMEOUT_MS),
   });
-  const body = (await response.json()) as { result?: T; error?: unknown };
+  const text = await readCappedBody(response, MAX_BODY_BYTES);
+  if (text === undefined) {
+    throw new Error(`${method}: no answer in time, or over 512 KB`);
+  }
+  const body = JSON.parse(text) as { result?: T; error?: unknown };
   if (body.error !== undefined || body.result === undefined) {
     throw new Error(`${method} failed: ${JSON.stringify(body.error)}`);
   }
