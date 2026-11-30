@@ -1,3 +1,8 @@
+-- @requires-db-prep
+-- drizzle-kit runs every pending file in one transaction, so a lock taken here is held until the last
+-- file commits. On staging and prod an operator runs the prep statements (PR body, specs/bundle-sends-operations.md)
+-- before merge; the catalog checks below then skip the DDL and take no lock on org_value_reservations.
+-- Dev and PR-environment databases run the DDL here.
 -- Send as Bundle: the (chain, wallet, nonce) a bundle step's value reservation
 -- was recorded at, so the daily value cap counts the reservation by that
 -- pending_transactions row (pending or dropped: once per nonce; confirmed with
@@ -7,11 +12,36 @@
 -- Nullable, no default: metadata-only adds (no table rewrite). No index: the cap
 -- query already narrows to the org's rows of today (idx_org_value_reservations_org_created),
 -- and the lookup into pending_transactions uses its primary key.
--- LOCAL and reset at the end: drizzle-kit runs all pending files in one transaction,
--- so this timeout covers only this file's statements.
 SET LOCAL lock_timeout = '3s';
 --> statement-breakpoint
-ALTER TABLE "org_value_reservations" ADD COLUMN IF NOT EXISTS "bundle_chain_id" integer;--> statement-breakpoint
-ALTER TABLE "org_value_reservations" ADD COLUMN IF NOT EXISTS "bundle_wallet_address" text;--> statement-breakpoint
-ALTER TABLE "org_value_reservations" ADD COLUMN IF NOT EXISTS "bundle_nonce" integer;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_attribute
+    WHERE attrelid = to_regclass('public.org_value_reservations') AND attname = 'bundle_chain_id' AND NOT attisdropped
+  ) THEN
+    ALTER TABLE "org_value_reservations" ADD COLUMN "bundle_chain_id" integer;
+  END IF;
+END $$;
+--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_attribute
+    WHERE attrelid = to_regclass('public.org_value_reservations') AND attname = 'bundle_wallet_address' AND NOT attisdropped
+  ) THEN
+    ALTER TABLE "org_value_reservations" ADD COLUMN "bundle_wallet_address" text;
+  END IF;
+END $$;
+--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_attribute
+    WHERE attrelid = to_regclass('public.org_value_reservations') AND attname = 'bundle_nonce' AND NOT attisdropped
+  ) THEN
+    ALTER TABLE "org_value_reservations" ADD COLUMN "bundle_nonce" integer;
+  END IF;
+END $$;
+--> statement-breakpoint
 SET LOCAL lock_timeout = DEFAULT;

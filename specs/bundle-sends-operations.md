@@ -305,9 +305,68 @@ A public copy sent through an organization's own RPC is checked on that RPC when
 
 ## Migrations
 
-- `pnpm db:migrate` (drizzle) runs every pending migration in one transaction. 0179 sets `lock_timeout` to 3 s: if a lock is not granted in time, the whole batch rolls back and nothing is applied. Run the migrate again (when traffic is lower if it keeps timing out); a failed migrate must stop the rollout.
+- `pnpm db:migrate` (drizzle) runs every pending migration in one transaction, so a lock one file takes is held until the last file commits. Left to the migrate, 0172 to 0181 would hold ACCESS EXCLUSIVE on `chains`, `pending_transactions`, `org_value_reservations` and `payg_payments` and SHARE on `workflow_executions` and `wallet_locks` across the whole batch, and could deadlock with the value cap query (`bundleNonceTotals` joins `org_value_reservations`, `pending_transactions` and `chains`); a deadlock rolls back the whole batch.
+- So every statement on those tables in 0172 to 0177 and 0179 to 0181 sits in a catalog-checked `DO` block that runs its DDL only when the column, index or trigger is missing, and those files carry `@requires-db-prep`. On staging (before merge) and prod (before the release PR), run the statements below one at a time, outside a transaction (`CONCURRENTLY` cannot run in a transaction block), then run the two checks at the end and add `db-prepped-staging` (later `db-prepped-prod`). Run all the lines in ONE session (psql interactive, or `psql -f` with the block saved to a file), each line as one query: the brief `ALTER TABLE` and `CREATE TRIGGER` lines carry their own 3 s `lock_timeout`; the `CREATE INDEX CONCURRENTLY` lines come last, each alone (it cannot share a query with another statement), after `SET lock_timeout = 0` and `SET statement_timeout = 0` (it waits for older transactions and scans the whole table, so a role default timeout would cancel it), and the two `RESET` lines end the block. The migrate then takes no lock on those tables. A `lock_timeout` error on an `ALTER TABLE` line: run that line again, when traffic is lower if it keeps failing. A `CREATE INDEX CONCURRENTLY` line that fails leaves an INVALID index behind: run `DROP INDEX CONCURRENTLY IF EXISTS <name>;` first, then the line again.
+
+```sql
+SET lock_timeout = '3s'; ALTER TABLE chains ADD COLUMN IF NOT EXISTS broadcast_rpc_urls jsonb DEFAULT '[]'::jsonb NOT NULL;
+SET lock_timeout = '3s'; CREATE TRIGGER queue_alert_check_not_landed AFTER INSERT OR UPDATE OF status ON workflow_executions FOR EACH ROW WHEN (NEW.status = 'not_landed') EXECUTE FUNCTION public.queue_alert_check();
+SET lock_timeout = '3s'; ALTER TABLE pending_transactions ADD COLUMN IF NOT EXISTS last_target_block bigint;
+SET lock_timeout = '3s'; ALTER TABLE pending_transactions ADD COLUMN IF NOT EXISTS bundle_runs jsonb DEFAULT '[]'::jsonb NOT NULL;
+SET lock_timeout = '3s'; ALTER TABLE org_value_reservations ADD COLUMN IF NOT EXISTS bundle_chain_id integer;
+SET lock_timeout = '3s'; ALTER TABLE org_value_reservations ADD COLUMN IF NOT EXISTS bundle_wallet_address text;
+SET lock_timeout = '3s'; ALTER TABLE org_value_reservations ADD COLUMN IF NOT EXISTS bundle_nonce integer;
+SET lock_timeout = '3s'; ALTER TABLE payg_payments ADD COLUMN IF NOT EXISTS credited_from_id text;
+SET lock_timeout = '3s'; ALTER TABLE workflow_executions ADD COLUMN IF NOT EXISTS skip_switch_off boolean;
+-- CREATE INDEX CONCURRENTLY waits for older transactions and scans the table: no lock or statement timeout, each line alone.
+SET lock_timeout = 0;
+SET statement_timeout = 0;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_workflow_executions_skipped_behind ON workflow_executions (workflow_id, completed_at) WHERE status = 'skipped' AND dispatch_key LIKE 'skipped-behind:%';
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_workflow_executions_live_started ON workflow_executions (workflow_id, started_at DESC NULLS LAST) WHERE status IN ('phantom', 'pending', 'running');
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_workflow_executions_workflow_started_landed ON workflow_executions USING btree (workflow_id, (CASE WHEN status <> 'skipped' THEN started_at END) DESC) WHERE (status <> 'skipped' AND completed_at IS NOT NULL AND deleted_at IS NULL AND (status <> 'error' OR (error_type IS DISTINCT FROM 'system' AND (error_category IS DISTINCT FROM 'billing' OR billable)))) AND status <> 'not_landed';
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_wallet_locks_waiters ON wallet_locks (chain_id, wallet_address text_pattern_ops) WHERE wallet_address LIKE '%#wait#%';
+CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS uq_payg_payments_credited_from ON payg_payments (credited_from_id) WHERE credited_from_id IS NOT NULL;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_payg_payments_status_created ON payg_payments (status, created_at);
+RESET lock_timeout;
+RESET statement_timeout;
+-- Lists every INVALID index in the database: look for this PR's names above (expect none of them).
+SELECT i.relname FROM pg_index ix JOIN pg_class i ON i.oid = ix.indexrelid WHERE NOT ix.indisvalid;
+-- Then the definitions (15 rows, as shown after this block).
+SELECT 'index' AS kind, indexrelid::regclass::text AS name, regexp_replace(pg_get_indexdef(indexrelid), '\s+', ' ', 'g') AS definition, indisvalid::text AS ok
+FROM pg_index WHERE indexrelid::regclass::text IN ('idx_workflow_executions_skipped_behind', 'idx_workflow_executions_live_started', 'idx_workflow_executions_workflow_started_landed', 'idx_wallet_locks_waiters', 'uq_payg_payments_credited_from', 'idx_payg_payments_status_created')
+UNION ALL
+SELECT 'column', table_name || '.' || column_name, data_type || ' ' || CASE WHEN is_nullable = 'YES' THEN 'NULL' ELSE 'NOT NULL' END || coalesce(' DEFAULT ' || column_default, ''), 'true'
+FROM information_schema.columns WHERE table_schema = 'public' AND (table_name, column_name) IN (('chains', 'broadcast_rpc_urls'), ('pending_transactions', 'last_target_block'), ('pending_transactions', 'bundle_runs'), ('org_value_reservations', 'bundle_chain_id'), ('org_value_reservations', 'bundle_wallet_address'), ('org_value_reservations', 'bundle_nonce'), ('payg_payments', 'credited_from_id'), ('workflow_executions', 'skip_switch_off'))
+UNION ALL
+SELECT 'trigger', tgname, regexp_replace(pg_get_triggerdef(oid), '\s+', ' ', 'g'), (NOT tgisinternal)::text FROM pg_trigger WHERE tgname = 'queue_alert_check_not_landed'
+ORDER BY 1, 2;
+```
+
+Expected output of the definitions query (`kind | name | definition | ok`), one line per row:
+
+```text
+column | chains.broadcast_rpc_urls | jsonb NOT NULL DEFAULT '[]'::jsonb | true
+column | org_value_reservations.bundle_chain_id | integer NULL | true
+column | org_value_reservations.bundle_nonce | integer NULL | true
+column | org_value_reservations.bundle_wallet_address | text NULL | true
+column | payg_payments.credited_from_id | text NULL | true
+column | pending_transactions.bundle_runs | jsonb NOT NULL DEFAULT '[]'::jsonb | true
+column | pending_transactions.last_target_block | bigint NULL | true
+column | workflow_executions.skip_switch_off | boolean NULL | true
+index | idx_payg_payments_status_created | CREATE INDEX idx_payg_payments_status_created ON public.payg_payments USING btree (status, created_at) | true
+index | idx_wallet_locks_waiters | CREATE INDEX idx_wallet_locks_waiters ON public.wallet_locks USING btree (chain_id, wallet_address text_pattern_ops) WHERE (wallet_address ~~ '%#wait#%'::text) | true
+index | idx_workflow_executions_live_started | CREATE INDEX idx_workflow_executions_live_started ON public.workflow_executions USING btree (workflow_id, started_at DESC NULLS LAST) WHERE (status = ANY (ARRAY['phantom'::text, 'pending'::text, 'running'::text])) | true
+index | idx_workflow_executions_skipped_behind | CREATE INDEX idx_workflow_executions_skipped_behind ON public.workflow_executions USING btree (workflow_id, completed_at) WHERE ((status = 'skipped'::text) AND (dispatch_key ~~ 'skipped-behind:%'::text)) | true
+index | idx_workflow_executions_workflow_started_landed | CREATE INDEX idx_workflow_executions_workflow_started_landed ON public.workflow_executions USING btree (workflow_id, ( CASE WHEN (status <> 'skipped'::text) THEN started_at ELSE NULL::timestamp without time zone END) DESC) WHERE ((status <> 'skipped'::text) AND (completed_at IS NOT NULL) AND (deleted_at IS NULL) AND ((status <> 'error'::text) OR ((error_type IS DISTINCT FROM 'system'::text) AND ((error_category IS DISTINCT FROM 'billing'::text) OR billable))) AND (status <> 'not_landed'::text)) | true
+index | uq_payg_payments_credited_from | CREATE UNIQUE INDEX uq_payg_payments_credited_from ON public.payg_payments USING btree (credited_from_id) WHERE (credited_from_id IS NOT NULL) | true
+trigger | queue_alert_check_not_landed | CREATE TRIGGER queue_alert_check_not_landed AFTER INSERT OR UPDATE OF status ON public.workflow_executions FOR EACH ROW WHEN ((new.status = 'not_landed'::text)) EXECUTE FUNCTION queue_alert_check() | true
+```
+
+
+- An index left INVALID by a failed `CONCURRENTLY` makes the migrate fail with "... is INVALID": `DROP INDEX CONCURRENTLY IF EXISTS <name>` and run its line again. A line that already ran is harmless to repeat, except the `CREATE TRIGGER`, which fails with "already exists" on a second run by design (nothing to do).
+- Dev and PR-environment databases skip the prep: the `DO` blocks run the DDL inside the migrate, with each file's `lock_timeout` of 3 s. A lock not granted in time, or a deadlock, rolls back the whole batch; run the migrate again.
 - 0179 changed after PR environments ran its earlier version. drizzle picks migrations by the journal's `when`, so a database that ran the earlier 0179 does not run it again: reset such a database (PR environments) before using it.
 
 ## Rollback
 
-There are no down migrations. Rolling back leaves runs with the `not_landed` status, its trigger and the `platform_switches` table in place. To stop bundles without a deploy, use the `bundle_send` switch.
+There are no down migrations. Rolling back the code leaves in place: runs with the `not_landed` status and its alert trigger, `chains.broadcast_rpc_urls`, the bundle columns on `pending_transactions` and `org_value_reservations`, the `builder_coverage` and `platform_switches` tables, `payg_payments.credited_from_id` and its indexes, `workflow_executions.skip_switch_off`, the new indexes on `workflow_executions` and `wallet_locks`, and any `refund_due` / `credited` charges. To stop bundles without a deploy, use the `bundle_send` switch.

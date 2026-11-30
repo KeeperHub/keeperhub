@@ -847,6 +847,8 @@ export const workflowExecutions = pgTable(
      * never collide.
      */
     dispatchKey: text("dispatch_key"),
+    // True when the skip_if_running switch was off as this run of a workflow that asked to skip was dispatched.
+    skipSwitchOff: boolean("skip_switch_off"),
     /**
      * Soft-delete marker for execution history. Purging a workflow's runs sets
      * this instead of hard-deleting the row; billing usage counters count all
