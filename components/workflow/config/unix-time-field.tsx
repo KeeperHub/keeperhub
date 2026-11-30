@@ -12,14 +12,14 @@ import {
 
 const TEMPLATE_MARK = "{{";
 
-export type UnixTimeCheck =
+type UnixTimeCheck =
   | { kind: "empty" }
   | { kind: "template" }
   | { kind: "time"; seconds: number }
   | { kind: "error"; reason: string };
 
 /** A typed time as a save reads it: empty, a template (read at run time), a time, or why not. */
-export function checkUnixTime(value: unknown): UnixTimeCheck {
+function checkUnixTime(value: unknown): UnixTimeCheck {
   const text =
     typeof value === "string" ? value.trim() : String(value ?? "").trim();
   if (text === "") {

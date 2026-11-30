@@ -40,7 +40,7 @@ export const NOT_BEFORE_UNSUPPORTED_ERROR =
   "Not before is not supported on this network.";
 
 /** Set by the executor when the saved Not before was a template, so an empty value fails the step. */
-export const NOT_BEFORE_FROM_TEMPLATE_KEY = "_notBeforeFromTemplate";
+const NOT_BEFORE_FROM_TEMPLATE_KEY = "_notBeforeFromTemplate";
 
 /** The editor labels of those keys, so errors name both. */
 export const BUNDLE_SETTING_LABELS = {
@@ -96,7 +96,7 @@ export type BundleSettingsInput = {
 };
 
 /** A save reads a template as unknown until the run; a run reads its resolved value. */
-export type SettingsPhase = "save" | "run";
+type SettingsPhase = "save" | "run";
 
 const INTEGER_RE = /^\d+$/;
 const TEMPLATE_MARK = "{{";

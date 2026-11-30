@@ -20,7 +20,7 @@ type ParsedSimulationSettings =
     };
 
 /** Read Contract's "At a time": the time field's value, strict for a saved literal. */
-export type SimulateTimeSetting = { value: unknown; strict: boolean };
+type SimulateTimeSetting = { value: unknown; strict: boolean };
 
 const WHOLE_SECONDS = /^\d+$/;
 

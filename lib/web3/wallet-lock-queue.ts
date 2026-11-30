@@ -66,11 +66,6 @@ function waitPattern(walletAddress: string): string {
   return `${escaped}${WAIT_MARK}%`;
 }
 
-/** Whether a wallet_locks key is a waiter row rather than a lock. */
-export function isWaiterKey(walletAddress: string): boolean {
-  return walletAddress.includes(WAIT_MARK);
-}
-
 function liveWaiters(walletAddress: string, chainId: number): SQL | undefined {
   return and(
     waiterRows,

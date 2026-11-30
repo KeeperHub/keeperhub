@@ -69,7 +69,7 @@ export async function markPaygPaymentSettled(
 }
 
 /** What paying a claim with credit came to: paid by an owed row, no usable owed row, or the claim is gone. */
-export type PaygCreditOutcome =
+type PaygCreditOutcome =
   | { kind: "credited"; creditId: string }
   | { kind: "none" }
   | { kind: "claim_gone" };

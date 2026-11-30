@@ -534,21 +534,6 @@ export const walletLocks = pgTable(
 export type WalletLock = typeof walletLocks.$inferSelect;
 export type NewWalletLock = typeof walletLocks.$inferInsert;
 
-/**
- * Pending Transactions table
- *
- * Tracks pending blockchain transactions for validation and recovery.
- * Used by NonceManager to:
- * - Reconcile pending txs with chain state at workflow start
- * - Provide observability into transaction state
- *
- * Rows that stay `pending` well past their submittedAt are surfaced as the
- * `keeperhub_web3_pending_transactions_stuck` gauge so a backlog
- * can be alerted on. Nothing acts on that signal automatically: no code path
- * re-prices a transaction at the same nonce, so recovery is a human decision.
- *
- * Status lifecycle: pending -> confirmed | dropped | replaced
- */
 /** One bundle signed at a nonce: its hashes, the run and step that signed it, and when. */
 export type BundleRun = {
   executionId: string;
@@ -601,6 +586,21 @@ export type BundleMiss =
   | "no-builder-accepted"
   | "fallback-refused";
 
+/**
+ * Pending Transactions table
+ *
+ * Tracks pending blockchain transactions for validation and recovery.
+ * Used by NonceManager to:
+ * - Reconcile pending txs with chain state at workflow start
+ * - Provide observability into transaction state
+ *
+ * Rows that stay `pending` well past their submittedAt are surfaced as the
+ * `keeperhub_web3_pending_transactions_stuck` gauge so a backlog
+ * can be alerted on. Nothing acts on that signal automatically: no code path
+ * re-prices a transaction at the same nonce, so recovery is a human decision.
+ *
+ * Status lifecycle: pending -> confirmed | dropped | replaced
+ */
 export const pendingTransactions = pgTable(
   "pending_transactions",
   {

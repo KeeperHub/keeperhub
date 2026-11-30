@@ -247,7 +247,7 @@ const TRIGGER_NOT_REACHED: Extract<BundleSendOutcome, { kind: "refused" }> = {
 };
 
 /** A stretch a bundle step holds the wallet for, and what it does in it (for the refusal). */
-export type BundleHold = { ms: number; doing: string };
+type BundleHold = { ms: number; doing: string };
 
 /** From before the lock: the whole step. */
 export const STEP_HOLD: BundleHold = {
@@ -609,7 +609,7 @@ async function parentOf(
 }
 
 /** Wait or send at `latest`, for a step with Not before set. */
-export async function sendAheadPlanAt(
+async function sendAheadPlanAt(
   rpcManager: RpcProviderManager,
   chainId: number,
   latest: ethers.Block,

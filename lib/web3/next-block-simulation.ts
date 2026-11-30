@@ -784,7 +784,7 @@ const currentSeconds = (): number => Math.floor(Date.now() / MS_PER_SECOND);
 const TRIGGER_WAIT_READS = 8;
 const TRIGGER_WAIT_MS = 250;
 
-export type TriggerWait = { readsLeft: number };
+type TriggerWait = { readsLeft: number };
 
 export const newTriggerWait = (): TriggerWait => ({
   readsLeft: TRIGGER_WAIT_READS,

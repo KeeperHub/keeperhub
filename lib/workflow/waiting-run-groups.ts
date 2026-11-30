@@ -180,9 +180,7 @@ function count(value: number): string {
 }
 
 /** How many dispatches the group's skipped-while-running rows stand for. */
-export function skippedWhileRunningCount(
-  group: WaitingGroup<GroupableRun>
-): number {
+function skippedWhileRunningCount(group: WaitingGroup<GroupableRun>): number {
   return group.skippedWhileRunning.reduce(
     (sum, run) => sum + Math.max(1, run.refusals ?? 1),
     0

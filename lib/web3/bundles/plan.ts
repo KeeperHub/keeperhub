@@ -203,7 +203,7 @@ export function toGwei(wei: bigint): string {
 }
 
 /** A block as the first-allowed-block math reads it. */
-export type BlockStamp = { number: number; timestamp: number };
+type BlockStamp = { number: number; timestamp: number };
 
 /**
  * The first block number that cannot have a timestamp before `notBefore`: every

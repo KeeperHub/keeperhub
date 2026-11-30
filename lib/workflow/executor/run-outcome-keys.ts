@@ -682,14 +682,14 @@ export const WAITING_STEP_TEXT = {
 const MAX_FEE_SKIP_REASON = "max-fee-below-projected-base-fee";
 
 /** What a step paused by an operator shows (it ended on the waiting route with paused true). */
-export const PAUSED_STEP_TEXT = {
+const PAUSED_STEP_TEXT = {
   label: "Bundles paused",
   sentence:
     "KeeperHub had paused bundle sends, so this step sent no transaction and paid no gas. Runs send again once KeeperHub turns bundle sends back on.",
 } as const;
 
 /** What a step shows when bundle sends counted as off because the switch could not be read yet. */
-export const SWITCH_UNREAD_STEP_TEXT = {
+const SWITCH_UNREAD_STEP_TEXT = {
   label: "Not sent",
   sentence:
     "KeeperHub could not check whether bundle sends are on, so this step sent no transaction and paid no gas. Run it again; scheduled runs try again on their own.",

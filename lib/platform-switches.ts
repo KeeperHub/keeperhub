@@ -14,7 +14,7 @@ export const PLATFORM_SWITCHES = [
   "missed_slot_runs",
 ] as const;
 
-export type PlatformSwitch = (typeof PLATFORM_SWITCHES)[number];
+type PlatformSwitch = (typeof PLATFORM_SWITCHES)[number];
 
 /** How long one read of the switches is reused; a flip takes effect within this. */
 export const SWITCH_CACHE_MS = 15_000;
@@ -44,7 +44,7 @@ async function readSwitches(now: number): Promise<Cache> {
  * The switches turned off, read at most once per SWITCH_CACHE_MS. A failed
  * read keeps the last answer, or before the first OFF_BEFORE_FIRST_READ.
  */
-export async function switchedOff(
+async function switchedOff(
   now: number = Date.now()
 ): Promise<ReadonlySet<string>> {
   return (await currentSwitches(now)).off;

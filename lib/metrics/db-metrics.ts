@@ -524,7 +524,7 @@ export async function getStuckPendingTransactionCountsFromDb(): Promise<StuckPen
   }
 }
 
-export type BundleOpsState = {
+type BundleOpsState = {
   // Every known switch, true while turned off.
   switches: Record<string, boolean>;
   coverageAges: { chainId: number; ageSeconds: number }[];

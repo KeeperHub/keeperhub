@@ -3,7 +3,7 @@
 
 export const DEFAULT_BUILDER_RPS = 20;
 // Up to this long a request waits for its turn; past it the builder is skipped.
-export const BUILDER_TURN_WAIT_MS = 1000;
+const BUILDER_TURN_WAIT_MS = 1000;
 const BUILDERS_KEPT = 500;
 
 /** BUNDLE_BUILDER_RPS: requests per second to one builder from this process (default 20). */

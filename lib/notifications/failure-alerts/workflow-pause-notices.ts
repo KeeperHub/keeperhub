@@ -179,8 +179,8 @@ async function latestRunFailed(workflowId: string): Promise<boolean> {
     .where(
       and(
         attemptConditions(workflowId, null),
-        // Neither a failure nor a success: stepped over, as the failure streak does.
-        // A literal, so 0176's partial index (status <> 'not_landed') can match.
+        // Neither a failure nor a success: stepped over, as the failure streak does. Refused (skipped) rows count
+        // here, so 0176's index (no skipped rows) cannot serve it: a not_landed tail is read from the heap (pause notices only).
         sql`${workflowExecutions.status} <> 'not_landed'`
       )
     )

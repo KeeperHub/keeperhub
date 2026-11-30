@@ -39,7 +39,7 @@ export function runDeadlineAt(
 }
 
 /** The executor's per-run Job deadline env (seconds), read here for runs in the app. */
-export const JOB_ACTIVE_DEADLINE_ENV = "JOB_ACTIVE_DEADLINE";
+const JOB_ACTIVE_DEADLINE_ENV = "JOB_ACTIVE_DEADLINE";
 
 /** Default limit of a run in the app (manual, webhook, MCP) for steps that hold a wallet. */
 export const DEFAULT_IN_APP_RUN_DEADLINE_MS = 600_000;

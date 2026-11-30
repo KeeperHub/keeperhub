@@ -734,7 +734,7 @@ export async function releaseReservation(reservationId: string): Promise<void> {
 }
 
 /** How a result ends its reservation: settled, released, or held (see holdReservation). */
-export type ReservationEnd = "settle" | "release" | "hold";
+type ReservationEnd = "settle" | "release" | "hold";
 
 const endBySuccess = (result: { success: boolean }): ReservationEnd =>
   result.success ? "settle" : "release";

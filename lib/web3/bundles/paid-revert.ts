@@ -9,7 +9,7 @@ const PAID_REVERT_BLOCK_READ_MS = 5000;
 type BlockSigns = { miner?: string; extraData?: string } | null;
 
 /** Where the revert and its block were read: the platform's endpoints, or only the user's own RPC. */
-export type PaidRevertSource = "platform" | "user-rpc";
+type PaidRevertSource = "platform" | "user-rpc";
 
 /**
  * A bundle transaction (not the public copy) was mined although it reverts: count it, and log its block's miner

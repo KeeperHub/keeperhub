@@ -141,11 +141,10 @@ async function logFlipFailed(
 }
 
 // How far back the sweep looks, by the run's end, for a free run whose charge is still settled.
-export const OWED_SWEEP_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+const OWED_SWEEP_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
 // Charges of the last 4 days, to bound the cost: the run-end window plus a day of margin (nothing caps a run's length).
 // Known gap: a run that started over 4 days before it ended and whose inline flip failed is not repaired here.
-export const OWED_SWEEP_CHARGE_WINDOW_MS =
-  OWED_SWEEP_WINDOW_MS + 24 * 60 * 60 * 1000;
+const OWED_SWEEP_CHARGE_WINDOW_MS = OWED_SWEEP_WINDOW_MS + 24 * 60 * 60 * 1000;
 const OWED_SWEEP_BATCH = 200;
 // Each job statement is cut off after this, so it never holds up the reconciler; the next pass retries.
 export const JOB_STATEMENT_TIMEOUT_MS = 5000;
@@ -225,7 +224,7 @@ export async function sweepOwedChargesOfFreeRuns(
 }
 
 // An owed charge unused this long is reported to operators.
-export const STRANDED_CREDIT_MS = 30 * 24 * 60 * 60 * 1000;
+const STRANDED_CREDIT_MS = 30 * 24 * 60 * 60 * 1000;
 // Two-key advisory lock: a class of its own, so no hashtext key elsewhere can collide with it.
 // "PAYG" in ASCII (0x50415947).
 const PAYG_LOCK_CLASS = 1_346_459_975;
@@ -244,7 +243,7 @@ export function isStrandedReportMinute(passStartedAt: Date): boolean {
 const STRANDED_MESSAGE =
   "[PAYG] Pay-as-you-go credits have been owed to organizations for over 30 days";
 
-export type StrandedCreditReport = {
+type StrandedCreditReport = {
   count: number;
   totalRaw: string;
   oldestOwedSince: string;

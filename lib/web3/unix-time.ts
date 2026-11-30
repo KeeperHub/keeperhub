@@ -23,7 +23,7 @@ const SUBSECOND_UNITS = new Map<number, { name: string; perSecond: bigint }>([
 // No real zone is more than 14 hours from UTC; a wider offset is a typo.
 const MAX_OFFSET_MINUTES = 14 * 60;
 
-export type UnixTimeRead =
+type UnixTimeRead =
   | { ok: true; seconds: number }
   // `reason` is a whole sentence the editor can show under the field.
   | { ok: false; reason: string };

@@ -7,7 +7,6 @@ import {
 import {
   type GroupableRun,
   groupWaitingRuns,
-  skippedWhileRunningCount,
   type WaitingGroup,
   waitingChipText,
   waitingDetails,
@@ -138,7 +137,6 @@ describe("groupWaitingRuns", () => {
       "k2",
       "k1",
     ]);
-    expect(skippedWhileRunningCount(group)).toBe(13);
     expect(group.newestNumber).toBe(37);
     expect(group.oldestNumber).toBe(33);
     expect(entries[1]).toMatchObject({ kind: "run", number: 32 });

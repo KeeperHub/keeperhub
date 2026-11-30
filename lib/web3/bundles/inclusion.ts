@@ -39,7 +39,7 @@ export type InclusionReads = {
   receipt: (hash: string) => Promise<ReceiptView>;
 };
 
-export type InclusionResult =
+type InclusionResult =
   | { kind: "included"; mined: MinedHash }
   // The nonce was used, but by none of our hashes, for several blocks.
   | { kind: "used-elsewhere" }
