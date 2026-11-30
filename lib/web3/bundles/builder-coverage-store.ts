@@ -3,7 +3,7 @@ import "server-only";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { builderCoverage } from "@/lib/db/schema";
-import { HOUR_MS } from "@/lib/utils/duration";
+import { DAY_MS, HOUR_MS, MINUTE_MS } from "@/lib/utils/duration";
 import {
   type AlertState,
   type AlertTransition,
@@ -13,8 +13,14 @@ import {
   type RunState,
 } from "@/lib/web3/bundles/builder-coverage";
 
-/** A chain is measured at most once in this long; a daily job, so retries never double up. */
+/** After an ok run a chain is measured again only this long later: a daily job. */
 const MIN_RUN_INTERVAL_MS = 20 * HOUR_MS;
+/** A run still "running" this long after its claim crashed; a run takes under 5 minutes. */
+export const RUN_STALE_MS = 30 * MINUTE_MS;
+/** Shares older than this read "may be out of date" in the editor, and alert here. */
+export const STALE_MEASUREMENT_MS = 2 * DAY_MS;
+/** A chain's stale-shares alert repeats at most this often; its own constant, not the run interval. */
+export const STALE_ALERT_GAP_MS = 20 * HOUR_MS;
 
 // The advisory lock's first key, for this job only; the second is the chain id.
 const LOCK_NAMESPACE = 1_650_685_489;
@@ -58,6 +64,18 @@ function stateColumns(
   };
 }
 
+/** Whether a new run may start: none running (single flight) and no ok run today. */
+export function claimable(
+  row: { lastStatus: string; lastRunAt: Date },
+  now: Date
+): boolean {
+  const age = now.getTime() - row.lastRunAt.getTime();
+  if (row.lastStatus === "running") {
+    return age >= RUN_STALE_MS;
+  }
+  return row.lastStatus !== "ok" || age >= MIN_RUN_INTERVAL_MS;
+}
+
 /** A run that was claimed but never finished, recorded as failed by the next claim. */
 type CrashedRun = { error: string; transition: AlertTransition };
 
@@ -66,8 +84,9 @@ type BuilderCoverageClaim =
   | { claimed: true; crashed?: CrashedRun };
 
 /**
- * Claims today's run for a chain; not when another run holds the lock or one started
- * under 20 h ago. A previous run still "running" is recorded as failed first (its error
+ * Claims a run for a chain; not when another run holds the lock, one is running (claimed
+ * under 30 min ago), or an ok run started under 20 h ago. After a failed run a retry may
+ * run at once. A run still "running" after 30 min is recorded as failed first (its error
  * stored); otherwise last_error is left as it was.
  */
 export async function claimBuilderCoverageRun(
@@ -92,7 +111,7 @@ export async function claimBuilderCoverageRun(
       .from(builderCoverage)
       .where(eq(builderCoverage.chainId, chainId))
       .for("update");
-    if (row && now.getTime() - row.lastRunAt.getTime() < MIN_RUN_INTERVAL_MS) {
+    if (row && !claimable(row, now)) {
       return { claimed: false };
     }
     let crashed: CrashedRun | undefined;
@@ -111,7 +130,12 @@ export async function claimBuilderCoverageRun(
     }
     await tx
       .insert(builderCoverage)
-      .values({ chainId, lastRunAt: now, lastStatus: "running" })
+      .values({
+        chainId,
+        lastRunAt: now,
+        lastStatus: "running",
+        firstRunAt: now,
+      })
       .onConflictDoUpdate({
         target: builderCoverage.chainId,
         set: {
@@ -121,6 +145,60 @@ export async function claimBuilderCoverageRun(
         },
       });
     return crashed ? { claimed: true, crashed } : { claimed: true };
+  });
+}
+
+/** Shares out of date: measuredAt null means never measured since firstRunAt. */
+export type StaleAlert = { measuredAt: Date | null; firstRunAt: Date };
+
+/**
+ * The stale-shares alert a failed run sends: the newest good measurement, or the first
+ * claim when there is none, over 2 days old, and no such alert in the last 20 h.
+ */
+export function staleAlert(
+  row: {
+    measuredAt: Date | null;
+    firstRunAt: Date;
+    staleAlertedAt: Date | null;
+  },
+  now: Date
+): StaleAlert | undefined {
+  const since = row.measuredAt ?? row.firstRunAt;
+  if (now.getTime() - since.getTime() <= STALE_MEASUREMENT_MS) {
+    return;
+  }
+  if (
+    row.staleAlertedAt &&
+    now.getTime() - row.staleAlertedAt.getTime() < STALE_ALERT_GAP_MS
+  ) {
+    return;
+  }
+  return { measuredAt: row.measuredAt, firstRunAt: row.firstRunAt };
+}
+
+/** The stale-shares alert to send now, if any, recorded so the next one waits a day. */
+export async function takeStaleAlert(
+  chainId: number,
+  now: Date
+): Promise<StaleAlert | undefined> {
+  return await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({
+        measuredAt: builderCoverage.measuredAt,
+        firstRunAt: builderCoverage.firstRunAt,
+        staleAlertedAt: builderCoverage.staleAlertedAt,
+      })
+      .from(builderCoverage)
+      .where(eq(builderCoverage.chainId, chainId))
+      .for("update");
+    const alert = row && staleAlert(row, now);
+    if (alert) {
+      await tx
+        .update(builderCoverage)
+        .set({ staleAlertedAt: now })
+        .where(eq(builderCoverage.chainId, chainId));
+    }
+    return alert;
   });
 }
 
@@ -179,7 +257,7 @@ export async function finishBuilderCoverageRun(
         : { ...state, lastError: outcome.error };
     await tx
       .insert(builderCoverage)
-      .values({ chainId, lastRunAt: now, ...result })
+      .values({ chainId, lastRunAt: now, firstRunAt: now, ...result })
       .onConflictDoUpdate({ target: builderCoverage.chainId, set: result });
     return transition;
   });

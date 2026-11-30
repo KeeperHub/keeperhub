@@ -2,12 +2,12 @@ import "server-only";
 import { logWarn } from "@/lib/logging";
 import { neverReached } from "@/lib/rpc/connection-refusal";
 import type { BuilderRpcUrls } from "@/lib/rpc/rpc-config";
-import { redactAllUrls } from "@/lib/rpc/scrub-rpc-urls";
 import { safeFetch } from "@/lib/safe-fetch";
-import { getErrorMessage } from "@/lib/utils";
+import { scrubBuilderError } from "@/lib/web3/bundles/client";
 import { readCappedBody } from "@/lib/web3/capped-body";
 import {
   classifyRpcError,
+  isRateLimited,
   parseJsonRpcAnswer,
 } from "@/lib/web3/json-rpc-answer";
 
@@ -15,7 +15,6 @@ const BUILDER_BROADCAST_TIMEOUT_MS = 2000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const HTTP_REQUEST_TIMEOUT = 408;
 
-const MAX_ERROR_LENGTH = 200;
 const JSON_RPC_VERSION = "2.0";
 const SEND_RAW_TRANSACTION = "eth_sendRawTransaction";
 const SAFE_FETCH_LABEL = "builder-broadcast";
@@ -28,12 +27,19 @@ export type BuilderBroadcastResult = {
   error?: string;
 };
 
-// Builder replies end up in the step output, so URLs are removed first.
-function cleanError(message: string): string {
-  const redacted = redactAllUrls(message);
-  return redacted.length > MAX_ERROR_LENGTH
-    ? `${redacted.slice(0, MAX_ERROR_LENGTH)}...`
-    : redacted;
+// Fixed text for a request that failed on our side: never a host, IP or URL.
+function connectionError(error: unknown): string {
+  const reason = neverReached(error);
+  if (reason === "refused") {
+    return "connection refused";
+  }
+  if (reason === "unreachable") {
+    return "host not reachable";
+  }
+  const name = (error as { name?: unknown } | null)?.name;
+  return name === "TimeoutError" || name === "AbortError"
+    ? "no answer in time"
+    : "connection failed";
 }
 
 function normalizeHash(value: string): string {
@@ -68,10 +74,15 @@ async function sendToBuilder(
     return {
       name,
       accepted: neverReached(error) ? false : null,
-      error: cleanError(getErrorMessage(error)),
+      error: connectionError(error),
     };
   }
   const status = response.status;
+  // A throttled request may not prove the transaction was turned down.
+  if (isRateLimited(status)) {
+    await response.body?.cancel().catch(() => undefined);
+    return { name, accepted: null, error: "rate limited" };
+  }
   if (
     (status >= 300 && status < 400) ||
     status >= 500 ||
@@ -94,6 +105,10 @@ async function sendToBuilder(
       : { name, accepted: null, error: "answered with another hash" };
   }
   if (answer?.error) {
+    // A rate limit most likely comes before the builder takes the transaction, but proves nothing: unclear.
+    if (isRateLimited(status, answer.error)) {
+      return { name, accepted: null, error: "rate limited" };
+    }
     const delivery = classifyRpcError(answer.error);
     if (delivery === "accepted") {
       return { name, accepted: true };
@@ -105,7 +120,7 @@ async function sendToBuilder(
     return {
       name,
       accepted: delivery === "refused" ? false : null,
-      error: cleanError(message),
+      error: scrubBuilderError(message) || `HTTP ${status}`,
     };
   }
   // A 4xx with no JSON-RPC error may come from a CDN, WAF or moved host that
@@ -129,7 +144,7 @@ export async function broadcastToBuilders(
         (error: unknown): BuilderBroadcastResult => ({
           name,
           accepted: null,
-          error: cleanError(getErrorMessage(error)),
+          error: connectionError(error),
         })
       )
     )

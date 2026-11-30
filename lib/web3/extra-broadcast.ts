@@ -136,7 +136,8 @@ function normalizeHash(value: string): string {
 
 /**
  * Whether an extra URL's node knows this transaction (eth_getTransactionByHash):
- * true when it returns it, false on a clear null, undefined when unclear.
+ * true only when it returns an object whose hash is the one asked for, false on
+ * a clear null, undefined otherwise (unclear).
  */
 export async function extraRpcHasTransaction(
   url: string,
@@ -165,7 +166,17 @@ export async function extraRpcHasTransaction(
     if (!parsed || parsed.error || parsed.result === undefined) {
       return;
     }
-    return parsed.result !== null;
+    if (parsed.result === null) {
+      return false;
+    }
+    const { result } = parsed;
+    // Any other answer (true, a string, another transaction) proves nothing.
+    return typeof result === "object" &&
+      !Array.isArray(result) &&
+      typeof (result as { hash?: unknown }).hash === "string" &&
+      normalizeHash((result as { hash: string }).hash) === normalizeHash(hash)
+      ? true
+      : undefined;
   } catch {
     return;
   }

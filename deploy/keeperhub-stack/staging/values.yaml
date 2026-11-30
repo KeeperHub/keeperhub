@@ -775,7 +775,7 @@ app:
           repository: ${ECR_REGISTRY}/keeperhub-staging
           tag: app-${IMAGE_TAG}
           imagePullPolicy: Always
-        schedule: "17 3 * * *" # daily 03:17 UTC; the route skips a chain measured under 20 h ago
+        schedule: "17 3 * * *" # daily 03:17 UTC; the route skips a chain measured ok under 20 h ago and answers 502 on a failed chain, so a retry measures it again
         command: ["/bin/sh"]
         args:
           - "/app/deploy/scripts/reaper.sh"

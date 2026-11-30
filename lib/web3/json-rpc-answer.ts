@@ -10,6 +10,11 @@ export type JsonRpcError = { code?: unknown; message?: unknown };
 type JsonRpcAnswer = { result?: unknown; error?: JsonRpcError };
 
 const JSON_RPC_INTERNAL_ERROR = -32_603;
+// EIP-1474 "limit exceeded", which hosted nodes and builders send when throttling.
+const JSON_RPC_LIMIT_EXCEEDED = -32_005;
+const HTTP_TOO_MANY_REQUESTS = 429;
+const RATE_LIMIT_PATTERN =
+  /\brate[- ]?limit|\btoo many requests\b|\brequest rate\b|\bthrottl/i;
 const UNKNOWN_OUTCOME_PATTERN =
   /internal error|timed out|timeout|deadline exceeded/i;
 // "I already hold this": a duplicate transaction (geth, Erigon, Nethermind,
@@ -43,21 +48,47 @@ export function parseJsonRpcAnswer(text: string): JsonRpcAnswer | undefined {
     : { result: value.result, error };
 }
 
+function errorCode(error: JsonRpcError): unknown {
+  // Some endpoints send the code as a string.
+  return typeof error.code === "string" && error.code.trim() !== ""
+    ? Number(error.code)
+    : error.code;
+}
+
+/**
+ * A rate-limit answer (HTTP 429, EIP-1474 limit exceeded, or its wording). Builder callers read it as
+ * unknown (a builder may have forwarded the bytes); classifyRpcError reads it as refused.
+ */
+export function isRateLimited(
+  status: number | undefined,
+  error?: JsonRpcError
+): boolean {
+  if (status === HTTP_TOO_MANY_REQUESTS) {
+    return true;
+  }
+  if (!error) {
+    return false;
+  }
+  const message = typeof error.message === "string" ? error.message : "";
+  const code = errorCode(error);
+  return (
+    code === JSON_RPC_LIMIT_EXCEEDED ||
+    code === HTTP_TOO_MANY_REQUESTS ||
+    RATE_LIMIT_PATTERN.test(message)
+  );
+}
+
 /**
  * What an error answer proves. A duplicate means the endpoint holds it; an
- * internal error or a timeout can follow a forward, so it proves nothing.
+ * internal error or a timeout can follow a forward, so it proves nothing. A
+ * node's rate limit is a turn-down before the send; builder paths check isRateLimited first.
  */
 export function classifyRpcError(error: JsonRpcError): Delivery {
   const message = typeof error.message === "string" ? error.message : "";
   if (isDuplicateMessage(message)) {
     return "accepted";
   }
-  // Some endpoints send the code as a string.
-  const code =
-    typeof error.code === "string" && error.code.trim() !== ""
-      ? Number(error.code)
-      : error.code;
-  return code === JSON_RPC_INTERNAL_ERROR ||
+  return errorCode(error) === JSON_RPC_INTERNAL_ERROR ||
     UNKNOWN_OUTCOME_PATTERN.test(message)
     ? "unknown"
     : "refused";
@@ -74,4 +105,18 @@ function rpcErrorOf(raw: unknown): JsonRpcError | undefined {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A node's getTransaction answer: seen only as the transaction asked for; null is missing; anything else unclear. */
+export function transactionAnswer(
+  tx: { hash?: string | null } | null,
+  hash: string
+): boolean | undefined {
+  if (tx === null) {
+    return false;
+  }
+  return typeof tx.hash === "string" &&
+    tx.hash.toLowerCase() === hash.toLowerCase()
+    ? true
+    : undefined;
 }

@@ -221,6 +221,10 @@ type BundleOutputs = {
   fallbackNotSentReason?: FallbackNotSentReason;
   // A public copy is out and not mined yet: transactionHash is its hash.
   pending?: boolean;
+  // On the waiting route: an operator paused bundle sends, so nothing was signed.
+  paused?: boolean;
+  // On the waiting route: the bundle send switch could not be read yet, so nothing was signed.
+  switchUnread?: boolean;
 };
 
 export type WriteContractResult =

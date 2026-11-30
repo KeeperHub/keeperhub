@@ -12,7 +12,11 @@ import {
   broadcastToBuilders,
 } from "@/lib/web3/builder-broadcast";
 import { broadcastToExtraRpcs } from "@/lib/web3/extra-broadcast";
-import { type Delivery, isDuplicateMessage } from "@/lib/web3/json-rpc-answer";
+import {
+  type Delivery,
+  isDuplicateMessage,
+  transactionAnswer,
+} from "@/lib/web3/json-rpc-answer";
 import { nonceUseProof } from "@/lib/web3/nonce-use";
 import {
   isOnChainPendingError,
@@ -386,7 +390,8 @@ async function confirmExtraAccepted(
         (provider) => provider.getTransaction(expectedHash),
         "read"
       );
-      if (seen) {
+      // Only the transaction asked for counts; another answer proves nothing.
+      if (seen && transactionAnswer(seen, expectedHash) === true) {
         return {
           hash: expectedHash,
           response: await watchForReplacement(seen, startBlock),
@@ -572,6 +577,10 @@ async function reconcile(
     throw pendingBroadcast(expectedHash, reconcileError);
   }
 
+  // A node answering with another transaction proves nothing: the outcome is unknown.
+  if (pending && transactionAnswer(pending, expectedHash) !== true) {
+    throw pendingBroadcast(expectedHash, originalError);
+  }
   if (receipt && pending) {
     return {
       hash: expectedHash,

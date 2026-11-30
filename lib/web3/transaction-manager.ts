@@ -25,7 +25,11 @@ import { getRpcProviderFromUrls } from "@/lib/rpc/provider-factory";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { initializeWalletSigner } from "@/lib/web3/wallet-helpers";
 import { getGasStrategy } from "./gas-strategy";
-import { getNonceManager, type NonceSession } from "./nonce-manager";
+import {
+  getNonceManager,
+  type NonceSession,
+  type SessionOptions,
+} from "./nonce-manager";
 import { minedRevertError } from "./onchain-revert";
 import {
   type BroadcastResult,
@@ -395,7 +399,7 @@ export async function withNonceSession<T>(
   context: TransactionContext,
   walletAddress: string,
   fn: (session: NonceSession) => Promise<T>,
-  options: { waitUntil?: number } = {}
+  options: SessionOptions = {}
 ): Promise<T> {
   const nonceManager = getNonceManager();
 

@@ -23,6 +23,7 @@
 
 import { gunzipSync } from "node:zlib";
 import { ErrorCategory, logSystemError, logWarn } from "@/lib/logging";
+import { BUILDER_LABEL_PATTERN } from "./builder-label";
 import { RPC_ENDPOINT, type RpcEndpoint } from "./rpc-endpoint";
 
 /**
@@ -860,7 +861,6 @@ type BuilderRpcConfigValue = Record<
   string | { url: string; methods?: BuilderMethod[] }
 >;
 
-const BUILDER_LABEL_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const BUILDER_METHODS: readonly BuilderMethod[] = ["bundle", "raw"];
 
 // Bundles send to at most this many of a chain's builders.

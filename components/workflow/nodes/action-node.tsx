@@ -41,7 +41,8 @@ import {
   skippedStepTitle,
   stepOutcomeTitle,
   WAITING_STEP_TEXT,
-  waitingStepSentence,
+  waitingStepLabel,
+  waitingStepTitle,
 } from "@/lib/workflow/executor/run-outcome-keys";
 import {
   CONDITION_SOURCE_HANDLES,
@@ -203,6 +204,8 @@ type OutcomeBadge = {
   label: string;
   // From the step's output when a run is selected, else undefined.
   title: (output: unknown, loopPassPaid?: boolean) => string;
+  // A label that depends on the step's output (a paused step shows Bundles paused).
+  labelOf?: (output: unknown) => string;
   error?: boolean;
 };
 
@@ -259,7 +262,8 @@ const OUTCOME_BADGES: Partial<Record<NodeRunStatus, OutcomeBadge>> = {
     testId: "node-waiting",
     Icon: Clock,
     label: WAITING_STEP_TEXT.label,
-    title: (output) => `${WAITING_STEP_TEXT.label}: ${waitingStepSentence(output)}`,
+    labelOf: waitingStepLabel,
+    title: waitingStepTitle,
   },
 };
 
@@ -295,7 +299,7 @@ const StatusBadge = ({
           aria-hidden="true"
           className={cn("size-3", badge.error && "text-destructive")}
         />
-        {badge.label}
+        {badge.labelOf?.(output) ?? badge.label}
       </div>
     );
   }

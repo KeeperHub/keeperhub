@@ -1,11 +1,13 @@
-import { and, eq, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { workflowExecutions } from "@/lib/db/schema";
 import {
   type BundlePublicCopy,
   type BundleRun,
   pendingTransactions,
 } from "@/lib/db/schema-extensions";
-import { DAY_MS } from "@/lib/utils/duration";
+import { DAY_MS, WEEK_MS } from "@/lib/utils/duration";
+import { transactionAnswer } from "@/lib/web3/json-rpc-answer";
 import { MAX_BUNDLE_BLOCKS } from "./settings";
 
 /** How long a dropped bundle's signed transactions are checked: they stay valid until the nonce is used. */
@@ -143,6 +145,40 @@ export function ownerOf(
 }
 
 /**
+ * Whether a run other than `executionId` whose entry at this row holds `hash` already lists it on the run:
+ * two runs signing identical bytes at one nonce share a hash, and its one landing is credited once.
+ */
+export async function listedByAnotherRun(
+  bundleRuns: readonly BundleRun[],
+  hash: string,
+  executionId: string
+): Promise<boolean> {
+  const others = [
+    ...new Set(
+      bundleRuns
+        .filter(
+          (run) => run.executionId !== executionId && run.hashes.includes(hash)
+        )
+        .map((run) => run.executionId)
+    ),
+  ];
+  if (others.length === 0) {
+    return false;
+  }
+  const [listed] = await db
+    .select({ id: workflowExecutions.id })
+    .from(workflowExecutions)
+    .where(
+      and(
+        inArray(workflowExecutions.id, others),
+        sql`coalesce(${workflowExecutions.transactionHashes}, '[]'::jsonb) @> ${JSON.stringify([{ hash }])}::jsonb`
+      )
+    )
+    .limit(1);
+  return listed !== undefined;
+}
+
+/**
  * Confirm the row at this nonce with the mined hash, only while it is still
  * the send that was read (same hash) and `fromStatus` when given.
  */
@@ -193,6 +229,76 @@ export function livePublicCopy(row: HistoryRow): BundlePublicCopy | undefined {
   return last.public;
 }
 
+/** Checks in a row that find a public copy on no endpoint before its row is dropped. */
+export const PUBLIC_COPY_MISSES_TO_DROP = 3;
+
+/** A copy sent through the user's own RPC with no clear answer stops holding its nonce this long after it was recorded. */
+export const USER_COPY_UNCLEAR_MS = 10 * 60_000;
+
+/** A session counts at most one miss of a user-RPC copy per this long (the first one this long after the send). */
+export const USER_COPY_MISS_GAP_MS = 60_000;
+
+/** A copy sent through the user's own RPC that no platform endpoint saw stops holding its nonce this long after it was recorded. */
+export const USER_COPY_UNSEEN_MAX_MS = 60 * 60_000;
+
+/** A copy sent through the user's own RPC that the platform's endpoints see pending holds its nonce at most this long after it was recorded. */
+export const USER_COPY_HOLD_MAX_MS = WEEK_MS;
+
+/** An accepted user-RPC copy counts no miss before this many blocks after the block it was sent at. */
+export const USER_COPY_MISS_AFTER_BLOCKS = 30;
+
+/**
+ * A copy sent through the user's own RPC that no platform endpoint saw: expired USER_COPY_UNCLEAR_MS after it
+ * was recorded while no read showed it out, USER_COPY_UNSEEN_MAX_MS after once one did (the user's RPC alone).
+ */
+export function userCopyExpired(copy: BundlePublicCopy, now: number): boolean {
+  if (copy.via !== "user" || copy.platformSeen === true) {
+    return false;
+  }
+  const age = now - copy.at;
+  return copy.accepted === true
+    ? age >= USER_COPY_UNSEEN_MAX_MS
+    : age >= USER_COPY_UNCLEAR_MS;
+}
+
+/**
+ * Write a public copy's counts and marks onto the row's newest entry, on the row as read while still
+ * pending; `drop` also drops the row. True when the row was updated.
+ */
+export async function writeCopyCheck(
+  row: RowKey,
+  check: {
+    misses?: number;
+    unclear?: number;
+    missedAt?: number;
+    accepted?: true;
+    platformSeen?: true;
+    drop?: boolean;
+  }
+): Promise<boolean> {
+  const runs = pendingTransactions.bundleRuns;
+  const fields: Partial<BundlePublicCopy> = {
+    ...(check.misses !== undefined && { misses: check.misses }),
+    ...(check.unclear !== undefined && { unclear: check.unclear }),
+    ...(check.missedAt !== undefined && { missedAt: check.missedAt }),
+    ...(check.accepted && { accepted: true }),
+    ...(check.platformSeen && { platformSeen: true }),
+  };
+  const last = sql`(jsonb_array_length(${runs}) - 1)::text`;
+  const updated = await db
+    .update(pendingTransactions)
+    .set({
+      bundleRuns: sql`jsonb_set(${runs}, ARRAY[${last}, 'public'], (${runs} -> -1 -> 'public') || ${JSON.stringify(fields)}::jsonb)`,
+      ...(check.drop && { status: "dropped" }),
+    })
+    .where(and(rowAsRead(row, "pending"), sql`${runs} -> -1 ? 'public'`))
+    .returning({ nonce: pendingTransactions.nonce });
+  return updated.length > 0;
+}
+
+/** A node's getTransaction answer about a public copy (transactionAnswer). */
+export const copyAnswer = transactionAnswer;
+
 /** livePublicCopy in SQL, on pending_transactions. */
 export function livePublicCopySql(): SQL {
   const last = sql`(${pendingTransactions.bundleRuns} -> -1)`;
@@ -229,7 +335,12 @@ export async function minedBundleHashFor(
         run.hashes.includes(hash) &&
         run.hashes.includes(row.txHash)
     );
-    if (ours && row.txHash !== hash) {
+    // Identical bytes another run already lists as its landing are that run's.
+    if (
+      ours &&
+      row.txHash !== hash &&
+      !(await listedByAnotherRun(row.bundleRuns, row.txHash, executionId))
+    ) {
       return row.txHash;
     }
   }

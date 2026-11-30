@@ -230,6 +230,10 @@ export async function loadFinishLogFacts(
         boolean | null
       >`bool_or(${succeeded} AND ${signal.notIncluded})`,
       waiting: sql<boolean | null>`bool_or(${succeeded} AND ${signal.waiting})`,
+      paused: sql<boolean | null>`bool_or(${succeeded} AND ${signal.paused})`,
+      switchUnread: sql<
+        boolean | null
+      >`bool_or(${succeeded} AND ${signal.switchUnread})`,
       bundleSent: sql<
         boolean | null
       >`bool_or(${succeeded} AND ${signal.bundleSent})`,
@@ -248,6 +252,8 @@ export async function loadFinishLogFacts(
       ...(row?.skippedPublicCopy === true && { skippedPublicCopy: true }),
       notIncluded: row?.notIncluded === true,
       waiting: row?.waiting === true,
+      ...(row?.paused === true && { paused: true }),
+      ...(row?.switchUnread === true && { switchUnread: true }),
       bundleSent: row?.bundleSent === true,
     },
   };

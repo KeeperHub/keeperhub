@@ -51,6 +51,7 @@ import {
   BUNDLE_PRE_RECORD_MS,
   BUNDLE_WINDOW_MARGIN_BLOCKS,
   confirmRow,
+  copyAnswer,
   currentSendHashes,
   findMinedHash,
   historyHashes,
@@ -61,12 +62,27 @@ import {
   MAX_BUNDLE_RUNS,
   MAX_BUNDLE_WINDOW_MS,
   type MinedHash,
+  PUBLIC_COPY_MISSES_TO_DROP,
   provedReplaced,
   type ReceiptView,
   SESSION_HISTORY_SCAN_MS,
+  USER_COPY_HOLD_MAX_MS,
+  USER_COPY_MISS_AFTER_BLOCKS,
+  USER_COPY_MISS_GAP_MS,
+  userCopyExpired,
+  writeCopyCheck,
 } from "@/lib/web3/bundles/bundle-history";
+import { beforeDeadline } from "@/lib/web3/bundles/inclusion";
 import { laggedMinedCount } from "@/lib/web3/nonce-use";
 import { bundleEntryStep, sameBundleStep } from "@/lib/web3/send-mode";
+import {
+  firstInLine,
+  joinWaitQueue,
+  leaveWaitQueue,
+  renewWaiter,
+  type Waiter,
+  walletLockMaxWaiters,
+} from "@/lib/web3/wallet-lock-queue";
 
 export type NonceSession = {
   walletAddress: string;
@@ -97,6 +113,41 @@ export class NonceLockLostError extends Error {
   ) {
     super(
       `Nonce lock for ${session.walletAddress}:${session.chainId} is no longer held by ${session.executionId}; refusing to allocate a nonce.`
+    );
+  }
+}
+
+/** The advice after every Wallet is busy text; the per-workflow limit only when runs may wait at all. */
+function walletBusyAdvice(mayWait: boolean): string {
+  const waits = mayWait
+    ? ", and at most one run of each workflow waits behind it"
+    : "";
+  return `A wallet sends one transaction at a time, a bundle step holds it until its bundle lands or its blocks pass${waits}. Send less often from this wallet, or spread the writes over more wallets; for a Block trigger, turn on "Skip if the previous run is still running".`;
+}
+
+/**
+ * A bundle step holds the wallet and WALLET_LOCK_MAX_WAITERS runs or writes already wait behind it on this
+ * chain, or a run of the same workflow does: this one fails at once, before anything is sent.
+ */
+export class WalletBusyError extends Error {
+  override readonly name = "WalletBusyError" as const;
+
+  constructor(
+    walletAddress: string,
+    chainId: number,
+    maxWaiters: number,
+    reason: "full" | "workflow-waiting" = "full"
+  ) {
+    let busy: string;
+    if (reason === "workflow-waiting") {
+      busy = `a run of this workflow already waits to send from ${walletAddress} on chain ${chainId}`;
+    } else if (maxWaiters === 0) {
+      busy = `no run or write may wait to send from ${walletAddress} on chain ${chainId}`;
+    } else {
+      busy = `${walletAddress} already has ${maxWaiters} ${maxWaiters === 1 ? "run or write" : "runs or writes"} waiting to send on chain ${chainId}`;
+    }
+    super(
+      `Wallet is busy: ${busy} while a bundle step holds it, so nothing was sent. ${walletBusyAdvice(maxWaiters > 0)}`
     );
   }
 }
@@ -137,23 +188,64 @@ type SessionReader = {
  * given, so they get the same per-attempt timeout and fallback as every other
  * RPC call. A bare provider is still accepted for callers that hold one.
  */
-function chainReader(rpc: RpcProviderManager | ethers.Provider): SessionReader {
+function chainReader(
+  rpc: RpcProviderManager | ethers.Provider,
+  deadline?: number
+): SessionReader {
+  // Past the deadline a read is abandoned (DeadlinePassedError), as an unreadable one.
+  const bounded = <T>(work: Promise<T>): Promise<T> =>
+    deadline === undefined ? work : beforeDeadline(work, deadline);
   if ("executeWithFailover" in rpc) {
     let lastEndpoint: ethers.Provider | null = null;
     return {
       read: (operation) =>
-        rpc.executeWithFailover((provider) => {
-          // The provider handed to the attempt that resolves is the one that
-          // answered, so recording it on every attempt leaves the winner.
-          lastEndpoint = provider;
-          return operation(provider);
-        }, "read"),
+        bounded(
+          rpc.executeWithFailover((provider) => {
+            // The provider handed to the attempt that resolves is the one that
+            // answered, so recording it on every attempt leaves the winner.
+            lastEndpoint = provider;
+            return operation(provider);
+          }, "read")
+        ),
       lastEndpoint: () => lastEndpoint,
     };
   }
   return {
-    read: (operation) => operation(rpc),
+    read: (operation) => bounded(operation(rpc)),
     lastEndpoint: () => rpc,
+  };
+}
+
+/** The platform's endpoints for a bundle row's verdicts could not be set up: that row is left pending. */
+class VerdictReaderUnavailableError extends Error {
+  override readonly name = "VerdictReaderUnavailableError" as const;
+}
+
+/** chainReader on endpoints built on the first read only, so a session with no bundle row never builds them. */
+function lazyChainReader(
+  build: () => Promise<RpcProviderManager>,
+  deadline?: number
+): SessionReader {
+  let built: Promise<SessionReader> | undefined;
+  let current: SessionReader | undefined;
+  return {
+    read: async (operation) => {
+      built ??= (
+        deadline === undefined ? build() : beforeDeadline(build(), deadline)
+      ).then(
+        (rpc) => {
+          current = chainReader(rpc, deadline);
+          return current;
+        },
+        () => {
+          throw new VerdictReaderUnavailableError(
+            "The platform's endpoints for this chain could not be set up"
+          );
+        }
+      );
+      return await (await built).read(operation);
+    },
+    lastEndpoint: () => current?.lastEndpoint() ?? null,
   };
 }
 
@@ -170,6 +262,9 @@ const HEARTBEATS_PER_TTL = 4;
 // all (its execution ids are not workflow_executions rows), so for that path
 // this is the only upper bound there is.
 const MAX_SESSION_TTLS = 5;
+
+/** How a session waits for the lock, and how long its chain reads under the lock may take. */
+export type SessionOptions = { waitUntil?: number; readBudgetMs?: number };
 
 export type ValidationResult = {
   valid: boolean;
@@ -198,8 +293,9 @@ const DEFAULT_OPTIONS: Required<NonceManagerOptions> = {
   // bound how long any holder can wedge the wallet+chain at
   // (MAX_SESSION_TTLS + 1) x lockTtlMs.
   lockTtlMs: 300_000,
-  // 600 * 200ms = 120s acquire budget: how long a waiter tolerates a live
-  // holder before failing with the saturation error below. It covers a
+  // 600 * 200ms = 120s acquire budget, in wall-clock time (a retry every
+  // 200ms, slower behind a bundle): how long a waiter tolerates a live holder before failing
+  // with the saturation error below. It covers a
   // healthy write (seconds) many times over but not a write riding out RPC
   // failover (several 186s rounds); a waiter then fails loudly rather than
   // sharing the holder's nonce. The TTL bounds *dead* holders; the retry
@@ -212,8 +308,67 @@ const DEFAULT_OPTIONS: Required<NonceManagerOptions> = {
 // Past the longest end of a bundle hold, so a waiter outlasts it.
 const BUNDLE_WAIT_MARGIN_MS = 8000;
 
-// What a waiter already used of its longer waits: one behind a bundle, one behind a holder preparing.
-type HoldWait = { extended: boolean; preparing: boolean };
+// What a waiter already used of its longer waits: one behind a bundle, one behind a holder preparing;
+// queuedFor: the holder a queued waiter's wait was last extended for.
+type HoldWait = { extended: boolean; preparing: boolean; queuedFor?: string };
+
+/** The live holder as a failed take read it, and whether it recorded a pending bundle row under this lock. */
+type LockHolder = { lockedBy: string; lockedAt: number; bundle: boolean };
+
+// The holder's lock row as a failed take read it, while live.
+type LiveLock = { lockedBy: string; lockedAt: number };
+
+// Behind a bundle the wallet frees at a block at the earliest: one check every quarter slot.
+export const BUNDLE_WAITER_POLL_MS = 3000;
+
+// How often a waiter re-reads whether the same live holder recorded a bundle row.
+export const HOLDER_BUNDLE_CHECK_MS = 1000;
+
+/**
+ * The pause before the next take: behind a bundle 50-100 % of BUNDLE_WAITER_POLL_MS, else the retry
+ * delay within 10 %, so waiters freed by one release do not retry in step.
+ */
+function lockPauseMs(
+  retryDelayMs: number,
+  holder: LockHolder | undefined
+): number {
+  return holder?.bundle
+    ? BUNDLE_WAITER_POLL_MS * (0.5 + Math.random() / 2)
+    : retryDelayMs * (0.9 + Math.random() / 5);
+}
+
+type Head = { number: number; baseFee: bigint | null };
+
+/** The reads a public copy's reconcile uses. */
+type CopyReads = {
+  // The session's reads (the user's RPC, when set); verdicts read verdictReader.
+  reader: SessionReader;
+  verdictReader: SessionReader;
+  nonceEndpoint: ethers.Provider | null;
+  userRpc: boolean;
+  readMinedNonce: () => Promise<number | null>;
+  // The latest block's number and base fee on the platform's endpoints (verdictReader); null when unreadable.
+  readHead: () => Promise<Head | null>;
+  historyVerdict: (
+    tx: PendingTransaction,
+    current: readonly string[]
+  ) => Promise<{ mined?: MinedHash; replaced: boolean }>;
+};
+
+/** Whether the session's endpoints are the user's own RPC preference (a bare provider is not). */
+function readsUserRpc(rpc: RpcProviderManager | ethers.Provider): boolean {
+  return (
+    "usesUserRpc" in rpc &&
+    typeof rpc.usesUserRpc === "function" &&
+    rpc.usesUserRpc()
+  );
+}
+
+/** The platform's endpoints for a chain (never a user's RPC preference); loaded on use, as it pulls in the RPC config. */
+async function platformRpc(chainId: number): Promise<RpcProviderManager> {
+  const { getRpcProvider } = await import("@/lib/rpc/provider-factory");
+  return await getRpcProvider({ chainId });
+}
 
 type BundleWindowState = "open" | "closed" | "unreadable";
 
@@ -303,11 +458,11 @@ export class NonceManager {
     chainId: number,
     executionId: string,
     rpc: RpcProviderManager | ethers.Provider,
-    // Stop waiting for the lock at this epoch ms (NonceLockWaitEndedError).
-    options: { waitUntil?: number } = {}
+    // waitUntil: stop waiting for the lock at this epoch ms (NonceLockWaitEndedError).
+    // readBudgetMs: chain reads under the lock end this long after it is taken (DeadlinePassedError).
+    options: SessionOptions = {}
   ): Promise<{ session: NonceSession; validation: ValidationResult }> {
     const normalizedAddress = walletAddress.toLowerCase();
-    const reader = chainReader(rpc);
 
     await this.acquireLock(
       normalizedAddress,
@@ -316,6 +471,11 @@ export class NonceManager {
       options.waitUntil
     );
     const lockedAt = new Date();
+    const readDeadline =
+      options.readBudgetMs === undefined
+        ? undefined
+        : lockedAt.getTime() + options.readBudgetMs;
+    const reader = chainReader(rpc, readDeadline);
 
     const lease: LockLease = {
       walletAddress: normalizedAddress,
@@ -337,12 +497,22 @@ export class NonceManager {
       // Reconcile pending rows against chain state BEFORE computing safeNonce
       // so future-nonce phantom rows (broadcast failed / evicted from mempool)
       // don't poison the max-nonce read below and permanently widen the gap.
+      const userRpc = readsUserRpc(rpc);
       const validation = await this.validateAndReconcile(
         normalizedAddress,
         chainId,
         chainNonce,
         reader,
-        nonceEndpoint
+        nonceEndpoint,
+        {
+          userRpc,
+          ...(userRpc && {
+            verdictReader: lazyChainReader(
+              () => platformRpc(chainId),
+              readDeadline
+            ),
+          }),
+        }
       );
 
       // Advance past any in-flight nonces still pending after reconciliation
@@ -399,7 +569,12 @@ export class NonceManager {
     chainId: number,
     chainNonce: number,
     reader: SessionReader,
-    nonceEndpoint: ethers.Provider | null
+    nonceEndpoint: ethers.Provider | null,
+    // userRpc: the session reads through the user's own RPC, so it may count a user-RPC copy missing.
+    // verdictReader: the platform's endpoints, for the bundle verdicts below when the session reads the user's.
+    options: { userRpc: boolean; verdictReader?: SessionReader } = {
+      userRpc: false,
+    }
   ): Promise<ValidationResult> {
     const warnings: string[] = [];
     let reconciledCount = 0;
@@ -431,20 +606,33 @@ export class NonceManager {
     const now = Date.now();
     const scan = (hashes: readonly string[], deadline?: number) =>
       this.scanReceipts(hashes, reader, nonceEndpoint, deadline);
+    // A bundle row's verdicts (mined with which hash, replaced) decide what its value reservation counts, so
+    // with the user's RPC they read the platform's endpoints: a hostile RPC must not hide a landing.
+    const verdictReader = options.verdictReader ?? reader;
+    // The node the verdicts are anchored to: the chain nonce's, or on the platform the mined count's.
+    let verdictAnchor: ethers.Provider | null = options.verdictReader
+      ? null
+      : nonceEndpoint;
+    const verdictScan = (hashes: readonly string[], deadline?: number) =>
+      this.scanReceipts(hashes, verdictReader, verdictAnchor, deadline);
     // History scans run under the lock, so they share one budget.
     const historyDeadline = now + SESSION_HISTORY_SCAN_MS;
     // The pending count includes a leaked bundle tx still in the mempool, so `replaced`
     // needs the nonce endpoint's lagged mined count: read once, before any scan.
     let minedNonce: Promise<number | null> | undefined;
     const readMinedNonce = (): Promise<number | null> => {
-      minedNonce ??= reader
+      minedNonce ??= verdictReader
         .read(async (provider) => ({
           provider,
           count: await laggedMinedCount(provider, walletAddress),
         }))
-        .then(({ provider, count }) =>
-          provider === nonceEndpoint ? count : null
-        )
+        .then(({ provider, count }) => {
+          if (options.verdictReader) {
+            verdictAnchor = provider;
+            return count;
+          }
+          return provider === nonceEndpoint ? count : null;
+        })
         .catch(() => null);
       return minedNonce;
     };
@@ -455,11 +643,11 @@ export class NonceManager {
       current: readonly string[] = []
     ): Promise<{ mined?: MinedHash; replaced: boolean }> => {
       const minedCount = await readMinedNonce();
-      const first = await scan(current);
+      const first = await verdictScan(current);
       if (first.mined) {
         return { mined: first.mined, replaced: false };
       }
-      const scanned = await scan(
+      const scanned = await verdictScan(
         historyHashes(tx, now).filter((hash) => !current.includes(hash)),
         historyDeadline
       );
@@ -487,7 +675,7 @@ export class NonceManager {
       try {
         const { mined, replaced } = await historyVerdict(tx);
         if (mined) {
-          await this.confirmMined(tx, mined, reader, "dropped");
+          await this.confirmMined(tx, mined, verdictReader, "dropped");
           reconciledCount += 1;
         } else if (replaced) {
           await this.updateRow(tx, { status: "replaced" }, "dropped");
@@ -510,127 +698,171 @@ export class NonceManager {
       return latestBlock;
     };
 
+    // One latest-block read per session for the user-RPC copy rules, on the platform (a user's RPC could skew it);
+    // a failed one counts no miss.
+    let head: Promise<Head | null> | undefined;
+    const readHead = (): Promise<Head | null> => {
+      head ??= (async () => {
+        try {
+          const block = await verdictReader.read((provider) =>
+            provider.getBlock("latest")
+          );
+          return block
+            ? { number: block.number, baseFee: block.baseFeePerGas ?? null }
+            : null;
+        } catch {
+          return null;
+        }
+      })();
+      return head;
+    };
+
     for (const tx of pending) {
-      // Before the nonce checks: the "pending" count includes our own pooled copy.
-      const copy = livePublicCopy(tx);
-      if (
-        copy &&
-        (tx.submittedAt?.getTime() ?? 0) > now - LATE_BUNDLE_CHECK_MS
-      ) {
-        const settled = await this.reconcilePublicCopy(tx, copy.hash, {
-          reader,
-          readMinedNonce,
-          historyVerdict,
-        });
-        warnings.push(...settled.warnings);
-        reconciledCount += settled.reconciled ? 1 : 0;
-        continue;
-      }
-      if (tx.nonce < chainNonce && tx.bundleRuns.length > 0) {
-        const { mined, replaced } = await historyVerdict(
-          tx,
-          currentSendHashes(tx)
-        );
-        if (mined) {
-          await this.confirmMined(tx, mined, reader);
-        } else if (replaced) {
-          await this.updateRow(tx, { status: "replaced" });
-          warnings.push(
-            `Transaction ${tx.txHash} (nonce ${tx.nonce}) was replaced or dropped`
-          );
-        } else {
-          // Still in a mempool, missed by a lagging node or not scanned in time: the sweep re-checks it.
-          await this.updateRow(tx, { status: "dropped" });
-          warnings.push(
-            `Transaction ${tx.txHash} (nonce ${tx.nonce}) not proved mined or replaced; marked dropped for a later receipt check`
-          );
-        }
-        reconciledCount += 1;
-        continue;
-      }
-      if (tx.nonce < chainNonce) {
-        const { mined } = await scan([tx.txHash]);
-        if (mined) {
-          await this.confirmMined(tx, mined, reader);
-        } else {
-          await this.updateRow(tx, { status: "replaced" });
-          warnings.push(
-            `Transaction ${tx.txHash} (nonce ${tx.nonce}) was replaced or dropped`
-          );
-        }
-        reconciledCount += 1;
-        continue;
-      }
-
-      // A bundle is never in the public mempool: inside its window "not
-      // found" says nothing, so the row stays pending.
-      if (tx.lastTargetBlock !== null) {
-        const window = await bundleWindowState(tx, now, readLatestBlock);
-        if (window === "open") {
-          warnings.push(
-            `Bundle ${tx.txHash} (nonce ${tx.nonce}) left pending until block ${tx.lastTargetBlock}`
-          );
+      try {
+        // Before the nonce checks: the "pending" count includes our own pooled copy.
+        const copy = livePublicCopy(tx);
+        // A user-RPC copy keeps its rules past the day: checkUserCopy releases it then.
+        if (
+          copy &&
+          ((tx.submittedAt?.getTime() ?? 0) > now - LATE_BUNDLE_CHECK_MS ||
+            copy.via === "user")
+        ) {
+          const settled = await this.reconcilePublicCopy(tx, copy, {
+            reader,
+            verdictReader,
+            nonceEndpoint,
+            userRpc: options.userRpc,
+            readMinedNonce,
+            readHead,
+            historyVerdict,
+          });
+          warnings.push(...settled.warnings);
+          reconciledCount += settled.reconciled ? 1 : 0;
           continue;
         }
-        if (window === "unreadable") {
-          warnings.push(
-            `Bundle ${tx.txHash} (nonce ${tx.nonce}) left pending: the latest block could not be read`
+        if (tx.nonce < chainNonce && tx.bundleRuns.length > 0) {
+          const { mined, replaced } = await historyVerdict(
+            tx,
+            currentSendHashes(tx)
           );
+          if (mined) {
+            await this.confirmMined(tx, mined, verdictReader);
+          } else if (replaced) {
+            await this.updateRow(tx, { status: "replaced" });
+            warnings.push(
+              `Transaction ${tx.txHash} (nonce ${tx.nonce}) was replaced or dropped`
+            );
+          } else {
+            // Still in a mempool, missed by a lagging node or not scanned in time: the sweep re-checks it.
+            await this.updateRow(tx, { status: "dropped" });
+            warnings.push(
+              `Transaction ${tx.txHash} (nonce ${tx.nonce}) not proved mined or replaced; marked dropped for a later receipt check`
+            );
+          }
+          reconciledCount += 1;
           continue;
         }
-        // Nothing is mined at this nonce yet by the nonce endpoint; one a block
-        // behind can miss a bundle in its last target, so read its hashes.
-        const { mined } = await scan(currentSendHashes(tx));
-        if (mined) {
-          await this.confirmMined(tx, mined, reader);
-        } else {
-          // Never in a mempool, so no mempool read: the window passed unmined.
+        if (tx.nonce < chainNonce) {
+          const { mined } = await scan([tx.txHash]);
+          if (mined) {
+            await this.confirmMined(tx, mined, reader);
+          } else {
+            await this.updateRow(tx, { status: "replaced" });
+            warnings.push(
+              `Transaction ${tx.txHash} (nonce ${tx.nonce}) was replaced or dropped`
+            );
+          }
+          reconciledCount += 1;
+          continue;
+        }
+
+        // A bundle is never in the public mempool: inside its window "not
+        // found" says nothing, so the row stays pending.
+        if (tx.lastTargetBlock !== null) {
+          const window = await bundleWindowState(tx, now, readLatestBlock);
+          if (window === "open") {
+            warnings.push(
+              `Bundle ${tx.txHash} (nonce ${tx.nonce}) left pending until block ${tx.lastTargetBlock}`
+            );
+            continue;
+          }
+          if (window === "unreadable") {
+            warnings.push(
+              `Bundle ${tx.txHash} (nonce ${tx.nonce}) left pending: the latest block could not be read`
+            );
+            continue;
+          }
+          // Nothing is mined at this nonce yet by the nonce endpoint; one a block
+          // behind can miss a bundle in its last target, so read its hashes.
+          const { mined } = await verdictScan(currentSendHashes(tx));
+          if (mined) {
+            await this.confirmMined(tx, mined, verdictReader);
+          } else {
+            // Never in a mempool, so no mempool read: the window passed unmined.
+            await this.updateRow(tx, { status: "dropped" });
+            warnings.push(
+              `Bundle ${tx.txHash} (nonce ${tx.nonce}) not included by block ${tx.lastTargetBlock}, marked dropped`
+            );
+          }
+          reconciledCount += 1;
+          continue;
+        }
+
+        // Seen only as the transaction asked for; another answer is unclear and leaves the row pending.
+        const mempoolTx = copyAnswer(
+          await reader.read((provider) => provider.getTransaction(tx.txHash)),
+          tx.txHash
+        );
+        const sameEndpoint =
+          mempoolTx === false && reader.lastEndpoint() === nonceEndpoint;
+        const future = tx.nonce > chainNonce;
+
+        if (mempoolTx === true) {
+          warnings.push(
+            future
+              ? `Future-nonce tx ${tx.txHash} (nonce ${tx.nonce} > chain nonce ${chainNonce}) ` +
+                  "still in mempool, queued behind predecessors"
+              : `Transaction ${tx.txHash} (nonce ${tx.nonce}) still pending in mempool ` +
+                  `since ${tx.submittedAt?.toISOString()}`
+          );
+        } else if (sameEndpoint) {
+          // Not in the mempool (broadcast failed or evicted): reap it so the
+          // nonce is handed out again.
           await this.updateRow(tx, { status: "dropped" });
           warnings.push(
-            `Bundle ${tx.txHash} (nonce ${tx.nonce}) not included by block ${tx.lastTargetBlock}, marked dropped`
+            future
+              ? `Future-nonce tx ${tx.txHash} (nonce ${tx.nonce} > chain nonce ${chainNonce}) ` +
+                  "not in mempool, marked dropped"
+              : `Transaction ${tx.txHash} (nonce ${tx.nonce}) dropped from mempool`
+          );
+          reconciledCount += 1;
+        } else if (mempoolTx === undefined) {
+          // The node answered with another transaction: that proves nothing either way.
+          warnings.push(
+            `Transaction ${tx.txHash} (nonce ${tx.nonce}): the RPC answered with a different transaction; ` +
+              "left pending rather than treated as dropped"
+          );
+        } else {
+          // A node that never saw the broadcast reports every transaction as
+          // absent. Dropping the row on that answer hands nonce N straight back
+          // out, so leave it pending and let safeNonce step past it.
+          warnings.push(
+            future
+              ? `Future-nonce tx ${tx.txHash} (nonce ${tx.nonce} > chain nonce ${chainNonce}) ` +
+                  "not found, but a different RPC endpoint answered than the one that " +
+                  "gave us the chain nonce; left pending rather than treated as dropped"
+              : `Transaction ${tx.txHash} (nonce ${tx.nonce}) not found, but a different ` +
+                  "RPC endpoint answered than the one that gave us the chain nonce; " +
+                  "left pending rather than treated as dropped"
           );
         }
-        reconciledCount += 1;
-        continue;
-      }
-
-      const mempoolTx = await reader.read((provider) =>
-        provider.getTransaction(tx.txHash)
-      );
-      const sameEndpoint = reader.lastEndpoint() === nonceEndpoint;
-      const future = tx.nonce > chainNonce;
-
-      if (mempoolTx) {
+      } catch (error) {
+        // The platform's endpoints for a bundle row's verdicts could not be set up: that row waits, the send goes on.
+        if (!(error instanceof VerdictReaderUnavailableError)) {
+          throw error;
+        }
         warnings.push(
-          future
-            ? `Future-nonce tx ${tx.txHash} (nonce ${tx.nonce} > chain nonce ${chainNonce}) ` +
-                "still in mempool, queued behind predecessors"
-            : `Transaction ${tx.txHash} (nonce ${tx.nonce}) still pending in mempool ` +
-                `since ${tx.submittedAt?.toISOString()}`
-        );
-      } else if (sameEndpoint) {
-        // Not in the mempool (broadcast failed or evicted): reap it so the
-        // nonce is handed out again.
-        await this.updateRow(tx, { status: "dropped" });
-        warnings.push(
-          future
-            ? `Future-nonce tx ${tx.txHash} (nonce ${tx.nonce} > chain nonce ${chainNonce}) ` +
-                "not in mempool, marked dropped"
-            : `Transaction ${tx.txHash} (nonce ${tx.nonce}) dropped from mempool`
-        );
-        reconciledCount += 1;
-      } else {
-        // A node that never saw the broadcast reports every transaction as
-        // absent. Dropping the row on that answer hands nonce N straight back
-        // out, so leave it pending and let safeNonce step past it.
-        warnings.push(
-          future
-            ? `Future-nonce tx ${tx.txHash} (nonce ${tx.nonce} > chain nonce ${chainNonce}) ` +
-                "not found, but a different RPC endpoint answered than the one that " +
-                "gave us the chain nonce; left pending rather than treated as dropped"
-            : `Transaction ${tx.txHash} (nonce ${tx.nonce}) not found, but a different ` +
-                "RPC endpoint answered than the one that gave us the chain nonce; " +
-                "left pending rather than treated as dropped"
+          `Bundle row at nonce ${tx.nonce} left pending: the platform's endpoints could not be read`
         );
       }
     }
@@ -661,18 +893,23 @@ export class NonceManager {
    */
   private async reconcilePublicCopy(
     tx: PendingTransaction,
-    publicHash: string,
-    reads: {
-      reader: SessionReader;
-      readMinedNonce: () => Promise<number | null>;
-      historyVerdict: (
-        tx: PendingTransaction,
-        current: readonly string[]
-      ) => Promise<{ mined?: MinedHash; replaced: boolean }>;
-    }
+    copy: BundlePublicCopy,
+    reads: CopyReads
   ): Promise<{ reconciled: boolean; warnings: string[] }> {
+    const publicHash = copy.hash;
     const minedCount = await reads.readMinedNonce();
     if (minedCount === null || minedCount <= tx.nonce) {
+      if (
+        copy.via === "user" &&
+        (await this.checkUserCopy(tx, copy, reads, minedCount !== null))
+      ) {
+        return {
+          reconciled: true,
+          warnings: [
+            `Public copy ${publicHash} (nonce ${tx.nonce}) sent through the user's RPC was released; nonce freed`,
+          ],
+        };
+      }
       return {
         reconciled: false,
         warnings: [
@@ -685,7 +922,7 @@ export class NonceManager {
       currentSendHashes(tx)
     );
     if (mined) {
-      await this.confirmMined(tx, mined, reads.reader);
+      await this.confirmMined(tx, mined, reads.verdictReader);
       return { reconciled: true, warnings: [] };
     }
     if (replaced) {
@@ -693,7 +930,7 @@ export class NonceManager {
       if (
         await this.updateRow(tx, { status: "replaced" }, "pending", tx.txHash)
       ) {
-        await this.settleReplacedCopy(tx);
+        await this.settleEndedCopy(tx, "public-copy-replaced");
       }
       return {
         reconciled: true,
@@ -708,6 +945,168 @@ export class NonceManager {
         `Public copy ${publicHash} (nonce ${tx.nonce}): nonce used, but none of its hashes found yet; left pending`,
       ],
     };
+  }
+
+  /**
+   * A user-RPC copy whose nonce is not mined: seen, it is marked out; a clear no from the user's nonce node counts
+   * a miss (one per USER_COPY_MISS_GAP_MS, see copyMissCounts). At the miss limit, expired (userCopyExpired) or
+   * LATE_BUNDLE_CHECK_MS after its send, the row drops (true), unless the platform's endpoints see it; unreadable,
+   * they wait, but past the day count as not seen. Seen there, it is kept until USER_COPY_HOLD_MAX_MS after its
+   * send. Never with the mined count unreadable (past the day it may be read on the session's nonce node). Past the
+   * day the run is left to the reconciler's day rule (Error).
+   */
+  private async checkUserCopy(
+    tx: PendingTransaction,
+    copy: BundlePublicCopy,
+    reads: CopyReads,
+    countOnNonceNode: boolean
+  ): Promise<boolean> {
+    const now = Date.now();
+    let seen: boolean | undefined;
+    try {
+      seen = copyAnswer(
+        await reads.reader.read((provider) =>
+          provider.getTransaction(copy.hash)
+        ),
+        copy.hash
+      );
+    } catch {
+      // Unclear: neither seen nor missing.
+    }
+    const clearNo =
+      seen === false && reads.reader.lastEndpoint() === reads.nonceEndpoint;
+    const pastDay = now - copy.at >= LATE_BUNDLE_CHECK_MS;
+    // Past the hold it is released like a plain public copy, even while the platform sees it pending.
+    const pastHold = now - copy.at >= USER_COPY_HOLD_MAX_MS;
+    // Without the user's RPC the session reads the platform's endpoints.
+    const platformSeen = seen === true && !reads.userRpc;
+    if (
+      seen === true &&
+      (copy.accepted !== true ||
+        (copy.misses ?? 0) > 0 ||
+        (platformSeen && copy.platformSeen !== true))
+    ) {
+      await writeCopyCheck(tx, {
+        accepted: true,
+        misses: 0,
+        ...(platformSeen && { platformSeen: true as const }),
+      });
+    }
+    // The nonce may be used already: nothing drops on an unreadable count.
+    if (
+      (platformSeen && !pastHold) ||
+      !(
+        countOnNonceNode ||
+        (pastDay && (await this.nonceUnusedOnReader(tx, reads)))
+      )
+    ) {
+      return false;
+    }
+    const missing =
+      clearNo &&
+      reads.userRpc &&
+      now - (copy.missedAt ?? copy.at) >= USER_COPY_MISS_GAP_MS &&
+      (await this.copyMissCounts(copy, reads));
+    const misses = seen === true ? 0 : (copy.misses ?? 0) + (missing ? 1 : 0);
+    const drop =
+      pastDay ||
+      userCopyExpired(
+        seen === true ? { ...copy, accepted: true } : copy,
+        now
+      ) ||
+      misses >= PUBLIC_COPY_MISSES_TO_DROP;
+    if (!(missing || drop)) {
+      return false;
+    }
+    if (drop) {
+      const onPlatform = pastHold
+        ? false
+        : await this.platformSeesCopy(copy.hash, reads);
+      // Seen on the platform: it holds its nonce like any public copy. Unclear: left for later, until the day.
+      if (onPlatform === true) {
+        await writeCopyCheck(tx, {
+          accepted: true,
+          platformSeen: true,
+          misses: 0,
+        });
+      }
+      if (onPlatform === true || (onPlatform === undefined && !pastDay)) {
+        return false;
+      }
+    }
+    const updated = await writeCopyCheck(tx, {
+      ...(missing && { misses, missedAt: now }),
+      drop,
+    });
+    if (!(drop && updated)) {
+      return false;
+    }
+    if (!pastDay) {
+      await this.settleEndedCopy(tx, "public-copy-dropped");
+    }
+    return true;
+  }
+
+  /**
+   * Whether a clear no counts as a miss: never while the latest base fee is above the copy's signed max fee
+   * (it may be parked in pools), nor for an accepted copy before USER_COPY_MISS_AFTER_BLOCKS after its send.
+   */
+  private async copyMissCounts(
+    copy: BundlePublicCopy,
+    reads: CopyReads
+  ): Promise<boolean> {
+    const head = await reads.readHead();
+    if (!head) {
+      return false;
+    }
+    if (
+      copy.maxFee !== undefined &&
+      head.baseFee !== null &&
+      head.baseFee > BigInt(copy.maxFee)
+    ) {
+      return false;
+    }
+    return (
+      copy.accepted !== true ||
+      copy.block === undefined ||
+      head.number >= copy.block + USER_COPY_MISS_AFTER_BLOCKS
+    );
+  }
+
+  /** The mined count on the session's nonce node does not pass the row's nonce; false when unreadable. */
+  private async nonceUnusedOnReader(
+    tx: PendingTransaction,
+    reads: CopyReads
+  ): Promise<boolean> {
+    try {
+      const count = await reads.reader.read((provider) =>
+        laggedMinedCount(provider, tx.walletAddress)
+      );
+      return (
+        reads.reader.lastEndpoint() === reads.nonceEndpoint && count <= tx.nonce
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  /** Whether the platform's endpoints know the copy, before a user-RPC copy drops; undefined when unreadable. */
+  private async platformSeesCopy(
+    hash: string,
+    reads: CopyReads
+  ): Promise<boolean | undefined> {
+    let seen: boolean | undefined;
+    try {
+      seen = copyAnswer(
+        await reads.verdictReader.read((provider) =>
+          provider.getTransaction(hash)
+        ),
+        hash
+      );
+    } catch {
+      return;
+    }
+    return seen;
   }
 
   /**
@@ -762,7 +1161,8 @@ export class NonceManager {
         (chainId, hash): Promise<ReceiptView> =>
           chainId === tx.chainId
             ? reader.read((provider) => provider.getTransactionReceipt(hash))
-            : Promise.resolve(null)
+            : Promise.resolve(null),
+        (block) => reader.read((provider) => provider.getBlock(block))
       );
     } catch (error) {
       // The row is confirmed; the sweep retries the settle while its run is not landed.
@@ -773,8 +1173,11 @@ export class NonceManager {
     }
   }
 
-  /** A replaced public copy's run ends Not landed; a failure leaves it to the reconciler's day limit. */
-  private async settleReplacedCopy(tx: PendingTransaction): Promise<void> {
+  /** A replaced or dropped public copy's run ends Not landed; a failure leaves it to the reconciler's day limit. */
+  private async settleEndedCopy(
+    tx: PendingTransaction,
+    end: "public-copy-replaced" | "public-copy-dropped"
+  ): Promise<void> {
     // The row's newest entry is its run's (livePublicCopy).
     const entry = tx.bundleRuns.at(-1);
     if (!entry) {
@@ -785,15 +1188,11 @@ export class NonceManager {
       const { settleDroppedPublicCopy } = await import(
         "@/lib/web3/bundles/late-landing"
       );
-      await settleDroppedPublicCopy(
-        entry.executionId,
-        tx,
-        entry.hashes,
-        "public-copy-replaced"
-      );
+      await settleDroppedPublicCopy(entry.executionId, tx, entry.hashes, end);
     } catch (error) {
-      logWarn("[NonceManager] A replaced public copy's run could not settle", {
+      logWarn("[NonceManager] An ended public copy's run could not settle", {
         tx_hash: tx.txHash,
+        reason: end,
         error: error instanceof Error ? error.name : "unknown",
       });
     }
@@ -1003,7 +1402,7 @@ export class NonceManager {
   async markPublicCopy(
     session: NonceSession,
     nonce: number,
-    copy: Pick<BundlePublicCopy, "hash" | "kind" | "via">
+    copy: Pick<BundlePublicCopy, "hash" | "kind" | "via" | "block" | "maxFee">
   ): Promise<boolean> {
     const runs = pendingTransactions.bundleRuns;
     const entry: BundlePublicCopy = { ...copy, at: Date.now() };
@@ -1042,6 +1441,28 @@ export class NonceManager {
           eq(pendingTransactions.status, "pending"),
           sql`${runs} -> -1 ->> 'executionId' = ${session.executionId}`,
           sql`${runs} -> -1 ? 'public'`
+        )
+      );
+  }
+
+  /** The public copy's send got a clear yes: a copy sent through the user's RPC then never expires unseen. */
+  async markPublicCopyAccepted(
+    session: NonceSession,
+    nonce: number
+  ): Promise<void> {
+    const runs = pendingTransactions.bundleRuns;
+    await db
+      .update(pendingTransactions)
+      .set({
+        bundleRuns: sql`jsonb_set(${runs}, ARRAY[(jsonb_array_length(${runs}) - 1)::text, 'public', 'accepted'], 'true'::jsonb)`,
+      })
+      .where(
+        and(
+          this.ownRow(session, nonce),
+          eq(pendingTransactions.status, "pending"),
+          sql`${runs} -> -1 ->> 'executionId' = ${session.executionId}`,
+          sql`${runs} -> -1 ? 'public'`,
+          sql`coalesce(${runs} -> -1 -> 'public' ->> 'accepted', '') <> 'false'`
         )
       );
   }
@@ -1296,10 +1717,10 @@ export class NonceManager {
    * Acquire the wallet+chain lock. Each attempt runs two atomic statements:
    *   1. INSERT ... ON CONFLICT DO NOTHING — wins if no row exists for this
    *      wallet+chain yet.
-   *   2. UPDATE ... WHERE locked_by IS NULL OR expires_at < NOW() — takes over
-   *      an unheld or expired lock. Postgres serializes concurrent UPDATEs on
-   *      the same row, so only one of N concurrent takers wins per round.
-   * On real contention (lock held, not yet expired), sleep and retry.
+   *   2. UPDATE ... WHERE locked_by IS NULL OR expires_at < NOW(), and no
+   *      earlier waiter queued — takes over an unheld or expired lock.
+   * Behind a normal holder it retries every lockRetryDelayMs; behind a bundle it queues (WalletBusyError
+   * when full) and polls slowly. Waits run in wall-clock time.
    */
   private async acquireLock(
     walletAddress: string,
@@ -1307,122 +1728,66 @@ export class NonceManager {
     executionId: string,
     waitUntil?: number
   ): Promise<void> {
-    let retries = this.maxLockRetries;
+    const startedAt = Date.now();
+    let waitEnd = startedAt + this.maxLockRetries * this.lockRetryDelayMs;
     const holdWait: HoldWait = { extended: false, preparing: false };
-    for (let attempt = 0; attempt < retries; attempt++) {
-      if (attempt > 0 && waitUntil !== undefined && Date.now() >= waitUntil) {
-        throw new NonceLockWaitEndedError(
-          `The wallet ${walletAddress}:${chainId} was still in use at the wait limit`
-        );
-      }
-      const now = new Date();
-      const expiresAt = new Date(now.getTime() + this.lockTtlMs);
-
-      const inserted = await db
-        .insert(walletLocks)
-        .values({
+    let waiter: Waiter | undefined;
+    let holder: (LockHolder & { checkedAt: number }) | undefined;
+    let attempt = 0;
+    try {
+      for (;;) {
+        attempt += 1;
+        const take = await this.tryTakeLock(
           walletAddress,
           chainId,
-          lockedBy: executionId,
-          lockedAt: now,
-          expiresAt,
-        })
-        .onConflictDoNothing()
-        .returning({ walletAddress: walletLocks.walletAddress });
-
-      if (inserted.length > 0) {
-        console.log(
-          `[NonceManager] Lock acquired for ${walletAddress}:${chainId}, ` +
-            `execution=${executionId}, expires=${expiresAt.toISOString()}`
+          executionId,
+          attempt,
+          waiter
         );
-        return;
-      }
-
-      // Read the prior holder before the takeover so observability can
-      // distinguish "took over from a wedged execution" from "took over a
-      // never-held row." We only log this if the takeover actually wins.
-      const priorHolderRow = await db
-        .select({
-          lockedBy: walletLocks.lockedBy,
-          expiresAt: walletLocks.expiresAt,
-        })
-        .from(walletLocks)
-        .where(
-          and(
-            eq(walletLocks.walletAddress, walletAddress),
-            eq(walletLocks.chainId, chainId)
-          )
-        )
-        .limit(1);
-
-      const taken = await db
-        .update(walletLocks)
-        .set({
-          lockedBy: executionId,
-          lockedAt: now,
-          expiresAt,
-        })
-        .where(
-          and(
-            eq(walletLocks.walletAddress, walletAddress),
-            eq(walletLocks.chainId, chainId),
-            or(
-              isNull(walletLocks.lockedBy),
-              lt(walletLocks.expiresAt, sql`NOW()`)
+        if (take === "taken") {
+          return;
+        }
+        if (waitUntil !== undefined && Date.now() >= waitUntil) {
+          throw new NonceLockWaitEndedError(
+            `The wallet ${walletAddress}:${chainId} was still in use at the wait limit`
+          );
+        }
+        holder = await this.holderOf(walletAddress, chainId, take, holder);
+        // A row that lapsed and was cleared is gone: it joins again, at the back.
+        if (waiter && !(await renewWaiter(waiter))) {
+          waiter = undefined;
+        }
+        // Only a bundle holder makes runs queue: behind a normal one they retry as before.
+        if (!waiter && holder?.bundle) {
+          waiter = await this.joinQueue(walletAddress, chainId, executionId);
+        }
+        if (Date.now() >= waitEnd) {
+          const extended = await this.holdWaitEnd(
+            walletAddress,
+            chainId,
+            holdWait,
+            holder,
+            waiter !== undefined
+          );
+          if (extended === undefined || extended <= Date.now()) {
+            break;
+          }
+          waitEnd = extended;
+        }
+        await sleep(
+          Math.max(
+            0,
+            Math.min(
+              lockPauseMs(this.lockRetryDelayMs, holder),
+              waitEnd - Date.now(),
+              (waitUntil ?? Number.POSITIVE_INFINITY) - Date.now()
             )
           )
-        )
-        .returning({ walletAddress: walletLocks.walletAddress });
-
-      if (taken.length > 0) {
-        const priorHolder = priorHolderRow[0]?.lockedBy ?? null;
-        const priorExpires = priorHolderRow[0]?.expiresAt;
-        if (priorHolder !== null) {
-          // Takeover from an expired holder is the operational smoke signal
-          // for KEEP-344-class incidents — log it loudly so we can correlate
-          // with whichever execution leaked the lock.
-          const expiredAgoMs = priorExpires
-            ? Date.now() - priorExpires.getTime()
-            : null;
-          logSystemWarn(
-            ErrorCategory.INFRASTRUCTURE,
-            `[NonceManager] Lock takeover for ${walletAddress}:${chainId}`,
-            new Error(
-              `[NonceManager] Lock takeover for ${walletAddress}:${chainId}, ` +
-                `priorHolder=${priorHolder}, expiredAgoMs=${expiredAgoMs}, ` +
-                `newHolder=${executionId}`
-            ),
-            {
-              wallet_address: walletAddress,
-              chain_id: String(chainId),
-              prior_holder: priorHolder,
-              expired_ago_ms:
-                expiredAgoMs === null ? "unknown" : String(expiredAgoMs),
-              execution_id: executionId,
-            }
-          );
-        }
-        console.log(
-          `[NonceManager] Lock acquired for ${walletAddress}:${chainId}, ` +
-            `execution=${executionId}, expires=${expiresAt.toISOString()}, ` +
-            `attempt=${attempt + 1}`
         );
-        return;
       }
-
-      await sleep(this.lockRetryDelayMs);
-      if (attempt + 1 === retries) {
-        const waitEnd = await this.holdWaitEnd(
-          walletAddress,
-          chainId,
-          holdWait
-        );
-        if (waitEnd !== undefined) {
-          retries += Math.max(
-            0,
-            Math.ceil((waitEnd - Date.now()) / this.lockRetryDelayMs)
-          );
-        }
+    } finally {
+      if (waiter) {
+        await leaveWaitQueue(waiter);
       }
     }
 
@@ -1431,7 +1796,7 @@ export class NonceManager {
     // lock is the only thing that measures the overload. Reported as a user
     // error so it carries an actionable message and counts a metric without
     // paging, and phrased so the author knows which lever to pull.
-    const waitSeconds = Math.round((retries * this.lockRetryDelayMs) / 1000);
+    const waitSeconds = Math.round((Date.now() - startedAt) / 1000);
     const failure = new Error(
       `Wallet is saturated: could not acquire the nonce lock for ${walletAddress}:${chainId} after ${waitSeconds}s. Transactions from one wallet are sent one at a time (a bundle step holds its wallet until its outcome is decided), so reduce this workflow's trigger rate or spread writes across additional wallets.`
     );
@@ -1443,30 +1808,199 @@ export class NonceManager {
         wallet_address: walletAddress,
         chain_id: String(chainId),
         execution_id: executionId,
-        max_retries: String(retries),
+        attempts: String(attempt),
       }
     );
     throw failure;
   }
 
   /**
+   * One take: the first lock row, or an unheld or expired one when no earlier waiter is queued.
+   * Lost, it returns the holder it read (undefined when the lock was not live).
+   */
+  private async tryTakeLock(
+    walletAddress: string,
+    chainId: number,
+    executionId: string,
+    attempt: number,
+    waiter: Waiter | undefined
+  ): Promise<"taken" | LiveLock | undefined> {
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + this.lockTtlMs);
+
+    const inserted = await db
+      .insert(walletLocks)
+      .values({
+        walletAddress,
+        chainId,
+        lockedBy: executionId,
+        lockedAt: now,
+        expiresAt,
+      })
+      .onConflictDoNothing()
+      .returning({ walletAddress: walletLocks.walletAddress });
+
+    if (inserted.length > 0) {
+      console.log(
+        `[NonceManager] Lock acquired for ${walletAddress}:${chainId}, ` +
+          `execution=${executionId}, expires=${expiresAt.toISOString()}`
+      );
+      return "taken";
+    }
+
+    // Read the prior holder before the takeover so observability can
+    // distinguish "took over from a wedged execution" from "took over a
+    // never-held row." We only log this if the takeover actually wins.
+    const priorHolderRow = await db
+      .select({
+        lockedBy: walletLocks.lockedBy,
+        lockedAt: walletLocks.lockedAt,
+        expiresAt: walletLocks.expiresAt,
+      })
+      .from(walletLocks)
+      .where(
+        and(
+          eq(walletLocks.walletAddress, walletAddress),
+          eq(walletLocks.chainId, chainId)
+        )
+      )
+      .limit(1);
+
+    const taken = await db
+      .update(walletLocks)
+      .set({
+        lockedBy: executionId,
+        lockedAt: now,
+        expiresAt,
+      })
+      .where(
+        and(
+          eq(walletLocks.walletAddress, walletAddress),
+          eq(walletLocks.chainId, chainId),
+          or(
+            isNull(walletLocks.lockedBy),
+            lt(walletLocks.expiresAt, sql`NOW()`)
+          ),
+          firstInLine(walletAddress, chainId, waiter)
+        )
+      )
+      .returning({ walletAddress: walletLocks.walletAddress });
+
+    if (taken.length === 0) {
+      const prior = priorHolderRow[0];
+      return prior?.lockedBy &&
+        prior.lockedAt &&
+        prior.expiresAt &&
+        prior.expiresAt.getTime() > Date.now()
+        ? { lockedBy: prior.lockedBy, lockedAt: prior.lockedAt.getTime() }
+        : undefined;
+    }
+    const priorHolder = priorHolderRow[0]?.lockedBy ?? null;
+    const priorExpires = priorHolderRow[0]?.expiresAt;
+    if (priorHolder !== null) {
+      // Takeover from an expired holder is the operational smoke signal
+      // for KEEP-344-class incidents — log it loudly so we can correlate
+      // with whichever execution leaked the lock.
+      const expiredAgoMs = priorExpires
+        ? Date.now() - priorExpires.getTime()
+        : null;
+      logSystemWarn(
+        ErrorCategory.INFRASTRUCTURE,
+        `[NonceManager] Lock takeover for ${walletAddress}:${chainId}`,
+        new Error(
+          `[NonceManager] Lock takeover for ${walletAddress}:${chainId}, ` +
+            `priorHolder=${priorHolder}, expiredAgoMs=${expiredAgoMs}, ` +
+            `newHolder=${executionId}`
+        ),
+        {
+          wallet_address: walletAddress,
+          chain_id: String(chainId),
+          prior_holder: priorHolder,
+          expired_ago_ms:
+            expiredAgoMs === null ? "unknown" : String(expiredAgoMs),
+          execution_id: executionId,
+        }
+      );
+    }
+    console.log(
+      `[NonceManager] Lock acquired for ${walletAddress}:${chainId}, ` +
+        `execution=${executionId}, expires=${expiresAt.toISOString()}, ` +
+        `attempt=${attempt}`
+    );
+    return "taken";
+  }
+
+  /**
+   * A place in the wallet's queue, or WalletBusyError (nothing sent) when it is full or another run of this
+   * workflow already waits there.
+   */
+  private async joinQueue(
+    walletAddress: string,
+    chainId: number,
+    executionId: string
+  ): Promise<Waiter> {
+    const maxWaiters = walletLockMaxWaiters();
+    const joined = await joinWaitQueue(
+      walletAddress,
+      chainId,
+      executionId,
+      maxWaiters
+    );
+    if (typeof joined !== "string") {
+      return joined;
+    }
+    const busy = new WalletBusyError(
+      walletAddress,
+      chainId,
+      maxWaiters,
+      joined
+    );
+    logUserError(
+      ErrorCategory.CONFIGURATION,
+      "[NonceManager] queue_full",
+      busy,
+      {
+        wallet_address: walletAddress,
+        chain_id: String(chainId),
+        execution_id: executionId,
+        max_waiters: String(maxWaiters),
+        reason: joined,
+      }
+    );
+    throw busy;
+  }
+  /**
    * Where a waiter whose budget ran out keeps waiting to, read from the live
    * holder: behind a bundle (a pending bundle row recorded under its lock),
    * to its longest hold's end; on a wallet that sends bundles here, behind a
    * holder still inside the pre-record budget with no row yet (a bundle may
    * be preparing), to that budget's end, then it checks again, whoever holds
-   * the lock then. At most one of each, so the wait stays bounded.
+   * the lock then. At most one of each, so the wait stays bounded. A queued
+   * waiter instead waits out each new holder (a bundle to its longest hold, any
+   * other for the normal budget from its take): the queue limit bounds how many.
    */
   private async holdWaitEnd(
     walletAddress: string,
     chainId: number,
-    wait: HoldWait
+    wait: HoldWait,
+    holder: LockHolder | undefined,
+    queued: boolean
   ): Promise<number | undefined> {
-    if (wait.extended) {
+    if (!holder) {
       return;
     }
-    const holder = await this.lockHolder(walletAddress, chainId);
-    if (!holder) {
+    if (queued) {
+      const key = `${holder.lockedBy}:${holder.lockedAt}:${holder.bundle}`;
+      if (wait.queuedFor === key) {
+        return;
+      }
+      wait.queuedFor = key;
+      wait.extended = true;
+      return holder.bundle
+        ? holder.lockedAt + LONGEST_BUNDLE_HOLD_MS + BUNDLE_WAIT_MARGIN_MS
+        : holder.lockedAt + this.maxLockRetries * this.lockRetryDelayMs;
+    }
+    if (wait.extended) {
       return;
     }
     // Holder pod and waiter clocks differ by less than the margin.
@@ -1515,38 +2049,33 @@ export class NonceManager {
   }
 
   /**
-   * The live holder's lock time, and whether it recorded a pending bundle row
-   * here under this lock; undefined when the lock is free or unreadable.
+   * The live holder and whether it recorded a pending bundle row here under this lock; the last answer
+   * stands for the same holder once it had a row, or for HOLDER_BUNDLE_CHECK_MS. Unreadable counts as no row.
    */
-  private async lockHolder(
+  private async holderOf(
     walletAddress: string,
-    chainId: number
-  ): Promise<{ lockedAt: number; bundle: boolean } | undefined> {
+    chainId: number,
+    live: LiveLock | undefined,
+    last: (LockHolder & { checkedAt: number }) | undefined
+  ): Promise<(LockHolder & { checkedAt: number }) | undefined> {
+    if (!live) {
+      return;
+    }
+    if (
+      last?.lockedBy === live.lockedBy &&
+      last.lockedAt === live.lockedAt &&
+      (last.bundle || Date.now() - last.checkedAt < HOLDER_BUNDLE_CHECK_MS)
+    ) {
+      return last;
+    }
+    let bundle = false;
     try {
-      const [holder] = await db
-        .select({
-          lockedBy: walletLocks.lockedBy,
-          lockedAt: walletLocks.lockedAt,
-        })
-        .from(walletLocks)
-        .where(
-          and(
-            eq(walletLocks.walletAddress, walletAddress),
-            eq(walletLocks.chainId, chainId),
-            gt(walletLocks.expiresAt, sql`NOW()`)
-          )
-        )
-        .limit(1);
-      if (!(holder?.lockedBy && holder.lockedAt)) {
-        return;
-      }
-      const lockedAt = holder.lockedAt.getTime();
       // Since the lock (less clock skew): an earlier step's stale row of the same run does not count.
       const since = Math.max(
-        lockedAt - BUNDLE_WAIT_MARGIN_MS,
+        live.lockedAt - BUNDLE_WAIT_MARGIN_MS,
         Date.now() - MAX_BUNDLE_WINDOW_MS
       );
-      const [bundle] = await db
+      const [row] = await db
         .select({ nonce: pendingTransactions.nonce })
         .from(pendingTransactions)
         .where(
@@ -1554,17 +2083,17 @@ export class NonceManager {
             eq(pendingTransactions.walletAddress, walletAddress),
             eq(pendingTransactions.chainId, chainId),
             eq(pendingTransactions.status, "pending"),
-            eq(pendingTransactions.executionId, holder.lockedBy),
+            eq(pendingTransactions.executionId, live.lockedBy),
             isNotNull(pendingTransactions.lastTargetBlock),
             gt(pendingTransactions.submittedAt, new Date(since))
           )
         )
         .limit(1);
-      return { lockedAt, bundle: bundle !== undefined };
+      bundle = row !== undefined;
     } catch {
-      // Unreadable: the plain budget stands, and the waiter fails loudly.
-      return;
+      // Unreadable: the plain wait stands.
     }
+    return { ...live, bundle, checkedAt: Date.now() };
   }
 
   /**

@@ -6,6 +6,7 @@ import { ErrorCategory, logSystemError, logWarn } from "@/lib/logging";
 import { builderLabels } from "@/lib/rpc/rpc-config";
 import {
   BUILDER_TAGS,
+  hasFeeRecipient,
   LABEL_BUILDERS,
 } from "@/lib/web3/bundles/builder-coverage";
 import {
@@ -113,7 +114,8 @@ function bundleBuilderOf(
   return builders;
 }
 
-// Numbers only, and nothing measured over 30 days ago.
+// Numbers only, nothing measured over 30 days ago, and only builders known by a fee
+// recipient: a share counted by an extraData tag alone could be any builder's.
 function builderSharesOf(row: ChainRow, now: number): BuilderShares | null {
   const measured = row.sharesMeasuredAt?.getTime();
   if (
@@ -127,7 +129,11 @@ function builderSharesOf(row: ChainRow, now: number): BuilderShares | null {
   }
   const shares: Record<string, number> = {};
   for (const [builder, share] of Object.entries(row.shares)) {
-    if (typeof share === "number" && Number.isFinite(share)) {
+    if (
+      typeof share === "number" &&
+      Number.isFinite(share) &&
+      hasFeeRecipient(row.chain.chainId, builder)
+    ) {
       shares[builder] = share;
     }
   }

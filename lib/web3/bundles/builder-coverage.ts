@@ -38,6 +38,21 @@ export const BUILDER_TAGS: Readonly<
 };
 
 /**
+ * Whether a builder's share can be shown: it is known by a fee recipient. A share
+ * counted by an extraData tag alone (btcs) is not, since any builder can write the tag.
+ */
+export function hasFeeRecipient(chainId: number, builder: string): boolean {
+  const signatures = Object.hasOwn(BUILDER_TAGS, chainId)
+    ? BUILDER_TAGS[chainId]
+    : undefined;
+  return (
+    signatures !== undefined &&
+    Object.hasOwn(signatures, builder) &&
+    signatures[builder].addresses.length > 0
+  );
+}
+
+/**
  * The builder each bundle label reaches, keyed by label (not URL).
  * flashbots and beaverbuild forward bundles into BuilderNet.
  */
@@ -78,9 +93,79 @@ const SPACES = /\s+/g;
 const HEX = /^[0-9a-fA-F]*$/;
 const URL_PATTERN = /\b(?:https?|wss?):\/\/\S+/gi;
 const SCHEMELESS_URL_PATTERN = /\/\/\S+/g;
-// The path, query or fragment after a host (name, punycode TLD, IPv4, localhost, [IPv6], or a dotless name with a port); the host is kept.
-const HOST_PATH_PATTERN =
-  /(\[[0-9a-f:.]+\](?::\d+)?|\b(?:(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:[a-z]{2,}|xn--[a-z0-9-]+)|(?:\d{1,3}\.){3}\d{1,3}|localhost)(?::\d+)?|[a-z0-9-]+:\d+))[/?#]\S*/gi;
+// A whole host token: [IPv6], name with a letter or punycode TLD, IPv4, localhost, or a
+// dotless name with a port. Anchored and unambiguous, so a test is linear.
+const HOST_TOKEN =
+  /^(?:\[[0-9a-f:.]+\](?::\d+)?|(?:[a-z0-9-]+\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)(?::\d+)?|(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?|localhost(?::\d+)?|[a-z0-9-]+:\d+)$/i;
+const HOST_CHAR = /[a-z0-9.:[\]-]/i;
+const PATH_START = /[/?#]/;
+const NON_SPACE_RUN = /\S+/g;
+const PORT_ONLY = /^\d+$/;
+// A host name is at most 253 characters; with a port or brackets a little more.
+const HOST_MAX_LENGTH = 270;
+
+/** Where the host before `end` starts in `token`, or -1 when no host ends there. */
+function hostStart(token: string, end: number): number {
+  let start = end;
+  while (
+    start > 0 &&
+    end - start < HOST_MAX_LENGTH &&
+    HOST_CHAR.test(token[start - 1])
+  ) {
+    start -= 1;
+  }
+  const run = token.slice(start, end);
+  if (run !== "" && HOST_TOKEN.test(run)) {
+    return start;
+  }
+  // A prefix such as "rpc:" or "x:y:" before the host: the first colon a host follows.
+  for (
+    let colon = run.indexOf(":");
+    colon !== -1;
+    colon = run.indexOf(":", colon + 1)
+  ) {
+    const rest = run.slice(colon + 1);
+    if (!PORT_ONLY.test(rest) && HOST_TOKEN.test(rest)) {
+      return start + colon + 1;
+    }
+  }
+  return -1;
+}
+
+/** One token: from the first separator a host ends at, the rest is "/[path]". */
+function scrubToken(token: string, dropHost: boolean): string {
+  // A walk back stops at the previous separator, so the token is read about once.
+  for (let at = 0; at < token.length; at++) {
+    if (!PATH_START.test(token[at])) {
+      continue;
+    }
+    const start = hostStart(token, at);
+    if (start >= 0) {
+      const host = dropHost ? "[host]" : token.slice(start, at);
+      return `${token.slice(0, start)}${host}/[path]`;
+    }
+  }
+  if (!dropHost) {
+    return token;
+  }
+  // A bare host at the end, maybe in punctuation: "(host.example)", "via/host.example".
+  let end = token.length;
+  while (end > 0 && !HOST_CHAR.test(token[end - 1])) {
+    end -= 1;
+  }
+  const start = hostStart(token, end);
+  return start < 0
+    ? token
+    : `${token.slice(0, start)}[host]${token.slice(end)}`;
+}
+
+/**
+ * Each whitespace-separated token's path, query or fragment after a host becomes
+ * "/[path]"; with `dropHost` the host itself (bare or not) becomes "[host]". Linear.
+ */
+export function scrubHosts(text: string, dropHost: boolean): string {
+  return text.replace(NON_SPACE_RUN, (token) => scrubToken(token, dropHost));
+}
 
 /** The first 32 bytes of extraData as text: UTF-8, non-printable as spaces, collapsed, lowercase. */
 export function decodeExtraData(hex: string): string {
@@ -170,13 +255,15 @@ function round4(value: number): number {
 
 const NOT_SAFE_ASCII = /[^\x20-\x7e]|[<>|`]/g;
 
-/** A tag safe to store and log: printable ASCII without <>|`, no URLs or paths (bare hosts stay), capped. */
+/** A tag safe to store and log: printable ASCII without <>|`, no URLs, hosts or paths, capped. */
 function safeTag(tag: string): string {
-  const text = tag
-    .replace(NOT_SAFE_ASCII, " ")
-    .replace(URL_PATTERN, "[url]")
-    .replace(SCHEMELESS_URL_PATTERN, "[url]")
-    .replace(HOST_PATH_PATTERN, "$1/[path]")
+  const text = scrubHosts(
+    tag
+      .replace(NOT_SAFE_ASCII, " ")
+      .replace(URL_PATTERN, "[url]")
+      .replace(SCHEMELESS_URL_PATTERN, "[url]"),
+    true
+  )
     .replace(SPACES, " ")
     .trim();
   return text === "" ? "(empty)" : text.slice(0, TAG_MAX_LENGTH);
@@ -431,13 +518,15 @@ export function scrubRunError(
       text = text.split(url).join("[rpc]");
     }
   }
-  text = text
-    .slice(0, ERROR_SCAN_LENGTH)
-    .replace(CONTROL, " ")
-    .replace(USERINFO_PATTERN, "[auth]@")
-    .replace(URL_PATTERN, "[url]")
-    .replace(SCHEMELESS_URL_PATTERN, "[url]")
-    .replace(HOST_PATH_PATTERN, "$1/[path]");
+  text = scrubHosts(
+    text
+      .slice(0, ERROR_SCAN_LENGTH)
+      .replace(CONTROL, " ")
+      .replace(USERINFO_PATTERN, "[auth]@")
+      .replace(URL_PATTERN, "[url]")
+      .replace(SCHEMELESS_URL_PATTERN, "[url]"),
+    false
+  );
   if (text.length <= ERROR_MAX_LENGTH) {
     return text;
   }

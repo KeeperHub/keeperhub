@@ -5,6 +5,15 @@ import { ACTIVE_RUN_STATUSES } from "@/lib/errors/execution-status";
 import { completedStepSince } from "@/lib/reaper/completed-step-since";
 import { staleExecutionThresholdMinutes } from "@/lib/reaper/stale-threshold";
 import { SKIPPED_WHILE_RUNNING_REASON } from "@/lib/workflow/executor/run-outcome-keys";
+import {
+  addSkipKey,
+  hasSkipKey,
+  REPEAT_WINDOW_MS,
+  readSkipKeys,
+  SKIP_OTHER_PATH,
+  SKIP_RUN_PATH,
+  splitKey,
+} from "@/lib/workflow/skip-keys";
 
 // The run page strips the "Execution skipped:" prefix, as for every other skip reason.
 const SKIPPED_WHILE_RUNNING = SKIPPED_WHILE_RUNNING_REASON;
@@ -84,11 +93,6 @@ async function findBlockingRun(
   return older?.id ?? null;
 }
 
-// A repeat of a dispatch (HTTP retry within ~17 s, leader overlap, late block) comes
-// well within this; a Skipped row remembers each key it counted this long.
-const REPEAT_WINDOW_MS = 2 * 60 * 1000;
-// Upper bound on remembered keys: 2 minutes of a 17-blocks-per-second chain.
-const SKIPPED_KEYS_MAX = 2048;
 // completed_at (indexed) moves at most once a minute; between, a skip rewrites only output.
 const SKIPPED_ROW_REFRESH_SECONDS = 60;
 
@@ -122,11 +126,21 @@ async function findSkippedKey(
         sql`${workflowExecutions.status} = 'skipped'`,
         sql`${workflowExecutions.dispatchKey} LIKE 'skipped-behind:%'`,
         gt(workflowExecutions.completedAt, windowStart),
-        sql`jsonb_exists(${workflowExecutions.output}->'keys', ${dispatchKey}::text)`
+        countedOn(dispatchKey)
       )
     )
     .limit(1);
   return row?.id ?? null;
+}
+
+/** Whether a Skipped row's output counted this key (the rule of hasSkipKey, in SQL). */
+function countedOn(dispatchKey: string): SQL {
+  const output = workflowExecutions.output;
+  const split = splitKey(dispatchKey);
+  if (!split) {
+    return sql`jsonb_path_exists(${output}->'other', ${SKIP_OTHER_PATH}::jsonpath, jsonb_build_object('k', ${dispatchKey}::text), true)`;
+  }
+  return sql`jsonb_path_exists(${output}->'runs'->${split.stream}::text, ${SKIP_RUN_PATH}::jsonpath, jsonb_build_object('n', ${split.n}::bigint), true)`;
 }
 
 /**
@@ -166,9 +180,32 @@ export function insertPhantomUnlessRunning(
       // An unflagged dispatch of the same key won the insert.
       return { ...(await requireRow(tx, key)), alreadyExisted: true };
     }
-    // output.refusals is the count the run page shows; output.keys maps each counted key to its epoch ms.
-    const keys = sql`${workflowExecutions.output}->'keys'`;
+    // output.refusals is the count the run page shows; runs/other hold the counted keys, bounded.
+    const rowKey = `skipped-behind:${blockingRunId}`;
     const nowMs = now.getTime();
+    const [row] = await tx
+      .select({ id: workflowExecutions.id, output: workflowExecutions.output })
+      .from(workflowExecutions)
+      .where(eq(workflowExecutions.dispatchKey, rowKey))
+      .limit(1);
+    if (row) {
+      const counted = readSkipKeys(row.output);
+      // Already counted on this row (a repeat older than the lookup window).
+      if (hasSkipKey(counted, key)) {
+        return { id: row.id, skipped: true, alreadyExisted: true };
+      }
+      await tx
+        .update(workflowExecutions)
+        .set({
+          completedAt: sql`CASE WHEN coalesce(${workflowExecutions.completedAt}, '-infinity') <= ${now.toISOString()}::timestamptz - make_interval(secs => ${SKIPPED_ROW_REFRESH_SECONDS}) THEN ${now.toISOString()}::timestamptz ELSE ${workflowExecutions.completedAt} END`,
+          output: {
+            refusals: refusalsOf(row.output) + 1,
+            ...addSkipKey(counted, key, nowMs),
+          },
+        })
+        .where(eq(workflowExecutions.id, row.id));
+      return { id: row.id, skipped: true, alreadyExisted: false };
+    }
     const [skipped] = await tx
       .insert(workflowExecutions)
       .values({
@@ -176,35 +213,30 @@ export function insertPhantomUnlessRunning(
         status: "skipped",
         billable: false,
         error: SKIPPED_WHILE_RUNNING,
-        output: { refusals: 1, keys: { [key]: nowMs } },
-        dispatchKey: `skipped-behind:${blockingRunId}`,
+        output: {
+          refusals: 1,
+          ...addSkipKey(readSkipKeys(null), key, nowMs),
+        },
+        dispatchKey: rowKey,
         startedAt: now,
         completedAt: now,
       })
-      .onConflictDoUpdate({
-        target: workflowExecutions.dispatchKey,
-        set: {
-          completedAt: sql`CASE WHEN coalesce(${workflowExecutions.completedAt}, '-infinity') <= excluded.completed_at - make_interval(secs => ${SKIPPED_ROW_REFRESH_SECONDS}) THEN excluded.completed_at ELSE ${workflowExecutions.completedAt} END`,
-          // Keys older than the repeat window are dropped; newest kept up to the cap.
-          output: sql`jsonb_build_object(
-            'refusals', coalesce((${workflowExecutions.output}->>'refusals')::int, 1) + 1,
-            'keys', (SELECT coalesce(jsonb_object_agg(k, v), '{}'::jsonb) FROM (
-              SELECT k, v FROM jsonb_each(
-                CASE WHEN jsonb_typeof(${keys}) = 'object' THEN ${keys} ELSE '{}'::jsonb END
-                || jsonb_build_object(${key}::text, ${nowMs}::bigint)) AS e(k, v)
-              WHERE (v #>> '{}')::bigint > ${nowMs - REPEAT_WINDOW_MS}::bigint
-              ORDER BY (v #>> '{}')::bigint DESC LIMIT ${SKIPPED_KEYS_MAX}) kept))`,
-        },
-        // Already counted on this row (a repeat older than the lookup window).
-        setWhere: sql`NOT coalesce(jsonb_exists(${keys}, ${key}::text), false)`,
-      })
+      .onConflictDoNothing({ target: workflowExecutions.dispatchKey })
       .returning({ id: workflowExecutions.id });
     if (skipped) {
       return { id: skipped.id, skipped: true, alreadyExisted: false };
     }
-    const counted = await requireRow(tx, `skipped-behind:${blockingRunId}`);
-    return { id: counted.id, skipped: true, alreadyExisted: true };
+    // Unreachable under the workflow's lock; read as counted rather than throw.
+    const existingRow = await requireRow(tx, rowKey);
+    return { id: existingRow.id, skipped: true, alreadyExisted: true };
   });
+}
+
+function refusalsOf(output: unknown): number {
+  const refusals = (output as { refusals?: unknown } | null)?.refusals;
+  return typeof refusals === "number" && Number.isSafeInteger(refusals)
+    ? refusals
+    : 1;
 }
 
 async function findByDispatchKey(

@@ -530,6 +530,13 @@ const RULES: readonly Rule[] = [
     errorType: ExecutionErrorType.USER,
     code: null,
   },
+  // Too many runs, or one of the same workflow, already wait for the wallet: refused at once, nothing sent.
+  {
+    pattern: /^Wallet is busy: .* on chain \d+ while a bundle step holds it/i,
+    errorCategory: ErrorCategory.CONFIGURATION,
+    errorType: ExecutionErrorType.USER,
+    code: null,
+  },
 
   // System: deploy bugs / missing modules / missing secrets
   {

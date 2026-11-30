@@ -6,9 +6,11 @@ import { readCappedBody } from "@/lib/web3/capped-body";
 import {
   classifyRpcError,
   type Delivery,
+  isRateLimited,
   type JsonRpcError,
   parseJsonRpcAnswer,
 } from "@/lib/web3/json-rpc-answer";
+import { takeBuilderTurn } from "./builder-rate";
 import { flashbotsSignature } from "./signature";
 
 const REQUEST_TIMEOUT_MS = 2000;
@@ -37,9 +39,25 @@ export type BuilderAnswer = {
   bundleHash?: string;
   /** Scrubbed and capped; never a URL, long hex or control character. */
   error?: string;
+  /** The builder answered with a rate limit (read as unknown, never refused). */
+  rateLimited?: true;
+  /** Not sent: this process was over its request budget for the builder. */
+  notSent?: true;
 };
 
 type Outcome = Omit<BuilderAnswer, "builder">;
+
+// Nothing left this process, so the builder never got the bundle.
+const OVER_BUDGET: Outcome = {
+  delivery: "refused",
+  error: "not sent: over the request rate for this builder",
+  notSent: true,
+};
+const RATE_LIMITED: Outcome = {
+  delivery: "unknown",
+  error: "rate limited",
+  rateLimited: true,
+};
 
 /**
  * Send one bundle to every builder in parallel. A builder's failure never
@@ -64,7 +82,9 @@ export async function sendBundle(options: {
   return await Promise.all(
     options.builders.map(async (builder) => ({
       builder: builder.name,
-      ...(await postBundle(builder.url, body, signature, timeoutMs)),
+      ...((await takeBuilderTurn(builder.url))
+        ? await postBundle(builder.url, body, signature, timeoutMs)
+        : OVER_BUDGET),
     }))
   );
 }
@@ -129,6 +149,10 @@ async function postBundle(
 // Statuses whose body is not worth reading.
 function outcomeOfStatus(response: Response): Outcome | undefined {
   const { status } = response;
+  // A throttled request may not prove the bundle was turned down.
+  if (isRateLimited(status)) {
+    return RATE_LIMITED;
+  }
   if (status >= 500 || status === HTTP_REQUEST_TIMEOUT) {
     return { delivery: "unknown", error: `HTTP ${status}` };
   }
@@ -156,6 +180,9 @@ function readBuilderAnswer(status: number, text: string | undefined): Outcome {
     return { delivery: "accepted", bundleHash: answeredHash };
   }
   if (parsed?.error) {
+    if (isRateLimited(status, parsed.error)) {
+      return RATE_LIMITED;
+    }
     return {
       delivery: classifyRpcError(parsed.error),
       error: rpcErrorText(parsed.error, status),
@@ -209,8 +236,8 @@ function rpcErrorText(error: JsonRpcError, status: number): string {
   return scrubbed === "" ? `HTTP ${status}` : scrubbed;
 }
 
-// Builder text as it may be shown: no controls, URLs or long hex, capped.
-function scrubBuilderError(message: string): string {
+/** Builder text as it may be shown: no controls, URLs or long hex, capped. */
+export function scrubBuilderError(message: string): string {
   const cleaned = message
     .replace(ANSI_ESCAPE_RE, "")
     .replace(CONTROL_OR_FORMAT_RE, (char) => (SPACE_RE.test(char) ? " " : ""))

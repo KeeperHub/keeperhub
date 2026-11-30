@@ -28,6 +28,7 @@ import {
   stepKey,
 } from "@/lib/workflow/executor/success-log-facts";
 import {
+  listedByAnotherRun,
   type MinedHash,
   minedOf,
   type NonceKey,
@@ -35,12 +36,18 @@ import {
   ownerOf,
   type ReceiptView,
 } from "./bundle-history";
+import { reportPaidRevert } from "./paid-revert";
 
 /** Reads a receipt on a chain; null when it cannot (another chain, or no answer). */
 type ChainReceiptReader = (
   chainId: number,
   hash: string
 ) => Promise<ReceiptView>;
+
+/** Reads a block's miner and extra data on the landing's chain, for the paid-revert warning. */
+type BlockReader = (
+  block: number
+) => Promise<{ miner?: string; extraData?: string } | null>;
 
 /** A send of the run found on chain, and the step that made it when known. */
 type Landing = {
@@ -80,10 +87,26 @@ export async function settleLateLanding(
   bundleRuns: readonly BundleRun[],
   chainId: number,
   mined: MinedHash,
-  readReceipt: ChainReceiptReader
+  readReceipt: ChainReceiptReader,
+  readBlock?: BlockReader
 ): Promise<void> {
+  // Counted once per row (called after its confirm), like the live watch; a public copy's revert is not a builder's.
+  if (
+    !(
+      mined.succeeded ||
+      bundleRuns.some(
+        (run) => run.public?.hash.toLowerCase() === mined.hash.toLowerCase()
+      )
+    )
+  ) {
+    await reportPaidRevert(chainId, mined, readBlock);
+  }
   const owner = ownerOf(bundleRuns, mined.hash);
-  if (!owner) {
+  // Another run signed the same bytes and already lists this landing: it is that run's, credited once.
+  if (
+    !owner ||
+    (await listedByAnotherRun(bundleRuns, mined.hash, owner.executionId))
+  ) {
     return;
   }
   if (mined.succeeded) {
@@ -333,6 +356,14 @@ async function missedStepLandings(
     if (listed.has(hash)) {
       continue;
     }
+    // The same bytes landed as another run's listed send: never this run's too.
+    if (await listedElsewhere(rows, send.chainId, hash, executionId)) {
+      missing ??= "its transaction is listed by another run";
+      if (all) {
+        return { landings: [], missing };
+      }
+      continue;
+    }
     const isKnown =
       known?.chainId === send.chainId && known.mined.hash === hash;
     const receipt = isKnown ? null : await readReceipt(send.chainId, hash);
@@ -347,6 +378,21 @@ async function missedStepLandings(
     landings.push({ ...send, mined });
   }
   return { landings, ...(missing !== undefined && { missing }) };
+}
+
+/** Whether another run whose entry at the row holding `hash` signed it lists it as its own landing. */
+async function listedElsewhere(
+  rows: readonly { chainId: number; txHash: string; bundleRuns: BundleRun[] }[],
+  chainId: number,
+  hash: string,
+  executionId: string
+): Promise<boolean> {
+  const row = rows.find(
+    (candidate) => candidate.chainId === chainId && candidate.txHash === hash
+  );
+  return row
+    ? await listedByAnotherRun(row.bundleRuns, hash, executionId)
+    : false;
 }
 
 /**

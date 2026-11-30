@@ -4,7 +4,10 @@
  */
 import "server-only";
 
+import { eq } from "drizzle-orm";
 import { ethers } from "ethers";
+import { db } from "@/lib/db";
+import { workflowExecutions } from "@/lib/db/schema";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { getNativeSymbol } from "@/lib/execute/native-balance";
 import type { ValueLease } from "@/lib/execute/value-ledger";
@@ -14,6 +17,13 @@ import {
   logSystemError,
   logUserError,
 } from "@/lib/logging";
+import { getRpcProvider } from "@/lib/rpc/provider-factory";
+import {
+  type BundleSendOutcomeLabel,
+  recordBundleSend,
+  recordSearcherKeyProblem,
+} from "@/lib/metrics/bundle-metrics";
+import { switchState } from "@/lib/platform-switches";
 import { declaredErrorClass, type RpcProviderManager } from "@/lib/rpc/providers";
 import { SIGNER_MODE, type SignerMode } from "@/lib/safe/signer-resolver";
 import { getErrorMessage } from "@/lib/utils";
@@ -23,15 +33,28 @@ import {
   selectBuilders,
 } from "@/lib/web3/bundles/builders";
 import {
+  BUNDLE_PRE_RECORD_MS,
   BUNDLE_RUN_MARGIN_MS,
   LONGEST_BUNDLE_HOLD_MS,
   type MinedHash,
   minedOf,
 } from "@/lib/web3/bundles/bundle-history";
 import { bundleInFlight, type InFlight } from "@/lib/web3/bundles/in-flight";
+import {
+  beforeDeadline,
+  DeadlinePassedError,
+} from "@/lib/web3/bundles/inclusion";
 import { bundleLoopRefusal } from "@/lib/web3/bundles/loop-rule";
+import {
+  type HourlySends,
+  orgBundleSendsInHour,
+  orgHourlyBundleLimit,
+} from "@/lib/web3/bundles/org-quota";
 import { isBundleSendEnabledForOrg } from "@/lib/web3/bundles/rollout";
-import { getSearcherWallet } from "@/lib/web3/bundles/searcher-key";
+import {
+  getOrgSearcherWallet,
+  SearcherKeyError,
+} from "@/lib/web3/bundles/searcher-key";
 import {
   BundleRecordError,
   type BundleReport,
@@ -41,6 +64,7 @@ import {
   runTimeRefusal,
   STEP_HOLD,
   type SendAheadReport,
+  TOO_SLOW_ERROR,
   sendAheadPlanNow,
   sendBundleInSession,
   TRIGGER_NOT_REACHED_ERROR,
@@ -50,6 +74,7 @@ import {
   type BundleSettings,
   type BundleSettingsInput,
   NOT_BEFORE_UNSUPPORTED_ERROR,
+  quoted,
   readBundleSettings,
 } from "@/lib/web3/bundles/settings";
 import { minBlockGapSeconds } from "@/lib/web3/beacon-slots";
@@ -84,6 +109,7 @@ import type { TraceExecutedCallOptions } from "@/lib/web3/trace-executed-call";
 import {
   linkBundleReservation,
   NonceLockWaitEndedError,
+  WalletBusyError,
 } from "@/lib/web3/nonce-manager";
 import {
   type TransactionContext,
@@ -94,7 +120,10 @@ import {
   BUNDLE_STEP_ACTION_TYPES,
   RUN_OUTCOME_OUTPUT,
 } from "@/lib/workflow/executor/run-outcome-keys";
-import { runDeadlineAt } from "@/lib/workflow/executor/runner-constants";
+import {
+  inAppRunDeadlineMs,
+  runDeadlineAt,
+} from "@/lib/workflow/executor/runner-constants";
 import type {
   WriteContractCoreInput,
   WriteContractResult,
@@ -193,13 +222,17 @@ export async function prepareBundleRoute(options: {
   );
   if (endpoints.length === 0) {
     return userFailure(
-      `None of the picked builders (${unknown.join(", ")}) is in this network's builder list. Pick from: ${available.map((builder) => builder.name).join(", ")}.`
+      `None of the picked builders (${unknown.map(quoted).join(", ")}) is in this network's builder list. Pick from: ${available.map((builder) => builder.name).join(", ")}.`
     );
   }
   let searcher: ethers.Wallet;
   try {
-    searcher = getSearcherWallet();
+    // The organization's own key, derived from the platform's.
+    searcher = getOrgSearcherWallet(options.organizationId);
   } catch (error) {
+    recordSearcherKeyProblem(
+      error instanceof SearcherKeyError ? error.reason : "invalid"
+    );
     logSystemError(
       ErrorCategory.CONFIGURATION,
       "[Bundle] The searcher key is missing or invalid",
@@ -355,19 +388,19 @@ async function traceWithinRun(
   }
 }
 
-// A block number or gas amount with separators, as the run notes show them ("21,400,421").
+// A gas amount with separators, as the run notes show it ("40,000"); block numbers are shown without.
 function grouped(value: number | bigint | null | undefined): string {
   return value == null ? "unknown" : value.toLocaleString("en-US");
 }
 
-/** What a mined, reverted public copy cost: the fee in the native token, and the gas units. */
+/** What a mined revert cost: the fee in the native token and the gas units, or the units alone. */
 async function paidGasText(
   chainId: number,
   mined: MinedHash
 ): Promise<string> {
-  const units = grouped(mined.gasUnits);
+  const units = `${grouped(mined.gasUnits)} gas units`;
   if (mined.feeWei === null) {
-    return `${units} gas units`;
+    return units;
   }
   let symbol = "of the native token";
   try {
@@ -375,19 +408,27 @@ async function paidGasText(
   } catch {
     // The amount alone is still right.
   }
-  return `${ethers.formatEther(mined.feeWei)} ${symbol} (${units} gas units)`;
+  return `${ethers.formatEther(mined.feeWei)} ${symbol} (${units})`;
 }
 
-/** The failure text of a public copy mined and reverted; lostRace: the call reverts after its block too. */
+/**
+ * The failure text of a mined revert, which the wallet paid for: the public copy's (lostRace: the call
+ * reverts after its block too), or a bundle transaction a builder included although it reverts.
+ */
 async function paidRevertText(
   write: BundleWrite,
   mined: MinedHash,
   revert: string,
-  lostRace: boolean
+  paidRevert: { publicCopy: boolean; lostRace: boolean }
 ): Promise<string> {
   const paid = await paidGasText(write.chainId, mined);
-  if (lostRace) {
-    return `Most likely another transaction made the call first: your public copy (${mined.hash}) was mined in block ${grouped(mined.blockNumber)} and reverted (${revert}), and the wallet paid ${paid} in gas.`;
+  // Plain digits, so the block can be pasted into an explorer.
+  const block = mined.blockNumber == null ? "unknown" : String(mined.blockNumber);
+  if (!paidRevert.publicCopy) {
+    return `The bundle's transaction (${mined.hash}) was mined in block ${block} and reverted: a block builder broke the bundle rules by including it, or the signed transaction was passed on and mined outside the bundle. ${revert}. The wallet paid its gas: ${paid}.`;
+  }
+  if (paidRevert.lostRace) {
+    return `Most likely another transaction made the call first: your public copy (${mined.hash}) was mined in block ${block} and reverted (${revert}), and the wallet paid its gas: ${paid}.`;
   }
   return `${revert}. The public copy was mined and reverted, so the wallet paid its gas: ${paid}.`;
 }
@@ -398,7 +439,7 @@ async function includedResult(
     mined: MinedHash;
     gasLimit: bigint | null;
     report: Partial<BundleReport>;
-    paidRevert?: { lostRace: boolean };
+    paidRevert?: { publicCopy: boolean; lostRace: boolean };
   },
   contractInterface: ethers.Interface | undefined
 ): Promise<WriteContractResult> {
@@ -432,12 +473,7 @@ async function includedResult(
     }
     return {
       success: false,
-      error: await paidRevertText(
-        write,
-        mined,
-        revert,
-        outcome.paidRevert.lostRace
-      ),
+      error: await paidRevertText(write, mined, revert, outcome.paidRevert),
       broadcastAttempted: true,
       ...sent,
       ...(mined.feeWei !== null && { gasUsed: mined.feeWei.toString() }),
@@ -466,13 +502,26 @@ async function includedResult(
 const NO_BUILDER_ACCEPTED =
   "No block builder accepted the bundle, so it is not expected to be included.";
 
-// Bundle and public: no builder took it and its public copy did not go out either.
-const NO_BUILDER_NO_COPY =
-  "No block builder accepted the bundle, and its public copy was not sent (see publicCopy.error), so it is not expected to be included. See this step's builders output for each builder's answer.";
+/**
+ * Why no builder took the bundle. rateLimited: each one refused, rate-limited, or was held back by KeeperHub's
+ * own rate limit (at least one rate limit). copyNotSent: Bundle and public, whose public copy did not go out either.
+ */
+function noBuilderAcceptedText(
+  rateLimited: boolean,
+  copyNotSent: boolean
+): string {
+  const copy = copyNotSent
+    ? ", and its public copy was not sent (see publicCopy.error)"
+    : "";
+  const why = rateLimited
+    ? `: each builder turned it down, rate-limited the request, or was not sent it because of KeeperHub's own rate limit${copy}, so most likely no builder holds it and it is not expected to be included. Nothing was mined yet and the wallet is free again; a late landing still updates the run. Run it again; scheduled runs try again on their own.`
+    : `${copy}, so it is not expected to be included.`;
+  return `No block builder accepted the bundle${why} See this step's builders output for each builder's answer.`;
+}
 
 const OUTCOME_ERRORS = {
   "no-builder-accepted": {
-    error: `${NO_BUILDER_ACCEPTED} See this step's builders output for each builder's answer.`,
+    error: noBuilderAcceptedText(false, false),
     errorClass: ExecutionErrorType.EXTERNAL,
   },
   "used-elsewhere": {
@@ -517,7 +566,7 @@ async function publicPendingResult(
 }
 
 const FALLBACK_REFUSED =
-  "No public RPC could be reached or every RPC rejected it, so the fallback copy was not sent; nothing was mined and the nonce was released.";
+  "No public RPC could be reached or every RPC rejected it, so the fallback copy was not sent; nothing was mined and the wallet is free again.";
 
 function fallbackRefusedResult(
   mode: BundleSendMode,
@@ -563,10 +612,12 @@ async function resultOf(
       return {
         success: false,
         ...OUTCOME_ERRORS[outcome.kind],
-        ...(outcome.kind === "no-builder-accepted" &&
-          write.route.mode === SEND_MODE.BUNDLE_AND_PUBLIC && {
-            error: NO_BUILDER_NO_COPY,
-          }),
+        ...(outcome.kind === "no-builder-accepted" && {
+          error: noBuilderAcceptedText(
+            outcome.rateLimited === true,
+            write.route.mode === SEND_MODE.BUNDLE_AND_PUBLIC
+          ),
+        }),
         route: write.route.mode,
         included: false,
         broadcastAttempted: true,
@@ -654,6 +705,27 @@ function failureOf(
     broadcastAttempted: false,
     ...(rejection.kind === "unknown" ? {} : { rejection }),
   };
+}
+
+/**
+ * Bundle sends are off: nothing signed, the run goes on and ends Skipped like a waiting one. Paused when an
+ * operator turned them off; switchUnread when no read of the switch has worked yet (billed, no refund).
+ */
+function pausedResult(state: "off" | "unread"): WriteContractResult {
+  return {
+    success: true,
+    route: RUN_OUTCOME_OUTPUT.waitingRoute,
+    included: false,
+    ...(state === "off"
+      ? { [RUN_OUTCOME_OUTPUT.pausedKey]: true }
+      : { [RUN_OUTCOME_OUTPUT.switchUnreadKey]: true }),
+  };
+}
+
+/** The result for bundle sends being off, or undefined while they are on. */
+async function bundleSendOff(): Promise<WriteContractResult | undefined> {
+  const state = await switchState("bundle_send");
+  return state === "on" ? undefined : pausedResult(state);
 }
 
 /** Not before is too far ahead: nothing signed, the run goes on and ends Skipped. */
@@ -816,9 +888,22 @@ async function replayResult(
         provider.getTransactionReceipt(landedHash)
       );
       if (receipt) {
+        const mined = minedOf(landedHash, receipt);
+        // A confirmed revert was mined, so the wallet paid its gas.
         return await includedResult(
           write,
-          { mined: minedOf(landedHash, receipt), gasLimit: null, report: {} },
+          {
+            mined,
+            gasLimit: null,
+            report: {},
+            ...(!mined.succeeded && {
+              paidRevert: {
+                publicCopy:
+                  publicHash?.toLowerCase() === landedHash.toLowerCase(),
+                lostRace: false,
+              },
+            }),
+          },
           contractInterface
         );
       }
@@ -847,7 +932,9 @@ async function replayPublicCopy(
           mined,
           gasLimit: null,
           report: {},
-          ...(!mined.succeeded && { paidRevert: { lostRace: false } }),
+          ...(!mined.succeeded && {
+            paidRevert: { publicCopy: true, lostRace: false },
+          }),
         },
         contractInterface
       );
@@ -882,9 +969,13 @@ async function inFlightResult(
 
 function checkInFlight(
   write: BundleWrite,
-  sessionNonce?: number
+  sessionNonce?: number,
+  // Under the lock: a chain read still out then counts as unreadable (in flight).
+  readsUntil?: number
 ): Promise<InFlight> {
   const { route, rpcManager } = write;
+  const bounded = <T>(work: Promise<T>): Promise<T> =>
+    readsUntil === undefined ? work : beforeDeadline(work, readsUntil);
   return bundleInFlight({
     workflowId: route.workflowId,
     chainId: write.chainId,
@@ -895,10 +986,14 @@ function checkInFlight(
       ...bundleStepPosition(route.node),
     },
     readLatestBlock: () =>
-      rpcManager.executeWithFailover((provider) => provider.getBlockNumber()),
+      bounded(
+        rpcManager.executeWithFailover((provider) => provider.getBlockNumber())
+      ),
     readMinedCount: () =>
-      rpcManager.executeWithFailover((provider) =>
-        provider.getTransactionCount(write.walletAddress, "latest")
+      bounded(
+        rpcManager.executeWithFailover((provider) =>
+          provider.getTransactionCount(write.walletAddress, "latest")
+        )
       ),
     sessionNonce,
   });
@@ -921,15 +1016,87 @@ function refusedUnsent(error: string): WriteContractResult {
   };
 }
 
+/** How a step's bundle ended, as keeperhub_bundle_sends_total counts it. */
+export function bundleSendOutcome(
+  result: WriteContractResult
+): BundleSendOutcomeLabel {
+  if (result.success && result.paused === true) {
+    return "refused";
+  }
+  if (
+    result.route === RUN_OUTCOME_OUTPUT.skippedInFlightRoute ||
+    result.route === RUN_OUTCOME_OUTPUT.waitingRoute
+  ) {
+    return "skipped";
+  }
+  if (result.included === true) {
+    return "landed";
+  }
+  if (result.included === false) {
+    return result.pending === true ? "pending" : "not_landed";
+  }
+  if (!result.success && result.broadcastAttempted === false) {
+    return "refused";
+  }
+  return result.success ? "landed" : "failed";
+}
+
+/**
+ * Send the call as a bundle (see sendAsBundle), counting how it ended.
+ */
+export async function writeAsBundle(
+  write: BundleWrite
+): Promise<WriteContractResult> {
+  const result = await sendAsBundle(write);
+  recordBundleSend(write.chainId, bundleSendOutcome(result));
+  return result;
+}
+
+/**
+ * Ended before the wallet is taken: an operator paused bundle sends (Skipped), or the organization sent
+ * its hourly number of bundles (refused). Both are checked again before signing.
+ */
+async function platformRefusal(
+  write: BundleWrite
+): Promise<WriteContractResult | undefined> {
+  return (await bundleSendOff()) ?? (await quotaRefusal(write));
+}
+
+/** Refused (nothing sent) when the organization made its hourly number of bundle sends. */
+async function quotaRefusal(
+  write: BundleWrite
+): Promise<WriteContractResult | undefined> {
+  const subject = setTo(write.route.mode);
+  const limit = orgHourlyBundleLimit();
+  let sent: HourlySends;
+  try {
+    sent = await orgBundleSendsInHour(write.organizationId);
+  } catch (error) {
+    // A rate limit, not a safety rule: an unreadable count lets the send go on.
+    logSystemError(
+      ErrorCategory.DATABASE,
+      "[Bundle] Could not count the organization's bundle sends",
+      error,
+      { chain_id: String(write.chainId) }
+    );
+    return;
+  }
+  if (sent.sends >= limit) {
+    const count = `${sent.estimated ? "about " : ""}${sent.sends}`;
+    return refusedUnsent(
+      `${subject} this organization made ${count} ${sent.sends === 1 ? "bundle send" : "bundle sends"} in the last hour (each run of a bundle step that sends counts once, whatever its number of blocks), and the limit is ${limit} an hour, so nothing was sent. Later runs send again once the hour's count is under ${limit}, or set Send as to Normal transaction (sendMode: "${SEND_MODE.TRANSACTION}").`
+    );
+  }
+  return;
+}
+
 /**
  * Send the call as a bundle: skip when this workflow's earlier bundle may
  * still land (checked again under the lock), wait while Not before is too far
  * ahead, else check gas and send inside the wallet's nonce session. Explorer
  * and trace lookups run after the lock.
  */
-export async function writeAsBundle(
-  write: BundleWrite
-): Promise<WriteContractResult> {
+async function sendAsBundle(write: BundleWrite): Promise<WriteContractResult> {
   let contractInterface: ethers.Interface;
   let data: string;
   try {
@@ -952,6 +1119,11 @@ export async function writeAsBundle(
   );
   if (early) {
     return early;
+  }
+  // After the replay check: a replay returns its result even while paused or over quota.
+  const refused = await platformRefusal(write);
+  if (refused) {
+    return refused;
   }
   // After the replay check, so a replay whose templated Not before moved or cleared still returns its result.
   const { notBeforeRefusal } = write.route.settings;
@@ -983,7 +1155,7 @@ export async function writeAsBundle(
   }
 
   // A run stopped inside the hold leaves the wallet held and nothing written.
-  const runDeadline = runDeadlineAt();
+  const runDeadline = await bundleRunDeadline(write.route.executionId);
   const tooLate = runTimeRefusal(runDeadline, STEP_HOLD);
   if (tooLate) {
     return refusedUnsent(tooLate);
@@ -994,6 +1166,14 @@ export async function writeAsBundle(
   try {
     ended = await sendInSession(write, contractInterface, data, runDeadline);
   } catch (error) {
+    // Too many runs already wait for this wallet: refused before anything was signed.
+    if (error instanceof WalletBusyError) {
+      return refusedUnsent(error.message);
+    }
+    // The session's own chain reads ran past the pre-record budget: the lock is released, nothing sent.
+    if (error instanceof DeadlinePassedError) {
+      return tooSlowUnsent();
+    }
     if (!(error instanceof NonceLockWaitEndedError)) {
       throw error;
     }
@@ -1016,20 +1196,50 @@ export async function writeAsBundle(
   return await resultOf(write, ended.outcome, contractInterface);
 }
 
+/**
+ * The run's deadline for the wallet hold: the runner's, else (a run in the app: manual, webhook, MCP) its
+ * start plus inAppRunDeadlineMs; undefined only when the run's start cannot be read.
+ */
+async function bundleRunDeadline(
+  executionId: string
+): Promise<number | undefined> {
+  const runner = runDeadlineAt();
+  if (runner !== undefined) {
+    return runner;
+  }
+  try {
+    const [run] = await db
+      .select({ startedAt: workflowExecutions.startedAt })
+      .from(workflowExecutions)
+      .where(eq(workflowExecutions.id, executionId));
+    return run ? run.startedAt.getTime() + inAppRunDeadlineMs() : undefined;
+  } catch {
+    return;
+  }
+}
+
 /** The wallet's nonce session: the lock wait ends where the run would run out of time. */
-function sendInSession(
+async function sendInSession(
   write: BundleWrite,
   contractInterface: ethers.Interface,
   data: string,
   runDeadline: number | undefined
 ): Promise<SessionEnd> {
   const { route } = write;
-  return withNonceSession(
+  // Built before the lock: with the user's RPC, the platform's endpoints read the landing verdicts.
+  const verdictRpc = await platformVerdictRpc(write);
+  return await withNonceSession(
     write.txContext,
     write.walletAddress,
     async (session): Promise<SessionEnd> => {
+      // Reads under the lock before the record share the pre-record budget, so none holds the lock past the hold.
+      const preRecordEnd = session.startedAt.getTime() + BUNDLE_PRE_RECORD_MS;
       // A row recorded while this step waited for the lock is seen only now.
-      const inFlight = await checkInFlight(write, session.currentNonce);
+      const inFlight = await checkInFlight(
+        write,
+        session.currentNonce,
+        preRecordEnd
+      );
       // A landed replay's receipt and trace are read after the lock.
       if (inFlight.kind === "replay" && inFlight.landedHash) {
         return { replayOf: inFlight };
@@ -1040,18 +1250,33 @@ function sendInSession(
       }
       let signer: ethers.Signer;
       try {
-        signer = await initializeWalletSigner(
-          write.organizationId,
-          write.rpcUrl,
-          write.chainId
+        signer = await beforeDeadline(
+          initializeWalletSigner(
+            write.organizationId,
+            write.rpcUrl,
+            write.chainId
+          ),
+          preRecordEnd
         );
       } catch (error) {
+        if (error instanceof DeadlinePassedError) {
+          return { done: tooSlowUnsent() };
+        }
         return {
           done: {
             success: false,
             error: `Failed to initialize organization wallet: ${getErrorMessage(error)}`,
           },
         };
+      }
+      // Paused, or the hour's sends filled up, while this step waited for the wallet: still nothing signed.
+      const off = await bundleSendOff();
+      if (off) {
+        return { done: off };
+      }
+      const overQuota = await quotaRefusal(write);
+      if (overQuota) {
+        return { done: overQuota };
       }
       const progress: { sent: boolean; report?: BundleReport } = {
         sent: false,
@@ -1061,6 +1286,7 @@ function sendInSession(
           session,
           signer,
           rpcManager: write.rpcManager,
+          ...(verdictRpc && { verdictRpc }),
           chainId: write.chainId,
           triggerBlock: write.triggerBlock,
           call: {
@@ -1112,11 +1338,34 @@ function sendInSession(
         return { done: failureOf(error, write, contractInterface) };
       }
     },
-    runDeadline === undefined
-      ? {}
-      : {
-          waitUntil:
-            runDeadline - LONGEST_BUNDLE_HOLD_MS - BUNDLE_RUN_MARGIN_MS,
-        }
+    {
+      readBudgetMs: BUNDLE_PRE_RECORD_MS,
+      ...(runDeadline !== undefined && {
+        waitUntil: runDeadline - LONGEST_BUNDLE_HOLD_MS - BUNDLE_RUN_MARGIN_MS,
+      }),
+    }
   );
+}
+
+/** The platform's endpoints when the step reads through the user's own RPC, else none (its own are the platform's). */
+async function platformVerdictRpc(
+  write: BundleWrite
+): Promise<RpcProviderManager | undefined> {
+  const { rpcManager } = write;
+  if (
+    !(typeof rpcManager.usesUserRpc === "function" && rpcManager.usesUserRpc())
+  ) {
+    return;
+  }
+  return await getRpcProvider({ chainId: write.chainId });
+}
+
+/** The lock's pre-record budget ran out before anything was signed: an RPC or signer issue, nothing sent. */
+function tooSlowUnsent(): WriteContractResult {
+  return {
+    success: false,
+    error: TOO_SLOW_ERROR,
+    errorClass: ExecutionErrorType.EXTERNAL,
+    broadcastAttempted: false,
+  };
 }

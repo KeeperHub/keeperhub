@@ -9,6 +9,7 @@
  * not add override parameters here.
  */
 import { NOT_LANDED_LATER } from "@/lib/errors/execution-status";
+import { BUILDER_LABEL_MAX_LENGTH } from "@/lib/rpc/builder-label";
 import {
   BUNDLE_FALLBACK,
   BUNDLE_SETTING_KEYS,
@@ -74,7 +75,7 @@ export function sendModeField(actionType?: string): ActionConfigFieldBase {
   const noRelay = unsupportedSendMode(actionType, "private-relay");
   const bundle = unsupportedSendMode(actionType, "bundle")
     ? ""
-    : ` "bundle" sends it only to the network's block builders for the next 1 to ${MAX_BUNDLE_BLOCKS} blocks (bundleBlocks), never gas-sponsored and never included if it would revert; only on networks with builders, for organizations where bundles are turned on, with your wallet (EOA) connection, and not inside a For Each nested in another For Each. "bundle-and-public" does the same and also sends the first target's transaction to the public mempool, from the first target block (or Not before, when set); only one copy can be mined, a public copy that is mined and reverts is paid for, and anyone can see it and rebroadcast it until the wallet's next transaction. With "bundle", bundleFallback "public" sends the last target's transaction publicly when no builder picked it and the call still works.`;
+    : ` "bundle" sends it only to the network's block builders for the next 1 to ${MAX_BUNDLE_BLOCKS} blocks (bundleBlocks), never gas-sponsored and, by builders that follow the bundle rules, never included if it would revert; each builder gets the signed transactions and sees their calldata, so these rules rely on the builders; only on networks with builders, for organizations where bundles are turned on, with your wallet (EOA) connection, and not inside a For Each nested in another For Each. "bundle-and-public" does the same and also sends the first target's transaction to the public mempool, from the first target block (or Not before, when set); only one copy can be mined, a public copy that is mined and reverts is paid for, and anyone can see it and rebroadcast it until the wallet's next transaction. With "bundle", bundleFallback "public" sends the first target's transaction (the lowest tip) publicly when no builder picked it and the call still works.`;
   return {
     editorRenderer: "send-mode",
     helpTip: noRelay
@@ -134,7 +135,7 @@ export function bundleSettingsFields(): ActionConfigFieldBase[] {
       editorRenderer: "bundle-setting",
       helpText:
         "Includes builders the network adds later. Untick it to pick some, at least one; new builders are then not added.",
-      helpTip: `Bundle or Bundle and public only: the names of the network's block builders to send to (GET /api/chains lists them as bundleBuilders), up to ${MAX_SELECTED_BUILDERS}. Leave it out, or send [], to send to all of them, including builders added later.`,
+      helpTip: `Bundle or Bundle and public only: the names of the network's block builders to send to (GET /api/chains lists them as bundleBuilders), up to ${MAX_SELECTED_BUILDERS}, each lowercase letters, digits and hyphens of up to ${BUILDER_LABEL_MAX_LENGTH} characters, starting with a letter or digit. Leave it out, or send [], to send to all of them, including builders added later.`,
       key: BUNDLE_SETTING_KEYS.builders,
       label: BUNDLE_SETTING_LABELS.builders,
       max: MAX_SELECTED_BUILDERS,
@@ -143,7 +144,7 @@ export function bundleSettingsFields(): ActionConfigFieldBase[] {
     },
     {
       editorRenderer: "bundle-setting",
-      helpTip: `Bundle or Bundle and public only, optional: the bundle never lands in a block before this time. Unix seconds (such as 1796126400) or an ISO 8601 date with a time zone (such as 2026-12-01T12:00:00Z); a template is read when the run starts (a number, its text, or such a date). A 13-, 16- or 19-digit value is refused (milliseconds, microseconds, nanoseconds), and so is Not before on a network without fixed slots. While the first block that cannot be earlier is more than Send ahead + 1 blocks away, the step sends nothing and the run ends Skipped (Waiting). Empty: sends for the next blocks.`,
+      helpTip: `Bundle or Bundle and public only, optional: builders that follow the bundle rules never include the bundle in a block before this time; when timing matters, also check block.timestamp in the contract. Unix seconds (such as 1796126400) or an ISO 8601 date with a time zone (such as 2026-12-01T12:00:00Z); a template is read when the run starts (a number, its text, or such a date). A 13-, 16- or 19-digit value is refused (milliseconds, microseconds, nanoseconds), and so is Not before on a network without fixed slots. While the first block that cannot be earlier is more than Send ahead + 1 blocks away, the step sends nothing and the run ends Skipped (Waiting). Empty: sends for the next blocks.`,
       key: BUNDLE_SETTING_KEYS.notBefore,
       label: BUNDLE_SETTING_LABELS.notBefore,
       placeholder: "1796126400",
@@ -152,7 +153,7 @@ export function bundleSettingsFields(): ActionConfigFieldBase[] {
     },
     {
       editorRenderer: "bundle-setting",
-      helpTip: `Bundle or Bundle and public, with Not before only: how many blocks before the first allowed block the step may already send, so the builders hold the bundle when that block starts. A whole number from 0 to ${MAX_SEND_AHEAD_BLOCKS}, no templates; empty means ${DEFAULT_SEND_AHEAD_BLOCKS}. With Target blocks, at most ${MAX_BUNDLE_BLOCKS}.`,
+      helpTip: `Bundle or Bundle and public, with Not before only: how many blocks before the first allowed block the step may already send, so the builders hold the bundle when that block starts. A whole number from 0 to ${MAX_SEND_AHEAD_BLOCKS}, no templates; empty means ${DEFAULT_SEND_AHEAD_BLOCKS}. With Target blocks, at most ${MAX_BUNDLE_BLOCKS}. 0 sends nothing until the first allowed block is the next block; above 0, builders hold valid signed transactions that early, and one that breaks the bundle rules could include them before Not before.`,
       key: BUNDLE_SETTING_KEYS.sendAheadBlocks,
       label: BUNDLE_SETTING_LABELS.sendAheadBlocks,
       max: MAX_SEND_AHEAD_BLOCKS,
@@ -164,7 +165,7 @@ export function bundleSettingsFields(): ActionConfigFieldBase[] {
     },
     {
       editorRenderer: "bundle-setting",
-      helpTip: `Bundle only: what happens when no builder includes the bundle. "${BUNDLE_FALLBACK.STOP}" (the default, also when empty) ends the step Not landed. "${BUNDLE_FALLBACK.PUBLIC}" sends the last target block's transaction to the public mempool when the call still works; a public copy that is mined and reverts is paid for. No templates. Bundle and public ignores it.`,
+      helpTip: `Bundle only: what happens when no builder includes the bundle. "${BUNDLE_FALLBACK.STOP}" (the default, also when empty) ends the step Not landed. "${BUNDLE_FALLBACK.PUBLIC}" sends the first target block's transaction (the lowest tip) to the public mempool when the call still works: anyone can see its calldata and trade around it before it is mined, and once mined it pays gas (up to Gas Limit x Max Fee), even when it reverts. No templates. Bundle and public ignores it.`,
       key: BUNDLE_SETTING_KEYS.fallback,
       label: BUNDLE_SETTING_LABELS.fallback,
       // No defaultValue: an action switch would write it onto steps that are not Bundle.
@@ -347,12 +348,12 @@ export function sendRouteOutputFields(): OutputField[] {
     {
       field: "route",
       description:
-        "How KeeperHub routed the send on an EVM network: public (the public mempool, through your RPC or the chain's default RPC), private-relay (accepted by the private relay chosen in Send as), sponsored (gas-sponsored), bundle (Write Contract sent as a bundle to block builders), bundle-and-public (sent as a bundle and to the public mempool), skipped-in-flight (Write Contract with Send as Bundle sent nothing because this workflow's earlier bundle could still land, or an earlier run's public copy is not mined yet: KeeperHub checks it every few minutes and stops waiting after a day) or waiting (Write Contract with Send as Bundle sent nothing because its Not before time is still too far ahead, or Max Fee held back the targets ahead). Through a Safe, the route of the transaction your wallet sent to the Safe. Absent when nothing was sent (except skipped-in-flight and waiting), or when only the private relay was tried and it never confirmed taking the transaction; more values may be added.",
+        "How KeeperHub routed the send on an EVM network: public (the public mempool, through your RPC or the chain's default RPC), private-relay (accepted by the private relay chosen in Send as), sponsored (gas-sponsored), bundle (Write Contract sent as a bundle to block builders), bundle-and-public (sent as a bundle and to the public mempool), skipped-in-flight (Write Contract with Send as Bundle sent nothing because this workflow's earlier bundle could still land, or an earlier run's public copy is not mined yet: KeeperHub checks it every few minutes and stops waiting after a day) or waiting (Write Contract with Send as Bundle sent nothing because its Not before time is still too far ahead, Max Fee held back the targets ahead, or KeeperHub had paused bundle sends, with paused true, or could not check whether they are on, with switchUnread true). Through a Safe, the route of the transaction your wallet sent to the Safe. Absent when nothing was sent (except skipped-in-flight and waiting), or when only the private relay was tried and it never confirmed taking the transaction; more values may be added.",
     },
     {
       field: "included",
       description:
-        "True when the transaction was seen in a block (one confirmation, not final); it may have reverted, so check error too. False when it was sent but is not in a block, and on a skipped-in-flight or waiting bundle step. Absent when route is absent.",
+        "True when the transaction was seen in a block (one confirmation, not final); it may have reverted, so check error too. False when it was sent but is not in a block, and on a skipped-in-flight or waiting bundle step (a paused one included). Absent when route is absent.",
     },
   ];
 }
@@ -386,7 +387,7 @@ export function bundleOutputFields(): OutputField[] {
     {
       field: "fallbackSent",
       description:
-        'Bundle with If not included set to "public" only: true when the last target\'s transaction was sent publicly (taken or unclear), false when it was not. A public copy that is mined and reverts is paid for.',
+        'Bundle with If not included set to "public" only: true when the first target\'s transaction was sent publicly (taken or unclear), false when it was not. A public copy that is mined and reverts is paid for.',
     },
     {
       field: "fallbackNotSentReason",
@@ -421,6 +422,16 @@ export function bundleOutputFields(): OutputField[] {
       field: "inFlightHash",
       description:
         'Bundle or Bundle and public only (route "skipped-in-flight"): the hash of the earlier run\'s public copy this step waited behind, not mined yet. KeeperHub checks it every few minutes and stops waiting after a day.',
+    },
+    {
+      field: "paused",
+      description:
+        'Bundle or Bundle and public only: true when KeeperHub had paused bundle sends, so the step sent no transaction and paid no gas. Then route is "waiting", included is false, and the run ends Skipped (skipReason bundle-paused). Absent otherwise.',
+    },
+    {
+      field: "switchUnread",
+      description:
+        'Bundle or Bundle and public only: true when KeeperHub could not check whether bundle sends are on, so the step sent no transaction and paid no gas. Then route is "waiting", included is false, and the run ends Skipped (skipReason bundle-switch-unread), billed like any run. Absent otherwise.',
     },
     {
       field: "notBefore",

@@ -5,8 +5,10 @@ import { walletLocks } from "@/lib/db/schema-extensions";
 import { classifyExecutionError } from "@/lib/errors/classify";
 import type { ErrorCode } from "@/lib/errors/error-codes";
 import { recordExecutionErrorFinalized } from "@/lib/errors/finalize-error";
+import { logWarn } from "@/lib/logging";
 import { completedStepSince } from "@/lib/reaper/completed-step-since";
 import { staleExecutionThresholdMinutes } from "@/lib/reaper/stale-threshold";
+import { clearLapsedWaiters } from "@/lib/web3/wallet-lock-queue";
 
 // Pending rows that have produced no step logs are unambiguously stuck:
 // the executor inserted but the runtime never started. A few minutes is
@@ -160,6 +162,15 @@ export async function reapStaleExecutions(
           lt(walletLocks.expiresAt, sql`NOW()`)
         )
       );
+  }
+
+  // Wallet queue rows of waiters that died; a failure here never stops the reaping.
+  try {
+    await clearLapsedWaiters();
+  } catch (error) {
+    logWarn("[Reaper] Lapsed wallet waiter rows not cleared", {
+      error: error instanceof Error ? error.name : "unknown",
+    });
   }
 
   return reapedIds;

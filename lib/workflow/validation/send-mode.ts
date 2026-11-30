@@ -5,7 +5,7 @@ import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
 import { builderLabels } from "@/lib/rpc/rpc-config";
 import { minBlockGapSeconds } from "@/lib/web3/beacon-slots";
 import { bundleLoopRefusal } from "@/lib/web3/bundles/loop-rule";
-import { isBundleSendEnabledForOrg } from "@/lib/web3/bundles/rollout";
+import { bundlesOfferedToOrg } from "@/lib/web3/bundles/rollout";
 import {
   BUNDLE_SETTING_KEYS,
   BUNDLE_SETTING_LABELS,
@@ -568,7 +568,7 @@ export async function validateSendModeForSave(
   const ctx: BundleContext = {
     enabled:
       options.organizationId !== undefined &&
-      isBundleSendEnabledForOrg(options.organizationId),
+      bundlesOfferedToOrg(options.organizationId),
     direct: options.direct === true,
     copy: options.copy === true,
   };

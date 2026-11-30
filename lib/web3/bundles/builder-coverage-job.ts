@@ -31,6 +31,8 @@ import {
   type BuilderCoverageOutcome,
   claimBuilderCoverageRun,
   finishBuilderCoverageRun,
+  type StaleAlert,
+  takeStaleAlert,
 } from "@/lib/web3/bundles/builder-coverage-store";
 import { readCappedBody } from "@/lib/web3/capped-body";
 
@@ -305,6 +307,7 @@ function lowReasons(summary: CoverageSummary): string {
   return reasons.join("; ");
 }
 
+// Tags are block extraData, which any proposer or builder sets: quoted and labelled, hosts removed.
 function lowCoverageDetail(summary: CoverageSummary): string {
   const top = summary.topUnattributed
     .slice(0, 5)
@@ -313,7 +316,30 @@ function lowCoverageDetail(summary: CoverageSummary): string {
   const tagOnly = Object.entries(summary.tagOnly)
     .map(([builder, count]) => `${builder} ${count}`)
     .join(", ");
-  return `top unattributed: ${top || "none"}; tag-only: ${tagOnly || "none"}`;
+  return `top unattributed (untrusted extraData text): ${top || "none"}; tag-only (a tag anyone can copy): ${tagOnly || "none"}`;
+}
+
+/** The stale-shares alert: the newest good measurement, or none since the first run, is over 2 days old. */
+export function reportStaleMeasurement(
+  chain: Pick<CoverageChain, "chainId" | "name">,
+  alert: StaleAlert
+): void {
+  const { measuredAt, firstRunAt } = alert;
+  const [title, detail] = measuredAt
+    ? [
+        `Block shares on ${chain.name} are over 2 days old`,
+        `the newest good block-share measurement is from ${measuredAt.toISOString()}, over 2 days ago`,
+      ]
+    : [
+        `Block shares on ${chain.name} were never measured`,
+        `no good block-share measurement since the first run at ${firstRunAt.toISOString()}, over 2 days ago`,
+      ];
+  logSystemError(
+    ErrorCategory.NETWORK_RPC,
+    `[BuilderCoverage] ${title}`,
+    new Error(`${chain.name}: ${detail}`),
+    { chain_id: String(chain.chainId) }
+  );
 }
 
 /** Sends the alert for each state change this run made; at most one of each. */
@@ -387,6 +413,12 @@ export async function runBuilderCoverage(
       new Date(now())
     );
     reportTransition(chain, outcome, transition);
+    if (outcome.status === "failed") {
+      const stale = await takeStaleAlert(chain.chainId, new Date(now()));
+      if (stale) {
+        reportStaleMeasurement(chain, stale);
+      }
+    }
     results.push({ chainId: chain.chainId, status: outcome.status });
   }
   return results;

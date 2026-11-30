@@ -41,6 +41,16 @@ function logPublicCopy(message: string, error: unknown, chainId: number): void {
 
 const LOST_RACE_CHECK_MS = 5000;
 
+// The signed max fee per gas, for the copy's record; none when the bytes do not parse.
+function signedMaxFee(signedHex: string): { maxFee?: string } {
+  try {
+    const fee = ethers.Transaction.from(signedHex).maxFeePerGas;
+    return fee === null ? {} : { maxFee: fee.toString() };
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Whether the call reverts on the state after `mined`'s block, with the signed gas limit: someone made it first.
  * A copy that used all its gas, or a re-check out of gas, ran out of gas instead.
@@ -110,15 +120,19 @@ export async function stillNeeded(
   }
 }
 
-/** The signed fee cap against the exact base fee of the block after latest. */
+/** The signed fee cap against the exact base fee of the block after latest; a read still out at `deadline` is unreadable. */
 export async function feeCoversNextBlock(
   input: BundleSendInput,
-  signedHex: string
+  signedHex: string,
+  deadline: number
 ): Promise<"covers" | "below" | "unreadable"> {
   const maxFee = ethers.Transaction.from(signedHex).maxFeePerGas;
   try {
-    const latest = await input.rpcManager.executeWithFailover((provider) =>
-      provider.getBlock("latest")
+    const latest = await beforeDeadline(
+      input.rpcManager.executeWithFailover((provider) =>
+        provider.getBlock("latest")
+      ),
+      deadline
     );
     const baseFee = latest?.baseFeePerGas;
     if (
@@ -263,7 +277,13 @@ export async function sendPublicCopy(
     marked = await getNonceManager().markPublicCopy(
       input.session,
       recorded.nonce,
-      { hash, kind, via: sentVia(input.rpcManager) }
+      {
+        hash,
+        kind,
+        via: sentVia(input.rpcManager),
+        block: head.number,
+        ...signedMaxFee(signedHex),
+      }
     );
   } catch (error) {
     logPublicCopy("Could not record a public copy", error, input.chainId);
@@ -283,6 +303,7 @@ export async function sendPublicCopy(
       deadline
     );
     sent.accepted = true;
+    await markAccepted(input, recorded);
   } catch (error) {
     const adapted = adaptPublicSendError(error);
     if (adapted !== "out") {
@@ -299,6 +320,21 @@ export async function sendPublicCopy(
   }
   recorded.publicHash = hash;
   return { kind: "out" };
+}
+
+/** Store the clear yes on the row; a failed write only logs (a user-RPC copy may then expire unseen). */
+async function markAccepted(
+  input: BundleSendInput,
+  recorded: Recorded
+): Promise<void> {
+  try {
+    await getNonceManager().markPublicCopyAccepted(
+      input.session,
+      recorded.nonce
+    );
+  } catch (error) {
+    logPublicCopy("Could not mark a public copy sent", error, input.chainId);
+  }
 }
 
 // How much of an unclear send's error message the warning keeps.

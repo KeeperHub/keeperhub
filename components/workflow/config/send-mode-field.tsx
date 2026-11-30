@@ -29,6 +29,7 @@ import {
   isLegacyPrivateRelayConfig,
   isSendMode,
   SEND_MODE,
+  type SendMode,
   sendModeOption,
   unsupportedSendMode,
 } from "@/lib/web3/send-mode";
@@ -54,7 +55,16 @@ import {
   untouchedSinceSwitch,
 } from "@/lib/workflow/editor/send-mode-editor";
 import {
+  BUNDLE_SKIP_IF_RUNNING_NOTICE,
+  otherBundleStep,
+  SKIP_IF_RUNNING_KEY,
+  type SkipIfRunningChange,
+  skipIfRunningForBundle,
+  skipIfRunningUndone,
+} from "@/lib/workflow/editor/bundle-skip-if-running";
+import {
   currentWorkflowIdAtom,
+  nodesAtom,
   selectedNodeAtom,
   updateNodeDataAtom,
 } from "@/lib/workflow/store";
@@ -376,6 +386,94 @@ function useLegacyNotice(
   };
 }
 
+// The Block trigger switch a bundle pick turned on, shown on the step that picked it.
+// Dismiss only hides the notice; the slot stays so leaving Bundle still puts the switch back.
+// A step leaving while another still sends bundles hands the slot to it, hidden.
+const skipIfRunningNoticeAtom = atom<
+  | (SkipIfRunningChange & { nodeId: string | null; dismissed?: boolean })
+  | null
+>(null);
+
+/**
+ * Turns Skip if running on when a bundle mode is picked on a Block-triggered workflow,
+ * with Undo and Dismiss; leaving the bundle modes puts the switch back unless
+ * another step still sends bundles.
+ */
+function useBundleSkipIfRunning(mode: SendMode, focusId: string) {
+  const nodes = useAtomValue(nodesAtom);
+  const nodeId = useAtomValue(selectedNodeAtom);
+  const updateNodeData = useSetAtom(updateNodeDataAtom);
+  const [slot, setSlot] = useAtom(skipIfRunningNoticeAtom);
+  const triggerConfig = (id: string): Record<string, unknown> =>
+    nodes.find((node) => node.id === id)?.data.config ?? {};
+  // This step's pick is still in effect: the switch still holds what was written.
+  const live =
+    slot !== null &&
+    slot.nodeId === nodeId &&
+    triggerConfig(slot.triggerId)[SKIP_IF_RUNNING_KEY] === "true";
+  const putBack = (): void => {
+    if (live && slot) {
+      updateNodeData({
+        id: slot.triggerId,
+        data: {
+          config: skipIfRunningUndone(
+            triggerConfig(slot.triggerId),
+            slot.before
+          ),
+        },
+      });
+    }
+    setSlot(null);
+  };
+
+  // Leaving the bundle modes by any route (a pick, Undo, Sponsor gas) undoes the switch.
+  const last = useRef({ mode, nodeId });
+  useEffect(() => {
+    const left =
+      last.current.nodeId === nodeId &&
+      isBundleMode(last.current.mode) &&
+      !isBundleMode(mode);
+    last.current = { mode, nodeId };
+    if (!(left && slot?.nodeId === nodeId)) {
+      return;
+    }
+    const other = otherBundleStep(nodes, nodeId);
+    if (other) {
+      setSlot({ ...slot, nodeId: other, dismissed: true });
+    } else {
+      putBack();
+    }
+  });
+
+  return {
+    shown: live && !slot?.dismissed && isBundleMode(mode),
+    picked(next: SendMode): void {
+      const change = skipIfRunningForBundle(nodes, mode, next);
+      if (!change) {
+        return;
+      }
+      updateNodeData({
+        id: change.triggerId,
+        data: {
+          config: {
+            ...triggerConfig(change.triggerId),
+            [SKIP_IF_RUNNING_KEY]: "true",
+          },
+        },
+      });
+      setSlot({ ...change, nodeId });
+    },
+    undo(): void {
+      putBack();
+      focusLater(focusId);
+    },
+    dismiss(): void {
+      setSlot(slot && { ...slot, dismissed: true });
+      focusLater(focusId);
+    },
+  };
+}
+
 type SendModeFieldProps = {
   field: ActionConfigFieldBase;
   config: Record<string, unknown>;
@@ -427,10 +525,13 @@ export function SendModeField({
     !warning &&
     !chains.failed;
 
+  const skipIfRunning = useBundleSkipIfRunning(mode, field.key);
+
   const onChange = (value: string): void => {
     if (isSendMode(value) && pickChanges(config, value)) {
       setAnnouncement("");
       apply(pickSendMode(config, value));
+      skipIfRunning.picked(value);
     }
   };
   const chooseNormal = (): void => {
@@ -543,6 +644,22 @@ export function SendModeField({
             action={disabled ? undefined : { label: "Undo", onClick: undo }}
             testId="send-mode-notice"
             text={notice.text}
+          />
+        )}
+        {skipIfRunning.shown && (
+          <EditorChangeNotice
+            action={
+              disabled
+                ? undefined
+                : {
+                    label: "Undo",
+                    onClick: skipIfRunning.undo,
+                    srSuffix: "turning on Skip if the previous run is still running",
+                  }
+            }
+            onClose={skipIfRunning.dismiss}
+            testId="bundle-skip-if-running-notice"
+            text={BUNDLE_SKIP_IF_RUNNING_NOTICE}
           />
         )}
         {legacyNotice.show && (

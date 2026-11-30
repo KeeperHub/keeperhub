@@ -10,9 +10,9 @@ import {
 } from "@/lib/middleware/auth-helpers";
 import { isPythPriceTriggerEnabled } from "@/lib/pyth/feature-flag";
 import { isRolloutActive } from "@/lib/rollout";
-import { isBundleSendEnabledForOrg } from "@/lib/web3/bundles/rollout";
+import { bundlesOfferedToOrg } from "@/lib/web3/bundles/rollout";
 
-/** Whether the calling org may send bundles (BUNDLE_SEND_ROLLOUT); never the setting itself. */
+/** Whether the calling org is offered bundles (rollout and searcher key); never the settings. */
 async function bundleSendEnabled(
   request: Request,
   organizationId?: string
@@ -30,7 +30,7 @@ async function bundleSendEnabled(
       return false;
     }
   }
-  return orgId !== undefined && isBundleSendEnabledForOrg(orgId);
+  return orgId !== undefined && bundlesOfferedToOrg(orgId);
 }
 
 // Returns the feature snapshot for the calling org so the UI can render

@@ -10,6 +10,10 @@ import {
 } from "@/lib/execute/native-balance";
 import type { ValueLease } from "@/lib/execute/value-ledger";
 import { ErrorCategory, logInfo, logSystemError, logWarn } from "@/lib/logging";
+import {
+  type BuilderAnswerLabel,
+  recordBuilderAnswer,
+} from "@/lib/metrics/bundle-metrics";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { getErrorMessage } from "@/lib/utils";
 import { minBlockGapSeconds } from "@/lib/web3/beacon-slots";
@@ -42,6 +46,7 @@ import {
   LONGEST_BUNDLE_HOLD_MS,
   MAX_BUNDLE_WINDOW_MS,
   type MinedHash,
+  minedOf,
   type ReceiptView,
 } from "./bundle-history";
 import { type BuilderAnswer, sendBundle } from "./client";
@@ -49,12 +54,14 @@ import {
   beforeDeadline,
   DeadlinePassedError,
   type InclusionReads,
-  type InclusionResult,
-  pollMsOf,
+  type SettledInclusion,
   sleepFor,
   slotMsOf,
+  type WatchState,
   watchInclusion,
+  watchPollMsOf,
 } from "./inclusion";
+import { reportPaidRevert } from "./paid-revert";
 import {
   maxFeeForTips,
   type PlannedTarget,
@@ -132,8 +139,9 @@ export type BundleSendOutcome =
       mined: MinedHash;
       gasLimit: bigint;
       report: BundleReport;
-      // A public copy was mined and reverted (the wallet paid); lostRace: the call now reverts at that block.
-      paidRevert?: { lostRace: boolean };
+      // Mined and reverted, so the wallet paid. publicCopy: the mined hash is the public copy's; lostRace
+      // (public copy only): the call now reverts at that block.
+      paidRevert?: { publicCopy: boolean; lostRace: boolean };
     }
   // A public copy is out and not mined by the window's end: the run is unconfirmed.
   | { kind: "public-pending"; hash: string; report: BundleReport }
@@ -141,7 +149,8 @@ export type BundleSendOutcome =
   | { kind: "fallback-refused"; report: BundleReport }
   // Only "not-checked" leaves the row pending: the bundle may still land.
   | { kind: "not-included"; reason: NotIncludedReason; report: BundleReport }
-  | { kind: "no-builder-accepted"; report: BundleReport }
+  // rateLimited: at least one builder throttled the request, and none of the others took the bundle.
+  | { kind: "no-builder-accepted"; report: BundleReport; rateLimited?: true }
   // Another transaction took the nonce while the bundle waited.
   | { kind: "used-elsewhere"; report: BundleReport }
   // Not before is still too far ahead: nothing was signed or sent.
@@ -158,6 +167,9 @@ export type BundleSendInput = {
   session: NonceSession;
   signer: ethers.Signer;
   rpcManager: RpcProviderManager;
+  // The platform's endpoints when rpcManager is the user's own RPC: the verdicts that change what the
+  // step's value reservation counts (landed, used elsewhere) are read there, never on the user's RPC alone.
+  verdictRpc?: RpcProviderManager;
   chainId: number;
   // The block that triggered the run: targets start after the RPC reaches it.
   triggerBlock?: TriggerBlock;
@@ -170,7 +182,7 @@ export type BundleSendInput = {
   sendAhead?: SendAhead;
   // Default Bundle; Bundle and public also sends the first target's transaction publicly.
   sendMode?: BundleSendMode;
-  // Bundle only: "public" sends the last target's transaction publicly on a real not-picked.
+  // Bundle only: "public" sends the first target's transaction (lowest tip) publicly on a real not-picked.
   fallback?: BundleFallback;
   builders: readonly BuilderEndpoint[];
   // Picked names this network has no builder for, reported as refused.
@@ -213,11 +225,13 @@ export class BundleRecordError extends Error {
   override readonly name = "BundleRecordError" as const;
 }
 
-// Pre-send work under the lock passed its budget: nothing was signed or sent.
+/** Pre-send work under the lock passed its budget: nothing was signed or sent. */
+export const TOO_SLOW_ERROR =
+  "Preparing the bundle took too long (the RPC or the signer was slow), so nothing was sent. Run it again.";
+
 const TOO_SLOW: Extract<BundleSendOutcome, { kind: "refused" }> = {
   kind: "refused",
-  error:
-    "Preparing the bundle took too long (the RPC or the signer was slow), so nothing was sent. Run it again.",
+  error: TOO_SLOW_ERROR,
   errorClass: ExecutionErrorType.EXTERNAL,
   report: {},
 };
@@ -945,7 +959,7 @@ async function waitPastTargets(
   lastTarget: number,
   windowEnd: number
 ): Promise<void> {
-  const pollMs = pollMsOf(input);
+  const pollMs = watchPollMsOf(input);
   while (Date.now() < windowEnd) {
     try {
       const latest = await beforeDeadline(
@@ -979,11 +993,11 @@ function maxFeeRefusal(
     // At the highest Max Fee a user may set, raising it is not possible.
     const advice =
       maxFee >= MAX_FEE_WEI
-        ? "Run it again later."
+        ? "Run it again when the base fee is lower; scheduled runs try again on their own."
         : "Raise the max fee or leave it empty.";
     return `Max fee ${groupedGwei(maxFee)} gwei is below ${reach}, so nothing was sent. ${advice}`;
   }
-  return `The fee cap of ${groupedGwei(maxFee)} gwei, the most a bundle step signs, is below ${reach}, so nothing was sent. Run it again later.`;
+  return `The fee cap of ${groupedGwei(maxFee)} gwei, the most a bundle step signs, is below ${reach}, so nothing was sent. Run it again when the base fee is lower; scheduled runs try again on their own.`;
 }
 
 // Gwei with thousands separators ("10,000", "1,234.5").
@@ -1014,6 +1028,14 @@ export type Recorded = {
   // Set once a public copy went out (accepted or unclear): the watch then runs to the window end.
   publicHash?: string;
 };
+
+/** The answer as counted: a throttled or unsent request apart from the rest. */
+export function builderAnswerLabel(answer: BuilderAnswer): BuilderAnswerLabel {
+  if (answer.notSent) {
+    return "not_sent";
+  }
+  return answer.rateLimited ? "rate_limited" : answer.delivery;
+}
 
 function isPublicMode(input: BundleSendInput): boolean {
   return input.sendMode === SEND_MODE.BUNDLE_AND_PUBLIC;
@@ -1056,17 +1078,26 @@ async function afterRecord(
     );
   }
   for (const answer of answers ?? []) {
+    const label = builderAnswerLabel(answer);
     logInfo("[Bundle] Builder answered", {
       builder: answer.builder,
       delivery: answer.delivery,
+      answer: label,
       chain_id: String(input.chainId),
     });
+    recordBuilderAnswer(input.chainId, answer.builder, label);
   }
   report.builders = aggregateBuilders(answers ?? [], input.unknownBuilders);
+  // Builders throttle before taking a request, so a rate-limited builder most likely does not hold the
+  // bundle: with every other answer a refusal, treat it as held by nobody (a late landing is still swept).
   const noneAccepted =
     answers !== undefined &&
     answers.length > 0 &&
-    answers.every((answer) => answer.delivery === "refused");
+    answers.every(
+      (answer) => answer.delivery === "refused" || answer.rateLimited === true
+    );
+  const throttled =
+    noneAccepted && (answers ?? []).some((answer) => answer.rateLimited);
 
   if (isPublicMode(input)) {
     // The first target's transaction, once its block is next; its result decides even with no builder.
@@ -1096,44 +1127,105 @@ async function afterRecord(
       report.fallbackNotSentReason = "no-builder-accepted";
     }
     await dropNonce(input, nonce, "no-builder-accepted");
-    return { kind: "no-builder-accepted", report };
+    return {
+      kind: "no-builder-accepted",
+      report,
+      ...(throttled && { rateLimited: true as const }),
+    };
   }
   return await watchAndSettle(input, recorded);
+}
+
+function watchOptions(input: BundleSendInput, recorded: Recorded) {
+  return {
+    nonce: recorded.nonce,
+    hashes: recorded.hashes,
+    lastTarget: recorded.lastTarget,
+    pollMs: watchPollMsOf(input),
+    windowEnd: recorded.windowEnd,
+    publicOut: recorded.publicHash !== undefined,
+  };
 }
 
 async function watchAndSettle(
   input: BundleSendInput,
   recorded: Recorded
 ): Promise<BundleSendOutcome> {
-  const watched = await watchInclusion(
-    {
-      nonce: recorded.nonce,
-      hashes: recorded.hashes,
-      lastTarget: recorded.lastTarget,
-      pollMs: pollMsOf(input),
-      windowEnd: recorded.windowEnd,
-      publicOut: recorded.publicHash !== undefined,
-    },
-    inclusionReads(input)
+  const reads = inclusionReads(input);
+  if (fallbackOn(input) && recorded.publicHash === undefined) {
+    // The fallback's check starts on the first miss; the watch goes on from `state` to confirm it.
+    const state: WatchState = {};
+    const first = await watchInclusion(
+      { ...watchOptions(input, recorded), stopAtFirstMiss: true },
+      reads,
+      undefined,
+      state
+    );
+    return first.kind === "miss-pending"
+      ? await missWithFallback(input, recorded, state)
+      : await settleWatch(input, first, recorded);
+  }
+  return await settleWatch(
+    input,
+    await watchInclusion(watchOptions(input, recorded), reads),
+    recorded
   );
-  return await settleWatch(input, watched, recorded);
+}
+
+/**
+ * A fallback not sent after a first miss: the nonce is dropped only once the watch confirms the miss. Undecided (here or
+ * in the used-elsewhere recheck) keeps the nonce and the reason; included or used elsewhere carry no fallback fields.
+ */
+async function confirmMiss(
+  input: BundleSendInput,
+  recorded: Recorded,
+  state: WatchState,
+  why: FallbackNotSentReason,
+  drop: () => Promise<BundleSendOutcome>
+): Promise<BundleSendOutcome> {
+  const watched = await watchInclusion(
+    watchOptions(input, recorded),
+    inclusionReads(input),
+    undefined,
+    state
+  );
+  if (watched.kind === "not-included" || watched.kind === "undecided") {
+    notSent(recorded.report, why);
+    return watched.kind === "not-included"
+      ? await drop()
+      : undecidedOutcome(recorded);
+  }
+  const settled = await settleWatch(input, watched, recorded);
+  if (settled.kind === "not-included") {
+    // Used elsewhere without proof: undecided, so the check's reason stays.
+    notSent(recorded.report, why);
+  }
+  return settled;
+}
+
+function notSent(report: BundleReport, why: FallbackNotSentReason): void {
+  report.fallbackSent = false;
+  report.fallbackNotSentReason = why;
 }
 
 async function settleWatch(
   input: BundleSendInput,
-  watched: InclusionResult,
+  watched: SettledInclusion,
   recorded: Recorded
 ): Promise<BundleSendOutcome> {
   const { nonce, report } = recorded;
   switch (watched.kind) {
     case "included": {
       try {
-        // Only a receipt-backed hash confirms the nonce.
-        await getNonceManager().confirmNonce(
-          input.session,
-          nonce,
-          watched.mined.hash
-        );
+        // Only a receipt-backed hash confirms the nonce; seen only on the user's RPC, the row stays
+        // pending and the next session or the sweep confirms it from the platform's endpoints.
+        if (await verdictSees(input, watched.mined.hash, recorded.windowEnd)) {
+          await getNonceManager().confirmNonce(
+            input.session,
+            nonce,
+            watched.mined.hash
+          );
+        }
       } catch (error) {
         // The next session's reconcile confirms it from the row's hashes.
         logAfterSend(
@@ -1142,25 +1234,18 @@ async function settleWatch(
           input.chainId
         );
       }
-      // A builder never includes a revert: a mined revert is the public copy, paid for.
-      const paid =
-        recorded.publicHash !== undefined && !watched.mined.succeeded;
       return {
         kind: "included",
         mined: watched.mined,
         gasLimit: recorded.gasLimit,
         report,
-        ...(paid && {
-          paidRevert: {
-            lostRace: await lostRace(input, watched.mined, recorded.gasLimit),
-          },
+        ...(!watched.mined.succeeded && {
+          paidRevert: await paidRevertOf(input, watched.mined, recorded),
         }),
       };
     }
     case "not-included": {
-      if (fallbackOn(input)) {
-        return await missWithFallback(input, recorded);
-      }
+      // With the fallback on, a miss comes through missWithFallback (the watch stops at its first read).
       // The window end on purpose: a miss decided in the last poll skips the re-check (not-picked).
       const reason = await missReason(input, recorded);
       await dropNonce(input, nonce, reason);
@@ -1178,6 +1263,94 @@ async function settleWatch(
   }
 }
 
+/**
+ * Any mined revert cost the wallet gas. Its hash is the public copy's, or a builder included a bundle
+ * transaction although it reverts (or the signed transaction was mined outside the bundle): that one is
+ * logged with the block's miner and extraData and counted, so the operator can find the builder.
+ */
+async function paidRevertOf(
+  input: BundleSendInput,
+  mined: MinedHash,
+  recorded: Recorded
+): Promise<{ publicCopy: boolean; lostRace: boolean }> {
+  if (
+    recorded.publicHash !== undefined &&
+    mined.hash.toLowerCase() === recorded.publicHash.toLowerCase()
+  ) {
+    return {
+      publicCopy: true,
+      lostRace: await lostRace(input, mined, recorded.gasLimit),
+    };
+  }
+  const platform = await platformRevert(input, mined);
+  const blockRpc = platform
+    ? (input.verdictRpc ?? input.rpcManager)
+    : input.rpcManager;
+  await reportPaidRevert(
+    input.chainId,
+    platform ?? mined,
+    (block) =>
+      blockRpc.executeWithFailover((provider) => provider.getBlock(block)),
+    platform ? "platform" : "user-rpc"
+  );
+  return { publicCopy: false, lostRace: false };
+}
+
+/**
+ * The revert as the platform's endpoints read it: the given one without a separate verdict RPC, else that RPC's
+ * own reverted receipt of the hash; undefined when it does not show one (the user's RPC alone said so).
+ */
+async function platformRevert(
+  input: BundleSendInput,
+  mined: MinedHash
+): Promise<MinedHash | undefined> {
+  const { verdictRpc } = input;
+  if (!verdictRpc) {
+    return mined;
+  }
+  try {
+    const receipt = receiptView(
+      await beforeDeadline(
+        verdictRpc.executeWithFailover((provider) =>
+          provider.getTransactionReceipt(mined.hash)
+        ),
+        Date.now() + VERDICT_RECEIPT_MS
+      )
+    );
+    return receipt && receipt.status === 0
+      ? minedOf(mined.hash, receipt)
+      : undefined;
+  } catch {
+    return;
+  }
+}
+
+// How long a landing seen on the user's RPC waits for the platform's receipt before the row is left pending.
+const VERDICT_RECEIPT_MS = 5000;
+
+/** Whether the verdict endpoints have this hash's receipt; true without a separate verdict RPC. */
+async function verdictSees(
+  input: BundleSendInput,
+  hash: string,
+  windowEnd: number
+): Promise<boolean> {
+  const { verdictRpc } = input;
+  if (!verdictRpc) {
+    return true;
+  }
+  try {
+    const receipt = await beforeDeadline(
+      verdictRpc.executeWithFailover((provider) =>
+        provider.getTransactionReceipt(hash)
+      ),
+      Math.min(Date.now() + VERDICT_RECEIPT_MS, windowEnd)
+    );
+    return receipt !== null;
+  } catch {
+    return false;
+  }
+}
+
 /** Used elsewhere only on proof; undecided with a public copy out stays pending on it. */
 async function settleUsedElsewhere(
   input: BundleSendInput,
@@ -1190,12 +1363,13 @@ async function settleUsedElsewhere(
 }
 
 /**
- * Bundle with "Send publicly if still needed", once the chain passed the targets: one send check at the next
- * block decides the miss; the last target's transaction goes out only on a pass, with two slots left and its fee cap covering the next base fee.
+ * "Send publicly if still needed" on a first miss: one send check, then the lowest-tip copy goes out on a pass with two
+ * slots left; a copy not sent drops the nonce only once confirmMiss confirms the miss.
  */
 async function missWithFallback(
   input: BundleSendInput,
-  recorded: Recorded
+  recorded: Recorded,
+  state: WatchState
 ): Promise<BundleSendOutcome> {
   const { nonce, report } = recorded;
   let check: StillNeeded = "unchecked";
@@ -1212,22 +1386,21 @@ async function missWithFallback(
   }
   const endNotSent = async (
     why: FallbackNotSentReason
-  ): Promise<BundleSendOutcome> => {
-    report.fallbackSent = false;
-    report.fallbackNotSentReason = why;
-    // Unchecked: never "would still have worked"; the dropped row is still watched for a late landing.
-    if (why === "check-failed") {
-      await dropNonce(input, nonce);
-      return { kind: "not-included", reason: "not-checked", report };
-    }
-    // A gas limit above the block's could never be mined: no longer needed as signed.
-    const reason =
-      check === "no-longer-needed" || check === "gas-limit-too-high"
-        ? "no-longer-needed"
-        : "not-picked";
-    await dropNonce(input, nonce, reason);
-    return { kind: "not-included", reason, report };
-  };
+  ): Promise<BundleSendOutcome> =>
+    await confirmMiss(input, recorded, state, why, async () => {
+      // Unchecked: never "would still have worked"; the dropped row is still watched for a late landing.
+      if (why === "check-failed") {
+        await dropNonce(input, nonce);
+        return { kind: "not-included", reason: "not-checked", report };
+      }
+      // A gas limit above the block's could never be mined: no longer needed as signed.
+      const reason =
+        check === "no-longer-needed" || check === "gas-limit-too-high"
+          ? "no-longer-needed"
+          : "not-picked";
+      await dropNonce(input, nonce, reason);
+      return { kind: "not-included", reason, report };
+    });
   if (check === "gas-limit-too-high") {
     return await endNotSent("gas-limit-too-high");
   }
@@ -1239,14 +1412,21 @@ async function missWithFallback(
   if (recorded.windowEnd - Date.now() < 2 * slotMsOf(input)) {
     return await endNotSent("window-ending");
   }
-  const last = recorded.signed.length - 1;
-  const fee = await feeCoversNextBlock(input, recorded.signed[last]);
+  // The first target's transaction, the lowest tip: one fee cap signs every target, so the tip alone differs.
+  const first = 0;
+  // Under the lock: an unanswered read must leave the send its last slot, never hold past the window.
+  const fee = await feeCoversNextBlock(
+    input,
+    recorded.signed[first],
+    recorded.windowEnd - 2 * slotMsOf(input)
+  );
   if (fee !== "covers") {
     return await endNotSent(
       fee === "below" ? "max-fee-below-base-fee" : "check-failed"
     );
   }
-  const copy = await sendPublicCopy(input, recorded, "fallback", last, {
+  // Safe before the miss is confirmed: every target is signed at this one nonce, so a landed bundle leaves the copy none.
+  const copy = await sendPublicCopy(input, recorded, "fallback", first, {
     checked: true,
   });
   switch (copy.kind) {
@@ -1254,14 +1434,18 @@ async function missWithFallback(
       report.fallbackSent = true;
       return await watchAndSettle(input, recorded);
     case "refused":
-      report.fallbackSent = false;
-      report.fallbackNotSentReason = "refused";
-      await dropNonce(input, nonce, "fallback-refused");
-      return { kind: "fallback-refused", report };
-    case "nonce-used":
-      report.fallbackSent = false;
-      report.fallbackNotSentReason = "nonce-used";
-      return await settleUsedElsewhere(input, recorded);
+      return await confirmMiss(input, recorded, state, "refused", async () => {
+        await dropNonce(input, nonce, "fallback-refused");
+        return { kind: "fallback-refused", report };
+      });
+    case "nonce-used": {
+      // Ours used it after all: Success with no fallback fields.
+      const settled = await settleUsedElsewhere(input, recorded);
+      if (settled.kind !== "included") {
+        notSent(report, "nonce-used");
+      }
+      return settled;
+    }
     default:
       return await endNotSent(copy.reason);
   }
@@ -1271,9 +1455,10 @@ type RecheckReads = BlockReads & {
   receipt: (hash: string) => Promise<ReceiptView>;
 };
 
-/** The fallback endpoint when there is one, else the primary with failover. */
+/** The verdict endpoints' fallback when there is one, else their primary with failover. */
 function recheckReads(input: BundleSendInput): RecheckReads {
-  const fallback = input.rpcManager.getFallbackProvider();
+  const rpcManager = input.verdictRpc ?? input.rpcManager;
+  const fallback = rpcManager.getFallbackProvider();
   if (fallback) {
     return {
       receipt: async (hash) =>
@@ -1282,9 +1467,13 @@ function recheckReads(input: BundleSendInput): RecheckReads {
       block: (block) => fallback.getBlock(block, true),
     };
   }
-  const { rpcManager } = input;
   return {
-    receipt: inclusionReads(input).receipt,
+    receipt: async (hash) =>
+      receiptView(
+        await rpcManager.executeWithFailover((provider) =>
+          provider.getTransactionReceipt(hash)
+        )
+      ),
     head: () =>
       rpcManager.executeWithFailover((provider) => provider.getBlockNumber()),
     block: (block) =>

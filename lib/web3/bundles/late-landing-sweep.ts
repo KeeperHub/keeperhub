@@ -10,7 +10,7 @@ import {
   lt,
   ne,
   not,
-  type SQL,
+  or,
   sql,
 } from "drizzle-orm";
 import type { ethers } from "ethers";
@@ -28,6 +28,7 @@ import { laggedMinedCount } from "@/lib/web3/nonce-use";
 import type { PublicCopyEnd } from "@/lib/workflow/executor/run-outcome-keys";
 import {
   confirmRow,
+  copyAnswer,
   findMinedHash,
   historyHashes,
   LATE_BUNDLE_CHECK_MS,
@@ -35,10 +36,13 @@ import {
   livePublicCopySql,
   MAX_BUNDLE_WINDOW_MS,
   ownerOf,
+  PUBLIC_COPY_MISSES_TO_DROP,
   provedReplaced,
   type ReceiptView,
   type RowKey,
   rowAsRead,
+  userCopyExpired,
+  writeCopyCheck,
 } from "./bundle-history";
 import {
   LATE_REVERT_ERROR,
@@ -105,7 +109,7 @@ export async function sweepLateBundles(
     runsChecked: 0,
   };
   const cutoff = new Date(now.getTime() - LATE_BUNDLE_CHECK_MS);
-  await settleConfirmedRuns(cutoff, deadline, readReceipt, summary);
+  await settleConfirmedRuns(now, cutoff, deadline, readReceipt, summary);
   await sweepPublicCopies(now, cutoff, deadline, {
     read,
     readReceipt,
@@ -140,13 +144,15 @@ export async function sweepLateBundles(
         gt(pendingTransactions.submittedAt, cutoff)
       )
     )
-    .orderBy(desc(pendingTransactions.submittedAt))
+    // Round robin: least recently swept first, so rows that never settle cannot starve the rest.
+    .orderBy(asc(sweptAtSql), desc(pendingTransactions.submittedAt))
     .limit(SWEEP_ROWS);
-
+  let reached = 0;
   for (const row of rows) {
     if (Date.now() >= deadline) {
       break;
     }
+    reached += 1;
     summary.examined += 1;
     try {
       // Nothing is mined at the nonce until the wallet's nonce passes it: one read, not one per hash.
@@ -176,7 +182,10 @@ export async function sweepLateBundles(
             row.bundleRuns,
             row.chainId,
             mined,
-            readReceipt
+            readReceipt,
+            async (block) =>
+              (await read(row.chainId, (provider) => provider.getBlock(block)))
+                .value
           );
         }
         continue;
@@ -202,11 +211,13 @@ export async function sweepLateBundles(
       });
     }
   }
+  await stampPass(rows, reached, now, "dropped");
   return summary;
 }
 
 /** Settle again each run that owns a recently confirmed bundle row it may still take. */
 async function settleConfirmedRuns(
+  now: Date,
   cutoff: Date,
   deadline: number,
   readReceipt: (chainId: number, hash: string) => Promise<ReceiptView>,
@@ -214,6 +225,9 @@ async function settleConfirmedRuns(
 ): Promise<void> {
   const rows = await db
     .select({
+      walletAddress: pendingTransactions.walletAddress,
+      chainId: pendingTransactions.chainId,
+      nonce: pendingTransactions.nonce,
       txHash: pendingTransactions.txHash,
       bundleRuns: pendingTransactions.bundleRuns,
     })
@@ -236,20 +250,21 @@ async function settleConfirmedRuns(
               WHERE earlier.ord < entry.ord AND earlier.run->'hashes' ? ${pendingTransactions.txHash}))`
       )
     )
-    .orderBy(desc(pendingTransactions.confirmedAt))
+    // Round robin, as the dropped rows: runs that stay not landed cannot starve the rest.
+    .orderBy(asc(sweptAtSql), desc(pendingTransactions.confirmedAt))
     .limit(SWEEP_ROWS);
-
-  const owners = new Set<string>();
+  const settled = new Set<string>();
+  let reached = 0;
   for (const row of rows) {
-    const owner = ownerOf(row.bundleRuns, row.txHash);
-    if (owner) {
-      owners.add(owner.executionId);
-    }
-  }
-  for (const executionId of owners) {
     if (Date.now() >= deadline) {
-      return;
+      break;
     }
+    reached += 1;
+    const executionId = ownerOf(row.bundleRuns, row.txHash)?.executionId;
+    if (!executionId || settled.has(executionId)) {
+      continue;
+    }
+    settled.add(executionId);
     summary.runsChecked += 1;
     try {
       await settleRun(executionId, readReceipt);
@@ -263,10 +278,11 @@ async function settleConfirmedRuns(
       );
     }
   }
+  await stampPass(rows, reached, now, "confirmed");
 }
 
-/** Sweeps in a row that find a public copy on no endpoint before its row is dropped. */
-export const PUBLIC_COPY_MISSES_TO_DROP = 3;
+// The sweep's tests read the limit here.
+export { PUBLIC_COPY_MISSES_TO_DROP } from "./bundle-history";
 
 // Sweeps in a row with no clear answer before one warning is logged; the stored count stops there.
 const PUBLIC_COPY_UNCLEAR_TO_WARN = 3;
@@ -326,13 +342,14 @@ async function sweepPublicCopies(
       asc(pendingTransactions.submittedAt)
     )
     .limit(SWEEP_ROWS);
+  let reached = 0;
   for (const row of rows) {
     if (Date.now() >= deadline) {
-      return;
+      break;
     }
+    reached += 1;
     reads.summary.examined += 1;
     try {
-      await markChecked(row, now);
       await checkPublicCopy(row, now, deadline, reads);
     } catch (error) {
       logWarn("[Bundle] Public copy check failed; retried next run", {
@@ -341,6 +358,7 @@ async function sweepPublicCopies(
       });
     }
   }
+  await stampPass(rows, reached, now, "pending");
 }
 
 async function checkPublicCopy(
@@ -360,8 +378,11 @@ async function checkPublicCopy(
     await settleUsedNonce(row, now, deadline, reads, minedNonce);
     return;
   }
-  // Sent through the user's own RPC: the platform's endpoints may never see it, and the sweep never reads the user's.
+  // Sent through the user's own RPC: only a session reading that RPC can count it missing; the platform can only see it out.
   if (copy.via === "user") {
+    if (userCopyExpired(copy, now.getTime())) {
+      await expireUserCopy(row, copy.hash, reads);
+    }
     return;
   }
   const verdict = await publicCopySeen(
@@ -395,6 +416,32 @@ async function checkPublicCopy(
 }
 
 /**
+ * An expired user-RPC copy (userCopyExpired): seen on the platform's endpoints it is kept (marked seen there);
+ * otherwise its row is dropped, so the wallet's next sends reuse the nonce, and its run settles.
+ */
+async function expireUserCopy(
+  row: PublicRow,
+  hash: string,
+  reads: PublicCopyReads
+): Promise<void> {
+  if (
+    (await publicCopySeen(await reads.manager(row.chainId), hash)) === "seen"
+  ) {
+    await writeCopyCheck(row, { accepted: true, platformSeen: true });
+    return;
+  }
+  if (!(await writeCopyCheck(row, { drop: true }))) {
+    return;
+  }
+  logInfo(
+    "[Bundle] Public copy sent through the user's RPC never seen out; nonce released",
+    { chain_id: String(row.chainId), tx_hash: row.txHash }
+  );
+  // A later landing re-settles it.
+  await settleCopyRun(row, "public-copy-dropped");
+}
+
+/**
  * The nonce is used: confirm the mined hash, or on proof mark the row replaced and settle its run Not landed.
  * A miss count never drops it.
  */
@@ -425,7 +472,13 @@ async function settleUsedNonce(
         row.bundleRuns,
         row.chainId,
         mined,
-        reads.readReceipt
+        reads.readReceipt,
+        async (block) =>
+          (
+            await reads.read(row.chainId, (provider) =>
+              provider.getBlock(block)
+            )
+          ).value
       );
     }
     return;
@@ -469,7 +522,7 @@ async function publicCopySeen(
       providers.map((provider) =>
         provider
           .getTransaction(hash)
-          .then((tx): boolean => tx !== null)
+          .then((tx) => copyAnswer(tx, hash))
           .catch((): undefined => undefined)
       )
     ),
@@ -486,19 +539,47 @@ async function publicCopySeen(
   return managed.includes(undefined) || failedOver ? "unclear" : "missing";
 }
 
-const stillPending = (row: RowKey): SQL | undefined =>
-  rowAsRead(row, "pending");
+// When the sweep last examined a dropped or confirmed row (ms, on its newest entry); never swept is 0.
+const sweptAtSql = sql`coalesce((${pendingTransactions.bundleRuns} -> -1 ->> 'sweptAt')::bigint, 0)`;
 
-/** Stamp the copy as examined now, on the row read while it is still pending. */
-async function markChecked(row: PublicRow, now: Date): Promise<void> {
+/**
+ * Round robin: when a pass was cut (deadline or row limit), stamp the rows it reached in one write, so the next
+ * pass starts with the rest. Dropped and confirmed rows get sweptAt, public copies public.checkedAt.
+ */
+async function stampPass(
+  rows: readonly RowKey[],
+  reached: number,
+  now: Date,
+  status: "dropped" | "confirmed" | "pending"
+): Promise<void> {
+  if (reached === 0 || (reached === rows.length && rows.length < SWEEP_ROWS)) {
+    return;
+  }
   const runs = pendingTransactions.bundleRuns;
   const last = sql`(jsonb_array_length(${runs}) - 1)::text`;
-  await db
-    .update(pendingTransactions)
-    .set({
-      bundleRuns: sql`jsonb_set(${runs}, ARRAY[${last}, 'public', 'checkedAt'], ${String(now.getTime())}::jsonb)`,
-    })
-    .where(stillPending(row));
+  const path =
+    status === "pending"
+      ? sql`ARRAY[${last}, 'public', 'checkedAt']`
+      : sql`ARRAY[${last}, 'sweptAt']`;
+  try {
+    await db
+      .update(pendingTransactions)
+      .set({
+        bundleRuns: sql`jsonb_set(${runs}, ${path}, ${String(now.getTime())}::jsonb)`,
+      })
+      .where(
+        and(
+          eq(pendingTransactions.status, status),
+          sql`jsonb_array_length(${runs}) > 0`,
+          or(...rows.slice(0, reached).map((row) => rowAsRead(row)))
+        )
+      );
+  } catch (error) {
+    logWarn("[Bundle] Late landing sweep order not stamped", {
+      status,
+      error: error instanceof Error ? error.name : "unknown",
+    });
+  }
 }
 
 /** Store the miss and unclear counts; at the miss limit the row is dropped and its run settled. Guarded on the row read. */
@@ -506,18 +587,9 @@ async function recordCounts(
   row: PublicRow,
   counts: { misses: number; unclear: number }
 ): Promise<void> {
-  const runs = pendingTransactions.bundleRuns;
-  const last = sql`(jsonb_array_length(${runs}) - 1)::text`;
   const drop = counts.misses >= PUBLIC_COPY_MISSES_TO_DROP;
-  const updated = await db
-    .update(pendingTransactions)
-    .set({
-      bundleRuns: sql`jsonb_set(jsonb_set(${runs}, ARRAY[${last}, 'public', 'misses'], ${String(counts.misses)}::jsonb), ARRAY[${last}, 'public', 'unclear'], ${String(counts.unclear)}::jsonb)`,
-      ...(drop && { status: "dropped" }),
-    })
-    .where(stillPending(row))
-    .returning({ nonce: pendingTransactions.nonce });
-  if (!(drop && updated.length > 0)) {
+  const updated = await writeCopyCheck(row, { ...counts, drop });
+  if (!(drop && updated)) {
     return;
   }
   logInfo("[Bundle] Public copy found on no endpoint; nonce released", {

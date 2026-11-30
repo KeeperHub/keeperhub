@@ -126,8 +126,8 @@ export const SEND_MODE_OPTIONS: readonly SendModeOption[] = [
     label: "Bundle to block builders",
     shortLabel: "Bundle",
     description:
-      "Sent only to the builders on the list, for the next few blocks. Never included if it would revert, so a send that fails or misses those blocks costs no gas, unless its signed transaction is mined later.",
-    hint: "Sent only to the builders on the list, for the next few blocks. Never included if it would revert, so a send that fails or misses those blocks costs no gas, unless its signed transaction is mined later.",
+      "Sent only to block builders, for the next few blocks. Failing or missing those blocks normally costs no gas.",
+    hint: "Sent only to the builders on the list, for the next few blocks. Builders that follow the bundle rules never include it if it would revert, so a send that fails or misses those blocks costs no gas, unless its signed transaction is mined later. Each builder sees the calldata and gets valid signed transactions.",
     badge: "BUNDLE",
     ...BUNDLE_OPTION_FIELDS,
   },
@@ -136,7 +136,8 @@ export const SEND_MODE_OPTIONS: readonly SendModeOption[] = [
     label: "Bundle and public",
     shortLabel: "Bundle and public",
     description:
-      "Sent to the block builders and to the public mempool too, from the first target block (or Not before, when set). Only one copy can be mined. If the public copy is mined and reverts, your wallet pays its gas. Anyone can see the public copy, and it stays valid until the wallet's next transaction.",
+      "Sent to block builders and the public mempool. Only one copy is mined; a public copy that reverts pays gas.",
+    hint: "Sent to the block builders and to the public mempool too, from the first target block (or Not before, when set). Only one copy can be mined. If the public copy is mined and reverts, your wallet pays its gas. Anyone can see the public copy, and it stays valid until the wallet's next transaction. Each builder sees the calldata and gets valid signed transactions.",
     badge: "BUNDLE + PUBLIC",
     ...BUNDLE_OPTION_FIELDS,
   },

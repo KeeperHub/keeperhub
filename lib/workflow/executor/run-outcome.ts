@@ -35,6 +35,10 @@ export function mergeSignals(
     }),
     notIncluded: a.notIncluded || b.notIncluded,
     waiting: a.waiting || b.waiting,
+    ...((a.paused === true || b.paused === true) && { paused: true }),
+    ...((a.switchUnread === true || b.switchUnread === true) && {
+      switchUnread: true,
+    }),
     bundleSent: a.bundleSent || b.bundleSent,
   };
 }
@@ -65,7 +69,10 @@ export function runOutcomeOf(
   return;
 }
 
-/** The stable code a run with this outcome stores in `errorCode`; null unless it waited. */
+/**
+ * The stable code a run with this outcome stores in `errorCode`; null unless it waited. An unread switch wins
+ * over paused, so a run is free only when every pause came from an operator.
+ */
 export function runOutcomeCode(
   outcome: RunOutcome,
   signals: RunOutcomeSignals
@@ -73,7 +80,46 @@ export function runOutcomeCode(
   if (outcome !== "skipped" || signals.skippedInFlight || !signals.waiting) {
     return null;
   }
-  return RUN_OUTCOME_CODE.waiting;
+  if (signals.switchUnread === true) {
+    return RUN_OUTCOME_CODE.switchUnread;
+  }
+  return signals.paused === true
+    ? RUN_OUTCOME_CODE.paused
+    : RUN_OUTCOME_CODE.waiting;
+}
+
+/**
+ * Whether a finishing run is not billed: skipped because KeeperHub had paused bundle sends, and it sent no
+ * transaction and paid no gas. A run whose other steps sent stays billable, like any run that did work.
+ */
+export function pausedRunIsFree(
+  code: RunOutcomeCode | null | undefined,
+  transactionHashes: readonly unknown[] | null | undefined,
+  gasUsedWei: string | null | undefined
+): boolean {
+  return (
+    code === RUN_OUTCOME_CODE.paused &&
+    (transactionHashes?.length ?? 0) === 0 &&
+    (gasUsedWei === null ||
+      gasUsedWei === undefined ||
+      Number(gasUsedWei) === 0)
+  );
+}
+
+/**
+ * The billing write for a run ending with this status: `billable: false` when KeeperHub's pause made it free
+ * (pausedRunIsFree), else nothing. Finalize, the self-heal and the reconciler all write it.
+ */
+export function pausedRunBilling(run: {
+  status: string;
+  code: RunOutcomeCode | null | undefined;
+  transactionHashes: readonly unknown[] | null | undefined;
+  gasUsedWei: string | null | undefined;
+}): { billable?: false } {
+  return run.status === "skipped" &&
+    pausedRunIsFree(run.code, run.transactionHashes, run.gasUsedWei)
+    ? { billable: false }
+    : {};
 }
 
 /**
@@ -92,6 +138,12 @@ export function runOutcomeReason(
   }
   if (code === RUN_OUTCOME_CODE.waiting) {
     return RUN_OUTCOME_REASON.waiting;
+  }
+  if (code === RUN_OUTCOME_CODE.paused) {
+    return RUN_OUTCOME_REASON.paused;
+  }
+  if (code === RUN_OUTCOME_CODE.switchUnread) {
+    return RUN_OUTCOME_REASON.switchUnread;
   }
   return RUN_OUTCOME_REASON[outcome];
 }
@@ -130,6 +182,12 @@ export function runOutcomeSignalSql(
       AND btrim(${log.outputRaw}->>${reason}, ${BLANK_CHARS_SQL}) <> '')`,
     waiting: sql`(${writeContract}
       AND ${log.outputRaw}->>${route} = ${literal(RUN_OUTCOME_OUTPUT.waitingRoute)})`,
+    paused: sql`(${writeContract}
+      AND ${log.outputRaw}->>${route} = ${literal(RUN_OUTCOME_OUTPUT.waitingRoute)}
+      AND coalesce(${log.outputRaw}->${literal(RUN_OUTCOME_OUTPUT.pausedKey)} = 'true'::jsonb, false))`,
+    switchUnread: sql`(${writeContract}
+      AND ${log.outputRaw}->>${route} = ${literal(RUN_OUTCOME_OUTPUT.waitingRoute)}
+      AND coalesce(${log.outputRaw}->${literal(RUN_OUTCOME_OUTPUT.switchUnreadKey)} = 'true'::jsonb, false))`,
     bundleSent: sql`(${writeContract}
       AND ${log.outputRaw}->>${route} IN (${bundleRoutes}))`,
   };

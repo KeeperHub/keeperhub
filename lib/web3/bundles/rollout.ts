@@ -1,5 +1,6 @@
-import { logWarn } from "@/lib/logging";
-import { isEnabledForOrg } from "@/lib/rollout";
+import { ErrorCategory, logInfo, logSystemError, logWarn } from "@/lib/logging";
+import { isEnabledForOrg, isRolloutActive } from "@/lib/rollout";
+import { searcherKeyState } from "./searcher-key-state";
 
 let warnedPercent = false;
 
@@ -25,4 +26,34 @@ export function isBundleSendEnabledForOrg(
   rollout: string | undefined = process.env.BUNDLE_SEND_ROLLOUT
 ): boolean {
   return !isPercent(rollout) && isEnabledForOrg(organizationId, rollout);
+}
+
+/**
+ * Whether the editor and the save checks offer bundles to this organization:
+ * the rollout includes it and the searcher key is usable. A run checks the two
+ * apart, so a bad key fails it as a system error.
+ */
+export function bundlesOfferedToOrg(organizationId: string): boolean {
+  return (
+    isBundleSendEnabledForOrg(organizationId) && searcherKeyState() === "ok"
+  );
+}
+
+/** One line at startup when the rollout is on: whether the searcher key is usable. */
+export function reportBundleSetup(
+  rollout: string | undefined = process.env.BUNDLE_SEND_ROLLOUT
+): void {
+  if (!isRolloutActive(rollout) || isPercent(rollout)) {
+    return;
+  }
+  const state = searcherKeyState();
+  if (state === "ok") {
+    logInfo("[Bundle] Bundle sends are on for the rollout; searcher key ok");
+    return;
+  }
+  logSystemError(
+    ErrorCategory.CONFIGURATION,
+    `[Bundle] BUNDLE_SEND_ROLLOUT is on but BUNDLE_SEARCHER_PRIVATE_KEY is ${state}: bundles are offered to no one`,
+    new Error(`searcher key ${state}`)
+  );
 }

@@ -56,8 +56,8 @@ import {
   stepOutcomeTitle,
   stepPassesOf,
   unconfirmedRunNote,
-  WAITING_STEP_TEXT,
-  waitingStepSentence,
+  waitingStepLabel,
+  waitingStepTitle,
 } from "@/lib/workflow/executor/run-outcome-keys";
 import {
   OUTPUT_DISPLAY_CONFIGS,
@@ -917,11 +917,12 @@ function stepDisplay(log: ExecutionLog): StepDisplay {
   }
   const style = OUTCOME_STEP_STYLE[log.outcome];
   if (log.outcome === "waiting") {
-    const title = `${WAITING_STEP_TEXT.label}: ${waitingStepSentence(log.output)}`;
+    const label = waitingStepLabel(log.output);
+    const title = waitingStepTitle(log.output);
     return {
       status: style.status,
       title,
-      chip: { label: WAITING_STEP_TEXT.label, testId: style.testId, error: false },
+      chip: { label, testId: style.testId, error: false },
     };
   }
   // Only a step that sent nothing that landed has later steps worth naming.

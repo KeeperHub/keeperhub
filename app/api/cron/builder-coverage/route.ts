@@ -1,5 +1,6 @@
 // GET /api/cron/builder-coverage, run daily by the builder-coverage CronJob (scheduler HMAC only).
-// 200 with each chain's status, failed runs included (they alert); 500 only on a database error.
+// Each chain's status: 200 when none failed; 502 when a chain's run failed, so the CronJob
+// retries it (a failed run may run again at once); 500 on a database error.
 
 import { authenticateInternalService } from "@/lib/internal-service-auth";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
@@ -28,7 +29,8 @@ export async function GET(request: Request): Promise<Response> {
     const body: BuilderCoverageResponse = {
       chains: await runBuilderCoverage(),
     };
-    return Response.json(body);
+    const failed = body.chains.some((chain) => chain.status === "failed");
+    return Response.json(body, { status: failed ? 502 : 200 });
   } catch (error) {
     logSystemError(
       ErrorCategory.DATABASE,

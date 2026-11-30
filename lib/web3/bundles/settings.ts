@@ -1,4 +1,8 @@
 import {
+  BUILDER_LABEL_MAX_LENGTH,
+  BUILDER_LABEL_PATTERN,
+} from "@/lib/rpc/builder-label";
+import {
   MAX_UNIX_SECONDS,
   MIN_UNIX_SECONDS,
   readUnixTime,
@@ -10,7 +14,8 @@ export const MAX_BUNDLE_BLOCKS = 5;
 export const DEFAULT_BUNDLE_BLOCKS = 3;
 /** Most blocks before the first allowed block a step may send; with Target blocks at most MAX_BUNDLE_BLOCKS. */
 export const MAX_SEND_AHEAD_BLOCKS = 3;
-export const DEFAULT_SEND_AHEAD_BLOCKS = 2;
+// 0: builders get nothing signed before the block just before the first allowed one.
+export const DEFAULT_SEND_AHEAD_BLOCKS = 0;
 export const MAX_TIP_INCREASE_PERCENT = 100;
 export const MAX_SELECTED_BUILDERS = 16;
 
@@ -144,8 +149,9 @@ export function readInteger(
 }
 
 /**
- * A list of names, as an array or its JSON text: trimmed, each once, no
- * templates, at most `max`. Empty means all (undefined); null when malformed.
+ * A list of builder names, as an array or its JSON text: trimmed, each once,
+ * shaped as operators label builders (no templates), at most `max`. Empty means
+ * all (undefined); null when malformed.
  */
 export function readNameList(
   value: unknown,
@@ -166,8 +172,8 @@ export function readNameList(
   for (const entry of list) {
     if (
       typeof entry !== "string" ||
-      entry.trim() === "" ||
-      entry.includes(TEMPLATE_MARK)
+      entry.includes(TEMPLATE_MARK) ||
+      !BUILDER_LABEL_PATTERN.test(entry.trim())
     ) {
       return null;
     }
@@ -232,7 +238,7 @@ export function readBundleSettings(
     return {
       ok: false,
       field: BUNDLE_SETTING_KEYS.builders,
-      error: `${BUNDLE_SETTING_LABELS.builders} (bundleBuilders) must be a list of up to ${MAX_SELECTED_BUILDERS} builder names, with no templates.`,
+      error: `${BUNDLE_SETTING_LABELS.builders} (bundleBuilders) must be a list of up to ${MAX_SELECTED_BUILDERS} builder names (lowercase letters, digits and hyphens, starting with a letter or digit, up to ${BUILDER_LABEL_MAX_LENGTH} characters each), with no templates.`,
     };
   }
   const ahead = readSendAhead(input, blocks, phase);

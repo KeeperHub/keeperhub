@@ -4,8 +4,11 @@
 export const RUN_OUTCOME_OUTPUT = {
   routeKey: "route",
   skippedInFlightRoute: "skipped-in-flight",
-  // Not before is still too far ahead: the step sent nothing.
+  // Not before is still too far ahead, or bundle sends are paused (pausedKey true): the step sent nothing.
   waitingRoute: "waiting",
+  pausedKey: "paused",
+  // Sends counted as off only because the switch could not be read yet: billed, not paused.
+  switchUnreadKey: "switchUnread",
   notIncludedReasonKey: "notIncludedReason",
   // A public copy was sent and is not mined yet.
   pendingKey: "pending",
@@ -77,8 +80,12 @@ export type RunOutcomeSignals = {
   // A skip in flight behind an earlier run's public copy (inFlightHash); set only when true.
   skippedPublicCopy?: boolean;
   notIncluded: boolean;
-  // A bundle step sent nothing because Not before was still too far ahead.
+  // A bundle step sent nothing because Not before was still too far ahead (or sends were paused).
   waiting: boolean;
+  // A waiting step sent nothing because an operator paused bundle sends; set only when true.
+  paused?: true;
+  // A waiting step sent nothing because the bundle send switch could not be read yet; set only when true.
+  switchUnread?: true;
   // A bundle step sent a bundle: its landing or miss wins over waiting.
   bundleSent: boolean;
 };
@@ -124,12 +131,19 @@ export function signalsOfStep(
   const reason = fields[RUN_OUTCOME_OUTPUT.notIncludedReasonKey];
   const route = fields[RUN_OUTCOME_OUTPUT.routeKey];
   const skippedInFlight = route === RUN_OUTCOME_OUTPUT.skippedInFlightRoute;
+  const waiting = route === RUN_OUTCOME_OUTPUT.waitingRoute;
   return {
     skippedInFlight,
     ...(skippedInFlight &&
       typeof fields.inFlightHash === "string" && { skippedPublicCopy: true }),
     notIncluded: typeof reason === "string" && hasVisibleText(reason),
-    waiting: route === RUN_OUTCOME_OUTPUT.waitingRoute,
+    waiting,
+    ...(waiting &&
+      fields[RUN_OUTCOME_OUTPUT.pausedKey] === true && { paused: true }),
+    ...(waiting &&
+      fields[RUN_OUTCOME_OUTPUT.switchUnreadKey] === true && {
+        switchUnread: true,
+      }),
     bundleSent: isBundleRoute(route),
   };
 }
@@ -422,6 +436,12 @@ export const RUN_OUTCOME_REASON = {
   // Names the waiting step only: the run's other steps may have sent and paid gas.
   waiting:
     "Waiting: a bundle step's Not before time is still too far ahead, so that step sent no transaction and paid no gas.",
+  // An operator paused bundle sends: not the user's fault, so neutral like waiting.
+  paused:
+    "Skipped: KeeperHub had paused bundle sends, so the bundle step sent no transaction and paid no gas. Runs send again once KeeperHub turns bundle sends back on.",
+  // Bundle sends counted as off because the switch could not be read yet: neutral, but billed.
+  switchUnread:
+    "Skipped: KeeperHub could not check whether bundle sends are on, so the bundle step sent no transaction and paid no gas. Run it again; scheduled runs try again on their own.",
   // Behind an earlier run's public copy; grouped and billed as skipped above (skipReasonOf).
   skippedPublicCopy:
     "Skipped: an earlier run's public copy is not mined yet, so the bundle step sent no transaction.",
@@ -568,9 +588,11 @@ export function notIncludedReasonText(output: unknown): string | undefined {
     : undefined;
 }
 
-/** The stable key a skipped run stores in `errorCode` when a bundle step waited for Not before. */
+/** The stable key a skipped run stores in `errorCode` when a bundle step waited for Not before, or was paused. */
 export const RUN_OUTCOME_CODE = {
   waiting: "bundle-waiting",
+  paused: "bundle-paused",
+  switchUnread: "bundle-switch-unread",
 } as const;
 
 export type RunOutcomeCode =
@@ -587,6 +609,8 @@ export const SKIPPED_WHILE_RUNNING_REASON =
 export const SKIP_REASON = {
   bundleInFlight: "bundle-in-flight",
   bundleWaiting: "bundle-waiting",
+  bundlePaused: "bundle-paused",
+  bundleSwitchUnread: "bundle-switch-unread",
   whileRunning: "while-running",
 } as const;
 
@@ -610,6 +634,12 @@ export function skipReasonOf(run: SkippedRow): SkipReason | null {
   if (isWaitingRow(run)) {
     return SKIP_REASON.bundleWaiting;
   }
+  if (run.errorCode === RUN_OUTCOME_CODE.paused) {
+    return SKIP_REASON.bundlePaused;
+  }
+  if (run.errorCode === RUN_OUTCOME_CODE.switchUnread) {
+    return SKIP_REASON.bundleSwitchUnread;
+  }
   if (
     run.error === RUN_OUTCOME_REASON.skipped ||
     run.error === RUN_OUTCOME_REASON.skippedPublicCopy
@@ -625,7 +655,17 @@ export function skipReasonOf(run: SkippedRow): SkipReason | null {
 export function skippedMetricReason(
   errorCode: string | null | undefined,
   error: string | null | undefined
-): "bundle_in_flight" | "bundle_waiting" {
+):
+  | "bundle_in_flight"
+  | "bundle_waiting"
+  | "bundle_paused"
+  | "bundle_switch_unread" {
+  if (errorCode === RUN_OUTCOME_CODE.paused) {
+    return "bundle_paused";
+  }
+  if (errorCode === RUN_OUTCOME_CODE.switchUnread) {
+    return "bundle_switch_unread";
+  }
   return isWaitingRow({ status: "skipped", errorCode, error })
     ? "bundle_waiting"
     : "bundle_in_flight";
@@ -641,8 +681,62 @@ export const WAITING_STEP_TEXT = {
 // The skip reason planTips gives a target whose projected base fee is above Max Fee.
 const MAX_FEE_SKIP_REASON = "max-fee-below-projected-base-fee";
 
+/** What a step paused by an operator shows (it ended on the waiting route with paused true). */
+export const PAUSED_STEP_TEXT = {
+  label: "Bundles paused",
+  sentence:
+    "KeeperHub had paused bundle sends, so this step sent no transaction and paid no gas. Runs send again once KeeperHub turns bundle sends back on.",
+} as const;
+
+/** What a step shows when bundle sends counted as off because the switch could not be read yet. */
+export const SWITCH_UNREAD_STEP_TEXT = {
+  label: "Not sent",
+  sentence:
+    "KeeperHub could not check whether bundle sends are on, so this step sent no transaction and paid no gas. Run it again; scheduled runs try again on their own.",
+} as const;
+
+function isPausedOutput(output: unknown): boolean {
+  return (
+    typeof output === "object" &&
+    output !== null &&
+    (output as Record<string, unknown>)[RUN_OUTCOME_OUTPUT.pausedKey] === true
+  );
+}
+
+function isSwitchUnreadOutput(output: unknown): boolean {
+  return (
+    typeof output === "object" &&
+    output !== null &&
+    (output as Record<string, unknown>)[RUN_OUTCOME_OUTPUT.switchUnreadKey] ===
+      true
+  );
+}
+
+/** A waiting step's label: Bundles paused when an operator paused bundle sends, else Waiting. */
+export function waitingStepLabel(output: unknown): string {
+  if (isSwitchUnreadOutput(output)) {
+    return SWITCH_UNREAD_STEP_TEXT.label;
+  }
+  return isPausedOutput(output)
+    ? PAUSED_STEP_TEXT.label
+    : WAITING_STEP_TEXT.label;
+}
+
+/** A waiting step's tooltip: its label and sentence, or the paused sentence alone (it already says paused). */
+export function waitingStepTitle(output: unknown): string {
+  return isPausedOutput(output)
+    ? PAUSED_STEP_TEXT.sentence
+    : `${waitingStepLabel(output)}: ${waitingStepSentence(output)}`;
+}
+
 /** Why a waiting step sent nothing: Not before, or a Max Fee that held back every target ahead. */
 export function waitingStepSentence(output: unknown): string {
+  if (isSwitchUnreadOutput(output)) {
+    return SWITCH_UNREAD_STEP_TEXT.sentence;
+  }
+  if (isPausedOutput(output)) {
+    return PAUSED_STEP_TEXT.sentence;
+  }
   const skipped =
     typeof output === "object" && output !== null
       ? (output as { bundleTargetsSkipped?: unknown }).bundleTargetsSkipped

@@ -153,11 +153,11 @@ const FALLBACK_HELP: Readonly<Record<string, string>> = {
   [BUNDLE_FALLBACK.STOP]:
     "When no builder includes the bundle, the step ends Not landed.",
   [BUNDLE_FALLBACK.PUBLIC]:
-    "When no builder includes the bundle and the call still works, the last target block's transaction goes to the public mempool.",
+    "When no builder includes the bundle and the call still works, the first target block's transaction (the lowest tip) goes to the public mempool.",
 };
 
 const FALLBACK_RISK_HINT =
-  "The public copy can be mined and revert; then your wallet pays its gas.";
+  "The public copy is visible in the mempool: anyone can read its calldata and trade around it before it is mined. Once mined it pays gas, up to Gas Limit x Max Fee, even if it reverts.";
 
 type FallbackSettingProps = {
   field: ActionConfigFieldBase;
@@ -241,9 +241,11 @@ function FallbackSetting({
 // The Schedule advice sits in the Send ahead with Not before section.
 const SCHEDULE_ADVICE_URL =
   "https://docs.keeperhub.com/plugins/web3#send-ahead-with-not-before";
+const BUILDER_TRUST_URL =
+  "https://docs.keeperhub.com/plugins/web3#what-builders-can-do";
 
 const NOT_BEFORE_HINTS = [
-  "Optional. The bundle never lands in a block before this time. Unix seconds, such as 1796126400, or a date with a time zone, such as 2026-12-01T12:00:00Z. Can be a template, such as {{Read Contract.result}}. Empty: sends for the next blocks.",
+  "Optional. The earliest time for the bundle's block; when timing matters, also check block.timestamp in the contract. Unix seconds, such as 1796126400, or a date with a time zone, such as 2026-12-01T12:00:00Z. Can be a template, such as {{Read Contract.result}}. Empty: sends for the next blocks.",
   <>
     {`A run that is too early sends nothing and ends Skipped (Waiting). ${WAITING_RUN_COUNTS_TEXT} ${WAITING_RUN_FEWER_TEXT} See `}
     <a
@@ -259,15 +261,13 @@ const NOT_BEFORE_HINTS = [
 ] as const;
 
 function sendAheadHelp(ahead: number | undefined, range: string): string {
-  const lands =
-    "Each bundle still lands only in its own block, never before Not before.";
   if (ahead === undefined) {
     return range;
   }
   if (ahead === 0) {
-    return `${range} Sends only once the first allowed block is the next one. ${lands}`;
+    return `${range} Sends nothing until the first allowed block is the next one, so no builder holds it earlier.`;
   }
-  return `${range} Sends up to ${ahead} ${ahead === 1 ? "block" : "blocks"} before the first allowed block, so the builders already hold the bundle when it starts. ${lands}`;
+  return `${range} Sends up to ${ahead} ${ahead === 1 ? "block" : "blocks"} before the first allowed block, so the builders already hold the bundle when it starts.`;
 }
 
 /** The Builders rows in config order, each with its block share when measured. */
@@ -469,9 +469,20 @@ export function BundleSettingsBox({
         className="ml-1 text-muted-foreground text-xs"
         data-testid="bundle-settings-note"
       >
-        Gas Limit in Advanced caps the simulation run for each target block. A
-        missed bundle's signed transactions stay valid until something else is
-        mined at that nonce, so put a deadline in the calldata for calls that
+        Gas Limit in Advanced caps the simulation run for each target block.
+        Each builder gets valid signed transactions and sees the calldata; the
+        bundle rules (no reverts, no early blocks) hold only if it follows them.
+        See{" "}
+        <a
+          className="underline hover:text-primary"
+          href={BUILDER_TRUST_URL}
+          rel="noopener noreferrer"
+          target="_blank"
+        >
+          What builders can do
+        </a>
+        . A missed bundle's signed transactions stay valid until something else
+        is mined at that nonce, so put a deadline in the calldata for calls that
         must not run late.
       </p>
     </div>
