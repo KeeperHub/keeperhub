@@ -33,4 +33,7 @@ export const builderCoverage = pgTable("builder_coverage", {
   coverageState: text("coverage_state").notNull().default("ok"),
   lowRuns: integer("low_runs").notNull().default(0),
   stateChangedAt: timestamp("state_changed_at"),
+  // The first claim, and the last stale-shares alert (at most one a day).
+  firstRunAt: timestamp("first_run_at").notNull().defaultNow(),
+  staleAlertedAt: timestamp("stale_alerted_at"),
 });

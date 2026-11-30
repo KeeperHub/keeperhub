@@ -521,7 +521,13 @@ export const walletLocks = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (table) => [primaryKey({ columns: [table.walletAddress, table.chainId] })]
+  (table) => [
+    primaryKey({ columns: [table.walletAddress, table.chainId] }),
+    // Waiter rows (lib/web3/wallet-lock-queue.ts, whose queries repeat this predicate so the index is used).
+    index("idx_wallet_locks_waiters")
+      .on(table.chainId, table.walletAddress.op("text_pattern_ops"))
+      .where(sql`${table.walletAddress} LIKE '%#wait#%'`),
+  ]
 );
 
 // Type exports for Wallet Locks table
@@ -563,20 +569,29 @@ export type BundleRun = {
   valueReservationId?: string;
   // A copy of one of `hashes` sent to the public mempool, recorded before it went out.
   public?: BundlePublicCopy;
+  // On the row's newest entry: when the late-landing sweep last examined the row (ms), for its round robin.
+  sweptAt?: number;
 };
 
-/** A bundle's public copy: accepted false when it never went out; misses and unclear count sweeps in a row. */
+/** A bundle's public copy: accepted false when it never went out, true once seen out; misses and unclear count checks in a row. */
 export type BundlePublicCopy = {
   hash: string;
   kind: "with-bundle" | "fallback";
   at: number;
-  // Sent through the user's own RPC (never miss-counted) or the platform's.
+  // Sent through the user's own RPC (miss-counted only by sessions reading that RPC) or the platform's.
   via?: "user" | "platform";
   accepted?: boolean;
   misses?: number;
   unclear?: number;
   // When the sweep last examined it (ms): the oldest checked go first, so rows that never drop cannot hold the slots.
   checkedAt?: number;
+  // A user-RPC copy: when a session last counted a miss (ms), so misses are spaced out.
+  missedAt?: number;
+  // The latest block when it was sent, and its signed max fee per gas (wei, decimal).
+  block?: number;
+  maxFee?: string;
+  // A platform endpoint saw it: a user-RPC copy then holds its nonce like any public copy.
+  platformSeen?: true;
 };
 
 /** A bundle miss its step decided: no builder picked it, it now reverts, none accepted it, or no public RPC took its fallback. */
@@ -1573,9 +1588,17 @@ export const paygPayments = pgTable(
     payerAddress: text("payer_address").notNull(),
     treasuryAddress: text("treasury_address").notNull(),
     status: text("status").notNull().default("settled"),
+    // Set on a charge paid by an owed one of the same org (a free paused run's) instead of a transfer: that row's id.
+    creditedFromId: text("credited_from_id"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => [
+    // The reconciler's repair sweep (recent settled charges) and the hourly stranded credit report (owed rows).
+    index("idx_payg_payments_status_created").on(table.status, table.createdAt),
+    // One owed charge pays at most one later charge.
+    uniqueIndex("uq_payg_payments_credited_from")
+      .on(table.creditedFromId)
+      .where(sql`${table.creditedFromId} IS NOT NULL`),
     unique("payg_payments_org_execution").on(
       table.organizationId,
       table.executionId

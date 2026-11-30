@@ -1244,6 +1244,7 @@ export {
   type WorkflowPayment,
   workflowPayments,
 } from "./schema-payments";
+export { platformSwitches } from "./schema-platform-switches";
 export {
   type NewTempoHeldPayment,
   type TempoHeldPayment,
