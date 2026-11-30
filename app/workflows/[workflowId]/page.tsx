@@ -15,6 +15,7 @@ import {
 import { toast } from "sonner";
 import { ViewOnlyTooltip } from "@/components/organization/view-only-tooltip";
 import { Button } from "@/components/ui/button";
+import { DeletedWorkflowBanner } from "@/components/workflow/deleted-workflow-banner";
 import { NodeConfigPanel } from "@/components/workflow/node-config-panel";
 import { useGatedWorkflowWarning } from "@/hooks/use-features";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -76,6 +77,7 @@ import {
   updateNodeDataAtom,
   type WorkflowNode,
   type WorkflowVisibility,
+  workflowDeletedAtAtom,
   workflowNotFoundAtom,
 } from "@/lib/workflow/store";
 import {
@@ -146,15 +148,6 @@ function checkNodeIntegration(
   return null;
 }
 
-type DeletedWorkflowInfo = { name: string; deletedAt: string };
-
-function formatDeletedAt(deletedAt: string): string {
-  return new Date(deletedAt).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-}
-
 const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -208,8 +201,6 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
   const updateNodeData = useSetAtom(updateNodeDataAtom);
   const setHasUnsavedChanges = useSetAtom(hasUnsavedChangesAtom);
   const [workflowNotFound, setWorkflowNotFound] = useAtom(workflowNotFoundAtom);
-  const [deletedWorkflow, setDeletedWorkflow] =
-    useState<DeletedWorkflowInfo | null>(null);
   const setTriggerExecute = useSetAtom(triggerExecuteAtom);
   const setRightPanelWidth = useSetAtom(rightPanelWidthAtom);
   const setIsPanelAnimating = useSetAtom(isPanelAnimatingAtom);
@@ -222,6 +213,9 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
   );
   const [isOwner, setIsWorkflowOwner] = useAtom(isWorkflowOwnerAtom);
   const setIsWorkflowViewer = useSetAtom(isWorkflowViewerAtom);
+  const [workflowDeletedAt, setWorkflowDeletedAt] = useAtom(
+    workflowDeletedAtAtom
+  );
   const { isViewer } = useOrgAccess();
   const setIsWorkflowEnabled = useSetAtom(isWorkflowEnabled); // keeperhub custom field //
   const setCurrentWorkflowPublicTags = useSetAtom(
@@ -506,17 +500,6 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
         return;
       }
 
-      // A deleted workflow is not loaded into the editor: run, save, delete
-      // and run history all refuse it, so show that it was deleted instead.
-      if (workflow.deletedAt) {
-        setDeletedWorkflow({
-          name: workflow.name,
-          deletedAt: workflow.deletedAt,
-        });
-        setWorkflowNotFound(true);
-        return;
-      }
-
       // Reset node statuses to idle and clear selection when loading from database
       const nodesWithIdleStatus = workflow.nodes.map((node: WorkflowNode) => ({
         ...node,
@@ -535,9 +518,13 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
       setCurrentWorkflowVisibility(
         (workflow.visibility as WorkflowVisibility) ?? "private"
       );
-      setIsWorkflowOwner(workflow.isOwner !== false); // Default to true if not set
+      // A deleted workflow opens read-only: run, save, delete, run history
+      // and alerts all refuse it server-side.
+      const isDeleted = Boolean(workflow.deletedAt);
+      setWorkflowDeletedAt(workflow.deletedAt ?? null);
+      setIsWorkflowOwner(!isDeleted && workflow.isOwner !== false); // Default to true if not set
       setIsWorkflowViewer(
-        workflow.isOwner === false && workflow.canRead === true
+        !isDeleted && workflow.isOwner === false && workflow.canRead === true
       );
       setIsWorkflowEnabled(workflow.enabled ?? false); // keeperhub custom field //
       setCurrentWorkflowProjectId(workflow.projectId ?? null);
@@ -576,6 +563,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     setCurrentWorkflowVisibility,
     setIsWorkflowOwner,
     setIsWorkflowViewer,
+    setWorkflowDeletedAt,
     setIsWorkflowEnabled, // keeperhub custom field //
     setCurrentWorkflowProjectId,
     setCurrentWorkflowPublicTags,
@@ -613,11 +601,11 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
       setCurrentWorkflowVisibility("private");
       setIsWorkflowOwner(true);
       setIsWorkflowViewer(false);
+      setWorkflowDeletedAt(null);
       setNodes([]);
       setEdges([]);
       setSelectedNode(null);
       setWorkflowNotFound(false);
-      setDeletedWorkflow(null);
       setPreviewVersion(null);
     }
     return (): void => {
@@ -627,6 +615,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
       setCurrentWorkflowVisibility("private");
       setIsWorkflowOwner(true);
       setIsWorkflowViewer(false);
+      setWorkflowDeletedAt(null);
       setNodes([]);
       setEdges([]);
       setSelectedNode(null);
@@ -641,6 +630,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     setCurrentWorkflowVisibility,
     setIsWorkflowOwner,
     setIsWorkflowViewer,
+    setWorkflowDeletedAt,
     setNodes,
     setEdges,
     setSelectedNode,
@@ -758,7 +748,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
   // the button transitions back to "Run" automatically.
   const rehydratedWorkflowIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!currentWorkflowId) {
+    if (!currentWorkflowId || workflowDeletedAt) {
       return;
     }
     if (isExecuting) {
@@ -838,6 +828,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     };
   }, [
     currentWorkflowId,
+    workflowDeletedAt,
     isExecuting,
     setIsExecuting,
     setCurrentExecutionId,
@@ -1095,27 +1086,10 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden">
-      {deletedWorkflow && (
-        <div className="pointer-events-auto absolute inset-0 z-20 flex items-center justify-center">
-          <div
-            className="max-w-md rounded-lg border bg-background p-8 text-center shadow-lg"
-            data-testid="workflow-deleted"
-          >
-            <h1 className="mb-2 font-semibold text-2xl">Workflow Deleted</h1>
-            <p className="mb-6 text-muted-foreground">
-              &quot;{deletedWorkflow.name}&quot; was deleted on{" "}
-              {formatDeletedAt(deletedWorkflow.deletedAt)}. It is turned off and
-              no longer runs.
-            </p>
-            <Button onClick={() => router.push("/workflows")}>
-              Go to Workflows
-            </Button>
-          </div>
-        </div>
-      )}
+      <DeletedWorkflowBanner />
 
       {/* Workflow not found overlay */}
-      {workflowNotFound && !claimPending && !deletedWorkflow && (
+      {workflowNotFound && !claimPending && (
         <div className="pointer-events-auto absolute inset-0 z-20 flex items-center justify-center">
           <div className="rounded-lg border bg-background p-8 text-center shadow-lg">
             <h1 className="mb-2 font-semibold text-2xl">Workflow Not Found</h1>
