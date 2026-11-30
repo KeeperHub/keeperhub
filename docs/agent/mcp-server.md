@@ -475,13 +475,16 @@ cannot change the workflow at all:
   `"default"` or a Safe (`web3/batch-write-contract` takes `"default"` only),
   or delete them. That changes the wallet the steps send from, so ask the user
   before doing it. Once no step sends from the EOA, later requests are free.
+- It cannot turn the workflow on while it is off (`enabled: true` on
+  `update_workflow`), since that restarts its EOA sends.
 - It cannot widen who can trigger the workflow or with what: listing it
   (`isListed: true`, the go-live endpoint, or `list_workflow` and
   `update_workflow_listing` at `/api/mcp/workflows/{id}/listing`), changing
   `priceUsdcPerCall`, `inputSchema` or `outputMapping`, or making it more
   visible (private to unlisted or public).
-- These stay free: renaming the workflow, turning it on or off, unlisting it,
-  making it private, and changing its tags or project.
+- These stay free: renaming the workflow, turning it off, sending
+  `enabled: true` while it is already on, unlisting it, making it private, and
+  changing its tags or project.
 
 Anything else gets `INVALID_FIELD_VALUE`, naming the EOA step. Ask the user to
 make the change in the editor.

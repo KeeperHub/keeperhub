@@ -32,41 +32,46 @@ vi.mock("@/lib/middleware/auth-helpers", () => ({
   getDualAuthContext: mockGetDualAuthContext,
 }));
 
-vi.mock("@/lib/db", () => ({
-  db: {
-    query: {
-      workflows: {
-        findFirst: mockWorkflowsFindFirst,
-      },
-    },
-    update: vi.fn(() => ({
-      set: vi.fn((values: unknown) => {
-        mockUpdateSet(values);
-        return {
-          where: vi.fn(() => ({
-            returning: mockUpdateReturning,
-          })),
-        };
-      }),
-    })),
-    delete: vi.fn(() => ({
-      where: vi.fn().mockResolvedValue(undefined),
-    })),
-    select: vi.fn(() => ({
-      from: vi.fn(() => ({
-        innerJoin: vi.fn(() => ({
-          where: vi.fn((...args) => {
-            const p = mockSelectFrom(...args);
-            return Object.assign(p, { limit: mockMemberLimit });
-          }),
-        })),
+vi.mock("@/lib/db", () => {
+  const update = vi.fn(() => ({
+    set: vi.fn((values: unknown) => {
+      mockUpdateSet(values);
+      return {
         where: vi.fn(() => ({
-          limit: mockMemberLimit,
+          returning: mockUpdateReturning,
+        })),
+      };
+    }),
+  }));
+  return {
+    db: {
+      query: {
+        workflows: {
+          findFirst: mockWorkflowsFindFirst,
+        },
+      },
+      update,
+      // Turning a workflow back on writes it and its schedule in one transaction.
+      transaction: vi.fn((run: (tx: unknown) => unknown) => run({ update })),
+      delete: vi.fn(() => ({
+        where: vi.fn().mockResolvedValue(undefined),
+      })),
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          innerJoin: vi.fn(() => ({
+            where: vi.fn((...args) => {
+              const p = mockSelectFrom(...args);
+              return Object.assign(p, { limit: mockMemberLimit });
+            }),
+          })),
+          where: vi.fn(() => ({
+            limit: mockMemberLimit,
+          })),
         })),
       })),
-    })),
-  },
-}));
+    },
+  };
+});
 
 vi.mock("@/lib/db/schema", () => ({
   workflows: { id: "id" },
@@ -127,7 +132,7 @@ const EOA_NEEDS_EDITOR_MESSAGE =
 const EOA_LOCKED =
   'This workflow has a step that sends from the EOA ("step-1"), so only someone in the editor can change it. Ask the user to make this change in the editor. API and MCP callers can send the workflow back exactly as stored, or, in a request of its own, remove the EOA choice (set those steps to default or a Safe, or delete them; Batch Write Contract takes default only), which changes the wallet they send from.';
 const EOA_EXPOSURE_LOCKED =
-  'This workflow has a step that sends from the EOA ("step-1"), so only someone in the editor can change it, and API and MCP callers cannot list it, price it or make it more visible. Ask the user to make this change in the editor. API and MCP callers can send the workflow back exactly as stored, or, in a request of its own, remove the EOA choice (set those steps to default or a Safe, or delete them; Batch Write Contract takes default only), which changes the wallet they send from.';
+  'This workflow has a step that sends from the EOA ("step-1"), so only someone in the editor can change it, and API and MCP callers cannot turn it on, list it, price it or make it more visible. Ask the user to make this change in the editor. API and MCP callers can send the workflow back exactly as stored, or, in a request of its own, remove the EOA choice (set those steps to default or a Safe, or delete them; Batch Write Contract takes default only), which changes the wallet they send from.';
 
 function makeRequest(body: Record<string, unknown>): Request {
   return new Request("http://localhost:3000/api/workflows/wf-1", {
@@ -979,7 +984,7 @@ describe("PATCH /api/workflows/[workflowId] with a Web3 Connection", () => {
         { nodes: [WEBHOOK, upstream], edges: [EDGES[0]] },
       ],
       ["pauses it", { enabled: false }],
-      ["enables it", { enabled: true }],
+      ["sends enabled true while it is on", { enabled: true }],
       ["unlists it", { isListed: false }],
       ["makes it private", { visibility: "private" }],
       ["renames the workflow", { name: "New name" }],
@@ -989,6 +994,55 @@ describe("PATCH /api/workflows/[workflowId] with a Web3 Connection", () => {
       asApiKey();
       storedWorkflow();
       const response = await PATCH(makeRequest(body), { params });
+      expect(response.status).toBe(200);
+    });
+
+    it.each([
+      ["an API key", { authMethod: "api-key", apiKeyId: "key-1" }],
+      ["OAuth (MCP)", { authMethod: "oauth", scope: "mcp:write" }],
+    ])("refuses %s that turns a paused one back on", async (_name, auth) => {
+      mockGetDualAuthContext.mockResolvedValue({
+        userId: "user-1",
+        organizationId: "org-1",
+        ...auth,
+      });
+      storedWorkflow(NODES, { enabled: false });
+      for (const body of [
+        { enabled: true },
+        { nodes: NODES, edges: EDGES, enabled: true },
+        // Removing the pin is a request of its own.
+        { nodes: [WEBHOOK, upstream, toDefault], enabled: true },
+      ]) {
+        const response = await PATCH(makeRequest(body), { params });
+        expect(response.status).toBe(422);
+        const json = (await response.json()) as {
+          invalidFields: { message: string; path: string }[];
+        };
+        expect(json.invalidFields).toEqual([
+          expect.objectContaining({
+            path: "enabled",
+            message: EOA_EXPOSURE_LOCKED,
+          }),
+        ]);
+      }
+      expect(mockUpdateSet).not.toHaveBeenCalled();
+    });
+
+    it("lets an API key pause one, and turn on a paused one with no EOA step", async () => {
+      asApiKey();
+      storedWorkflow();
+      expect(
+        (await PATCH(makeRequest({ enabled: false }), { params })).status
+      ).toBe(200);
+      storedWorkflow([WEBHOOK, upstream, toDefault], { enabled: false });
+      expect(
+        (await PATCH(makeRequest({ enabled: true }), { params })).status
+      ).toBe(200);
+    });
+
+    it("lets an editor session turn a paused one back on", async () => {
+      storedWorkflow(NODES, { enabled: false });
+      const response = await PATCH(makeRequest({ enabled: true }), { params });
       expect(response.status).toBe(200);
     });
 

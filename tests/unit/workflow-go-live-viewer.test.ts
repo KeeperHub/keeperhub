@@ -55,7 +55,7 @@ import { PUT } from "@/app/api/workflows/[workflowId]/go-live/route";
 
 // The lock refusal for a workflow whose EOA step is "step-1".
 const EOA_EXPOSURE_LOCKED =
-  'This workflow has a step that sends from the EOA ("step-1"), so only someone in the editor can change it, and API and MCP callers cannot list it, price it or make it more visible. Ask the user to make this change in the editor. API and MCP callers can send the workflow back exactly as stored, or, in a request of its own, remove the EOA choice (set those steps to default or a Safe, or delete them; Batch Write Contract takes default only), which changes the wallet they send from.';
+  'This workflow has a step that sends from the EOA ("step-1"), so only someone in the editor can change it, and API and MCP callers cannot turn it on, list it, price it or make it more visible. Ask the user to make this change in the editor. API and MCP callers can send the workflow back exactly as stored, or, in a request of its own, remove the EOA choice (set those steps to default or a Safe, or delete them; Batch Write Contract takes default only), which changes the wallet they send from.';
 
 const WORKFLOW = {
   id: "wf_1",

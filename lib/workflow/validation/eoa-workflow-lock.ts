@@ -1,7 +1,8 @@
 /**
  * While a stored workflow has a step that sends from the EOA, only the editor
  * may change it. An API key or OAuth caller may send it back as stored, or, in
- * a request of its own, remove the EOA choice. Exposure may only shrink.
+ * a request of its own, remove the EOA choice. Exposure may only shrink, and
+ * turning it on counts as widening.
  */
 import { stableStringify } from "@/lib/stable-json";
 import { stripControlChars } from "@/lib/utils/control-chars";
@@ -61,7 +62,7 @@ function eoaWorkflowLockedMessage(
     .join(", ");
   const more = stepIds.length > NAMED_STEPS_MAX ? ", ..." : "";
   const widen = exposure
-    ? ", and API and MCP callers cannot list it, price it or make it more visible"
+    ? ", and API and MCP callers cannot turn it on, list it, price it or make it more visible"
     : "";
   return `This workflow has a step that sends from the EOA (${named}${more}), so only someone in the editor can change it${widen}. Ask the user to make this change in the editor. API and MCP callers can send the workflow back exactly as stored, or, in a request of its own, remove the EOA choice (set those steps to default or a Safe, or delete them; Batch Write Contract takes default only), which changes the wallet they send from.`;
 }
@@ -283,6 +284,7 @@ const VISIBILITY_RANK: Record<string, number> = {
 
 export type StoredExposure = {
   nodes: unknown;
+  enabled?: unknown;
   isListed?: unknown;
   priceUsdcPerCall?: unknown;
   inputSchema?: unknown;
@@ -309,6 +311,10 @@ function widenedSetting(
   stored: StoredExposure,
   body: Record<string, unknown>
 ): string | null {
+  // Turning it back on restarts its EOA sends; true on a workflow already on is a no-op.
+  if (body.enabled === true && stored.enabled !== true) {
+    return "enabled";
+  }
   if (body.isListed === true && stored.isListed !== true) {
     return "isListed";
   }
@@ -329,9 +335,9 @@ function widenedSetting(
 }
 
 /**
- * For an API key or OAuth caller on a workflow with an EOA step: refuses a
- * setting that widens who can trigger it or with what. Pausing, unlisting,
- * making it private, renaming, tags and project stay free.
+ * For an API key or OAuth caller on a workflow with an EOA step: refuses
+ * turning it on or a setting that widens who can trigger it or with what.
+ * Pausing, unlisting, making it private, renaming, tags and project stay free.
  */
 export function validateEoaExposureLock(
   stored: StoredExposure,
