@@ -8,7 +8,7 @@ import {
 import { sleep } from "@/lib/sleep";
 import { isConnectionRefusal } from "../connection-refusal";
 import { RPC_ENDPOINT, type RpcEndpoint } from "../rpc-endpoint";
-import { safeEthersGetUrl } from "../safe-ethers-fetch";
+import { safeEthersGetUrlWithin } from "../safe-ethers-fetch";
 import { redactAllUrls, scrubRpcUrls } from "../scrub-rpc-urls";
 import {
   isNonRetryableError,
@@ -261,6 +261,9 @@ const laggedOnly = (failures: readonly EndpointFailure[]): boolean =>
         ?.rpcLagging === true
   );
 
+// The relay chain check is one small read: past this, the send itself decides.
+const RELAY_CHAIN_CHECK_TIMEOUT_MS = 5000;
+
 /**
  * The last endpoint error behind a failover error, if any. Kept off `cause`:
  * getErrorMessage and connection-refusal checks read `cause`, so it would change them.
@@ -328,8 +331,10 @@ export class RpcProviderManager {
 
   private createProvider(url: string): ethers.JsonRpcProvider {
     const fetchRequest = new ethers.FetchRequest(url);
+    // ethers' deadline for its own 429 retries: short, so a rate-limited attempt fails and the manager moves on.
     fetchRequest.timeout = 5000;
-    fetchRequest.getUrlFunc = safeEthersGetUrl;
+    // The socket closes when the manager stops waiting for an attempt.
+    fetchRequest.getUrlFunc = safeEthersGetUrlWithin(this.config.timeoutMs);
 
     const provider = new ethers.JsonRpcProvider(
       fetchRequest,
@@ -408,8 +413,12 @@ export class RpcProviderManager {
     }
     let served: bigint;
     try {
+      // Bounded: a relay that takes the connection and never answers is skipped like an unreachable one.
       served = BigInt(
-        (await this.getPrimaryProvider().send("eth_chainId", [])) as string
+        (await this.withTimeout(
+          this.getPrimaryProvider().send("eth_chainId", []),
+          RELAY_CHAIN_CHECK_TIMEOUT_MS
+        )) as string
       );
     } catch {
       // Safe to skip: a transaction signed for this chain is invalid on any

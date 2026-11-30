@@ -5,6 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // `lib/rpc/safe-ethers-fetch`, which declares `import "server-only"` and
 // would otherwise throw under vitest.
 vi.mock("server-only", () => ({}));
+// The socket limit each provider's getUrlFunc was built with.
+const socketLimits = vi.hoisted((): number[] => []);
+vi.mock("@/lib/rpc/safe-ethers-fetch", () => ({
+  safeEthersGetUrlWithin: (socketMs: number) => {
+    socketLimits.push(socketMs);
+    return () => Promise.reject(new Error("not used"));
+  },
+}));
 vi.mock("@sentry/nextjs", () => ({ captureException: vi.fn() }));
 const recordErrorMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/metrics", () => ({
@@ -31,6 +39,7 @@ import {
 import { getErrorMessage } from "@/lib/utils";
 
 const providerOptions = vi.hoisted((): unknown[] => []);
+const providerRequests = vi.hoisted((): { timeout: number }[] => []);
 
 // Mock ethers
 vi.mock("ethers", () => {
@@ -54,8 +63,13 @@ vi.mock("ethers", () => {
     getBalance = vi.fn();
     getBlock = vi.fn();
     call = vi.fn();
-    constructor(_request: unknown, _network: unknown, options: unknown) {
+    constructor(
+      request: { timeout: number },
+      _network: unknown,
+      options: unknown
+    ) {
       providerOptions.push(options);
+      providerRequests.push(request);
     }
   }
 
@@ -176,6 +190,27 @@ describe("RpcProviderManager", () => {
       for (const options of providerOptions) {
         expect(options).toMatchObject({ pollingInterval: 1000 });
       }
+    });
+  });
+
+  describe("request timeout", () => {
+    it("keeps ethers' 429 deadline at 5 s, apart from the socket limit", () => {
+      providerRequests.length = 0;
+      const manager = new RpcProviderManager({
+        config: {
+          primaryRpcUrl: "https://primary.example.com",
+          fallbackRpcUrl: "https://fallback.example.com",
+          timeoutMs: 12_345,
+        },
+      });
+      manager.getProvider();
+      manager.getFallbackProvider();
+      // ethers' timeout is its 429 retry deadline; the socket limit is the manager's, in getUrlFunc.
+      expect(providerRequests.map((request) => request.timeout)).toEqual([
+        5000, 5000,
+      ]);
+      // A 6 s answer is not cut at ethers' 5 s: the socket lives as long as the manager waits.
+      expect(socketLimits.slice(-2)).toEqual([12_345, 12_345]);
     });
   });
 
@@ -645,6 +680,37 @@ describe("RpcProviderManager", () => {
       ).getPrimaryProvider = () => ({ send });
       await next.assertPrivateRelayChain();
       expect(send).toHaveBeenCalledTimes(3);
+    });
+
+    it("skips the chain check when the relay takes the connection and never answers", async () => {
+      vi.useFakeTimers();
+      try {
+        const manager = new RpcProviderManager({
+          config: {
+            primaryRpcUrl: "https://hung-relay.example.com",
+            chainId: 11_155_111,
+            chainName: "Sepolia",
+            primaryIsPrivateRelay: true,
+          },
+          metricsCollector,
+        });
+        const send = vi.fn(() => new Promise<never>(() => undefined));
+        (
+          manager as unknown as { getPrimaryProvider: () => unknown }
+        ).getPrimaryProvider = () => ({ send });
+        let done = false;
+        const check = manager.assertPrivateRelayChain().then(() => {
+          done = true;
+        });
+        await vi.advanceTimersByTimeAsync(4999);
+        expect(done).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await check;
+        expect(done).toBe(true);
+        expect(send).toHaveBeenCalledWith("eth_chainId", []);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("attributes a private-mempool relay timeout to the relay, not the platform", async () => {

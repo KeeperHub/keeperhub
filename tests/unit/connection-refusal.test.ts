@@ -19,7 +19,8 @@ import {
   isConnectionRefusal,
   neverReached,
 } from "@/lib/rpc/connection-refusal";
-import { safeEthersGetUrl } from "@/lib/rpc/safe-ethers-fetch";
+import { RpcProviderManager } from "@/lib/rpc/providers";
+import { safeEthersGetUrlWithin } from "@/lib/rpc/safe-ethers-fetch";
 import { isDefinitelyPreBroadcastNetworkError } from "@/lib/web3/submit-signed";
 
 const wrapped = (code: string): Error =>
@@ -108,7 +109,7 @@ describe("a redirect from the real transport", () => {
     );
 
     try {
-      const error = await safeEthersGetUrl(request).then(
+      const error = await safeEthersGetUrlWithin(30_000)(request).then(
         () => undefined,
         (e: unknown) => e
       );
@@ -121,6 +122,83 @@ describe("a redirect from the real transport", () => {
       await new Promise((resolve) => redirect.close(resolve));
     }
   });
+});
+
+describe("an RPC that takes the request and never answers", () => {
+  it("is aborted at the socket limit, through a provider's cloned request, and its socket closed", async () => {
+    let closed = 0;
+    const hung = createServer((req) => {
+      // Reads the request and never answers.
+      req.resume();
+      req.socket.on("close", () => {
+        closed += 1;
+      });
+    });
+    const request = new FetchRequest(await listen(hung));
+    request.getUrlFunc = safeEthersGetUrlWithin(300);
+    const provider = new JsonRpcProvider(request, 1, {
+      staticNetwork: true,
+      batchMaxCount: 1,
+    });
+    const started = Date.now();
+    try {
+      await expect(provider.send("eth_chainId", [])).rejects.toThrow();
+      expect(Date.now() - started).toBeLessThan(5000);
+      await vi.waitFor(() => expect(closed).toBe(1));
+    } finally {
+      provider.destroy();
+      hung.closeAllConnections();
+      await new Promise((resolve) => hung.close(resolve));
+    }
+  });
+});
+
+describe("an RPC that only answers 429", () => {
+  it("fails one manager attempt in about 5 s (ethers' 429 deadline), so the manager fails over", async () => {
+    let throttled = 0;
+    const limited = createServer((req, res) => {
+      throttled += 1;
+      req.resume();
+      res.statusCode = 429;
+      res.end("too many requests");
+    });
+    const healthy = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => {
+        body += chunk;
+      });
+      req.on("end", () => {
+        const { id } = JSON.parse(body) as { id: number };
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ jsonrpc: "2.0", id, result: "0x2a" }));
+      });
+    });
+    const manager = new RpcProviderManager({
+      config: {
+        primaryRpcUrl: await listen(limited),
+        fallbackRpcUrl: await listen(healthy),
+        chainId: 1,
+        maxRetries: 1,
+      },
+    });
+    const started = Date.now();
+    try {
+      const block = await manager.executeWithFailover((provider) =>
+        provider.getBlockNumber()
+      );
+      expect(block).toBe(42);
+      // Two 5 s attempts plus load; a 30 s ethers deadline (the manager's limit) would hold one attempt 30 s.
+      expect(Date.now() - started).toBeLessThan(20_000);
+      expect(throttled).toBeGreaterThan(1);
+    } finally {
+      manager.getProvider().destroy();
+      manager.getFallbackProvider()?.destroy();
+      for (const server of [limited, healthy]) {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+      }
+    }
+  }, 45_000);
 });
 
 describe("a node's answer on a plain object, by each way ethers can carry one", () => {
@@ -159,7 +237,7 @@ describe("a node's answer on a plain object, by each way ethers can carry one", 
     const goneUrl = await listen(gone);
     await new Promise((resolve) => gone.close(resolve));
     const request = new FetchRequest(goneUrl);
-    request.getUrlFunc = safeEthersGetUrl;
+    request.getUrlFunc = safeEthersGetUrlWithin(30_000);
     const provider = new JsonRpcProvider(request, 1, { staticNetwork: true });
     const error = await provider
       .send("eth_sendRawTransaction", ["0x00"])
