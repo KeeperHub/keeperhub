@@ -50,8 +50,12 @@ import {
   createAccessToken,
 } from "@/lib/mcp/oauth-auth";
 
-function buildRequestWithToken(token: string): Request {
-  return new Request("http://localhost/api/anything", {
+function buildRequestWithToken(
+  token: string,
+  init?: { method?: string; path?: string }
+): Request {
+  return new Request(`http://localhost${init?.path ?? "/api/anything"}`, {
+    method: init?.method ?? "GET",
     headers: { Authorization: `Bearer ${token}` },
   });
 }
@@ -98,7 +102,7 @@ describe("authenticateOAuthToken -- org membership re-check", () => {
     expect(result.scope).toBe("read");
   });
 
-  it("rejects a token whose subject is now a viewer in the org", async () => {
+  it("lets a viewer's token read, capped at mcp:read", async () => {
     const token = await createAccessToken({
       sub: "user-1",
       org: "org-1",
@@ -108,8 +112,40 @@ describe("authenticateOAuthToken -- org membership re-check", () => {
 
     const result = await authenticateOAuthToken(buildRequestWithToken(token));
 
+    expect(result.authenticated).toBe(true);
+    expect(result.scope).toBe("mcp:read");
+  });
+
+  it("refuses a viewer's token on a write", async () => {
+    const token = await createAccessToken({
+      sub: "user-1",
+      org: "org-1",
+      scope: "mcp:admin",
+    });
+    mockGetRole.mockResolvedValue("viewer");
+
+    const result = await authenticateOAuthToken(
+      buildRequestWithToken(token, { method: "POST", path: "/api/projects" })
+    );
+
     expect(result.authenticated).toBe(false);
     expect(result.statusCode).toBe(403);
-    expect(result.error).toBe("User has view-only access to this organization");
+    expect(result.code).toBe("viewer_read_only");
+  });
+
+  it("admits a viewer's token on the MCP endpoint with read scope", async () => {
+    const token = await createAccessToken({
+      sub: "user-1",
+      org: "org-1",
+      scope: "mcp:write",
+    });
+    mockGetRole.mockResolvedValue("viewer");
+
+    const result = await authenticateOAuthToken(
+      buildRequestWithToken(token, { method: "POST", path: "/mcp" })
+    );
+
+    expect(result.authenticated).toBe(true);
+    expect(result.scope).toBe("mcp:read");
   });
 });

@@ -27,9 +27,9 @@ Viewers can see the organization's work and change nothing. They cannot create, 
 
 Held payments are visible to owners, and the security audit trail to admins and owners.
 
-Viewers work in the browser. API keys, MCP agent connections, and CLI login require the member role or higher. Viewers keep control of their own account (profile, password, two-factor authentication, and sessions) and can leave the organization at any time.
+Viewers can connect an MCP agent, which gets read-only access: it can read the organization's workflows, runs, and settings and cannot change anything. Creating API keys requires the admin role, and CLI login the member role or higher. Viewers keep control of their own account (profile, password, two-factor authentication, and sessions), can revoke their own agent connections, and can leave the organization at any time.
 
-When a member is changed to viewer, the API keys, webhook keys, and agent connections they use with the organization stop working right away. Scheduled and event-triggered workflows keep running, using the platform's default RPC endpoints instead of the viewer's custom ones.
+When a member is changed to viewer, the API keys and agent connections they created become read-only right away, and their webhook keys stop working. Changing them back to member restores full access without reconnecting. Scheduled and event-triggered workflows keep running, using the platform's default RPC endpoints instead of the viewer's custom ones.
 
 ### Member
 

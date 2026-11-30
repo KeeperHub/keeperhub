@@ -1,3 +1,5 @@
+import { isViewerRole } from "@/lib/organization/role-label";
+
 export const SCOPE_MCP_READ = "mcp:read";
 export const SCOPE_MCP_WRITE = "mcp:write";
 export const SCOPE_MCP_ADMIN = "mcp:admin";
@@ -245,6 +247,17 @@ export function clampScope(scope: string, ceiling: string | null): string {
     return scope;
   }
   return scopeExceeds(scope, ceiling) ? ceiling : scope;
+}
+
+/**
+ * The most a member's role lets a credential do: a viewer reads only, every
+ * other role is bounded by the organization's ceilings alone. Read is the
+ * lowest level, so this ceiling always binds when it is set.
+ */
+export function roleScopeCeiling(
+  role: string | null | undefined
+): OAuthScope | null {
+  return isViewerRole(role) ? SCOPE_MCP_READ : null;
 }
 
 /**

@@ -13,6 +13,7 @@ import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
+import { isOrgViewer } from "@/lib/security/org-role";
 import type {
   IntegrationConfig,
   IntegrationType,
@@ -91,8 +92,13 @@ export async function GET(request: Request) {
     // row was deleted) would otherwise see "Add Web3 connection" in the
     // workflow builder despite having a working wallet. This makes the
     // first read after deploy heal silently and is a no-op for everyone
-    // already in the consistent state.
-    if (userId && organizationId) {
+    // already in the consistent state. A viewer only reads, so their read
+    // leaves the repair to the next member who lists integrations.
+    if (
+      userId &&
+      organizationId &&
+      !(await isOrgViewer(userId, organizationId))
+    ) {
       try {
         await ensureWalletIntegration(userId, organizationId);
       } catch (error) {

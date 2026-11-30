@@ -53,8 +53,9 @@ const VALID_KEY = "kh_test_secret_value_12345";
 const KEY_HASH = createHash("sha256").update(VALID_KEY).digest("hex");
 const HEX_64 = /^[a-f0-9]{64}$/;
 
-function buildRequest(): Request {
-  return new Request("http://localhost/api/anything", {
+function buildRequest(init?: { method?: string; path?: string }): Request {
+  return new Request(`http://localhost${init?.path ?? "/api/anything"}`, {
+    method: init?.method ?? "GET",
     headers: { Authorization: `Bearer ${VALID_KEY}` },
   });
 }
@@ -168,22 +169,50 @@ describe("authenticateApiKey -- deactivated creator handling", () => {
 });
 
 describe("authenticateApiKey -- viewer creator handling", () => {
-  it("rejects a key whose creator is now a viewer in the org", async () => {
+  function mockViewerKey(scope: string | null): void {
     mockSelectLimit.mockResolvedValue([
       {
         id: "key-1",
         organizationId: "org-1",
         createdBy: "user-1",
+        scope,
         creatorDeactivatedAt: null,
         creatorMemberId: "member-1",
         creatorRole: "viewer",
       },
     ]);
+  }
+
+  it("lets an unscoped key read once its creator is a viewer, at mcp:read", async () => {
+    mockViewerKey(null);
 
     const result = await authenticateApiKey(buildRequest());
 
+    expect(result.authenticated).toBe(true);
+    expect(result.scope).toBe("mcp:read");
+  });
+
+  it("caps a write-scoped key of a viewer at mcp:read", async () => {
+    mockViewerKey("mcp:write");
+
+    const result = await authenticateApiKey(
+      buildRequest({ method: "POST", path: "/mcp" })
+    );
+
+    expect(result.authenticated).toBe(true);
+    expect(result.scope).toBe("mcp:read");
+  });
+
+  it("refuses a viewer's key on a write", async () => {
+    mockViewerKey("mcp:admin");
+
+    const result = await authenticateApiKey(
+      buildRequest({ method: "DELETE", path: "/api/workflows/wf-1" })
+    );
+
     expect(result.authenticated).toBe(false);
     expect(result.statusCode).toBe(403);
+    expect(result.code).toBe("viewer_read_only");
     expect(mockUpdate).not.toHaveBeenCalled();
   });
 

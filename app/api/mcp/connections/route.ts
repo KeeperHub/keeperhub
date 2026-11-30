@@ -6,6 +6,7 @@ import {
   listOrgMembers,
   type McpConnection,
 } from "@/lib/mcp/connections";
+import { clampScope, roleScopeCeiling } from "@/lib/mcp/oauth-scopes";
 import { resolveCaller } from "./_lib/guard";
 
 type UserGroup = {
@@ -74,7 +75,12 @@ export async function GET(request: Request): Promise<NextResponse> {
         caller.isAdmin && (m.role !== "owner" || caller.role === "owner"),
       maxScope: m.maxScope,
       role: m.role,
-      sessions: sessionsByUser.get(m.userId) ?? [],
+      // A viewer's connections read only, whatever they were granted, so they
+      // are listed at the level they can actually use.
+      sessions: (sessionsByUser.get(m.userId) ?? []).map((session) => ({
+        ...session,
+        scope: clampScope(session.scope, roleScopeCeiling(m.role)),
+      })),
       userEmail: m.userEmail,
       userId: m.userId,
       userName: m.userName,

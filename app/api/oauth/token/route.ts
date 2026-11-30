@@ -19,7 +19,6 @@ import {
   storeRefreshToken,
 } from "@/lib/mcp/oauth-store";
 import { checkIpRateLimit, getClientIp } from "@/lib/mcp/rate-limit";
-import { isViewerRole } from "@/lib/organization/role-label";
 import { applyRateLimitHeaders } from "@/lib/rate-limit-headers";
 import {
   oauthAuthorizationCodeSchema,
@@ -161,9 +160,8 @@ function verifyClientAuthentication(
 }
 
 /**
- * Org-scoped tokens go only to current members who can act in the org. A
- * viewer has UI-only access, so a grant ends here even when the revoke on
- * downgrade did not land.
+ * Org-scoped tokens go only to current members. A viewer is issued one too; it
+ * reads only, because every use applies the holder's current role.
  */
 async function grantRoleError(
   request: Request,
@@ -175,14 +173,6 @@ async function grantRoleError(
     return routeError(
       request,
       "User is no longer a member of this organization",
-      HttpStatus.UNAUTHORIZED,
-      "invalid_grant"
-    );
-  }
-  if (isViewerRole(role)) {
-    return routeError(
-      request,
-      "User has view-only access to this organization",
       HttpStatus.UNAUTHORIZED,
       "invalid_grant"
     );
