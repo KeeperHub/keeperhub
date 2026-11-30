@@ -167,6 +167,7 @@ export async function getWorkflowExposure(
   const rows = await db
     .select({
       nodes: workflows.nodes,
+      enabled: workflows.enabled,
       isListed: workflows.isListed,
       priceUsdcPerCall: workflows.priceUsdcPerCall,
       inputSchema: workflows.inputSchema,

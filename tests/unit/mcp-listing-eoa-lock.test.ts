@@ -49,6 +49,7 @@ const EOA_STEP = {
 
 const STORED = {
   nodes: [EOA_STEP],
+  enabled: true,
   isListed: false,
   priceUsdcPerCall: "0.010000",
   inputSchema: null,

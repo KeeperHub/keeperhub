@@ -247,6 +247,14 @@ describe("POST /api/workflows/current Web3 Connection", () => {
     expect(storedConfig()).not.toHaveProperty("web3Connection");
   });
 
+  it("drops a stale eoa the editor still holds on an Aave step, not refuses it", async () => {
+    const response = await POST(
+      request([step({ ...AAVE, web3Connection: "eoa" })])
+    );
+    expect(response.status).toBe(200);
+    expect(storedConfig()).toEqual(AAVE);
+  });
+
   it("drops one the stored draft already holds on an Aave step", async () => {
     const mockSet = vi.fn((row: Record<string, unknown>) => ({
       where: () => ({

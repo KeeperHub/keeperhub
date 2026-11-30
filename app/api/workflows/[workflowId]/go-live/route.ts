@@ -81,7 +81,7 @@ export async function PUT(
     // Listing a workflow with an EOA step widens who can trigger it.
     if (authContext.authMethod !== "session") {
       const eoaLock = validateEoaExposureLock(
-        { nodes: workflow.nodes },
+        { nodes: workflow.nodes, enabled: workflow.enabled },
         { isListed: true }
       );
       if (!eoaLock.valid) {

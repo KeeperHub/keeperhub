@@ -819,6 +819,12 @@ describe("PATCH /api/workflows/[workflowId] with a Web3 Connection", () => {
       mockUpdateReturning.mockResolvedValue([stored]);
     }
 
+    // The enabled value of the workflow row the PATCH wrote.
+    function savedEnabled(): unknown {
+      const [values] = mockUpdateSet.mock.calls[0] as [Record<string, unknown>];
+      return values.enabled;
+    }
+
     function withConfig(
       node: Record<string, unknown>,
       config: Record<string, unknown>
@@ -995,6 +1001,9 @@ describe("PATCH /api/workflows/[workflowId] with a Web3 Connection", () => {
       storedWorkflow();
       const response = await PATCH(makeRequest(body), { params });
       expect(response.status).toBe(200);
+      if ("enabled" in body) {
+        expect(savedEnabled()).toBe(body.enabled);
+      }
     });
 
     it.each([
@@ -1034,16 +1043,20 @@ describe("PATCH /api/workflows/[workflowId] with a Web3 Connection", () => {
       expect(
         (await PATCH(makeRequest({ enabled: false }), { params })).status
       ).toBe(200);
+      expect(savedEnabled()).toBe(false);
+      mockUpdateSet.mockClear();
       storedWorkflow([WEBHOOK, upstream, toDefault], { enabled: false });
       expect(
         (await PATCH(makeRequest({ enabled: true }), { params })).status
       ).toBe(200);
+      expect(savedEnabled()).toBe(true);
     });
 
     it("lets an editor session turn a paused one back on", async () => {
       storedWorkflow(NODES, { enabled: false });
       const response = await PATCH(makeRequest({ enabled: true }), { params });
       expect(response.status).toBe(200);
+      expect(savedEnabled()).toBe(true);
     });
 
     it("lets an API key remove one of two EOA pins, and nothing more", async () => {

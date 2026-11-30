@@ -284,7 +284,7 @@ const VISIBILITY_RANK: Record<string, number> = {
 
 export type StoredExposure = {
   nodes: unknown;
-  enabled?: unknown;
+  enabled: boolean;
   isListed?: unknown;
   priceUsdcPerCall?: unknown;
   inputSchema?: unknown;
