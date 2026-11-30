@@ -146,6 +146,15 @@ function checkNodeIntegration(
   return null;
 }
 
+type DeletedWorkflowInfo = { name: string; deletedAt: string };
+
+function formatDeletedAt(deletedAt: string): string {
+  return new Date(deletedAt).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
 const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -199,6 +208,8 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
   const updateNodeData = useSetAtom(updateNodeDataAtom);
   const setHasUnsavedChanges = useSetAtom(hasUnsavedChangesAtom);
   const [workflowNotFound, setWorkflowNotFound] = useAtom(workflowNotFoundAtom);
+  const [deletedWorkflow, setDeletedWorkflow] =
+    useState<DeletedWorkflowInfo | null>(null);
   const setTriggerExecute = useSetAtom(triggerExecuteAtom);
   const setRightPanelWidth = useSetAtom(rightPanelWidthAtom);
   const setIsPanelAnimating = useSetAtom(isPanelAnimatingAtom);
@@ -495,6 +506,17 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
         return;
       }
 
+      // A deleted workflow is not loaded into the editor: run, save, delete
+      // and run history all refuse it, so show that it was deleted instead.
+      if (workflow.deletedAt) {
+        setDeletedWorkflow({
+          name: workflow.name,
+          deletedAt: workflow.deletedAt,
+        });
+        setWorkflowNotFound(true);
+        return;
+      }
+
       // Reset node statuses to idle and clear selection when loading from database
       const nodesWithIdleStatus = workflow.nodes.map((node: WorkflowNode) => ({
         ...node,
@@ -595,6 +617,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
       setEdges([]);
       setSelectedNode(null);
       setWorkflowNotFound(false);
+      setDeletedWorkflow(null);
       setPreviewVersion(null);
     }
     return (): void => {
@@ -1072,8 +1095,27 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden">
+      {deletedWorkflow && (
+        <div className="pointer-events-auto absolute inset-0 z-20 flex items-center justify-center">
+          <div
+            className="max-w-md rounded-lg border bg-background p-8 text-center shadow-lg"
+            data-testid="workflow-deleted"
+          >
+            <h1 className="mb-2 font-semibold text-2xl">Workflow Deleted</h1>
+            <p className="mb-6 text-muted-foreground">
+              &quot;{deletedWorkflow.name}&quot; was deleted on{" "}
+              {formatDeletedAt(deletedWorkflow.deletedAt)}. It is turned off and
+              no longer runs.
+            </p>
+            <Button onClick={() => router.push("/workflows")}>
+              Go to Workflows
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Workflow not found overlay */}
-      {workflowNotFound && !claimPending && (
+      {workflowNotFound && !claimPending && !deletedWorkflow && (
         <div className="pointer-events-auto absolute inset-0 z-20 flex items-center justify-center">
           <div className="rounded-lg border bg-background p-8 text-center shadow-lg">
             <h1 className="mb-2 font-semibold text-2xl">Workflow Not Found</h1>
