@@ -23,8 +23,11 @@ export type PhantomTriggerSource = "schedule" | "block";
 /** Failure codes the scheduler assigns when an enqueue fails. */
 export type SchedulerErrorCode = "CS-0001" | "BS-0001" | "N-0002";
 
-/** Why the platform refused to create the phantom. */
-export type PhantomRefusalReason = "plan_feature" | "execution_limit";
+/** Why the platform refused to create the phantom (platform_paused: an operator switch). */
+export type PhantomRefusalReason =
+  | "plan_feature"
+  | "execution_limit"
+  | "platform_paused";
 
 /**
  * Why a skip-if-running dispatch was not checked: the workflow is gone or may
@@ -130,7 +133,7 @@ export async function createPhantomExecution(
   triggerSource: PhantomTriggerSource,
   userId?: string,
   dispatchKey?: string,
-  options: { skipIfRunning?: boolean } = {},
+  options: { skipIfRunning?: boolean; missedSlot?: boolean } = {},
 ): Promise<PhantomCreateResult> {
   try {
     const { data: result, attempts } = await apiRequestWithAttempts<{
@@ -149,6 +152,8 @@ export async function createPhantomExecution(
         triggerSource,
         dispatchKey,
         ...(options.skipIfRunning ? { skipIfRunning: true } : {}),
+        // Lets an operator pause missed-slot runs without a restart.
+        ...(options.missedSlot ? { missedSlot: true } : {}),
       }),
     });
     if (result.refused) {

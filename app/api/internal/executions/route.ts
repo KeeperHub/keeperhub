@@ -12,6 +12,7 @@ import { authenticateInternalService } from "@/lib/internal-service-auth";
 import { ErrorCategory, logWarn } from "@/lib/logging";
 import { recordWorkflowExecutionSkipped } from "@/lib/metrics/collectors/prometheus";
 import { resolveOrgSlugForCounter } from "@/lib/metrics/org-slug.server";
+import { isSwitchedOff } from "@/lib/platform-switches";
 import { withBackstopCapture } from "@/lib/security/backstop-capture";
 import {
   buildAttribution,
@@ -156,6 +157,22 @@ export async function POST(request: Request): Promise<NextResponse> {
   // creating a row already marked running.
   const isPhantom = status === "phantom";
 
+  // An operator paused missed-slot runs: refused as an answer, so nothing is enqueued.
+  if (
+    isPhantom &&
+    body.missedSlot === true &&
+    (await isSwitchedOff("missed_slot_runs"))
+  ) {
+    return NextResponse.json(
+      {
+        refused: true,
+        reason: "platform_paused",
+        error: "Missed-slot runs are paused on the platform",
+      },
+      { status: 200 }
+    );
+  }
+
   if (!workflowId) {
     return NextResponse.json(
       { error: "workflowId is required" },
@@ -198,12 +215,14 @@ export async function POST(request: Request): Promise<NextResponse> {
   const ownerId: string = userId ?? workflow.userId;
 
   const source = resolveTriggerSource(triggerSource);
-  const skipIfRunning =
+  const skipAsked =
     isPhantom && body.skipIfRunning === true && dispatchKeyValue !== null;
+  // Paused by an operator: every block dispatches as if the option were off.
+  const skipIfRunning = skipAsked && !(await isSwitchedOff("skip_if_running"));
 
   // The skip check is an answer the dispatcher counts: refuse an inactive
   // workflow here, so a raw 42501 from the insert stays a failure (500).
-  if (skipIfRunning) {
+  if (skipAsked) {
     const inactive = inactiveMessage(workflow);
     if (inactive) {
       return NextResponse.json(

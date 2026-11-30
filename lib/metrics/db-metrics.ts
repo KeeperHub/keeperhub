@@ -36,6 +36,7 @@ import {
 import { metricsDb as db } from "@/lib/db";
 import {
   apiKeys,
+  builderCoverage,
   chains,
   directExecutions,
   integrations,
@@ -45,6 +46,7 @@ import {
   organizationSubscriptions,
   organizationWallets,
   pendingTransactions,
+  platformSwitches,
   sessions,
   users,
   workflowExecutionLogs,
@@ -59,6 +61,7 @@ import {
   ANONYMOUS_ORG_SLUG,
   NA_ERROR_TYPE,
 } from "@/lib/metrics/metric-constants";
+import { PLATFORM_SWITCHES } from "@/lib/platform-switches";
 import { DAY_MS } from "@/lib/utils/duration";
 import type { BillingStatus } from "./types";
 
@@ -515,6 +518,58 @@ export async function getStuckPendingTransactionCountsFromDb(): Promise<StuckPen
     logSystemWarn(
       ErrorCategory.DATABASE,
       "[Metrics] Failed to query stuck pending transaction counts from DB",
+      error
+    );
+    return null;
+  }
+}
+
+export type BundleOpsState = {
+  // Every known switch, true while turned off.
+  switches: Record<string, boolean>;
+  coverageAges: { chainId: number; ageSeconds: number }[];
+};
+
+/** Platform switches and each chain's builder-coverage age; null on a query error. */
+export async function getBundleOpsStateFromDb(): Promise<BundleOpsState | null> {
+  try {
+    const [switchRows, coverageRows] = await Promise.all([
+      db
+        .select({ name: platformSwitches.name })
+        .from(platformSwitches)
+        .where(eq(platformSwitches.off, true)),
+      db
+        .select({
+          chainId: builderCoverage.chainId,
+          measuredAt: builderCoverage.measuredAt,
+        })
+        .from(builderCoverage),
+    ]);
+    const off = new Set(switchRows.map((row) => row.name));
+    const now = Date.now();
+    return {
+      switches: Object.fromEntries(
+        PLATFORM_SWITCHES.map((name) => [name, off.has(name)])
+      ),
+      // A chain never measured has no age: the job's own alert covers it.
+      coverageAges: coverageRows.flatMap((row) =>
+        row.measuredAt
+          ? [
+              {
+                chainId: row.chainId,
+                ageSeconds: Math.max(
+                  0,
+                  Math.round((now - row.measuredAt.getTime()) / 1000)
+                ),
+              },
+            ]
+          : []
+      ),
+    };
+  } catch (error) {
+    logSystemWarn(
+      ErrorCategory.DATABASE,
+      "[Metrics] Failed to query platform switches and builder coverage from DB",
       error
     );
     return null;

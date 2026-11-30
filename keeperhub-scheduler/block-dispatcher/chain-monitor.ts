@@ -1054,6 +1054,7 @@ export class ChainMonitor {
     const { executionId, alreadyExisted, refused, skipped, skipCheck } =
       await createPhantomExecution(wf.id, "block", wf.userId, dispatchKey, {
         skipIfRunning: wf.skipIfRunning === true,
+        ...(triggerData.missedSlot === true && { missedSlot: true }),
       });
 
     // Refused on plan grounds: the executor would refuse the same run. Skipping

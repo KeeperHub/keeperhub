@@ -184,7 +184,7 @@ export const sqsEnqueueTotal = new Counter({
 
 export const dispatchRefusedTotal = new Counter({
   name: `${PREFIX}_dispatch_refused_total`,
-  help: "Block triggers refused at admission (over plan limit or gated action) and skipped without enqueueing, per chain. Not an error: the block matched, the org may not run it.",
+  help: "Block triggers refused at admission and skipped without enqueueing, per chain and reason: execution_limit (over the plan limit) or plan_feature (a gated action), where the block matched but the org may not run it; platform_paused, an operator switch that stops missed-slot runs. Not an error.",
   labelNames: ["chain", "reason"] as const,
   registers: [registry],
 });

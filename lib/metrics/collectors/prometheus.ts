@@ -1232,7 +1232,7 @@ export function recordWorkflowExecutionFinished(labels: {
 const workflowExecutionsSkipped = getOrCreateCounter(
   apiRegistry,
   "keeperhub_workflow_executions_skipped_total",
-  "Workflow executions skipped, by org_slug and reason: plan refusals (execution_limit, plan_feature, payg_unpaid) and lifecycle skips the executor resolves (not_found, deleted, deactivated, org_deactivated, disabled, schedule_invalid), which never started, bundle_in_flight (a bundle step found an earlier run's bundle in flight and sent nothing; the run's other steps still ran and may have sent transactions) and bundle_waiting (a bundle step's Not before time was still too far ahead, so it sent nothing). Not failures.",
+  "Workflow executions skipped, by org_slug and reason: plan refusals (execution_limit, plan_feature, payg_unpaid) and lifecycle skips the executor resolves (not_found, deleted, deactivated, org_deactivated, disabled, schedule_invalid), which never started, bundle_in_flight (a bundle step found an earlier run's bundle in flight and sent nothing; the run's other steps still ran and may have sent transactions), bundle_waiting (a bundle step's Not before time was still too far ahead, so it sent nothing), bundle_paused (an operator paused bundle sends, so a bundle step sent nothing), bundle_switch_unread (the bundle send switch could not be read yet, so a bundle step sent nothing) and platform_paused (a missed-slot run dropped by the executor while an operator paused missed-slot runs). Not failures.",
   ["org_slug", "reason"]
 );
 
@@ -1283,6 +1283,61 @@ export function recordWorkflowExecutionLateLanded(labels: {
     status: labels.status,
   });
 }
+
+// Bundle sends (Send as Bundle / Bundle and public). Recorded in runner pods and
+// shipped to the executor (keeperhub-executor/lib/metrics-shipping.ts).
+// outcome: landed, not_landed, pending (public copy out, not mined yet),
+// skipped (behind an earlier bundle, or waiting for Not before), refused
+// (nothing sent: paused, over quota, run time) or failed (an error after the checks).
+export const bundleSendsTotal = getOrCreateCounter(
+  apiRegistry,
+  "keeperhub_bundle_sends_total",
+  "Bundle step sends by chain_id and outcome (landed, not_landed, pending, skipped, refused, failed)",
+  ["chain_id", "outcome"]
+);
+
+// One per builder per target block. answer: accepted, refused, unknown,
+// rate_limited (the builder throttled us; read as unknown) or not_sent (over
+// this process's BUNDLE_BUILDER_RPS budget). builder is the operator's label.
+export const bundleBuilderAnswersTotal = getOrCreateCounter(
+  apiRegistry,
+  "keeperhub_bundle_builder_answers_total",
+  "Builder answers to eth_sendBundle by chain_id, builder and answer (accepted, refused, unknown, rate_limited, not_sent)",
+  ["chain_id", "builder", "answer"]
+);
+
+// A bundle transaction mined although it reverts, other than the public copy: a builder
+// broke the bundle rules or the signed transaction was mined outside the bundle. The wallet paid its gas.
+export const bundlePaidRevertsTotal = getOrCreateCounter(
+  apiRegistry,
+  "keeperhub_bundle_paid_reverts_total",
+  "Bundle transactions mined although they revert (not the public copy), by chain_id; the wallet paid their gas",
+  ["chain_id"]
+);
+
+// A bundle step found BUNDLE_SEARCHER_PRIVATE_KEY missing or invalid.
+export const bundleSearcherKeyProblemsTotal = getOrCreateCounter(
+  apiRegistry,
+  "keeperhub_bundle_searcher_key_problems_total",
+  "Bundle steps that found the searcher key unusable, by reason (missing, invalid)",
+  ["reason"]
+);
+
+// 1 while an operator has a platform switch off (platform_switches), else 0.
+const platformSwitchOff = getOrCreateGauge(
+  dbRegistry,
+  "keeperhub_platform_switch_off",
+  "1 while a platform switch is turned off in platform_switches (bundle_send, skip_if_running, missed_slot_runs), else 0",
+  ["switch"]
+);
+
+// Age of each chain's newest accepted builder-coverage measurement.
+const builderCoverageMeasuredAgeSeconds = getOrCreateGauge(
+  dbRegistry,
+  "keeperhub_builder_coverage_measured_age_seconds",
+  "Seconds since each chain's newest accepted builder block-share measurement, by chain_id",
+  ["chain_id"]
+);
 
 // ─── Scan-to-automate funnel (v1.13) ─────────────────────────────────────────
 // Usage and conversion signals for the anonymous /scan landing page. Volume
@@ -2064,6 +2119,7 @@ async function refreshDbMetricsNow(): Promise<void> {
       getOrgListFromDb,
       getVoteStatsFromDb,
       getBillingStatsFromDb,
+      getBundleOpsStateFromDb,
     } = await import("../db-metrics");
     const [
       workflowStats,
@@ -2085,6 +2141,7 @@ async function refreshDbMetricsNow(): Promise<void> {
       orgList,
       voteStats,
       billingStats,
+      bundleOpsState,
     ] = await Promise.all([
       getWorkflowStatsFromDb(),
       getLastFinishedExecutionAgeSecondsFromDb(),
@@ -2105,6 +2162,7 @@ async function refreshDbMetricsNow(): Promise<void> {
       getOrgListFromDb(),
       getVoteStatsFromDb(),
       getBillingStatsFromDb(),
+      getBundleOpsStateFromDb(),
     ]);
 
     // Update workflow execution counts per (status, org_slug, error_type).
@@ -2165,6 +2223,20 @@ async function refreshDbMetricsNow(): Promise<void> {
         web3PendingTransactionsStuck.set(
           { chain_id: String(row.chainId) },
           row.count
+        );
+      }
+    }
+
+    // On a query error keep the last reading, as above.
+    if (bundleOpsState !== null) {
+      for (const [name, off] of Object.entries(bundleOpsState.switches)) {
+        platformSwitchOff.set({ switch: name }, off ? 1 : 0);
+      }
+      builderCoverageMeasuredAgeSeconds.reset();
+      for (const row of bundleOpsState.coverageAges) {
+        builderCoverageMeasuredAgeSeconds.set(
+          { chain_id: String(row.chainId) },
+          row.ageSeconds
         );
       }
     }
