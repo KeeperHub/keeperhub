@@ -235,7 +235,7 @@ Create, update, import and the editor's autosave run the same Send as checks; a 
 - `notBefore` is neither unix seconds (1000000000 to 9999999999) nor an ISO 8601 date with a time zone, or looks like milliseconds (13 digits; the message gives the seconds to use); a template passes and is read when the run starts;
 - `sendAheadBlocks` is not a whole number from 0 to 3, or, with `notBefore` set, `sendAheadBlocks` + `bundleBlocks` is above 5 (the message names both);
 - `bundleFallback` is not `"stop"` or `"public"` (no templates); with `"bundle-and-public"` a valid value is accepted and ignored;
-- the network has no block builders that take bundles, or `bundleBuilders` names one the network does not list (see `bundleBuilders` in the [Chains API](/api/chains));
+- the network has no block builders that take bundles, or `bundleBuilders` names one the network does not list (see `bundleBuilders` in the [Chains API](/api/chains)), or a name that is not lowercase letters, digits and hyphens of up to 32 characters, starting with a letter or digit;
 - the step sits inside a For Each that is itself inside another For Each.
 
 `notBefore`, `sendAheadBlocks` or `bundleFallback` on a step whose `sendMode` is neither `"bundle"` nor `"bundle-and-public"` is refused too.
@@ -530,4 +530,4 @@ Returns the calling organization's feature snapshot so a client can render per-p
 
 `billingEnabled` is `false` on self-hosted installs where billing is disabled, in which case `plan` is `"enterprise"` and every feature is enabled.
 
-`bundleSendEnabled` is `true` when your organization may save and run Write Contract steps with Send as Bundle (`sendMode: "bundle"`). Bundles are being turned on for organizations gradually; while it is `false`, saving a new bundle step (or setting Send as to Bundle on a step) is refused, a step already saved as a bundle keeps saving even when changed, its runs are refused, and a copy of a workflow with a bundle step is refused.
+`bundleSendEnabled` is `true` when your organization may save and run Write Contract steps with Send as Bundle (`sendMode: "bundle"`). Bundles are being turned on for organizations gradually, and it is also `false` while the server is not set up to sign bundle requests; while it is `false`, saving a new bundle step (or setting Send as to Bundle on a step) is refused, a step already saved as a bundle keeps saving even when changed, its runs are refused, and a copy of a workflow with a bundle step is refused.

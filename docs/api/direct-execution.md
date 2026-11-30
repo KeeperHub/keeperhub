@@ -491,7 +491,7 @@ POST /api/execute/contract-call
 
 Call any smart contract function. Automatically detects read vs write operations.
 
-A write waits while a workflow's bundle step holds the same wallet on that network (up to about three minutes; see [Bundle outputs](/plugins/web3#bundle-outputs)), and the response comes only after that. Set your client timeout above three minutes for writes from a wallet that also sends bundles, and always send an `Idempotency-Key`: a retry after a client timeout then cannot send a second transaction.
+A write waits while a workflow's bundle step holds the same wallet on that network (up to about three minutes for each bundle step ahead of it; see [Bundle outputs](/plugins/web3#bundle-outputs)), and the response comes only after that. Waiting writes are served in the order they started waiting; while a bundle step holds the wallet and 3 runs or writes already wait for it on that network (at most 1 run per workflow; API writes never count as a workflow's run), the write fails at once with "Wallet is busy: ..." and nothing is sent. Behind a normal send there is no such limit: the write waits its turn, up to 120 seconds. Set your client timeout above three minutes for writes from a wallet that also sends bundles, and always send an `Idempotency-Key`: a retry after a client timeout then cannot send a second transaction.
 
 ### Request Body
 

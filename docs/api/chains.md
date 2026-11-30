@@ -95,7 +95,7 @@ Returns a bare JSON array of chain objects. The response is not wrapped in a `da
 | `bundleBuilders` | string[] | Names of the block builders that take transaction bundles on this chain, in KeeperHub's order (never their URLs): the builders Send as Bundle can send to. Empty on chains without them. |
 | `tipLimitGwei` | number \| null | The highest priority fee (tip), in gwei, that KeeperHub's gas estimate picks on this chain. A bundle step's rising tips stop there too (see [Send as Bundle](/plugins/web3#send-as-bundle)). |
 | `bundleBuilderOf` | object | The builder each `bundleBuilders` name reaches, the key to look up in `bundleBuilderShares.shares`: `flashbots` and `beaverbuild` both forward bundles into `buildernet`, so BuilderNet's blocks stay reachable while any of the three is picked. A name it leaves out reaches no measured builder. Empty on chains without builders or whose builders are not measured. |
-| `bundleBuilderShares` | object \| null | For information only: the share of blocks each builder built, measured daily. The sample is about 600 blocks: every 12th block of the 24 hours (7,200 blocks) up to the last finalized block when the job ran (about 03:17 UTC). The rest are blocks that validators built themselves, blocks from other builders, and blocks that could not be matched to a listed builder. `measuredAt` is when the daily job measured the shares (ISO 8601). `shares` maps a builder (not a `bundleBuilders` name; see `bundleBuilderOf`) to a fraction from 0 to 1, rounded to 4 decimals. Several names can reach the same builder, so count each builder once. `btcs` is recognized by its block tag, as it has no fee recipient of its own. A builder missing from `shares` is not measured. `null` on chains without builders or without a measurement in the last 30 days. It is not a chance of inclusion and does not change which builders get a bundle. A bundle can land only in blocks built by a builder that got it; unticking a builder gives up its blocks, unless another ticked name reaches the same builder. |
+| `bundleBuilderShares` | object \| null | For information only: the share of blocks each builder built, measured daily. The sample is about 600 blocks: every 12th block of the 24 hours (7,200 blocks) up to the last finalized block when the job ran (about 03:17 UTC). The rest are blocks that validators built themselves, blocks from other builders, and blocks that could not be matched to a listed builder. `measuredAt` is when the daily job measured the shares (ISO 8601). `shares` maps a builder (not a `bundleBuilders` name; see `bundleBuilderOf`) to a fraction from 0 to 1, rounded to 4 decimals. Several names can reach the same builder, so count each builder once. Only builders recognized by their fee recipient get a share: a builder known only by the tag it writes into its blocks (today `btcs`, which has no fee recipient of its own) gets none, since any builder can write that tag. A builder missing from `shares` is not measured. `null` on chains without builders or without a measurement in the last 30 days. It is not a chance of inclusion and does not change which builders get a bundle. A bundle can land only in blocks built by a builder that got it; unticking a builder gives up its blocks, unless another ticked name reaches the same builder. |
 
 RPC endpoint URLs (`defaultPrimaryRpc`, `defaultFallbackRpc`) are not returned by this endpoint. They may embed provider API keys and are read server-side only; client code should use the user-configurable RPC preferences API instead.
 
@@ -152,6 +152,10 @@ list is not empty, and only to organizations where bundles are turned on
 takes names from this list; a name not on it is refused at save. Saving a
 bundle step on a chain with an empty list is refused. The direct node-execution
 API refuses `"bundle"`: bundles only run in a workflow's Write Contract step.
+Every builder that gets a bundle receives its fully signed transactions and
+sees their calldata; the bundle rules (no reverting transaction, no block before
+Not before) hold only for builders that follow them (see
+[What builders can do](/plugins/web3#what-builders-can-do)).
 
 For operators: a chain's builders come from `builderRpcUrls` in its entry of
 the chain configuration (the `CHAIN_RPC_CONFIG` environment variable on a
@@ -167,7 +171,8 @@ transactions, and the URL is used for both. Where a builder takes single
 transactions at another URL than its bundles (Flashbots Protect is not the
 Flashbots bundle relay, for example), add that URL under another name, such
 as `flashbots-protect`, instead. An empty URL removes a default. Other
-entries follow the defaults, in the order configured.
+entries follow the defaults, in the order configured. List only builders you
+trust: each one gets every bundle's signed transactions.
 
 An entry not in this format is skipped, with only a warning in the log of the
 chain seed: an uppercase name, http to a host that is not local, or `methods`

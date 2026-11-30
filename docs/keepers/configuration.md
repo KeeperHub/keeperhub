@@ -79,6 +79,7 @@ Use it when a run must not overlap the one before it, for example a keeper that 
 - Through the API, `true` and `"true"` both turn it on.
 - A run that sent a transaction but is still waiting for its receipt (its transaction may still be pending) does not block the next run, so the next run may send the same action again; check onchain state before sending.
 - The switch works per workflow, not per wallet: runs of other workflows that use the same wallet do not block this one.
+- Picking Send as Bundle or Bundle and public on a Write Contract step of a workflow with a Block trigger turns this switch on in the editor, with a notice and an Undo (see [Send as Bundle](/plugins/web3#send-as-bundle)). Saving does not require it.
 
 #### Also run when a slot is missed
 
