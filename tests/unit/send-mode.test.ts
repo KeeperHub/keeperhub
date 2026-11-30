@@ -136,6 +136,8 @@ describe("resolveSendMode", () => {
 
   it("asks new values of the legacy flag to be booleans", () => {
     expect(legacyFlagTypeIssue(undefined)).toBeUndefined();
+    // Unset, as sendMode: null is: MCP and generated configs send null for every unset field.
+    expect(legacyFlagTypeIssue(null)).toBeUndefined();
     expect(legacyFlagTypeIssue(true)).toBeUndefined();
     expect(legacyFlagTypeIssue("false")).toContain(
       'usePrivateMempool must be true or false, not "false"'

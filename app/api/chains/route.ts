@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { builderCoverage, chains, explorerConfigs } from "@/lib/db/schema";
-import { ErrorCategory, logSystemError, logWarn } from "@/lib/logging";
+import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { builderLabels } from "@/lib/rpc/rpc-config";
 import {
   BUILDER_TAGS,
@@ -49,55 +49,22 @@ type ChainRow = {
   shares: Record<string, unknown> | null;
 };
 
-// Postgres codes for a missing table or column: builder_coverage not migrated yet.
-const MISSING_RELATION_CODES = new Set(["42P01", "42703"]);
-// The fallback is logged once per process, not on every request.
-let missingLogged = false;
-
-function sqlStateOf(error: unknown): string | undefined {
-  const fields = error as { code?: unknown; cause?: { code?: unknown } } | null;
-  const code = fields?.code ?? fields?.cause?.code;
-  return typeof code === "string" ? code : undefined;
-}
-
-// The chains with their explorer and ONLY measured_at and shares of the builder measurement;
-// listed without shares only while builder_coverage is missing.
+// The chains with their explorer and ONLY measured_at and shares of the builder measurement.
 async function selectChains(includeDisabled: boolean): Promise<ChainRow[]> {
-  const where = includeDisabled ? undefined : eq(chains.isEnabled, true);
-  let missingCode: string | undefined;
-  try {
-    return await db
-      .select({
-        chain: chains,
-        explorer: explorerConfigs,
-        sharesMeasuredAt: builderCoverage.measuredAt,
-        shares: builderCoverage.shares,
-      })
-      .from(chains)
-      .leftJoin(explorerConfigs, eq(chains.chainId, explorerConfigs.chainId))
-      .leftJoin(builderCoverage, eq(chains.chainId, builderCoverage.chainId))
-      .where(where);
-  } catch (error) {
-    missingCode = sqlStateOf(error);
-    if (!(missingCode && MISSING_RELATION_CODES.has(missingCode))) {
-      throw error;
-    }
-  }
-  const rows = await db
-    .select({ chain: chains, explorer: explorerConfigs })
+  return await db
+    .select({
+      chain: chains,
+      explorer: explorerConfigs,
+      sharesMeasuredAt: builderCoverage.measuredAt,
+      shares: builderCoverage.shares,
+    })
     .from(chains)
     .leftJoin(explorerConfigs, eq(chains.chainId, explorerConfigs.chainId))
-    .where(where);
-  if (!missingLogged) {
-    missingLogged = true;
-    logWarn(`[Chains] Builder shares unavailable (${missingCode})`, {
-      endpoint: "/api/chains",
-    });
-  }
-  return rows.map((row) => ({ ...row, sharesMeasuredAt: null, shares: null }));
+    .leftJoin(builderCoverage, eq(chains.chainId, builderCoverage.chainId))
+    .where(includeDisabled ? undefined : eq(chains.isEnabled, true));
 }
 
-// Empty on a chain whose builders are not measured.
+// Only builders that can have a share (known by a fee recipient, as builderSharesOf keeps); empty when not measured.
 function bundleBuilderOf(
   chainId: number,
   labels: readonly string[]
@@ -107,7 +74,10 @@ function bundleBuilderOf(
     return builders;
   }
   for (const label of labels) {
-    if (Object.hasOwn(LABEL_BUILDERS, label)) {
+    if (
+      Object.hasOwn(LABEL_BUILDERS, label) &&
+      hasFeeRecipient(chainId, LABEL_BUILDERS[label])
+    ) {
       builders[label] = LABEL_BUILDERS[label];
     }
   }

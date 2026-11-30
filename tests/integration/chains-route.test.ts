@@ -437,13 +437,17 @@ describe("/api/chains route", () => {
           ...mockChains.ethereumWithExplorer,
           chain: {
             ...mockChains.ethereumWithExplorer.chain,
-            builderRpcUrls: ["flashbots", "beaverbuild", "titan", "custom"].map(
-              (label) => ({
-                label,
-                url: `https://${label}.builder.example`,
-                methods: ["bundle"],
-              })
-            ),
+            builderRpcUrls: [
+              "flashbots",
+              "beaverbuild",
+              "titan",
+              "btcs",
+              "custom",
+            ].map((label) => ({
+              label,
+              url: `https://${label}.builder.example`,
+              methods: ["bundle"],
+            })),
           },
           sharesMeasuredAt: null,
           shares: null,
@@ -451,11 +455,13 @@ describe("/api/chains route", () => {
         mockChains.sepoliaWithExplorer,
       ];
       const data = await (await GET(createRequest("/api/chains"))).json();
+      // btcs is known only by a tag, so it can never have a share: left out, like an unknown name.
       expect(data[0].bundleBuilderOf).toEqual({
         flashbots: "buildernet",
         beaverbuild: "buildernet",
         titan: "titan",
       });
+      expect(data[0].bundleBuilders).toContain("btcs");
       expect(data[1].bundleBuilderOf).toEqual({});
     });
 
@@ -566,54 +572,15 @@ describe("/api/chains route", () => {
         cause: Object.assign(new Error("postgres"), { code }),
       });
 
-    // A fresh route module, so its once-per-process log flag starts unset.
-    const freshGet = async (): Promise<typeof GET> => {
-      vi.resetModules();
-      return (await import("@/app/api/chains/route")).GET;
-    };
-
-    it.each(["42P01", "42703"])(
-      "lists the chains without shares while builder_coverage is missing (%s)",
+    it.each(["42P01", "57014"])(
+      "fails on a database error (%s), with no second query: migrations run before the app starts",
       async (code) => {
-        const get = await freshGet();
         mockWhere.mockImplementationOnce(() => Promise.reject(sqlError(code)));
-        mockQueryResult = [mockChains.ethereumWithExplorer];
-        const response = await get(createRequest("/api/chains"));
-        expect(response.status).toBe(200);
-        const data = await response.json();
-        expect(data).toHaveLength(1);
-        expect(data[0].bundleBuilderShares).toBeNull();
-        expect(mockWhere).toHaveBeenCalledTimes(2);
-        expect(mockLogWarn).toHaveBeenCalledTimes(1);
-        expect(mockLogWarn.mock.calls[0][0]).toBe(
-          `[Chains] Builder shares unavailable (${code})`
-        );
+        const response = await GET(createRequest("/api/chains"));
+        expect(response.status).toBe(500);
+        expect(mockWhere).toHaveBeenCalledTimes(1);
       }
     );
-
-    it("logs the missing table once per process, not on every request", async () => {
-      const get = await freshGet();
-      mockWhere.mockImplementation(
-        (): Promise<unknown[]> =>
-          mockWhere.mock.calls.length % 2 === 1
-            ? Promise.reject(sqlError("42P01"))
-            : Promise.resolve([mockChains.ethereumWithExplorer])
-      );
-      for (let request = 0; request < 3; request++) {
-        const response = await get(createRequest("/api/chains"));
-        expect(response.status).toBe(200);
-      }
-      expect(mockWhere).toHaveBeenCalledTimes(6);
-      expect(mockLogWarn).toHaveBeenCalledTimes(1);
-    });
-
-    it("fails on any other error, without a second query", async () => {
-      mockWhere.mockImplementationOnce(() => Promise.reject(sqlError("57014")));
-      const response = await GET(createRequest("/api/chains"));
-      expect(response.status).toBe(500);
-      expect(mockWhere).toHaveBeenCalledTimes(1);
-      expect(mockLogWarn).not.toHaveBeenCalled();
-    });
   });
 
   describe("error handling", () => {

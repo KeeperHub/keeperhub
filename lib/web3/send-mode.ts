@@ -366,9 +366,9 @@ export function sendModeConflict(config: SendModeConfig): string | undefined {
   return `sendMode "${config.sendMode}" and usePrivateMempool ${JSON.stringify(config.usePrivateMempool)} disagree. Send sendMode alone, or pair usePrivateMempool: true with "${SEND_MODE.PRIVATE_RELAY}" and usePrivateMempool: false with "${SEND_MODE.TRANSACTION}", "${SEND_MODE.BUNDLE}" or "${SEND_MODE.BUNDLE_AND_PUBLIC}".`;
 }
 
-/** New values of the legacy key must be booleans; older stored ones are read as before. */
+/** New values of the legacy key must be booleans or null (unset, as for sendMode); older stored ones are read as before. */
 export function legacyFlagTypeIssue(value: unknown): string | undefined {
-  if (value === undefined || typeof value === "boolean") {
+  if (value === undefined || value === null || typeof value === "boolean") {
     return;
   }
   return `usePrivateMempool must be true or false, not ${JSON.stringify(value)}. To choose how the step sends, set sendMode to "${SEND_MODE.TRANSACTION}" or "${SEND_MODE.PRIVATE_RELAY}".`;

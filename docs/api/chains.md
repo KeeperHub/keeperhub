@@ -94,7 +94,7 @@ Returns a bare JSON array of chain objects. The response is not wrapped in a `da
 | `usePrivateMempoolRpc` | boolean | Whether this chain offers a configured private relay (Flashbots Protect): `true` only when the relay is switched on and its URL is set. This does not enable private routing by default. |
 | `bundleBuilders` | string[] | Names of the block builders that take transaction bundles on this chain, in KeeperHub's order (never their URLs): the builders Send as Bundle can send to. Empty on chains without them. |
 | `tipLimitGwei` | number \| null | The highest priority fee (tip), in gwei, that KeeperHub's gas estimate picks on this chain. A bundle step's rising tips stop there too (see [Send as Bundle](/plugins/web3#send-as-bundle)). |
-| `bundleBuilderOf` | object | The builder each `bundleBuilders` name reaches, the key to look up in `bundleBuilderShares.shares`: `flashbots` and `beaverbuild` both forward bundles into `buildernet`, so BuilderNet's blocks stay reachable while any of the three is picked. A name it leaves out reaches no measured builder. Empty on chains without builders or whose builders are not measured. |
+| `bundleBuilderOf` | object | The builder each `bundleBuilders` name reaches, the key to look up in `bundleBuilderShares.shares`: `flashbots` and `beaverbuild` both forward bundles into `buildernet`, so BuilderNet's blocks stay reachable while any of the three is picked. It lists only builders that can get a share, so every builder it names can be looked up in `shares` (missing there only when no measurement covers it yet, such as a builder added since the last one). A name it leaves out reaches no builder that gets a share: one not measured, or one known only by the tag it writes into its blocks (today `btcs`). Empty on chains without builders or whose builders are not measured. |
 | `bundleBuilderShares` | object \| null | For information only: the share of blocks each builder built, measured daily. The sample is about 600 blocks: every 12th block of the 24 hours (7,200 blocks) up to the last finalized block when the job ran (about 03:17 UTC). The rest are blocks that validators built themselves, blocks from other builders, and blocks that could not be matched to a listed builder. `measuredAt` is when the daily job measured the shares (ISO 8601). `shares` maps a builder (not a `bundleBuilders` name; see `bundleBuilderOf`) to a fraction from 0 to 1, rounded to 4 decimals. Several names can reach the same builder, so count each builder once. Only builders recognized by their fee recipient get a share: a builder known only by the tag it writes into its blocks (today `btcs`, which has no fee recipient of its own) gets none, since any builder can write that tag. A builder missing from `shares` is not measured. `null` on chains without builders or without a measurement in the last 30 days. It is not a chance of inclusion and does not change which builders get a bundle. A bundle can land only in blocks built by a builder that got it; unticking a builder gives up its blocks, unless another ticked name reaches the same builder. |
 
 RPC endpoint URLs (`defaultPrimaryRpc`, `defaultFallbackRpc`) are not returned by this endpoint. They may embed provider API keys and are read server-side only; client code should use the user-configurable RPC preferences API instead.
@@ -111,11 +111,11 @@ config with `usePrivateMempool: true` and no `sendMode` sends through the relay
 on a chain that has one and to the public mempool elsewhere (never sponsored),
 as it always did. New values of `usePrivateMempool` must be booleans; an older
 stored value that is not a boolean (such as the text `"false"`) is read the
-same way. Any `sendMode` other
-than `"transaction"`, `"private-relay"` or `"bundle"` is refused (`"bundle"` only on
-Write Contract; see below). When both keys are sent
-they must agree (`true` with `"private-relay"`, `false` with `"transaction"`),
-except on an update that changes only one of them: that key wins, and both are
+same way; `usePrivateMempool: null` counts as unset, as `sendMode: null` does. Any `sendMode` other
+than `"transaction"`, `"private-relay"`, `"bundle"` or `"bundle-and-public"` is refused (the two
+bundle modes only on Write Contract; see below). When both keys are sent
+they must agree (`true` with `"private-relay"`, `false` with `"transaction"`,
+`"bundle"` or `"bundle-and-public"`), except on an update that changes only one of them: that key wins, and both are
 saved in agreement. To change the route, set `sendMode`. Saving
 `"private-relay"` on a chain where this value is `false` is refused.
 
@@ -139,8 +139,8 @@ tools take no `sendMode` and always send normally.
 ### Block Builders
 
 `bundleBuilders` lists the chain's block builders that take bundles. A Write
-Contract step with Send as Bundle (`sendMode: "bundle"`) sends its bundle to
-them; see [Send as Bundle](/plugins/web3#send-as-bundle). Each builder
+Contract step with Send as Bundle (`sendMode: "bundle"`) or Bundle and public
+(`sendMode: "bundle-and-public"`) sends its bundle to them; see [Send as Bundle](/plugins/web3#send-as-bundle). Each builder
 KeeperHub knows takes bundles, single signed transactions, or both: a builder
 that only takes single transactions is not listed here and never gets a
 bundle, and one that only takes bundles never gets the single transaction a

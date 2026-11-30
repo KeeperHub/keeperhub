@@ -245,6 +245,25 @@ describe("validateSendModeForSave", () => {
     expect((await validateChains(saved, saved)).valid).toBe(true);
   });
 
+  it("takes usePrivateMempool: null as unset, alone or beside any sendMode, as sendMode: null is", async () => {
+    const result = await validateChains([
+      write("a", { network: "1", usePrivateMempool: null }),
+      write("b", { network: "1", sendMode: null, usePrivateMempool: null }),
+      write("c", {
+        network: "1",
+        sendMode: "private-relay",
+        usePrivateMempool: null,
+      }),
+      write("d", {
+        network: "1",
+        sendMode: "transaction",
+        usePrivateMempool: null,
+      }),
+    ]);
+    expect(result.issues).toEqual([]);
+    expect(result.valid).toBe(true);
+  });
+
   it("refuses sendMode and usePrivateMempool that disagree", async () => {
     const result = await validateChains([
       write("a", {
