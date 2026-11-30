@@ -1594,6 +1594,91 @@ describe("GET /api/workflows/[workflowId] — description sanitization", () => {
   });
 });
 
+describe("GET /api/workflows/[workflowId] for a retired workflow", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSelectFrom.mockResolvedValue([]);
+    mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
+  });
+
+  function asOutsider(): void {
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: "other-user",
+      organizationId: "other-org",
+      authMethod: "session",
+    });
+  }
+
+  it("hides a public workflow from outsiders once its org is deactivated", async () => {
+    asOutsider();
+    mockWorkflowsFindFirst.mockResolvedValue(
+      makeWorkflow({ visibility: "public", orgDeactivated: true })
+    );
+
+    const response = await GET(createRequest("GET"), { params: mockParams });
+
+    expect(response.status).toBe(404);
+  });
+
+  it("hides a deactivated unlisted workflow from outsiders", async () => {
+    asOutsider();
+    mockWorkflowsFindFirst.mockResolvedValue(
+      makeWorkflow({
+        visibility: "unlisted",
+        deactivatedAt: new Date(),
+        orgDeactivated: false,
+      })
+    );
+
+    const response = await GET(createRequest("GET"), { params: mockParams });
+
+    expect(response.status).toBe(404);
+  });
+
+  it("still serves a live public workflow without the org flag", async () => {
+    asOutsider();
+    mockWorkflowsFindFirst.mockResolvedValue(
+      makeWorkflow({ visibility: "public", orgDeactivated: false })
+    );
+
+    const response = await GET(createRequest("GET"), { params: mockParams });
+
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data).not.toHaveProperty("orgDeactivated");
+  });
+
+  it("keeps serving the workflow to its own org after deactivation", async () => {
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: "user-123",
+      organizationId: "org-123",
+      authMethod: "session",
+    });
+    mockWorkflowsFindFirst.mockResolvedValue(
+      makeWorkflow({ deactivatedAt: new Date(), orgDeactivated: true })
+    );
+
+    const response = await GET(createRequest("GET"), { params: mockParams });
+
+    expect(response.status).toBe(200);
+  });
+
+  it("loads the org state in the same workflow query", async () => {
+    asOutsider();
+    mockWorkflowsFindFirst.mockResolvedValue(
+      makeWorkflow({ visibility: "public", orgDeactivated: false })
+    );
+
+    await GET(createRequest("GET"), { params: mockParams });
+
+    expect(mockWorkflowsFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        extras: { orgDeactivated: expect.anything() },
+      })
+    );
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────────────
 // workflowType is auto-derived from content on every PATCH: a callable
 // write node forces "write", overriding a persisted "read". Detection

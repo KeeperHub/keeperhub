@@ -10,6 +10,7 @@ import {
   findBareAtLiterals,
   isInputSchemaPresent,
 } from "@/lib/mcp/listing-validators";
+import { workflowNotRetiredConditions } from "@/lib/workflow/executable";
 import {
   canShareExecutionStatus,
   clearShareExecutionStatus,
@@ -533,7 +534,7 @@ export async function getWorkflowListing(
       and(
         eq(workflows.listedSlug, slug),
         eq(workflows.isListed, true),
-        workflowNotDeleted()
+        workflowNotRetiredConditions()
       )
     )
     .limit(1);
@@ -549,7 +550,7 @@ export async function getWorkflowListingPublic(
   slug: string
 ): Promise<ListingResult<Omit<ListingRow, "nodes">>> {
   // Unauthenticated public read. Runs the IDENTICAL query as getWorkflowListing
-  // (listedSlug + isListed=true + not-deleted, limit 1) but projects
+  // (listedSlug + isListed=true + not retired, limit 1) but projects
   // PUBLIC_LISTING_COLUMNS so workflow `nodes` are never returned. The
   // authenticated per-workflow MCP server keeps using getWorkflowListing because
   // it needs nodes for trigger detection.
@@ -560,7 +561,7 @@ export async function getWorkflowListingPublic(
       and(
         eq(workflows.listedSlug, slug),
         eq(workflows.isListed, true),
-        workflowNotDeleted()
+        workflowNotRetiredConditions()
       )
     )
     .limit(1);
