@@ -96,6 +96,26 @@ test.describe("Editor side panel", () => {
       page.getByRole("button", { name: "Open side panel" })
     ).toBeFocused();
   });
+
+  test("narrowing from 1200 to 1000px closes the panel and moves focus to its open button", async ({
+    page,
+  }) => {
+    // Open on the desktop; the tablet layout keeps its own default, closed.
+    await openEditor(page, workflowId, 1200, { "sidebar-collapsed": "false" });
+    const panel = page.locator("#editor-side-panel");
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "open", {
+      timeout: 15_000,
+    });
+    const field = panel.getByRole("textbox").first();
+    await field.focus();
+    await expect(field).toBeFocused();
+
+    await page.setViewportSize({ width: 1000, height: HEIGHT });
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "closed");
+    await expect(
+      page.getByRole("button", { name: "Open side panel" })
+    ).toBeFocused();
+  });
 });
 
 test.describe("Scan preview, no side panel", () => {

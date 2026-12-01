@@ -304,6 +304,18 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     }
   }, [setPanelWidth]);
 
+  const openPanelButtonRef = useRef<HTMLButtonElement>(null);
+  const closePanelButtonRef = useRef<HTMLButtonElement>(null);
+  // Each button unmounts once used, so focus moves to its counterpart.
+  const focusPanelButton = useCallback((open: boolean) => {
+    requestAnimationFrame(() =>
+      (open ? closePanelButtonRef : openPanelButtonRef).current?.focus({
+        preventScroll: true,
+      })
+    );
+  }, []);
+  const sidePanelRef = useRef<HTMLDivElement>(null);
+
   // The open state is kept per layout (from md to lg it starts closed), read
   // again when the layout changes. The query covers the hook's hydration value.
   const panelLayoutBelowLg = useRef(false);
@@ -316,10 +328,18 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     const belowLg = isBelowLg || mediaQueryMatches(BELOW_LG_QUERY);
     const collapsed = readSidePanelCollapsed(document.cookie, belowLg);
     panelLayoutBelowLg.current = belowLg;
+    const closing = collapsed && !renderedCollapsed.current;
     pendingCollapsedRead.current =
       collapsed === renderedCollapsed.current ? null : collapsed;
     setPanelCollapsed(collapsed);
-  }, [isBelowLg, setPanelCollapsed]);
+    // The closed panel is inert: focus inside it would fall to the body.
+    if (
+      closing &&
+      (sidePanelRef.current?.contains(document.activeElement) ?? false)
+    ) {
+      focusPanelButton(false);
+    }
+  }, [isBelowLg, setPanelCollapsed, focusPanelButton]);
 
   // Save sidebar width to cookie when it changes (skip initial render)
   const hasInitialized = useRef(false);
@@ -436,16 +456,6 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     [setPanelWidth]
   );
 
-  const openPanelButtonRef = useRef<HTMLButtonElement>(null);
-  const closePanelButtonRef = useRef<HTMLButtonElement>(null);
-  // Each button unmounts once used, so focus moves to its counterpart.
-  const focusPanelButton = useCallback((open: boolean) => {
-    requestAnimationFrame(() =>
-      (open ? closePanelButtonRef : openPanelButtonRef).current?.focus({
-        preventScroll: true,
-      })
-    );
-  }, []);
   const setPanelOpen = useCallback(
     (open: boolean) => {
       setIsPanelAnimating(true);
@@ -455,7 +465,6 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     [setIsPanelAnimating, setPanelCollapsed]
   );
   // From md to lg the panel covers the canvas: Escape inside it closes it.
-  const sidePanelRef = useRef<HTMLDivElement>(null);
   const isPanelOpen = panelVisible && !panelCollapsed;
   useEffect(() => {
     if (!(isBelowLg && isPanelOpen)) {
