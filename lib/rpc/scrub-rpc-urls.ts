@@ -290,6 +290,8 @@ export function scrubSentryEvent(event: ScrubbableSentryEvent): void {
 }
 
 const URL_PLACEHOLDER = "[REDACTED-URL]";
+// A fragment with a parameter ("#access_token=..."); "#rate-limit" is kept.
+const SECRET_FRAGMENT_RE = /#[^#]*=/;
 
 /**
  * Hosts we operate or configure as RPC providers (CHAIN_RPC_CONFIG and the
@@ -316,16 +318,20 @@ function replaceAllUrls(text: string): string {
 /**
  * Replace a URL with a placeholder only when it looks provider- or
  * secret-related: known provider host, a key-shaped path segment, a query
- * string, or a previously masked `[REDACTED]` segment. Plain URLs (e.g. a
- * user's own webhook endpoint in a webhook step error) pass through, so this
- * is safe on error text from arbitrary steps.
+ * string, a fragment with a parameter, or a previously masked `[REDACTED]`
+ * segment. Plain URLs (e.g. a user's own webhook endpoint in a webhook step
+ * error) pass through, so this is safe on error text from arbitrary steps.
  */
 function replaceSecretUrls(text: string): string {
   if (!text) {
     return text;
   }
   return maskUserinfo(text).replace(URL_RE, (url) => {
-    if (url.includes("?") || url.includes("#") || url.includes("[REDACTED]")) {
+    if (
+      url.includes("?") ||
+      SECRET_FRAGMENT_RE.test(url) ||
+      url.includes("[REDACTED]")
+    ) {
       return URL_PLACEHOLDER;
     }
     if (KNOWN_PROVIDER_HOSTS.test(url)) {

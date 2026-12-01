@@ -160,10 +160,17 @@ describe("userinfo in URLs", () => {
     expect(scrubRpcUrls(json)).toBe(json);
   });
 
-  it("masks a fragment in redactSecretUrls like a query", () => {
+  it("replaces a URL in redactSecretUrls only when its fragment holds =", () => {
     expect(redactSecretUrls("open https://app.example.com/cb#token=abc")).toBe(
       "open [REDACTED-URL]"
     );
+    expect(
+      redactSecretUrls("see https://app.example.com/cb#access_token=abc")
+    ).toBe("see [REDACTED-URL]");
+    const docs = "see https://docs.vendor.com/errors#rate-limit";
+    expect(redactSecretUrls(docs)).toBe(docs);
+    const route = "open https://app.example.com/#/settings";
+    expect(redactSecretUrls(route)).toBe(route);
   });
 
   it("stays linear on 200 KB of scheme-like and userinfo-like text", () => {
@@ -181,6 +188,7 @@ describe("userinfo in URLs", () => {
       "a://u:'x ".repeat(25_000),
       "a://u:'".repeat(28_000),
       "a://u:p@'".repeat(22_000),
+      `https://h.example/${"#a".repeat(100_000)}`,
     ];
     for (const input of inputs) {
       for (const scrub of [scrubRpcUrls, redactAllUrls, redactSecretUrls]) {
