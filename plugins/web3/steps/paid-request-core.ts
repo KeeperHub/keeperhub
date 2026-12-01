@@ -15,8 +15,9 @@
  * lib/payments/x402/buyer.ts from the CHECKED quote (scheme, network,
  * asset, amount, payee, validity all validated; the seller's `extra` and
  * `asset` are never copied into the signature), the amount is bounded by
- * the step's max price and a 100 USDC ceiling, the payee must match the
- * step's required expectedPayTo, and the step refuses to run in
+ * the step's max price, a 100 USDC per-payment ceiling, and a 100 USDC
+ * per-organization daily cap enforced with a reservation, the payee must
+ * match the step's required expectedPayTo, and the step refuses to run in
  * marketplace-listed workflows.
  */
 import "server-only";
@@ -41,8 +42,13 @@ import {
   checkQuote,
   decodePaymentRequiredHeader,
   formatUsdc,
+  MAX_DAILY_SPEND_USDC_RAW,
   type PaymentAuthorization,
 } from "@/lib/payments/x402/buyer";
+import {
+  releasePaidRequestSpend,
+  reservePaidRequestSpend,
+} from "@/lib/payments/x402/daily-cap";
 import {
   assertUrlIsPublic,
   safeFetch,
@@ -114,6 +120,7 @@ export type PaidRequestResult =
         | "FEATURE_DISABLED"
         | "LISTED_WORKFLOW"
         | "NO_WALLET"
+        | "DAILY_CAP"
         | "POLICY_BLOCKED"
         | "UPSTREAM"
         | "HTTP"
@@ -398,6 +405,49 @@ export async function paidRequestCore(
     };
   }
 
+  // Reserve the quoted amount against the organization's daily cap BEFORE
+  // anything is signed: the per-payment bounds say nothing about time, so
+  // without this a copied or scheduled step could pay just under the
+  // per-payment ceiling on every run. The reservation becomes final once
+  // the authorization below is signed (the seller may settle it even when
+  // the paid request then fails); a run that ends without signing releases
+  // it, so a failed attempt does not burn the day's quota.
+  let reservation: Awaited<ReturnType<typeof reservePaidRequestSpend>>;
+  try {
+    reservation = await reservePaidRequestSpend(
+      organizationId,
+      quote.amountRaw
+    );
+  } catch (err) {
+    logSystemError(
+      ErrorCategory.EXTERNAL_SERVICE,
+      "[paid-request] Daily-cap reservation failed",
+      err,
+      { plugin_name: "web3", action_name: "paid-request" }
+    );
+    return { success: false, error: getErrorMessage(err), code: "UNKNOWN" };
+  }
+  if (!reservation.ok) {
+    return {
+      success: false,
+      error: `Paid Request refused: paying ${formatUsdc(quote.amountRaw)} USDC would exceed the organization's daily Paid Request cap of ${formatUsdc(MAX_DAILY_SPEND_USDC_RAW)} USDC (${formatUsdc(reservation.totalBeforeRaw)} USDC already spent or reserved today)`,
+      code: "DAILY_CAP",
+      status: 402,
+    };
+  }
+  const releaseReservation = async (): Promise<void> => {
+    try {
+      await releasePaidRequestSpend(organizationId, quote.amountRaw);
+    } catch (err) {
+      logSystemError(
+        ErrorCategory.EXTERNAL_SERVICE,
+        "[paid-request] Failed to release the daily-cap reservation",
+        err,
+        { plugin_name: "web3", action_name: "paid-request" }
+      );
+    }
+  };
+
   // Build and sign the payment from the CHECKED quote. The signer handed
   // to the exact scheme is backed by the org's Turnkey wallet; the scheme
   // builds the EIP-3009 authorization from requirements rebuilt out of the
@@ -424,6 +474,9 @@ export async function paidRequestCore(
       signer,
     }));
   } catch (err) {
+    // Nothing was signed, so the reservation must not stand: release it
+    // before returning, whichever way the signing failed.
+    await releaseReservation();
     if (err instanceof PolicyBlockedError) {
       return { success: false, error: err.message, code: "POLICY_BLOCKED" };
     }
@@ -439,9 +492,10 @@ export async function paidRequestCore(
     return { success: false, error: getErrorMessage(err), code: "UNKNOWN" };
   }
 
-  // The authorization is signed. From here on, every exit carries the
-  // payment fields: once the retry below sends the signature, the seller
-  // can settle it, so a failure must never read as "nothing was paid".
+  // The authorization is signed, so the daily-cap reservation is final:
+  // from here on, every exit carries the payment fields, because once the
+  // retry below sends the signature, the seller can settle it, so a failure
+  // must never read as "nothing was paid".
   const payment = {
     paid: true,
     amountUsdc: formatUsdc(quote.amountRaw),

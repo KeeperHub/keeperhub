@@ -2286,7 +2286,7 @@ const web3Plugin: IntegrationPlugin = {
         {
           field: "code",
           description:
-            "Machine-readable error code: VALIDATION | FEATURE_DISABLED | LISTED_WORKFLOW | NO_WALLET | POLICY_BLOCKED | UPSTREAM | HTTP | UNKNOWN",
+            "Machine-readable error code: VALIDATION | FEATURE_DISABLED | LISTED_WORKFLOW | NO_WALLET | DAILY_CAP | POLICY_BLOCKED | UPSTREAM | HTTP | UNKNOWN",
         },
       ],
       configFields: [
@@ -2337,7 +2337,7 @@ const web3Plugin: IntegrationPlugin = {
           example: "0.25",
           required: true,
           helpTip:
-            "The maximum USDC this step will pay for one request. Set it here, as a literal: a quote above this is refused, and a 100 USDC per-payment ceiling applies regardless.",
+            "The maximum USDC this step will pay for one request. Set it here, as a literal: a quote above this is refused, a 100 USDC per-payment ceiling applies regardless, and an organization-wide daily cap of 100 USDC bounds all Paid Request payments together.",
         },
         {
           key: "expectedPayTo",
