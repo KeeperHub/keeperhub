@@ -47,7 +47,7 @@ const QUERY_MARK_RE = /[?#]/;
 const AUTHORITY_END_RE = /[/?#]/;
 const HOST_PORT_RE = /^(?:[a-z0-9.-]+|\[[0-9a-f:.]+\]):\d{1,5}(?:[/?#]|$)/i;
 // After a quote stop, any of these before the "@" ends the token.
-const PAST_STOP_BREAK_RE = /[/",{}]/g;
+const PAST_STOP_BREAK_RE = /[/",{}<>]/g;
 
 // A ":" in the authority that is not a port: a password may follow.
 function hasPassword(authority: string): boolean {

@@ -100,6 +100,18 @@ describe("userinfo in URLs", () => {
     );
   });
 
+  it("keeps an HTML anchor's text after a URL with a : in it", () => {
+    const anchor = '<a href="https://h.example/eip155:1/tx">support@x.com</a>';
+    expect(scrubRpcUrls(anchor)).toBe(anchor);
+    expect(redactSecretUrls(anchor)).toBe(anchor);
+    // No "/" in the URL: the ">" after the quote ends the token.
+    const bare = '<a href="https://node:rpc">support@x.com</a>';
+    expect(scrubRpcUrls(bare)).toBe(bare);
+    expect(scrubRpcUrls("<https://node:rpc'>ops@x.com")).toBe(
+      "<https://node:rpc'>ops@x.com"
+    );
+  });
+
   it("leaves an @ in the path alone", () => {
     expect(scrubRpcUrls("see https://medium.com/@someone/post")).toBe(
       "see https://medium.com/@someone/post"
