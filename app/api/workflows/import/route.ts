@@ -25,6 +25,8 @@ import {
   workflowExportV1Schema,
 } from "@/lib/workflow/export-schema";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
+import { recordWorkflowSnapshot } from "@/lib/workflow/history";
+import { releaseUnownedSafes } from "@/lib/workflow/release-unowned-safes";
 import {
   formatActionConfigValidationResponse,
   validateWorkflowActionConfigs,
@@ -126,10 +128,15 @@ export async function POST(request: Request): Promise<NextResponse> {
     const exportPayload = parsed.data;
 
     const importNodes = stripIntegrationsFromImportNodes(exportPayload.nodes);
-    const sanitized = sanitizeWorkflowData(
+    const sanitizedImport = sanitizeWorkflowData(
       importNodes,
       exportPayload.edges as Record<string, unknown>[]
     );
+    // An export can come from any organization: a step on a Safe this one does
+    // not own has no sender until one is picked.
+    const { nodes: importedNodes, needingSender: stepsNeedingSender } =
+      await releaseUnownedSafes(sanitizedImport.nodes, organizationId);
+    const sanitized = { ...sanitizedImport, nodes: importedNodes };
 
     // Org principal: the imported workflow is org-owned (matches runtime).
     const validation = await validateWorkflowIntegrations(
@@ -170,8 +177,10 @@ export async function POST(request: Request): Promise<NextResponse> {
       return featureGuard.response;
     }
 
+    // An import keeps the file's needs-sender marks and leaves its own.
     const actionConfigValidation = validateWorkflowActionConfigs(
-      sanitized.nodes
+      sanitized.nodes,
+      { fromImport: true }
     );
     if (!actionConfigValidation.valid) {
       return NextResponse.json(
@@ -203,6 +212,21 @@ export async function POST(request: Request): Promise<NextResponse> {
       "/api/workflows/import"
     );
 
+    // The import's first version: History can restore it, and a needs-sender
+    // mark it leaves is one a later save may bring back.
+    await recordWorkflowSnapshot({
+      workflowId: newWorkflow.id,
+      before: null,
+      after: newWorkflow,
+      actor: {
+        userId,
+        organizationId,
+        authMethod: authContext.authMethod,
+        apiKeyId: authContext.apiKeyId,
+      },
+      source: "create",
+    });
+
     // Aggregate-only counter to avoid Prometheus label-cardinality blow-up.
     // Per-workflow attribution is available via the structured logs on this
     // route if needed.
@@ -213,6 +237,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       createdAt: newWorkflow.createdAt.toISOString(),
       updatedAt: newWorkflow.updatedAt.toISOString(),
       integrationBindings: exportPayload.integrationBindings,
+      stepsNeedingSender,
     });
   } catch (error) {
     logSystemError(ErrorCategory.DATABASE, "Failed to import workflow", error, {
