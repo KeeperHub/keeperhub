@@ -25,6 +25,7 @@ import {
   workflowExportV1Schema,
 } from "@/lib/workflow/export-schema";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
+import { recordWorkflowSnapshot } from "@/lib/workflow/history";
 import { releaseUnownedSafes } from "@/lib/workflow/release-unowned-safes";
 import {
   formatActionConfigValidationResponse,
@@ -176,10 +177,10 @@ export async function POST(request: Request): Promise<NextResponse> {
       return featureGuard.response;
     }
 
-    // An import is a copy: the needs-sender marks are its own.
+    // An import keeps the file's needs-sender marks and leaves its own.
     const actionConfigValidation = validateWorkflowActionConfigs(
       sanitized.nodes,
-      { fromCopy: true }
+      { fromImport: true }
     );
     if (!actionConfigValidation.valid) {
       return NextResponse.json(
@@ -210,6 +211,21 @@ export async function POST(request: Request): Promise<NextResponse> {
       sanitized.nodes as Parameters<typeof syncPersistedWorkflowSchedule>[1],
       "/api/workflows/import"
     );
+
+    // The import's first version: History can restore it, and a needs-sender
+    // mark it leaves is one a later save may bring back.
+    await recordWorkflowSnapshot({
+      workflowId: newWorkflow.id,
+      before: null,
+      after: newWorkflow,
+      actor: {
+        userId,
+        organizationId,
+        authMethod: authContext.authMethod,
+        apiKeyId: authContext.apiKeyId,
+      },
+      source: "create",
+    });
 
     // Aggregate-only counter to avoid Prometheus label-cardinality blow-up.
     // Per-workflow attribution is available via the structured logs on this

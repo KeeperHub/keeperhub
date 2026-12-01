@@ -106,6 +106,14 @@ const isSafeWallets = (table: unknown): boolean =>
     Symbol.for("drizzle:Name")
   ] === "safe_wallets";
 
+// The copy's first version; the real writer pulls in server-only modules.
+const { mockRecordSnapshot } = vi.hoisted(() => ({
+  mockRecordSnapshot: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/workflow/history", () => ({
+  recordWorkflowSnapshot: mockRecordSnapshot,
+}));
+
 vi.mock("@/lib/db", () => ({
   db: {
     query: mockDbQuery,
@@ -377,6 +385,15 @@ describe("POST /api/workflows/import", () => {
     expect(connection("own")).toBe("safe:own-safe");
     // Checked even when the export may come from this same organization.
     expect(mockOwnedSafes).toHaveBeenCalledWith(2);
+    // Recorded as the import's first version, mark included.
+    expect(mockRecordSnapshot).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workflowId: insertedRows[0].id,
+        before: null,
+        source: "create",
+        after: expect.objectContaining({ nodes: stored }),
+      })
+    );
   });
 
   it("drops a protocol step's foreign Safe instead of marking it", async () => {

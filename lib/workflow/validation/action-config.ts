@@ -1003,8 +1003,11 @@ export type ActionConfigValidationOptions = {
   savedNodes?: readonly unknown[];
   // Checks a Web3 Connection from an API key or OAuth caller.
   web3Connections?: NewWeb3ConnectionCheck;
-  // An import, which leaves its own needs-sender marks.
-  fromCopy?: boolean;
+  // An import, which keeps its file's needs-sender marks and leaves its own.
+  fromImport?: boolean;
+  // Steps whose id held needs-sender in a saved version of this workflow
+  // (stepIdsMarkedInHistory), for the marks unkeptSenderMarkIds names.
+  senderMarksInHistory?: ReadonlySet<string>;
 };
 
 type NewWeb3ConnectionCheck = {
@@ -1062,16 +1065,46 @@ function storedStepsById(
 
 const NEW_SENDER_MARK = {
   expected: 'empty, "default", "eoa" or "safe:<safeWalletId>"',
-  message: `Web3 Connection "${SENDER_NOT_CHOSEN}" is set only by a copy or an import; pick a sender: empty, "default", "eoa" or "safe:<safeWalletId>".`,
+  message: `Needs a sender: pick one under Web3 Connection before saving. Only a copy or an import sets "${SENDER_NOT_CHOSEN}".`,
 };
 
-// Only a copy or an import writes needs-sender; a save keeps it where the
-// stored step with that id (sent once) already holds it.
+function holdsSenderMark(node: unknown): boolean {
+  return nodeConfig(node)?.[WEB3_CONNECTION_KEY] === SENDER_NOT_CHOSEN;
+}
+
+/**
+ * Ids of the incoming steps holding needs-sender that their stored step does
+ * not hold: the ones a saved version of the workflow must vouch for.
+ */
+export function unkeptSenderMarkIds(
+  nodes: readonly unknown[],
+  savedNodes: readonly unknown[] | undefined
+): string[] {
+  const stored = storedStepsById(savedNodes);
+  const duplicates = duplicateNodeIds(nodes);
+  const ids: string[] = [];
+  for (const node of nodes) {
+    if (
+      isRecord(node) &&
+      typeof node.id === "string" &&
+      !duplicates.has(node.id) &&
+      holdsSenderMark(node) &&
+      stored.get(node.id)?.config[WEB3_CONNECTION_KEY] !== SENDER_NOT_CHOSEN
+    ) {
+      ids.push(node.id);
+    }
+  }
+  return ids;
+}
+
+// Only a copy or an import writes needs-sender. A save keeps it where the
+// step with that id (sent once) holds it as stored or held it in a saved
+// version of this workflow (a restore, or an undo of a delete).
 function keptSenderMarkMatcher(
   nodes: readonly unknown[],
   options: ActionConfigValidationOptions
 ): (node: WorkflowNodeForValidation) => boolean {
-  if (options.fromCopy) {
+  if (options.fromImport) {
     return () => true;
   }
   const stored = storedStepsById(options.savedNodes);
@@ -1079,7 +1112,8 @@ function keptSenderMarkMatcher(
   return (node) =>
     typeof node.id === "string" &&
     !duplicates.has(node.id) &&
-    stored.get(node.id)?.config[WEB3_CONNECTION_KEY] === SENDER_NOT_CHOSEN;
+    (stored.get(node.id)?.config[WEB3_CONNECTION_KEY] === SENDER_NOT_CHOSEN ||
+      (options.senderMarksInHistory?.has(node.id) ?? false));
 }
 
 function duplicateNodeIds(nodes: readonly unknown[]): Set<string> {

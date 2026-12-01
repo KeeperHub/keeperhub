@@ -6,6 +6,7 @@ import {
   formatActionConfigValidationResponse,
   hasDraftActionNodes,
   isKnownConfigKeyForAction,
+  unkeptSenderMarkIds,
   validateWorkflowActionConfigs,
 } from "@/lib/workflow/validation/action-config";
 import { findActionById } from "@/plugins/registry";
@@ -2808,7 +2809,9 @@ describe("Web3 Connection on save", () => {
       field: "web3Connection",
       path: "nodes[0].data.config.web3Connection",
       received: "needs-sender",
-      message: expect.stringContaining("is set only by a copy or an import"),
+      message: expect.stringContaining(
+        "Needs a sender: pick one under Web3 Connection"
+      ),
     });
 
     it("refuses it on a fresh save, with no stored workflow", () => {
@@ -2861,9 +2864,46 @@ describe("Web3 Connection on save", () => {
       ]);
     });
 
+    it("keeps it on a step a saved version vouches for, a restore or an undo", () => {
+      expect(
+        validateWorkflowActionConfigs([marked()], {
+          savedNodes: [],
+          senderMarksInHistory: new Set(["node-1"]),
+        })
+      ).toEqual({ valid: true, issues: [] });
+      // A saved version that marked another step does not vouch for this one.
+      expect(
+        validateWorkflowActionConfigs([marked()], {
+          savedNodes: [],
+          senderMarksInHistory: new Set(["node-2"]),
+        }).issues
+      ).toEqual([NEW_MARK]);
+      // Nor for two steps sharing its id.
+      expect(
+        validateWorkflowActionConfigs([marked(), marked()], {
+          senderMarksInHistory: new Set(["node-1"]),
+        }).valid
+      ).toBe(false);
+    });
+
+    it("names only the marks the stored step does not hold, for the history lookup", () => {
+      const other = actionNode(
+        WRITE,
+        { ...TAKES_IT[WRITE], web3Connection: "eoa" },
+        "node-3"
+      );
+      expect(
+        unkeptSenderMarkIds(
+          [marked(), marked("node-2"), other, marked("dup"), marked("dup")],
+          [marked()]
+        )
+      ).toEqual(["node-2"]);
+      expect(unkeptSenderMarkIds([marked()], undefined)).toEqual(["node-1"]);
+    });
+
     it("accepts it from an import", () => {
       expect(
-        validateWorkflowActionConfigs([marked()], { fromCopy: true })
+        validateWorkflowActionConfigs([marked()], { fromImport: true })
       ).toEqual({ valid: true, issues: [] });
     });
   });

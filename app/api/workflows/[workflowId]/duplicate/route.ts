@@ -14,6 +14,7 @@ import { generateId } from "@/lib/utils/id";
 import { remapNodeReferencesInConfig } from "@/lib/utils/template";
 import { findActionById, flattenConfigFields } from "@/plugins/registry";
 import { getWorkflowAccess } from "@/lib/workflow/access";
+import { recordWorkflowSnapshot } from "@/lib/workflow/history";
 import { listStepsNeedingSender } from "@/lib/workflow/copy-safe-connections";
 import { releaseUnownedSafes } from "@/lib/workflow/release-unowned-safes";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
@@ -272,6 +273,21 @@ export async function POST(
       newNodes as Parameters<typeof syncPersistedWorkflowSchedule>[1],
       "/api/workflows/[workflowId]/duplicate"
     );
+
+    // The copy's first version: History can restore it, and a needs-sender
+    // mark it leaves is one a later save may bring back.
+    await recordWorkflowSnapshot({
+      workflowId: newWorkflow.id,
+      before: null,
+      after: newWorkflow,
+      actor: {
+        userId: userId ?? null,
+        organizationId,
+        authMethod: authContext.authMethod,
+        apiKeyId: authContext.apiKeyId,
+      },
+      source: "create",
+    });
 
     return NextResponse.json({
       ...newWorkflow,

@@ -65,6 +65,14 @@ const isSafeWallets = (table: unknown): boolean =>
     Symbol.for("drizzle:Name")
   ] === "safe_wallets";
 
+// The copy's first version; the real writer pulls in server-only modules.
+const { mockRecordSnapshot } = vi.hoisted(() => ({
+  mockRecordSnapshot: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/workflow/history", () => ({
+  recordWorkflowSnapshot: mockRecordSnapshot,
+}));
+
 vi.mock("@/lib/db", () => ({
   db: {
     query: mockDbQuery,
@@ -648,6 +656,25 @@ describe("Workflow duplicate API with a step sending through a Safe", () => {
     const inserted = values.values.mock.calls[0]?.[0] as Copy;
     expect(
       inserted.nodes.map((node) => node.data.config.web3Connection)
+    ).toEqual([undefined, SENDER_NOT_CHOSEN, undefined]);
+  });
+
+  it("records the copy as its first version, mark included, so a save can bring the mark back", async () => {
+    mockDbQuery.workflows.findFirst.mockResolvedValue(withSafe("org-other"));
+    mockRecordSnapshot.mockClear();
+    await duplicate();
+
+    expect(mockRecordSnapshot).toHaveBeenCalledTimes(1);
+    const [snapshot] = mockRecordSnapshot.mock.calls[0] as [
+      { workflowId: string; before: unknown; source: string; after: Copy },
+    ];
+    expect(snapshot).toMatchObject({
+      workflowId: "new-wf-id",
+      before: null,
+      source: "create",
+    });
+    expect(
+      snapshot.after.nodes.map((node) => node.data.config.web3Connection)
     ).toEqual([undefined, SENDER_NOT_CHOSEN, undefined]);
   });
 });
