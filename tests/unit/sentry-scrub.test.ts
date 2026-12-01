@@ -7,7 +7,7 @@ const sentry = vi.hoisted(() => ({
 }));
 vi.mock("@sentry/nextjs", () => sentry);
 
-import { scrubSentryEvent } from "@/lib/rpc/scrub-rpc-urls";
+import { scrubSentryEvent } from "@/lib/rpc/scrub-sentry-event";
 import { redactErrorSecrets } from "@/lib/utils/redact";
 
 const FAKE_KEY = "FAKE_TEST_KEY_DO_NOT_USE_AAAAAAAAAAAAAAAAAAAA";
@@ -1585,7 +1585,9 @@ describe("scrubSentryEvent timing", () => {
   it("caps each text field at 64 KB, so a cold 200 KB field stays fast", async () => {
     // A fresh module: new regexes, nothing warmed up.
     vi.resetModules();
-    const { scrubSentryEvent: cold } = await import("@/lib/rpc/scrub-rpc-urls");
+    const { scrubSentryEvent: cold } = await import(
+      "@/lib/rpc/scrub-sentry-event"
+    );
     const text = "?token=x&".repeat(23_000);
     const event = { message: text };
     const started = performance.now();
@@ -1673,7 +1675,9 @@ describe("scrubSentryEvent timing", () => {
   it("scrubs a cold event with two 200 KB fields within budget", async () => {
     // A fresh module and no warm-up: the field pass, the sweep and its set.
     vi.resetModules();
-    const { scrubSentryEvent: cold } = await import("@/lib/rpc/scrub-rpc-urls");
+    const { scrubSentryEvent: cold } = await import(
+      "@/lib/rpc/scrub-sentry-event"
+    );
     const text = "token: ".repeat(29_000);
     const event = { message: text, extra: { text } };
     const started = performance.now();

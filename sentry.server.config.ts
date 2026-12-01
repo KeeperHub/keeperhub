@@ -3,7 +3,7 @@
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 
 import { httpIntegration, init } from "@sentry/nextjs";
-import { scrubSentryEvent } from "@/lib/rpc/scrub-rpc-urls";
+import { scrubSentryEvent } from "@/lib/rpc/scrub-sentry-event";
 
 const { SENTRY_DSN, SENTRY_ENVIRONMENT } = process.env;
 
