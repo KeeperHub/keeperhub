@@ -22,6 +22,7 @@ import { checkProtocolOnchainGuards } from "@/lib/protocol-input-guards-onchain"
 import { getProtocol, resolveContractAddress } from "@/lib/protocol-registry";
 import { applyRateLimitHeaders } from "@/lib/rate-limit-headers";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
+import { scrubErrorText } from "@/lib/rpc/scrub-rpc-urls";
 import { PLUGIN_STEP_IMPORTERS } from "@/lib/step-registry";
 import {
   type ProtocolMeta,
@@ -90,7 +91,7 @@ async function executeProtocolAction(
       NextResponse.json(
         {
           success: false,
-          error: err instanceof Error ? err.message : String(err),
+          error: scrubErrorText(err),
         },
         { status: HttpStatus.BAD_REQUEST }
       )
@@ -548,7 +549,8 @@ export async function POST(
       rateLimit
     );
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Unknown error";
+    const message =
+      err instanceof Error ? scrubErrorText(err) : "Unknown error";
     // A thrown error may have left a tx mid-broadcast: finalize as failed so a
     // retry replays the failure instead of re-broadcasting.
     return applyRateLimitHeaders(

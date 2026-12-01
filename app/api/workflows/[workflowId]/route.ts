@@ -58,8 +58,10 @@ import {
 import {
   formatActionConfigValidationResponse,
   hasDraftActionNodes,
+  unkeptSenderMarkIds,
   type WorkflowNodeForValidation,
 } from "@/lib/workflow/validation/action-config";
+import { stepIdsMarkedInHistory } from "@/lib/workflow/sender-mark-history";
 import { validateWorkflowNodesForSave } from "@/lib/workflow/validation/save";
 import { validateSendModeForSave } from "@/lib/workflow/validation/send-mode";
 import { findInvalidTemplateTokens } from "@/lib/workflow/validation/template-syntax";
@@ -651,6 +653,9 @@ export async function PATCH(
       // Connection is compared before the sanitizer drops an ignored one.
       const storedNodes = existingWorkflow.nodes ?? [];
       const savedNodes = sanitizeWorkflowData(storedNodes, []).nodes;
+      // A needs-sender mark the stored step lost (a restore, an undo) stays
+      // when a saved version of this workflow held it on that step.
+      const unkeptMarks = unkeptSenderMarkIds(updateData.nodes, savedNodes);
       const actionConfigValidation = await validateWorkflowNodesForSave(
         updateData.nodes,
         {
@@ -659,6 +664,10 @@ export async function PATCH(
           edges: Array.isArray(updateData.edges)
             ? updateData.edges
             : (existingWorkflow.edges ?? []),
+          senderMarksInHistory:
+            unkeptMarks.length > 0
+              ? await stepIdsMarkedInHistory(workflowId, unkeptMarks)
+              : undefined,
           web3Connections: {
             incomingNodes: sanitizeNodesKeepingWeb3Connection(body.nodes),
             storedNodes: sanitizeNodesKeepingWeb3Connection(storedNodes),

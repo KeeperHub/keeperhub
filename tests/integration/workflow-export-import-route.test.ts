@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SENDER_NOT_CHOSEN } from "@/lib/safe/sender-not-chosen";
 
 // The nested-loop check loads the executor's loop reader, which is server-only.
 vi.mock("server-only", () => ({}));
@@ -108,17 +109,31 @@ const mockDbQuery = {
 
 const mockMemberLimit = vi.fn();
 const mockIncrementCounter = vi.fn();
+// The importing organization's Safes among those the steps name.
+const mockOwnedSafes = vi.fn();
+const isSafeWallets = (table: unknown): boolean =>
+  (table as Record<symbol, unknown> | undefined)?.[
+    Symbol.for("drizzle:Name")
+  ] === "safe_wallets";
+
+// The copy's first version; the real writer pulls in server-only modules.
+const { mockRecordSnapshot } = vi.hoisted(() => ({
+  mockRecordSnapshot: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/workflow/history", () => ({
+  recordWorkflowSnapshot: mockRecordSnapshot,
+}));
 
 vi.mock("@/lib/db", () => ({
   db: {
     query: mockDbQuery,
     select: vi.fn(() => ({
-      from: vi.fn(() => ({
+      from: vi.fn((table: unknown) => ({
         innerJoin: vi.fn(() => ({
           where: vi.fn(() => ({ limit: mockMemberLimit })),
         })),
         where: vi.fn(() => ({
-          limit: mockMemberLimit,
+          limit: isSafeWallets(table) ? mockOwnedSafes : mockMemberLimit,
         })),
       })),
     })),
@@ -321,6 +336,126 @@ describe("POST /api/workflows/import", () => {
     insertedRows.length = 0;
     mockDbQuery.workflows.findFirst.mockResolvedValue(storedWorkflow);
     mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
+    mockOwnedSafes.mockResolvedValue([]);
+  });
+
+  it("leaves a step on a Safe not in this organization's wallets with no sender", async () => {
+    const transferOn = (id: string, web3Connection: string) => ({
+      id,
+      type: "action",
+      position: { x: 200, y: 0 },
+      data: {
+        label: `Pay from ${id}`,
+        type: "action",
+        config: {
+          actionType: "web3/transfer-funds",
+          network: "1",
+          amount: "0.1",
+          recipientAddress: "0x1111111111111111111111111111111111111111",
+          web3Connection,
+        },
+        status: "idle",
+      },
+    });
+    mockOwnedSafes.mockResolvedValue([{ id: "own-safe" }]);
+    const exportPayload = buildWorkflowExportV1({
+      name: "imported wf",
+      description: null,
+      nodes: [
+        storedWorkflow.nodes[0] as unknown as WorkflowNode,
+        transferOn("foreign", "safe:foreign-safe") as unknown as WorkflowNode,
+        transferOn("own", "safe:own-safe") as unknown as WorkflowNode,
+      ],
+      edges: [],
+    });
+
+    const { POST } = await import("@/app/api/workflows/import/route");
+    const response = await POST(
+      new Request("http://localhost/api/workflows/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(exportPayload),
+      })
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      stepsNeedingSender: Array<{ nodeId: string; label: string }>;
+    };
+    expect(body.stepsNeedingSender).toEqual([
+      { nodeId: "foreign", label: "Pay from foreign" },
+    ]);
+    const stored = insertedRows[0].nodes as Array<{
+      id: string;
+      data: { config?: Record<string, unknown> };
+    }>;
+    const connection = (id: string): unknown =>
+      stored.find((node) => node.id === id)?.data.config?.web3Connection;
+    expect(connection("foreign")).toBe(SENDER_NOT_CHOSEN);
+    expect(connection("own")).toBe("safe:own-safe");
+    // Checked even when the export may come from this same organization.
+    expect(mockOwnedSafes).toHaveBeenCalledWith(2);
+    // Recorded as the import's first version, mark included.
+    expect(mockRecordSnapshot).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workflowId: insertedRows[0].id,
+        before: null,
+        source: "create",
+        after: expect.objectContaining({ nodes: stored }),
+      })
+    );
+  });
+
+  it("drops a protocol step's foreign Safe instead of marking it", async () => {
+    const target = "0x6B175474E89094C44Da98b954EedeAC495271d0F";
+    const exportPayload = buildWorkflowExportV1({
+      name: "imported wf",
+      description: null,
+      nodes: [
+        storedWorkflow.nodes[0] as unknown as WorkflowNode,
+        {
+          id: "supply",
+          type: "action",
+          position: { x: 200, y: 0 },
+          data: {
+            label: "Supply USDC",
+            type: "action",
+            config: {
+              actionType: "aave-v3/supply",
+              network: "1",
+              asset: target,
+              amount: "1",
+              onBehalfOf: target,
+              web3Connection: "safe:foreign-safe",
+            },
+            status: "idle",
+          },
+        } as unknown as WorkflowNode,
+      ],
+      edges: [],
+    });
+
+    const { POST } = await import("@/app/api/workflows/import/route");
+    const response = await POST(
+      new Request("http://localhost/api/workflows/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(exportPayload),
+      })
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      stepsNeedingSender: Array<{ nodeId: string; label: string }>;
+    };
+    expect(body.stepsNeedingSender).toEqual([]);
+    const stored = insertedRows[0].nodes as Array<{
+      id: string;
+      data: { config?: Record<string, unknown> };
+    }>;
+    const supply = stored.find((node) => node.id === "supply");
+    expect(supply?.data.config).not.toHaveProperty("web3Connection");
+    expect(mockOwnedSafes).not.toHaveBeenCalled();
   });
 
   it("creates a new workflow row owned by the caller", async () => {
@@ -356,7 +491,7 @@ describe("POST /api/workflows/import", () => {
     expect(mockIncrementCounter).toHaveBeenCalledWith("workflow.imports.total");
   });
 
-  it("keeps a picked Safe and drops eoa, so no step falls back to another sender", async () => {
+  it("marks a Safe not in the importer's wallets and drops eoa, so no step falls back to another sender", async () => {
     const target = "0x6B175474E89094C44Da98b954EedeAC495271d0F";
     const writeNode = {
       id: "action-2",
@@ -416,7 +551,7 @@ describe("POST /api/workflows/import", () => {
       ] as WorkflowNode[],
       edges: [],
     });
-    // The export file itself keeps every value; the import drops eoa.
+    // The export file itself keeps every value; the import decides what each becomes.
     expect(exportPayload.nodes[1].data.config).toHaveProperty(
       "web3Connection",
       "safe:safe-1"
@@ -435,7 +570,9 @@ describe("POST /api/workflows/import", () => {
     const nodes = insertedRows[0].nodes as {
       data: { config: Record<string, unknown> };
     }[];
-    expect(nodes[1].data.config.web3Connection).toBe("safe:safe-1");
+    expect(nodes[1].data.config.actionType).toBe("web3/write-contract");
+    expect(nodes[1].data.config.web3Connection).toBe(SENDER_NOT_CHOSEN);
+    // Aave never reads it, so it is dropped as on save.
     expect(nodes[2].data.config).not.toHaveProperty("web3Connection");
     expect(nodes[3].data.config.actionType).toBe("web3/write-contract");
     expect(nodes[3].data.config).not.toHaveProperty("web3Connection");

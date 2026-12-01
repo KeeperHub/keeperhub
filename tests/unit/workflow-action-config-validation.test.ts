@@ -6,6 +6,7 @@ import {
   formatActionConfigValidationResponse,
   hasDraftActionNodes,
   isKnownConfigKeyForAction,
+  unkeptSenderMarkIds,
   validateWorkflowActionConfigs,
 } from "@/lib/workflow/validation/action-config";
 import { findActionById } from "@/plugins/registry";
@@ -2724,6 +2725,7 @@ describe("Web3 Connection on save", () => {
       poolTickSpacing: "60",
     },
   };
+  // "needs-sender" saves only as a copy left it (tested below).
   const VALUES = ["default", "eoa", "safe:safe-123", ""];
   const BATCH = "web3/batch-write-contract";
 
@@ -2792,6 +2794,194 @@ describe("Web3 Connection on save", () => {
       valid: true,
       issues: [],
     });
+  });
+
+  describe("the needs-sender mark, which only a copy or an import writes", () => {
+    const WRITE = "web3/write-contract";
+    const marked = (id = "node-1") =>
+      actionNode(
+        WRITE,
+        { ...TAKES_IT[WRITE], web3Connection: "needs-sender" },
+        id
+      );
+    const NEW_MARK = expect.objectContaining({
+      code: "INVALID_FIELD_VALUE",
+      field: "web3Connection",
+      path: "nodes[0].data.config.web3Connection",
+      received: "needs-sender",
+      message: expect.stringContaining(
+        "Needs a sender: pick one under Web3 Connection"
+      ),
+    });
+
+    it("refuses it before any type guard: a node with no action type and a non-action node", () => {
+      const untyped = {
+        id: "node-1",
+        type: "action",
+        data: { type: "action", config: { web3Connection: "needs-sender" } },
+      };
+      const trigger = {
+        id: "node-1",
+        type: "trigger",
+        data: { type: "trigger", config: { web3Connection: "needs-sender" } },
+      };
+      for (const node of [untyped, trigger]) {
+        expect(validateWorkflowActionConfigs([node]).issues).toEqual([
+          NEW_MARK,
+        ]);
+      }
+      // Held by the stored node or a saved version: kept, typed or not.
+      expect(
+        validateWorkflowActionConfigs([untyped], {
+          senderMarksInHistory: new Set(["node-1"]),
+        }).issues
+      ).toEqual([]);
+    });
+
+    it("refuses it on a fresh save, with no stored workflow", () => {
+      for (const actionType of Object.keys(TAKES_IT).filter(
+        (type) => type !== BATCH
+      )) {
+        const result = validateWorkflowActionConfigs([
+          actionNode(actionType, {
+            ...TAKES_IT[actionType],
+            web3Connection: "needs-sender",
+          }),
+        ]);
+        expect(result.issues).toEqual([NEW_MARK]);
+      }
+    });
+
+    it("refuses it on a step whose stored version holds another sender", () => {
+      const stored = actionNode(WRITE, {
+        ...TAKES_IT[WRITE],
+        web3Connection: "safe:safe-123",
+      });
+      expect(
+        validateWorkflowActionConfigs([marked()], { savedNodes: [stored] })
+          .issues
+      ).toEqual([NEW_MARK]);
+    });
+
+    it("refuses it on a step the stored workflow does not have", () => {
+      expect(
+        validateWorkflowActionConfigs([marked("node-2")], {
+          savedNodes: [marked()],
+        }).issues
+      ).toEqual([NEW_MARK]);
+    });
+
+    it("keeps it on a step whose stored version holds it", () => {
+      expect(
+        validateWorkflowActionConfigs([marked()], { savedNodes: [marked()] })
+      ).toEqual({ valid: true, issues: [] });
+    });
+
+    it("refuses it on two steps sharing the stored step's id", () => {
+      const result = validateWorkflowActionConfigs([marked(), marked()], {
+        savedNodes: [marked()],
+      });
+      expect(result.valid).toBe(false);
+      expect(result.issues.map((issue) => issue.path)).toEqual([
+        "nodes[0].data.config.web3Connection",
+        "nodes[1].data.config.web3Connection",
+      ]);
+    });
+
+    it("keeps it on a step a saved version vouches for, a restore or an undo", () => {
+      expect(
+        validateWorkflowActionConfigs([marked()], {
+          savedNodes: [],
+          senderMarksInHistory: new Set(["node-1"]),
+        })
+      ).toEqual({ valid: true, issues: [] });
+      // A saved version that marked another step does not vouch for this one.
+      expect(
+        validateWorkflowActionConfigs([marked()], {
+          savedNodes: [],
+          senderMarksInHistory: new Set(["node-2"]),
+        }).issues
+      ).toEqual([NEW_MARK]);
+      // Nor for two steps sharing its id.
+      expect(
+        validateWorkflowActionConfigs([marked(), marked()], {
+          senderMarksInHistory: new Set(["node-1"]),
+        }).valid
+      ).toBe(false);
+    });
+
+    it("lets the inert mark stand on a step that ignores the field only as a copy left it", () => {
+      for (const [actionType, base] of [
+        [
+          "aave-v3/supply",
+          { network: "1", asset: TARGET, amount: "1", onBehalfOf: TARGET },
+        ],
+        [
+          "web3/transfer-funds",
+          { ...TAKES_IT["web3/transfer-funds"], network: "101" },
+        ],
+        ["Condition", { condition: "1 > 0" }],
+      ] as const) {
+        const node = actionNode(actionType, {
+          ...base,
+          web3Connection: "needs-sender",
+        });
+        // No unknown-field error for the mark itself.
+        expect(
+          validateWorkflowActionConfigs([node], { savedNodes: [node] })
+        ).toEqual({ valid: true, issues: [] });
+        expect(validateWorkflowActionConfigs([node]).issues).toEqual([
+          NEW_MARK,
+        ]);
+      }
+    });
+
+    it("names only the marks the stored step does not hold, for the history lookup", () => {
+      const other = actionNode(
+        WRITE,
+        { ...TAKES_IT[WRITE], web3Connection: "eoa" },
+        "node-3"
+      );
+      expect(
+        unkeptSenderMarkIds(
+          [marked(), marked("node-2"), other, marked("dup"), marked("dup")],
+          [marked()]
+        )
+      ).toEqual(["node-2"]);
+      expect(unkeptSenderMarkIds([marked()], undefined)).toEqual(["node-1"]);
+    });
+
+    it("accepts it from an import", () => {
+      expect(
+        validateWorkflowActionConfigs([marked()], { fromImport: true })
+      ).toEqual({ valid: true, issues: [] });
+    });
+  });
+
+  it("takes the no-sender mark on Batch Write Contract only as a copy left it, inert", () => {
+    const batch = actionNode(BATCH, {
+      ...TAKES_IT[BATCH],
+      web3Connection: "needs-sender",
+    });
+    expect(
+      validateWorkflowActionConfigs([batch], { savedNodes: [batch] })
+    ).toEqual({ valid: true, issues: [] });
+    expect(
+      validateWorkflowActionConfigs([batch], {
+        senderMarksInHistory: new Set(["node-1"]),
+      })
+    ).toEqual({ valid: true, issues: [] });
+    // A new one is refused as a new mark, not with a Safe message.
+    const result = validateWorkflowActionConfigs([batch]);
+    expect(result.issues).toEqual([
+      expect.objectContaining({
+        code: "INVALID_FIELD_VALUE",
+        field: "web3Connection",
+        received: "needs-sender",
+        message: expect.stringContaining("Needs a sender"),
+      }),
+    ]);
+    expect(result.issues[0].message).not.toContain("Safe");
   });
 
   it("refuses a Safe on Batch Write Contract, which sends from the EOA only", () => {

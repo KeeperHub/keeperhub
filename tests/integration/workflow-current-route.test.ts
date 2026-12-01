@@ -239,6 +239,38 @@ describe("POST /api/workflows/current Web3 Connection", () => {
     expect(storedConfig().web3Connection).toBe("safe:safe-1");
   });
 
+  it("refuses needs-sender, which only a copy or an import writes", async () => {
+    const response = await POST(
+      request([
+        step({
+          actionType: "web3/write-contract",
+          network: "1",
+          contractAddress: TARGET,
+          abi: JSON.stringify([
+            {
+              inputs: [],
+              name: "run",
+              outputs: [],
+              stateMutability: "nonpayable",
+              type: "function",
+            },
+          ]),
+          abiFunction: "run",
+          web3Connection: "needs-sender",
+        }),
+      ])
+    );
+    expect(response.status).toBe(422);
+    const body = (await response.json()) as { invalidFields: unknown[] };
+    expect(body.invalidFields).toEqual([
+      expect.objectContaining({
+        field: "web3Connection",
+        received: "needs-sender",
+      }),
+    ]);
+    expect(mockValues).not.toHaveBeenCalled();
+  });
+
   const AAVE = {
     actionType: "aave-v3/supply",
     network: "1",

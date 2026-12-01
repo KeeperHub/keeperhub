@@ -1,4 +1,5 @@
 import "server-only";
+import { scrubSignedTransactions } from "@/lib/rpc/scrub-signed-transactions";
 
 /**
  * The settled failure for a mined receipt with status 0. A receipt carries no
@@ -99,7 +100,8 @@ export class OnChainPendingError extends Error {
     transactionHash: string;
     notSent?: { sendError: unknown };
   }) {
-    super(opts.message);
+    // Callers quote the send error, which can carry the signed bytes.
+    super(scrubSignedTransactions(opts.message));
     this.name = "OnChainPendingError";
     this.transactionHash = opts.transactionHash;
     if (opts.notSent) {

@@ -31,6 +31,8 @@ export const VALIDATION_ERROR_CODES = {
   TRIGGER_EVENT_NAME_AMBIGUOUS: "trigger-event-name-ambiguous",
   // A Send as setting a save would refuse (sendMode, bundle settings).
   INVALID_SEND_MODE: "invalid-send-mode",
+  // A copied step whose Safe isn't in the organization's wallets has no sender yet.
+  SENDER_NOT_CHOSEN: "sender-not-chosen",
 } as const;
 
 export const VALIDATION_WARNING_CODES = {

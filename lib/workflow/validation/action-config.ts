@@ -6,6 +6,7 @@ import {
   normalizeProtocolArrayValue,
   solidityArrayItemType,
 } from "@/lib/protocol-array-value";
+import { SENDER_NOT_CHOSEN } from "@/lib/safe/sender-not-chosen";
 import { stableStringify } from "@/lib/stable-json";
 import { isBoolLiteral, isToggleValue, switchRefusal } from "@/lib/utils";
 import { stripControlChars } from "@/lib/utils/control-chars";
@@ -1045,6 +1046,11 @@ export type ActionConfigValidationOptions = {
   savedNodes?: readonly unknown[];
   // Checks a Web3 Connection from an API key or OAuth caller.
   web3Connections?: NewWeb3ConnectionCheck;
+  // An import, which keeps its file's needs-sender marks and leaves its own.
+  fromImport?: boolean;
+  // Steps whose id held needs-sender in a saved version of this workflow
+  // (stepIdsMarkedInHistory), for the marks unkeptSenderMarkIds names.
+  senderMarksInHistory?: ReadonlySet<string>;
 };
 
 type NewWeb3ConnectionCheck = {
@@ -1098,6 +1104,59 @@ function storedStepsById(
     }
   }
   return byId;
+}
+
+const NEW_SENDER_MARK = {
+  expected: 'empty, "default", "eoa" or "safe:<safeWalletId>"',
+  message: `Needs a sender: pick one under Web3 Connection before saving. Only a copy or an import sets "${SENDER_NOT_CHOSEN}".`,
+};
+
+function holdsSenderMark(node: unknown): boolean {
+  return nodeConfig(node)?.[WEB3_CONNECTION_KEY] === SENDER_NOT_CHOSEN;
+}
+
+/**
+ * Ids of the incoming steps holding needs-sender that their stored step does
+ * not hold: the ones a saved version of the workflow must vouch for.
+ */
+export function unkeptSenderMarkIds(
+  nodes: readonly unknown[],
+  savedNodes: readonly unknown[] | undefined
+): string[] {
+  const stored = storedStepsById(savedNodes);
+  const duplicates = duplicateNodeIds(nodes);
+  const ids: string[] = [];
+  for (const node of nodes) {
+    if (
+      isRecord(node) &&
+      typeof node.id === "string" &&
+      !duplicates.has(node.id) &&
+      holdsSenderMark(node) &&
+      stored.get(node.id)?.config[WEB3_CONNECTION_KEY] !== SENDER_NOT_CHOSEN
+    ) {
+      ids.push(node.id);
+    }
+  }
+  return ids;
+}
+
+// Only a copy or an import writes needs-sender. A save keeps it where the
+// step with that id (sent once) holds it as stored or held it in a saved
+// version of this workflow (a restore, or an undo of a delete).
+function keptSenderMarkMatcher(
+  nodes: readonly unknown[],
+  options: ActionConfigValidationOptions
+): (node: WorkflowNodeForValidation) => boolean {
+  if (options.fromImport) {
+    return () => true;
+  }
+  const stored = storedStepsById(options.savedNodes);
+  const duplicates = duplicateNodeIds(nodes);
+  return (node) =>
+    typeof node.id === "string" &&
+    !duplicates.has(node.id) &&
+    (stored.get(node.id)?.config[WEB3_CONNECTION_KEY] === SENDER_NOT_CHOSEN ||
+      (options.senderMarksInHistory?.has(node.id) ?? false));
 }
 
 function duplicateNodeIds(nodes: readonly unknown[]): Set<string> {
@@ -1191,7 +1250,8 @@ function web3ConnectionRefusal(
   if (id !== undefined && context.duplicates.has(id)) {
     return { expected: "a unique node id", message: DUPLICATE_NODE_ID_MESSAGE };
   }
-  if (isUnsetWeb3Connection(value)) {
+  // The no-sender mark has its own rule (keptSenderMarkMatcher), for every caller.
+  if (isUnsetWeb3Connection(value) || value === SENDER_NOT_CHOSEN) {
     return null;
   }
   if (stepTakesWeb3Connection(actionType, config.network)) {
@@ -1286,6 +1346,7 @@ export function validateWorkflowActionConfigs(
 ): ActionConfigValidationResult {
   const issues: ActionConfigValidationIssue[] = [];
   const keptStray = keptStrayMatcher(nodes, options.savedNodes);
+  const keptSenderMark = keptSenderMarkMatcher(nodes, options);
 
   for (const [nodeIndex, node] of nodes.entries()) {
     if (node.id !== undefined && typeof node.id !== "string") {
@@ -1299,6 +1360,27 @@ export function validateWorkflowActionConfigs(
     }
 
     issues.push(...blockTriggerToggleIssues(node, nodeIndex));
+    // One rule for every node, before any type guard: only a copy or an import
+    // leaves the no-sender mark, so a save keeps it only where the stored node
+    // or a saved version of this workflow held it on that id.
+    if (holdsSenderMark(node) && !keptSenderMark(node)) {
+      const markedActionType = nodeConfig(node)?.actionType;
+      const identity = nodeIdentity(node, `nodes[${nodeIndex}]`);
+      issues.push({
+        code: "INVALID_FIELD_VALUE",
+        path: `nodes[${nodeIndex}].data.config.${WEB3_CONNECTION_KEY}`,
+        ...(typeof markedActionType === "string" && {
+          actionType: markedActionType,
+        }),
+        field: WEB3_CONNECTION_KEY,
+        nodeId: identity.nodeId,
+        nodeLabel: identity.nodeLabel,
+        expected: NEW_SENDER_MARK.expected,
+        received: SENDER_NOT_CHOSEN,
+        message: NEW_SENDER_MARK.message,
+      });
+    }
+
     if (!isActionNode(node)) {
       continue;
     }
@@ -1373,6 +1455,7 @@ export function validateWorkflowActionConfigs(
       config.network
     );
     // Checked before the draft skip, so a draft cannot hold a malformed sender.
+    // A new no-sender mark is refused above, for every node.
     const web3Problem = takesWeb3Connection
       ? web3ConnectionProblem(actionType, config[WEB3_CONNECTION_KEY])
       : null;
@@ -1410,8 +1493,12 @@ export function validateWorkflowActionConfigs(
       if (RESERVED_CONFIG_KEYS.has(key)) {
         continue;
       }
-      // Checked above; on any other action it is an unknown field.
-      if (key === WEB3_CONNECTION_KEY && takesWeb3Connection) {
+      // Checked above; on any other action it is an unknown field, except the
+      // inert no-sender mark.
+      if (
+        key === WEB3_CONNECTION_KEY &&
+        (takesWeb3Connection || value === SENDER_NOT_CHOSEN)
+      ) {
         continue;
       }
       // Known companion metadata (e.g. a datetime field's display timezone

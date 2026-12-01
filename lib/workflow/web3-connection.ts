@@ -8,6 +8,7 @@
  */
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
 import { isSolanaChain } from "@/lib/rpc/solana-chains";
+import { SENDER_NOT_CHOSEN } from "@/lib/safe/sender-not-chosen";
 import { LEGACY_ACTION_MAPPINGS } from "@/plugins/legacy-mappings";
 
 export const WEB3_CONNECTION_KEY = "web3Connection";
@@ -54,7 +55,10 @@ export function actionTakesSafeSender(actionType: unknown): boolean {
 // The id shape of `safe_wallets.id`; a template or whitespace never matches.
 const SAFE_CONNECTION = /^safe:[A-Za-z0-9_-]+$/;
 
-/** Empty, default, eoa or safe:<id>. A template anywhere is refused. */
+/**
+ * Empty, default, eoa, safe:<id>, or the needs-sender mark a copy leaves. A
+ * template anywhere is refused.
+ */
 function isValidWeb3Connection(value: unknown): boolean {
   if (typeof value !== "string") {
     return false;
@@ -63,6 +67,7 @@ function isValidWeb3Connection(value: unknown): boolean {
     value === "" ||
     value === "default" ||
     value === "eoa" ||
+    value === SENDER_NOT_CHOSEN ||
     SAFE_CONNECTION.test(value)
   );
 }
@@ -73,14 +78,17 @@ export function isSafeWeb3Connection(value: unknown): boolean {
 
 /**
  * Drops a Web3 Connection the step would ignore (a Solana transfer included),
- * so it never looks chosen, and a `null` one, so "unset" has one form.
+ * so it never looks chosen, and a `null` one, so "unset" has one form. The
+ * no-sender mark stays, inert, so a step switched back still needs a sender.
  */
 export function withoutIgnoredWeb3Connection(
   config: Record<string, unknown>
 ): Record<string, unknown> {
+  const value = config[WEB3_CONNECTION_KEY];
   if (
     !(WEB3_CONNECTION_KEY in config) ||
-    (config[WEB3_CONNECTION_KEY] !== null &&
+    value === SENDER_NOT_CHOSEN ||
+    (value !== null &&
       stepTakesWeb3Connection(config.actionType, config.network))
   ) {
     return config;
@@ -100,7 +108,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * For a copy into another organization: drops every Web3 Connection except a
- * valid Safe on a step that takes one, which fails closed at run there.
+ * valid Safe on a step that takes a Safe, and the no-sender mark (inert on a
+ * step that cannot send from a Safe).
  */
 export function withOnlySafeWeb3Connections<T>(nodes: T[]): T[] {
   return nodes.map((node) => {
@@ -115,6 +124,9 @@ export function withOnlySafeWeb3Connections<T>(nodes: T[]): T[] {
       return node;
     }
     const value = data.config[WEB3_CONNECTION_KEY];
+    if (value === SENDER_NOT_CHOSEN) {
+      return node;
+    }
     if (
       isValidWeb3Connection(value) &&
       isSafeWeb3Connection(value) &&
@@ -204,4 +216,30 @@ export function web3ConnectionProblem(
     };
   }
   return null;
+}
+
+/**
+ * Whether a step still waits for a sender: the no-sender mark on a step that
+ * reads its Web3 Connection and can send from a Safe. Anywhere else the mark
+ * is inert (Batch Write Contract, a Solana transfer, a protocol action).
+ */
+export function stepNeedsSender(config: unknown): boolean {
+  if (!isRecord(config)) {
+    return false;
+  }
+  return (
+    config[WEB3_CONNECTION_KEY] === SENDER_NOT_CHOSEN &&
+    stepTakesWeb3Connection(config.actionType, config.network) &&
+    actionTakesSafeSender(config.actionType)
+  );
+}
+
+/** The Web3 Connection a step resolves its signer from: an inert mark is unset. */
+export function signerWeb3Connection(
+  actionType: unknown,
+  value: string | undefined
+): string | undefined {
+  return value === SENDER_NOT_CHOSEN && !actionTakesSafeSender(actionType)
+    ? undefined
+    : value;
 }

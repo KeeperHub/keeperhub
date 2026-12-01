@@ -28,6 +28,14 @@ const {
   mockUpdateSet: vi.fn(),
 }));
 
+// Steps whose id held needs-sender in a saved version (the real lookup is SQL).
+const { mockMarkedInHistory } = vi.hoisted(() => ({
+  mockMarkedInHistory: vi.fn(),
+}));
+vi.mock("@/lib/workflow/sender-mark-history", () => ({
+  stepIdsMarkedInHistory: mockMarkedInHistory,
+}));
+
 vi.mock("@/lib/middleware/auth-helpers", () => ({
   getDualAuthContext: mockGetDualAuthContext,
 }));
@@ -125,6 +133,7 @@ vi.mock("next/cache", () => ({
 }));
 
 import { GET, PATCH } from "@/app/api/workflows/[workflowId]/route";
+import { stepNeedsSender } from "@/lib/workflow/web3-connection";
 
 const EOA_NEEDS_EDITOR_MESSAGE =
   "Only someone in the editor can set or change a step that sends from the EOA; API and MCP callers can send a stored EOA step back exactly as stored, or use default or a Safe.";
@@ -582,6 +591,295 @@ describe("PATCH /api/workflows/[workflowId] with a Web3 Connection", () => {
     );
     expect(response.status).toBe(200);
     expect(storedConfig().web3Connection).toBe("eoa");
+  });
+
+  describe("the needs-sender mark, which only a copy or an import writes", () => {
+    const CALLERS = [
+      { authMethod: "session" },
+      { authMethod: "api-key", apiKeyId: "key-1" },
+      { authMethod: "oauth", scope: "mcp:write" },
+    ];
+    const marked = step({ ...WRITE, web3Connection: "needs-sender" });
+
+    beforeEach(() => {
+      mockMarkedInHistory.mockResolvedValue(new Set());
+    });
+
+    function as(caller: (typeof CALLERS)[number]): void {
+      mockGetDualAuthContext.mockResolvedValue({
+        userId: "user-1",
+        organizationId: "org-1",
+        ...caller,
+      });
+    }
+
+    it("restores a version whose step held the mark", async () => {
+      // v1 (the copy) marked step-1; the stored step now has a Safe.
+      storedAs([WEBHOOK, step({ ...WRITE, web3Connection: "safe:safe-1" })]);
+      mockMarkedInHistory.mockResolvedValue(new Set(["step-1"]));
+      const response = await PATCH(makeRequest({ nodes: [WEBHOOK, marked] }), {
+        params,
+      });
+      expect(response.status).toBe(200);
+      expect(mockMarkedInHistory).toHaveBeenCalledWith("wf-1", ["step-1"]);
+      expect(storedConfig().web3Connection).toBe("needs-sender");
+    });
+
+    it("saves an undo of a marked step's delete", async () => {
+      // The delete was saved, so the stored workflow has no step-1.
+      storedAs([WEBHOOK]);
+      mockMarkedInHistory.mockResolvedValue(new Set(["step-1"]));
+      const response = await PATCH(makeRequest({ nodes: [WEBHOOK, marked] }), {
+        params,
+      });
+      expect(response.status).toBe(200);
+      expect(storedConfig().web3Connection).toBe("needs-sender");
+    });
+
+    for (const caller of CALLERS) {
+      it(`refuses it on a node with no action type, so it cannot be planted there and switched (${caller.authMethod})`, async () => {
+        as(caller);
+        storedAs([WEBHOOK]);
+        // Step 1 of the plant: the mark on a node that has no action type yet.
+        const untyped = step({ web3Connection: "needs-sender" });
+        const first = await PATCH(makeRequest({ nodes: [WEBHOOK, untyped] }), {
+          params,
+        });
+        expect(first.status).toBe(422);
+        expect(mockUpdateSet).not.toHaveBeenCalled();
+        // Step 2 has nothing stored to lean on, so the switch to Write Contract is refused too.
+        const second = await PATCH(makeRequest({ nodes: [WEBHOOK, marked] }), {
+          params,
+        });
+        expect(second.status).toBe(422);
+        expect(mockUpdateSet).not.toHaveBeenCalled();
+      });
+
+      it(`refuses one no saved version held (${caller.authMethod})`, async () => {
+        as(caller);
+        storedAs([WEBHOOK]);
+        // Another step held it once; this one never did.
+        mockMarkedInHistory.mockResolvedValue(new Set(["step-2"]));
+        const response = await PATCH(
+          makeRequest({ nodes: [WEBHOOK, marked] }),
+          { params }
+        );
+        expect(response.status).toBe(422);
+        const body = (await response.json()) as {
+          message: string;
+          invalidFields: unknown[];
+        };
+        expect(body.invalidFields).toEqual([
+          expect.objectContaining({
+            path: "nodes[1].data.config.web3Connection",
+            field: "web3Connection",
+            received: "needs-sender",
+          }),
+        ]);
+        // The editor's toast says what to do, by step name.
+        expect(body.message).toContain(
+          '"Step": Needs a sender: pick one under Web3 Connection before saving'
+        );
+        expect(mockUpdateSet).not.toHaveBeenCalled();
+      });
+    }
+
+    it("keeps the mark, inert, on a Solana save, and it counts again on EVM", async () => {
+      const TRANSFER = {
+        actionType: "web3/transfer-funds",
+        amount: "0.1",
+        recipientAddress: TARGET,
+      };
+      const onNetwork = (network: string) =>
+        step({ ...TRANSFER, network, web3Connection: "needs-sender" });
+      // The copy stored the step marked on network 1.
+      storedAs([WEBHOOK, onNetwork("1")]);
+      const solana = await PATCH(
+        makeRequest({ nodes: [WEBHOOK, onNetwork("101")] }),
+        { params }
+      );
+      expect(solana.status).toBe(200);
+      const onSolana = storedConfig();
+      expect(onSolana.web3Connection).toBe("needs-sender");
+      // Inert there: nothing asks for a sender on Solana.
+      expect(stepNeedsSender(onSolana)).toBe(false);
+
+      // After a reload the editor only has what was stored; back on EVM.
+      storedAs([WEBHOOK, step(onSolana)]);
+      mockUpdateSet.mockClear();
+      const evm = await PATCH(
+        makeRequest({
+          nodes: [WEBHOOK, step({ ...onSolana, network: "1" })],
+        }),
+        { params }
+      );
+      expect(evm.status).toBe(200);
+      const back = storedConfig();
+      expect(back.web3Connection).toBe("needs-sender");
+      expect(stepNeedsSender(back)).toBe(true);
+      // Kept by the stored step, so no history lookup.
+      expect(mockMarkedInHistory).not.toHaveBeenCalled();
+    });
+
+    it("stores the mark, inert, on a protocol step that keeps it", async () => {
+      const AAVE_MARKED = step({ ...AAVE, web3Connection: "needs-sender" });
+      storedAs([WEBHOOK, AAVE_MARKED]);
+      for (const caller of CALLERS) {
+        as(caller);
+        mockUpdateSet.mockClear();
+        const response = await PATCH(
+          makeRequest({ nodes: [WEBHOOK, AAVE_MARKED] }),
+          { params }
+        );
+        expect(response.status).toBe(200);
+        expect(storedConfig().web3Connection).toBe("needs-sender");
+        expect(stepNeedsSender(storedConfig())).toBe(false);
+      }
+    });
+
+    for (const caller of CALLERS) {
+      it(`takes back a mark a saved version held on a protocol step (${caller.authMethod})`, async () => {
+        as(caller);
+        storedAs([WEBHOOK, step(AAVE)]);
+        mockMarkedInHistory.mockResolvedValue(new Set(["step-1"]));
+        const response = await PATCH(
+          makeRequest({
+            nodes: [WEBHOOK, step({ ...AAVE, web3Connection: "needs-sender" })],
+          }),
+          { params }
+        );
+        expect(response.status).toBe(200);
+        expect(storedConfig().web3Connection).toBe("needs-sender");
+      });
+    }
+
+    for (const caller of CALLERS) {
+      it(`refuses a new mark on a protocol step (${caller.authMethod})`, async () => {
+        as(caller);
+        storedAs([WEBHOOK, step(AAVE)]);
+        const response = await PATCH(
+          makeRequest({
+            nodes: [WEBHOOK, step({ ...AAVE, web3Connection: "needs-sender" })],
+          }),
+          { params }
+        );
+        expect(response.status).toBe(422);
+        const body = (await response.json()) as { invalidFields: unknown[] };
+        expect(body.invalidFields).toEqual([
+          expect.objectContaining({
+            field: "web3Connection",
+            received: "needs-sender",
+          }),
+        ]);
+      });
+    }
+
+    describe("on Batch Write Contract, where the mark is inert", () => {
+      const BATCH = {
+        actionType: "web3/batch-write-contract",
+        network: "1",
+        calls: JSON.stringify([
+          { contractAddress: TARGET, abi: WRITE.abi, abiFunction: "run" },
+        ]),
+      };
+      const batchMarked = step({ ...BATCH, web3Connection: "needs-sender" });
+
+      for (const caller of CALLERS) {
+        it(`refuses a new mark (${caller.authMethod})`, async () => {
+          as(caller);
+          storedAs([WEBHOOK, step(BATCH)]);
+          const response = await PATCH(
+            makeRequest({ nodes: [WEBHOOK, batchMarked] }),
+            { params }
+          );
+          expect(response.status).toBe(422);
+          const body = (await response.json()) as {
+            invalidFields: { message: string }[];
+          };
+          expect(body.invalidFields).toEqual([
+            expect.objectContaining({
+              field: "web3Connection",
+              received: "needs-sender",
+            }),
+          ]);
+          // Refused as a new mark, never with a Safe message.
+          expect(body.invalidFields[0].message).not.toContain("Safe");
+        });
+
+        it(`keeps a stored or saved-version mark (${caller.authMethod})`, async () => {
+          as(caller);
+          storedAs([WEBHOOK, batchMarked]);
+          const kept = await PATCH(
+            makeRequest({ nodes: [WEBHOOK, batchMarked] }),
+            { params }
+          );
+          expect(kept.status).toBe(200);
+          expect(storedConfig().web3Connection).toBe("needs-sender");
+
+          storedAs([WEBHOOK, step(BATCH)]);
+          mockMarkedInHistory.mockResolvedValue(new Set(["step-1"]));
+          mockUpdateSet.mockClear();
+          const restored = await PATCH(
+            makeRequest({ nodes: [WEBHOOK, batchMarked] }),
+            { params }
+          );
+          expect(restored.status).toBe(200);
+          expect(storedConfig().web3Connection).toBe("needs-sender");
+          expect(stepNeedsSender(storedConfig())).toBe(false);
+        });
+      }
+    });
+
+    it("looks nothing up when the stored step still holds the mark", async () => {
+      storedAs([WEBHOOK, marked]);
+      const response = await PATCH(makeRequest({ nodes: [WEBHOOK, marked] }), {
+        params,
+      });
+      expect(response.status).toBe(200);
+      expect(mockMarkedInHistory).not.toHaveBeenCalled();
+    });
+
+    for (const caller of CALLERS) {
+      it(`refuses one added to a step (${caller.authMethod})`, async () => {
+        mockGetDualAuthContext.mockResolvedValue({
+          userId: "user-1",
+          organizationId: "org-1",
+          ...caller,
+        });
+        storedAs([WEBHOOK, step({ ...WRITE, web3Connection: "safe:safe-1" })]);
+        const response = await PATCH(
+          makeRequest({ nodes: [WEBHOOK, marked] }),
+          { params }
+        );
+        expect(response.status).toBe(422);
+        const body = (await response.json()) as { invalidFields: unknown[] };
+        expect(body.invalidFields).toEqual([
+          expect.objectContaining({
+            code: "INVALID_FIELD_VALUE",
+            field: "web3Connection",
+            received: "needs-sender",
+          }),
+        ]);
+        expect(mockUpdateSet).not.toHaveBeenCalled();
+      });
+
+      it(`keeps one the stored step holds (${caller.authMethod})`, async () => {
+        mockGetDualAuthContext.mockResolvedValue({
+          userId: "user-1",
+          organizationId: "org-1",
+          ...caller,
+        });
+        storedAs([WEBHOOK, marked]);
+        const response = await PATCH(
+          makeRequest({
+            nodes: [WEBHOOK, { ...marked, position: { x: 40, y: 0 } }],
+          }),
+          { params }
+        );
+        expect(response.status).toBe(200);
+        expect(storedConfig().web3Connection).toBe("needs-sender");
+      });
+    }
   });
 
   describe("a step that sends from the EOA", () => {

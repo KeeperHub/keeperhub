@@ -106,6 +106,16 @@ describe("Web3 Connection picker", () => {
     expect(await showsPicker(actionType)).toBe(false);
   });
 
+  // Robinhood's integration type is not web3, but its picker is.
+  it.each(["web3/write-contract", "robinhood/trade-stock-token"])(
+    "names the picker with its label on %s",
+    async (actionType) => {
+      await renderStep(actionType);
+      const label = container.querySelector('label[for="web3Connection"]');
+      expect(label?.textContent).toBe("Web3 Connection");
+    }
+  );
+
   it("offers no Safe on Batch Write Contract, which sends from the EOA only", async () => {
     await renderStep("web3/batch-write-contract");
     expect(picker()?.getAttribute("data-safes")).toBe("false");
