@@ -157,6 +157,25 @@ describe("Workflow duplicate API", () => {
     mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
   });
 
+  it("refuses to copy another org's public workflow once that org is deactivated", async () => {
+    mockDbQuery.workflows.findFirst.mockResolvedValue({
+      ...sourceWorkflow,
+      organizationId: "org-other",
+      orgDeactivated: true,
+    });
+    const { POST } = await import(
+      "@/app/api/workflows/[workflowId]/duplicate/route"
+    );
+    const response = await POST(
+      new Request("http://localhost/api/workflows/source-wf-1/duplicate", {
+        method: "POST",
+      }),
+      { params: Promise.resolve({ workflowId: "source-wf-1" }) }
+    );
+
+    expect(response.status).toBe(404);
+  });
+
   it("duplicates workflow and remaps template references to new node IDs", async () => {
     const { POST } = await import(
       "@/app/api/workflows/[workflowId]/duplicate/route"

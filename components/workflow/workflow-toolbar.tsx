@@ -124,6 +124,7 @@ import {
   selectedExecutionIdAtom,
   selectedNodeAtom,
   shouldShowEnableSwitch,
+  workflowDeletedAtAtom,
   workflowEnableToggleAtom,
   triggerExecuteAtom,
   undoAtom,
@@ -2392,6 +2393,7 @@ export const WorkflowToolbar = ({
   // Signed-out visitors have no role yet may still use one, so gate on viewer only.
   const { isViewer } = useOrgAccess();
   const isWorkflowViewer = useAtomValue(isWorkflowViewerAtom);
+  const workflowDeletedAt = useAtomValue(workflowDeletedAtAtom);
   // The phone menu's button, where the org switcher hands focus when it is
   // hidden (below xs).
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -2445,6 +2447,7 @@ export const WorkflowToolbar = ({
     Boolean(effectiveWorkflowId) &&
     !state.isOwner &&
     !isWorkflowViewer &&
+    !workflowDeletedAt &&
     state.workflowVisibility === "public";
   // A read-only member of the workflow's org: a badge, never Use template.
   const showsViewOnlyBadge =

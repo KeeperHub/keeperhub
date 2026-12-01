@@ -56,7 +56,9 @@ import {
   updateNodeDataAtom,
   type WorkflowTriggerType,
   workflowEnableToggleAtom,
+  workflowDeletedAtAtom,
 } from "@/lib/workflow/store";
+import { getReadOnlyNotice } from "@/lib/workflow/read-only-notice";
 import { findActionById } from "@/plugins/registry";
 import { ActionConfig } from "../workflow/config/action-config";
 import { ActionGrid } from "../workflow/config/action-grid";
@@ -135,6 +137,7 @@ export function ConfigurationOverlay({ overlayId }: ConfigurationOverlayProps) {
   // Viewers of the workflow's org cannot edit but may read its run and
   // version history.
   const isViewer = useAtomValue(isWorkflowViewerAtom);
+  const workflowDeletedAt = useAtomValue(workflowDeletedAtAtom);
   const canReadHistory = isOwner || isViewer;
 
   const updateNodeData = useSetAtom(updateNodeDataAtom);
@@ -553,9 +556,10 @@ export function ConfigurationOverlay({ overlayId }: ConfigurationOverlayProps) {
               {!isOwner && (
                 <div className="rounded-lg border border-muted bg-muted/30 p-3">
                   <p className="text-muted-foreground text-sm">
-                    {isViewer
-                      ? "You have view-only access to this organization."
-                      : "You're viewing this workflow in read-only mode. Use it as a template to create your own editable copy."}
+                    {getReadOnlyNotice({
+                      isViewer,
+                      deletedAt: workflowDeletedAt,
+                    })}
                   </p>
                 </div>
               )}

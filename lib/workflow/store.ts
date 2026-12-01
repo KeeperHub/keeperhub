@@ -169,6 +169,9 @@ export const isWorkflowOwnerAtom = atom<boolean>(true); // Whether current user 
 // The caller reads this workflow as a viewer of its organization: full read
 // access (runs, history) but no edits.
 export const isWorkflowViewerAtom = atom<boolean>(false);
+// When the workflow was deleted (ISO string), or null for a live workflow. A
+// deleted workflow opens read-only for its organization.
+export const workflowDeletedAtAtom = atom<string | null>(null);
 export const isWorkflowEnabled = atom<boolean>(false);
 // The toolbar's Enable switch handler (validation, sign-in prompt, API call),
 // published for the Configuration sheet's switch so it always acts on the
@@ -740,6 +743,7 @@ export const resetWorkflowStateForOrgSwitchAtom = atom(null, (_get, set) => {
   set(currentWorkflowPublicTagsAtom, []);
   set(isWorkflowOwnerAtom, true);
   set(isWorkflowViewerAtom, false);
+  set(workflowDeletedAtAtom, null);
   set(isWorkflowEnabled, false);
   set(workflowNotFoundAtom, false);
   set(currentExecutionIdAtom, null);

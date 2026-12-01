@@ -163,7 +163,7 @@ describe("POST /api/oauth/token -- authorization_code grant", () => {
 });
 
 describe("POST /api/oauth/token -- authorization_code grant roles", () => {
-  it("refuses a code exchange for a viewer and stores no refresh token", async () => {
+  it("issues tokens to a viewer for a read-only grant", async () => {
     stubActiveOAuthClient();
     mockGetAuthCode.mockResolvedValue({
       userId: TEST_USER_ID,
@@ -172,7 +172,35 @@ describe("POST /api/oauth/token -- authorization_code grant roles", () => {
       redirectUri: TEST_REDIRECT_URI,
       codeChallenge: PKCE_CHALLENGE_S256,
       codeChallengeMethod: "S256",
-      scope: "read",
+      scope: "mcp:read",
+    });
+    mockUsersFindFirst.mockResolvedValue({ deactivatedAt: null });
+    mockGetOrgRole.mockResolvedValue("viewer");
+
+    const response = await postForm({
+      grant_type: "authorization_code",
+      code: "auth-code-1",
+      client_id: TEST_CLIENT_ID,
+      redirect_uri: TEST_REDIRECT_URI,
+      code_verifier: PKCE_VERIFIER,
+    });
+
+    expect(response.status).toBe(200);
+    expect(mockDeleteAuthCode).toHaveBeenCalledWith("auth-code-1");
+    expect(mockCreateAccessToken).toHaveBeenCalledTimes(1);
+    expect(mockStoreRefreshToken).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a viewer's code exchange for a grant made with write", async () => {
+    stubActiveOAuthClient();
+    mockGetAuthCode.mockResolvedValue({
+      userId: TEST_USER_ID,
+      organizationId: TEST_ORG_ID,
+      clientId: TEST_CLIENT_ID,
+      redirectUri: TEST_REDIRECT_URI,
+      codeChallenge: PKCE_CHALLENGE_S256,
+      codeChallengeMethod: "S256",
+      scope: "mcp:read mcp:write",
     });
     mockUsersFindFirst.mockResolvedValue({ deactivatedAt: null });
     mockGetOrgRole.mockResolvedValue("viewer");
@@ -188,7 +216,6 @@ describe("POST /api/oauth/token -- authorization_code grant roles", () => {
     expect(response.status).toBe(401);
     const body = (await response.json()) as EnvelopeBody;
     expect(body.error).toBe("invalid_grant");
-    expect(body.detail).toBe("User has view-only access to this organization");
     expect(mockDeleteAuthCode).toHaveBeenCalledWith("auth-code-1");
     expect(mockCreateAccessToken).not.toHaveBeenCalled();
     expect(mockStoreRefreshToken).not.toHaveBeenCalled();
@@ -250,13 +277,35 @@ describe("POST /api/oauth/token -- refresh_token grant", () => {
     expect(mockCreateAccessToken).not.toHaveBeenCalled();
   });
 
-  it("rejects refresh_token exchange for a viewer", async () => {
+  it("rotates a viewer's read-only grant", async () => {
     stubActiveOAuthClient();
     mockGetRefreshToken.mockResolvedValue({
       userId: TEST_USER_ID,
       organizationId: TEST_ORG_ID,
       clientId: TEST_CLIENT_ID,
-      scope: "read",
+      scope: "mcp:read",
+    });
+    mockUsersFindFirst.mockResolvedValue({ deactivatedAt: null });
+    mockGetOrgRole.mockResolvedValue("viewer");
+
+    const response = await postForm({
+      grant_type: "refresh_token",
+      refresh_token: "refresh-1",
+      client_id: TEST_CLIENT_ID,
+    });
+
+    expect(response.status).toBe(200);
+    expect(mockStoreRefreshToken).toHaveBeenCalledTimes(1);
+    expect(mockCreateAccessToken).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses to renew a viewer's grant made with write", async () => {
+    stubActiveOAuthClient();
+    mockGetRefreshToken.mockResolvedValue({
+      userId: TEST_USER_ID,
+      organizationId: TEST_ORG_ID,
+      clientId: TEST_CLIENT_ID,
+      scope: "mcp:write",
     });
     mockUsersFindFirst.mockResolvedValue({ deactivatedAt: null });
     mockGetOrgRole.mockResolvedValue("viewer");
@@ -270,6 +319,7 @@ describe("POST /api/oauth/token -- refresh_token grant", () => {
     expect(response.status).toBe(401);
     const body = (await response.json()) as EnvelopeBody;
     expect(body.error).toBe("invalid_grant");
+    expect(mockDeleteRefreshToken).toHaveBeenCalledWith("refresh-1");
     expect(mockStoreRefreshToken).not.toHaveBeenCalled();
     expect(mockCreateAccessToken).not.toHaveBeenCalled();
   });

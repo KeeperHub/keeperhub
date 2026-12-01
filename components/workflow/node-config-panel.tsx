@@ -59,8 +59,10 @@ import {
   showDeleteDialogAtom,
   updateNodeDataAtom,
   workflowNotFoundAtom,
+  workflowDeletedAtAtom,
 } from "@/lib/workflow/store";
 import { configTransformFor } from "@/lib/workflow/editor/action-type-transition";
+import { getReadOnlyNotice } from "@/lib/workflow/read-only-notice";
 import {
   applyConfigUpdate,
   CLEARED_FIELDS_TOAST_ID,
@@ -180,6 +182,7 @@ export const PanelInner = () => {
   // Viewers of the workflow's org cannot edit but may read its run and
   // version history.
   const isViewer = useAtomValue(isWorkflowViewerAtom);
+  const workflowDeletedAt = useAtomValue(workflowDeletedAtAtom);
   const canReadHistory = isOwner || isViewer;
   const workflowNotFound = useAtomValue(workflowNotFoundAtom);
   const updateNodeData = useSetAtom(updateNodeDataAtom);
@@ -979,9 +982,10 @@ export const PanelInner = () => {
             {!isOwner && (
               <div className="rounded-lg border border-muted bg-muted/30 p-3">
                 <p className="text-muted-foreground text-sm">
-                  {isViewer
-                    ? "You have view-only access to this organization."
-                    : "You're viewing this workflow in read-only mode. Use it as a template to create your own editable copy."}
+                  {getReadOnlyNotice({
+                    isViewer,
+                    deletedAt: workflowDeletedAt,
+                  })}
                 </p>
               </div>
             )}
@@ -1118,9 +1122,10 @@ export const PanelInner = () => {
               {!isOwner && (
                 <div className="rounded-lg border border-muted bg-muted/30 p-3">
                   <p className="text-muted-foreground text-sm">
-                    {isViewer
-                      ? "You have view-only access to this organization."
-                      : "You're viewing this workflow in read-only mode. Use it as a template to create your own editable copy."}
+                    {getReadOnlyNotice({
+                      isViewer,
+                      deletedAt: workflowDeletedAt,
+                    })}
                   </p>
                 </div>
               )}

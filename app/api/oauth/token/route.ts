@@ -8,6 +8,7 @@ import {
 } from "@/lib/errors/api-envelope";
 import { HttpStatus } from "@/lib/http-status";
 import { createAccessToken } from "@/lib/mcp/oauth-auth";
+import { roleScopeCeiling, scopeExceeds } from "@/lib/mcp/oauth-scopes";
 import {
   deleteAuthCode,
   deleteRefreshToken,
@@ -19,7 +20,6 @@ import {
   storeRefreshToken,
 } from "@/lib/mcp/oauth-store";
 import { checkIpRateLimit, getClientIp } from "@/lib/mcp/rate-limit";
-import { isViewerRole } from "@/lib/organization/role-label";
 import { applyRateLimitHeaders } from "@/lib/rate-limit-headers";
 import {
   oauthAuthorizationCodeSchema,
@@ -161,16 +161,15 @@ function verifyClientAuthentication(
 }
 
 /**
- * Org-scoped tokens go only to current members who can act in the org. A
- * viewer has UI-only access, so a grant ends here even when the revoke on
- * downgrade did not land.
+ * Org-scoped tokens go only to current members, and a viewer's only to a grant
+ * that reads. A grant made with more, before a downgrade, is not renewed: the
+ * viewer connects again and consent offers them read only.
  */
 async function grantRoleError(
   request: Request,
-  userId: string,
-  organizationId: string
+  grant: { userId: string; organizationId: string; scope: string }
 ): Promise<Response | null> {
-  const role = await getOrgRole(userId, organizationId);
+  const role = await getOrgRole(grant.userId, grant.organizationId);
   if (role === null) {
     return routeError(
       request,
@@ -179,10 +178,10 @@ async function grantRoleError(
       "invalid_grant"
     );
   }
-  if (isViewerRole(role)) {
+  if (scopeExceeds(grant.scope, roleScopeCeiling(role))) {
     return routeError(
       request,
-      "User has view-only access to this organization",
+      "This connection was granted more than view-only access. Connect again to continue with read access.",
       HttpStatus.UNAUTHORIZED,
       "invalid_grant"
     );
@@ -283,11 +282,7 @@ async function handleAuthorizationCode(
     );
   }
 
-  const roleError = await grantRoleError(
-    request,
-    authCode.userId,
-    authCode.organizationId
-  );
+  const roleError = await grantRoleError(request, authCode);
   if (roleError) {
     return roleError;
   }
@@ -399,11 +394,7 @@ async function handleRefreshToken(
   // single access token, so without this a user removed from (or who left)
   // the org could keep cycling the refresh token into fresh org-scoped
   // access tokens indefinitely.
-  const roleError = await grantRoleError(
-    request,
-    entry.userId,
-    entry.organizationId
-  );
+  const roleError = await grantRoleError(request, entry);
   if (roleError) {
     return roleError;
   }
