@@ -167,3 +167,41 @@ export function getDefaultDailyGasTopUpCapMicroUsd(): string {
     DEFAULT_DAILY_GAS_TOP_UP_CAP_MICRO_USD
   );
 }
+
+// 200 USD in micro-USD: the DAILY aggregate the agentic-wallet /sign path
+// reserves against (lib/agentic-wallet/daily-spend.ts). This is the figure
+// the defaults above were chosen against; it lives here so both daily caps
+// are read from the one place, with the env override ops already knows.
+const DEFAULT_AGENTIC_WALLET_DAILY_CAP_MICROS = "200000000";
+
+// 100 USDC in the Base rail's raw units (6 decimals): the DAILY aggregate
+// the web3 Paid Request step reserves against
+// (lib/payments/x402/daily-cap.ts). Equal to that step's per-payment
+// ceiling, so an organization can never pay more in a day than the most a
+// single payment may move. It used to be a compile-time constant in the
+// buyer, so retuning it took a deploy; here it is a values edit instead.
+const DEFAULT_PAID_REQUEST_DAILY_CAP_RAW = "100000000";
+
+/**
+ * Daily aggregate cap for agent-signed spend, in micro-USDC (6 decimals).
+ * Read by lib/agentic-wallet/daily-spend.ts; the env override is the
+ * long-standing AGENTIC_WALLET_DAILY_CAP_MICROS.
+ */
+export function getDefaultAgenticWalletDailyCapMicros(): string {
+  return resolveOverride(
+    process.env.AGENTIC_WALLET_DAILY_CAP_MICROS,
+    DEFAULT_AGENTIC_WALLET_DAILY_CAP_MICROS
+  );
+}
+
+/**
+ * Daily aggregate cap for Paid Request (x402) payments per organization,
+ * in USDC raw units at the Base rail's 6 decimals. Read by
+ * lib/payments/x402/daily-cap.ts.
+ */
+export function getDefaultPaidRequestDailyCapRaw(): string {
+  return resolveOverride(
+    process.env.PAID_REQUEST_DAILY_CAP_RAW,
+    DEFAULT_PAID_REQUEST_DAILY_CAP_RAW
+  );
+}

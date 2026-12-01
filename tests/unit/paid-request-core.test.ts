@@ -63,28 +63,43 @@ vi.mock("@/lib/address-utils", () => ({
 }));
 
 vi.mock("@/lib/logging", () => ({
-  ErrorCategory: { EXTERNAL_SERVICE: "external_service" },
+  ErrorCategory: {
+    DATABASE: "database",
+    EXTERNAL_SERVICE: "external_service",
+  },
   logInfo: vi.fn(),
   logSystemError: vi.fn(),
 }));
 
 // Stateful stand-in for the daily-cap store: same reserve-and-release
 // arithmetic against a 100 USDC cap (100_000_000 raw at 6 decimals, the
-// value of MAX_DAILY_SPEND_USDC_RAW), with the day's total held in
-// state.spentRaw so tests can seed and inspect it.
+// default from lib/execute/spend-cap-defaults.ts), with the day's total
+// held in state.spentRaw so tests can seed and inspect it. The
+// reservation reports a fixed day, and the release must name that same
+// day, mirroring the real store's day-addressed release.
+const RESERVATION_DAY = "2026-12-01";
 vi.mock("@/lib/payments/x402/daily-cap", () => ({
+  getPaidRequestDailyCapRaw: () => BigInt(100_000_000),
   reservePaidRequestSpend: vi.fn(
     async (_organizationId: string, amountRaw: bigint) => {
       const totalAfter = state.spentRaw + amountRaw;
       if (totalAfter > BigInt(100_000_000)) {
-        return { ok: false as const, totalBeforeRaw: state.spentRaw };
+        return {
+          ok: false as const,
+          totalBeforeRaw: state.spentRaw,
+          dayUtc: RESERVATION_DAY,
+        };
       }
       state.spentRaw = totalAfter;
-      return { ok: true as const, totalAfterRaw: totalAfter };
+      return {
+        ok: true as const,
+        totalAfterRaw: totalAfter,
+        dayUtc: RESERVATION_DAY,
+      };
     }
   ),
   releasePaidRequestSpend: vi.fn(
-    async (_organizationId: string, amountRaw: bigint) => {
+    async (_organizationId: string, amountRaw: bigint, _dayUtc: string) => {
       state.spentRaw =
         state.spentRaw > amountRaw ? state.spentRaw - amountRaw : BigInt(0);
     }
@@ -428,7 +443,8 @@ describe("paidRequestCore", () => {
     expect(result.success).toBe(false);
     expect(releasePaidRequestSpend).toHaveBeenCalledWith(
       "org-1",
-      BigInt(10_000)
+      BigInt(10_000),
+      RESERVATION_DAY
     );
     expect(state.spentRaw).toBe(BigInt(0));
   });

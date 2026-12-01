@@ -548,7 +548,11 @@ export async function POST(request: Request): Promise<Response> {
     // uncontrolled 500 past the `instanceof` classification below.
     if (!(error instanceof PolicyBlockedError)) {
       try {
-        await rollbackSpend(auth.subOrgId, reserveAmountMicros);
+        await rollbackSpend(
+          auth.subOrgId,
+          reserveAmountMicros,
+          reservation.dayUtc
+        );
       } catch (rollbackError) {
         logSystemError(
           ErrorCategory.DATABASE,

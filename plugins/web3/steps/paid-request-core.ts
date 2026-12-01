@@ -42,10 +42,10 @@ import {
   checkQuote,
   decodePaymentRequiredHeader,
   formatUsdc,
-  MAX_DAILY_SPEND_USDC_RAW,
   type PaymentAuthorization,
 } from "@/lib/payments/x402/buyer";
 import {
+  getPaidRequestDailyCapRaw,
   releasePaidRequestSpend,
   reservePaidRequestSpend,
 } from "@/lib/payments/x402/daily-cap";
@@ -420,7 +420,7 @@ export async function paidRequestCore(
     );
   } catch (err) {
     logSystemError(
-      ErrorCategory.EXTERNAL_SERVICE,
+      ErrorCategory.DATABASE,
       "[paid-request] Daily-cap reservation failed",
       err,
       { plugin_name: "web3", action_name: "paid-request" }
@@ -430,17 +430,21 @@ export async function paidRequestCore(
   if (!reservation.ok) {
     return {
       success: false,
-      error: `Paid Request refused: paying ${formatUsdc(quote.amountRaw)} USDC would exceed the organization's daily Paid Request cap of ${formatUsdc(MAX_DAILY_SPEND_USDC_RAW)} USDC (${formatUsdc(reservation.totalBeforeRaw)} USDC already spent or reserved today)`,
+      error: `Paid Request refused: paying ${formatUsdc(quote.amountRaw)} USDC would exceed the organization's daily Paid Request cap of ${formatUsdc(getPaidRequestDailyCapRaw())} USDC (${formatUsdc(reservation.totalBeforeRaw)} USDC already spent or reserved today)`,
       code: "DAILY_CAP",
       status: 402,
     };
   }
   const releaseReservation = async (): Promise<void> => {
     try {
-      await releasePaidRequestSpend(organizationId, quote.amountRaw);
+      await releasePaidRequestSpend(
+        organizationId,
+        quote.amountRaw,
+        reservation.dayUtc
+      );
     } catch (err) {
       logSystemError(
-        ErrorCategory.EXTERNAL_SERVICE,
+        ErrorCategory.DATABASE,
         "[paid-request] Failed to release the daily-cap reservation",
         err,
         { plugin_name: "web3", action_name: "paid-request" }

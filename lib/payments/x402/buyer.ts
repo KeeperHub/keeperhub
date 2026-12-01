@@ -29,18 +29,6 @@ export const MAX_PAYMENT_USDC_RAW = ethers.parseUnits(
   BASE_RAIL.assetDecimals
 );
 
-/**
- * Per-organization daily cap for Paid Request payments: 100 USDC at the
- * rail's asset decimals, deliberately equal to the per-payment ceiling, so
- * an organization can never pay more in a day than the most a single
- * payment may move. Enforced with a reservation in
- * lib/payments/x402/daily-cap.ts.
- */
-export const MAX_DAILY_SPEND_USDC_RAW = ethers.parseUnits(
-  "100",
-  BASE_RAIL.assetDecimals
-);
-
 /** Seller validity is capped at 10 minutes regardless of the quote. */
 export const MAX_VALIDITY_SECONDS = 600;
 
