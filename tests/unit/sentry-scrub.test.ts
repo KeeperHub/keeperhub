@@ -504,7 +504,8 @@ describe("credential names", () => {
       feeToken: ADDRESS,
       apiKey: "[REDACTED]",
       topicHash: HASH,
-      sessionId: "[REDACTED]",
+      // A session row id in extra is readable; in a URL query it is not.
+      sessionId: "s",
     });
   });
 
@@ -638,8 +639,6 @@ describe("credential name parts and kept names", () => {
     "encodedData",
     "bytecode",
     "token_address",
-    "keyHash",
-    "codeHash",
     "authority",
     "tokenName",
     "tokenIds",
@@ -661,6 +660,9 @@ describe("credential name parts and kept names", () => {
     "pass",
     "hmac",
     "x_hmac",
+    // Their real value is 64 hex, which is never kept: not on the list.
+    "keyHash",
+    "codeHash",
   ])("redacts %s", (name) => {
     const event = { message: `/r?${name}=V1` };
     scrubSentryEvent(event);
@@ -835,11 +837,12 @@ describe("one name check: a fixed list of readable names", () => {
     const extra = {
       privateKeyId: HEX,
       privateKeyHex: `0x${HEX}`,
-      sessionId: "0123456789abcdef0123456789abcdef",
+      sessionId: HEX,
+      session_id: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlMTIz",
       credentialStatus: HEX,
       passwordStatus: "hunter2",
       passwordId: "hunter2",
-      key_type: "MySecretPass1",
+      key_type: HEX,
       verificationCode: "1234",
       resetCode: 4321,
       inviteCode: "welcomefriend",
@@ -856,6 +859,61 @@ describe("one name check: a fixed list of readable names", () => {
     for (const [name, value] of Object.entries(extra)) {
       expect(value, name).toBe("[REDACTED]");
     }
+  });
+
+  it("keeps session row ids and the key type, but not in a URL query", () => {
+    const fields = {
+      sessionId: "kh01hx9ab2cd3ef4gh5ij",
+      session_id: "sess_Ab3dE6gH9jK2mN5pQ8sT1v",
+      target_session_id: "3f2a6c1e-9b7d-4e2a-8c1f-5d6e7f8a9b0c",
+      key_type: "MySecretPass1",
+    };
+    const event = {
+      extra: { ...fields },
+      message: "sessionId: kh01hx9ab2cd3ef4gh5ij",
+    };
+    scrubSentryEvent(event);
+    expect(event.extra).toEqual(fields);
+    expect(event.message).toBe("sessionId: kh01hx9ab2cd3ef4gh5ij");
+    for (const text of [
+      "GET /mcp/sse?sessionId=kh01hx9ab2cd3ef4gh5ij failed",
+      "see https://app.example.com/mcp?session_id=abc123 now",
+    ]) {
+      const queried = { message: text };
+      scrubSentryEvent(queried);
+      expect(queried.message).not.toMatch(/kh01hx9ab2cd3ef4gh5ij|abc123/);
+    }
+    // One-part "sessionid" is a session cookie name, and headers carry it.
+    const cookie = { extra: { sessionid: "s3cr3tsessionvalue" } };
+    scrubSentryEvent(cookie);
+    expect(cookie.extra.sessionid).toBe("[REDACTED]");
+    const headers = { "session-id": "abc" };
+    scrubSentryEvent({ request: { headers } });
+    expect(headers["session-id"]).toBe("[REDACTED]");
+  });
+
+  it("redacts provider keys, Stripe and webhook secrets and PEM blocks under kept names", () => {
+    const extra = {
+      contractKey: "sk-proj-abcdefghijklmnop1234",
+      paymentId: "pi_3Abc123_secret_Zk38xQa9mPq7",
+      apiKeyId: "whsec_abcdef0123456789",
+      credentialType: "-----BEGIN PRIVATE KEY-----MIIEv",
+    };
+    scrubSentryEvent({ extra });
+    for (const [name, value] of Object.entries(extra)) {
+      expect(value, name).toBe("[REDACTED]");
+    }
+    const headers = { "Idempotency-Key": "sk-ant-api03-abcdefghijklmnop" };
+    scrubSentryEvent({ request: { headers } });
+    expect(headers["Idempotency-Key"]).toBe("[REDACTED]");
+  });
+
+  it("redacts a quoted Authorization value with a token after the mask", () => {
+    const event = {
+      message: 'authorization: "Bearer [REDACTED] Zk38xQa9mPq7"',
+    };
+    scrubSentryEvent(event);
+    expect(event.message).toBe('authorization: "[REDACTED]"');
   });
 
   it("keeps a word code in a JSON body but not in a query", () => {
@@ -1231,7 +1289,7 @@ describe("unquoted values: strong words, weak words and dumps", () => {
     ["pwd: x", "pwd: [REDACTED]"],
     ["token=ghp_abc", "token=[REDACTED]"],
     ["token: eyJhbGciOi", "token: [REDACTED]"],
-    ["sessionId: 0xdeadbeef00", "sessionId: [REDACTED]"],
+    [`sessionId: 0x${"de".repeat(32)}`, "sessionId: [REDACTED]"],
     ["password=12-34", "password=[REDACTED]"],
     ["otp: 123456", "otp: [REDACTED]"],
     ["x:apiKey=secret1234", "x:apiKey=[REDACTED]"],

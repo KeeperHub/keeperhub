@@ -138,8 +138,8 @@ const ERROR_CODE_NAMES = new Set([
   "exitcode",
   "paniccode",
 ]);
-// The only names kept readable although they hold a credential word
-// (lowercase, no "_" or "-"); a key value under them is still redacted.
+// Readable only for a scalar value that is not a key (objects go whole). A new
+// label the app sends to Sentry must be listed here to stay readable.
 const KEPT_NAMES = new Set([
   ...ERROR_CODE_NAMES,
   // Web3 fields that hold public data.
@@ -153,12 +153,8 @@ const KEPT_NAMES = new Set([
   "tokenin",
   "tokenout",
   "keyid",
-  "keyhash",
   "publickey",
   "poolkey",
-  "codehash",
-  "bytecode",
-  "authority",
   // Request correlation (the idempotency-key header too).
   "idempotencykey",
   // Sentry labels the app sends that hold no secret (sources: commit message).
@@ -173,7 +169,13 @@ const KEPT_NAMES = new Set([
   "authresult",
   "paymentstatus",
   "sessioncount",
+  "keytype",
+  "sessionid",
+  "targetsessionid",
 ]);
+// Session row ids: kept in fields and text, not in a URL query or a header,
+// where a session id is an access handle (MCP "?sessionId=").
+const SESSION_ID_NAMES = new Set(["sessionid", "targetsessionid"]);
 // An address stays readable under a "token"-only name (sellToken); a 0x + 64
 // hex value (could be a private key) never does.
 const ADDRESS_RE = /^0x[0-9a-f]{40}$/i;
@@ -270,6 +272,9 @@ const CONTAINER_WORDS = new Set(["payment", "session", "auth", "code"]);
 // A value that is a key even under a kept name: 64 hex (0x or not), a known
 // secret prefix, or a JWT.
 const HEX_KEY_RE = /^(?:0x)?[0-9a-fA-F]{64}$/;
+// sk- keys (OpenAI sk-proj-, Anthropic sk-ant-), Stripe client and webhook
+// secrets, and PEM blocks.
+const KEY_MARK_RE = /^sk-[\w-]{16,}|_secret_|^whsec_|-----BEGIN/;
 const JWT_RE = /^[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}$/;
 
 // Split a type list at top-level commas.
@@ -475,7 +480,10 @@ function newNameInfo(name: string): NameInfo {
     line: credential && words.some((word) => LINE_WORDS.has(word)),
     signature: credential && isSignatureName(words, parts),
     tokenOnly,
-    kept: KEPT_NAMES.has(normalized),
+    // A one-part "sessionid" is a cookie name (a session secret), not a row id.
+    kept:
+      KEPT_NAMES.has(normalized) &&
+      !(SESSION_ID_NAMES.has(normalized) && parts.length < 2),
     authorization: normalized.endsWith("authorization"),
     normalized,
   };
@@ -490,11 +498,14 @@ function isCredentialName(name: string): boolean {
   return nameInfo(name).credential;
 }
 
-// A key even under a kept name: 64 hex, a known secret prefix, or a JWT.
+// A key even under a kept name: 64 hex, a known secret prefix or mark, a JWT.
 function isKeyValue(text: string): boolean {
   SECRET_PREFIX_RE.lastIndex = 0;
   return (
-    HEX_KEY_RE.test(text) || SECRET_PREFIX_RE.test(text) || JWT_RE.test(text)
+    HEX_KEY_RE.test(text) ||
+    SECRET_PREFIX_RE.test(text) ||
+    JWT_RE.test(text) ||
+    KEY_MARK_RE.test(text)
   );
 }
 
@@ -520,7 +531,7 @@ function isPublicValue(name: string, value: unknown, inQuery = false): boolean {
   if (ERROR_CODE_NAMES.has(info.normalized)) {
     return isKnownCode(text) || (!inQuery && WORD_CODE_RE.test(text));
   }
-  if (info.kept) {
+  if (info.kept && !(inQuery && SESSION_ID_NAMES.has(info.normalized))) {
     return !isKeyValue(text);
   }
   if (ADDRESS_RE.test(text)) {
@@ -566,7 +577,9 @@ function dropCredentialHeaders(event: ScrubbableSentryEvent): void {
   request.cookies = undefined;
   const headers = request.headers ?? {};
   for (const [name, value] of Object.entries(headers)) {
-    const kept = KEPT_NAMES.has(normalizedName(name));
+    const normalized = normalizedName(name);
+    const kept =
+      KEPT_NAMES.has(normalized) && !SESSION_ID_NAMES.has(normalized);
     if (kept ? isKeyValue(String(value)) : isCredentialHeader(name)) {
       headers[name] = REDACTED;
     }
