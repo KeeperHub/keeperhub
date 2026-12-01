@@ -37,5 +37,8 @@ export function toastStepsNeedingSender(copy: {
           duration: Number.POSITIVE_INFINITY,
         });
       }
+    })
+    .catch(() => {
+      // A toast that cannot show is dropped, never an unhandled rejection.
     });
 }

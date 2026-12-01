@@ -81,6 +81,18 @@ describe("toastStepsNeedingSender", () => {
     expect(mockWarning).toHaveBeenCalledWith(SIGNED_IN, expect.anything());
   });
 
+  it("swallows a toast that throws, so nothing goes unhandled", async () => {
+    mockGetSession.mockResolvedValue(
+      session({ name: "Ada", email: "ada@example.com", isAnonymous: false })
+    );
+    mockWarning.mockImplementationOnce(() => {
+      throw new Error("toaster gone");
+    });
+    toastStepsNeedingSender(COPY);
+    await settled();
+    expect(mockWarning).toHaveBeenCalledTimes(1);
+  });
+
   it("shows nothing, and reads no session, when no step needs a sender", async () => {
     toastStepsNeedingSender({ stepsNeedingSender: [] });
     toastStepsNeedingSender({});
