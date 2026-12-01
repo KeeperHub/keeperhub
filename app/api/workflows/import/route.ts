@@ -26,6 +26,7 @@ import {
 } from "@/lib/workflow/export-schema";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import {
+  clearForeignCopyFields,
   formatActionConfigValidationResponse,
   validateWorkflowActionConfigs,
 } from "@/lib/workflow/validation/action-config";
@@ -126,10 +127,18 @@ export async function POST(request: Request): Promise<NextResponse> {
     const exportPayload = parsed.data;
 
     const importNodes = stripIntegrationsFromImportNodes(exportPayload.nodes);
-    const sanitized = sanitizeWorkflowData(
+    const sanitizedImport = sanitizeWorkflowData(
       importNodes,
       exportPayload.edges as Record<string, unknown>[]
     );
+    // An import is foreign content by construction: fields an action
+    // marks as the author's own to type (the Paid Request payee) are
+    // cleared, so the importer has to supply them before the workflow
+    // can act on them.
+    const sanitized = {
+      ...sanitizedImport,
+      nodes: clearForeignCopyFields(sanitizedImport.nodes),
+    };
 
     // Org principal: the imported workflow is org-owned (matches runtime).
     const validation = await validateWorkflowIntegrations(

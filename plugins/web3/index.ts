@@ -2336,17 +2336,20 @@ const web3Plugin: IntegrationPlugin = {
           placeholder: "0.25",
           example: "0.25",
           required: true,
+          literalOnly: true,
           helpTip:
             "The maximum USDC this step will pay for one request. Set it here, as a literal: a quote above this is refused, a 100 USDC per-payment ceiling applies regardless, and an organization-wide daily cap of 100 USDC bounds all Paid Request payments together.",
         },
         {
           key: "expectedPayTo",
           label: "Expected Payee",
-          type: "template-input",
+          type: "text",
           placeholder: "0x...",
           required: true,
+          literalOnly: true,
+          clearOnForeignCopy: true,
           helpTip:
-            "Required. Only a quote paying to this address is accepted; any other payee is refused. This stops a copied or scheduled step from paying an address you never typed.",
+            "Required. Only a quote paying to this address is accepted; any other payee is refused. Type the address yourself: a duplicate into another organization, or an import, clears it, so a copied step cannot pay an address the copying author never typed.",
           isAddressField: true,
         },
         {

@@ -15,7 +15,10 @@ import { remapNodeReferencesInConfig } from "@/lib/utils/template";
 import { findActionById, flattenConfigFields } from "@/plugins/registry";
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
-import { clearStrayToggles } from "@/lib/workflow/validation/action-config";
+import {
+  clearForeignCopyFields,
+  clearStrayToggles,
+} from "@/lib/workflow/validation/action-config";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
 import {
   isWorkflowRetired,
@@ -202,11 +205,13 @@ export async function POST(
       duplicatedNodes as Record<string, unknown>[],
       duplicatedEdges as Record<string, unknown>[]
     );
-    // A copy into another organization starts with no stray toggle values.
+    // A copy into another organization starts with no stray toggle values,
+    // and no field an action marks as the author's own to type (the Paid
+    // Request payee): the copying author has to supply those themselves.
     const newNodes =
       sourceWorkflow.organizationId === organizationId
         ? sanitized.nodes
-        : clearStrayToggles(sanitized.nodes);
+        : clearForeignCopyFields(clearStrayToggles(sanitized.nodes));
     const newEdges = sanitized.edges;
 
     const featureGuard = await enforceWorkflowFeatures(

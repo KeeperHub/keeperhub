@@ -312,6 +312,23 @@ describe("paidRequestCore", () => {
     expect(safeFetch).not.toHaveBeenCalled();
   });
 
+  it("refuses a templated payee or max price before any fetch", async () => {
+    // Both fields are literal-only: a template would let an earlier
+    // step's output name the payee or set the cap.
+    for (const input of [
+      { ...baseInput, expectedPayTo: "{{@a:A.payee}}" },
+      { ...baseInput, maxPriceUsdc: "{{@a:A.price}}" },
+    ]) {
+      const result = await paidRequestCore(input);
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.code).toBe("VALIDATION");
+      }
+    }
+    expect(safeFetch).not.toHaveBeenCalled();
+    expect(signTypedDataWithTurnkey).not.toHaveBeenCalled();
+  });
+
   it("pays a valid quote and retries with the exact payment header", async () => {
     vi.mocked(safeFetch)
       .mockResolvedValueOnce(challengeResponse("10000"))

@@ -738,6 +738,20 @@ function validateFieldValue(
     return { valid: true };
   }
 
+  // A literal-only field takes the author's own typed value, never a
+  // template: a template would let an earlier step's output (or whoever
+  // supplied the workflow this was copied from) set the value at run
+  // time. Checked before the per-type rules because several of them
+  // accept templates as uncheckable-at-save.
+  if (field.literalOnly && valueContainsTemplate(value)) {
+    return {
+      valid: false,
+      expected: "a literal value",
+      received: value,
+      reason: `${field.label} must be typed as a literal value, not a template: it bounds or directs a payment, so the author of this workflow has to set it themselves.`,
+    };
+  }
+
   switch (field.type) {
     case "number":
       return typeof value === "number" || DECIMAL_PATTERN.test(String(value))
@@ -967,6 +981,55 @@ export function clearStrayToggles(
     }
     const cleared = { ...config };
     for (const key of stray) {
+      delete cleared[key];
+    }
+    return { ...node, data: { ...data, config: cleared } };
+  });
+}
+
+/** The config keys an action marks as not to be carried into another
+ * organization (field.clearOnForeignCopy). */
+function foreignCopyKeysOf(actionType: string): string[] {
+  if (isSystemActionType(actionType)) {
+    return [];
+  }
+  const action = findActionById(actionType);
+  return action
+    ? flattenConfigFields(action.configFields)
+        .filter((field) => field.clearOnForeignCopy)
+        .map((field) => field.key)
+    : [];
+}
+
+/**
+ * Unsets every field marked clearOnForeignCopy, for a duplicate into
+ * another organization or an import: the value was typed under a
+ * different organization's authority (the Paid Request payee is the
+ * case in point), so the copying author has to type it themselves
+ * before the copy can act on it. Same-org duplicates keep the values;
+ * this is only applied where the content crosses organizations.
+ */
+export function clearForeignCopyFields(
+  nodes: Record<string, unknown>[]
+): Record<string, unknown>[] {
+  return nodes.map((node) => {
+    const data = node.data;
+    if (!(isRecord(data) && isRecord(data.config))) {
+      return node;
+    }
+    const config = data.config;
+    const actionType = config.actionType;
+    if (typeof actionType !== "string") {
+      return node;
+    }
+    const keys = foreignCopyKeysOf(actionType).filter((key) =>
+      Object.hasOwn(config, key)
+    );
+    if (keys.length === 0) {
+      return node;
+    }
+    const cleared = { ...config };
+    for (const key of keys) {
       delete cleared[key];
     }
     return { ...node, data: { ...data, config: cleared } };

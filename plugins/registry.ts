@@ -216,6 +216,22 @@ export type ActionConfigFieldBase = {
   // Whether this field represents an Ethereum address (enables address book support)
   isAddressField?: boolean;
 
+  // The value must be a literal the author typed, never a {{...}} template:
+  // the save validator refuses a templated value and the step refuses an
+  // unrendered one at run time. For values that bound or direct a payment
+  // (a price cap, a payee), a template would let whoever supplies the
+  // referenced step output, or whoever's workflow this was copied from,
+  // set the figure instead of the author.
+  literalOnly?: boolean;
+
+  // A duplicate into another organization, or an import, must not carry
+  // this value across: it is cleared on the way in (see
+  // clearForeignCopyFields in lib/workflow/validation/action-config.ts),
+  // so the copying author has to type it themselves. For values that name
+  // who gets paid, a carried-over value would let a template author's
+  // choice spend the copier's funds.
+  clearOnForeignCopy?: boolean;
+
   // External documentation URL shown as "Docs" link in the field tooltip
   docUrl?: string;
 

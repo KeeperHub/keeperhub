@@ -57,6 +57,7 @@ import {
 import { getOrganizationWallet } from "@/lib/web3/wallet-helpers";
 import { resolveOrganizationContext } from "@/lib/web3/resolve-org-context";
 import { MAX_STORED_OUTPUT_BYTES } from "@/lib/workflow/output-limits";
+import { valueContainsTemplate } from "@/lib/workflow/template-ref";
 import {
   readBoundedBody,
   resolveHttpMethod,
@@ -76,13 +77,15 @@ export type PaidRequestCoreInput = {
   /**
    * Required. The maximum USDC the step will pay for one request, as a
    * human amount (e.g. "0.25"). A quote above this is refused; a
-   * 100 USDC per-payment ceiling applies regardless.
+   * 100 USDC per-payment ceiling applies regardless. Literal only: a
+   * templated value is refused (see the guard in paidRequestCore).
    */
   maxPriceUsdc: string;
   /**
    * Required. Only a quote whose payTo matches this address
-   * (case-insensitive) is paid. Required so a copied or scheduled step
-   * cannot pay an address the author never typed.
+   * (case-insensitive) is paid. Literal only, and cleared when a
+   * workflow is duplicated into another organization or imported, so
+   * the author whose wallet pays is always the one who typed it.
    */
   expectedPayTo?: string;
   /** Per-request timeout in seconds, resolved by the shared HTTP
@@ -192,11 +195,14 @@ function parseJsonBody(text: string): unknown {
 /**
  * Refuse to run inside a marketplace-listed workflow: a listed template's
  * author is not necessarily the wallet owner, so it must not be able to
- * sign payments at all. The binding control for the copied-template case
- * (a duplicate is always private and unlisted, so this guard never sees
- * it) is the required expectedPayTo: a copied step can only pay the
- * address its author typed. Direct executions (no workflow) are the org's
- * own call and are allowed.
+ * sign payments at all. A duplicate is always private and unlisted, so
+ * this guard never sees the copied-template case; the controls there are
+ * on the payee itself. expectedPayTo is a literal-only field (the save
+ * validator refuses a template, and paidRequestCore refuses an
+ * unrendered one), and it is cleared when a workflow is duplicated into
+ * another organization or imported, so a copied step has no payee at
+ * all until the copying author types one themselves. Direct executions
+ * (no workflow) are the org's own call and are allowed.
  */
 async function assertNotListedWorkflow(
   workflowId: string | undefined
@@ -262,6 +268,28 @@ export async function paidRequestCore(
       success: false,
       error:
         "expectedPayTo is required: the step only pays a quote naming this exact payee",
+      code: "VALIDATION",
+    };
+  }
+  // The payee and the max price are literal-only fields: the author of
+  // the workflow has to type them, so neither may arrive as a template
+  // (which an earlier step's output would then control) or still carry
+  // unrendered template text. The save validator refuses templates for
+  // these fields; this is the run-time half for values that reach the
+  // step by any other path (direct execution, MCP, older saves).
+  if (valueContainsTemplate(input.expectedPayTo)) {
+    return {
+      success: false,
+      error:
+        "expectedPayTo must be a literal address typed by the workflow author, not a template",
+      code: "VALIDATION",
+    };
+  }
+  if (valueContainsTemplate(input.maxPriceUsdc)) {
+    return {
+      success: false,
+      error:
+        "maxPriceUsdc must be a literal amount typed by the workflow author, not a template",
       code: "VALIDATION",
     };
   }
