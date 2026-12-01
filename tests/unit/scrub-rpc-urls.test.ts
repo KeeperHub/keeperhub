@@ -84,6 +84,22 @@ describe("userinfo in URLs", () => {
     }
   });
 
+  it("keeps the host when ? or # follows it straight away", () => {
+    expect(scrubRpcUrls("https://api.example.com?to=a@b.com")).toBe(
+      "https://api.example.com?[REDACTED-QUERY]"
+    );
+    expect(scrubRpcUrls("http://localhost:8545?to=a@b.com")).toBe(
+      "http://localhost:8545?[REDACTED-QUERY]"
+    );
+    expect(scrubRpcUrls("https://api.example.com#to=a@b.com")).toBe(
+      "https://api.example.com#[REDACTED-QUERY]"
+    );
+    // Userinfo before the "?" is still masked.
+    expect(scrubRpcUrls("https://u:pw7@host?to=a@b.com")).toBe(
+      "https://[REDACTED]@host?[REDACTED-QUERY]"
+    );
+  });
+
   it("leaves an @ in the path alone", () => {
     expect(scrubRpcUrls("see https://medium.com/@someone/post")).toBe(
       "see https://medium.com/@someone/post"

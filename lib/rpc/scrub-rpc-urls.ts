@@ -37,7 +37,8 @@ import {
 
 const URL_RE = /\bhttps?:\/\/[^\s)'"<>]+|wss?:\/\/[^\s)'"<>]+/gi;
 // Userinfo after any "scheme://", masked up to its "@" (the last one before
-// the first "/"); unclear cases mask the whole token (host lost). One pass.
+// the first "/", "?" or "#"); unclear cases mask the whole token (host lost).
+// One pass.
 const USERINFO_MAX = 4096;
 const USERINFO_STOP_RE = /[\s"'<>]/;
 const WHITESPACE_RE = /\s/;
@@ -54,9 +55,9 @@ function hasPassword(authority: string): boolean {
 }
 
 function maskedSpan(span: string, truncated: boolean): string {
-  const slash = span.indexOf("/");
-  const authority = slash === -1 ? span : span.slice(0, slash);
-  // An "@" past the first "/" is in the path ("/@user", "node_modules/@x"),
+  const cut = span.search(AUTHORITY_END_RE);
+  const authority = cut === -1 ? span : span.slice(0, cut);
+  // An "@" past the authority is in the path or query ("/@user", "?to=a@b"),
   // unless a password with a raw "/" came first ("redis://:p/w@cache").
   const at =
     authority.includes("@") || !hasPassword(authority)
