@@ -55,13 +55,11 @@ if (SENTRY_DSN) {
         return null;
       }
       // Page URLs and navigation breadcrumbs can carry ?token= / ?code=.
-      scrubSentryEvent(event);
-      return event;
+      return scrubSentryEvent(event) ? event : null;
     },
 
     beforeSendTransaction(event) {
-      scrubSentryEvent(event);
-      return event;
+      return scrubSentryEvent(event) ? event : null;
     },
   });
 }

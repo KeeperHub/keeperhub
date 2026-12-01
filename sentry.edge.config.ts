@@ -31,13 +31,11 @@ if (SENTRY_DSN) {
     // Same reasoning as sentry.server.config.ts: strip provider keys that an
     // SDK error inlined into its message before the event leaves the process.
     beforeSend(event) {
-      scrubSentryEvent(event);
-      return event;
+      return scrubSentryEvent(event) ? event : null;
     },
     // Transactions carry request headers and RPC span URLs too.
     beforeSendTransaction(event) {
-      scrubSentryEvent(event);
-      return event;
+      return scrubSentryEvent(event) ? event : null;
     },
   });
 }

@@ -20,9 +20,9 @@
  * to log `code` + `shortMessage` instead of full messages (ethers v6 today
  * does not inline `requestUrl` into `shortMessage`).
  *
- * `scrubSentryEvent` (scrub-sentry-event.ts) applies this to outbound Sentry
- * events, which is the only path that carries a raw provider error without
- * going through `buildErrPayload` first.
+ * Outbound Sentry events (scrub-sentry-event.ts, the only path that carries
+ * a raw provider error without going through `buildErrPayload` first) use
+ * `maskProviderKeys` through lib/utils/secret-text.ts.
  *
  * Every exported scrubber here also removes signed raw transactions (see
  * scrub-signed-transactions.ts): the same error text that carries a provider
@@ -56,11 +56,9 @@ const PROVIDER_KEY_PATTERNS: readonly RegExp[] = [
   /\/(?!0x[0-9a-fA-F]{40}(?:\/|$))(?!0x[0-9a-fA-F]{64}(?:\/|$)(?<=\/(?:tx|txs|transaction|transactions|block|blocks)(?:\/[^/]{1,64}){0,2}\/0x[0-9a-fA-F]{64}\/?))[A-Za-z0-9_-]{32,}(?=\/|$)/g,
 ];
 
-function maskUrl(url: string): string {
-  const queryIdx = url.indexOf("?");
-  const base = queryIdx === -1 ? url : url.slice(0, queryIdx);
-
-  let masked = base;
+/** Provider key segments masked in a URL or path; a query is not touched. */
+export function maskProviderKeys(path: string): string {
+  let masked = path;
   for (const pattern of PROVIDER_KEY_PATTERNS) {
     masked = masked.replace(pattern, (match) => {
       const slash = match.lastIndexOf("/");
@@ -69,7 +67,13 @@ function maskUrl(url: string): string {
         : "[REDACTED]";
     });
   }
+  return masked;
+}
 
+function maskUrl(url: string): string {
+  const queryIdx = url.indexOf("?");
+  const base = queryIdx === -1 ? url : url.slice(0, queryIdx);
+  const masked = maskProviderKeys(base);
   return queryIdx === -1 ? masked : `${masked}?[REDACTED-QUERY]`;
 }
 
@@ -82,11 +86,6 @@ function maskRpcUrls(text: string): string {
 
 const URL_PLACEHOLDER = "[REDACTED-URL]";
 const REDACTED = "[REDACTED]";
-
-/** Provider key segments masked in a bare path ("/v2/<key>" -> "/v2/[REDACTED]"). */
-export function maskProviderKeys(path: string): string {
-  return maskUrl(path);
-}
 
 // The text patterns below are one set, used by both Sentry and
 // lib/utils/redact.ts. SENSITIVE_KEYS is the stored-data name list only.

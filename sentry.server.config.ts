@@ -38,13 +38,11 @@ if (SENTRY_DSN) {
     // reach Sentry with the API key intact. The Loki path already scrubs via
     // buildErrPayload; this is the equivalent for the Sentry path.
     beforeSend(event) {
-      scrubSentryEvent(event);
-      return event;
+      return scrubSentryEvent(event) ? event : null;
     },
     // Transactions carry request headers and RPC span URLs too.
     beforeSendTransaction(event) {
-      scrubSentryEvent(event);
-      return event;
+      return scrubSentryEvent(event) ? event : null;
     },
   });
 }
