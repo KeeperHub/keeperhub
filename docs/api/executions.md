@@ -201,7 +201,7 @@ Blocks until the execution reaches a terminal state (`success`, `error`, or `can
 | `gasUsedWei` | string \| null | Run-total gas in wei |
 | `completedAt` | timestamp \| null | When the execution finished, null while running |
 
-In `error`, a password in a URL and a URL fragment are masked too. In a step error an http(s) URL with a password or fragment is replaced whole with `[REDACTED-URL]`, while `postgres://` and other schemes keep the host with the password masked (`postgres://[REDACTED]@host/...`); other error text shows `https://[REDACTED]@host/...` and `#[REDACTED-QUERY]`.
+In `error`, a password in a URL and a URL fragment are masked too. In a step error an http(s) or ws(s) URL with a password or fragment is replaced whole with `[REDACTED-URL]`, while `postgres://` and other schemes keep the host with the password masked (`postgres://[REDACTED]@host/...`); other error text shows `https://[REDACTED]@host/...` and `#[REDACTED-QUERY]`.
 
 ## Get Execution Logs
 
