@@ -415,6 +415,37 @@ describe("POST /api/workflows/create Web3 Connection", () => {
     expect(storedConfig()).not.toHaveProperty("web3Connection");
   });
 
+  it("refuses needs-sender, which only a copy or an import writes, from every caller", async () => {
+    for (const caller of [
+      { authMethod: "session" },
+      { authMethod: "api-key", apiKeyId: "key-1" },
+      { authMethod: "oauth", scope: "mcp:write" },
+    ]) {
+      mockGetDualAuthContext.mockResolvedValue({
+        userId: "user-123",
+        organizationId: "org-123",
+        ...caller,
+      });
+      const response = await POST(
+        request(
+          workflowBody([
+            baseActionNode({ ...WRITE, web3Connection: "needs-sender" }),
+          ])
+        )
+      );
+      expect(response.status).toBe(422);
+      const body = (await response.json()) as { invalidFields: unknown[] };
+      expect(body.invalidFields).toEqual([
+        expect.objectContaining({
+          code: "INVALID_FIELD_VALUE",
+          field: "web3Connection",
+          received: "needs-sender",
+        }),
+      ]);
+    }
+    expect(mockValues).not.toHaveBeenCalled();
+  });
+
   it("refuses eoa from an API key, and saves it from the editor", async () => {
     mockGetDualAuthContext.mockResolvedValue({
       userId: "user-123",

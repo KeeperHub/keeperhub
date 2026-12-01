@@ -4,12 +4,15 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
+import { SENDER_NOT_CHOSEN } from "@/lib/safe/sender-not-chosen";
 import { PLUGIN_STEP_IMPORTERS } from "@/lib/step-registry";
+import { applyConfigUpdate } from "@/lib/workflow/editor/config-update";
 import {
   actionTakesSafeSender,
   actionTakesWeb3Connection,
   fixedSenderNote,
   isUnsetWeb3Connection,
+  stepNeedsSender,
   stepTakesWeb3Connection,
   web3ConnectionProblem,
   withOnlySafeWeb3Connections,
@@ -116,6 +119,7 @@ describe("web3ConnectionProblem grammar", () => {
     "safe:abc",
     "safe:0a1b2c3d4e5f6g7h8i9j0",
     "safe:safe-1",
+    SENDER_NOT_CHOSEN,
   ])("accepts %j", (value) => {
     expect(web3ConnectionProblem("web3/write-contract", value)).toBe(null);
   });
@@ -303,6 +307,58 @@ describe("withOnlySafeWeb3Connections", () => {
   });
 });
 
+describe("stepNeedsSender", () => {
+  it("is true only on an action that reads the mark", () => {
+    expect(
+      stepNeedsSender({
+        actionType: "web3/transfer-funds",
+        web3Connection: SENDER_NOT_CHOSEN,
+      })
+    ).toBe(true);
+    for (const actionType of [
+      "aave-v3/supply",
+      "web3/sign-typed-data",
+      "discord/send-message",
+      undefined,
+    ]) {
+      expect(
+        stepNeedsSender({ actionType, web3Connection: SENDER_NOT_CHOSEN })
+      ).toBe(false);
+    }
+  });
+
+  it("is false on Transfer Native Token on a Solana network", () => {
+    const mark = { web3Connection: SENDER_NOT_CHOSEN };
+    expect(
+      stepNeedsSender({
+        ...mark,
+        actionType: "web3/transfer-funds",
+        network: "101",
+      })
+    ).toBe(false);
+    expect(
+      stepNeedsSender({ ...mark, actionType: "Transfer Funds", network: "101" })
+    ).toBe(false);
+    expect(
+      stepNeedsSender({
+        ...mark,
+        actionType: "web3/transfer-funds",
+        network: "1",
+      })
+    ).toBe(true);
+  });
+
+  it("is false once a sender is picked, or with no config", () => {
+    expect(
+      stepNeedsSender({
+        actionType: "web3/write-contract",
+        web3Connection: "eoa",
+      })
+    ).toBe(false);
+    expect(stepNeedsSender(undefined)).toBe(false);
+  });
+});
+
 describe("withOnlySafeWeb3Connections on a step that takes no Safe", () => {
   it("drops a Safe on Batch, a malformed Safe and one an action ignores", () => {
     const node = (actionType: string, web3Connection: string) => ({
@@ -325,6 +381,28 @@ describe("withOnlySafeWeb3Connections on a step that takes no Safe", () => {
       { actionType: "Write Contract", web3Connection: "safe:s1" },
     ]);
   });
+
+  it("keeps the no-sender mark on every step, inert where a Safe is no option", () => {
+    const node = (actionType: string) => ({
+      id: actionType,
+      data: { config: { actionType, web3Connection: SENDER_NOT_CHOSEN } },
+    });
+    expect(
+      withOnlySafeWeb3Connections([
+        node("web3/transfer-token"),
+        node("web3/batch-write-contract"),
+        node("aave-v3/supply"),
+      ]).map((n) => n.data.config)
+    ).toEqual([
+      { actionType: "web3/transfer-token", web3Connection: SENDER_NOT_CHOSEN },
+      {
+        actionType: "web3/batch-write-contract",
+        web3Connection: SENDER_NOT_CHOSEN,
+      },
+      // Inert on an action that ignores the field.
+      { actionType: "aave-v3/supply", web3Connection: SENDER_NOT_CHOSEN },
+    ]);
+  });
 });
 
 describe("isUnsetWeb3Connection", () => {
@@ -335,5 +413,43 @@ describe("isUnsetWeb3Connection", () => {
     expect(isUnsetWeb3Connection("eoa")).toBe(false);
     expect(isUnsetWeb3Connection("safe:s1")).toBe(false);
     expect(isUnsetWeb3Connection(undefined)).toBe(false);
+  });
+});
+
+describe("the needs-sender mark through a network round trip in the editor", () => {
+  const transfer = {
+    actionType: "web3/transfer-funds",
+    network: "1",
+    amount: "0.1",
+    recipientAddress: "0x1111111111111111111111111111111111111111",
+    web3Connection: SENDER_NOT_CHOSEN,
+  };
+
+  it("stays from 1 to 101 and back to 1, so the step still needs a sender", () => {
+    const onSolana = applyConfigUpdate(null, transfer, "network", "101").config;
+    // Kept, though the step ignores it on Solana (a save drops it there).
+    expect(onSolana.web3Connection).toBe(SENDER_NOT_CHOSEN);
+    expect(stepNeedsSender(onSolana)).toBe(false);
+
+    const back = applyConfigUpdate(null, onSolana, "network", "1").config;
+    expect(back.web3Connection).toBe(SENDER_NOT_CHOSEN);
+    expect(stepNeedsSender(back)).toBe(true);
+  });
+});
+
+describe("the no-sender mark on a step that ignores the field", () => {
+  it("is kept by the save's sanitizer, while a picked sender is dropped", () => {
+    for (const config of [
+      { actionType: "aave-v3/supply" },
+      { actionType: "web3/transfer-funds", network: "101" },
+      { actionType: "Condition" },
+    ]) {
+      const marked = { ...config, web3Connection: SENDER_NOT_CHOSEN };
+      expect(withoutIgnoredWeb3Connection(marked)).toBe(marked);
+      expect(stepNeedsSender(marked)).toBe(false);
+      expect(
+        withoutIgnoredWeb3Connection({ ...config, web3Connection: "eoa" })
+      ).not.toHaveProperty("web3Connection");
+    }
   });
 });

@@ -13,6 +13,7 @@ import type { Page } from "@/lib/pagination";
 import { refetchSidebarIfTriggerChanged } from "@/lib/refetch-sidebar";
 import type { ActorCredential } from "@/lib/security/credential-label";
 import type { HeldPaymentView } from "@/lib/tempo/held-payment-view";
+import type { StepNeedingSender } from "@/lib/workflow/copy-safe-connections";
 import type { VoteDirection } from "@/lib/workflow/editor/votes";
 import type { WorkflowExportV1 } from "@/lib/workflow/export-schema";
 import type { WorkflowEdge, WorkflowNode } from "@/lib/workflow/store";
@@ -149,6 +150,11 @@ export type ExecutionSummaryPage = {
   nextCursor: string | null;
   /** Live runs for the workflow, across all pages. */
   total: number;
+};
+
+// A copy's steps left with no sender: they used a Safe that isn't in the new organization's wallets.
+type DuplicatedWorkflow = SavedWorkflow & {
+  stepsNeedingSender: StepNeedingSender[];
 };
 
 export type VoteResponse = {
@@ -814,7 +820,7 @@ export const workflowApi = {
 
   // Duplicate a workflow
   duplicate: (id: string) =>
-    apiCall<SavedWorkflow>(`/api/workflows/${id}/duplicate`, {
+    apiCall<DuplicatedWorkflow>(`/api/workflows/${id}/duplicate`, {
       method: "POST",
     }),
 
@@ -982,7 +988,7 @@ export const workflowApi = {
 
   // Import a workflow from a v1 JSON export
   import: (payload: WorkflowExportV1) =>
-    apiCall<SavedWorkflow & { integrationBindings?: unknown[] }>(
+    apiCall<DuplicatedWorkflow & { integrationBindings?: unknown[] }>(
       "/api/workflows/import",
       {
         method: "POST",

@@ -40,7 +40,9 @@ import {
   getOrganizationWalletAddress,
   initializeWalletSigner,
 } from "@/lib/web3/wallet-helpers";
+import { web3ConnectionFailure } from "@/lib/safe/sender-not-chosen";
 import { resolveSignerForNode, SIGNER_MODE } from "@/lib/safe/signer-resolver";
+import { signerWeb3Connection } from "@/lib/workflow/web3-connection";
 import { type RpcProviderManager, rpcRelayErrorClass } from "@/lib/rpc/providers";
 import { getChainAdapter } from "@/lib/web3/chain-adapter";
 import {
@@ -665,15 +667,18 @@ async function batchWriteContractCoreImpl(
 
   let signerMode: Awaited<ReturnType<typeof resolveSignerForNode>>;
   try {
-    signerMode = await resolveSignerForNode({ organizationId, chainId, web3Connection });
+    // A no-sender mark is inert on Batch: resolved as unset.
+    signerMode = await resolveSignerForNode({
+      organizationId,
+      chainId,
+      web3Connection: signerWeb3Connection(
+        "web3/batch-write-contract",
+        web3Connection
+      ),
+    });
   } catch (error) {
     // A class keeps failOnError=false from softening it; USER or SYSTEM by message.
-    const message = `Failed to resolve Web3 Connection: ${getErrorMessage(error)}`;
-    return {
-      success: false,
-      error: message,
-      errorClass: userOrSystemErrorClass(message),
-    };
+    return web3ConnectionFailure(error, userOrSystemErrorClass);
   }
   if (signerMode.kind !== SIGNER_MODE.EOA) {
     return {

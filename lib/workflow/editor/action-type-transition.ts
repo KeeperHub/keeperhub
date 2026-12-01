@@ -8,9 +8,12 @@
  * then seeds defaults for the new action's fields so showWhen conditions and
  * validation evaluate immediately. `_protocolMeta` is always refreshed since
  * stale metadata would call the wrong contract function at runtime.
- * `web3Connection` survives only onto an action that reads it, and a Safe one
- * only onto an action that can send from a Safe.
+ * `web3Connection` survives only onto an action that reads it, and a Safe only
+ * onto an action that can send from a Safe. The no-sender mark always stays: on
+ * an action that cannot send from a Safe it is inert and a save keeps it, so
+ * switching back still asks for a sender.
  */
+import { SENDER_NOT_CHOSEN } from "@/lib/safe/sender-not-chosen";
 import { isKnownConfigKeyForAction } from "@/lib/workflow/validation/action-config";
 import {
   actionTakesSafeSender,
@@ -30,6 +33,12 @@ export function buildConfigForActionTypeChange(
     if (key === "integrationId") {
       continue;
     }
+    if (key === WEB3_CONNECTION_KEY && value === SENDER_NOT_CHOSEN) {
+      // Inert where a Safe is no option (Batch, Solana, a protocol action).
+      pruned[key] = value;
+      continue;
+    }
+    // A Safe stays only where a Safe is an option.
     if (
       key === WEB3_CONNECTION_KEY &&
       isSafeWeb3Connection(value) &&

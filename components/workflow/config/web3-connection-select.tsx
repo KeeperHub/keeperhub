@@ -15,6 +15,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { SENDER_NOT_CHOSEN } from "@/lib/safe/sender-not-chosen";
+import { cn } from "@/lib/utils";
 
 type Web3ConnectionApiOption =
   | { value: "default"; label: string; kind: "default" }
@@ -162,7 +164,11 @@ function appendStaleIfNeeded(
   effectiveValue: string,
   safesAllowed: boolean
 ): RenderOption[] {
-  if (effectiveValue === "default" || effectiveValue === "eoa") {
+  if (
+    effectiveValue === "default" ||
+    effectiveValue === "eoa" ||
+    effectiveValue === SENDER_NOT_CHOSEN
+  ) {
     return rendered;
   }
   if (rendered.some((opt) => opt.value === effectiveValue)) {
@@ -196,7 +202,10 @@ export function Web3ConnectionSelect({
   const [data, setData] = useState<Web3ConnectionsResponse | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const effectiveValue = value && value.length > 0 ? value : "default";
+  // The no-sender mark is inert where a Safe is no option (Batch): unset there.
+  const inertMark = value === SENDER_NOT_CHOSEN && !safesAllowed;
+  const effectiveValue =
+    value && value.length > 0 && !inertMark ? value : "default";
 
   const fetchOptions = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -249,6 +258,8 @@ export function Web3ConnectionSelect({
     warning =
       "Selecting EOA bypasses the org Safe Wallet including any policy gating.";
   }
+  // A copied step whose Safe isn't in the organization's wallets: no sender yet.
+  const needsSender = effectiveValue === SENDER_NOT_CHOSEN;
 
   return (
     <div className="space-y-2">
@@ -260,13 +271,24 @@ export function Web3ConnectionSelect({
           }
         }}
         onValueChange={onChange}
-        value={effectiveValue}
+        value={needsSender ? "" : effectiveValue}
       >
-        <SelectTrigger className="w-full">
+        <SelectTrigger
+          aria-describedby={needsSender ? "web3Connection-error" : undefined}
+          aria-invalid={needsSender || undefined}
+          className={cn("w-full", needsSender && "border-destructive")}
+          id="web3Connection"
+        >
           <SelectValue
-            placeholder={loading ? "Loading..." : "Select connection"}
+            placeholder={
+              loading
+                ? "Loading..."
+                : needsSender
+                  ? "Pick a sender"
+                  : "Select connection"
+            }
           >
-            {selectedOption?.title ?? null}
+            {needsSender ? null : (selectedOption?.title ?? null)}
           </SelectValue>
         </SelectTrigger>
         <SelectContent>
@@ -288,6 +310,18 @@ export function Web3ConnectionSelect({
           ))}
         </SelectContent>
       </Select>
+      {needsSender && (
+        <div className="space-y-1">
+          <p className="text-destructive text-xs" id="web3Connection-error">
+            This step used a Safe that isn't in your organization's wallets.
+            It won't run until you pick a sender.
+          </p>
+          <p className="text-muted-foreground text-xs">
+            The step will send from the wallet you pick; check it holds the
+            funds or roles the step needs.
+          </p>
+        </div>
+      )}
       {warning && (
         <div className="flex items-start gap-2 rounded-md border border-yellow-500/40 bg-yellow-500/10 p-2 text-xs text-yellow-700 dark:text-yellow-300">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />

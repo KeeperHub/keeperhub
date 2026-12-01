@@ -13,6 +13,10 @@ import {
 import { getRpcProviderFromUrls } from "@/lib/rpc/provider-factory";
 import { getRpcUrlByChainId } from "@/lib/rpc/rpc-config";
 import { RPC_ENDPOINT } from "@/lib/rpc/rpc-endpoint";
+import {
+  SENDER_NOT_CHOSEN,
+  SenderNotChosenError,
+} from "@/lib/safe/sender-not-chosen";
 // reconcileSafeRoleFromChain is dynamically imported below to keep the
 // roles-orchestrator (and its defi-kit transitive dep, which proxies the
 // entire SDK at module load) out of the import graph for routes that only
@@ -353,6 +357,8 @@ export async function resolveWalletAndSignerMode(
  *   - "safe:<safeWalletId>"  : pin a specific Safe row. Resolver validates the
  *                              Safe belongs to the org, is deployed, and lives
  *                              on the same chain as the node.
+ *   - "needs-sender"         : a copy whose Safe isn't in the org's wallets; refused
+ *                              until a sender is picked (SenderNotChosenError).
  *
  * Two-segment string keeps the field human-inspectable in `workflows.nodes`
  * JSONB and lint-friendly (no nested objects) without sacrificing typing.
@@ -370,6 +376,9 @@ export function parseWeb3Connection(
   }
   if (value === SIGNER_MODE.EOA) {
     return { kind: SIGNER_MODE.EOA };
+  }
+  if (value === SENDER_NOT_CHOSEN) {
+    throw new SenderNotChosenError();
   }
   if (value.startsWith("safe:")) {
     const safeWalletId = value.slice("safe:".length);
