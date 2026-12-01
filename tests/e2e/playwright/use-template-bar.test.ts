@@ -518,6 +518,38 @@ test.describe("Use template bar, signed in", () => {
     await expect(openButton).toBeFocused();
   });
 
+  test("side panel at 768: opening a step's settings pans it out from under the panel", async ({
+    page,
+  }) => {
+    await openOwnAt768(page, ownTriggerId, true);
+    const panel = page.locator("#editor-side-panel");
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "closed", {
+      timeout: 15_000,
+    });
+    await expect(page.getByTestId("workflow-canvas")).toHaveAttribute(
+      "data-ready",
+      "true",
+      { timeout: 15_000 }
+    );
+    const step = page.locator(".react-flow__node").first();
+    const rightEdge = async (): Promise<number> => {
+      const b = await step.boundingBox();
+      return (b?.x ?? 0) + (b?.width ?? 0);
+    };
+    // The step sits where the panel will open.
+    expect(await rightEdge()).toBeGreaterThan(768 - 360);
+    // A click right after load does not open the panel, so retry it.
+    await expect(async () => {
+      await step.click();
+      await expect(panel).toHaveAttribute("data-editor-side-panel", "open", {
+        timeout: 1000,
+      });
+    }).toPass({ timeout: 10_000 });
+    await expect.poll(rightEdge).toBeLessThanOrEqual(768 - 360);
+    const after = await step.boundingBox();
+    expect(after?.x ?? 0).toBeGreaterThanOrEqual(0);
+  });
+
   test("from 768px: the read-only badge is always on screen", async ({
     page,
   }) => {

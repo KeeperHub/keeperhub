@@ -16,3 +16,23 @@ export function readSidePanelCollapsed(
   const row = cookie.split("; ").find((entry) => entry.startsWith(prefix));
   return row === undefined ? belowLg : row.slice(prefix.length) === "true";
 }
+
+/**
+ * The viewport x that centres a step in the canvas part the panel leaves, or
+ * null when the step is not under the panel. Flow units in, screen px out.
+ */
+export function panToClearSidePanel(input: {
+  stepLeft: number;
+  stepWidth: number;
+  viewport: { x: number; zoom: number };
+  canvasWidth: number;
+  coverPx: number;
+}): number | null {
+  const { stepLeft, stepWidth, viewport, canvasWidth, coverPx } = input;
+  const visibleRight = canvasWidth - coverPx;
+  const stepRight = (stepLeft + stepWidth) * viewport.zoom + viewport.x;
+  if (coverPx <= 0 || visibleRight <= 0 || stepRight <= visibleRight) {
+    return null;
+  }
+  return visibleRight / 2 - (stepLeft + stepWidth / 2) * viewport.zoom;
+}
