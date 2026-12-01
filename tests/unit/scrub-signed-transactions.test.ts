@@ -887,6 +887,14 @@ describe("scrubSignedTransactionsInPlace", () => {
     expect(details.raw).toBe(signed);
   });
 
+  it("reports a write that did not take without throwing (sloppy mode, as the executor runs)", () => {
+    // A set trap that reports success but stores nothing is what a frozen field does in sloppy mode.
+    const target = { raw: signed };
+    const silent = new Proxy(target, { set: () => true });
+    expect(scrubSignedTransactionsInPlace({ details: silent })).toBe(false);
+    expect(target.raw).toBe(signed);
+  });
+
   it("reports a branch cut off by the depth limit", () => {
     const deep: Record<string, unknown> = { tx: signed };
     let top = deep;
