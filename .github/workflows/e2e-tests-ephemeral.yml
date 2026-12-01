@@ -769,7 +769,7 @@ jobs:
           # answers 503 before it reads either value and both are inert.
           # They stay wired so re-enabling the flag needs one edit, not three.
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          ai_model: claude-3-5-haiku-20241022
+          ai_model: claude-haiku-5-5
           safe_fetch_shadow: "true"
           # Forward sandbox config to the app container so the production build
           # does not throw at run-code module load. The sandbox-run-code suite
