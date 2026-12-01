@@ -4,6 +4,7 @@ import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { ChevronLeft, ChevronRight, Globe, Plus } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  type CSSProperties,
   use,
   useCallback,
   useEffect,
@@ -18,7 +19,12 @@ import { Button } from "@/components/ui/button";
 import { DeletedWorkflowBanner } from "@/components/workflow/deleted-workflow-banner";
 import { NodeConfigPanel } from "@/components/workflow/node-config-panel";
 import { useGatedWorkflowWarning } from "@/hooks/use-features";
-import { useIsMobile } from "@/hooks/use-mobile";
+import {
+  BELOW_LG_QUERY,
+  mediaQueryMatches,
+  useIsMobile,
+  useMediaQuery,
+} from "@/hooks/use-mobile";
 import {
   ApiError,
   api,
@@ -39,6 +45,14 @@ import {
 } from "@/lib/integrations-store";
 import { refetchSidebar } from "@/lib/refetch-sidebar";
 import type { IntegrationType } from "@/lib/types/integration";
+import {
+  PANEL_WIDTH_PERCENT,
+  panelSeparatorValues,
+  pxAsWindowPercent,
+  readSidePanelCollapsed,
+  rootTokenPx,
+  sidePanelCookieName,
+} from "@/lib/workflow/editor/side-panel-state";
 import {
   RUNNING_POLL_MS,
   selectedRunPollMs,
@@ -155,10 +169,22 @@ function checkNodeIntegration(
   return null;
 }
 
+// Helper to check if target is an input element
+function isInputElement(target: HTMLElement): boolean {
+  return target.tagName === "INPUT" || target.tagName === "TEXTAREA";
+}
+
+// Helper to check if we're in Monaco editor
+function isInMonacoEditor(target: HTMLElement): boolean {
+  return target.closest(".monaco-editor") !== null;
+}
+
 const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
   const searchParams = useSearchParams();
   const router = useRouter();
   const isMobile = useIsMobile();
+  // From md to lg the side panel has a fixed width and opens over the canvas.
+  const isBelowLg = useMediaQuery(BELOW_LG_QUERY);
   const [isGenerating, setIsGenerating] = useAtom(isGeneratingAtom);
   const [_isSaving, setIsSaving] = useAtom(isSavingAtom);
   const [nodes] = useAtom(nodesAtom);
@@ -262,6 +288,24 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
   // Panel width (viewport %), shared with the version-history panel so the
   // two right-docked panels stay the same size and resizing keeps them in sync.
   const [panelWidth, setPanelWidth] = useAtom(rightPanelWidthPctAtom);
+  // From lg the dragged width, never narrower than the panel's floor.
+  const desktopPanelWidth = `max(${panelWidth}%, var(--editor-panel-min-width))`;
+  // The floor as a whole share of the window, so the resize handle reports what
+  // renders and a window resize re-renders only when that share changes.
+  const [panelFloorPercent, setPanelFloorPercent] = useState(0);
+  const separator = panelSeparatorValues(panelWidth, panelFloorPercent);
+  useEffect(() => {
+    const measure = (): void =>
+      setPanelFloorPercent(
+        pxAsWindowPercent(
+          rootTokenPx("--editor-panel-min-width"),
+          window.innerWidth
+        )
+      );
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
   // Start visible if sidebar has already been shown (switching between workflows)
   const [panelVisible, setPanelVisible] = useState(hasSidebarBeenShown);
   const [isDraggingResize, setIsDraggingResize] = useState(false);
@@ -285,15 +329,44 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
         setPanelWidth(value);
       }
     }
+  }, [setPanelWidth]);
 
-    // Read collapsed state
-    const collapsedCookie = document.cookie
-      .split("; ")
-      .find((row) => row.startsWith("sidebar-collapsed="));
-    if (collapsedCookie) {
-      setPanelCollapsed(collapsedCookie.split("=")[1] === "true");
+  const openPanelButtonRef = useRef<HTMLButtonElement>(null);
+  const closePanelButtonRef = useRef<HTMLButtonElement>(null);
+  // Each button unmounts once used, so focus moves to its counterpart.
+  const focusPanelButton = useCallback((open: boolean) => {
+    requestAnimationFrame(() =>
+      (open ? closePanelButtonRef : openPanelButtonRef).current?.focus({
+        preventScroll: true,
+      })
+    );
+  }, []);
+  const sidePanelRef = useRef<HTMLDivElement>(null);
+
+  // The open state is kept per layout (from md to lg it starts closed), read
+  // again when the layout changes. The query covers the hook's hydration value.
+  const panelLayoutBelowLg = useRef(false);
+  // A value just read and not yet rendered: the render before it must not
+  // write the old value over the cookie.
+  const pendingCollapsedRead = useRef<boolean | null>(null);
+  const renderedCollapsed = useRef(panelCollapsed);
+  renderedCollapsed.current = panelCollapsed;
+  useEffect(() => {
+    const belowLg = isBelowLg || mediaQueryMatches(BELOW_LG_QUERY);
+    const collapsed = readSidePanelCollapsed(document.cookie, belowLg);
+    panelLayoutBelowLg.current = belowLg;
+    const closing = collapsed && !renderedCollapsed.current;
+    pendingCollapsedRead.current =
+      collapsed === renderedCollapsed.current ? null : collapsed;
+    setPanelCollapsed(collapsed);
+    // The closed panel is inert: focus inside it would fall to the body.
+    if (
+      closing &&
+      (sidePanelRef.current?.contains(document.activeElement) ?? false)
+    ) {
+      focusPanelButton(false);
     }
-  }, [setPanelCollapsed, setPanelWidth]);
+  }, [isBelowLg, setPanelCollapsed, focusPanelButton]);
 
   // Save sidebar width to cookie when it changes (skip initial render)
   const hasInitialized = useRef(false);
@@ -311,8 +384,16 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     if (!hasReadCookies.current) {
       return;
     }
+    const pending = pendingCollapsedRead.current;
+    if (pending !== null) {
+      if (panelCollapsed === pending) {
+        pendingCollapsedRead.current = null;
+      }
+      return;
+    }
+    const name = sidePanelCookieName(panelLayoutBelowLg.current);
     // biome-ignore lint/suspicious/noDocumentCookie: simple cookie storage for sidebar state
-    document.cookie = `sidebar-collapsed=${panelCollapsed}; path=/; max-age=31536000`; // 1 year
+    document.cookie = `${name}=${panelCollapsed}; path=/; max-age=31536000`; // 1 year
   }, [panelCollapsed]);
 
   // Trigger slide-in animation on mount (only for homepage -> workflow transition)
@@ -345,26 +426,13 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     };
   }, [hasSidebarBeenShown, setHasSidebarBeenShown, setIsPanelAnimating]);
 
-  // Keyboard shortcut Cmd/Ctrl+B to toggle sidebar
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "b") {
-        e.preventDefault();
-        setIsPanelAnimating(true);
-        setPanelCollapsed((prev) => !prev);
-        setTimeout(() => setIsPanelAnimating(false), 350);
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [setIsPanelAnimating, setPanelCollapsed]);
-
   // Set right panel width for AI prompt positioning
   // Only set it after the panel is visible (animated in) to coordinate the animation
   useEffect(() => {
     if (!isMobile && panelVisible && !panelCollapsed) {
-      setRightPanelWidth(`${panelWidth}%`);
+      setRightPanelWidth(
+        isBelowLg ? "var(--editor-panel-tablet-width)" : desktopPanelWidth
+      );
     } else {
       // During initial render or when collapsed, set to null so prompt is centered
       setRightPanelWidth(null);
@@ -372,7 +440,14 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     return () => {
       setRightPanelWidth(null);
     };
-  }, [isMobile, setRightPanelWidth, panelWidth, panelVisible, panelCollapsed]);
+  }, [
+    isMobile,
+    isBelowLg,
+    setRightPanelWidth,
+    desktopPanelWidth,
+    panelVisible,
+    panelCollapsed,
+  ]);
 
   // Handle panel resize
   const handleResizeStart = useCallback(
@@ -388,7 +463,12 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
         const newWidth =
           ((window.innerWidth - moveEvent.clientX) / window.innerWidth) * 100;
         // Clamp between 20% and 50%
-        setPanelWidth(Math.min(50, Math.max(20, newWidth)));
+        setPanelWidth(
+          Math.min(
+            PANEL_WIDTH_PERCENT.max,
+            Math.max(PANEL_WIDTH_PERCENT.min, newWidth)
+          )
+        );
       };
 
       const handleMouseUp = () => {
@@ -407,6 +487,97 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     },
     [setPanelWidth]
   );
+
+  const setPanelOpen = useCallback(
+    (open: boolean) => {
+      setIsPanelAnimating(true);
+      setPanelCollapsed(!open);
+      setTimeout(() => setIsPanelAnimating(false), 350);
+    },
+    [setIsPanelAnimating, setPanelCollapsed]
+  );
+  // From md to lg the panel covers the canvas: Escape inside it closes it.
+  const isPanelOpen = panelVisible && !panelCollapsed;
+  useEffect(() => {
+    if (!(isBelowLg && isPanelOpen)) {
+      return;
+    }
+    // A click on the panel's plain text leaves focus on the body.
+    let pointerInPanel = false;
+    const onPointerDown = (event: PointerEvent): void => {
+      pointerInPanel =
+        sidePanelRef.current?.contains(event.target as Node) ?? false;
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const target = event.target as HTMLElement | null;
+      const inPanel =
+        sidePanelRef.current?.contains(target) ||
+        (target === document.body && pointerInPanel);
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        !target ||
+        !inPanel ||
+        // Fields (Monaco's EditContext focuses a div role=textbox) and open
+        // pickers use Escape themselves; portaled menus are outside.
+        isInputElement(target) ||
+        isInMonacoEditor(target) ||
+        target.closest(
+          "[contenteditable='true'], [role='textbox'], [role='combobox'][aria-expanded='true']"
+        )
+      ) {
+        return;
+      }
+      setPanelOpen(false);
+      focusPanelButton(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isBelowLg, isPanelOpen, setPanelOpen, focusPanelButton]);
+
+  // Cmd/Ctrl+B toggles the panel; closed from inside, focus goes to its open button.
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!((e.metaKey || e.ctrlKey) && e.key === "b")) {
+        return;
+      }
+      e.preventDefault();
+      const closingFromInside =
+        !renderedCollapsed.current &&
+        (sidePanelRef.current?.contains(document.activeElement) ?? false);
+      setIsPanelAnimating(true);
+      setPanelCollapsed((prev) => !prev);
+      setTimeout(() => setIsPanelAnimating(false), 350);
+      if (closingFromInside) {
+        focusPanelButton(false);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [focusPanelButton, setIsPanelAnimating, setPanelCollapsed]);
+
+  // The panel's real width, on the root, so editor toasts can fit inside it.
+  const hasSidePanel = !isMobile && hasTriggerNode;
+  useEffect(() => {
+    const panel = sidePanelRef.current;
+    if (!(hasSidePanel && panel)) {
+      return;
+    }
+    const root = document.documentElement;
+    const observer = new ResizeObserver(() => {
+      root.style.setProperty("--editor-panel-width", `${panel.offsetWidth}px`);
+    });
+    observer.observe(panel);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--editor-panel-width");
+    };
+  }, [hasSidePanel]);
 
   // Ref to track polling interval
   const executionPollingIntervalRef = useRef<NodeJS.Timeout | null>(null);
@@ -942,19 +1113,6 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     setHasUnsavedChanges,
   ]);
 
-  // Helper to check if target is an input element
-  const isInputElement = useCallback(
-    (target: HTMLElement) =>
-      target.tagName === "INPUT" || target.tagName === "TEXTAREA",
-    []
-  );
-
-  // Helper to check if we're in Monaco editor
-  const isInMonacoEditor = useCallback(
-    (target: HTMLElement) => target.closest(".monaco-editor") !== null,
-    []
-  );
-
   // Helper to handle save shortcut
   const handleSaveShortcut = useCallback(
     (e: KeyboardEvent) => {
@@ -987,7 +1145,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
       }
       return false;
     },
-    [setTriggerExecute, isInputElement, isInMonacoEditor, isOwner]
+    [setTriggerExecute, isOwner]
   );
 
   useEffect(() => {
@@ -1098,6 +1256,31 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     };
   }, [selectedExecutionId, updateNodeData]);
 
+  // The panel's left edge: its border line and the close button.
+  const panelEdge = (
+    <>
+      <div className="absolute inset-y-0 left-0 w-px bg-border" />
+      {!(isDraggingResize || panelCollapsed) && (
+        <button
+          aria-controls="editor-side-panel"
+          aria-expanded={true}
+          aria-label="Close side panel"
+          className="absolute top-3 left-0 flex size-6 -translate-x-1/2 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm transition-colors hover:bg-muted hover:text-foreground pointer-coarse:size-11"
+          onClick={(e) => {
+            e.stopPropagation();
+            setPanelOpen(false);
+            focusPanelButton(false);
+          }}
+          onMouseDown={(e) => e.stopPropagation()}
+          ref={closePanelButtonRef}
+          type="button"
+        >
+          <ChevronRight aria-hidden="true" className="size-3.5" />
+        </button>
+      )}
+    </>
+  );
+
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden">
       <DeletedWorkflowBanner />
@@ -1186,57 +1369,57 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
       {/* Expand button when panel is collapsed - only show if trigger exists */}
       {!isMobile && hasTriggerNode && panelCollapsed && (
         <button
-          className="pointer-events-auto absolute top-[calc(var(--header-height)+var(--app-banner-height,0px)+0.75rem)] right-0 z-20 flex size-6 items-center justify-center rounded-l-full border border-r-0 bg-background text-muted-foreground shadow-sm transition-colors hover:bg-muted hover:text-foreground"
+          aria-controls="editor-side-panel"
+          aria-expanded={false}
+          aria-label="Open side panel"
+          className="pointer-events-auto absolute top-[calc(var(--header-height)+var(--app-banner-height,0px)+0.75rem)] right-0 z-20 flex size-6 items-center justify-center rounded-l-full border border-r-0 bg-background text-muted-foreground shadow-sm transition-colors hover:bg-muted hover:text-foreground pointer-coarse:size-11"
           onClick={() => {
-            setIsPanelAnimating(true);
-            setPanelCollapsed(false);
-            setTimeout(() => setIsPanelAnimating(false), 350);
+            setPanelOpen(true);
+            focusPanelButton(true);
           }}
+          ref={openPanelButtonRef}
           type="button"
         >
-          <ChevronLeft className="size-4" />
+          <ChevronLeft aria-hidden="true" className="size-4" />
         </button>
       )}
 
       {/* Right panel overlay (desktop only) - only show if trigger exists */}
-      {!isMobile && hasTriggerNode && (
+      {hasSidePanel && (
         <div
-          className="pointer-events-auto absolute top-[calc(var(--header-height)+var(--app-banner-height,0px))] right-0 bottom-0 z-20 border-l bg-background transition-transform duration-300 ease-out"
-          style={{
-            width: `${panelWidth}%`,
-            transform:
-              panelVisible && !panelCollapsed
-                ? "translateX(0)"
-                : "translateX(100%)",
-          }}
+          className="pointer-events-auto absolute top-[calc(var(--header-height)+var(--app-banner-height,0px))] right-0 bottom-0 z-20 w-(--editor-panel-tablet-width) border-l bg-background transition-transform duration-300 ease-out lg:w-(--right-panel-width)"
+          data-editor-side-panel={isPanelOpen ? "open" : "closed"}
+          id="editor-side-panel"
+          // A closed panel is off screen: out of the tab order and the a11y tree.
+          inert={!isPanelOpen}
+          ref={sidePanelRef}
+          style={
+            {
+              "--right-panel-width": desktopPanelWidth,
+              transform: isPanelOpen ? "translateX(0)" : "translateX(100%)",
+            } as CSSProperties
+          }
         >
-          {/* Resize handle with collapse button */}
-          {/* biome-ignore lint/a11y/useSemanticElements: custom resize handle */}
-          <div
-            aria-orientation="vertical"
-            aria-valuenow={panelWidth}
-            className="group absolute inset-y-0 left-0 z-10 w-3 cursor-col-resize"
-            onMouseDown={handleResizeStart}
-            role="separator"
-            tabIndex={0}
-          >
-            <div className="absolute inset-y-0 left-0 w-px bg-border" />
-            {!(isDraggingResize || panelCollapsed) && (
-              <button
-                className="absolute top-3 left-0 flex size-6 -translate-x-1/2 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm transition-colors hover:bg-muted hover:text-foreground"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsPanelAnimating(true);
-                  setPanelCollapsed(true);
-                  setTimeout(() => setIsPanelAnimating(false), 350);
-                }}
-                onMouseDown={(e) => e.stopPropagation()}
-                type="button"
-              >
-                <ChevronRight className="size-3.5" />
-              </button>
-            )}
-          </div>
+          {/* Below lg the width is fixed: the edge is no separator and no tab stop. */}
+          {isBelowLg ? (
+            <div className="absolute inset-y-0 left-0 z-10 w-3">
+              {panelEdge}
+            </div>
+          ) : (
+            // biome-ignore lint/a11y/useSemanticElements: custom resize handle
+            <div
+              aria-orientation="vertical"
+              aria-valuemax={separator.max}
+              aria-valuemin={separator.min}
+              aria-valuenow={separator.now}
+              className="group absolute inset-y-0 left-0 z-10 w-3 cursor-col-resize"
+              onMouseDown={handleResizeStart}
+              role="separator"
+              tabIndex={0}
+            >
+              {panelEdge}
+            </div>
+          )}
           <NodeConfigPanel />
         </div>
       )}
