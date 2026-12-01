@@ -1,13 +1,14 @@
+import type { ClientEvmSigner } from "@x402/evm";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
 import { BASE_RAIL } from "@/lib/payments/rails";
 import {
-  buildAuthorizationTypedData,
+  buildPaymentHeader,
+  buildPaymentRequirements,
   checkQuote,
   decodePaymentRequiredHeader,
-  encodePaymentSignatureHeader,
   MAX_PAYMENT_USDC_RAW,
   parseUsdcToRaw,
 } from "@/lib/payments/x402/buyer";
@@ -279,83 +280,133 @@ describe("checkQuote", () => {
   });
 });
 
-describe("buildAuthorizationTypedData", () => {
+describe("buildPaymentHeader", () => {
   const quote = {
     amountRaw: BigInt(10_000),
     payTo: PAYEE,
     validitySeconds: 300,
   };
-  const from = "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+  const FROM = "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+  const SIGNATURE = `0x${"ab".repeat(65)}`;
+  const RESOURCE_URL = "https://api.example.com/paid-endpoint";
 
-  it("builds the EIP-3009 typed-data from the checked quote", () => {
-    const nowSec = 1_700_000_000;
-    const { typedData, authorization } = buildAuthorizationTypedData(
-      quote,
-      from,
-      nowSec
-    );
-    expect(typedData.primaryType).toBe("TransferWithAuthorization");
-    expect(authorization).toEqual({
-      from,
-      to: PAYEE,
-      value: "10000",
-      validAfter: "0",
-      validBefore: String(nowSec + 300),
-      nonce: expect.stringMatching(/^0x[0-9a-f]{64}$/),
-    });
-    expect(typedData.message).toEqual(authorization);
-  });
-
-  it("uses the rail's USDC domain and types, not the seller's extra/asset", () => {
-    const { typedData } = buildAuthorizationTypedData(quote, from);
-    const domain = typedData.domain as Record<string, unknown>;
-    expect(domain.name).toBe("USD Coin");
-    expect(domain.version).toBe("2");
-    expect(domain.chainId).toBe(8453);
-    expect(domain.verifyingContract).toBe(BASE_RAIL.asset);
-    const types = typedData.types as Record<
-      string,
-      { name: string; type: string }[]
-    >;
-    expect(types.TransferWithAuthorization?.map((f) => f.name)).toEqual([
-      "from",
-      "to",
-      "value",
-      "validAfter",
-      "validBefore",
-      "nonce",
-    ]);
-    // The seller's asset string appears nowhere in the signed payload.
-    expect(JSON.stringify(typedData)).not.toContain("deadbeef");
-  });
-
-  it("mints a fresh random nonce per authorization", () => {
-    const a = buildAuthorizationTypedData(quote, from).authorization.nonce;
-    const b = buildAuthorizationTypedData(quote, from).authorization.nonce;
-    expect(a).not.toBe(b);
-  });
-});
-
-describe("encodePaymentSignatureHeader", () => {
-  it("encodes the v2 PaymentPayload as base64", () => {
-    const authorization = {
-      from: "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-      to: PAYEE,
-      value: "10000",
-      validAfter: "0",
-      validBefore: "1700000300",
-      nonce: "0x1234",
+  /** A ClientEvmSigner double that records the typed data it is handed. */
+  function fakeSigner() {
+    const calls: Record<string, unknown>[] = [];
+    const signer = {
+      address: FROM,
+      signTypedData: (message: Record<string, unknown>) => {
+        calls.push(message);
+        return Promise.resolve(SIGNATURE);
+      },
     };
-    const header = encodePaymentSignatureHeader("0xdeadbeef", authorization);
+    return { signer: signer as unknown as ClientEvmSigner, calls };
+  }
+
+  it("builds the requirements from the checked quote and the rail", () => {
+    expect(buildPaymentRequirements(quote)).toEqual({
+      scheme: "exact",
+      network: "eip155:8453",
+      amount: "10000",
+      asset: USDC,
+      payTo: PAYEE,
+      maxTimeoutSeconds: 300,
+      extra: { name: "USD Coin", version: "2" },
+    });
+  });
+
+  it("wraps the signed payload with resource and accepted requirements", async () => {
+    const { signer } = fakeSigner();
+    const beforeSec = Math.floor(Date.now() / 1000);
+    const { header, authorization } = await buildPaymentHeader({
+      quote,
+      resourceUrl: RESOURCE_URL,
+      signer,
+    });
+    const afterSec = Math.floor(Date.now() / 1000);
+
     const decoded = JSON.parse(
       Buffer.from(header, "base64").toString("utf-8")
     ) as {
       x402Version: number;
-      payload: { signature: string; authorization: unknown };
+      resource: { url: string };
+      accepted: Record<string, unknown>;
+      payload: {
+        signature: string;
+        authorization: Record<string, unknown>;
+      };
     };
     expect(decoded.x402Version).toBe(2);
-    expect(decoded.payload.signature).toBe("0xdeadbeef");
+    expect(decoded.resource).toEqual({ url: RESOURCE_URL });
+    // Without `accepted`, a compliant seller matches no requirement and
+    // answers 402 again; this is the field the payload exists to carry.
+    expect(decoded.accepted).toEqual(buildPaymentRequirements(quote));
+    expect(decoded.payload.signature).toBe(SIGNATURE);
     expect(decoded.payload.authorization).toEqual(authorization);
+    expect(authorization.from).toBe(FROM);
+    expect(authorization.to).toBe(PAYEE);
+    expect(authorization.value).toBe("10000");
+    expect(authorization.validAfter).toBe("0");
+    const validBefore = Number(authorization.validBefore);
+    expect(validBefore).toBeGreaterThanOrEqual(beforeSec + 300);
+    expect(validBefore).toBeLessThanOrEqual(afterSec + 300);
+    expect(authorization.nonce).toMatch(/^0x[0-9a-f]{64}$/);
+  });
+
+  it("hands the signer typed data built from the rail, not the seller", async () => {
+    const { signer, calls } = fakeSigner();
+    await buildPaymentHeader({ quote, resourceUrl: RESOURCE_URL, signer });
+    expect(calls).toHaveLength(1);
+    const typedData = calls[0] as unknown as {
+      domain: Record<string, unknown>;
+      primaryType: string;
+      message: Record<string, unknown>;
+    };
+    expect(typedData.primaryType).toBe("TransferWithAuthorization");
+    expect(typedData.domain).toEqual({
+      name: "USD Coin",
+      version: "2",
+      chainId: 8453,
+      verifyingContract: BASE_RAIL.asset,
+    });
+    // The scheme checksums the addresses it puts in the message.
+    expect(String(typedData.message.from).toLowerCase()).toBe(
+      FROM.toLowerCase()
+    );
+    expect(typedData.message.to).toBe(PAYEE);
+    expect(typedData.message.value).toBe(BigInt(10_000));
+  });
+
+  it("never lets a seller-supplied asset reach the signature", () => {
+    // An accepts entry naming any other asset (here a deadbeef contract)
+    // is refused by checkQuote, so it can never become the verifying
+    // contract of a signed authorization.
+    const result = checkQuote(
+      v2Body([
+        exactRequirement({
+          asset: "0x00000000000000000000000000000000deadbeef",
+        }),
+      ]),
+      { maxPriceUsdc: "1" }
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe("NO_ACCEPTABLE_REQUIREMENT");
+    }
+  });
+
+  it("mints a fresh random nonce per payment", async () => {
+    const a = await buildPaymentHeader({
+      quote,
+      resourceUrl: RESOURCE_URL,
+      signer: fakeSigner().signer,
+    });
+    const b = await buildPaymentHeader({
+      quote,
+      resourceUrl: RESOURCE_URL,
+      signer: fakeSigner().signer,
+    });
+    expect(a.authorization.nonce).not.toBe(b.authorization.nonce);
   });
 });
 

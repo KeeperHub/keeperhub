@@ -3,24 +3,24 @@
  *
  * The step calls an HTTP endpoint; when the endpoint answers 402 with an x402
  * v2 payment challenge, the helpers here validate the quoted requirement and
- * build the EIP-3009 `TransferWithAuthorization` typed-data from the CHECKED
- * quote. A supplied payload is never signed: the seller's `extra` is ignored
- * (the domain comes from the rail) and the seller's `asset` is verified
- * against the rail but never copied into the signature.
+ * build the payment payload from the CHECKED quote with @x402/evm's
+ * ExactEvmScheme, the same construction the PAYG autopay path uses. A
+ * supplied payload is never signed: the requirements handed to the scheme
+ * are rebuilt from the checked fields and the rail, so the seller's `extra`
+ * is ignored (the EIP-712 domain comes from the rail) and the seller's
+ * `asset` is verified against the rail but never copied into the signature.
  *
- * Pure functions only (no Turnkey, no DB) so the quote-validation and bounds
- * logic is unit-testable. Signing happens in the step core via
- * `signTypedDataWithTurnkey`.
+ * No Turnkey and no DB here: the signer is injected as a ClientEvmSigner
+ * (the step core backs it with Turnkey), so the quote-validation, bounds
+ * and payload logic stays unit-testable.
  */
 import "server-only";
 
-import { randomBytes } from "node:crypto";
+import { encodePaymentSignatureHeader } from "@x402/core/http";
+import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
+import type { ClientEvmSigner } from "@x402/evm";
+import { ExactEvmScheme } from "@x402/evm/exact/client";
 import { ethers } from "ethers";
-import {
-  AUTHORIZATION_TYPES,
-  BASE_USDC_DOMAIN,
-} from "@/lib/agentic-wallet/sign";
-import type { EIP712TypedData } from "@/lib/agentic-wallet/sign-typed-data";
 import { BASE_RAIL } from "@/lib/payments/rails";
 
 /** Hard ceiling per payment: 100 USDC at the rail's asset decimals. */
@@ -281,8 +281,8 @@ export function checkQuote(
   return { ok: true, quote: candidate };
 }
 
-/** The EIP-3009 authorization fields that go into the PAYMENT-SIGNATURE payload. */
-export type TransferAuthorization = {
+/** The EIP-3009 authorization fields inside the payment payload. */
+export type PaymentAuthorization = {
   from: string;
   to: string;
   value: string;
@@ -292,55 +292,59 @@ export type TransferAuthorization = {
 };
 
 /**
- * Build the EIP-712 typed-data for an EIP-3009 TransferWithAuthorization
- * from the checked quote. Domain and types come from the agentic-wallet
- * signer (BASE_USDC_DOMAIN / AUTHORIZATION_TYPES) so the pair that drifted
- * in KEEP-364 stays one value. The nonce is freshly random per payment;
- * validAfter is 0 (immediately valid); validBefore is now + the capped
- * seller validity window.
+ * Rebuild the x402 payment requirements from the CHECKED quote and the
+ * rail. Nothing is copied from the seller's `accepts` entry beyond the
+ * fields checkQuote validated: the asset and the EIP-712 domain in `extra`
+ * come from the rail, so a seller-supplied asset or domain can never reach
+ * the signature.
  */
-export function buildAuthorizationTypedData(
-  quote: CheckedQuote,
-  from: string,
-  nowSec: number = Math.floor(Date.now() / 1000)
-): { typedData: EIP712TypedData; authorization: TransferAuthorization } {
-  const authorization: TransferAuthorization = {
-    from,
-    to: quote.payTo,
-    value: quote.amountRaw.toString(),
-    validAfter: "0",
-    validBefore: String(nowSec + quote.validitySeconds),
-    nonce: `0x${randomBytes(32).toString("hex")}`,
-  };
-  const typedData: EIP712TypedData = {
-    domain: { ...BASE_USDC_DOMAIN },
-    types: {
-      EIP712Domain: [...AUTHORIZATION_TYPES.EIP712Domain],
-      TransferWithAuthorization: [
-        ...AUTHORIZATION_TYPES.TransferWithAuthorization,
-      ],
-    },
-    primaryType: "TransferWithAuthorization",
-    message: { ...authorization },
-  };
-  return { typedData, authorization };
+export function buildPaymentRequirements(
+  quote: CheckedQuote
+): PaymentRequirements {
+  return {
+    scheme: "exact",
+    network: BASE_RAIL.network,
+    amount: quote.amountRaw.toString(),
+    asset: BASE_RAIL.asset,
+    payTo: quote.payTo,
+    maxTimeoutSeconds: quote.validitySeconds,
+    extra: { name: BASE_RAIL.domain.name, version: BASE_RAIL.domain.version },
+  } as PaymentRequirements;
 }
 
 /**
- * Encode the x402 v2 PAYMENT-SIGNATURE header value: standard base64 of the
- * PaymentPayload JSON `{ x402Version: 2, payload: { signature,
- * authorization } }`. Matches `encodePaymentSignatureHeader` in @x402/core
- * (base64, not base64url).
+ * Build the PAYMENT-SIGNATURE header value for a checked quote: the exact
+ * scheme signs the EIP-3009 authorization, and the partial payload it
+ * returns is wrapped with the resource and the accepted requirements,
+ * exactly as the x402 client assembles it (and as the PAYG autopay path
+ * wraps it for the facilitator). A v2 payload without `accepted` matches
+ * no requirement on a compliant seller, which would answer 402 again
+ * after the signed authorization had already been sent.
+ *
+ * Returns the header and the signed authorization, whose nonce and fields
+ * the caller reports once the payment has been sent.
  */
-export function encodePaymentSignatureHeader(
-  signature: string,
-  authorization: TransferAuthorization
-): string {
-  const payload = {
-    x402Version: 2,
-    payload: { signature, authorization },
+export async function buildPaymentHeader(params: {
+  quote: CheckedQuote;
+  resourceUrl: string;
+  signer: ClientEvmSigner;
+}): Promise<{ header: string; authorization: PaymentAuthorization }> {
+  const requirements = buildPaymentRequirements(params.quote);
+  const partial = (await new ExactEvmScheme(params.signer).createPaymentPayload(
+    2,
+    requirements
+  )) as unknown as {
+    x402Version: number;
+    payload: Record<string, unknown>;
   };
-  return Buffer.from(JSON.stringify(payload), "utf-8").toString("base64");
+  const payload = {
+    x402Version: partial.x402Version,
+    resource: { url: params.resourceUrl },
+    accepted: requirements,
+    payload: partial.payload,
+  } as unknown as PaymentPayload;
+  const authorization = partial.payload.authorization as PaymentAuthorization;
+  return { header: encodePaymentSignatureHeader(payload), authorization };
 }
 
 /**
