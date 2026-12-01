@@ -23,11 +23,11 @@ type SendSlackMessageResult =
 export type SendSlackMessageCoreInput = {
   slackChannel: string;
   slackMessage: string;
-  slackThreadTs?: string;
+  slackThreadTs?: string | number;
   slackReplyBroadcast?: string | boolean;
 };
 
-const SLACK_TS_PATTERN = /^\d+\.\d+$/;
+const SLACK_TS_PATTERN = /^\d+\.\d{6}$/;
 const MAX_ECHOED_LENGTH = 64;
 const REPLY_BROADCAST_DEFAULT = "false";
 
@@ -36,7 +36,14 @@ type ThreadFields = { thread_ts?: string; reply_broadcast?: true };
 function readThreadFields(
   input: SendSlackMessageCoreInput
 ): { ok: true; fields: ThreadFields } | { ok: false; error: string } {
-  const threadTs = (input.slackThreadTs ?? "").trim();
+  const raw: unknown = input.slackThreadTs ?? "";
+  if (typeof raw !== "string" && typeof raw !== "number") {
+    return {
+      ok: false,
+      error: "Thread TS must be a Slack message timestamp as text.",
+    };
+  }
+  const threadTs = String(raw).trim();
   if (!threadTs) {
     return { ok: true, fields: {} };
   }

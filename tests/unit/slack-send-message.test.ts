@@ -124,6 +124,37 @@ describe("sendSlackMessageStep threads", () => {
     expect(safeFetch).not.toHaveBeenCalled();
   });
 
+  it("replies in the thread when Thread TS is a number that keeps six decimals", async () => {
+    await runStep({ slackThreadTs: 1_733_097_600.123_456 });
+    expect(sentBody()).toMatchObject({ thread_ts: "1733097600.123456" });
+  });
+
+  it.each([1_733_097_700.0002, "1733097700.0002"])(
+    "refuses Thread TS %j, which lost the trailing zeros",
+    async (value) => {
+      const result = await runStep({ slackThreadTs: value });
+      expect(result).toEqual({
+        success: false,
+        error:
+          'Thread TS "1733097700.0002" is not a Slack message timestamp, e.g. 1733097600.123456.',
+        errorClass: ExecutionErrorType.USER,
+      });
+      expect(safeFetch).not.toHaveBeenCalled();
+    }
+  );
+
+  it("refuses a Thread TS that is not text or a number", async () => {
+    const result = await runStep({
+      slackThreadTs: true as unknown as string,
+    });
+    expect(result).toEqual({
+      success: false,
+      error: "Thread TS must be a Slack message timestamp as text.",
+      errorClass: ExecutionErrorType.USER,
+    });
+    expect(safeFetch).not.toHaveBeenCalled();
+  });
+
   it("refuses an Also send to channel value that is not true or false", async () => {
     const result = await runStep({
       slackThreadTs: "1733097600.123456",
