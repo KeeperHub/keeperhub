@@ -117,6 +117,8 @@ describe("time ago on the info line", () => {
     const ago = tagWith(html, 'data-testid="run-time-ago"');
     expect(ago).toContain("h-4");
     expect(ago).toContain("min-w-min");
+    // It gives way before the step count does.
+    expect(ago).toContain("shrink-100");
     expect(ago).toContain("flex-wrap");
     expect(ago).toContain("overflow-hidden");
     expect(html).toContain(

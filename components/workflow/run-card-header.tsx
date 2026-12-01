@@ -109,10 +109,10 @@ export function RunCardHeader({
             title={runLineTitle(runLine)}
           >
             <span className="sr-only">{runLineSpoken(runLine)}</span>
-            {/* "ago" wraps out of sight, never "11mo"; when still short, the step count truncates. */}
+            {/* Shrinks first ("ago" wraps out of sight), never below "11mo"; then the step count truncates. */}
             <span
               aria-hidden="true"
-              className="flex h-4 min-w-min flex-wrap gap-x-1 overflow-hidden"
+              className="flex h-4 min-w-min shrink-100 flex-wrap gap-x-1 overflow-hidden"
               data-testid="run-time-ago"
             >
               {shortTimeAgo(startedAt).map((part) =>
