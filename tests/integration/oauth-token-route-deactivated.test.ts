@@ -216,6 +216,7 @@ describe("POST /api/oauth/token -- authorization_code grant roles", () => {
     expect(response.status).toBe(401);
     const body = (await response.json()) as EnvelopeBody;
     expect(body.error).toBe("invalid_grant");
+    expect(mockDeleteAuthCode).toHaveBeenCalledWith("auth-code-1");
     expect(mockCreateAccessToken).not.toHaveBeenCalled();
     expect(mockStoreRefreshToken).not.toHaveBeenCalled();
   });

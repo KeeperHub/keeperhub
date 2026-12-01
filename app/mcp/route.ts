@@ -140,6 +140,7 @@ async function authenticate(request: Request): Promise<ApiKeyAuthResult> {
       userId: oauthResult.userId,
       apiKeyId: `oauth:${oauthResult.userId ?? "unknown"}`,
       scope: oauthResult.scope,
+      roleScopeCeiling: oauthResult.roleScopeCeiling,
     };
   }
 
@@ -260,7 +261,7 @@ async function resolveSession(
   sessionId: string,
   organizationId: string,
   callerApiKeyId: string,
-  callerScope: string | undefined,
+  callerRoleCeiling: string | undefined,
   request: Request
 ): Promise<ResolveSessionResult> {
   // Fast path: same-pod cache hit.
@@ -272,10 +273,10 @@ async function resolveSession(
     ) {
       return { ok: false, code: "session_not_found" };
     }
-    // A session keeps the scope it was opened with. When the credential now
-    // allows less (a downgrade to viewer, a lowered ceiling), the session is
-    // dropped and the client has to open a new one at the current level.
-    if (scopeOutgrows(cached.scope, callerScope)) {
+    // A session keeps the scope it was opened with. One opened with more than
+    // the caller's role now allows (before a downgrade to viewer) is dropped,
+    // and the client has to open a new one at the current level.
+    if (scopeOutgrows(cached.scope, callerRoleCeiling)) {
       deleteSession(sessionId);
       return { ok: false, code: "session_not_found" };
     }
@@ -308,7 +309,7 @@ async function resolveSession(
   if (
     result.payload.org !== organizationId ||
     result.payload.key !== callerApiKeyId ||
-    scopeOutgrows(result.payload.scope, callerScope)
+    scopeOutgrows(result.payload.scope, callerRoleCeiling)
   ) {
     return { ok: false, code: "session_not_found" };
   }
@@ -479,7 +480,7 @@ export async function POST(request: Request): Promise<Response> {
       sessionId,
       organizationId,
       auth.apiKeyId ?? "",
-      auth.scope,
+      auth.roleScopeCeiling,
       request
     );
     if (!resolved.ok) {
@@ -599,7 +600,7 @@ export async function GET(request: Request): Promise<Response> {
     sessionId,
     organizationId,
     auth.apiKeyId ?? "",
-    auth.scope,
+    auth.roleScopeCeiling,
     request
   );
   if (!resolved.ok) {

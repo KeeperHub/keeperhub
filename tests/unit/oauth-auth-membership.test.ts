@@ -100,6 +100,7 @@ describe("authenticateOAuthToken -- org membership re-check", () => {
     expect(result.userId).toBe("user-1");
     expect(result.organizationId).toBe("org-1");
     expect(result.scope).toBe("read");
+    expect(result.roleScopeCeiling).toBeUndefined();
   });
 
   it("ends a viewer's connection that was granted write", async () => {
@@ -130,6 +131,7 @@ describe("authenticateOAuthToken -- org membership re-check", () => {
 
     expect(result.authenticated).toBe(true);
     expect(result.scope).toBe("mcp:read");
+    expect(result.roleScopeCeiling).toBe("mcp:read");
   });
 
   it("refuses a viewer's read-only connection on a write", async () => {

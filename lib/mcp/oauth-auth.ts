@@ -47,6 +47,11 @@ export type OAuthAuthResult = {
   error?: string;
   /** Set when the refusal has a stable code callers can pass on. */
   code?: string;
+  /**
+   * The most the holder's role allows (read for a viewer), or absent when the
+   * role adds no limit. Unlike `scope` it ignores the organization's ceilings.
+   */
+  roleScopeCeiling?: string;
   statusCode?: number;
 };
 
@@ -320,5 +325,6 @@ export async function authenticateOAuthToken(
     userId: payload.sub,
     organizationId: payload.org,
     scope: effectiveScope(payload.scope, policy),
+    roleScopeCeiling: roleCeiling ?? undefined,
   };
 }

@@ -4,13 +4,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // Hoisted mocks — must be declared before any imports that use them.
 // ---------------------------------------------------------------------------
 
-const { mockAuthenticate, mockGetSession, mockTouchSession } = vi.hoisted(
-  () => ({
-    mockAuthenticate: vi.fn(),
-    mockGetSession: vi.fn(),
-    mockTouchSession: vi.fn(),
-  })
-);
+const {
+  mockAuthenticate,
+  mockCreateMcpServer,
+  mockDeleteSession,
+  mockGetSession,
+  mockTouchSession,
+  mockVerifySessionTokenDetailed,
+} = vi.hoisted(() => ({
+  mockAuthenticate: vi.fn(),
+  mockCreateMcpServer: vi.fn(),
+  mockDeleteSession: vi.fn(),
+  mockGetSession: vi.fn(),
+  mockTouchSession: vi.fn(),
+  mockVerifySessionTokenDetailed: vi.fn(),
+}));
 
 // Stub server-only so the route module can be imported in a test environment.
 vi.mock("server-only", () => ({}));
@@ -44,17 +52,17 @@ vi.mock("@/lib/mcp/rate-limit", () => ({
 }));
 
 vi.mock("@/lib/mcp/server", () => ({
-  createMcpServer: vi.fn(),
+  createMcpServer: mockCreateMcpServer,
 }));
 
 vi.mock("@/lib/mcp/session-token", () => ({
   createSessionToken: vi.fn(),
   verifySessionToken: vi.fn(),
-  verifySessionTokenDetailed: vi.fn(),
+  verifySessionTokenDetailed: mockVerifySessionTokenDetailed,
 }));
 
 vi.mock("@/lib/mcp/sessions", () => ({
-  deleteSession: vi.fn(),
+  deleteSession: mockDeleteSession,
   getSession: mockGetSession,
   setSession: vi.fn(),
   startCleanupInterval: vi.fn(),
@@ -399,13 +407,26 @@ describe("POST /mcp — authed session-resume forwards parsedBody", () => {
     expect(handleRequest).not.toHaveBeenCalled();
   });
 
-  it("drops a cached session opened with more scope than the caller now has", async () => {
+  function viewerCaller(): void {
     mockAuthenticate.mockResolvedValue({
       authenticated: true,
       organizationId: "org-1",
       apiKeyId: "key-1",
       scope: "mcp:read",
+      roleScopeCeiling: "mcp:read",
     });
+  }
+
+  function toolsList(id: number): Request {
+    return makeRequest(
+      "POST",
+      { "mcp-session-id": "session-abc" },
+      JSON.stringify({ jsonrpc: "2.0", id, method: "tools/list" })
+    );
+  }
+
+  it("drops a cached session opened with write once the caller is a viewer", async () => {
+    viewerCaller();
     const handleRequest = vi.fn();
     mockGetSession.mockReturnValue({
       organizationId: "org-1",
@@ -414,18 +435,48 @@ describe("POST /mcp — authed session-resume forwards parsedBody", () => {
       transport: { handleRequest },
     });
 
-    const request = makeRequest(
-      "POST",
-      { "mcp-session-id": "session-abc" },
-      JSON.stringify({ jsonrpc: "2.0", id: 13, method: "tools/list" })
-    );
-    const response = await POST(request);
+    const response = await POST(toolsList(13));
+    const body = (await response.json()) as { error?: { code?: number } };
 
-    expect(response.status).not.toBe(200);
+    expect(response.status).toBe(404);
+    expect(body.error?.code).toBe(-32_001);
+    expect(mockDeleteSession).toHaveBeenCalledWith("session-abc");
     expect(handleRequest).not.toHaveBeenCalled();
   });
 
-  it("keeps a cached session opened at the caller's current scope", async () => {
+  it("does not rebuild a session opened with write once the caller is a viewer", async () => {
+    viewerCaller();
+    mockGetSession.mockReturnValue(undefined);
+    mockVerifySessionTokenDetailed.mockResolvedValue({
+      payload: { org: "org-1", key: "key-1", scope: "mcp:write" },
+      expired: false,
+    });
+
+    const response = await POST(toolsList(14));
+
+    expect(response.status).toBe(404);
+    expect(mockCreateMcpServer).not.toHaveBeenCalled();
+  });
+
+  it("keeps a viewer's session opened at read", async () => {
+    viewerCaller();
+    const handleRequest = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 200 }));
+    mockGetSession.mockReturnValue({
+      organizationId: "org-1",
+      apiKeyId: "key-1",
+      scope: "mcp:read",
+      transport: { handleRequest },
+    });
+
+    const response = await POST(toolsList(15));
+
+    expect(response.status).toBe(200);
+    expect(handleRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a member's session when their current scope is lower, as after a ceiling change", async () => {
     mockAuthenticate.mockResolvedValue({
       authenticated: true,
       organizationId: "org-1",
@@ -438,18 +489,14 @@ describe("POST /mcp — authed session-resume forwards parsedBody", () => {
     mockGetSession.mockReturnValue({
       organizationId: "org-1",
       apiKeyId: "key-1",
-      scope: "mcp:read",
+      scope: "mcp:write",
       transport: { handleRequest },
     });
 
-    const request = makeRequest(
-      "POST",
-      { "mcp-session-id": "session-abc" },
-      JSON.stringify({ jsonrpc: "2.0", id: 14, method: "tools/list" })
-    );
-    const response = await POST(request);
+    const response = await POST(toolsList(16));
 
     expect(response.status).toBe(200);
+    expect(mockDeleteSession).not.toHaveBeenCalled();
     expect(handleRequest).toHaveBeenCalledTimes(1);
   });
 

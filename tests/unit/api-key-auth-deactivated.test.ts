@@ -190,6 +190,7 @@ describe("authenticateApiKey -- viewer creator handling", () => {
 
     expect(result.authenticated).toBe(true);
     expect(result.scope).toBe("mcp:read");
+    expect(result.roleScopeCeiling).toBe("mcp:read");
   });
 
   it("caps a write-scoped key of a viewer at mcp:read", async () => {

@@ -250,22 +250,22 @@ export function clampScope(scope: string, ceiling: string | null): string {
 }
 
 /**
- * True when a session opened with `sessionScope` could do more than the
- * credential presented now allows, so it has to be opened again rather than
- * keep the access it started with. `undefined` is an unscoped credential,
- * which is full access.
+ * True when a session opened with `sessionScope` could do more than `ceiling`
+ * allows, so it has to be opened again rather than keep the access it started
+ * with. An `undefined` session scope came from an unscoped credential, which is
+ * full access; an `undefined` ceiling sets no limit.
  */
 export function scopeOutgrows(
   sessionScope: string | undefined,
-  currentScope: string | undefined
+  ceiling: string | undefined
 ): boolean {
-  if (currentScope === undefined) {
+  if (ceiling === undefined) {
     return false;
   }
   if (sessionScope === undefined) {
     return true;
   }
-  return scopeExceeds(sessionScope, currentScope);
+  return scopeExceeds(sessionScope, ceiling);
 }
 
 /**

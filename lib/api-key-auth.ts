@@ -41,6 +41,11 @@ export type ApiKeyAuthResult = {
   error?: string;
   /** Set when the refusal has a stable code callers can pass on. */
   code?: string;
+  /**
+   * The most the holder's role allows (read for a viewer), or absent when the
+   * role adds no limit. Unlike `scope` it ignores the organization's ceilings.
+   */
+  roleScopeCeiling?: string;
   statusCode?: number;
 };
 
@@ -239,6 +244,7 @@ export async function authenticateApiKey(
       scope: roleCeiling
         ? clampScope(apiKey.scope ?? roleCeiling, roleCeiling)
         : (apiKey.scope ?? undefined),
+      roleScopeCeiling: roleCeiling ?? undefined,
     };
   } catch (error) {
     logSystemError(
