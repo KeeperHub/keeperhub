@@ -116,6 +116,26 @@ test.describe("Editor side panel", () => {
       page.getByRole("button", { name: "Open side panel" })
     ).toBeFocused();
   });
+
+  test("the resize handle reports the width that renders, floor included", async ({
+    page,
+  }) => {
+    await openEditor(page, workflowId, 1024, {
+      "sidebar-collapsed": "false",
+      "sidebar-width": "25",
+    });
+    const handle = page.locator("#editor-side-panel").getByRole("separator");
+    // 25% of 1024px is 256px: the panel renders its 320px floor, 31.25%.
+    await expect(handle).toHaveAttribute("aria-valuenow", "31.25", {
+      timeout: 15_000,
+    });
+    const panelBox = await page.locator("#editor-side-panel").boundingBox();
+    expect(Math.round(panelBox?.width ?? 0)).toBe(320);
+
+    // Wide enough for 25% to clear the floor, it reports 25.
+    await page.setViewportSize({ width: 1920, height: HEIGHT });
+    await expect(handle).toHaveAttribute("aria-valuenow", "25");
+  });
 });
 
 test.describe("Scan preview, no side panel", () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   panToClearSidePanel,
+  pxAsWindowPercent,
   readSidePanelCollapsed,
   sidePanelCookieName,
 } from "@/lib/workflow/editor/side-panel-state";
@@ -75,5 +76,16 @@ describe("panning a step out from under the tablet panel", () => {
         viewport: { x: 0, zoom: 1 },
       })
     ).toBeNull();
+  });
+});
+
+describe("pxAsWindowPercent", () => {
+  it("gives the 320px floor's share of the window", () => {
+    expect(pxAsWindowPercent(320, 1024)).toBe(31.25);
+    expect(pxAsWindowPercent(320, 1280)).toBe(25);
+  });
+
+  it("is 0 before the window is measured", () => {
+    expect(pxAsWindowPercent(320, 0)).toBe(0);
   });
 });

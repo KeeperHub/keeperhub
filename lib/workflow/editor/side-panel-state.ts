@@ -44,3 +44,8 @@ export function rootTokenPx(name: string): number {
   );
   return Number.parseFloat(value) || 0;
 }
+
+/** A width in px as a share of the window, in %; 0 before the window is known. */
+export function pxAsWindowPercent(px: number, windowWidth: number): number {
+  return windowWidth > 0 ? (px / windowWidth) * 100 : 0;
+}

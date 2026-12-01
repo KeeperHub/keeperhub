@@ -45,7 +45,9 @@ import {
 import { refetchSidebar } from "@/lib/refetch-sidebar";
 import type { IntegrationType } from "@/lib/types/integration";
 import {
+  pxAsWindowPercent,
   readSidePanelCollapsed,
+  rootTokenPx,
   sidePanelCookieName,
 } from "@/lib/workflow/editor/side-panel-state";
 import {
@@ -279,6 +281,20 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
   const [panelWidth, setPanelWidth] = useAtom(rightPanelWidthPctAtom);
   // From lg the dragged width, never narrower than the panel's floor.
   const desktopPanelWidth = `max(${panelWidth}%, var(--editor-panel-min-width))`;
+  // The floor as a share of the window, so the resize handle reports what renders.
+  const [panelFloorPercent, setPanelFloorPercent] = useState(0);
+  useEffect(() => {
+    const measure = (): void =>
+      setPanelFloorPercent(
+        pxAsWindowPercent(
+          rootTokenPx("--editor-panel-min-width"),
+          window.innerWidth
+        )
+      );
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
   // Start visible if sidebar has already been shown (switching between workflows)
   const [panelVisible, setPanelVisible] = useState(hasSidebarBeenShown);
   const [isDraggingResize, setIsDraggingResize] = useState(false);
@@ -1370,7 +1386,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
             // biome-ignore lint/a11y/useSemanticElements: custom resize handle
             <div
               aria-orientation="vertical"
-              aria-valuenow={panelWidth}
+              aria-valuenow={Math.max(panelWidth, panelFloorPercent)}
               className="group absolute inset-y-0 left-0 z-10 w-3 cursor-col-resize"
               onMouseDown={handleResizeStart}
               role="separator"
