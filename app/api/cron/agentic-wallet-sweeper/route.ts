@@ -16,6 +16,10 @@
  *   4. Delete agentic_wallet_daily_spend rows whose day_utc is older than
  *      2 days (fix-pack-2 R1). Two-day retention keeps yesterday's row
  *      visible for debugging without unbounded growth.
+ *   5. Delete paid_request_daily_spend rows whose day_utc is older than
+ *      2 days, on the same retention as job 4: the Paid Request step's
+ *      counter is only ever read for today, so older rows are dead weight
+ *      at one row per organization per day.
  *
  * Deployment: this endpoint is an HTTP GET handler invoked by a Kubernetes
  * CronJob every 5 minutes via `deploy/scripts/reaper.sh`, which signs the
@@ -33,6 +37,7 @@ import { db } from "@/lib/db";
 import {
   agenticWalletDailySpend,
   agenticWalletRateLimits,
+  paidRequestDailySpend,
   walletApprovalRequests,
 } from "@/lib/db/schema";
 import { authenticateInternalService } from "@/lib/internal-service-auth";
@@ -49,6 +54,7 @@ type SweeperResponse = {
   pruned: number;
   prunedBuckets: number;
   prunedDailySpend: number;
+  prunedPaidRequestDailySpend: number;
 };
 
 export async function GET(request: Request): Promise<Response> {
@@ -112,11 +118,19 @@ export async function GET(request: Request): Promise<Response> {
       .where(lt(agenticWalletDailySpend.dayUtc, cutoffDate))
       .returning({ subOrgId: agenticWalletDailySpend.subOrgId });
 
+    // 5. Prune Paid Request daily-spend rows on the same 2-day retention
+    // and cutoff as job 4.
+    const prunedPaidRequestDailySpend = await db
+      .delete(paidRequestDailySpend)
+      .where(lt(paidRequestDailySpend.dayUtc, cutoffDate))
+      .returning({ organizationId: paidRequestDailySpend.organizationId });
+
     const body: SweeperResponse = {
       expired: expiredRows.length,
       pruned: prunedRows.length,
       prunedBuckets: prunedBuckets.length,
       prunedDailySpend: prunedDailySpend.length,
+      prunedPaidRequestDailySpend: prunedPaidRequestDailySpend.length,
     };
     return Response.json(body);
   } catch (error) {

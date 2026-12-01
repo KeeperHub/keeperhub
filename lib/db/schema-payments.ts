@@ -84,8 +84,8 @@ export type NewWorkflowPayment = typeof workflowPayments.$inferInsert;
  * row lock, the same shape as agentic_wallet_daily_spend. spent_raw is
  * bigint in the rail's asset raw units, so the counter shares the buyer's
  * units exactly. Rows for past days are never read again (the bucket is
- * always today, UTC); the day index exists so a sweeper can prune them the
- * way the agentic-wallet sweeper prunes its counter.
+ * always today, UTC); the day index exists so the agentic-wallet sweeper
+ * can prune them on the same 2-day retention as its own counter.
  */
 export const paidRequestDailySpend = pgTable(
   "paid_request_daily_spend",

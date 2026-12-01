@@ -2,7 +2,7 @@
  * Integration tests for GET /api/cron/agentic-wallet-sweeper (Phase 37 fix B2/B3
  * Task 15).
  *
- * The sweeper runs every 5 minutes and has three jobs:
+ * The sweeper runs every 5 minutes and has five jobs:
  *   1. UPDATE wallet_approval_requests SET status='expired', resolved_at=now()
  *      WHERE status='pending' AND expires_at < now().  The status='pending'
  *      guard mirrors the Task 13 race fix: a row already resolved to approved
@@ -12,6 +12,8 @@
  *      older than 7 days.
  *   3. DELETE agentic_wallet_rate_limits rows whose bucket_start is older
  *      than 24h.
+ *   4. DELETE agentic_wallet_daily_spend rows older than 2 days.
+ *   5. DELETE paid_request_daily_spend rows older than 2 days.
  *
  * Auth: the internal-service HMAC scheme (X-KH-Caller/Timestamp/Signature,
  * signed with INTERNAL_SERVICE_HMAC_SECRET) via authenticateInternalService,
@@ -51,10 +53,18 @@ type DailySpendRow = {
   dayUtc: string;
 };
 
+// The Paid Request counter is pruned by a fifth delete chain on the same
+// 2-day retention, keyed by organization instead of sub-org.
+type PaidRequestDailySpendRow = {
+  organizationId: string;
+  dayUtc: string;
+};
+
 type DbStore = {
   approvals: ApprovalRow[];
   rateLimits: RateLimitRow[];
   dailySpend: DailySpendRow[];
+  paidRequestDailySpend: PaidRequestDailySpendRow[];
 };
 
 const { store, schemaTables } = vi.hoisted(() => {
@@ -62,15 +72,17 @@ const { store, schemaTables } = vi.hoisted(() => {
     approvals: [],
     rateLimits: [],
     dailySpend: [],
+    paidRequestDailySpend: [],
   };
   // Sentinel table refs. The sweeper calls `db.update(walletApprovalRequests)`
   // and `db.delete(walletApprovalRequests | agenticWalletRateLimits |
-  // agenticWalletDailySpend)`; the mock branches on identity so each chain
-  // operates on the right slice of the in-memory store.
+  // agenticWalletDailySpend | paidRequestDailySpend)`; the mock branches on
+  // identity so each chain operates on the right slice of the in-memory store.
   const tables = {
     walletApprovalRequests: { __table: "walletApprovalRequests" as const },
     agenticWalletRateLimits: { __table: "agenticWalletRateLimits" as const },
     agenticWalletDailySpend: { __table: "agenticWalletDailySpend" as const },
+    paidRequestDailySpend: { __table: "paidRequestDailySpend" as const },
   };
   return { store: backing, schemaTables: tables };
 });
@@ -91,6 +103,11 @@ vi.mock("@/lib/db/schema", () => ({
   agenticWalletDailySpend: {
     ...schemaTables.agenticWalletDailySpend,
     subOrgId: "sub_org_id",
+    dayUtc: "day_utc",
+  },
+  paidRequestDailySpend: {
+    ...schemaTables.paidRequestDailySpend,
+    organizationId: "organization_id",
     dayUtc: "day_utc",
   },
 }));
@@ -163,6 +180,12 @@ type DeleteRateLimitsChain = {
 
 type DeleteDailySpendChain = {
   where: () => { returning: () => Promise<Array<{ subOrgId: string }>> };
+};
+
+type DeletePaidRequestDailySpendChain = {
+  where: () => {
+    returning: () => Promise<Array<{ organizationId: string }>>;
+  };
 };
 
 function buildUpdateChain(now: Date): UpdateChain {
@@ -261,6 +284,33 @@ function buildDeleteDailySpendChain(now: Date): DeleteDailySpendChain {
   };
 }
 
+// The Paid Request counter prune: same cutoff rule as the daily-spend
+// chain, over the paidRequestDailySpend slice.
+function buildDeletePaidRequestDailySpendChain(
+  now: Date
+): DeletePaidRequestDailySpendChain {
+  const cutoffDate = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
+  return {
+    where: () => ({
+      returning: (): Promise<Array<{ organizationId: string }>> => {
+        const pruned: Array<{ organizationId: string }> = [];
+        const kept: PaidRequestDailySpendRow[] = [];
+        for (const row of store.paidRequestDailySpend) {
+          if (row.dayUtc < cutoffDate) {
+            pruned.push({ organizationId: row.organizationId });
+          } else {
+            kept.push(row);
+          }
+        }
+        store.paidRequestDailySpend = kept;
+        return Promise.resolve(pruned);
+      },
+    }),
+  };
+}
+
 vi.mock("@/lib/db", () => ({
   db: {
     update: (table: { __table: string }): UpdateChain => {
@@ -276,7 +326,8 @@ vi.mock("@/lib/db", () => ({
     }):
       | DeleteApprovalsChain
       | DeleteRateLimitsChain
-      | DeleteDailySpendChain => {
+      | DeleteDailySpendChain
+      | DeletePaidRequestDailySpendChain => {
       const now = new Date();
       if (table.__table === "walletApprovalRequests") {
         return buildDeleteApprovalsChain(now);
@@ -286,6 +337,9 @@ vi.mock("@/lib/db", () => ({
       }
       if (table.__table === "agenticWalletDailySpend") {
         return buildDeleteDailySpendChain(now);
+      }
+      if (table.__table === "paidRequestDailySpend") {
+        return buildDeletePaidRequestDailySpendChain(now);
       }
       throw new Error(
         `Unexpected delete() target in sweeper test: ${table.__table}`
@@ -304,6 +358,7 @@ function resetStore(): void {
   store.approvals = [];
   store.rateLimits = [];
   store.dailySpend = [];
+  store.paidRequestDailySpend = [];
 }
 
 function makeGetRequest(headers: Record<string, string> = {}): Request {
@@ -340,12 +395,14 @@ describe("agentic-wallet-sweeper", () => {
       pruned: number;
       prunedBuckets: number;
       prunedDailySpend: number;
+      prunedPaidRequestDailySpend: number;
     };
     expect(body).toEqual({
       expired: 1,
       pruned: 0,
       prunedBuckets: 0,
       prunedDailySpend: 0,
+      prunedPaidRequestDailySpend: 0,
     });
 
     const row = store.approvals.find((r) => r.id === "ar_stale_pending");
@@ -471,6 +528,32 @@ describe("agentic-wallet-sweeper", () => {
       "sub-today",
       "sub-yesterday",
     ]);
+  });
+
+  // The Paid Request counter prune runs on the same 2-day retention.
+  it("deletes paid-request daily-spend rows older than 2 days", async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    store.paidRequestDailySpend.push(
+      { organizationId: "org-today", dayUtc: today },
+      { organizationId: "org-yesterday", dayUtc: yesterday },
+      { organizationId: "org-old", dayUtc: threeDaysAgo }
+    );
+
+    const res = await GET(makeGetRequest());
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      prunedPaidRequestDailySpend: number;
+    };
+    expect(body.prunedPaidRequestDailySpend).toBe(1);
+    expect(
+      store.paidRequestDailySpend.map((r) => r.organizationId).sort()
+    ).toEqual(["org-today", "org-yesterday"]);
   });
 
   it("returns 401 when the internal-service auth rejects", async () => {
