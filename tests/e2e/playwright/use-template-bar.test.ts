@@ -567,6 +567,45 @@ test.describe("Use template bar, signed in", () => {
     await expect(templateButton(page)).not.toBeFocused();
   });
 
+  // A copy whose steps used the template owner's Safe: the notice names them
+  // and stays until it is closed.
+  test("names the copied steps that need a sender", async ({ page }) => {
+    await page.route("**/api/workflows/*/duplicate", async (route) => {
+      const response = await route.fetch();
+      const copy = (await response.json()) as { id: string };
+      ids.push(copy.id);
+      await route.fulfill({
+        response,
+        json: {
+          ...copy,
+          stepsNeedingSender: [
+            { nodeId: "swap", label: "Swap USDC" },
+            { nodeId: "pay", label: "Pay rent" },
+          ],
+        },
+      });
+    });
+    // Fake timers: the check below jumps past a toast's usual few seconds.
+    await page.clock.install();
+    await open(page, 1280, copyableId);
+    await templateButton(page).click();
+    const toast = page
+      .locator("[data-sonner-toast]")
+      .filter({ hasText: "need a sender" });
+    await expect(toast).toHaveText(
+      '2 steps used a Safe your organization does not own and need a sender: "Swap USDC" and "Pay rent". Pick one under Web3 Connection in each step before running.',
+      { timeout: 15_000 }
+    );
+    // Off the toaster, which pauses its timers while hovered.
+    await page.mouse.move(0, 0);
+    await page.clock.fastForward(15_000);
+    await expect(toast).toBeVisible();
+    // Sonner keeps a dismissed toast in the DOM while it animates out.
+    await expect(toast).toHaveAttribute("data-removed", "false");
+    await toast.getByRole("button", { name: "Close toast" }).click();
+    await expect(toast).toHaveCount(0);
+  });
+
   test("not shown on your own workflow", async ({ page }) => {
     for (const width of [390, 1280]) {
       await openOwn(page, width, HEIGHT, ownId);
