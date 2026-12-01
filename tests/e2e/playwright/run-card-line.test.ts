@@ -62,7 +62,7 @@ async function openRuns(
   );
   await page.setViewportSize({ width: 1024, height: 768 });
   const url = process.env.BASE_URL || "http://localhost:3000";
-  // 31.25% of 1024 is the panel's 320px floor.
+  // 31.25% of 1024px is a 320px panel.
   await page.context().addCookies([
     { name: "sidebar-width", value: "31.25", url },
     { name: "sidebar-collapsed", value: "false", url },
