@@ -76,6 +76,14 @@ describe("userinfo in URLs", () => {
     );
   });
 
+  it("masks a password holding a raw @ and a quote in all three scrubbers", () => {
+    for (const scrub of [scrubRpcUrls, redactAllUrls, redactSecretUrls]) {
+      expect(scrub("postgres://u:p@ss'w@host/db")).toBe(
+        "postgres://[REDACTED]@host/db"
+      );
+    }
+  });
+
   it("leaves an @ in the path alone", () => {
     expect(scrubRpcUrls("see https://medium.com/@someone/post")).toBe(
       "see https://medium.com/@someone/post"
@@ -134,6 +142,7 @@ describe("userinfo in URLs", () => {
       `a://u:${"'".repeat(100_000)}`,
       "a://u:'x ".repeat(25_000),
       "a://u:'".repeat(28_000),
+      "a://u:p@'".repeat(22_000),
     ];
     for (const input of inputs) {
       for (const scrub of [scrubRpcUrls, redactAllUrls, redactSecretUrls]) {

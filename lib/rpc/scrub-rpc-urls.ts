@@ -43,6 +43,7 @@ const USERINFO_STOP_RE = /[\s"'<>]/;
 const WHITESPACE_RE = /\s/;
 const SCHEME_CHAR_RE = /[a-z0-9+.-]/i;
 const QUERY_MARK_RE = /[?#]/;
+const AUTHORITY_END_RE = /[/?#]/;
 const HOST_PORT_RE = /^(?:[a-z0-9.-]+|\[[0-9a-f:.]+\]):\d{1,5}(?:[/?#]|$)/i;
 // After a quote stop, any of these before the "@" ends the token.
 const PAST_STOP_BREAK_RE = /[/",{}]/g;
@@ -155,7 +156,8 @@ function maskUserinfo(text: string): string {
     let end = tokenEnd(text, start, limit);
     if (sep > 0 && SCHEME_CHAR_RE.test(text.charAt(sep - 1))) {
       const span = text.slice(start, end);
-      const past = span.includes("@")
+      // Stopped inside the authority: the password may run past the stop.
+      const past = AUTHORITY_END_RE.test(span)
         ? -1
         : userinfoPastStop(text, start, end, cache);
       if (past === -1) {
