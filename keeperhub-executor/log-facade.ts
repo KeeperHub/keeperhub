@@ -60,11 +60,10 @@ function isStructuredLine(line: string): boolean {
   ) {
     return false;
   }
+  // The prefix and "}" checks mean a line that parses is a plain object.
   try {
-    const parsed: unknown = JSON.parse(line);
-    return (
-      typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-    );
+    JSON.parse(line);
+    return true;
   } catch {
     return false;
   }
