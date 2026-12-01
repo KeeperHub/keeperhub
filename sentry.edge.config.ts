@@ -32,5 +32,10 @@ if (SENTRY_DSN) {
       scrubSentryEvent(event);
       return event;
     },
+    // Transactions carry request headers and RPC span URLs too (sendDefaultPii).
+    beforeSendTransaction(event) {
+      scrubSentryEvent(event);
+      return event;
+    },
   });
 }

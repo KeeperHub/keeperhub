@@ -602,7 +602,7 @@ function scrubInPlace(value: object, depth: number, walk: Walk): void {
  * throwing getter or trap, a frozen object), so a caller can fall back to
  * scrubbing text.
  */
-function scrubStringsInPlace(
+export function scrubStringsInPlace(
   value: unknown,
   scrub: (text: string) => string
 ): boolean {

@@ -3,6 +3,7 @@
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 
 import { captureRouterTransitionStart, init } from "@sentry/nextjs";
+import { scrubSentryEvent } from "@/lib/rpc/scrub-rpc-urls";
 import {
   hasNoInAppFrames,
   isBrowserExtensionError,
@@ -51,6 +52,13 @@ if (SENTRY_DSN) {
       if (isMonacoCancellation(event)) {
         return null;
       }
+      // Page URLs and navigation breadcrumbs can carry ?token= / ?code=.
+      scrubSentryEvent(event);
+      return event;
+    },
+
+    beforeSendTransaction(event) {
+      scrubSentryEvent(event);
       return event;
     },
   });
