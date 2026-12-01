@@ -2,7 +2,8 @@
  * Strip secrets out of any URL substrings inside an arbitrary string.
  *
  * Defense-in-depth pipeline:
- *   1. Drop query strings on any http(s)/ws(s) URL.
+ *   0. Mask userinfo (`user:password@`) after any `scheme://`.
+ *   1. Drop query strings and fragments on any http(s)/ws(s) URL.
  *   2. Mask path segments that look like API keys for known providers
  *      (Alchemy /v2/<key>, Infura /v3/<key>, QuickNode .quiknode.pro/<key>,
  *      Ankr rpc.ankr.com/<chain>/<key>).
@@ -26,6 +27,117 @@
  */
 
 const URL_RE = /\bhttps?:\/\/[^\s)'"<>]+|wss?:\/\/[^\s)'"<>]+/gi;
+// Userinfo after any "scheme://", masked up to the URL token's last "@";
+// unclear cases mask the whole token (host lost). One linear pass.
+const USERINFO_MAX = 4096;
+const USERINFO_STOP_RE = /[\s"'<>]/;
+const WHITESPACE_RE = /\s/;
+const SCHEME_CHAR_RE = /[a-z0-9+.-]/i;
+const QUERY_MARK_RE = /[?#]/;
+
+function maskedSpan(span: string, truncated: boolean): string {
+  const at = span.lastIndexOf("@");
+  if (at === -1) {
+    // Cut off with a ":" in it: likely a long password, so fail closed.
+    return truncated && span.includes(":") ? "[REDACTED]" : span;
+  }
+  // A "?" or "#" before that "@" (an email in a query, a "#" in a password):
+  // the userinfo end is unclear, so mask it all.
+  const mark = span.search(QUERY_MARK_RE);
+  if (mark !== -1 && mark < at) {
+    return "[REDACTED]";
+  }
+  return `[REDACTED]${span.slice(at)}`;
+}
+
+// Index of the first stop character (or "://") from `from`, before `limit`.
+function tokenEnd(text: string, from: number, limit = text.length): number {
+  let end = from;
+  while (
+    end < limit &&
+    !USERINFO_STOP_RE.test(text.charAt(end)) &&
+    !text.startsWith("://", end)
+  ) {
+    end += 1;
+  }
+  return end;
+}
+
+// Forward-only lookups, cached so the whole pass stays linear.
+type Lookahead = { at: number; space: number };
+
+function nextAt(text: string, from: number, cache: Lookahead): number {
+  if (cache.at !== -1 && cache.at < from) {
+    cache.at = text.indexOf("@", from);
+  }
+  return cache.at;
+}
+
+function nextSpace(text: string, from: number, cache: Lookahead): number {
+  if (cache.space < from) {
+    let i = from;
+    while (i < text.length && !WHITESPACE_RE.test(text.charAt(i))) {
+      i += 1;
+    }
+    cache.space = i;
+  }
+  return cache.space;
+}
+
+// A ":" span stopped by a quote, "<", ">" or "://" with an "@" before the
+// next space: the password holds that character. Returns that "@", or -1.
+function userinfoPastStop(
+  text: string,
+  start: number,
+  end: number,
+  cache: Lookahead
+): number {
+  const stoppedEarly =
+    end < text.length && !WHITESPACE_RE.test(text.charAt(end));
+  if (!(stoppedEarly && text.slice(start, end).includes(":"))) {
+    return -1;
+  }
+  const at = nextAt(text, end, cache);
+  const space = nextSpace(text, end, cache);
+  if (at === -1 || at >= space || at >= start + USERINFO_MAX) {
+    return -1;
+  }
+  return text.lastIndexOf("@", Math.min(space, start + USERINFO_MAX) - 1);
+}
+
+function maskUserinfo(text: string): string {
+  let out = "";
+  let copied = 0;
+  const cache: Lookahead = { at: text.indexOf("@"), space: -1 };
+  let sep = text.indexOf("://");
+  while (sep !== -1) {
+    const start = sep + 3;
+    const limit = Math.min(text.length, start + USERINFO_MAX);
+    let end = tokenEnd(text, start, limit);
+    if (sep > 0 && SCHEME_CHAR_RE.test(text.charAt(sep - 1))) {
+      const span = text.slice(start, end);
+      const past = span.includes("@")
+        ? -1
+        : userinfoPastStop(text, start, end, cache);
+      if (past === -1) {
+        const truncated = end === limit && limit < text.length;
+        const masked = maskedSpan(span, truncated);
+        if (masked !== span) {
+          out += `${text.slice(copied, start)}${masked}`;
+          // A span masked whole past the cap also hides the rest of its token.
+          end = masked === "[REDACTED]" ? tokenEnd(text, end) : end;
+          copied = end;
+        }
+      } else {
+        out += `${text.slice(copied, start)}[REDACTED]`;
+        copied = past;
+        end = past;
+      }
+    }
+    sep = text.indexOf("://", Math.max(end, start));
+  }
+  return out + text.slice(copied);
+}
 
 // Patterns whose match ends at the secret segment. Each is applied to the
 // query-stripped URL; the trailing secret is masked while the provider-
@@ -49,8 +161,12 @@ const PROVIDER_KEY_PATTERNS: readonly RegExp[] = [
   /\/[A-Za-z0-9_-]{32,}(?=\/|$)/g,
 ];
 
+// A query or a fragment ("#access_token=...") can carry a secret: both are
+// masked from the first "?" or "#".
+const QUERY_OR_FRAGMENT_RE = /[?#]/;
+
 function maskUrl(url: string): string {
-  const queryIdx = url.indexOf("?");
+  const queryIdx = url.search(QUERY_OR_FRAGMENT_RE);
   const base = queryIdx === -1 ? url : url.slice(0, queryIdx);
 
   let masked = base;
@@ -63,14 +179,14 @@ function maskUrl(url: string): string {
     });
   }
 
-  return queryIdx === -1 ? masked : `${masked}?[REDACTED-QUERY]`;
+  return queryIdx === -1 ? masked : `${masked}${url[queryIdx]}[REDACTED-QUERY]`;
 }
 
 export function scrubRpcUrls(text: string): string {
   if (!text) {
     return text;
   }
-  return text.replace(URL_RE, maskUrl);
+  return maskUserinfo(text).replace(URL_RE, maskUrl);
 }
 
 /**
@@ -135,7 +251,7 @@ export function redactAllUrls(text: string): string {
   if (!text) {
     return text;
   }
-  return text.replace(URL_RE, URL_PLACEHOLDER);
+  return maskUserinfo(text).replace(URL_RE, URL_PLACEHOLDER);
 }
 
 /**
@@ -149,8 +265,8 @@ export function redactSecretUrls(text: string): string {
   if (!text) {
     return text;
   }
-  return text.replace(URL_RE, (url) => {
-    if (url.includes("?") || url.includes("[REDACTED]")) {
+  return maskUserinfo(text).replace(URL_RE, (url) => {
+    if (url.includes("?") || url.includes("#") || url.includes("[REDACTED]")) {
       return URL_PLACEHOLDER;
     }
     if (KNOWN_PROVIDER_HOSTS.test(url)) {
