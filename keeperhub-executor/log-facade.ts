@@ -49,12 +49,30 @@ function describe(arg: unknown): string {
   }
 }
 
+// A line from lib/log/core or the console metrics collector. JSON.stringify
+// never emits a raw line break, so one with a break is wrapped: no forged lines.
+function isStructuredLine(line: string): boolean {
+  return (
+    (line.startsWith('{"level":') || line.startsWith('{"timestamp":')) &&
+    line.endsWith("}") &&
+    !line.includes("\n") &&
+    !line.includes("\r")
+  );
+}
+
 function emit(
   level: LogLevel,
   write: (line: string) => void,
   args: unknown[],
 ): void {
   if (LEVELS[level] < threshold()) {
+    return;
+  }
+  // lib/log/core binds this facade when it loads after it: its lines are
+  // already structured, so pass them through, not nested.
+  const [first] = args;
+  if (args.length === 1 && typeof first === "string" && isStructuredLine(first)) {
+    write(first);
     return;
   }
   const payload: Record<string, unknown> = {
