@@ -34,22 +34,27 @@ const NINE_DIGITS_WF = `${PREFIX}wf_nine_digits`;
 
 /** What a run's output may hold where KeeperHub writes a refusal count. */
 const BAD_VALUES: unknown[] = [
+  // Strings, even of digits: the writer stores a JSON number.
   "",
   "x",
-  1.5,
-  -2,
-  { a: 1 },
   "1.5",
-  // A string count is not one the writer stores; the old raw ::int cast read these two.
   " 21000 ",
   "7",
   "0x5208",
   "1e3",
   "1_000",
-  // Past the 9-digit cap: the int cast would overflow on most of these.
+  "1".repeat(79),
+  // JSON numbers that are not a whole count of 1 to 9 digits.
+  0,
+  1.5,
+  -2,
   9_999_999_999,
   1e20,
-  "1".repeat(79),
+  // Other JSON.
+  null,
+  true,
+  [],
+  { a: 1 },
 ];
 
 type Kind = "success" | "failed" | "skipped" | "billing";

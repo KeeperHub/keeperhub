@@ -47,8 +47,7 @@ const SPANS_ACCEPTED_SQL = acceptedRunBetween(
 
 /** output.refusals as an int when it is a whole JSON number of at most 9 digits, else NULL: a run's output can hold anything. */
 const STORED_REFUSALS_SQL = sql`CASE WHEN jsonb_typeof(${workflowExecutions.output}->'refusals') = 'number'
-  AND ${workflowExecutions.output}->>'refusals' ~ '^[0-9]{1,9}$'
-  THEN (${workflowExecutions.output}->>'refusals')::int END`;
+  THEN substring(${workflowExecutions.output}->>'refusals' from '^[0-9]{1,9}$')::int END`;
 
 /** Refusals a row stands for: one if an accepted run split it (only the later one counts); old rows hold one. */
 const REFUSALS_SQL = sql<number>`CASE WHEN ${SPANS_ACCEPTED_SQL} THEN 1
