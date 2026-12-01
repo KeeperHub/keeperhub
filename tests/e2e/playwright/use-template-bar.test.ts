@@ -423,6 +423,45 @@ test.describe("Use template bar, signed in", () => {
   // However little canvas the flyout and the right panel leave, "Preview"
   // shows once from 768px: in the card, or in the header beside the card's
   // button or beside the header's.
+  test("side panel: closed at 768 by default, kept per layout, focus follows its buttons", async ({
+    page,
+  }) => {
+    await page.context().clearCookies({
+      name: /^sidebar-(width|collapsed|collapsed-tablet)$/,
+    });
+    await visit(page, 768, HEIGHT, ownTriggerId);
+    const panel = page.locator("#editor-side-panel");
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "closed", {
+      timeout: 15_000,
+    });
+    // Off screen and out of the tab order.
+    await expect(panel).toHaveAttribute("inert", "");
+
+    await page.getByRole("button", { name: "Open side panel" }).click();
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "open");
+    await expect(panel).not.toHaveAttribute("inert");
+    await expect(
+      page.getByRole("button", { name: "Close side panel" })
+    ).toBeFocused();
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "open", {
+      timeout: 15_000,
+    });
+    await page.getByRole("button", { name: "Close side panel" }).click();
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "closed");
+    await expect(
+      page.getByRole("button", { name: "Open side panel" })
+    ).toBeFocused();
+
+    // The 768 choice is not the desktop's: 1280 starts open.
+    await page.setViewportSize({ width: 1280, height: HEIGHT });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "open", {
+      timeout: 15_000,
+    });
+  });
+
   test("from 768px: the read-only badge is always on screen", async ({
     page,
   }) => {
@@ -573,45 +612,6 @@ test.describe("Use template bar, signed in", () => {
     await page.setViewportSize({ width: 1024, height: HEIGHT });
     await expect(templateButton(page)).toBeVisible();
     await expect(templateButton(page)).not.toBeFocused();
-  });
-
-  test("side panel: closed at 768 by default, kept per layout, focus follows its buttons", async ({
-    page,
-  }) => {
-    await page.context().clearCookies({
-      name: /^sidebar-(width|collapsed|collapsed-tablet)$/,
-    });
-    await visit(page, 768, HEIGHT, ownTriggerId);
-    const panel = page.locator("#editor-side-panel");
-    await expect(panel).toHaveAttribute("data-editor-side-panel", "closed", {
-      timeout: 15_000,
-    });
-    // Off screen and out of the tab order.
-    await expect(panel).toHaveAttribute("inert", "");
-
-    await page.getByRole("button", { name: "Open side panel" }).click();
-    await expect(panel).toHaveAttribute("data-editor-side-panel", "open");
-    await expect(panel).not.toHaveAttribute("inert");
-    await expect(
-      page.getByRole("button", { name: "Close side panel" })
-    ).toBeFocused();
-
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(panel).toHaveAttribute("data-editor-side-panel", "open", {
-      timeout: 15_000,
-    });
-    await page.getByRole("button", { name: "Close side panel" }).click();
-    await expect(panel).toHaveAttribute("data-editor-side-panel", "closed");
-    await expect(
-      page.getByRole("button", { name: "Open side panel" })
-    ).toBeFocused();
-
-    // The 768 choice is not the desktop's: 1280 starts open.
-    await page.setViewportSize({ width: 1280, height: HEIGHT });
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(panel).toHaveAttribute("data-editor-side-panel", "open", {
-      timeout: 15_000,
-    });
   });
 
   test("not shown on your own workflow", async ({ page }) => {
