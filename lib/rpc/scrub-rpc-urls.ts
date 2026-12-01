@@ -92,7 +92,10 @@ function maskRpcUrls(text: string): string {
 type ScrubbableSentryEvent = {
   message?: string;
   logentry?: { message?: string };
-  exception?: { values?: { value?: string }[] };
+  exception?: {
+    values?: { value?: string; stacktrace?: { frames?: unknown } }[];
+  };
+  threads?: { values?: { stacktrace?: { frames?: unknown } }[] };
   breadcrumbs?: { message?: string; data?: Record<string, unknown> }[];
   extra?: unknown;
   contexts?: unknown;
@@ -107,28 +110,96 @@ type ScrubbableSentryEvent = {
   spans?: { description?: string; data?: Record<string, unknown> }[];
 };
 
-// Credential names: any of these words anywhere in a name, in any case.
-// Broad on purpose ("author", "keyword" are redacted too): it fails safe.
-const CREDENTIAL_WORDS =
-  "token|code|privkey|key|secret|signature|password|passwd|passphrase|pwd|auth|credential|session|jwt|bearer|csrf|payment|verifier|mnemonic|seed|entropy|private|cookie|hmac";
-const CREDENTIAL_WORD_RE = new RegExp(CREDENTIAL_WORDS, "gi");
-// Short words count only as a whole name part ("sid", not "side"; "otp",
-// not "footprint").
-const CREDENTIAL_PARTS = new Set([
-  "sid",
-  "pk",
-  "sig",
+// Credential words, matched only as a whole name part: names split at
+// camelCase, "_", "-", ".", spaces and brackets; a plural "s" or digits after
+// it are ignored. One set for Sentry and lib/utils/redact.ts.
+const CREDENTIAL_WORDS = new Set([
+  "token",
+  "key",
+  "apikey",
+  "secret",
+  "password",
+  "passwd",
+  "passphrase",
+  "pwd",
   "pass",
   "phrase",
-  "priv",
+  "auth",
+  "authorization",
+  "credential",
+  "session",
+  "sid",
+  "sessid",
+  "jwt",
+  "bearer",
   "otp",
   "totp",
   "hotp",
+  "csrf",
+  "xsrf",
+  "payment",
+  "verifier",
+  "mnemonic",
+  "seed",
+  "entropy",
+  "private",
+  "priv",
+  "privkey",
+  "pk",
+  "sig",
+  "signature",
+  "cookie",
+  "hmac",
+  "code",
+  "cvv",
+  "ssn",
+]);
+// One-part names that join words ("accesstoken", "x-csrftoken", "apikey").
+const COMPOUND_SUFFIXES: readonly [string, string][] = [
+  ["token", "token"],
+  ["secret", "secret"],
+  ["password", "password"],
+  ["passwd", "passwd"],
+  ["passphrase", "passphrase"],
+  ["signature", "signature"],
+  ["cookie", "cookie"],
+  ["mnemonic", "mnemonic"],
+  ["apikey", "apikey"],
+  ["privkey", "privkey"],
+  ["privatekey", "privkey"],
+  ["authkey", "auth"],
+  ["secretkey", "secret"],
+  ["accesskey", "key"],
+  ["signingkey", "key"],
+  ["sessionkey", "session"],
+  ["sessionid", "session"],
+  ["authcode", "auth"],
+];
+const COMPOUND_PREFIXES = [
+  "password",
+  "passwd",
+  "secret",
+  "privkey",
+  "privatekey",
+  "apikey",
+  "mnemonic",
+];
+// Personal data and connection strings, by whole name (lowercase, no "_"/"-").
+const PERSONAL_NAMES = new Set([
+  "databaseurl",
+  "connectionstring",
+  "fromemail",
+  "creditcard",
+  "cardnumber",
+  "phonenumber",
+  "socialsecurity",
 ]);
 // Headers add single sign-on words.
-const SIGN_ON_RE = /xsrf|sso|saml|identity/i;
-const NAME_PART_SPLIT_RE = /(?<=[a-z0-9])(?=[A-Z])|[\s_.[\]-]+/;
+const SIGN_ON_WORDS = new Set(["sso", "saml", "identity", "xsrf"]);
+const NAME_PART_SPLIT_RE =
+  /(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|[\s_[\]-]+/;
 const NAME_JOINERS_RE = /[_-]/g;
+const TRAILING_DIGITS_RE = /\d+$/;
 // Names kept readable although they hold a credential word, normalized
 // (lowercase, no "_" or "-").
 const KEPT_NAMES = new Set([
@@ -245,6 +316,36 @@ const SMALL_INT_RE = /^(?:\d|[1-9]\d|1\d\d|2[0-4]\d|25[0-5])$/;
 const SYMBOL_RE = /^[A-Za-z0-9.$_-]{1,16}$/;
 // An EVM opcode name under "opcode" (REVERT, PUSH1).
 const OPCODE_RE = /^[A-Z]{1,14}\d{0,2}$/;
+// Name endings that label a value (apiKeyId, set_cookie_count, credential_type,
+// paymentStatus): the value is kept unless it looks like a key.
+const LABEL_PARTS = new Set(["id", "ids", "count", "type", "status"]);
+// What a "token"-only name describes besides the token (currentATokenBalance).
+const TOKEN_DETAIL_PARTS = new Set([
+  "balance",
+  "balances",
+  "amount",
+  "amounts",
+  "address",
+  "addresses",
+  "supply",
+  "price",
+  "standard",
+  "uri",
+  "in",
+  "out",
+  "list",
+  "info",
+]);
+// A code that is a word ("expired", "invalid_api_key", "NO_WALLET") or a
+// short number ("1020"); an OTP or an OAuth code is neither. Not in a query.
+const WORD_CODE_RE =
+  /^(?:[a-z]{1,32}(?:_[a-z]{1,32}){0,7}|[A-Z]{1,32}(?:_[A-Z]{1,32}){1,7}|\d{1,4})$/;
+// Weak names whose object value is checked key by key ("payment: {...}").
+const CONTAINER_WORDS = new Set(["payment", "session", "auth", "code"]);
+// An id value (nanoid, UUID, cuid): lowercase, 16+ characters, not hex 0x.
+const ID_VALUE_RE = /^(?!0x)[a-z0-9][a-z0-9_-]{15,63}$/;
+const HEX_KEY_RE = /^0x[0-9a-fA-F]{64}$/;
+const WHITESPACE_IN_RE = /\s/;
 
 // Split a type list at top-level commas.
 function topLevelParts(list: string): string[] | null {
@@ -326,17 +427,38 @@ function normalizedName(name: string): string {
   return name.toLowerCase().replace(NAME_JOINERS_RE, "");
 }
 
-// Every credential word in a name: substring words and whole short parts.
-function credentialWords(
-  name: string,
-  parts: string[] = name.split(NAME_PART_SPLIT_RE)
-): string[] {
-  const words = (name.match(CREDENTIAL_WORD_RE) ?? []).map((word) =>
-    word.toLowerCase()
-  );
-  for (const part of parts) {
-    if (CREDENTIAL_PARTS.has(part.toLowerCase())) {
-      words.push(part.toLowerCase());
+// The credential word a name part is, if any ("accessTokens" -> token).
+function partWord(part: string): string | undefined {
+  const base = part.toLowerCase().replace(TRAILING_DIGITS_RE, "");
+  if (CREDENTIAL_WORDS.has(base)) {
+    return base;
+  }
+  if (base.endsWith("s") && CREDENTIAL_WORDS.has(base.slice(0, -1))) {
+    return base.slice(0, -1);
+  }
+  for (const [suffix, word] of COMPOUND_SUFFIXES) {
+    if (base.endsWith(suffix) || base.endsWith(`${suffix}s`)) {
+      return word;
+    }
+  }
+  const prefix = COMPOUND_PREFIXES.find((head) => base.startsWith(head));
+  return prefix === "privatekey" ? "privkey" : prefix;
+}
+
+// Every credential word in a name, each a whole part. In a dotted namespace
+// ("code.function") only strong words count.
+function credentialWords(name: string): string[] {
+  const words: string[] = [];
+  const segments = name.split(".");
+  for (const [i, segment] of segments.entries()) {
+    for (const part of segment.split(NAME_PART_SPLIT_RE)) {
+      const word = partWord(part);
+      if (
+        word !== undefined &&
+        (i === segments.length - 1 || STRONG_WORDS.has(word))
+      ) {
+        words.push(word);
+      }
     }
   }
   return words;
@@ -345,6 +467,7 @@ function credentialWords(
 // Strong words: any unquoted value after them is redacted. Values after the
 // other (weak) words are redacted only when they look like a secret.
 const STRONG_WORDS = new Set([
+  "apikey",
   "password",
   "passwd",
   "passphrase",
@@ -370,6 +493,11 @@ type NameInfo = {
   line: boolean;
   signature: boolean;
   tokenOnly: boolean;
+  label: boolean;
+  tokenDetail: boolean;
+  container: boolean;
+  codeOnly: boolean;
+  authorization: boolean;
   normalized: string;
 };
 
@@ -389,20 +517,37 @@ function nameInfo(name: string): NameInfo {
 }
 
 function newNameInfo(name: string): NameInfo {
-  const normalized = normalizedName(name);
-  const parts = name.split(NAME_PART_SPLIT_RE);
-  const words = credentialWords(name, parts);
+  const segment = name.slice(name.lastIndexOf(".") + 1);
+  const normalized = normalizedName(segment);
+  const parts = segment.split(NAME_PART_SPLIT_RE).filter(Boolean);
+  const lastPart = (parts.at(-1) ?? "")
+    .toLowerCase()
+    .replace(TRAILING_DIGITS_RE, "");
+  const words = credentialWords(name);
+  const personal = PERSONAL_NAMES.has(normalized);
   const credential =
-    !KEPT_NAMES.has(normalized) && (words.length > 0 || isSensitiveKey(name));
+    !KEPT_NAMES.has(normalized) && (words.length > 0 || personal);
+  const tokenOnly = words.every((word) => word === "token");
   const info = {
     credential,
     strong:
       credential &&
-      (normalized.includes("apikey") ||
-        words.some((word) => STRONG_WORDS.has(word))),
+      (personal ||
+        normalizedName(name).includes("apikey") ||
+        words.some((w) => STRONG_WORDS.has(w))),
+    container:
+      words.length > 0 && words.every((word) => CONTAINER_WORDS.has(word)),
     line: credential && words.some((word) => LINE_WORDS.has(word)),
     signature: credential && isSignatureName(words, parts),
-    tokenOnly: words.every((word) => word === "token"),
+    tokenOnly,
+    label: parts.length > 1 && LABEL_PARTS.has(lastPart),
+    tokenDetail:
+      words.length > 0 &&
+      tokenOnly &&
+      parts.length > 1 &&
+      TOKEN_DETAIL_PARTS.has(lastPart),
+    codeOnly: words.length > 0 && words.every((word) => word === "code"),
+    authorization: normalized.endsWith("authorization"),
     normalized,
   };
   if (NAME_CACHE.size >= NAME_CACHE_MAX) {
@@ -416,16 +561,43 @@ function isCredentialName(name: string): boolean {
   return nameInfo(name).credential;
 }
 
-// A credential-named value kept readable: an address under a "token"-only
-// name, a known code, a Solidity signature, or support detail.
-function isPublicValue(name: string, value: unknown): boolean {
+// A label's value is kept unless it looks like a key; id values (nanoid,
+// UUID) look random but are kept.
+function looksLikeKey(text: string): boolean {
+  SECRET_PREFIX_RE.lastIndex = 0;
+  return (
+    HEX_KEY_RE.test(text) ||
+    SECRET_PREFIX_RE.test(text) ||
+    (isSecretShaped(text, 0, text.length) && !ID_VALUE_RE.test(text))
+  );
+}
+
+// A credential-named value kept readable: a boolean, null or literal; a
+// label's value; an address under a "token"-only name; a known or word-like
+// code; a Solidity signature; or support detail. 0x + 64 hex never is.
+function isPublicValue(name: string, value: unknown, inQuery = false): boolean {
+  if (value === null || typeof value === "boolean") {
+    return true;
+  }
   if (typeof value !== "string" && typeof value !== "number") {
     return false;
   }
   const text = String(value);
+  if (LITERALS.has(text)) {
+    return true;
+  }
+  if (HEX_KEY_RE.test(text)) {
+    return false;
+  }
   const info = nameInfo(name);
   if (ADDRESS_RE.test(text)) {
-    return info.tokenOnly;
+    return info.tokenOnly || info.label;
+  }
+  if (info.tokenDetail) {
+    return true;
+  }
+  if (info.label) {
+    return !looksLikeKey(text);
   }
   if (info.signature && isSoliditySignature(text)) {
     return true;
@@ -436,19 +608,35 @@ function isPublicValue(name: string, value: unknown): boolean {
   if (info.normalized === "opcode") {
     return OPCODE_RE.test(text);
   }
-  return (
+  if (
     CODE_NAMES.has(info.normalized) &&
     (ETHERS_CODES.has(text) ||
       NUMERIC_CODE_RE.test(text) ||
       NODE_ERRNO_CODES.has(text) ||
       NODE_CODE_RE.test(text))
+  ) {
+    return true;
+  }
+  // Source code has spaces; an OTP or an OAuth code never does.
+  return (
+    info.codeOnly &&
+    !inQuery &&
+    (WORD_CODE_RE.test(text) || WHITESPACE_IN_RE.test(text))
   );
 }
 
 // With sendDefaultPii the SDK attaches every request header (error and
 // transaction events): API keys, cookies, payment credentials.
 function isCredentialHeader(name: string): boolean {
-  return credentialWords(name).length > 0 || SIGN_ON_RE.test(name);
+  if (KEPT_NAMES.has(normalizedName(name))) {
+    return false;
+  }
+  return (
+    credentialWords(name).length > 0 ||
+    name
+      .split(NAME_PART_SPLIT_RE)
+      .some((part) => SIGN_ON_WORDS.has(part.toLowerCase()))
+  );
 }
 
 function dropCredentialHeaders(event: ScrubbableSentryEvent): void {
@@ -591,7 +779,7 @@ function redactPair(pair: string): string {
   const value = pair.slice(eq + 1);
   const plainName = decodedName(name);
   if (isCredentialName(plainName)) {
-    return isPublicValue(plainName, valueCore(value))
+    return isPublicValue(plainName, valueCore(value), true)
       ? pair
       : `${name}=${redactValue(value)}`;
   }
@@ -639,32 +827,25 @@ function redactQuery(query: unknown): unknown {
     return query.map((pair) =>
       Array.isArray(pair) &&
       isCredentialName(String(pair[0])) &&
-      !isPublicValue(String(pair[0]), pair[1])
+      !isPublicValue(String(pair[0]), pair[1], true)
         ? [pair[0], REDACTED]
         : pair
     );
   }
   if (typeof query === "object" && query !== null) {
-    redactFields(query as Record<string, unknown>, 0);
+    redactFields(query as Record<string, unknown>, 0, true);
   }
   return query;
 }
 
 const MAX_FIELD_DEPTH = 32;
 
-// A field id that correlates events (apiKeyId, session_id), not a secret. In
-// text a "?sessionId=" stays redacted: an SSE session id is a capability.
-function isIdField(name: string): boolean {
-  const parts = name.split(NAME_PART_SPLIT_RE);
-  return parts.length > 1 && parts.at(-1)?.toLowerCase() === "id";
-}
-
 // Each object walked once per depth (again if met nearer), 32 levels at most;
 // shared and circular objects stay cheap.
 function redactFields(
   fields: Record<string, unknown>,
   depth: number,
-  keepIds = false,
+  inQuery = false,
   seen: WeakMap<object, number> = new WeakMap()
 ): void {
   const seenAt = seen.get(fields);
@@ -673,12 +854,12 @@ function redactFields(
   }
   seen.set(fields, depth);
   for (const [name, value] of Object.entries(fields)) {
-    if (isCredentialName(name) && !(keepIds && isIdField(name))) {
-      if (!isPublicValue(name, value)) {
+    if (isCredentialName(name)) {
+      if (!isPublicValue(name, value, inQuery)) {
         fields[name] = REDACTED;
       }
     } else if (typeof value === "object" && value !== null) {
-      redactFields(value as Record<string, unknown>, depth + 1, keepIds, seen);
+      redactFields(value as Record<string, unknown>, depth + 1, inQuery, seen);
     }
   }
 }
@@ -1067,6 +1248,37 @@ function plainEnd(
   return escaped ? runEnd - 1 : runEnd;
 }
 
+// The Authorization value redactAuthCredentials already masked.
+function isAuthRedacted(text: string, pair: PairMatch): boolean {
+  if (pair.kind === "quoted") {
+    return pair.value.includes(REDACTED);
+  }
+  if (pair.kind === "bracket") {
+    // "Bearer [REDACTED]" reads as a typed dump: "Bearer" then a bracket.
+    return text.startsWith(REDACTED, pair.bracketAt);
+  }
+  const after = pair.valueStart + pair.value.length;
+  return (
+    text.startsWith(REDACTED, pair.valueStart) ||
+    (pair.kind === "plain" && text.startsWith(` ${REDACTED}`, after))
+  );
+}
+
+const OBJECT_START_RE = /\s*\{/y;
+
+// A "{" or a "[" of objects under a payment, session, auth or code name;
+// others ("signingKey: SigningKey {...}", "tokens: [...]") go whole.
+function opensObjects(text: string, pair: PairMatch): boolean {
+  if (!nameInfo(pair.name).container) {
+    return false;
+  }
+  if (text.charAt(pair.bracketAt) === "{") {
+    return true;
+  }
+  OBJECT_START_RE.lastIndex = pair.bracketAt + 1;
+  return OBJECT_START_RE.test(text);
+}
+
 // Five quote types, so five levels cover unescaped nesting; the cap bounds
 // the rest.
 const MAX_QUOTE_DEPTH = 5;
@@ -1089,6 +1301,19 @@ function redactPairs(
     const pair = read(match, index);
     const info = nameInfo(pair.name);
     let end = pair.valueEnd;
+    if (info.authorization && isAuthRedacted(text, pair)) {
+      // Left to redactAuthCredentials, which keeps the scheme.
+      continue;
+    }
+    if (
+      pair.kind === "bracket" &&
+      info.credential &&
+      opensObjects(text, pair)
+    ) {
+      // An object under a weak name ("payment: {...}"): check its own keys.
+      pattern.lastIndex = pair.bracketAt + 1;
+      continue;
+    }
     if (pair.kind === "plain") {
       const signature =
         info.signature && pair.value.includes("(")
@@ -1277,28 +1502,39 @@ function scrubEventText(event: ScrubbableSentryEvent): void {
   }
 }
 
-// Credential-named fields in extra and contexts ({ apiKey: ... }). The span
-// attributes in contexts.trace.data are left to scrubSpanUrls, as spans are.
+// Credential-named fields in extra and contexts objects ({ apiKey: ... }).
 function redactExtraFields(event: ScrubbableSentryEvent): void {
-  const seen = new WeakMap<object, number>();
-  const trace = (event.contexts as { trace?: { data?: unknown } } | undefined)
-    ?.trace;
-  if (typeof trace?.data === "object" && trace.data !== null) {
-    seen.set(trace.data, -1);
-  }
   for (const value of [event.extra, event.contexts]) {
     if (typeof value === "object" && value !== null) {
-      redactFields(value as Record<string, unknown>, 0, true, seen);
+      redactFields(value as Record<string, unknown>, 0);
     }
   }
 }
 
-// Stack frame source lines are bundle code, not runtime values.
+// Stack frame source lines are bundle code, not runtime values: skipped in
+// the frames of exceptions and threads only.
 const FRAME_SOURCE_KEYS = new Set([
   "context_line",
   "pre_context",
   "post_context",
 ]);
+
+function stackFrames(event: ScrubbableSentryEvent): WeakSet<object> {
+  const frames = new WeakSet<object>();
+  const holders = [
+    ...(event.exception?.values ?? []),
+    ...(event.threads?.values ?? []),
+  ];
+  for (const holder of holders) {
+    const list = holder?.stacktrace?.frames;
+    for (const frame of Array.isArray(list) ? list : []) {
+      if (typeof frame === "object" && frame !== null) {
+        frames.add(frame);
+      }
+    }
+  }
+  return frames;
+}
 
 // Each pass in its own guard: one throwing pass never skips the others, and
 // the event is never dropped.
@@ -1334,9 +1570,12 @@ export function scrubSentryEvent(event: ScrubbableSentryEvent): void {
   // Sweep every other string (each top-level key has its own walk budget);
   // sdkProcessingMetadata is never sent and can hold SDK internals.
   try {
+    const frames = stackFrames(event);
+    const skip = (owner: object, key: string): boolean =>
+      frames.has(owner) && FRAME_SOURCE_KEYS.has(key);
     for (const [key, value] of Object.entries(event)) {
       if (key !== "sdkProcessingMetadata") {
-        scrubStringsInPlace(value, scrubSentryText, FRAME_SOURCE_KEYS);
+        scrubStringsInPlace(value, scrubSentryText, skip);
       }
     }
   } catch {

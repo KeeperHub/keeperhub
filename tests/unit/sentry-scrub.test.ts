@@ -428,8 +428,6 @@ describe("credential names", () => {
     "id_token_hint",
     "token_hash",
     "sid",
-    "sessionId",
-    "session_id",
     "sessionid",
     "token2",
     "authToken2",
@@ -441,10 +439,8 @@ describe("credential names", () => {
     "Authorization",
     "PAYMENT-SIGNATURE",
     "a[token]",
-    // Accepted over-redaction of the broad rule.
+    // A mixed letters-and-digits value under a code name, an address-only rule.
     "statusCode",
-    "keyword",
-    "author",
     "sellToken",
   ];
   const kept = [
@@ -459,6 +455,13 @@ describe("credential names", () => {
     "txHash",
     "callbackUrl",
     "page",
+    // Credential words count only as whole name parts.
+    "keyword",
+    "author",
+    "opcode",
+    // A label name ending in Id keeps a value that is not key-shaped.
+    "sessionId",
+    "session_id",
   ];
 
   it.each(redacted)("redacts %s", (name) => {
@@ -533,8 +536,10 @@ describe("credential names", () => {
     expect(event.request.headers["user-agent"]).toBe("S");
   });
 
-  it("redacts sessionId in an SSE query", () => {
-    const event = { message: "GET /mcp/sse?sessionId=abc123 failed" };
+  it("redacts a key-shaped sessionId in an SSE query", () => {
+    const event = {
+      message: "GET /mcp/sse?sessionId=Zx9kQ2mP7vR4tL8wYc failed",
+    };
     scrubSentryEvent(event);
     expect(event.message).toBe("GET /mcp/sse?sessionId=[REDACTED] failed");
   });
@@ -686,13 +691,14 @@ describe("credential name parts and kept names", () => {
 
 describe("scrubSentryEvent on free-text credentials", () => {
   it.each([
-    ["Authorization: Bearer abc.def.ghi", "Authorization: [REDACTED]"],
-    ["authorization=Basic dXNlcjpwYXNz", "authorization=[REDACTED]"],
+    // The scheme is kept, as redactErrorSecrets keeps it.
+    ["Authorization: Bearer abc.def.ghi", "Authorization: Bearer [REDACTED]"],
+    ["authorization=Basic dXNlcjpwYXNz", "authorization=Basic [REDACTED]"],
     ["Authorization: Payment eyJ0eCI6IjB4NzYifQ", "Authorization: [REDACTED]"],
     ["authorization: Bearer: abc", "authorization: [REDACTED]"],
     [
       "Authorization: AWS4-HMAC-SHA256 Credential=AKID/20261130/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=abc123\nnext",
-      "Authorization: [REDACTED] [REDACTED]\nnext",
+      "Authorization: AWS4-HMAC-SHA256 [REDACTED]\nnext",
     ],
     [
       "sent bearer abcdef123456 to the node",
@@ -803,6 +809,111 @@ describe("extra and contexts names that are not credentials", () => {
   });
 });
 
+describe("one name classifier: labels, literals and word codes", () => {
+  const HEX_KEY = `0x${"ab".repeat(32)}`;
+
+  it("keeps labels, booleans, literals and word codes in extra and contexts", () => {
+    const fields = {
+      apiKeyId: "kh01hx9ab2cd3ef4gh5ij",
+      sessionId: "3f2a6c1e-9b7d-4e2a-8c1f-5d6e7f8a9b0c",
+      set_cookie_count: "0",
+      sessionCount: 3,
+      credential_type: "oauth",
+      paymentStatus: "settled",
+      has_auth: false,
+      has_get_set_cookie: "true",
+      token_value: null,
+      code: "expired",
+      errorCode: "invalid_api_key",
+      cfCode: 1020,
+      providerCode: "RATE_LIMIT_EXCEEDED",
+      currentATokenBalance: "1000000000000000000",
+    };
+    const event = { extra: { ...fields }, contexts: { run: { ...fields } } };
+    scrubSentryEvent(event);
+    expect(event.extra).toEqual(fields);
+    expect(event.contexts.run).toEqual(fields);
+  });
+
+  it("still redacts key-shaped labels and secret codes", () => {
+    const extra = {
+      privateKeyId: HEX_KEY,
+      apiKeyId: "sk_live_abcdef0123456789",
+      sessionId: "Zx9kQ2mP7vR4tL8wYc",
+      paymentId: "0xdeadbeef00",
+      code: "123456",
+      authCode: "expired",
+      otpCode: "abcdef",
+      statusCode: "Zx9kQ2",
+      token: "abc",
+      password: "",
+    };
+    scrubSentryEvent({ extra });
+    for (const value of Object.values(extra)) {
+      expect(value).toBe("[REDACTED]");
+    }
+  });
+
+  it("keeps a word code in a JSON body but not in a query", () => {
+    const event = { message: '?code=expired {"code":"expired"}' };
+    scrubSentryEvent(event);
+    expect(event.message).toBe('?code=[REDACTED] {"code":"expired"}');
+  });
+
+  it("keeps the idempotency-key header, redacts session headers", () => {
+    const headers = {
+      "idempotency-key": "idem-1",
+      "mcp-session-id": "S",
+      "x-api-key": "S",
+    };
+    scrubSentryEvent({ request: { headers } });
+    expect(headers).toEqual({
+      "idempotency-key": "idem-1",
+      "mcp-session-id": "[REDACTED]",
+      "x-api-key": "[REDACTED]",
+    });
+  });
+
+  it("checks the keys of a JSON object after a weak name one by one", () => {
+    for (const [input, expected] of [
+      [
+        'Unauthorized: {"error":"invalid_api_key","message":"Invalid API key provided"}',
+        'Unauthorized: {"error":"invalid_api_key","message":"Invalid API key provided"}',
+      ],
+      [
+        'x402 payment: {"error":"insufficient_funds","signature":"0xabc123def456"}',
+        'x402 payment: {"error":"insufficient_funds","signature":"[REDACTED]"}',
+      ],
+      ['session: {"expired":true}', 'session: {"expired":true}'],
+      ['session: {"token":"Zx9kQ2mP7vR4"}', 'session: {"token":"[REDACTED]"}'],
+      [
+        'payment: [{"amount":"1","secret":"S"}]',
+        'payment: [{"amount":"1","secret":"[REDACTED]"}]',
+      ],
+      ['tokens: ["ya29.abc", "ya29.def"]', "tokens: [REDACTED]"],
+      ['password: {"value":"hunter2"}', "password: [REDACTED]"],
+    ]) {
+      const event = { message: input };
+      scrubSentryEvent(event);
+      expect(event.message).toBe(expected);
+    }
+  });
+
+  it("writes Authorization the way redactErrorSecrets does", () => {
+    for (const text of [
+      "Authorization: Bearer abc.def.ghi",
+      "authorization=Basic dXNlcjpwYXNz",
+      "Authorization: AWS4-HMAC-SHA256 Credential=AKID/1, Signature=abc\nnext",
+      'Authorization: Digest username="bob", response="6629fae4"\nnext',
+      '{"authorization":"Bearer abc.def"}',
+    ]) {
+      const event = { message: text };
+      scrubSentryEvent(event);
+      expect(event.message).toBe(redactErrorSecrets(text));
+    }
+  });
+});
+
 describe("stack frame source lines", () => {
   it("leaves context_line, pre_context and post_context as they are", () => {
     const frame = {
@@ -819,6 +930,38 @@ describe("stack frame source lines", () => {
     };
     scrubSentryEvent(event);
     expect(frame).toEqual(before);
+  });
+
+  it("skips source lines only inside stack frames", () => {
+    const url = `https://eth-mainnet.g.alchemy.com/v2/${FAKE_KEY}`;
+    const threadFrame = { context_line: "const apiKey = getKey();" };
+    const event = {
+      extra: {
+        context_line: url,
+        nested: { context_line: url, pre_context: [url] },
+      },
+      threads: { values: [{ stacktrace: { frames: [threadFrame] } }] },
+    };
+    scrubSentryEvent(event);
+    expect(JSON.stringify(event.extra)).not.toContain(FAKE_KEY);
+    expect(threadFrame.context_line).toBe("const apiKey = getKey();");
+  });
+
+  it("keeps the host of node_modules @scope frame paths", () => {
+    const app =
+      "app:///_next/server/chunks/ssr/node_modules_@noble_curves_esm_abstract_weierstrass_1a2b3c.js";
+    const file = "file:///srv/app/node_modules/@scope/pkg/index.js";
+    const frames = [
+      { filename: app, abs_path: app },
+      { filename: file, abs_path: file },
+    ];
+    scrubSentryEvent({
+      exception: { values: [{ value: "boom", stacktrace: { frames } }] },
+    });
+    expect(frames).toEqual([
+      { filename: app, abs_path: app },
+      { filename: file, abs_path: file },
+    ]);
   });
 });
 
@@ -1263,8 +1406,6 @@ describe("support detail kept under credential words", () => {
     ["secretSymbol", '"Ab12Cd34"', '"[REDACTED]"'],
     ["secretDecimals", "255", "[REDACTED]"],
     ["tokens", "12345678", "[REDACTED]"],
-    ["opcode", '"REVERTSECRETXYZ123"', '"[REDACTED]"'],
-    ["opcode", '"revert"', '"[REDACTED]"'],
   ])("redacts %s: %s", (name, value, expected) => {
     const event = { message: `{"${name}":${value}}` };
     scrubSentryEvent(event);
@@ -1577,13 +1718,16 @@ describe("Sentry configs", () => {
     const url = `https://eth-mainnet.g.alchemy.com/v2/${FAKE_KEY}`;
     const data = {
       "http.response.status_code": 200,
-      "code.function": "POST",
+      "code.function": "handleRequest",
       "url.full": url,
+      apiKey: "zzz",
     };
     const event = { type: "transaction", contexts: { trace: { data } } };
     options.beforeSendTransaction(event);
     expect(data["http.response.status_code"]).toBe(200);
-    expect(data["code.function"]).toBe("POST");
+    expect(data["code.function"]).toBe("handleRequest");
+    // Trace data still gets the name check.
+    expect(data.apiKey).toBe("[REDACTED]");
     expect(JSON.stringify(event)).not.toContain(FAKE_KEY);
   });
 
