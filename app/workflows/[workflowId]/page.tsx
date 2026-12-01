@@ -45,6 +45,8 @@ import {
 import { refetchSidebar } from "@/lib/refetch-sidebar";
 import type { IntegrationType } from "@/lib/types/integration";
 import {
+  PANEL_WIDTH_PERCENT,
+  panelSeparatorValues,
   pxAsWindowPercent,
   readSidePanelCollapsed,
   rootTokenPx,
@@ -281,8 +283,10 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
   const [panelWidth, setPanelWidth] = useAtom(rightPanelWidthPctAtom);
   // From lg the dragged width, never narrower than the panel's floor.
   const desktopPanelWidth = `max(${panelWidth}%, var(--editor-panel-min-width))`;
-  // The floor as a share of the window, so the resize handle reports what renders.
+  // The floor as a whole share of the window, so the resize handle reports what
+  // renders and a window resize re-renders only when that share changes.
   const [panelFloorPercent, setPanelFloorPercent] = useState(0);
+  const separator = panelSeparatorValues(panelWidth, panelFloorPercent);
   useEffect(() => {
     const measure = (): void =>
       setPanelFloorPercent(
@@ -452,7 +456,12 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
         const newWidth =
           ((window.innerWidth - moveEvent.clientX) / window.innerWidth) * 100;
         // Clamp between 20% and 50%
-        setPanelWidth(Math.min(50, Math.max(20, newWidth)));
+        setPanelWidth(
+          Math.min(
+            PANEL_WIDTH_PERCENT.max,
+            Math.max(PANEL_WIDTH_PERCENT.min, newWidth)
+          )
+        );
       };
 
       const handleMouseUp = () => {
@@ -1386,9 +1395,9 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
             // biome-ignore lint/a11y/useSemanticElements: custom resize handle
             <div
               aria-orientation="vertical"
-              aria-valuenow={Math.round(
-                Math.max(panelWidth, panelFloorPercent)
-              )}
+              aria-valuemax={separator.max}
+              aria-valuemin={separator.min}
+              aria-valuenow={separator.now}
               className="group absolute inset-y-0 left-0 z-10 w-3 cursor-col-resize"
               onMouseDown={handleResizeStart}
               role="separator"

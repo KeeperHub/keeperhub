@@ -45,7 +45,23 @@ export function rootTokenPx(name: string): number {
   return Number.parseFloat(value) || 0;
 }
 
-/** A width in px as a share of the window, in %; 0 before the window is known. */
+/** A width in px as a whole share of the window, in %; 0 before the window is known. Whole, so a window resize sets new state only when it changes. */
 export function pxAsWindowPercent(px: number, windowWidth: number): number {
-  return windowWidth > 0 ? (px / windowWidth) * 100 : 0;
+  return windowWidth > 0 ? Math.round((px / windowWidth) * 100) : 0;
+}
+
+/** The bounds the panel's drag keeps its width in, as a share of the window. */
+export const PANEL_WIDTH_PERCENT = { min: 20, max: 50 } as const;
+
+/** The resize separator's aria values: the width that renders, and the range the drag allows above the floor. */
+export function panelSeparatorValues(
+  panelWidthPercent: number,
+  floorPercent: number
+): { now: number; min: number; max: number } {
+  const min = Math.ceil(Math.max(PANEL_WIDTH_PERCENT.min, floorPercent));
+  return {
+    now: Math.round(Math.max(panelWidthPercent, floorPercent)),
+    min,
+    max: Math.max(min, PANEL_WIDTH_PERCENT.max),
+  };
 }

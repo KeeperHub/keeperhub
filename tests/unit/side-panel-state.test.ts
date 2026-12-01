@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  panelSeparatorValues,
   panToClearSidePanel,
   pxAsWindowPercent,
   readSidePanelCollapsed,
@@ -80,12 +81,29 @@ describe("panning a step out from under the tablet panel", () => {
 });
 
 describe("pxAsWindowPercent", () => {
-  it("gives the 320px floor's share of the window", () => {
-    expect(pxAsWindowPercent(320, 1024)).toBe(31.25);
+  it("gives the 320px floor's share of the window, as a whole percentage", () => {
+    expect(pxAsWindowPercent(320, 1024)).toBe(31);
     expect(pxAsWindowPercent(320, 1280)).toBe(25);
+  });
+
+  it("stays the same across small window resizes, so the editor does not re-render each frame", () => {
+    const shares = new Set(
+      Array.from({ length: 20 }, (_, i) => pxAsWindowPercent(320, 1270 + i))
+    );
+    expect(shares).toEqual(new Set([25]));
   });
 
   it("is 0 before the window is measured", () => {
     expect(pxAsWindowPercent(320, 0)).toBe(0);
+  });
+});
+
+describe("panelSeparatorValues", () => {
+  it("reports the rendered width and the range the drag allows", () => {
+    // 1024px: a stored 25% renders at the 320px floor, 31% of the window.
+    expect(panelSeparatorValues(25, 31)).toEqual({ now: 31, min: 31, max: 50 });
+    // 1920px: the floor (17%) is below the drag's 20% minimum.
+    expect(panelSeparatorValues(25, 17)).toEqual({ now: 25, min: 20, max: 50 });
+    expect(panelSeparatorValues(40, 17)).toEqual({ now: 40, min: 20, max: 50 });
   });
 });
