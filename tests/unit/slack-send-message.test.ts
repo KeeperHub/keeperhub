@@ -15,10 +15,24 @@ const { safeFetch } = vi.hoisted(() => ({ safeFetch: vi.fn() }));
 vi.mock("@/lib/safe-fetch", () => ({ safeFetch }));
 
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { buildExampleConfig } from "@/plugins/registry";
+import slackPlugin from "@/plugins/slack/index";
 import {
   type SendSlackMessageInput,
   sendSlackMessageStep,
 } from "@/plugins/slack/steps/send-slack-message";
+
+describe("slack/send-message example config", () => {
+  it("leaves Thread TS empty so generated nodes post to the channel", () => {
+    const action = slackPlugin.actions.find((a) => a.slug === "send-message");
+    const example = buildExampleConfig(
+      "slack/send-message",
+      action?.configFields
+    );
+    expect(example.slackThreadTs).toBe("");
+    expect(example.slackReplyBroadcast).toBe("false");
+  });
+});
 
 function runStep(
   extra: Partial<SendSlackMessageInput> = {}

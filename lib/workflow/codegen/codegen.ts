@@ -591,23 +591,12 @@ export function generateWorkflowCode(
       ? `\`${escapeForOuterTemplate(convertedMessage).replace(/`/g, "\\`")}\``
       : `"${slackMessage}"`;
 
-    const lines = [
+    return [
       `${indent}const ${varName} = await ${stepInfo.functionName}({`,
       `${indent}  slackChannel: ${channelValue},`,
       `${indent}  slackMessage: ${messageValue},`,
+      `${indent}});`,
     ];
-    const threadTs = (
-      (config.slackThreadTs as string | undefined) ?? ""
-    ).trim();
-    if (threadTs) {
-      lines.push(`${indent}  slackThreadTs: ${formatTemplateValue(threadTs)},`);
-      const broadcast = config.slackReplyBroadcast;
-      if (broadcast === true || broadcast === "true") {
-        lines.push(`${indent}  slackReplyBroadcast: true,`);
-      }
-    }
-    lines.push(`${indent}});`);
-    return lines;
   }
 
   function formatTemplateValue(value: string): string {

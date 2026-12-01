@@ -51,6 +51,6 @@ To keep a frequent workflow from flooding a channel, post its messages into one 
 
 1. Read the thread key with State Get.
 2. When it does not exist yet, post a root message with Send Slack Message and store its `ts` output under that key with State Set.
-3. Post the run's message with **Thread TS** set to the stored value.
+3. Post the run's message with **Thread TS** set to the value State Get read.
 
-Every later run then replies in the same thread. The `ts` output of a reply is the reply's own timestamp, so keep using the stored root `ts` for later replies.
+On the first run State Get reads the key before it is written, so Thread TS is empty and that run's message goes to the channel next to the root message. Every later run replies in the thread. The `ts` output of a reply is the reply's own timestamp, so keep using the stored root `ts` for later replies.

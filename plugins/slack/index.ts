@@ -69,7 +69,7 @@ const slackPlugin: IntegrationPlugin = {
           label: "Thread TS",
           type: "template-input",
           placeholder: "Leave empty to post to the channel",
-          example: "1733097600.123456",
+          example: "",
           helpText:
             "Reply in the thread of this message. Use the ts output of the Send Slack Message step that started the thread.",
         },
