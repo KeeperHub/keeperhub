@@ -287,7 +287,7 @@ and the authoritative safe first-write sequence.
 | Tool | Description |
 |------|-------------|
 | `search_templates` | Search pre-built workflow templates. |
-| `deploy_template` | Clone a public template into the organization as a new workflow. A step that sent through a Safe your organization does not own has no sender in the clone and does not run until you pick one (your Default Sender, your EOA or one of your Safes); `stepsNeedingSender` in the result lists those steps. |
+| `deploy_template` | Clone a public template into the organization as a new workflow. A step that sent through a Safe that isn't in your organization's wallets has no sender in the clone and does not run until you pick one (your Default Sender, your EOA or one of your Safes); `stepsNeedingSender` in the result lists those steps. |
 | `get_template` | Deprecated. Use `get_workflow` instead. |
 
 ### Marketplace Listings
@@ -438,7 +438,7 @@ signers the transaction is sent from:
 | omitted, `""`, or `"default"` | Organization policy for that chain: the configured Safe with its active role, the configured Safe owner-signed when no role is active, or the organization EOA when no Safe is active there. All three values are the same branch. |
 | `"eoa"` | The Turnkey EOA directly, bypassing the organization's Safe policy. |
 | `"safe:<safeWalletId>"` | A specific Safe belonging to the organization, with its Sender toggle on. No MCP tool lists Safe ids: pick a Safe in the editor, or use `"default"`. |
-| `"needs-sender"` | None: set by a copy or import on a step whose Safe the organization does not own. The step does not run until you set one of the values above. A save keeps it only on a step that already holds it, and refuses it on any other step and on `web3/batch-write-contract`, which takes no Safe. |
+| `"needs-sender"` | None: set by a copy or import on a step whose Safe isn't in the organization's wallets. The step does not run until you set one of the values above. A save keeps it only on a step that already holds it, and refuses it on any other step and on `web3/batch-write-contract`, which takes no Safe. |
 
 Any other value is refused at save, and so is a template: the sender must be a
 fixed value. `web3/batch-write-contract`

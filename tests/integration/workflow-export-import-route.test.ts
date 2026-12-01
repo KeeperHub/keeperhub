@@ -321,7 +321,7 @@ describe("POST /api/workflows/import", () => {
     mockOwnedSafes.mockResolvedValue([]);
   });
 
-  it("leaves a step on a Safe this organization does not own with no sender", async () => {
+  it("leaves a step on a Safe not in this organization's wallets with no sender", async () => {
     const transferOn = (id: string, web3Connection: string) => ({
       id,
       type: "action",
@@ -464,7 +464,7 @@ describe("POST /api/workflows/import", () => {
     expect(mockIncrementCounter).toHaveBeenCalledWith("workflow.imports.total");
   });
 
-  it("marks a Safe the importer does not own and drops eoa, so no step falls back to another sender", async () => {
+  it("marks a Safe not in the importer's wallets and drops eoa, so no step falls back to another sender", async () => {
     const target = "0x6B175474E89094C44Da98b954EedeAC495271d0F";
     const writeNode = {
       id: "action-2",

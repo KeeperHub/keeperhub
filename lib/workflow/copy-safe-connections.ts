@@ -1,4 +1,4 @@
-// A copied step pinned to a Safe the copier's organization does not own
+// A copied step pinned to a Safe that isn't in the copier's organization's wallets
 // ("safe:<id>") is left with no sender, and the copy names it.
 import { SENDER_NOT_CHOSEN } from "@/lib/safe/sender-not-chosen";
 import { cutText } from "@/lib/utils/cut-text";
@@ -145,7 +145,8 @@ function nameList(steps: readonly StepNeedingSender[]): string {
 
 /**
  * The notice naming a copy's steps with no sender, or null; neutral on the
- * Safe's owner. An anonymous session, which has no picker, is told to sign in.
+ * Safe's owner. A signed-out visitor, who has no picker or organization of
+ * their own yet, is told to sign in.
  */
 export function stepsNeedingSenderNotice(
   steps: readonly StepNeedingSender[],
@@ -158,8 +159,8 @@ export function stepsNeedingSenderNotice(
   const count = one ? "1 step" : `${steps.length} steps`;
   const need = one ? "needs" : "need";
   const where = one ? "that step" : "each step";
-  const next = options.anonymous
-    ? `Sign in to pick a sender for ${where} before running.`
-    : `Pick one under Web3 Connection in ${where} before running.`;
-  return `${count} used a Safe your organization does not own and ${need} a sender: ${nameList(steps)}. ${next}`;
+  if (options.anonymous) {
+    return `${count} used the original workflow's Safe and ${need} a sender: ${nameList(steps)}. Sign in to pick a sender for ${where} before running.`;
+  }
+  return `${count} used a Safe that isn't in your organization's wallets and ${need} a sender: ${nameList(steps)}. Pick one under Web3 Connection in ${where} before running.`;
 }

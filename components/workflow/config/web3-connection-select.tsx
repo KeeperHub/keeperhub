@@ -255,7 +255,7 @@ export function Web3ConnectionSelect({
     warning =
       "Selecting EOA bypasses the org Safe Wallet including any policy gating.";
   }
-  // A copied step whose Safe the organization does not own: no sender yet.
+  // A copied step whose Safe isn't in the organization's wallets: no sender yet.
   const needsSender = effectiveValue === SENDER_NOT_CHOSEN;
 
   return (
@@ -308,10 +308,16 @@ export function Web3ConnectionSelect({
         </SelectContent>
       </Select>
       {needsSender && (
-        <p className="text-destructive text-xs" id="web3Connection-error">
-          This step used a Safe your organization does not own. It won't run
-          until you pick a sender.
-        </p>
+        <div className="space-y-1">
+          <p className="text-destructive text-xs" id="web3Connection-error">
+            This step used a Safe that isn't in your organization's wallets.
+            It won't run until you pick a sender.
+          </p>
+          <p className="text-muted-foreground text-xs">
+            The step will send from the wallet you pick; check it holds the
+            funds or roles the step needs.
+          </p>
+        </div>
       )}
       {warning && (
         <div className="flex items-start gap-2 rounded-md border border-yellow-500/40 bg-yellow-500/10 p-2 text-xs text-yellow-700 dark:text-yellow-300">

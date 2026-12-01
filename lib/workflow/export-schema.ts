@@ -244,7 +244,7 @@ export function buildWorkflowExportV1(workflow: {
  * have leaked in, since they are not portable across instances/orgs. The
  * importing user re-binds integrations in the editor. A Web3 Connection is
  * dropped too, except a Safe or the no-sender mark; the import route then
- * leaves a step on a Safe the importer does not own with no sender.
+ * leaves a step on a Safe not in the importer's wallets with no sender.
  */
 export function stripIntegrationsFromImportNodes(
   nodes: WorkflowExportV1["nodes"]

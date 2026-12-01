@@ -115,9 +115,19 @@ describe("a copied step that needs a sender", () => {
     expect(waiting).toContain('id="web3Connection-error"');
     // The marker value is never offered as a stale Safe option.
     expect(waiting).not.toContain("Unavailable");
+    // Matched by the wallet record, not on-chain ownership; a new sender
+    // changes msg.sender, so the field says what to check.
+    expect(waiting).toContain(
+      "This step used a Safe that isn&#x27;t in your organization&#x27;s wallets."
+    );
+    expect(waiting).toContain(
+      "The step will send from the wallet you pick; check it holds the funds or roles the step needs."
+    );
+    expect(waiting).not.toContain("does not own");
 
     const picked = renderPicker("eoa");
     expect(picked).not.toContain('aria-invalid="true"');
     expect(picked).not.toContain("web3Connection-error");
+    expect(picked).not.toContain("The step will send from the wallet you pick");
   });
 });

@@ -14,9 +14,9 @@ import { toastStepsNeedingSender } from "@/lib/client/needs-sender-toast";
 
 const COPY = { stepsNeedingSender: [{ nodeId: "swap", label: "Swap USDC" }] };
 const SIGNED_IN =
-  '1 step used a Safe your organization does not own and needs a sender: "Swap USDC". Pick one under Web3 Connection in that step before running.';
+  "1 step used a Safe that isn't in your organization's wallets and needs a sender: \"Swap USDC\". Pick one under Web3 Connection in that step before running.";
 const SIGN_IN_FIRST =
-  '1 step used a Safe your organization does not own and needs a sender: "Swap USDC". Sign in to pick a sender for that step before running.';
+  '1 step used the original workflow\'s Safe and needs a sender: "Swap USDC". Sign in to pick a sender for that step before running.';
 
 // The helper returns nothing; let its session read and toast run.
 async function settled(): Promise<void> {

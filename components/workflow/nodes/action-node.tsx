@@ -346,7 +346,7 @@ export const ActionNode = memo(({ data, selected, id }: ActionNodeProps) => {
     needsIntegration &&
     !hasValidIntegration &&
     !isPendingIntegrationCheck;
-  // A copy off a Safe the organization does not own waits for a sender.
+  // A copy off a Safe not in the organization's wallets waits for a sender.
   const senderMissing = stepNeedsSender(data.config);
   // One badge for both warnings; its name lists what is missing.
   let warningLabel: string | undefined;

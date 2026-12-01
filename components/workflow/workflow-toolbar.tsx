@@ -401,7 +401,7 @@ function getNodeMissingFields(
       )
     );
 
-  // A copy off a Safe the organization does not own has no sender yet.
+  // A copy off a Safe not in the organization's wallets has no sender yet.
   const missingSender = stepNeedsSender(config)
     ? [{ fieldKey: "web3Connection", fieldLabel: "Sender (Web3 Connection)" }]
     : [];

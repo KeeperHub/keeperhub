@@ -251,7 +251,7 @@ describe("stepsNeedingSenderNotice", () => {
 
   it("leads with the outcome for one step", () => {
     expect(stepsNeedingSenderNotice([stepNamed("Swap USDC")])).toBe(
-      '1 step used a Safe your organization does not own and needs a sender: "Swap USDC". Pick one under Web3 Connection in that step before running.'
+      "1 step used a Safe that isn't in your organization's wallets and needs a sender: \"Swap USDC\". Pick one under Web3 Connection in that step before running."
     );
   });
 
@@ -259,7 +259,7 @@ describe("stepsNeedingSenderNotice", () => {
     expect(
       stepsNeedingSenderNotice([stepNamed("Swap USDC")], { anonymous: true })
     ).toBe(
-      '1 step used a Safe your organization does not own and needs a sender: "Swap USDC". Sign in to pick a sender for that step before running.'
+      '1 step used the original workflow\'s Safe and needs a sender: "Swap USDC". Sign in to pick a sender for that step before running.'
     );
   });
 
@@ -271,7 +271,7 @@ describe("stepsNeedingSenderNotice", () => {
         stepNamed("C", 3),
       ])
     ).toBe(
-      '3 steps used a Safe your organization does not own and need a sender: "A", "B" and "C". Pick one under Web3 Connection in each step before running.'
+      '3 steps used a Safe that isn\'t in your organization\'s wallets and need a sender: "A", "B" and "C". Pick one under Web3 Connection in each step before running.'
     );
     expect(
       stepsNeedingSenderNotice([stepNamed("A", 1), stepNamed("B", 2)])

@@ -484,7 +484,7 @@ describe("Workflow duplicate API with a step sending through a Safe", () => {
     mockOwnedSafes.mockResolvedValue([]);
   });
 
-  it("leaves a step on a Safe the copier's organization does not own with no sender", async () => {
+  it("leaves a step on a Safe not in the copier's organization's wallets with no sender", async () => {
     mockDbQuery.workflows.findFirst.mockResolvedValue(withSafe("org-other"));
     const copy = await duplicate();
 

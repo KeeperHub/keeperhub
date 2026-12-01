@@ -1,7 +1,7 @@
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { getErrorMessage } from "@/lib/utils";
 
-// web3Connection of a copied step whose Safe the new organization does not own:
+// web3Connection of a copied step whose Safe isn't in the new organization's wallets:
 // the step has no sender until one is picked, and never falls back to another.
 export const SENDER_NOT_CHOSEN = "needs-sender";
 

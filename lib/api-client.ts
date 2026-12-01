@@ -150,7 +150,7 @@ export type ExecutionSummaryPage = {
   total: number;
 };
 
-// A copy's steps left with no sender: they used a Safe the new organization does not own.
+// A copy's steps left with no sender: they used a Safe that isn't in the new organization's wallets.
 type DuplicatedWorkflow = SavedWorkflow & {
   stepsNeedingSender: StepNeedingSender[];
 };

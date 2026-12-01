@@ -773,7 +773,7 @@ function runSenderChoiceCheck(
     }
     errors.push({
       code: VALIDATION_ERROR_CODES.SENDER_NOT_CHOSEN,
-      message: `nodes[${idx}] has no sender: this step used a Safe your organization does not own. It won't run until you pick a sender. Set "web3Connection" to "default" (the Default Sender), or pick EOA or one of the organization's Safes in the editor.`,
+      message: `nodes[${idx}] has no sender: this step used a Safe that isn't in your organization's wallets. It won't run until you pick a sender. Set "web3Connection" to "default" (the Default Sender), or pick EOA or one of the organization's Safes in the editor.`,
       parameterPath: `nodes[${idx}].data.config.web3Connection`,
     });
   }

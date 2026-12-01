@@ -357,7 +357,7 @@ export async function resolveWalletAndSignerMode(
  *   - "safe:<safeWalletId>"  : pin a specific Safe row. Resolver validates the
  *                              Safe belongs to the org, is deployed, and lives
  *                              on the same chain as the node.
- *   - "needs-sender"         : a copy whose Safe the org does not own; refused
+ *   - "needs-sender"         : a copy whose Safe isn't in the org's wallets; refused
  *                              until a sender is picked (SenderNotChosenError).
  *
  * Two-segment string keeps the field human-inspectable in `workflows.nodes`

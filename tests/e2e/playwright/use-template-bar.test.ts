@@ -593,7 +593,7 @@ test.describe("Use template bar, signed in", () => {
       .locator("[data-sonner-toast]")
       .filter({ hasText: "need a sender" });
     await expect(toast).toHaveText(
-      '2 steps used a Safe your organization does not own and need a sender: "Swap USDC" and "Pay rent". Pick one under Web3 Connection in each step before running.',
+      '2 steps used a Safe that isn\'t in your organization\'s wallets and need a sender: "Swap USDC" and "Pay rent". Pick one under Web3 Connection in each step before running.',
       { timeout: 15_000 }
     );
     // Off the toaster, which pauses its timers while hovered.

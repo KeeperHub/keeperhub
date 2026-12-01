@@ -7,7 +7,7 @@ import {
   unsetUnownedSafes,
 } from "@/lib/workflow/copy-safe-connections";
 
-/** Steps copied into `organizationId` on a Safe it does not own get no sender. */
+/** Steps copied into `organizationId` on a Safe not in its wallets get no sender. */
 export async function releaseUnownedSafes(
   nodes: Record<string, unknown>[],
   organizationId: string
