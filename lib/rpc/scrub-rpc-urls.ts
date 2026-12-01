@@ -23,7 +23,16 @@
  * `scrubSentryEvent` below applies this to outbound Sentry events, which is
  * the only path that carries a raw provider error without going through
  * `buildErrPayload` first.
+ *
+ * Every exported scrubber here also removes signed raw transactions (see
+ * scrub-signed-transactions.ts): the same error text that carries a provider
+ * URL can carry the signed bytes of a refused send.
  */
+
+import {
+  scrubSignedTransactions,
+  scrubSignedTransactionsInPlace,
+} from "./scrub-signed-transactions";
 
 const URL_RE = /\bhttps?:\/\/[^\s)'"<>]+|wss?:\/\/[^\s)'"<>]+/gi;
 
@@ -66,7 +75,7 @@ function maskUrl(url: string): string {
   return queryIdx === -1 ? masked : `${masked}?[REDACTED-QUERY]`;
 }
 
-export function scrubRpcUrls(text: string): string {
+function maskRpcUrls(text: string): string {
   if (!text) {
     return text;
   }
@@ -84,6 +93,8 @@ type ScrubbableSentryEvent = {
   logentry?: { message?: string };
   exception?: { values?: { value?: string }[] };
   breadcrumbs?: { message?: string }[];
+  extra?: unknown;
+  contexts?: unknown;
 };
 
 /**
@@ -112,6 +123,18 @@ export function scrubSentryEvent(event: ScrubbableSentryEvent): void {
       breadcrumb.message = scrubRpcUrls(breadcrumb.message);
     }
   }
+  // Signed transactions can also sit in structured parts (breadcrumb data,
+  // extra, contexts), so sweep the event. sdkProcessingMetadata is never
+  // sent and can hold SDK internals.
+  try {
+    for (const [key, value] of Object.entries(event)) {
+      if (key !== "sdkProcessingMetadata") {
+        scrubSignedTransactionsInPlace(value);
+      }
+    }
+  } catch {
+    // Never drop the event over the sweep.
+  }
 }
 
 const URL_PLACEHOLDER = "[REDACTED-URL]";
@@ -131,7 +154,7 @@ const KNOWN_PROVIDER_HOSTS =
  * and provider identity - including the host - must not reach users.
  * Idempotent: the placeholder contains no URL.
  */
-export function redactAllUrls(text: string): string {
+function replaceAllUrls(text: string): string {
   if (!text) {
     return text;
   }
@@ -145,7 +168,7 @@ export function redactAllUrls(text: string): string {
  * user's own webhook endpoint in a webhook step error) pass through, so this
  * is safe on error text from arbitrary steps.
  */
-export function redactSecretUrls(text: string): string {
+function replaceSecretUrls(text: string): string {
   if (!text) {
     return text;
   }
@@ -165,4 +188,41 @@ export function redactSecretUrls(text: string): string {
     }
     return url;
   });
+}
+
+/**
+ * Mask provider secrets in URLs (host kept) and remove signed raw
+ * transactions. For error text prefer the clearer `scrubErrorText`.
+ */
+export function scrubRpcUrls(text: string): string {
+  if (!text) {
+    return text;
+  }
+  return scrubSignedTransactions(maskRpcUrls(text));
+}
+
+/**
+ * Error text safe to log, store or return: provider secrets in URLs masked
+ * and signed raw transactions removed. That is all it does: no query, JSON
+ * or Authorization redaction (that is Sentry-only). Takes any value.
+ */
+export function scrubErrorText(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  return scrubRpcUrls(text);
+}
+
+/** `replaceAllUrls` (every URL to a placeholder), and signed raw txs removed. */
+export function redactAllUrls(text: string): string {
+  if (!text) {
+    return text;
+  }
+  return scrubSignedTransactions(replaceAllUrls(text));
+}
+
+/** `replaceSecretUrls` (secret-looking URLs only), and signed raw txs removed. */
+export function redactSecretUrls(text: string): string {
+  if (!text) {
+    return text;
+  }
+  return scrubSignedTransactions(replaceSecretUrls(text));
 }

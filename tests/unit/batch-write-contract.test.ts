@@ -52,6 +52,8 @@ vi.mock("@/lib/utils/id", () => ({
 vi.mock("@/lib/rpc/scrub-rpc-urls", () => ({
   redactAllUrls: (text: string) => text,
   scrubRpcUrls: (text: string) => text,
+  scrubErrorText: (error: unknown) =>
+    error instanceof Error ? error.message : String(error),
 }));
 
 const mockGetChainIdFromNetwork = vi.fn();

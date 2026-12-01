@@ -197,7 +197,7 @@ Blocks until the execution reaches a terminal state (`success`, `error`, or `can
 | `completed` | boolean | `true` once the execution reached a terminal state; `false` if the wait timed out while still running |
 | `transactionHashes` | array | Ordered on-chain writes (same shape as the status endpoint) |
 | `output` | object | Workflow output |
-| `error` | string \| null | Error message when `status` is `error` |
+| `error` | string \| null | Error message when `status` is `error`. Private RPC URLs show as `[REDACTED-URL]`, or with `[REDACTED]` in place of the API key in them (`?[REDACTED-QUERY]` for a query string); signed transaction bytes show as `[REDACTED-SIGNED-TX]`. The RPC node's reason (balance, nonce, revert) is kept. In the rare case the check itself fails, the whole message reads `[REDACTED-UNCHECKED-TEXT]` |
 | `gasUsedWei` | string \| null | Run-total gas in wei |
 | `completedAt` | timestamp \| null | When the execution finished, null while running |
 
@@ -269,7 +269,7 @@ A step's `input`, `output` or `outputRaw` larger than 1 MiB is returned as `{ "_
 | `status` | enum | `pending`, `running`, `success`, `error`, `cancelled` |
 | `input` | object | Resolved step input (after template expansion). Sensitive fields are redacted |
 | `output` | object | Step return value. Shape depends on `nodeType` — see below |
-| `error` | string \| null | Error message if `status === "error"` |
+| `error` | string \| null | Error message if `status === "error"`, redacted the same way as the execution `error` above |
 | `duration` | string | Milliseconds the step ran for, as a numeric string |
 | `startedAt` | timestamp | When the step started |
 | `completedAt` | timestamp | When the step finished (null while running) |

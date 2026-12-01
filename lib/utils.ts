@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from 'clsx';
 import { extendTailwindMerge } from 'tailwind-merge';
+import { scrubSignedTransactions } from './rpc/scrub-signed-transactions';
 
 // hub-focus-ring (app/globals.css) sets the ring and outline, so it replaces
 // a primitive's own ring classes such as Button's ring-[3px] ring-ring/50.
@@ -37,8 +38,13 @@ function describeCause(cause: Error): string {
  * Handles Error instances, objects with message/error properties, strings,
  * and nested error structures common in AI SDKs.
  * Note: This is synchronous - use getErrorMessageAsync for Promise errors.
+ * Signed raw transactions (copied into send errors by ethers/viem) are removed.
  */
 export function getErrorMessage(error: unknown): string {
+  return scrubSignedTransactions(readErrorMessage(error));
+}
+
+function readErrorMessage(error: unknown): string {
   // Handle null/undefined
   if (error === null || error === undefined) {
     return "Unknown error";

@@ -11,6 +11,11 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { withPluginMetrics } from "@/lib/metrics/instrumentation/plugin";
 import { recordStepMetrics } from "@/lib/metrics/instrumentation/workflow";
 import { redactAllUrls, redactSecretUrls } from "@/lib/rpc/scrub-rpc-urls";
+import {
+  scrubSignedTransactions,
+  scrubSignedTransactionsInPlace,
+} from "@/lib/rpc/scrub-signed-transactions";
+import { toJsonSafe } from "@/lib/utils/json-safe";
 import { redactSensitiveData } from "@/lib/utils/redact";
 import type { TriggerBlock } from "@/lib/web3/next-block-limits";
 import {
@@ -112,6 +117,71 @@ function redactStepError(
   return context?.nodeType?.startsWith("web3/")
     ? redactAllUrls(message)
     : redactSecretUrls(message);
+}
+
+const KEPT_ON_FALLBACK = new Set(["success", "error", "code"]);
+
+/**
+ * Scrub every field of an error result before it is stored. If the in-place
+ * sweep ran out of budget, scrub its JSON text instead, so a signed tx after
+ * the first 50k entries is not stored either.
+ */
+function scrubErrorResult(result: Record<string, unknown>): void {
+  if (scrubSignedTransactionsInPlace(result)) {
+    return;
+  }
+  try {
+    // The stored-output form: BigInt and circular values do not throw.
+    const text = JSON.stringify(toJsonSafe(result));
+    const scrubbed = scrubSignedTransactions(text);
+    if (scrubbed === text) {
+      return;
+    }
+    const parsed = JSON.parse(scrubbed) as Record<string, unknown>;
+    for (const key of Object.keys(result)) {
+      Reflect.deleteProperty(result, key);
+    }
+    Object.assign(result, parsed);
+  } catch {
+    // A throwing getter or Proxy: keep only the error fields.
+    for (const key of Object.keys(result)) {
+      if (!KEPT_ON_FALLBACK.has(key)) {
+        Reflect.deleteProperty(result, key);
+      }
+    }
+  }
+}
+
+/**
+ * Redact a thrown value in place (a string is returned redacted). Each part
+ * is guarded on its own, so a frozen message still gets its fields scrubbed.
+ */
+function redactThrown(
+  thrown: unknown,
+  context: StepContext | undefined
+): unknown {
+  if (typeof thrown === "string") {
+    return redactStepError(thrown, context);
+  }
+  if (thrown instanceof Error) {
+    try {
+      thrown.message = redactStepError(thrown.message, context);
+    } catch {
+      // Frozen/proxied error object; read-path redaction still applies.
+    }
+    try {
+      if (thrown.stack !== undefined) {
+        thrown.stack = redactStepError(thrown.stack, context);
+      }
+    } catch {
+      // Same as above.
+    }
+  }
+  // Fields like ethers' `transaction` and `info.payload` (or a thrown plain
+  // object) can hold the signed bytes of a refused send. Never throws. Past
+  // the walk budget, only the message and stack (scrubbed as text) are sure.
+  scrubSignedTransactionsInPlace(thrown);
+  return thrown;
 }
 
 /**
@@ -421,6 +491,7 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
       if (errorResult.error) {
         errorResult.error = redactStepError(errorResult.error, context);
       }
+      scrubErrorResult(errorResult);
       await logStepComplete(
         logInfo,
         "error",
@@ -508,16 +579,10 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
     }
 
     return result;
-  } catch (error) {
-    if (error instanceof Error) {
-      try {
-        // Redact before rethrow so the executor's fatal catch and every
-        // downstream consumer of the thrown error see the clean message.
-        error.message = redactStepError(error.message, context);
-      } catch {
-        // Frozen/proxied error object; read-path redaction still applies.
-      }
-    }
+  } catch (thrown) {
+    // Redact before rethrow so the executor's fatal catch and every
+    // downstream consumer of the thrown error see the clean text.
+    const error = redactThrown(thrown, context);
     const errorMessage =
       error instanceof Error ? error.message : "Unknown error";
     await logStepComplete(
