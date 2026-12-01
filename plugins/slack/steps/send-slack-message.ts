@@ -5,8 +5,9 @@ import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { fetchCredentials } from "@/lib/credential-fetcher";
 import { safeFetch } from "@/lib/safe-fetch";
 import { type StepInput, withStepLogging } from "@/lib/workflow/executor/step-handler";
-import { getErrorMessage, resolveSwitch, switchRefusal } from "@/lib/utils";
+import { getErrorMessage } from "@/lib/utils";
 import type { SlackCredentials } from "../credentials";
+import { readThreadFields, type SlackThreadInput } from "../thread-fields";
 
 
 type SlackPostMessageResponse = {
@@ -20,60 +21,10 @@ type SendSlackMessageResult =
   | { success: true; ts: string; channel: string }
   | { success: false; error: string; errorClass?: ExecutionErrorType };
 
-export type SendSlackMessageCoreInput = {
+export type SendSlackMessageCoreInput = SlackThreadInput & {
   slackChannel: string;
   slackMessage: string;
-  slackThreadTs?: string | number;
-  slackReplyBroadcast?: string | boolean;
 };
-
-const SLACK_TS_PATTERN = /^\d+\.\d{6}$/;
-const MAX_ECHOED_LENGTH = 64;
-const REPLY_BROADCAST_DEFAULT = "false";
-
-type ThreadFields = { thread_ts?: string; reply_broadcast?: true };
-
-function readThreadFields(
-  input: SendSlackMessageCoreInput
-): { ok: true; fields: ThreadFields } | { ok: false; error: string } {
-  const raw: unknown = input.slackThreadTs ?? "";
-  if (typeof raw !== "string" && typeof raw !== "number") {
-    return {
-      ok: false,
-      error: "Thread TS must be a Slack message timestamp as text.",
-    };
-  }
-  const threadTs = String(raw).trim();
-  if (!threadTs) {
-    return { ok: true, fields: {} };
-  }
-  if (!SLACK_TS_PATTERN.test(threadTs)) {
-    const shown =
-      threadTs.length > MAX_ECHOED_LENGTH
-        ? `${threadTs.slice(0, MAX_ECHOED_LENGTH)}...`
-        : threadTs;
-    return {
-      ok: false,
-      error: `Thread TS "${shown}" is not a Slack message timestamp, e.g. 1733097600.123456.`,
-    };
-  }
-  const broadcast = resolveSwitch(
-    input.slackReplyBroadcast,
-    REPLY_BROADCAST_DEFAULT
-  );
-  if (broadcast === undefined) {
-    return {
-      ok: false,
-      error: switchRefusal("Also send to channel", input.slackReplyBroadcast),
-    };
-  }
-  return {
-    ok: true,
-    fields: broadcast
-      ? { thread_ts: threadTs, reply_broadcast: true }
-      : { thread_ts: threadTs },
-  };
-}
 
 export type SendSlackMessageInput = StepInput &
   SendSlackMessageCoreInput & {

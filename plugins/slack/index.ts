@@ -1,6 +1,7 @@
 import type { IntegrationPlugin } from "../registry";
 import { registerIntegration } from "../registry-core";
 import { SlackIcon } from "./icon";
+import { REPLY_BROADCAST_DEFAULT } from "./thread-fields";
 
 const slackPlugin: IntegrationPlugin = {
   type: "slack",
@@ -77,7 +78,7 @@ const slackPlugin: IntegrationPlugin = {
           key: "slackReplyBroadcast",
           label: "Also send to channel",
           type: "switch",
-          defaultValue: "false",
+          defaultValue: REPLY_BROADCAST_DEFAULT,
           helpText:
             "Show the thread reply in the channel as well. Only applies when Thread TS is set.",
         },
