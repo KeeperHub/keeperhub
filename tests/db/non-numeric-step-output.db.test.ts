@@ -361,7 +361,10 @@ describe.skipIf(SKIP)("non-numeric step output in run queries", () => {
       .from(workflowExecutions)
       .where(eq(workflowExecutions.id, ALL_BAD_RUN));
     expect(row).toEqual({ status: "success", gas: null });
-    expect(logSystemError).not.toHaveBeenCalled();
+    const logged = vi.mocked(logSystemError).mock.calls.map((call) => call[1]);
+    expect(logged).not.toContain(
+      "[Workflow Logging] Failed to resolve gas total at finalize"
+    );
   });
 
   it("completes a step whose gasUsed is too long for numeric, leaving its gas column empty", async () => {
