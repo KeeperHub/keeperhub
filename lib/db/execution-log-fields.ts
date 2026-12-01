@@ -31,7 +31,7 @@ function logOutputField(field: string): ReturnType<typeof sql> {
 /** logOutputField as a numeric when it is a decimal integer of at most 78 digits (uint256), else NULL: a step's own output can hold anything. */
 export function logOutputWei(field: string): ReturnType<typeof sql> {
   const text = logOutputField(field);
-  return sql`CASE WHEN ${text} ~ '^[0-9]{1,78}$' THEN CAST(${text} AS NUMERIC) END`;
+  return sql`CAST(substring(${text} from '^[0-9]{1,78}$') AS NUMERIC)`;
 }
 
 export function logInputField(field: string): ReturnType<typeof sql> {

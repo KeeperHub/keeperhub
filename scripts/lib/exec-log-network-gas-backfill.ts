@@ -16,7 +16,7 @@ import { workflowExecutionLogs } from "@/lib/db/schema";
 export const DEFAULT_BATCH_SIZE = 1000;
 
 const networkExpr = logInputField("network");
-// Non-numeric gas (a step's own output) reads as NULL instead of failing the batch.
+// Step output is user data, so gasUsed may not be a number: logOutputWei reads that as NULL.
 const gasExpr = logOutputWei("gasUsed");
 
 /**

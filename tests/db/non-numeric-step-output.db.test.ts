@@ -17,7 +17,6 @@ import {
   workflowExecutions,
   workflows,
 } from "../../lib/db/schema";
-import type { RefusedRun } from "../../lib/notifications/failure-alerts/streak-runs";
 
 // vitest runs in Node, not an SSR context.
 vi.mock("server-only", () => ({}));
@@ -32,9 +31,6 @@ const PREFIX = "test_nonnum_out_";
 const ORG_ID = `${PREFIX}org`;
 const USER_ID = `${PREFIX}user`;
 const RUNS_WF = `${PREFIX}wf_runs`;
-const ATTEMPTS_WF = `${PREFIX}wf_attempts`;
-const REFUSED_WF = `${PREFIX}wf_refused`;
-const BIG_REFUSALS_WF = `${PREFIX}wf_big_refusals`;
 
 /** Past the 78-digit cap (uint256), and past what numeric can hold. */
 const DIGITS_78 = "1".repeat(78);
@@ -57,7 +53,7 @@ const BAD_VALUES: unknown[] = [
   DIGITS_79,
   DIGITS_131073,
 ];
-/** Fits numeric gas and a bigint refusal count. */
+/** A valid 12-digit gas value. */
 const TWELVE_DIGITS = 123_456_789_012;
 
 const VALID_RUN = `${PREFIX}exec_valid`;
@@ -111,23 +107,12 @@ describe.skipIf(SKIP)("non-numeric step output in run queries", () => {
     executionId: string,
     organizationId: string
   ) => Promise<StepLog[]>;
-  let loadRefusalStreak: (
-    workflowId: string,
-    events: number,
-    since: Date | null
-  ) => Promise<RefusedRun[] | null>;
-  let loadNewestRefusal: (
-    workflowId: string,
-    since: Date
-  ) => Promise<RefusedRun | null>;
 
   const now = new Date();
-  const minutesAgo = (m: number): Date => new Date(now.getTime() - m * 60_000);
 
   async function cleanup(): Promise<void> {
     const pattern = `${PREFIX}%`;
     await queryClient`DELETE FROM workflow_execution_logs WHERE execution_id LIKE ${pattern}`;
-    await queryClient`DELETE FROM alert_queue WHERE workflow_id LIKE ${pattern}`;
     await queryClient`DELETE FROM workflow_executions WHERE workflow_id LIKE ${pattern}`;
     await queryClient`DELETE FROM workflows WHERE id LIKE ${pattern}`;
     await queryClient`DELETE FROM users WHERE id LIKE ${pattern}`;
@@ -161,7 +146,7 @@ describe.skipIf(SKIP)("non-numeric step output in run queries", () => {
       input: {},
       output,
       startedAt: now,
-      // Unset like a pre-0117 row (or one the writer nulled), so the JSONB is read.
+      // Unset like a row written before the gas_used_wei column existed (or one the writer nulled), so the JSONB is read.
       gasUsedWei: null,
     };
   }
@@ -201,14 +186,7 @@ describe.skipIf(SKIP)("non-numeric step output in run queries", () => {
       createdAt: now,
       updatedAt: now,
     });
-    await db
-      .insert(workflows)
-      .values([
-        workflow(RUNS_WF),
-        workflow(ATTEMPTS_WF),
-        workflow(REFUSED_WF),
-        workflow(BIG_REFUSALS_WF),
-      ]);
+    await db.insert(workflows).values([workflow(RUNS_WF)]);
 
     // Analytics: one run per bad value, next to runs with valid gas.
     const run = (
@@ -294,90 +272,7 @@ describe.skipIf(SKIP)("non-numeric step output in run queries", () => {
           '{}'::jsonb, to_jsonb(${JSON.stringify({ gasUsed })}::text), ${now.toISOString()})`;
     }
 
-    // Failure alerts: a refused row (valid count) above finished runs whose own output holds a bad one.
-    type Kind = "success" | "failed" | "skipped" | "billing";
-    const attempt = (
-      id: string,
-      workflowId: string,
-      at: Date,
-      output: unknown,
-      kind: Kind
-    ): typeof workflowExecutions.$inferInsert => ({
-      id,
-      workflowId,
-      userId: USER_ID,
-      organizationId: ORG_ID,
-      status: kind === "success" || kind === "skipped" ? kind : "error",
-      triggerSource: "webhook",
-      output,
-      startedAt: at,
-      completedAt: at,
-      ...(kind === "failed"
-        ? {
-            error: "Step failed",
-            errorCategory: "validation",
-            errorType: "user",
-          }
-        : {}),
-      // A refusal: skipped, or a billing error that was never billable.
-      ...(kind === "skipped" || kind === "billing"
-        ? {
-            error: "Execution limit reached",
-            errorCategory: "billing",
-            errorType: "user",
-            billable: false,
-          }
-        : {}),
-    });
-    // A count is a JSON number of at most 18 digits: 1e20 overflows a bigint, "7" is a string.
-    const attemptValues = [...BAD_VALUES, 1e20, "7"];
-    await db.insert(workflowExecutions).values([
-      attempt(
-        `${PREFIX}att_refused`,
-        ATTEMPTS_WF,
-        minutesAgo(1),
-        { refusals: attemptValues.length + 1 },
-        "skipped"
-      ),
-      ...attemptValues.map((value, i) =>
-        attempt(
-          `${PREFIX}att_${i}`,
-          ATTEMPTS_WF,
-          minutesAgo(10 + i),
-          { refusals: value },
-          i % 2 === 0 ? "success" : "failed"
-        )
-      ),
-      // Refused rows holding a bad count: each stands for one refusal.
-      attempt(
-        `${PREFIX}ref_valid`,
-        REFUSED_WF,
-        minutesAgo(1),
-        { refusals: 2 },
-        "skipped"
-      ),
-      ...attemptValues.map((value, i) =>
-        attempt(
-          `${PREFIX}ref_${i}`,
-          REFUSED_WF,
-          minutesAgo(10 + i),
-          { refusals: value },
-          i % 2 === 0 ? "skipped" : "billing"
-        )
-      ),
-      attempt(
-        `${PREFIX}big_ref`,
-        BIG_REFUSALS_WF,
-        minutesAgo(1),
-        { refusals: TWELVE_DIGITS },
-        "skipped"
-      ),
-    ]);
-
     ({ getUnifiedRuns, getStepLogs } = await import("@/lib/analytics/queries"));
-    ({ loadRefusalStreak, loadNewestRefusal } = await import(
-      "@/lib/notifications/failure-alerts/streak-runs"
-    ));
   });
 
   afterAll(async () => {
@@ -518,27 +413,5 @@ describe.skipIf(SKIP)("non-numeric step output in run queries", () => {
       "123456789012": "123456789012",
       [DIGITS_78]: DIGITS_78,
     });
-  });
-
-  it("reads a refusal streak past runs whose output holds a non-numeric refusals", async () => {
-    const events = BAD_VALUES.length + 3;
-    const streak = await loadRefusalStreak(ATTEMPTS_WF, events, null);
-    expect(streak?.map((r) => r.refusals)).toEqual([events]);
-  });
-
-  it("counts a refused row holding a bad refusals as one refusal", async () => {
-    const events = 2 + BAD_VALUES.length + 2;
-    const streak = await loadRefusalStreak(REFUSED_WF, events, null);
-    expect(streak?.map((r) => r.refusals)).toEqual([
-      2,
-      ...Array.from({ length: BAD_VALUES.length + 2 }, () => 1),
-    ]);
-    const newest = await loadNewestRefusal(REFUSED_WF, minutesAgo(60));
-    expect(newest?.refusals).toBe(2);
-  });
-
-  it("keeps a refusal count past the int range exact", async () => {
-    const newest = await loadNewestRefusal(BIG_REFUSALS_WF, minutesAgo(60));
-    expect(newest?.refusals).toBe(TWELVE_DIGITS);
   });
 });

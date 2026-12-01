@@ -1596,7 +1596,7 @@ async function fetchWorkflowRuns(
   // restricted to one page of executions (see pagedExecutionIds above), which is
   // why it could afford the JSONB extract before this change.
   const logStepNetwork = sql`COALESCE(${workflowExecutionLogs.network}, ${logInputField("network")})`;
-  // logOutputWei, not a raw CAST: one step's non-numeric gasUsed failed the whole runs list.
+  // Step output is user data, so gasUsed may not be a number.
   const logStepHasGas = sql`(${workflowExecutionLogs.gasUsedWei} IS NOT NULL OR ${logOutputWei("gasUsed")} IS NOT NULL)`;
   const logStepGasWei = sql`COALESCE(${workflowExecutionLogs.gasUsedWei}, ${logOutputWei("gasUsed")})`;
 
