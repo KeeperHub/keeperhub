@@ -278,7 +278,7 @@ describe("POST /api/gas/estimate - batch-write-contract", () => {
     expect(mockEstimateGas).not.toHaveBeenCalled();
   });
 
-  it("answers a step with no sender with a 400, before any RPC or failover", async () => {
+  it("estimates a step with the inert mark as if no sender were set", async () => {
     const response = await POST(
       makeRequest({
         chainId: 1,
@@ -290,13 +290,11 @@ describe("POST /api/gas/estimate - batch-write-contract", () => {
       })
     );
 
-    expect(response.status).toBe(400);
-    const data = (await response.json()) as { error: string };
-    expect(data.error).toBe(new SenderNotChosenError().message);
-    expect(mockResolveSignerForNode).not.toHaveBeenCalled();
-    expect(mockGetRpcProvider).not.toHaveBeenCalled();
-    expect(mockEstimateGas).not.toHaveBeenCalled();
-    expect(logSystemError).not.toHaveBeenCalled();
+    expect(response.status).toBe(200);
+    expect(mockResolveSignerForNode).toHaveBeenCalledWith(
+      expect.objectContaining({ web3Connection: undefined })
+    );
+    expect(mockEstimateGas).toHaveBeenCalled();
   });
 
   it.each([

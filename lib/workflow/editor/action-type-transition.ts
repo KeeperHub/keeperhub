@@ -9,16 +9,15 @@
  * validation evaluate immediately. `_protocolMeta` is always refreshed since
  * stale metadata would call the wrong contract function at runtime.
  * `web3Connection` survives only onto an action that reads it, and a Safe only
- * onto an action that can send from a Safe. The no-sender mark also stays on an
- * action that ignores the field (a save drops it there), so switching back
- * still asks for a sender; Batch Write Contract, which refuses it, drops it.
+ * onto an action that can send from a Safe. The no-sender mark always stays: on
+ * an action that cannot send from a Safe it is inert and a save keeps it, so
+ * switching back still asks for a sender.
  */
 import { SENDER_NOT_CHOSEN } from "@/lib/safe/sender-not-chosen";
 import { isKnownConfigKeyForAction } from "@/lib/workflow/validation/action-config";
 import {
   actionTakesSafeSender,
   isSafeWeb3Connection,
-  senderMarkAllowed,
   WEB3_CONNECTION_KEY,
 } from "@/lib/workflow/web3-connection";
 import { findActionById, flattenConfigFields } from "@/plugins/registry";
@@ -35,9 +34,8 @@ export function buildConfigForActionTypeChange(
       continue;
     }
     if (key === WEB3_CONNECTION_KEY && value === SENDER_NOT_CHOSEN) {
-      if (senderMarkAllowed(actionType)) {
-        pruned[key] = value;
-      }
+      // Inert where a Safe is no option (Batch, Solana, a protocol action).
+      pruned[key] = value;
       continue;
     }
     // A Safe stays only where a Safe is an option.

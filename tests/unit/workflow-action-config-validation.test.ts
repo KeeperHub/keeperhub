@@ -2934,22 +2934,30 @@ describe("Web3 Connection on save", () => {
     });
   });
 
-  it("refuses the no-sender mark on Batch Write Contract, where a Safe is no option", () => {
-    const result = validateWorkflowActionConfigs([
-      actionNode(BATCH, {
-        ...TAKES_IT[BATCH],
-        web3Connection: "needs-sender",
-      }),
-    ]);
+  it("takes the no-sender mark on Batch Write Contract only as a copy left it, inert", () => {
+    const batch = actionNode(BATCH, {
+      ...TAKES_IT[BATCH],
+      web3Connection: "needs-sender",
+    });
+    expect(
+      validateWorkflowActionConfigs([batch], { savedNodes: [batch] })
+    ).toEqual({ valid: true, issues: [] });
+    expect(
+      validateWorkflowActionConfigs([batch], {
+        senderMarksInHistory: new Set(["node-1"]),
+      })
+    ).toEqual({ valid: true, issues: [] });
+    // A new one is refused as a new mark, not with a Safe message.
+    const result = validateWorkflowActionConfigs([batch]);
     expect(result.issues).toEqual([
       expect.objectContaining({
         code: "INVALID_FIELD_VALUE",
         field: "web3Connection",
         received: "needs-sender",
-        message:
-          'Web3 Connection cannot be "needs-sender" on action "web3/batch-write-contract": Batch Write Contract sends every call from your EOA.',
+        message: expect.stringContaining("Needs a sender"),
       }),
     ]);
+    expect(result.issues[0].message).not.toContain("Safe");
   });
 
   it("refuses a Safe on Batch Write Contract, which sends from the EOA only", () => {

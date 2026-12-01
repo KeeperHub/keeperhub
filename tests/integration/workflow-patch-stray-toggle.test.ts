@@ -756,6 +756,62 @@ describe("PATCH /api/workflows/[workflowId] with a Web3 Connection", () => {
       });
     }
 
+    describe("on Batch Write Contract, where the mark is inert", () => {
+      const BATCH = {
+        actionType: "web3/batch-write-contract",
+        network: "1",
+        calls: JSON.stringify([
+          { contractAddress: TARGET, abi: WRITE.abi, abiFunction: "run" },
+        ]),
+      };
+      const batchMarked = step({ ...BATCH, web3Connection: "needs-sender" });
+
+      for (const caller of CALLERS) {
+        it(`refuses a new mark (${caller.authMethod})`, async () => {
+          as(caller);
+          storedAs([WEBHOOK, step(BATCH)]);
+          const response = await PATCH(
+            makeRequest({ nodes: [WEBHOOK, batchMarked] }),
+            { params }
+          );
+          expect(response.status).toBe(422);
+          const body = (await response.json()) as {
+            invalidFields: { message: string }[];
+          };
+          expect(body.invalidFields).toEqual([
+            expect.objectContaining({
+              field: "web3Connection",
+              received: "needs-sender",
+            }),
+          ]);
+          // Refused as a new mark, never with a Safe message.
+          expect(body.invalidFields[0].message).not.toContain("Safe");
+        });
+
+        it(`keeps a stored or saved-version mark (${caller.authMethod})`, async () => {
+          as(caller);
+          storedAs([WEBHOOK, batchMarked]);
+          const kept = await PATCH(
+            makeRequest({ nodes: [WEBHOOK, batchMarked] }),
+            { params }
+          );
+          expect(kept.status).toBe(200);
+          expect(storedConfig().web3Connection).toBe("needs-sender");
+
+          storedAs([WEBHOOK, step(BATCH)]);
+          mockMarkedInHistory.mockResolvedValue(new Set(["step-1"]));
+          mockUpdateSet.mockClear();
+          const restored = await PATCH(
+            makeRequest({ nodes: [WEBHOOK, batchMarked] }),
+            { params }
+          );
+          expect(restored.status).toBe(200);
+          expect(storedConfig().web3Connection).toBe("needs-sender");
+          expect(stepNeedsSender(storedConfig())).toBe(false);
+        });
+      }
+    });
+
     it("looks nothing up when the stored step still holds the mark", async () => {
       storedAs([WEBHOOK, marked]);
       const response = await PATCH(makeRequest({ nodes: [WEBHOOK, marked] }), {

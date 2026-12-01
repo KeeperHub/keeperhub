@@ -123,11 +123,6 @@ type AnyStep = (stepInput: never) => Promise<unknown>;
 
 const SIGNING_STEPS: [string, AnyStep, keyof typeof cores][] = [
   ["web3/write-contract", writeContractStep, "writeContractCore"],
-  [
-    "web3/batch-write-contract",
-    batchWriteContractStep,
-    "batchWriteContractCore",
-  ],
   ["web3/approve-token", approveTokenStep, "approveTokenCore"],
   ["web3/transfer-funds", transferFundsStep, "transferFundsCore"],
   ["web3/transfer-token", transferTokenStep, "transferTokenCore"],
@@ -169,6 +164,16 @@ describe("a step with no sender is refused before it signs", () => {
 
     expect(cores.writeContractCore).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({ success: true });
+  });
+
+  it("runs Batch Write Contract with the mark, which is inert there", async () => {
+    await batchWriteContractStep(
+      input("web3/batch-write-contract", SENDER_NOT_CHOSEN) as never
+    );
+    expect(cores.batchWriteContractCore).toHaveBeenCalledTimes(1);
+    expect(logStepCompleteDb).not.toHaveBeenCalledWith(
+      expect.objectContaining({ status: "error" })
+    );
   });
 
   it("runs a step that never reads its sender, with the mark", async () => {

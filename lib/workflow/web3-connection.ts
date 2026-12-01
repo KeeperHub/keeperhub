@@ -72,16 +72,6 @@ function isValidWeb3Connection(value: unknown): boolean {
   );
 }
 
-/**
- * Where the no-sender mark may stand: an action that can send from a Safe, or
- * one that ignores the field (inert there). Batch Write Contract refuses it.
- */
-export function senderMarkAllowed(actionType: unknown): boolean {
-  return (
-    actionTakesSafeSender(actionType) || !actionTakesWeb3Connection(actionType)
-  );
-}
-
 export function isSafeWeb3Connection(value: unknown): boolean {
   return typeof value === "string" && value.startsWith("safe:");
 }
@@ -118,8 +108,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * For a copy into another organization: drops every Web3 Connection except a
- * valid Safe on a step that takes a Safe, and the no-sender mark on any step
- * but Batch Write Contract (it stays inert on a step that ignores the field).
+ * valid Safe on a step that takes a Safe, and the no-sender mark (inert on a
+ * step that cannot send from a Safe).
  */
 export function withOnlySafeWeb3Connections<T>(nodes: T[]): T[] {
   return nodes.map((node) => {
@@ -134,10 +124,7 @@ export function withOnlySafeWeb3Connections<T>(nodes: T[]): T[] {
       return node;
     }
     const value = data.config[WEB3_CONNECTION_KEY];
-    if (
-      value === SENDER_NOT_CHOSEN &&
-      senderMarkAllowed(data.config.actionType)
-    ) {
+    if (value === SENDER_NOT_CHOSEN) {
       return node;
     }
     if (
@@ -228,23 +215,31 @@ export function web3ConnectionProblem(
       message: `Web3 Connection cannot be a Safe on action "${actionType}": Batch Write Contract sends every call from your EOA.`,
     };
   }
-  // A copy never leaves the mark where a Safe is not an option; neither may a save.
-  if (value === SENDER_NOT_CHOSEN && !actionTakesSafeSender(actionType)) {
-    return {
-      expected: 'empty, "default" or "eoa"',
-      message: `Web3 Connection cannot be "${SENDER_NOT_CHOSEN}" on action "${actionType}": Batch Write Contract sends every call from your EOA.`,
-    };
-  }
   return null;
 }
 
-/** Whether a step that reads its Web3 Connection still waits for a sender. */
+/**
+ * Whether a step still waits for a sender: the no-sender mark on a step that
+ * reads its Web3 Connection and can send from a Safe. Anywhere else the mark
+ * is inert (Batch Write Contract, a Solana transfer, a protocol action).
+ */
 export function stepNeedsSender(config: unknown): boolean {
   if (!isRecord(config)) {
     return false;
   }
   return (
     config[WEB3_CONNECTION_KEY] === SENDER_NOT_CHOSEN &&
-    stepTakesWeb3Connection(config.actionType, config.network)
+    stepTakesWeb3Connection(config.actionType, config.network) &&
+    actionTakesSafeSender(config.actionType)
   );
+}
+
+/** The Web3 Connection a step resolves its signer from: an inert mark is unset. */
+export function signerWeb3Connection(
+  actionType: unknown,
+  value: string | undefined
+): string | undefined {
+  return value === SENDER_NOT_CHOSEN && !actionTakesSafeSender(actionType)
+    ? undefined
+    : value;
 }

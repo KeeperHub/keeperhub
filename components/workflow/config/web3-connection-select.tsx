@@ -202,7 +202,10 @@ export function Web3ConnectionSelect({
   const [data, setData] = useState<Web3ConnectionsResponse | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const effectiveValue = value && value.length > 0 ? value : "default";
+  // The no-sender mark is inert where a Safe is no option (Batch): unset there.
+  const inertMark = value === SENDER_NOT_CHOSEN && !safesAllowed;
+  const effectiveValue =
+    value && value.length > 0 && !inertMark ? value : "default";
 
   const fetchOptions = useCallback(async (): Promise<void> => {
     setLoading(true);

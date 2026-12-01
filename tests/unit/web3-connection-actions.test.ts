@@ -382,7 +382,7 @@ describe("withOnlySafeWeb3Connections on a step that takes no Safe", () => {
     ]);
   });
 
-  it("keeps the no-sender mark except on Batch Write Contract, which refuses it", () => {
+  it("keeps the no-sender mark on every step, inert where a Safe is no option", () => {
     const node = (actionType: string) => ({
       id: actionType,
       data: { config: { actionType, web3Connection: SENDER_NOT_CHOSEN } },
@@ -395,7 +395,10 @@ describe("withOnlySafeWeb3Connections on a step that takes no Safe", () => {
       ]).map((n) => n.data.config)
     ).toEqual([
       { actionType: "web3/transfer-token", web3Connection: SENDER_NOT_CHOSEN },
-      { actionType: "web3/batch-write-contract" },
+      {
+        actionType: "web3/batch-write-contract",
+        web3Connection: SENDER_NOT_CHOSEN,
+      },
       // Inert on an action that ignores the field.
       { actionType: "aave-v3/supply", web3Connection: SENDER_NOT_CHOSEN },
     ]);

@@ -58,11 +58,12 @@ function renderStep(
   );
 }
 
-function renderPicker(value: string): string {
+function renderPicker(value: string, safesAllowed = true): string {
   return renderToStaticMarkup(
     <Web3ConnectionSelect
       network="1"
       onChange={() => undefined}
+      safesAllowed={safesAllowed}
       value={value}
     />
   );
@@ -98,6 +99,16 @@ describe("a copied step that needs a sender", () => {
     expect(connectionOnly).toContain("lucide-triangle-alert");
     expect(connectionOnly).not.toContain("step-needs-sender");
     expect(connectionOnly).not.toContain("Pick a sender");
+  });
+
+  it("is inert on Batch Write Contract: no badge, no field error", () => {
+    expect(
+      renderStep(SENDER_NOT_CHOSEN, "web3/batch-write-contract")
+    ).not.toContain("step-needs-sender");
+    const picker = renderPicker(SENDER_NOT_CHOSEN, false);
+    expect(picker).not.toContain('aria-invalid="true"');
+    expect(picker).not.toContain("web3Connection-error");
+    expect(picker).not.toContain("Pick a sender");
   });
 
   it("is not marked on a step whose action never reads its Web3 Connection", () => {

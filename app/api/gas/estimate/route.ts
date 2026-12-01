@@ -23,7 +23,10 @@ import { resolveSignerForNode, SIGNER_MODE } from "@/lib/safe/signer-resolver";
 import { getChainGasDefaults } from "@/lib/web3/gas-defaults";
 import { getOrganizationWalletAddress } from "@/lib/web3/wallet-helpers";
 import { hasTemplateToken } from "@/lib/workflow/template-ref";
-import { stepNeedsSender } from "@/lib/workflow/web3-connection";
+import {
+  signerWeb3Connection,
+  stepNeedsSender,
+} from "@/lib/workflow/web3-connection";
 import { buildCallsWithMeta } from "@/plugins/web3/steps/batch-write-contract-core";
 
 type EstimateConfig = {
@@ -274,7 +277,11 @@ async function batchSignerRefusal(
     signerMode = await resolveSignerForNode({
       organizationId,
       chainId,
-      web3Connection: config.web3Connection,
+      // A no-sender mark is inert on Batch: resolved as unset.
+      web3Connection: signerWeb3Connection(
+        "web3/batch-write-contract",
+        config.web3Connection
+      ),
     });
   } catch (error) {
     // A sender this step cannot use is a 400; a fault goes to the 500 path.
