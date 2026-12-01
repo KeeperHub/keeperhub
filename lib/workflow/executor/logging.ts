@@ -510,12 +510,7 @@ async function resolveGasTotal(executionId: string): Promise<string | null> {
         gasUsedWei: sql<string | null>`SUM(${logOutputWei("gasUsed")})`,
       })
       .from(workflowExecutionLogs)
-      .where(
-        and(
-          eq(workflowExecutionLogs.executionId, executionId),
-          sql`${logOutputWei("gasUsed")} IS NOT NULL`
-        )
-      );
+      .where(eq(workflowExecutionLogs.executionId, executionId));
     return rows[0]?.gasUsedWei ?? null;
   } catch (queryError) {
     logSystemError(

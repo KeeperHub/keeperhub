@@ -1,5 +1,5 @@
 /**
- * Step and run output is user data, but some queries read numbers from it.
+ * Step output is user data, but some queries read numbers from it.
  * This seeds non-numeric values next to valid ones and checks that every
  * reader returns, with the valid values intact.
  */
@@ -37,7 +37,7 @@ const DIGITS_78 = "1".repeat(78);
 const DIGITS_79 = "1".repeat(79);
 const DIGITS_131073 = "1".repeat(131_073);
 
-/** What a step's or a run's own output may hold where KeeperHub writes a number. */
+/** What a step's own output may hold where KeeperHub writes a number. */
 const BAD_VALUES: unknown[] = [
   "",
   "x",
@@ -45,7 +45,7 @@ const BAD_VALUES: unknown[] = [
   -2,
   { a: 1 },
   "1.5",
-  // The old raw CAST accepted these four.
+  // Not decimal integers, though a looser parse would read them as numbers.
   "0x5208",
   " 21000 ",
   "1e3",
@@ -113,6 +113,8 @@ describe.skipIf(SKIP)("non-numeric step output in run queries", () => {
   async function cleanup(): Promise<void> {
     const pattern = `${PREFIX}%`;
     await queryClient`DELETE FROM workflow_execution_logs WHERE execution_id LIKE ${pattern}`;
+    // Finalizing MIXED_RUN queues a failure-alert check.
+    await queryClient`DELETE FROM alert_queue WHERE workflow_id LIKE ${pattern}`;
     await queryClient`DELETE FROM workflow_executions WHERE workflow_id LIKE ${pattern}`;
     await queryClient`DELETE FROM workflows WHERE id LIKE ${pattern}`;
     await queryClient`DELETE FROM users WHERE id LIKE ${pattern}`;
