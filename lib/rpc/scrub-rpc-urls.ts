@@ -54,9 +54,9 @@ const PROVIDER_KEY_PATTERNS: readonly RegExp[] = [
   // stays visible in masked output.
   /lb\.drpc\.live\/[a-z0-9-]+\/[A-Za-z0-9_-]{16,}/g,
   // Generic 32+ char opaque path segment as a last-resort mask. Anchored
-  // on the leading "/" so it does not eat into hostnames. Kept: an address
-  // (0x + 40 hex), and a hash (0x + 64 hex) up to 2 segments after /tx/ or /block/.
-  /\/(?!0x[0-9a-fA-F]{40}(?:\/|$))(?!0x[0-9a-fA-F]{64}(?:\/|$)(?<=\/(?:tx|txs|transaction|transactions|block|blocks|op)(?:\/[^/]{1,64}){0,2}\/0x[0-9a-fA-F]{64}\/?))[A-Za-z0-9_-]{32,}(?=\/|$)/g,
+  // on the leading "/" so it does not eat into hostnames.
+  // Kept: 0x + 40 hex (address), 0x + 64 hex within 2 segments after /tx/ or /block/.
+  /\/(?!0x[0-9a-fA-F]{40}(?:\/|$))(?!0x[0-9a-fA-F]{64}(?:\/|$)(?<=\/(?:tx|txs|transaction|transactions|block|blocks)(?:\/[^/]{1,64}){0,2}\/0x[0-9a-fA-F]{64}\/?))[A-Za-z0-9_-]{32,}(?=\/|$)/g,
 ];
 
 function maskUrl(url: string): string {

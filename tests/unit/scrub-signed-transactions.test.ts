@@ -765,6 +765,10 @@ describe("scrubErrorText", () => {
     const hex = `0x${"ab".repeat(32)}`;
     const sign = `https://api.example.com/sign/${hex}`;
     const node = `https://node.example.com/${hex}/rpc`;
+    // "op" is also an RPC path segment (Optimism), not an explorer route.
+    expect(scrubRpcUrls(`https://rpc.example.com/op/${hex}`)).toBe(
+      "https://rpc.example.com/op/[REDACTED]"
+    );
     expect(scrubRpcUrls(sign)).toBe("https://api.example.com/sign/[REDACTED]");
     expect(scrubErrorText(new Error(node))).toBe(
       "https://node.example.com/[REDACTED]/rpc"
