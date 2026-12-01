@@ -14,7 +14,10 @@ import {
   mediaQueryMatches,
   useIsMobile,
 } from "@/hooks/use-mobile";
-import { panToClearSidePanel } from "@/lib/workflow/editor/side-panel-state";
+import {
+  panToClearSidePanel,
+  rootTokenPx,
+} from "@/lib/workflow/editor/side-panel-state";
 import {
   isPanelAnimatingAtom,
   isSidebarCollapsedAtom,
@@ -24,13 +27,6 @@ import {
 
 // Steps are 192px square (w-48 h-48).
 export const STEP_SIZE = 192;
-
-function tabletPanelWidthPx(): number {
-  const value = getComputedStyle(document.documentElement).getPropertyValue(
-    "--editor-panel-tablet-width"
-  );
-  return Number.parseFloat(value) || 0;
-}
 
 /**
  * Shows the selected step's settings: the side panel from md up, the
@@ -68,7 +64,7 @@ export function useShowStepSettings(): (newStep?: WorkflowNode) => void {
                 stepWidth: step.measured?.width ?? STEP_SIZE,
                 viewport,
                 canvasWidth: flowStore.getState().width,
-                coverPx: tabletPanelWidthPx(),
+                coverPx: rootTokenPx("--editor-panel-tablet-width"),
               })
             : null;
           if (x !== null) {

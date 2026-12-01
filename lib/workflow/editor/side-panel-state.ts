@@ -36,3 +36,11 @@ export function panToClearSidePanel(input: {
   }
   return visibleRight / 2 - (stepLeft + stepWidth / 2) * viewport.zoom;
 }
+
+/** A root CSS length token in px, such as the tablet panel width; 0 when unset. */
+export function rootTokenPx(name: string): number {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(
+    name
+  );
+  return Number.parseFloat(value) || 0;
+}

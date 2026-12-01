@@ -68,7 +68,10 @@ import {
   type WorkflowNodeType,
 } from "@/lib/workflow/store";
 import { hasDuplicateEdge } from "@/lib/workflow/editor/edge-helpers";
-import { readSidePanelCollapsed } from "@/lib/workflow/editor/side-panel-state";
+import {
+  readSidePanelCollapsed,
+  rootTokenPx,
+} from "@/lib/workflow/editor/side-panel-state";
 import { Edge } from "../ai-elements/edge";
 import { Panel } from "../ai-elements/panel";
 import { ActionNode } from "./nodes/action-node";
@@ -118,11 +121,6 @@ const FIT_VIEW_DEFAULTS = { maxZoom: 1, minZoom: 0.1, padding: 0.2, duration: 0 
 // One side's share of FIT_VIEW_DEFAULTS.padding in px, as React Flow reads a number.
 function fitSidePaddingPx(width: number): number {
   return Math.floor((width - width / (1 + FIT_VIEW_DEFAULTS.padding)) * 0.5);
-}
-
-function rootTokenPx(name: string): number {
-  const value = getComputedStyle(document.documentElement).getPropertyValue(name);
-  return Number.parseFloat(value) || 0;
 }
 
 // The px the open side panel covers: below lg it lies over the canvas; from lg
