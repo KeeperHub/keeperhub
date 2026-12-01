@@ -9,6 +9,10 @@
  * are rebuilt from the checked fields and the rail, so the seller's `extra`
  * is ignored (the EIP-712 domain comes from the rail) and the seller's
  * `asset` is verified against the rail but never copied into the signature.
+ * The payload's `accepted` field is the one deliberate exception: it echoes
+ * the seller's checked accepts entry unchanged, because a compliant seller
+ * matches it against its own requirements field by field (see
+ * buildPaymentHeader).
  *
  * No Turnkey and no DB here: the signer is injected as a ClientEvmSigner
  * (the step core backs it with Turnkey), so the quote-validation, bounds
@@ -29,8 +33,13 @@ export const MAX_PAYMENT_USDC_RAW = ethers.parseUnits(
   BASE_RAIL.assetDecimals
 );
 
-/** Seller validity is capped at 10 minutes regardless of the quote. */
-export const MAX_VALIDITY_SECONDS = 600;
+/**
+ * Longest validity window this step will sign for, in seconds. A quote
+ * asking for more is refused outright (see checkRequirement): the window
+ * is echoed back to the seller in `accepted`, so silently shortening it
+ * would leave the seller unable to match the payment.
+ */
+const MAX_VALIDITY_SECONDS = 600;
 
 const HEX_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 const RAW_AMOUNT_RE = /^[0-9]+$/;
@@ -44,8 +53,20 @@ export type CheckedQuote = {
   amountRaw: bigint;
   /** Seller's payee address, validated as a 0x address. */
   payTo: string;
-  /** Payment validity window in seconds: seller's maxTimeoutSeconds capped. */
+  /**
+   * Payment validity window in seconds: the seller's maxTimeoutSeconds,
+   * floored. Quotes asking for more than MAX_VALIDITY_SECONDS are refused
+   * in checkRequirement, so this is never a shortened version of what the
+   * seller asked for.
+   */
   validitySeconds: number;
+  /**
+   * The seller's accepts entry exactly as received. Carried through so
+   * the payment payload can echo it as `accepted` unchanged; the fields
+   * above are the checked reading of it, and the signature is built from
+   * those and the rail, never from this object.
+   */
+  requirement: PaymentRequirements;
 };
 
 export type QuoteCheckFailure = {
@@ -128,6 +149,7 @@ function checkRequirement(entry: unknown): {
   amountRaw: bigint;
   payTo: string;
   validitySeconds: number;
+  requirement: PaymentRequirements;
 } | null {
   if (!isRecord(entry)) {
     return null;
@@ -166,13 +188,19 @@ function checkRequirement(entry: unknown): {
   ) {
     return null;
   }
+  // A validity window over the cap is refused, not shortened: the entry
+  // is echoed back as the payload's `accepted`, and the seller matches
+  // that field by field, so a capped value would read as a different
+  // requirement and the seller would answer 402 after the authorization
+  // was sent.
+  if (maxTimeoutSeconds > MAX_VALIDITY_SECONDS) {
+    return null;
+  }
   return {
     amountRaw,
     payTo: req.payTo,
-    validitySeconds: Math.min(
-      Math.floor(maxTimeoutSeconds),
-      MAX_VALIDITY_SECONDS
-    ),
+    validitySeconds: Math.floor(maxTimeoutSeconds),
+    requirement: entry as PaymentRequirements,
   };
 }
 
@@ -321,6 +349,17 @@ export function buildPaymentRequirements(
  * no requirement on a compliant seller, which would answer 402 again
  * after the signed authorization had already been sent.
  *
+ * `accepted` is the seller's checked accepts entry UNCHANGED, not the
+ * rail-rebuilt requirements the signature is built from: the seller's
+ * findMatchingRequirements compares it against its own requirements
+ * field by field (deep equality on scheme, network, amount, asset,
+ * payTo and maxTimeoutSeconds), so any normalisation on our side (a
+ * checksummed asset where the seller sent lowercase, a shortened
+ * validity window) reads as a different requirement and the match
+ * fails. Echoing is safe because checkQuote has already verified every
+ * field of the entry, and nothing in it reaches the signature: the
+ * signed authorization is built from the checked fields and the rail.
+ *
  * Returns the header and the signed authorization, whose nonce and fields
  * the caller reports once the payment has been sent.
  */
@@ -340,7 +379,7 @@ export async function buildPaymentHeader(params: {
   const payload = {
     x402Version: partial.x402Version,
     resource: { url: params.resourceUrl },
-    accepted: requirements,
+    accepted: params.quote.requirement,
     payload: partial.payload,
   } as unknown as PaymentPayload;
   const authorization = partial.payload.authorization as PaymentAuthorization;

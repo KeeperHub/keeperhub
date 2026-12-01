@@ -1,3 +1,6 @@
+import { decodePaymentSignatureHeader } from "@x402/core/http";
+import { x402ResourceServer } from "@x402/core/server";
+import type { PaymentRequirements } from "@x402/core/types";
 import type { ClientEvmSigner } from "@x402/evm";
 import { describe, expect, it, vi } from "vitest";
 
@@ -7,6 +10,7 @@ import { BASE_RAIL } from "@/lib/payments/rails";
 import {
   buildPaymentHeader,
   buildPaymentRequirements,
+  type CheckedQuote,
   checkQuote,
   decodePaymentRequiredHeader,
   MAX_PAYMENT_USDC_RAW,
@@ -244,14 +248,26 @@ describe("checkQuote", () => {
     expect(unset.ok).toBe(true);
   });
 
-  it("caps validity at 10 minutes and floors fractional seconds", () => {
-    const capped = checkQuote(
+  it("refuses a validity window over 10 minutes and floors fractional seconds", () => {
+    // A window over the cap is refused, not shortened: the entry is
+    // echoed back as the payload's `accepted` and the seller matches it
+    // field by field, so a capped value would read as a different
+    // requirement and the payment would be answered with another 402.
+    const overCap = checkQuote(
       v2Body([exactRequirement({ maxTimeoutSeconds: 3600 })]),
       opts
     );
-    expect(capped.ok).toBe(true);
-    if (capped.ok) {
-      expect(capped.quote.validitySeconds).toBe(600);
+    expect(overCap.ok).toBe(false);
+    if (!overCap.ok) {
+      expect(overCap.code).toBe("NO_ACCEPTABLE_REQUIREMENT");
+    }
+    const atCap = checkQuote(
+      v2Body([exactRequirement({ maxTimeoutSeconds: 600 })]),
+      opts
+    );
+    expect(atCap.ok).toBe(true);
+    if (atCap.ok) {
+      expect(atCap.quote.validitySeconds).toBe(600);
     }
     const floored = checkQuote(
       v2Body([exactRequirement({ maxTimeoutSeconds: 61.9 })]),
@@ -281,10 +297,11 @@ describe("checkQuote", () => {
 });
 
 describe("buildPaymentHeader", () => {
-  const quote = {
+  const quote: CheckedQuote = {
     amountRaw: BigInt(10_000),
     payTo: PAYEE,
     validitySeconds: 300,
+    requirement: exactRequirement() as unknown as PaymentRequirements,
   };
   const FROM = "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
   const SIGNATURE = `0x${"ab".repeat(65)}`;
@@ -340,6 +357,9 @@ describe("buildPaymentHeader", () => {
     expect(decoded.resource).toEqual({ url: RESOURCE_URL });
     // Without `accepted`, a compliant seller matches no requirement and
     // answers 402 again; this is the field the payload exists to carry.
+    // It is the seller's checked entry echoed unchanged, which here has
+    // the same shape as the rail-built requirements.
+    expect(decoded.accepted).toEqual(quote.requirement);
     expect(decoded.accepted).toEqual(buildPaymentRequirements(quote));
     expect(decoded.payload.signature).toBe(SIGNATURE);
     expect(decoded.payload.authorization).toEqual(authorization);
@@ -407,6 +427,69 @@ describe("buildPaymentHeader", () => {
       signer: fakeSigner().signer,
     });
     expect(a.authorization.nonce).not.toBe(b.authorization.nonce);
+  });
+
+  it("echoes the seller's entry as accepted, case and all", async () => {
+    // The seller sent the asset lowercase; checkQuote accepts it
+    // case-insensitively, and `accepted` must carry it back exactly as
+    // sent or the seller's field-by-field match fails. The signature
+    // still comes from the rail (checksummed verifying contract above).
+    const checked = checkQuote(
+      v2Body([exactRequirement({ asset: USDC.toLowerCase() })]),
+      { maxPriceUsdc: "1" }
+    );
+    expect(checked.ok).toBe(true);
+    if (!checked.ok) {
+      return;
+    }
+    const { header } = await buildPaymentHeader({
+      quote: checked.quote,
+      resourceUrl: RESOURCE_URL,
+      signer: fakeSigner().signer,
+    });
+    const decoded = JSON.parse(
+      Buffer.from(header, "base64").toString("utf-8")
+    ) as { accepted: Record<string, unknown> };
+    expect(decoded.accepted).toEqual({
+      ...exactRequirement(),
+      asset: USDC.toLowerCase(),
+    });
+  });
+
+  it("passes the seller's own findMatchingRequirements check", async () => {
+    // The exact check a compliant seller runs on the payload: the
+    // encoded header, decoded and matched against the seller's
+    // requirements with @x402/core's resource server.
+    const sellerEntry = exactRequirement({
+      asset: USDC.toLowerCase(),
+    }) as unknown as PaymentRequirements;
+    const checked = checkQuote(v2Body([sellerEntry]), { maxPriceUsdc: "1" });
+    expect(checked.ok).toBe(true);
+    if (!checked.ok) {
+      return;
+    }
+    const { header } = await buildPaymentHeader({
+      quote: checked.quote,
+      resourceUrl: RESOURCE_URL,
+      signer: fakeSigner().signer,
+    });
+    const payload = decodePaymentSignatureHeader(header);
+    const server = new x402ResourceServer();
+    expect(server.findMatchingRequirements([sellerEntry], payload)).toEqual(
+      sellerEntry
+    );
+
+    // The pre-fix behaviour fails this check: an `accepted` rebuilt from
+    // the rail (checksummed asset in place of the seller's lowercase)
+    // matches nothing, and the seller answers 402 after the signed
+    // authorization was already sent.
+    const rebuilt = {
+      ...payload,
+      accepted: buildPaymentRequirements(checked.quote),
+    };
+    expect(
+      server.findMatchingRequirements([sellerEntry], rebuilt)
+    ).toBeUndefined();
   });
 });
 
