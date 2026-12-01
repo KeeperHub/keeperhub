@@ -740,6 +740,7 @@ body:has([data-lifts-toasts]) [data-sonner-toaster] {
   }
 }
 
+/* start custom keeperhub code */
 /* A toast's close button on a touch screen: 24px, with a 44px target. */
 [data-sonner-toaster]
   [data-sonner-toast][data-styled="true"]
@@ -755,7 +756,6 @@ body:has([data-lifts-toasts]) [data-sonner-toaster] {
   }
 }
 
-/* start custom keeperhub code */
 /* The plan cards come from keeperhub-pricing-ui. A plan's two figures share
    a row only while both fit: in the four-column grid "250,000" and "$25" ran
    into each other. Each still takes half the row, as the package's grid
