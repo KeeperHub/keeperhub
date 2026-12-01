@@ -205,8 +205,6 @@ Blocks until the execution reaches a terminal state (`success`, `error`, or `can
 | `gasUsedWei` | string \| null | Run-total gas in wei |
 | `completedAt` | timestamp \| null | When the execution finished, null while running |
 
-In `error`, a password in a URL and a URL fragment are masked too. In a step error an http(s) or ws(s) URL with a password or fragment is replaced whole with `[REDACTED-URL]`, while `postgres://` and other schemes keep the host with the password masked (`postgres://[REDACTED]@host/...`); other error text shows `https://[REDACTED]@host/...` and `#[REDACTED-QUERY]`.
-
 ## Get Execution Logs
 
 ```http
@@ -218,6 +216,8 @@ Returns detailed per-node logs for an execution along with the execution row its
 `logs` is ordered by `timestamp` descending (most recent first).
 
 A step's `input`, `output` or `outputRaw` larger than 1 MiB is returned as `{ "_truncated": true, "originalSize": <bytes>, "preview": "<first 1024 characters>" }` in place of the value; the same limit applies when the step runs, so a step whose result would exceed it fails with an error naming the size.
+
+`error` is redacted when you read it here, on the execution and on each log entry. An http(s) or ws(s) URL is replaced whole with `[REDACTED-URL]` when it holds a user name or password, a query string, a fragment with a parameter (`#access_token=...`), an RPC provider host or a key-shaped path segment; in a log entry from a `web3/` step every http(s) and ws(s) URL is replaced. In other schemes the user name and password are masked and the host is kept (`postgres://[REDACTED]@host/...`). Other URLs, such as `https://docs.vendor.com/errors#rate-limit`, are returned unchanged.
 
 ### Response
 
