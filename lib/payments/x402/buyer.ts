@@ -15,6 +15,7 @@
 import "server-only";
 
 import { randomBytes } from "node:crypto";
+import { ethers } from "ethers";
 import {
   AUTHORIZATION_TYPES,
   BASE_USDC_DOMAIN,
@@ -22,20 +23,24 @@ import {
 import type { EIP712TypedData } from "@/lib/agentic-wallet/sign-typed-data";
 import { BASE_RAIL } from "@/lib/payments/rails";
 
-/** Hard ceiling per payment: 100 USDC at 6 decimals. */
-export const MAX_PAYMENT_USDC_RAW = BigInt(100_000_000);
+/** Hard ceiling per payment: 100 USDC at the rail's asset decimals. */
+export const MAX_PAYMENT_USDC_RAW = ethers.parseUnits(
+  "100",
+  BASE_RAIL.assetDecimals
+);
 
 /** Seller validity is capped at 10 minutes regardless of the quote. */
 export const MAX_VALIDITY_SECONDS = 600;
 
 const HEX_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 const RAW_AMOUNT_RE = /^[0-9]+$/;
-const USDC_AMOUNT_RE = /^\d+(\.\d{1,6})?$/;
-const TRAILING_ZEROS_RE = /0+$/;
+const USDC_AMOUNT_RE = new RegExp(
+  `^\\d+(\\.\\d{1,${BASE_RAIL.assetDecimals}})?$`
+);
 
 /** A 402 requirement that survived every check in `checkQuote`. */
 export type CheckedQuote = {
-  /** Quoted amount in USDC raw units (6 decimals). */
+  /** Quoted amount in USDC raw units (the rail's asset decimals). */
   amountRaw: bigint;
   /** Seller's payee address, validated as a 0x address. */
   payTo: string;
@@ -62,8 +67,9 @@ export type QuoteCheckResult =
 
 export type QuoteCheckOptions = {
   /**
-   * The step's required max price in human USDC (e.g. "0.25"). A quote at or
-   * above this is refused. Must parse to a positive 6-decimal amount.
+   * The step's required max price in human USDC (e.g. "0.25"). A quote
+   * above this is refused; a quote exactly at it is accepted. Must parse
+   * to a positive amount at the rail's asset decimals.
    */
   maxPriceUsdc: string;
   /** Optional expected payee. When set, any other payTo is refused. */
@@ -79,28 +85,28 @@ function isHexAddress(value: unknown): value is string {
 }
 
 /**
- * Parse a human USDC amount ("0.25", "100") into raw units (6 decimals).
- * Returns null for anything that is not a finite, positive decimal with at
- * most 6 fractional digits. Strict: no exponents, no whitespace, no signs.
+ * Parse a human USDC amount ("0.25", "100") into raw units at the rail's
+ * asset decimals. Returns null for anything that is not a finite, positive
+ * decimal with at most that many fractional digits. Strict: no exponents,
+ * no whitespace, no signs. The regex is the strict front door; ethers does
+ * the decimal math so the decimals live only in the rail.
  */
 export function parseUsdcToRaw(value: string): bigint | null {
   if (!USDC_AMOUNT_RE.test(value)) {
     return null;
   }
-  const [whole = "0", frac = ""] = value.split(".");
-  const raw = BigInt(whole) * BigInt(1_000_000) + BigInt(frac.padEnd(6, "0"));
-  return raw > BigInt(0) ? raw : null;
+  try {
+    const raw = ethers.parseUnits(value, BASE_RAIL.assetDecimals);
+    return raw > BigInt(0) ? raw : null;
+  } catch {
+    return null;
+  }
 }
 
-/** Format raw USDC units (6 decimals) as a human amount, e.g. "0.25". Exported
- * for step outputs. */
+/** Format raw USDC units as a human amount, e.g. "0.25". Exported for step
+ * outputs. */
 export function formatUsdc(raw: bigint): string {
-  const whole = raw / BigInt(1_000_000);
-  const frac = (raw % BigInt(1_000_000))
-    .toString()
-    .padStart(6, "0")
-    .replace(TRAILING_ZEROS_RE, "");
-  return frac === "" ? whole.toString() : `${whole}.${frac}`;
+  return ethers.formatUnits(raw, BASE_RAIL.assetDecimals);
 }
 
 type RawRequirement = {
@@ -203,43 +209,54 @@ export function checkQuote(
     };
   }
 
-  let candidate: ReturnType<typeof checkRequirement> | null = null;
-  for (const entry of accepts) {
-    candidate = checkRequirement(entry);
-    if (candidate) {
-      break;
-    }
-  }
-  if (!candidate) {
-    return {
-      ok: false,
-      code: "NO_ACCEPTABLE_REQUIREMENT",
-      error:
-        "No acceptable payment requirement: only x402 v2 'exact' for USDC on Base (eip155:8453) is supported",
-    };
-  }
-
   const maxPriceRaw = parseUsdcToRaw(options.maxPriceUsdc.trim());
   if (maxPriceRaw === null) {
     return {
       ok: false,
       code: "INVALID_MAX_PRICE",
-      error: `Invalid max price "${options.maxPriceUsdc}": expected a positive USDC amount with at most 6 decimals`,
+      error: `Invalid max price "${options.maxPriceUsdc}": expected a positive USDC amount with at most ${BASE_RAIL.assetDecimals} decimals`,
     };
   }
 
-  if (candidate.amountRaw >= maxPriceRaw) {
-    return {
-      ok: false,
-      code: "AMOUNT_EXCEEDS_MAX_PRICE",
-      error: `Quoted ${formatUsdc(candidate.amountRaw)} USDC is not under the step max price of ${formatUsdc(maxPriceRaw)} USDC`,
-    };
+  // Take the first acceptable entry that also passes the price checks: a
+  // seller may offer several entries, and an over-priced first entry must
+  // not refuse a later one the step would happily pay. When no entry
+  // passes, the first price failure is the refusal worth surfacing.
+  let candidate: ReturnType<typeof checkRequirement> | null = null;
+  let priceFailure: QuoteCheckFailure | null = null;
+  for (const entry of accepts) {
+    const checked = checkRequirement(entry);
+    if (!checked) {
+      continue;
+    }
+    if (checked.amountRaw > maxPriceRaw) {
+      priceFailure ??= {
+        ok: false,
+        code: "AMOUNT_EXCEEDS_MAX_PRICE",
+        error: `Quoted ${formatUsdc(checked.amountRaw)} USDC exceeds the step max price of ${formatUsdc(maxPriceRaw)} USDC`,
+      };
+      continue;
+    }
+    if (checked.amountRaw >= MAX_PAYMENT_USDC_RAW) {
+      priceFailure ??= {
+        ok: false,
+        code: "AMOUNT_EXCEEDS_CEILING",
+        error: `Quoted ${formatUsdc(checked.amountRaw)} USDC is not under the 100 USDC per-payment ceiling`,
+      };
+      continue;
+    }
+    candidate = checked;
+    break;
   }
-  if (candidate.amountRaw >= MAX_PAYMENT_USDC_RAW) {
+  if (!candidate) {
+    if (priceFailure) {
+      return priceFailure;
+    }
     return {
       ok: false,
-      code: "AMOUNT_EXCEEDS_CEILING",
-      error: `Quoted ${formatUsdc(candidate.amountRaw)} USDC is not under the 100 USDC per-payment ceiling`,
+      code: "NO_ACCEPTABLE_REQUIREMENT",
+      error:
+        "No acceptable payment requirement: only x402 v2 'exact' for USDC on Base (eip155:8453) is supported",
     };
   }
 

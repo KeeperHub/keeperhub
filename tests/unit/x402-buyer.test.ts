@@ -142,16 +142,19 @@ describe("checkQuote", () => {
     }
   });
 
-  it("refuses a quote at or above the step max price", () => {
-    // 1 USDC == max price of "1": not under, so refused.
+  it("accepts a quote exactly at the step max price", () => {
+    // 1 USDC == max price of "1": at the max is payable, only above is not.
     const atMax = checkQuote(
       v2Body([exactRequirement({ amount: "1000000" })]),
       opts
     );
-    expect(atMax.ok).toBe(false);
-    if (!atMax.ok) {
-      expect(atMax.code).toBe("AMOUNT_EXCEEDS_MAX_PRICE");
+    expect(atMax.ok).toBe(true);
+    if (atMax.ok) {
+      expect(atMax.quote.amountRaw).toBe(BigInt(1_000_000));
     }
+  });
+
+  it("refuses a quote above the step max price", () => {
     const above = checkQuote(
       v2Body([exactRequirement({ amount: "1000001" })]),
       opts
@@ -159,6 +162,37 @@ describe("checkQuote", () => {
     expect(above.ok).toBe(false);
     if (!above.ok) {
       expect(above.code).toBe("AMOUNT_EXCEEDS_MAX_PRICE");
+    }
+  });
+
+  it("takes the first entry that passes the price check", () => {
+    // The first Base USDC entry is over the max price and the second is
+    // under it: the second is the quote to pay, not a refusal.
+    const result = checkQuote(
+      v2Body([
+        exactRequirement({ amount: "2000000" }),
+        exactRequirement({ amount: "5000", payTo: OTHER_PAYEE }),
+      ]),
+      opts
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.quote.amountRaw).toBe(BigInt(5000));
+      expect(result.quote.payTo).toBe(OTHER_PAYEE);
+    }
+
+    // Every acceptable entry over the max price: the refusal names the
+    // price, not a missing requirement.
+    const allOver = checkQuote(
+      v2Body([
+        exactRequirement({ amount: "2000000" }),
+        exactRequirement({ amount: "3000000" }),
+      ]),
+      opts
+    );
+    expect(allOver.ok).toBe(false);
+    if (!allOver.ok) {
+      expect(allOver.code).toBe("AMOUNT_EXCEEDS_MAX_PRICE");
     }
   });
 
