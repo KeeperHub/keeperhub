@@ -44,8 +44,9 @@ const BAD_VALUES: unknown[] = [
   "1e3",
   "1_000",
   "1".repeat(79),
-  // JSON numbers that are not a whole count of 1 to 9 digits.
+  // Reads as 0, and a row stands for at least one refusal.
   0,
+  // JSON numbers that are not a whole count of at most 9 digits.
   1.5,
   -2,
   9_999_999_999,
