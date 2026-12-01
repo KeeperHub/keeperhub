@@ -143,13 +143,15 @@ export function RunCardHeader({
         </button>
 
         {ranVersion !== null && (
+          // A 44px target on touch, like the header's other buttons; the pill keeps its size.
           <button
-            className="absolute top-0 right-0 flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 font-medium text-muted-foreground text-xs transition-colors hover:bg-muted hover:text-foreground"
+            aria-label={`Ran version ${ranVersion}, open in History`}
+            className="absolute top-0 right-0 flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 font-medium text-muted-foreground text-xs transition-colors hover:bg-muted hover:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:-inset-y-2.75"
             onClick={() => onOpenVersion(ranVersion)}
             title={`Ran version ${ranVersion}: open in History`}
             type="button"
           >
-            <GitBranch className="size-3" />v{ranVersion}
+            <GitBranch aria-hidden="true" className="size-3" />v{ranVersion}
           </button>
         )}
       </div>

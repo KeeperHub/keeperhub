@@ -95,6 +95,17 @@ describe("RunCardHeader", () => {
   });
 });
 
+describe("version pill", () => {
+  it("is named for what it does and grows to 44px on touch", () => {
+    const pill = tagWith(
+      render({ ranVersion: 7 }),
+      'aria-label="Ran version 7, open in History"'
+    );
+    expect(pill).toContain('title="Ran version 7: open in History"');
+    expect(pill).toContain("pointer-coarse:after:-inset-y-2.75");
+  });
+});
+
 describe("time ago on the info line", () => {
   it("keeps 11mo whole and lets only ago wrap out of sight", () => {
     const html = render({
