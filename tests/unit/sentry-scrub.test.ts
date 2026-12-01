@@ -938,6 +938,66 @@ describe("one name check: a fixed list of readable names", () => {
     }
   });
 
+  it("finds a key behind an escaped separator, also in a query", () => {
+    const key = `sk-proj-${"a1B2c3D4e5".repeat(2)}`;
+    const hex = "ab".repeat(32);
+    const extra = {
+      key_type: `Bearer%20${key}`,
+      credentialType: `key%3D${key}`,
+      keyVersion: `%22${key}%22`,
+      contractKey: `\\n${key}`,
+      paymentId: `pk%20${hex}`,
+      apiKeyId: `\\n${hex}`,
+      credentialId: `%220x${hex}%22`,
+      authResult: `token%20ghp_${"Zx9kQ2mP7v".repeat(2)}`,
+    };
+    scrubSentryEvent({ extra });
+    for (const [name, value] of Object.entries(extra)) {
+      expect(value, name).toBe("[REDACTED]");
+    }
+    const query = { message: `/r?key_type=Bearer%20${key}&page=2` };
+    scrubSentryEvent(query);
+    expect(query.message).toBe("/r?key_type=[REDACTED]&page=2");
+    const headers = { "Idempotency-Key": `Bearer%20${key}` };
+    scrubSentryEvent({ request: { headers } });
+    expect(headers["Idempotency-Key"]).toBe("[REDACTED]");
+  });
+
+  it("finds a long key glued to _ or -", () => {
+    const tail = "a1B2c3D4e5".repeat(2);
+    const extra = {
+      key_type: `x_sk-proj-${tail}`,
+      credentialType: `x-sk-proj-${tail}`,
+      keyVersion: `openai_sk-${tail}`,
+      contractKey: `_${"ab".repeat(32)}`,
+    };
+    scrubSentryEvent({ extra });
+    for (const [name, value] of Object.entries(extra)) {
+      expect(value, name).toBe("[REDACTED]");
+    }
+  });
+
+  it("keeps dotted names, bare prefixes and words that look like key parts", () => {
+    const fields = {
+      contract_key: "com.keeperhub.workflows.executor",
+      key_type: "Region ASIA unavailable",
+      credential_type: "pk_users",
+      keyVersion: "kh_default",
+      auth_result: "Bridged ASIA Coin",
+    };
+    const event = { extra: { ...fields } };
+    scrubSentryEvent(event);
+    expect(event.extra).toEqual(fields);
+    // Three dotted 8+ character parts read as a JWT: pinned as redacted.
+    const host = { extra: { contract_key: "api-staging.keeperhub.internal" } };
+    scrubSentryEvent(host);
+    expect(host.extra.contract_key).toBe("[REDACTED]");
+    // A real AWS key id is still caught.
+    const aws = { extra: { key_type: "AKIAIOSFODNN7EXAMPLE" } };
+    scrubSentryEvent(aws);
+    expect(aws.extra.key_type).toBe("[REDACTED]");
+  });
+
   it("keeps ids, key types and hashes that only look like key parts", () => {
     const fields = {
       sessionId: "sess_Ab3dE6gH9jK2mN5pQ8sT1v",

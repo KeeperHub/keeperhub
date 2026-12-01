@@ -270,13 +270,33 @@ const OPCODE_RE = /^[A-Z]{1,14}\d{0,2}$/;
 const CONTAINER_WORDS = new Set(["payment", "session", "auth", "code"]);
 // 64 hex (0x or not) is never kept, under any name.
 const HEX_KEY_RE = /^(?:0x)?[0-9a-fA-F]{64}$/;
-// Key shapes anywhere in a value, each at a token boundary (after zero-width
-// characters, quotes or "Bearer " too): sk- keys, Stripe and webhook secrets, PEM.
+// Known secret prefixes, one list for both checks. Under a kept name a key
+// needs 8+ characters after its prefix (an AWS key id exactly 16).
+const SECRET_PREFIXES = [
+  "sk_",
+  "pk_",
+  "rk_",
+  "kh_",
+  "wfb_",
+  "ghp_",
+  "gho_",
+  "github_pat_",
+  "xox[abpr]-",
+  "eyJ",
+  "AIza",
+  String.raw`ya29\.`,
+  "glpat-",
+];
+const PREFIXED_KEY = String.raw`(?:(?:${SECRET_PREFIXES.join("|")})[\w.-]{8}|A(?:KIA|SIA)[A-Z0-9]{16}(?![A-Za-z0-9]))`;
+// Key shapes anywhere in a value. Long keys (sk-, 64 hex) may be glued to
+// "_" or "-"; a JWT and a prefixed key need a token boundary.
 const KEY_MARK_RE =
-  /(?<![\w-])sk-[\w-]{16,}|(?<![\w-])whsec_|_secret_|-----BEGIN/i;
-// 64 hex (0x or not) and a JWT as whole tokens, and known secret prefixes.
-const KEY_SHAPE_RE =
-  /(?<![\w-])(?:(?:0x)?[0-9a-fA-F]{64}(?![\w-])|[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}(?![\w.-])|sk_|pk_|rk_|kh_|wfb_|ghp_|gho_|github_pat_|xox[abpr]-|AKIA|ASIA|eyJ|AIza|ya29\.|glpat-)/;
+  /(?<![A-Za-z])sk-[\w-]{16,}|(?<![\w-])whsec_|_secret_|-----BEGIN/i;
+const KEY_SHAPE_RE = new RegExp(
+  String.raw`(?<![A-Za-z0-9])(?:0x)?[0-9a-fA-F]{64}(?![A-Za-z0-9])|(?<![\w.-])[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}(?![\w.-])|(?<![\w-])${PREFIXED_KEY}`
+);
+// Escapes ("%20", "\n", "\u0022") read as separators for a second look.
+const ESCAPE_RE = /%[0-9a-f]{2}|\\(?:u[0-9a-f]{4}|x[0-9a-f]{2}|.)/gi;
 
 // Split a type list at top-level commas.
 function topLevelParts(list: string): string[] | null {
@@ -501,7 +521,9 @@ function isCredentialName(name: string): boolean {
 
 // A key even under a kept name: a key shape anywhere in the value.
 function isKeyValue(text: string): boolean {
-  return KEY_MARK_RE.test(text) || KEY_SHAPE_RE.test(text);
+  const hasKey = (value: string): boolean =>
+    KEY_MARK_RE.test(value) || KEY_SHAPE_RE.test(value);
+  return hasKey(text) || hasKey(text.replace(ESCAPE_RE, " "));
 }
 
 // A credential-named value kept readable: a boolean, null or literal; any
@@ -1058,8 +1080,11 @@ const LITERALS = new Set([
   "Infinity",
 ]);
 // Secret-shaped values after a weak word.
-const SECRET_PREFIX_RE =
-  /(?:sk_|pk_|rk_|kh_|wfb_|ghp_|gho_|github_pat_|xox[abpr]-|AKIA|ASIA|eyJ|AIza|ya29\.|glpat-)/y;
+// Under a credential name the prefix alone is enough ("token=ghp_abc").
+const SECRET_PREFIX_RE = new RegExp(
+  `(?:${SECRET_PREFIXES.join("|")}|AKIA|ASIA)`,
+  "y"
+);
 const NOT_LETTER_RE = /[^A-Za-z]/;
 const LETTER_RE = /[A-Za-z]/;
 const DIGIT_RE = /\d/;
