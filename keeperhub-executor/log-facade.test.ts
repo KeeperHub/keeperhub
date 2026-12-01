@@ -61,6 +61,22 @@ describe("executor log facade", () => {
     expect(parsed.workflowId).toBeUndefined();
   });
 
+  it("wraps a string that only looks like a structured line", async () => {
+    const lines = await loadFacade();
+    const texts = ['{"level":"x" not json}', '{"level":"error"}junk}'];
+
+    for (const text of texts) {
+      console.error(text);
+    }
+
+    expect(lines).toHaveLength(2);
+    for (const [i, text] of texts.entries()) {
+      const parsed = JSON.parse(lines[i] as string) as Record<string, unknown>;
+      expect(parsed.level).toBe("error");
+      expect(parsed.msg).toBe(text);
+    }
+  });
+
   it("wraps a structured line passed with other arguments", async () => {
     const lines = await loadFacade();
 

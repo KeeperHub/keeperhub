@@ -49,15 +49,25 @@ function describe(arg: unknown): string {
   }
 }
 
-// A line from lib/log/core or the console metrics collector. JSON.stringify
-// never emits a raw line break, so one with a break is wrapped: no forged lines.
+// A line from lib/log/core or the console metrics collector: one line that
+// parses to a plain object. Anything else is wrapped, so no forged lines.
 function isStructuredLine(line: string): boolean {
-  return (
-    (line.startsWith('{"level":') || line.startsWith('{"timestamp":')) &&
-    line.endsWith("}") &&
-    !line.includes("\n") &&
-    !line.includes("\r")
-  );
+  if (
+    !(line.startsWith('{"level":') || line.startsWith('{"timestamp":')) ||
+    !line.endsWith("}") ||
+    line.includes("\n") ||
+    line.includes("\r")
+  ) {
+    return false;
+  }
+  try {
+    const parsed: unknown = JSON.parse(line);
+    return (
+      typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+    );
+  } catch {
+    return false;
+  }
 }
 
 function emit(
