@@ -1,11 +1,7 @@
 import { sql } from "drizzle-orm";
-import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { db } from "@/lib/db";
 import { workflowHistory } from "@/lib/db/schema";
 import { SENDER_NOT_CHOSEN } from "@/lib/safe/sender-not-chosen";
-
-// The app db handle, or a test's own drizzle handle.
-type Executor = Pick<PostgresJsDatabase<Record<string, unknown>>, "execute">;
 
 /**
  * Of `nodeIds`, those whose step held `needs-sender` in one of this workflow's
@@ -14,8 +10,7 @@ type Executor = Pick<PostgresJsDatabase<Record<string, unknown>>, "execute">;
  */
 export async function stepIdsMarkedInHistory(
   workflowId: string,
-  nodeIds: readonly string[],
-  executor: Executor = db
+  nodeIds: readonly string[]
 ): Promise<Set<string>> {
   if (nodeIds.length === 0) {
     return new Set();
@@ -24,7 +19,7 @@ export async function stepIdsMarkedInHistory(
     nodeIds.map((id) => sql`(${id}::text)`),
     sql`, `
   );
-  const rows = await executor.execute<{ id: string }>(sql`
+  const rows = await db.execute<{ id: string }>(sql`
     SELECT candidate.id
       FROM (VALUES ${candidates}) AS candidate(id)
      WHERE EXISTS (

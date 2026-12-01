@@ -10,7 +10,7 @@ import {
 } from "../../lib/db/schema";
 import { stepIdsMarkedInHistory } from "../../lib/workflow/sender-mark-history";
 
-// tests/setup.ts globally mocks @/lib/db; the lookup takes this suite's handle.
+// tests/setup.ts globally mocks @/lib/db; this suite needs the real one, which the lookup imports.
 vi.unmock("@/lib/db");
 
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
@@ -104,20 +104,18 @@ describe("stepIdsMarkedInHistory", () => {
 
   it("names the steps one of this workflow's versions marked", async () => {
     expect(
-      await stepIdsMarkedInHistory(workflowId, ["a", "b", "c", "z"], db)
+      await stepIdsMarkedInHistory(workflowId, ["a", "b", "c", "z"])
     ).toEqual(new Set(["a"]));
   });
 
   it("ignores another workflow's versions", async () => {
-    expect(await stepIdsMarkedInHistory(workflowId, ["b"], db)).toEqual(
-      new Set()
-    );
-    expect(await stepIdsMarkedInHistory(otherWorkflowId, ["b"], db)).toEqual(
+    expect(await stepIdsMarkedInHistory(workflowId, ["b"])).toEqual(new Set());
+    expect(await stepIdsMarkedInHistory(otherWorkflowId, ["b"])).toEqual(
       new Set(["b"])
     );
   });
 
   it("asks nothing for no steps", async () => {
-    expect(await stepIdsMarkedInHistory(workflowId, [], db)).toEqual(new Set());
+    expect(await stepIdsMarkedInHistory(workflowId, [])).toEqual(new Set());
   });
 });
