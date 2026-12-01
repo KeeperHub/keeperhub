@@ -201,7 +201,7 @@ Blocks until the execution reaches a terminal state (`success`, `error`, or `can
 | `gasUsedWei` | string \| null | Run-total gas in wei |
 | `completedAt` | timestamp \| null | When the execution finished, null while running |
 
-In `error`, a password in a URL shows as `[REDACTED]` (`https://[REDACTED]@host/...`), and a URL fragment shows as `#[REDACTED-QUERY]`, like a query string.
+In `error`, a password in a URL and a URL fragment are masked too. In a step error such a URL is replaced whole with `[REDACTED-URL]`; other error text shows `https://[REDACTED]@host/...` and `#[REDACTED-QUERY]`.
 
 ## Get Execution Logs
 
