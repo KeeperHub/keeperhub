@@ -6,9 +6,9 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
+import { getActionEgress } from "@/lib/features";
 import { PLUGIN_STEP_IMPORTERS } from "@/lib/step-registry";
 import {
-  isReadOnlyQuery,
   NEUTRAL_PLUGIN_ACTIONS,
   stepActsOrCosts,
 } from "@/lib/workflow/neutral-steps";
@@ -43,17 +43,42 @@ describe("stepActsOrCosts", () => {
     "State Get",
     "math/aggregate",
     "data/filter",
-    "evm-chain/gas-price",
     "cowswap/get-quote",
     "clerk/get-user",
-    "lucid/discover-agent",
     // A protocol read, by the step registry.
     "aave-v3/get-user-account-data",
     // A legacy safe-wallet read, mapped to the safe protocol.
     "safe-wallet/get-owners",
   ])("%s neither acts nor costs", (nodeType) => {
-    expect(stepActsOrCosts(nodeType)).toBe(false);
+    expect(stepActsOrCosts(nodeType, false)).toBe(false);
   });
+
+  it.each([
+    "Condition",
+    "For Each",
+    "Collect",
+    "State Get",
+    "math/aggregate",
+    "data/filter",
+  ])(
+    "%s stays neutral when the user has an RPC URL of their own",
+    (nodeType) => {
+      expect(stepActsOrCosts(nodeType, true)).toBe(false);
+    }
+  );
+
+  it.each([
+    "web3/read-contract",
+    "Read Contract",
+    "web3/check-balance",
+    "cowswap/get-quote",
+    "aave-v3/get-user-account-data",
+  ])(
+    "%s counts when the user has an RPC URL of their own: it may have gone to their server",
+    (nodeType) => {
+      expect(stepActsOrCosts(nodeType, true)).toBe(true);
+    }
+  );
 
   it.each([
     "web3/write-contract",
@@ -73,73 +98,26 @@ describe("stepActsOrCosts", () => {
     "Trip Circuit Breaker",
     "someplugin/new-action",
     "unknown-protocol/read-thing",
+    // A GET to any origin and path the user picks: an HTTP request to their own server.
+    "lucid/discover-agent",
+    // A GET to the instance or signal URL the user's connection sets.
+    "blockscout/get-address-balance",
+    "blockscout/get-address-info",
+    "blockscout/get-address-counters",
+    "blockscout/get-transaction",
+    "blockscout/get-token-info",
+    "predge/read-signal",
+    // A POST to the JSON-RPC URL the user's EVM Chain connection sets.
+    "evm-chain/chain-info",
+    "evm-chain/eth-balance",
+    "evm-chain/erc20-balance",
+    "evm-chain/gas-price",
+    // A SELECT can call a function with side effects (net.http_post, dblink_exec, pg_notify).
+    "Database Query",
     "",
   ])("%s acts or costs", (nodeType) => {
-    expect(stepActsOrCosts(nodeType)).toBe(true);
-  });
-
-  it("a Database Query counts unless it only reads", () => {
-    expect(stepActsOrCosts("Database Query", "SELECT * FROM t")).toBe(false);
-    expect(stepActsOrCosts("Database Query", "UPDATE t SET a = 1")).toBe(true);
-    expect(stepActsOrCosts("Database Query")).toBe(true);
-  });
-});
-
-describe("isReadOnlyQuery", () => {
-  it.each([
-    "SELECT * FROM t",
-    "  select 1;",
-    "SHOW search_path",
-    "SHOW all",
-    "SELECT a FROM t WHERE b = 'x' ;\n",
-  ])("%s reads only", (query) => {
-    expect(isReadOnlyQuery(query)).toBe(true);
-  });
-
-  it.each([
-    "select 1; insert into t values (1)",
-    "select 1; delete from t",
-    "SELECT 1 -- note",
-    "SELECT 1 /* note */",
-    "SELECT 1 /* */; DELETE FROM t",
-    "explain analyze insert into t values (1)",
-    "EXPLAIN (ANALYZE) DELETE FROM t",
-    "select 3 into t2",
-    // Postgres 14 and older read a number glued to INTO or FOR as two tokens.
-    "select 1into t2",
-    "select 1.5into t2",
-    "select 0x1into t2",
-    "select * from t limit 1for update",
-    "SELECT * FROM t FOR UPDATE",
-    "SELECT * FROM t FOR NO KEY UPDATE",
-    "select * from t for share",
-    "WITH x AS (DELETE FROM t RETURNING *) SELECT * FROM x",
-    "UPDATE t SET a = 1",
-    "",
-    // Any comment is billed: a quote, dollar quote, \r or nested comment can hide a statement from a regex.
-    "-- note\nSELECT 1 /* trailing */ ;",
-    "select '--'; delete from t",
-    "select '/*'; delete from t; select '*/'",
-    "select $$/*$$; delete from t; select $$*/$$",
-    "select $a$--$a$; delete from t",
-    "select E'\\'--'; delete from t",
-    'select "--" from (select 1 as "--") s; delete from t',
-    "select 1 --x\r; delete from t",
-    "/* /* */ select 1 */ delete from t",
-    "/* /* */ select 1 */ with d as (delete from t returning 1) select 1",
-    "select * from t for/**/update",
-    // ANALYSE is Postgres's other spelling.
-    "explain analyse delete from t",
-    "explain (analyse) delete from t",
-    "explain (analyse on, format json) update t set x = 9",
-    // EXPLAIN is never a read: a U& identifier can spell ANALYZE without the word.
-    "EXPLAIN SELECT 1",
-    'EXPLAIN (U&"\\0061nalyze") DELETE FROM t',
-    'EXPLAIN (U&"\\0061nalyze" true, format json) UPDATE t SET x = 9',
-    // Any U& text is billed, a SELECT included.
-    'select u&"\\0061" from t',
-  ])("%s is not a read", (query) => {
-    expect(isReadOnlyQuery(query)).toBe(false);
+    expect(stepActsOrCosts(nodeType, false)).toBe(true);
+    expect(stepActsOrCosts(nodeType, true)).toBe(true);
   });
 });
 
@@ -151,7 +129,8 @@ describe("every protocol action", () => {
     for (const protocol of getRegisteredProtocols()) {
       for (const action of protocol.actions) {
         const id = `${protocol.slug}/${action.slug}`;
-        expect(stepActsOrCosts(id), id).toBe(action.type !== "read");
+        expect(stepActsOrCosts(id, false), id).toBe(action.type !== "read");
+        expect(stepActsOrCosts(id, true), id).toBe(true);
         reads += action.type === "read" ? 1 : 0;
       }
     }
@@ -160,6 +139,28 @@ describe("every protocol action", () => {
 });
 
 describe("the neutral list", () => {
+  it("names no action that can reach a host the user chooses: every enabled one is fixed-host or none", () => {
+    const reachesUser = [...NEUTRAL_PLUGIN_ACTIONS].filter((id) => {
+      const egress = getActionEgress(id);
+      // Actions of plugins the allowlist does not enable are not registered ("unknown").
+      return (
+        egress !== "unknown" && egress !== "fixed-host" && egress !== "none"
+      );
+    });
+    expect(reachesUser).toEqual([]);
+  });
+
+  it("counts every enabled action that can reach a host the user chooses", async () => {
+    const { getAllActions } = await import("@/plugins/registry");
+    // An empty registry would pass the sweep: the plugins must be loaded.
+    expect(getAllActions().length).toBeGreaterThan(100);
+    const free = getAllActions()
+      .filter((action) => getActionEgress(action.id) === "user-destination")
+      .filter((action) => !stepActsOrCosts(action.id, false))
+      .map((action) => action.id);
+    expect(free).toEqual([]);
+  });
+
   it("names only actions the step registry runs, or of plugins it does not enable", () => {
     for (const id of NEUTRAL_PLUGIN_ACTIONS) {
       const [plugin, slug] = id.split("/");

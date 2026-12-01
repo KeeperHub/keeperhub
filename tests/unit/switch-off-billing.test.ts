@@ -6,7 +6,7 @@ vi.mock("server-only", () => ({}));
 
 const h = vi.hoisted(() => ({
   gasOrHash: false,
-  // The other succeeded steps: their node types (and a Database Query's SQL).
+  // The other succeeded steps: their node types (a Database Query's SQL too, which the rule must ignore).
   steps: [] as {
     nodeType: string;
     query?: string;
@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
   // A pending_transactions row of this run.
   sent: false,
   marked: false as boolean | null,
+  // The run's user set an RPC URL of their own; null: the read answered nothing.
+  ownRpc: false as boolean | null,
   fails: false,
   warns: [] as unknown[][],
 }));
@@ -33,7 +35,7 @@ vi.mock("@/lib/db", () => ({
             return { limit: async () => (h.sent ? [{ nonce: 7 }] : []) };
           }
           if ("marked" in fields) {
-            return Promise.resolve([{ marked: h.marked }]);
+            return Promise.resolve([{ marked: h.marked, ownRpc: h.ownRpc }]);
           }
           return Promise.resolve(
             "nodeType" in fields ? h.steps : [{ gasOrHash: h.gasOrHash }]
@@ -106,15 +108,27 @@ const STEP_SETS: Record<
   { nodeType: string; query?: string; status?: string; error?: string }[]
 > = {
   none: [],
+  logic: [{ nodeType: "Condition" }, { nodeType: "math/aggregate" }],
+  // Reads count only when they may have gone to the user's own RPC URL.
   reads: [
     { nodeType: "web3/read-contract" },
     { nodeType: "Condition" },
     { nodeType: "math/aggregate" },
-    { nodeType: "Database Query", query: "SELECT 1" },
   ],
   message: [{ nodeType: "Condition" }, { nodeType: "discord/send-message" }],
   http: [{ nodeType: "HTTP Request" }],
-  dbWrite: [{ nodeType: "Database Query", query: "UPDATE t SET a = 1" }],
+  // Any Database Query, a plain SELECT included: it can call a function with side effects.
+  dbQuery: [
+    {
+      nodeType: "Database Query",
+      query: "SELECT net.http_post('https://example.com/hook')",
+    },
+  ],
+  // Each a request to a URL the user's connection or step sets.
+  blockscout: [{ nodeType: "blockscout/get-address-info" }],
+  predge: [{ nodeType: "predge/read-signal" }],
+  evmChain: [{ nodeType: "evm-chain/gas-price" }],
+  lucid: [{ nodeType: "lucid/discover-agent" }],
   unknown: [{ nodeType: "someplugin/new-action" }],
   // A step that acted can fail after it (continue on error): still billed.
   aiFailed: [
@@ -123,13 +137,24 @@ const STEP_SETS: Record<
   // The busy refusal is the run's own free end.
   busyStep: [{ nodeType: "web3/write-contract", status: "error", error: BUSY }],
 };
-const ACTS = new Set(["message", "http", "dbWrite", "unknown", "aiFailed"]);
+const ACTS = new Set([
+  "message",
+  "http",
+  "dbQuery",
+  "blockscout",
+  "predge",
+  "evmChain",
+  "lucid",
+  "unknown",
+  "aiFailed",
+]);
 
 beforeEach(() => {
   h.gasOrHash = false;
   h.steps = [];
   h.sent = false;
   h.marked = false;
+  h.ownRpc = false;
   h.fails = false;
   h.warns = [];
 });
@@ -143,12 +168,19 @@ describe("freeRunBilling", () => {
             for (const gasOrHash of [false, true]) {
               for (const sent of [false, true]) {
                 for (const steps of Object.keys(STEP_SETS)) {
-                  for (const marked of [false, true, null]) {
+                  for (const [marked, ownRpc] of [
+                    [false, false],
+                    [true, false],
+                    [null, false],
+                    [true, true],
+                    [true, null],
+                  ] as const) {
                     Object.assign(h, {
                       gasOrHash,
                       sent,
                       steps: STEP_SETS[steps],
                       marked,
+                      ownRpc,
                     });
                     const kind = KIND_OF[name];
                     const free =
@@ -159,6 +191,7 @@ describe("freeRunBilling", () => {
                       !gasOrHash &&
                       !sent &&
                       !ACTS.has(steps) &&
+                      !(steps === "reads" && ownRpc !== false) &&
                       (kind === "paused" || marked === true);
                     const combo = {
                       name,
@@ -169,6 +202,7 @@ describe("freeRunBilling", () => {
                       sent,
                       steps,
                       marked,
+                      ownRpc,
                     };
                     expect(
                       {

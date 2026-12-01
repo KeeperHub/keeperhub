@@ -769,6 +769,21 @@ describe.skipIf(SKIP)("runs that waited for Not before", () => {
       await pausedWith([...reads, ["notify-1", "discord/send-message"]])
     ).toBe(true);
     expect(await pausedWith([["new-1", "someplugin/new-action"]])).toBe(true);
+    // A user with an RPC URL of their own: a read may have gone to their server, so it bills; logic does not.
+    await db.insert(schema.userRpcPreferences).values({
+      userId: USER_ID,
+      chainId: 8453,
+      primaryRpcUrl: "https://rpc.example.com",
+    });
+    try {
+      expect(await pausedWith(reads)).toBe(true);
+      expect(await pausedWith([["cond-1", "Condition"]])).toBe(false);
+    } finally {
+      await db
+        .delete(schema.userRpcPreferences)
+        .where(eq(schema.userRpcPreferences.userId, USER_ID));
+    }
+    expect(await pausedWith(reads)).toBe(false);
   });
 
   it("through the reconciler, with the real step registry: a protocol read beside a paused bundle stays free, a protocol write bills", async () => {

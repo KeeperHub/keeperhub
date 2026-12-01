@@ -3,9 +3,10 @@ import "server-only";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
-import { logInputField, logOutputField } from "@/lib/db/execution-log-fields";
+import { logOutputField } from "@/lib/db/execution-log-fields";
 import {
   pendingTransactions,
+  userRpcPreferences,
   workflowExecutionLogs,
   workflowExecutions,
 } from "@/lib/db/schema";
@@ -87,7 +88,6 @@ async function readLogFacts(executionId: string): Promise<{
         string | null
       >`coalesce(${workflowExecutionLogs.error}, ${workflowExecutionLogs.outputRaw}->>'error')`,
       status: workflowExecutionLogs.status,
-      query: sql<unknown>`coalesce(${logInputField("dbQuery")}, ${logInputField("query")})`,
     })
     .from(workflowExecutionLogs)
     .where(
@@ -112,10 +112,16 @@ async function readLogFacts(executionId: string): Promise<{
     .from(pendingTransactions)
     .where(eq(pendingTransactions.executionId, executionId))
     .limit(1);
+  // The run's user set an RPC URL of their own (idx_user_rpc_user_id): a read may have gone to their server.
   const [run] = await db
-    .select({ marked: workflowExecutions.skipSwitchOff })
+    .select({
+      marked: workflowExecutions.skipSwitchOff,
+      ownRpc: sql<boolean>`EXISTS (SELECT 1 FROM ${userRpcPreferences} WHERE ${userRpcPreferences.userId} = ${workflowExecutions.userId})`,
+    })
     .from(workflowExecutions)
     .where(eq(workflowExecutions.id, executionId));
+  // An unread answer counts as an own RPC: billed.
+  const ownRpc = run?.ownRpc !== false;
   return {
     marked: run?.marked === true,
     gasOrHash: logs?.gasOrHash === true || sent !== undefined,
@@ -123,7 +129,7 @@ async function readLogFacts(executionId: string): Promise<{
     actedOrCost: steps.some(
       (step) =>
         !(step.status === "error" && isWalletBusyFailure(step.error)) &&
-        stepActsOrCosts(step.nodeType, step.query)
+        stepActsOrCosts(step.nodeType, ownRpc)
     ),
   };
 }
