@@ -23,6 +23,7 @@ import {
   isToggleField,
   toggleDefault,
 } from "@/plugins/registry";
+import { readThreadFields } from "@/plugins/slack/thread-fields";
 
 type FieldCase = {
   actionType: string;
@@ -42,6 +43,10 @@ type FieldCase = {
 const PLAIN_SWITCH_STEP_READERS: Record<string, () => boolean> = {
   "data/filter.ignoreCase": () =>
     readSettings({ source: "[]", operator: "===", value: "a" }).ignoreCase,
+  "slack/send-message.slackReplyBroadcast": () => {
+    const thread = readThreadFields({ slackThreadTs: "1733097600.123456" });
+    return thread.ok && thread.fields.reply_broadcast === true;
+  },
 };
 
 // What an unset toggle means: the default-on resolvers the steps call, and
