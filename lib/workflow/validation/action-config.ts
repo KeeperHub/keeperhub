@@ -1319,18 +1319,14 @@ export function validateWorkflowActionConfigs(
     // One rule for every node, before any type guard: only a copy or an import
     // leaves the no-sender mark, so a save keeps it only where the stored node
     // or a saved version of this workflow held it on that id.
-    const nodeConfig = isRecord(node.data) ? node.data.config : undefined;
-    if (
-      isRecord(nodeConfig) &&
-      nodeConfig[WEB3_CONNECTION_KEY] === SENDER_NOT_CHOSEN &&
-      !keptSenderMark(node)
-    ) {
+    if (holdsSenderMark(node) && !keptSenderMark(node)) {
+      const markedActionType = nodeConfig(node)?.actionType;
       const identity = nodeIdentity(node, `nodes[${nodeIndex}]`);
       issues.push({
         code: "INVALID_FIELD_VALUE",
         path: `nodes[${nodeIndex}].data.config.${WEB3_CONNECTION_KEY}`,
-        ...(typeof nodeConfig.actionType === "string" && {
-          actionType: nodeConfig.actionType,
+        ...(typeof markedActionType === "string" && {
+          actionType: markedActionType,
         }),
         field: WEB3_CONNECTION_KEY,
         nodeId: identity.nodeId,
