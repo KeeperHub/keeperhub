@@ -1205,6 +1205,13 @@
       "when": 1795794373577,
       "tag": "0171_analytics_live_runs_index",
       "breakpoints": true
+    },
+    {
+      "idx": 172,
+      "version": "7",
+      "when": 1796141621596,
+      "tag": "0172_clear_captain_midlands",
+      "breakpoints": true
     }
   ]
 }

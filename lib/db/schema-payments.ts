@@ -1,13 +1,18 @@
+import { sql } from "drizzle-orm";
 import {
+  bigint,
+  date,
   index,
   jsonb,
   numeric,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
   varchar,
 } from "drizzle-orm/pg-core";
+import { organization } from "@/lib/db/schema";
 import { generateId } from "@/lib/utils/id";
 
 /**
@@ -64,3 +69,39 @@ export const workflowPayments = pgTable(
 
 export type WorkflowPayment = typeof workflowPayments.$inferSelect;
 export type NewWorkflowPayment = typeof workflowPayments.$inferInsert;
+
+/**
+ * Paid Request (x402) daily spend counter.
+ *
+ * Bounds the web3 paid-request step's total daily drain per organization:
+ * without it, a copied or scheduled step could pay just under the 100 USDC
+ * per-payment ceiling on every run, indefinitely. The step reserves the
+ * quoted amount against this counter before signing (see
+ * lib/payments/x402/daily-cap.ts); the reservation becomes final once the
+ * authorization is signed, and is released when a run ends without one.
+ *
+ * Composite PK (organization_id, day_utc) serializes concurrent runs on the
+ * row lock, the same shape as agentic_wallet_daily_spend. spent_raw is
+ * bigint in the rail's asset raw units, so the counter shares the buyer's
+ * units exactly. Rows for past days are never read again (the bucket is
+ * always today, UTC); the day index exists so a sweeper can prune them the
+ * way the agentic-wallet sweeper prunes its counter.
+ */
+export const paidRequestDailySpend = pgTable(
+  "paid_request_daily_spend",
+  {
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    dayUtc: date("day_utc").notNull(),
+    spentRaw: bigint("spent_raw", { mode: "bigint" }).notNull().default(sql`0`),
+  },
+  (table) => [
+    primaryKey({ columns: [table.organizationId, table.dayUtc] }),
+    index("idx_paid_request_daily_spend_day").on(table.dayUtc),
+  ]
+);
+
+export type PaidRequestDailySpend = typeof paidRequestDailySpend.$inferSelect;
+export type NewPaidRequestDailySpend =
+  typeof paidRequestDailySpend.$inferInsert;
