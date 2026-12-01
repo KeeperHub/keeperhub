@@ -201,6 +201,14 @@ export async function resolveSessionOrg(
   return { organizationId: targetOrgId, role: match[0]?.role ?? null };
 }
 
+function viewerRefusal(): AuthFailure {
+  return {
+    error: VIEWER_READ_ONLY_ERROR.error,
+    code: VIEWER_READ_ONLY_ERROR.code,
+    status: 403,
+  };
+}
+
 /**
  * Refuses a viewer's state-changing session request in the route itself, so a
  * write never depends on the proxy gate (or its cache) alone. Paths a viewer
@@ -215,13 +223,17 @@ function viewerSessionRefusal(
     isStateChangingMethod(request.method) &&
     !isViewerExemptMutation(new URL(request.url).pathname)
   ) {
-    return {
-      error: VIEWER_READ_ONLY_ERROR.error,
-      code: VIEWER_READ_ONLY_ERROR.code,
-      status: 403,
-    };
+    return viewerRefusal();
   }
   return null;
+}
+
+/**
+ * A viewer's API key or MCP token refused for a write, returned as the same 403
+ * a viewer's session gets rather than falling through to a bare 401.
+ */
+function bearerViewerRefusal(result: { code?: string }): AuthFailure | null {
+  return result.code === VIEWER_READ_ONLY_ERROR.code ? viewerRefusal() : null;
 }
 
 export type DualAuthContext =
@@ -324,14 +336,18 @@ export function auditFromAuth(
  * These tokens are issued by the MCP OAuth flow and forwarded
  * by the MCP server when calling downstream API endpoints.
  */
-async function resolveOAuthToken(request: Request): Promise<{
-  userId: string | null;
-  organizationId: string | null;
-  scope?: string;
-} | null> {
+async function resolveOAuthToken(request: Request): Promise<
+  | {
+      userId: string | null;
+      organizationId: string | null;
+      scope?: string;
+    }
+  | AuthFailure
+  | null
+> {
   const result = await authenticateOAuthToken(request);
   if (!result.authenticated) {
-    return null;
+    return bearerViewerRefusal(result);
   }
   return {
     userId: result.userId ?? null,
@@ -355,6 +371,9 @@ export async function getDualAuthContext(
   const required = options?.required ?? true;
 
   const oauthAuth = await resolveOAuthToken(request);
+  if (oauthAuth && "error" in oauthAuth) {
+    return oauthAuth;
+  }
   if (oauthAuth) {
     // Anonymous subjects are rejected inside authenticateOAuthToken, so a
     // resolved token always belongs to a real account.
@@ -369,6 +388,10 @@ export async function getDualAuthContext(
   const apiKeyAuth = await authenticateApiKey(request);
   if (apiKeyAuth.authenticated) {
     return resolveApiKeyContext(apiKeyAuth);
+  }
+  const keyRefusal = bearerViewerRefusal(apiKeyAuth);
+  if (keyRefusal) {
+    return keyRefusal;
   }
 
   const originError = checkSessionOrigin(request);
@@ -465,6 +488,9 @@ export async function resolveOrganizationId(
   request: Request
 ): Promise<OrganizationAuthContext> {
   const oauthAuth = await resolveOAuthToken(request);
+  if (oauthAuth && "error" in oauthAuth) {
+    return oauthAuth;
+  }
   if (oauthAuth?.organizationId) {
     return {
       organizationId: oauthAuth.organizationId,
@@ -491,6 +517,10 @@ export async function resolveOrganizationId(
       apiKeyId: apiKeyAuth.apiKeyId ?? null,
       scope: apiKeyAuth.scope,
     };
+  }
+  const keyRefusal = bearerViewerRefusal(apiKeyAuth);
+  if (keyRefusal) {
+    return keyRefusal;
   }
 
   const originError = checkSessionOrigin(request);
@@ -553,6 +583,9 @@ export async function resolveCreatorContext(request: Request): Promise<
   | AuthFailure
 > {
   const oauthAuth = await resolveOAuthToken(request);
+  if (oauthAuth && "error" in oauthAuth) {
+    return oauthAuth;
+  }
   if (oauthAuth) {
     return validateCreatorFields(
       oauthAuth.organizationId,
@@ -572,6 +605,10 @@ export async function resolveCreatorContext(request: Request): Promise<
       apiKeyAuth.apiKeyId ?? null,
       apiKeyAuth.scope
     );
+  }
+  const keyRefusal = bearerViewerRefusal(apiKeyAuth);
+  if (keyRefusal) {
+    return keyRefusal;
   }
 
   const originError = checkSessionOrigin(request);

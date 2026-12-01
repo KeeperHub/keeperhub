@@ -823,3 +823,72 @@ describe("viewer sessions in the auth helpers", () => {
     expect(result).toMatchObject({ authMethod: "session" });
   });
 });
+
+describe("viewer API keys and MCP tokens in the auth helpers", () => {
+  const VIEWER_REFUSED = {
+    authenticated: false,
+    error: "Viewers have read-only access to this organization",
+    code: "viewer_read_only",
+    statusCode: 403,
+  };
+  const bearer = { authorization: "Bearer kh_viewer" };
+  const WRITE_URL = "http://localhost/api/projects";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuthenticateOAuthToken.mockResolvedValue({ authenticated: false });
+    mockAuthenticateApiKey.mockResolvedValue({ authenticated: false });
+    mockGetSession.mockResolvedValue(null);
+  });
+
+  it("returns the viewer refusal for a viewer's API key in getDualAuthContext", async () => {
+    mockAuthenticateApiKey.mockResolvedValue(VIEWER_REFUSED);
+    const result = await getDualAuthContext(
+      makeRequest(bearer, { method: "POST", url: WRITE_URL })
+    );
+    expect(result).toEqual({
+      error: "Viewers have read-only access to this organization",
+      code: "viewer_read_only",
+      status: 403,
+    });
+    expect(mockGetSession).not.toHaveBeenCalled();
+  });
+
+  it("returns the viewer refusal for a viewer's API key in resolveOrganizationId", async () => {
+    mockAuthenticateApiKey.mockResolvedValue(VIEWER_REFUSED);
+    const result = await resolveOrganizationId(
+      makeRequest(bearer, { method: "DELETE", url: WRITE_URL })
+    );
+    expect(result).toMatchObject({ code: "viewer_read_only", status: 403 });
+  });
+
+  it("returns the viewer refusal for a viewer's MCP token in resolveCreatorContext", async () => {
+    mockAuthenticateOAuthToken.mockResolvedValue(VIEWER_REFUSED);
+    const result = await resolveCreatorContext(
+      makeRequest(
+        { authorization: "Bearer jwt" },
+        { method: "POST", url: WRITE_URL }
+      )
+    );
+    expect(result).toMatchObject({ code: "viewer_read_only", status: 403 });
+    expect(mockAuthenticateApiKey).not.toHaveBeenCalled();
+  });
+
+  it("passes a viewer's read-capped API key through on a read", async () => {
+    mockAuthenticateApiKey.mockResolvedValue({
+      authenticated: true,
+      organizationId: "org_key",
+      apiKeyId: "key_1",
+      userId: "user_viewer",
+      scope: "mcp:read",
+    });
+    const result = await resolveOrganizationId(
+      makeRequest(bearer, { method: "GET", url: WRITE_URL })
+    );
+    expect(result).toMatchObject({
+      authMethod: "api-key",
+      organizationId: "org_key",
+      scope: "mcp:read",
+    });
+  });
+});
