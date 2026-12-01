@@ -1,4 +1,5 @@
 import {
+  type ActionConfigValidationOptions,
   type ActionConfigValidationResult,
   validateWorkflowActionConfigs,
   type WorkflowNodeForValidation,
@@ -11,19 +12,22 @@ import {
 } from "@/lib/workflow/validation/send-mode";
 
 /**
- * Every config check a workflow save runs: the action configs and Send as.
+ * Every config check a workflow save runs: the action configs (a Web3
+ * Connection included, when `web3Connections` is given) and Send as.
  * On an update the Send as keys are reconciled first; a valid save then fills
  * a missing or null `usePrivateMempool` beside every known `sendMode`.
  */
 export async function validateWorkflowNodesForSave(
   nodes: WorkflowNodeForValidation[],
-  options: SendModeSaveOptions = {}
+  options: SendModeSaveOptions &
+    Pick<ActionConfigValidationOptions, "web3Connections"> = {}
 ): Promise<ActionConfigValidationResult> {
   if (options.savedNodes) {
     reconcileSendModeKeys(nodes, options.savedNodes);
   }
   const actionConfigs = validateWorkflowActionConfigs(nodes, {
     savedNodes: options.savedNodes,
+    web3Connections: options.web3Connections,
   });
   const sendModes = await validateSendModeForSave(nodes, options);
   const issues = [...actionConfigs.issues, ...sendModes.issues];

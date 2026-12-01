@@ -10,6 +10,7 @@ import { workflowExecutions, workflowHistory, workflows } from "@/lib/db/schema"
 import { parsePageLimit } from "@/lib/pagination";
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import { boundedJsonb } from "@/lib/workflow/bounded-jsonb";
+import { stepCountExtra } from "@/lib/workflow/execution-step-count";
 import {
   type SkipReason,
   skipReasonOf,
@@ -199,6 +200,7 @@ async function summaryResponse(
             "started_at_key"
           ),
         refusals: skippedRefusalsSql().as("refusals"),
+        stepCount: stepCountExtra(),
       },
       orderBy: [desc(workflowExecutions.startedAt), desc(workflowExecutions.id)],
       limit: limit + 1,
@@ -317,6 +319,7 @@ export async function GET(
       extras: {
         input: boundedJsonb(workflowExecutions.input).as("input"),
         output: boundedJsonb(workflowExecutions.output).as("output"),
+        stepCount: stepCountExtra(),
       },
       orderBy: [desc(workflowExecutions.startedAt)],
       limit: 50,

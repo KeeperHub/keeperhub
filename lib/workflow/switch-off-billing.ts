@@ -3,7 +3,7 @@ import "server-only";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
-import { logOutputField } from "@/lib/db/execution-log-fields";
+import { logOutputWei } from "@/lib/db/execution-log-fields";
 import {
   pendingTransactions,
   userRpcPreferences,
@@ -71,11 +71,12 @@ async function readLogFacts(executionId: string): Promise<{
   const signal = runOutcomeSignalSql(workflowExecutionLogs);
   const later = alias(workflowExecutionLogs, LATER);
   const laterSignal = runOutcomeSignalSql(later);
-  const gasUsed = logOutputField("gasUsed");
+  // The run-total gas rule (logOutputWei): a non-numeric gasUsed is no gas.
+  const gasUsed = logOutputWei("gasUsed");
   const [logs] = await db
     .select({
       gasOrHash: sql<boolean>`coalesce(bool_or(
-        coalesce(${gasUsed}, '0') NOT IN ('0', '')
+        coalesce(${gasUsed}, 0) <> 0
         OR coalesce(jsonb_typeof(${workflowExecutionLogs.outputRaw}->'transactionHash') = 'string', false)), false)`,
     })
     .from(workflowExecutionLogs)

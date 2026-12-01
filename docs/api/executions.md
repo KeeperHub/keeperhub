@@ -27,6 +27,7 @@ Returns execution history for a workflow.
     "output": {...},
     "startedAt": "2024-01-01T00:00:00Z",
     "completedAt": "2024-01-01T00:00:05Z",
+    "stepCount": 3,
     "transactionHashes": [
       {
         "hash": "0x111...",
@@ -39,6 +40,8 @@ Returns execution history for a workflow.
   }
 ]
 ```
+
+`stepCount` is the number of distinct steps the run has logged so far, the trigger included, among the entries the [logs](#get-execution-logs) endpoint returns. A step that runs once per loop pass counts once. Unlike `completedSteps`, it also counts failed and still-running steps.
 
 Every run also has `skipReason` and `waiting`. `skipReason` is `null` unless the run is `skipped` for one of these reasons: `"bundle-in-flight"` (a Send as Bundle or Bundle and public step sent nothing because an earlier bundle of the workflow could still land, or its public copy is not mined yet), `"bundle-waiting"` (a Send as Bundle or Bundle and public step's Not before time was still too far ahead, so it sent nothing; the run's other steps still ran), `"bundle-paused"` (KeeperHub had paused bundle sends, so a bundle step sent nothing and paid no gas; such a run also has `errorCode` `"bundle-paused"`), `"bundle-switch-unread"` (KeeperHub could not check whether bundle sends are on, so a bundle step sent nothing; it always counts toward your plan's runs; such a run also has `errorCode` `"bundle-switch-unread"`) or `"while-running"` (skipped because the previous run was still running). A waiting run has `errorCode` `"bundle-waiting"`. On a `"bundle-waiting"` run, `waiting` is `{ notBefore, firstAllowedBlock, latestBlock, sendAheadBlocks }` from that step's output (see [Send ahead with Not before](/plugins/web3#send-ahead-with-not-before)), so back-to-back waiting runs with the same `notBefore` can be shown as one; it is `null` on every other run. More `skipReason` values may be added.
 
@@ -65,6 +68,7 @@ Add `view=summary` for a lighter, paginated list. Each run omits `input`, `outpu
       "completedAt": "2024-01-01T00:00:05Z",
       "totalSteps": 3,
       "completedSteps": 3,
+      "stepCount": 3,
       "transactionHashes": [...],
       "ranVersion": 2,
       "skipReason": null,

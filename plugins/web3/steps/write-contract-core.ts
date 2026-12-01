@@ -33,6 +33,7 @@ import {
   writeAsBundle,
 } from "./write-contract-bundle";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { userOrSystemErrorClass } from "@/lib/errors/classify";
 
 import { eq } from "drizzle-orm";
 import { ethers } from "ethers";
@@ -699,10 +700,12 @@ async function writeContractCoreImpl(
       web3Connection,
     });
   } catch (error) {
+    // A class keeps failOnError=false from softening it; USER or SYSTEM by message.
+    const message = `Failed to resolve Web3 Connection: ${getErrorMessage(error)}`;
     return {
       success: false,
-      error: `Failed to resolve Web3 Connection: ${getErrorMessage(error)}`,
-      errorClass: ExecutionErrorType.SYSTEM,
+      error: message,
+      errorClass: userOrSystemErrorClass(message),
     };
   }
 

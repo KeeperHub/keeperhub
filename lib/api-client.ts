@@ -154,6 +154,8 @@ export type ExecutionSummary = {
   gasUsedWei?: string | null;
   /** A waiting run's sponsored gas (the gas ledger); null otherwise. */
   gasCostWei?: string | null;
+  /** Distinct steps the run has logged so far (a loop's passes count once). */
+  stepCount: number;
 };
 
 export type ExecutionSummaryPage = {

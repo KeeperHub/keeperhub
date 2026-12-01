@@ -2,7 +2,7 @@ import "server-only";
 
 import { and, asc, eq, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { logOutputField } from "@/lib/db/execution-log-fields";
+import { logOutputWei } from "@/lib/db/execution-log-fields";
 import {
   type TransactionHashEntry,
   workflowExecutionLogs,
@@ -214,12 +214,13 @@ export type FinishLogFacts = {
 export async function loadFinishLogFacts(
   executionId: string
 ): Promise<FinishLogFacts> {
-  const gasUsed = logOutputField("gasUsed");
+  // NULL unless a decimal integer, so a step's own odd gasUsed never fails the sum.
+  const gasUsed = logOutputWei("gasUsed");
   const signal = runOutcomeSignalSql(workflowExecutionLogs);
   const succeeded = sql`${workflowExecutionLogs.status} = 'success'`;
   const [row] = await db
     .select({
-      gasUsedWei: sql<string | null>`SUM(CAST(${gasUsed} AS NUMERIC))`,
+      gasUsedWei: sql<string | null>`SUM(${gasUsed})`,
       skippedInFlight: sql<
         boolean | null
       >`bool_or(${succeeded} AND ${signal.skippedInFlight})`,

@@ -46,9 +46,13 @@ const SPANS_ACCEPTED_SQL = acceptedRunBetween(
   false
 );
 
+/** output.refusals as an int when it is a plain JSON integer of at most 9 digits, else NULL: a run's output can hold anything. */
+const STORED_REFUSALS_SQL = sql`CASE WHEN jsonb_typeof(${workflowExecutions.output}->'refusals') = 'number'
+  THEN substring(${workflowExecutions.output}->>'refusals' from '^[0-9]{1,9}$')::int END`;
+
 /** Refusals a row stands for: one if an accepted run split it (only the later one counts); old rows hold one. */
 const REFUSALS_SQL = sql<number>`CASE WHEN ${SPANS_ACCEPTED_SQL} THEN 1
-  ELSE greatest(coalesce((${workflowExecutions.output}->>'refusals')::int, 1), 1) END`;
+  ELSE greatest(coalesce(${STORED_REFUSALS_SQL}, 1), 1) END`;
 
 /** Finished automated attempts, platform errors and expired signals left out. */
 export function attemptConditions(workflowId: string, since: Date | null) {

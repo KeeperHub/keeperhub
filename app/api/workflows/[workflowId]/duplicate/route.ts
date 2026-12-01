@@ -21,6 +21,7 @@ import {
   type WorkflowNodeForValidation,
 } from "@/lib/workflow/validation/action-config";
 import { validateSendModeForSave } from "@/lib/workflow/validation/send-mode";
+import { withOnlySafeWeb3Connections } from "@/lib/workflow/web3-connection";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
 import {
   isWorkflowRetired,
@@ -207,11 +208,12 @@ export async function POST(
       duplicatedNodes as Record<string, unknown>[],
       duplicatedEdges as Record<string, unknown>[]
     );
-    // A copy into another organization starts with no stray toggle values.
+    // A copy into another organization starts with no stray toggle values and
+    // no EOA pick; a picked Safe stays and fails closed at run there.
     const newNodes =
       sourceWorkflow.organizationId === organizationId
         ? sanitized.nodes
-        : clearStrayToggles(sanitized.nodes);
+        : withOnlySafeWeb3Connections(clearStrayToggles(sanitized.nodes));
     const newEdges = sanitized.edges;
 
     const featureGuard = await enforceWorkflowFeatures(
