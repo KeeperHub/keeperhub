@@ -196,7 +196,7 @@ beforeEach(() => {
   vi.mocked(getOrganizationWallet).mockResolvedValue({
     walletAddress: WALLET,
     turnkeySubOrgId: "sub-1",
-  });
+  } as Awaited<ReturnType<typeof getOrganizationWallet>>);
   vi.mocked(signTypedDataWithTurnkey).mockResolvedValue(SIGNATURE);
 });
 
