@@ -1,7 +1,9 @@
 import "server-only";
 
-import { withPluginMetrics } from "@/lib/metrics/instrumentation/plugin";
-import { type StepInput, withStepLogging } from "@/lib/workflow/executor/step-handler";
+import {
+  runPluginStep,
+  type StepInput,
+} from "@/lib/workflow/executor/step-handler";
 import type {
   PaidRequestCoreInput,
   PaidRequestResult,
@@ -23,13 +25,10 @@ export async function paidRequestStep(
 ): Promise<PaidRequestResult> {
   "use step";
 
-  return withPluginMetrics(
-    {
-      pluginName: "web3",
-      actionName: "paid-request",
-      executionId: input._context?.executionId,
-    },
-    () => withStepLogging(input, () => paidRequestCore(input))
+  return runPluginStep(
+    { pluginName: "web3", actionName: "paid-request" },
+    input,
+    (stepInput) => paidRequestCore(stepInput)
   );
 }
 
