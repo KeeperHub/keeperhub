@@ -448,7 +448,9 @@ run fails when the organization's Default Sender on that chain is a Safe.
 it is treated like the actions below.
 
 No other action reads the field. A value already stored on one is dropped when
-the workflow is saved. A new value other than empty or `"default"` from an API
+the workflow is saved, except `"needs-sender"`, which stays and does nothing
+there, so switching the step back to an action or network that reads the field
+still needs a sender. A new value other than empty or `"default"` from an API
 key or MCP (OAuth) caller is refused with `INVALID_FIELD_VALUE`; the editor
 drops it instead:
 

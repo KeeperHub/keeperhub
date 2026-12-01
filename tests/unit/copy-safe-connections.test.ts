@@ -164,7 +164,7 @@ describe("unsetUnownedSafes", () => {
     expect(needingSender).toEqual([{ nodeId: "evm", label: "Pay on 1" }]);
   });
 
-  it("drops the no-sender mark from a Solana transfer, which has no picker", () => {
+  it("keeps the no-sender mark on a Solana transfer, inert and unlisted", () => {
     const { nodes, needingSender } = unsetUnownedSafes(
       [
         step("sol", "Pay in SOL", {
@@ -175,7 +175,8 @@ describe("unsetUnownedSafes", () => {
       ],
       new Set()
     );
-    expect(configOf(nodes[0])).not.toHaveProperty("web3Connection");
+    // Back on an EVM network the step still needs a sender.
+    expect(configOf(nodes[0]).web3Connection).toBe(SENDER_NOT_CHOSEN);
     expect(needingSender).toEqual([]);
   });
 
@@ -189,7 +190,7 @@ describe("unsetUnownedSafes", () => {
     expect(needingSender).toEqual([{ nodeId: "w", label: "Waiting" }]);
   });
 
-  it("drops the value on a step whose action never reads it, as on save", () => {
+  it("drops a Safe on a step whose action never reads it, and keeps the mark inert", () => {
     const supply = step("s", "Supply", {
       actionType: "aave-v3/supply",
       web3Connection: "safe:theirs",
@@ -203,9 +204,8 @@ describe("unsetUnownedSafes", () => {
       [supply, sign],
       new Set()
     );
-    for (const node of nodes) {
-      expect(configOf(node)).not.toHaveProperty("web3Connection");
-    }
+    expect(configOf(nodes[0])).not.toHaveProperty("web3Connection");
+    expect(configOf(nodes[1]).web3Connection).toBe(SENDER_NOT_CHOSEN);
     expect(configOf(nodes[0]).actionType).toBe("aave-v3/supply");
     expect(needingSender).toEqual([]);
   });

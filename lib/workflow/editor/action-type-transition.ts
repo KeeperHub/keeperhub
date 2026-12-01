@@ -17,8 +17,8 @@ import { SENDER_NOT_CHOSEN } from "@/lib/safe/sender-not-chosen";
 import { isKnownConfigKeyForAction } from "@/lib/workflow/validation/action-config";
 import {
   actionTakesSafeSender,
-  actionTakesWeb3Connection,
   isSafeWeb3Connection,
+  senderMarkAllowed,
   WEB3_CONNECTION_KEY,
 } from "@/lib/workflow/web3-connection";
 import { findActionById, flattenConfigFields } from "@/plugins/registry";
@@ -35,10 +35,7 @@ export function buildConfigForActionTypeChange(
       continue;
     }
     if (key === WEB3_CONNECTION_KEY && value === SENDER_NOT_CHOSEN) {
-      if (
-        actionTakesSafeSender(actionType) ||
-        !actionTakesWeb3Connection(actionType)
-      ) {
+      if (senderMarkAllowed(actionType)) {
         pruned[key] = value;
       }
       continue;

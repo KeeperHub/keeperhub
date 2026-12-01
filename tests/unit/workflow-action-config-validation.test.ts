@@ -2886,6 +2886,32 @@ describe("Web3 Connection on save", () => {
       ).toBe(false);
     });
 
+    it("lets the inert mark stand on a step that ignores the field only as a copy left it", () => {
+      for (const [actionType, base] of [
+        [
+          "aave-v3/supply",
+          { network: "1", asset: TARGET, amount: "1", onBehalfOf: TARGET },
+        ],
+        [
+          "web3/transfer-funds",
+          { ...TAKES_IT["web3/transfer-funds"], network: "101" },
+        ],
+        ["Condition", { condition: "1 > 0" }],
+      ] as const) {
+        const node = actionNode(actionType, {
+          ...base,
+          web3Connection: "needs-sender",
+        });
+        // No unknown-field error for the mark itself.
+        expect(
+          validateWorkflowActionConfigs([node], { savedNodes: [node] })
+        ).toEqual({ valid: true, issues: [] });
+        expect(validateWorkflowActionConfigs([node]).issues).toEqual([
+          NEW_MARK,
+        ]);
+      }
+    });
+
     it("names only the marks the stored step does not hold, for the history lookup", () => {
       const other = actionNode(
         WRITE,

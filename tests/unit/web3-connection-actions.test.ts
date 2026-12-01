@@ -382,7 +382,7 @@ describe("withOnlySafeWeb3Connections on a step that takes no Safe", () => {
     ]);
   });
 
-  it("keeps the no-sender mark only where a Safe is taken", () => {
+  it("keeps the no-sender mark except on Batch Write Contract, which refuses it", () => {
     const node = (actionType: string) => ({
       id: actionType,
       data: { config: { actionType, web3Connection: SENDER_NOT_CHOSEN } },
@@ -396,7 +396,8 @@ describe("withOnlySafeWeb3Connections on a step that takes no Safe", () => {
     ).toEqual([
       { actionType: "web3/transfer-token", web3Connection: SENDER_NOT_CHOSEN },
       { actionType: "web3/batch-write-contract" },
-      { actionType: "aave-v3/supply" },
+      // Inert on an action that ignores the field.
+      { actionType: "aave-v3/supply", web3Connection: SENDER_NOT_CHOSEN },
     ]);
   });
 });
@@ -430,5 +431,22 @@ describe("the needs-sender mark through a network round trip in the editor", () 
     const back = applyConfigUpdate(null, onSolana, "network", "1").config;
     expect(back.web3Connection).toBe(SENDER_NOT_CHOSEN);
     expect(stepNeedsSender(back)).toBe(true);
+  });
+});
+
+describe("the no-sender mark on a step that ignores the field", () => {
+  it("is kept by the save's sanitizer, while a picked sender is dropped", () => {
+    for (const config of [
+      { actionType: "aave-v3/supply" },
+      { actionType: "web3/transfer-funds", network: "101" },
+      { actionType: "Condition" },
+    ]) {
+      const marked = { ...config, web3Connection: SENDER_NOT_CHOSEN };
+      expect(withoutIgnoredWeb3Connection(marked)).toBe(marked);
+      expect(stepNeedsSender(marked)).toBe(false);
+      expect(
+        withoutIgnoredWeb3Connection({ ...config, web3Connection: "eoa" })
+      ).not.toHaveProperty("web3Connection");
+    }
   });
 });

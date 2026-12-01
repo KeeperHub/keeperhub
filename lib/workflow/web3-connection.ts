@@ -72,20 +72,33 @@ function isValidWeb3Connection(value: unknown): boolean {
   );
 }
 
+/**
+ * Where the no-sender mark may stand: an action that can send from a Safe, or
+ * one that ignores the field (inert there). Batch Write Contract refuses it.
+ */
+export function senderMarkAllowed(actionType: unknown): boolean {
+  return (
+    actionTakesSafeSender(actionType) || !actionTakesWeb3Connection(actionType)
+  );
+}
+
 export function isSafeWeb3Connection(value: unknown): boolean {
   return typeof value === "string" && value.startsWith("safe:");
 }
 
 /**
  * Drops a Web3 Connection the step would ignore (a Solana transfer included),
- * so it never looks chosen, and a `null` one, so "unset" has one form.
+ * so it never looks chosen, and a `null` one, so "unset" has one form. The
+ * no-sender mark stays, inert, so a step switched back still needs a sender.
  */
 export function withoutIgnoredWeb3Connection(
   config: Record<string, unknown>
 ): Record<string, unknown> {
+  const value = config[WEB3_CONNECTION_KEY];
   if (
     !(WEB3_CONNECTION_KEY in config) ||
-    (config[WEB3_CONNECTION_KEY] !== null &&
+    value === SENDER_NOT_CHOSEN ||
+    (value !== null &&
       stepTakesWeb3Connection(config.actionType, config.network))
   ) {
     return config;
@@ -105,7 +118,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * For a copy into another organization: drops every Web3 Connection except a
- * valid Safe, or the no-sender mark, on a step that takes a Safe.
+ * valid Safe on a step that takes a Safe, and the no-sender mark on any step
+ * but Batch Write Contract (it stays inert on a step that ignores the field).
  */
 export function withOnlySafeWeb3Connections<T>(nodes: T[]): T[] {
   return nodes.map((node) => {
@@ -121,8 +135,14 @@ export function withOnlySafeWeb3Connections<T>(nodes: T[]): T[] {
     }
     const value = data.config[WEB3_CONNECTION_KEY];
     if (
-      ((isValidWeb3Connection(value) && isSafeWeb3Connection(value)) ||
-        value === SENDER_NOT_CHOSEN) &&
+      value === SENDER_NOT_CHOSEN &&
+      senderMarkAllowed(data.config.actionType)
+    ) {
+      return node;
+    }
+    if (
+      isValidWeb3Connection(value) &&
+      isSafeWeb3Connection(value) &&
       actionTakesSafeSender(data.config.actionType)
     ) {
       return node;

@@ -1207,7 +1207,8 @@ function web3ConnectionRefusal(
   if (id !== undefined && context.duplicates.has(id)) {
     return { expected: "a unique node id", message: DUPLICATE_NODE_ID_MESSAGE };
   }
-  if (isUnsetWeb3Connection(value)) {
+  // The no-sender mark has its own rule (keptSenderMarkMatcher), for every caller.
+  if (isUnsetWeb3Connection(value) || value === SENDER_NOT_CHOSEN) {
     return null;
   }
   if (stepTakesWeb3Connection(actionType, config.network)) {
@@ -1346,6 +1347,27 @@ export function validateWorkflowActionConfigs(
       continue;
     }
 
+    // On a step that ignores the field the no-sender mark stays inert, but
+    // only where a copy or an import left it (checked below where it is read).
+    if (
+      config[WEB3_CONNECTION_KEY] === SENDER_NOT_CHOSEN &&
+      !stepTakesWeb3Connection(actionType, config.network) &&
+      !keptSenderMark(node)
+    ) {
+      const identity = nodeIdentity(node, `nodes[${nodeIndex}]`);
+      issues.push({
+        code: "INVALID_FIELD_VALUE",
+        path: `nodes[${nodeIndex}].data.config.${WEB3_CONNECTION_KEY}`,
+        actionType,
+        field: WEB3_CONNECTION_KEY,
+        nodeId: identity.nodeId,
+        nodeLabel: identity.nodeLabel,
+        expected: NEW_SENDER_MARK.expected,
+        received: SENDER_NOT_CHOSEN,
+        message: NEW_SENDER_MARK.message,
+      });
+    }
+
     if (isSystemActionType(actionType)) {
       for (const key of systemActionToggleKeys(actionType)) {
         if (!(isToggleValue(config[key]) || keptStray(node, config, { key }))) {
@@ -1430,8 +1452,12 @@ export function validateWorkflowActionConfigs(
       if (RESERVED_CONFIG_KEYS.has(key)) {
         continue;
       }
-      // Checked above; on any other action it is an unknown field.
-      if (key === WEB3_CONNECTION_KEY && takesWeb3Connection) {
+      // Checked above; on any other action it is an unknown field, except the
+      // inert no-sender mark.
+      if (
+        key === WEB3_CONNECTION_KEY &&
+        (takesWeb3Connection || value === SENDER_NOT_CHOSEN)
+      ) {
         continue;
       }
       // Known companion metadata (e.g. a datetime field's display timezone

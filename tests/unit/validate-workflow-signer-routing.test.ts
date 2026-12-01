@@ -327,6 +327,20 @@ describe("validateWorkflow - step with no sender chosen", () => {
     expect(senderErrors(wf)).toEqual([]);
   });
 
+  it("does not report the mark on a protocol step, which ignores it", () => {
+    const wf = makeWorkflow({
+      nodes: [
+        triggerNode(),
+        writeNode(
+          "aave-1",
+          { web3Connection: SENDER_NOT_CHOSEN },
+          "aave-v3/supply"
+        ),
+      ],
+    });
+    expect(senderErrors(wf)).toEqual([]);
+  });
+
   it("does not report a chosen sender or a disabled step", () => {
     const disabled = writeNode("write-2", {
       web3Connection: SENDER_NOT_CHOSEN,
