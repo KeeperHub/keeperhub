@@ -637,6 +637,24 @@ describe("PATCH /api/workflows/[workflowId] with a Web3 Connection", () => {
     });
 
     for (const caller of CALLERS) {
+      it(`refuses it on a node with no action type, so it cannot be planted there and switched (${caller.authMethod})`, async () => {
+        as(caller);
+        storedAs([WEBHOOK]);
+        // Step 1 of the plant: the mark on a node that has no action type yet.
+        const untyped = step({ web3Connection: "needs-sender" });
+        const first = await PATCH(makeRequest({ nodes: [WEBHOOK, untyped] }), {
+          params,
+        });
+        expect(first.status).toBe(422);
+        expect(mockUpdateSet).not.toHaveBeenCalled();
+        // Step 2 has nothing stored to lean on, so the switch to Write Contract is refused too.
+        const second = await PATCH(makeRequest({ nodes: [WEBHOOK, marked] }), {
+          params,
+        });
+        expect(second.status).toBe(422);
+        expect(mockUpdateSet).not.toHaveBeenCalled();
+      });
+
       it(`refuses one no saved version held (${caller.authMethod})`, async () => {
         as(caller);
         storedAs([WEBHOOK]);

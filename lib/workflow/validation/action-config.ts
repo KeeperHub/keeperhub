@@ -1316,6 +1316,31 @@ export function validateWorkflowActionConfigs(
       });
     }
 
+    // One rule for every node, before any type guard: only a copy or an import
+    // leaves the no-sender mark, so a save keeps it only where the stored node
+    // or a saved version of this workflow held it on that id.
+    const nodeConfig = isRecord(node.data) ? node.data.config : undefined;
+    if (
+      isRecord(nodeConfig) &&
+      nodeConfig[WEB3_CONNECTION_KEY] === SENDER_NOT_CHOSEN &&
+      !keptSenderMark(node)
+    ) {
+      const identity = nodeIdentity(node, `nodes[${nodeIndex}]`);
+      issues.push({
+        code: "INVALID_FIELD_VALUE",
+        path: `nodes[${nodeIndex}].data.config.${WEB3_CONNECTION_KEY}`,
+        ...(typeof nodeConfig.actionType === "string" && {
+          actionType: nodeConfig.actionType,
+        }),
+        field: WEB3_CONNECTION_KEY,
+        nodeId: identity.nodeId,
+        nodeLabel: identity.nodeLabel,
+        expected: NEW_SENDER_MARK.expected,
+        received: SENDER_NOT_CHOSEN,
+        message: NEW_SENDER_MARK.message,
+      });
+    }
+
     if (!isActionNode(node)) {
       continue;
     }
@@ -1345,27 +1370,6 @@ export function validateWorkflowActionConfigs(
     }
     if (typeof actionType !== "string" || actionType.trim() === "") {
       continue;
-    }
-
-    // On a step that ignores the field the no-sender mark stays inert, but
-    // only where a copy or an import left it (checked below where it is read).
-    if (
-      config[WEB3_CONNECTION_KEY] === SENDER_NOT_CHOSEN &&
-      !stepTakesWeb3Connection(actionType, config.network) &&
-      !keptSenderMark(node)
-    ) {
-      const identity = nodeIdentity(node, `nodes[${nodeIndex}]`);
-      issues.push({
-        code: "INVALID_FIELD_VALUE",
-        path: `nodes[${nodeIndex}].data.config.${WEB3_CONNECTION_KEY}`,
-        actionType,
-        field: WEB3_CONNECTION_KEY,
-        nodeId: identity.nodeId,
-        nodeLabel: identity.nodeLabel,
-        expected: NEW_SENDER_MARK.expected,
-        received: SENDER_NOT_CHOSEN,
-        message: NEW_SENDER_MARK.message,
-      });
     }
 
     if (isSystemActionType(actionType)) {
@@ -1411,12 +1415,9 @@ export function validateWorkflowActionConfigs(
       config.network
     );
     // Checked before the draft skip, so a draft cannot hold a malformed sender.
+    // A new no-sender mark is refused above, for every node.
     const web3Problem = takesWeb3Connection
-      ? (web3ConnectionProblem(actionType, config[WEB3_CONNECTION_KEY]) ??
-        (config[WEB3_CONNECTION_KEY] === SENDER_NOT_CHOSEN &&
-        !keptSenderMark(node)
-          ? NEW_SENDER_MARK
-          : null))
+      ? web3ConnectionProblem(actionType, config[WEB3_CONNECTION_KEY])
       : null;
     if (web3Problem) {
       issues.push({

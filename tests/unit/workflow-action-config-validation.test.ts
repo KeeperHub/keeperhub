@@ -2814,6 +2814,30 @@ describe("Web3 Connection on save", () => {
       ),
     });
 
+    it("refuses it before any type guard: a node with no action type and a non-action node", () => {
+      const untyped = {
+        id: "node-1",
+        type: "action",
+        data: { type: "action", config: { web3Connection: "needs-sender" } },
+      };
+      const trigger = {
+        id: "node-1",
+        type: "trigger",
+        data: { type: "trigger", config: { web3Connection: "needs-sender" } },
+      };
+      for (const node of [untyped, trigger]) {
+        expect(validateWorkflowActionConfigs([node]).issues).toEqual([
+          NEW_MARK,
+        ]);
+      }
+      // Held by the stored node or a saved version: kept, typed or not.
+      expect(
+        validateWorkflowActionConfigs([untyped], {
+          senderMarksInHistory: new Set(["node-1"]),
+        }).issues
+      ).toEqual([]);
+    });
+
     it("refuses it on a fresh save, with no stored workflow", () => {
       for (const actionType of Object.keys(TAKES_IT).filter(
         (type) => type !== BATCH
