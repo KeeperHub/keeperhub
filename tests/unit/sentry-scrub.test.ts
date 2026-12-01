@@ -502,7 +502,8 @@ describe("credential names", () => {
       feeToken: ADDRESS,
       apiKey: "[REDACTED]",
       topicHash: HASH,
-      sessionId: "[REDACTED]",
+      // An id field correlates events; it is not the session secret.
+      sessionId: "s",
     });
   });
 
@@ -766,6 +767,58 @@ describe("credential patterns shared with redactErrorSecrets", () => {
       cvv: "[REDACTED]",
       name: "kept",
     });
+  });
+});
+
+describe("extra and contexts names that are not credentials", () => {
+  it("keeps ids, idempotency keys and words that only contain otp", () => {
+    const names = {
+      apiKeyId: "k1",
+      sessionId: "s1",
+      paymentId: "p1",
+      session_id: "s2",
+      tokenID: "t1",
+      idempotency_key: "i1",
+      footprint: "f1",
+    };
+    const event = { extra: { ...names }, contexts: { run: { ...names } } };
+    scrubSentryEvent(event);
+    expect(event.extra).toEqual(names);
+    expect(event.contexts.run).toEqual(names);
+  });
+
+  it("still redacts otp as a name part, and session secrets", () => {
+    const extra = {
+      otp: "123456",
+      otpCode: "123456",
+      totp: "123456",
+      mfa_otp: "123456",
+      session: "s",
+      sessionToken: "s",
+    };
+    scrubSentryEvent({ extra });
+    for (const value of Object.values(extra)) {
+      expect(value).toBe("[REDACTED]");
+    }
+  });
+});
+
+describe("stack frame source lines", () => {
+  it("leaves context_line, pre_context and post_context as they are", () => {
+    const frame = {
+      filename: "app:///_next/server/chunks/ssr/route.js",
+      context_line: "const apiKey = getKey();",
+      pre_context: ["const token = process.env.TOKEN;", "password = x;"],
+      post_context: ["send({ secret: apiKey });"],
+    };
+    const before = structuredClone(frame);
+    const event = {
+      exception: {
+        values: [{ value: "boom", stacktrace: { frames: [frame] } }],
+      },
+    };
+    scrubSentryEvent(event);
+    expect(frame).toEqual(before);
   });
 });
 
@@ -1514,6 +1567,24 @@ describe("Sentry configs", () => {
     sentry.init.mockReset();
     sentry.httpIntegration.mockClear();
     process.env.SENTRY_DSN = "https://public@sentry.invalid/1";
+  });
+
+  it("keeps OpenTelemetry trace data readable on a transaction", async () => {
+    await import("../../sentry.server.config");
+    const options = sentry.init.mock.calls[0]?.[0] as {
+      beforeSendTransaction: (event: unknown) => unknown;
+    };
+    const url = `https://eth-mainnet.g.alchemy.com/v2/${FAKE_KEY}`;
+    const data = {
+      "http.response.status_code": 200,
+      "code.function": "POST",
+      "url.full": url,
+    };
+    const event = { type: "transaction", contexts: { trace: { data } } };
+    options.beforeSendTransaction(event);
+    expect(data["http.response.status_code"]).toBe(200);
+    expect(data["code.function"]).toBe("POST");
+    expect(JSON.stringify(event)).not.toContain(FAKE_KEY);
   });
 
   it.each([

@@ -110,9 +110,10 @@ type ScrubbableSentryEvent = {
 // Credential names: any of these words anywhere in a name, in any case.
 // Broad on purpose ("author", "keyword" are redacted too): it fails safe.
 const CREDENTIAL_WORDS =
-  "token|code|privkey|key|secret|signature|password|passwd|passphrase|pwd|auth|credential|session|jwt|bearer|otp|csrf|payment|verifier|mnemonic|seed|entropy|private|cookie|hmac";
+  "token|code|privkey|key|secret|signature|password|passwd|passphrase|pwd|auth|credential|session|jwt|bearer|csrf|payment|verifier|mnemonic|seed|entropy|private|cookie|hmac";
 const CREDENTIAL_WORD_RE = new RegExp(CREDENTIAL_WORDS, "gi");
-// Short words count only as a whole name part ("sid", not "side").
+// Short words count only as a whole name part ("sid", not "side"; "otp",
+// not "footprint").
 const CREDENTIAL_PARTS = new Set([
   "sid",
   "pk",
@@ -120,6 +121,9 @@ const CREDENTIAL_PARTS = new Set([
   "pass",
   "phrase",
   "priv",
+  "otp",
+  "totp",
+  "hotp",
 ]);
 // Headers add single sign-on words.
 const SIGN_ON_RE = /xsrf|sso|saml|identity/i;
@@ -149,6 +153,7 @@ const KEPT_NAMES = new Set([
   "encoded",
   "encodeddata",
   "authority",
+  "idempotencykey",
 ]);
 // An address stays readable under a "token"-only name (sellToken); a 0x + 64
 // hex value (could be a private key) never does.
@@ -647,11 +652,19 @@ function redactQuery(query: unknown): unknown {
 
 const MAX_FIELD_DEPTH = 32;
 
+// A field id that correlates events (apiKeyId, session_id), not a secret. In
+// text a "?sessionId=" stays redacted: an SSE session id is a capability.
+function isIdField(name: string): boolean {
+  const parts = name.split(NAME_PART_SPLIT_RE);
+  return parts.length > 1 && parts.at(-1)?.toLowerCase() === "id";
+}
+
 // Each object walked once per depth (again if met nearer), 32 levels at most;
 // shared and circular objects stay cheap.
 function redactFields(
   fields: Record<string, unknown>,
   depth: number,
+  keepIds = false,
   seen: WeakMap<object, number> = new WeakMap()
 ): void {
   const seenAt = seen.get(fields);
@@ -660,12 +673,12 @@ function redactFields(
   }
   seen.set(fields, depth);
   for (const [name, value] of Object.entries(fields)) {
-    if (isCredentialName(name)) {
+    if (isCredentialName(name) && !(keepIds && isIdField(name))) {
       if (!isPublicValue(name, value)) {
         fields[name] = REDACTED;
       }
     } else if (typeof value === "object" && value !== null) {
-      redactFields(value as Record<string, unknown>, depth + 1, seen);
+      redactFields(value as Record<string, unknown>, depth + 1, keepIds, seen);
     }
   }
 }
@@ -1264,14 +1277,28 @@ function scrubEventText(event: ScrubbableSentryEvent): void {
   }
 }
 
-// Credential-named fields in extra and contexts objects ({ apiKey: ... }).
+// Credential-named fields in extra and contexts ({ apiKey: ... }). The span
+// attributes in contexts.trace.data are left to scrubSpanUrls, as spans are.
 function redactExtraFields(event: ScrubbableSentryEvent): void {
+  const seen = new WeakMap<object, number>();
+  const trace = (event.contexts as { trace?: { data?: unknown } } | undefined)
+    ?.trace;
+  if (typeof trace?.data === "object" && trace.data !== null) {
+    seen.set(trace.data, -1);
+  }
   for (const value of [event.extra, event.contexts]) {
     if (typeof value === "object" && value !== null) {
-      redactFields(value as Record<string, unknown>, 0);
+      redactFields(value as Record<string, unknown>, 0, true, seen);
     }
   }
 }
+
+// Stack frame source lines are bundle code, not runtime values.
+const FRAME_SOURCE_KEYS = new Set([
+  "context_line",
+  "pre_context",
+  "post_context",
+]);
 
 // Each pass in its own guard: one throwing pass never skips the others, and
 // the event is never dropped.
@@ -1309,7 +1336,7 @@ export function scrubSentryEvent(event: ScrubbableSentryEvent): void {
   try {
     for (const [key, value] of Object.entries(event)) {
       if (key !== "sdkProcessingMetadata") {
-        scrubStringsInPlace(value, scrubSentryText);
+        scrubStringsInPlace(value, scrubSentryText, FRAME_SOURCE_KEYS);
       }
     }
   } catch {

@@ -482,6 +482,7 @@ type Walk = {
   // Set when a branch was skipped: depth limit, or a field it cannot write.
   cut: boolean;
   scrub: (text: string) => string;
+  skip?: ReadonlySet<string>;
 };
 
 function ownKeys(value: object): string[] {
@@ -579,6 +580,9 @@ function scrubInPlace(value: object, depth: number, walk: Walk): void {
     if (walk.budget <= 0) {
       return;
     }
+    if (walk.skip?.has(key)) {
+      continue;
+    }
     try {
       const scrubbed = scrubValue(record[key], depth, walk);
       if (scrubbed !== undefined) {
@@ -600,11 +604,12 @@ function scrubInPlace(value: object, depth: number, walk: Walk): void {
  * bounded (depth 32, 50k entries) and it never throws. Returns false when it
  * stopped early (budget, depth) or could not read or write a field (a
  * throwing getter or trap, a frozen object), so a caller can fall back to
- * scrubbing text.
+ * scrubbing text. Object fields named in `skip` are left as they are.
  */
 export function scrubStringsInPlace(
   value: unknown,
-  scrub: (text: string) => string
+  scrub: (text: string) => string,
+  skip?: ReadonlySet<string>
 ): boolean {
   if (typeof value !== "object" || value === null) {
     return true;
@@ -614,6 +619,7 @@ export function scrubStringsInPlace(
     budget: WALK_BUDGET,
     cut: false,
     scrub,
+    skip,
   };
   try {
     scrubInPlace(value, 0, walk);
