@@ -137,7 +137,7 @@ type UnconfirmedWorkflowExecution = {
   errorType: string | null;
   errorCategory: string | null;
   error: string | null;
-  // As finalize wrote it; a settle that frees a paused run needs it still unpaid.
+  // As finalize wrote it; a settle that frees a run (paused, or let through by the skip_if_running switch) needs it unpaid.
   gasUsedWei: string | null;
 };
 
@@ -346,7 +346,7 @@ async function settleWorkflow(
   // An extra condition the write must still meet.
   guard?: SQL
 ): Promise<void> {
-  // KeeperHub's pause is not billed when the run did nothing else on chain.
+  // A paused run, or a busy run the skip_if_running switch let through, is free when nothing else acted or cost.
   const billing = await freeRunBilling(execution.id, {
     status,
     code,

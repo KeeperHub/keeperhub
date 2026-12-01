@@ -1271,7 +1271,8 @@ export async function logWorkflowCompleteDb(
   // first terminal transition or a re-finalization of an already-terminal
   // row (reaped by the reaper, or a duplicate _workflowComplete).
   const prevExecution = alias(workflowExecutions, "prev_execution");
-  // KeeperHub's pause is not billed when the run did nothing else on chain; a classified failure has no outcome code.
+  // A paused run, or a busy run the skip_if_running switch let through, is free when nothing else acted or cost;
+  // a classified failure has no outcome code.
   const billing = await freeRunBilling(params.executionId, {
     status: executionStatus,
     code: persistedClassification ? null : resolvedCode,

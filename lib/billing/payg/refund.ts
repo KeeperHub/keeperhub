@@ -76,9 +76,10 @@ function logOwed(rows: RefundedCharge[]): void {
 }
 
 /**
- * Write a run's end. When the write frees the run (KeeperHub's pause), its PAYG charge turns refund_due in
- * the same transaction, inside a savepoint: a crash never leaves a free run with a settled charge, and a
- * failed flip is rolled back alone and logged, so the run still ends (the reconciler's sweep usually repairs it).
+ * Write a run's end. When the write frees the run (KeeperHub's pause, or a busy run the skip_if_running switch
+ * let through), its PAYG charge turns refund_due in the same transaction, inside a savepoint: a crash never
+ * leaves a free run with a settled charge, and a failed flip is rolled back alone and logged, so the run still
+ * ends (the reconciler's sweep usually repairs it).
  */
 export async function writeRunEnd<T>(params: {
   executionId: string;
