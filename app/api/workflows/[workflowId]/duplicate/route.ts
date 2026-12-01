@@ -204,9 +204,8 @@ export async function POST(
       duplicatedNodes as Record<string, unknown>[],
       duplicatedEdges as Record<string, unknown>[]
     );
-    // A copy into another organization starts with no stray toggle values or
-    // EOA pick, and a step on a Safe it does not own has no sender. A same-org
-    // copy keeps every value, but still names the steps with no sender.
+    // Cross-org: no stray toggles or EOA pick, and a foreign Safe leaves no
+    // sender. Same-org keeps every value but still names steps with no sender.
     const { nodes: newNodes, needingSender: stepsNeedingSender } =
       sourceWorkflow.organizationId === organizationId
         ? {

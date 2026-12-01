@@ -95,9 +95,8 @@ export function listStepsNeedingSender(
 }
 
 /**
- * The copy rule into another organization: drops eoa and default, keeps a Safe
- * in `ownedSafeIds`, and leaves a step on any other Safe with no sender. A step
- * that takes no Safe (Batch, a Solana transfer, a protocol write) loses it.
+ * Cross-org copy: drops eoa and default, keeps a Safe in `ownedSafeIds`, marks
+ * any other Safe needs-sender; a step that takes no Safe loses the value.
  */
 export function unsetUnownedSafes(
   nodes: readonly NodeLike[],
@@ -145,9 +144,8 @@ function nameList(steps: readonly StepNeedingSender[]): string {
 }
 
 /**
- * The notice after a copy or import with steps that need a sender; null when
- * none do. Neutral on where the Safe came from, so a same-org copy reads right.
- * An anonymous session has no sender picker, so it is told to sign in first.
+ * The notice naming a copy's steps with no sender, or null; neutral on the
+ * Safe's owner. An anonymous session, which has no picker, is told to sign in.
  */
 export function stepsNeedingSenderNotice(
   steps: readonly StepNeedingSender[],

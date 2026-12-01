@@ -261,9 +261,8 @@ async function estimateBatchWriteContract(
 }
 
 /**
- * Matches batchWriteContractCore's EOA-only gate: a Safe/Safe-Role org would
- * otherwise get a plausible gas number for a config that fails at execution.
- * A sender lookup failure the user can fix gets the run's message, as a 400.
+ * batchWriteContractCore's EOA-only gate, so a Safe org gets no gas number for
+ * a run that fails; a sender lookup failure the user can fix is a 400.
  */
 async function batchSignerRefusal(
   config: EstimateConfig,
