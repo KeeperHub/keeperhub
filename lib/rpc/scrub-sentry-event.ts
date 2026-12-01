@@ -36,7 +36,7 @@ type ScrubbableSentryEvent = {
   spans?: { description?: string; data?: Record<string, unknown> }[];
 };
 
-// The Sentry name check, stricter than the stored-data SENSITIVE_KEYS below:
+// The Sentry name check, stricter than SENSITIVE_KEYS in scrub-rpc-urls.ts:
 // weak words match as a whole name part (camelCase, "_", "-", ".", spaces,
 // brackets; a plural "s" or digits ignored), strong words anywhere.
 const CREDENTIAL_WORDS = new Set([
