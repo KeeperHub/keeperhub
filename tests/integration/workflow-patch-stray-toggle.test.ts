@@ -665,6 +665,36 @@ describe("PATCH /api/workflows/[workflowId] with a Web3 Connection", () => {
       });
     }
 
+    it("drops the mark on a Solana save and takes it back on EVM", async () => {
+      const TRANSFER = {
+        actionType: "web3/transfer-funds",
+        amount: "0.1",
+        recipientAddress: TARGET,
+      };
+      const onNetwork = (network: string) =>
+        step({ ...TRANSFER, network, web3Connection: "needs-sender" });
+      // The copy stored the step marked on network 1.
+      storedAs([WEBHOOK, onNetwork("1")]);
+      const solana = await PATCH(
+        makeRequest({ nodes: [WEBHOOK, onNetwork("101")] }),
+        { params }
+      );
+      expect(solana.status).toBe(200);
+      // Ignored on Solana, so the save drops it.
+      expect(storedConfig()).not.toHaveProperty("web3Connection");
+
+      // The editor still holds it; the copy's saved version vouches for it.
+      storedAs([WEBHOOK, step({ ...TRANSFER, network: "101" })]);
+      mockMarkedInHistory.mockResolvedValue(new Set(["step-1"]));
+      mockUpdateSet.mockClear();
+      const evm = await PATCH(
+        makeRequest({ nodes: [WEBHOOK, onNetwork("1")] }),
+        { params }
+      );
+      expect(evm.status).toBe(200);
+      expect(storedConfig().web3Connection).toBe("needs-sender");
+    });
+
     it("looks nothing up when the stored step still holds the mark", async () => {
       storedAs([WEBHOOK, marked]);
       const response = await PATCH(makeRequest({ nodes: [WEBHOOK, marked] }), {

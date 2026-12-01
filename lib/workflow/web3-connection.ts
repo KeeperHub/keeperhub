@@ -218,24 +218,6 @@ export function web3ConnectionProblem(
   return null;
 }
 
-/**
- * Drops the needs-sender mark once the step no longer reads its Web3
- * Connection (Transfer Native Token moved to a Solana network), so the editor
- * does not send it again; a save drops it there too.
- */
-export function withoutStaleSenderMark(
-  config: Record<string, unknown>
-): Record<string, unknown> {
-  if (
-    config[WEB3_CONNECTION_KEY] !== SENDER_NOT_CHOSEN ||
-    stepTakesWeb3Connection(config.actionType, config.network)
-  ) {
-    return config;
-  }
-  const { [WEB3_CONNECTION_KEY]: _dropped, ...rest } = config;
-  return rest;
-}
-
 /** Whether a step that reads its Web3 Connection still waits for a sender. */
 export function stepNeedsSender(config: unknown): boolean {
   if (!isRecord(config)) {

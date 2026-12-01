@@ -17,7 +17,6 @@ import {
   web3ConnectionProblem,
   withOnlySafeWeb3Connections,
   withoutIgnoredWeb3Connection,
-  withoutStaleSenderMark,
 } from "@/lib/workflow/web3-connection";
 import { getAllActions } from "@/plugins/registry";
 
@@ -413,7 +412,7 @@ describe("isUnsetWeb3Connection", () => {
   });
 });
 
-describe("the needs-sender mark after a network change in the editor", () => {
+describe("the needs-sender mark through a network round trip in the editor", () => {
   const transfer = {
     actionType: "web3/transfer-funds",
     network: "1",
@@ -422,24 +421,14 @@ describe("the needs-sender mark after a network change in the editor", () => {
     web3Connection: SENDER_NOT_CHOSEN,
   };
 
-  it("is dropped once the step moves to Solana, where the field does not apply", () => {
-    const { config } = applyConfigUpdate(null, transfer, "network", "101");
-    expect(config).not.toHaveProperty("web3Connection");
-    expect(config.network).toBe("101");
-  });
+  it("stays from 1 to 101 and back to 1, so the step still needs a sender", () => {
+    const onSolana = applyConfigUpdate(null, transfer, "network", "101").config;
+    // Kept, though the step ignores it on Solana (a save drops it there).
+    expect(onSolana.web3Connection).toBe(SENDER_NOT_CHOSEN);
+    expect(stepNeedsSender(onSolana)).toBe(false);
 
-  it("stays on another EVM network, where the step still needs a sender", () => {
-    const { config } = applyConfigUpdate(null, transfer, "network", "8453");
-    expect(config.web3Connection).toBe(SENDER_NOT_CHOSEN);
-  });
-
-  it("leaves a picked sender alone; the save drops what the step ignores", () => {
-    expect(
-      withoutStaleSenderMark({
-        ...transfer,
-        network: "101",
-        web3Connection: "eoa",
-      })
-    ).toHaveProperty("web3Connection", "eoa");
+    const back = applyConfigUpdate(null, onSolana, "network", "1").config;
+    expect(back.web3Connection).toBe(SENDER_NOT_CHOSEN);
+    expect(stepNeedsSender(back)).toBe(true);
   });
 });

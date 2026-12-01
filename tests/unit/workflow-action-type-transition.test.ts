@@ -180,6 +180,21 @@ describe("buildConfigForActionTypeChange", () => {
     ).toBe(SENDER_NOT_CHOSEN);
   });
 
+  it("keeps the no-sender mark through a switch to an action that ignores it and back", () => {
+    for (const via of ["aave-v3/supply", "web3/read-contract", "Condition"]) {
+      const away = buildConfigForActionTypeChange(via, {
+        actionType: "web3/write-contract",
+        web3Connection: SENDER_NOT_CHOSEN,
+      });
+      // The save drops it there; the editor keeps it for the way back.
+      expect(away.web3Connection).toBe(SENDER_NOT_CHOSEN);
+      expect(
+        buildConfigForActionTypeChange("web3/write-contract", away)
+          .web3Connection
+      ).toBe(SENDER_NOT_CHOSEN);
+    }
+  });
+
   it("drops the Web3 Connection on a switch to an action that ignores it", () => {
     for (const to of [
       "aave-v3/supply",
