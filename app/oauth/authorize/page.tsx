@@ -9,6 +9,7 @@ import {
   clampScope,
   normalizeScope,
   parseScopes,
+  roleScopeCeiling,
   SUPPORTED_SCOPES,
   scopeExceeds,
 } from "@/lib/mcp/oauth-scopes";
@@ -20,7 +21,6 @@ import {
 import { isAllowedRedirectUri } from "@/lib/mcp/redirect-uri";
 import { getScopePolicyForMint, policyCeiling } from "@/lib/mcp/scope-policy";
 import { getOrgContext } from "@/lib/middleware/org-context";
-import { isViewerRole } from "@/lib/organization/role-label";
 import { ConsentForm } from "./_components/consent-form";
 import { isConsentOrgMismatch } from "./_lib/consent-binding";
 
@@ -105,17 +105,16 @@ async function handleApprove(formData: FormData): Promise<void> {
     errorRedirect(redirectUri, "access_denied", state ?? undefined);
   }
 
-  // Viewers have UI-only access and are never issued an mcp token.
-  if (isViewerRole(orgContext.member?.role)) {
-    errorRedirect(redirectUri, "access_denied", state ?? undefined);
-  }
-
-  // The organization's ceiling applies at consent, not only afterwards.
-  // Without this a member could tick every box and connect above the limit,
-  // leaving the setting to be enforced only on connections that already exist.
+  // The organization's ceiling and the person's role apply at consent, not
+  // only afterwards. Without this a member could tick every box and connect
+  // above the limit, leaving it to be enforced only on existing connections.
+  // A viewer's role ceiling is read, the lowest level, so it binds first.
   const grantedScope = clampScope(
     scope,
-    policyCeiling(await getScopePolicyForMint(session.user.id, organizationId))
+    roleScopeCeiling(orgContext.member?.role) ??
+      policyCeiling(
+        await getScopePolicyForMint(session.user.id, organizationId)
+      )
   );
 
   const code = crypto.randomUUID().replace(/-/g, "");
@@ -291,24 +290,6 @@ export default async function AuthorizePage({
   const consentOrgName =
     consentOrgContext.organization?.name ?? "your personal account";
 
-  if (isViewerRole(consentOrgContext.member?.role)) {
-    return (
-      <main className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/60">
-        <div className="w-full max-w-sm rounded-xl border bg-background px-4 shadow-2xl ring-1 ring-black/5">
-          <div className="flex flex-col gap-1.5 p-6 pb-0">
-            <h2 className="font-semibold text-lg leading-none tracking-tight">
-              View-only access
-            </h2>
-            <p className="text-muted-foreground text-sm">
-              You are a viewer in {consentOrgName}. Viewers can use KeeperHub in
-              the browser only, so this application cannot be connected.
-            </p>
-          </div>
-        </div>
-      </main>
-    );
-  }
-
   // The scopes the client asked for become the checkboxes that are ticked by
   // default. The user can untick any of them to narrow the grant (e.g. leave
   // only "Read" for a read-only connection) before approving.
@@ -320,17 +301,19 @@ export default async function AuthorizePage({
     "mcp:admin": "Full access to all existing and future actions",
   };
 
-  // An organization can cap what its agents may do. Offering a box that the
-  // grant would strip on approval would be a promise the connection cannot
-  // keep, so the capped levels are not shown at all.
-  const consentCeiling = consentOrgContext.organization?.id
-    ? policyCeiling(
-        await getScopePolicyForMint(
-          session.user.id,
-          consentOrgContext.organization.id
+  // An organization can cap what its agents may do, and a viewer's agents only
+  // read. Offering a box that the grant would strip on approval would be a
+  // promise the connection cannot keep, so the capped levels are not shown.
+  const consentCeiling =
+    roleScopeCeiling(consentOrgContext.member?.role) ??
+    (consentOrgContext.organization?.id
+      ? policyCeiling(
+          await getScopePolicyForMint(
+            session.user.id,
+            consentOrgContext.organization.id
+          )
         )
-      )
-    : null;
+      : null);
 
   const scopeOptions = SUPPORTED_SCOPES.filter(
     (s) => !scopeExceeds(s, consentCeiling)
