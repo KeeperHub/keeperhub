@@ -1047,20 +1047,6 @@ describe("writeAsBundle", () => {
     expect(h.send).not.toHaveBeenCalled();
   });
 
-  it("decides dropped rows only under the lock, with the session's nonce", async () => {
-    h.send.mockResolvedValue({
-      kind: "not-included",
-      reason: "not-picked",
-      report: REPORT,
-    });
-    await write();
-    const [before, under] = h.inFlight.mock.calls.map(
-      ([options]) => (options as { sessionNonce?: number }).sessionNonce
-    );
-    expect(before).toBeUndefined();
-    expect(under).toBe(1);
-  });
-
   it("a replay of this step while its bundle may land never signs again: not-checked, not skipped", async () => {
     h.inFlight.mockResolvedValue({ kind: "replay" });
     const result = await write();
@@ -2276,12 +2262,12 @@ describe("bundle step vs the run's time limit", () => {
       executeWithFailover: () => new Promise<never>(() => undefined),
     } as never;
     let underLock: Promise<unknown> | undefined;
+    let checks = 0;
+    // The second check is the one under the lock.
     h.inFlight.mockImplementation(
-      async (options: {
-        sessionNonce?: number;
-        readLatestBlock: () => Promise<number>;
-      }) => {
-        if (options.sessionNonce !== undefined) {
+      async (options: { readLatestBlock: () => Promise<number> }) => {
+        checks += 1;
+        if (checks === 2) {
           underLock = options.readLatestBlock();
         }
         return { kind: "none" };

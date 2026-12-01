@@ -102,7 +102,6 @@ function ownRow(
 async function inFlight(
   step: { executionId: string; nodeId: string; iterationIndex?: number } = STEP,
   latest: number | Error = 100,
-  sessionNonce?: number,
   minedCount: number | Error = 5
 ): Promise<{ inFlight: InFlight; blockReads: number; countReads: number }> {
   let blockReads = 0;
@@ -112,7 +111,6 @@ async function inFlight(
     chainId: 1,
     walletAddress: "0xWALLET",
     step,
-    sessionNonce,
     readLatestBlock: async () => {
       blockReads += 1;
       if (latest instanceof Error) {
@@ -210,40 +208,65 @@ describe("bundleInFlight", () => {
     expect((await inFlight()).inFlight).toEqual(NONE);
   });
 
-  it("is no replay when a later send at the same nonce is the row's current one", async () => {
+  it("a landing outranks a dropped row of the same step, whatever order the rows come in", async () => {
     h.replayRows = [
-      {
-        ...ownRow("pending"),
-        executionId: "run-2",
-        bundleRuns: [
-          { executionId: "run-2", hashes: ["0xaa"], node: { id: "write-1" } },
-          { executionId: "run-2", hashes: ["0xbb"], node: { id: "write-9" } },
-        ],
-        txHash: "0xbb",
-      },
+      ownRow("dropped"),
+      { ...ownRow("confirmed"), nonce: 6, txHash: "0xaa" },
+    ];
+    expect((await inFlight()).inFlight).toEqual({
+      kind: "replay",
+      nonce: 6,
+      landedHash: "0xaa",
+    });
+  });
+
+  it("a later send took over the row: this step's entry still answers its replay (its miss, its copy, else not-checked)", async () => {
+    const takenOver = (extra: Partial<Run> = {}) => ({
+      ...ownRow("pending"),
+      executionId: "run-2",
+      bundleRuns: [
+        {
+          executionId: "run-2",
+          hashes: ["0xaa"],
+          node: { id: "write-1" },
+          ...extra,
+        },
+        { executionId: "run-2", hashes: ["0xbb"], node: { id: "write-9" } },
+      ],
+      txHash: "0xbb",
+    });
+    h.replayRows = [takenOver()];
+    expect((await inFlight()).inFlight).toEqual({ kind: "replay", nonce: 7 });
+    h.replayRows = [takenOver({ missed: "not-picked" })];
+    expect((await inFlight()).inFlight).toEqual({
+      kind: "replay",
+      nonce: 7,
+      missed: "not-picked",
+    });
+    h.replayRows = [takenOver({ public: { ...COPY, hash: "0xcc" } })];
+    expect((await inFlight()).inFlight).toEqual({
+      kind: "replay",
+      nonce: 7,
+      publicHash: "0xcc",
+    });
+    // A refused copy was never out: not-checked.
+    h.replayRows = [
+      takenOver({ public: { ...COPY, hash: "0xcc", accepted: false } }),
+    ];
+    expect((await inFlight()).inFlight).toEqual({ kind: "replay", nonce: 7 });
+    // Another step's entry is not this one's.
+    h.replayRows = [
+      { ...takenOver(), bundleRuns: [takenOver().bundleRuns[1]] },
     ];
     expect((await inFlight()).inFlight).toEqual(NONE);
   });
 
-  it("leaves a dropped row of this step to the check under the lock", async () => {
+  it("calls a dropped row of this step a replay, before or under the lock: it may have landed", async () => {
     h.replayRows = [ownRow("dropped")];
-    expect((await inFlight()).inFlight).toEqual(NONE);
+    expect((await inFlight()).inFlight).toEqual({ kind: "replay", nonce: 7 });
   });
 
-  it("calls a dropped row a replay under the lock once its nonce is used, as it may have landed", async () => {
-    h.replayRows = [ownRow("dropped")];
-    expect((await inFlight(STEP, 100, 8)).inFlight).toEqual({
-      kind: "replay",
-      nonce: 7,
-    });
-  });
-
-  it("signs a dropped row again while its nonce is unused: it reuses that nonce", async () => {
-    h.replayRows = [ownRow("dropped")];
-    expect((await inFlight(STEP, 100, 7)).inFlight).toEqual(NONE);
-  });
-
-  it("returns the miss a step decided for its dropped row, before or under the lock, whatever the nonce", async () => {
+  it("returns the miss a step decided for its dropped row", async () => {
     const decided = ownRow("dropped");
     h.replayRows = [
       {
@@ -251,13 +274,11 @@ describe("bundleInFlight", () => {
         bundleRuns: [{ ...decided.bundleRuns[0], missed: "not-picked" }],
       },
     ];
-    for (const sessionNonce of [undefined, 7, 8]) {
-      expect((await inFlight(STEP, 100, sessionNonce)).inFlight).toEqual({
-        kind: "replay",
-        nonce: 7,
-        missed: "not-picked",
-      });
-    }
+    expect((await inFlight()).inFlight).toEqual({
+      kind: "replay",
+      nonce: 7,
+      missed: "not-picked",
+    });
   });
 
   it("tells loop iterations of one node apart", async () => {
@@ -293,19 +314,19 @@ describe("bundleInFlight", () => {
   it("skips behind another run's public copy until the wallet's mined count passes its nonce, with no block", async () => {
     h.rows = [row("run-1", 102, { ageMs: 60 * 60_000, publicCopy: COPY })];
     // Long past its window and its last target: still in flight while unmined.
-    expect(await inFlight(STEP, 500, undefined, 5)).toEqual({
+    expect(await inFlight(STEP, 500, 5)).toEqual({
       inFlight: { kind: "other", publicHash: COPY.hash },
       blockReads: 0,
       countReads: 1,
     });
-    expect((await inFlight(STEP, 500, undefined, 6)).inFlight).toEqual(NONE);
+    expect((await inFlight(STEP, 500, 6)).inFlight).toEqual(NONE);
   });
 
   it("counts an unreadable mined count as in flight behind a public copy", async () => {
     h.rows = [row("run-1", 102, { publicCopy: COPY })];
-    expect(
-      (await inFlight(STEP, 500, undefined, new Error("rpc down"))).inFlight
-    ).toEqual({ kind: "other", publicHash: COPY.hash });
+    expect((await inFlight(STEP, 500, new Error("rpc down"))).inFlight).toEqual(
+      { kind: "other", publicHash: COPY.hash }
+    );
   });
 
   it("ignores a public copy every endpoint refused: the row is a plain bundle again", async () => {
@@ -315,7 +336,7 @@ describe("bundleInFlight", () => {
         publicCopy: { ...COPY, accepted: false },
       }),
     ];
-    expect((await inFlight(STEP, 500, undefined, 5)).inFlight).toEqual(NONE);
+    expect((await inFlight(STEP, 500, 5)).inFlight).toEqual(NONE);
   });
 
   it("returns the public hash for a replay of a pending row whose copy went out", async () => {
@@ -335,7 +356,7 @@ describe("bundleInFlight", () => {
     });
   });
 
-  it("returns the public hash for a dropped row whose copy went out, whatever the session nonce", async () => {
+  it("returns the public hash for a dropped row whose copy went out", async () => {
     const own = ownRow("dropped");
     h.replayRows = [
       {
@@ -345,13 +366,11 @@ describe("bundleInFlight", () => {
         ],
       },
     ];
-    for (const sessionNonce of [undefined, 7, 8]) {
-      expect((await inFlight(STEP, 100, sessionNonce)).inFlight).toEqual({
-        kind: "replay",
-        nonce: 7,
-        publicHash: "0xab",
-      });
-    }
+    expect((await inFlight()).inFlight).toEqual({
+      kind: "replay",
+      nonce: 7,
+      publicHash: "0xab",
+    });
   });
 
   it("returns fallback-refused as the miss, not the refused copy", async () => {

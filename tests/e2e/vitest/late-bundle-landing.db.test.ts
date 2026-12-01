@@ -1547,19 +1547,13 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       });
       await manager.endSession(session);
     };
-    const check = (
-      executionId: string,
-      nodeId: string,
-      iterationIndex = 0,
-      sessionNonce?: number
-    ) =>
+    const check = (executionId: string, nodeId: string, iterationIndex = 0) =>
       inFlight.bundleInFlight({
         workflowId: WORKFLOW_ID,
         chainId: CHAIN_ID,
         walletAddress: WALLET.toUpperCase().replace("0X", "0x"),
         step: { executionId, nodeId, iterationIndex },
         readLatestBlock: async () => 500,
-        sessionNonce,
       });
     // A crash replay comes minutes after its run started.
     const startedLongAgo = async (executionId: string) => {
@@ -1604,40 +1598,56 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       });
     });
 
-    it("signs again after its row was dropped while the nonce is unused: it reuses that nonce", async () => {
+    it("signs nothing for its own dropped row, its nonce used or not: the bundle may have landed", async () => {
       const bundleRun = await run("running");
       await startedLongAgo(bundleRun);
       await record(bundleRun, "write-1");
       await setRow(7, { status: "dropped" });
-      const nonce = await replaySession(bundleRun, {
-        transactionCount: 7,
-        latestBlock: 500,
-      });
-      expect(nonce).toBe(7);
-      expect(await check(bundleRun, "write-1", 0, nonce)).toEqual({
-        kind: "none",
-      });
+      for (const transactionCount of [7, 8]) {
+        await replaySession(bundleRun, { transactionCount, latestBlock: 500 });
+        expect((await rowAt(7))?.status).toBe("dropped");
+        expect(await check(bundleRun, "write-1")).toEqual({
+          kind: "replay",
+          nonce: 7,
+        });
+      }
     });
 
-    it("signs nothing for a dropped row whose nonce is used but not proved mined or replaced", async () => {
+    it("a resumed step whose own send was dropped reports not-checked before any refusal, with no chain read", async () => {
+      const { sentBundleResult } = await import(
+        "@/plugins/web3/steps/write-contract-bundle"
+      );
       const bundleRun = await run("running");
       await startedLongAgo(bundleRun);
       await record(bundleRun, "write-1");
+      // A lagging node could not prove 7 mined, so reconcile dropped the row without a miss.
       await setRow(7, { status: "dropped" });
-      // Our bundle was mined at 7, but the session's receipt read fails.
-      const nonce = await replaySession(bundleRun, {
-        transactionCount: 8,
-        latestBlock: 500,
-        mined: { [hash("2")]: 1 },
+      const chainReads = vi.fn(() => Promise.reject(new Error("no RPC here")));
+      // Returned before the rollout, builder and key refusals: nothing is signed, the sweep settles the run.
+      expect(
+        await sentBundleResult({
+          route: {
+            mode: "bundle" as const,
+            workflowId: WORKFLOW_ID,
+            executionId: bundleRun,
+            node: { id: "write-1", name: "Write Contract", iterationIndex: 0 },
+          },
+          chainId: CHAIN_ID,
+          organizationId: ORG_ID,
+          readWallet: async () => WALLET,
+          rpcManager: { executeWithFailover: chainReads } as never,
+          traceExecuted: async () => undefined,
+          contractAddress: `0x${"cc".repeat(20)}`,
+          parsedAbi: ["function kick()"],
+          abiFunction: "kick",
+          gas: {},
+        })
+      ).toMatchObject({
+        success: true,
+        included: false,
+        notIncludedReason: "not-checked",
       });
-      expect(nonce).toBe(8);
-      expect((await rowAt(7))?.status).toBe("dropped");
-      expect(await check(bundleRun, "write-1", 0, nonce)).toEqual({
-        kind: "replay",
-        nonce: 7,
-      });
-      // Before the lock the session nonce is unknown: the check under it decides.
-      expect(await check(bundleRun, "write-1")).toEqual({ kind: "none" });
+      expect(chainReads).not.toHaveBeenCalled();
     });
 
     it("a crash replay signs nothing when its fresh row's receipt lags: one scan never marks it replaced", async () => {
@@ -1655,12 +1665,12 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       await other.endSession(otherSession);
       expect((await rowAt(7))?.status).toBe("dropped");
 
-      const nonce = await replaySession(bundleRun, {
+      await replaySession(bundleRun, {
         transactionCount: 8,
         latestBlock: 600,
       });
       expect((await rowAt(7))?.status).toBe("dropped");
-      expect(await check(bundleRun, "write-1", 0, nonce)).toEqual({
+      expect(await check(bundleRun, "write-1")).toEqual({
         kind: "replay",
         nonce: 7,
       });
@@ -1684,7 +1694,6 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       await manager.endSession(session);
       expect((await rowAt(7))?.status).toBe("confirmed");
       // Our bundle can no longer land at 7: the replay signs again.
-      expect(await check(bundleRun, "write-1", 0, 8)).toEqual({ kind: "none" });
       expect(await check(bundleRun, "write-1")).toEqual({ kind: "none" });
     });
 
@@ -1709,15 +1718,13 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       const row = await rowAt(7);
       expect(row?.status).toBe("dropped");
       expect(row?.bundleRuns.at(-1)?.missed).toBe("not-picked");
-      for (const sessionNonce of [undefined, 7, 8]) {
-        expect(await check(bundleRun, "write-1", 0, sessionNonce)).toEqual({
-          kind: "replay",
-          nonce: 7,
-          missed: "not-picked",
-        });
-      }
+      expect(await check(bundleRun, "write-1")).toEqual({
+        kind: "replay",
+        nonce: 7,
+        missed: "not-picked",
+      });
       // Another step is not this one's replay.
-      expect(await check(bundleRun, "write-2", 0, 8)).toEqual({ kind: "none" });
+      expect(await check(bundleRun, "write-2")).toEqual({ kind: "none" });
     });
 
     it("tells a step every hash it signed at the nonce, its earlier send kept in the history", async () => {
@@ -1809,7 +1816,7 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       await startedLongAgo(bundleRun);
       await record(bundleRun, "write-1");
       await setRow(7, { status: "replaced" });
-      expect(await check(bundleRun, "write-1", 0, 8)).toEqual({ kind: "none" });
+      expect(await check(bundleRun, "write-1")).toEqual({ kind: "none" });
     });
 
     it("reads only rows sent since the run started", async () => {

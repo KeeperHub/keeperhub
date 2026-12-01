@@ -66,17 +66,15 @@ async function runStartFloor(executionId: string): Promise<Date | undefined> {
 
 /**
  * This step's own bundle, at any age: a confirmed row mined with one of its
- * hashes, the row's current send while pending, a miss the step decided, or
- * (under the lock, with the session nonce known) a row dropped at a nonce
- * already used. A replay (a crash, a retry) must never sign again: the first
- * bundle may have landed. A dropped row whose nonce is still unused signs
- * again at that same nonce. A row another send took over is not this step's.
+ * hashes, the row's current send while pending, missed or dropped, or an entry
+ * of this step on a row another send took over. A replay
+ * (a crash, a retry) never signs again while its bundle may still land (the
+ * sweep settles it); a dropped row's unused nonce goes to the next send.
  */
 export async function replayOf(options: {
   walletAddress: string;
   chainId: number;
   step: BundleStep;
-  sessionNonce?: number;
 }): Promise<InFlight | undefined> {
   const floor = await runStartFloor(options.step.executionId);
   const rows = await db
@@ -103,6 +101,11 @@ export async function replayOf(options: {
         floor ? gt(pendingTransactions.submittedAt, floor) : undefined
       )
     );
+  // A landing outranks a dropped row of the same step.
+  rows.sort(
+    (a, b) =>
+      Number(b.status === "confirmed") - Number(a.status === "confirmed")
+  );
   for (const row of rows) {
     if (row.status === "confirmed") {
       // Two runs signing the same call share a hash: any entry of this step counts.
@@ -120,6 +123,21 @@ export async function replayOf(options: {
       current?.executionId === row.executionId &&
       isStep(current, options.step);
     if (!isCurrentSend) {
+      // Another send took the row over: this step's entry still answers its replay (its miss, or its copy).
+      const entry = row.bundleRuns.findLast((run) => isStep(run, options.step));
+      if (entry?.missed) {
+        return { kind: "replay", nonce: row.nonce, missed: entry.missed };
+      }
+      if (entry?.public && entry.public.accepted !== false) {
+        return {
+          kind: "replay",
+          nonce: row.nonce,
+          publicHash: entry.public.hash,
+        };
+      }
+      if (entry) {
+        return { kind: "replay", nonce: row.nonce };
+      }
       continue;
     }
     const copy = livePublicCopy(row);
@@ -137,13 +155,8 @@ export async function replayOf(options: {
     if (copy) {
       return { kind: "replay", nonce: row.nonce, publicHash: copy.hash };
     }
-    // Dropped: decided under the lock only, where the session nonce is known.
-    if (
-      options.sessionNonce !== undefined &&
-      row.nonce < options.sessionNonce
-    ) {
-      return { kind: "replay", nonce: row.nonce };
-    }
+    // Dropped without a decided miss: it may have landed (not-checked; the sweep settles it).
+    return { kind: "replay", nonce: row.nonce };
   }
   return;
 }
@@ -164,14 +177,11 @@ export async function bundleInFlight(options: {
   readLatestBlock: () => Promise<number>;
   // The wallet's mined transaction count, read once when a public copy row blocks.
   readMinedCount?: () => Promise<number>;
-  // The session's next nonce, under the lock: a dropped row below it may have landed.
-  sessionNonce?: number;
 }): Promise<InFlight> {
   const replay = await replayOf({
     walletAddress: options.walletAddress.toLowerCase(),
     chainId: options.chainId,
     step: options.step,
-    sessionNonce: options.sessionNonce,
   });
   if (replay) {
     return replay;

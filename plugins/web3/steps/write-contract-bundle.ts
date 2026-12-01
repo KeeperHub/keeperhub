@@ -1034,7 +1034,6 @@ async function inFlightResult(
 
 function checkInFlight(
   write: ReplayWrite,
-  sessionNonce?: number,
   // Under the lock: a chain read still out then counts as unreadable (in flight).
   readsUntil?: number
 ): Promise<InFlight> {
@@ -1060,7 +1059,6 @@ function checkInFlight(
           provider.getTransactionCount(write.walletAddress, "latest")
         )
       ),
-    sessionNonce,
   });
 }
 
@@ -1397,11 +1395,7 @@ async function sendInSession(
       // Reads under the lock before the record share the pre-record budget, so none holds the lock past the hold.
       const preRecordEnd = session.startedAt.getTime() + BUNDLE_PRE_RECORD_MS;
       // A row recorded while this step waited for the lock is seen only now.
-      const inFlight = await checkInFlight(
-        write,
-        session.currentNonce,
-        preRecordEnd
-      );
+      const inFlight = await checkInFlight(write, preRecordEnd);
       // A replay signs nothing: its receipt, trace and link reads run after the lock, never holding it.
       if (inFlight.kind === "replay") {
         return { replayOf: inFlight };
