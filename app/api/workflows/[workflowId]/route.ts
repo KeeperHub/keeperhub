@@ -37,6 +37,10 @@ import {
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
 import { recordWorkflowSnapshot } from "@/lib/workflow/history";
+import {
+  isWorkflowRetired,
+  orgDeactivatedColumn,
+} from "@/lib/workflow/executable";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import {
   executionLogNotDeleted,
@@ -109,16 +113,18 @@ export async function GET(
     const { userId, organizationId } = authContext;
 
     // First, try to find the workflow
-    const workflow = await db.query.workflows.findFirst({
+    const row = await db.query.workflows.findFirst({
       where: eq(workflows.id, workflowId),
+      extras: { orgDeactivated: orgDeactivatedColumn() },
     });
 
-    if (!workflow) {
+    if (!row) {
       return NextResponse.json(
         { error: "Workflow not found" },
         { status: 404 }
       );
     }
+    const { orgDeactivated, ...workflow } = row;
 
     const access = await getWorkflowAccess(workflow, {
       userId,
@@ -148,6 +154,15 @@ export async function GET(
     }
 
     const hasFullAccess = access.hasFullAccess;
+
+    // A deactivated workflow, or one whose org was deactivated, is gone for
+    // everyone outside the org, the same as a soft-deleted one.
+    if (!hasFullAccess && isWorkflowRetired({ ...workflow, orgDeactivated })) {
+      return NextResponse.json(
+        { error: "Workflow not found" },
+        { status: 404 }
+      );
+    }
 
     // ?version=N returns a historical snapshot instead of the live row. It is
     // the edit history of a workflow the caller already has full access to, so
