@@ -125,8 +125,9 @@ test.describe("Editor side panel", () => {
       "sidebar-width": "25",
     });
     const handle = page.locator("#editor-side-panel").getByRole("separator");
-    // 25% of 1024px is 256px: the panel renders its 320px floor, 31.25%.
-    await expect(handle).toHaveAttribute("aria-valuenow", "31.25", {
+    // 25% of 1024px is 256px: the panel renders its 320px floor, 31.25%,
+    // read as a whole number.
+    await expect(handle).toHaveAttribute("aria-valuenow", "31", {
       timeout: 15_000,
     });
     const panelBox = await page.locator("#editor-side-panel").boundingBox();

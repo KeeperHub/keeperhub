@@ -1386,7 +1386,9 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
             // biome-ignore lint/a11y/useSemanticElements: custom resize handle
             <div
               aria-orientation="vertical"
-              aria-valuenow={Math.max(panelWidth, panelFloorPercent)}
+              aria-valuenow={Math.round(
+                Math.max(panelWidth, panelFloorPercent)
+              )}
               className="group absolute inset-y-0 left-0 z-10 w-3 cursor-col-resize"
               onMouseDown={handleResizeStart}
               role="separator"
