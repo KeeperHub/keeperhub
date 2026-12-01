@@ -740,6 +740,12 @@ describe("scrubErrorText", () => {
     }
   });
 
+  it("keeps a provider's reason after a host:port URL in a JSON body", () => {
+    const body =
+      'HTTP 422: {"callback":"https://hooks.example.com:8443/in","status":"rejected","reason":"recipient_not_allowed:ops@example.com"}';
+    expect(scrubErrorText(new Error(body))).toBe(body);
+  });
+
   it("keeps an address or tx hash in an explorer link", async () => {
     const tx = `https://etherscan.io/tx/0x${"ab".repeat(32)}`;
     const address = `https://etherscan.io/address/0x${"Cd".repeat(20)}`;
