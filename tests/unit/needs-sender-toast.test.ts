@@ -18,6 +18,11 @@ const SIGNED_IN =
 const SIGN_IN_FIRST =
   '1 step used a Safe your organization does not own and needs a sender: "Swap USDC". Sign in to pick a sender for that step before running.';
 
+// The helper returns nothing; let its session read and toast run.
+async function settled(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 function session(user: Record<string, unknown>) {
   return { data: { user, session: {} }, error: null };
 }
@@ -37,7 +42,8 @@ describe("toastStepsNeedingSender", () => {
         isAnonymous: true,
       })
     );
-    await toastStepsNeedingSender(COPY);
+    toastStepsNeedingSender(COPY);
+    await settled();
     expect(mockWarning).toHaveBeenCalledWith(SIGN_IN_FIRST, {
       closeButton: true,
       duration: Number.POSITIVE_INFINITY,
@@ -48,7 +54,8 @@ describe("toastStepsNeedingSender", () => {
     mockGetSession.mockResolvedValue(
       session({ name: "Ada", email: "ada@example.com", isAnonymous: true })
     );
-    await toastStepsNeedingSender(COPY);
+    toastStepsNeedingSender(COPY);
+    await settled();
     expect(mockWarning).toHaveBeenCalledWith(SIGN_IN_FIRST, expect.anything());
   });
 
@@ -56,24 +63,28 @@ describe("toastStepsNeedingSender", () => {
     mockGetSession.mockResolvedValue(
       session({ name: "Ada", email: "ada@example.com", isAnonymous: false })
     );
-    await toastStepsNeedingSender(COPY);
+    toastStepsNeedingSender(COPY);
+    await settled();
     expect(mockWarning).toHaveBeenCalledWith(SIGNED_IN, expect.anything());
   });
 
   it("keeps the signed-in wording when the session cannot be read", async () => {
     mockGetSession.mockResolvedValue({ data: null, error: { status: 500 } });
-    await toastStepsNeedingSender(COPY);
+    toastStepsNeedingSender(COPY);
+    await settled();
     expect(mockWarning).toHaveBeenCalledWith(SIGNED_IN, expect.anything());
 
     mockWarning.mockClear();
     mockGetSession.mockRejectedValue(new Error("offline"));
-    await toastStepsNeedingSender(COPY);
+    toastStepsNeedingSender(COPY);
+    await settled();
     expect(mockWarning).toHaveBeenCalledWith(SIGNED_IN, expect.anything());
   });
 
   it("shows nothing, and reads no session, when no step needs a sender", async () => {
-    await toastStepsNeedingSender({ stepsNeedingSender: [] });
-    await toastStepsNeedingSender({});
+    toastStepsNeedingSender({ stepsNeedingSender: [] });
+    toastStepsNeedingSender({});
+    await settled();
     expect(mockWarning).not.toHaveBeenCalled();
     expect(mockGetSession).not.toHaveBeenCalled();
   });

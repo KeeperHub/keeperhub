@@ -20,13 +20,14 @@ async function isAnonymousSession(): Promise<boolean> {
 /** After a copy or import, names the steps that need a sender; stays until closed. */
 export function toastStepsNeedingSender(copy: {
   stepsNeedingSender?: readonly StepNeedingSender[];
-}): Promise<void> {
+}): void {
   // A response from a server without the list names nothing.
   const steps = copy.stepsNeedingSender ?? [];
   if (steps.length === 0) {
-    return Promise.resolve();
+    return;
   }
-  return isAnonymousSession()
+  // Not awaited by callers: the toast follows the session read on its own.
+  isAnonymousSession()
     .catch(() => false)
     .then((anonymous) => {
       const notice = stepsNeedingSenderNotice(steps, { anonymous });
