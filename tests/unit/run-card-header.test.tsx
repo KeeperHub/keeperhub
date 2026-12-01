@@ -103,6 +103,9 @@ describe("version pill", () => {
     );
     expect(pill).toContain('title="Ran version 7: open in History"');
     expect(pill).toContain("pointer-coarse:after:-inset-y-2.75");
+    // Not past its right edge, where the chevron's touch target starts.
+    expect(pill).toContain("pointer-coarse:after:right-0");
+    expect(pill).not.toContain("after:-inset-x-");
   });
 });
 
