@@ -2724,9 +2724,8 @@ describe("Web3 Connection on save", () => {
       poolTickSpacing: "60",
     },
   };
-  // "needs-sender" is what a copy leaves on a foreign Safe; it must still save
-  // where a Safe is an option.
-  const VALUES = ["default", "eoa", "safe:safe-123", "", "needs-sender"];
+  // "needs-sender" saves only as a copy left it (tested below).
+  const VALUES = ["default", "eoa", "safe:safe-123", ""];
   const BATCH = "web3/batch-write-contract";
 
   for (const [actionType, base] of Object.entries(TAKES_IT)) {
@@ -2736,9 +2735,7 @@ describe("Web3 Connection on save", () => {
       ).toEqual({ valid: true, issues: [] });
       const values =
         actionType === BATCH
-          ? VALUES.filter(
-              (v) => !(v.startsWith("safe:") || v === "needs-sender")
-            )
+          ? VALUES.filter((v) => !v.startsWith("safe:"))
           : VALUES;
       for (const web3Connection of values) {
         expect(
@@ -2795,6 +2792,79 @@ describe("Web3 Connection on save", () => {
     expect(validateWorkflowActionConfigs([legacy])).toEqual({
       valid: true,
       issues: [],
+    });
+  });
+
+  describe("the needs-sender mark, which only a copy or an import writes", () => {
+    const WRITE = "web3/write-contract";
+    const marked = (id = "node-1") =>
+      actionNode(
+        WRITE,
+        { ...TAKES_IT[WRITE], web3Connection: "needs-sender" },
+        id
+      );
+    const NEW_MARK = expect.objectContaining({
+      code: "INVALID_FIELD_VALUE",
+      field: "web3Connection",
+      path: "nodes[0].data.config.web3Connection",
+      received: "needs-sender",
+      message: expect.stringContaining("is set only by a copy or an import"),
+    });
+
+    it("refuses it on a fresh save, with no stored workflow", () => {
+      for (const actionType of Object.keys(TAKES_IT).filter(
+        (type) => type !== BATCH
+      )) {
+        const result = validateWorkflowActionConfigs([
+          actionNode(actionType, {
+            ...TAKES_IT[actionType],
+            web3Connection: "needs-sender",
+          }),
+        ]);
+        expect(result.issues).toEqual([NEW_MARK]);
+      }
+    });
+
+    it("refuses it on a step whose stored version holds another sender", () => {
+      const stored = actionNode(WRITE, {
+        ...TAKES_IT[WRITE],
+        web3Connection: "safe:safe-123",
+      });
+      expect(
+        validateWorkflowActionConfigs([marked()], { savedNodes: [stored] })
+          .issues
+      ).toEqual([NEW_MARK]);
+    });
+
+    it("refuses it on a step the stored workflow does not have", () => {
+      expect(
+        validateWorkflowActionConfigs([marked("node-2")], {
+          savedNodes: [marked()],
+        }).issues
+      ).toEqual([NEW_MARK]);
+    });
+
+    it("keeps it on a step whose stored version holds it", () => {
+      expect(
+        validateWorkflowActionConfigs([marked()], { savedNodes: [marked()] })
+      ).toEqual({ valid: true, issues: [] });
+    });
+
+    it("refuses it on two steps sharing the stored step's id", () => {
+      const result = validateWorkflowActionConfigs([marked(), marked()], {
+        savedNodes: [marked()],
+      });
+      expect(result.valid).toBe(false);
+      expect(result.issues.map((issue) => issue.path)).toEqual([
+        "nodes[0].data.config.web3Connection",
+        "nodes[1].data.config.web3Connection",
+      ]);
+    });
+
+    it("accepts it from an import", () => {
+      expect(
+        validateWorkflowActionConfigs([marked()], { fromCopy: true })
+      ).toEqual({ valid: true, issues: [] });
     });
   });
 

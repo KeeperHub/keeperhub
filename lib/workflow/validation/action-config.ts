@@ -6,6 +6,7 @@ import {
   normalizeProtocolArrayValue,
   solidityArrayItemType,
 } from "@/lib/protocol-array-value";
+import { SENDER_NOT_CHOSEN } from "@/lib/safe/sender-not-chosen";
 import { stableStringify } from "@/lib/stable-json";
 import { isBoolLiteral, isToggleValue, switchRefusal } from "@/lib/utils";
 import { stripControlChars } from "@/lib/utils/control-chars";
@@ -1002,6 +1003,8 @@ export type ActionConfigValidationOptions = {
   savedNodes?: readonly unknown[];
   // Checks a Web3 Connection from an API key or OAuth caller.
   web3Connections?: NewWeb3ConnectionCheck;
+  // An import, which leaves its own needs-sender marks.
+  fromCopy?: boolean;
 };
 
 type NewWeb3ConnectionCheck = {
@@ -1055,6 +1058,28 @@ function storedStepsById(
     }
   }
   return byId;
+}
+
+const NEW_SENDER_MARK = {
+  expected: 'empty, "default", "eoa" or "safe:<safeWalletId>"',
+  message: `Web3 Connection "${SENDER_NOT_CHOSEN}" is set only by a copy or an import; pick a sender: empty, "default", "eoa" or "safe:<safeWalletId>".`,
+};
+
+// Only a copy or an import writes needs-sender; a save keeps it where the
+// stored step with that id (sent once) already holds it.
+function keptSenderMarkMatcher(
+  nodes: readonly unknown[],
+  options: ActionConfigValidationOptions
+): (node: WorkflowNodeForValidation) => boolean {
+  if (options.fromCopy) {
+    return () => true;
+  }
+  const stored = storedStepsById(options.savedNodes);
+  const duplicates = duplicateNodeIds(nodes);
+  return (node) =>
+    typeof node.id === "string" &&
+    !duplicates.has(node.id) &&
+    stored.get(node.id)?.config[WEB3_CONNECTION_KEY] === SENDER_NOT_CHOSEN;
 }
 
 function duplicateNodeIds(nodes: readonly unknown[]): Set<string> {
@@ -1243,6 +1268,7 @@ export function validateWorkflowActionConfigs(
 ): ActionConfigValidationResult {
   const issues: ActionConfigValidationIssue[] = [];
   const keptStray = keptStrayMatcher(nodes, options.savedNodes);
+  const keptSenderMark = keptSenderMarkMatcher(nodes, options);
 
   for (const [nodeIndex, node] of nodes.entries()) {
     if (node.id !== undefined && typeof node.id !== "string") {
@@ -1330,7 +1356,11 @@ export function validateWorkflowActionConfigs(
     );
     // Checked before the draft skip, so a draft cannot hold a malformed sender.
     const web3Problem = takesWeb3Connection
-      ? web3ConnectionProblem(actionType, config[WEB3_CONNECTION_KEY])
+      ? (web3ConnectionProblem(actionType, config[WEB3_CONNECTION_KEY]) ??
+        (config[WEB3_CONNECTION_KEY] === SENDER_NOT_CHOSEN &&
+        !keptSenderMark(node)
+          ? NEW_SENDER_MARK
+          : null))
       : null;
     if (web3Problem) {
       issues.push({

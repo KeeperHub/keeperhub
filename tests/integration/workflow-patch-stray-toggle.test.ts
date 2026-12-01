@@ -584,6 +584,57 @@ describe("PATCH /api/workflows/[workflowId] with a Web3 Connection", () => {
     expect(storedConfig().web3Connection).toBe("eoa");
   });
 
+  describe("the needs-sender mark, which only a copy or an import writes", () => {
+    const CALLERS = [
+      { authMethod: "session" },
+      { authMethod: "api-key", apiKeyId: "key-1" },
+      { authMethod: "oauth", scope: "mcp:write" },
+    ];
+    const marked = step({ ...WRITE, web3Connection: "needs-sender" });
+
+    for (const caller of CALLERS) {
+      it(`refuses one added to a step (${caller.authMethod})`, async () => {
+        mockGetDualAuthContext.mockResolvedValue({
+          userId: "user-1",
+          organizationId: "org-1",
+          ...caller,
+        });
+        storedAs([WEBHOOK, step({ ...WRITE, web3Connection: "safe:safe-1" })]);
+        const response = await PATCH(
+          makeRequest({ nodes: [WEBHOOK, marked] }),
+          { params }
+        );
+        expect(response.status).toBe(422);
+        const body = (await response.json()) as { invalidFields: unknown[] };
+        expect(body.invalidFields).toEqual([
+          expect.objectContaining({
+            code: "INVALID_FIELD_VALUE",
+            field: "web3Connection",
+            received: "needs-sender",
+          }),
+        ]);
+        expect(mockUpdateSet).not.toHaveBeenCalled();
+      });
+
+      it(`keeps one the stored step holds (${caller.authMethod})`, async () => {
+        mockGetDualAuthContext.mockResolvedValue({
+          userId: "user-1",
+          organizationId: "org-1",
+          ...caller,
+        });
+        storedAs([WEBHOOK, marked]);
+        const response = await PATCH(
+          makeRequest({
+            nodes: [WEBHOOK, { ...marked, position: { x: 40, y: 0 } }],
+          }),
+          { params }
+        );
+        expect(response.status).toBe(200);
+        expect(storedConfig().web3Connection).toBe("needs-sender");
+      });
+    }
+  });
+
   describe("a step that sends from the EOA", () => {
     const TRANSFER = {
       actionType: "web3/transfer-funds",

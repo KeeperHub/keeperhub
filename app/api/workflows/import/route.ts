@@ -176,8 +176,10 @@ export async function POST(request: Request): Promise<NextResponse> {
       return featureGuard.response;
     }
 
+    // An import is a copy: the needs-sender marks are its own.
     const actionConfigValidation = validateWorkflowActionConfigs(
-      sanitized.nodes
+      sanitized.nodes,
+      { fromCopy: true }
     );
     if (!actionConfigValidation.valid) {
       return NextResponse.json(
