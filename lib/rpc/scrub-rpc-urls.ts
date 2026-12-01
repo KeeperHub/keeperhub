@@ -45,11 +45,13 @@ const WHITESPACE_RE = /\s/;
 const SCHEME_CHAR_RE = /[a-z0-9+.-]/i;
 const QUERY_MARK_RE = /[?#]/;
 const AUTHORITY_END_RE = /[/?#]/;
-const HOST_PORT_RE = /^(?:[a-z0-9.-]+|\[[0-9a-f:.]+\]):\d{1,5}(?:[/?#]|$)/i;
+// host:port, or a bare "[...]" IPv6 host.
+const HOST_PORT_RE =
+  /^(?:(?:[a-z0-9.-]+|\[[0-9a-f:.]+\]):\d{1,5}|\[[0-9a-f:.]+\])(?:[/?#]|$)/i;
 // After a quote stop, any of these before the "@" ends the token.
 const PAST_STOP_BREAK_RE = /[/",{}<>]/g;
 
-// A ":" in the authority that is not a port: a password may follow.
+// A ":" in the authority that is not a port or IPv6: a password may follow.
 function hasPassword(authority: string): boolean {
   return authority.includes(":") && !HOST_PORT_RE.test(authority);
 }

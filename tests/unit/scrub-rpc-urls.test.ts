@@ -112,6 +112,16 @@ describe("userinfo in URLs", () => {
     );
   });
 
+  it("treats a bare [...] authority as an IPv6 host", () => {
+    for (const scrub of [scrubRpcUrls, redactSecretUrls]) {
+      expect(scrub("http://[::1]/@user/x")).toBe("http://[::1]/@user/x");
+    }
+    expect(scrubRpcUrls("http://[::1]'x@y")).toBe("http://[::1]'x@y");
+    expect(scrubRpcUrls("http://u:pw8@[::1]/x")).toBe(
+      "http://[REDACTED]@[::1]/x"
+    );
+  });
+
   it("leaves an @ in the path alone", () => {
     expect(scrubRpcUrls("see https://medium.com/@someone/post")).toBe(
       "see https://medium.com/@someone/post"
