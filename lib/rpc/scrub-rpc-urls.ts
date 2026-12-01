@@ -27,16 +27,31 @@
  */
 
 const URL_RE = /\bhttps?:\/\/[^\s)'"<>]+|wss?:\/\/[^\s)'"<>]+/gi;
-// Userinfo after any "scheme://", masked up to the URL token's last "@";
-// unclear cases mask the whole token (host lost). One linear pass.
+// Userinfo after any "scheme://", masked up to its "@" (the last one before
+// the first "/"); unclear cases mask the whole token (host lost). One pass.
 const USERINFO_MAX = 4096;
 const USERINFO_STOP_RE = /[\s"'<>]/;
 const WHITESPACE_RE = /\s/;
 const SCHEME_CHAR_RE = /[a-z0-9+.-]/i;
 const QUERY_MARK_RE = /[?#]/;
+const HOST_PORT_RE = /^(?:[a-z0-9.-]+|\[[0-9a-f:.]+\]):\d{1,5}(?:[/?#]|$)/i;
+// After a quote stop, any of these before the "@" ends the token.
+const PAST_STOP_BREAK_RE = /[/",{}]/g;
+
+// A ":" in the authority that is not a port: a password may follow.
+function hasPassword(authority: string): boolean {
+  return authority.includes(":") && !HOST_PORT_RE.test(authority);
+}
 
 function maskedSpan(span: string, truncated: boolean): string {
-  const at = span.lastIndexOf("@");
+  const slash = span.indexOf("/");
+  const authority = slash === -1 ? span : span.slice(0, slash);
+  // An "@" past the first "/" is in the path ("/@user", "node_modules/@x"),
+  // unless a password with a raw "/" came first ("redis://:p/w@cache").
+  const at =
+    authority.includes("@") || !hasPassword(authority)
+      ? authority.lastIndexOf("@")
+      : span.lastIndexOf("@");
   if (at === -1) {
     // Cut off with a ":" in it: likely a long password, so fail closed.
     return truncated && span.includes(":") ? "[REDACTED]" : span;
@@ -64,13 +79,21 @@ function tokenEnd(text: string, from: number, limit = text.length): number {
 }
 
 // Forward-only lookups, cached so the whole pass stays linear.
-type Lookahead = { at: number; space: number };
+type Lookahead = { at: number; space: number; brk: number };
 
 function nextAt(text: string, from: number, cache: Lookahead): number {
   if (cache.at !== -1 && cache.at < from) {
     cache.at = text.indexOf("@", from);
   }
   return cache.at;
+}
+
+function nextBreak(text: string, from: number, cache: Lookahead): number {
+  if (cache.brk !== -1 && cache.brk < from) {
+    PAST_STOP_BREAK_RE.lastIndex = from;
+    cache.brk = PAST_STOP_BREAK_RE.exec(text)?.index ?? -1;
+  }
+  return cache.brk;
 }
 
 function nextSpace(text: string, from: number, cache: Lookahead): number {
@@ -84,8 +107,8 @@ function nextSpace(text: string, from: number, cache: Lookahead): number {
   return cache.space;
 }
 
-// A ":" span stopped by a quote, "<", ">" or "://" with an "@" before the
-// next space: the password holds that character. Returns that "@", or -1.
+// A password stopped by a quote, "<", ">" or "://" that holds that character:
+// the last "@" before the next space or break, or -1.
 function userinfoPastStop(
   text: string,
   start: number,
@@ -94,21 +117,28 @@ function userinfoPastStop(
 ): number {
   const stoppedEarly =
     end < text.length && !WHITESPACE_RE.test(text.charAt(end));
-  if (!(stoppedEarly && text.slice(start, end).includes(":"))) {
+  if (!(stoppedEarly && hasPassword(text.slice(start, end)))) {
     return -1;
   }
-  const at = nextAt(text, end, cache);
-  const space = nextSpace(text, end, cache);
-  if (at === -1 || at >= space || at >= start + USERINFO_MAX) {
+  const afterStop = end + (text.startsWith("://", end) ? 3 : 1);
+  const at = nextAt(text, afterStop, cache);
+  const space = nextSpace(text, afterStop, cache);
+  const brk = nextBreak(text, afterStop, cache);
+  const stop = Math.min(
+    space,
+    brk === -1 ? text.length : brk,
+    start + USERINFO_MAX
+  );
+  if (at === -1 || at >= stop) {
     return -1;
   }
-  return text.lastIndexOf("@", Math.min(space, start + USERINFO_MAX) - 1);
+  return text.lastIndexOf("@", stop - 1);
 }
 
 function maskUserinfo(text: string): string {
   let out = "";
   let copied = 0;
-  const cache: Lookahead = { at: text.indexOf("@"), space: -1 };
+  const cache: Lookahead = { at: text.indexOf("@"), space: -1, brk: 0 };
   let sep = text.indexOf("://");
   while (sep !== -1) {
     const start = sep + 3;

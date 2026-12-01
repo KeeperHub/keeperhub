@@ -41,7 +41,7 @@ describe("userinfo in URLs", () => {
     );
     expect(
       scrubRpcUrls("https://api.example.com/x?email=a@b.com&apikey=SECRET1")
-    ).toBe("https://[REDACTED]");
+    ).toBe("https://api.example.com/x?[REDACTED-QUERY]");
     // Long passwords and a later URL after a long first one.
     expect(scrubRpcUrls(`postgres://u:${"p".repeat(300)}@host/db`)).toBe(
       "postgres://[REDACTED]@host/db"
@@ -74,10 +74,44 @@ describe("userinfo in URLs", () => {
     expect(scrubRpcUrls("redis://:p/w@cache:6379")).toBe(
       "redis://[REDACTED]@cache:6379"
     );
-    // Fail-safe: a URL with "@" in its path loses host and path.
-    expect(scrubRpcUrls("see https://github.com/@user")).toBe(
-      "see https://[REDACTED]@user"
+  });
+
+  it("leaves an @ in the path alone", () => {
+    expect(scrubRpcUrls("see https://medium.com/@someone/post")).toBe(
+      "see https://medium.com/@someone/post"
     );
+    const frame =
+      "app:///_next/server/chunks/ssr/node_modules_@noble_curves_esm_abstract_weierstrass_1a2b3c.js";
+    expect(scrubRpcUrls(frame)).toBe(frame);
+    const file = "file:///srv/app/node_modules/@scope/x.js";
+    expect(scrubRpcUrls(file)).toBe(file);
+    expect(scrubRpcUrls("http://localhost:3000/@user/x")).toBe(
+      "http://localhost:3000/@user/x"
+    );
+    // Userinfo before the first "/" is still masked, path "@" kept.
+    expect(scrubRpcUrls("https://user:pass@host/p")).toBe(
+      "https://[REDACTED]@host/p"
+    );
+    expect(scrubRpcUrls("https://user:pass@host/@x")).toBe(
+      "https://[REDACTED]@host/@x"
+    );
+  });
+
+  it("keeps the text after a host:port URL that ends at a quote", () => {
+    const body =
+      'HTTP 422: {"callback":"https://hooks.example.com:8443/in","status":"rejected","reason":"recipient_not_allowed:ops@example.com"}';
+    expect(scrubRpcUrls(body)).toBe(body);
+    expect(redactSecretUrls(body)).toBe(body);
+    expect(redactAllUrls(body)).toBe(
+      'HTTP 422: {"callback":"[REDACTED-URL]","status":"rejected","reason":"recipient_not_allowed:ops@example.com"}'
+    );
+    // host:port alone, nothing else in the way of the "@".
+    const angle = "<https://node.example.com:8545>ops@example.com";
+    expect(scrubRpcUrls(angle)).toBe(angle);
+    // Not host:port, but a "," or "/" comes before the "@".
+    const json =
+      '{"page":"https://docs.example.com/a:b","reason":"blocked:ops@example.com"}';
+    expect(scrubRpcUrls(json)).toBe(json);
   });
 
   it("masks a fragment in redactSecretUrls like a query", () => {
