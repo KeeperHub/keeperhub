@@ -1,4 +1,5 @@
 import { clearUnsponsoredOnlyFields } from "@/lib/web3/unsponsored-only-fields";
+import { withoutStaleSenderMark } from "@/lib/workflow/web3-connection";
 import {
   type ActionConfigFieldBase,
   findActionById,
@@ -69,7 +70,7 @@ export function applyConfigUpdate(
 ): { batch: ConfigUpdateBatch; config: Record<string, unknown> } {
   const start = batch?.start ?? current;
   const raw = { ...(batch?.merged ?? current), [key]: value };
-  const merged = prepare ? prepare(raw) : raw;
+  const merged = withoutStaleSenderMark(prepare ? prepare(raw) : raw);
   const after = withFields(merged);
   const config = clearUnsponsoredOnlyFields(
     withFields(start),

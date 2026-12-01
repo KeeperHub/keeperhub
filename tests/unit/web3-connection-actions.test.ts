@@ -6,6 +6,7 @@ vi.mock("server-only", () => ({}));
 
 import { SENDER_NOT_CHOSEN } from "@/lib/safe/sender-not-chosen";
 import { PLUGIN_STEP_IMPORTERS } from "@/lib/step-registry";
+import { applyConfigUpdate } from "@/lib/workflow/editor/config-update";
 import {
   actionTakesSafeSender,
   actionTakesWeb3Connection,
@@ -16,6 +17,7 @@ import {
   web3ConnectionProblem,
   withOnlySafeWeb3Connections,
   withoutIgnoredWeb3Connection,
+  withoutStaleSenderMark,
 } from "@/lib/workflow/web3-connection";
 import { getAllActions } from "@/plugins/registry";
 
@@ -408,5 +410,36 @@ describe("isUnsetWeb3Connection", () => {
     expect(isUnsetWeb3Connection("eoa")).toBe(false);
     expect(isUnsetWeb3Connection("safe:s1")).toBe(false);
     expect(isUnsetWeb3Connection(undefined)).toBe(false);
+  });
+});
+
+describe("the needs-sender mark after a network change in the editor", () => {
+  const transfer = {
+    actionType: "web3/transfer-funds",
+    network: "1",
+    amount: "0.1",
+    recipientAddress: "0x1111111111111111111111111111111111111111",
+    web3Connection: SENDER_NOT_CHOSEN,
+  };
+
+  it("is dropped once the step moves to Solana, where the field does not apply", () => {
+    const { config } = applyConfigUpdate(null, transfer, "network", "101");
+    expect(config).not.toHaveProperty("web3Connection");
+    expect(config.network).toBe("101");
+  });
+
+  it("stays on another EVM network, where the step still needs a sender", () => {
+    const { config } = applyConfigUpdate(null, transfer, "network", "8453");
+    expect(config.web3Connection).toBe(SENDER_NOT_CHOSEN);
+  });
+
+  it("leaves a picked sender alone; the save drops what the step ignores", () => {
+    expect(
+      withoutStaleSenderMark({
+        ...transfer,
+        network: "101",
+        web3Connection: "eoa",
+      })
+    ).toHaveProperty("web3Connection", "eoa");
   });
 });
