@@ -189,7 +189,9 @@ export function resolveRetryDelayMs(retryDelay: unknown): number {
   });
 }
 
-type BoundedBody = { ok: true; text: string } | { ok: false; bytes: number };
+export type BoundedBody =
+  | { ok: true; text: string }
+  | { ok: false; bytes: number };
 
 const UTF8 = new TextDecoder("utf-8");
 
@@ -202,7 +204,7 @@ const UTF8 = new TextDecoder("utf-8");
  * chunked body is refused as soon as it crosses the limit and the stream is
  * cancelled. Callers handle a response without a body stream themselves.
  */
-async function readBoundedBody(
+export async function readBoundedBody(
   response: Response & { body: ReadableStream<Uint8Array> },
   maxBytes: number
 ): Promise<BoundedBody> {
