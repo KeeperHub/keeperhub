@@ -297,6 +297,24 @@ describe("free text", () => {
     expect(redactSecretText(text)).toBe(text);
   });
 
+  it("redacts a bracketed dump after a credential name", () => {
+    expect(redactSecretText("privateKey: <Buffer 4c 4c 4c> next")).toBe(
+      "privateKey: [REDACTED] next"
+    );
+    expect(redactSecretText('{"apiKey": [1, 2, 3], "chain": 1}')).toBe(
+      '{"apiKey": [REDACTED], "chain": 1}'
+    );
+    expect(redactSecretText("tokens: [USDC, WETH]")).toBe(
+      "tokens: [USDC, WETH]"
+    );
+  });
+
+  it("redacts a quoted value with escaped quotes whole", () => {
+    expect(redactSecretText('{"password":"a\\"b", "chain": 1}')).toBe(
+      '{"password":"[REDACTED]", "chain": 1}'
+    );
+  });
+
   it("redacts a PEM private key block", () => {
     const text =
       "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\n-----END PRIVATE KEY-----\nnext";
@@ -467,6 +485,9 @@ describe("linear time", () => {
     "sk-",
     "eyJabcdefgh.",
     "-----BEGIN PRIVATE KEY-----",
+    "privateKey: <",
+    "apiKey=[",
+    '"password":"\\\\',
     "x_secret_",
   ])("time for 2n stays within a constant factor of n for %j", (unit) => {
     const n = Math.ceil(40_000 / unit.length);

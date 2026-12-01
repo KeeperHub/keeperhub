@@ -263,9 +263,10 @@ const AUTH_SCHEME_TOKEN = /\b(Bearer|Basic)\s+[\w.~+/=-]+/gi;
 const AUTHORIZATION_VALUE =
   /\b(authorization["']?\s*[=:]\s*(?:\[\s*(?=["']))?["']?)(?:(digest)\s+[^\r\n]*|(bearer|basic|token|bot|negotiate|apikey)\s+[^\s"'&,;]+|(?:([a-z][\w-]*)\s+)?[^\r\n"'&,;]*=[^\r\n]*|[^\r\n"'&,;]+)/gi;
 const TELEGRAM_BOT_TOKEN = /\b\d{6,}:[\w-]{30,}/g;
-// "name=value", "name: value", "\"name\":\"value\"": the value is one token or the quoted text.
+// "name=value", "name: value", "\"name\":\"value\"": the value is one token,
+// the quoted text or a bracketed dump ("<Buffer 4c ...>", "[1, 2]").
 const PAIR_RE =
-  /(?<![\w$.-])(\\?["']?)([A-Za-z_][\w.-]{0,63})\1[ \t]{0,8}([=:])[ \t]{0,8}(?:"([^"\\\r\n]*)"|'([^'\\\r\n]*)'|\\"([^"\\\r\n]*)\\"|([^\s"'&,;()[\]{}<>]+))/g;
+  /(?<![\w$.-])(\\?["']?)([A-Za-z_][\w.-]{0,63})\1[ \t]{0,8}([=:])[ \t]{0,8}(?:"((?:[^"\\\r\n]|\\.)*)"|'((?:[^'\\\r\n]|\\.)*)'|\\"([^"\\\r\n]*)\\"|(<[^<>\r\n]*>?|\[[^[\]\r\n]*\]?)|([^\s"'&,;()[\]{}<>]+))/g;
 const KEPT_WORDS = new Set(["true", "false", "null", "undefined"]);
 // Prefixed keys anywhere; a bare 64-hex run is left alone (it is also a tx hash).
 const PREFIXED_KEYS = [
@@ -321,10 +322,11 @@ function redactPairs(text: string): string {
       double?: string,
       single?: string,
       escaped?: string,
+      bracketed?: string,
       bare?: string
     ) => {
       const kind = credentialKind(name);
-      const value = double ?? single ?? escaped ?? bare ?? "";
+      const value = double ?? single ?? escaped ?? bracketed ?? bare ?? "";
       // Prose ("Unsupported token: 0x...") names a weak word with ":".
       const counts = kind === "strong" || separator === "=" || nameQuote !== "";
       if (
