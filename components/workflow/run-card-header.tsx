@@ -143,10 +143,10 @@ export function RunCardHeader({
         </button>
 
         {ranVersion !== null && (
-          // A 44px target on touch, like the header's other buttons; the pill keeps its size.
+          // On touch its target grows up into the card padding, never onto the info line.
           <button
-            aria-label={`Ran version ${ranVersion}, open in History`}
-            className="absolute top-0 right-0 flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 font-medium text-muted-foreground text-xs transition-colors hover:bg-muted hover:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-y-2.75 pointer-coarse:after:right-0 pointer-coarse:after:-left-1"
+            aria-label={`v${ranVersion}: ran version ${ranVersion}, open in History`}
+            className="absolute top-0 right-0 flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 font-medium text-muted-foreground text-xs transition-colors hover:bg-muted hover:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-top-2.75 pointer-coarse:after:right-0 pointer-coarse:after:bottom-0 pointer-coarse:after:-left-1"
             onClick={() => onOpenVersion(ranVersion)}
             title={`Ran version ${ranVersion}: open in History`}
             type="button"

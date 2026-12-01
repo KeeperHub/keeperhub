@@ -96,13 +96,32 @@ describe("RunCardHeader", () => {
 });
 
 describe("version pill", () => {
-  it("is named for what it does and grows to 44px on touch", () => {
+  it("is named starting with the text it shows, then what it does", () => {
+    const html = render({ ranVersion: 7 });
     const pill = tagWith(
-      render({ ranVersion: 7 }),
-      'aria-label="Ran version 7, open in History"'
+      html,
+      'aria-label="v7: ran version 7, open in History"'
     );
     expect(pill).toContain('title="Ran version 7: open in History"');
-    expect(pill).toContain("pointer-coarse:after:-inset-y-2.75");
+    // Voice control matches the visible text, so the name starts with it.
+    const at = html.indexOf(pill) + pill.length;
+    const shown = html
+      .slice(at, html.indexOf("</button>", at))
+      .replace(/<[^>]*>/g, "");
+    expect(shown).toBe("v7");
+    const name = /aria-label="([^"]*)"/.exec(pill)?.[1] ?? "";
+    expect(name.startsWith(shown)).toBe(true);
+  });
+
+  it("grows on touch only upward, so the info line below stays the run's", () => {
+    const pill = tagWith(
+      render({ ranVersion: 7 }),
+      'aria-label="v7: ran version 7, open in History"'
+    );
+    expect(pill).toContain("pointer-coarse:after:-top-2.75");
+    expect(pill).toContain("pointer-coarse:after:bottom-0");
+    expect(pill).not.toContain("after:-inset-y-");
+    expect(pill).not.toContain("after:-bottom-");
     // Not past its right edge, where the chevron's touch target starts.
     expect(pill).toContain("pointer-coarse:after:right-0");
     expect(pill).not.toContain("after:-inset-x-");

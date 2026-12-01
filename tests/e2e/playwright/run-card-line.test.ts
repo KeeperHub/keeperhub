@@ -14,7 +14,7 @@ const SCROLLBARS =
   "*{scrollbar-width:auto!important;scrollbar-color:auto!important}*::-webkit-scrollbar{width:12px!important}";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-type Line = { durationMs: number; stepCount: number };
+type Line = { durationMs: number; stepCount: number; ranVersion?: number };
 // "11mo ago · 59m 59s · 12 steps" and longer; enough runs to scroll.
 const LONG: Line = { durationMs: 3_599_000, stepCount: 12 };
 const LONGER: Line = { durationMs: 100 * 60 * 60 * 1000, stepCount: 120 };
@@ -39,7 +39,7 @@ function longestRuns(workflowId: string, line: Line): unknown {
     currentNodeName: null,
     lastSuccessfulNodeId: null,
     lastSuccessfulNodeName: null,
-    ranVersion: null,
+    ranVersion: line.ranVersion ?? null,
     refusals: null,
     stepCount: line.stepCount,
   }));
@@ -159,5 +159,69 @@ test.describe("Run card info line", () => {
     expect(
       await steps.evaluate((el) => getComputedStyle(el).textOverflow)
     ).toBe("ellipsis");
+  });
+});
+
+test.describe("Run card version pill on a touch screen", () => {
+  test.use({ hasTouch: true });
+  let workflowId = "";
+
+  test.beforeAll(async () => {
+    workflowId = (
+      await createTestWorkflow(PERSISTENT_TEST_USER_EMAIL, {
+        name: "Run card version pill",
+        nodes: [createWebhookTriggerNode()],
+        edges: [],
+      })
+    ).id;
+  });
+
+  test.afterAll(async () => {
+    await deleteTestWorkflow(workflowId);
+  });
+
+  test("a tap on the info line's right end selects the run, not History", async ({
+    page,
+  }) => {
+    await openRuns(page, workflowId, { ...LONG, ranVersion: 3 });
+    expect(
+      await page.evaluate(() => matchMedia("(pointer: coarse)").matches)
+    ).toBe(true);
+
+    const line = page.getByTestId("run-line").first();
+    const run = line.locator("xpath=ancestor::button[1]");
+    // The name starts with the text the pill shows.
+    const pill = page
+      .getByRole("button", { name: "v3: ran version 3, open in History" })
+      .first();
+    await expect(pill).toHaveText("v3");
+    await expect(run).toHaveAttribute("aria-expanded", "false");
+
+    // The step count's right end sits under the pill, on the info line.
+    const steps = line.getByTestId("run-step-count");
+    const [stepsBox, pillBox] = await Promise.all([
+      steps.boundingBox(),
+      pill.boundingBox(),
+    ]);
+    if (!(stepsBox && pillBox)) {
+      throw new Error("The step count and the pill must be on screen");
+    }
+    const x = stepsBox.x + stepsBox.width - 2;
+    expect(x).toBeGreaterThan(pillBox.x);
+    await page.touchscreen.tap(x, stepsBox.y + 2);
+
+    await expect(run).toHaveAttribute("aria-expanded", "true");
+    expect(new URL(page.url()).searchParams.get("tab")).not.toBe("history");
+    await expect(page.getByRole("tab", { name: "Runs" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+
+    // Above the pill, in the card's padding, a tap still opens History.
+    await page.touchscreen.tap(pillBox.x + pillBox.width / 2, pillBox.y - 8);
+    await expect(page.getByRole("tab", { name: "History" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
   });
 });
