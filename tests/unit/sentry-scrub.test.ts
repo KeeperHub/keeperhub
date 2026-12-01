@@ -428,6 +428,8 @@ describe("credential names", () => {
     "id_token_hint",
     "token_hash",
     "sid",
+    "sessionId",
+    "session_id",
     "sessionid",
     "token2",
     "authToken2",
@@ -459,9 +461,6 @@ describe("credential names", () => {
     "keyword",
     "author",
     "opcode",
-    // A label name ending in Id keeps a value that is not key-shaped.
-    "sessionId",
-    "session_id",
   ];
 
   it.each(redacted)("redacts %s", (name) => {
@@ -505,8 +504,7 @@ describe("credential names", () => {
       feeToken: ADDRESS,
       apiKey: "[REDACTED]",
       topicHash: HASH,
-      // An id field correlates events; it is not the session secret.
-      sessionId: "s",
+      sessionId: "[REDACTED]",
     });
   });
 
@@ -777,12 +775,10 @@ describe("credential patterns shared with redactErrorSecrets", () => {
 });
 
 describe("extra and contexts names that are not credentials", () => {
-  it("keeps ids, idempotency keys and words that only contain otp", () => {
+  it("keeps listed ids, idempotency keys and words that only contain otp", () => {
     const names = {
       apiKeyId: "k1",
-      sessionId: "s1",
       paymentId: "p1",
-      session_id: "s2",
       tokenID: "t1",
       idempotency_key: "i1",
       footprint: "f1",
@@ -809,25 +805,25 @@ describe("extra and contexts names that are not credentials", () => {
   });
 });
 
-describe("one name classifier: labels, literals and word codes", () => {
-  const HEX_KEY = `0x${"ab".repeat(32)}`;
+describe("one name check: a fixed list of readable names", () => {
+  const HEX = "ab".repeat(32);
+  const WORDS =
+    "abandon ability able about above absent absorb abstract absurd abuse access accident";
 
-  it("keeps labels, booleans, literals and word codes in extra and contexts", () => {
+  it("keeps listed names, booleans, null and error codes", () => {
     const fields = {
-      apiKeyId: "kh01hx9ab2cd3ef4gh5ij",
-      sessionId: "3f2a6c1e-9b7d-4e2a-8c1f-5d6e7f8a9b0c",
       set_cookie_count: "0",
-      sessionCount: 3,
+      has_get_set_cookie: "true",
       credential_type: "oauth",
       paymentStatus: "settled",
+      sessionCount: 3,
+      apiKeyId: "kh01hx9ab2cd3ef4gh5ij",
       has_auth: false,
-      has_get_set_cookie: "true",
       token_value: null,
       code: "expired",
-      errorCode: "invalid_api_key",
-      cfCode: 1020,
-      providerCode: "RATE_LIMIT_EXCEEDED",
-      currentATokenBalance: "1000000000000000000",
+      errorCode: 1020,
+      error_code: "invalid_api_key",
+      reasonCode: "RATE_LIMITED",
     };
     const event = { extra: { ...fields }, contexts: { run: { ...fields } } };
     scrubSentryEvent(event);
@@ -835,22 +831,30 @@ describe("one name classifier: labels, literals and word codes", () => {
     expect(event.contexts.run).toEqual(fields);
   });
 
-  it("still redacts key-shaped labels and secret codes", () => {
+  it("redacts every other credential-word name, and keys under listed ones", () => {
     const extra = {
-      privateKeyId: HEX_KEY,
+      privateKeyId: HEX,
+      privateKeyHex: `0x${HEX}`,
+      sessionId: "0123456789abcdef0123456789abcdef",
+      credentialStatus: HEX,
+      passwordStatus: "hunter2",
+      passwordId: "hunter2",
+      key_type: "MySecretPass1",
+      verificationCode: "1234",
+      resetCode: 4321,
+      inviteCode: "welcomefriend",
+      recoveryCode: WORDS,
+      mysecretvalue: "x",
+      dbpasswordhash: "x",
+      gcpcredentialsjson: "{}",
       apiKeyId: "sk_live_abcdef0123456789",
-      sessionId: "Zx9kQ2mP7vR4tL8wYc",
-      paymentId: "0xdeadbeef00",
+      paymentStatus: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlMTIz",
+      sessionCount: HEX,
       code: "123456",
-      authCode: "expired",
-      otpCode: "abcdef",
-      statusCode: "Zx9kQ2",
-      token: "abc",
-      password: "",
     };
     scrubSentryEvent({ extra });
-    for (const value of Object.values(extra)) {
-      expect(value).toBe("[REDACTED]");
+    for (const [name, value] of Object.entries(extra)) {
+      expect(value, name).toBe("[REDACTED]");
     }
   });
 
@@ -872,6 +876,9 @@ describe("one name classifier: labels, literals and word codes", () => {
       "mcp-session-id": "[REDACTED]",
       "x-api-key": "[REDACTED]",
     });
+    const keyed = { "Idempotency-Key": "sk_live_abcdef0123456789" };
+    scrubSentryEvent({ request: { headers: keyed } });
+    expect(keyed["Idempotency-Key"]).toBe("[REDACTED]");
   });
 
   it("checks the keys of a JSON object after a weak name one by one", () => {
@@ -891,12 +898,26 @@ describe("one name classifier: labels, literals and word codes", () => {
         'payment: [{"amount":"1","secret":"[REDACTED]"}]',
       ],
       ['tokens: ["ya29.abc", "ya29.def"]', "tokens: [REDACTED]"],
+      ["session: {token: abc, password: hunter2}", "session: [REDACTED]"],
+      ["session: Set(1) {'tok'}", "session: [REDACTED]"],
+      ["session: Session { id: 'Zx9kQ2mP7vR4' } x", "session: [REDACTED] x"],
+      ['auth: [{"a":1}, "Zk38xQa9mP"]', "auth: [REDACTED]"],
+      [
+        "session: { token: 'Zx9kQ2mP7vR4', expired: true }",
+        "session: { token: '[REDACTED]', expired: true }",
+      ],
       ['password: {"value":"hunter2"}', "password: [REDACTED]"],
     ]) {
       const event = { message: input };
       scrubSentryEvent(event);
       expect(event.message).toBe(expected);
     }
+  });
+
+  it("redacts a list whose items are not all masked by the shared pattern", () => {
+    const event = { message: 'authorization=["Basic a", "Zk38xQa9mP"]' };
+    scrubSentryEvent(event);
+    expect(event.message).toBe("authorization=[REDACTED]");
   });
 
   it("writes Authorization the way redactErrorSecrets does", () => {
@@ -906,6 +927,8 @@ describe("one name classifier: labels, literals and word codes", () => {
       "Authorization: AWS4-HMAC-SHA256 Credential=AKID/1, Signature=abc\nnext",
       'Authorization: Digest username="bob", response="6629fae4"\nnext',
       '{"authorization":"Bearer abc.def"}',
+      'authorization: ["Token abc"]',
+      '{"Authorization":["Bearer abc"]}',
     ]) {
       const event = { message: text };
       scrubSentryEvent(event);
@@ -1118,8 +1141,9 @@ describe("codes, numbers, hex, brackets and signatures", () => {
       message: "{ apiKey: `S1` } authorization: [ 'Basic dXNlcjpwYXNz' ]",
     };
     scrubSentryEvent(event);
+    // The shared pattern keeps the scheme in a list, as redactErrorSecrets.
     expect(event.message).toBe(
-      "{ apiKey: `[REDACTED]` } authorization: [REDACTED]"
+      "{ apiKey: `[REDACTED]` } authorization: [ 'Basic [REDACTED]' ]"
     );
   });
 
@@ -1360,7 +1384,7 @@ describe("unquoted values: strong words, weak words and dumps", () => {
   it("starts each event with an empty set of scrubbed texts", () => {
     // Scrubbing this a second time redacts more, so a set kept across events
     // would show: the second event would get its text back unchanged.
-    const raw = "{ apiKey: `S1` } authorization: [ 'Basic dXNlcjpwYXNz' ] tail";
+    const raw = "{ apiKey: `S1` } authorization: Basic dXNlcjpwYXNz [ x ] tail";
     const first = { message: raw };
     scrubSentryEvent(first);
     expect(first.message).toBe(
@@ -1718,6 +1742,7 @@ describe("Sentry configs", () => {
     const url = `https://eth-mainnet.g.alchemy.com/v2/${FAKE_KEY}`;
     const data = {
       "http.response.status_code": 200,
+      "http.response.error_code": "upstream_timeout",
       "code.function": "handleRequest",
       "url.full": url,
       apiKey: "zzz",
@@ -1725,6 +1750,8 @@ describe("Sentry configs", () => {
     const event = { type: "transaction", contexts: { trace: { data } } };
     options.beforeSendTransaction(event);
     expect(data["http.response.status_code"]).toBe(200);
+    // Kept only because the last dotted segment is a code name.
+    expect(data["http.response.error_code"]).toBe("upstream_timeout");
     expect(data["code.function"]).toBe("handleRequest");
     // Trace data still gets the name check.
     expect(data.apiKey).toBe("[REDACTED]");

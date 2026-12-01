@@ -110,9 +110,9 @@ type ScrubbableSentryEvent = {
   spans?: { description?: string; data?: Record<string, unknown> }[];
 };
 
-// Credential words, matched only as a whole name part: names split at
-// camelCase, "_", "-", ".", spaces and brackets; a plural "s" or digits after
-// it are ignored. One set for Sentry and lib/utils/redact.ts.
+// The Sentry name check, stricter than the stored-data SENSITIVE_KEYS below:
+// weak words match as a whole name part (camelCase, "_", "-", ".", spaces,
+// brackets; a plural "s" or digits ignored), strong words anywhere.
 const CREDENTIAL_WORDS = new Set([
   "token",
   "key",
@@ -200,9 +200,23 @@ const NAME_PART_SPLIT_RE =
   /(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|[\s_[\]-]+/;
 const NAME_JOINERS_RE = /[_-]/g;
 const TRAILING_DIGITS_RE = /\d+$/;
-// Names kept readable although they hold a credential word, normalized
-// (lowercase, no "_" or "-").
+// Error and status code names: a known code, a word code or a 1-4 digit one
+// is kept; "?code=" in a query only as a known code. Not verificationCode etc.
+const ERROR_CODE_NAMES = new Set([
+  "code",
+  "errorcode",
+  "statuscode",
+  "httpcode",
+  "reasoncode",
+  "jsonrpccode",
+  "exitcode",
+  "paniccode",
+]);
+// The only names kept readable although they hold a credential word
+// (lowercase, no "_" or "-"); a key value under them is still redacted.
 const KEPT_NAMES = new Set([
+  ...ERROR_CODE_NAMES,
+  // Web3 fields that hold public data.
   "tokenaddress",
   "tokenid",
   "tokenids",
@@ -218,20 +232,29 @@ const KEPT_NAMES = new Set([
   "poolkey",
   "codehash",
   "bytecode",
-  "decoded",
-  "decodederror",
-  "decodedcalls",
-  "encoded",
-  "encodeddata",
   "authority",
+  // Request correlation (the idempotency-key header too).
   "idempotencykey",
+  // Sentry labels the app sends that hold no secret (sources: commit message).
+  "apikeyid",
+  "credentialid",
+  "credentialtype",
+  "paymentid",
+  "setcookiecount",
+  "hasgetsetcookie",
+  "keyversion",
+  "contractkey",
+  "authresult",
+  "paymentstatus",
+  "sessioncount",
 ]);
 // An address stays readable under a "token"-only name (sellToken); a 0x + 64
 // hex value (could be a private key) never does.
 const ADDRESS_RE = /^0x[0-9a-f]{40}$/i;
-// Codes kept under code / errorCode / statusCode / httpCode; anything else
-// there (an OTP, an app code) is redacted. Recheck the ethers list on upgrade.
-const CODE_NAMES = new Set(["code", "errorcode", "statuscode", "httpcode"]);
+// Known codes; recheck the ethers list on upgrade. A word code: "expired",
+// "invalid_api_key", "RATE_LIMITED", "1020" (not an OTP such as "123456").
+const WORD_CODE_RE =
+  /^(?:[a-z]{1,32}(?:_[a-z]{1,32}){0,7}|[A-Z]{1,32}(?:_[A-Z]{1,32}){1,7}|\d{1,4})$/;
 const ETHERS_CODES = new Set([
   "UNKNOWN_ERROR",
   "NOT_IMPLEMENTED",
@@ -316,36 +339,12 @@ const SMALL_INT_RE = /^(?:\d|[1-9]\d|1\d\d|2[0-4]\d|25[0-5])$/;
 const SYMBOL_RE = /^[A-Za-z0-9.$_-]{1,16}$/;
 // An EVM opcode name under "opcode" (REVERT, PUSH1).
 const OPCODE_RE = /^[A-Z]{1,14}\d{0,2}$/;
-// Name endings that label a value (apiKeyId, set_cookie_count, credential_type,
-// paymentStatus): the value is kept unless it looks like a key.
-const LABEL_PARTS = new Set(["id", "ids", "count", "type", "status"]);
-// What a "token"-only name describes besides the token (currentATokenBalance).
-const TOKEN_DETAIL_PARTS = new Set([
-  "balance",
-  "balances",
-  "amount",
-  "amounts",
-  "address",
-  "addresses",
-  "supply",
-  "price",
-  "standard",
-  "uri",
-  "in",
-  "out",
-  "list",
-  "info",
-]);
-// A code that is a word ("expired", "invalid_api_key", "NO_WALLET") or a
-// short number ("1020"); an OTP or an OAuth code is neither. Not in a query.
-const WORD_CODE_RE =
-  /^(?:[a-z]{1,32}(?:_[a-z]{1,32}){0,7}|[A-Z]{1,32}(?:_[A-Z]{1,32}){1,7}|\d{1,4})$/;
 // Weak names whose object value is checked key by key ("payment: {...}").
 const CONTAINER_WORDS = new Set(["payment", "session", "auth", "code"]);
-// An id value (nanoid, UUID, cuid): lowercase, 16+ characters, not hex 0x.
-const ID_VALUE_RE = /^(?!0x)[a-z0-9][a-z0-9_-]{15,63}$/;
-const HEX_KEY_RE = /^0x[0-9a-fA-F]{64}$/;
-const WHITESPACE_IN_RE = /\s/;
+// A value that is a key even under a kept name: 64 hex (0x or not), a known
+// secret prefix, or a JWT.
+const HEX_KEY_RE = /^(?:0x)?[0-9a-fA-F]{64}$/;
+const JWT_RE = /^[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}$/;
 
 // Split a type list at top-level commas.
 function topLevelParts(list: string): string[] | null {
@@ -445,10 +444,26 @@ function partWord(part: string): string | undefined {
   return prefix === "privatekey" ? "privkey" : prefix;
 }
 
-// Every credential word in a name, each a whole part. In a dotted namespace
-// ("code.function") only strong words count.
+// Strong words count anywhere in a name, also joined ("dbpasswordhash").
+const STRONG_SUBSTRINGS: readonly [string, string][] = [
+  ["password", "password"],
+  ["passwd", "passwd"],
+  ["passphrase", "passphrase"],
+  ["secret", "secret"],
+  ["privatekey", "privkey"],
+  ["privkey", "privkey"],
+  ["mnemonic", "mnemonic"],
+  ["seedphrase", "seed"],
+  ["credential", "credential"],
+];
+
+// Every credential word in a name: strong words anywhere, the rest as whole
+// parts. In a dotted namespace ("code.function") only strong words count.
 function credentialWords(name: string): string[] {
-  const words: string[] = [];
+  const joined = normalizedName(name);
+  const words = STRONG_SUBSTRINGS.filter(([text]) => joined.includes(text)).map(
+    ([, word]) => word
+  );
   const segments = name.split(".");
   for (const [i, segment] of segments.entries()) {
     for (const part of segment.split(NAME_PART_SPLIT_RE)) {
@@ -493,10 +508,8 @@ type NameInfo = {
   line: boolean;
   signature: boolean;
   tokenOnly: boolean;
-  label: boolean;
-  tokenDetail: boolean;
+  kept: boolean;
   container: boolean;
-  codeOnly: boolean;
   authorization: boolean;
   normalized: string;
 };
@@ -520,13 +533,9 @@ function newNameInfo(name: string): NameInfo {
   const segment = name.slice(name.lastIndexOf(".") + 1);
   const normalized = normalizedName(segment);
   const parts = segment.split(NAME_PART_SPLIT_RE).filter(Boolean);
-  const lastPart = (parts.at(-1) ?? "")
-    .toLowerCase()
-    .replace(TRAILING_DIGITS_RE, "");
   const words = credentialWords(name);
   const personal = PERSONAL_NAMES.has(normalized);
-  const credential =
-    !KEPT_NAMES.has(normalized) && (words.length > 0 || personal);
+  const credential = words.length > 0 || personal;
   const tokenOnly = words.every((word) => word === "token");
   const info = {
     credential,
@@ -540,13 +549,7 @@ function newNameInfo(name: string): NameInfo {
     line: credential && words.some((word) => LINE_WORDS.has(word)),
     signature: credential && isSignatureName(words, parts),
     tokenOnly,
-    label: parts.length > 1 && LABEL_PARTS.has(lastPart),
-    tokenDetail:
-      words.length > 0 &&
-      tokenOnly &&
-      parts.length > 1 &&
-      TOKEN_DETAIL_PARTS.has(lastPart),
-    codeOnly: words.length > 0 && words.every((word) => word === "code"),
+    kept: KEPT_NAMES.has(normalized),
     authorization: normalized.endsWith("authorization"),
     normalized,
   };
@@ -561,20 +564,18 @@ function isCredentialName(name: string): boolean {
   return nameInfo(name).credential;
 }
 
-// A label's value is kept unless it looks like a key; id values (nanoid,
-// UUID) look random but are kept.
-function looksLikeKey(text: string): boolean {
+// A key even under a kept name: 64 hex, a known secret prefix, or a JWT.
+function isKeyValue(text: string): boolean {
   SECRET_PREFIX_RE.lastIndex = 0;
   return (
-    HEX_KEY_RE.test(text) ||
-    SECRET_PREFIX_RE.test(text) ||
-    (isSecretShaped(text, 0, text.length) && !ID_VALUE_RE.test(text))
+    HEX_KEY_RE.test(text) || SECRET_PREFIX_RE.test(text) || JWT_RE.test(text)
   );
 }
 
-// A credential-named value kept readable: a boolean, null or literal; a
-// label's value; an address under a "token"-only name; a known or word-like
-// code; a Solidity signature; or support detail. 0x + 64 hex never is.
+// A credential-named value kept readable: a boolean, null or literal; any
+// value under a kept name that is not a key; a code under an error code name;
+// an address under a "token"-only name; a Solidity signature; or support
+// detail. 64 hex never is.
 function isPublicValue(name: string, value: unknown, inQuery = false): boolean {
   if (value === null || typeof value === "boolean") {
     return true;
@@ -590,14 +591,14 @@ function isPublicValue(name: string, value: unknown, inQuery = false): boolean {
     return false;
   }
   const info = nameInfo(name);
+  if (ERROR_CODE_NAMES.has(info.normalized)) {
+    return isKnownCode(text) || (!inQuery && WORD_CODE_RE.test(text));
+  }
+  if (info.kept) {
+    return !isKeyValue(text);
+  }
   if (ADDRESS_RE.test(text)) {
-    return info.tokenOnly || info.label;
-  }
-  if (info.tokenDetail) {
-    return true;
-  }
-  if (info.label) {
-    return !looksLikeKey(text);
+    return info.tokenOnly;
   }
   if (info.signature && isSoliditySignature(text)) {
     return true;
@@ -608,29 +609,21 @@ function isPublicValue(name: string, value: unknown, inQuery = false): boolean {
   if (info.normalized === "opcode") {
     return OPCODE_RE.test(text);
   }
-  if (
-    CODE_NAMES.has(info.normalized) &&
-    (ETHERS_CODES.has(text) ||
-      NUMERIC_CODE_RE.test(text) ||
-      NODE_ERRNO_CODES.has(text) ||
-      NODE_CODE_RE.test(text))
-  ) {
-    return true;
-  }
-  // Source code has spaces; an OTP or an OAuth code never does.
+  return false;
+}
+
+function isKnownCode(text: string): boolean {
   return (
-    info.codeOnly &&
-    !inQuery &&
-    (WORD_CODE_RE.test(text) || WHITESPACE_IN_RE.test(text))
+    ETHERS_CODES.has(text) ||
+    NUMERIC_CODE_RE.test(text) ||
+    NODE_ERRNO_CODES.has(text) ||
+    NODE_CODE_RE.test(text)
   );
 }
 
 // With sendDefaultPii the SDK attaches every request header (error and
 // transaction events): API keys, cookies, payment credentials.
 function isCredentialHeader(name: string): boolean {
-  if (KEPT_NAMES.has(normalizedName(name))) {
-    return false;
-  }
   return (
     credentialWords(name).length > 0 ||
     name
@@ -645,9 +638,11 @@ function dropCredentialHeaders(event: ScrubbableSentryEvent): void {
     return;
   }
   request.cookies = undefined;
-  for (const name of Object.keys(request.headers ?? {})) {
-    if (isCredentialHeader(name) && request.headers) {
-      request.headers[name] = REDACTED;
+  const headers = request.headers ?? {};
+  for (const [name, value] of Object.entries(headers)) {
+    const kept = KEPT_NAMES.has(normalizedName(name));
+    if (kept ? isKeyValue(String(value)) : isCredentialHeader(name)) {
+      headers[name] = REDACTED;
     }
   }
 }
@@ -1130,7 +1125,7 @@ const LITERALS = new Set([
 ]);
 // Secret-shaped values after a weak word.
 const SECRET_PREFIX_RE =
-  /(?:sk_|pk_|rk_|ghp_|gho_|github_pat_|xox[abpr]-|AKIA|ASIA|eyJ|AIza|ya29\.|glpat-)/y;
+  /(?:sk_|pk_|rk_|kh_|wfb_|ghp_|gho_|github_pat_|xox[abpr]-|AKIA|ASIA|eyJ|AIza|ya29\.|glpat-)/y;
 const NOT_LETTER_RE = /[^A-Za-z]/;
 const LETTER_RE = /[A-Za-z]/;
 const DIGIT_RE = /\d/;
@@ -1248,14 +1243,33 @@ function plainEnd(
   return escaped ? runEnd - 1 : runEnd;
 }
 
-// The Authorization value redactAuthCredentials already masked.
-function isAuthRedacted(text: string, pair: PairMatch): boolean {
+// An Authorization value redactAuthCredentials masked: "Token [REDACTED]" or
+// [REDACTED], alone or as every item of a list.
+const MASKED_AUTH = String.raw`(?:[A-Za-z][\w-]{0,31} )?\[REDACTED\]`;
+const MASKED_AUTH_RE = new RegExp(`^${MASKED_AUTH}$`);
+const MASKED_ITEM = String.raw`(?:"${MASKED_AUTH}"|'${MASKED_AUTH}'|\[REDACTED\])`;
+const MASKED_LIST_RE = new RegExp(
+  String.raw`^\s*${MASKED_ITEM}(?:\s*,\s*${MASKED_ITEM})*\s*$`
+);
+
+function isAuthRedacted(
+  text: string,
+  pair: PairMatch,
+  quoteAware: boolean
+): boolean {
   if (pair.kind === "quoted") {
-    return pair.value.includes(REDACTED);
+    return MASKED_AUTH_RE.test(pair.value);
   }
   if (pair.kind === "bracket") {
     // "Bearer [REDACTED]" reads as a typed dump: "Bearer" then a bracket.
-    return text.startsWith(REDACTED, pair.bracketAt);
+    if (text.startsWith(REDACTED, pair.bracketAt)) {
+      return true;
+    }
+    const close = bracketEnd(text, pair.bracketAt, quoteAware);
+    return (
+      close !== -1 &&
+      MASKED_LIST_RE.test(text.slice(pair.bracketAt + 1, close - 1))
+    );
   }
   const after = pair.valueStart + pair.value.length;
   return (
@@ -1264,19 +1278,72 @@ function isAuthRedacted(text: string, pair: PairMatch): boolean {
   );
 }
 
-const OBJECT_START_RE = /\s*\{/y;
+// The first key of a JSON object ("k":) or a util.inspect one (k: 'v').
+const OBJECT_KEY_RE =
+  /\s*(?:\\?"[^"\\\n]{1,64}\\?"\s*:|[A-Za-z_$][\w$]{0,63}: (?:['"`\d[{-]|true\b|false\b|null\b|undefined\b))/y;
+const MAX_LIST_SCAN = 4096;
+const SPACE_RE = /\s/;
 
-// A "{" or a "[" of objects under a payment, session, auth or code name;
-// others ("signingKey: SigningKey {...}", "tokens: [...]") go whole.
-function opensObjects(text: string, pair: PairMatch): boolean {
-  if (!nameInfo(pair.name).container) {
+function startsWithKey(text: string, from: number): boolean {
+  OBJECT_KEY_RE.lastIndex = from;
+  return OBJECT_KEY_RE.test(text);
+}
+
+// A list whose every item is a JSON or inspect object (scanned up to 4 KB).
+function isObjectList(
+  text: string,
+  open: number,
+  quoteAware: boolean
+): boolean {
+  const close = bracketEnd(text, open, quoteAware);
+  if (close === -1 || close - open > MAX_LIST_SCAN) {
+    return false;
+  }
+  let depth = 0;
+  let quote = "";
+  let expectItem = true;
+  for (let i = open + 1; i < close - 1; i += 1) {
+    const char = text.charAt(i);
+    if (quote) {
+      if (char === "\\") {
+        i += 1;
+      } else if (char === quote) {
+        quote = "";
+      }
+    } else if (expectItem && SPACE_RE.test(char)) {
+      // Whitespace before the next item.
+    } else if (expectItem && (char !== "{" || !startsWithKey(text, i + 1))) {
+      return false;
+    } else {
+      expectItem = false;
+      if (quoteAware && (char === '"' || char === "'" || char === "`")) {
+        quote = char;
+      } else if (char === "{" || char === "[") {
+        depth += 1;
+      } else if (char === "}" || char === "]") {
+        depth -= 1;
+      } else if (char === "," && depth === 0) {
+        expectItem = true;
+      }
+    }
+  }
+  return !expectItem;
+}
+
+// A JSON or inspect object, or a list of them, under a payment, session, auth
+// or code name; anything else (unquoted values, "Set(1) {...}") goes whole.
+function opensObjects(
+  text: string,
+  pair: PairMatch,
+  quoteAware: boolean
+): boolean {
+  if (!nameInfo(pair.name).container || pair.valueStart !== pair.bracketAt) {
     return false;
   }
   if (text.charAt(pair.bracketAt) === "{") {
-    return true;
+    return startsWithKey(text, pair.bracketAt + 1);
   }
-  OBJECT_START_RE.lastIndex = pair.bracketAt + 1;
-  return OBJECT_START_RE.test(text);
+  return isObjectList(text, pair.bracketAt, quoteAware);
 }
 
 // Five quote types, so five levels cover unescaped nesting; the cap bounds
@@ -1301,14 +1368,14 @@ function redactPairs(
     const pair = read(match, index);
     const info = nameInfo(pair.name);
     let end = pair.valueEnd;
-    if (info.authorization && isAuthRedacted(text, pair)) {
+    if (info.authorization && isAuthRedacted(text, pair, quoteAware)) {
       // Left to redactAuthCredentials, which keeps the scheme.
       continue;
     }
     if (
       pair.kind === "bracket" &&
       info.credential &&
-      opensObjects(text, pair)
+      opensObjects(text, pair, quoteAware)
     ) {
       // An object under a weak name ("payment: {...}"): check its own keys.
       pattern.lastIndex = pair.bracketAt + 1;
@@ -1587,8 +1654,8 @@ export function scrubSentryEvent(event: ScrubbableSentryEvent): void {
 
 const URL_PLACEHOLDER = "[REDACTED-URL]";
 
-// Credential names and text patterns shared with lib/utils/redact.ts, so the
-// stored data and Sentry agree on them.
+// The text patterns below are one set, used by both Sentry and
+// lib/utils/redact.ts. SENSITIVE_KEYS is the stored-data name list only.
 const SENSITIVE_KEYS = new Set(
   [
     // API Keys
