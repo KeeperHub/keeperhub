@@ -166,10 +166,19 @@ function setRedacted(
   }
 }
 
+/** A thrown value's text for a replacement Error, scrubbed like a stored result. */
+function thrownText(thrown: unknown): string {
+  try {
+    return JSON.stringify(toJsonSafe(thrown)) ?? String(thrown);
+  } catch {
+    return "The step threw a value that could not be read";
+  }
+}
+
 /**
- * Redact a thrown value in place (a string is returned redacted). An error
- * whose message or stack cannot be rewritten (frozen) is replaced by a new
- * Error carrying the redacted text.
+ * Redact a thrown value in place (a string is returned redacted). A value
+ * that cannot be fully redacted in place (a frozen message, stack or nested
+ * field) is replaced by a new Error carrying the redacted text.
  */
 function redactThrown(
   thrown: unknown,
@@ -187,9 +196,9 @@ function redactThrown(
     const kept =
       setRedacted(thrown, "message", message) &&
       (stack === undefined || setRedacted(thrown, "stack", stack));
-    if (!kept) {
-      // Its writable fields are still scrubbed, as a caller may hold the original.
-      scrubSignedTransactionsInPlace(thrown);
+    // Its writable fields are scrubbed either way, as a caller may hold the original.
+    const fieldsScrubbed = scrubSignedTransactionsInPlace(thrown);
+    if (!(kept && fieldsScrubbed)) {
       const replacement = new Error(message);
       replacement.name = thrown.name;
       if (stack !== undefined) {
@@ -197,11 +206,12 @@ function redactThrown(
       }
       return replacement;
     }
+    return thrown;
   }
-  // Fields like ethers' `transaction` and `info.payload` (or a thrown plain
-  // object) can hold the signed bytes of a refused send. Never throws. Past the
-  // walk budget or on a frozen field, only the message and stack are sure.
-  scrubSignedTransactionsInPlace(thrown);
+  // A thrown plain object (or ethers-style fields) can hold the signed bytes of a refused send.
+  if (!scrubSignedTransactionsInPlace(thrown)) {
+    return new Error(redactStepError(thrownText(thrown), context));
+  }
   return thrown;
 }
 
@@ -514,14 +524,24 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
       // is what gets persisted (output/outputRaw), returned to the executor,
       // and threaded into the run-level error.
       if (errorResult.error) {
-        errorResult.error = redactStepError(errorResult.error, context);
+        const redacted = redactStepError(errorResult.error, context);
+        try {
+          errorResult.error = redacted;
+        } catch {
+          // Strict mode throws on a non-writable field; sloppy mode ignores it: both handled below.
+        }
+        if (errorResult.error !== redacted) {
+          // A non-writable `error` field: store a copy that carries the redacted text.
+          result = { ...result, error: redacted };
+        }
       }
-      scrubErrorResult(errorResult);
+      scrubErrorResult(result as Record<string, unknown>);
+      const storedError = (result as { error?: string }).error;
       await logStepComplete(
         logInfo,
         "error",
         result,
-        errorResult.error || "Step execution failed",
+        storedError || "Step execution failed",
         context?.executionId
       );
 
@@ -538,7 +558,7 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
         stepType: context?.nodeType || "unknown",
         durationMs: Date.now() - logInfo.startTime,
         success: false,
-        error: errorResult.error,
+        error: storedError,
         code: errorResult.code,
       });
     } else {

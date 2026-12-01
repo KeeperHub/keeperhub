@@ -241,6 +241,50 @@ describe("withStepLogging error redaction", () => {
     expect(info.payload.params[0]).toBe("[REDACTED-SIGNED-TX]");
   });
 
+  it("replaces a thrown error whose nested field cannot be scrubbed", async () => {
+    const error = Object.assign(new Error("insufficient funds"), {
+      transaction: Object.freeze({ raw: SIGNED_TX }),
+    });
+
+    const rejected = await withStepLogging({ _context: web3Context }, () =>
+      Promise.reject(error)
+    ).catch((thrown: unknown) => thrown);
+    expect(rejected).not.toBe(error);
+    expect((rejected as Error).message).toBe("insufficient funds");
+    expect(JSON.stringify(rejected)).not.toContain(SIGNED_TX_BODY);
+  });
+
+  it("replaces a thrown plain object with a frozen field by a scrubbed Error", async () => {
+    const thrown = { code: "X", details: Object.freeze({ raw: SIGNED_TX }) };
+
+    const rejected = await withStepLogging({ _context: web3Context }, () =>
+      Promise.reject(thrown)
+    ).catch((value: unknown) => value);
+    expect(rejected).toBeInstanceOf(Error);
+    expect((rejected as Error).message).not.toContain(SIGNED_TX_BODY);
+  });
+
+  it("stores the redacted text for an error result whose error field is not writable", async () => {
+    const result = { success: false as const, details: {} } as {
+      success: false;
+      error?: string;
+      details: object;
+    };
+    Object.defineProperty(result, "error", {
+      value: `refused: ${SIGNED_TX}`,
+      writable: false,
+      enumerable: true,
+    });
+
+    await withStepLogging({ _context: web3Context }, () =>
+      Promise.resolve(result)
+    );
+
+    const persisted = vi.mocked(logStepCompleteDb).mock.calls[0][0];
+    expect(JSON.stringify(persisted.output)).not.toContain(SIGNED_TX_BODY);
+    expect(String(persisted.error)).not.toContain(SIGNED_TX_BODY);
+  });
+
   it("stores a frozen error result as a scrubbed copy", async () => {
     const result = Object.freeze({
       success: false as const,
