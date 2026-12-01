@@ -104,13 +104,20 @@ export function RunCardHeader({
             <span className="font-semibold text-sm">Run #{runNumber}</span>
           </div>
           <div
-            className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-muted-foreground text-xs tabular-nums"
+            className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-muted-foreground text-xs tabular-nums"
             data-testid="run-line"
             title={runLineTitle(runLine)}
           >
             <span className="sr-only">{runLineSpoken(runLine)}</span>
-            <span aria-hidden="true" className="min-w-0 truncate">
-              {shortTimeAgo(startedAt)}
+            {/* "ago" wraps onto a hidden second line rather than cutting "11mo" to "11m…". */}
+            <span
+              aria-hidden="true"
+              className="flex h-4 min-w-0 flex-wrap gap-x-1 overflow-hidden"
+              data-testid="run-time-ago"
+            >
+              {shortTimeAgo(startedAt).map((part) =>
+                part === "" ? null : <span key={part}>{part}</span>
+              )}
             </span>
             {durationMs !== null && (
               <>

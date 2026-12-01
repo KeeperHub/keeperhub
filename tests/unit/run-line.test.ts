@@ -46,17 +46,25 @@ describe("shortTimeAgo", () => {
     [365 * DAY, "1y ago"],
     [800 * DAY, "2y ago"],
   ])("%i ms ago reads %s", (ms, expected) => {
-    expect(shortTimeAgo(ago(ms), NOW)).toBe(expected);
+    expect(shortTimeAgo(ago(ms), NOW).join(" ").trim()).toBe(expected);
   });
 
   it("reads a start in the future (clock skew) as just now", () => {
-    expect(shortTimeAgo(new Date(NOW.getTime() + 5 * MINUTE), NOW)).toBe(
-      "just now"
-    );
+    expect(shortTimeAgo(new Date(NOW.getTime() + 5 * MINUTE), NOW)).toEqual([
+      "just now",
+      "",
+    ]);
   });
 
   it("takes an ISO string as the API sends it", () => {
-    expect(shortTimeAgo(ago(2 * DAY).toISOString(), NOW)).toBe("2d ago");
+    expect(shortTimeAgo(ago(2 * DAY).toISOString(), NOW)).toEqual([
+      "2d",
+      "ago",
+    ]);
+  });
+
+  it("keeps the unit with the number, apart from the ago the card can drop", () => {
+    expect(shortTimeAgo(ago(330 * DAY), NOW)).toEqual(["11mo", "ago"]);
   });
 });
 

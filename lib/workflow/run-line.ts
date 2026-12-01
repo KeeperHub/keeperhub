@@ -56,15 +56,15 @@ function timeAgoParts(
   return { count: Math.max(1, Math.floor(days / 365)), unit: "year" };
 }
 
-/** "just now", "52m ago", "3h ago", "2d ago", "3w ago", "5mo ago", "1y ago". */
+/** ["52m", "ago"], ["5mo", "ago"], ["just now", ""]: the card drops "ago" first when short of room. */
 export function shortTimeAgo(
   date: string | Date,
   now: Date = new Date()
-): string {
+): [amount: string, suffix: string] {
   const parts = timeAgoParts(date, now);
   return parts === null
-    ? "just now"
-    : `${parts.count}${SHORT_AGO_UNIT[parts.unit]} ago`;
+    ? ["just now", ""]
+    : [`${parts.count}${SHORT_AGO_UNIT[parts.unit]}`, "ago"];
 }
 
 /** "just now", "52 minutes ago", "1 hour ago", for screen readers. */

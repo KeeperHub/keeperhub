@@ -95,6 +95,28 @@ describe("RunCardHeader", () => {
   });
 });
 
+describe("time ago on the info line", () => {
+  it("keeps 11mo whole and lets only ago wrap out of sight", () => {
+    const html = render({
+      startedAt: new Date(Date.now() - 330 * 24 * 60 * 60 * 1000).toISOString(),
+    });
+    const ago = tagWith(html, 'data-testid="run-time-ago"');
+    expect(ago).toContain("h-4");
+    expect(ago).toContain("flex-wrap");
+    expect(ago).toContain("overflow-hidden");
+    expect(html).toContain(
+      'data-testid="run-time-ago"><span>11mo</span><span>ago</span></span>'
+    );
+  });
+
+  it("shows just now alone", () => {
+    const html = render({ startedAt: new Date().toISOString() });
+    expect(html).toContain(
+      'data-testid="run-time-ago"><span>just now</span></span>'
+    );
+  });
+});
+
 describe("status button name", () => {
   it.each([
     ["success", "succeeded"],
