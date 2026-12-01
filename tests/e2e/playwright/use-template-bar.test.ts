@@ -131,21 +131,47 @@ async function open(
   panel?: { width?: number; collapsed?: boolean }
 ): Promise<void> {
   // The page writes these back, so drop the last open()'s panel first.
-  await page.context().clearCookies({ name: /^sidebar-(width|collapsed)$/ });
+  await page.context().clearCookies({
+    name: /^sidebar-(width|collapsed|collapsed-tablet)$/,
+  });
   const url = process.env.BASE_URL || "http://localhost:3000";
+  const collapsed = panel?.collapsed;
   const cookies = [
     ...(panel?.width
       ? [{ name: "sidebar-width", value: String(panel.width), url }]
       : []),
-    ...(panel?.collapsed
-      ? [{ name: "sidebar-collapsed", value: "true", url }]
-      : []),
+    // The panel's open state is kept per layout (below lg it starts closed).
+    ...(collapsed === undefined
+      ? []
+      : ["sidebar-collapsed", "sidebar-collapsed-tablet"].map((name) => ({
+          name,
+          value: String(collapsed),
+          url,
+        }))),
   ];
   if (cookies.length > 0) {
     await page.context().addCookies(cookies);
   }
   await visit(page, width, HEIGHT, id);
   await expect(templateButton(page)).toBeVisible({ timeout: 15_000 });
+}
+
+// Your own workflow at 768px with the tablet panel open or closed.
+async function openOwnAt768(
+  page: Page,
+  id: string,
+  collapsed: boolean
+): Promise<void> {
+  await page.context().clearCookies({
+    name: /^sidebar-(width|collapsed|collapsed-tablet)$/,
+  });
+  const url = process.env.BASE_URL || "http://localhost:3000";
+  await page
+    .context()
+    .addCookies([
+      { name: "sidebar-collapsed-tablet", value: String(collapsed), url },
+    ]);
+  await visit(page, 768, HEIGHT, id);
 }
 
 async function atWidth(
@@ -387,7 +413,7 @@ test.describe("Use template bar, signed in", () => {
   });
 
   test("from 768px: with the Workflows flyout open", async ({ page }) => {
-    await open(page, WIDE_WIDTHS[0], foreignId);
+    await open(page, WIDE_WIDTHS[0], foreignId, { collapsed: false });
     const flyout = page.getByRole("region", { name: "Workflows" });
     if (!(await flyout.isVisible())) {
       await page.getByTestId("nav-workflows").click();
@@ -415,6 +441,115 @@ test.describe("Use template bar, signed in", () => {
   // However little canvas the flyout and the right panel leave, "Preview"
   // shows once from 768px: in the card, or in the header beside the card's
   // button or beside the header's.
+  test("side panel: closed at 768 by default, kept per layout, focus follows its buttons", async ({
+    page,
+  }) => {
+    await page.context().clearCookies({
+      name: /^sidebar-(width|collapsed|collapsed-tablet)$/,
+    });
+    await visit(page, 768, HEIGHT, ownTriggerId);
+    const panel = page.locator("#editor-side-panel");
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "closed", {
+      timeout: 15_000,
+    });
+    // Off screen and out of the tab order.
+    await expect(panel).toHaveAttribute("inert", "");
+
+    await page.getByRole("button", { name: "Open side panel" }).click();
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "open");
+    await expect(panel).not.toHaveAttribute("inert");
+    await expect(
+      page.getByRole("button", { name: "Close side panel" })
+    ).toBeFocused();
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "open", {
+      timeout: 15_000,
+    });
+    await page.getByRole("button", { name: "Close side panel" }).click();
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "closed");
+    await expect(
+      page.getByRole("button", { name: "Open side panel" })
+    ).toBeFocused();
+
+    // The 768 choice is not the desktop's: 1280 starts open.
+    await page.setViewportSize({ width: 1280, height: HEIGHT });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "open", {
+      timeout: 15_000,
+    });
+  });
+
+  test("side panel at 768: Escape and Ctrl+B close it from inside, focus to its open button", async ({
+    page,
+  }) => {
+    await openOwnAt768(page, ownTriggerId, false);
+    const panel = page.locator("#editor-side-panel");
+    const openButton = page.getByRole("button", { name: "Open side panel" });
+    const closeButton = page.getByRole("button", { name: "Close side panel" });
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "open", {
+      timeout: 15_000,
+    });
+
+    // Focus on a control inside the panel.
+    await closeButton.focus();
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "closed");
+    await expect(openButton).toBeFocused();
+
+    // A click on the panel's plain text leaves focus on the body.
+    await openButton.click();
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "open");
+    const box = await panel.boundingBox();
+    await page.mouse.click(
+      (box?.x ?? 0) + 40,
+      (box?.y ?? 0) + (box?.height ?? 0) - 8
+    );
+    await page.evaluate(() =>
+      (document.activeElement as HTMLElement | null)?.blur()
+    );
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "closed");
+
+    await openButton.click();
+    await expect(closeButton).toBeFocused();
+    await page.keyboard.press("Control+b");
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "closed");
+    await expect(openButton).toBeFocused();
+  });
+
+  test("side panel at 768: opening a step's settings pans it out from under the panel", async ({
+    page,
+  }) => {
+    await openOwnAt768(page, ownTriggerId, true);
+    const panel = page.locator("#editor-side-panel");
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "closed", {
+      timeout: 15_000,
+    });
+    await expect(page.getByTestId("workflow-canvas")).toHaveAttribute(
+      "data-ready",
+      "true",
+      { timeout: 15_000 }
+    );
+    const step = page.locator(".react-flow__node").first();
+    const rightEdge = async (): Promise<number> => {
+      const b = await step.boundingBox();
+      return (b?.x ?? 0) + (b?.width ?? 0);
+    };
+    // The step sits where the panel will open.
+    expect(await rightEdge()).toBeGreaterThan(768 - 360);
+    // A click right after load does not open the panel, so retry it.
+    await expect(async () => {
+      await step.click();
+      await expect(panel).toHaveAttribute("data-editor-side-panel", "open", {
+        timeout: 1000,
+      });
+    }).toPass({ timeout: 10_000 });
+    await expect.poll(rightEdge).toBeLessThanOrEqual(768 - 360);
+    const after = await step.boundingBox();
+    expect(after?.x ?? 0).toBeGreaterThanOrEqual(0);
+  });
+
   test("from 768px: the read-only badge is always on screen", async ({
     page,
   }) => {
