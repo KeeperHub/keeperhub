@@ -152,9 +152,24 @@ function scrubErrorResult(result: Record<string, unknown>): void {
   }
 }
 
+/** Write a redacted field and read it back: false when the write did not take (frozen, sloppy mode, a trap). */
+function setRedacted(
+  target: Error,
+  field: "message" | "stack",
+  text: string
+): boolean {
+  try {
+    target[field] = text;
+    return target[field] === text;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Redact a thrown value in place (a string is returned redacted). Each part
- * is guarded on its own, so a frozen message still gets its fields scrubbed.
+ * Redact a thrown value in place (a string is returned redacted). An error
+ * whose message or stack cannot be rewritten (frozen) is replaced by a new
+ * Error carrying the redacted text.
  */
 function redactThrown(
   thrown: unknown,
@@ -164,17 +179,23 @@ function redactThrown(
     return redactStepError(thrown, context);
   }
   if (thrown instanceof Error) {
-    try {
-      thrown.message = redactStepError(thrown.message, context);
-    } catch {
-      // Frozen/proxied error object; read-path redaction still applies.
-    }
-    try {
-      if (thrown.stack !== undefined) {
-        thrown.stack = redactStepError(thrown.stack, context);
+    const message = redactStepError(thrown.message, context);
+    const stack =
+      thrown.stack === undefined
+        ? undefined
+        : redactStepError(thrown.stack, context);
+    const kept =
+      setRedacted(thrown, "message", message) &&
+      (stack === undefined || setRedacted(thrown, "stack", stack));
+    if (!kept) {
+      // Its writable fields are still scrubbed, as a caller may hold the original.
+      scrubSignedTransactionsInPlace(thrown);
+      const replacement = new Error(message);
+      replacement.name = thrown.name;
+      if (stack !== undefined) {
+        replacement.stack = stack;
       }
-    } catch {
-      // Same as above.
+      return replacement;
     }
   }
   // Fields like ethers' `transaction` and `info.payload` (or a thrown plain
@@ -467,7 +488,7 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
     // it truncated instead would let a resume feed the marker downstream as
     // if it were the step's data.
     const overflow = storedOutputOverflow(produced);
-    const result: TOutput =
+    let result: TOutput =
       overflow === null
         ? produced
         : (oversizeStepResult(overflow) as unknown as TOutput);
@@ -479,6 +500,10 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
       "success" in result &&
       (result as { success: boolean }).success === false;
 
+    if (isErrorResult && !Object.isExtensible(result)) {
+      // A frozen or sealed result cannot be redacted in place (sloppy mode ignores the writes): store a copy.
+      result = { ...result };
+    }
     if (isErrorResult) {
       const errorResult = result as {
         success: false;
