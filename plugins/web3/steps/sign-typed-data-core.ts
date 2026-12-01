@@ -27,13 +27,22 @@
  * this guard. It never signs a caller- or seller-supplied payload: it
  * builds the authorization itself in lib/payments/x402/buyer.ts from the
  * 402 quote AFTER validating the scheme (exact), network (Base), asset
- * (Base USDC), amount (under the step's max price and a 100 USDC ceiling),
- * payee (optional expected-payee match), and validity (the seller's
- * maxTimeoutSeconds capped at 10 minutes) - the seller's `extra` and
- * `asset` are never copied into the signature. It also refuses to run in
- * marketplace-listed workflows, so a template cannot smuggle a drain past
- * the author. Any other step that wants to sign fund-moving authorizations
- * needs its own equivalent bounds; the denylist above stays the default.
+ * (Base USDC), amount (under the step's max price and a 100 USDC
+ * per-payment ceiling), payee (a required match against the step's
+ * expectedPayTo, which is literal-only and is cleared when a workflow
+ * is duplicated into another organization or imported, so the author
+ * whose wallet pays is the one who typed it), and validity (the
+ * seller's maxTimeoutSeconds, refused when over 10 minutes). The
+ * payload's `accepted` field echoes the seller's checked entry so the
+ * seller can match it field by field, but the seller's `extra` and
+ * `asset` are never copied into the signature, which is built from the
+ * checked fields and the rail. Before signing, the quoted amount is
+ * reserved against a 100 USDC per-organization daily cap, so a copied
+ * or scheduled step cannot drain by repetition either. It also refuses
+ * to run in marketplace-listed workflows, so a template cannot smuggle
+ * a drain past the author. Any other step that wants to sign
+ * fund-moving authorizations needs its own equivalent bounds; the
+ * denylist above stays the default.
  */
 import "server-only";
 
