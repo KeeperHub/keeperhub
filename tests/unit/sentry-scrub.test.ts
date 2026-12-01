@@ -8,6 +8,7 @@ const sentry = vi.hoisted(() => ({
 vi.mock("@sentry/nextjs", () => sentry);
 
 import { scrubSentryEvent } from "@/lib/rpc/scrub-rpc-urls";
+import { redactErrorSecrets } from "@/lib/utils/redact";
 
 const FAKE_KEY = "FAKE_TEST_KEY_DO_NOT_USE_AAAAAAAAAAAAAAAAAAAA";
 const SIGNED_TX = `0xf85f800182520894${"11".repeat(20)}80801ba0${"22".repeat(32)}a0${"33".repeat(32)}`;
@@ -690,13 +691,14 @@ describe("scrubSentryEvent on free-text credentials", () => {
     ["authorization: Bearer: abc", "authorization: [REDACTED]"],
     [
       "Authorization: AWS4-HMAC-SHA256 Credential=AKID/20261130/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=abc123\nnext",
-      "Authorization: [REDACTED]\nnext",
+      "Authorization: [REDACTED] [REDACTED]\nnext",
     ],
     [
       "sent bearer abcdef123456 to the node",
       "sent bearer [REDACTED] to the node",
     ],
-    ["the bearer of bad news", "the bearer of bad news"],
+    // The pattern redactErrorSecrets uses: any word after "bearer".
+    ["the bearer of bad news", "the bearer [REDACTED] bad news"],
     [
       'body {"apiKey":"S1","name":"n"}',
       'body {"apiKey":"[REDACTED]","name":"n"}',
@@ -718,6 +720,52 @@ describe("scrubSentryEvent on free-text credentials", () => {
     const event = { message: input };
     scrubSentryEvent(event);
     expect(event.message).toBe(expected);
+  });
+});
+
+describe("credential patterns shared with redactErrorSecrets", () => {
+  const SLACK =
+    "https://hooks.slack.com/services/T0000/B0000/FAKEslackTOKENdoNOTuse";
+  const TELEGRAM =
+    "https://api.telegram.org/bot123456789:FAKE_TELEGRAM_TOKEN_DO_NOT_USE_AAAA/sendMessage";
+
+  it("masks Slack and Telegram webhook URLs in a message", () => {
+    const event = {
+      message: `post ${SLACK} failed`,
+      exception: { values: [{ value: `send ${TELEGRAM} failed` }] },
+    };
+    scrubSentryEvent(event);
+    expect(event.message).toBe("post [REDACTED-URL] failed");
+    expect(event.exception.values[0]?.value).toBe("send [REDACTED-URL] failed");
+  });
+
+  it("masks a Digest response and a bare Telegram bot token", () => {
+    const event = {
+      message:
+        'Authorization: Digest username="bob", response="6629fae49393a053"\nbot 123456789:FAKE_TELEGRAM_TOKEN_DO_NOT_USE_AAAA',
+    };
+    scrubSentryEvent(event);
+    expect(event.message).not.toContain("6629fae49393a053");
+    expect(event.message).not.toContain("FAKE_TELEGRAM_TOKEN");
+    expect(event.message).toMatch(/^Authorization: /);
+  });
+
+  it("redacts the fields redactSensitiveData redacts", () => {
+    const extra = {
+      cardNumber: "4111111111111111",
+      databaseUrl: "postgres://db.internal/app",
+      fromEmail: "ops@example.com",
+      cvv: "123",
+      name: "kept",
+    };
+    scrubSentryEvent({ extra });
+    expect(extra).toEqual({
+      cardNumber: "[REDACTED]",
+      databaseUrl: "[REDACTED]",
+      fromEmail: "[REDACTED]",
+      cvv: "[REDACTED]",
+      name: "kept",
+    });
   });
 });
 
@@ -897,10 +945,11 @@ describe("codes, numbers, hex, brackets and signatures", () => {
     });
   });
 
-  it("pins the 8-character bearer minimum", () => {
+  it("redacts a bearer token of any length, as redactErrorSecrets does", () => {
     const event = { message: "bearer abcdefg and bearer abcdefgh" };
     scrubSentryEvent(event);
-    expect(event.message).toBe("bearer abcdefg and bearer [REDACTED]");
+    expect(event.message).toBe("bearer [REDACTED] and bearer [REDACTED]");
+    expect(redactErrorSecrets(event.message)).toBe(event.message);
   });
 
   it("redacts credential fields 10 levels deep in extra", () => {

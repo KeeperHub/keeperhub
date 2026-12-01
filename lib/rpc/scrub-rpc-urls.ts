@@ -387,7 +387,8 @@ function newNameInfo(name: string): NameInfo {
   const normalized = normalizedName(name);
   const parts = name.split(NAME_PART_SPLIT_RE);
   const words = credentialWords(name, parts);
-  const credential = !KEPT_NAMES.has(normalized) && words.length > 0;
+  const credential =
+    !KEPT_NAMES.has(normalized) && (words.length > 0 || isSensitiveKey(name));
   const info = {
     credential,
     strong:
@@ -732,7 +733,9 @@ const MAX_HEX_WALK = 4096;
 
 function scrubSentryTextWhole(text: string): string {
   return redactKeyValuePairs(
-    redactAuthSchemes(redactQueryParts(scrubRpcUrls(text)))
+    redactAuthCredentials(
+      redactQueryParts(scrubRpcUrls(redactChatWebhookUrls(text)))
+    )
   );
 }
 
@@ -789,18 +792,6 @@ function scrubSentryTextOnce(text: string): string {
     text.slice(0, MAX_SENTRY_TEXT + SCRUB_WINDOW_EXTRA)
   );
   return `${cutHead(window, MAX_SENTRY_TEXT)}${TRUNCATED_MARK}`;
-}
-
-// "Bearer <token>" anywhere; after "Authorization:" / "=" (any scheme, also
-// in an array) everything up to a quote, "&", ";" or the line end.
-const BEARER_RE = /\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
-const AUTHORIZATION_RE =
-  /\b(authorization["']?\s{0,4}[:=]\s{0,4}(?:\[\s{0,4}(?=["']))?["']?)[^"'\r\n&;]+/gi;
-
-function redactAuthSchemes(text: string): string {
-  return text
-    .replace(AUTHORIZATION_RE, `$1${REDACTED}`)
-    .replace(BEARER_RE, `$1 ${REDACTED}`);
 }
 
 // Credential-named pairs (JSON, Node inspect, KEY=value, "k => v"): quoted
@@ -1329,6 +1320,118 @@ export function scrubSentryEvent(event: ScrubbableSentryEvent): void {
 }
 
 const URL_PLACEHOLDER = "[REDACTED-URL]";
+
+// Credential names and text patterns shared with lib/utils/redact.ts, so the
+// stored data and Sentry agree on them.
+const SENSITIVE_KEYS = new Set(
+  [
+    // API Keys
+    "apiKey",
+    "api_key",
+    "apikey",
+    "key",
+
+    // Credentials
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+    "token",
+    "accessToken",
+    "access_token",
+    "refreshToken",
+    "refresh_token",
+    "privateKey",
+    "private_key",
+
+    // Database
+    "databaseUrl",
+    "database_url",
+    "connectionString",
+    "connection_string",
+
+    // Email
+    "fromEmail",
+    "from_email",
+
+    // Authentication
+    "authorization",
+    "auth",
+    "bearer",
+
+    // Credit Card/Payment
+    "creditCard",
+    "credit_card",
+    "cardNumber",
+    "card_number",
+    "cvv",
+    "ssn",
+
+    // Personal Info
+    "phoneNumber",
+    "phone_number",
+    "socialSecurity",
+    "social_security",
+  ].map((key) => key.toLowerCase())
+);
+
+const SENSITIVE_PATTERNS = [
+  /api[_-]?key/i,
+  /secret/i,
+  /password/i,
+  /credential/i,
+  /^auth/i,
+  /access[_-]?token/i,
+  /refresh[_-]?token/i,
+  /bearer[_-]?token/i,
+  /api[_-]?token/i,
+  /session[_-]?token/i,
+];
+
+/** A field name whose value is a credential or personal data (any case). */
+export function isSensitiveKey(key: string): boolean {
+  return (
+    SENSITIVE_KEYS.has(key.toLowerCase()) ||
+    SENSITIVE_PATTERNS.some((pattern) => pattern.test(key))
+  );
+}
+
+// Chat webhook URLs carry their secret in the path.
+const CHAT_WEBHOOK_URL =
+  /\bhttps?:\/\/(?:hooks\.slack\.com|(?:[\w-]+\.)?discord(?:app)?\.com\/api\/webhooks|api\.telegram\.org)[^\s)'"<>]*/gi;
+const AUTH_SCHEME_TOKEN = /\b(Bearer|Basic)\s+[\w.~+/=-]+/gi;
+// "Authorization: <known scheme> <token>"; Digest or any "k=v" list (AWS SigV4) to end of line, else the value.
+const AUTHORIZATION_VALUE =
+  /\b(authorization["']?\s*[=:]\s*(?:\[\s*(?=["']))?["']?)(?:(digest)\s+[^\r\n]*|(bearer|basic|token|bot|negotiate|apikey)\s+[^\s"'&,;]+|(?:([a-z][\w-]*)\s+)?[^\r\n"'&,;]*=[^\r\n]*|[^\r\n"'&,;]+)/gi;
+const TELEGRAM_BOT_TOKEN = /\b\d{6,}:[\w-]{30,}/g;
+
+/** Slack, Discord and Telegram webhook URLs replaced with a placeholder. */
+export function redactChatWebhookUrls(text: string): string {
+  return text.replace(CHAT_WEBHOOK_URL, URL_PLACEHOLDER);
+}
+
+/**
+ * Authorization values (scheme kept; Digest and "k=v" lists such as AWS SigV4
+ * to the line end), Bearer and Basic tokens, and Telegram bot tokens masked.
+ */
+export function redactAuthCredentials(text: string): string {
+  return text
+    .replace(
+      AUTHORIZATION_VALUE,
+      (
+        _match,
+        name: string,
+        digest?: string,
+        scheme?: string,
+        listScheme?: string
+      ) => {
+        const kept = digest ?? scheme ?? listScheme;
+        return `${name}${kept ? `${kept} ` : ""}${REDACTED}`;
+      }
+    )
+    .replace(AUTH_SCHEME_TOKEN, `$1 ${REDACTED}`)
+    .replace(TELEGRAM_BOT_TOKEN, REDACTED);
+}
 
 /**
  * Hosts we operate or configure as RPC providers (CHAIN_RPC_CONFIG and the
