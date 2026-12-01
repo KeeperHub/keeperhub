@@ -53,8 +53,12 @@ export function useShowStepSettings(): (newStep?: WorkflowNode) => void {
           setSidebarCollapsed(false);
           setTimeout(() => setIsPanelAnimating(false), 350);
         }
-        // From md to lg the panel lies over the canvas: pan the step out from under it.
-        if (mediaQueryMatches(BELOW_LG_QUERY)) {
+        // From md to lg the panel lies over the canvas: pan the step out from
+        // under it. A canvas with no side panel (the scan preview) stays put.
+        if (
+          mediaQueryMatches(BELOW_LG_QUERY) &&
+          document.querySelector("[data-editor-side-panel]")
+        ) {
           const selectedId = jotaiStore.get(selectedNodeAtom);
           const step = newStep ?? (selectedId ? getNode(selectedId) : undefined);
           const viewport = getViewport();

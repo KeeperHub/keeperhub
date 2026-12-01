@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { createWebhookTriggerNode } from "../../fixtures/workflows";
 import { expect, test } from "./fixtures";
+import { scanResponseFixture } from "./fixtures/scan-response.fixture";
 import {
   createTestWorkflow,
   deleteTestWorkflow,
@@ -94,5 +95,58 @@ test.describe("Editor side panel", () => {
     await expect(
       page.getByRole("button", { name: "Open side panel" })
     ).toBeFocused();
+  });
+});
+
+test.describe("Scan preview, no side panel", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test("at 900px a click on a step leaves the preview where it is", async ({
+    page,
+  }) => {
+    await page.route("**/api/scan/**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(scanResponseFixture),
+      })
+    );
+    await page.setViewportSize({ width: 900, height: HEIGHT });
+    await page.goto("/scan", { waitUntil: "load" });
+    await page
+      .locator("#scan-address")
+      .fill("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045");
+    await page.getByRole("button", { name: "Scan" }).click();
+    await page.locator("article[role='link']").first().click();
+
+    const canvas = page.getByTestId("workflow-canvas");
+    await expect(canvas).toHaveAttribute("data-ready", "true", {
+      timeout: 15_000,
+    });
+    expect(await page.locator("[data-editor-side-panel]").count()).toBe(0);
+
+    // The rightmost step, which a 360px panel would cover.
+    const steps = canvas.locator(".react-flow__node");
+    const boxes = await steps.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const rect = node.getBoundingClientRect();
+        return { right: rect.right };
+      })
+    );
+    const rightmost = boxes.reduce(
+      (best, b, index) => (b.right > boxes[best].right ? index : best),
+      0
+    );
+    const canvasBox = await canvas.boundingBox();
+    expect(boxes[rightmost].right).toBeGreaterThan(
+      (canvasBox?.x ?? 0) + (canvasBox?.width ?? 0) - 360
+    );
+
+    const viewport = canvas.locator(".react-flow__viewport");
+    const before = await viewport.getAttribute("style");
+    await steps.nth(rightmost).click();
+    // Longer than the 300ms pan.
+    await page.waitForTimeout(600);
+    expect(await viewport.getAttribute("style")).toBe(before);
   });
 });
