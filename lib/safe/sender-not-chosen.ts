@@ -5,7 +5,7 @@ import { getErrorMessage } from "@/lib/utils";
 // the step has no sender until one is picked, and never falls back to another.
 export const SENDER_NOT_CHOSEN = "needs-sender";
 
-export const SENDER_NOT_CHOSEN_MESSAGE =
+const SENDER_NOT_CHOSEN_MESSAGE =
   "No sender chosen for this step. Open the step and pick one under Web3 Connection.";
 
 export class SenderNotChosenError extends Error {

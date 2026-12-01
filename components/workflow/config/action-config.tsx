@@ -1412,7 +1412,7 @@ export function ActionConfig({
               <div className="flex items-center gap-1">
                 <Label
                   htmlFor={
-                    integrationType === "web3" ? "web3Connection" : undefined
+                    connectionType === "web3" ? "web3Connection" : undefined
                   }
                 >
                   {connectionLabel}

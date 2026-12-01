@@ -87,7 +87,6 @@ vi.mock("@/plugins/web3/steps/sign-typed-data-core", () => ({
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import {
   SENDER_NOT_CHOSEN,
-  SENDER_NOT_CHOSEN_MESSAGE,
   SenderNotChosenError,
   web3ConnectionFailure,
 } from "@/lib/safe/sender-not-chosen";
@@ -137,7 +136,7 @@ const SIGNING_STEPS: [string, AnyStep, keyof typeof cores][] = [
 
 const refused = {
   success: false,
-  error: SENDER_NOT_CHOSEN_MESSAGE,
+  error: new SenderNotChosenError().message,
   errorClass: ExecutionErrorType.USER,
 };
 
@@ -218,6 +217,12 @@ describe("a step with no sender is refused before it signs", () => {
 });
 
 describe("web3ConnectionFailure", () => {
+  it("tells the author where to pick a sender", () => {
+    expect(refused.error).toBe(
+      "No sender chosen for this step. Open the step and pick one under Web3 Connection."
+    );
+  });
+
   it("makes a missing sender the author's to fix", () => {
     expect(web3ConnectionFailure(new SenderNotChosenError())).toEqual(refused);
   });

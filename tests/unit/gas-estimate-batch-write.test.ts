@@ -80,7 +80,6 @@ import { POST } from "@/app/api/gas/estimate/route";
 import { logSystemError } from "@/lib/logging";
 import {
   SENDER_NOT_CHOSEN,
-  SENDER_NOT_CHOSEN_MESSAGE,
   SenderNotChosenError,
 } from "@/lib/safe/sender-not-chosen";
 
@@ -295,7 +294,7 @@ describe("POST /api/gas/estimate - batch-write-contract", () => {
 
     expect(response.status).toBe(400);
     const data = (await response.json()) as { error: string };
-    expect(data.error).toBe(SENDER_NOT_CHOSEN_MESSAGE);
+    expect(data.error).toBe(new SenderNotChosenError().message);
     expect(mockGetRpcProvider).not.toHaveBeenCalled();
     expect(mockEstimateGas).not.toHaveBeenCalled();
     expect(logSystemError).not.toHaveBeenCalled();

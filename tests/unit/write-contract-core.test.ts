@@ -331,7 +331,6 @@ import {
 } from "@/lib/safe/execute-as-safe";
 import {
   SENDER_NOT_CHOSEN,
-  SENDER_NOT_CHOSEN_MESSAGE,
   SenderNotChosenError,
 } from "@/lib/safe/sender-not-chosen";
 import { resolveSignerForNode } from "@/lib/safe/signer-resolver";
@@ -469,7 +468,7 @@ describe("writeContractCore step with no sender chosen", () => {
 
     expect(result).toMatchObject({
       success: false,
-      error: SENDER_NOT_CHOSEN_MESSAGE,
+      error: new SenderNotChosenError().message,
       errorClass: ExecutionErrorType.USER,
     });
     expect(resolveSignerForNode).toHaveBeenCalledWith(

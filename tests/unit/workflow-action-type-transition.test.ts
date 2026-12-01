@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SENDER_NOT_CHOSEN } from "@/lib/safe/sender-not-chosen";
 import { buildConfigForActionTypeChange } from "@/lib/workflow/editor/action-type-transition";
 import { validateWorkflowActionConfigs } from "@/lib/workflow/validation/action-config";
 import { findActionById, flattenConfigFields } from "@/plugins/registry";
@@ -162,6 +163,21 @@ describe("buildConfigForActionTypeChange", () => {
     expect(toBatch("safe:safe-1")).toBeUndefined();
     expect(toBatch("eoa")).toBe("eoa");
     expect(toBatch("default")).toBe("default");
+  });
+
+  it("drops the no-sender mark on a switch to Batch Write Contract", () => {
+    const next = buildConfigForActionTypeChange("web3/batch-write-contract", {
+      actionType: "web3/write-contract",
+      web3Connection: SENDER_NOT_CHOSEN,
+    });
+    expect(next.web3Connection).toBeUndefined();
+    // Still waiting for a sender on an action that can send from a Safe.
+    expect(
+      buildConfigForActionTypeChange("web3/transfer-token", {
+        actionType: "web3/write-contract",
+        web3Connection: SENDER_NOT_CHOSEN,
+      }).web3Connection
+    ).toBe(SENDER_NOT_CHOSEN);
   });
 
   it("drops the Web3 Connection on a switch to an action that ignores it", () => {

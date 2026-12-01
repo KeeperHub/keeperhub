@@ -151,7 +151,7 @@ export type ExecutionSummaryPage = {
 };
 
 // A copy's steps left with no sender: they used a Safe the new organization does not own.
-export type DuplicatedWorkflow = SavedWorkflow & {
+type DuplicatedWorkflow = SavedWorkflow & {
   stepsNeedingSender: StepNeedingSender[];
 };
 

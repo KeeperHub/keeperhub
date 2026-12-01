@@ -255,6 +255,14 @@ describe("stepsNeedingSenderNotice", () => {
     );
   });
 
+  it("tells an anonymous session to sign in, as it has no sender picker", () => {
+    expect(
+      stepsNeedingSenderNotice([stepNamed("Swap USDC")], { anonymous: true })
+    ).toBe(
+      '1 step used a Safe your organization does not own and needs a sender: "Swap USDC". Sign in to pick a sender for that step before running.'
+    );
+  });
+
   it("joins the last of several names with and", () => {
     expect(
       stepsNeedingSenderNotice([

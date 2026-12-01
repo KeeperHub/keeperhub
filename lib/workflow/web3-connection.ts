@@ -208,6 +208,13 @@ export function web3ConnectionProblem(
       message: `Web3 Connection cannot be a Safe on action "${actionType}": Batch Write Contract sends every call from your EOA.`,
     };
   }
+  // A copy never leaves the mark where a Safe is not an option; neither may a save.
+  if (value === SENDER_NOT_CHOSEN && !actionTakesSafeSender(actionType)) {
+    return {
+      expected: 'empty, "default" or "eoa"',
+      message: `Web3 Connection cannot be "${SENDER_NOT_CHOSEN}" on action "${actionType}": Batch Write Contract sends every call from your EOA.`,
+    };
+  }
   return null;
 }
 

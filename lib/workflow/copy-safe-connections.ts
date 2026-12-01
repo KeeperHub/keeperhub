@@ -147,9 +147,11 @@ function nameList(steps: readonly StepNeedingSender[]): string {
 /**
  * The notice after a copy or import with steps that need a sender; null when
  * none do. Neutral on where the Safe came from, so a same-org copy reads right.
+ * An anonymous session has no sender picker, so it is told to sign in first.
  */
 export function stepsNeedingSenderNotice(
-  steps: readonly StepNeedingSender[]
+  steps: readonly StepNeedingSender[],
+  options: { anonymous?: boolean } = {}
 ): string | null {
   if (steps.length === 0) {
     return null;
@@ -158,5 +160,8 @@ export function stepsNeedingSenderNotice(
   const count = one ? "1 step" : `${steps.length} steps`;
   const need = one ? "needs" : "need";
   const where = one ? "that step" : "each step";
-  return `${count} used a Safe your organization does not own and ${need} a sender: ${nameList(steps)}. Pick one under Web3 Connection in ${where} before running.`;
+  const next = options.anonymous
+    ? `Sign in to pick a sender for ${where} before running.`
+    : `Pick one under Web3 Connection in ${where} before running.`;
+  return `${count} used a Safe your organization does not own and ${need} a sender: ${nameList(steps)}. ${next}`;
 }

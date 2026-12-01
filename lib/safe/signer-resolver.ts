@@ -13,16 +13,16 @@ import {
 import { getRpcProviderFromUrls } from "@/lib/rpc/provider-factory";
 import { getRpcUrlByChainId } from "@/lib/rpc/rpc-config";
 import { RPC_ENDPOINT } from "@/lib/rpc/rpc-endpoint";
+import {
+  SENDER_NOT_CHOSEN,
+  SenderNotChosenError,
+} from "@/lib/safe/sender-not-chosen";
 // reconcileSafeRoleFromChain is dynamically imported below to keep the
 // roles-orchestrator (and its defi-kit transitive dep, which proxies the
 // entire SDK at module load) out of the import graph for routes that only
 // need the signer-mode resolution. Static imports here pull defi-kit into
 // every API route that does a workflow write, which trips a recursive
 // mapSdk overflow during Next.js page-data collection.
-import {
-  SENDER_NOT_CHOSEN,
-  SenderNotChosenError,
-} from "@/lib/safe/sender-not-chosen";
 import { orgAutomationRoleKey } from "@/lib/safe/zodiac-contracts";
 import {
   findRolesModifierForSafe,
