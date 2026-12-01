@@ -22,6 +22,11 @@ import {
 vi.mock("server-only", () => ({}));
 // tests/setup.ts stubs @/lib/db; these queries must run on Postgres.
 vi.unmock("@/lib/db");
+// Spied so a test can tell an empty result from a query error that was caught.
+vi.mock("@/lib/logging", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/logging")>();
+  return { ...actual, logSystemError: vi.fn(actual.logSystemError) };
+});
 
 const SKIP =
   !process.env.DATABASE_URL || process.env.SKIP_INFRA_TESTS === "true";
@@ -114,7 +119,7 @@ describe.skipIf(SKIP)("non-numeric step output in run queries", () => {
   async function cleanup(): Promise<void> {
     const pattern = `${PREFIX}%`;
     await queryClient`DELETE FROM workflow_execution_logs WHERE execution_id LIKE ${pattern}`;
-    // Finalizing MIXED_RUN queues a failure-alert check.
+    // Finalizing a run queues a failure-alert check.
     await queryClient`DELETE FROM alert_queue WHERE workflow_id LIKE ${pattern}`;
     await queryClient`DELETE FROM workflow_executions WHERE workflow_id LIKE ${pattern}`;
     await queryClient`DELETE FROM workflows WHERE id LIKE ${pattern}`;
@@ -341,6 +346,8 @@ describe.skipIf(SKIP)("non-numeric step output in run queries", () => {
     const { logWorkflowCompleteDb } = await import(
       "@/lib/workflow/executor/logging"
     );
+    const { logSystemError } = await import("@/lib/logging");
+    vi.mocked(logSystemError).mockClear();
     await logWorkflowCompleteDb({
       executionId: ALL_BAD_RUN,
       status: "success",
@@ -354,6 +361,7 @@ describe.skipIf(SKIP)("non-numeric step output in run queries", () => {
       .from(workflowExecutions)
       .where(eq(workflowExecutions.id, ALL_BAD_RUN));
     expect(row).toEqual({ status: "success", gas: null });
+    expect(logSystemError).not.toHaveBeenCalled();
   });
 
   it("completes a step whose gasUsed is too long for numeric, leaving its gas column empty", async () => {
@@ -421,7 +429,7 @@ describe.skipIf(SKIP)("non-numeric step output in run queries", () => {
         sql: rows[i]?.wei ?? null,
       };
     });
-    // 1e21 diverges: JS reads "1e+21" (null), jsonb reads its digits; reads that COALESCE with logOutputWei count it.
+    // 1e21 diverges: JS reads "1e+21" (null), jsonb reads its digits.
     const diverging = outcomes.filter((o) => o.js !== o.sql);
     expect(diverging).toEqual([
       { value: 1e21, js: null, sql: "1000000000000000000000" },

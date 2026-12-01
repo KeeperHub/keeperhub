@@ -51,11 +51,12 @@ const DECIMAL_INTEGER = /^[0-9]{1,78}$/;
  * `gas_used_wei` columns at write time. They read the same raw input/output the
  * `input` / `output` JSONB columns receive, so a writer-populated column agrees
  * value-for-value with `logInputField`/`logOutputWei` and the backfill (which
- * uses the SQL builders). Two gaps leave the column NULL where SQL reads gas: a
- * JSON number of 1e21 or more (JS prints "1e+21") and an output stored as a JSON
- * string. Reads that COALESCE with logOutputWei count it; the per-network
- * breakdown reads the column only. Mirror the `->>` semantics: only a
- * plain-object source yields a value, and the result is the scalar's text form.
+ * uses the SQL builders). Two gaps: for a JSON number of 1e21 or more (JS
+ * prints "1e+21") or an output passed in as a JSON string, the writer leaves the
+ * column NULL; logOutputWei reads count it, column-only reads (the per-network
+ * breakdown) skip it until the per-step backfill fills it. Mirror the `->>`
+ * semantics: only a plain-object source yields a value, and the result is the
+ * scalar's text form.
  */
 function jsonScalarText(source: unknown, field: string): string | null {
   if (source === null || typeof source !== "object" || Array.isArray(source)) {
