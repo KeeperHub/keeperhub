@@ -24,9 +24,14 @@ Send messages to Slack channels using a bot token and the Slack `chat.postMessag
 
 ## Send Slack Message
 
-Post a message to a Slack channel.
+Post a message to a Slack channel, or reply in a thread.
 
-**Inputs:** Channel (name like `#general` or a channel ID), Message (supports `{{NodeName.field}}` variables)
+**Inputs:**
+
+- Channel: name like `#general` or a channel ID
+- Message: supports `{{NodeName.field}}` variables
+- Thread TS (optional): the `ts` of the message to reply to. Leave empty to post to the channel. Supports variables.
+- Also send to channel (optional): when replying in a thread, also show the reply in the channel. Off by default.
 
 **Outputs:** `success`, `ts` (message timestamp), `channel` (channel ID), `error`
 
@@ -39,3 +44,13 @@ Schedule (every 5 min)
   -> Condition: balance < 10 ETH
   -> Slack: "Treasury balance low: {{CheckBalance.balance}} ETH"
 ```
+
+### Replying in a thread
+
+To keep a frequent workflow from flooding a channel, post its messages into one thread:
+
+1. Read the thread key with State Get.
+2. When it does not exist yet, post a root message with Send Slack Message and store its `ts` output under that key with State Set.
+3. Post the run's message with **Thread TS** set to the stored value.
+
+Every later run then replies in the same thread. The `ts` output of a reply is the reply's own timestamp, so keep using the stored root `ts` for later replies.

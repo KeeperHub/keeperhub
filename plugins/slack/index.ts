@@ -64,6 +64,23 @@ const slackPlugin: IntegrationPlugin = {
           example: "Hello from my workflow!",
           required: true,
         },
+        {
+          key: "slackThreadTs",
+          label: "Thread TS",
+          type: "template-input",
+          placeholder: "Leave empty to post to the channel",
+          example: "1733097600.123456",
+          helpText:
+            "Reply in the thread of this message. Use the ts output of the Send Slack Message step that started the thread.",
+        },
+        {
+          key: "slackReplyBroadcast",
+          label: "Also send to channel",
+          type: "switch",
+          defaultValue: "false",
+          helpText:
+            "Show the thread reply in the channel as well. Only applies when Thread TS is set.",
+        },
       ],
     },
   ],

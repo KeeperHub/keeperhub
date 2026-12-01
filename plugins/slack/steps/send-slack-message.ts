@@ -5,7 +5,7 @@ import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { fetchCredentials } from "@/lib/credential-fetcher";
 import { safeFetch } from "@/lib/safe-fetch";
 import { type StepInput, withStepLogging } from "@/lib/workflow/executor/step-handler";
-import { getErrorMessage } from "@/lib/utils";
+import { getErrorMessage, resolveSwitch, switchRefusal } from "@/lib/utils";
 import type { SlackCredentials } from "../credentials";
 
 
@@ -23,7 +23,50 @@ type SendSlackMessageResult =
 export type SendSlackMessageCoreInput = {
   slackChannel: string;
   slackMessage: string;
+  slackThreadTs?: string;
+  slackReplyBroadcast?: string | boolean;
 };
+
+const SLACK_TS_PATTERN = /^\d+\.\d+$/;
+const MAX_ECHOED_LENGTH = 64;
+const REPLY_BROADCAST_DEFAULT = "false";
+
+type ThreadFields = { thread_ts?: string; reply_broadcast?: true };
+
+function readThreadFields(
+  input: SendSlackMessageCoreInput
+): { ok: true; fields: ThreadFields } | { ok: false; error: string } {
+  const threadTs = (input.slackThreadTs ?? "").trim();
+  if (!threadTs) {
+    return { ok: true, fields: {} };
+  }
+  if (!SLACK_TS_PATTERN.test(threadTs)) {
+    const shown =
+      threadTs.length > MAX_ECHOED_LENGTH
+        ? `${threadTs.slice(0, MAX_ECHOED_LENGTH)}...`
+        : threadTs;
+    return {
+      ok: false,
+      error: `Thread TS "${shown}" is not a Slack message timestamp, e.g. 1733097600.123456.`,
+    };
+  }
+  const broadcast = resolveSwitch(
+    input.slackReplyBroadcast,
+    REPLY_BROADCAST_DEFAULT
+  );
+  if (broadcast === undefined) {
+    return {
+      ok: false,
+      error: switchRefusal("Also send to channel", input.slackReplyBroadcast),
+    };
+  }
+  return {
+    ok: true,
+    fields: broadcast
+      ? { thread_ts: threadTs, reply_broadcast: true }
+      : { thread_ts: threadTs },
+  };
+}
 
 export type SendSlackMessageInput = StepInput &
   SendSlackMessageCoreInput & {
@@ -48,6 +91,15 @@ async function stepHandler(
     };
   }
 
+  const thread = readThreadFields(input);
+  if (!thread.ok) {
+    return {
+      success: false,
+      error: thread.error,
+      errorClass: ExecutionErrorType.USER,
+    };
+  }
+
   try {
     const response = await safeFetch(`${SLACK_API_URL}/chat.postMessage`, {
       plugin: "slack",
@@ -59,6 +111,7 @@ async function stepHandler(
       body: JSON.stringify({
         channel: input.slackChannel,
         text: input.slackMessage,
+        ...thread.fields,
       }),
     });
 
