@@ -2235,7 +2235,7 @@ const web3Plugin: IntegrationPlugin = {
       slug: "paid-request",
       label: "Paid Request (x402)",
       description:
-        "Call an HTTP endpoint that may require x402 payment. When the endpoint answers 402, the quoted USDC is paid on Base from the org's Turnkey wallet and the request is retried with the payment. Free responses pass through without signing. Disabled by default behind the action.paid-request feature flag.",
+        "Call an HTTP endpoint that may require x402 payment. When the endpoint answers 402, the quoted USDC is paid on Base from the org's Turnkey wallet and the request is retried with the payment. Free responses pass through without signing.",
       category: "Web3",
       requiresCredentials: true,
       egress: "user-destination",
@@ -2268,6 +2268,16 @@ const web3Plugin: IntegrationPlugin = {
           field: "payTo",
           description:
             "Payee address the quote paid to, present only when paid is true",
+        },
+        {
+          field: "nonce",
+          description:
+            "EIP-3009 authorization nonce of the payment, present only when paid is true",
+        },
+        {
+          field: "paymentResponse",
+          description:
+            "Decoded PAYMENT-RESPONSE settlement from the seller, present when the seller returns one after a payment",
         },
         {
           field: "error",
@@ -2322,29 +2332,30 @@ const web3Plugin: IntegrationPlugin = {
         {
           key: "maxPriceUsdc",
           label: "Max Price (USDC)",
-          type: "template-input",
-          placeholder: "0.25 or {{NodeName.maxPrice}}",
+          type: "text",
+          placeholder: "0.25",
           example: "0.25",
           required: true,
           helpTip:
-            "The maximum USDC this step will pay for one request. A quote at or above this is refused, and a 100 USDC per-payment ceiling applies regardless.",
+            "The maximum USDC this step will pay for one request. Set it here, as a literal: a quote above this is refused, and a 100 USDC per-payment ceiling applies regardless.",
         },
         {
           key: "expectedPayTo",
           label: "Expected Payee",
           type: "template-input",
-          placeholder: "0x... (optional)",
+          placeholder: "0x...",
+          required: true,
           helpTip:
-            "Optional. When set, only a quote paying to this address is accepted; any other payee is refused.",
+            "Required. Only a quote paying to this address is accepted; any other payee is refused. This stops a copied or scheduled step from paying an address you never typed.",
           isAddressField: true,
         },
         {
           key: "timeout",
           label: "Timeout (seconds)",
           type: "template-input",
-          placeholder: "10",
+          placeholder: "5",
           helpTip:
-            "Per-request timeout in seconds. Defaults to 10, clamped to 1-30.",
+            "Per-request timeout in seconds. Defaults to 5, clamped to 1-30.",
         },
       ],
     },
