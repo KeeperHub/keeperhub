@@ -5,6 +5,7 @@
 import {
   credentialKind,
   keepsValue,
+  opensObjects,
   redactQueryString,
   redactSecretText,
   redactUrl,
@@ -93,7 +94,8 @@ function scrubValue(
     return keepsValue(kind, String(value)) ? value : REDACTED;
   }
   if (typeof value === "object" && value !== null) {
-    if (depth >= MAX_DEPTH) {
+    // "privateKey: { 0: 12, ... }", "auth: { user, pass }": the whole value.
+    if (depth >= MAX_DEPTH || (name !== undefined && !opensObjects(name))) {
       return REDACTED;
     }
     scrubContainer(name, value, depth + 1, walk);

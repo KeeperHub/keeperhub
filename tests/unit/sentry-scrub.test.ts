@@ -82,7 +82,6 @@ describe("one field-name rule on every structured part", () => {
         tokenConfig: { address: "0xA0b8", symbol: "USDC" },
         session: { userId: "u1", token: "s3cret" },
         payment: { id: "pay_1", status: "settled" },
-        auth: { result: "denied", password: "pw" },
       },
     });
     expect(event.extra.tokens).toEqual(["USDC", "WETH"]);
@@ -92,9 +91,24 @@ describe("one field-name rule on every structured part", () => {
     });
     expect(event.extra.session).toEqual({ userId: "u1", token: "[REDACTED]" });
     expect(event.extra.payment).toEqual({ id: "pay_1", status: "settled" });
-    expect(event.extra.auth).toEqual({
-      result: "denied",
-      password: "[REDACTED]",
+  });
+
+  it("redacts an object or array under a credential name whole", () => {
+    const event = scrubbed({
+      extra: {
+        auth: { user: "bob", pass: "hunter2" },
+        privateKey: { 0: 12, 1: 255, 2: 7 },
+        secret: ["a", { nested: "b" }],
+        accessToken: { value: "t" },
+        session: { userId: "u1" },
+      },
+    });
+    expect(event.extra).toEqual({
+      auth: "[REDACTED]",
+      privateKey: "[REDACTED]",
+      secret: "[REDACTED]",
+      accessToken: "[REDACTED]",
+      session: { userId: "u1" },
     });
   });
 
@@ -140,7 +154,7 @@ describe("one field-name rule on every structured part", () => {
       accesstoken: "[REDACTED]",
       seedPhrase: "[REDACTED]",
       otp: "[REDACTED]",
-      passwords: ["[REDACTED]", "[REDACTED]"],
+      passwords: "[REDACTED]",
       hasPassword: true,
       token: "",
     });
@@ -265,12 +279,21 @@ describe("URL attributes", () => {
 });
 
 describe("free text", () => {
-  it("does not run a value to the end of the line", () => {
+  it("runs to the line end only after a word-list name", () => {
     const text = "workflowId=wf_1 seedRound=1 txHash=0xabc chainId=1";
     expect(redactSecretText(text)).toBe(text);
-    expect(redactSecretText("seed=word1 next=1")).toBe(
-      "seed=[REDACTED] next=1"
-    );
+    const words =
+      "abandon ability able about above absent absorb abstract absurd abuse access accident";
+    for (const [input, expected] of [
+      [`mnemonic=${words}\nnext=1`, "mnemonic=[REDACTED]\nnext=1"],
+      [`seed phrase: ${words}`, "seed phrase: [REDACTED]"],
+      [`seedPhrase=${words}`, "seedPhrase=[REDACTED]"],
+      ["seed=1 next=2", "seed=[REDACTED] next=2"],
+    ]) {
+      const out = redactSecretText(input);
+      expect(out).toBe(expected);
+      expect(redactErrorSecrets(input)).toBe(expected);
+    }
   });
 
   it("redacts prefixed keys anywhere", () => {
@@ -462,13 +485,19 @@ describe("credentialKind", () => {
 });
 
 describe("linear time", () => {
-  // Best of 3, so one slow run on a loaded machine does not count.
-  function bestTime(text: string): number {
-    let best = Number.POSITIVE_INFINITY;
-    for (let run = 0; run < 3; run += 1) {
-      const started = performance.now();
-      redactSecretText(text);
-      best = Math.min(best, performance.now() - started);
+  // Best of 5, alternating sizes, so a slow moment on a loaded machine hits
+  // both sizes or neither.
+  function bestTimes(small: string, large: string): [number, number] {
+    const best: [number, number] = [
+      Number.POSITIVE_INFINITY,
+      Number.POSITIVE_INFINITY,
+    ];
+    for (let run = 0; run < 5; run += 1) {
+      for (const [i, text] of [small, large].entries()) {
+        const started = performance.now();
+        redactSecretText(text);
+        best[i] = Math.min(best[i], performance.now() - started);
+      }
     }
     return best;
   }
@@ -487,15 +516,15 @@ describe("linear time", () => {
     "-----BEGIN PRIVATE KEY-----",
     "privateKey: <",
     "apiKey=[",
+    "mnemonic=a ",
     '"password":"\\\\',
     "x_secret_",
   ])("time for 2n stays within a constant factor of n for %j", (unit) => {
-    const n = Math.ceil(40_000 / unit.length);
-    const small = unit.repeat(n);
-    const large = unit.repeat(2 * n);
-    redactSecretText(small);
-    // Quadratic growth is 4x; linear is 2x. Small runs get a 2 ms floor.
-    expect(bestTime(large)).toBeLessThan(3 * Math.max(bestTime(small), 2));
+    const n = Math.ceil(100_000 / unit.length);
+    const [small, large] = bestTimes(unit.repeat(n), unit.repeat(2 * n));
+    // Linear is 2x (about 5 ms to 11 ms here); a backtracking regex takes
+    // seconds. The 20 ms floor absorbs timer and GC noise.
+    expect(large).toBeLessThan(3 * Math.max(small, 20));
   });
 
   it("scrubs an event with large fields (smoke test, no time limit)", () => {

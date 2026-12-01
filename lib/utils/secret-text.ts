@@ -197,6 +197,19 @@ export function credentialKind(name: string, inQuery = false): CredentialKind {
   return kind;
 }
 
+// Weak names whose object value is scanned key by key ("session: { userId }").
+const CONTAINER_HEADS = new Set(["session"]);
+
+/** False when an object or array under this name is a credential as a whole. */
+export function opensObjects(name: string): boolean {
+  const kind = credentialKind(name);
+  return (
+    kind === "none" ||
+    kind === "code" ||
+    (kind === "weak" && CONTAINER_HEADS.has(nameParts(name).at(-1) ?? ""))
+  );
+}
+
 /** True when a value under a name of this kind is kept as it is. */
 export function keepsValue(kind: CredentialKind, value: string): boolean {
   if (kind === "none" || value === "" || value.startsWith(REDACTED)) {
@@ -268,6 +281,9 @@ const TELEGRAM_BOT_TOKEN = /\b\d{6,}:[\w-]{30,}/g;
 const PAIR_RE =
   /(?<![\w$.-])(\\?["']?)([A-Za-z_][\w.-]{0,63})\1[ \t]{0,8}([=:])[ \t]{0,8}(?:"((?:[^"\\\r\n]|\\.)*)"|'((?:[^'\\\r\n]|\\.)*)'|\\"([^"\\\r\n]*)\\"|(<[^<>\r\n]*>?|\[[^[\]\r\n]*\]?)|([^\s"'&,;()[\]{}<>]+))/g;
 const KEPT_WORDS = new Set(["true", "false", "null", "undefined"]);
+// A word list under one of these whole names runs to the line end, unless it is a number.
+const WORD_LIST_PAIR_RE =
+  /((?<![\w$.-])(\\?["']?)(?:mnemonic|passphrase|seed[_-]?phrase|seed|phrase)\2[ \t]{0,8}[=:][ \t]{0,8})(?!-?\d+(?:\.\d+)?(?![^\s,;]))(?!\[REDACTED)[^"'\r\n]+/gi;
 // Prefixed keys anywhere; a bare 64-hex run is left alone (it is also a tx hash).
 const PREFIXED_KEYS = [
   "(?:sk|rk)_(?:live_|test_)?[A-Za-z0-9]{16,}",
@@ -309,6 +325,10 @@ function redactAuthorization(text: string): string {
     )
     .replace(AUTH_SCHEME_TOKEN, `$1 ${REDACTED}`)
     .replace(TELEGRAM_BOT_TOKEN, REDACTED);
+}
+
+function redactWordLists(text: string): string {
+  return text.replace(WORD_LIST_PAIR_RE, `$1${REDACTED}`);
 }
 
 function redactPairs(text: string): string {
@@ -365,6 +385,9 @@ export function redactSecretText(text: string): string {
     .replace(CHAT_WEBHOOK_URL, "[REDACTED-URL]")
     .replace(URL_RE, redactUrl);
   return scrubSignedTransactions(
-    redactPairs(redactAuthorization(urls)).replace(PREFIXED_KEY_RE, REDACTED)
+    redactPairs(redactWordLists(redactAuthorization(urls))).replace(
+      PREFIXED_KEY_RE,
+      REDACTED
+    )
   );
 }
