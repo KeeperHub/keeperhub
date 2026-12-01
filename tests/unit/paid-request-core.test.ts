@@ -4,6 +4,7 @@ vi.mock("server-only", () => ({}));
 
 const state = vi.hoisted(() => ({
   listedRows: [] as { isListed: boolean }[],
+  spentRaw: BigInt(0),
 }));
 
 vi.mock("drizzle-orm", () => ({
@@ -67,6 +68,29 @@ vi.mock("@/lib/logging", () => ({
   logSystemError: vi.fn(),
 }));
 
+// Stateful stand-in for the daily-cap store: same reserve-and-release
+// arithmetic against a 100 USDC cap (100_000_000 raw at 6 decimals, the
+// value of MAX_DAILY_SPEND_USDC_RAW), with the day's total held in
+// state.spentRaw so tests can seed and inspect it.
+vi.mock("@/lib/payments/x402/daily-cap", () => ({
+  reservePaidRequestSpend: vi.fn(
+    async (_organizationId: string, amountRaw: bigint) => {
+      const totalAfter = state.spentRaw + amountRaw;
+      if (totalAfter > BigInt(100_000_000)) {
+        return { ok: false as const, totalBeforeRaw: state.spentRaw };
+      }
+      state.spentRaw = totalAfter;
+      return { ok: true as const, totalAfterRaw: totalAfter };
+    }
+  ),
+  releasePaidRequestSpend: vi.fn(
+    async (_organizationId: string, amountRaw: bigint) => {
+      state.spentRaw =
+        state.spentRaw > amountRaw ? state.spentRaw - amountRaw : BigInt(0);
+    }
+  ),
+}));
+
 // Faithful stand-ins for the shared HTTP helpers: same defaults, clamps
 // and streaming byte cap as lib/workflow/nodes/http-request/perform.ts,
 // which has its own tests. The core's use of them is what is under test.
@@ -120,6 +144,7 @@ import { signTypedDataWithTurnkey } from "@/lib/agentic-wallet/sign-typed-data";
 import { isFeatureEnabledForOrg } from "@/lib/features/server";
 import { logSystemError } from "@/lib/logging";
 import { BASE_RAIL } from "@/lib/payments/rails";
+import { releasePaidRequestSpend } from "@/lib/payments/x402/daily-cap";
 import { safeFetch } from "@/lib/safe-fetch";
 import { resolveOrganizationContext } from "@/lib/web3/resolve-org-context";
 import { getOrganizationWallet } from "@/lib/web3/wallet-helpers";
@@ -187,6 +212,7 @@ function settlementHeader(): string {
 beforeEach(() => {
   vi.clearAllMocks();
   state.listedRows = [];
+  state.spentRaw = BigInt(0);
   vi.mocked(isFeatureEnabledForOrg).mockResolvedValue(true);
   vi.mocked(resolveOrganizationContext).mockResolvedValue({
     success: true,
@@ -371,5 +397,65 @@ describe("paidRequestCore", () => {
     }
     expect(logSystemError).toHaveBeenCalledTimes(1);
     expect(safeFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses before signing when the payment would exceed the daily cap", async () => {
+    // 99.995 USDC already spent or reserved today; the 0.01 USDC quote
+    // would take the day to 100.005, over the 100 USDC cap.
+    state.spentRaw = BigInt(99_995_000);
+    vi.mocked(safeFetch).mockResolvedValue(challengeResponse("10000"));
+
+    const result = await paidRequestCore(baseInput);
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.code).toBe("DAILY_CAP");
+    }
+    expect(signTypedDataWithTurnkey).not.toHaveBeenCalled();
+    expect(safeFetch).toHaveBeenCalledTimes(1);
+    // The refused reservation left the day's total untouched.
+    expect(state.spentRaw).toBe(BigInt(99_995_000));
+  });
+
+  it("releases the daily-cap reservation when signing fails", async () => {
+    vi.mocked(safeFetch).mockResolvedValue(challengeResponse("10000"));
+    vi.mocked(signTypedDataWithTurnkey).mockRejectedValue(
+      new Error("signing exploded")
+    );
+
+    const result = await paidRequestCore(baseInput);
+
+    expect(result.success).toBe(false);
+    expect(releasePaidRequestSpend).toHaveBeenCalledWith(
+      "org-1",
+      BigInt(10_000)
+    );
+    expect(state.spentRaw).toBe(BigInt(0));
+  });
+
+  it("keeps a signed payment counted against the daily cap", async () => {
+    vi.mocked(safeFetch)
+      .mockResolvedValueOnce(challengeResponse("10000"))
+      .mockResolvedValueOnce(jsonResponse({ done: true }));
+
+    const result = await paidRequestCore(baseInput);
+
+    expect(result.success).toBe(true);
+    expect(releasePaidRequestSpend).not.toHaveBeenCalled();
+    expect(state.spentRaw).toBe(BigInt(10_000));
+  });
+
+  it("keeps the spend counted when the paid retry fails after signing", async () => {
+    vi.mocked(safeFetch)
+      .mockResolvedValueOnce(challengeResponse("10000"))
+      .mockResolvedValueOnce(jsonResponse({ error: "nope" }, 500));
+
+    const result = await paidRequestCore(baseInput);
+
+    expect(result.success).toBe(false);
+    // The seller may have settled the signed authorization, so the
+    // reservation stands even though the run failed.
+    expect(releasePaidRequestSpend).not.toHaveBeenCalled();
+    expect(state.spentRaw).toBe(BigInt(10_000));
   });
 });
