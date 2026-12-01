@@ -747,14 +747,31 @@ describe("scrubErrorText", () => {
   });
 
   it("keeps an address or tx hash in an explorer link", async () => {
-    const tx = `https://etherscan.io/tx/0x${"ab".repeat(32)}`;
+    const hash = `0x${"ab".repeat(32)}`;
+    const tx = `https://etherscan.io/tx/${hash}`;
     const address = `https://etherscan.io/address/0x${"Cd".repeat(20)}`;
-    const text = `reverted, see ${tx} and ${address}/`;
+    const block = `https://etherscan.io/block/${hash}`;
+    const tenderly = `https://dashboard.tenderly.co/tx/mainnet/${hash}`;
+    const text = `reverted, see ${tx} and ${address}/ and ${block} or ${tenderly}`;
     expect(scrubErrorText(new Error(text))).toBe(text);
+    expect(redactSecretUrls(text)).toBe(text);
     const body = (await apiError(new Error(text), "Failed").json()) as {
       error: string;
     };
     expect(body.error).toBe(text);
+  });
+
+  it("masks a 0x + 64 hex path segment outside an explorer route", () => {
+    const hex = `0x${"ab".repeat(32)}`;
+    const sign = `https://api.example.com/sign/${hex}`;
+    const node = `https://node.example.com/${hex}/rpc`;
+    expect(scrubRpcUrls(sign)).toBe("https://api.example.com/sign/[REDACTED]");
+    expect(scrubErrorText(new Error(node))).toBe(
+      "https://node.example.com/[REDACTED]/rpc"
+    );
+    expect(redactSecretUrls(`${sign} ${node}`)).toBe(
+      "[REDACTED-URL] [REDACTED-URL]"
+    );
   });
 
   it("still masks other 32+ character path segments", () => {
