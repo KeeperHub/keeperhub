@@ -504,7 +504,8 @@ from a file, drops `"eoa"` and `"default"`, so the new organization's own policy
 applies. It keeps a `"safe:<safeWalletId>"` value only where that organization
 owns the Safe, on a step that takes a Safe. A step on any other Safe is left
 with `"needs-sender"` and does not run until one is set; it never falls back to
-the Default Sender. A step that does not read the field loses it.
+the Default Sender. A step that does not read the field loses the Safe and is
+not marked.
 
 Leave it unset unless you intend to override organization policy for that
 node. There is no other per-node signer field: `integrationId` is a database
