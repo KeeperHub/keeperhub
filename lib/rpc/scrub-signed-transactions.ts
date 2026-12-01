@@ -479,7 +479,7 @@ const ERROR_KEYS = ["message", "stack", "cause", "errors"] as const;
 type Walk = {
   seen: WeakSet<object>;
   budget: number;
-  // Set when the depth limit cut a branch off.
+  // Set when a branch was skipped: depth limit, or a field it cannot write.
   cut: boolean;
   scrub: (text: string) => string;
 };
@@ -585,7 +585,8 @@ function scrubInPlace(value: object, depth: number, walk: Walk): void {
         record[key] = scrubbed;
       }
     } catch {
-      // Throwing getter, Proxy trap or read-only field: leave it.
+      // Throwing getter, Proxy trap or read-only field: report the walk cut.
+      walk.cut = true;
     }
   }
 }
@@ -597,8 +598,9 @@ function scrubInPlace(value: object, depth: number, walk: Walk): void {
  * objects, so only call it where nothing reads the original afterwards (the
  * step boundary, outbound events). Binary buffers are skipped, the walk is
  * bounded (depth 32, 50k entries) and it never throws. Returns false when it
- * stopped early (budget, depth or a throwing trap), so a caller can fall back
- * to scrubbing text.
+ * stopped early (budget, depth) or could not read or write a field (a
+ * throwing getter or trap, a frozen object), so a caller can fall back to
+ * scrubbing text.
  */
 function scrubStringsInPlace(
   value: unknown,

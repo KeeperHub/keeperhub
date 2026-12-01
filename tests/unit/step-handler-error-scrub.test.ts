@@ -239,6 +239,22 @@ describe("withStepLogging error redaction", () => {
     expect(result.details).toHaveLength(60_000);
   });
 
+  it("falls back to the text scrub when a field cannot be written", async () => {
+    const result = {
+      success: false as const,
+      error: "x",
+      details: Object.freeze({ raw: SIGNED_TX }),
+    };
+
+    await withStepLogging({ _context: web3Context }, () =>
+      Promise.resolve(result)
+    );
+
+    const persisted = vi.mocked(logStepCompleteDb).mock.calls[0][0];
+    expect(JSON.stringify(persisted.output)).not.toContain(SIGNED_TX_BODY);
+    expect(JSON.stringify(result)).not.toContain(SIGNED_TX_BODY);
+  });
+
   it("keeps BigInt fields when the stored-result fallback runs", async () => {
     const result = {
       success: false as const,

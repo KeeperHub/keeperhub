@@ -739,6 +739,35 @@ describe("scrubErrorText", () => {
       expect(out).not.toContain(FAKE_KEY);
     }
   });
+
+  it("keeps an address or tx hash in an explorer link", async () => {
+    const tx = `https://etherscan.io/tx/0x${"ab".repeat(32)}`;
+    const address = `https://etherscan.io/address/0x${"Cd".repeat(20)}`;
+    const text = `reverted, see ${tx} and ${address}/`;
+    expect(scrubErrorText(new Error(text))).toBe(text);
+    const body = (await apiError(new Error(text), "Failed").json()) as {
+      error: string;
+    };
+    expect(body.error).toBe(text);
+  });
+
+  it("still masks other 32+ character path segments", () => {
+    const token = "FAKE_TEST_TOKEN_DO_NOT_USE_0123456789";
+    expect(scrubErrorText(`see https://h.example/k/${token}`)).toBe(
+      "see https://h.example/k/[REDACTED]"
+    );
+    for (const digits of [63, 65]) {
+      const hex = `0x${"a".repeat(digits)}`;
+      expect(scrubErrorText(`see https://h.example/tx/${hex}/x`)).toBe(
+        "see https://h.example/tx/[REDACTED]/x"
+      );
+    }
+    // Only a whole segment is exempt.
+    const glued = `0x${"ab".repeat(32)}${"c".repeat(8)}`;
+    expect(scrubErrorText(`https://h.example/tx/${glued}`)).toBe(
+      "https://h.example/tx/[REDACTED]"
+    );
+  });
 });
 
 describe("scrubSignedTransactionsInPlace", () => {
@@ -820,6 +849,15 @@ describe("scrubSignedTransactionsInPlace", () => {
     // The budget ran out inside `numbers`, before the last key.
     expect(holder.last).toBe(signed);
     expect(scrubSignedTransactionsInPlace({ tx: signed })).toBe(true);
+  });
+
+  it("reports a field it could not write", () => {
+    const details = Object.freeze({ raw: signed });
+    // false: the caller must fall back to scrubbing text.
+    expect(
+      scrubSignedTransactionsInPlace({ success: false, error: "x", details })
+    ).toBe(false);
+    expect(details.raw).toBe(signed);
   });
 
   it("reports a branch cut off by the depth limit", () => {
