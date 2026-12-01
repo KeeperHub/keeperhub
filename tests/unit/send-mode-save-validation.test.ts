@@ -264,6 +264,46 @@ describe("validateSendModeForSave", () => {
     expect(result.valid).toBe(true);
   });
 
+  it("saves usePrivateMempool: null beside a sendMode as the agreeing boolean, for older executors", async () => {
+    const contract = {
+      contractAddress: "0x000000000000000000000000000000000000dEaD",
+      abi: '[{"type":"function","name":"run","inputs":[],"outputs":[],"stateMutability":"nonpayable"}]',
+      abiFunction: "run",
+    };
+    const nodes = [
+      write("a", {
+        network: "1",
+        sendMode: "private-relay",
+        usePrivateMempool: null,
+        ...contract,
+      }),
+      write("b", {
+        network: "1",
+        sendMode: "transaction",
+        usePrivateMempool: null,
+        ...contract,
+      }),
+    ];
+    const result = await validateWorkflowNodesForSave(nodes);
+    expect(result.issues).toEqual([]);
+    const flags = nodes.map(
+      (node) => (node.data.config as Record<string, unknown>).usePrivateMempool
+    );
+    expect(flags).toEqual([true, false]);
+  });
+
+  it("a step stored with usePrivateMempool: null is unchanged when it comes back with the filled flag", async () => {
+    // Base has no private relay: a new Private relay step there is refused, one stored as it is is kept.
+    const step = (usePrivateMempool: boolean | null) =>
+      write("a", {
+        network: "8453",
+        sendMode: "private-relay",
+        usePrivateMempool,
+      });
+    expect((await validateChains([step(true)])).valid).toBe(false);
+    expect((await validateChains([step(true)], [step(null)])).valid).toBe(true);
+  });
+
   it("refuses sendMode and usePrivateMempool that disagree", async () => {
     const result = await validateChains([
       write("a", {

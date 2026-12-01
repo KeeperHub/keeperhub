@@ -13,7 +13,7 @@ import {
 /**
  * Every config check a workflow save runs: the action configs and Send as.
  * On an update the Send as keys are reconciled first; a valid save then fills
- * a missing `usePrivateMempool` beside every known `sendMode`.
+ * a missing or null `usePrivateMempool` beside every known `sendMode`.
  */
 export async function validateWorkflowNodesForSave(
   nodes: WorkflowNodeForValidation[],

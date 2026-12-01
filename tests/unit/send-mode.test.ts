@@ -5,6 +5,7 @@ vi.mock("server-only", () => ({}));
 import {
   availableSendModes,
   BUNDLE_SEND_MODES,
+  hasLegacyFlagOnly,
   isBundleMode,
   isLegacyPrivateRelayConfig,
   legacyFlagTypeIssue,
@@ -50,6 +51,18 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+describe("hasLegacyFlagOnly", () => {
+  it("counts a stored flag with no sendMode, but not a null one (null is unset)", () => {
+    expect(hasLegacyFlagOnly({ usePrivateMempool: true })).toBe(true);
+    expect(hasLegacyFlagOnly({ usePrivateMempool: "false" })).toBe(true);
+    expect(hasLegacyFlagOnly({ usePrivateMempool: null })).toBe(false);
+    expect(hasLegacyFlagOnly({})).toBe(false);
+    expect(
+      hasLegacyFlagOnly({ sendMode: "transaction", usePrivateMempool: true })
+    ).toBe(false);
+  });
 });
 
 describe("isBundleMode", () => {

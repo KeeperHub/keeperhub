@@ -115,11 +115,11 @@ function savedById(
   return saved;
 }
 
-/** `usePrivateMempool` as a save stores it: a missing one is filled from a known `sendMode`. */
+/** `usePrivateMempool` as a save stores it: a missing or null one is filled from a known `sendMode`. */
 function storedLegacyFlag(config: Config): unknown {
   const flag = config[LEGACY_PRIVATE_MEMPOOL_KEY];
   const mode = config[SEND_MODE_KEY];
-  return flag === undefined && isSendMode(mode)
+  return (flag === undefined || flag === null) && isSendMode(mode)
     ? mode === SEND_MODE.PRIVATE_RELAY
     : flag;
 }
@@ -227,7 +227,7 @@ export function reconcileSendModeKeys(
 }
 
 /**
- * Fills a missing `usePrivateMempool` beside a known `sendMode`, for older executors. Mutates `nodes`.
+ * Fills a missing or null `usePrivateMempool` beside a known `sendMode`, for older executors (they read null as false). Mutates `nodes`.
  * A sent key is kept: a stored conflict stays as stored, so a stale client cannot flip the mode.
  */
 export function writeLegacySendModeKey(nodes: readonly Node[]): void {
@@ -238,7 +238,8 @@ export function writeLegacySendModeKey(nodes: readonly Node[]): void {
       config &&
       isSendMode(mode) &&
       sendModeNetworkField(config) &&
-      config[LEGACY_PRIVATE_MEMPOOL_KEY] === undefined
+      (config[LEGACY_PRIVATE_MEMPOOL_KEY] === undefined ||
+        config[LEGACY_PRIVATE_MEMPOOL_KEY] === null)
     ) {
       config[LEGACY_PRIVATE_MEMPOOL_KEY] = mode === SEND_MODE.PRIVATE_RELAY;
     }

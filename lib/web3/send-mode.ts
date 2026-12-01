@@ -306,10 +306,12 @@ export function isLegacyPrivateRelayConfig(config: SendModeConfig): boolean {
   );
 }
 
-/** Any stored `usePrivateMempool` with no `sendMode`, kept as saved on import. */
+/** Any stored `usePrivateMempool` (null is unset) with no `sendMode`, kept as saved on import. */
 export function hasLegacyFlagOnly(config: SendModeConfig): boolean {
   return (
-    sendModeUnset(config.sendMode) && config.usePrivateMempool !== undefined
+    sendModeUnset(config.sendMode) &&
+    config.usePrivateMempool !== undefined &&
+    config.usePrivateMempool !== null
   );
 }
 
