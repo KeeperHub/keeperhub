@@ -587,6 +587,10 @@ function scrubInPlace(value: object, depth: number, walk: Walk): void {
       const scrubbed = scrubValue(record[key], depth, walk);
       if (scrubbed !== undefined) {
         record[key] = scrubbed;
+        // Sloppy mode (the executor runs under tsx as CommonJS) ignores a write to a frozen field without throwing.
+        if (record[key] !== scrubbed) {
+          walk.cut = true;
+        }
       }
     } catch {
       // Throwing getter, Proxy trap or read-only field: report the walk cut.
