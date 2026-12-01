@@ -279,8 +279,6 @@ describe("POST /api/gas/estimate - batch-write-contract", () => {
   });
 
   it("answers a step with no sender with a 400, before any RPC or failover", async () => {
-    mockResolveSignerForNode.mockRejectedValueOnce(new SenderNotChosenError());
-
     const response = await POST(
       makeRequest({
         chainId: 1,
@@ -295,9 +293,33 @@ describe("POST /api/gas/estimate - batch-write-contract", () => {
     expect(response.status).toBe(400);
     const data = (await response.json()) as { error: string };
     expect(data.error).toBe(new SenderNotChosenError().message);
+    expect(mockResolveSignerForNode).not.toHaveBeenCalled();
     expect(mockGetRpcProvider).not.toHaveBeenCalled();
     expect(mockEstimateGas).not.toHaveBeenCalled();
     expect(logSystemError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "write-contract",
+      { contractAddress: JOB_1, abi: WORK_ABI, abiFunction: "work" },
+    ],
+    ["transfer-funds", { recipientAddress: JOB_1, amount: "1" }],
+    ["transfer-token", { recipientAddress: JOB_1, amount: "1" }],
+  ])("refuses %s with no sender before any RPC", async (actionSlug, config) => {
+    const response = await POST(
+      makeRequest({
+        chainId: 1,
+        actionSlug,
+        config: { ...config, web3Connection: SENDER_NOT_CHOSEN },
+      })
+    );
+
+    expect(response.status).toBe(400);
+    const data = (await response.json()) as { error: string };
+    expect(data.error).toBe(new SenderNotChosenError().message);
+    expect(mockGetRpcProvider).not.toHaveBeenCalled();
+    expect(mockResolveSignerForNode).not.toHaveBeenCalled();
   });
 
   it("answers any other sender lookup failure with a 400, not a 500", async () => {

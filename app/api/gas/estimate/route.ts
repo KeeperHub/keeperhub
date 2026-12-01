@@ -15,11 +15,15 @@ import { SCOPE_MCP_READ } from "@/lib/mcp/oauth-scopes";
 import { resolveOrganizationId } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { getRpcProvider } from "@/lib/rpc/provider-factory";
-import { web3ConnectionFailure } from "@/lib/safe/sender-not-chosen";
+import {
+  senderNotChosenFailure,
+  web3ConnectionFailure,
+} from "@/lib/safe/sender-not-chosen";
 import { resolveSignerForNode, SIGNER_MODE } from "@/lib/safe/signer-resolver";
 import { getChainGasDefaults } from "@/lib/web3/gas-defaults";
 import { getOrganizationWalletAddress } from "@/lib/web3/wallet-helpers";
 import { hasTemplateToken } from "@/lib/workflow/template-ref";
+import { stepNeedsSender } from "@/lib/workflow/web3-connection";
 import { buildCallsWithMeta } from "@/plugins/web3/steps/batch-write-contract-core";
 
 type EstimateConfig = {
@@ -386,6 +390,17 @@ export async function POST(request: Request): Promise<NextResponse> {
       walletAddress = await getOrganizationWalletAddress(activeOrgId);
     } catch {
       return badRequest("No wallet configured. Create a wallet first.");
+    }
+
+    // A step with no sender is refused at run, so it gets no gas number.
+    if (
+      stepNeedsSender({
+        ...config,
+        actionType: `web3/${actionSlug}`,
+        network: String(chainId),
+      })
+    ) {
+      return badRequest(senderNotChosenFailure().error);
     }
 
     // The signer needs no provider, so it is checked before the failover loop.
