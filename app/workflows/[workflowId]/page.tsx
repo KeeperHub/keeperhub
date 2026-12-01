@@ -369,21 +369,6 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     };
   }, [hasSidebarBeenShown, setHasSidebarBeenShown, setIsPanelAnimating]);
 
-  // Keyboard shortcut Cmd/Ctrl+B to toggle sidebar
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "b") {
-        e.preventDefault();
-        setIsPanelAnimating(true);
-        setPanelCollapsed((prev) => !prev);
-        setTimeout(() => setIsPanelAnimating(false), 350);
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [setIsPanelAnimating, setPanelCollapsed]);
-
   // Set right panel width for AI prompt positioning
   // Only set it after the panel is visible (animated in) to coordinate the animation
   useEffect(() => {
@@ -466,16 +451,25 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     if (!(isBelowLg && isPanelOpen)) {
       return;
     }
+    // A click on the panel's plain text leaves focus on the body.
+    let pointerInPanel = false;
+    const onPointerDown = (event: PointerEvent): void => {
+      pointerInPanel =
+        sidePanelRef.current?.contains(event.target as Node) ?? false;
+    };
     const onKeyDown = (event: KeyboardEvent): void => {
       const target = event.target as HTMLElement | null;
+      const inPanel =
+        sidePanelRef.current?.contains(target) ||
+        (target === document.body && pointerInPanel);
       if (
         event.key !== "Escape" ||
         event.defaultPrevented ||
         !target ||
-        // Portaled menus are outside it; fields and pickers use Escape themselves.
-        !sidePanelRef.current?.contains(target) ||
+        !inPanel ||
+        // Fields and open pickers use Escape themselves; portaled menus are outside.
         target.closest(
-          "input, textarea, [contenteditable='true'], [role='combobox']"
+          "input, textarea, [contenteditable='true'], [role='combobox'][aria-expanded='true']"
         )
       ) {
         return;
@@ -483,9 +477,35 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
       setPanelOpen(false);
       focusPanelButton(false);
     };
+    document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, [isBelowLg, isPanelOpen, setPanelOpen, focusPanelButton]);
+
+  // Cmd/Ctrl+B toggles the panel; closed from inside, focus goes to its open button.
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!((e.metaKey || e.ctrlKey) && e.key === "b")) {
+        return;
+      }
+      e.preventDefault();
+      const closingFromInside =
+        !renderedCollapsed.current &&
+        (sidePanelRef.current?.contains(document.activeElement) ?? false);
+      setIsPanelAnimating(true);
+      setPanelCollapsed((prev) => !prev);
+      setTimeout(() => setIsPanelAnimating(false), 350);
+      if (closingFromInside) {
+        focusPanelButton(false);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [focusPanelButton, setIsPanelAnimating, setPanelCollapsed]);
 
   // The panel's real width, on the root, so editor toasts can fit inside it.
   const hasSidePanel = !isMobile && hasTriggerNode;

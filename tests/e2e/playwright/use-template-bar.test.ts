@@ -156,6 +156,24 @@ async function open(
   await expect(templateButton(page)).toBeVisible({ timeout: 15_000 });
 }
 
+// Your own workflow at 768px with the tablet panel open or closed.
+async function openOwnAt768(
+  page: Page,
+  id: string,
+  collapsed: boolean
+): Promise<void> {
+  await page.context().clearCookies({
+    name: /^sidebar-(width|collapsed|collapsed-tablet)$/,
+  });
+  const url = process.env.BASE_URL || "http://localhost:3000";
+  await page
+    .context()
+    .addCookies([
+      { name: "sidebar-collapsed-tablet", value: String(collapsed), url },
+    ]);
+  await visit(page, 768, HEIGHT, id);
+}
+
 async function atWidth(
   page: Page,
   width: number,
@@ -460,6 +478,44 @@ test.describe("Use template bar, signed in", () => {
     await expect(panel).toHaveAttribute("data-editor-side-panel", "open", {
       timeout: 15_000,
     });
+  });
+
+  test("side panel at 768: Escape and Ctrl+B close it from inside, focus to its open button", async ({
+    page,
+  }) => {
+    await openOwnAt768(page, ownTriggerId, false);
+    const panel = page.locator("#editor-side-panel");
+    const openButton = page.getByRole("button", { name: "Open side panel" });
+    const closeButton = page.getByRole("button", { name: "Close side panel" });
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "open", {
+      timeout: 15_000,
+    });
+
+    // Focus on a control inside the panel.
+    await closeButton.focus();
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "closed");
+    await expect(openButton).toBeFocused();
+
+    // A click on the panel's plain text leaves focus on the body.
+    await openButton.click();
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "open");
+    const box = await panel.boundingBox();
+    await page.mouse.click(
+      (box?.x ?? 0) + 40,
+      (box?.y ?? 0) + (box?.height ?? 0) - 8
+    );
+    await page.evaluate(() =>
+      (document.activeElement as HTMLElement | null)?.blur()
+    );
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "closed");
+
+    await openButton.click();
+    await expect(closeButton).toBeFocused();
+    await page.keyboard.press("Control+b");
+    await expect(panel).toHaveAttribute("data-editor-side-panel", "closed");
+    await expect(openButton).toBeFocused();
   });
 
   test("from 768px: the read-only badge is always on screen", async ({
