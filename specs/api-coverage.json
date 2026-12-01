@@ -68,7 +68,7 @@
       "path": "/api/workflows/{workflowId}/executions",
       "route_file": "app/api/workflows/[workflowId]/executions/route.ts",
       "source": "docs/api/executions.md",
-      "line": 352
+      "line": 356
     },
     {
       "method": "GET",
@@ -286,21 +286,21 @@
       "path": "/api/workflows/executions/{executionId}/logs",
       "route_file": "app/api/workflows/executions/[executionId]/logs/route.ts",
       "source": "docs/api/executions.md",
-      "line": 207
+      "line": 211
     },
     {
       "method": "GET",
       "path": "/api/workflows/executions/{executionId}/status",
       "route_file": "app/api/workflows/executions/[executionId]/status/route.ts",
       "source": "docs/api/executions.md",
-      "line": 80
+      "line": 84
     },
     {
       "method": "GET",
       "path": "/api/workflows/executions/{executionId}/wait",
       "route_file": "app/api/workflows/executions/[executionId]/wait/route.ts",
       "source": "docs/api/executions.md",
-      "line": 164
+      "line": 168
     },
     {
       "method": "GET",

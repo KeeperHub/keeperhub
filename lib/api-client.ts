@@ -139,6 +139,8 @@ export type ExecutionSummary = {
   ranVersion: number | null;
   /** Refusals folded into a skipped run's hourly row; null otherwise. */
   refusals: number | null;
+  /** Distinct steps the run has logged so far (a loop's passes count once). */
+  stepCount: number;
 };
 
 export type ExecutionSummaryPage = {
