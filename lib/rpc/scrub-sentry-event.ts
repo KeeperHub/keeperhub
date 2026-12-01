@@ -268,13 +268,15 @@ const SYMBOL_RE = /^[A-Za-z0-9.$_-]{1,16}$/;
 const OPCODE_RE = /^[A-Z]{1,14}\d{0,2}$/;
 // Weak names whose object value is checked key by key ("payment: {...}").
 const CONTAINER_WORDS = new Set(["payment", "session", "auth", "code"]);
-// A value that is a key even under a kept name: 64 hex (0x or not), a known
-// secret prefix, or a JWT.
+// 64 hex (0x or not) is never kept, under any name.
 const HEX_KEY_RE = /^(?:0x)?[0-9a-fA-F]{64}$/;
-// sk- keys (OpenAI sk-proj-, Anthropic sk-ant-), Stripe client and webhook
-// secrets, and PEM blocks.
-const KEY_MARK_RE = /^sk-[\w-]{16,}|_secret_|^whsec_|-----BEGIN/i;
-const JWT_RE = /^[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}$/;
+// Key shapes anywhere in a value, each at a token boundary (after zero-width
+// characters, quotes or "Bearer " too): sk- keys, Stripe and webhook secrets, PEM.
+const KEY_MARK_RE =
+  /(?<![\w-])sk-[\w-]{16,}|(?<![\w-])whsec_|_secret_|-----BEGIN/i;
+// 64 hex (0x or not) and a JWT as whole tokens, and known secret prefixes.
+const KEY_SHAPE_RE =
+  /(?<![\w-])(?:(?:0x)?[0-9a-fA-F]{64}(?![\w-])|[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}(?![\w.-])|sk_|pk_|rk_|kh_|wfb_|ghp_|gho_|github_pat_|xox[abpr]-|AKIA|ASIA|eyJ|AIza|ya29\.|glpat-)/;
 
 // Split a type list at top-level commas.
 function topLevelParts(list: string): string[] | null {
@@ -497,17 +499,9 @@ function isCredentialName(name: string): boolean {
   return nameInfo(name).credential;
 }
 
-// A key even under a kept name: 64 hex, a known secret prefix or mark, a JWT.
+// A key even under a kept name: a key shape anywhere in the value.
 function isKeyValue(text: string): boolean {
-  // Trimmed, so a leading space or tab does not get past the anchors.
-  const value = text.trim();
-  SECRET_PREFIX_RE.lastIndex = 0;
-  return (
-    HEX_KEY_RE.test(value) ||
-    SECRET_PREFIX_RE.test(value) ||
-    JWT_RE.test(value) ||
-    KEY_MARK_RE.test(value)
-  );
+  return KEY_MARK_RE.test(text) || KEY_SHAPE_RE.test(text);
 }
 
 // A credential-named value kept readable: a boolean, null or literal; any

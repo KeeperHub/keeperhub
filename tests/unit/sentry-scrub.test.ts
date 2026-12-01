@@ -921,6 +921,43 @@ describe("one name check: a fixed list of readable names", () => {
     }
   });
 
+  it("finds a key anywhere in a kept value, at a token boundary", () => {
+    const key = `sk-proj-${"a1B2c3D4e5".repeat(2)}`;
+    const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlMTIz";
+    const extra = {
+      key_type: `\u200B${key}`,
+      credentialType: `\u0085${key}`,
+      keyVersion: `"${key}"`,
+      contractKey: `Bearer ${key}`,
+      sessionId: `\u200B${jwt}`,
+      paymentId: `x ${"ab".repeat(32)} y`,
+    };
+    scrubSentryEvent({ extra });
+    for (const [name, value] of Object.entries(extra)) {
+      expect(value, name).toBe("[REDACTED]");
+    }
+  });
+
+  it("keeps ids, key types and hashes that only look like key parts", () => {
+    const fields = {
+      sessionId: "sess_Ab3dE6gH9jK2mN5pQ8sT1v",
+      session_id: "kh01hx9ab2cd3ef4gh5ij",
+      target_session_id: "3f2a6c1e-9b7d-4e2a-8c1f-5d6e7f8a9b0c",
+      key_type: "API_KEY_CURVE_SECP256K1",
+      credential_type: "task_sk-like",
+      contract_key: "risk_eyJ_flag",
+      txHash: `0x${"cd".repeat(32)}`,
+      code: "invalid_api_key",
+    };
+    const event = { extra: { ...fields } };
+    scrubSentryEvent(event);
+    expect(event.extra).toEqual(fields);
+    // A kept name matches whole: "sessionId2" is not on the list.
+    const numbered = { extra: { sessionId2: "s" } };
+    scrubSentryEvent(numbered);
+    expect(numbered.extra.sessionId2).toBe("[REDACTED]");
+  });
+
   it("redacts a quoted Authorization value with a token after the mask", () => {
     const event = {
       message: 'authorization: "Bearer [REDACTED] Zk38xQa9mPq7"',
