@@ -32,9 +32,11 @@ if (SENTRY_DSN) {
     // Enable logs to be sent to Sentry
     enableLogs: true,
 
-    // Enable sending user PII (Personally Identifiable Information)
-    // https://docs.sentry.io/platforms/javascript/guides/nextjs/configuration/options/#sendDefaultPii
-    sendDefaultPii: true,
+    // As sentry.server.config.ts (the browser sends no request bodies).
+    dataCollection: {
+      cookies: false,
+      httpBodies: [],
+    },
 
     beforeSend(event) {
       if (isEip1193ProviderRejection(event)) {

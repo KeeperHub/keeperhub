@@ -22,9 +22,11 @@ if (SENTRY_DSN) {
     // Enable logs to be sent to Sentry
     enableLogs: true,
 
-    // Enable sending user PII (Personally Identifiable Information)
-    // https://docs.sentry.io/platforms/javascript/guides/nextjs/configuration/options/#sendDefaultPii
-    sendDefaultPii: true,
+    // As sentry.server.config.ts.
+    dataCollection: {
+      cookies: false,
+      httpBodies: [],
+    },
 
     // Same reasoning as sentry.server.config.ts: strip provider keys that an
     // SDK error inlined into its message before the event leaves the process.
@@ -32,7 +34,7 @@ if (SENTRY_DSN) {
       scrubSentryEvent(event);
       return event;
     },
-    // Transactions carry request headers and RPC span URLs too (sendDefaultPii).
+    // Transactions carry request headers and RPC span URLs too.
     beforeSendTransaction(event) {
       scrubSentryEvent(event);
       return event;
