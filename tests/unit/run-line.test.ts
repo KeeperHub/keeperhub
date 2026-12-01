@@ -8,8 +8,6 @@ import {
   runLineTitleParts,
   shortDuration,
   shortTimeAgo,
-  spokenDuration,
-  spokenTimeAgo,
   stepCountLabel,
 } from "@/lib/workflow/run-line";
 
@@ -180,7 +178,9 @@ describe("spoken forms", () => {
     [60 * DAY, "2 months ago"],
     [800 * DAY, "2 years ago"],
   ])("%i ms ago is said %s", (ms, expected) => {
-    expect(spokenTimeAgo(ago(ms), NOW)).toBe(expected);
+    expect(
+      runLineSpoken({ startedAt: ago(ms), durationMs: null, stepCount: 0 }, NOW)
+    ).toBe(expected);
   });
 
   it.each([
@@ -192,7 +192,9 @@ describe("spoken forms", () => {
     [HOUR, "1 hour"],
     [HOUR + MINUTE, "1 hour 1 minute"],
   ])("%i ms is said %s", (ms, expected) => {
-    expect(spokenDuration(ms)).toBe(expected);
+    expect(
+      runLineSpoken({ startedAt: NOW, durationMs: ms, stepCount: 0 }, NOW)
+    ).toBe(`just now, ran ${expected}`);
   });
 
   it("says the whole line without abbreviations", () => {

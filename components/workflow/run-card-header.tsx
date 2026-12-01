@@ -21,7 +21,7 @@ const SPOKEN_STATUS: Record<string, string> = {
   skipped: "skipped",
 };
 
-export function spokenRunStatus(status: string): string {
+function spokenRunStatus(status: string): string {
   return SPOKEN_STATUS[status] ?? "pending";
 }
 
@@ -139,7 +139,7 @@ export function RunCardHeader({
           <button
             className="absolute top-0 right-0 flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 font-medium text-muted-foreground text-xs transition-colors hover:bg-muted hover:text-foreground"
             onClick={() => onOpenVersion(ranVersion)}
-            title={`Ran version ${ranVersion} — open in History`}
+            title={`Ran version ${ranVersion}: open in History`}
             type="button"
           >
             <GitBranch className="size-3" />v{ranVersion}

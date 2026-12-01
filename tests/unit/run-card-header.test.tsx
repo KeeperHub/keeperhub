@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   RunCardHeader,
   runCardStepCount,
-  spokenRunStatus,
 } from "@/components/workflow/run-card-header";
 
 const STARTED_AT = new Date(Date.now() - 52 * 60 * 1000).toISOString();
@@ -91,15 +90,25 @@ describe("RunCardHeader", () => {
       html.indexOf('data-testid="run-line"'),
       html.indexOf("</button>", html.indexOf('data-testid="run-line"'))
     );
-    expect(html).toContain('title="Ran version 7');
+    expect(html).toContain('title="Ran version 7: open in History"');
     expect(line).not.toContain("Ran version");
   });
 });
 
-describe("spokenRunStatus", () => {
-  it("falls back to pending for an unknown status", () => {
-    expect(spokenRunStatus("pending")).toBe("pending");
-    expect(spokenRunStatus("system_error")).toBe("system error");
+describe("status button name", () => {
+  it.each([
+    ["success", "succeeded"],
+    ["error", "failed"],
+    ["system_error", "system error"],
+    ["running", "running"],
+    ["cancelled", "cancelled"],
+    ["skipped", "skipped"],
+    ["pending", "pending"],
+    ["something-new", "pending"],
+  ])("says %s as %s", (status, spoken) => {
+    expect(render({ status })).toContain(
+      `aria-label="Steps of run #2, ${spoken}"`
+    );
   });
 });
 

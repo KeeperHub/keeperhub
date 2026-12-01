@@ -68,10 +68,7 @@ export function shortTimeAgo(
 }
 
 /** "just now", "52 minutes ago", "1 hour ago", for screen readers. */
-export function spokenTimeAgo(
-  date: string | Date,
-  now: Date = new Date()
-): string {
+function spokenTimeAgo(date: string | Date, now: Date = new Date()): string {
   const parts = timeAgoParts(date, now);
   return parts === null ? "just now" : `${plural(parts.count, parts.unit)} ago`;
 }
@@ -94,7 +91,7 @@ export function shortDuration(ms: number): string {
 }
 
 /** "850 milliseconds", "40 seconds", "2 minutes 5 seconds", "1 hour 5 minutes". */
-export function spokenDuration(ms: number): string {
+function spokenDuration(ms: number): string {
   const whole = Math.max(0, Math.floor(ms));
   if (whole < SECOND_MS) {
     return plural(whole, "millisecond");
@@ -147,7 +144,7 @@ type RunLine = {
 };
 
 /** The start time in the viewer's locale, with its time zone. */
-export function runStartedAt(
+function runStartedAt(
   startedAt: string | Date,
   options: { locale?: string; timeZone?: string } = {}
 ): string {
