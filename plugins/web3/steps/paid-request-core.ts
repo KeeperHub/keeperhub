@@ -11,32 +11,37 @@
  *
  * This step is the sanctioned exception to the sign-typed-data fund-moving
  * denylist (see plugins/web3/steps/sign-typed-data-core.ts): it never signs
- * a caller- or seller-supplied payload. The authorization is built in
+ * a caller- or seller-supplied payload. The payment is built in
  * lib/payments/x402/buyer.ts from the CHECKED quote (scheme, network,
  * asset, amount, payee, validity all validated; the seller's `extra` and
  * `asset` are never copied into the signature), the amount is bounded by
- * the step's max price and a 100 USDC ceiling, and the step refuses to run
- * in marketplace-listed workflows so a template cannot smuggle a drain
- * past the author.
+ * the step's max price and a 100 USDC ceiling, the payee must match the
+ * step's required expectedPayTo, and the step refuses to run in
+ * marketplace-listed workflows.
  */
 import "server-only";
 
+import { decodePaymentResponseHeader } from "@x402/core/http";
+import type { SettleResponse } from "@x402/core/types";
+import type { ClientEvmSigner } from "@x402/evm";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { workflows } from "@/lib/db/schema";
 import {
+  type EIP712TypedData,
   PolicyBlockedError,
   signTypedDataWithTurnkey,
   TurnkeyUpstreamError,
 } from "@/lib/agentic-wallet/sign-typed-data";
 import { toChecksumAddress } from "@/lib/address-utils";
 import { isFeatureEnabledForOrg } from "@/lib/features/server";
+import { ErrorCategory, logInfo, logSystemError } from "@/lib/logging";
 import {
-  buildAuthorizationTypedData,
+  buildPaymentHeader,
   checkQuote,
   decodePaymentRequiredHeader,
-  encodePaymentSignatureHeader,
   formatUsdc,
+  type PaymentAuthorization,
 } from "@/lib/payments/x402/buyer";
 import {
   assertUrlIsPublic,
@@ -46,6 +51,11 @@ import {
 import { getOrganizationWallet } from "@/lib/web3/wallet-helpers";
 import { resolveOrganizationContext } from "@/lib/web3/resolve-org-context";
 import { MAX_STORED_OUTPUT_BYTES } from "@/lib/workflow/output-limits";
+import {
+  readBoundedBody,
+  resolveHttpMethod,
+  resolveTimeoutMs,
+} from "@/lib/workflow/nodes/http-request/perform";
 import { getErrorMessage } from "@/lib/utils";
 
 export type PaidRequestCoreInput = {
@@ -59,16 +69,18 @@ export type PaidRequestCoreInput = {
   body?: string;
   /**
    * Required. The maximum USDC the step will pay for one request, as a
-   * human amount (e.g. "0.25"). A quote at or above this is refused; a
+   * human amount (e.g. "0.25"). A quote above this is refused; a
    * 100 USDC per-payment ceiling applies regardless.
    */
   maxPriceUsdc: string;
   /**
-   * Optional. When set, only a quote whose payTo matches this address
-   * (case-insensitive) is paid.
+   * Required. Only a quote whose payTo matches this address
+   * (case-insensitive) is paid. Required so a copied or scheduled step
+   * cannot pay an address the author never typed.
    */
   expectedPayTo?: string;
-  /** Per-request timeout in seconds. Defaults to 10, clamped to 1-30. */
+  /** Per-request timeout in seconds, resolved by the shared HTTP
+   * resolver (defaults to 5, clamped to 1-30). */
   timeout?: number;
   _context?: {
     executionId?: string;
@@ -89,6 +101,10 @@ export type PaidRequestResult =
       amountUsdc?: string;
       /** Payee address, set when paid is true. */
       payTo?: string;
+      /** EIP-3009 authorization nonce, set when paid is true. */
+      nonce?: string;
+      /** Decoded PAYMENT-RESPONSE settlement, when the seller returns one. */
+      paymentResponse?: SettleResponse;
     }
   | {
       success: false;
@@ -103,31 +119,17 @@ export type PaidRequestResult =
         | "HTTP"
         | "UNKNOWN";
       status?: number;
+      /**
+       * Payment fields, set on every failure after the authorization was
+       * signed and sent: the seller may already have settled, so the run
+       * must show what was paid even when the request then failed.
+       */
+      paid?: boolean;
+      amountUsdc?: string;
+      payTo?: string;
+      nonce?: string;
+      paymentResponse?: SettleResponse;
     };
-
-const DEFAULT_TIMEOUT_SECONDS = 10;
-const MIN_TIMEOUT_SECONDS = 1;
-const MAX_TIMEOUT_SECONDS = 30;
-
-const VALID_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]);
-
-function resolveTimeoutMs(timeout: unknown): number {
-  if (timeout === undefined || timeout === null || timeout === "") {
-    return DEFAULT_TIMEOUT_SECONDS * 1000;
-  }
-  const requested = typeof timeout === "number" ? timeout : Number(timeout);
-  const seconds = Number.isFinite(requested)
-    ? Math.min(Math.max(MIN_TIMEOUT_SECONDS, requested), MAX_TIMEOUT_SECONDS)
-    : DEFAULT_TIMEOUT_SECONDS;
-  return seconds * 1000;
-}
-
-function resolveMethod(method: unknown): string {
-  if (typeof method === "string" && VALID_METHODS.has(method.trim().toUpperCase())) {
-    return method.trim().toUpperCase();
-  }
-  return "POST";
-}
 
 function parseHeaders(headers: unknown): Record<string, string> {
   if (!headers || typeof headers !== "string" || headers.trim() === "") {
@@ -149,19 +151,27 @@ function parseHeaders(headers: unknown): Record<string, string> {
 }
 
 /** Read a response body as text, bounded so one upstream response cannot
- * take the executor's memory. Mirrors the limit in lib/workflow/output-limits. */
+ * take the executor's memory. Streams with a byte cap via the shared
+ * readBoundedBody; a response without a body stream (test doubles, some
+ * runtimes) falls back to a byte-checked text read. */
 async function readBoundedText(response: Response): Promise<string> {
-  const declared = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > MAX_STORED_OUTPUT_BYTES) {
+  if (!response.body) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > MAX_STORED_OUTPUT_BYTES) {
+      throw new Error("response body exceeds the step output limit");
+    }
+    return text;
+  }
+  const body = await readBoundedBody(
+    response as Response & { body: ReadableStream<Uint8Array> },
+    MAX_STORED_OUTPUT_BYTES
+  );
+  if (!body.ok) {
     throw new Error(
-      `response body of ${declared} bytes exceeds the step output limit`
+      `response body of ${body.bytes} bytes exceeds the step output limit`
     );
   }
-  const text = await response.text();
-  if (text.length > MAX_STORED_OUTPUT_BYTES) {
-    throw new Error("response body exceeds the step output limit");
-  }
-  return text;
+  return body.text;
 }
 
 function parseJsonBody(text: string): unknown {
@@ -173,11 +183,13 @@ function parseJsonBody(text: string): unknown {
 }
 
 /**
- * Refuse to run inside a marketplace-listed workflow. A listed template is
- * author-controlled by someone other than the wallet owner, so letting it
- * sign payments would let a template drain the org wallet through the
- * paid-request exception. Direct executions (no workflow) are the org's own
- * call and are allowed.
+ * Refuse to run inside a marketplace-listed workflow: a listed template's
+ * author is not necessarily the wallet owner, so it must not be able to
+ * sign payments at all. The binding control for the copied-template case
+ * (a duplicate is always private and unlisted, so this guard never sees
+ * it) is the required expectedPayTo: a copied step can only pay the
+ * address its author typed. Direct executions (no workflow) are the org's
+ * own call and are allowed.
  */
 async function assertNotListedWorkflow(
   workflowId: string | undefined
@@ -238,6 +250,14 @@ export async function paidRequestCore(
   if (!url) {
     return { success: false, error: "url is required", code: "VALIDATION" };
   }
+  if (!input.expectedPayTo?.trim()) {
+    return {
+      success: false,
+      error:
+        "expectedPayTo is required: the step only pays a quote naming this exact payee",
+      code: "VALIDATION",
+    };
+  }
 
   const ctx = await resolveOrganizationContext(
     {
@@ -281,7 +301,7 @@ export async function paidRequestCore(
       code: "VALIDATION",
     };
   }
-  const method = resolveMethod(input.method);
+  const method = resolveHttpMethod(input.method);
   const body = input.body && method !== "GET" && method !== "HEAD" ? input.body : undefined;
   const timeoutMs = resolveTimeoutMs(input.timeout);
 
@@ -378,19 +398,31 @@ export async function paidRequestCore(
     };
   }
 
-  // Build the EIP-3009 authorization from the CHECKED quote. The seller's
-  // `extra` and `asset` never enter the signed payload: the domain and
-  // verifying contract come from the rail.
+  // Build and sign the payment from the CHECKED quote. The signer handed
+  // to the exact scheme is backed by the org's Turnkey wallet; the scheme
+  // builds the EIP-3009 authorization from requirements rebuilt out of the
+  // checked quote and the rail, so the seller's `extra` and `asset` never
+  // enter the signed payload.
+  const subOrgId = wallet.turnkeySubOrgId;
   const from = toChecksumAddress(wallet.walletAddress);
-  const { typedData, authorization } = buildAuthorizationTypedData(quote, from);
+  const signer: ClientEvmSigner = {
+    address: from as `0x${string}`,
+    signTypedData: (message) =>
+      signTypedDataWithTurnkey(
+        subOrgId,
+        from,
+        message as EIP712TypedData
+      ).then((signature) => signature as `0x${string}`),
+  };
 
-  let signature: string;
+  let paymentHeader: string;
+  let authorization: PaymentAuthorization;
   try {
-    signature = await signTypedDataWithTurnkey(
-      wallet.turnkeySubOrgId,
-      from,
-      typedData
-    );
+    ({ header: paymentHeader, authorization } = await buildPaymentHeader({
+      quote,
+      resourceUrl: url,
+      signer,
+    }));
   } catch (err) {
     if (err instanceof PolicyBlockedError) {
       return { success: false, error: err.message, code: "POLICY_BLOCKED" };
@@ -398,10 +430,54 @@ export async function paidRequestCore(
     if (err instanceof TurnkeyUpstreamError) {
       return { success: false, error: err.message, code: "UPSTREAM" };
     }
+    logSystemError(
+      ErrorCategory.EXTERNAL_SERVICE,
+      "[paid-request] Unexpected signing failure",
+      err,
+      { plugin_name: "web3", action_name: "paid-request" }
+    );
     return { success: false, error: getErrorMessage(err), code: "UNKNOWN" };
   }
 
-  const paymentHeader = encodePaymentSignatureHeader(signature, authorization);
+  // The authorization is signed. From here on, every exit carries the
+  // payment fields: once the retry below sends the signature, the seller
+  // can settle it, so a failure must never read as "nothing was paid".
+  const payment = {
+    paid: true,
+    amountUsdc: formatUsdc(quote.amountRaw),
+    payTo: quote.payTo,
+    nonce: authorization.nonce,
+  };
+  const decodeSettlement = (response: Response): SettleResponse | undefined => {
+    const header = response.headers.get("PAYMENT-RESPONSE");
+    if (!header) {
+      return undefined;
+    }
+    try {
+      return decodePaymentResponseHeader(header);
+    } catch {
+      return undefined;
+    }
+  };
+  const logPayment = (
+    status: number | undefined,
+    settlement: SettleResponse | undefined
+  ): void => {
+    logInfo(
+      `[paid-request] Paid ${payment.amountUsdc} USDC to ${payment.payTo}`,
+      {
+        plugin_name: "web3",
+        action_name: "paid-request",
+        amount_usdc: payment.amountUsdc,
+        pay_to: payment.payTo,
+        nonce: payment.nonce,
+        ...(status !== undefined ? { status: String(status) } : {}),
+        ...(settlement?.transaction
+          ? { transaction: settlement.transaction }
+          : {}),
+      }
+    );
+  };
 
   let second: Response;
   try {
@@ -414,18 +490,24 @@ export async function paidRequestCore(
       paymentHeader,
     });
   } catch (err) {
+    logPayment(undefined, undefined);
     if (err instanceof SsrfBlockedError) {
-      return { success: false, error: err.message, code: "VALIDATION" };
+      return { success: false, error: err.message, code: "VALIDATION", ...payment };
     }
-    return { success: false, error: getErrorMessage(err), code: "HTTP" };
+    return { success: false, error: getErrorMessage(err), code: "HTTP", ...payment };
   }
 
+  const settlement = decodeSettlement(second);
+
   if (isRedirect(second.status)) {
+    logPayment(second.status, settlement);
     return {
       success: false,
       error: `Paid Request refused redirect (status ${second.status}): redirects are never followed`,
       code: "VALIDATION",
       status: second.status,
+      ...payment,
+      paymentResponse: settlement,
     };
   }
 
@@ -433,24 +515,33 @@ export async function paidRequestCore(
   try {
     data = parseJsonBody(await readBoundedText(second));
   } catch (err) {
-    return { success: false, error: getErrorMessage(err), code: "HTTP" };
+    logPayment(second.status, settlement);
+    return {
+      success: false,
+      error: getErrorMessage(err),
+      code: "HTTP",
+      status: second.status,
+      ...payment,
+      paymentResponse: settlement,
+    };
   }
+  logPayment(second.status, settlement);
   if (!second.ok) {
     return {
       success: false,
       error: `Paid request failed with status ${second.status}`,
       code: "HTTP",
       status: second.status,
+      ...payment,
+      paymentResponse: settlement,
     };
   }
 
-  const amountUsdc = formatUsdc(quote.amountRaw);
   return {
     success: true,
-    paid: true,
+    ...payment,
     status: second.status,
     data,
-    amountUsdc,
-    payTo: quote.payTo,
+    paymentResponse: settlement,
   };
 }
