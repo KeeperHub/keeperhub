@@ -1,7 +1,7 @@
 /**
  * Step output is user data, but some queries read numbers from it.
  * This seeds non-numeric values next to valid ones and checks that every
- * reader returns, with the valid values intact.
+ * gas reader returns, with the valid values intact.
  */
 
 import "dotenv/config";
@@ -59,6 +59,7 @@ const TWELVE_DIGITS = 123_456_789_012;
 const VALID_RUN = `${PREFIX}exec_valid`;
 const BIG_RUN = `${PREFIX}exec_big`;
 const MIXED_RUN = `${PREFIX}exec_mixed`;
+const ALL_BAD_RUN = `${PREFIX}exec_all_bad`;
 const ENCODED_RUN = `${PREFIX}exec_encoded`;
 const ENCODED_VALID_RUN = `${PREFIX}exec_encoded_valid`;
 const TRIGGER_RUN = `${PREFIX}exec_trigger`;
@@ -207,8 +208,9 @@ describe.skipIf(SKIP)("non-numeric step output in run queries", () => {
     await db.insert(workflowExecutions).values([
       run(VALID_RUN),
       run(BIG_RUN),
-      // Finalized by a test below, which resolves its run-total gas.
+      // Finalized by tests below, which resolve their run-total gas.
       run(MIXED_RUN, "running"),
+      run(ALL_BAD_RUN, "running"),
       run(ENCODED_RUN),
       run(ENCODED_VALID_RUN),
       run(TRIGGER_RUN),
@@ -223,6 +225,8 @@ describe.skipIf(SKIP)("non-numeric step output in run queries", () => {
       gasStep(MIXED_RUN, "a", { gasUsed: "31000" }),
       gasStep(MIXED_RUN, "b", { gasUsed: "x", triggerGasUsed: "" }),
       gasStep(MIXED_RUN, "c", { gasUsed: DIGITS_131073 }),
+      gasStep(ALL_BAD_RUN, "a", { gasUsed: "x" }),
+      gasStep(ALL_BAD_RUN, "b", { gasUsed: "1.5" }),
       // A bad gasUsed falls through to the trigger's own fee.
       gasStep(TRIGGER_RUN, "a", { gasUsed: "x", triggerGasUsed: "77000" }),
       ...BAD_VALUES.map((value, i) =>
@@ -333,6 +337,25 @@ describe.skipIf(SKIP)("non-numeric step output in run queries", () => {
     expect(row).toEqual({ status: "success", gas: "31000" });
   });
 
+  it("leaves the run-total gas empty, not 0, when no step has valid gas", async () => {
+    const { logWorkflowCompleteDb } = await import(
+      "@/lib/workflow/executor/logging"
+    );
+    await logWorkflowCompleteDb({
+      executionId: ALL_BAD_RUN,
+      status: "success",
+      startTime: now.getTime(),
+    });
+    const [row] = await db
+      .select({
+        status: workflowExecutions.status,
+        gas: sql<string | null>`${workflowExecutions.gasUsedWei}::text`,
+      })
+      .from(workflowExecutions)
+      .where(eq(workflowExecutions.id, ALL_BAD_RUN));
+    expect(row).toEqual({ status: "success", gas: null });
+  });
+
   it("completes a step whose gasUsed is too long for numeric, leaving its gas column empty", async () => {
     const { logStepCompleteDb } = await import(
       "@/lib/workflow/executor/logging"
@@ -398,7 +421,7 @@ describe.skipIf(SKIP)("non-numeric step output in run queries", () => {
         sql: rows[i]?.wei ?? null,
       };
     });
-    // 1e21 diverges: JS reads "1e+21" (null), jsonb reads its digits; reads COALESCE to the SQL value.
+    // 1e21 diverges: JS reads "1e+21" (null), jsonb reads its digits; reads that COALESCE with logOutputWei count it.
     const diverging = outcomes.filter((o) => o.js !== o.sql);
     expect(diverging).toEqual([
       { value: 1e21, js: null, sql: "1000000000000000000000" },
