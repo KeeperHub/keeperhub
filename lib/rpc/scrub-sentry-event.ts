@@ -36,9 +36,8 @@ type ScrubbableSentryEvent = {
   spans?: { description?: string; data?: Record<string, unknown> }[];
 };
 
-// The Sentry name check, stricter than SENSITIVE_KEYS in scrub-rpc-urls.ts:
-// weak words match as a whole name part (camelCase, "_", "-", ".", spaces,
-// brackets; a plural "s" or digits ignored), strong words anywhere.
+// Sentry name check (stricter than SENSITIVE_KEYS in scrub-rpc-urls.ts): weak
+// words as whole name parts, strong words anywhere; a kept name matches whole.
 const CREDENTIAL_WORDS = new Set([
   "token",
   "key",
@@ -139,7 +138,7 @@ const ERROR_CODE_NAMES = new Set([
   "paniccode",
 ]);
 // Readable only for a scalar value that is not a key (objects go whole). A new
-// label the app sends to Sentry must be listed here to stay readable.
+// Sentry label whose name holds a credential word must be listed to stay readable.
 const KEPT_NAMES = new Set([
   ...ERROR_CODE_NAMES,
   // Web3 fields that hold public data.
@@ -274,7 +273,7 @@ const CONTAINER_WORDS = new Set(["payment", "session", "auth", "code"]);
 const HEX_KEY_RE = /^(?:0x)?[0-9a-fA-F]{64}$/;
 // sk- keys (OpenAI sk-proj-, Anthropic sk-ant-), Stripe client and webhook
 // secrets, and PEM blocks.
-const KEY_MARK_RE = /^sk-[\w-]{16,}|_secret_|^whsec_|-----BEGIN/;
+const KEY_MARK_RE = /^sk-[\w-]{16,}|_secret_|^whsec_|-----BEGIN/i;
 const JWT_RE = /^[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}$/;
 
 // Split a type list at top-level commas.
@@ -500,12 +499,14 @@ function isCredentialName(name: string): boolean {
 
 // A key even under a kept name: 64 hex, a known secret prefix or mark, a JWT.
 function isKeyValue(text: string): boolean {
+  // Trimmed, so a leading space or tab does not get past the anchors.
+  const value = text.trim();
   SECRET_PREFIX_RE.lastIndex = 0;
   return (
-    HEX_KEY_RE.test(text) ||
-    SECRET_PREFIX_RE.test(text) ||
-    JWT_RE.test(text) ||
-    KEY_MARK_RE.test(text)
+    HEX_KEY_RE.test(value) ||
+    SECRET_PREFIX_RE.test(value) ||
+    JWT_RE.test(value) ||
+    KEY_MARK_RE.test(value)
   );
 }
 

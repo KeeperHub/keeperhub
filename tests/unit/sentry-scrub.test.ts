@@ -866,7 +866,7 @@ describe("one name check: a fixed list of readable names", () => {
       sessionId: "kh01hx9ab2cd3ef4gh5ij",
       session_id: "sess_Ab3dE6gH9jK2mN5pQ8sT1v",
       target_session_id: "3f2a6c1e-9b7d-4e2a-8c1f-5d6e7f8a9b0c",
-      key_type: "MySecretPass1",
+      key_type: "API_KEY_CURVE_SECP256K1",
     };
     const event = {
       extra: { ...fields },
@@ -906,6 +906,19 @@ describe("one name check: a fixed list of readable names", () => {
     const headers = { "Idempotency-Key": "sk-ant-api03-abcdefghijklmnop" };
     scrubSentryEvent({ request: { headers } });
     expect(headers["Idempotency-Key"]).toBe("[REDACTED]");
+  });
+
+  it("checks a kept value for a key after trimming it, in any case", () => {
+    const extra = {
+      key_type: " sk-proj-abcdefghijklmnop1234",
+      contractKey: "\tsk-proj-abcdefghijklmnop1234",
+      sessionId: " eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlMTIz",
+      paymentId: "WHSEC_abcdef0123456789",
+    };
+    scrubSentryEvent({ extra });
+    for (const [name, value] of Object.entries(extra)) {
+      expect(value, name).toBe("[REDACTED]");
+    }
   });
 
   it("redacts a quoted Authorization value with a token after the mask", () => {
