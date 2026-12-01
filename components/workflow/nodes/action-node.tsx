@@ -348,6 +348,13 @@ export const ActionNode = memo(({ data, selected, id }: ActionNodeProps) => {
     !isPendingIntegrationCheck;
   // A copy off a Safe the organization does not own waits for a sender.
   const senderMissing = stepNeedsSender(data.config);
+  // One badge for both warnings; its name lists what is missing.
+  let warningLabel: string | undefined;
+  if (senderMissing) {
+    warningLabel = integrationMissing
+      ? "Pick a sender and a connection"
+      : "Pick a sender";
+  }
 
   // Get model for AI nodes
   const getAiModel = (): string | null => {
@@ -397,14 +404,14 @@ export const ActionNode = memo(({ data, selected, id }: ActionNodeProps) => {
         <div
           className="absolute top-2 left-2 rounded-full bg-orange-500/50 p-1"
           data-testid={senderMissing ? "step-needs-sender" : undefined}
-          title={senderMissing ? "Pick a sender" : undefined}
+          title={warningLabel}
         >
-          {senderMissing ? (
+          {senderMissing && !integrationMissing ? (
             <Wallet aria-hidden="true" className="size-3.5 text-white" />
           ) : (
             <AlertTriangle aria-hidden="true" className="size-3.5 text-white" />
           )}
-          {senderMissing && <span className="sr-only">Pick a sender</span>}
+          {warningLabel && <span className="sr-only">{warningLabel}</span>}
         </div>
       )}
 

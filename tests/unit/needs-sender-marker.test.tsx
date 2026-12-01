@@ -1,10 +1,32 @@
 import { ReactFlowProvider } from "@xyflow/react";
+import { createStore, Provider } from "jotai";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { OverlayProvider } from "@/components/overlays/overlay-provider";
 import { Web3ConnectionSelect } from "@/components/workflow/config/web3-connection-select";
 import { ActionNode } from "@/components/workflow/nodes/action-node";
+import { integrationsLoadedAtom } from "@/lib/integrations-store";
 import { SENDER_NOT_CHOSEN } from "@/lib/safe/sender-not-chosen";
+
+// No step that reads a Web3 Connection needs a connection today; this flag
+// makes its plugin need one, so both warnings can meet.
+const registry = vi.hoisted(() => ({ needsConnection: false }));
+vi.mock("@/plugins/registry", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/plugins/registry")>();
+  return {
+    ...actual,
+    getIntegration: (type: Parameters<typeof actual.getIntegration>[0]) => {
+      const plugin = actual.getIntegration(type);
+      return plugin && registry.needsConnection
+        ? { ...plugin, requiresCredentials: true }
+        : plugin;
+    },
+  };
+});
+
+afterEach(() => {
+  registry.needsConnection = false;
+});
 
 function renderStep(
   web3Connection: string,
@@ -23,12 +45,16 @@ function renderStep(
       },
     },
   } as unknown as Parameters<typeof ActionNode>[0];
+  const store = createStore();
+  store.set(integrationsLoadedAtom, true);
   return renderToStaticMarkup(
-    <OverlayProvider>
-      <ReactFlowProvider>
-        <ActionNode {...props} />
-      </ReactFlowProvider>
-    </OverlayProvider>
+    <Provider store={store}>
+      <OverlayProvider>
+        <ReactFlowProvider>
+          <ActionNode {...props} />
+        </ReactFlowProvider>
+      </OverlayProvider>
+    </Provider>
   );
 }
 
@@ -54,6 +80,24 @@ describe("a copied step that needs a sender", () => {
     for (const picked of ["default", "eoa", "safe:own-safe"]) {
       expect(renderStep(picked)).not.toContain("step-needs-sender");
     }
+  });
+
+  it("keeps the missing-connection warning when the connection is missing too", () => {
+    registry.needsConnection = true;
+    const both = renderStep(SENDER_NOT_CHOSEN);
+    expect(both).toContain('data-testid="step-needs-sender"');
+    expect(both).toContain('title="Pick a sender and a connection"');
+    expect(both).toContain(
+      '<span class="sr-only">Pick a sender and a connection</span>'
+    );
+    expect(both).toContain("lucide-triangle-alert");
+    expect(both).not.toContain("lucide-wallet");
+
+    // A picked sender leaves the plain missing-connection warning.
+    const connectionOnly = renderStep("default");
+    expect(connectionOnly).toContain("lucide-triangle-alert");
+    expect(connectionOnly).not.toContain("step-needs-sender");
+    expect(connectionOnly).not.toContain("Pick a sender");
   });
 
   it("is not marked on a step whose action never reads its Web3 Connection", () => {
