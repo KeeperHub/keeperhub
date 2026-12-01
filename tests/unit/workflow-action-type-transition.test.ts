@@ -190,7 +190,7 @@ describe("buildConfigForActionTypeChange", () => {
         actionType: "web3/write-contract",
         web3Connection: SENDER_NOT_CHOSEN,
       });
-      // The save drops it there; the editor keeps it for the way back.
+      // Inert there, and the save keeps it, so the way back still needs a sender.
       expect(away.web3Connection).toBe(SENDER_NOT_CHOSEN);
       expect(
         buildConfigForActionTypeChange("web3/write-contract", away)
