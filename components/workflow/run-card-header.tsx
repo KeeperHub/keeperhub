@@ -109,10 +109,10 @@ export function RunCardHeader({
             title={runLineTitle(runLine)}
           >
             <span className="sr-only">{runLineSpoken(runLine)}</span>
-            {/* "ago" wraps onto a hidden second line rather than cutting "11mo" to "11m…". */}
+            {/* "ago" wraps out of sight, never "11mo"; when still short, the step count truncates. */}
             <span
               aria-hidden="true"
-              className="flex h-4 min-w-0 flex-wrap gap-x-1 overflow-hidden"
+              className="flex h-4 min-w-min flex-wrap gap-x-1 overflow-hidden"
               data-testid="run-time-ago"
             >
               {shortTimeAgo(startedAt).map((part) =>
@@ -132,7 +132,7 @@ export function RunCardHeader({
                 <span aria-hidden="true">·</span>
                 <span
                   aria-hidden="true"
-                  className="shrink-0"
+                  className="min-w-0 truncate"
                   data-testid="run-step-count"
                 >
                   {stepCountLabel(stepCount)}

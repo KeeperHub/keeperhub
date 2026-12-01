@@ -113,11 +113,21 @@ describe("time ago on the info line", () => {
     });
     const ago = tagWith(html, 'data-testid="run-time-ago"');
     expect(ago).toContain("h-4");
+    expect(ago).toContain("min-w-min");
     expect(ago).toContain("flex-wrap");
     expect(ago).toContain("overflow-hidden");
     expect(html).toContain(
       'data-testid="run-time-ago"><span>11mo</span><span>ago</span></span>'
     );
+  });
+
+  it("lets the step count truncate, not the time ago or the duration", () => {
+    const html = render({ stepCount: 120, durationMs: 100 * 60 * 60 * 1000 });
+    expect(tagWith(html, 'data-testid="run-step-count"')).toContain(
+      'class="min-w-0 truncate"'
+    );
+    expect(html).toContain(">100h 00m<");
+    expect(html).toContain(">120 steps<");
   });
 
   it("shows just now alone", () => {

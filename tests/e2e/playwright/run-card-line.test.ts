@@ -14,8 +14,12 @@ const SCROLLBARS =
   "*{scrollbar-width:auto!important;scrollbar-color:auto!important}*::-webkit-scrollbar{width:12px!important}";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// The longest info line: "11mo ago · 59m 59s · 12 steps", enough runs to scroll.
-function longestRuns(workflowId: string): unknown {
+type Line = { durationMs: number; stepCount: number };
+// "11mo ago · 59m 59s · 12 steps" and longer; enough runs to scroll.
+const LONG: Line = { durationMs: 3_599_000, stepCount: 12 };
+const LONGER: Line = { durationMs: 100 * 60 * 60 * 1000, stepCount: 120 };
+
+function longestRuns(workflowId: string, line: Line): unknown {
   const startedAt = new Date(Date.now() - 330 * DAY_MS);
   const executions = Array.from({ length: 30 }, (_, index) => ({
     id: `run-line-${index}`,
@@ -27,17 +31,17 @@ function longestRuns(workflowId: string): unknown {
     errorCategory: null,
     errorCode: null,
     startedAt: startedAt.toISOString(),
-    completedAt: new Date(startedAt.getTime() + 3_599_000).toISOString(),
-    duration: "3599000",
-    totalSteps: 12,
-    completedSteps: 12,
+    completedAt: new Date(startedAt.getTime() + line.durationMs).toISOString(),
+    duration: String(line.durationMs),
+    totalSteps: line.stepCount,
+    completedSteps: line.stepCount,
     currentNodeId: null,
     currentNodeName: null,
     lastSuccessfulNodeId: null,
     lastSuccessfulNodeName: null,
     ranVersion: null,
     refusals: null,
-    stepCount: 12,
+    stepCount: line.stepCount,
   }));
   return { executions, nextCursor: null, total: executions.length };
 }
@@ -48,9 +52,13 @@ async function right(locator: Locator): Promise<number> {
   return (box?.x ?? 0) + (box?.width ?? 0);
 }
 
-async function openRuns(page: Page, workflowId: string): Promise<void> {
+async function openRuns(
+  page: Page,
+  workflowId: string,
+  line: Line
+): Promise<void> {
   await page.route(`**/api/workflows/${workflowId}/executions?*`, (route) =>
-    route.fulfill({ json: longestRuns(workflowId) })
+    route.fulfill({ json: longestRuns(workflowId, line) })
   );
   await page.setViewportSize({ width: 1024, height: 768 });
   const url = process.env.BASE_URL || "http://localhost:3000";
@@ -91,7 +99,7 @@ test.describe("Run card info line", () => {
   test("in a 320px panel at 1024px, with scrollbars, never cuts a unit", async ({
     page,
   }) => {
-    await openRuns(page, workflowId);
+    await openRuns(page, workflowId, LONG);
     const line = page.getByTestId("run-line").first();
     await expect(line).toBeVisible();
 
@@ -127,5 +135,29 @@ test.describe("Run card info line", () => {
         await part.evaluate((el) => el.scrollWidth <= el.clientWidth)
       ).toBe(true);
     }
+  });
+
+  // "100h 00m" and "120 steps": the step count gives way, "11mo" never does.
+  test("with a 100h run of 120 steps, only the step count shortens", async ({
+    page,
+  }) => {
+    await openRuns(page, workflowId, LONGER);
+    const line = page.getByTestId("run-line").first();
+    await expect(line).toBeVisible();
+    const amount = line.getByTestId("run-time-ago").locator("span").first();
+    await expect(amount).toHaveText("11mo");
+    expect(
+      await amount.evaluate((el) => el.scrollWidth <= el.clientWidth)
+    ).toBe(true);
+    const lineRight = await right(line);
+    const duration = line.getByText("100h 00m", { exact: true });
+    await expect(duration).toBeVisible();
+    expect(await right(duration)).toBeLessThanOrEqual(lineRight + 0.5);
+    const steps = line.getByTestId("run-step-count");
+    expect(await right(steps)).toBeLessThanOrEqual(lineRight + 0.5);
+    // Truncated with an ellipsis when it does not fit.
+    expect(
+      await steps.evaluate((el) => getComputedStyle(el).textOverflow)
+    ).toBe("ellipsis");
   });
 });
