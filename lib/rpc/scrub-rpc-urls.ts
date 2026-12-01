@@ -205,7 +205,7 @@ export function scrubRpcUrls(text: string): string {
 /**
  * Error text safe to log, store or return: provider secrets in URLs masked
  * and signed raw transactions removed. That is all it does: no query, JSON
- * or Authorization redaction (that is Sentry-only). Takes any value.
+ * or Authorization redaction here.
  */
 export function scrubErrorText(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);

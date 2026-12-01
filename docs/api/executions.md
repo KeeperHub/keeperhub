@@ -197,7 +197,7 @@ Blocks until the execution reaches a terminal state (`success`, `error`, or `can
 | `completed` | boolean | `true` once the execution reached a terminal state; `false` if the wait timed out while still running |
 | `transactionHashes` | array | Ordered on-chain writes (same shape as the status endpoint) |
 | `output` | object | Workflow output |
-| `error` | string \| null | Error message when `status` is `error`. Private RPC URLs show as `[REDACTED-URL]`, or with `[REDACTED]` in place of the API key in them (`?[REDACTED-QUERY]` for a query string); signed transaction bytes show as `[REDACTED-SIGNED-TX]`. The RPC node's reason (balance, nonce, revert) is kept. In the rare case the check itself fails, the whole message reads `[REDACTED-UNCHECKED-TEXT]` |
+| `error` | string \| null | Error message when `status` is `error`. A URL that may hold a key (an RPC endpoint, a query string, a long opaque path segment) shows as `[REDACTED-URL]`, or with `[REDACTED]` in place of the key (`?[REDACTED-QUERY]` for a query string). Explorer links with a transaction hash or address are kept. Signed transaction bytes show as `[REDACTED-SIGNED-TX]`. The RPC node's reason (balance, nonce, revert) is kept. In the rare case the check itself fails, the whole message reads `[REDACTED-UNCHECKED-TEXT]` |
 | `gasUsedWei` | string \| null | Run-total gas in wei |
 | `completedAt` | timestamp \| null | When the execution finished, null while running |
 

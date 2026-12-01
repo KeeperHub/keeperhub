@@ -178,8 +178,8 @@ function redactThrown(
     }
   }
   // Fields like ethers' `transaction` and `info.payload` (or a thrown plain
-  // object) can hold the signed bytes of a refused send. Never throws. Past
-  // the walk budget, only the message and stack (scrubbed as text) are sure.
+  // object) can hold the signed bytes of a refused send. Never throws. Past the
+  // walk budget or on a frozen field, only the message and stack are sure.
   scrubSignedTransactionsInPlace(thrown);
   return thrown;
 }
