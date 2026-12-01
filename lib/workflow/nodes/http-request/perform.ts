@@ -189,9 +189,7 @@ export function resolveRetryDelayMs(retryDelay: unknown): number {
   });
 }
 
-export type BoundedBody =
-  | { ok: true; text: string }
-  | { ok: false; bytes: number };
+type BoundedBody = { ok: true; text: string } | { ok: false; bytes: number };
 
 const UTF8 = new TextDecoder("utf-8");
 

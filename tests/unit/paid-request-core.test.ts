@@ -69,6 +69,9 @@ vi.mock("@/lib/logging", () => ({
   },
   logInfo: vi.fn(),
   logSystemError: vi.fn(),
+  // lib/workflow/nodes/http-request/perform.ts (imported for real below)
+  // imports this too.
+  logUserError: vi.fn(),
 }));
 
 // Stateful stand-in for the daily-cap store: same reserve-and-release
@@ -104,55 +107,6 @@ vi.mock("@/lib/payments/x402/daily-cap", () => ({
         state.spentRaw > amountRaw ? state.spentRaw - amountRaw : BigInt(0);
     }
   ),
-}));
-
-// Faithful stand-ins for the shared HTTP helpers: same defaults, clamps
-// and streaming byte cap as lib/workflow/nodes/http-request/perform.ts,
-// which has its own tests. The core's use of them is what is under test.
-vi.mock("@/lib/workflow/nodes/http-request/perform", () => ({
-  resolveTimeoutMs: (timeout: unknown): number => {
-    if (timeout === undefined || timeout === null || timeout === "") {
-      return 5000;
-    }
-    const requested = typeof timeout === "number" ? timeout : Number(timeout);
-    const seconds = Number.isFinite(requested)
-      ? Math.min(Math.max(1, requested), 30)
-      : 5;
-    return seconds * 1000;
-  },
-  resolveHttpMethod: (method: unknown): string => {
-    if (typeof method !== "string" || method.trim() === "") {
-      return "POST";
-    }
-    return method.trim().toUpperCase();
-  },
-  readBoundedBody: async (
-    response: Response & { body: ReadableStream<Uint8Array> },
-    maxBytes: number
-  ): Promise<{ ok: true; text: string } | { ok: false; bytes: number }> => {
-    const declared = Number(response.headers.get("content-length"));
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      return { ok: false, bytes: declared };
-    }
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let received = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      received += value.byteLength;
-      if (received > maxBytes) {
-        return { ok: false, bytes: received };
-      }
-      chunks.push(value);
-    }
-    return {
-      ok: true,
-      text: new TextDecoder("utf-8").decode(Buffer.concat(chunks)),
-    };
-  },
 }));
 
 import { signTypedDataWithTurnkey } from "@/lib/agentic-wallet/sign-typed-data";
