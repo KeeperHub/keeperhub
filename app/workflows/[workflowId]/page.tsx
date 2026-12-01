@@ -158,6 +158,16 @@ function checkNodeIntegration(
   return null;
 }
 
+// Helper to check if target is an input element
+function isInputElement(target: HTMLElement): boolean {
+  return target.tagName === "INPUT" || target.tagName === "TEXTAREA";
+}
+
+// Helper to check if we're in Monaco editor
+function isInMonacoEditor(target: HTMLElement): boolean {
+  return target.closest(".monaco-editor") !== null;
+}
+
 const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -467,9 +477,12 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
         event.defaultPrevented ||
         !target ||
         !inPanel ||
-        // Fields and open pickers use Escape themselves; portaled menus are outside.
+        // Fields (Monaco's EditContext focuses a div role=textbox) and open
+        // pickers use Escape themselves; portaled menus are outside.
+        isInputElement(target) ||
+        isInMonacoEditor(target) ||
         target.closest(
-          "input, textarea, [contenteditable='true'], [role='combobox'][aria-expanded='true']"
+          "[contenteditable='true'], [role='textbox'], [role='combobox'][aria-expanded='true']"
         )
       ) {
         return;
@@ -1059,19 +1072,6 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     setHasUnsavedChanges,
   ]);
 
-  // Helper to check if target is an input element
-  const isInputElement = useCallback(
-    (target: HTMLElement) =>
-      target.tagName === "INPUT" || target.tagName === "TEXTAREA",
-    []
-  );
-
-  // Helper to check if we're in Monaco editor
-  const isInMonacoEditor = useCallback(
-    (target: HTMLElement) => target.closest(".monaco-editor") !== null,
-    []
-  );
-
   // Helper to handle save shortcut
   const handleSaveShortcut = useCallback(
     (e: KeyboardEvent) => {
@@ -1104,7 +1104,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
       }
       return false;
     },
-    [setTriggerExecute, isInputElement, isInMonacoEditor, isOwner]
+    [setTriggerExecute, isOwner]
   );
 
   useEffect(() => {
