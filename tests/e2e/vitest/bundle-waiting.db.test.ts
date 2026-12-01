@@ -745,6 +745,30 @@ describe.skipIf(SKIP)("runs that waited for Not before", () => {
     expect(row.billable).toBe(true);
   });
 
+  it("a paused run whose step reports a gasUsed it cannot read stays billed", async () => {
+    const pausedWithGas = async (gasUsed: string) => {
+      const run = await newRun();
+      await logStep(run, "trigger", { triggered: true }, "trigger");
+      await logStep(
+        run,
+        "read-1",
+        { success: true, gasUsed },
+        "web3/read-contract"
+      );
+      await logStep(run, "write-1", {
+        success: true,
+        route: "waiting",
+        included: false,
+        paused: true,
+      });
+      return (await finalize(run)).billable;
+    };
+    // Unknown facts are billed: a non-numeric or decimal gasUsed counts as gas.
+    expect(await pausedWithGas("abc")).toBe(true);
+    expect(await pausedWithGas("1.5")).toBe(true);
+    expect(await pausedWithGas("0")).toBe(false);
+  });
+
   it("only steps that act or cost bill a paused run: reads and logic beside it keep it free", async () => {
     const pausedWith = async (steps: [string, string][]) => {
       const run = await newRun();
