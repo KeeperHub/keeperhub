@@ -68,6 +68,7 @@ import {
 } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { getRpcUrlByChainId } from "@/lib/rpc/rpc-config";
+import { scrubErrorText } from "@/lib/rpc/scrub-rpc-urls";
 
 export const dynamic = "force-dynamic";
 
@@ -564,7 +565,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       .update(feedback)
       .set({
         status: "failed",
-        error: err instanceof Error ? err.message : String(err),
+        error: scrubErrorText(err),
       })
       .where(eq(feedback.id, feedbackId));
     if (err instanceof InsufficientGasError) {
@@ -627,7 +628,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       .update(feedback)
       .set({
         status: "failed",
-        error: err instanceof Error ? err.message : String(err),
+        error: scrubErrorText(err),
       })
       .where(eq(feedback.id, feedbackId));
     logSystemError(

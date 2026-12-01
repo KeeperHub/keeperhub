@@ -201,7 +201,7 @@ Blocks until the execution reaches a terminal state (`success`, `error`, or `can
 | `completed` | boolean | `true` once the execution reached a terminal state; `false` if the wait timed out while still running |
 | `transactionHashes` | array | Ordered on-chain writes (same shape as the status endpoint) |
 | `output` | object | Workflow output |
-| `error` | string \| null | Error message when `status` is `error` |
+| `error` | string \| null | Error message when `status` is `error`. A URL that may hold a key (an RPC endpoint, a query string, a long opaque path segment) shows as `[REDACTED-URL]`, or with `[REDACTED]` in place of the key (`?[REDACTED-QUERY]` for a query string). In an error from a step other than a Web3 step, a block explorer link keeps an EVM address (`0x` + 40 hex) anywhere in its path and a transaction or block hash (`0x` + 64 hex) after `/tx/` or `/block/`; a Web3 step's error replaces every URL, and a link with a query string, a link on an RPC provider's domain and a Solana explorer link (base58 hashes) are replaced whole. Signed transaction bytes show as `[REDACTED-SIGNED-TX]`. The RPC node's reason (balance, nonce, revert) is kept. In the rare case the check itself fails, the whole message reads `[REDACTED-UNCHECKED-TEXT]` |
 | `gasUsedWei` | string \| null | Run-total gas in wei |
 | `completedAt` | timestamp \| null | When the execution finished, null while running |
 
@@ -273,7 +273,7 @@ A step's `input`, `output` or `outputRaw` larger than 1 MiB is returned as `{ "_
 | `status` | enum | `pending`, `running`, `success`, `error`, `cancelled` |
 | `input` | object | Resolved step input (after template expansion). Sensitive fields are redacted |
 | `output` | object | Step return value. Shape depends on `nodeType` — see below |
-| `error` | string \| null | Error message if `status === "error"` |
+| `error` | string \| null | Error message if `status === "error"`, redacted the same way as the execution `error` above |
 | `duration` | string | Milliseconds the step ran for, as a numeric string |
 | `startedAt` | timestamp | When the step started |
 | `completedAt` | timestamp | When the step finished (null while running) |
