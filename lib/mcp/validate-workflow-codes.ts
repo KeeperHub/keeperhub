@@ -29,6 +29,8 @@ export const VALIDATION_ERROR_CODES = {
   TRIGGER_ABI_EVENT_MISSING_INPUTS: "trigger-abi-event-missing-inputs",
   TRIGGER_EVENT_NOT_IN_ABI: "trigger-event-not-in-abi",
   TRIGGER_EVENT_NAME_AMBIGUOUS: "trigger-event-name-ambiguous",
+  // A copied step whose Safe isn't in the organization's wallets has no sender yet.
+  SENDER_NOT_CHOSEN: "sender-not-chosen",
 } as const;
 
 export const VALIDATION_WARNING_CODES = {
@@ -44,6 +46,9 @@ export const VALIDATION_WARNING_CODES = {
   // Configure-time hint: a signer-routed node sets `integrationId`, which the
   // runtime does not read. Sender routing comes from `web3Connection`.
   SIGNER_ROUTING_KEY_IGNORED: "signer-routing-key-ignored",
+  // A trigger's executionPriority is unknown, or low-latency on a trigger
+  // type it does not apply to; the run starts the standard way.
+  EXECUTION_PRIORITY_IGNORED: "execution-priority-ignored",
 } as const;
 
 export type ValidationErrorCode =

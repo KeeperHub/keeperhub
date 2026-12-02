@@ -13,11 +13,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { ViewOnlyTooltip } from "@/components/organization/view-only-tooltip";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, type SavedWorkflow } from "@/lib/api-client";
-import { authClient, useSession } from "@/lib/auth-client";
+import { signInAnonymously, useSession } from "@/lib/auth-client";
 import { getChainName, getExplorerUrl } from "@/lib/chain-utils";
+import { toastStepsNeedingSender } from "@/lib/client/needs-sender-toast";
+import { useOrgAccess } from "@/lib/hooks/use-org-access";
 import {
   buildEventAbiFragment,
   type ProtocolAction,
@@ -44,6 +47,9 @@ const ROW_CLASS =
   "flex flex-col gap-3 py-4 transition-colors hover:bg-muted/50 sm:flex-row sm:items-center sm:justify-between sm:gap-0 sm:px-4";
 
 const ROW_BUTTON_CLASS = "w-full shrink-0 max-sm:h-11 sm:ml-4 sm:w-auto";
+// A viewer's disabled button sits in a tooltip span, which takes the row placement.
+const ROW_TOOLTIP_CLASS = "w-full shrink-0 sm:ml-4 sm:w-auto";
+const ROW_BUTTON_IN_TOOLTIP_CLASS = "w-full max-sm:h-11";
 
 function ActionTypeBadge({
   type,
@@ -70,11 +76,14 @@ export function ActionRow({
   isLast,
   isCreating,
   onUse,
+  viewOnly = false,
 }: {
   action: ProtocolAction;
   isLast: boolean;
   isCreating: boolean;
   onUse: () => void;
+  // True for viewers, who cannot create workflows.
+  viewOnly?: boolean;
 }): React.ReactElement {
   // Payer inputs render no field anywhere, so the line counts the ones a
   // workflow actually fills.
@@ -116,15 +125,17 @@ export function ActionRow({
             </p>
           )}
       </div>
-      <Button
-        className={ROW_BUTTON_CLASS}
-        disabled={isCreating}
-        onClick={onUse}
-        size="sm"
-        variant="outline"
-      >
-        {isCreating ? "Creating..." : "Use in Workflow"}
-      </Button>
+      <ViewOnlyTooltip className={ROW_TOOLTIP_CLASS} isViewer={viewOnly}>
+        <Button
+          className={viewOnly ? ROW_BUTTON_IN_TOOLTIP_CLASS : ROW_BUTTON_CLASS}
+          disabled={viewOnly || isCreating}
+          onClick={onUse}
+          size="sm"
+          variant="outline"
+        >
+          {isCreating ? "Creating..." : "Use in Workflow"}
+        </Button>
+      </ViewOnlyTooltip>
     </div>
   );
 }
@@ -134,11 +145,13 @@ function EventRow({
   isLast,
   isCreating,
   onListen,
+  viewOnly,
 }: {
   event: ProtocolEvent;
   isLast: boolean;
   isCreating: boolean;
   onListen: () => void;
+  viewOnly: boolean;
 }): React.ReactElement {
   return (
     <div
@@ -164,16 +177,18 @@ function EventRow({
           )
         </p>
       </div>
-      <Button
-        className={ROW_BUTTON_CLASS}
-        disabled={isCreating}
-        onClick={onListen}
-        size="sm"
-        variant="outline"
-      >
-        <Headphones className="mr-1.5 size-3.5" />
-        {isCreating ? "Creating..." : "Listen to Event"}
-      </Button>
+      <ViewOnlyTooltip className={ROW_TOOLTIP_CLASS} isViewer={viewOnly}>
+        <Button
+          className={viewOnly ? ROW_BUTTON_IN_TOOLTIP_CLASS : ROW_BUTTON_CLASS}
+          disabled={viewOnly || isCreating}
+          onClick={onListen}
+          size="sm"
+          variant="outline"
+        >
+          <Headphones className="mr-1.5 size-3.5" />
+          {isCreating ? "Creating..." : "Listen to Event"}
+        </Button>
+      </ViewOnlyTooltip>
     </div>
   );
 }
@@ -199,6 +214,8 @@ export function ProtocolDetail({
 }: ProtocolDetailProps): React.ReactElement {
   const router = useRouter();
   const { data: session } = useSession();
+  // Signed-out visitors have no role yet may still build, so gate on viewer only.
+  const { isViewer } = useOrgAccess();
   const [creatingActionSlug, setCreatingActionSlug] = useState<string | null>(
     null
   );
@@ -237,13 +254,14 @@ export function ProtocolDetail({
 
     try {
       if (!session?.user) {
-        await authClient.signIn.anonymous();
+        await signInAnonymously();
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
 
       const duplicated = await api.workflow.duplicate(workflowId);
       refetchSidebar({ workflowCreated: true });
       toast.success("Workflow duplicated successfully");
+      toastStepsNeedingSender(duplicated);
       router.push(`/workflows/${duplicated.id}`);
     } catch (error) {
       toast.error(
@@ -266,7 +284,7 @@ export function ProtocolDetail({
 
     try {
       if (!session) {
-        await authClient.signIn.anonymous();
+        await signInAnonymously();
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
 
@@ -343,7 +361,7 @@ export function ProtocolDetail({
 
     try {
       if (!session) {
-        await authClient.signIn.anonymous();
+        await signInAnonymously();
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
 
@@ -488,6 +506,7 @@ export function ProtocolDetail({
                 isLast={index === protocol.actions.length - 1}
                 key={action.slug}
                 onUse={() => handleUseInWorkflow(protocol, action)}
+                viewOnly={isViewer}
               />
             ))}
           </div>
@@ -503,6 +522,7 @@ export function ProtocolDetail({
                   isLast={index === (protocol.events?.length ?? 0) - 1}
                   key={event.slug}
                   onListen={() => handleListenToEvent(protocol, event)}
+                  viewOnly={isViewer}
                 />
               ))}
             </div>

@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@/lib/features/route-guard", () => ({
+  enforceWorkflowFeatures: vi.fn().mockResolvedValue({ blocked: false }),
+}));
+
 vi.mock("server-only", () => ({}));
 vi.mock("@/protocols", () => ({}));
 
@@ -281,6 +285,25 @@ beforeAll(async () => {
 }, 120_000);
 
 describe("execute protocol idempotency disposition", () => {
+  it("finalizes a thrown write as failed without signed tx or provider key", async () => {
+    const signed = `0xf85f800182520894${"11".repeat(20)}80801ba0${"22".repeat(32)}a0${"33".repeat(32)}`;
+    const key = "FAKE_TEST_KEY_DO_NOT_USE_AAAAAAAAAAAAAAAAAAAA";
+    writeContractCoreMock.mockRejectedValue(
+      new Error(
+        `refused (transaction="${signed}") at https://lb.drpc.live/ethereum/${key}`
+      )
+    );
+
+    const response = await postSwap();
+    const body = (await response.json()) as { error: string };
+
+    expect(response.status).toBe(500);
+    expect(lastDisposition()).toBe("failed");
+    expect(body.error).toContain("[REDACTED-SIGNED-TX]");
+    expect(body.error).not.toContain(signed.slice(2));
+    expect(body.error).not.toContain(key);
+  });
+
   it("releases the lock when the plan limit blocks (pre-broadcast)", async () => {
     enforceExecutionLimitMock.mockResolvedValue({
       blocked: true,

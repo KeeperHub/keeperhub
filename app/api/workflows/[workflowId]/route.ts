@@ -37,7 +37,14 @@ import {
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
 import { recordWorkflowSnapshot } from "@/lib/workflow/history";
-import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
+import {
+  isWorkflowRetired,
+  orgDeactivatedColumn,
+} from "@/lib/workflow/executable";
+import {
+  sanitizeNodesKeepingWeb3Connection,
+  sanitizeWorkflowData,
+} from "@/lib/workflow/editor/sanitize-nodes";
 import {
   executionLogNotDeleted,
   executionLogSoftDeleteValues,
@@ -45,12 +52,19 @@ import {
 } from "@/lib/workflow/soft-delete";
 import { isReservedSlug } from "@/lib/workflow/reserved-slugs";
 import {
+  validateEoaExposureLock,
+  validateEoaWorkflowLock,
+} from "@/lib/workflow/validation/eoa-workflow-lock";
+import {
   formatActionConfigValidationResponse,
   hasDraftActionNodes,
+  unkeptSenderMarkIds,
   validateWorkflowActionConfigs,
   type WorkflowNodeForValidation,
 } from "@/lib/workflow/validation/action-config";
+import { stepIdsMarkedInHistory } from "@/lib/workflow/sender-mark-history";
 import { findInvalidTemplateTokens } from "@/lib/workflow/validation/template-syntax";
+import { viewerReadOnlyResponse } from "@/lib/security/viewer-policy";
 async function fetchWorkflowPublicTags(
   workflowId: string
 ): Promise<Array<{ id: string; name: string; slug: string }>> {
@@ -78,14 +92,18 @@ function sanitizeNodesForPublicView(
       sanitizedNode.data !== null
     ) {
       const data = { ...(sanitizedNode.data as Record<string, unknown>) };
-      // Remove integrationId from config to not expose which integrations are used
+      // Remove integrationId and the picked sender from config to not expose
+      // which integrations or wallets are used
       if (
         data.config &&
         typeof data.config === "object" &&
         data.config !== null
       ) {
-        const { integrationId: _, ...configWithoutIntegration } =
-          data.config as Record<string, unknown>;
+        const {
+          integrationId: _,
+          web3Connection: _sender,
+          ...configWithoutIntegration
+        } = data.config as Record<string, unknown>;
         data.config = configWithoutIntegration;
       }
       sanitizedNode.data = data;
@@ -108,16 +126,18 @@ export async function GET(
     const { userId, organizationId } = authContext;
 
     // First, try to find the workflow
-    const workflow = await db.query.workflows.findFirst({
+    const row = await db.query.workflows.findFirst({
       where: eq(workflows.id, workflowId),
+      extras: { orgDeactivated: orgDeactivatedColumn() },
     });
 
-    if (!workflow) {
+    if (!row) {
       return NextResponse.json(
         { error: "Workflow not found" },
         { status: 404 }
       );
     }
+    const { orgDeactivated, ...workflow } = row;
 
     const access = await getWorkflowAccess(workflow, {
       userId,
@@ -147,6 +167,15 @@ export async function GET(
     }
 
     const hasFullAccess = access.hasFullAccess;
+
+    // A deactivated workflow, or one whose org was deactivated, is gone for
+    // everyone outside the org, the same as a soft-deleted one.
+    if (!hasFullAccess && isWorkflowRetired({ ...workflow, orgDeactivated })) {
+      return NextResponse.json(
+        { error: "Workflow not found" },
+        { status: 404 }
+      );
+    }
 
     // ?version=N returns a historical snapshot instead of the live row. It is
     // the edit history of a workflow the caller already has full access to, so
@@ -187,7 +216,8 @@ export async function GET(
         versionCreatedAt: historyRow.createdAt.toISOString(),
         createdAt: workflow.createdAt.toISOString(),
         updatedAt: workflow.updatedAt.toISOString(),
-        isOwner: hasFullAccess,
+        isOwner: access.canEdit,
+        canRead: hasFullAccess,
       });
     }
 
@@ -205,10 +235,11 @@ export async function GET(
       createdAt: workflow.createdAt.toISOString(),
       updatedAt: workflow.updatedAt.toISOString(),
       // Note: `isOwner` controls edit permissions in the frontend.
-      // We use `hasFullAccess` here so that all org members can edit,
-      // not just the original creator. This is a bit of a misnomer but
+      // We use `canEdit` here so that all org members except viewers can
+      // edit, not just the original creator. This is a bit of a misnomer but
       // avoids refactoring the frontend atom naming (isWorkflowOwnerAtom).
-      isOwner: hasFullAccess,
+      isOwner: access.canEdit,
+      canRead: hasFullAccess,
     };
 
     // INFRA-05: Sanitize description for non-owner reads of listed workflows
@@ -296,13 +327,14 @@ async function validateWorkflowAccess(
 ): Promise<{
   workflow: typeof workflows.$inferSelect | null;
   hasAccess: boolean;
+  canEdit: boolean;
 }> {
   const existingWorkflow = await db.query.workflows.findFirst({
     where: eq(workflows.id, workflowId),
   });
 
   if (!existingWorkflow) {
-    return { workflow: null, hasAccess: false };
+    return { workflow: null, hasAccess: false, canEdit: false };
   }
 
   const access = await getWorkflowAccess(existingWorkflow, {
@@ -316,13 +348,15 @@ async function validateWorkflowAccess(
   return {
     workflow: existingWorkflow,
     hasAccess: access.hasFullAccess && !access.isDeleted,
+    canEdit: access.canEdit,
   };
 }
 
 async function handlePostUpdateSideEffects(
   workflowId: string,
   body: Record<string, unknown>,
-  persistedNodes: unknown
+  persistedNodes: unknown,
+  wasEnabled: boolean
 ): Promise<void> {
   // Tags are Hub-discovery only; clear them on any demote off of "public",
   // including demote-to-unlisted (link-only) and demote-to-private.
@@ -351,7 +385,9 @@ async function handlePostUpdateSideEffects(
     await syncPersistedWorkflowSchedule(
       workflowId,
       persistedNodes as Parameters<typeof syncPersistedWorkflowSchedule>[1],
-      "/api/workflows/[workflowId]"
+      "/api/workflows/[workflowId]",
+      // Turned back on: missed runs count from now, not from while it was off.
+      { restart: body.enabled === true && !wasEnabled }
     );
   }
 }
@@ -376,19 +412,25 @@ export async function PATCH(
     }
 
     const { userId, organizationId } = authContext;
-    const { workflow: existingWorkflow, hasAccess } =
-      await validateWorkflowAccess(
-        workflowId,
-        userId,
-        organizationId,
-        authContext.authMethod
-      );
+    const {
+      workflow: existingWorkflow,
+      hasAccess,
+      canEdit,
+    } = await validateWorkflowAccess(
+      workflowId,
+      userId,
+      organizationId,
+      authContext.authMethod
+    );
 
     if (!(existingWorkflow && hasAccess)) {
       return NextResponse.json(
         { error: "Workflow not found" },
         { status: 404 }
       );
+    }
+    if (!canEdit) {
+      return viewerReadOnlyResponse();
     }
 
     const body = await request.json();
@@ -605,12 +647,63 @@ export async function PATCH(
         return featureGuard.response;
       }
 
+      // Stray toggle values already stored are let through (keptStrayMatcher),
+      // compared in the same sanitized shape as the incoming nodes. A Web3
+      // Connection is compared before the sanitizer drops an ignored one.
+      const storedNodes = existingWorkflow.nodes ?? [];
+      const savedNodes = sanitizeWorkflowData(storedNodes, []).nodes;
+      // A needs-sender mark the stored step lost (a restore, an undo) stays
+      // when a saved version of this workflow held it on that step.
+      const unkeptMarks = unkeptSenderMarkIds(updateData.nodes, savedNodes);
       const actionConfigValidation = validateWorkflowActionConfigs(
-        updateData.nodes
+        updateData.nodes,
+        {
+          savedNodes,
+          senderMarksInHistory:
+            unkeptMarks.length > 0
+              ? await stepIdsMarkedInHistory(workflowId, unkeptMarks)
+              : undefined,
+          web3Connections: {
+            incomingNodes: sanitizeNodesKeepingWeb3Connection(body.nodes),
+            storedNodes: sanitizeNodesKeepingWeb3Connection(storedNodes),
+            editorSession: authContext.authMethod === "session",
+          },
+        }
       );
       if (!actionConfigValidation.valid) {
         return NextResponse.json(
           formatActionConfigValidationResponse(actionConfigValidation),
+          { status: 422 }
+        );
+      }
+    }
+
+    // While a step sends from the EOA, an API key or OAuth caller may only
+    // send the workflow back, remove that pin, or reduce its exposure.
+    if (authContext.authMethod !== "session") {
+      const storedNodes = existingWorkflow.nodes ?? [];
+      const storedEdges = existingWorkflow.edges ?? [];
+      const graphLock =
+        body.nodes !== undefined || body.edges !== undefined
+          ? validateEoaWorkflowLock({
+              // A non-array (null included) never equals the stored graph.
+              incomingNodes:
+                body.nodes === undefined ? storedNodes : body.nodes,
+              incomingEdges:
+                body.edges === undefined ? storedEdges : body.edges,
+              storedNodes,
+              storedEdges,
+            })
+          : { valid: true, issues: [] };
+      const eoaLock = graphLock.valid
+        ? validateEoaExposureLock(
+            { ...existingWorkflow, nodes: storedNodes },
+            body
+          )
+        : graphLock;
+      if (!eoaLock.valid) {
+        return NextResponse.json(
+          formatActionConfigValidationResponse(eoaLock),
           { status: 422 }
         );
       }
@@ -880,11 +973,24 @@ export async function PATCH(
 
     let updatedWorkflow: typeof workflows.$inferSelect;
     try {
-      const [result] = await db
-        .update(workflows)
-        .set(updateData)
-        .where(eq(workflows.id, workflowId))
-        .returning();
+      const writeWorkflow = (exec: Pick<typeof db, "update">) =>
+        exec
+          .update(workflows)
+          .set(updateData)
+          .where(eq(workflows.id, workflowId))
+          .returning();
+      // Turned back on: missed runs count from now, even if the schedule sync below fails.
+      const [result] =
+        body.enabled === true && !existingWorkflow.enabled
+          ? await db.transaction(async (tx) => {
+              const rows = await writeWorkflow(tx);
+              await tx
+                .update(workflowSchedules)
+                .set({ updatedAt: new Date() })
+                .where(eq(workflowSchedules.workflowId, workflowId));
+              return rows;
+            })
+          : await writeWorkflow(db);
       if (!result) {
         return NextResponse.json({ error: "Workflow not found" }, { status: 404 });
       }
@@ -900,7 +1006,12 @@ export async function PATCH(
       throw dbError;
     }
 
-    await handlePostUpdateSideEffects(workflowId, body, updatedWorkflow.nodes);
+    await handlePostUpdateSideEffects(
+      workflowId,
+      body,
+      updatedWorkflow.nodes,
+      existingWorkflow.enabled
+    );
 
     // Resolve project/tag names so a move/tagging shows "Project: A -> B" in
     // the activity feed rather than opaque ids.
@@ -1028,7 +1139,7 @@ export async function DELETE(
 
     const { userId, organizationId } = authContext;
 
-    const { hasAccess } = await validateWorkflowAccess(
+    const { hasAccess, canEdit } = await validateWorkflowAccess(
       workflowId,
       userId,
       organizationId,
@@ -1040,6 +1151,9 @@ export async function DELETE(
         { error: "Workflow not found" },
         { status: 404 }
       );
+    }
+    if (!canEdit) {
+      return viewerReadOnlyResponse();
     }
 
     // Check for existing executions before deleting

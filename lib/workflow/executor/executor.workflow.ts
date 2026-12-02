@@ -32,6 +32,7 @@ import {
   type StepImporter,
 } from "@/lib/step-registry";
 import { deserializeTriggerInput, getErrorMessageAsync } from "@/lib/utils";
+import { hasOwnField, readOwnField } from "@/lib/utils/read-own-field";
 import {
   collectReachable,
   isBackEdge,
@@ -68,6 +69,12 @@ import {
 } from "@/lib/workflow/executor/get-completed-step-output";
 import { awaitCompletedStepOutputStep } from "@/lib/workflow/executor/get-completed-step-output.step";
 import {
+  resolveIterationSpuriousRecovery,
+  SPURIOUS_RECOVERY_INFLIGHT_TIMEOUT_MS,
+  SPURIOUS_RECOVERY_POLL_INTERVAL_MS,
+  SPURIOUS_RECOVERY_POLL_TIMEOUT_MS,
+} from "@/lib/workflow/executor/iteration-spurious-recovery";
+import {
   createLoopBackTracker,
   findUnsupportedBackEdges,
   resetLoopBodyState,
@@ -94,10 +101,16 @@ import {
   TemplateResolutionError,
   type TemplateResolutionTracker,
 } from "@/lib/workflow/executor/template-resolution";
+import { triggerBlockOf } from "@/lib/workflow/executor/trigger-block";
+import { readActionType } from "@/lib/workflow/node-config-read";
 import {
   isMissingReference,
   makeMissingReference,
 } from "@/lib/workflow/nodes/condition/missing-reference";
+import {
+  MAX_RUN_REGEX_WORK,
+  RegexBudget,
+} from "@/lib/workflow/nodes/condition/regex-match";
 import { resolveConditionExpression } from "@/lib/workflow/nodes/condition/resolver";
 import { safeEvaluateCondition } from "@/lib/workflow/nodes/condition/safe-eval";
 import {
@@ -105,6 +118,7 @@ import {
   collectSkippedTargets,
 } from "@/lib/workflow/nodes/condition/skipped-branch";
 import {
+  prepareRunRegex,
   preValidateConditionExpression,
   validateConditionExpression,
 } from "@/lib/workflow/nodes/condition/validator";
@@ -120,6 +134,7 @@ import {
   findTemplateTokens,
   parseStoredRef,
   replaceTemplateTokens,
+  sanitizeNodeId,
   splitTemplateRef,
   type TemplateToken,
 } from "@/lib/workflow/template-ref";
@@ -256,21 +271,6 @@ function formatConditionValueForDisplay(value: unknown): unknown {
 }
 
 /**
- * Spurious-max-retries recovery poll window. When the framework re-fires a
- * step after a lost completion event and throws before the step's success row
- * is committed, the real success lands ~0.3-0.5s later. The catch handler
- * polls the step authority for up to this window before falling back to
- * nullifying the node.
- *
- * A duplicate delivery of a step whose first attempt is still executing throws
- * the same error; that success lands when the attempt finishes. While the node
- * still has a 'running' row the poll extends up to the in-flight window.
- */
-const SPURIOUS_RECOVERY_POLL_TIMEOUT_MS = 3000;
-const SPURIOUS_RECOVERY_POLL_INTERVAL_MS = 250;
-const SPURIOUS_RECOVERY_INFLIGHT_TIMEOUT_MS = 60_000;
-
-/**
  * KEEP-398: SDK error shapes that indicate a spurious step-completion failure.
  *
  * Defined in runner-error-patterns.ts and re-exported here so the existing
@@ -287,6 +287,8 @@ export type WorkflowExecutionInput = {
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
   triggerInput?: Record<string, unknown>;
+  // Set by the executor for runs the block scheduler started; never from input.
+  fromBlockScheduler?: boolean;
   executionId?: string;
   workflowId?: string; // Used by steps to fetch credentials
   organizationId?: string;
@@ -322,10 +324,10 @@ function describeMissingFieldPath(data: unknown, fieldPath: string): string {
     if (arrayMatch) {
       const [, key, indexStr] = arrayMatch;
       const index = Number.parseInt(indexStr, 10);
-      if (!(key in container)) {
+      if (!hasOwnField(container, key)) {
         return `"${fieldPath}": "${key}" does not exist on the data. Available fields: ${Object.keys(container).join(", ") || "(none)"}.`;
       }
-      const arr = container[key];
+      const arr = readOwnField(container, key);
       if (!Array.isArray(arr)) {
         return `"${fieldPath}": "${key}" is not an array. Cannot access [${index}].`;
       }
@@ -336,10 +338,10 @@ function describeMissingFieldPath(data: unknown, fieldPath: string): string {
       continue;
     }
 
-    if (!(segment in container)) {
+    if (!hasOwnField(container, segment)) {
       return `"${fieldPath}": "${segment}" does not exist on the data. Available fields: ${Object.keys(container).join(", ") || "(none)"}.`;
     }
-    current = container[segment];
+    current = readOwnField(container, segment);
   }
 
   return `"${fieldPath}" could not be resolved.`;
@@ -359,7 +361,7 @@ function replaceTemplateVariable(
   executionResults?: Record<string, ExecutionResult>,
   unresolvedFields?: string[]
 ): string {
-  const sanitizedNodeId = nodeId.replace(/[^a-zA-Z0-9]/g, "_");
+  const sanitizedNodeId = sanitizeNodeId(nodeId);
   const output = outputs[sanitizedNodeId];
 
   // KEEP-1284: Throw error when referenced node output doesn't exist
@@ -487,7 +489,8 @@ export function evaluateConditionExpression(
   conditionExpression: unknown,
   outputs: NodeOutputs,
   nodeMap?: ReadonlyMap<string, unknown>,
-  executionResults?: Record<string, ExecutionResult>
+  executionResults?: Record<string, ExecutionResult>,
+  regexRunBudget?: RegexBudget
 ): ConditionEvalResult {
   console.log("[Condition] Original expression:", conditionExpression);
 
@@ -584,11 +587,22 @@ export function evaluateConditionExpression(
       }
 
       // BigInt-safe conversion for large Web3 values (e.g. token balances in wei)
+      let regexTextContext: Record<string, unknown> | undefined;
       if (needsBigIntMode(transformedExpression, evalContext)) {
         const converted = applyBigIntConversion(
           transformedExpression,
           evalContext
         );
+        // matchesRegex sees what it would outside this mode: values as
+        // resolved ("01234", not 1234n) and typed integers as numbers.
+        if (converted.expression.includes("matchesRegex")) {
+          regexTextContext = { ...evalContext };
+          for (const [name, value] of Object.entries(converted.evalContext)) {
+            if (!Object.hasOwn(evalContext, name)) {
+              regexTextContext[name] = Number(value);
+            }
+          }
+        }
         transformedExpression = converted.expression;
         evalContext = converted.evalContext;
       }
@@ -596,7 +610,12 @@ export function evaluateConditionExpression(
       // Safe AST interpreter (no new Function / no host access) for A-01.
       // Only reads the resolved __v/__b values and applies allowlisted
       // operators and methods.
-      const result = safeEvaluateCondition(transformedExpression, evalContext);
+      const result = safeEvaluateCondition(
+        transformedExpression,
+        evalContext,
+        regexRunBudget,
+        regexTextContext
+      );
       if (unresolvedFields.length > 0) {
         logWarn("[Condition] Reference(s) resolved to undefined", {
           unresolved: unresolvedFields.join(" | "),
@@ -687,7 +706,7 @@ export async function preloadStepFunctions(
     if (node.data.type !== "action") {
       continue;
     }
-    const actionType = node.data.config?.actionType as string | undefined;
+    const actionType = readActionType(node.data.config);
     if (actionType) {
       actionTypes.add(actionType);
     }
@@ -732,6 +751,7 @@ async function executeActionStep(input: {
   stepFunctions: StepFunctionTable;
   nodeMap?: ReadonlyMap<string, unknown>;
   executionResults?: Record<string, ExecutionResult>;
+  regexRunBudget?: RegexBudget;
 }) {
   const { actionType, config, outputs, context, stepFunctions } = input;
 
@@ -771,7 +791,8 @@ async function executeActionStep(input: {
         originalExpression,
         outputs,
         input.nodeMap,
-        input.executionResults
+        input.executionResults,
+        input.regexRunBudget
       );
       evaluatedCondition = result.result;
       resolvedValues = result.resolvedValues;
@@ -820,14 +841,13 @@ function resolveConfigFieldPath(data: unknown, fieldPath: string): unknown {
     const arrayMatch = trimmed.match(ARRAY_ACCESS_PATTERN);
     if (arrayMatch) {
       const [, key, indexStr] = arrayMatch;
-      const obj = current as Record<string, unknown>;
-      const arr = obj?.[key];
+      const arr = readOwnField(current, key);
       if (!Array.isArray(arr)) {
         return;
       }
       current = arr[Number.parseInt(indexStr, 10)];
     } else {
-      current = (current as Record<string, unknown>)?.[trimmed];
+      current = readOwnField(current, trimmed);
     }
     if (current === undefined || current === null) {
       return;
@@ -925,7 +945,7 @@ function replaceConfigTemplate(
   path?: string
 ): string {
   const trimmedNodeId = nodeId.trim();
-  const sanitizedNodeId = trimmedNodeId.replace(/[^a-zA-Z0-9]/g, "_");
+  const sanitizedNodeId = sanitizeNodeId(trimmedNodeId);
   const output = outputs[sanitizedNodeId] ?? outputs[trimmedNodeId];
   const fieldPath = rest.includes(".")
     ? rest.substring(rest.indexOf(".") + 1).trim()
@@ -1365,7 +1385,7 @@ function resolveStoredCodeRef(
   line: number
 ): string {
   const trimmedNodeId = nodeId.trim();
-  const sanitizedNodeId = trimmedNodeId.replace(/[^a-zA-Z0-9]/g, "_");
+  const sanitizedNodeId = sanitizeNodeId(trimmedNodeId);
   const output = outputs[sanitizedNodeId] ?? outputs[trimmedNodeId];
   if (!output) {
     recordUnresolved(tracker, {
@@ -1690,10 +1710,10 @@ function resolveStrictPath(
         return { found: false, reason: "no-path" };
       }
       const obj = current as Record<string, unknown>;
-      if (!(key in obj)) {
+      if (!hasOwnField(obj, key)) {
         return { found: false, reason: "no-path" };
       }
-      const arr = obj[key];
+      const arr = readOwnField(obj, key);
       if (!Array.isArray(arr)) {
         return { found: false, reason: "no-path" };
       }
@@ -1712,10 +1732,10 @@ function resolveStrictPath(
       return { found: false, reason: "no-path" };
     }
     const obj = current as Record<string, unknown>;
-    if (!(trimmed in obj)) {
+    if (!hasOwnField(obj, trimmed)) {
       return { found: false, reason: "no-path" };
     }
-    current = obj[trimmed];
+    current = readOwnField(obj, trimmed);
   }
   return { found: true, value: current };
 }
@@ -1754,7 +1774,7 @@ export function resolveTemplateToRawValueChecked(
   outputs: NodeOutputs
 ): RawValueResolution {
   const trimmedNodeId = nodeId.trim();
-  const sanitizedNodeId = trimmedNodeId.replace(/[^a-zA-Z0-9]/g, "_");
+  const sanitizedNodeId = sanitizeNodeId(trimmedNodeId);
   const output = outputs[sanitizedNodeId] ?? outputs[trimmedNodeId];
   const fieldPath = rest.includes(".")
     ? rest.substring(rest.indexOf(".") + 1).trim()
@@ -2406,10 +2426,7 @@ export function markCollectSkippedOnForEachFailure(params: {
     count: params.iterationResults.length,
     skipped: true as const,
   };
-  const sanitizedCollectId = params.aggregateCollectNodeId.replace(
-    /[^a-zA-Z0-9]/g,
-    "_"
-  );
+  const sanitizedCollectId = sanitizeNodeId(params.aggregateCollectNodeId);
   params.currentVisited.add(params.aggregateCollectNodeId);
   params.attemptedNodes.add(params.aggregateCollectNodeId);
   params.currentResults[params.aggregateCollectNodeId] = {
@@ -2428,7 +2445,7 @@ export function markCollectSkippedOnForEachFailure(params: {
     params.collectNodeId !== params.doneCollectNodeId
   ) {
     const legacyCollectNodeId = params.collectNodeId;
-    const sanitizedLegacyId = legacyCollectNodeId.replace(/[^a-zA-Z0-9]/g, "_");
+    const sanitizedLegacyId = sanitizeNodeId(legacyCollectNodeId);
     params.currentVisited.add(legacyCollectNodeId);
     params.attemptedNodes.add(legacyCollectNodeId);
     params.currentResults[legacyCollectNodeId] = {
@@ -2561,7 +2578,7 @@ export function resolveArraySource(
   const raw = resolveTemplateToRawValue(nodeId, rest, outputs);
 
   if (raw === null || raw === undefined) {
-    const sanitizedId = nodeId.trim().replace(/[^a-zA-Z0-9]/g, "_");
+    const sanitizedId = sanitizeNodeId(nodeId.trim());
     const nodeExists =
       outputs[sanitizedId] !== undefined ||
       outputs[nodeId.trim()] !== undefined;
@@ -2594,6 +2611,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     nodes,
     edges,
     triggerInput = {},
+    fromBlockScheduler,
     executionId,
     workflowId,
     organizationId,
@@ -2712,6 +2730,10 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
   // `results` misses disabled nodes (which return before recording one), so
   // orphan detection needs its own run-wide record.
   const attemptedNodes = new Set<string>();
+  // For Each nodes whose loop has started. Their result is decided by the
+  // loop from then on: a throw from inside it is never recovered from the
+  // For Each step's own success row, neither in the catch nor post-drain.
+  const startedForEachLoops = new Set<string>();
 
   // Nodes whose execution is gated by a condition's routing decision, excluded
   // from orphan detection.
@@ -2813,6 +2835,9 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
   // once it has, every step call downstream is reached synchronously, so the
   // order they are invoked in follows the graph rather than module-load timing.
   const stepFunctions = await preloadStepFunctions(nodes);
+  // Regex work of every Condition in this run, loops included. The body runs
+  // again on each resume, and each pass rebuilds this from zero.
+  const regexRunBudget = new RegexBudget(MAX_RUN_REGEX_WORK, { scope: "run" });
 
   // Find trigger nodes
   const nodesWithIncoming = new Set(edges.map((e) => e.target));
@@ -2827,8 +2852,8 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
   );
 
   // Detect trigger type for step context (gas strategy uses this for multiplier selection)
+  const triggerNode = nodes.find((n) => n.data.type === "trigger");
   const workflowTriggerType: string = (() => {
-    const triggerNode = nodes.find((n) => n.data.type === "trigger");
     if (!triggerNode) {
       return "manual";
     }
@@ -2844,6 +2869,20 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     }
     return "manual";
   })();
+
+  // Context every step of this run gets, at the top level and in For Each bodies.
+  const runStepContext = {
+    executionId,
+    organizationId,
+    orgSlug: organizationSlug,
+    createdBy,
+    workflowId,
+    triggerBlock: triggerBlockOf(
+      fromBlockScheduler,
+      triggerNode?.data.config,
+      triggerInput
+    ),
+  };
 
   // Helper to get a meaningful node name
   function getNodeName(node: WorkflowNode): string {
@@ -3010,19 +3049,13 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       getNodeName,
       getErrorMessageAsync,
       injectBuiltinVariables: (outputs) => {
-        const builtinSanitized = BUILTIN_NODE_ID.replace(/[^a-zA-Z0-9]/g, "_");
+        const builtinSanitized = sanitizeNodeId(BUILTIN_NODE_ID);
         outputs[builtinSanitized] = {
           label: BUILTIN_NODE_LABEL,
           data: getBuiltinVariables(),
         };
       },
-      baseStepContext: {
-        executionId,
-        organizationId,
-        orgSlug: organizationSlug,
-        createdBy,
-        workflowId,
-      },
+      baseStepContext: runStepContext,
       runStep: async ({
         actionType,
         processedConfig,
@@ -3044,6 +3077,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
           stepFunctions,
           nodeMap,
           executionResults: results,
+          regexRunBudget,
         }),
       // KEEP-543: Same KEEP-398/431 spurious-max-retries recovery pattern as
       // the top-level node executor, scoped to the current iteration.
@@ -3053,17 +3087,21 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       // forEach rows out. Returning null falls through to the standard
       // failure path (the throw was real, not spurious).
       resolveSpuriousRecovery: executionId
-        ? async ({ nodeId: bodyNodeId, iterationMeta: meta }) => {
-            const recovered = await getCompletedStepOutput(
+        ? ({ nodeId: bodyNodeId, iterationMeta: meta, errorMessage }) =>
+            resolveIterationSpuriousRecovery({
               executionId,
-              bodyNodeId,
-              {
-                forEachNodeId: meta.forEachNodeId,
-                iterationIndex: meta.iterationIndex,
-              }
-            );
-            return recovered ? { output: recovered.output } : null;
-          }
+              nodeId: bodyNodeId,
+              forEachNodeId: meta.forEachNodeId,
+              iterationIndex: meta.iterationIndex,
+              errorMessage,
+              onPollError: (pollError) =>
+                logSystemWarn(
+                  ErrorCategory.WORKFLOW_ENGINE,
+                  "[For Each body] Spurious-recovery poll failed; falling back to failure path",
+                  pollError,
+                  { ...baseLogLabels, node_id: bodyNodeId }
+                ),
+            })
         : undefined,
       onSpuriousRecovery: ({
         nodeId: bodyNodeId,
@@ -3210,7 +3248,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     // body chain (handled by the existing fallback).
     const captureCollectNodeId = collectNodeId;
 
-    const sanitizedForEachId = forEachNodeId.replace(/[^a-zA-Z0-9]/g, "_");
+    const sanitizedForEachId = sanitizeNodeId(forEachNodeId);
 
     // 3. Single iteration executor
     const mapExpression = processedConfig.mapExpression as string | undefined;
@@ -3298,7 +3336,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
         for (const bodyNodeId of bodyNodeIds) {
           const targets = bodyEdgesBySource.get(bodyNodeId) ?? [];
           if (targets.includes(captureCollectNodeId)) {
-            const sanitizedBodyId = bodyNodeId.replace(/[^a-zA-Z0-9]/g, "_");
+            const sanitizedBodyId = sanitizeNodeId(bodyNodeId);
             const output = scopedOutputs[sanitizedBodyId];
             if (output?.data !== undefined) {
               iterationOutput = output.data;
@@ -3311,7 +3349,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       // and the canonical done-handle pattern with no in-body Collect).
       if (iterationOutput === undefined) {
         for (const bodyNodeId of bodyNodeIds) {
-          const sanitizedBodyId = bodyNodeId.replace(/[^a-zA-Z0-9]/g, "_");
+          const sanitizedBodyId = sanitizeNodeId(bodyNodeId);
           const output = scopedOutputs[sanitizedBodyId];
           if (output?.data !== undefined) {
             iterationOutput = output.data;
@@ -3390,10 +3428,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
           results: iterationResults,
           count: iterationResults.length,
         };
-        const sanitizedCollectId = aggregateCollectNodeId.replace(
-          /[^a-zA-Z0-9]/g,
-          "_"
-        );
+        const sanitizedCollectId = sanitizeNodeId(aggregateCollectNodeId);
         const collectLabel = skipCollectLabel;
 
         const collectAction = SYSTEM_ACTIONS.Collect;
@@ -3402,15 +3437,11 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
           await mod[collectAction.stepFunction]({
             ...collectData,
             _context: {
-              executionId,
+              ...runStepContext,
               nodeId: aggregateCollectNodeId,
               nodeName: collectLabel,
               nodeType: "Collect",
               forEachNodeId,
-              organizationId,
-              orgSlug: organizationSlug,
-              createdBy,
-              workflowId,
             } satisfies StepContext,
           });
         }
@@ -3424,6 +3455,9 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
           data: collectData,
         };
         currentVisited.add(aggregateCollectNodeId);
+        // Not dispatched through executeNode, so the orphan scan would
+        // otherwise report a done-handle Collect as never executed.
+        attemptedNodes.add(aggregateCollectNodeId);
 
         // Skip the legacy in-body Collect in mixed wiring: don't re-fire it,
         // but mark it visited so the parent DAG dispatcher leaves it alone.
@@ -3656,6 +3690,76 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
   }
 
   // Helper to execute a single node
+  /**
+   * Iterate a top-level For Each over its array, run the body subgraph per
+   * element, then continue from the Collect or done targets. Shared by the
+   * normal path and the spurious-recovery path, so a recovered For Each still
+   * runs its body inside the loop instead of dispatching its body edges as
+   * ordinary top-level downstream nodes.
+   */
+  async function runTopLevelForEach(
+    nodeId: string,
+    node: WorkflowNode,
+    visited: Set<string>
+  ): Promise<void> {
+    startedForEachLoops.add(nodeId);
+    // KEEP-468: same strict-mode treatment as action steps so an
+    // unresolved array reference cannot iterate zero times silently.
+    const forEachTracker = createTracker();
+    const forEachConfig = processTemplates(
+      node.data.config ?? {},
+      outputs,
+      forEachTracker
+    );
+    assertResolved(
+      forEachTracker,
+      forEachConfig,
+      {
+        nodeId: node.id,
+        nodeLabel: getNodeName(node),
+        actionType: "For Each",
+      },
+      { rendererScanned: true }
+    );
+    const iterationSummary = await handleForEachExecution({
+      forEachNodeId: nodeId,
+      forEachNode: node,
+      processedConfig: forEachConfig,
+      currentOutputs: outputs,
+      currentResults: results,
+      currentVisited: visited,
+      continueAfterCollect: async (collectId) => {
+        const nextNodes = edgesBySource.get(collectId) ?? [];
+        await executeReadyDownstream(collectId, nextNodes, visited);
+      },
+      continueWithDoneTargets: async (fromNodeId, targets) => {
+        await executeReadyDownstream(fromNodeId, targets, visited);
+      },
+    });
+
+    outputs[sanitizeNodeId(nodeId)] = {
+      label: getNodeName(node),
+      data: iterationSummary,
+    };
+    // KEEP-586: A failed iteration body must fail the For Each node so
+    // computeFinalSuccess marks the run as error instead of silently
+    // reporting success while the loop dropped work mid-iteration.
+    const feFailed =
+      typeof iterationSummary === "object" &&
+      iterationSummary !== null &&
+      "failedIterations" in iterationSummary &&
+      (iterationSummary as { failedIterations: number }).failedIterations > 0;
+    results[nodeId] = feFailed
+      ? {
+          success: false,
+          error:
+            (iterationSummary as { firstFailureError?: string })
+              .firstFailureError ?? "For Each iteration body failed",
+          data: iterationSummary,
+        }
+      : { success: true, data: iterationSummary };
+  }
+
   async function executeNode(nodeId: string, visited: Set<string> = new Set()) {
     console.log("[Workflow Executor] Executing node:", nodeId);
 
@@ -3677,7 +3781,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       console.log("[Workflow Executor] Skipping disabled node:", nodeId);
 
       // Store null output for disabled nodes so downstream templates don't fail
-      const sanitizedNodeId = nodeId.replace(/[^a-zA-Z0-9]/g, "_");
+      const sanitizedNodeId = sanitizeNodeId(nodeId);
       outputs[sanitizedNodeId] = {
         label: getNodeName(node),
         data: null,
@@ -3691,7 +3795,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     // Inject fresh built-in system variables before each node executes.
     // Intentionally per-node (not per-workflow) so long-running sequential
     // workflows get an up-to-date timestamp at each step.
-    const builtinSanitizedId = BUILTIN_NODE_ID.replace(/[^a-zA-Z0-9]/g, "_");
+    const builtinSanitizedId = sanitizeNodeId(BUILTIN_NODE_ID);
     outputs[builtinSanitizedId] = {
       label: BUILTIN_NODE_LABEL,
       data: getBuiltinVariables(),
@@ -3791,14 +3895,10 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
 
         // Build context for logging
         const triggerContext: StepContext = {
-          executionId,
+          ...runStepContext,
           nodeId: node.id,
           nodeName: getNodeName(node),
           nodeType: node.data.type,
-          organizationId,
-          orgSlug: organizationSlug,
-          createdBy,
-          workflowId,
         };
 
         // Execute trigger step (handles logging internally)
@@ -3821,7 +3921,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
         };
       } else if (node.data.type === "action") {
         const config = node.data.config || {};
-        const actionType = config.actionType as string | undefined;
+        const actionType = readActionType(config);
 
         console.log("[Workflow Executor] Executing action node:", actionType);
 
@@ -3888,15 +3988,11 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
 
         // Build step context for logging (stepHandler will handle the logging)
         const stepContext: StepContext = {
-          executionId,
+          ...runStepContext,
           nodeId: node.id,
           nodeName: getNodeName(node),
           nodeType: actionType,
           triggerType: workflowTriggerType,
-          organizationId,
-          orgSlug: organizationSlug,
-          createdBy,
-          workflowId,
         };
 
         // Execute the action step with stepHandler (logging is handled inside)
@@ -3911,6 +4007,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
           stepFunctions,
           nodeMap,
           executionResults: results,
+          regexRunBudget,
         });
 
         console.log("[Workflow Executor] Step result received:", {
@@ -3956,7 +4053,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       results[nodeId] = result;
 
       // Store outputs with sanitized nodeId for template variable lookup
-      const sanitizedNodeId = nodeId.replace(/[^a-zA-Z0-9]/g, "_");
+      const sanitizedNodeId = sanitizeNodeId(nodeId);
       outputs[sanitizedNodeId] = {
         label: getNodeName(node),
         data: result.data,
@@ -3975,66 +4072,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
             : undefined;
 
         if (currentActionType === "For Each") {
-          // For Each: iterate over array, execute body subgraph per element,
-          // store results on Collect, then continue from Collect downstream.
-          // KEEP-468: same strict-mode treatment as action steps so an
-          // unresolved array reference cannot iterate zero times silently.
-          const forEachTracker = createTracker();
-          const forEachConfig = processTemplates(
-            node.data.config ?? {},
-            outputs,
-            forEachTracker
-          );
-          assertResolved(
-            forEachTracker,
-            forEachConfig,
-            {
-              nodeId: node.id,
-              nodeLabel: getNodeName(node),
-              actionType: "For Each",
-            },
-            { rendererScanned: true }
-          );
-          const iterationSummary = await handleForEachExecution({
-            forEachNodeId: nodeId,
-            forEachNode: node,
-            processedConfig: forEachConfig,
-            currentOutputs: outputs,
-            currentResults: results,
-            currentVisited: visited,
-            continueAfterCollect: async (collectId) => {
-              const nextNodes = edgesBySource.get(collectId) ?? [];
-              await executeReadyDownstream(collectId, nextNodes, visited);
-            },
-            continueWithDoneTargets: async (fromNodeId, targets) => {
-              await executeReadyDownstream(fromNodeId, targets, visited);
-            },
-          });
-
-          // Update the For Each node's output with resolved iteration metadata
-          const sanitizedFEId = nodeId.replace(/[^a-zA-Z0-9]/g, "_");
-          outputs[sanitizedFEId] = {
-            label: getNodeName(node),
-            data: iterationSummary,
-          };
-          // KEEP-586: A failed iteration body must fail the For Each node so
-          // computeFinalSuccess marks the run as error instead of silently
-          // reporting success while the loop dropped work mid-iteration.
-          const feFailed =
-            typeof iterationSummary === "object" &&
-            iterationSummary !== null &&
-            "failedIterations" in iterationSummary &&
-            (iterationSummary as { failedIterations: number })
-              .failedIterations > 0;
-          results[nodeId] = feFailed
-            ? {
-                success: false,
-                error:
-                  (iterationSummary as { firstFailureError?: string })
-                    .firstFailureError ?? "For Each iteration body failed",
-                data: iterationSummary,
-              }
-            : { success: true, data: iterationSummary };
+          await runTopLevelForEach(nodeId, node, visited);
         } else if (currentActionType === "Condition") {
           // For condition nodes, route to true/false handle targets
           const conditionResult = (result.data as { condition?: boolean })
@@ -4082,7 +4120,8 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
         (EXCEEDED_MAX_RETRIES_REGEX.test(errorMessage) ||
           FAILED_AFTER_RETRIES_REGEX.test(errorMessage) ||
           NO_STEP_COMPLETION_REGEX.test(errorMessage)) &&
-        loopTracker.iterationOf(nodeId) === 0;
+        loopTracker.iterationOf(nodeId) === 0 &&
+        !startedForEachLoops.has(nodeId);
       let recordedOutput =
         isSpuriousMaxRetries && executionId
           ? (await getCompletedStepOutput(executionId, nodeId))?.output
@@ -4139,7 +4178,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
           data: recordedOutput,
         };
         results[nodeId] = reconciledResult;
-        const reconciledSanitizedNodeId = nodeId.replace(/[^a-zA-Z0-9]/g, "_");
+        const reconciledSanitizedNodeId = sanitizeNodeId(nodeId);
         outputs[reconciledSanitizedNodeId] = {
           label: getNodeName(node),
           data: recordedOutput,
@@ -4158,6 +4197,16 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
             recordedOutput as { condition?: boolean } | undefined
           )?.condition;
           await continueFromCondition(nodeId, recoveredCondition, visited);
+        } else if (recoveredActionType === "For Each") {
+          // The loop's body edges are not top-level downstream edges.
+          try {
+            await runTopLevelForEach(nodeId, node, visited);
+          } catch (loopError) {
+            results[nodeId] = {
+              success: false,
+              error: await getErrorMessageAsync(loopError),
+            };
+          }
         } else {
           const nextNodes = edgesBySource.get(nodeId) ?? [];
           await executeReadyDownstream(nodeId, nextNodes, visited);
@@ -4218,7 +4267,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       // resolve to a sentinel instead of `undefined`. The previous
       // unconditional overwrite discarded replay-survivor output and caused
       // downstream resolvers to throw `Node "X" produced no data.`
-      const sanitizedNodeId = nodeId.replace(/[^a-zA-Z0-9]/g, "_");
+      const sanitizedNodeId = sanitizeNodeId(nodeId);
       recordCatchOutput(outputs, sanitizedNodeId, getNodeName(node));
 
       // Signal arrival at downstream convergence nodes to prevent deadlocks.
@@ -4270,6 +4319,12 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
           "Looping back into or out of a For Each body is not supported. Move the " +
           "connection outside the For Each, or use the For Each iteration itself to repeat the work."
       );
+    }
+
+    // Every Condition's regex patterns, compiled once into this pass's budget.
+    const regexCompileError = prepareRunRegex(nodes, regexRunBudget);
+    if (regexCompileError) {
+      throw new Error(regexCompileError);
     }
 
     const triggerType = detectTriggerType(nodes);
@@ -4334,6 +4389,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       workflowId,
       organizationId,
       organizationPlan,
+      skipNodeIds: startedForEachLoops,
     });
 
     // A node the executor never scheduled is absent from `results`, so on its

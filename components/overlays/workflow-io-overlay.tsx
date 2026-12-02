@@ -16,7 +16,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { api } from "@/lib/api-client";
+import {
+  api,
+  WORKFLOW_SAVE_ERROR_TOAST,
+  workflowSaveErrorMessage,
+} from "@/lib/api-client";
+import { toastStepsNeedingSender } from "@/lib/client/needs-sender-toast";
 import { cn } from "@/lib/utils";
 import {
   type WorkflowExportV1,
@@ -142,6 +147,7 @@ export function WorkflowIOOverlay({
       const created = await api.workflow.import(parsedFile);
       setSubmitting(false);
       toast.success("Workflow imported");
+      toastStepsNeedingSender(created);
       onOpenChange(false);
       // Reset internal state explicitly here too (handleOpenChange also resets on next open).
       resetImportState();
@@ -152,9 +158,12 @@ export function WorkflowIOOverlay({
       }
     } catch (e) {
       setSubmitting(false);
-      const msg = e instanceof Error ? e.message : "Failed to import workflow";
+      const msg = workflowSaveErrorMessage(
+        e,
+        e instanceof Error ? e.message : "Failed to import workflow"
+      );
       setError(msg);
-      toast.error(msg);
+      toast.error(msg, WORKFLOW_SAVE_ERROR_TOAST);
     }
   }, [parsedFile, onImported, onOpenChange, resetImportState, router]);
 

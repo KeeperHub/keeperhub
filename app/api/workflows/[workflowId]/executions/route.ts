@@ -10,6 +10,7 @@ import { workflowExecutions, workflowHistory, workflows } from "@/lib/db/schema"
 import { parsePageLimit } from "@/lib/pagination";
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import { boundedJsonb } from "@/lib/workflow/bounded-jsonb";
+import { stepCountExtra } from "@/lib/workflow/execution-step-count";
 import {
   decodeExecutionsCursor,
   encodeExecutionsCursor,
@@ -19,6 +20,7 @@ import {
   executionLogNotDeleted,
   executionLogSoftDeleteValues,
 } from "@/lib/workflow/soft-delete";
+import { viewerReadOnlyResponse } from "@/lib/security/viewer-policy";
 
 const SUMMARY_DEFAULT_LIMIT = 20;
 const SUMMARY_MAX_LIMIT = 100;
@@ -178,6 +180,12 @@ async function summaryResponse(
           sql<string>`to_char(${workflowExecutions.startedAt}, 'YYYY-MM-DD HH24:MI:SS.US')`.as(
             "started_at_key"
           ),
+        // Only skipped rows are read, so no large step output is detoasted.
+        refusals:
+          sql<number | null>`CASE WHEN ${workflowExecutions.status} = 'skipped' THEN (${workflowExecutions.output}->>'refusals')::int END`.as(
+            "refusals"
+          ),
+        stepCount: stepCountExtra(),
       },
       orderBy: [desc(workflowExecutions.startedAt), desc(workflowExecutions.id)],
       limit: limit + 1,
@@ -288,6 +296,7 @@ export async function GET(
       extras: {
         input: boundedJsonb(workflowExecutions.input).as("input"),
         output: boundedJsonb(workflowExecutions.output).as("output"),
+        stepCount: stepCountExtra(),
       },
       orderBy: [desc(workflowExecutions.startedAt)],
       limit: 50,
@@ -375,6 +384,9 @@ export async function DELETE(
         { error: "Workflow not found" },
         { status: 404 }
       );
+    }
+    if (!access.canEdit) {
+      return viewerReadOnlyResponse();
     }
 
     // Only the runs not already purged; keeps deletedCount accurate on re-runs.

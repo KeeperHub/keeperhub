@@ -11,6 +11,8 @@ const {
   mockMemberLimit,
   mockSelectFrom,
   mockValidateWorkflowIntegrations,
+  mockExecutionsFindFirst,
+  mockTransaction,
   capturedSet,
 } = vi.hoisted(() => ({
   mockGetDualAuthContext: vi.fn(),
@@ -19,6 +21,8 @@ const {
   mockMemberLimit: vi.fn(),
   mockSelectFrom: vi.fn(),
   mockValidateWorkflowIntegrations: vi.fn(),
+  mockExecutionsFindFirst: vi.fn(),
+  mockTransaction: vi.fn(),
   // Side-effect capture of the most recent db.update().set() argument so
   // workflowType-auto-flip tests can verify what the route actually persisted
   // (the response is the value returned by mockUpdateReturning, so it can't
@@ -36,7 +40,11 @@ vi.mock("@/lib/db", () => ({
       workflows: {
         findFirst: mockWorkflowsFindFirst,
       },
+      workflowExecutions: {
+        findFirst: mockExecutionsFindFirst,
+      },
     },
+    transaction: mockTransaction,
     update: vi.fn(() => ({
       set: vi.fn((data: Record<string, unknown>) => {
         capturedSet.data = data;
@@ -78,6 +86,7 @@ vi.mock("@/lib/db/schema", () => ({
   projects: { id: "id", organizationId: "organization_id" },
   tags: { id: "id", organizationId: "organization_id" },
   workflowExecutions: { workflowId: "workflow_id" },
+  workflowSchedules: { workflowId: "workflow_id" },
 }));
 
 vi.mock("@/lib/logging", () => ({
@@ -117,7 +126,7 @@ vi.mock("next/cache", () => ({
   revalidateTag: vi.fn(),
 }));
 
-import { GET, PATCH } from "@/app/api/workflows/[workflowId]/route";
+import { DELETE, GET, PATCH } from "@/app/api/workflows/[workflowId]/route";
 
 const SANITIZED_PREFIX_RE = /^SANITIZED:/;
 
@@ -1585,6 +1594,91 @@ describe("GET /api/workflows/[workflowId] — description sanitization", () => {
   });
 });
 
+describe("GET /api/workflows/[workflowId] for a retired workflow", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSelectFrom.mockResolvedValue([]);
+    mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
+  });
+
+  function asOutsider(): void {
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: "other-user",
+      organizationId: "other-org",
+      authMethod: "session",
+    });
+  }
+
+  it("hides a public workflow from outsiders once its org is deactivated", async () => {
+    asOutsider();
+    mockWorkflowsFindFirst.mockResolvedValue(
+      makeWorkflow({ visibility: "public", orgDeactivated: true })
+    );
+
+    const response = await GET(createRequest("GET"), { params: mockParams });
+
+    expect(response.status).toBe(404);
+  });
+
+  it("hides a deactivated unlisted workflow from outsiders", async () => {
+    asOutsider();
+    mockWorkflowsFindFirst.mockResolvedValue(
+      makeWorkflow({
+        visibility: "unlisted",
+        deactivatedAt: new Date(),
+        orgDeactivated: false,
+      })
+    );
+
+    const response = await GET(createRequest("GET"), { params: mockParams });
+
+    expect(response.status).toBe(404);
+  });
+
+  it("still serves a live public workflow without the org flag", async () => {
+    asOutsider();
+    mockWorkflowsFindFirst.mockResolvedValue(
+      makeWorkflow({ visibility: "public", orgDeactivated: false })
+    );
+
+    const response = await GET(createRequest("GET"), { params: mockParams });
+
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data).not.toHaveProperty("orgDeactivated");
+  });
+
+  it("keeps serving the workflow to its own org after deactivation", async () => {
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: "user-123",
+      organizationId: "org-123",
+      authMethod: "session",
+    });
+    mockWorkflowsFindFirst.mockResolvedValue(
+      makeWorkflow({ deactivatedAt: new Date(), orgDeactivated: true })
+    );
+
+    const response = await GET(createRequest("GET"), { params: mockParams });
+
+    expect(response.status).toBe(200);
+  });
+
+  it("loads the org state in the same workflow query", async () => {
+    asOutsider();
+    mockWorkflowsFindFirst.mockResolvedValue(
+      makeWorkflow({ visibility: "public", orgDeactivated: false })
+    );
+
+    await GET(createRequest("GET"), { params: mockParams });
+
+    expect(mockWorkflowsFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        extras: { orgDeactivated: expect.anything() },
+      })
+    );
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────────────
 // workflowType is auto-derived from content on every PATCH: a callable
 // write node forces "write", overriding a persisted "read". Detection
@@ -1851,5 +1945,86 @@ describe("PATCH /api/workflows/[workflowId] — workflowType auto-flip", () => {
     expect(response.status).toBe(200);
     expect(capturedSet.data?.workflowType).toBeUndefined();
     expect(capturedSet.data?.listingVersion).toBeUndefined();
+  });
+});
+
+describe("PATCH and DELETE /api/workflows/[workflowId] refuse a viewer", () => {
+  const VIEWER_ERROR = {
+    error: "Viewers have read-only access to this organization",
+    code: "viewer_read_only",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    capturedSet.data = null;
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: "user-456",
+      organizationId: "org-123",
+      authMethod: "session",
+    });
+    mockValidateWorkflowIntegrations.mockResolvedValue({ valid: true });
+    mockSelectFrom.mockResolvedValue([]);
+    mockWorkflowsFindFirst.mockResolvedValue(makeWorkflow());
+    mockExecutionsFindFirst.mockResolvedValue(undefined);
+    mockTransaction.mockImplementation(
+      async (
+        callback: (tx: Record<string, unknown>) => Promise<void>
+      ): Promise<void> => {
+        await callback({
+          delete: vi.fn(() => ({ where: vi.fn() })),
+          update: vi.fn(() => ({ set: vi.fn(() => ({ where: vi.fn() })) })),
+        });
+      }
+    );
+  });
+
+  it("PATCH returns 403 for a same-org viewer and writes nothing", async () => {
+    mockMemberLimit.mockResolvedValue([{ id: "member-2", role: "viewer" }]);
+
+    const response = await PATCH(createRequest("PATCH", { name: "Renamed" }), {
+      params: mockParams,
+    });
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual(VIEWER_ERROR);
+    expect(capturedSet.data).toBeNull();
+    expect(mockUpdateReturning).not.toHaveBeenCalled();
+  });
+
+  it("PATCH saves for a same-org member", async () => {
+    mockMemberLimit.mockResolvedValue([{ id: "member-2", role: "member" }]);
+    mockUpdateReturning.mockResolvedValue([makeWorkflow({ name: "Renamed" })]);
+
+    const response = await PATCH(createRequest("PATCH", { name: "Renamed" }), {
+      params: mockParams,
+    });
+
+    expect(response.status).toBe(200);
+    expect(capturedSet.data?.name).toBe("Renamed");
+  });
+
+  it("DELETE returns 403 for a same-org viewer and deletes nothing", async () => {
+    mockMemberLimit.mockResolvedValue([{ id: "member-2", role: "viewer" }]);
+
+    const response = await DELETE(createRequest("DELETE"), {
+      params: mockParams,
+    });
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual(VIEWER_ERROR);
+    expect(mockExecutionsFindFirst).not.toHaveBeenCalled();
+    expect(mockTransaction).not.toHaveBeenCalled();
+  });
+
+  it("DELETE soft-deletes for a same-org member", async () => {
+    mockMemberLimit.mockResolvedValue([{ id: "member-2", role: "member" }]);
+
+    const response = await DELETE(createRequest("DELETE"), {
+      params: mockParams,
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ success: true });
+    expect(mockTransaction).toHaveBeenCalledTimes(1);
   });
 });

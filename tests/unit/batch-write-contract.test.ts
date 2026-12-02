@@ -51,6 +51,9 @@ vi.mock("@/lib/utils/id", () => ({
 
 vi.mock("@/lib/rpc/scrub-rpc-urls", () => ({
   redactAllUrls: (text: string) => text,
+  scrubRpcUrls: (text: string) => text,
+  scrubErrorText: (error: unknown) =>
+    error instanceof Error ? error.message : String(error),
 }));
 
 const mockGetChainIdFromNetwork = vi.fn();
@@ -64,16 +67,34 @@ vi.mock("@/lib/rpc/provider-factory", () => ({
   getRpcProvider: (...args: unknown[]) => mockGetRpcProvider(...args),
 }));
 
+const { mockGetChainBuilderRpcUrls } = vi.hoisted(() => ({
+  mockGetChainBuilderRpcUrls: vi.fn(),
+}));
+vi.mock("@/lib/rpc/config-service", () => ({
+  getChainBuilderRpcUrls: (...args: unknown[]) =>
+    mockGetChainBuilderRpcUrls(...args),
+}));
+
 const mockRpcRelayErrorClass = vi.fn();
 vi.mock("@/lib/rpc/providers", () => ({
   rpcRelayErrorClass: (...args: unknown[]) => mockRpcRelayErrorClass(...args),
 }));
 
-vi.mock("@/lib/contracts/multicall3", () => ({
+// The real ABI: the next-block path encodes and decodes aggregate3 itself.
+vi.mock("@/lib/contracts/multicall3", async (importOriginal) => ({
   MULTICALL3_ADDRESS: "0xcA11bde05977b3631167028862bE2a173976CA11",
-  MULTICALL3_ABI: [
-    { name: "aggregate3", type: "function", inputs: [], outputs: [] },
-  ],
+  MULTICALL3_ABI: (
+    await importOriginal<typeof import("@/lib/contracts/multicall3")>()
+  ).MULTICALL3_ABI,
+}));
+
+const mockSimulateAtNextBlock = vi.fn();
+vi.mock("@/lib/web3/next-block-simulation", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/lib/web3/next-block-simulation")
+  >()),
+  simulateCallAtNextBlock: (...args: unknown[]) =>
+    mockSimulateAtNextBlock(...args),
 }));
 
 vi.mock("@/lib/web3/resolve-org-context", () => ({
@@ -130,12 +151,18 @@ vi.mock("@/lib/web3/decode-revert-error", async (importOriginal) => {
 });
 
 const mockResolveGasLimitOverrides = vi.fn();
-const mockParsePriorityFeeGwei = vi.fn();
-vi.mock("@/lib/web3/gas-defaults", () => ({
+const { mockMaxFeeBelowBaseFeeError } = vi.hoisted(() => ({
+  mockMaxFeeBelowBaseFeeError: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/web3/max-fee-check", () => ({
+  maxFeeBelowBaseFeeError: (...args: unknown[]) =>
+    mockMaxFeeBelowBaseFeeError(...args),
+}));
+
+vi.mock("@/lib/web3/gas-defaults", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/web3/gas-defaults")>()),
   resolveGasLimitOverrides: (...args: unknown[]) =>
     mockResolveGasLimitOverrides(...args),
-  parsePriorityFeeGwei: (...args: unknown[]) =>
-    mockParsePriorityFeeGwei(...args),
 }));
 
 const mockPreflightGasBalance = vi.fn();
@@ -169,6 +196,7 @@ vi.mock("ethers", async () => {
 });
 
 import { ethers } from "ethers";
+import { MULTICALL3_ABI } from "@/lib/contracts/multicall3";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import {
   OnChainPendingError,
@@ -178,6 +206,7 @@ import {
   applyBatchFailOnError,
   type BatchWriteContractCoreInput,
   batchWriteContractCore,
+  buildCallsWithMeta,
 } from "@/plugins/web3/steps/batch-write-contract-core";
 
 const WORK_ABI = JSON.stringify([
@@ -264,9 +293,9 @@ beforeEach(() => {
     multiplierOverride: undefined,
     gasLimitOverride: undefined,
   });
-  mockParsePriorityFeeGwei.mockReturnValue(undefined);
   mockExecuteContractCall.mockResolvedValue(RECEIPT);
   mockPreflightGasBalance.mockResolvedValue({ affordable: true });
+  mockGetChainBuilderRpcUrls.mockResolvedValue(undefined);
 });
 
 describe("batch-write-contract - happy path", () => {
@@ -295,6 +324,8 @@ describe("batch-write-contract - happy path", () => {
     expect(call3Arg.args[0][0].target).toBe(JOB_1);
     expect(call3Arg.args[0][0].allowFailure).toBe(true);
     expect(call3Arg.args[0][1].target).toBe(JOB_2);
+    // Latest-block sends never go to block builders.
+    expect(mockGetChainBuilderRpcUrls).not.toHaveBeenCalled();
   });
 
   it("runs the pre-broadcast simulation from the organization wallet, not the zero-address default", async () => {
@@ -864,6 +895,38 @@ describe("batch-write-contract - failOnError softening", () => {
     expect(notSoftened).toBe(hardFailure);
   });
 
+  it("does not soften a picked sender the run cannot use", async () => {
+    mockResolveSignerForNode.mockRejectedValueOnce(
+      new Error("web3Connection refers to unknown Safe 'gone'")
+    );
+
+    const result = applyBatchFailOnError(
+      await batchWriteContractCore(baseInput({ web3Connection: "safe:gone" })),
+      false
+    );
+
+    expect(result).toMatchObject({
+      success: false,
+      errorClass: ExecutionErrorType.USER,
+    });
+  });
+
+  it("does not soften a resolver fault, and classes it SYSTEM", async () => {
+    mockResolveSignerForNode.mockRejectedValueOnce(
+      new Error("connection terminated")
+    );
+
+    const result = applyBatchFailOnError(
+      await batchWriteContractCore(baseInput({})),
+      false
+    );
+
+    expect(result).toMatchObject({
+      success: false,
+      errorClass: ExecutionErrorType.SYSTEM,
+    });
+  });
+
   it("softens a genuine broadcast failure only when failOnError is false", async () => {
     mockStaticCall.mockResolvedValueOnce([SUCCESS_RETURN, SUCCESS_RETURN]);
     mockExecuteContractCall.mockRejectedValueOnce(new Error("nonce too low"));
@@ -983,14 +1046,12 @@ describe("batch-write-contract - gas overrides threaded through", () => {
       gasLimitOverride: undefined,
     });
     const fiveGweiWei = BigInt(5e9);
-    mockParsePriorityFeeGwei.mockReturnValue(fiveGweiWei);
 
     await batchWriteContractCore(
       baseInput({ gasLimitMultiplier: "1.5", priorityFeeGwei: "5" })
     );
 
     expect(mockResolveGasLimitOverrides).toHaveBeenCalledWith("1.5");
-    expect(mockParsePriorityFeeGwei).toHaveBeenCalledWith("5");
     expect(mockExecuteContractCall).toHaveBeenCalledTimes(1);
     const optionsArg = mockExecuteContractCall.mock.calls[0][3] as {
       gasOverrides: {
@@ -1001,6 +1062,38 @@ describe("batch-write-contract - gas overrides threaded through", () => {
     };
     expect(optionsArg.gasOverrides.multiplierOverride).toBe(1.5);
     expect(optionsArg.gasOverrides.priorityFeeOverride).toBe(fiveGweiWei);
+  });
+
+  it("forwards maxFeeGwei as gasOverrides.maxFeeOverride after the base-fee check", async () => {
+    mockStaticCall.mockResolvedValueOnce([SUCCESS_RETURN, SUCCESS_RETURN]);
+    mockResolveGasLimitOverrides.mockReturnValue({});
+    mockMaxFeeBelowBaseFeeError.mockResolvedValueOnce(undefined);
+
+    await batchWriteContractCore(baseInput({ maxFeeGwei: "40" }));
+
+    expect(mockMaxFeeBelowBaseFeeError).toHaveBeenCalledWith(
+      expect.anything(),
+      BigInt(40e9)
+    );
+    const optionsArg = mockExecuteContractCall.mock.calls[0][3] as {
+      gasOverrides: { maxFeeOverride?: bigint };
+    };
+    expect(optionsArg.gasOverrides.maxFeeOverride).toBe(BigInt(40e9));
+  });
+
+  it("does not send when the cap is below the next base fee", async () => {
+    mockResolveGasLimitOverrides.mockReturnValue({});
+    mockMaxFeeBelowBaseFeeError.mockResolvedValueOnce(
+      "Max fee 1 gwei is below the next block's base fee of 2 gwei"
+    );
+
+    const result = await batchWriteContractCore(baseInput({ maxFeeGwei: "1" }));
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.errorClass).toBe(ExecutionErrorType.EXTERNAL);
+    }
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
   });
 });
 
@@ -1085,5 +1178,308 @@ describe("batch-write-contract - workflowId resolution", () => {
 
     expect(result.success).toBe(true);
     expect(mockDbWhere).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("batch-write-contract: inner arrays given as JSON text", () => {
+  it("encodes them as arrays, fixed-size ones too", () => {
+    // The array editor stores each inner array as JSON text; coerceArgsForAbi
+    // parses it, so a call Batch Write used to refuse now encodes.
+    const abi = [
+      {
+        type: "function",
+        name: "setLists",
+        stateMutability: "nonpayable",
+        inputs: [
+          { name: "rows", type: "uint256[][]" },
+          { name: "pair", type: "uint256[2]" },
+        ],
+        outputs: [],
+      },
+    ];
+    const { calls, error } = buildCallsWithMeta({
+      calls: [
+        {
+          contractAddress: "0x1234567890123456789012345678901234567890",
+          abi: JSON.stringify(abi),
+          abiFunction: "setLists",
+          args: [["[1,2]", "[3]"], "[4,5]"],
+        },
+      ],
+    });
+    expect(error).toBeUndefined();
+    const decoded = new ethers.Interface(abi).decodeFunctionData(
+      "setLists",
+      calls[0].callData
+    );
+    expect(decoded[0].map((row: bigint[]) => row.map(Number))).toEqual([
+      [1, 2],
+      [3],
+    ]);
+    expect(decoded[1].map(Number)).toEqual([4, 5]);
+  });
+
+  it("still refuses text that is not a JSON array", () => {
+    const { error } = buildCallsWithMeta({
+      calls: [
+        {
+          contractAddress: "0x1234567890123456789012345678901234567890",
+          abi: JSON.stringify([
+            {
+              type: "function",
+              name: "sum",
+              stateMutability: "nonpayable",
+              inputs: [{ name: "ids", type: "uint256[]" }],
+              outputs: [],
+            },
+          ]),
+          abiFunction: "sum",
+          args: ["1,2"],
+        },
+      ],
+    });
+    expect(error).toContain("expected array for uint256[]");
+  });
+});
+
+describe("batch-write-contract - simulateAt next-block", () => {
+  const SIMULATION = {
+    mode: "next-block",
+    baseBlock: 100,
+    assumedBlockNumber: 101,
+    assumedTimestamp: 1_000_012,
+    rpcMethod: "eth_call+blockOverrides",
+  };
+  const multicall = new ethers.Interface(MULTICALL3_ABI);
+
+  function aggregate3Return(entries: [boolean, string][]): string {
+    return multicall.encodeFunctionResult("aggregate3", [entries]);
+  }
+
+  it("decides per-call outcomes at the next block and asks the adapter to do the same", async () => {
+    mockSimulateAtNextBlock.mockResolvedValueOnce({
+      returnData: aggregate3Return([SUCCESS_RETURN, revertReturn()]),
+      simulation: SIMULATION,
+    });
+    mockExecuteContractCall.mockResolvedValueOnce({
+      ...RECEIPT,
+      simulation: SIMULATION,
+    });
+
+    const result = await batchWriteContractCore(
+      baseInput({ simulateAt: "next-block", simulateTimestampOffsetSec: 12 })
+    );
+
+    expect(mockStaticCall).not.toHaveBeenCalled();
+    const request = mockSimulateAtNextBlock.mock.calls[0]?.[1] as {
+      tx: { to: string; data: string };
+      options: unknown;
+    };
+    expect(request.tx.to).toBe("0xcA11bde05977b3631167028862bE2a173976CA11");
+    expect(multicall.parseTransaction({ data: request.tx.data })?.name).toBe(
+      "aggregate3"
+    );
+    expect(request.options).toEqual({ timestampOffsetSec: 12 });
+    // The send reuses the block the per-call check predicted.
+    const adapterOptions = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      simulation?: unknown;
+    };
+    expect(adapterOptions.simulation).toEqual({
+      timestampOffsetSec: 12,
+      basedOn: SIMULATION,
+    });
+    expect(result).toMatchObject({
+      success: true,
+      totalCalls: 2,
+      simulation: SIMULATION,
+      // The block the per-call results were checked against.
+      resultsSimulation: SIMULATION,
+    });
+    expect(result.success && result.results?.map((r) => r.success)).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  it("sends to the chain's block builders and reports the broadcast", async () => {
+    const builderRpcUrls = { titan: "https://titan.example" };
+    const broadcast = {
+      broadcastAt: "2026-01-15T10:30:05.412Z",
+      via: "primary",
+      builders: [{ name: "titan", accepted: true }],
+    };
+    mockGetChainBuilderRpcUrls.mockResolvedValueOnce(builderRpcUrls);
+    mockSimulateAtNextBlock.mockResolvedValueOnce({
+      returnData: aggregate3Return([SUCCESS_RETURN, SUCCESS_RETURN]),
+      simulation: SIMULATION,
+    });
+    mockExecuteContractCall.mockResolvedValueOnce({
+      ...RECEIPT,
+      simulation: SIMULATION,
+      broadcast,
+    });
+
+    const result = await batchWriteContractCore(
+      baseInput({ simulateAt: "next-block" })
+    );
+
+    expect(mockGetChainBuilderRpcUrls).toHaveBeenCalledWith(1);
+    const adapterOptions = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      builderRpcUrls?: unknown;
+    };
+    expect(adapterOptions.builderRpcUrls).toEqual(builderRpcUrls);
+    expect(result).toMatchObject({ success: true, broadcast });
+  });
+
+  it("keeps a private-mempool send off the block builders", async () => {
+    mockSimulateAtNextBlock.mockResolvedValueOnce({
+      returnData: aggregate3Return([SUCCESS_RETURN, SUCCESS_RETURN]),
+      simulation: SIMULATION,
+    });
+
+    await batchWriteContractCore(
+      baseInput({ simulateAt: "next-block", usePrivateMempool: true })
+    );
+
+    expect(mockGetChainBuilderRpcUrls).not.toHaveBeenCalled();
+    const adapterOptions = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      builderRpcUrls?: unknown;
+    };
+    expect(adapterOptions.builderRpcUrls).toBeUndefined();
+  });
+
+  it("passes a Block-triggered run's trigger block to the check and the send", async () => {
+    mockSimulateAtNextBlock.mockResolvedValueOnce({
+      returnData: aggregate3Return([SUCCESS_RETURN, SUCCESS_RETURN]),
+      simulation: SIMULATION,
+    });
+    mockExecuteContractCall.mockResolvedValueOnce({
+      ...RECEIPT,
+      simulation: SIMULATION,
+    });
+    const triggerBlock = {
+      chainId: 1,
+      number: 101,
+    };
+
+    await batchWriteContractCore(
+      baseInput({
+        simulateAt: "next-block",
+        _context: { organizationId: "org-1", triggerBlock },
+      })
+    );
+
+    const request = mockSimulateAtNextBlock.mock.calls[0]?.[1] as {
+      options: unknown;
+    };
+    expect(request.options).toEqual({ triggerBlock });
+    const adapterOptions = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      simulation?: unknown;
+    };
+    expect(adapterOptions.simulation).toEqual({
+      triggerBlock,
+      basedOn: SIMULATION,
+    });
+  });
+
+  it("names each block when the send checked again on a newer one", async () => {
+    const sendSimulation = {
+      ...SIMULATION,
+      baseBlock: 101,
+      assumedBlockNumber: 102,
+      assumedTimestamp: 1_000_024,
+    };
+    mockSimulateAtNextBlock.mockResolvedValueOnce({
+      returnData: aggregate3Return([SUCCESS_RETURN, SUCCESS_RETURN]),
+      simulation: SIMULATION,
+    });
+    mockExecuteContractCall.mockResolvedValueOnce({
+      ...RECEIPT,
+      simulation: sendSimulation,
+    });
+
+    const result = await batchWriteContractCore(
+      baseInput({ simulateAt: "next-block" })
+    );
+
+    expect(result).toMatchObject({
+      success: true,
+      simulation: sendSimulation,
+      resultsSimulation: SIMULATION,
+    });
+  });
+
+  it("skips the broadcast when every call fails at the next block", async () => {
+    mockSimulateAtNextBlock.mockResolvedValueOnce({
+      returnData: aggregate3Return([revertReturn(), revertReturn()]),
+      simulation: SIMULATION,
+    });
+
+    const result = await batchWriteContractCore(
+      baseInput({ simulateAt: "next-block" })
+    );
+
+    expect(result).toMatchObject({
+      success: false,
+      error: expect.stringContaining(
+        "(simulated as of next block 101, timestamp 1000012)"
+      ),
+      simulation: SIMULATION,
+      resultsSimulation: SIMULATION,
+    });
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed next-block check on the send as not sent", async () => {
+    mockSimulateAtNextBlock.mockResolvedValueOnce({
+      returnData: aggregate3Return([SUCCESS_RETURN, SUCCESS_RETURN]),
+      simulation: SIMULATION,
+    });
+    mockExecuteContractCall.mockRejectedValueOnce(
+      Object.assign(new Error("header not found"), {
+        nextBlockCheckFailed: true,
+      })
+    );
+
+    const result = await batchWriteContractCore(
+      baseInput({ simulateAt: "next-block" })
+    );
+
+    expect(result).toMatchObject({ success: false, broadcastAttempted: false });
+  });
+
+  it("fails an unsupported RPC as a user error before any send", async () => {
+    const { NextBlockSimulationUnsupportedError } = await import(
+      "@/lib/web3/next-block-simulation"
+    );
+    mockSimulateAtNextBlock.mockRejectedValueOnce(
+      new NextBlockSimulationUnsupportedError(
+        "eth_call ignored the block overrides"
+      )
+    );
+
+    const result = await batchWriteContractCore(
+      baseInput({ simulateAt: "next-block", failOnError: false } as never)
+    );
+
+    expect(result).toMatchObject({
+      success: false,
+      errorClass: ExecutionErrorType.USER,
+      broadcastAttempted: false,
+    });
+    expect(applyBatchFailOnError(result, false).success).toBe(false);
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
+  it("refuses an invalid simulateAt", async () => {
+    const result = await batchWriteContractCore(
+      baseInput({ simulateAt: "soon" as never })
+    );
+
+    expect(result).toMatchObject({
+      success: false,
+      errorClass: ExecutionErrorType.USER,
+    });
+    expect(mockSimulateAtNextBlock).not.toHaveBeenCalled();
   });
 });

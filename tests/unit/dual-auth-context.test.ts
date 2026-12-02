@@ -54,9 +54,12 @@ vi.mock("@/lib/db", () => ({
             limit: () => mockOrgLookup(),
           }),
         }),
-        // Default path: lookup the session's default org (deactivation check).
-        where: () => ({
-          limit: () => mockDefaultOrgLookup(),
+        // Default path: the session's default org (deactivation check) with
+        // the caller's membership role left-joined in.
+        leftJoin: () => ({
+          where: () => ({
+            limit: () => mockDefaultOrgLookup(),
+          }),
         }),
       }),
     }),
@@ -724,6 +727,168 @@ describe("resolveCreatorContext — origin check wiring", () => {
       userId: "user_session",
       authMethod: "session",
       apiKeyId: null,
+    });
+  });
+});
+
+describe("viewer sessions in the auth helpers", () => {
+  const cookieHeaders = {
+    cookie: "better-auth.session_token=abc",
+    origin: "http://localhost:3000",
+  };
+  const WRITE_URL = "http://localhost/api/projects";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuthenticateOAuthToken.mockResolvedValue({ authenticated: false });
+    mockAuthenticateApiKey.mockResolvedValue({ authenticated: false });
+    mockGetSession.mockResolvedValue({ user: { id: "user_session" } });
+    mockGetOrgContext.mockResolvedValue({
+      organization: { id: "org_session" },
+    });
+    mockDefaultOrgLookup.mockResolvedValue([{ deactivatedAt: null }]);
+  });
+
+  it("refuses a viewer's write in getDualAuthContext", async () => {
+    mockDefaultOrgLookup.mockResolvedValue([
+      { deactivatedAt: null, role: "viewer" },
+    ]);
+    const result = await getDualAuthContext(
+      makeRequest(cookieHeaders, { method: "POST", url: WRITE_URL })
+    );
+    expect(result).toEqual({
+      error: "Viewers have read-only access to this organization",
+      code: "viewer_read_only",
+      status: 403,
+    });
+  });
+
+  it("refuses a viewer's write in resolveOrganizationId", async () => {
+    mockDefaultOrgLookup.mockResolvedValue([
+      { deactivatedAt: null, role: "viewer" },
+    ]);
+    const result = await resolveOrganizationId(
+      makeRequest(cookieHeaders, { method: "DELETE", url: WRITE_URL })
+    );
+    expect(result).toMatchObject({ code: "viewer_read_only", status: 403 });
+  });
+
+  it("refuses a viewer in the org named in X-Organization-Id", async () => {
+    mockOrgLookup.mockResolvedValue([{ id: "org_target", role: "viewer" }]);
+    const result = await resolveCreatorContext(
+      makeRequest(
+        { ...cookieHeaders, "x-organization-id": "org_target" },
+        { method: "POST", url: WRITE_URL }
+      )
+    );
+    expect(result).toMatchObject({ code: "viewer_read_only", status: 403 });
+  });
+
+  it("lets a viewer make a write the policy allows", async () => {
+    mockDefaultOrgLookup.mockResolvedValue([
+      { deactivatedAt: null, role: "viewer" },
+    ]);
+    const result = await getDualAuthContext(
+      makeRequest(cookieHeaders, {
+        method: "POST",
+        url: "http://localhost/api/gas/estimate",
+      })
+    );
+    expect(result).toMatchObject({
+      authMethod: "session",
+      organizationId: "org_session",
+    });
+  });
+
+  it("lets a member write", async () => {
+    mockDefaultOrgLookup.mockResolvedValue([
+      { deactivatedAt: null, role: "member" },
+    ]);
+    const result = await resolveOrganizationId(
+      makeRequest(cookieHeaders, { method: "PATCH", url: WRITE_URL })
+    );
+    expect(result).toMatchObject({
+      authMethod: "session",
+      organizationId: "org_session",
+    });
+  });
+
+  it("lets a viewer read", async () => {
+    mockDefaultOrgLookup.mockResolvedValue([
+      { deactivatedAt: null, role: "viewer" },
+    ]);
+    const result = await resolveCreatorContext(
+      makeRequest(cookieHeaders, { method: "GET", url: WRITE_URL })
+    );
+    expect(result).toMatchObject({ authMethod: "session" });
+  });
+});
+
+describe("viewer API keys and MCP tokens in the auth helpers", () => {
+  const VIEWER_REFUSED = {
+    authenticated: false,
+    error: "Viewers have read-only access to this organization",
+    code: "viewer_read_only",
+    statusCode: 403,
+  };
+  const bearer = { authorization: "Bearer kh_viewer" };
+  const WRITE_URL = "http://localhost/api/projects";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuthenticateOAuthToken.mockResolvedValue({ authenticated: false });
+    mockAuthenticateApiKey.mockResolvedValue({ authenticated: false });
+    mockGetSession.mockResolvedValue(null);
+  });
+
+  it("returns the viewer refusal for a viewer's API key in getDualAuthContext", async () => {
+    mockAuthenticateApiKey.mockResolvedValue(VIEWER_REFUSED);
+    const result = await getDualAuthContext(
+      makeRequest(bearer, { method: "POST", url: WRITE_URL })
+    );
+    expect(result).toEqual({
+      error: "Viewers have read-only access to this organization",
+      code: "viewer_read_only",
+      status: 403,
+    });
+    expect(mockGetSession).not.toHaveBeenCalled();
+  });
+
+  it("returns the viewer refusal for a viewer's API key in resolveOrganizationId", async () => {
+    mockAuthenticateApiKey.mockResolvedValue(VIEWER_REFUSED);
+    const result = await resolveOrganizationId(
+      makeRequest(bearer, { method: "DELETE", url: WRITE_URL })
+    );
+    expect(result).toMatchObject({ code: "viewer_read_only", status: 403 });
+  });
+
+  it("returns the viewer refusal for a viewer's MCP token in resolveCreatorContext", async () => {
+    mockAuthenticateOAuthToken.mockResolvedValue(VIEWER_REFUSED);
+    const result = await resolveCreatorContext(
+      makeRequest(
+        { authorization: "Bearer jwt" },
+        { method: "POST", url: WRITE_URL }
+      )
+    );
+    expect(result).toMatchObject({ code: "viewer_read_only", status: 403 });
+    expect(mockAuthenticateApiKey).not.toHaveBeenCalled();
+  });
+
+  it("passes a viewer's read-capped API key through on a read", async () => {
+    mockAuthenticateApiKey.mockResolvedValue({
+      authenticated: true,
+      organizationId: "org_key",
+      apiKeyId: "key_1",
+      userId: "user_viewer",
+      scope: "mcp:read",
+    });
+    const result = await resolveOrganizationId(
+      makeRequest(bearer, { method: "GET", url: WRITE_URL })
+    );
+    expect(result).toMatchObject({
+      authMethod: "api-key",
+      organizationId: "org_key",
+      scope: "mcp:read",
     });
   });
 });

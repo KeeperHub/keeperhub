@@ -7,10 +7,24 @@
 // to TRIGGERS and implement the UI in
 // components/workflow/config/trigger-config.tsx.
 
+import { PLANS } from "@/lib/billing/plans";
+import { FEATURES } from "@/lib/features/registry";
 import {
   BUILTIN_NODE_ID,
   BUILTIN_NODE_LABEL,
 } from "@/lib/workflow/editor/builtin-variables";
+import { OPERATOR_METADATA } from "@/lib/workflow/nodes/condition/operator-metadata";
+
+// Shared by every trigger whose runs the executor dispatches; see
+// lib/workflow/execution-priority.ts.
+const EXECUTION_PRIORITY_DOC = `string - "standard" (default) or "low-latency". Low latency starts runs on a pre-warmed runner when one is available, typically in under a second instead of 10-20 seconds, for time-critical workflows. Best effort: when the environment has no pre-warmed runners, none is free, the organization has used its share of fast starts for the minute, or the plan does not include low-latency start (${PLANS[FEATURES["automation.low-latency-start"].requiredPlan].name} and above), the run starts the standard way. Applies to Schedule, Event, Block, Transfer and Pyth Price triggers; ignored for Manual and Webhook triggers and for manual or API runs.`;
+
+const CONDITION_OPERATOR_DOCS = Object.entries(OPERATOR_METADATA)
+  .map(
+    ([operator, meta]) =>
+      `"${operator}"${meta.unary ? " (unary, leave rightOperand empty)" : ""}: ${meta.description}`
+  )
+  .join("; ");
 
 // =============================================================================
 // SYSTEM ACTIONS (inline - these rarely change)
@@ -25,11 +39,10 @@ export const SYSTEM_ACTIONS = {
     category: "System",
     requiredFields: {
       condition:
-        'string - JavaScript expression using {{@nodeId:Label.field}} syntax. Supported operators: == (soft equals), === (equals), != (soft not equals), !== (not equals), >, >=, <, <=, contains, startsWith, endsWith, matchesRegex, isEmpty, isNotEmpty, exists (not null and not undefined), doesNotExist (null or undefined), isNull (=== null), isNotNull (!== null), isUndefined (=== undefined), isNotUndefined (!== undefined). Use == for cross-type comparisons (e.g., string "0" vs number 0). Example: "{{@check-balance:Check Balance.balance}} == 0"',
+        'string - JavaScript expression using {{@nodeId:Label.field}} syntax. Allowed: literals, === !== == != > >= < <=, + - * / % **, && || !, typeof, ternary, member access (a.b, a[0], .length), String(x), Array.isArray(x), Object.keys(x), matchesRegex(x, "pattern"), and the methods .includes() .startsWith() .endsWith() .toString() .toLowerCase() .toUpperCase() .trim(). Named operators such as contains or isEmpty are not expression syntax: write String(a).includes(b), or use conditionConfig. Use == for cross-type comparisons (e.g., string "0" vs number 0). matchesRegex takes a quoted RE2 pattern (no lookahead, lookbehind, back-references or \\u escapes; (?i) ignores case); double each backslash inside the quotes, e.g. "^\\\\d+$". For "does not match", write !matchesRegex(...): notMatchesRegex is a conditionConfig operator, not a function. A condition that uses matchesRegex may use it at most 16 times and be at most 10,000 characters long, each {{...}} reference counting as about 4; a workflow may have at most 32 such Conditions, 100,000 characters of them, and about 2,000 pattern characters in all. Examples: "{{@check-balance:Check Balance.balance}} == 0", "Array.isArray({{@read:Read.items}}) && {{@read:Read.items}}.includes(true)"',
     },
     optionalFields: {
-      conditionConfig:
-        'object - Visual condition builder config. Structure: { group: { id: "nanoid", logic: "AND" | "OR", rules: [{ id: "nanoid", leftOperand: "{{@nodeId:Label.field}}", operator: "===" | "==" | "!==" | "!=" | ">" | ">=" | "<" | "<=" | "contains" | "startsWith" | "endsWith" | "isEmpty" | "isNotEmpty" | "exists" | "doesNotExist" | "isNull" | "isNotNull" | "isUndefined" | "isNotUndefined" | "matchesRegex", rightOperand: "value" }] } }. Every group and rule MUST have a unique id. Operator must be the exact symbol (e.g. "===" not "equals", "<" not "less_than"). When provided, the condition expression is auto-generated from this visual config.',
+      conditionConfig: `object - Visual condition builder config. Structure: { group: { id: "nanoid", logic: "AND" | "OR", rules: [{ id: "nanoid", leftOperand: "{{@nodeId:Label.field}}", operator: "<operator>", rightOperand: "value" }] } }. Every group and rule MUST have a unique id. Operator must be the exact key listed here (e.g. "===" not "equals", "arrayContains" not "array_contains"). Operators: ${CONDITION_OPERATOR_DOCS}. For matchesRegex and notMatchesRegex, rightOperand is the RE2 pattern exactly as it should run, without surrounding quotes or slashes (single backslashes, e.g. ^\\d+$), not a template reference; at most 16 per condition. arrayContains matches primitive items only; to test a field inside an array of objects, run Filter Array (data/filter) first and check its count or values. When provided, the condition expression is auto-generated from this visual config.`,
     },
     outputFields: {
       result: "boolean - Whether the condition evaluated to true",
@@ -51,6 +64,7 @@ export const SYSTEM_ACTIONS = {
       httpHeaders: "string - JSON object of headers",
       httpBody: "string - JSON request body (ignored for GET)",
       timeout: "number - Request timeout in seconds (default 5, min 1, max 30)",
+      // A "boolean - " input is an on/off toggle: save takes only true or false.
       failOnError:
         "boolean - Default true. When false, a non-2xx response or timeout does not fail the step; instead the next node receives { status, data: null, error }. Use for aggregator workflows where one source being down should not fail the whole run.",
       retryAttempts:
@@ -229,6 +243,7 @@ export const TRIGGERS = {
     optionalFields: {
       maxAgeSeconds:
         "number or integer string - Signal lifetime, 5 to 300 seconds; default 30. Expired updates and queued signals are discarded.",
+      executionPriority: EXECUTION_PRIORITY_DOC,
     },
     outputFields: {
       feedId: "string - Pyth feed ID",
@@ -265,6 +280,7 @@ export const TRIGGERS = {
     },
     optionalFields: {
       scheduleTimezone: 'string - Timezone (e.g., "America/New_York", "UTC")',
+      executionPriority: EXECUTION_PRIORITY_DOC,
     },
     outputFields: {
       triggeredAt:
@@ -304,7 +320,9 @@ export const TRIGGERS = {
       eventName:
         'string - Event name to listen for (e.g., "Transfer", "Approval")',
     },
-    optionalFields: {},
+    optionalFields: {
+      executionPriority: EXECUTION_PRIORITY_DOC,
+    },
     outputFields: {
       eventName: "string - Name of the event that was emitted",
       args: "object - Event arguments (decoded parameters from ABI)",
@@ -326,7 +344,9 @@ export const TRIGGERS = {
       blockInterval:
         'string - Fire every N blocks (e.g., "1" for every block, "10" for every 10th)',
     },
-    optionalFields: {},
+    optionalFields: {
+      executionPriority: EXECUTION_PRIORITY_DOC,
+    },
     outputFields: {
       // EVM chains
       blockNumber: "number - EVM: the block number",
@@ -362,6 +382,7 @@ export const TRIGGERS = {
     },
     optionalFields: {
       memo: "string - Only fire when the transfer memo matches. A 0x + 64-hex value matches exactly; a shorter string matches as a prefix",
+      executionPriority: EXECUTION_PRIORITY_DOC,
     },
     outputFields: {
       "args.from": "string - Sender address of the payment",
@@ -433,3 +454,25 @@ export const TEMPLATE_SYNTAX = {
 // Helper types Phase 48 + future phases can consume.
 export type TriggerKey = keyof typeof TRIGGERS;
 export type SystemActionKey = keyof typeof SYSTEM_ACTIONS;
+
+const BOOLEAN_INPUT_PREFIX = "boolean - ";
+
+/**
+ * The on/off inputs of a system action: its fields described as boolean. The
+ * save validator checks these, so a new one is covered once it is listed here.
+ */
+export function systemActionToggleKeys(actionType: string): string[] {
+  const action = Object.values(SYSTEM_ACTIONS).find(
+    (entry) => entry.actionType === actionType
+  );
+  if (!action) {
+    return [];
+  }
+  const inputs: Record<string, string> = {
+    ...action.requiredFields,
+    ...("optionalFields" in action ? action.optionalFields : {}),
+  };
+  return Object.entries(inputs)
+    .filter(([, description]) => description.startsWith(BOOLEAN_INPUT_PREFIX))
+    .map(([key]) => key);
+}

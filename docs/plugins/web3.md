@@ -15,7 +15,7 @@ Interact with EVM-compatible blockchain networks and Solana. Read-only actions w
 | Get ERC20 Token Balance | Web3 | No | Check ERC20 token balance of any address |
 | Get SPL Token Balance | Web3 | No | Check SPL token balance of any Solana address |
 | Read Contract | Web3 | No | Call view/pure functions on smart contracts |
-| Batch Read Contract | Web3 | No | Batch multiple contract reads into one RPC call via Multicall3 |
+| Batch Read Contract | Web3 | No | Batch multiple contract reads into one RPC call via Multicall3, including one function on a list of contracts |
 | Get Transaction | Web3 | No | Fetch full transaction details by hash |
 | Get Address Nonce | Web3 | No | Read an address's mined and pending transaction counts |
 | Write Contract | Web3 | Wallet | Execute state-changing contract functions |
@@ -24,7 +24,7 @@ Interact with EVM-compatible blockchain networks and Solana. Read-only actions w
 | Transfer SPL Token | Web3 | Wallet | Send SPL tokens on Solana to a recipient |
 | Approve ERC20 Token | Web3 | Wallet | Approve a spender contract to spend tokens on your behalf |
 | Check ERC20 Allowance | Web3 | No | Check the current token spending allowance granted to a spender |
-| Query Contract Events | Web3 | No | Query historical smart contract events across a block range, for one event or for several events across several contracts, optionally filtered by indexed argument values |
+| Query Contract Events | Web3 | No | Query historical smart contract events across a block range, for one event, for several events across several contracts, or for one event across a list of contracts known at run time, optionally filtered by indexed argument values |
 | Query Transaction History | Web3 | No | Query historical transactions by function call with optional argument filtering |
 | Sign Typed Data (EIP-712) | Web3 | Wallet | Produce an EIP-712 signature over a typed-data payload for off-chain signed intents |
 | Decode Calldata | Security | No | Decode raw calldata into human-readable function calls |
@@ -81,9 +81,9 @@ Check the balance of any SPL token for a given Solana address. Supports Token-20
 
 Call view or pure functions on any verified smart contract. Automatically fetches the ABI from block explorers and supports proxy contracts.
 
-**Inputs:** Network, Contract Address, ABI (auto-fetched), Function, Function Arguments
+**Inputs:** Network, Contract Address, ABI (auto-fetched), Function, Function Arguments, Simulate at and Next block timestamp offset (optional, in Advanced section; see [Simulate at the next block](#simulate-at-the-next-block))
 
-**Outputs:** `success`, `result` (structured based on ABI outputs), `error`
+**Outputs:** `success`, `result` (structured based on ABI outputs), `error`, `simulation` (only when Simulate at is Next block)
 
 **When to use:** Read on-chain state (prices, positions, governance proposals), check protocol health factors, monitor contract parameters.
 
@@ -99,7 +99,7 @@ Schedule (every 5 min)
 
 ## Batch Read Contract
 
-Call the same contract function with multiple argument sets -- or different functions across different contracts -- in a single RPC call using Multicall3. Reduces dozens of individual read-contract nodes into one.
+Call one contract function with many argument sets, the same function on a list of contracts (for example `done()` on every spell), or different functions across different contracts, in a single RPC call using Multicall3. Reduces dozens of individual read-contract nodes into one.
 
 No credentials required -- this is a read-only operation using Multicall3 at `0xcA11bde05977b3631167028862bE2a173976CA11`.
 
@@ -107,8 +107,8 @@ No credentials required -- this is a read-only operation using Multicall3 at `0x
 
 | Mode    | Description                                                                 | Best For                                                              |
 | ------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| Uniform | One contract, one function, multiple arg sets on a single network           | Same function across many inputs: `balanceOf(addr)` for 50 pools      |
-| Mixed   | Each call has its own network, contract address, ABI, function, and args    | Heterogeneous reads: `hat()` + `approvals(addr)` on different chains  |
+| Uniform (Same function, multiple args) | One function on a single network: one contract with many arg sets, or the same call on a list of contracts | `balanceOf(addr)` for 50 pools; `done()` on every spell in a list |
+| Mixed (Different contracts/functions) | Each call has its own network, contract address, ABI, function, and args    | Heterogeneous reads: `hat()` + `approvals(addr)` on different chains  |
 
 ### Inputs
 
@@ -118,15 +118,49 @@ No credentials required -- this is a read-only operation using Multicall3 at `0x
 | --------------- | -------- | ---------------------------------------------------------------------------------------- |
 | inputMode       | Yes      | `uniform` (default) or `mixed`                                                           |
 | network         | Yes      | EVM chain to execute on                                                                  |
-| contractAddress | Yes      | Target contract address (`0x...` or template variable)                                   |
+| callsFrom       | No       | Where the calls come from: `rows` (default), `args-list` or `address-list` (see Calls From a List below) |
+| contractAddress | Yes, except with `address-list` | Target contract address (`0x...` or template variable)            |
 | abi             | Yes      | Contract ABI (auto-fetched from block explorer or pasted manually)                       |
 | abiFunction     | Yes      | Function to call (selected from ABI)                                                     |
-| argsList        | No       | Argument sets for each call (see Args List Builder below)                                |
+| argsList        | No       | Argument sets for each call, used with `rows` (see Args List Builder below)              |
+| argsFromList    | With `args-list` | Argument Sets: a JSON array, usually a template, one entry per call           |
+| contractAddresses | With `address-list` | Contract Addresses: a JSON array, usually a template, one call per address |
+| functionArgs    | If the function takes arguments | With `address-list`: the arguments sent to every contract in the list; fill in every one, only a `string` may be left blank |
+| abiFetchAddress | No       | With `address-list`: one contract with the same ABI, used only to fetch the ABI          |
 | batchSize       | No       | Max calls per Multicall3 request (default: 100, range: 1-500)                            |
 
 **Args List Builder (Uniform Mode):**
 
 The Args List field uses a dynamic builder instead of raw JSON. After selecting a function, the UI shows labeled inputs for each parameter based on the ABI signature. For example, selecting `allowance(address owner, address spender)` shows two labeled inputs per row: "owner (address)" and "spender (address)". Click "Add Arg Set" to add more rows, each representing one call. Template variables like `{{NodeName.value}}` are supported in all inputs.
+
+**Calls From a List (Uniform Mode):**
+
+The rows editor suits a fixed set of calls. When the calls come from an earlier node (a registry read, a database query, an HTTP response), set **Calls From** to a list instead:
+
+- **A list of argument sets** (`args-list`): one contract and function, one call per entry in **Argument Sets**. Each entry is the call's arguments in order, e.g. `["0xabc...", 5]`. For a function with one plain argument (an address, number, string, bool, bytes or bytes32), an entry can also be the bare value, e.g. `"0xabc..."`. Arguments are read as in Read Contract: a tuple is an object keyed by its member names, e.g. `{"token": "0xabc...", "amount": 5}`, or its members given flat, in order (except a tuple whose first member is itself a tuple, which must be an object).
+- **A list of contract addresses** (`address-list`): one function, called on every address in **Contract Addresses** with the same **Function Arguments** (fill in every argument the function takes; only a `string` may be left blank, and is sent as an empty string). Arguments as the editor stores them (one value per argument, an empty string for a field you never typed in) are read one value per argument, so an untouched tuple is sent blank. When there are more values than arguments, a tuple is read as its members given in order; if an empty string in a tuple's place could also mean that tuple left blank and the two readings make different calls, the step asks for the tuple as an object. Contract Address is not used; to fetch the ABI, enter any one contract with the same ABI in **Fetch ABI From** (it is not called), or tick Use manual ABI and paste it.
+
+Both lists take a JSON array typed in the field or, more often, a reference to an array from an earlier node, e.g. `{{@registry:Read Contract.result}}` for a function that returns an array. Prefer one reference to the whole array over references mixed into a typed list. Results keep the list's order, duplicates included, so another list of names lines up with them by position.
+
+The list is checked before any call is made, and the step fails when:
+
+- the list is blank (a reference that resolved to nothing) or an empty array, is a single value or not a JSON array, has more than 5,000 entries, or is larger than 1 MB
+- Function Arguments is larger than 1 MB, or leaves an argument blank that is not a `string`
+- an entry is not a valid address (an address in Contract Addresses is 0x and 40 hex characters), has the wrong number of arguments, or is not a plain value where one is expected (the message names the entry, counted from 1)
+- an address argument has spaces around it (an address in Contract Address or Contract Addresses is trimmed; one passed as an argument is not)
+- a tuple is given as an array of its members, as text or as a plain value instead of an object keyed by member name, or the function takes a tuple whose members have no names (such a function cannot be called from a list)
+- an argument cannot be encoded for the function: a `bool` that is not `true` or `false`, a `bytes32` that is not 0x hex of that length (turn text into `bytes32` with the Encode / Decode node first), a number that is not a whole number written in digits (no commas or `1e18` notation) or does not fit its type (a `uint` cannot be negative), or a fixed-size array such as `uint256[3]` with the wrong number of items
+- a number above 9,007,199,254,740,991 (or below its negative) is given without quotes: it may have lost digits on the way, so write it in quotes or have the earlier node send it as text
+- the function declares more than 1,000 parameters and tuple members in all
+- one call's arguments would encode to more than about 64 KB, the calls hold more than 50,000 values in all (Function Arguments, sent to every address, counts once), or the encoded calls add up to more than 10 MB
+
+With Fail workflow on error off, these failures, like a failed batch, are passed to the next node as `success: true` with `results` null and `error` set. Only problems that leave the step with nowhere to call still fail the run, as in Read Contract: a missing or unknown network, an RPC configuration that cannot be resolved, a network the step cannot read on (Solana), a missing or invalid Contract Address, or a Contract Addresses that is blank, not a list, has more than 5,000 entries, is larger than 1 MB or has an entry that is not a valid address. In Different contracts/functions mode, so does a call that is not an object or has no valid network or address. An empty Contract Addresses list (`[]`) is passed on like the failures above. A list typed into Contract Addresses is checked when the workflow is saved, except for checksums, which are checked when the step runs.
+
+Encode / Decode returns a one-entry array as a plain string, not a list. If the list may hold a single entry, take it from a source that always returns an array.
+
+To use another Batch Read Contract's `results` as a list, map them to their `result` values first (for example with a Code node): each entry of `results` is an object, not an address or a value.
+
+A list from a source you do not control (a webhook body, an HTTP response) decides which contracts are called. Calls are read-only and cannot spend, but any contract in the list can make its own call fail, or the whole batch (for example by using up all the gas), or return the values it chooses. Filter such a list, or check it against an allow-list, before it reaches Batch Read Contract.
 
 **Mixed Mode:**
 
@@ -208,6 +242,27 @@ Schedule (every 5 min)
   -> Discord: "Low MKR liquidity: {{@total:Aggregate.result}} across {{@batch:Batch Read Contract.totalCalls}} pools"
 ```
 
+### Registry Lookup (Argument Sets from a List)
+
+Look up the address of every key a registry lists, without adding a row per key. A key added to the registry is picked up on the next run.
+
+```
+Schedule (every hour)
+  -> Read Contract (node id: registry):
+       network: ethereum
+       contractAddress: 0xRegistry
+       function: list()            (returns bytes32[])
+  -> Batch Read Contract:
+       inputMode: uniform
+       network: ethereum
+       callsFrom: args-list
+       contractAddress: 0xRegistry
+       function: getAddress(bytes32)
+       argsFromList: {{@registry:Read Contract.result}}
+```
+
+If `list()` names its output (for example `keys`), the list is `{{@registry:Read Contract.result.keys}}`. `getAddress` takes one argument, so each key in the list is used as it is. `results[i]` is the address of the key at position `i` of the list.
+
 ### Multi-Contract Governance Dashboard (Mixed Mode)
 
 Read different parameters from multiple governance contracts on the same chain.
@@ -266,18 +321,19 @@ Schedule (every block)
   -> Write Contract: execute the workable job
 ```
 
-### Uniswap V2 Pair Reserves (Uniform Mode)
+### Uniswap V2 Pair Reserves (Address List)
 
-Read reserves from multiple Uniswap V2 pairs. `getReserves()` takes no parameters, so each arg set is empty -- just click "Add Arg Set" for each pair contract you want to query. Returns `(reserve0, reserve1, blockTimestampLast)` per call.
+Read reserves from multiple Uniswap V2 pairs. Every pair has the same `getReserves()` function, so set Calls From to a list of contract addresses: one call per pair, in the list's order. `getReserves()` takes no parameters, so Function Arguments stays empty. Returns `(reserve0, reserve1, blockTimestampLast)` per call.
 
 ```
 Schedule (every 5 min)
   -> Batch Read Contract:
        inputMode: uniform
        network: ethereum
-       contractAddress: 0xPairAddress
+       callsFrom: address-list
+       contractAddresses: ["0xPair1", "0xPair2", "0xPair3"]
+       abiFetchAddress: 0xPair1   (only used to fetch the ABI)
        function: getReserves()
-       argsList: (no parameters -- function has no inputs, single arg set added)
   -> Discord: "Pair reserves: {{@batch:Batch Read Contract.results}}"
 ```
 
@@ -300,22 +356,20 @@ Schedule (every hour)
   -> Discord: "Low allowance detected"
 ```
 
-### Loop + Batch Read (Dynamic Address List)
+### Balances for a Dynamic Wallet List (Argument Sets)
 
-Use a database query to get a dynamic list of addresses, then batch-read their balances. Each arg set's "account" field uses a template variable.
+Use a database query to get the current list of wallets, then batch-read their balances. The query returns the wallets as one JSON array, which becomes the Argument Sets list. `balanceOf` takes one argument, so each wallet address is used as it is.
 
 ```
 Schedule (daily)
-  -> Database Query: SELECT address FROM monitored_wallets
+  -> Database Query: SELECT COALESCE(json_agg(address), '[]'::json) AS wallets FROM monitored_wallets
   -> Batch Read Contract:
        inputMode: uniform
        network: ethereum
+       callsFrom: args-list
        contractAddress: 0xUSDC
        function: balanceOf(address)
-       argsList:
-         Call 1: account = {{@db:Database Query.rows[0].address}}
-         Call 2: account = {{@db:Database Query.rows[1].address}}
-         ...
+       argsFromList: {{@db:Database Query.rows[0].wallets}}
   -> Aggregate:
        operation: sum
        inputMode: array
@@ -323,6 +377,8 @@ Schedule (daily)
        fieldPath: result
   -> Discord: "Total USDC across {{@batch:Batch Read Contract.totalCalls}} wallets: {{@total:Aggregate.result}}"
 ```
+
+A wallet added to the table is read on the next run, with no change to the workflow. An empty table gives an empty list, which fails the step; turn Fail workflow on error off to pass it on as a soft error instead.
 
 ### Partial Failure Detection
 
@@ -389,7 +445,7 @@ Schedule (every 5 min)
 
 Query historical smart contract events (logs) across a block range with automatic batching. Supports any EVM-compatible chain. The step internally batches queries in 2,000-block chunks to stay within RPC provider limits.
 
-One node can watch a single event on one contract, or several events across several contracts on the same network.
+One node can watch a single event on one contract, several events across several contracts on the same network, or one event across a list of contracts that is only known at run time.
 
 **Query modes:**
 
@@ -397,22 +453,25 @@ One node can watch a single event on one contract, or several events across seve
 | ---- | ----------- | -------- |
 | Single event (default) | One contract, one event, optional indexed argument filter | Watching one event, such as `Transfer` on a token |
 | Multiple events or contracts | A list of contract and event pairs on one network, each with its own ABI and optional filter, returned as one merged list | Watching a set of permission or emergency events across related contracts from one node |
+| One event, many contracts | One event and one ABI on a list of contract addresses, usually from an earlier node | Watching the same event on every contract in a list that changes between runs |
 
 **Inputs:**
 - Query Mode (default: Single event)
-- Network (required)
+- Network (required) -- an EVM network. A Solana network fails the step, and stops the run even with Fail workflow on error off
 - Contract Address (required)
 - Contract ABI (required, auto-fetched from block explorer)
 - Event Name (required, selected from ABI)
 - Filter by Indexed Arguments (optional) -- a value for any indexed parameter of the event. Omit a parameter to match any value for it; a parameter given an empty value fails the step. One value per parameter: `eth_getLogs` also accepts a list of alternatives per topic, but that OR form is not supported here
 - Events (required in Multiple mode): up to 20 entries, each with its own Contract Address, Contract ABI (auto-fetched from block explorer), Event and optional Filter by Indexed Arguments. In Multiple mode these replace the single Contract Address, Contract ABI, Event Name and filter fields above.
+- Contract Addresses (required in One event, many contracts mode): a JSON array of addresses, or a reference to an array from an earlier node such as `{{@filter:Filter Array.values}}`. Up to 5,000 addresses. Contract ABI, Event Name and Filter by Indexed Arguments apply to every address in the list, and Contract Address is not used
+- Fetch ABI From (optional, One event, many contracts mode): one contract with the same ABI, used only to fetch the ABI; it is not queried unless it is in the list. Alternatively tick Use manual ABI and paste the ABI
 - Block Lookback -- number of blocks to scan back from To Block (default: 6500, ~1 day on Ethereum). Ignored if From Block is set
 - From Block -- explicit start block (overrides Block Lookback)
 - To Block -- end block number (default: latest)
 
 **Outputs:** `success`, `events` (array of decoded event objects with `blockNumber`, `transactionHash`, `logIndex`, `args`), `fromBlock`, `toBlock`, `eventCount`, `error`
 
-In Multiple mode each event also carries `contractAddress` and `eventName`, and `events` is one list ordered by block number, then log index, across every entry.
+In Multiple and One event, many contracts modes each event also carries `contractAddress` and `eventName`, and `events` is one list ordered by block number, then log index, across every entry.
 
 **How it works:**
 
@@ -434,6 +493,10 @@ Two limits are worth knowing before you rely on it:
 - An indexed array or tuple cannot be filtered at all, for the same reason: its topic is a hash of the encoded contents. Those parameters are shown but disabled, and filtering them in a later node is the way to do it.
 
 A filter naming a parameter that is not indexed, or a value that does not fit its type, fails the step before any query runs rather than scanning the range and returning nothing.
+
+**Querying one event on a list of contracts**
+
+Set Query Mode to One event, many contracts and set Contract Addresses to the list. The list is checked before any query runs, and the step fails when it is blank, is a single value or text rather than a JSON array, has more than 5,000 entries, is larger than 1 MB, or has an entry that is not a valid address (the message names the entry, counted from 1; an address is 0x and 40 hex characters, and one in mixed case must have a valid checksum). Contract Addresses is checked the same way as in Batch Read Contract. These failures stop the run even with Fail workflow on error off. An empty list, `[]`, fails the step like any other query error: with Fail workflow on error off the run continues, and the node's `events` is null with `error` set, so an empty list is never mistaken for a range with no events. A list typed into the field is checked when the workflow is saved, except for checksums, which are checked when the step runs. An address listed more than once is queried once, so no event is returned twice. The addresses are queried in groups over one shared block range, and a latest To Block ends 5 blocks behind the latest block as in Multiple mode.
 
 **Querying multiple events or contracts**
 
@@ -553,21 +616,114 @@ Schedule (every 15 min)
 
 Execute state-changing functions on smart contracts using your Turnkey wallet. Requires a connected wallet.
 
-**Inputs:** Network, Contract Address, ABI (auto-fetched), Function, Function Arguments, Fail workflow on error (optional, on by default), Gas Limit Multiplier (optional, in Advanced section)
+**Inputs:** Network, Contract Address, ABI (auto-fetched), Function, Function Arguments, Fail workflow on error (optional, on by default), Gas Limit, Priority Fee, Max Fee, Sponsor gas, Simulate at and Next block timestamp offset (optional, in Advanced section; Sponsor gas only on networks gas sponsorship covers)
 
-**Outputs:** `success`, `transactionHash`, `transactionLink`, `gasUsed` (total gas cost in wei), `result`, `error`
+**Outputs:** `success`, `transactionHash`, `transactionLink`, `gasUsed` (total gas cost in wei), `result`, `error`, `simulation` (only when Simulate at is Next block), `broadcast` (when and how the transaction was sent)
 
 **When to use:** Execute DeFi operations (harvest, compound, rebalance), respond to on-chain events, automate protocol maintenance.
 
-**Gas Configuration:** Optionally set a custom Gas Limit Multiplier in the Advanced section to override the chain default. See [Gas Management](/wallet-management/gas) for details.
-
 **Note:** The `gasUsed` output represents the total transaction cost in wei (gas units × effective gas price), not just the number of gas units consumed.
+
+### Gas settings
+
+The Advanced section has three optional gas settings. Leave them empty to use the network defaults.
+
+| Setting | What it does | With Sponsor gas on |
+|---------|--------------|---------------------|
+| [Gas Limit](/wallet-management/gas#gas-limit-override) | Fixed gas limit, used instead of the estimate | Not applied to a sponsored transaction; the sponsor sets its own limit |
+| [Priority Fee (gwei)](/wallet-management/gas#priority-fee) | Tip paid to the block builder; a higher tip puts the transaction ahead of others in the same block | Disabled. Turn off Sponsor gas to set it |
+| [Max Fee (gwei)](/wallet-management/gas#max-fee) | Ceiling on the total fee per gas; a cap below the next block's base fee fails the step before sending | Disabled. Turn off Sponsor gas to set it |
+
+Sponsored transactions cannot carry a custom priority fee or max fee, so those two fields stay visible but disabled while the node would be sponsored. They become editable once the node pays its own gas: Sponsor gas off, Simulate at set to Next block, a network that gas sponsorship does not cover, a private mempool, or a Safe. Any change that disables them, such as turning Sponsor gas on or setting Simulate at back to Latest block, clears them, and the editor says so. With either one set, make sure the sending wallet holds enough of the network's native token to pay for gas. See [Custom gas settings and sponsorship](/wallet-management/gas#custom-gas-settings-and-sponsorship) for the full rules.
+
+### Simulate at the next block
+
+Before it sends, Write Contract simulates the call and estimates its gas against the latest block, and skips the send if the simulation reverts. A time-locked call (for example `require(block.timestamp >= lastRun + interval)`) therefore only passes once the first valid block already exists, so the transaction lands one block after it, or later.
+
+Set **Simulate at** to **Next block** to run the simulation as if the next block had already arrived: block number + 1, and the next block's predicted timestamp. The call then usually passes while the first valid block is still being built. The same setting is on Read Contract, where it answers the read as of the next block, and on Batch Write Contract.
+
+**What it changes.** Only the decision to send and the gas estimate use the predicted block. The signed transaction, its fees and its nonce are set as for any write (see [Gas Management](/wallet-management/gas)). The latest block is read when the step runs, not when the run was triggered, and every call is made against that block. Only the block number and timestamp are predicted: the state, other pending transactions and the base fee are the latest block's. It works the same for writes sent from your wallet, a Safe or a Safe role.
+
+**Block-triggered runs.** The RPC a step uses can lag the block trigger: the run starts for block N while the RPC still answers N-1. When a Block trigger started the run and the step uses the same network (Ethereum (Flashbots) counts as Ethereum), the check waits for the RPC to reach block N, reading its latest block again for up to about 2 seconds, and then predicts from block N or a later one. If the RPC is still behind, the check is retried and fails over to the fallback RPC like any temporary RPC error, about 8 seconds in all (less on a network with no fallback RPC); if the RPC never catches up, the step fails as a temporary RPC error (softened when Fail workflow on error is off), and the next run tries again. Nothing is sent while the check waits. Runs started by hand or through the API do not wait, and neither do Block-triggered runs on a self-hosted install whose executor runs with `EXECUTION_MODE=process`: there the check starts from the RPC's latest block as before.
+
+**Predicted time.** On most networks the predicted timestamp is the latest block's timestamp + one block time. Ethereum, Ethereum Sepolia and Ethereum Hoodi keep to fixed 12-second slots, and a missed slot (no block in it) leaves its timestamp unused, so there the step follows the slot clock instead: the predicted timestamp is the earliest slot a transaction sent now can still land in. A slot counts as passed only once it has fully elapsed, because its block can still be published late. Once a missed slot is over, the check therefore moves to the next slot instead of checking a slot that has already passed. The trade-off: for a call valid from slot time U, the check passes as soon as the block for the slot before U is seen; if that block is missed or late, the check passes only once slot U has begun, and the transaction usually lands one slot later. On these networks the block time is the fixed 12 seconds and is not measured. A set offset is only a minimum: the predicted timestamp is never earlier than the latest block's timestamp + the offset, so an offset of 12 or less has no effect. If the RPC's latest block is more than 5 slots (60 seconds) old, which usually means the RPC is lagging, the step fails as a temporary RPC error rather than checking old state. The slot clock uses KeeperHub's server clock; if that clock ran fast, the check could pass a slot or more early.
+
+**Block time.** Leave **Next block timestamp offset (seconds)** empty to use the network's block time, taken as the smallest gap between its last few blocks (at most 60 seconds) and refreshed every 10 minutes:
+
+- Ethereum, Ethereum Sepolia and Ethereum Hoodi use their fixed 12-second slot without measuring, and networks with 2-second blocks (Base, OP, Polygon PoS) use 2.
+- On networks where several blocks share one timestamp (Arbitrum and other sub-second networks), the next block's time cannot be predicted and the step fails with a message saying so. Setting the offset to 1 lets it run anyway, but the call can then pass a few blocks early.
+- An offset larger than the real block time makes the check pass blocks early, and the transaction then reverts on-chain and spends gas. Leave it empty unless you have a reason to set it.
+- If the RPC cannot return enough consecutive recent blocks to measure the block time, the step fails as a temporary RPC error and the next run measures again. Setting the offset skips the measurement.
+
+The prediction only helps with a "not before" condition. A late next block has a later timestamp, so an unlock time still holds, but a deadline (`block.timestamp < deadline`) can pass the check and then fail on-chain.
+
+**Costs and risks.**
+
+- If another transaction changes the state first, or a block lands while yours is being sent, your transaction can revert on-chain. On networks with a private-mempool option in the Network list (for example Ethereum (Flashbots), which sends through Flashbots Protect), choose it so a failed prediction costs nothing. The check then runs on the private relay, the same RPC that sends, so the call is not shown to any other RPC. A private relay does not promise inclusion in the very next block. Elsewhere a lost race or an early send spends gas.
+- KeeperHub does not stop a second send. With a trigger that fires every block, the run after the one that sent can still see the job as unworked (your transaction is not mined yet) and send again. Make the Condition before the write read something your transaction changes, or use a private-mempool network so a duplicate that reverts costs nothing.
+- Gas sponsorship is off for a write with this setting, because the sponsor would simulate against the latest block again. Keep native gas in the wallet that pays.
+- The extra calls take time. On networks with very short blocks the transaction can still land a block late.
+
+**How the check runs.**
+
+- **Writes** (Write Contract, and Batch Write Contract's send) use `eth_estimateGas` with block overrides: one call gives the revert check, the revert reason and the gas for the success path. This works on Flashbots Protect, which does not allow `eth_call`. If the RPC does not accept block overrides on `eth_estimateGas`, `eth_simulateV1` runs the check instead, and its gas used is taken plus about 27% (for refunds and nested calls) before your Gas Limit Multiplier applies; very deeply nested calls may need a higher multiplier.
+- **Reads** (Read Contract, and Batch Write Contract's per-call check before sending) need return data, so they use `eth_simulateV1`, or `eth_call` with block overrides. Read Contract always uses the network's regular RPC, never a private relay. Batch Write Contract's check runs on its own network's RPC, so on a private relay that allows neither method, such as Flashbots Protect, it cannot run at the next block. Its send reuses the check's prediction while the block it was predicted from is still the latest and, on Ethereum, the predicted slot has not passed; otherwise the send checks again, and the reported `simulation` is the send's. Either way, the send reads the latest block again and repeats the proof that the RPC applies the predicted timestamp. `resultsSimulation` names the predicted block the per-call results were checked against.
+- Each check is paired with a proof call showing that the RPC applies the predicted timestamp (on a load-balanced RPC the two are separate requests). If the proof shows the timestamp was not applied, or the RPC rejects the overrides (for a write, after the `eth_simulateV1` fallback), the step fails with "Next-block simulation is not supported by this network's RPC", naming the method, rather than falling back to the latest block. That failure stops the run even with Fail workflow on error off, and the fallback RPC is not tried for it. An invalid-params answer (`-32602`) counts as not supported only when its message names the overrides or the method's parameters; a bad or out-of-range block number is treated as temporary. Temporary RPC errors are retried and fail over as usual; if they persist, the step fails like any RPC error (softened when Fail workflow on error is off), and the next run or a re-run tries again.
+- To check an RPC without sending, run the write once while the job is still locked: an error ending with "(simulated as of next block N, timestamp T)" means the check works and nothing was sent. To use a different RPC for a network, set one through [RPC preferences](/api/user#rpc-preferences).
+
+**Example.** Race a job that unlocks at `lastRun + interval`:
+
+```
+Block trigger (every block)
+  -> Read Contract "Read lastRun" (id lastRun)      lastRun()
+  -> Read Contract "Read interval" (id interval)    interval()
+  -> Condition     {{@__system:System.unixTimestamp}} - {{@lastRun:Read lastRun.result}} >= {{@interval:Read interval.result}} - 24
+  -> Write Contract    run(), Simulate at: Next block, Network: Ethereum (Flashbots), Fail workflow on error: off
+```
+
+The Condition keeps runs far from the unlock from reaching the write: 24 is two 12-second blocks, so use about twice the block time on other networks. It only subtracts, because read results are text and `+` would join them instead of adding. Close to the unlock, the write's check reverts until the run where the next block is the first valid one; its error ends with "(simulated as of next block N, timestamp T)". That run sends. If the job exposes a check such as `workable()`, a single Read Contract with Simulate at set to Next block can replace the two reads and the arithmetic.
+
+**Output.** With Next block set, the step output includes `simulation` once the check has run, also when a failure is softened by Fail workflow on error:
+
+```json
+{
+  "simulation": {
+    "mode": "next-block",
+    "baseBlock": 1000000,
+    "assumedBlockNumber": 1000001,
+    "assumedTimestamp": 1795447751,
+    "timestampOffsetSec": 12,
+    "rpcMethod": "eth_estimateGas+blockOverrides"
+  }
+}
+```
+
+`baseBlock` is the latest block the check started from. `assumedTimestamp` is the predicted time of the next block and `timestampOffsetSec` the block time used; on Ethereum, after a missed slot or on a slow RPC, `assumedTimestamp` can be more than one block time after `baseBlock`'s timestamp. `rpcMethod` is `eth_estimateGas+blockOverrides`, `eth_simulateV1` or `eth_call+blockOverrides`. Compare `assumedBlockNumber` with the block in the transaction link to see whether the transaction made the predicted block. `simulation` is absent when the step failed before the check ran, for example on an invalid setting or an RPC that does not support it. Batch Write Contract also reports `resultsSimulation`, the predicted block its per-call check ran against; it differs from `simulation` when the send had to check again on a newer block or slot.
+
+**Sending to block builders.** On networks with block builder endpoints configured, a Write Contract or Batch Write Contract with Next block set also sends the signed transaction straight to those builders, at the same time as it sends it through the network's regular RPC. It is the same signed transaction, so it can only be included once, and it reaches the builders without waiting to spread through the public mempool. A builder that rejects it or does not answer within 2 seconds never fails the step. Writes on a private mempool relay, Safe and gas-sponsored writes, and writes with Simulate at set to Latest block are sent through the RPC only.
+
+**Broadcast.** A successful Write Contract or Batch Write Contract send reports when and how the transaction went out:
+
+```json
+{
+  "broadcast": {
+    "broadcastAt": "2026-01-15T10:30:05.412Z",
+    "via": "primary",
+    "builders": [
+      { "name": "titan", "accepted": true },
+      { "name": "beaverbuild", "accepted": false, "error": "Unable to decode the transaction." }
+    ]
+  }
+}
+```
+
+`broadcastAt` is when the network's RPC accepted the transaction, and `via` whether that was the primary or the fallback RPC. Compare `broadcastAt` with the timestamp of `assumedBlockNumber`: a transaction sent several seconds before the block but included later reached the block's builder late. `builders` lists each builder the transaction was also sent to, and is absent when none were.
 
 ### When a write fails
 
 `Fail workflow on error` is on by default, so a write that fails stops the run and the failure is reported on the node.
 
-Turn it off and the failure is softened instead: the workflow continues, and the node reports `success: true` with `error` and `rejection` set. The softened result carries only those three fields, so `transactionHash`, `transactionLink` and the receipt fields are absent from it. Read `error` to tell a softened failure from a real success, because at the node the two are otherwise identical.
+Turn it off and the failure is softened instead: the workflow continues, and the node reports `success: true` with `error` and `rejection` set. The softened result carries only those three fields (plus `simulation` when Simulate at is Next block), so `transactionHash`, `transactionLink` and the receipt fields are absent from it. Read `error` to tell a softened failure from a real success, because at the node the two are otherwise identical.
 
 The two halves of a softened failure are reported in different places, which is the part that surprises people:
 
@@ -587,9 +743,14 @@ If you're building this action via the [Workflows API](/api/workflows) rather th
 | Function | `abiFunction` | plain function name string (e.g. `"release"`). Not `functionName` — see the note above. |
 | Function Arguments | `functionArgs` | **JSON-encoded array string** — e.g. `"[\"0xabc…\"]"`. Templates inside the string are resolved before `JSON.parse`, so wrap template tokens in the array's string quotes. |
 | Contract ABI | `abi` | JSON-encoded string (same convention as `functionArgs`) |
-| Web3 Connection | `web3Connection` | Sender routing: `"default"` (org policy), `"eoa"` (force the Turnkey EOA), or `"safe:<safeWalletId>"`. The signing wallet is your org's Turnkey wallet, resolved automatically. |
+| Web3 Connection | `web3Connection` | Sender routing: empty or `"default"` (org policy), `"eoa"` (force the Turnkey EOA), or `"safe:<safeWalletId>"`. A copy or import stores `"needs-sender"` where the step's Safe isn't in your organization's wallets (never on Batch Write Contract, which takes no Safe): that step does not run until you pick a sender. An import also keeps any `"needs-sender"` its file holds. A save keeps `"needs-sender"` only on a step that holds it as stored or held it in one of the workflow's saved versions, and refuses any other. Any other value is refused at save, and so is a template: the sender must be a fixed value. Only Write Contract, Batch Write Contract, Approve ERC20 Token, Transfer Native Token (on EVM networks), Transfer ERC20 Token and Robinhood Trade Stock Token read it. On any other action, and on Transfer Native Token on a Solana network, a stored value is dropped on save, and a new value other than empty or `"default"` from an API key or OAuth caller is refused (the editor drops it). `"needs-sender"` is the exception: it stays on such a step and does nothing there, and the same holds on Batch Write Contract, which runs as if no sender were set, so switching the step back to an action that can send from a Safe still needs a sender. Only someone in the editor can set or change a step that sends from the EOA. While a workflow has a step that sends from the EOA, an API key or OAuth caller cannot change it: every node (type, label, config, `enabled`) and edge (source, target, handles) must stay as stored; only node descriptions and positions, and edge ids and labels, may differ. It can send the workflow back exactly as stored, or, in a request of its own that changes nothing else, remove the EOA choice by setting those steps to `"default"` or a Safe (Batch Write Contract takes `"default"` only) or deleting them; later requests are then free. It also cannot turn the workflow on while it is off (`enabled: true`, through PATCH or the MCP tool `update_workflow`), because that restarts its schedule, event, block and webhook triggers; a manual run (`POST /api/workflows/{id}/execute`, or the MCP tool `execute_workflow`) still works while it is off. Nor can it list it (go-live, or the MCP tools `list_workflow` and `update_workflow_listing` at `/api/mcp/workflows/{id}/listing`), change `priceUsdcPerCall`, `inputSchema` or `outputMapping`, or make it more visible. Renaming the workflow, turning it off, sending `enabled: true` while it is already on, unlisting it, making it private, and changing tags or project stay free. Anything else gets `INVALID_FIELD_VALUE`. A same-organization duplicate keeps `"eoa"`, the same as the original. Protocol actions always send from the Default Sender under organization policy, Sign Typed Data always signs with the organization's EOA, and the Solana writes use the organization's Solana wallet. Batch Write Contract sends from the EOA only: it refuses a Safe, and fails if the org's Default Sender is a Safe. In such an org an API or MCP caller cannot make a new Batch Write Contract step run: pick EOA in the editor, or use Write Contract steps. The signing wallet is your org's Turnkey wallet, resolved automatically. |
 | Network | `network` | numeric chain id as a string (e.g. `"11155111"`) |
-| Fail workflow on error | `failOnError` | boolean, on by default. `false`, or the string `"false"`, softens a failed write into `success: true` with `error` set; any other value stays on. |
+| Fail workflow on error | `failOnError` | `true` or `false` (or `"true"` / `"false"`), on by default. Off softens a failed write into `success: true` with `error` set. Anything else, a template included, is refused at save, unless the step already holds it (see [On/off toggles](/workflows/templating#onoff-toggles)); a value kept that way runs as off only when it resolves to `false`. |
+| Priority Fee (gwei) | `priorityFeeGwei` | plain decimal string in gwei (e.g. `"3"`), optional. Greater than 0, at most 10000, at most 9 decimal places. Templates are allowed. Empty uses the network default. A value that is set but not valid (for example `"abc"`, `"0x5"`, `"1e3"`, `"0"`) fails the step before anything is sent. The editor disables the field while the node would be sponsored. When set, the node is never gas-sponsored and pays gas from the sending wallet. See [Priority Fee](/wallet-management/gas#priority-fee). |
+| Max Fee (gwei) | `maxFeeGwei` | plain decimal string in gwei (e.g. `"50"`), optional. Same format rules as `priorityFeeGwei`, and at least the priority fee when both are set. Empty means no cap. Higher fees are lowered to the cap; a cap below the next block's base fee fails the step before anything is sent (softened when `failOnError` is off). The editor disables the field while the node would be sponsored. When set, the node is never gas-sponsored and pays gas from the sending wallet. See [Max Fee](/wallet-management/gas#max-fee). |
+| Sponsor gas | `sponsorGas` | `true` or `false` (or `"true"` / `"false"`), on by default. Off always pays gas from your own wallet. Anything else, a template included, is refused at save, unless the step already holds it (see [On/off toggles](/workflows/templating#onoff-toggles)); a value kept that way runs as off only when it resolves to `false`. |
+| Simulate at | `simulateAt` | `"latest"` (default) or `"next-block"`. See [Simulate at the next block](#simulate-at-the-next-block). |
+| Next block timestamp offset (seconds) | `simulateTimestampOffsetSec` | The block time (slot length) used to predict the next block's time: a whole number from 1 to 60. Empty uses the network's block time. On Ethereum, Ethereum Sepolia and Ethereum Hoodi it is only a minimum over the fixed 12-second slot. Read only when `simulateAt` is `"next-block"` (any letter case). Read Contract and Batch Write Contract take the same two keys. |
 
 See the [generic web3 write-contract example](/api/workflows#generic-web3-write-contract-example-manual-trigger) in the Workflows API docs for a full working request body.
 

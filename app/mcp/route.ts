@@ -8,6 +8,7 @@ import { getInternalApiBaseUrl } from "@/lib/mcp/internal-url";
 import { logMcpEvent } from "@/lib/mcp/logging";
 import { normalizeToolCallArguments } from "@/lib/mcp/normalize-tool-call-arguments";
 import { authenticateOAuthToken } from "@/lib/mcp/oauth-auth";
+import { scopeOutgrows } from "@/lib/mcp/oauth-scopes";
 import { checkMcpRateLimit, type RateLimitResult } from "@/lib/mcp/rate-limit";
 import { createMcpServer } from "@/lib/mcp/server";
 import { buildSessionErrorResponse } from "@/lib/mcp/session-error";
@@ -139,6 +140,7 @@ async function authenticate(request: Request): Promise<ApiKeyAuthResult> {
       userId: oauthResult.userId,
       apiKeyId: `oauth:${oauthResult.userId ?? "unknown"}`,
       scope: oauthResult.scope,
+      roleScopeCeiling: oauthResult.roleScopeCeiling,
     };
   }
 
@@ -259,6 +261,7 @@ async function resolveSession(
   sessionId: string,
   organizationId: string,
   callerApiKeyId: string,
+  callerRoleCeiling: string | undefined,
   request: Request
 ): Promise<ResolveSessionResult> {
   // Fast path: same-pod cache hit.
@@ -268,6 +271,13 @@ async function resolveSession(
       cached.organizationId !== organizationId ||
       cached.apiKeyId !== callerApiKeyId
     ) {
+      return { ok: false, code: "session_not_found" };
+    }
+    // A session keeps the scope it was opened with. One opened with more than
+    // the caller's role now allows (before a downgrade to viewer) is dropped,
+    // and the client has to open a new one at the current level.
+    if (scopeOutgrows(cached.scope, callerRoleCeiling)) {
+      deleteSession(sessionId);
       return { ok: false, code: "session_not_found" };
     }
     touchSession(sessionId);
@@ -298,7 +308,8 @@ async function resolveSession(
   // and rejects sessions whose underlying key was revoked or rotated.
   if (
     result.payload.org !== organizationId ||
-    result.payload.key !== callerApiKeyId
+    result.payload.key !== callerApiKeyId ||
+    scopeOutgrows(result.payload.scope, callerRoleCeiling)
   ) {
     return { ok: false, code: "session_not_found" };
   }
@@ -469,6 +480,7 @@ export async function POST(request: Request): Promise<Response> {
       sessionId,
       organizationId,
       auth.apiKeyId ?? "",
+      auth.roleScopeCeiling,
       request
     );
     if (!resolved.ok) {
@@ -588,6 +600,7 @@ export async function GET(request: Request): Promise<Response> {
     sessionId,
     organizationId,
     auth.apiKeyId ?? "",
+    auth.roleScopeCeiling,
     request
   );
   if (!resolved.ok) {

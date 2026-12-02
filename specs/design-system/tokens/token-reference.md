@@ -165,6 +165,7 @@ Never reference directly in components. These are raw values.
 | `--ds-z-flyout` | 30 | Flyout panels |
 | `--ds-z-sidebar` | 40 | Navigation sidebar overlay |
 | `--ds-z-modal` | 50 | Modals, dialogs |
+| `--ds-z-banner` | 55 | The fixed top app banner |
 | `--ds-z-toast` | 60 | Toast notifications |
 
 ### Motion
@@ -184,9 +185,13 @@ Never reference directly in components. These are raw values.
 | Variable | Value | When to use |
 |---|---|---|
 | `--ds-header-height` | 60px | Header offset calculations |
+| `--ds-app-banner-slot-height` | 36px | Top app banner height (pages offset by the runtime `--app-banner-height`) |
 | `--ds-sidebar-strip-width` | 32px | Collapsed sidebar strip |
 | `--ds-flyout-width` | 280px | Flyout panel width |
 | `--ds-drawer-width` | 220px | Analytics drawer width |
+| `--ds-editor-panel-tablet-width` | 360px | Editor side panel (Properties / Runs / History) from 768 to 1023 px, over the canvas |
+| `--ds-editor-panel-min-width` | 320px | Narrowest the editor side panel gets from 1024 px, however far it is dragged |
+| `--ds-toast-width` | 356px | Toast width (Sonner's default); editor toasts shrink below it to fit the open side panel |
 
 ---
 
@@ -217,6 +222,9 @@ These are what components should reference. See `specs/design-system/tokens.css`
 | Template badge text | `--color-badge-blue-text` | -- (use var()) |
 | Header offset | `--header-height` | `top-[var(--header-height)]` |
 | Flyout width | `--flyout-width` | `w-[var(--flyout-width)]` |
+| Editor side panel, tablet | `--editor-panel-tablet-width` | `w-(--editor-panel-tablet-width)` |
+| Editor side panel floor, from lg | `--editor-panel-min-width` | `max(<n>%, var(--editor-panel-min-width))` |
+| Toast width | `--toast-width` | `min(var(--toast-width), ...)` |
 
 ### Tokens Not Yet in Tailwind Theme
 

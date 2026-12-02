@@ -17,7 +17,9 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -29,6 +31,7 @@ import {
   TALL_FIELD_MAX_ROWS,
 } from "@/components/workflow/config/beautifiable-field";
 import { SaveAddressBookmark } from "@/components/address-book/save-address-bookmark";
+import { SponsorshipConflictNotice } from "@/components/workflow/config/sponsorship-conflict-notice";
 import type { AbiComponent } from "@/components/workflow/config/abi-types";
 import { ArrayInputField } from "@/components/workflow/config/array-input-field";
 import { MalformedAbiArgsNotice } from "@/components/workflow/config/malformed-abi-notice";
@@ -45,15 +48,23 @@ import {
   resolveAbiFunction,
 } from "@/lib/abi/utils";
 import { summariseGroup } from "@/lib/workflow/editor/group-summary";
-import { evaluateShowWhen } from "@/lib/workflow/editor/show-when";
 import { parseAddressBookSelection } from "@/lib/address-book-selection";
 import { toChecksumAddress } from "@/lib/address-utils";
+import { isToggleValue } from "@/lib/utils";
 import { parseSchemaFields } from "@/lib/schema-fields";
 import { getCustomFieldRenderer } from "@/lib/workflow/editor/extension-registry";
+import {
+  groupedSelectLabel,
+  groupSelectOptions,
+} from "@/lib/workflow/editor/select-option-groups";
 import {
   type ActionConfigField,
   type ActionConfigFieldBase,
   isFieldGroup,
+  isFieldEnabled,
+  isFieldShown,
+  isToggleField,
+  type SelectOption,
 } from "@/plugins/registry";
 import { SchemaBuilder } from "./schema-builder";
 
@@ -485,22 +496,40 @@ function DateTimeField({
   );
 }
 
+function renderSelectOption(option: SelectOption): React.ReactElement {
+  return (
+    <SelectItem
+      description={option.description}
+      key={option.value}
+      value={option.value}
+    >
+      {option.label}
+    </SelectItem>
+  );
+}
+
 function SelectField({ field, value, onChange, disabled }: FieldProps) {
   if (!field.options) {
     return null;
   }
+  const grouped = field.options.some((option) => option.group);
 
   return (
     <Select disabled={disabled} onValueChange={onChange} value={value}>
       <SelectTrigger className="w-full" id={field.key}>
-        <SelectValue placeholder={field.placeholder} />
+        <SelectValue placeholder={field.placeholder}>
+          {grouped ? groupedSelectLabel(field.options, value) : undefined}
+        </SelectValue>
       </SelectTrigger>
-      <SelectContent>
-        {field.options.map((option) => (
-          <SelectItem key={option.value} value={option.value}>
-            {option.label}
-          </SelectItem>
-        ))}
+      <SelectContent className={grouped ? "max-w-xs" : undefined}>
+        {grouped
+          ? groupSelectOptions(field.options).map((group) => (
+              <SelectGroup key={group.options[0]?.value ?? group.label}>
+                {group.label && <SelectLabel>{group.label}</SelectLabel>}
+                {group.options.map(renderSelectOption)}
+              </SelectGroup>
+            ))
+          : field.options.map(renderSelectOption)}
       </SelectContent>
     </Select>
   );
@@ -853,6 +882,10 @@ function renderAbiFunctionArgs(
         onChange={(val) => onUpdateConfig(field.key, val)}
         value={value}
       />
+      {field.helpText &&
+        resolveFunctionInputs(abiValue, functionValue).inputs.length > 0 && (
+          <p className="text-muted-foreground text-xs">{field.helpText}</p>
+        )}
     </div>
   );
 }
@@ -884,26 +917,54 @@ function renderField(
   disabled?: boolean,
   nodeId?: string
 ) {
-  // Check conditional rendering
-  if (field.hidden) {
+  // Check conditional rendering (`hidden` included)
+  if (!isFieldShown(field, config)) {
     return null;
   }
+  const locked = !isFieldEnabled(field, config);
+  const inputDisabled = disabled || locked;
+  const lockHint = locked && field.enabledWhen && (
+    <p
+      className="text-muted-foreground text-xs"
+      data-testid={`field-locked-${field.key}`}
+    >
+      {field.enabledWhen.hint}
+      {field.enabledWhen.docUrl && (
+        <>
+          {" "}
+          <a
+            className="wrap-anywhere underline"
+            href={field.enabledWhen.docUrl}
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            {field.enabledWhen.docUrl}
+          </a>
+        </>
+      )}
+    </p>
+  );
 
-  if (!evaluateShowWhen(field.showWhen, config)) {
-    return null;
-  }
-
+  const raw = config[field.key];
+  // A list sent as a native array by the API is shown as its JSON text.
   const value =
-    (config[field.key] as string | undefined) || field.defaultValue || "";
+    field.acceptsJsonArray && Array.isArray(raw)
+      ? JSON.stringify(raw)
+      : (raw as string | undefined) || field.defaultValue || "";
 
   // Special handling for abi-function-select
   if (field.type === "abi-function-select") {
-    return renderAbiFunctionSelect(field, config, onUpdateConfig, disabled);
+    return renderAbiFunctionSelect(
+      field,
+      config,
+      onUpdateConfig,
+      inputDisabled
+    );
   }
 
   // Special handling for abi-function-args
   if (field.type === "abi-function-args") {
-    return renderAbiFunctionArgs(field, config, onUpdateConfig, disabled);
+    return renderAbiFunctionArgs(field, config, onUpdateConfig, inputDisabled);
   }
 
   // Check for custom field renderers (extension registry)
@@ -911,10 +972,19 @@ function renderField(
     field,
     config,
     onUpdateConfig,
-    disabled
+    inputDisabled
   );
   if (customResult !== null) {
-    return customResult;
+    if (!(field.ignoredWhenSponsored || lockHint)) {
+      return customResult;
+    }
+    return (
+      <div className="space-y-2" key={field.key}>
+        {customResult}
+        {lockHint}
+        <SponsorshipConflictNotice config={config} field={field} />
+      </div>
+    );
   }
 
   const FieldRenderer = FIELD_RENDERERS[field.type];
@@ -959,7 +1029,7 @@ function renderField(
       </Label>
       <FieldRenderer
         config={config}
-        disabled={disabled}
+        disabled={inputDisabled}
         field={field}
         nodeId={nodeId}
         onChange={(val: unknown) => onUpdateConfig(field.key, val)}
@@ -969,7 +1039,27 @@ function renderField(
       {field.helpText && (
         <p className="text-muted-foreground text-xs">{field.helpText}</p>
       )}
+      {lockHint}
+      <SponsorshipConflictNotice config={config} field={field} />
     </div>
+  );
+}
+
+// The shown toggles holding neither on nor off, as one comparable string.
+// Each needs a fix, so its group opens to show it.
+function strayToggles(
+  fields: ActionConfigFieldBase[],
+  config: Record<string, unknown>
+): string {
+  return JSON.stringify(
+    fields
+      .filter(
+        (field) =>
+          isToggleField(field.type) &&
+          !isToggleValue(config[field.key]) &&
+          isFieldShown(field, config)
+      )
+      .map((field) => [field.key, config[field.key]])
   );
 }
 
@@ -993,16 +1083,28 @@ function FieldGroup({
   defaultExpanded?: boolean;
   nodeId?: string;
 }) {
-  const [isExpanded, setIsExpanded] = useState(defaultExpanded);
+  const stray = strayToggles(fields, config);
+  const holdsStray = stray !== "[]";
+  const [isExpanded, setIsExpanded] = useState(
+    () => defaultExpanded || holdsStray
+  );
+  // Also when a stray value arrives later (AI edit, undo, version restore),
+  // including a second one while the user has the group shut.
+  useEffect(() => {
+    if (stray !== "[]") {
+      setIsExpanded(true);
+    }
+  }, [stray]);
   // Only worth computing for the collapsed state: expanded, the fields speak
   // for themselves.
   const summary = isExpanded ? null : summariseGroup(fields, config);
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2" data-field-group="">
       <div className="flex items-center gap-1">
         <button
           className="ml-1 flex items-center gap-1 text-left"
+          aria-expanded={isExpanded}
           onClick={() => setIsExpanded(!isExpanded)}
           type="button"
         >

@@ -1,7 +1,11 @@
-import type { IntegrationPlugin } from "@/plugins/registry";
+import type {
+  ActionConfigFieldBase,
+  IntegrationPlugin,
+} from "@/plugins/registry";
 import {
   amountField,
   balanceCheckSuccessOutput,
+  broadcastOutput,
   checkErrorOutput,
   contractAddressField,
   evmNetworkField,
@@ -13,6 +17,9 @@ import {
   executedCallSponsoredOutput,
   readFailOnErrorField,
   receiptChainIdOutput,
+  simulateAtField,
+  simulateTimestampOffsetField,
+  simulationOutput,
   solanaNetworkField,
   sponsorGasField,
   tokenConfigField,
@@ -22,8 +29,67 @@ import {
   transferErrorOutput,
   transferSuccessOutput,
 } from "@/plugins/field-fragments";
+import { UNSPONSORED_ONLY_ENABLED_WHEN } from "@/lib/web3/unsponsored-only-fields";
+import type { ShowWhen } from "@/lib/workflow/editor/show-when";
 import { registerIntegration } from "@/plugins/registry-core";
+import {
+  checkBatchReadConfig,
+  checkQueryEventsConfig,
+} from "./address-list-config";
+import {
+  CALLS_FROM_ADDRESS_LIST,
+  CALLS_FROM_ARGS_LIST,
+  CALLS_FROM_ROWS,
+  INPUT_MODE_MIXED,
+  INPUT_MODE_UNIFORM,
+  SHOW_WHEN_ADDRESS_LIST,
+  SHOW_WHEN_ARGS_LIST,
+  SHOW_WHEN_CONTRACT_ADDRESS,
+  SHOW_WHEN_ROWS,
+  SHOW_WHEN_UNIFORM,
+} from "./batch-read-modes";
 import { Web3Icon } from "./icon";
+import { checkSimulationConfig } from "./simulation-config";
+
+// Single-event mode, including workflows saved before queryMode existed.
+const SINGLE_EVENT_SHOW_WHEN: ShowWhen = {
+  all: [
+    { field: "queryMode", notEquals: "multiple" },
+    { field: "queryMode", notEquals: "address-list" },
+  ],
+};
+
+// Batch Write Contract is never sponsored, so its fee settings are always
+// editable. Write Contract locks them while the node would be sponsored.
+function priorityFeeConfigField(
+  enabledWhen?: ActionConfigFieldBase["enabledWhen"]
+): ActionConfigFieldBase {
+  return {
+    example: "3",
+    helpTip:
+      "Tip paid to the block builder, in gwei. Transactions in the same block are ordered by tip, so raise it when racing other senders for the same call. Leave empty to use the network default. Sponsored sends cannot carry a custom tip, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it.",
+    key: "priorityFeeGwei",
+    label: "Priority Fee (gwei)",
+    placeholder: "Network default",
+    type: "template-input",
+    ...(enabledWhen ? { enabledWhen } : {}),
+  };
+}
+
+function maxFeeConfigField(
+  enabledWhen?: ActionConfigFieldBase["enabledWhen"]
+): ActionConfigFieldBase {
+  return {
+    example: "50",
+    helpTip:
+      "Highest total fee per gas you will pay, in gwei (base fee plus tip). Higher fees are lowered to this cap. If it is below the next block's base fee, the step fails without sending, since the transaction could not be included. Leave empty for no cap. Sponsored sends cannot carry a custom fee, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it.",
+    key: "maxFeeGwei",
+    label: "Max Fee (gwei)",
+    placeholder: "No cap",
+    type: "template-input",
+    ...(enabledWhen ? { enabledWhen } : {}),
+  };
+}
 
 const web3Plugin: IntegrationPlugin = {
   type: "web3",
@@ -280,6 +346,7 @@ const web3Plugin: IntegrationPlugin = {
               type: "gas-limit-multiplier",
               networkField: "network",
               actionSlug: "transfer-funds",
+              ignoredWhenSponsored: true,
             },
             sponsorGasField(),
           ],
@@ -344,6 +411,7 @@ const web3Plugin: IntegrationPlugin = {
               type: "gas-limit-multiplier",
               networkField: "network",
               actionSlug: "transfer-token",
+              ignoredWhenSponsored: true,
             },
             sponsorGasField(),
           ],
@@ -847,6 +915,7 @@ const web3Plugin: IntegrationPlugin = {
     },
     {
       slug: "read-contract",
+      validateConfig: checkSimulationConfig,
       label: "Read Contract",
       description: "Read data from a smart contract (view/pure functions)",
       category: "Web3",
@@ -868,6 +937,7 @@ const web3Plugin: IntegrationPlugin = {
           description:
             "Error message if the call failed. Also set when failOnError is off and a failed read was softened into success=true. Match this string in a downstream Condition node (contains/matchesRegex) to filter known errors from ones that should alert.",
         },
+        simulationOutput(),
       ],
       configFields: [
         evmNetworkField(),
@@ -906,7 +976,15 @@ const web3Plugin: IntegrationPlugin = {
             "Optional. The address this read is made from - some contracts answer differently depending on who asks. Nothing is signed or sent from it, and a write is never sent from this address, so take care before gating a transfer on an answer obtained as someone else. Leave empty to keep the current behaviour.",
           isAddressField: true,
         },
-        readFailOnErrorField(),
+        readFailOnErrorField(
+          "When off, a failed read passes a soft error to the next node instead of failing the run, so one bad item in a For Each loop does not abort it. This covers the call itself and the ABI, function and arguments you send. Only problems that leave the step with nowhere to call - an invalid address, an unknown network, unresolved RPC config, or, with Simulate at set to Next block, an RPC that cannot simulate the next block - still fail the run."
+        ),
+        {
+          type: "group",
+          label: "Advanced",
+          defaultExpanded: false,
+          fields: [simulateAtField(), simulateTimestampOffsetField()],
+        },
       ],
     },
     {
@@ -1245,6 +1323,7 @@ const web3Plugin: IntegrationPlugin = {
       category: "Web3",
       stepFunction: "queryEventsStep",
       stepImportPath: "query-events",
+      validateConfig: checkQueryEventsConfig,
       outputFields: [
         {
           field: "success",
@@ -1254,7 +1333,7 @@ const web3Plugin: IntegrationPlugin = {
         {
           field: "events",
           description:
-            "Array of decoded event objects with blockNumber, transactionHash, logIndex, and args. With multiple events, each object also carries contractAddress and eventName, and the list is ordered by blockNumber then logIndex across every entry.",
+            "Array of decoded event objects with blockNumber, transactionHash, logIndex, and args. With multiple events or a contract address list, each object also carries contractAddress and eventName, and the list is ordered by blockNumber then logIndex across every entry.",
         },
         {
           field: "fromBlock",
@@ -1263,12 +1342,12 @@ const web3Plugin: IntegrationPlugin = {
         {
           field: "toBlock",
           description:
-            "Actual end block used (resolved from latest). With multiple events, a latest end stops a few blocks behind the head so every entry is scanned through the same block.",
+            "Actual end block used (resolved from latest). With multiple events or a contract address list, a latest end stops a few blocks behind the head so every entry is scanned through the same block.",
         },
         {
           field: "eventCount",
           description:
-            "Number of events returned. Counts events matching the indexed argument filter when one is set, not every occurrence of the event. With multiple events, counts the merged list.",
+            "Number of events returned. Counts events matching the indexed argument filter when one is set, not every occurrence of the event. With multiple events or a contract address list, counts the merged list.",
         },
         {
           field: "error",
@@ -1284,15 +1363,16 @@ const web3Plugin: IntegrationPlugin = {
           options: [
             { value: "single", label: "Single event" },
             { value: "multiple", label: "Multiple events or contracts" },
+            { value: "address-list", label: "One event, many contracts" },
           ],
           defaultValue: "single",
           helpTip:
-            "Single event: one contract and one event. Multiple: a list of contract and event pairs on the selected network, each with its own ABI and optional filter, returned as one merged event list.",
+            "Single event: one contract and one event. Multiple: a list of contract and event pairs on the selected network, each with its own ABI and optional filter, returned as one merged event list. One event, many contracts: one event on a list of contract addresses known at run time, for example from an earlier node.",
         },
         evmNetworkField(),
         {
           ...contractAddressField(),
-          showWhen: { field: "queryMode", notEquals: "multiple" },
+          showWhen: SINGLE_EVENT_SHOW_WHEN,
         },
         {
           key: "abi",
@@ -1303,7 +1383,38 @@ const web3Plugin: IntegrationPlugin = {
           networkField: "network",
           rows: 6,
           required: true,
-          showWhen: { field: "queryMode", notEquals: "multiple" },
+          showWhen: SINGLE_EVENT_SHOW_WHEN,
+        },
+        {
+          key: "contractAddresses",
+          label: "Contract Addresses",
+          type: "template-textarea",
+          rows: 3,
+          required: true,
+          placeholder: "{{@nodeId:Label.values}} or [\"0x...\", \"0x...\"]",
+          helpTip:
+            "A JSON array of contract addresses, usually a reference to an array from an earlier node. Up to 5,000 addresses; each is checked before any query runs and a repeated address is queried once.",
+          showWhen: { field: "queryMode", equals: "address-list" },
+        },
+        {
+          key: "abiFetchAddress",
+          label: "Fetch ABI From",
+          type: "template-input",
+          placeholder: "0x... (one contract with the same ABI)",
+          helpTip:
+            "Optional. Only used to fetch the ABI; this contract is not queried unless it is in Contract Addresses.",
+          showWhen: { field: "queryMode", equals: "address-list" },
+        },
+        {
+          key: "abi",
+          label: "Contract ABI",
+          type: "abi-with-auto-fetch",
+          contractAddressField: "abiFetchAddress",
+          contractInteractionType: "read",
+          networkField: "network",
+          rows: 6,
+          required: true,
+          showWhen: { field: "queryMode", equals: "address-list" },
         },
         {
           key: "eventName",
@@ -1484,10 +1595,11 @@ const web3Plugin: IntegrationPlugin = {
       slug: "batch-read-contract",
       label: "Batch Read Contract",
       description:
-        "Call the same contract function with multiple argument sets in a single RPC call using Multicall3",
+        "Call one contract function with many argument sets, or on a list of contracts, in a single RPC call using Multicall3",
       category: "Web3",
       stepFunction: "batchReadContractStep",
       stepImportPath: "batch-read-contract",
+      validateConfig: checkBatchReadConfig,
       outputFields: [
         {
           field: "success",
@@ -1516,18 +1628,18 @@ const web3Plugin: IntegrationPlugin = {
           type: "select",
           options: [
             {
-              value: "uniform",
+              value: INPUT_MODE_UNIFORM,
               label: "Same function, multiple args",
             },
             {
-              value: "mixed",
+              value: INPUT_MODE_MIXED,
               label: "Different contracts/functions",
             },
           ],
-          defaultValue: "uniform",
+          defaultValue: INPUT_MODE_UNIFORM,
           required: true,
           helpTip:
-            "Uniform: one contract + one function + array of arg sets. Mixed: each call has its own contract, function, and args.",
+            "Same function: one function called with many argument sets, or on a list of contracts (e.g. done() on every spell). Different contracts: each call has its own network, contract, function, and args.",
         },
         {
           key: "network",
@@ -1536,7 +1648,24 @@ const web3Plugin: IntegrationPlugin = {
           chainTypeFilter: "evm",
           placeholder: "Select network",
           required: true,
-          showWhen: { field: "inputMode", oneOf: ["uniform", ""] },
+          showWhen: SHOW_WHEN_UNIFORM,
+        },
+        {
+          key: "callsFrom",
+          label: "Calls From",
+          type: "select",
+          options: [
+            { value: CALLS_FROM_ROWS, label: "Rows I add here" },
+            { value: CALLS_FROM_ARGS_LIST, label: "A list of argument sets" },
+            {
+              value: CALLS_FROM_ADDRESS_LIST,
+              label: "A list of contract addresses",
+            },
+          ],
+          defaultValue: CALLS_FROM_ROWS,
+          helpTip:
+            "Rows: add each call here. A list: take the calls from a JSON array, usually an earlier node's output, one call per entry, in order.",
+          showWhen: SHOW_WHEN_UNIFORM,
         },
         {
           key: "contractAddress",
@@ -1545,18 +1674,44 @@ const web3Plugin: IntegrationPlugin = {
           placeholder: "0x... or {{NodeName.contractAddress}}",
           example: "0x6B175474E89094C44Da98b954EedeAC495271d0F",
           required: true,
-          showWhen: { field: "inputMode", oneOf: ["uniform", ""] },
+          showWhen: SHOW_WHEN_CONTRACT_ADDRESS,
+        },
+        {
+          key: "contractAddresses",
+          label: "Contract Addresses",
+          type: "template-textarea",
+          rows: 3,
+          required: true,
+          acceptsJsonArray: true,
+          placeholder: '{{@node1:Label.result}} or ["0xabc...", "0xdef..."]',
+          helpText:
+            "One call per address, in order, all on the network above. Up to 5,000 addresses.",
+          showWhen: SHOW_WHEN_ADDRESS_LIST,
+        },
+        {
+          key: "abiFetchAddress",
+          label: "Fetch ABI From",
+          type: "template-input",
+          placeholder: "0x... one contract with the same ABI (optional)",
+          isAddressField: true,
+          helpText:
+            "Only used to fetch the ABI; it is not called. Or tick Use manual ABI and paste it.",
+          showWhen: SHOW_WHEN_ADDRESS_LIST,
         },
         {
           key: "abi",
           label: "Contract ABI",
           type: "abi-with-auto-fetch",
           contractAddressField: "contractAddress",
+          contractAddressFieldWhen: {
+            field: "abiFetchAddress",
+            showWhen: SHOW_WHEN_ADDRESS_LIST,
+          },
           contractInteractionType: "read",
           networkField: "network",
           rows: 6,
           required: true,
-          showWhen: { field: "inputMode", oneOf: ["uniform", ""] },
+          showWhen: SHOW_WHEN_UNIFORM,
         },
         {
           key: "abiFunction",
@@ -1565,7 +1720,7 @@ const web3Plugin: IntegrationPlugin = {
           abiField: "abi",
           placeholder: "Select a function",
           required: true,
-          showWhen: { field: "inputMode", oneOf: ["uniform", ""] },
+          showWhen: SHOW_WHEN_UNIFORM,
         },
         {
           key: "argsList",
@@ -1575,7 +1730,30 @@ const web3Plugin: IntegrationPlugin = {
           abiFunctionField: "abiFunction",
           helpTip:
             "Add argument sets for each call. Each row represents one call with the selected function's parameters.",
-          showWhen: { field: "inputMode", oneOf: ["uniform", ""] },
+          showWhen: SHOW_WHEN_ROWS,
+        },
+        {
+          key: "argsFromList",
+          label: "Argument Sets",
+          type: "template-textarea",
+          rows: 3,
+          required: true,
+          acceptsJsonArray: true,
+          placeholder:
+            '{{@node1:Label.result}} or [["0xabc...", 5], ["0xdef...", 6]]',
+          helpText:
+            'One call per entry, in order. An entry is the call\'s arguments in order, e.g. ["0xabc...", 5]. For a function with one plain argument (address, number, string, bool, bytes or bytes32), an entry can be the bare value. A tuple is an object keyed by its member names. Up to 5,000 entries.',
+          showWhen: SHOW_WHEN_ARGS_LIST,
+        },
+        {
+          key: "functionArgs",
+          label: "Function Arguments",
+          type: "abi-function-args",
+          abiField: "abi",
+          abiFunctionField: "abiFunction",
+          helpText:
+            "These arguments go to every contract in the list. Fill in each one; only a string may be left blank.",
+          showWhen: SHOW_WHEN_ADDRESS_LIST,
         },
         {
           key: "calls",
@@ -1586,7 +1764,7 @@ const web3Plugin: IntegrationPlugin = {
           contractInteractionType: "read",
           helpTip:
             "Add contract calls to batch. Each call has its own network, contract address, ABI, function, and arguments.",
-          showWhen: { field: "inputMode", equals: "mixed" },
+          showWhen: { field: "inputMode", equals: INPUT_MODE_MIXED },
         },
         {
           type: "group",
@@ -1606,11 +1784,14 @@ const web3Plugin: IntegrationPlugin = {
             },
           ],
         },
-        readFailOnErrorField(),
+        readFailOnErrorField(
+          "When off, a failed read passes a soft error to the next node instead of failing the run: a failed batch, a problem with the ABI, function or arguments, a bad Argument Sets entry, an empty list ([]) or one over the size limits. Only problems that leave the step with nowhere to call still fail the run: a missing or unknown network, unresolved RPC config, a missing or invalid Contract Address, or a Contract Addresses that is blank, not a list or has a bad entry. In Different contracts/functions mode, so does a call that is not an object or has no valid network or address."
+        ),
       ],
     },
     {
       slug: "batch-write-contract",
+      validateConfig: checkSimulationConfig,
       label: "Batch Write Contract",
       description:
         "Send multiple write calls as a single on-chain transaction via Multicall3. Each call carries its own contract, ABI, and function. Every call executes with msg.sender set to the Multicall3 contract, not your organization wallet: any call whose behavior depends on msg.sender (an approve() sets Multicall3's allowance, not the wallet's; an ownerOnly-style check fails) will not behave like a direct call from your wallet.",
@@ -1665,6 +1846,13 @@ const web3Plugin: IntegrationPlugin = {
           description:
             "Classified revert kind when the batch was rejected on-chain, when it could be determined",
         },
+        simulationOutput(),
+        {
+          field: "resultsSimulation",
+          description:
+            "With Next block, the predicted block the per-call check before the send ran against. It differs from simulation when a new block or slot came before the send, which then checked again.",
+        },
+        broadcastOutput(),
       ],
       configFields: [
         evmPrivateNetworkField(),
@@ -1703,7 +1891,7 @@ const web3Plugin: IntegrationPlugin = {
           type: "fail-on-error-switch",
           defaultValue: "true",
           helpTip:
-            "When off, a failed batch send (signer/RPC error, or the whole tx reverting) passes a soft error to the next node instead of failing the run. Config/validation problems (bad ABI, missing function, malformed calls JSON) always fail the run regardless of this setting.",
+            "When off, a failed batch send (signer/RPC error, or the whole tx reverting) passes a soft error to the next node instead of failing the run. Config/validation problems (bad ABI, missing function, malformed calls JSON) always fail the run regardless of this setting. With Simulate at set to Next block, an RPC that cannot simulate the next block also always fails the run.",
         },
         {
           type: "group",
@@ -1717,6 +1905,10 @@ const web3Plugin: IntegrationPlugin = {
               networkField: "network",
               actionSlug: "batch-write-contract",
             },
+            priorityFeeConfigField(),
+            maxFeeConfigField(),
+            simulateAtField(),
+            simulateTimestampOffsetField(),
           ],
         },
       ],
@@ -1800,6 +1992,7 @@ const web3Plugin: IntegrationPlugin = {
               type: "gas-limit-multiplier",
               networkField: "network",
               actionSlug: "approve-token",
+              ignoredWhenSponsored: true,
             },
             sponsorGasField(),
           ],
@@ -1923,6 +2116,7 @@ const web3Plugin: IntegrationPlugin = {
     },
     {
       slug: "write-contract",
+      validateConfig: checkSimulationConfig,
       label: "Write Contract",
       description: "Write data to a smart contract (state-changing functions)",
       category: "Web3",
@@ -1960,6 +2154,8 @@ const web3Plugin: IntegrationPlugin = {
           description:
             "Error message if the call failed. Also set when failOnError is off and an execution failure was softened into success=true, e.g. 'Contract call failed: Error(Splitter/kicked-too-soon)'. Match this string in a downstream Condition node (contains/matchesRegex) to filter known errors from ones that should alert.",
         },
+        simulationOutput(),
+        broadcastOutput(),
       ],
       configFields: [
         evmPrivateNetworkField(),
@@ -2010,7 +2206,7 @@ const web3Plugin: IntegrationPlugin = {
           type: "fail-on-error-switch",
           defaultValue: "true",
           helpTip:
-            "When off, a failed send (signer/RPC error or an on-chain revert) passes a soft error to the next node instead of failing the run. Config/validation problems (bad ABI, missing function, unresolved RPC) always fail the run regardless of this setting.",
+            "When off, a failed send (signer/RPC error or an on-chain revert) passes a soft error to the next node instead of failing the run. Config/validation problems (bad ABI, missing function, unresolved RPC) always fail the run regardless of this setting. With Simulate at set to Next block, an RPC that cannot simulate the next block also always fails the run.",
         },
         {
           type: "group",
@@ -2023,8 +2219,13 @@ const web3Plugin: IntegrationPlugin = {
               type: "gas-limit-multiplier",
               networkField: "network",
               actionSlug: "write-contract",
+              ignoredWhenSponsored: true,
             },
+            priorityFeeConfigField(UNSPONSORED_ONLY_ENABLED_WHEN),
+            maxFeeConfigField(UNSPONSORED_ONLY_ENABLED_WHEN),
             sponsorGasField(),
+            simulateAtField(),
+            simulateTimestampOffsetField(),
           ],
         },
 

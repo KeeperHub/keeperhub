@@ -46,6 +46,7 @@ vi.mock("@/lib/logging", () => ({
     NETWORK_RPC: "network_rpc",
     EXTERNAL_SERVICE: "external_service",
     TRANSACTION: "transaction",
+    CONFIGURATION: "configuration",
   },
   logUserError: vi.fn(),
   logSystemWarn: vi.fn(),
@@ -125,6 +126,14 @@ vi.mock("@/lib/utils", async () => {
 
 vi.mock("@/lib/rpc/network-utils", () => ({
   getChainIdFromNetwork: vi.fn().mockReturnValue(1),
+}));
+
+const { mockGetChainBuilderRpcUrls } = vi.hoisted(() => ({
+  mockGetChainBuilderRpcUrls: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/rpc/config-service", () => ({
+  getChainBuilderRpcUrls: (...args: unknown[]) =>
+    mockGetChainBuilderRpcUrls(...args),
 }));
 
 vi.mock("@/lib/rpc/provider-factory", () => ({
@@ -208,12 +217,20 @@ vi.mock("@/lib/web3/decode-revert-error", () => ({
   classifyRevert: vi.fn().mockReturnValue({ kind: "unknown" }),
 }));
 
-vi.mock("@/lib/web3/gas-defaults", () => ({
+const { mockMaxFeeBelowBaseFeeError } = vi.hoisted(() => ({
+  mockMaxFeeBelowBaseFeeError: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/web3/max-fee-check", () => ({
+  maxFeeBelowBaseFeeError: (...args: unknown[]) =>
+    mockMaxFeeBelowBaseFeeError(...args),
+}));
+
+vi.mock("@/lib/web3/gas-defaults", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/web3/gas-defaults")>()),
   resolveGasLimitOverrides: vi.fn().mockReturnValue({
     multiplierOverride: undefined,
     gasLimitOverride: undefined,
   }),
-  parsePriorityFeeGwei: vi.fn().mockReturnValue(undefined),
 }));
 
 vi.mock("@/lib/web3/resolve-org-context", () => ({
@@ -278,26 +295,33 @@ vi.mock("@/lib/web3/trace-executed-call", () => ({
 
 // Capture txContext passed to withNonceSession
 let capturedTxContext: Record<string, unknown> | null = null;
+const walletLock = vi.hoisted(() => ({ held: false }));
 vi.mock("@/lib/web3/transaction-manager", () => ({
   withNonceSession: vi.fn(
-    (
+    async (
       txContext: Record<string, unknown>,
       _walletAddress: unknown,
       fn: (session: unknown) => unknown
     ) => {
       capturedTxContext = txContext;
-      return fn({
-        walletAddress: "0xwalletaddress",
-        chainId: 1,
-        executionId: txContext.executionId,
-        currentNonce: 5,
-        startedAt: new Date(),
-      });
+      walletLock.held = true;
+      try {
+        return await fn({
+          walletAddress: "0xwalletaddress",
+          chainId: 1,
+          executionId: txContext.executionId,
+          currentNonce: 5,
+          startedAt: new Date(),
+        });
+      } finally {
+        walletLock.held = false;
+      }
     }
   ),
 }));
 
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { logUserError } from "@/lib/logging";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
 import { getRpcProvider } from "@/lib/rpc/provider-factory";
 import { RpcRelayTransportError } from "@/lib/rpc/providers/transport-error";
@@ -305,8 +329,12 @@ import {
   executeContractCallAsRole,
   executeContractCallAsSafe,
 } from "@/lib/safe/execute-as-safe";
+import {
+  SENDER_NOT_CHOSEN,
+  SenderNotChosenError,
+} from "@/lib/safe/sender-not-chosen";
 import { resolveSignerForNode } from "@/lib/safe/signer-resolver";
-import { parsePriorityFeeGwei } from "@/lib/web3/gas-defaults";
+import { NextBlockSimulationUnsupportedError } from "@/lib/web3/next-block-simulation";
 import { OnChainPendingError } from "@/lib/web3/onchain-revert";
 import { PreBroadcastNetworkError } from "@/lib/web3/submit-signed";
 // Import mocks for assertion
@@ -412,6 +440,45 @@ describe("writeContractCore stablecoin ceiling", () => {
   });
 });
 
+describe("writeContractCore step with no sender chosen", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    capturedTxContext = null;
+    registry.tokenRows = [];
+    registry.safeRows = [];
+  });
+
+  it("refuses with a user error before anything is signed", async () => {
+    vi.mocked(resolveSignerForNode).mockRejectedValueOnce(
+      new SenderNotChosenError()
+    );
+
+    const result = await writeContractCore({
+      contractAddress: USDC_CONTRACT,
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      functionArgs: JSON.stringify([
+        "0x1111111111111111111111111111111111111111",
+        "1000",
+      ]),
+      web3Connection: SENDER_NOT_CHOSEN,
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(result).toMatchObject({
+      success: false,
+      error: new SenderNotChosenError().message,
+      errorClass: ExecutionErrorType.USER,
+    });
+    expect(resolveSignerForNode).toHaveBeenCalledWith(
+      expect.objectContaining({ web3Connection: SENDER_NOT_CHOSEN })
+    );
+    expect(initializeWalletSigner).not.toHaveBeenCalled();
+    expect(mockExecuteSponsoredContractTransaction).not.toHaveBeenCalled();
+  });
+});
+
 describe("writeContractCore executedCall on direct send", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -436,6 +503,29 @@ describe("writeContractCore executedCall on direct send", () => {
     if (result.success) {
       expect(result.executedCall).toEqual(MOCK_EXECUTED_CALL);
     }
+  });
+
+  it("runs the call trace after the wallet lock is released", async () => {
+    let lockHeldDuringTrace: boolean | undefined;
+    mockTraceExecutedCall.mockImplementation(() => {
+      lockHeldDuringTrace = walletLock.held;
+      return Promise.resolve(MOCK_EXECUTED_CALL);
+    });
+
+    const result = await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(lockHeldDuringTrace).toBe(false);
+    expect(result).toMatchObject({
+      success: true,
+      transactionHash: "0xhash",
+      executedCall: MOCK_EXECUTED_CALL,
+    });
   });
 
   it("omits executedCall when trace returns undefined (graceful degradation)", async () => {
@@ -546,10 +636,8 @@ describe("writeContractCore priorityFeeGwei override", () => {
     });
   });
 
-  it("forwards parsed priorityFeeGwei into adapter gasOverrides.priorityFeeOverride", async () => {
-    // 5 gwei in wei -- what parsePriorityFeeGwei("5") would return.
+  it("forwards priorityFeeGwei in wei into adapter gasOverrides.priorityFeeOverride", async () => {
     const fiveGweiWei = BigInt(5e9);
-    vi.mocked(parsePriorityFeeGwei).mockReturnValue(fiveGweiWei);
 
     await writeContractCore({
       contractAddress: "0x1234567890123456789012345678901234567890",
@@ -560,7 +648,6 @@ describe("writeContractCore priorityFeeGwei override", () => {
       _context: { organizationId: "org-1" },
     });
 
-    expect(parsePriorityFeeGwei).toHaveBeenCalledWith("5");
     expect(mockExecuteContractCall).toHaveBeenCalled();
     const optionsArg = mockExecuteContractCall.mock.calls[0]?.[3] as {
       gasOverrides: { priorityFeeOverride?: bigint };
@@ -569,8 +656,6 @@ describe("writeContractCore priorityFeeGwei override", () => {
   });
 
   it("omits priorityFeeOverride from gasOverrides when input is missing", async () => {
-    vi.mocked(parsePriorityFeeGwei).mockReturnValue(undefined);
-
     await writeContractCore({
       contractAddress: "0x1234567890123456789012345678901234567890",
       network: "16602",
@@ -584,6 +669,404 @@ describe("writeContractCore priorityFeeGwei override", () => {
       gasOverrides: { priorityFeeOverride?: bigint };
     };
     expect(optionsArg.gasOverrides.priorityFeeOverride).toBeUndefined();
+  });
+
+  it("fails a malformed priorityFeeGwei as a USER error without sending", async () => {
+    const result = await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "16602",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      priorityFeeGwei: "3gwei",
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.errorClass).toBe(ExecutionErrorType.USER);
+      expect(result.error).toMatch(/positive decimal number in gwei/);
+    }
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+});
+
+describe("writeContractCore maxFeeGwei cap", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    capturedTxContext = null;
+    mockMaxFeeBelowBaseFeeError.mockResolvedValue(undefined);
+    mockExecuteContractCall.mockResolvedValue({
+      hash: "0xhash",
+      gasUsed: BigInt(21_000),
+      effectiveGasPrice: BigInt(1_000_000_000),
+    });
+  });
+
+  it("forwards the cap in wei into adapter gasOverrides.maxFeeOverride", async () => {
+    await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "16602",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      maxFeeGwei: "50",
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(mockMaxFeeBelowBaseFeeError).toHaveBeenCalledWith(
+      expect.anything(),
+      BigInt(50e9)
+    );
+    const optionsArg = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      gasOverrides: { maxFeeOverride?: bigint };
+    };
+    expect(optionsArg.gasOverrides.maxFeeOverride).toBe(BigInt(50e9));
+  });
+
+  it("fails as an EXTERNAL error without sending when the cap is below the next base fee", async () => {
+    mockMaxFeeBelowBaseFeeError.mockResolvedValueOnce(
+      "Max fee 1 gwei is below the next block's base fee of 2 gwei"
+    );
+
+    const result = await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "16602",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      maxFeeGwei: "1",
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.errorClass).toBe(ExecutionErrorType.EXTERNAL);
+      expect(result.error).toMatch(/below the next block's base fee/);
+    }
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
+  it("refuses a cap below the priority fee before any RPC call", async () => {
+    const result = await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "16602",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      priorityFeeGwei: "5",
+      maxFeeGwei: "3",
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toBe("Max fee must be at least the priority fee");
+    }
+    expect(mockMaxFeeBelowBaseFeeError).not.toHaveBeenCalled();
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
+  it("skips the base-fee check when no cap is set", async () => {
+    await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "16602",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(mockMaxFeeBelowBaseFeeError).not.toHaveBeenCalled();
+    const optionsArg = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      gasOverrides: { maxFeeOverride?: bigint };
+    };
+    expect(optionsArg.gasOverrides.maxFeeOverride).toBeUndefined();
+  });
+});
+
+describe("writeContractCore simulateAt next-block", () => {
+  const SIMULATION = {
+    mode: "next-block",
+    baseBlock: 100,
+    assumedBlockNumber: 101,
+    assumedTimestamp: 1_000_012,
+    rpcMethod: "eth_estimateGas+blockOverrides",
+  };
+  const baseInput = {
+    contractAddress: "0x1234567890123456789012345678901234567890",
+    network: "16602",
+    abi: VALID_ABI,
+    abiFunction: "transfer",
+    _context: { organizationId: "org-1" },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockExecuteContractCall.mockResolvedValue({
+      hash: "0xhash",
+      gasUsed: BigInt(21_000),
+      effectiveGasPrice: BigInt(1_000_000_000),
+      simulation: SIMULATION,
+    });
+  });
+
+  it("asks the adapter to simulate as of the next block and reports it", async () => {
+    const result = await writeContractCore({
+      ...baseInput,
+      simulateAt: "next-block",
+      simulateTimestampOffsetSec: "12",
+    });
+
+    const optionsArg = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      simulation?: unknown;
+    };
+    expect(optionsArg.simulation).toEqual({ timestampOffsetSec: 12 });
+    expect(result).toMatchObject({ success: true, simulation: SIMULATION });
+  });
+
+  it("passes a Block-triggered run's trigger block to the adapter", async () => {
+    const triggerBlock = {
+      chainId: 16_602,
+      number: 101,
+    };
+    await writeContractCore({
+      ...baseInput,
+      simulateAt: "next-block",
+      _context: { organizationId: "org-1", triggerBlock },
+    });
+
+    const optionsArg = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      simulation?: unknown;
+    };
+    expect(optionsArg.simulation).toEqual({ triggerBlock });
+  });
+
+  it("passes no simulation option by default", async () => {
+    mockExecuteContractCall.mockResolvedValue({
+      hash: "0xhash",
+      gasUsed: BigInt(21_000),
+      effectiveGasPrice: BigInt(1_000_000_000),
+    });
+
+    const result = await writeContractCore(baseInput);
+
+    const optionsArg = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      simulation?: unknown;
+    };
+    expect(optionsArg.simulation).toBeUndefined();
+    expect(result).not.toHaveProperty("simulation");
+  });
+
+  it("forwards the option to Safe-routed sends", async () => {
+    vi.mocked(resolveSignerForNode).mockResolvedValueOnce({
+      kind: "safe",
+      safeAddress: "0xsafe",
+      ownerAddress: "0xowner",
+    } as Awaited<ReturnType<typeof resolveSignerForNode>>);
+    vi.mocked(executeContractCallAsSafe).mockResolvedValueOnce({
+      hash: "0xhash",
+      gasUsed: BigInt(21_000),
+      effectiveGasPrice: BigInt(1_000_000_000),
+      blockNumber: 1,
+    });
+
+    await writeContractCore({ ...baseInput, simulateAt: "next-block" });
+
+    const options = vi.mocked(executeContractCallAsSafe).mock.calls[0]?.[3];
+    expect(options?.simulation).toEqual({});
+  });
+
+  it("forwards the option to Safe-role sends", async () => {
+    vi.mocked(resolveSignerForNode).mockResolvedValueOnce({
+      kind: "safe-role",
+      safeAddress: "0xsafe",
+      delegateAddress: "0xdelegate",
+      rolesModifierAddress: "0xmodifier",
+      roleKey: "0xrole",
+    } as Awaited<ReturnType<typeof resolveSignerForNode>>);
+    vi.mocked(executeContractCallAsRole).mockResolvedValueOnce({
+      hash: "0xhash",
+      gasUsed: BigInt(21_000),
+      effectiveGasPrice: BigInt(1_000_000_000),
+      blockNumber: 1,
+    });
+
+    await writeContractCore({ ...baseInput, simulateAt: "next-block" });
+
+    const options = vi.mocked(executeContractCallAsRole).mock.calls[0]?.[3];
+    expect(options?.simulation).toEqual({});
+  });
+
+  it("looks up block builders for a next-block send and reports the broadcast", async () => {
+    const builderRpcUrls = { titan: "https://titan.example" };
+    const broadcast = {
+      broadcastAt: "2026-11-25T17:42:05.000Z",
+      via: "primary",
+      builders: [{ name: "titan", accepted: true }],
+    };
+    mockGetChainBuilderRpcUrls.mockResolvedValueOnce(builderRpcUrls);
+    mockExecuteContractCall.mockResolvedValueOnce({
+      hash: "0xhash",
+      gasUsed: BigInt(21_000),
+      effectiveGasPrice: BigInt(1_000_000_000),
+      simulation: SIMULATION,
+      broadcast,
+    });
+
+    const result = await writeContractCore({
+      ...baseInput,
+      simulateAt: "next-block",
+    });
+
+    expect(mockGetChainBuilderRpcUrls).toHaveBeenCalledWith(1);
+    const optionsArg = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      builderRpcUrls?: unknown;
+    };
+    expect(optionsArg.builderRpcUrls).toEqual(builderRpcUrls);
+    expect(result).toMatchObject({ success: true, broadcast });
+  });
+
+  it("does not look up block builders without next-block simulation", async () => {
+    await writeContractCore(baseInput);
+
+    expect(mockGetChainBuilderRpcUrls).not.toHaveBeenCalled();
+  });
+
+  it("keeps a private-mempool send off the block builders", async () => {
+    await writeContractCore({
+      ...baseInput,
+      usePrivateMempool: true,
+      simulateAt: "next-block",
+    });
+
+    expect(mockGetChainBuilderRpcUrls).not.toHaveBeenCalled();
+  });
+
+  it("simulates on the private-mempool relay, the same RPC that sends", async () => {
+    await writeContractCore({
+      ...baseInput,
+      usePrivateMempool: true,
+      simulateAt: "next-block",
+    });
+
+    expect(vi.mocked(getRpcProvider)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(getRpcProvider).mock.calls[0]?.[0]).toMatchObject({
+      usePrivateMempool: true,
+    });
+    const optionsArg = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      rpcManager?: unknown;
+      simulation?: unknown;
+    };
+    expect(optionsArg.simulation).toEqual({});
+  });
+
+  it("refuses an invalid offset before resolving anything", async () => {
+    const result = await writeContractCore({
+      ...baseInput,
+      simulateAt: "next-block",
+      simulateTimestampOffsetSec: "0",
+    });
+
+    expect(result).toMatchObject({
+      success: false,
+      errorClass: ExecutionErrorType.USER,
+      broadcastAttempted: false,
+    });
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
+  it("recognises the unsupported error from another module copy", async () => {
+    // Not an instance of this test's class: what a second bundle would throw.
+    mockExecuteContractCall.mockRejectedValueOnce(
+      Object.assign(new Error("Next-block simulation is not supported"), {
+        name: "NextBlockSimulationUnsupportedError",
+        nonRetryable: true,
+      })
+    );
+
+    const result = await writeContractCore({
+      ...baseInput,
+      simulateAt: "next-block",
+    });
+
+    expect(result).toMatchObject({
+      success: false,
+      errorClass: ExecutionErrorType.USER,
+      broadcastAttempted: false,
+    });
+    expect(applyFailOnError(result, false).success).toBe(false);
+  });
+
+  it("fails an unsupported RPC as a user error that never broadcast", async () => {
+    mockExecuteContractCall.mockRejectedValueOnce(
+      new NextBlockSimulationUnsupportedError(
+        "eth_call ignored the block overrides"
+      )
+    );
+
+    const result = await writeContractCore({
+      ...baseInput,
+      simulateAt: "next-block",
+    });
+
+    expect(result).toMatchObject({
+      success: false,
+      errorClass: ExecutionErrorType.USER,
+      broadcastAttempted: false,
+      error: expect.stringContaining("ignored the block overrides"),
+    });
+    expect(applyFailOnError(result, false).success).toBe(false);
+    expect(vi.mocked(logUserError)).toHaveBeenCalledWith(
+      "configuration",
+      "[Next-Block Simulation] Not supported by the network's RPC",
+      expect.any(NextBlockSimulationUnsupportedError),
+      { plugin_name: "web3", action_name: "write-contract" }
+    );
+  });
+
+  it("names the assumed block on a next-block revert", async () => {
+    const revert = Object.assign(new Error("execution reverted"), {
+      nextBlockSimulation: SIMULATION,
+    });
+    mockExecuteContractCall.mockRejectedValueOnce(revert);
+
+    const result = await writeContractCore({
+      ...baseInput,
+      simulateAt: "next-block",
+    });
+
+    expect(result).toMatchObject({
+      success: false,
+      error:
+        "contract error (simulated as of next block 101, timestamp 1000012)",
+      simulation: SIMULATION,
+    });
+    expect(applyFailOnError(result, false)).toMatchObject({
+      success: true,
+      simulation: SIMULATION,
+    });
+  });
+
+  it("reports a failed next-block check as not sent", async () => {
+    // A temporary RPC error from the check, after retries and failover.
+    const checkFailed = Object.assign(new Error("header not found"), {
+      nextBlockCheckFailed: true,
+    });
+    mockExecuteContractCall.mockRejectedValueOnce(checkFailed);
+
+    const result = await writeContractCore({
+      ...baseInput,
+      simulateAt: "next-block",
+    });
+
+    expect(result).toMatchObject({ success: false, broadcastAttempted: false });
+  });
+
+  it("keeps a failure after the check as possibly sent", async () => {
+    mockExecuteContractCall.mockRejectedValueOnce(new Error("socket hang up"));
+
+    const result = await writeContractCore({
+      ...baseInput,
+      simulateAt: "next-block",
+    });
+
+    expect(result).toMatchObject({ success: false, broadcastAttempted: true });
   });
 });
 
@@ -637,6 +1120,48 @@ describe("writeContractCore RPC resolution failure", () => {
     if (!result.success) {
       expect(result.errorClass).toBe(ExecutionErrorType.EXTERNAL);
     }
+  });
+});
+
+describe("writeContractCore Web3 Connection resolution failure", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    capturedTxContext = null;
+  });
+
+  const input = {
+    contractAddress: "0x1234567890123456789012345678901234567890",
+    network: "ethereum",
+    abi: VALID_ABI,
+    abiFunction: "transfer",
+    web3Connection: "safe:gone",
+    _context: { organizationId: "org-1" },
+  };
+
+  it("hard-fails a picked sender the run cannot use, even with failOnError off", async () => {
+    vi.mocked(resolveSignerForNode).mockRejectedValueOnce(
+      new Error("web3Connection refers to unknown Safe 'gone'")
+    );
+
+    const result = applyFailOnError(await writeContractCore(input), false);
+
+    expect(result).toMatchObject({
+      success: false,
+      errorClass: ExecutionErrorType.USER,
+    });
+  });
+
+  it("hard-fails a resolver fault as SYSTEM, even with failOnError off", async () => {
+    vi.mocked(resolveSignerForNode).mockRejectedValueOnce(
+      new Error("connection terminated")
+    );
+
+    const result = applyFailOnError(await writeContractCore(input), false);
+
+    expect(result).toMatchObject({
+      success: false,
+      errorClass: ExecutionErrorType.SYSTEM,
+    });
   });
 });
 
@@ -855,6 +1380,54 @@ describe("writeContractCore Sponsor gas toggle", () => {
     expect(mockExecuteContractCall).toHaveBeenCalled();
   });
 
+  it("signs directly when the node simulates at the next block", async () => {
+    const result = await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      simulateAt: "next-block",
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(result.success).toBe(true);
+    expect(mockExecuteSponsoredContractTransaction).not.toHaveBeenCalled();
+    expect(mockExecuteContractCall).toHaveBeenCalled();
+  });
+
+  it("signs directly when the node sets its own priority fee", async () => {
+    const result = await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      priorityFeeGwei: "3",
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(result.success).toBe(true);
+    expect(mockExecuteSponsoredContractTransaction).not.toHaveBeenCalled();
+    const optionsArg = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      gasOverrides: { priorityFeeOverride?: bigint };
+    };
+    expect(optionsArg.gasOverrides.priorityFeeOverride).toBe(BigInt(3e9));
+  });
+
+  it("signs directly when the node sets a max fee", async () => {
+    const result = await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      maxFeeGwei: "80",
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(result.success).toBe(true);
+    expect(mockExecuteSponsoredContractTransaction).not.toHaveBeenCalled();
+    expect(mockExecuteContractCall).toHaveBeenCalled();
+  });
+
   it('reads the "false" string the editor may persist as off', async () => {
     await writeContractCore({
       contractAddress: "0x1234567890123456789012345678901234567890",
@@ -934,6 +1507,82 @@ describe("writeContractCore functionArgs shape (#2359)", () => {
       "0x1111111111111111111111111111111111111111",
       "1000",
     ]);
+  });
+
+  it("sends inner arrays given as JSON text as arrays, fixed-size ones too", async () => {
+    // The array editor stores each inner array as JSON text; coerceArgsForAbi
+    // parses it, so Write Contract sends an array where it used to refuse the
+    // text with "expected array".
+    const real = await vi.importActual<typeof import("@/lib/abi/struct-args")>(
+      "@/lib/abi/struct-args"
+    );
+    const { coerceArgsForAbi, reshapeArgsForAbi } = await import(
+      "@/lib/abi/struct-args"
+    );
+    vi.mocked(reshapeArgsForAbi).mockImplementationOnce(real.reshapeArgsForAbi);
+    vi.mocked(coerceArgsForAbi).mockImplementationOnce(real.coerceArgsForAbi);
+    sendSucceeds();
+    const result = await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "16602",
+      abi: JSON.stringify([
+        {
+          type: "function",
+          name: "setLists",
+          stateMutability: "nonpayable",
+          inputs: [
+            { name: "rows", type: "uint256[][]" },
+            { name: "pair", type: "uint256[2]" },
+          ],
+          outputs: [],
+        },
+      ]),
+      abiFunction: "setLists",
+      functionArgs: JSON.stringify([["[1,2]", "[3]"], "[4,5]"]),
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(result.success).toBe(true);
+    const sent = mockExecuteContractCall.mock.calls[0]?.[1] as {
+      args: unknown[];
+    };
+    expect(sent.args).toEqual([
+      [[1, 2], [3]],
+      [4, 5],
+    ]);
+  });
+
+  it("still refuses text for an array argument that is not a JSON array", async () => {
+    const real = await vi.importActual<typeof import("@/lib/abi/struct-args")>(
+      "@/lib/abi/struct-args"
+    );
+    const { coerceArgsForAbi, reshapeArgsForAbi } = await import(
+      "@/lib/abi/struct-args"
+    );
+    vi.mocked(reshapeArgsForAbi).mockImplementationOnce(real.reshapeArgsForAbi);
+    vi.mocked(coerceArgsForAbi).mockImplementationOnce(real.coerceArgsForAbi);
+    const result = await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "16602",
+      abi: JSON.stringify([
+        {
+          type: "function",
+          name: "sum",
+          stateMutability: "nonpayable",
+          inputs: [{ name: "ids", type: "uint256[]" }],
+          outputs: [],
+        },
+      ]),
+      abiFunction: "sum",
+      functionArgs: JSON.stringify(["1,2"]),
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("expected array for uint256[]");
+    }
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
   });
 
   it("reads null, 0 and false as no arguments rather than a parse error", async () => {
@@ -1145,6 +1794,28 @@ describe("writeContractCore payerParam (#2470)", () => {
     };
     expect(sent.args).toEqual(["1", SAFE_ADDRESS]);
     expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
+  it("applies the node's priority fee and max fee to a Safe send", async () => {
+    vi.mocked(resolveSignerForNode).mockResolvedValue({
+      kind: "safe",
+      ownerAddress: "0xwalletaddress",
+      safeAddress: SAFE_ADDRESS,
+      safeWalletId: "safe-1",
+    });
+
+    const result = await writeContractCore({
+      ...baseInput,
+      priorityFeeGwei: "2",
+      maxFeeGwei: "40",
+    });
+
+    expect(result.success).toBe(true);
+    const options = vi.mocked(executeContractCallAsSafe).mock.calls[0]?.[3];
+    expect(options?.feeOverrides).toEqual({
+      priorityFeeOverride: BigInt(2e9),
+      maxFeeOverride: BigInt(40e9),
+    });
   });
 
   it("sets the payer argument to the Safe in safe-role mode", async () => {

@@ -8,13 +8,18 @@ import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { logSecurityEvent } from "@/lib/logging";
 import { touchConnection } from "@/lib/mcp/connections";
+import { roleScopeCeiling, scopeExceeds } from "@/lib/mcp/oauth-scopes";
 import {
   DEFAULT_EPOCH,
   effectiveScope,
   getScopePolicy,
   getScopePolicyForMint,
 } from "@/lib/mcp/scope-policy";
-import { isUserMemberOfOrganization } from "@/lib/workflow/access";
+import { getOrgRole } from "@/lib/security/org-role";
+import {
+  isViewerRefusedRequest,
+  VIEWER_READ_ONLY_ERROR,
+} from "@/lib/security/viewer-policy";
 
 export type OAuthTokenPayload = {
   sub: string;
@@ -40,6 +45,13 @@ export type OAuthAuthResult = {
   organizationId?: string;
   scope?: string;
   error?: string;
+  /** Set when the refusal has a stable code callers can pass on. */
+  code?: string;
+  /**
+   * The most the holder's role allows (read for a viewer), or absent when the
+   * role adds no limit. Unlike `scope` it ignores the organization's ceilings.
+   */
+  roleScopeCeiling?: string;
   statusCode?: number;
 };
 
@@ -267,13 +279,13 @@ export async function authenticateOAuthToken(
   // current membership on every use so a token keeps no authority after the
   // user is removed from (or leaves) the organization.
   //
-  // Note: isUserMemberOfOrganization joins on users.deactivatedAt IS NULL, so
+  // Note: getOrgRole joins on users.deactivatedAt IS NULL, so
   // this check also rejects a deactivated user. The explicit deactivation
   // guard above is therefore retained for its security telemetry (the Sentry
   // captureMessage / console.warn), not for access control - it surfaces the
   // anomaly that this membership check would otherwise reject silently.
-  const isMember = await isUserMemberOfOrganization(payload.sub, payload.org);
-  if (!isMember) {
+  const role = await getOrgRole(payload.sub, payload.org);
+  if (role === null) {
     return {
       authenticated: false,
       error: "User is no longer a member of this organization",
@@ -281,16 +293,38 @@ export async function authenticateOAuthToken(
     };
   }
 
+  // A viewer's connection reads and never writes. One granted more than that,
+  // before a downgrade, is ended rather than narrowed: the client has to
+  // connect again, and a new connection is read only.
+  const roleCeiling = roleScopeCeiling(role);
+  if (roleCeiling && scopeExceeds(payload.scope, roleCeiling)) {
+    return {
+      authenticated: false,
+      error:
+        "This connection was granted more than view-only access. Connect again to continue with read access.",
+      statusCode: 401,
+    };
+  }
+  if (roleCeiling && isViewerRefusedRequest(request)) {
+    return {
+      authenticated: false,
+      error: VIEWER_READ_ONLY_ERROR.error,
+      code: VIEWER_READ_ONLY_ERROR.code,
+      statusCode: 403,
+    };
+  }
+
   // What the token says it may do is what the person consented to for
   // themselves. What it may actually do is that, bounded by the ceilings the
   // organization's owners and admins set. Applying them here rather than
-  // trusting the minted scope is what stops a person handing themselves a wider
-  // token by reconnecting, and it takes effect without waiting for the old
-  // token to expire.
+  // trusting the minted scope is what stops a person handing themselves a
+  // wider token by reconnecting, and it takes effect without waiting for the
+  // old token to expire.
   return {
     authenticated: true,
     userId: payload.sub,
     organizationId: payload.org,
     scope: effectiveScope(payload.scope, policy),
+    roleScopeCeiling: roleCeiling ?? undefined,
   };
 }

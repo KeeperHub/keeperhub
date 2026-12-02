@@ -8,6 +8,7 @@
 import "server-only";
 import { isPreBroadcastNetworkError } from "@/lib/web3/submit-signed";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { userOrSystemErrorClass } from "@/lib/errors/classify";
 
 import { eq } from "drizzle-orm";
 import { ethers } from "ethers";
@@ -22,6 +23,7 @@ import { explorerConfigs, workflowExecutions } from "@/lib/db/schema";
 import { checkStablecoinContractCall } from "@/lib/execute/stablecoin-cap";
 import { getTransactionUrl } from "@/lib/explorer";
 import { ErrorCategory, logUserError } from "@/lib/logging";
+import { getChainBuilderRpcUrls } from "@/lib/rpc/config-service";
 import { redactAllUrls } from "@/lib/rpc/scrub-rpc-urls";
 import {
   getOrganizationWalletAddress,
@@ -41,6 +43,7 @@ import {
   executeContractCallAsRole,
   executeContractCallAsSafe,
 } from "@/lib/safe/execute-as-safe";
+import { web3ConnectionFailure } from "@/lib/safe/sender-not-chosen";
 import { resolveSignerForNode, SIGNER_MODE } from "@/lib/safe/signer-resolver";
 import {
   preflightGasBalance,
@@ -54,11 +57,24 @@ import {
 } from "@/lib/web3/decode-revert-error";
 import { buildErrorDecodeInterface } from "@/lib/web3/extra-error-abis";
 import {
-  parsePriorityFeeGwei,
+  resolveFeeOverrides,
   resolveGasLimitOverrides,
 } from "@/lib/web3/gas-defaults";
+import type { TriggerBlock } from "@/lib/web3/next-block-limits";
+import {
+  type NextBlockSimulation,
+  failedNextBlockCheck,
+  getNextBlockSimulation,
+  isNextBlockSimulationUnsupported,
+  nextBlockFailure,
+  readSimulationSettings,
+  type SimulateAt,
+  unsupportedFailure,
+} from "@/lib/web3/next-block-simulation";
+import { maxFeeBelowBaseFeeError } from "@/lib/web3/max-fee-check";
 import { resolveOrganizationContext } from "@/lib/web3/resolve-org-context";
 import { executeSponsoredContractTransaction } from "@/lib/web3/sponsored-transaction-manager";
+import type { BroadcastInfo } from "@/lib/web3/submit-signed";
 import type { ExecutedCall } from "@/lib/web3/trace-decode";
 import { traceExecutedCallWithFailover } from "@/lib/web3/trace-executed-call";
 import {
@@ -71,6 +87,7 @@ import {
   type TransactionContext,
   withNonceSession,
 } from "@/lib/web3/transaction-manager";
+import { isMinedSend, type MinedSend, minedSend } from "@/lib/web3/mined-send";
 
 export type WriteContractCoreInput = {
   contractAddress: string;
@@ -85,6 +102,9 @@ export type WriteContractCoreInput = {
   // the network's mempool requires a tip above the configured floor (e.g. 0G
   // Galileo demands >= 2 gwei but the strategy floor is lower).
   priorityFeeGwei?: string;
+  // Optional maxFeePerGas ceiling (in gwei). The send is refused when it is
+  // below the current base fee.
+  maxFeeGwei?: string;
   // Per-node "Sponsor gas" toggle. Defaults on; false skips the gas-sponsored
   // route outright so the transaction is signed and paid for by the org's own
   // wallet. Resolved through resolveSponsorGas so an unset value stays on.
@@ -108,6 +128,11 @@ export type WriteContractCoreInput = {
   // that position. LayerZero's OFT send uses it for refundAddress, so a fee
   // refund can only go back to whoever paid it.
   payerParam?: string;
+  // "next-block" runs the revert check and gas estimate as of the next block
+  // (number + 1, its predicted time). Unset or "latest" = today's behaviour.
+  simulateAt?: SimulateAt;
+  // Block time (slot length) in seconds; unset = the chain's measured one.
+  simulateTimestampOffsetSec?: string | number;
   _context?: {
     executionId?: string;
     organizationId?: string;
@@ -116,6 +141,7 @@ export type WriteContractCoreInput = {
     // skip the DB lookup below entirely; it exists only as a fallback for
     // callers that supply executionId without it.
     workflowId?: string;
+    triggerBlock?: TriggerBlock;
   };
 };
 
@@ -154,12 +180,17 @@ export type WriteContractResult =
       // Absent on a genuine successful write; transactionHash is absent here.
       error?: string;
       rejection?: RevertKind;
+      simulation?: NextBlockSimulation;
+      // How the transaction went out; builder labels only, never URLs.
+      broadcast?: BroadcastInfo;
     }
   | {
       success: false;
       error: string;
       rejection?: RevertKind;
       errorClass?: ExecutionErrorType;
+      // The predicted block a next-block simulation ran against.
+      simulation?: NextBlockSimulation;
       // Set only when a transaction reached the chain and failed
       // there, so the finalizer can persist a receipt for the failure. Absent
       // on pre-broadcast failures, where no transaction exists.
@@ -224,6 +255,7 @@ export function applyFailOnError(
     success: true,
     error: redactAllUrls(result.error),
     rejection: result.rejection,
+    ...(result.simulation ? { simulation: result.simulation } : {}),
   };
 }
 
@@ -245,12 +277,15 @@ async function writeContractCoreImpl(
     ethValue,
     gasLimitMultiplier,
     priorityFeeGwei,
+    maxFeeGwei,
     sponsorGas,
     usePrivateMempool,
     strict,
     web3Connection,
     errorAbis,
     payerParam,
+    simulateAt,
+    simulateTimestampOffsetSec,
     _context,
   } = input;
 
@@ -270,7 +305,25 @@ async function writeContractCoreImpl(
 
   const { multiplierOverride, gasLimitOverride } =
     resolveGasLimitOverrides(gasLimitMultiplier);
-  const priorityFeeOverride = parsePriorityFeeGwei(priorityFeeGwei);
+  const fees = resolveFeeOverrides(priorityFeeGwei, maxFeeGwei);
+  if ("error" in fees) {
+    return {
+      success: false,
+      error: fees.error,
+      errorClass: ExecutionErrorType.USER,
+    };
+  }
+  const { priorityFeeOverride, maxFeeOverride } = fees;
+
+  const simulationSettings = readSimulationSettings(
+    simulateAt,
+    simulateTimestampOffsetSec,
+    _context?.triggerBlock
+  );
+  if (!simulationSettings.ok) {
+    return simulationSettings.failure;
+  }
+  const simulation = simulationSettings.options;
 
   // Validate contract address
   if (!ethers.isAddress(contractAddress)) {
@@ -419,6 +472,19 @@ async function writeContractCoreImpl(
     };
   }
 
+  if (maxFeeOverride !== undefined) {
+    const capError = await maxFeeBelowBaseFeeError(rpcManager, maxFeeOverride);
+    if (capError) {
+      // The base fee, not the node's config, decides this, so failOnError=false
+      // can carry a run through a gas spike.
+      return {
+        success: false,
+        error: capError,
+        errorClass: ExecutionErrorType.EXTERNAL,
+      };
+    }
+  }
+
   // Stablecoin ceiling. An ERC-20 call carries no native value, so the daily
   // value cap reserves 0 for it: a `transfer` on a USDC contract is invisible
   // to it. Checked here rather than in any one route because every write
@@ -482,11 +548,8 @@ async function writeContractCoreImpl(
       web3Connection,
     });
   } catch (error) {
-    return {
-      success: false,
-      error: `Failed to resolve Web3 Connection: ${getErrorMessage(error)}`,
-      errorClass: ExecutionErrorType.SYSTEM,
-    };
+    // A class keeps failOnError=false from softening it; USER or SYSTEM by message.
+    return web3ConnectionFailure(error, userOrSystemErrorClass);
   }
 
   if (payerParam !== undefined) {
@@ -585,6 +648,9 @@ async function writeContractCoreImpl(
       signerMode,
       sponsorGas,
       usePrivateMempool,
+      simulatesNextBlock: simulation !== undefined,
+      customFees:
+        priorityFeeOverride !== undefined || maxFeeOverride !== undefined,
     })
   ) {
     try {
@@ -699,7 +765,15 @@ async function writeContractCoreImpl(
     return { success: false, error: gasCheck.message };
   }
 
-  return withNonceSession(txContext, walletAddress, async (session) => {
+  // Looked up before the wallet lock; private mempool sends stay on the relay.
+  const builderRpcUrls =
+    simulation !== undefined &&
+    !usePrivateMempool &&
+    signerMode.kind === SIGNER_MODE.EOA
+      ? await getChainBuilderRpcUrls(chainId)
+      : undefined;
+
+  const sent = await withNonceSession(txContext, walletAddress, async (session): Promise<WriteContractResult | MinedSend<Extract<WriteContractResult, { success: true }>>> => {
     // Initialize wallet signer
     let signer: Awaited<ReturnType<typeof initializeWalletSigner>>;
     try {
@@ -741,6 +815,8 @@ async function writeContractCoreImpl(
             chainId,
             workflowId,
             rpcManager,
+            simulation,
+            feeOverrides: { priorityFeeOverride, maxFeeOverride },
           }
         );
       } else if (signerMode.kind === SIGNER_MODE.SAFE) {
@@ -760,6 +836,8 @@ async function writeContractCoreImpl(
             chainId,
             workflowId,
             rpcManager,
+            simulation,
+            feeOverrides: { priorityFeeOverride, maxFeeOverride },
           }
         );
       } else {
@@ -778,9 +856,12 @@ async function writeContractCoreImpl(
               multiplierOverride,
               gasLimitOverride,
               priorityFeeOverride,
+              maxFeeOverride,
             },
             workflowId,
             rpcManager,
+            simulation,
+            builderRpcUrls,
           }
         );
       }
@@ -791,13 +872,7 @@ async function writeContractCoreImpl(
       const gasCostWei = (receipt.gasUsed * receipt.effectiveGasPrice).toString();
       const transactionLink = await adapter.getTransactionUrl(receipt.hash);
 
-      const executedCall = await traceExecutedCallWithFailover(rpcManager, receipt.hash, {
-        target: contractAddress,
-        abi: parsedAbi,
-        functionName: abiFunction,
-      });
-
-      return {
+      return minedSend(receipt.hash, {
         success: true,
         transactionHash: receipt.hash,
         chainId,
@@ -806,9 +881,13 @@ async function writeContractCoreImpl(
         gasUsedUnits,
         effectiveGasPrice,
         result: undefined,
-        executedCall,
-      };
+        ...(receipt.simulation ? { simulation: receipt.simulation } : {}),
+        ...(receipt.broadcast ? { broadcast: receipt.broadcast } : {}),
+      });
     } catch (error) {
+      if (isNextBlockSimulationUnsupported(error)) {
+        return { ...unsupportedFailure(error, "write-contract"), broadcastAttempted: false };
+      }
       logUserError(
         ErrorCategory.NETWORK_RPC,
         "[Write Contract] Function call failed",
@@ -844,15 +923,19 @@ async function writeContractCoreImpl(
         (isOnChainPendingError(error) ? ExecutionErrorType.SYSTEM : undefined);
       return {
         success: false,
-        error: formatContractError(
-          error,
-          buildErrorDecodeInterface(contractInterface, errorAbis)
+        ...nextBlockFailure(
+          formatContractError(
+            error,
+            buildErrorDecodeInterface(contractInterface, errorAbis)
+          ),
+          getNextBlockSimulation(error)
         ),
         ...(errorClass ? { errorClass } : {}),
         broadcastAttempted: broadcastHash
           ? true
           : rejection.kind !== "unknown" ||
-              isPreBroadcastNetworkError(error)
+              isPreBroadcastNetworkError(error) ||
+              failedNextBlockCheck(error)
             ? false
             : true,
         ...(rejection.kind !== "unknown" ? { rejection } : {}),
@@ -868,6 +951,15 @@ async function writeContractCoreImpl(
       };
     }
   });
+  if (isMinedSend(sent)) {
+    const executedCall = await traceExecutedCallWithFailover(rpcManager, sent.hash, {
+      target: contractAddress,
+      abi: parsedAbi,
+      functionName: abiFunction,
+    });
+    return { ...sent.result, executedCall };
+  }
+  return sent;
 }
 
 /**

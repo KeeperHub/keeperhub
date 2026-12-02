@@ -114,6 +114,35 @@ describe("executeInProcess broadcast marker cleanup (issue #2289 blocking item)"
     );
   });
 
+  it("stores a fatal error without signed transactions or provider keys", async () => {
+    const signed = `0xf85f800182520894${"11".repeat(20)}80801ba0${"22".repeat(32)}a0${"33".repeat(32)}`;
+    const key = "FAKE_TEST_KEY_DO_NOT_USE_AAAAAAAAAAAAAAAAAAAA";
+    const { executeWorkflow } = await import(
+      "../lib/workflow/executor/executor.workflow"
+    );
+    vi.mocked(executeWorkflow).mockImplementationOnce(async () => {
+      throw new Error(
+        `refused (transaction="${signed}") at https://lb.drpc.live/ethereum/${key}`
+      );
+    });
+
+    await executeInProcess({
+      workflowId: "wf-1",
+      executionId: "exec-nomark",
+      input: {},
+      triggerType: "manual",
+      db: {} as never,
+    });
+
+    const call = vi
+      .mocked(dbHelpers.updateExecutionStatus)
+      .mock.calls.find((args) => args[2] === "error");
+    const stored = (call?.[3] as { error: string }).error;
+    expect(stored).toContain("[REDACTED-SIGNED-TX]");
+    expect(stored).not.toContain(signed.slice(2));
+    expect(stored).not.toContain(key);
+  });
+
   it("threads the executor's epochs into the in-process timeline", async () => {
     // The executor stamps observed/received on its own instance before the
     // hand-off. Passing only the correlation id left stageMs("received",
@@ -346,5 +375,35 @@ describe("executeInProcess broadcast marker cleanup (issue #2289 blocking item)"
       "error",
       expect.objectContaining({ error: "boom before broadcast" })
     );
+  });
+});
+
+describe("executeInProcess trigger-block source", () => {
+  it.each([
+    ["block", true],
+    ["manual", false],
+    ["webhook", false],
+    ["event", false],
+  ] as const)("a %s run passes fromBlockScheduler %s", async (triggerType, expected) => {
+    const { executeWorkflow } = await import(
+      "../lib/workflow/executor/executor.workflow"
+    );
+    vi.mocked(executeWorkflow).mockImplementationOnce(async () => ({
+      success: true,
+      results: {},
+      outputs: {},
+    }));
+
+    await executeInProcess({
+      workflowId: "wf-1",
+      executionId: `exec-${triggerType}`,
+      input: { blockNumber: 101 },
+      triggerType,
+      db: {} as never,
+    });
+
+    expect(vi.mocked(executeWorkflow).mock.lastCall?.[0]).toMatchObject({
+      fromBlockScheduler: expected,
+    });
   });
 });

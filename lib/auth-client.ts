@@ -5,46 +5,9 @@ import {
   siweClient,
   twoFactorClient,
 } from "better-auth/client/plugins";
-import { createAccessControl } from "better-auth/plugins/access";
 import { createAuthClient } from "better-auth/react";
-
-// Import the same access control definition (shared type safety)
-const statement = {
-  workflow: ["create", "read", "update", "delete"],
-  credential: ["create", "read", "update", "delete"],
-  wallet: ["create", "read", "update", "delete"],
-  organization: ["read", "update", "delete"],
-  member: ["create", "read", "update", "delete"],
-  invitation: ["create", "cancel"],
-} as const;
-
-const ac = createAccessControl(statement);
-
-const memberRole = ac.newRole({
-  workflow: ["create", "read", "update", "delete"],
-  credential: ["read"],
-  wallet: ["read"],
-  organization: ["read"],
-  member: ["read"],
-});
-
-const adminRole = ac.newRole({
-  workflow: ["create", "read", "update", "delete"],
-  credential: ["create", "read", "update", "delete"],
-  wallet: ["create", "read", "update", "delete"],
-  organization: ["update"],
-  member: ["create", "update", "delete"],
-  invitation: ["create", "cancel"],
-});
-
-const ownerRole = ac.newRole({
-  workflow: ["create", "read", "update", "delete"],
-  credential: ["create", "read", "update", "delete"],
-  wallet: ["create", "read", "update", "delete"],
-  organization: ["update", "delete"],
-  member: ["create", "update", "delete"],
-  invitation: ["create", "cancel"],
-});
+import { ac, orgRoles } from "@/lib/auth-access-control";
+import { captchaFetchOptions } from "@/lib/turnstile-token";
 
 export const authClient = createAuthClient({
   baseURL:
@@ -58,13 +21,19 @@ export const authClient = createAuthClient({
     twoFactorClient(),
     organizationClient({
       ac,
-      roles: {
-        owner: ownerRole,
-        admin: adminRole,
-        member: memberRole,
-      },
+      roles: orgRoles,
     }),
   ],
 });
 
 export const { signIn, signOut, signUp, useSession } = authClient;
+
+/** Anonymous sign-in, carrying the Turnstile token the server requires. */
+export async function signInAnonymously(): Promise<
+  Awaited<ReturnType<typeof authClient.signIn.anonymous>>
+> {
+  const fetchOptions = await captchaFetchOptions();
+  return await authClient.signIn.anonymous(
+    fetchOptions ? { fetchOptions } : undefined
+  );
+}

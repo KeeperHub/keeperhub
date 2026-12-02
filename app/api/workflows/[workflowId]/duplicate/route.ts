@@ -14,8 +14,16 @@ import { generateId } from "@/lib/utils/id";
 import { remapNodeReferencesInConfig } from "@/lib/utils/template";
 import { findActionById, flattenConfigFields } from "@/plugins/registry";
 import { getWorkflowAccess } from "@/lib/workflow/access";
+import { recordWorkflowSnapshot } from "@/lib/workflow/history";
+import { listStepsNeedingSender } from "@/lib/workflow/copy-safe-connections";
+import { releaseUnownedSafes } from "@/lib/workflow/release-unowned-safes";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
+import { clearStrayToggles } from "@/lib/workflow/validation/action-config";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
+import {
+  isWorkflowRetired,
+  orgDeactivatedColumn,
+} from "@/lib/workflow/executable";
 // Node type for type-safe node manipulation
 type WorkflowNodeLike = {
   id: string;
@@ -139,16 +147,18 @@ export async function POST(
     }
 
     // Find the workflow to duplicate
-    const sourceWorkflow = await db.query.workflows.findFirst({
+    const row = await db.query.workflows.findFirst({
       where: eq(workflows.id, workflowId),
+      extras: { orgDeactivated: orgDeactivatedColumn() },
     });
 
-    if (!sourceWorkflow) {
+    if (!row) {
       return NextResponse.json(
         { error: "Workflow not found" },
         { status: 404 }
       );
     }
+    const { orgDeactivated, ...sourceWorkflow } = row;
 
     const access = await getWorkflowAccess(sourceWorkflow, {
       userId,
@@ -164,8 +174,13 @@ export async function POST(
       );
     }
 
-    // KEEP-440: a soft-deleted workflow cannot be duplicated.
-    if (access.isDeleted) {
+    // A soft-deleted workflow cannot be duplicated, and nobody outside the
+    // org can copy one that is deactivated or whose org is.
+    if (
+      access.isDeleted ||
+      (!access.hasFullAccess &&
+        isWorkflowRetired({ ...sourceWorkflow, orgDeactivated }))
+    ) {
       return NextResponse.json(
         { error: "Workflow not found" },
         { status: 404 }
@@ -190,7 +205,18 @@ export async function POST(
       duplicatedNodes as Record<string, unknown>[],
       duplicatedEdges as Record<string, unknown>[]
     );
-    const newNodes = sanitized.nodes;
+    // Cross-org: no stray toggles or EOA pick, and a foreign Safe leaves no
+    // sender. Same-org keeps every value but still names steps with no sender.
+    const { nodes: newNodes, needingSender: stepsNeedingSender } =
+      sourceWorkflow.organizationId === organizationId
+        ? {
+            nodes: sanitized.nodes,
+            needingSender: listStepsNeedingSender(sanitized.nodes),
+          }
+        : await releaseUnownedSafes(
+            clearStrayToggles(sanitized.nodes),
+            organizationId
+          );
     const newEdges = sanitized.edges;
 
     const featureGuard = await enforceWorkflowFeatures(
@@ -248,11 +274,27 @@ export async function POST(
       "/api/workflows/[workflowId]/duplicate"
     );
 
+    // The copy's first version: History can restore it, and a needs-sender
+    // mark it leaves is one a later save may bring back.
+    await recordWorkflowSnapshot({
+      workflowId: newWorkflow.id,
+      before: null,
+      after: newWorkflow,
+      actor: {
+        userId: userId ?? null,
+        organizationId,
+        authMethod: authContext.authMethod,
+        apiKeyId: authContext.apiKeyId,
+      },
+      source: "create",
+    });
+
     return NextResponse.json({
       ...newWorkflow,
       createdAt: newWorkflow.createdAt.toISOString(),
       updatedAt: newWorkflow.updatedAt.toISOString(),
       isOwner: true,
+      stepsNeedingSender,
     });
   } catch (error) {
     logSystemError(

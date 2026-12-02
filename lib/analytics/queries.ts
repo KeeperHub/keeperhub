@@ -14,7 +14,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { logInputField, logOutputField } from "@/lib/db/execution-log-fields";
+import { logInputField, logOutputWei } from "@/lib/db/execution-log-fields";
 import type { TransactionHashEntry } from "@/lib/db/schema";
 import {
   workflowExecutionLogs,
@@ -40,6 +40,7 @@ import { getRetentionConfig } from "@/lib/retention/config";
 import { getOrgLogRetentionCutoff } from "@/lib/retention/progress";
 import { redactAllUrls, redactSecretUrls } from "@/lib/rpc/scrub-rpc-urls";
 import { executionLogNotDeleted } from "@/lib/workflow/soft-delete";
+import { attachAlertsSent } from "./alert-sent";
 import { analyticsCacheKey, cachedAnalytics } from "./cache";
 import { likePattern } from "./like-pattern";
 import { MAX_RUN_LIMIT } from "./runs-query";
@@ -1504,7 +1505,7 @@ export async function getUnifiedRuns(
   const nextCursor = hasMore ? (pagedRuns.at(-1)?.startedAt ?? null) : null;
 
   return {
-    runs: pagedRuns,
+    runs: await attachAlertsSent(organizationId, pagedRuns),
     nextCursor,
     total,
     page,
@@ -1595,8 +1596,9 @@ async function fetchWorkflowRuns(
   // restricted to one page of executions (see pagedExecutionIds above), which is
   // why it could afford the JSONB extract before this change.
   const logStepNetwork = sql`COALESCE(${workflowExecutionLogs.network}, ${logInputField("network")})`;
-  const logStepHasGas = sql`(${workflowExecutionLogs.gasUsedWei} IS NOT NULL OR ${logOutputField("gasUsed")} IS NOT NULL)`;
-  const logStepGasWei = sql`COALESCE(${workflowExecutionLogs.gasUsedWei}, CAST(${logOutputField("gasUsed")} AS NUMERIC))`;
+  // Step output is user data, so gasUsed may not be a number.
+  const logStepHasGas = sql`(${workflowExecutionLogs.gasUsedWei} IS NOT NULL OR ${logOutputWei("gasUsed")} IS NOT NULL)`;
+  const logStepGasWei = sql`COALESCE(${workflowExecutionLogs.gasUsedWei}, ${logOutputWei("gasUsed")})`;
 
   const logSummary = db
     .select({
@@ -1833,6 +1835,7 @@ async function getWorkflowRunsTotal(
     lt(workflowExecutions.startedAt, rangeEnd),
     // Must match fetchWorkflowRuns: a total that counts rows the listing drops
     // leaves the last page short and the cursor pointing at nothing.
+    // Index-only via idx_workflow_executions_workflow_started_live (0171).
     isNull(workflowExecutions.deletedAt),
   ];
   if (projectId) {
@@ -2000,6 +2003,8 @@ async function computeRunFacets(
               projectId ? eq(workflows.projectId, projectId) : undefined,
               gte(workflowExecutions.startedAt, rangeStart),
               lt(workflowExecutions.startedAt, rangeEnd),
+              // Index-only via idx_workflow_executions_workflow_started_live (0171),
+              // which carries status and error_type for the CASE above.
               isNull(workflowExecutions.deletedAt),
               ...workflowFilterConditions(
                 filters,
@@ -2213,8 +2218,8 @@ export async function getStepLogs(
   // what that transaction cost. See lib/workflow/nodes/trigger-gas.
   const stepOwnGasWei = sql`COALESCE(
     ${workflowExecutionLogs.gasUsedWei},
-    CAST(${logOutputField("gasUsed")} AS NUMERIC),
-    CAST(${logOutputField("triggerGasUsed")} AS NUMERIC)
+    ${logOutputWei("gasUsed")},
+    ${logOutputWei("triggerGasUsed")}
   )`;
 
   const result = await db

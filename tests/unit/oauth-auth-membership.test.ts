@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { mockUsersFindFirst, mockIsMember } = vi.hoisted(() => ({
+const { mockUsersFindFirst, mockGetRole } = vi.hoisted(() => ({
   mockUsersFindFirst: vi.fn(),
-  mockIsMember: vi.fn(),
+  mockGetRole: vi.fn(),
 }));
 
 // The auth path reads the scope epoch and records liveness; neither is what
@@ -38,8 +38,8 @@ vi.mock("@sentry/nextjs", () => ({
   captureMessage: vi.fn(),
 }));
 
-vi.mock("@/lib/workflow/access", () => ({
-  isUserMemberOfOrganization: mockIsMember,
+vi.mock("@/lib/security/org-role", () => ({
+  getOrgRole: mockGetRole,
 }));
 
 const TEST_SECRET = "test-secret-32-bytes-long-enough-for-hs256";
@@ -50,8 +50,12 @@ import {
   createAccessToken,
 } from "@/lib/mcp/oauth-auth";
 
-function buildRequestWithToken(token: string): Request {
-  return new Request("http://localhost/api/anything", {
+function buildRequestWithToken(
+  token: string,
+  init?: { method?: string; path?: string }
+): Request {
+  return new Request(`http://localhost${init?.path ?? "/api/anything"}`, {
+    method: init?.method ?? "GET",
     headers: { Authorization: `Bearer ${token}` },
   });
 }
@@ -70,7 +74,7 @@ describe("authenticateOAuthToken -- org membership re-check", () => {
       org: "org-1",
       scope: "read",
     });
-    mockIsMember.mockResolvedValue(false);
+    mockGetRole.mockResolvedValue(null);
 
     const result = await authenticateOAuthToken(buildRequestWithToken(token));
 
@@ -79,7 +83,7 @@ describe("authenticateOAuthToken -- org membership re-check", () => {
     expect(result.error).toBe(
       "User is no longer a member of this organization"
     );
-    expect(mockIsMember).toHaveBeenCalledWith("user-1", "org-1");
+    expect(mockGetRole).toHaveBeenCalledWith("user-1", "org-1");
   });
 
   it("authenticates a token whose subject is a current member", async () => {
@@ -88,7 +92,7 @@ describe("authenticateOAuthToken -- org membership re-check", () => {
       org: "org-1",
       scope: "read",
     });
-    mockIsMember.mockResolvedValue(true);
+    mockGetRole.mockResolvedValue("member");
 
     const result = await authenticateOAuthToken(buildRequestWithToken(token));
 
@@ -96,5 +100,54 @@ describe("authenticateOAuthToken -- org membership re-check", () => {
     expect(result.userId).toBe("user-1");
     expect(result.organizationId).toBe("org-1");
     expect(result.scope).toBe("read");
+    expect(result.roleScopeCeiling).toBeUndefined();
+  });
+
+  it("ends a viewer's connection that was granted write", async () => {
+    const token = await createAccessToken({
+      sub: "user-1",
+      org: "org-1",
+      scope: "mcp:read mcp:write",
+    });
+    mockGetRole.mockResolvedValue("viewer");
+
+    const result = await authenticateOAuthToken(buildRequestWithToken(token));
+
+    expect(result.authenticated).toBe(false);
+    expect(result.statusCode).toBe(401);
+  });
+
+  it("lets a viewer's read-only connection read", async () => {
+    const token = await createAccessToken({
+      sub: "user-1",
+      org: "org-1",
+      scope: "mcp:read",
+    });
+    mockGetRole.mockResolvedValue("viewer");
+
+    const result = await authenticateOAuthToken(
+      buildRequestWithToken(token, { method: "POST", path: "/mcp" })
+    );
+
+    expect(result.authenticated).toBe(true);
+    expect(result.scope).toBe("mcp:read");
+    expect(result.roleScopeCeiling).toBe("mcp:read");
+  });
+
+  it("refuses a viewer's read-only connection on a write", async () => {
+    const token = await createAccessToken({
+      sub: "user-1",
+      org: "org-1",
+      scope: "mcp:read",
+    });
+    mockGetRole.mockResolvedValue("viewer");
+
+    const result = await authenticateOAuthToken(
+      buildRequestWithToken(token, { method: "POST", path: "/api/projects" })
+    );
+
+    expect(result.authenticated).toBe(false);
+    expect(result.statusCode).toBe(403);
+    expect(result.code).toBe("viewer_read_only");
   });
 });

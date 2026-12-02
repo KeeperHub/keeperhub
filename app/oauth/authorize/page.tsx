@@ -9,6 +9,7 @@ import {
   clampScope,
   normalizeScope,
   parseScopes,
+  roleScopeCeiling,
   SUPPORTED_SCOPES,
   scopeExceeds,
 } from "@/lib/mcp/oauth-scopes";
@@ -104,12 +105,16 @@ async function handleApprove(formData: FormData): Promise<void> {
     errorRedirect(redirectUri, "access_denied", state ?? undefined);
   }
 
-  // The organization's ceiling applies at consent, not only afterwards.
-  // Without this a member could tick every box and connect above the limit,
-  // leaving the setting to be enforced only on connections that already exist.
+  // The organization's ceiling and the person's role apply at consent, not
+  // only afterwards. Without this a member could tick every box and connect
+  // above the limit, leaving it to be enforced only on existing connections.
+  // A viewer's role ceiling is read, the lowest level, so it binds first.
   const grantedScope = clampScope(
     scope,
-    policyCeiling(await getScopePolicyForMint(session.user.id, organizationId))
+    roleScopeCeiling(orgContext.member?.role) ??
+      policyCeiling(
+        await getScopePolicyForMint(session.user.id, organizationId)
+      )
   );
 
   const code = crypto.randomUUID().replace(/-/g, "");
@@ -296,17 +301,19 @@ export default async function AuthorizePage({
     "mcp:admin": "Full access to all existing and future actions",
   };
 
-  // An organization can cap what its agents may do. Offering a box that the
-  // grant would strip on approval would be a promise the connection cannot
-  // keep, so the capped levels are not shown at all.
-  const consentCeiling = consentOrgContext.organization?.id
-    ? policyCeiling(
-        await getScopePolicyForMint(
-          session.user.id,
-          consentOrgContext.organization.id
+  // An organization can cap what its agents may do, and a viewer's agents only
+  // read. Offering a box that the grant would strip on approval would be a
+  // promise the connection cannot keep, so the capped levels are not shown.
+  const consentCeiling =
+    roleScopeCeiling(consentOrgContext.member?.role) ??
+    (consentOrgContext.organization?.id
+      ? policyCeiling(
+          await getScopePolicyForMint(
+            session.user.id,
+            consentOrgContext.organization.id
+          )
         )
-      )
-    : null;
+      : null);
 
   const scopeOptions = SUPPORTED_SCOPES.filter(
     (s) => !scopeExceeds(s, consentCeiling)

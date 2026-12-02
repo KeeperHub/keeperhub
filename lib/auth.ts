@@ -11,8 +11,7 @@ import {
   siwe,
   twoFactor,
 } from "better-auth/plugins";
-import { createAccessControl } from "better-auth/plugins/access";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { generateSiweNonce } from "viem/siwe";
 import { recordWalletInAddressBook } from "@/lib/address-book/record-wallet";
@@ -23,6 +22,7 @@ import {
   WALLET_EMAIL_DOMAIN,
   walletAddressFromEmail,
 } from "@/lib/auth/wallet-constants";
+import { ac, orgRoles } from "@/lib/auth-access-control";
 import { isUserDeactivated } from "@/lib/auth-deactivation-guard";
 import { isDisposableEmailDomain } from "@/lib/auth-disposable-emails";
 import { DISPOSABLE_EMAIL_REJECTION_MESSAGE } from "@/lib/auth-disposable-emails-message";
@@ -43,6 +43,8 @@ import {
   logWarn,
 } from "@/lib/logging";
 import { revokeRefreshTokensForUserOrg } from "@/lib/mcp/oauth-store";
+import { revokeMcpGrantsOnViewerDowngrade } from "@/lib/org/viewer-downgrade";
+import { isViewerRole, VIEWER_ROLE } from "@/lib/organization/role-label";
 import { recordAuditEvent } from "@/lib/security/audit-log";
 import {
   CLIENT_IP_HEADERS,
@@ -54,6 +56,7 @@ import {
   serializeRiskFlags,
   upsertTrustedCountry,
 } from "@/lib/security/login-risk";
+import { getOrgRole } from "@/lib/security/org-role";
 import { reportSessionBackstop } from "@/lib/security/session-backstop";
 import { TRUSTED_ORIGINS } from "@/lib/trusted-origins";
 import { generateHandle } from "@/lib/utils/wallet-handle";
@@ -84,45 +87,6 @@ import {
 
 // SIWE wallet emails are always `0x<40-hex>@wallet.keeperhub.com`.
 const WALLET_LOCAL_PART_RE = /^0x[0-9a-f]{40}$/i;
-
-// Define custom access control for organization resources
-const statement = {
-  workflow: ["create", "read", "update", "delete"],
-  credential: ["create", "read", "update", "delete"],
-  wallet: ["create", "read", "update", "delete"],
-  organization: ["read", "update", "delete"],
-  member: ["create", "read", "update", "delete"],
-  invitation: ["create", "cancel"],
-} as const;
-
-const ac = createAccessControl(statement);
-
-// Define role permissions aligned with requirements
-const memberRole = ac.newRole({
-  workflow: ["create", "read", "update", "delete"],
-  credential: ["read"],
-  wallet: ["read"], // Can use wallet, not manage
-  organization: ["read"],
-  member: ["read"],
-});
-
-const adminRole = ac.newRole({
-  workflow: ["create", "read", "update", "delete"],
-  credential: ["create", "read", "update", "delete"],
-  wallet: ["create", "read", "update", "delete"], // Can manage wallets
-  organization: ["update"],
-  member: ["create", "update", "delete"],
-  invitation: ["create", "cancel"],
-});
-
-const ownerRole = ac.newRole({
-  workflow: ["create", "read", "update", "delete"],
-  credential: ["create", "read", "update", "delete"],
-  wallet: ["create", "read", "update", "delete"],
-  organization: ["update", "delete"],
-  member: ["create", "update", "delete"],
-  invitation: ["create", "cancel"],
-});
 
 // Construct schema object for drizzle adapter
 const schema = {
@@ -177,6 +141,13 @@ function getBaseURL() {
 // e2e clients that cannot solve a challenge present the LOAD_TEST_BYPASS_TOKEN
 // instead (see the plugin wrapper below).
 const SIGNUP_CAPTCHA_ENDPOINT = "/sign-up/email";
+// Every endpoint that can create an account: email sign-up, anonymous
+// sessions, and wallet (SIWE) sign-in.
+const CAPTCHA_ENDPOINTS = [
+  SIGNUP_CAPTCHA_ENDPOINT,
+  "/sign-in/anonymous",
+  "/siwe/verify",
+];
 const captchaSecretKey = process.env.TURNSTILE_SECRET_KEY;
 const captchaForceEnabled = process.env.TURNSTILE_ENFORCE === "true";
 // start custom keeperhub code //
@@ -225,7 +196,7 @@ const captchaRequired =
   process.env.NEXT_PHASE !== "phase-production-build";
 if (captchaRequired && !captchaSecretKey) {
   throw new Error(
-    "TURNSTILE_SECRET_KEY is required in production (or when TURNSTILE_ENFORCE=true) - refusing to expose /sign-up/email without captcha verification"
+    "TURNSTILE_SECRET_KEY is required in production (or when TURNSTILE_ENFORCE=true) - refusing to expose sign-up endpoints without captcha verification"
   );
 }
 // start custom keeperhub code //
@@ -249,13 +220,13 @@ function buildTurnstilePlugin(secretKey: string): ReturnType<typeof captcha> {
   const turnstile = captcha({
     provider: "cloudflare-turnstile",
     secretKey,
-    endpoints: [SIGNUP_CAPTCHA_ENDPOINT],
+    endpoints: CAPTCHA_ENDPOINTS,
   });
   return {
     ...turnstile,
     onRequest: (request, ctx) => {
       if (
-        request.url.includes(SIGNUP_CAPTCHA_ENDPOINT) &&
+        CAPTCHA_ENDPOINTS.some((endpoint) => request.url.includes(endpoint)) &&
         hasValidLoadTestBypass(request)
       ) {
         return Promise.resolve(undefined);
@@ -421,11 +392,7 @@ const plugins = [
   organization({
     // Access control with custom roles
     ac,
-    roles: {
-      owner: ownerRole,
-      admin: adminRole,
-      member: memberRole,
-    },
+    roles: orgRoles,
 
     // Wallet (SIWE) accounts authenticate by signature and never verify their
     // synthetic email, so better-auth's default email-verification gate on
@@ -497,6 +464,15 @@ const plugins = [
         await Promise.resolve();
       },
 
+      async beforeCreateInvitation(data) {
+        if (isDisposableEmailDomain(data.invitation.email)) {
+          throw new APIError("BAD_REQUEST", {
+            message: DISPOSABLE_EMAIL_REJECTION_MESSAGE,
+          });
+        }
+        await Promise.resolve();
+      },
+
       async afterCreateInvitation(data) {
         await recordAuditEvent({
           actor: {
@@ -542,6 +518,13 @@ const plugins = [
           resourceId: data.member.id,
           before: { role: data.previousRole },
           after: { role: data.member.role },
+        });
+
+        await revokeMcpGrantsOnViewerDowngrade({
+          userId: data.member.userId,
+          organizationId: data.organization.id,
+          previousRole: data.previousRole,
+          role: data.member.role,
         });
       },
 
@@ -739,6 +722,11 @@ async function backstopProvisionWallet(
     // registration - so keep them out of the static graph and load on demand.
     const { organizationHasWallet } = await import("@/lib/web3/wallet-helpers");
     if (await organizationHasWallet(organizationId)) {
+      return;
+    }
+
+    // A viewer must never become the org wallet's owner.
+    if (isViewerRole(await getOrgRole(userId, organizationId))) {
       return;
     }
 
@@ -1107,10 +1095,16 @@ export const auth = betterAuth({
           // Backfill the active org for sessions that don't carry one yet.
           if (!orgId) {
             try {
+              // Prefer an org the user can act in, then the oldest; the CLI
+              // device grant mints its key for this org.
               const [member] = await db
                 .select()
                 .from(memberTable)
                 .where(eq(memberTable.userId, session.userId))
+                .orderBy(
+                  sql`case when ${memberTable.role} = ${VIEWER_ROLE} then 1 else 0 end`,
+                  asc(memberTable.createdAt)
+                )
                 .limit(1);
 
               if (member) {
