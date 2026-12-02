@@ -829,11 +829,25 @@ async function updateInPlace(
 
 type LockedOutcome =
   | UpdateWorkflowResult
+  | { kind: "stale" }
   | { kind: "written"; before: WorkflowRow; after: WorkflowRow };
 
-async function updateUnderLock(
+const MAX_OPTIMISTIC_ATTEMPTS = 10;
+const MAX_JITTER_MS = 25;
+
+function sameVersion(a: WorkflowRow, b: WorkflowRow): boolean {
+  return (
+    a.updatedAt.getTime() === b.updatedAt.getTime() &&
+    workflowEtagFor(a) === workflowEtagFor(b)
+  );
+}
+
+// Holds the row lock for lock, compare and write only; every query goes through tx.
+async function commitIfCurrent(
   input: UpdateWorkflowInput,
-  tx: Tx
+  tx: Tx,
+  gated: WorkflowRow,
+  updateData: Record<string, unknown>
 ): Promise<LockedOutcome> {
   const { workflowId, body, ifMatch } = input;
   const locked = await lockWorkflowRow(tx, workflowId);
@@ -845,22 +859,19 @@ async function updateUnderLock(
   if (failed) {
     return { kind: "response", response: failed };
   }
-  if (input.isUnchanged?.(locked)) {
-    return { kind: "unchanged", workflow: locked };
+  if (!sameVersion(locked, gated)) {
+    return { kind: "stale" };
   }
-  const prepared = await prepareUpdate(input, locked);
-  if (prepared instanceof NextResponse) {
-    return { kind: "response", response: prepared };
-  }
-  const [after] = await writeRow(tx, workflowId, prepared);
+  const [after] = await writeRow(tx, workflowId, updateData);
   if (body.enabled === true && !locked.enabled) {
     await restartScheduleClock(tx, workflowId);
   }
-  return { kind: "written", before: locked, after };
+  return { kind: "written", before: gated, after };
 }
 
-// Same-process writers to one workflow queue here instead of each holding a
-// pool connection while they wait for the row lock.
+// Same-process writers to one workflow queue here, which cuts stale retries.
+// An entry is removed as soon as its chain drains, so the map holds only
+// workflows with a write in flight.
 const queues = new Map<string, Promise<unknown>>();
 
 async function serialized<T>(id: string, work: () => Promise<T>): Promise<T> {
@@ -877,26 +888,86 @@ async function serialized<T>(id: string, work: () => Promise<T>): Promise<T> {
   }
 }
 
+async function readRow(workflowId: string): Promise<WorkflowRow | null> {
+  const [row] = await db
+    .select()
+    .from(workflows)
+    .where(eq(workflows.id, workflowId))
+    .limit(1);
+  return row ?? null;
+}
+
+function busyResponse(): NextResponse {
+  return NextResponse.json(
+    {
+      error: "WRITE_CONTENTION",
+      message: "The workflow is being updated concurrently. Retry the request.",
+    },
+    { status: 503, headers: { "Retry-After": "1" } }
+  );
+}
+
+// Gates run outside any transaction, against the row as read; the short
+// transaction then writes only if that row is still current.
+async function attemptLocked(
+  input: UpdateWorkflowInput
+): Promise<LockedOutcome> {
+  const row = await readRow(input.workflowId);
+  if (!row || row.deletedAt) {
+    return { kind: "gone" };
+  }
+  const failed = checkIfMatch(input.ifMatch, row);
+  if (failed) {
+    return { kind: "response", response: failed };
+  }
+  if (input.isUnchanged?.(row)) {
+    return { kind: "unchanged", workflow: row };
+  }
+  const prepared = await prepareUpdate(input, row);
+  if (prepared instanceof NextResponse) {
+    return { kind: "response", response: prepared };
+  }
+  const outcome = await db.transaction((tx) =>
+    commitIfCurrent(input, tx, row, prepared)
+  );
+  return outcome;
+}
+
 async function updateLocked(
   input: UpdateWorkflowInput
 ): Promise<UpdateWorkflowResult> {
-  let outcome: LockedOutcome;
-  try {
-    outcome = await serialized(input.workflowId, () =>
-      db.transaction((tx) => updateUnderLock(input, tx))
-    );
-  } catch (error) {
-    const response = writeError(error);
-    if (response) {
-      return { kind: "response", response };
+  // A caller who pinned an ETag never loops: a changed row is its 412.
+  const pinned = input.ifMatch !== null && input.ifMatch.trim() !== "*";
+  const attempts = pinned ? 1 : MAX_OPTIMISTIC_ATTEMPTS;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    let outcome: Awaited<ReturnType<typeof attemptLocked>>;
+    try {
+      outcome = await serialized(input.workflowId, () => attemptLocked(input));
+    } catch (error) {
+      const response = writeError(error);
+      if (response) {
+        return { kind: "response", response };
+      }
+      throw error;
     }
-    throw error;
+    if (outcome.kind === "written") {
+      await finalizeUpdate(input, outcome.before, outcome.after);
+      return { kind: "updated", workflow: outcome.after };
+    }
+    if (outcome.kind !== "stale") {
+      return outcome;
+    }
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.random() * MAX_JITTER_MS)
+    );
   }
-  if (outcome.kind !== "written") {
-    return outcome;
+  if (pinned) {
+    return {
+      kind: "response",
+      response: preconditionFailedResponse(null),
+    };
   }
-  await finalizeUpdate(input, outcome.before, outcome.after);
-  return { kind: "updated", workflow: outcome.after };
+  return { kind: "response", response: busyResponse() };
 }
 
 /** The one update path behind PATCH by id and PUT by key. */

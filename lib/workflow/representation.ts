@@ -42,13 +42,12 @@ export function workflowEtag(contentHash: string, updatedAt: Date): string {
   return `"${contentHash.slice(0, ETAG_HASH_LENGTH)}-${updatedAt.getTime()}"`;
 }
 
+/** The ETag of a stored row, or null when the definition nests too deeply to hash. */
 export function workflowEtagFor(
   workflow: Pick<WorkflowRow, "nodes" | "edges" | "updatedAt">
-): string {
-  return workflowEtag(
-    hashWorkflowDefinition(workflow.nodes, workflow.edges),
-    workflow.updatedAt
-  );
+): string | null {
+  const contentHash = safeContentHash(workflow.nodes, workflow.edges);
+  return contentHash ? workflowEtag(contentHash, workflow.updatedAt) : null;
 }
 
 /** A JSON response for a body carrying `meta`, with its ETag header. */

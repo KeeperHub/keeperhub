@@ -15,7 +15,8 @@ vi.mock("server-only", () => ({}));
 // tests/setup.ts globally mocks @/lib/db; the routes need the real one.
 vi.unmock("@/lib/db");
 
-const { auth, access, audit, failures } = vi.hoisted(() => ({
+const { auth, access, audit, failures, hooks } = vi.hoisted(() => ({
+  hooks: { afterAccess: undefined as (() => Promise<unknown>) | undefined },
   failures: { auth: false },
   auth: { userId: "", organizationId: "" },
   access: { hasFullAccess: true, canEdit: true, isDeleted: false },
@@ -41,12 +42,18 @@ vi.mock("@/lib/security/audit-log", () => ({
 }));
 vi.mock("@/lib/middleware/require-scope", () => ({ requireScope: () => null }));
 vi.mock("@/lib/workflow/access", () => ({
-  getWorkflowAccess: () => Promise.resolve({ ...access }),
+  getWorkflowAccess: async () => {
+    const hook = hooks.afterAccess;
+    hooks.afterAccess = undefined;
+    await hook?.();
+    return { ...access };
+  },
 }));
 
 import { GET as getById, PATCH } from "@/app/api/workflows/[workflowId]/route";
 import { DELETE, GET, PUT } from "@/app/api/workflows/by-key/[...key]/route";
 import { POST as create } from "@/app/api/workflows/create/route";
+import { db as appDb } from "@/lib/db";
 import {
   organization,
   projects,
@@ -159,6 +166,7 @@ describe("workflows by key", () => {
       isDeleted: false,
     });
     failures.auth = false;
+    hooks.afterAccess = undefined;
     auth.userId = USER;
     auth.organizationId = ORG_A;
     await wipe();
@@ -392,6 +400,72 @@ describe("workflows by key", () => {
     const [row] =
       await queryClient`SELECT name FROM workflows WHERE key = 'storm'`;
     expect(names).toContain(row.name);
+  });
+
+  it("PUTs on more keys than the pool holds finish without a deadlock", async () => {
+    const keys = Array.from({ length: 15 }, (_, i) => `wide-${i}`);
+    for (const key of keys) {
+      await putKey(key);
+    }
+    const results = await Promise.all(
+      keys.map((key) => putKey(key, { name: `renamed-${key}` }))
+    );
+    expect(results.map((r) => r.status)).toEqual(keys.map(() => 200));
+    const rows =
+      await queryClient`SELECT count(*)::int AS n FROM workflows WHERE name LIKE 'renamed-wide-%'`;
+    expect(rows[0].n).toBe(15);
+  }, 20_000);
+
+  it("a write that lands between the gates and the lock forces a re-run", async () => {
+    const created = await (await putKey("stale", { name: "old" })).json();
+    const real = appDb.transaction.bind(appDb);
+    const spy = vi
+      .spyOn(appDb, "transaction")
+      .mockImplementationOnce(((...args: Parameters<typeof real>) =>
+        queryClient`UPDATE workflows SET name = 'injected', updated_at = now() + interval '1 second' WHERE id = ${created.id}`.then(
+          () => real(...args)
+        )) as typeof real);
+    const res = await putKey("stale", { name: "mine" });
+    const calls = spy.mock.calls.length;
+    spy.mockRestore();
+    expect(res.status).toBe(200);
+    expect((await res.json()).changed).toBe(true);
+    expect(calls).toBeGreaterThanOrEqual(2);
+    const [row] =
+      await queryClient`SELECT name FROM workflows WHERE id = ${created.id}`;
+    expect(row.name).toBe("mine");
+    const [snap] =
+      await queryClient`SELECT count(*)::int AS n FROM workflow_history WHERE workflow_id = ${created.id}`;
+    expect(snap.n).toBe(2);
+  });
+
+  it("a plain PUT that keeps losing the race answers 503 with Retry-After", async () => {
+    const created = await (await putKey("busy", { name: "old" })).json();
+    const real = appDb.transaction.bind(appDb);
+    const spy = vi
+      .spyOn(appDb, "transaction")
+      .mockImplementation(((...args: Parameters<typeof real>) =>
+        queryClient`UPDATE workflows SET updated_at = updated_at + interval '1 second' WHERE id = ${created.id}`.then(
+          () => real(...args)
+        )) as typeof real);
+    const res = await putKey("busy", { name: "mine" });
+    spy.mockRestore();
+    expect(res.status).toBe(503);
+    expect(res.headers.get("Retry-After")).toBe("1");
+    const [row] =
+      await queryClient`SELECT name FROM workflows WHERE id = ${created.id}`;
+    expect(row.name).toBe("old");
+  }, 20_000);
+
+  it("gates run against the row as re-read, not the one seen first", async () => {
+    const created = await (await putKey("gated", { name: "old" })).json();
+    hooks.afterAccess = () =>
+      queryClient`UPDATE workflows SET deactivated_at = now() WHERE id = ${created.id}`;
+    const res = await putKey("gated", { name: "old", enabled: true });
+    expect(res.status).toBe(409);
+    const [row] =
+      await queryClient`SELECT enabled FROM workflows WHERE id = ${created.id}`;
+    expect(row.enabled).toBe(false);
   });
 
   it("identical concurrent PUTs change the row once", async () => {
