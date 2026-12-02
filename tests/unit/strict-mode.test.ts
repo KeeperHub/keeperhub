@@ -203,6 +203,21 @@ describe("strict mode", () => {
     ]);
   });
 
+  it("finds an unsafe integer at a later array index", () => {
+    const sent: Definition = {
+      nodes: [],
+      edges: [
+        { id: "e1", source: "a", target: "b", data: { list: [1, 2, 2 ** 60] } },
+      ],
+    };
+    expect(issuesFor(sent)).toEqual([
+      expect.objectContaining({
+        path: "edges[0].data.list[2]",
+        code: "UNSAFE_INTEGER",
+      }),
+    ]);
+  });
+
   it("flags items the stored form dropped", () => {
     const issues = findSanitizerRewrites(
       { nodes: [{ id: "a" }, { id: "b" }] },

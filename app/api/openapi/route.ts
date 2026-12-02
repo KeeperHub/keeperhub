@@ -807,7 +807,7 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
         operationId: "canonicalize-workflow",
         summary: "Validate a definition without saving it",
         description:
-          "Runs the strict sanitizer and every save gate and writes nothing. Returns 200 even when the definition is invalid; `issues` are what a real save would return.",
+          "Runs the strict sanitizer and every save gate and writes nothing. Returns 200 even when the definition is invalid; `issues` are what a real save would return. An empty `nodes` list is canonicalized to the default trigger and action; `contentHash` is then null (the default ids are random) and `warnings` carries `DEFAULT_NODES`.",
         security: [{ bearerAuth: [] }],
         parameters: [VERSION_PARAMETER],
         requestBody: {

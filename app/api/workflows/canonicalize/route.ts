@@ -119,9 +119,21 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json({
       valid: issues.length === 0,
       canonical: sanitized,
-      contentHash: safeContentHash(sanitized.nodes, sanitized.edges),
+      // The default ids are random, so their hash would differ on every call
+      contentHash: isEmpty
+        ? null
+        : safeContentHash(sanitized.nodes, sanitized.edges),
       issues,
-      warnings: [],
+      warnings: isEmpty
+        ? [
+            {
+              path: "nodes",
+              code: "DEFAULT_NODES",
+              message:
+                "an empty definition is saved with a default trigger and action",
+            },
+          ]
+        : [],
     });
   } catch (error) {
     logSystemError(
