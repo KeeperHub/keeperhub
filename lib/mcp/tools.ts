@@ -1008,7 +1008,7 @@ export function registerTools(
         .boolean()
         .optional()
         .describe(
-          "Whether the workflow is active. Disabled workflows are skipped by schedule/event/block triggers and webhook calls return 410 Gone."
+          "Whether the workflow is active. Disabled workflows are skipped by schedule/event/block triggers and webhook calls return 410 Gone. An API or MCP caller cannot turn on a paused workflow that has a step sending from the EOA; ask the user to do it in the editor."
         ),
       projectId: z
         .string()
@@ -1534,7 +1534,7 @@ export function registerTools(
 
   server.tool(
     "get_wallet_integration",
-    "Get details for a specific wallet integration. Call list_integrations first to find the integrationId; its response already tells you which integrations are type 'web3'. Use this to confirm the organization has a wallet configured before building a web3 write. Write actions never take an integrationId of their own: they resolve the signing wallet from organization policy, or from the node's web3Connection. Credential values are never included in the response.",
+    "Get details for a specific wallet integration. Call list_integrations first to find the integrationId; its response already tells you which integrations are type 'web3'. Use this to confirm the organization has a wallet configured before building a web3 write. Write actions never take an integrationId of their own: they resolve the signing wallet from organization policy, or from the node's web3Connection on web3/write-contract, web3/batch-write-contract, web3/approve-token, web3/transfer-funds, web3/transfer-token and robinhood/trade-stock-token (protocol writes always use organization policy). Credential values are never included in the response.",
     {
       integrationId: z
         .string()
@@ -1623,7 +1623,7 @@ export function registerTools(
 
   server.tool(
     "deploy_template",
-    "Clone a public template workflow into the organization as a new workflow.",
+    "Clone a public template workflow into the organization as a new workflow. A step that sent through a Safe that isn't in the organization's wallets has no sender in the clone (web3Connection \"needs-sender\") and does not run until one is set; stepsNeedingSender in the result lists those steps. Set each one's web3Connection to \"default\" (the Default Sender), or pick EOA or one of the organization's Safes in the editor. A step that cannot send from a Safe (Batch Write Contract, a Solana transfer, a protocol write) loses the Safe instead, is not marked and is not listed.",
     {
       templateId: z.string().describe("The template workflow ID to clone"),
       name: z

@@ -11,6 +11,7 @@ import { startSafeDeployMetrics } from "@/lib/metrics/instrumentation/safe";
 import { getRpcProviderFromUrls } from "@/lib/rpc/provider-factory";
 import { getRpcUrlByChainId } from "@/lib/rpc/rpc-config";
 import { RPC_ENDPOINT } from "@/lib/rpc/rpc-endpoint";
+import { scrubErrorText } from "@/lib/rpc/scrub-rpc-urls";
 import {
   buildCreateProxyCalldata,
   buildSetupCalldata,
@@ -488,7 +489,7 @@ export async function reconcileSafeWalletForChain(input: {
     return {
       chainId,
       status: "failed",
-      error: error instanceof Error ? error.message : String(error),
+      error: scrubErrorText(error),
     };
   }
 }
@@ -552,7 +553,7 @@ async function reconcileRoleForSafe(
     );
     return {
       status: "failed",
-      error: error instanceof Error ? error.message : String(error),
+      error: scrubErrorText(error),
     };
   }
 }

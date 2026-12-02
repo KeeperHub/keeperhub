@@ -17,6 +17,9 @@
  * pristine console - before the facade patches the globals.
  */
 
+// Dependency-free like this module, so the load-order note above still holds.
+import { scrubLogLine } from "@/lib/rpc/scrub-signed-transactions";
+
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
 export const LOG_LEVELS: Record<LogLevel | "silent", number> = {
@@ -57,16 +60,21 @@ export type LogPayload = Record<string, unknown> & { msg: string };
  * The writer is selected from `rawConsole` by level name at call time
  * (error/warn -> stderr, info/debug -> stdout), preserving stream semantics
  * for any consumer reading the stream rather than the JSON `level` field.
+ * Signed raw transactions are removed from the serialized line.
  */
 export function emitLogLine(level: LogLevel, payload: LogPayload): void {
   if (!shouldLog(level)) {
     return;
   }
+  // Scrub the whole line so no field, nested or not, carries a signed tx.
   rawConsole[level](
-    JSON.stringify({
-      level,
-      ts: new Date().toISOString(),
-      ...payload,
-    })
+    scrubLogLine(
+      JSON.stringify({
+        level,
+        ts: new Date().toISOString(),
+        ...payload,
+      }),
+      level
+    )
   );
 }

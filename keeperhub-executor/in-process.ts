@@ -6,6 +6,7 @@ import { LabelKeys, MetricNames } from "../lib/metrics/types";
 import { buildExecutorInput } from "../lib/workflow/executor/build-executor-input";
 import { executeWorkflow } from "../lib/workflow/executor/executor.workflow";
 import type { WorkflowEdge, WorkflowNode } from "../lib/workflow/store";
+import { scrubErrorText } from "../lib/rpc/scrub-rpc-urls";
 import { loadWorkflowForExecution } from "../lib/workflow/load-for-execution";
 import type { ApiExecuteTriggerType } from "./api-execute";
 // Correlation map (issue #2289): the executor tracks every message's timeline
@@ -180,7 +181,7 @@ export async function executeInProcess(params: {
   } catch (error) {
     const duration = Date.now() - startTime;
     const errorMessage =
-      error instanceof Error ? error.message : "Unknown error";
+      error instanceof Error ? scrubErrorText(error) : "Unknown error";
 
     // Latency instrumentation (issue #2289): discard this run's broadcast
     // marker if the write path left one and the run then failed - the success

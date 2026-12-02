@@ -13,7 +13,215 @@ const FAKE_INFURA_KEY = "FAKE_TEST_KEY_DO_NOT_USE_BBBBBBBBBB";
 const FAKE_QUICKNODE_KEY = "FAKE_TEST_KEY_DO_NOT_USE_CCCCCCCCCC";
 const FAKE_ANKR_KEY = "FAKE_TEST_KEY_DO_NOT_USE_DDDDDDDDDD";
 
+const ALL_SCRUBBERS = [scrubRpcUrls, redactAllUrls, redactSecretUrls];
+
+describe("userinfo in URLs", () => {
+  it("masks userinfo in any scheme and keeps the host", () => {
+    expect(scrubRpcUrls("https://:SECRET1@mainnet.infura.io/v3/abc")).toBe(
+      "https://[REDACTED]@mainnet.infura.io/v3/abc"
+    );
+    expect(scrubRpcUrls("dial postgres://u:pw2@db.internal/app failed")).toBe(
+      "dial postgres://[REDACTED]@db.internal/app failed"
+    );
+    expect(scrubRpcUrls("wss://alice:pw3@rpc.example.com/ws")).toBe(
+      "wss://[REDACTED]@rpc.example.com/ws"
+    );
+    expect(scrubRpcUrls("redis://:pw4@cache:6379")).toBe(
+      "redis://[REDACTED]@cache:6379"
+    );
+    expect(redactAllUrls("amqp://u:pw5@mq/vh")).toBe("amqp://[REDACTED]@mq/vh");
+    expect(redactSecretUrls("https://u:pw6@node.example.com/")).toBe(
+      "[REDACTED-URL]"
+    );
+  });
+
+  it("masks a password holding a raw @, / or # with no tail left", () => {
+    expect(scrubRpcUrls("https://u:p@ss@host.example.com/x")).toBe(
+      "https://[REDACTED]@host.example.com/x"
+    );
+    expect(scrubRpcUrls("redis://:p/w@cache:6379")).toBe(
+      "redis://[REDACTED]@cache:6379"
+    );
+    // A "#" before the last "@": the userinfo end is unclear, all of it goes.
+    expect(scrubRpcUrls("postgres://u:ab#cd@db/app")).toBe(
+      "postgres://[REDACTED]"
+    );
+  });
+
+  it("masks a password holding a raw @ and a quote in all three scrubbers", () => {
+    for (const scrub of ALL_SCRUBBERS) {
+      expect(scrub("postgres://u:p@ss'w@host/db")).toBe(
+        "postgres://[REDACTED]@host/db"
+      );
+    }
+  });
+
+  it("fails closed when the userinfo end is unclear or past the cap", () => {
+    expect(scrubRpcUrls(`postgres://u:${"p".repeat(300)}@host/db`)).toBe(
+      "postgres://[REDACTED]@host/db"
+    );
+    const two = `https://example.com/${"a".repeat(240)}postgres://user:password@host/db`;
+    expect(scrubRpcUrls(two)).not.toContain("password");
+    expect(scrubRpcUrls(two)).toContain("postgres://[REDACTED]@host/db");
+    // No "@" within the cap but a ":" in it: the tail goes too.
+    expect(scrubRpcUrls(`redis://:${"x".repeat(5000)} next`)).toBe(
+      "redis://[REDACTED] next"
+    );
+  });
+
+  it("masks a password stopped by a quote, <, > or ://", () => {
+    expect(scrubRpcUrls("postgres://u:SECRET'q@host/db")).toBe(
+      "postgres://[REDACTED]@host/db"
+    );
+    expect(scrubRpcUrls("https://u:SECRET<x@host/")).toBe(
+      "https://[REDACTED]@host/"
+    );
+    expect(scrubRpcUrls("https://u:SECRET>x@host/")).toBe(
+      "https://[REDACTED]@host/"
+    );
+    expect(scrubRpcUrls("postgres://u:SECRET://x@host/db")).toBe(
+      "postgres://[REDACTED]@host/db"
+    );
+  });
+
+  it("keeps the host when ? or # follows it straight away", () => {
+    expect(scrubRpcUrls("https://api.example.com?to=a@b.com")).toBe(
+      "https://api.example.com?[REDACTED-QUERY]"
+    );
+    expect(scrubRpcUrls("http://localhost:8545?to=a@b.com")).toBe(
+      "http://localhost:8545?[REDACTED-QUERY]"
+    );
+    expect(scrubRpcUrls("https://api.example.com#to=a@b.com")).toBe(
+      "https://api.example.com#[REDACTED-QUERY]"
+    );
+    expect(
+      scrubRpcUrls("https://api.example.com/x?email=a@b.com&apikey=SECRET1")
+    ).toBe("https://api.example.com/x?[REDACTED-QUERY]");
+    // Userinfo before the "?" is still masked.
+    expect(scrubRpcUrls("https://u:pw7@host?to=a@b.com")).toBe(
+      "https://[REDACTED]@host?[REDACTED-QUERY]"
+    );
+  });
+
+  it("keeps an HTML anchor's text after a URL with a : in it", () => {
+    const anchor = '<a href="https://h.example/eip155:1/tx">support@x.com</a>';
+    expect(scrubRpcUrls(anchor)).toBe(anchor);
+    expect(redactSecretUrls(anchor)).toBe(anchor);
+    // No "/" in the URL: the ">" after the quote ends the token.
+    const bare = '<a href="https://node:rpc">support@x.com</a>';
+    expect(scrubRpcUrls(bare)).toBe(bare);
+    expect(scrubRpcUrls("<https://node:rpc'>ops@x.com")).toBe(
+      "<https://node:rpc'>ops@x.com"
+    );
+  });
+
+  it("treats a bare [...] authority as an IPv6 host", () => {
+    for (const scrub of [scrubRpcUrls, redactSecretUrls]) {
+      expect(scrub("http://[::1]/@user/x")).toBe("http://[::1]/@user/x");
+    }
+    expect(scrubRpcUrls("http://[::1]'x@y")).toBe("http://[::1]'x@y");
+    expect(scrubRpcUrls("http://u:pw8@[::1]/x")).toBe(
+      "http://[REDACTED]@[::1]/x"
+    );
+  });
+
+  it("leaves a URL ending at a quote with no : in it alone", () => {
+    expect(scrubRpcUrls('{"url":"https://h.example/x","email":"a@b.c"}')).toBe(
+      '{"url":"https://h.example/x","email":"a@b.c"}'
+    );
+    expect(scrubRpcUrls("http://localhost:8545/ failed")).toBe(
+      "http://localhost:8545/ failed"
+    );
+  });
+
+  it("leaves an @ in the path alone", () => {
+    expect(scrubRpcUrls("see https://medium.com/@someone/post")).toBe(
+      "see https://medium.com/@someone/post"
+    );
+    const frame =
+      "app:///_next/server/chunks/ssr/node_modules_@noble_curves_esm_abstract_weierstrass_1a2b3c.js";
+    expect(scrubRpcUrls(frame)).toBe(frame);
+    const file = "file:///srv/app/node_modules/@scope/x.js";
+    expect(scrubRpcUrls(file)).toBe(file);
+    expect(scrubRpcUrls("http://localhost:3000/@user/x")).toBe(
+      "http://localhost:3000/@user/x"
+    );
+    // Userinfo before the first "/" is still masked, path "@" kept.
+    expect(scrubRpcUrls("https://user:pass@host/p")).toBe(
+      "https://[REDACTED]@host/p"
+    );
+    expect(scrubRpcUrls("https://user:pass@host/@x")).toBe(
+      "https://[REDACTED]@host/@x"
+    );
+  });
+
+  it("keeps the text after a host:port URL that ends at a quote", () => {
+    const body =
+      'HTTP 422: {"callback":"https://hooks.example.com:8443/in","status":"rejected","reason":"recipient_not_allowed:ops@example.com"}';
+    expect(scrubRpcUrls(body)).toBe(body);
+    expect(redactSecretUrls(body)).toBe(body);
+    expect(redactAllUrls(body)).toBe(
+      'HTTP 422: {"callback":"[REDACTED-URL]","status":"rejected","reason":"recipient_not_allowed:ops@example.com"}'
+    );
+    // host:port alone, nothing else in the way of the "@".
+    const angle = "<https://node.example.com:8545>ops@example.com";
+    expect(scrubRpcUrls(angle)).toBe(angle);
+    // Not host:port, but a "," or "/" comes before the "@".
+    const json =
+      '{"page":"https://docs.example.com/a:b","reason":"blocked:ops@example.com"}';
+    expect(scrubRpcUrls(json)).toBe(json);
+  });
+
+  it("replaces a URL in redactSecretUrls only when its fragment holds =", () => {
+    expect(redactSecretUrls("open https://app.example.com/cb#token=abc")).toBe(
+      "open [REDACTED-URL]"
+    );
+    expect(
+      redactSecretUrls("see https://app.example.com/cb#access_token=abc")
+    ).toBe("see [REDACTED-URL]");
+    const docs = "see https://docs.vendor.com/errors#rate-limit";
+    expect(redactSecretUrls(docs)).toBe(docs);
+    const route = "open https://app.example.com/#/settings";
+    expect(redactSecretUrls(route)).toBe(route);
+  });
+
+  it("stays linear on 200 KB of scheme-like and userinfo-like text", () => {
+    // Warm-up, so a cold JIT does not count against the bound.
+    scrubRpcUrls("a://b@c".repeat(100));
+    const inputs = [
+      "a.".repeat(100_000),
+      "a+".repeat(100_000),
+      "a-".repeat(100_000),
+      "a://b@".repeat(35_000),
+      `x${"://@".repeat(50_000)}`,
+      `a://${"b:".repeat(100_000)}`,
+      `a://${"?@".repeat(100_000)}`,
+      `a://u:${"'".repeat(100_000)}`,
+      "a://u:'x ".repeat(25_000),
+      "a://u:'".repeat(28_000),
+      "a://u:p@'".repeat(22_000),
+      `https://h.example/${"#a".repeat(100_000)}`,
+    ];
+    for (const input of inputs) {
+      for (const scrub of [scrubRpcUrls, redactAllUrls, redactSecretUrls]) {
+        const started = performance.now();
+        scrub(input);
+        expect(performance.now() - started).toBeLessThan(250);
+      }
+    }
+  });
+});
+
 describe("scrubRpcUrls", () => {
+  it("masks a fragment the way it masks a query", () => {
+    expect(
+      scrubRpcUrls("redirect to https://app.example.com/cb#access_token=abc123")
+    ).toBe("redirect to https://app.example.com/cb#[REDACTED-QUERY]");
+    expect(
+      scrubRpcUrls("https://app.example.com/cb?state=s#token=abc123")
+    ).toBe("https://app.example.com/cb?[REDACTED-QUERY]");
+  });
+
   it("masks Alchemy /v2/<key> paths and keeps host visible", () => {
     const input = `POST https://avax-mainnet.g.alchemy.com/v2/${FAKE_ALCHEMY_KEY} failed`;
     const out = scrubRpcUrls(input);

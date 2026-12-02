@@ -12,6 +12,9 @@
  * lib/logger.ts.
  */
 
+// Dependency-free, so a relative import keeps this module self-contained.
+import { scrubLogLine } from "../lib/rpc/scrub-signed-transactions";
+
 type LogLevel = "debug" | "info" | "warn" | "error";
 
 const LEVELS: Record<string, number> = {
@@ -100,10 +103,19 @@ function emit(
   write(JSON.stringify(payload));
 }
 
-console.debug = (...args: unknown[]) => emit("debug", original.debug, args);
-console.log = (...args: unknown[]) => emit("info", original.log, args);
-console.info = (...args: unknown[]) => emit("info", original.info, args);
-console.warn = (...args: unknown[]) => emit("warn", original.warn, args);
-console.error = (...args: unknown[]) => emit("error", original.error, args);
+// In-process runs send transactions here; keep signed bytes out of every line.
+const scrubbed = {
+  debug: (line: string) => original.debug(scrubLogLine(line, "debug")),
+  log: (line: string) => original.log(scrubLogLine(line, "info")),
+  info: (line: string) => original.info(scrubLogLine(line, "info")),
+  warn: (line: string) => original.warn(scrubLogLine(line, "warn")),
+  error: (line: string) => original.error(scrubLogLine(line, "error")),
+};
+
+console.debug = (...args: unknown[]) => emit("debug", scrubbed.debug, args);
+console.log = (...args: unknown[]) => emit("info", scrubbed.log, args);
+console.info = (...args: unknown[]) => emit("info", scrubbed.info, args);
+console.warn = (...args: unknown[]) => emit("warn", scrubbed.warn, args);
+console.error = (...args: unknown[]) => emit("error", scrubbed.error, args);
 
 export {};
