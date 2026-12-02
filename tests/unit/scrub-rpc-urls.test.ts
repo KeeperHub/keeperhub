@@ -3,8 +3,8 @@ import {
   redactAllUrls,
   redactSecretUrls,
   scrubRpcUrls,
-  scrubSentryEvent,
 } from "@/lib/rpc/scrub-rpc-urls";
+import { scrubSentryEvent } from "@/lib/rpc/scrub-sentry-event";
 
 // Fake key markers. Long enough to trip the generic 32+ char path mask;
 // recognizable in greps so any regression that lets them through is loud.

@@ -3,6 +3,7 @@
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 
 import { captureRouterTransitionStart, init } from "@sentry/nextjs";
+import { scrubSentryEvent } from "@/lib/rpc/scrub-sentry-event";
 import {
   hasNoInAppFrames,
   isBrowserExtensionError,
@@ -31,9 +32,11 @@ if (SENTRY_DSN) {
     // Enable logs to be sent to Sentry
     enableLogs: true,
 
-    // Enable sending user PII (Personally Identifiable Information)
-    // https://docs.sentry.io/platforms/javascript/guides/nextjs/configuration/options/#sendDefaultPii
-    sendDefaultPii: true,
+    // As sentry.server.config.ts (the browser sends no request bodies).
+    dataCollection: {
+      cookies: false,
+      httpBodies: [],
+    },
 
     beforeSend(event) {
       if (isEip1193ProviderRejection(event)) {
@@ -51,7 +54,12 @@ if (SENTRY_DSN) {
       if (isMonacoCancellation(event)) {
         return null;
       }
-      return event;
+      // Page URLs and navigation breadcrumbs can carry ?token= / ?code=.
+      return scrubSentryEvent(event) ? event : null;
+    },
+
+    beforeSendTransaction(event) {
+      return scrubSentryEvent(event) ? event : null;
     },
   });
 }
