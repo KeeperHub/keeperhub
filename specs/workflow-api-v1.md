@@ -80,13 +80,14 @@ no row, audit event, history snapshot or schedule sync.
 Body `{ nodes, edges, enabled?, projectId?, tagId?, key? }`; `key` is ignored for now. `nodes` and `edges` must be
 arrays of objects and `projectId` and `tagId` strings or null, otherwise (or for malformed JSON) 400
 `INVALID_REQUEST`. A body over 1 MB (Content-Length) is a 413, as for import. Like create, empty `nodes` is
-canonicalized to the default trigger and action (with fresh ids, so that hash differs per call).
+canonicalized to the default trigger and action. Their ids are random, so `contentHash` is null and `warnings`
+carries `{ path: "nodes", code: "DEFAULT_NODES", message }` instead.
 
 200 `{ "valid": bool, "canonical": { nodes, edges }, "contentHash": "...", "issues": [ {path, code, message, expected?} ], "warnings": [ ] }`.
 `valid: false` still returns 200. `issues` are the strict issues above plus the issues of every failing create
 gate (the same gates, run through the save service's dry run without short-circuiting): `INVALID_ACTION_CONFIG`
 is expanded to one issue per invalid field, any other gate is one issue with the gate's error code and an empty
-`path`. `warnings` is reserved and currently always empty. A definition too deep to check returns
+`path`. `warnings` otherwise stays empty. A definition too deep to check returns
 `DEFINITION_TOO_DEEP` with an empty `canonical` and a null `contentHash`.
 
 ## Planned

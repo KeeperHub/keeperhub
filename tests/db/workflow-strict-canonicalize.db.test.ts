@@ -875,6 +875,25 @@ describe("strict mode, meta and canonicalize against a real database", () => {
       );
     });
 
+    it("accepts a body of exactly 1 MiB and refuses one byte more", async () => {
+      const limit = 1_048_576;
+      function sized(bytes: number): Request {
+        const base = '{"nodes":[],"edges":[],"pad":""}';
+        const body = `${base.slice(0, -2)}${"x".repeat(bytes - base.length)}"}`;
+        expect(Buffer.byteLength(body)).toBe(bytes);
+        return new Request("http://localhost:3000/api/workflows/canonicalize", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Length": String(bytes),
+          },
+          body,
+        });
+      }
+      expect((await canonicalize(sized(limit))).status).toBe(200);
+      expect((await canonicalize(sized(limit + 1))).status).toBe(413);
+    });
+
     it("reports a deeply nested definition instead of failing", async () => {
       const depth = 200_000;
       const deep = `${"[".repeat(depth)}${"]".repeat(depth)}`;
@@ -907,6 +926,10 @@ describe("strict mode, meta and canonicalize against a real database", () => {
         "action",
       ]);
       expect(body.canonical.edges).toHaveLength(1);
+      expect(body.contentHash).toBeNull();
+      expect(body.warnings).toEqual([
+        expect.objectContaining({ code: "DEFAULT_NODES", path: "nodes" }),
+      ]);
       const created = (await (
         await create(
           post("/api/workflows/create", { name: "wf", nodes: [], edges: [] })
@@ -927,6 +950,16 @@ describe("strict mode, meta and canonicalize against a real database", () => {
       });
       expect(body.valid).toBe(false);
       expect(body.issues[0].message).toContain("Project not found");
+    });
+
+    it("runs the tag gate on an unknown tagId", async () => {
+      const body = await dryRun({
+        nodes: canonicalNodes(),
+        edges: EDGES,
+        tagId: "no-such-tag",
+      });
+      expect(body.valid).toBe(false);
+      expect(body.issues[0].message).toContain("Tag not found");
     });
 
     it("rejects a projectId that is not a string", async () => {
