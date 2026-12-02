@@ -3,19 +3,16 @@ import { NextResponse } from "next/server";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { validateWorkflowIntegrations } from "@/lib/db/integrations";
 import { workflows } from "@/lib/db/schema";
-import { extractActionTypeNodes } from "@/lib/features";
-import { enforceWorkflowFeatures } from "@/lib/features/route-guard";
 import { getOrgContext } from "@/lib/middleware/org-context";
 import { isViewerRole } from "@/lib/organization/role-label";
 import { viewerReadOnlyResponse } from "@/lib/security/viewer-policy";
 import { generateId } from "@/lib/utils/id";
-import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import {
-  formatActionConfigValidationResponse,
-  validateWorkflowActionConfigs,
-} from "@/lib/workflow/validation/action-config";
+  draftGates,
+  validateWorkflowDefinition,
+} from "@/lib/workflow/definition-gates";
+import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 
 const CURRENT_WORKFLOW_NAME = "~~__CURRENT__~~";
 
@@ -118,35 +115,11 @@ export async function POST(request: Request) {
       return viewerReadOnlyResponse();
     }
 
-    // Org principal: drafts are org-owned like any workflow (matches runtime).
-    const integrationValidation = await validateWorkflowIntegrations(
-      nodes,
-      organizationId
+    const gateFailure = await validateWorkflowDefinition(
+      draftGates({ nodes, organizationId })
     );
-    if (!integrationValidation.valid) {
-      return NextResponse.json(
-        { error: "Invalid integration references in workflow" },
-        { status: 403 }
-      );
-    }
-
-    // Run the plan-gate before action-config validation so a plan-gated
-    // action (e.g. Run Code, Send Webhook) reports "upgrade required" instead
-    // of a generic INVALID_ACTION_CONFIG when its config is also incomplete.
-    const featureGuard = await enforceWorkflowFeatures(
-      extractActionTypeNodes(nodes),
-      organizationId
-    );
-    if (featureGuard.blocked) {
-      return featureGuard.response;
-    }
-
-    const actionConfigValidation = validateWorkflowActionConfigs(nodes);
-    if (!actionConfigValidation.valid) {
-      return NextResponse.json(
-        formatActionConfigValidationResponse(actionConfigValidation),
-        { status: 422 }
-      );
+    if (gateFailure) {
+      return gateFailure;
     }
 
     // Check if current workflow exists for this user in this org.

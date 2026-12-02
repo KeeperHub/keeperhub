@@ -1,19 +1,19 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
+import { recordWorkflowSaved } from "@/lib/workflow/apply-definition";
+import {
+  updateNodesGates,
+  updateProjectTagGates,
+  updatePythGates,
+  updateSaveGates,
+  validateWorkflowDefinition,
+} from "@/lib/workflow/definition-gates";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { authFailureResponse, getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { db } from "@/lib/db";
-import {
-  hasPythPriceTrigger,
-  isPythPriceTriggerEnabled,
-} from "@/lib/pyth/feature-flag";
-import { findPythConfig } from "@/lib/pyth/trigger-config";
-import { validateWorkflowIntegrations } from "@/lib/db/integrations";
-import { extractActionTypeNodes } from "@/lib/features";
-import { enforceWorkflowFeatures } from "@/lib/features/route-guard";
 import { projects, publicTags, tags, workflowExecutions, workflowHistory, workflowPublicTags, workflowSchedules, workflows } from "@/lib/db/schema";
 import {
   deriveWorkflowType,
@@ -23,11 +23,7 @@ import {
   findBareAtLiterals,
   isInputSchemaPresent,
 } from "@/lib/mcp/listing-validators";
-import { IntervalTooSmallError } from "@/lib/cron-utils";
-import {
-  extractScheduleConfig,
-  syncPersistedWorkflowSchedule,
-} from "@/lib/schedule-service";
+import { syncPersistedWorkflowSchedule } from "@/lib/schedule-service";
 import { sanitizeDescription } from "@/lib/sanitize-description";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import {
@@ -36,7 +32,6 @@ import {
 } from "@/lib/workflow/share-execution-status";
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
-import { recordWorkflowSnapshot } from "@/lib/workflow/history";
 import {
   isWorkflowRetired,
   orgDeactivatedColumn,
@@ -59,11 +54,9 @@ import {
   formatActionConfigValidationResponse,
   hasDraftActionNodes,
   unkeptSenderMarkIds,
-  validateWorkflowActionConfigs,
   type WorkflowNodeForValidation,
 } from "@/lib/workflow/validation/action-config";
 import { stepIdsMarkedInHistory } from "@/lib/workflow/sender-mark-history";
-import { findInvalidTemplateTokens } from "@/lib/workflow/validation/template-syntax";
 import { viewerReadOnlyResponse } from "@/lib/security/viewer-policy";
 async function fetchWorkflowPublicTags(
   workflowId: string
@@ -454,71 +447,23 @@ export async function PATCH(
         Array.isArray(body.nodes))
     ) {
       const effectiveNodes = updateData.nodes ?? existingWorkflow.nodes;
-      if (
-        !isPythPriceTriggerEnabled() &&
-        hasPythPriceTrigger(effectiveNodes)
-      ) {
-        return NextResponse.json(
-          {
-            error: "PYTH_TRIGGER_DISABLED",
-            message: "Pyth Price triggers are not enabled on this deployment.",
-          },
-          { status: 400 }
-        );
-      }
-      try {
-        findPythConfig(effectiveNodes);
-      } catch (error) {
-        return NextResponse.json(
-          {
-            error: "INVALID_PYTH_TRIGGER",
-            message:
-              error instanceof Error ? error.message : "Invalid Pyth trigger",
-          },
-          { status: 400 }
-        );
+      const pythFailure = await validateWorkflowDefinition(
+        updatePythGates(effectiveNodes)
+      );
+      if (pythFailure) {
+        return pythFailure;
       }
     }
 
     if (Array.isArray(body.nodes)) {
-      // KEEP-468: parse every `{{...}}` token at save time so grammar typos
-      // (the n8n-style `{{$trigger.input.ts}}`-shaped errors that produced
-      // on-chain corruption during the hackathon) are rejected with line/path
-      // errors instead of running through the editor and failing at runtime.
-      const invalidTemplates = findInvalidTemplateTokens(body.nodes);
-      if (invalidTemplates.length > 0) {
-        return NextResponse.json(
-          {
-            error: "INVALID_TEMPLATE_SYNTAX",
-            message:
-              "Workflow contains template tokens that do not parse. Fix the listed references and save again.",
-            invalidTemplates,
-          },
-          { status: 400 }
-        );
-      }
-
-      // KEEP-581: schedule interval pre-check. Runs before the DB update so
-      // a rejected sub-60s value never lands as persisted nodes paired with
-      // an unsynced schedule. It reads the sanitized nodes, the same shape
-      // the post-update sync reads. extractScheduleConfig is the only thing
-      // that throws here; bad timezones/cron strings still take the warn-and-
-      // continue path in handlePostUpdateSideEffects.
-      try {
-        extractScheduleConfig(
-          updateData.nodes as Parameters<typeof extractScheduleConfig>[0]
-        );
-      } catch (error) {
-        if (error instanceof IntervalTooSmallError) {
-          return NextResponse.json(
-            {
-              error: "SCHEDULE_INTERVAL_TOO_SMALL",
-              message: error.message,
-            },
-            { status: 400 }
-          );
-        }
-        throw error;
+      const definitionFailure = await validateWorkflowDefinition(
+        updateNodesGates({
+          rawNodes: body.nodes,
+          sanitizedNodes: updateData.nodes,
+        })
+      );
+      if (definitionFailure) {
+        return definitionFailure;
       }
     }
 
@@ -533,43 +478,15 @@ export async function PATCH(
       );
     }
 
-    // Validate projectId/tagId ownership when provided
-    if (body.projectId !== undefined || body.tagId !== undefined) {
-      const targetOrgId = existingWorkflow.organizationId || organizationId;
-
-      if (!targetOrgId) {
-        if (body.projectId || body.tagId) {
-          return NextResponse.json(
-            { error: "Cannot assign project or tag without an organization" },
-            { status: 400 }
-          );
-        }
-      } else {
-        if (body.projectId) {
-          const projRows = await db
-            .select({ orgId: projects.organizationId })
-            .from(projects)
-            .where(eq(projects.id, body.projectId));
-          if (!(projRows[0] && projRows[0].orgId === targetOrgId)) {
-            return NextResponse.json(
-              { error: "Project not found in this organization" },
-              { status: 404 }
-            );
-          }
-        }
-        if (body.tagId) {
-          const tagRows = await db
-            .select({ orgId: tags.organizationId })
-            .from(tags)
-            .where(eq(tags.id, body.tagId));
-          if (!(tagRows[0] && tagRows[0].orgId === targetOrgId)) {
-            return NextResponse.json(
-              { error: "Tag not found in this organization" },
-              { status: 404 }
-            );
-          }
-        }
-      }
+    const projectTagFailure = await validateWorkflowDefinition(
+      updateProjectTagGates({
+        projectId: body.projectId,
+        tagId: body.tagId,
+        organizationId: existingWorkflow.organizationId || organizationId,
+      })
+    );
+    if (projectTagFailure) {
+      return projectTagFailure;
     }
 
     // Reserved-slug guard (HUB-11): reject listed slugs that collide with reserved
@@ -602,79 +519,33 @@ export async function PATCH(
     }
 
     if (Array.isArray(updateData.nodes)) {
-      // What these two gates do NOT do: prove the workflow will run.
-      //
-      // validateWorkflowIntegrations is an AUTHORIZATION check, not an
-      // existence check - filterUnauthorizedIntegrationIds deliberately treats
-      // ids with no matching row as authorized so stale references to deleted
-      // integrations stay savable. A syntactically valid but wholly fictional
-      // integrationId therefore passes and is persisted verbatim.
-      //
-      // Config values outside integrationId get less than that: `network` and
-      // `actionType` are not checked against the chain registry or the action
-      // catalogue on this path at all. Everything in data.config is stored as
-      // opaque JSONB.
-      //
-      // So a 200 here means "you were allowed to save this", never "this
-      // works". Misconfigured nodes surface only at execution time. Callers
-      // driving the API directly (kh, MCP) should not read a successful
-      // create or update as evidence that a workflow is functional.
-      //
-      // Validate the exact shape that will be persisted. The sanitizer moves
-      // misplaced root fields into data.config, including integrationId.
-      // Org principal: the workflow may only reference its owning org's
-      // integrations, so the save gate matches the runtime credential fetch.
-      const validation = await validateWorkflowIntegrations(
-        updateData.nodes,
-        existingWorkflow.organizationId
-      );
-      if (!validation.valid) {
-        return NextResponse.json(
-          { error: "Invalid integration references in workflow" },
-          { status: 403 }
-        );
-      }
-
-      // Run the plan-gate before action-config validation so a plan-gated
-      // action (e.g. Run Code, Send Webhook) reports "upgrade required"
-      // instead of a generic INVALID_ACTION_CONFIG when its config is also
-      // incomplete.
-      const featureGuard = await enforceWorkflowFeatures(
-        extractActionTypeNodes(updateData.nodes),
-        existingWorkflow.organizationId
-      );
-      if (featureGuard.blocked) {
-        return featureGuard.response;
-      }
-
-      // Stray toggle values already stored are let through (keptStrayMatcher),
-      // compared in the same sanitized shape as the incoming nodes. A Web3
-      // Connection is compared before the sanitizer drops an ignored one.
+      // Integration gate checks authorization, not existence.
+      const incomingNodes = updateData.nodes;
       const storedNodes = existingWorkflow.nodes ?? [];
-      const savedNodes = sanitizeWorkflowData(storedNodes, []).nodes;
-      // A needs-sender mark the stored step lost (a restore, an undo) stays
-      // when a saved version of this workflow held it on that step.
-      const unkeptMarks = unkeptSenderMarkIds(updateData.nodes, savedNodes);
-      const actionConfigValidation = validateWorkflowActionConfigs(
-        updateData.nodes,
-        {
-          savedNodes,
-          senderMarksInHistory:
-            unkeptMarks.length > 0
-              ? await stepIdsMarkedInHistory(workflowId, unkeptMarks)
-              : undefined,
-          web3Connections: {
-            incomingNodes: sanitizeNodesKeepingWeb3Connection(body.nodes),
-            storedNodes: sanitizeNodesKeepingWeb3Connection(storedNodes),
-            editorSession: authContext.authMethod === "session",
+      const definitionFailure = await validateWorkflowDefinition(
+        updateSaveGates({
+          nodes: incomingNodes,
+          organizationId: existingWorkflow.organizationId,
+          actionConfigOptions: async () => {
+            const savedNodes = sanitizeWorkflowData(storedNodes, []).nodes;
+            const unkeptMarks = unkeptSenderMarkIds(incomingNodes, savedNodes);
+            return {
+              savedNodes,
+              senderMarksInHistory:
+                unkeptMarks.length > 0
+                  ? await stepIdsMarkedInHistory(workflowId, unkeptMarks)
+                  : undefined,
+              web3Connections: {
+                incomingNodes: sanitizeNodesKeepingWeb3Connection(body.nodes),
+                storedNodes: sanitizeNodesKeepingWeb3Connection(storedNodes),
+                editorSession: authContext.authMethod === "session",
+              },
+            };
           },
-        }
+        })
       );
-      if (!actionConfigValidation.valid) {
-        return NextResponse.json(
-          formatActionConfigValidationResponse(actionConfigValidation),
-          { status: 422 }
-        );
+      if (definitionFailure) {
+        return definitionFailure;
       }
     }
 
@@ -1044,49 +915,7 @@ export async function PATCH(
       id: string | null
     ): string | null => (id ? (map.get(id) ?? null) : null);
 
-    // Audit the change with scalar fields plus a content hash of the
-    // definition, so the row stays small. The full nodes/edges snapshot and
-    // structural diff are the job of the workflow change-history table.
-    await recordAuditEvent({
-      actor: {
-        userId,
-        organizationId,
-        authMethod: authContext.authMethod,
-        apiKeyId: authContext.apiKeyId,
-      },
-      action: "workflow.updated",
-      resourceType: "workflow",
-      resourceId: workflowId,
-      before: {
-        name: existingWorkflow.name,
-        enabled: existingWorkflow.enabled,
-        visibility: existingWorkflow.visibility,
-        isListed: existingWorkflow.isListed,
-        project: nameFor(projectNameById, existingWorkflow.projectId),
-        tag: nameFor(tagNameById, existingWorkflow.tagId),
-        contentHash: hashWorkflowDefinition(
-          existingWorkflow.nodes,
-          existingWorkflow.edges
-        ),
-      },
-      after: {
-        name: updatedWorkflow.name,
-        enabled: updatedWorkflow.enabled,
-        visibility: updatedWorkflow.visibility,
-        isListed: updatedWorkflow.isListed,
-        project: nameFor(projectNameById, updatedWorkflow.projectId),
-        tag: nameFor(tagNameById, updatedWorkflow.tagId),
-        contentHash: hashWorkflowDefinition(
-          updatedWorkflow.nodes,
-          updatedWorkflow.edges
-        ),
-      },
-      metadata: buildAuditMetadata(request),
-    });
-
-    // Full version snapshot for the change-history timeline + restore.
-    await recordWorkflowSnapshot({
-      workflowId,
+    await recordWorkflowSaved({
       before: existingWorkflow,
       after: updatedWorkflow,
       actor: {
@@ -1096,6 +925,34 @@ export async function PATCH(
         apiKeyId: authContext.apiKeyId,
       },
       source: "update",
+      audit: {
+        action: "workflow.updated",
+        before: {
+          name: existingWorkflow.name,
+          enabled: existingWorkflow.enabled,
+          visibility: existingWorkflow.visibility,
+          isListed: existingWorkflow.isListed,
+          project: nameFor(projectNameById, existingWorkflow.projectId),
+          tag: nameFor(tagNameById, existingWorkflow.tagId),
+          contentHash: hashWorkflowDefinition(
+            existingWorkflow.nodes,
+            existingWorkflow.edges
+          ),
+        },
+        after: {
+          name: updatedWorkflow.name,
+          enabled: updatedWorkflow.enabled,
+          visibility: updatedWorkflow.visibility,
+          isListed: updatedWorkflow.isListed,
+          project: nameFor(projectNameById, updatedWorkflow.projectId),
+          tag: nameFor(tagNameById, updatedWorkflow.tagId),
+          contentHash: hashWorkflowDefinition(
+            updatedWorkflow.nodes,
+            updatedWorkflow.edges
+          ),
+        },
+        metadata: buildAuditMetadata(request),
+      },
     });
 
     return NextResponse.json({
