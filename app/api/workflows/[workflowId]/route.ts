@@ -33,6 +33,8 @@ import {
 } from "@/lib/workflow/share-execution-status";
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
+import { attachWorkflowMeta } from "@/lib/workflow/representation";
+import { enforceStrictDefinition } from "@/lib/workflow/strict-mode";
 import {
   isWorkflowRetired,
   orgDeactivatedColumn,
@@ -247,7 +249,7 @@ export async function GET(
       responseData.description = sanitizeDescription(responseData.description);
     }
 
-    return NextResponse.json(responseData);
+    return NextResponse.json(await attachWorkflowMeta(workflow, responseData));
   } catch (error) {
     logSystemError(ErrorCategory.DATABASE, "Failed to get workflow", error, {
       endpoint: "/api/workflows/[workflowId]",
@@ -447,6 +449,19 @@ export async function PATCH(
     }
 
     const updateData = buildUpdateData(body);
+
+    const nonCanonical = enforceStrictDefinition({
+      request,
+      sent: { nodes: body.nodes, edges: body.edges },
+      stored: {
+        nodes: updateData.nodes as unknown[] | undefined,
+        edges: updateData.edges as unknown[] | undefined,
+      },
+      endpoint: "/api/workflows/[workflowId]",
+    });
+    if (nonCanonical) {
+      return nonCanonical;
+    }
 
     if (
       body.enabled === true ||
@@ -973,12 +988,18 @@ export async function PATCH(
       },
     });
 
-    return NextResponse.json({
-      ...updatedWorkflow,
-      createdAt: updatedWorkflow.createdAt.toISOString(),
-      updatedAt: updatedWorkflow.updatedAt.toISOString(),
-      isOwner: true,
-    });
+    return NextResponse.json(
+      await attachWorkflowMeta(
+        updatedWorkflow,
+        {
+          ...updatedWorkflow,
+          createdAt: updatedWorkflow.createdAt.toISOString(),
+          updatedAt: updatedWorkflow.updatedAt.toISOString(),
+          isOwner: true,
+        },
+        { skipDisabledLookup: body.enabled === true }
+      )
+    );
   } catch (error) {
     logSystemError(ErrorCategory.DATABASE, "Failed to update workflow", error, {
       endpoint: "/api/workflows/[workflowId]",

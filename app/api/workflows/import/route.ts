@@ -20,6 +20,8 @@ import {
 } from "@/lib/workflow/export-schema";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import { releaseUnownedSafes } from "@/lib/workflow/release-unowned-safes";
+import { attachWorkflowMeta } from "@/lib/workflow/representation";
+import { enforceStrictDefinition } from "@/lib/workflow/strict-mode";
 
 const versionedBodySchema = z
   .object({ version: z.unknown() })
@@ -121,6 +123,15 @@ export async function POST(request: Request): Promise<NextResponse> {
       importNodes,
       exportPayload.edges as Record<string, unknown>[]
     );
+    const nonCanonical = enforceStrictDefinition({
+      request,
+      sent: { nodes: importNodes, edges: exportPayload.edges },
+      stored: sanitizedImport,
+      endpoint: "/api/workflows/import",
+    });
+    if (nonCanonical) {
+      return nonCanonical;
+    }
     // An export can come from any organization: a step on a Safe this one does
     // not own has no sender until one is picked.
     const { nodes: importedNodes, needingSender: stepsNeedingSender } =
@@ -165,13 +176,19 @@ export async function POST(request: Request): Promise<NextResponse> {
     // route if needed.
     getMetricsCollector().incrementCounter(MetricNames.WORKFLOW_IMPORTS_TOTAL);
 
-    return NextResponse.json({
-      ...newWorkflow,
-      createdAt: newWorkflow.createdAt.toISOString(),
-      updatedAt: newWorkflow.updatedAt.toISOString(),
-      integrationBindings: exportPayload.integrationBindings,
-      stepsNeedingSender,
-    });
+    return NextResponse.json(
+      await attachWorkflowMeta(
+        newWorkflow,
+        {
+          ...newWorkflow,
+          createdAt: newWorkflow.createdAt.toISOString(),
+          updatedAt: newWorkflow.updatedAt.toISOString(),
+          integrationBindings: exportPayload.integrationBindings,
+          stepsNeedingSender,
+        },
+        { skipDisabledLookup: true }
+      )
+    );
   } catch (error) {
     logSystemError(ErrorCategory.DATABASE, "Failed to import workflow", error, {
       endpoint: "/api/workflows/import",
