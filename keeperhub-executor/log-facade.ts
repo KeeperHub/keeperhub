@@ -7,12 +7,13 @@
  * and every satellite service. Import this module FIRST at the service
  * entrypoint, before any module that logs.
  *
- * Self-contained by design: satellites are separate packages and cannot import
- * the app's `@/lib/*`. Keep in sync with the app's lib/log/core.ts +
- * lib/logger.ts.
+ * Keep in sync with the app's lib/logger.ts.
  */
 
-// Dependency-free, so a relative import keeps this module self-contained.
+// Loaded before the patch below, as lib/logger.ts does, so the rawConsole of
+// lib/log/core (used by core and the metrics collector) binds the original
+// console: their lines, already structured and scrubbed, are not wrapped.
+import "../lib/log/core";
 import { scrubLogLine } from "../lib/rpc/scrub-signed-transactions";
 
 type LogLevel = "debug" | "info" | "warn" | "error";

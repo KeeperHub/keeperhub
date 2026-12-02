@@ -37,14 +37,14 @@ describe("executor log facade scrub", () => {
     expect(lines[0]).toContain("insufficient funds");
   });
 
-  it("scrubs a line from lib/log/core written through the facade", async () => {
+  it("keeps signed transactions out of a lib/log/core line", async () => {
     const lines: string[] = [];
     console.error = (line: string) => {
       lines.push(line);
     };
     vi.resetModules();
     await import("./log-facade");
-    // Loaded after the facade, as in the executor: core binds the facade.
+    // Core writes through its own rawConsole and scrubs the line itself.
     const { emitLogLine } = await import("../lib/log/core");
 
     emitLogLine("error", { msg: "[Test] refused", tx: `0x${SIGNED_TX_BODY}` });
