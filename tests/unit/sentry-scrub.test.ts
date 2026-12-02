@@ -465,7 +465,7 @@ describe("credentialKind", () => {
     ["x-api-key", "strong"],
     ["authorization", "weak"],
     ["http.request.header.authorization", "weak"],
-    ["accessToken", "weak"],
+    ["accessToken", "token"],
     ["key", "weak"],
     ["cacheKey", "none"],
     ["tokenAddress", "none"],
@@ -600,6 +600,148 @@ describe("Sentry configs", () => {
         });
         expect(hook(broken)).toBeNull();
       }
+    }
+  );
+});
+
+describe("review 2: text and name rules", () => {
+  function both(text: string): string[] {
+    return [redactSecretText(text), redactErrorSecrets(text)];
+  }
+
+  it("a pair before a credential pair does not hide it", () => {
+    for (const [input, expected] of [
+      ["Error: password=hunter2", "Error: password=[REDACTED]"],
+      [
+        "Request failed: apiKey=opaque123abc",
+        "Request failed: apiKey=[REDACTED]",
+      ],
+      ["status: token=abcdef123456", "status: token=[REDACTED]"],
+      [
+        '{"message":"auth failed password=hunter2"}',
+        '{"message":"auth failed password=[REDACTED]"}',
+      ],
+      [
+        '{"error":{"message":"apiKey: opaque123"}}',
+        '{"error":{"message":"apiKey: [REDACTED]"}}',
+      ],
+    ]) {
+      expect(both(input)).toEqual([expected, expected]);
+    }
+  });
+
+  it("a redacted unquoted value runs on over = and :", () => {
+    expect(redactSecretText("password=ab:cd=ef next")).toBe(
+      "password=[REDACTED] next"
+    );
+  });
+
+  it("a numeric word-list value with a space after the separator keeps the line", () => {
+    for (const [input, expected] of [
+      ["seed: 42 next=1 txHash=0xab", "seed: [REDACTED] next=1 txHash=0xab"],
+      ["phrase: 12 chainId=1", "phrase: [REDACTED] chainId=1"],
+    ]) {
+      expect(both(input)).toEqual([expected, expected]);
+    }
+  });
+
+  it("plural credential names are credentials", () => {
+    const event = scrubbed({
+      extra: {
+        refreshTokens: ["opaqueRefreshValue123"],
+        apiKeys: { a: "opaqueKeyValue987" },
+        accessTokens: ["opaqueAccessValue1"],
+        sessionTokens: "opaqueSessionValue1",
+        authTokens: "opaqueAuthValue1",
+        ids: ["a1", "b2"],
+        status: "ok",
+        accessKeyId: "AK1",
+      },
+    });
+    expect(event.extra).toEqual({
+      refreshTokens: ["[REDACTED]"],
+      apiKeys: "[REDACTED]",
+      accessTokens: ["[REDACTED]"],
+      sessionTokens: "[REDACTED]",
+      authTokens: "[REDACTED]",
+      ids: ["a1", "b2"],
+      status: "ok",
+      accessKeyId: "AK1",
+    });
+    expect(credentialKind("statusCode")).toBe("code");
+    expect(credentialKind("accessKey")).toBe("weak");
+  });
+
+  it("keeps a token address or symbol under a token name", () => {
+    const address = `0x${"11".repeat(20)}`;
+    const event = scrubbed({
+      extra: {
+        sellToken: address,
+        token: "USDC",
+        buyTokens: ["WETH", "USDC.e"],
+        accessToken: "opaqueAccessValue1",
+        tokens: ["USDC", "opaqueTokenValue123"],
+      },
+    });
+    expect(event.extra).toEqual({
+      sellToken: address,
+      token: "USDC",
+      buyTokens: ["WETH", "USDC.e"],
+      accessToken: "[REDACTED]",
+      tokens: ["USDC", "[REDACTED]"],
+    });
+    for (const text of [`{"sellToken":"${address}"}`, '{"token":"USDC"}']) {
+      expect(both(text)).toEqual([text, text]);
+    }
+    expect(both("token=abc123def456")).toEqual([
+      "token=[REDACTED]",
+      "token=[REDACTED]",
+    ]);
+  });
+
+  it("redacts signature and payment headers", () => {
+    const event = scrubbed({
+      request: {
+        headers: {
+          "payment-signature": "sig1",
+          "PAYMENT-SIGNATURE": "sig2",
+          "x-payment": "proof",
+          "x-signature": "sig3",
+          "x-hub-signature-256": "sha256=abc",
+          "content-type": "application/json",
+        },
+      },
+      extra: { txSignature: "5xSolanaSig", payment: { id: "pay_1" } },
+    });
+    expect(event.request.headers).toEqual({
+      "payment-signature": "[REDACTED]",
+      "PAYMENT-SIGNATURE": "[REDACTED]",
+      "x-payment": "[REDACTED]",
+      "x-signature": "[REDACTED]",
+      "x-hub-signature-256": "[REDACTED]",
+      "content-type": "application/json",
+    });
+    expect(event.extra).toEqual({
+      txSignature: "5xSolanaSig",
+      payment: { id: "pay_1" },
+    });
+  });
+
+  it.each(["a:b:", '"a":"b:', "a=b=", "a: 'b: \"c: "])(
+    "rescanning kept values stays linear for %j",
+    (unit) => {
+      const n = Math.ceil(100_000 / unit.length);
+      let small = Number.POSITIVE_INFINITY;
+      let large = Number.POSITIVE_INFINITY;
+      for (let run = 0; run < 5; run += 1) {
+        let started = performance.now();
+        redactSecretText(unit.repeat(n));
+        small = Math.min(small, performance.now() - started);
+        started = performance.now();
+        redactSecretText(unit.repeat(2 * n));
+        large = Math.min(large, performance.now() - started);
+      }
+      expect(large).toBeLessThan(3 * Math.max(small, 20));
     }
   );
 });

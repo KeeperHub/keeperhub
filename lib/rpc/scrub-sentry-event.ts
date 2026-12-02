@@ -135,7 +135,10 @@ function scrubValue(
   }
   if (typeof value === "object" && value !== null) {
     // "privateKey: { 0: 12, ... }", "auth: { user, pass }": the whole value.
-    if (depth >= MAX_DEPTH || (name !== undefined && !opensObjects(name))) {
+    if (
+      depth >= MAX_DEPTH ||
+      (name !== undefined && !opensObjects(name, value))
+    ) {
       return REDACTED;
     }
     scrubContainer(name, value, depth + 1, walk);

@@ -9,9 +9,10 @@ const REDACTED = "[REDACTED]";
 /**
  * How a name marks its value: "strong" and "weak" are credentials (in text a
  * weak one counts only as `name=value` or a quoted name), "code" is kept when
- * the value looks like an error or status code.
+ * the value looks like an error or status code, "token" (a weak name with a
+ * `token` head) when it is a token address or symbol.
  */
-export type CredentialKind = "none" | "weak" | "strong" | "code";
+export type CredentialKind = "none" | "weak" | "strong" | "code" | "token";
 
 // Anywhere in a name ("dbPassword", "clientSecret", "privateKeyHex").
 const STRONG_SUBSTRINGS = [
@@ -106,11 +107,15 @@ const WHOLE_NAMES = new Set([
 ]);
 // In a URL query an id or a signature is an access handle (MCP "?sessionId=", S3 "X-Amz-Signature").
 const QUERY_HEADS = new Set(["code", "sig", "signature"]);
+// In a header ("x-payment", "PAYMENT-SIGNATURE", "x-hub-signature-256") a signature or payment proof.
+const HEADER_HEADS = new Set(["sig", "signature", "payment"]);
 const ID_PARTS = new Set(["id", "ids"]);
 
 const NAME_PART_SPLIT_RE =
   /(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|[^A-Za-z0-9]+/;
 const TRAILING_DIGITS_RE = /\d+$/;
+// "apiKeys", "refreshTokens": a plural part, but not "status" or "access".
+const PLURAL_RE = /(?<=[a-z]{2}[^su])s$/;
 // SQLSTATE "23505", Prisma "P2002", "GS013", "OK", "ECONNRESET", "invalid_api_key",
 // HTTP and JSON-RPC numbers; a six-digit OTP is not a code.
 const CODE_SHAPE_RE =
@@ -120,17 +125,26 @@ function nameParts(name: string): string[] {
   const segment = name.slice(name.lastIndexOf(".") + 1);
   return segment
     .split(NAME_PART_SPLIT_RE)
-    .map((part) => part.toLowerCase().replace(TRAILING_DIGITS_RE, ""))
+    .map((part) =>
+      part.toLowerCase().replace(TRAILING_DIGITS_RE, "").replace(PLURAL_RE, "")
+    )
     .filter(Boolean);
 }
 
-function headKind(parts: string[], inQuery: boolean): CredentialKind {
+function headKind(
+  parts: string[],
+  inQuery: boolean,
+  inHeader: boolean
+): CredentialKind {
   const head = parts.at(-1) ?? "";
   const before = parts.at(-2);
   if (STRONG_HEADS.has(head)) {
     return "strong";
   }
-  if (WEAK_HEADS.has(head)) {
+  if (head === "token") {
+    return "token";
+  }
+  if (WEAK_HEADS.has(head) || (inHeader && HEADER_HEADS.has(head))) {
     return "weak";
   }
   if (head === "key") {
@@ -150,7 +164,10 @@ function headKind(parts: string[], inQuery: boolean): CredentialKind {
   if (parts.length === 1) {
     const end = COMPOUND_ENDS.find((word) => head.endsWith(word));
     if (end !== undefined) {
-      return end === "apikey" ? "strong" : "weak";
+      if (end === "apikey") {
+        return "strong";
+      }
+      return end === "token" ? "token" : "weak";
     }
   }
   return "none";
@@ -176,7 +193,9 @@ function newCredentialKind(name: string, inQuery: boolean): CredentialKind {
   ) {
     return "strong";
   }
-  return headKind(parts, inQuery);
+  // A dashed name ("x-payment") is a header name.
+  const inHeader = name.slice(name.lastIndexOf(".") + 1).includes("-");
+  return headKind(parts, inQuery, inHeader);
 }
 
 const KIND_CACHE = new Map<string, CredentialKind>();
@@ -200,20 +219,32 @@ export function credentialKind(name: string, inQuery = false): CredentialKind {
 // Weak names whose object value is scanned key by key ("session: { userId }").
 const CONTAINER_HEADS = new Set(["session"]);
 
-/** False when an object or array under this name is a credential as a whole. */
-export function opensObjects(name: string): boolean {
+/**
+ * False when an object or array under this name is a credential as a whole.
+ * An array under a `token` name ("tokens: [USDC, WETH]") is scanned item by item.
+ */
+export function opensObjects(name: string, value?: object): boolean {
   const kind = credentialKind(name);
   return (
     kind === "none" ||
     kind === "code" ||
+    (kind === "token" && Array.isArray(value)) ||
     (kind === "weak" && CONTAINER_HEADS.has(nameParts(name).at(-1) ?? ""))
   );
 }
+
+// "0x" + 40 hex, or a short symbol ("USDC", "wstETH", "USDC.e").
+const TOKEN_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+const TOKEN_SYMBOL_RE =
+  /^(?=[^A-Z]*[A-Z])(?!(?:\D*\d){5})[A-Za-z0-9.+-]{1,11}$/;
 
 /** True when a value under a name of this kind is kept as it is. */
 export function keepsValue(kind: CredentialKind, value: string): boolean {
   if (kind === "none" || value === "" || value.startsWith(REDACTED)) {
     return true;
+  }
+  if (kind === "token") {
+    return TOKEN_ADDRESS_RE.test(value) || TOKEN_SYMBOL_RE.test(value);
   }
   return kind === "code" && CODE_SHAPE_RE.test(value);
 }
@@ -276,14 +307,17 @@ const AUTH_SCHEME_TOKEN = /\b(Bearer|Basic)\s+[\w.~+/=-]+/gi;
 const AUTHORIZATION_VALUE =
   /\b(authorization["']?\s*[=:]\s*(?:\[\s*(?=["']))?["']?)(?:(digest)\s+[^\r\n]*|(bearer|basic|token|bot|negotiate|apikey)\s+[^\s"'&,;]+|(?:([a-z][\w-]*)\s+)?[^\r\n"'&,;]*=[^\r\n]*|[^\r\n"'&,;]+)/gi;
 const TELEGRAM_BOT_TOKEN = /\b\d{6,}:[\w-]{30,}/g;
-// "name=value", "name: value", "\"name\":\"value\"": the value is one token,
-// the quoted text or a bracketed dump ("<Buffer 4c ...>", "[1, 2]").
+// "name=value", "name: value", "\"name\":\"value\"": the value is one token
+// (up to the next "=" or ":"), the quoted text or a bracketed dump
+// ("<Buffer 4c ...>", "[1, 2]"). A kept value is scanned again for pairs.
 const PAIR_RE =
-  /(?<![\w$.-])(\\?["']?)([A-Za-z_][\w.-]{0,63})\1[ \t]{0,8}([=:])[ \t]{0,8}(?:"((?:[^"\\\r\n]|\\.)*)"|'((?:[^'\\\r\n]|\\.)*)'|\\"([^"\\\r\n]*)\\"|(<[^<>\r\n]*>?|\[[^[\]\r\n]*\]?)|([^\s"'&,;()[\]{}<>]+))/g;
+  /(?<![\w$.-])(\\?["']?)([A-Za-z_][\w.-]{0,63})\1[ \t]{0,8}([=:])[ \t]{0,8}(?:"((?:[^"\\\r\n]|\\.)*)"|'((?:[^'\\\r\n]|\\.)*)'|\\"([^"\\\r\n]*)\\"|(<[^<>\r\n]*>?|\[[^[\]\r\n]*\]?)|([^\s"'&,;()[\]{}<>=:]+))/g;
+// A redacted unquoted value runs on over "=" and ":" ("password=ab:cd").
+const BARE_RUN_RE = /[^\s"'&,;()[\]{}<>]*/y;
 const KEPT_WORDS = new Set(["true", "false", "null", "undefined"]);
 // A word list under one of these whole names runs to the line end, unless it is a number.
 const WORD_LIST_PAIR_RE =
-  /((?<![\w$.-])(\\?["']?)(?:mnemonic|passphrase|seed[_-]?phrase|seed|phrase)\2[ \t]{0,8}[=:][ \t]{0,8})(?!-?\d+(?:\.\d+)?(?![^\s,;]))(?!\[REDACTED)[^"'\r\n]+/gi;
+  /((?<![\w$.-])(\\?["']?)(?:mnemonic|passphrase|seed[_-]?phrase|seed|phrase)\2[ \t]{0,8}[=:][ \t]{0,8}(?![ \t]))(?!-?\d+(?:\.\d+)?(?![^\s,;]))(?!\[REDACTED)[^"'\r\n]+/gi;
 // Prefixed keys anywhere; a bare 64-hex run is left alone (it is also a tx hash).
 const PREFIXED_KEYS = [
   "(?:sk|rk)_(?:live_|test_)?[A-Za-z0-9]{16,}",
@@ -331,44 +365,69 @@ function redactWordLists(text: string): string {
   return text.replace(WORD_LIST_PAIR_RE, `$1${REDACTED}`);
 }
 
+// The redacted pair, or undefined when the pair is kept.
+function redactedPair(match: RegExpExecArray): string | undefined {
+  const [whole, nameQuote, name, separator, double, single, escaped] = match;
+  const value = double ?? single ?? escaped ?? match[7] ?? match[8] ?? "";
+  const kind = credentialKind(name);
+  // Prose ("Unsupported token: 0x...") names a weak word with ":".
+  const counts = kind === "strong" || separator === "=" || nameQuote !== "";
+  if (
+    !counts ||
+    name.toLowerCase() === "authorization" ||
+    KEPT_WORDS.has(value) ||
+    keepsValue(kind, value)
+  ) {
+    return;
+  }
+  let close = "";
+  if (double !== undefined) {
+    close = '"';
+  } else if (single !== undefined) {
+    close = "'";
+  } else if (escaped !== undefined) {
+    close = '\\"';
+  }
+  const head = whole.slice(0, whole.length - value.length - close.length);
+  return `${head}${REDACTED}${close}`;
+}
+
+// Where the value starts, inside its quotes.
+function valueStart(match: RegExpExecArray, end: number): number {
+  const quoted = match[4] ?? match[5];
+  if (quoted !== undefined) {
+    return end - quoted.length - 1;
+  }
+  if (match[6] !== undefined) {
+    return end - match[6].length - 2;
+  }
+  return end - (match[7] ?? match[8] ?? "").length;
+}
+
 function redactPairs(text: string): string {
-  return text.replace(
-    PAIR_RE,
-    (
-      match: string,
-      nameQuote: string,
-      name: string,
-      separator: string,
-      double?: string,
-      single?: string,
-      escaped?: string,
-      bracketed?: string,
-      bare?: string
-    ) => {
-      const kind = credentialKind(name);
-      const value = double ?? single ?? escaped ?? bracketed ?? bare ?? "";
-      // Prose ("Unsupported token: 0x...") names a weak word with ":".
-      const counts = kind === "strong" || separator === "=" || nameQuote !== "";
-      if (
-        !counts ||
-        name.toLowerCase() === "authorization" ||
-        KEPT_WORDS.has(value) ||
-        keepsValue(kind, value)
-      ) {
-        return match;
+  let out = "";
+  let copied = 0;
+  PAIR_RE.lastIndex = 0;
+  let match = PAIR_RE.exec(text);
+  while (match !== null) {
+    const end = match.index + match[0].length;
+    const redacted = redactedPair(match);
+    if (redacted === undefined) {
+      // Scan a kept value again ("Error: password=x", "\"message\":\"apiKey: x\"").
+      PAIR_RE.lastIndex = valueStart(match, end);
+    } else {
+      let next = end;
+      if (match[8] !== undefined) {
+        BARE_RUN_RE.lastIndex = end;
+        next = end + (BARE_RUN_RE.exec(text)?.[0].length ?? 0);
       }
-      let close = "";
-      if (double !== undefined) {
-        close = '"';
-      } else if (single !== undefined) {
-        close = "'";
-      } else if (escaped !== undefined) {
-        close = '\\"';
-      }
-      const head = match.slice(0, match.length - value.length - close.length);
-      return `${head}${REDACTED}${close}`;
+      out += `${text.slice(copied, match.index)}${redacted}`;
+      copied = next;
+      PAIR_RE.lastIndex = next;
     }
-  );
+    match = PAIR_RE.exec(text);
+  }
+  return out + text.slice(copied);
 }
 
 /**
