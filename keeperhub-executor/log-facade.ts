@@ -7,12 +7,13 @@
  * and every satellite service. Import this module FIRST at the service
  * entrypoint, before any module that logs.
  *
- * Self-contained by design: satellites are separate packages and cannot import
- * the app's `@/lib/*`. Keep in sync with the app's lib/log/core.ts +
- * lib/logger.ts.
+ * Keep in sync with the app's lib/logger.ts.
  */
 
-// Dependency-free, so a relative import keeps this module self-contained.
+// Loaded before the patch below, as lib/logger.ts does, so the rawConsole of
+// lib/log/core (used by core and the metrics collector) binds the original
+// console: their lines, already structured and scrubbed, are not wrapped.
+import "../lib/log/core";
 import { scrubLogLine } from "../lib/rpc/scrub-signed-transactions";
 
 type LogLevel = "debug" | "info" | "warn" | "error";
@@ -52,39 +53,12 @@ function describe(arg: unknown): string {
   }
 }
 
-// A line from lib/log/core or the console metrics collector: one line that
-// parses to a plain object. Anything else is wrapped, so no forged lines.
-function isStructuredLine(line: string): boolean {
-  if (
-    !(line.startsWith('{"level":') || line.startsWith('{"timestamp":')) ||
-    !line.endsWith("}") ||
-    line.includes("\n") ||
-    line.includes("\r")
-  ) {
-    return false;
-  }
-  // The prefix and "}" checks mean a line that parses is a plain object.
-  try {
-    JSON.parse(line);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function emit(
   level: LogLevel,
   write: (line: string) => void,
   args: unknown[],
 ): void {
   if (LEVELS[level] < threshold()) {
-    return;
-  }
-  // lib/log/core binds this facade when it loads after it: its lines are
-  // already structured, so pass them through, not nested.
-  const [first] = args;
-  if (args.length === 1 && typeof first === "string" && isStructuredLine(first)) {
-    write(first);
     return;
   }
   const payload: Record<string, unknown> = {
