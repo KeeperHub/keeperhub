@@ -10,6 +10,10 @@ import {
   recordWorkflowSnapshot,
   type WorkflowSnapshotActor,
 } from "@/lib/workflow/history";
+import {
+  isWorkflowKeyConflict,
+  workflowKeyConflictResponse,
+} from "@/lib/workflow/key";
 
 type SavedWorkflow = typeof workflows.$inferSelect;
 
@@ -76,7 +80,15 @@ export async function applyWorkflowDefinition(
     return { ok: false, response: failure };
   }
 
-  const workflow = await input.persist();
+  let workflow: SavedWorkflow;
+  try {
+    workflow = await input.persist();
+  } catch (error) {
+    if (isWorkflowKeyConflict(error)) {
+      return { ok: false, response: workflowKeyConflictResponse() };
+    }
+    throw error;
+  }
 
   await syncPersistedWorkflowSchedule(
     workflow.id,

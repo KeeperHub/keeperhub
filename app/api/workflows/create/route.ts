@@ -165,6 +165,7 @@ export async function POST(request: Request) {
         enabled: body.enabled,
         projectId: body.projectId,
         tagId: body.tagId,
+        key: body.key,
         editorSession: authContext.authMethod === "session",
       }),
       persist: async () => {
@@ -185,6 +186,7 @@ export async function POST(request: Request) {
             isAnonymous: false,
             projectId: body.projectId || null,
             tagId: body.tagId || null,
+            key: body.key ?? null,
             ...(typeof body.enabled === "boolean"
               ? { enabled: body.enabled }
               : {}),

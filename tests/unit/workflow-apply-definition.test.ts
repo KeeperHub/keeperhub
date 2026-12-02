@@ -625,6 +625,7 @@ describe("gate builders", () => {
       "planGate",
       "actionConfigs",
       "projectTag",
+      "key",
     ]);
     for (const gate of gates) {
       if ("nodes" in gate) {

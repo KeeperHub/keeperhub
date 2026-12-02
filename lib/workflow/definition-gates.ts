@@ -12,6 +12,7 @@ import {
 } from "@/lib/pyth/feature-flag";
 import { findPythConfig } from "@/lib/pyth/trigger-config";
 import { extractScheduleConfig } from "@/lib/schedule-service";
+import { workflowKeyValidationResponse } from "@/lib/workflow/key";
 import {
   type ActionConfigValidationOptions,
   formatActionConfigValidationResponse,
@@ -51,6 +52,7 @@ export type DefinitionGate =
       nodes: WorkflowNodeForValidation[];
       options: ActionConfigOptionsSource;
     }
+  | { gate: "key"; key: unknown }
   | {
       gate: "projectTag";
       projectId: unknown;
@@ -218,6 +220,8 @@ function runGate(gate: DefinitionGate): GateResponse | Promise<GateResponse> {
       return checkPlanGate(gate);
     case "actionConfigs":
       return checkActionConfigs(gate);
+    case "key":
+      return workflowKeyValidationResponse(gate.key);
     case "projectTag":
       return checkProjectTag(gate);
     default: {
@@ -238,6 +242,7 @@ type CreateGatesContext = {
   enabled: unknown;
   projectId: unknown;
   tagId: unknown;
+  key?: unknown;
   editorSession: boolean;
 };
 
@@ -264,6 +269,7 @@ export function createGates(ctx: CreateGatesContext): DefinitionGate[] {
       tagId: ctx.tagId,
       organizationId,
     },
+    { gate: "key", key: ctx.key },
   ];
 }
 
@@ -312,6 +318,10 @@ export function updateProjectTagGates(ctx: {
   organizationId: string | null;
 }): DefinitionGate[] {
   return [{ gate: "projectTag", ...ctx }];
+}
+
+export function updateKeyGates(key: unknown): DefinitionGate[] {
+  return [{ gate: "key", key }];
 }
 
 export function updateSaveGates(ctx: {

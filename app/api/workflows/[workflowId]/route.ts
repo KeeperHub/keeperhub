@@ -3,6 +3,7 @@ import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { recordWorkflowSaved } from "@/lib/workflow/apply-definition";
 import {
+  updateKeyGates,
   updateNodesGates,
   updateProjectTagGates,
   updatePythGates,
@@ -45,6 +46,10 @@ import {
   executionLogSoftDeleteValues,
   softDeleteValues,
 } from "@/lib/workflow/soft-delete";
+import {
+  isWorkflowKeyConflict,
+  workflowKeyConflictResponse,
+} from "@/lib/workflow/key";
 import { isReservedSlug } from "@/lib/workflow/reserved-slugs";
 import {
   validateEoaExposureLock,
@@ -225,6 +230,8 @@ export async function GET(
             workflow.nodes as Record<string, unknown>[]
           ),
       publicTags: workflowTags,
+      // The key is the org's own handle; other readers never see it.
+      key: hasFullAccess ? workflow.key : null,
       createdAt: workflow.createdAt.toISOString(),
       updatedAt: workflow.updatedAt.toISOString(),
       // Note: `isOwner` controls edit permissions in the frontend.
@@ -272,6 +279,7 @@ function buildUpdateData(
     "enabled", // keeperhub custom field //
     "projectId", // keeperhub custom field //
     "tagId", // keeperhub custom field //
+    "key",
     "isListed", // v1.7 listing fields //
     "listedSlug", // v1.7 listing fields //
     "inputSchema", // v1.7 listing fields //
@@ -476,6 +484,13 @@ export async function PATCH(
         },
         { status: 400 }
       );
+    }
+
+    const keyFailure = await validateWorkflowDefinition(
+      updateKeyGates(body.key)
+    );
+    if (keyFailure) {
+      return keyFailure;
     }
 
     const projectTagFailure = await validateWorkflowDefinition(
@@ -867,6 +882,9 @@ export async function PATCH(
       }
       updatedWorkflow = result;
     } catch (dbError) {
+      if (isWorkflowKeyConflict(dbError)) {
+        return workflowKeyConflictResponse();
+      }
       const cause = dbError instanceof Error ? dbError.cause : undefined;
       if (cause && typeof cause === "object" && "code" in cause && cause.code === "23505") {
         return NextResponse.json(

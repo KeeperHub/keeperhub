@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, like } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { workflows } from "@/lib/db/schema";
@@ -6,6 +6,7 @@ import { ApiErrorCodes, apiError } from "@/lib/errors/api-envelope";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { authFailureResponse, getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { MAX_PAGE_SIZE } from "@/lib/pagination";
+import { escapeLikePattern } from "@/lib/workflow/key";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
 
 /**
@@ -82,6 +83,8 @@ export async function GET(request: Request): Promise<NextResponse> {
     const { searchParams } = new URL(request.url);
     const projectIdFilter = searchParams.get("projectId");
     const tagIdFilter = searchParams.get("tagId");
+    const keyFilter = searchParams.get("key");
+    const keyPrefixFilter = searchParams.get("keyPrefix");
 
     let limit: number | null;
     let offset: number | null;
@@ -129,6 +132,15 @@ export async function GET(request: Request): Promise<NextResponse> {
     }
     if (tagIdFilter) {
       conditions.push(eq(workflows.tagId, tagIdFilter));
+    }
+
+    if (keyFilter) {
+      conditions.push(eq(workflows.key, keyFilter));
+    }
+    if (keyPrefixFilter) {
+      conditions.push(
+        like(workflows.key, `${escapeLikePattern(keyPrefixFilter)}%`)
+      );
     }
 
     const where = and(...conditions);
