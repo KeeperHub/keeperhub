@@ -206,7 +206,9 @@ export async function GET(
       responseData.description = sanitizeDescription(responseData.description);
     }
 
-    const withMeta = await attachWorkflowMeta(workflow, responseData);
+    const withMeta = await attachWorkflowMeta(workflow, responseData, {
+      redactPrivate: !hasFullAccess,
+    });
     // The ETag hashes the stored definition, so only members get it.
     return hasFullAccess
       ? jsonWithEtag(withMeta)

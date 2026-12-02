@@ -99,8 +99,37 @@ function diffValue(
   }
 }
 
+export const TOO_DEEP_CODE = "DEFINITION_TOO_DEEP";
+
+function tooDeepIssue(): DefinitionIssue {
+  return {
+    path: "",
+    code: TOO_DEEP_CODE,
+    message: "The definition is nested too deeply to check. Flatten it.",
+  };
+}
+
+// A call stack overflow means the definition nests too deeply to walk.
+function guardDepth(walk: () => DefinitionIssue[]): DefinitionIssue[] {
+  try {
+    return walk();
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return [tooDeepIssue()];
+    }
+    throw error;
+  }
+}
+
 /** Every value in `sent` that the sanitizer changed or dropped, compared on the equality rule. */
 export function findSanitizerRewrites(
+  sent: Definition,
+  stored: Definition
+): DefinitionIssue[] {
+  return guardDepth(() => diffDefinitions(sent, stored));
+}
+
+function diffDefinitions(
   sent: Definition,
   stored: Definition
 ): DefinitionIssue[] {
@@ -142,9 +171,9 @@ function findUnsafeIntegers(
       });
     }
   } else if (Array.isArray(value)) {
-    value.forEach((item, index) => {
+    for (const [index, item] of value.entries()) {
       findUnsafeIntegers(item, `${path}[${index}]`, out);
-    });
+    }
   } else if (isPlainObject(value)) {
     for (const [key, child] of Object.entries(value)) {
       findUnsafeIntegers(child, `${path}.${key}`, out);
@@ -158,13 +187,22 @@ export function findStrictIssues(
   stored: Definition
 ): DefinitionIssue[] {
   const issues = findSanitizerRewrites(sent, stored);
-  if (Array.isArray(sent.nodes)) {
-    findUnsafeIntegers(sent.nodes, "nodes", issues);
+  if (issues.some((issue) => issue.code === TOO_DEEP_CODE)) {
+    return issues;
   }
-  if (Array.isArray(sent.edges)) {
-    findUnsafeIntegers(sent.edges, "edges", issues);
-  }
-  return issues;
+  return [
+    ...issues,
+    ...guardDepth(() => {
+      const out: DefinitionIssue[] = [];
+      if (Array.isArray(sent.nodes)) {
+        findUnsafeIntegers(sent.nodes, "nodes", out);
+      }
+      if (Array.isArray(sent.edges)) {
+        findUnsafeIntegers(sent.edges, "edges", out);
+      }
+      return out;
+    }),
+  ];
 }
 
 export function isStrictRequest(request: Request): boolean {

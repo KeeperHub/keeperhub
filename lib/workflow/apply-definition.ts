@@ -3,6 +3,7 @@ import type { workflows } from "@/lib/db/schema";
 import { syncPersistedWorkflowSchedule } from "@/lib/schedule-service";
 import { recordAuditEvent } from "@/lib/security/audit-log";
 import {
+  collectDefinitionFailures,
   type DefinitionGate,
   validateWorkflowDefinition,
 } from "@/lib/workflow/definition-gates";
@@ -134,13 +135,15 @@ function issuesFromGateFailure(body: GateFailureBody): DefinitionIssue[] {
   ];
 }
 
-// Runs the same gates as a save and stops before anything is written.
+// Runs the same gates as a save, all of them, and stops before anything is written.
 export async function dryRunWorkflowDefinition(
   gates: readonly DefinitionGate[]
 ): Promise<DefinitionIssue[]> {
-  const failure = await validateWorkflowDefinition(gates);
-  if (!failure) {
-    return [];
+  const issues: DefinitionIssue[] = [];
+  for (const failure of await collectDefinitionFailures(gates)) {
+    issues.push(
+      ...issuesFromGateFailure((await failure.json()) as GateFailureBody)
+    );
   }
-  return issuesFromGateFailure((await failure.json()) as GateFailureBody);
+  return issues;
 }

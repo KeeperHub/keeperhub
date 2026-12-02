@@ -25,8 +25,8 @@ export type DisabledReason = "failure_alert" | null;
 export type WorkflowMeta = {
   id: string;
   organizationId: string | null;
-  etag: string;
-  contentHash: string;
+  etag: string | null;
+  contentHash: string | null;
   workflowType: string | null;
   createdAt: string;
   updatedAt: string;
@@ -58,7 +58,7 @@ export function jsonWithEtag<T extends { meta: WorkflowMeta }>(
 ): NextResponse {
   return NextResponse.json(body, {
     ...init,
-    headers: { ETag: body.meta.etag },
+    ...(body.meta.etag ? { headers: { ETag: body.meta.etag } } : {}),
   });
 }
 
@@ -89,42 +89,67 @@ function isoOrNull(value: Date | null): string | null {
   return value ? value.toISOString() : null;
 }
 
+/** The content hash, or null when the definition nests too deeply to serialize. */
+export function safeContentHash(nodes: unknown, edges: unknown): string | null {
+  try {
+    return hashWorkflowDefinition(nodes, edges);
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+// `redact` is for readers outside the org: the hash would let them test guesses against hidden config.
 function buildWorkflowMeta(
   workflow: MetaSource,
-  disabledReason: DisabledReason
+  disabledReason: DisabledReason,
+  redact: boolean
 ): WorkflowMeta {
-  const contentHash = hashWorkflowDefinition(workflow.nodes, workflow.edges);
+  const contentHash = redact
+    ? null
+    : safeContentHash(workflow.nodes, workflow.edges);
   return {
     id: workflow.id,
     organizationId: workflow.organizationId,
-    etag: workflowEtag(contentHash, workflow.updatedAt),
+    etag: contentHash ? workflowEtag(contentHash, workflow.updatedAt) : null,
     contentHash,
     workflowType: workflow.workflowType,
     createdAt: workflow.createdAt.toISOString(),
     updatedAt: workflow.updatedAt.toISOString(),
     deactivatedAt: isoOrNull(workflow.deactivatedAt),
     deletedAt: isoOrNull(workflow.deletedAt),
-    disabledReason,
+    disabledReason: redact ? null : disabledReason,
   };
 }
 
 /**
  * Adds `meta` next to the fields a route already returns. `skipDisabledLookup`
  * is for a row known not to be held by an incident: one just inserted, or one
- * the request just turned on.
+ * the request just turned on. `redactPrivate` drops the hash, etag and
+ * disabled reason, and skips the lookup, for a reader without full access.
  */
 export async function attachWorkflowMeta<T extends object>(
   workflow: WorkflowRow,
   body: T,
-  options: { skipDisabledLookup?: boolean } = {}
+  options: { skipDisabledLookup?: boolean; redactPrivate?: boolean } = {}
 ): Promise<T & { meta: WorkflowMeta }> {
-  const needsLookup = !(options.skipDisabledLookup || workflow.enabled);
+  const needsLookup = !(
+    options.skipDisabledLookup ||
+    options.redactPrivate ||
+    workflow.enabled
+  );
   const held = needsLookup
     ? await loadHeldIds([workflow.id])
     : new Set<string>();
   return {
     ...body,
-    meta: buildWorkflowMeta(workflow, reasonFor(workflow.id, held)),
+    meta: buildWorkflowMeta(
+      workflow,
+      reasonFor(workflow.id, held),
+      options.redactPrivate === true
+    ),
   };
 }
 
@@ -143,6 +168,6 @@ export async function attachWorkflowMetaToList<
   );
   return items.map(({ workflow, body }) => ({
     ...body,
-    meta: buildWorkflowMeta(workflow, reasonFor(workflow.id, held)),
+    meta: buildWorkflowMeta(workflow, reasonFor(workflow.id, held), false),
   }));
 }

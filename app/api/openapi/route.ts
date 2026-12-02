@@ -437,14 +437,14 @@ const WORKFLOW_META_SCHEMA = {
     id: { type: "string" },
     organizationId: { type: ["string", "null"] },
     etag: {
-      type: "string",
+      type: ["string", "null"],
       description:
         'Strong ETag: `"<contentHash first 16 hex>-<updatedAt epoch ms>"`, quotes included.',
     },
     contentHash: {
-      type: "string",
+      type: ["string", "null"],
       description:
-        "sha256 of the server's canonical serialization. A server-side value; compare definitions structurally instead.",
+        "Null for a reader outside the organization, or when the definition nests too deeply to hash. sha256 of the server's canonical serialization. A server-side value; compare definitions structurally instead.",
     },
     workflowType: { type: ["string", "null"], enum: ["read", "write", null] },
     createdAt: { type: "string", format: "date-time" },

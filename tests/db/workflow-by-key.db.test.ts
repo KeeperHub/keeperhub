@@ -601,10 +601,20 @@ describe("workflows by key", () => {
     access.hasFullAccess = false;
     access.canEdit = false;
     auth.organizationId = ORG_B;
-    expect((await read()).headers.get("ETag")).toBeNull();
+    const outsider = await read();
+    expect(outsider.headers.get("ETag")).toBeNull();
+    expect((await outsider.json()).meta).toMatchObject({
+      etag: null,
+      contentHash: null,
+    });
 
     auth.userId = "";
     auth.organizationId = "";
-    expect((await read()).headers.get("ETag")).toBeNull();
+    const anonymous = await read();
+    expect(anonymous.headers.get("ETag")).toBeNull();
+    expect((await anonymous.json()).meta).toMatchObject({
+      etag: null,
+      contentHash: null,
+    });
   });
 });
