@@ -36,6 +36,34 @@ Returns all tags for the current organization, including workflow counts.
 ]
 ```
 
+### Get Organization Tag
+
+```http
+GET /api/tags/{tagId}
+```
+
+Returns a single tag in the current organization, including its workflow count. Authenticate with a session or an organization API key (`Authorization: Bearer kh_...`).
+
+#### Response
+
+```json
+{
+  "id": "tag_123",
+  "name": "Production",
+  "color": "#4A90D9",
+  "organizationId": "org_456",
+  "userId": "user_789",
+  "workflowCount": 12,
+  "createdByName": "Ada Lovelace",
+  "createdByEmail": "ada@example.com",
+  "createdByRole": "admin",
+  "createdAt": "2024-01-01T00:00:00Z",
+  "updatedAt": "2024-01-01T00:00:00Z"
+}
+```
+
+Returns `404` if the tag does not exist or belongs to another organization.
+
 ### Create Organization Tag
 
 ```http

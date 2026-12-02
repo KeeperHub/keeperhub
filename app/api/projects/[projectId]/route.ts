@@ -4,9 +4,50 @@ import { db } from "@/lib/db";
 import { projects } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
-import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
+import {
+  getDualAuthContext,
+  resolveOrganizationId,
+} from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
+import { queryOrgProjects } from "@/lib/projects/queries";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
+
+export async function GET(
+  request: Request,
+  context: { params: Promise<{ projectId: string }> }
+) {
+  try {
+    const { projectId } = await context.params;
+
+    const authCtx = await resolveOrganizationId(request);
+    if ("error" in authCtx) {
+      return NextResponse.json(
+        { error: authCtx.error },
+        { status: authCtx.status }
+      );
+    }
+
+    const [project] = await queryOrgProjects(authCtx.organizationId, projectId);
+    if (!project) {
+      return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    }
+
+    return NextResponse.json(project);
+  } catch (error) {
+    logSystemError(
+      ErrorCategory.DATABASE,
+      "[Projects] Failed to get project",
+      error,
+      { endpoint: "/api/projects/[projectId]", operation: "get" }
+    );
+    return NextResponse.json(
+      {
+        error: error instanceof Error ? error.message : "Failed to get project",
+      },
+      { status: 500 }
+    );
+  }
+}
 
 export async function PATCH(
   request: Request,

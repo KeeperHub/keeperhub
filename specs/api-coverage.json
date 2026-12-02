@@ -40,14 +40,14 @@
       "path": "/api/projects/{projectId}",
       "route_file": "app/api/projects/[projectId]/route.ts",
       "source": "docs/api/projects.md",
-      "line": 78
+      "line": 107
     },
     {
       "method": "DELETE",
       "path": "/api/tags/{tagId}",
       "route_file": "app/api/tags/[tagId]/route.ts",
       "source": "docs/api/tags.md",
-      "line": 76
+      "line": 104
     },
     {
       "method": "DELETE",
@@ -220,10 +220,17 @@
     },
     {
       "method": "GET",
+      "path": "/api/projects/{projectId}",
+      "route_file": "app/api/projects/[projectId]/route.ts",
+      "source": "docs/api/projects.md",
+      "line": 38
+    },
+    {
+      "method": "GET",
       "path": "/api/public-tags",
       "route_file": "app/api/public-tags/route.ts",
       "source": "docs/api/tags.md",
-      "line": 88
+      "line": 116
     },
     {
       "method": "GET",
@@ -238,6 +245,13 @@
       "route_file": "app/api/tags/route.ts",
       "source": "docs/api/tags.md",
       "line": 17
+    },
+    {
+      "method": "GET",
+      "path": "/api/tags/{tagId}",
+      "route_file": "app/api/tags/[tagId]/route.ts",
+      "source": "docs/api/tags.md",
+      "line": 42
     },
     {
       "method": "GET",
@@ -363,14 +377,14 @@
       "path": "/api/projects/{projectId}",
       "route_file": "app/api/projects/[projectId]/route.ts",
       "source": "docs/api/projects.md",
-      "line": 60
+      "line": 89
     },
     {
       "method": "PATCH",
       "path": "/api/tags/{tagId}",
       "route_file": "app/api/tags/[tagId]/route.ts",
       "source": "docs/api/tags.md",
-      "line": 59
+      "line": 87
     },
     {
       "method": "PATCH",
@@ -482,21 +496,21 @@
       "path": "/api/projects",
       "route_file": "app/api/projects/route.ts",
       "source": "docs/api/projects.md",
-      "line": 38
+      "line": 67
     },
     {
       "method": "POST",
       "path": "/api/public-tags",
       "route_file": "app/api/public-tags/route.ts",
       "source": "docs/api/tags.md",
-      "line": 110
+      "line": 138
     },
     {
       "method": "POST",
       "path": "/api/tags",
       "route_file": "app/api/tags/route.ts",
       "source": "docs/api/tags.md",
-      "line": 42
+      "line": 70
     },
     {
       "method": "POST",

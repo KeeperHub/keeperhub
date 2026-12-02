@@ -4,9 +4,48 @@ import { db } from "@/lib/db";
 import { tags } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
-import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
+import {
+  getDualAuthContext,
+  resolveOrganizationId,
+} from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
+import { queryOrgTags } from "@/lib/tags/queries";
+
+export async function GET(
+  request: Request,
+  context: { params: Promise<{ tagId: string }> }
+): Promise<NextResponse> {
+  try {
+    const { tagId } = await context.params;
+
+    const authCtx = await resolveOrganizationId(request);
+    if ("error" in authCtx) {
+      return NextResponse.json(
+        { error: authCtx.error },
+        { status: authCtx.status }
+      );
+    }
+
+    const [tag] = await queryOrgTags(authCtx.organizationId, tagId);
+    if (!tag) {
+      return NextResponse.json({ error: "Tag not found" }, { status: 404 });
+    }
+
+    return NextResponse.json(tag);
+  } catch (error) {
+    logSystemError(ErrorCategory.DATABASE, "Failed to get tag", error, {
+      endpoint: "/api/tags/[tagId]",
+      operation: "get",
+    });
+    return NextResponse.json(
+      {
+        error: error instanceof Error ? error.message : "Failed to get tag",
+      },
+      { status: 500 }
+    );
+  }
+}
 
 export async function PATCH(
   request: Request,

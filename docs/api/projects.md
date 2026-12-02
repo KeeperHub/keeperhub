@@ -32,6 +32,35 @@ Returns all projects for the current organization, including workflow counts.
 ]
 ```
 
+## Get Project
+
+```http
+GET /api/projects/{projectId}
+```
+
+Returns a single project in the current organization, including its workflow count. Authenticate with a session or an organization API key (`Authorization: Bearer kh_...`).
+
+### Response
+
+```json
+{
+  "id": "proj_123",
+  "name": "DeFi Monitoring",
+  "description": "All DeFi-related workflows",
+  "color": "#4A90D9",
+  "organizationId": "org_456",
+  "userId": "user_789",
+  "workflowCount": 5,
+  "createdByName": "Ada Lovelace",
+  "createdByEmail": "ada@example.com",
+  "createdByRole": "admin",
+  "createdAt": "2024-01-01T00:00:00Z",
+  "updatedAt": "2024-01-01T00:00:00Z"
+}
+```
+
+Returns `404` if the project does not exist or belongs to another organization.
+
 ## Create Project
 
 ```http
