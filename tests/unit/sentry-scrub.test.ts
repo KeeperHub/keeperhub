@@ -745,3 +745,45 @@ describe("review 2: text and name rules", () => {
     }
   );
 });
+
+describe("review 2: source lines and the string cap", () => {
+  it("scans source-line names outside a stack frame", () => {
+    const key = `sk-proj-${"Zq".repeat(24)}`;
+    const event = scrubbed({
+      extra: {
+        context_line: `apiKey=${key}`,
+        pre_context: ["password=hunter2"],
+        frames: [{ context_line: `apiKey=${key}` }],
+      },
+      exception: {
+        values: [{ value: "boom", stacktrace: { context_line: key } }],
+      },
+    });
+    const text = JSON.stringify(event);
+    expect(text).not.toContain(key);
+    expect(text).not.toContain("hunter2");
+  });
+
+  it("keeps source lines in thread stack frames", () => {
+    const line = 'if (password === "x") return;';
+    const event = scrubbed({
+      threads: {
+        values: [{ stacktrace: { frames: [{ context_line: line }] } }],
+      },
+    });
+    expect(event.threads.values[0].stacktrace.frames[0].context_line).toBe(
+      line
+    );
+  });
+
+  it("redacts a key across the 64 KB cap instead of splitting it", () => {
+    const key = `sk-proj-${"Zq".repeat(40)}`;
+    for (const offset of [12, 6, 2, 0]) {
+      const message = `${"x ".repeat(32 * 1024 - offset / 2)}${key} tail`;
+      const event = scrubbed({ message });
+      expect(event.message).not.toContain("Zq");
+      expect(event.message).not.toMatch(/sk-pr/);
+      expect(event.message.endsWith("[TRUNCATED]")).toBe(true);
+    }
+  });
+});
