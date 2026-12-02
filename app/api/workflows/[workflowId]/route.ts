@@ -26,14 +26,18 @@ import {
 } from "@/lib/mcp/listing-validators";
 import { syncPersistedWorkflowSchedule } from "@/lib/schedule-service";
 import { sanitizeDescription } from "@/lib/sanitize-description";
-import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
+import { buildAuditMetadata } from "@/lib/security/audit-log";
 import {
   canShareExecutionStatus,
   clearShareExecutionStatus,
 } from "@/lib/workflow/share-execution-status";
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
-import { attachWorkflowMeta } from "@/lib/workflow/representation";
+import {
+  attachWorkflowMeta,
+  jsonWithEtag,
+  workflowEtagFor,
+} from "@/lib/workflow/representation";
 import { enforceStrictDefinition } from "@/lib/workflow/strict-mode";
 import {
   isWorkflowRetired,
@@ -43,11 +47,13 @@ import {
   sanitizeNodesKeepingWeb3Connection,
   sanitizeWorkflowData,
 } from "@/lib/workflow/editor/sanitize-nodes";
+import { softDeleteWorkflow } from "@/lib/workflow/delete-workflow";
 import {
-  executionLogNotDeleted,
-  executionLogSoftDeleteValues,
-  softDeleteValues,
-} from "@/lib/workflow/soft-delete";
+  checkIfMatch,
+  lockWorkflowRow,
+  PreconditionFailedError,
+  preconditionFailedResponse,
+} from "@/lib/workflow/preconditions";
 import {
   isWorkflowKeyConflict,
   workflowKeyConflictResponse,
@@ -249,7 +255,11 @@ export async function GET(
       responseData.description = sanitizeDescription(responseData.description);
     }
 
-    return NextResponse.json(await attachWorkflowMeta(workflow, responseData));
+    const withMeta = await attachWorkflowMeta(workflow, responseData);
+    // The ETag hashes the stored definition, so only members get it.
+    return hasFullAccess
+      ? jsonWithEtag(withMeta)
+      : NextResponse.json(withMeta);
   } catch (error) {
     logSystemError(ErrorCategory.DATABASE, "Failed to get workflow", error, {
       endpoint: "/api/workflows/[workflowId]",
@@ -434,6 +444,12 @@ export async function PATCH(
     }
     if (!canEdit) {
       return viewerReadOnlyResponse();
+    }
+
+    const ifMatch = request.headers.get("If-Match");
+    const earlyPrecondition = checkIfMatch(ifMatch, existingWorkflow);
+    if (earlyPrecondition) {
+      return earlyPrecondition;
     }
 
     const body = await request.json();
@@ -881,14 +897,27 @@ export async function PATCH(
           .where(eq(workflows.id, workflowId))
           .returning();
       // Turned back on: missed runs count from now, even if the schedule sync below fails.
+      const turningOn = body.enabled === true && !existingWorkflow.enabled;
+      // The lock makes the If-Match check and the write one atomic step.
       const [result] =
-        body.enabled === true && !existingWorkflow.enabled
+        turningOn || ifMatch !== null
           ? await db.transaction(async (tx) => {
+              if (ifMatch !== null) {
+                const locked = await lockWorkflowRow(tx, workflowId);
+                const failure = checkIfMatch(ifMatch, locked);
+                if (failure) {
+                  throw new PreconditionFailedError(
+                    locked ? workflowEtagFor(locked) : null
+                  );
+                }
+              }
               const rows = await writeWorkflow(tx);
-              await tx
-                .update(workflowSchedules)
-                .set({ updatedAt: new Date() })
-                .where(eq(workflowSchedules.workflowId, workflowId));
+              if (turningOn) {
+                await tx
+                  .update(workflowSchedules)
+                  .set({ updatedAt: new Date() })
+                  .where(eq(workflowSchedules.workflowId, workflowId));
+              }
               return rows;
             })
           : await writeWorkflow(db);
@@ -897,6 +926,9 @@ export async function PATCH(
       }
       updatedWorkflow = result;
     } catch (dbError) {
+      if (dbError instanceof PreconditionFailedError) {
+        return preconditionFailedResponse(dbError.currentEtag);
+      }
       if (isWorkflowKeyConflict(dbError)) {
         return workflowKeyConflictResponse();
       }
@@ -988,7 +1020,7 @@ export async function PATCH(
       },
     });
 
-    return NextResponse.json(
+    return jsonWithEtag(
       await attachWorkflowMeta(
         updatedWorkflow,
         {
@@ -1077,86 +1109,16 @@ export async function DELETE(
       );
     }
 
-    // KEEP-440: soft-delete the workflow row instead of hard-deleting it. The
-    // surviving row keeps its listedSlug bound in idx_workflows_listed_slug, so
-    // the slug can never be re-claimed by another workflow. On force, the runs
-    // and their per-step logs are soft-deleted (deleted_at) so usage counters
-    // and the analytics gas history, which both count every row, stay whole;
-    // schedules are removed explicitly -- the ON DELETE CASCADE that used to
-    // clean them up no longer fires now that the row is not actually deleted.
-    const softDelete = softDeleteValues();
-
-    if (hasExecutions && force) {
-      const { workflowExecutionLogs } = await import("@/lib/db/schema");
-
-      await db.transaction(async (tx) => {
-        // Only the runs not already purged, so a second pass cannot restamp
-        // a run to a later instant than the logs it was purged with.
-        const executions = await tx.query.workflowExecutions.findMany({
-          where: and(
-            eq(workflowExecutions.workflowId, workflowId),
-            isNull(workflowExecutions.deletedAt)
-          ),
-          columns: { id: true },
-        });
-
-        const executionIds = executions.map((e) => e.id);
-
-        if (executionIds.length > 0) {
-          const purgedAt = new Date();
-
-          await tx
-            .update(workflowExecutionLogs)
-            .set(executionLogSoftDeleteValues(purgedAt))
-            .where(
-              and(
-                inArray(workflowExecutionLogs.executionId, executionIds),
-                executionLogNotDeleted()
-              )
-            );
-
-          // Same set the logs update used. Re-reading by workflow_id here would
-          // catch a run that committed after the snapshot and mark it deleted
-          // while its logs stay visible, with nothing left to stamp them.
-          await tx
-            .update(workflowExecutions)
-            .set({ deletedAt: purgedAt })
-            .where(inArray(workflowExecutions.id, executionIds));
-        }
-
-        await tx
-          .delete(workflowSchedules)
-          .where(eq(workflowSchedules.workflowId, workflowId));
-
-        await tx
-          .update(workflows)
-          .set(softDelete)
-          .where(eq(workflows.id, workflowId));
-      });
-    } else {
-      await db.transaction(async (tx) => {
-        await tx
-          .delete(workflowSchedules)
-          .where(eq(workflowSchedules.workflowId, workflowId));
-
-        await tx
-          .update(workflows)
-          .set(softDelete)
-          .where(eq(workflows.id, workflowId));
-      });
-    }
-
-    await recordAuditEvent({
+    await softDeleteWorkflow({
+      workflowId,
+      purgeHistory: force,
       actor: {
         userId,
         organizationId,
         authMethod: authContext.authMethod,
         apiKeyId: authContext.apiKeyId,
       },
-      action: "workflow.deleted",
-      resourceType: "workflow",
-      resourceId: workflowId,
-      metadata: { ...buildAuditMetadata(request), forced: force },
+      request,
     });
 
     return NextResponse.json({ success: true });

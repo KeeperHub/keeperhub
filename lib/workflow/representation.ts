@@ -1,4 +1,5 @@
 import { and, inArray } from "drizzle-orm";
+import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import type { workflows } from "@/lib/db/schema";
 import { workflowFailureIncidents } from "@/lib/db/schema";
@@ -39,6 +40,26 @@ const ETAG_HASH_LENGTH = 16;
 /** Strong ETag: the first 16 hex of the content hash and the update time in epoch ms. */
 export function workflowEtag(contentHash: string, updatedAt: Date): string {
   return `"${contentHash.slice(0, ETAG_HASH_LENGTH)}-${updatedAt.getTime()}"`;
+}
+
+export function workflowEtagFor(
+  workflow: Pick<WorkflowRow, "nodes" | "edges" | "updatedAt">
+): string {
+  return workflowEtag(
+    hashWorkflowDefinition(workflow.nodes, workflow.edges),
+    workflow.updatedAt
+  );
+}
+
+/** A JSON response for a body carrying `meta`, with its ETag header. */
+export function jsonWithEtag<T extends { meta: WorkflowMeta }>(
+  body: T,
+  init: { status?: number } = {}
+): NextResponse {
+  return NextResponse.json(body, {
+    ...init,
+    headers: { ETag: body.meta.etag },
+  });
 }
 
 /** The ids, among the disabled workflows given, that an incident turned off and still holds. One query. */

@@ -20,7 +20,7 @@ import {
 } from "@/lib/workflow/export-schema";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import { releaseUnownedSafes } from "@/lib/workflow/release-unowned-safes";
-import { attachWorkflowMeta } from "@/lib/workflow/representation";
+import { attachWorkflowMeta, jsonWithEtag } from "@/lib/workflow/representation";
 import { enforceStrictDefinition } from "@/lib/workflow/strict-mode";
 
 const versionedBodySchema = z
@@ -176,7 +176,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     // route if needed.
     getMetricsCollector().incrementCounter(MetricNames.WORKFLOW_IMPORTS_TOTAL);
 
-    return NextResponse.json(
+    return jsonWithEtag(
       await attachWorkflowMeta(
         newWorkflow,
         {

@@ -15,7 +15,7 @@ Desired fields (what a client sends and compares):
 - `name`: string. `description`: string | null. `enabled`: boolean.
 - `projectId`: string | null. `tagId`: string | null.
 - `nodes`: array. `edges`: array. Stored and returned exactly as saved in strict mode (key order aside).
-- Planned: `key`: string | null, format `^[a-z0-9][a-z0-9._/-]{0,127}$`, unique per org among live rows.
+- `key`: string | null, format `^[a-z0-9][a-z0-9._/-]{0,127}$`, unique per org among live rows.
 
 Server-owned, read only, under `meta`:
 - `id`, `organizationId`, `etag`, `contentHash`, `workflowType`, `createdAt`, `updatedAt` (ISO 8601),
@@ -81,32 +81,41 @@ per invalid field, any other gate is one issue with the gate's error code and an
 reserved and currently always empty. `projectId` and `tagId` are not part of the body, so the project and tag gate
 does not run.
 
-## Planned
-
-### ETag and If-Match
-- `ETag` response header and `meta.etag`: strong ETag as above.
+## ETag and If-Match
+- `ETag` response header and `meta.etag`: strong ETag as above. Sent on GET by id (members only), create, import,
+  PATCH, and every by-key response. A non-member or anonymous reader of a public workflow gets no `ETag`.
 - PUT by key and PATCH by id accept `If-Match`. Mismatch: 412 `{ "error": "PRECONDITION_FAILED",
-  "message": "...", "currentEtag": "..." }`, nothing written. `If-Match: *` on PUT means "must exist".
+  "message": "...", "currentEtag": "..." }`, nothing written. `If-Match: *` on PUT means "must exist". The check
+  and the write run under a row lock, so two writers holding the same ETag cannot both succeed.
   No `If-Match` keeps last-write-wins.
+- PUT by key also accepts `If-None-Match: *` ("must not exist"): 412 `PRECONDITION_FAILED` with `currentEtag`
+  when a live workflow already has the key.
 
-### GET /api/workflows/by-key/{key}
-200 representation, `ETag` header. 404 `{ "error": "NOT_FOUND" }` when absent or soft-deleted.
-Keys may contain `/`; the route is a catch-all and the client sends the key path-escaped per segment.
+## GET /api/workflows/by-key/{key}
+200 representation, `ETag` header. 404 `{ "error": "NOT_FOUND" }` when absent or soft-deleted, or in another org.
+Keys may contain `/`; the route is a catch-all and the client sends the key path-escaped per segment. An invalid
+key is 400 `INVALID_KEY`.
 
-### PUT /api/workflows/by-key/{key}
+## PUT /api/workflows/by-key/{key}
 Body: `{ name, description?, enabled?, projectId?, tagId?, nodes, edges }` (key comes from the path).
 Full replace: omitted optional fields reset to defaults. 201 created, 200 replaced; body is the representation
 plus `"changed": true|false`. A no-op (canonical definition and scalars equal) is a 200 with `changed: false` and
-no write. Runs the save service in strict mode. 409 `KEY_CONFLICT` only if the race retry fails.
+no write: `updatedAt`, audit, history and schedules are untouched. Always strict (422 `NON_CANONICAL_DEFINITION`).
+A new key runs the create gates; an existing one is saved through the same update path as PATCH by id. Two
+creates of one key race on the unique index; the loser retries once as an update, and only a second failure is
+409 `KEY_CONFLICT`.
 
-### DELETE /api/workflows/by-key/{key}
-Soft delete, keeps run history. `?purgeHistory=true` is today's `force=true`. 204 on success, 404 when absent.
+## DELETE /api/workflows/by-key/{key}
+Soft delete, keeps run history, never 409 for history. `?purgeHistory=true` is today's `force=true`. 204 on
+success, 404 when absent.
 
-### PATCH /api/workflows/{id}
+## PATCH /api/workflows/{id}
 Accepts `key` (set, change, null to clear), honours `If-Match`, returns the representation with `ETag`.
 
-### GET /api/workflows?key=&keyPrefix=
+## GET /api/workflows?key=&keyPrefix=
 List filtered by exact key or key prefix, org scoped.
+
+## Planned
 
 ### Projects and tags
 `GET /api/projects/{id}`, `GET /api/tags/{id}`: 200 item, 404 cross-org or missing.
@@ -114,6 +123,6 @@ List filtered by exact key or key prefix, org scoped.
 ## OpenAPI
 
 `/api/openapi` lists create, import, read, update and canonicalize, the `Workflow`, `WorkflowMeta` and
-`DefinitionIssue` schemas and the strict header. The by-key paths are added with the routes. Provider configure
+`DefinitionIssue` schemas and the strict header. The by-key paths, the `ETag` response header and the `If-Match` and `If-None-Match` parameters are included. Provider configure
 check: the document contains `/api/workflows/by-key/{key}`; otherwise fail with "this KeeperHub server does not
 support workflow keys yet".

@@ -676,6 +676,7 @@ describe("GET /api/openapi agent contracts", () => {
         "/api/workflows/import",
         "/api/workflows/{workflowId}",
         "/api/workflows/canonicalize",
+        "/api/workflows/by-key/{key}",
       ]) {
         expect(doc.paths[path]).toBeDefined();
       }
@@ -692,6 +693,24 @@ describe("GET /api/openapi agent contracts", () => {
       expect(
         doc.paths["/api/workflows/canonicalize"].post.responses[200]
       ).toBeDefined();
+    });
+
+    it("documents by-key get, put and delete with ETag and preconditions", async () => {
+      const doc = await fetchDoc();
+      const byKey = doc.paths["/api/workflows/by-key/{key}"];
+      expect(Object.keys(byKey).sort()).toEqual(["delete", "get", "put"]);
+      expect(byKey.get.responses[200].headers.ETag).toBeDefined();
+      expect(byKey.put.responses[201]).toBeDefined();
+      expect(byKey.put.responses[412]).toBeDefined();
+      expect(byKey.put.responses[409]).toBeDefined();
+      expect(byKey.put.responses[422]).toBeDefined();
+      expect(JSON.stringify(byKey.put.parameters)).toContain("If-None-Match");
+      expect(byKey.delete.responses[204]).toBeDefined();
+      expect(
+        JSON.stringify(
+          doc.paths["/api/workflows/{workflowId}"].patch.parameters
+        )
+      ).toContain("If-Match");
     });
   });
 });

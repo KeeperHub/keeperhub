@@ -21,7 +21,7 @@ import {
   sanitizeNodesKeepingWeb3Connection,
   sanitizeWorkflowData,
 } from "@/lib/workflow/editor/sanitize-nodes";
-import { attachWorkflowMeta } from "@/lib/workflow/representation";
+import { attachWorkflowMeta, jsonWithEtag } from "@/lib/workflow/representation";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
 import { enforceStrictDefinition } from "@/lib/workflow/strict-mode";
 
@@ -233,7 +233,7 @@ export async function POST(request: Request) {
 
     return recordIdempotentResponse(
       idem,
-      NextResponse.json(
+      jsonWithEtag(
         await attachWorkflowMeta(
           newWorkflow,
           {

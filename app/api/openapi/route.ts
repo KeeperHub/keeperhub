@@ -462,6 +462,11 @@ const WORKFLOW_SCHEMA = {
   required: ["id", "name", "nodes", "edges", "meta"],
   properties: {
     id: { type: "string" },
+    key: {
+      type: ["string", "null"],
+      description:
+        "Optional org-scoped key, `^[a-z0-9][a-z0-9._/-]{0,127}$` with no empty, `.` or `..` segment.",
+    },
     name: { type: "string" },
     description: { type: ["string", "null"] },
     enabled: { type: "boolean" },
@@ -524,9 +529,63 @@ const NON_CANONICAL_RESPONSE = {
   },
 } as const;
 
+const ETAG_HEADER = {
+  ETag: {
+    description: "Strong ETag of the workflow, equal to `meta.etag`.",
+    schema: { type: "string" },
+  },
+} as const;
+
+const IF_MATCH_PARAMETER = {
+  name: "If-Match",
+  in: "header",
+  required: false,
+  description:
+    "An ETag from a previous response, or `*` for a workflow that must exist. A mismatch is 412 `PRECONDITION_FAILED` with `currentEtag` and nothing is written. Omit for last-write-wins.",
+  schema: { type: "string" },
+} as const;
+
+const IF_NONE_MATCH_PARAMETER = {
+  name: "If-None-Match",
+  in: "header",
+  required: false,
+  description:
+    "`*` means the key must not be in use: 412 `PRECONDITION_FAILED` when a workflow already has it.",
+  schema: { type: "string", enum: ["*"] },
+} as const;
+
+const PRECONDITION_FAILED_RESPONSE = {
+  description:
+    "An `If-Match` or `If-None-Match` precondition did not hold. Nothing was written.",
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        required: ["error", "message"],
+        properties: {
+          error: { type: "string", const: "PRECONDITION_FAILED" },
+          message: { type: "string" },
+          currentEtag: { type: ["string", "null"] },
+        },
+      },
+    },
+  },
+} as const;
+
+const KEY_CONFLICT_RESPONSE = {
+  description:
+    "`KEY_CONFLICT`: another workflow in the organization already uses the key.",
+  content: {
+    "application/json": {
+      schema: { $ref: "#/components/schemas/Error" },
+    },
+  },
+} as const;
+
 function workflowResponse(description: string): Record<string, unknown> {
   return {
     description,
+    headers: ETAG_HEADER,
     content: {
       "application/json": {
         schema: { $ref: "#/components/schemas/Workflow" },
@@ -557,6 +616,114 @@ function workflowOperation(
       200: workflowResponse(successDescription),
       ...(strict ? { 422: NON_CANONICAL_RESPONSE } : {}),
       ...COMMON_ERROR_RESPONSES,
+    },
+  };
+}
+
+/** Get, put and delete a workflow by its org-scoped key. */
+function byKeyPath(): Record<string, unknown> {
+  const key = {
+    name: "key",
+    in: "path",
+    required: true,
+    description:
+      "The workflow key. It may contain `/`; escape each segment and keep the slashes.",
+    schema: { type: "string" },
+  };
+  const putResponse = (description: string): Record<string, unknown> => {
+    const response = workflowResponse(description) as {
+      content: Record<string, { schema: unknown }>;
+    };
+    return {
+      ...response,
+      content: {
+        "application/json": {
+          schema: {
+            allOf: [
+              response.content["application/json"].schema,
+              {
+                type: "object",
+                required: ["changed"],
+                properties: { changed: { type: "boolean" } },
+              },
+            ],
+          },
+        },
+      },
+    };
+  };
+  return {
+    get: {
+      operationId: "get-workflow-by-key",
+      summary: "Read a workflow by key",
+      security: [{ bearerAuth: [] }],
+      parameters: [VERSION_PARAMETER, key],
+      responses: {
+        200: workflowResponse("The workflow."),
+        ...COMMON_ERROR_RESPONSES,
+      },
+    },
+    put: {
+      operationId: "put-workflow-by-key",
+      summary: "Create or replace a workflow by key",
+      description:
+        "Strict and a full replace: omitted optional fields reset to their defaults. A save that changes nothing returns 200 with `changed: false` and writes nothing.",
+      security: [{ bearerAuth: [] }],
+      parameters: [
+        VERSION_PARAMETER,
+        IF_MATCH_PARAMETER,
+        IF_NONE_MATCH_PARAMETER,
+        key,
+      ],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["name", "nodes", "edges"],
+              properties: {
+                name: { type: "string" },
+                description: { type: ["string", "null"] },
+                enabled: { type: "boolean" },
+                projectId: { type: ["string", "null"] },
+                tagId: { type: ["string", "null"] },
+                nodes: { type: "array", items: { type: "object" } },
+                edges: { type: "array", items: { type: "object" } },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        200: putResponse("The workflow was replaced, or already matched."),
+        201: putResponse("The workflow was created."),
+        409: KEY_CONFLICT_RESPONSE,
+        412: PRECONDITION_FAILED_RESPONSE,
+        422: NON_CANONICAL_RESPONSE,
+        ...COMMON_ERROR_RESPONSES,
+      },
+    },
+    delete: {
+      operationId: "delete-workflow-by-key",
+      summary: "Delete a workflow by key",
+      description:
+        "Soft delete that keeps run history. With `purgeHistory=true` the runs are removed as well.",
+      security: [{ bearerAuth: [] }],
+      parameters: [
+        VERSION_PARAMETER,
+        key,
+        {
+          name: "purgeHistory",
+          in: "query",
+          required: false,
+          schema: { type: "boolean" },
+        },
+      ],
+      responses: {
+        204: { description: "The workflow was deleted." },
+        ...COMMON_ERROR_RESPONSES,
+      },
     },
   };
 }
@@ -619,9 +786,22 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
           "The updated workflow.",
           true
         ),
-        parameters: [VERSION_PARAMETER, STRICT_PARAMETER, workflowId],
+        parameters: [
+          VERSION_PARAMETER,
+          STRICT_PARAMETER,
+          IF_MATCH_PARAMETER,
+          workflowId,
+        ],
+        responses: {
+          200: workflowResponse("The updated workflow."),
+          409: KEY_CONFLICT_RESPONSE,
+          412: PRECONDITION_FAILED_RESPONSE,
+          422: NON_CANONICAL_RESPONSE,
+          ...COMMON_ERROR_RESPONSES,
+        },
       },
     },
+    "/api/workflows/by-key/{key}": byKeyPath(),
     "/api/workflows/canonicalize": {
       post: {
         operationId: "canonicalize-workflow",

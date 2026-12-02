@@ -1,0 +1,446 @@
+import "dotenv/config";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+vi.mock("server-only", () => ({}));
+// tests/setup.ts globally mocks @/lib/db; the routes need the real one.
+vi.unmock("@/lib/db");
+
+const { auth, access, audit } = vi.hoisted(() => ({
+  auth: { userId: "", organizationId: "" },
+  access: { hasFullAccess: true, canEdit: true, isDeleted: false },
+  audit: { count: 0 },
+}));
+
+vi.mock("@/lib/middleware/auth-helpers", () => ({
+  getDualAuthContext: () => Promise.resolve({ ...auth, authMethod: "session" }),
+  authFailureResponse: () => new Response(null, { status: 401 }),
+}));
+// security_audit_log is append-only, so a real audit write would block cleanup.
+vi.mock("@/lib/security/audit-log", () => ({
+  recordAuditEvent: vi.fn(() => {
+    audit.count += 1;
+    return Promise.resolve();
+  }),
+  buildAuditMetadata: vi.fn(() => ({})),
+}));
+vi.mock("@/lib/middleware/require-scope", () => ({ requireScope: () => null }));
+vi.mock("@/lib/workflow/access", () => ({
+  getWorkflowAccess: () => Promise.resolve({ ...access }),
+}));
+
+import { GET as getById, PATCH } from "@/app/api/workflows/[workflowId]/route";
+import { DELETE, GET, PUT } from "@/app/api/workflows/by-key/[...key]/route";
+import { POST as create } from "@/app/api/workflows/create/route";
+import { organization, users, workflowExecutions } from "@/lib/db/schema";
+
+const DATABASE_URL = process.env.DATABASE_URL ?? "";
+const TEST_DB_NAME = /_test(_\w+)?$/;
+const PREFIX = "test_wf_bykey_";
+const USER = `${PREFIX}user`;
+const ORG_A = `${PREFIX}org_a`;
+const ORG_B = `${PREFIX}org_b`;
+
+const trigger = {
+  id: "t1",
+  type: "trigger",
+  position: { x: 0, y: 0 },
+  data: { type: "trigger", label: "Manual", config: { triggerType: "Manual" } },
+};
+const nodes = [trigger];
+
+type Json = Record<string, any>;
+
+function put(
+  key: string,
+  body: Json,
+  headers: Record<string, string> = {}
+): Request {
+  return new Request(`http://x.test/api/workflows/by-key/${key}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+}
+
+function ctx(key: string): { params: Promise<{ key: string[] }> } {
+  return { params: Promise.resolve({ key: key.split("/") }) };
+}
+
+describe("workflows by key", () => {
+  let queryClient: ReturnType<typeof postgres>;
+  let db: ReturnType<typeof drizzle>;
+
+  async function wipe(): Promise<void> {
+    await queryClient`DELETE FROM workflow_execution_logs WHERE execution_id IN (SELECT id FROM workflow_executions WHERE user_id = ${USER})`;
+    await queryClient`DELETE FROM workflow_executions WHERE user_id = ${USER}`;
+    await queryClient`DELETE FROM workflow_history WHERE workflow_id IN (SELECT id FROM workflows WHERE user_id = ${USER})`;
+    await queryClient`DELETE FROM workflow_schedules WHERE workflow_id IN (SELECT id FROM workflows WHERE user_id = ${USER})`;
+    await queryClient`DELETE FROM workflows WHERE user_id = ${USER}`;
+  }
+
+  async function putKey(
+    key: string,
+    body: Json = {},
+    headers: Record<string, string> = {}
+  ): Promise<Response> {
+    return await PUT(
+      put(key, { name: "wf", nodes, edges: [], ...body }, headers),
+      ctx(key)
+    );
+  }
+
+  async function counts(id: string): Promise<Json> {
+    const [row] =
+      await queryClient`SELECT updated_at FROM workflows WHERE id = ${id}`;
+    const [history] =
+      await queryClient`SELECT count(*)::int AS n FROM workflow_history WHERE workflow_id = ${id}`;
+    return {
+      updatedAt: new Date(row.updated_at).getTime(),
+      history: history.n,
+      audit: audit.count,
+    };
+  }
+
+  async function liveRows(key: string): Promise<number> {
+    const rows =
+      await queryClient`SELECT id FROM workflows WHERE key = ${key} AND deleted_at IS NULL`;
+    return rows.length;
+  }
+
+  beforeAll(async () => {
+    expect(new URL(DATABASE_URL).pathname.slice(1)).toMatch(TEST_DB_NAME);
+    queryClient = postgres(DATABASE_URL, { max: 10 });
+    db = drizzle(queryClient);
+    await wipe();
+    await queryClient`DELETE FROM organization WHERE id LIKE ${`${PREFIX}%`}`;
+    await queryClient`DELETE FROM users WHERE id LIKE ${`${PREFIX}%`}`;
+    await db.insert(users).values({
+      id: USER,
+      email: `${USER}@key.test`,
+      emailVerified: false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    for (const id of [ORG_A, ORG_B]) {
+      await db
+        .insert(organization)
+        .values({ id, name: id, slug: id, createdAt: new Date() });
+    }
+  });
+
+  beforeEach(async () => {
+    Object.assign(access, {
+      hasFullAccess: true,
+      canEdit: true,
+      isDeleted: false,
+    });
+    auth.userId = USER;
+    auth.organizationId = ORG_A;
+    await wipe();
+  });
+
+  afterAll(async () => {
+    await wipe();
+    await queryClient`DELETE FROM organization WHERE id LIKE ${`${PREFIX}%`}`;
+    await queryClient`DELETE FROM users WHERE id LIKE ${`${PREFIX}%`}`;
+    await queryClient.end();
+  });
+
+  it("creates with 201, and the same PUT again is a 200 no-op that writes nothing", async () => {
+    const first = await putKey("acme/sweep", { description: "d" });
+    expect(first.status).toBe(201);
+    const created = await first.json();
+    expect(created.changed).toBe(true);
+    expect(created.key).toBe("acme/sweep");
+    expect(first.headers.get("ETag")).toBe(created.meta.etag);
+
+    const before = await counts(created.id);
+    await new Promise((r) => setTimeout(r, 15));
+    const again = await putKey("acme/sweep", { description: "d" });
+    expect(again.status).toBe(200);
+    const body = await again.json();
+    expect(body.changed).toBe(false);
+    expect(again.headers.get("ETag")).toBe(created.meta.etag);
+    expect(await counts(created.id)).toEqual(before);
+  });
+
+  it("a real change is a 200 with changed true and a new ETag", async () => {
+    const created = await (await putKey("k1")).json();
+    await new Promise((r) => setTimeout(r, 15));
+    const res = await putKey("k1", { name: "renamed" });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.changed).toBe(true);
+    expect(body.name).toBe("renamed");
+    expect(res.headers.get("ETag")).not.toBe(created.meta.etag);
+  });
+
+  it("omitted optional fields reset to their defaults", async () => {
+    await putKey("k2", { description: "text", enabled: false });
+    const res = await putKey("k2", { name: "wf" });
+    const body = await res.json();
+    expect(body.description).toBeNull();
+    expect(body.enabled).toBe(false);
+    expect(body.projectId).toBeNull();
+    expect(body.tagId).toBeNull();
+  });
+
+  it("rejects a non-canonical definition with 422 and writes nothing", async () => {
+    const res = await putKey("k3", {
+      nodes: [
+        trigger,
+        {
+          id: "c1",
+          type: "action",
+          position: { x: 1, y: 1 },
+          data: {
+            type: "action",
+            label: "Check",
+            config: {
+              actionType: "Condition",
+              conditionConfig: {
+                group: {
+                  id: "g",
+                  logic: "AND",
+                  rules: [
+                    {
+                      id: "r",
+                      leftOperand: "a",
+                      operator: "equals",
+                      rightOperand: "1",
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+      edges: [{ id: "e1", source: "t1", target: "c1" }],
+    });
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toBe("NON_CANONICAL_DEFINITION");
+    expect(await liveRows("k3")).toBe(0);
+  });
+
+  it("answers 400 for invalid keys and routes keys with slashes", async () => {
+    for (const key of ["Bad", "a//b", "a/../b", "a/"]) {
+      const res = await GET(
+        new Request("http://x.test/api/workflows/by-key/x"),
+        { params: Promise.resolve({ key: key.split("/") }) }
+      );
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe("INVALID_KEY");
+    }
+    await putKey("team/a/b");
+    const res = await GET(new Request("http://x.test/x"), ctx("team/a/b"));
+    expect(res.status).toBe(200);
+    expect((await res.json()).key).toBe("team/a/b");
+    expect(res.headers.get("ETag")).toBeTruthy();
+  });
+
+  it("a stale If-Match is 412 with currentEtag and writes nothing", async () => {
+    const created = await (await putKey("k4")).json();
+    const res = await putKey(
+      "k4",
+      { name: "changed" },
+      { "If-Match": '"stale"' }
+    );
+    expect(res.status).toBe(412);
+    const body = await res.json();
+    expect(body.error).toBe("PRECONDITION_FAILED");
+    expect(body.currentEtag).toBe(created.meta.etag);
+    const [row] =
+      await queryClient`SELECT name FROM workflows WHERE id = ${created.id}`;
+    expect(row.name).toBe("wf");
+  });
+
+  it("a matching If-Match writes; If-Match * needs an existing workflow", async () => {
+    const created = await (await putKey("k5")).json();
+    const ok = await putKey(
+      "k5",
+      { name: "n2" },
+      { "If-Match": created.meta.etag }
+    );
+    expect(ok.status).toBe(200);
+    expect((await ok.json()).changed).toBe(true);
+
+    const missing = await putKey("absent", {}, { "If-Match": "*" });
+    expect(missing.status).toBe(412);
+    expect(await liveRows("absent")).toBe(0);
+
+    const exists = await putKey("k5", { name: "n3" }, { "If-Match": "*" });
+    expect(exists.status).toBe(200);
+  });
+
+  it("If-None-Match * on an existing key is 412 and writes nothing", async () => {
+    const created = await (await putKey("k6")).json();
+    const res = await putKey("k6", { name: "x" }, { "If-None-Match": "*" });
+    expect(res.status).toBe(412);
+    expect((await res.json()).currentEtag).toBe(created.meta.etag);
+    const fresh = await putKey("k6-new", {}, { "If-None-Match": "*" });
+    expect(fresh.status).toBe(201);
+  });
+
+  it("two concurrent creates of one key leave one row", async () => {
+    const results = await Promise.all([
+      putKey("race", { name: "a" }, { "If-None-Match": "*" }),
+      putKey("race", { name: "b" }, { "If-None-Match": "*" }),
+    ]);
+    const statuses = results.map((r) => r.status).sort();
+    expect(await liveRows("race")).toBe(1);
+    expect(statuses[0]).toBe(201);
+    expect([409, 412]).toContain(statuses[1]);
+
+    const plain = await Promise.all([
+      putKey("race2", { name: "a" }),
+      putKey("race2", { name: "b" }),
+    ]);
+    expect(await liveRows("race2")).toBe(1);
+    for (const res of plain) {
+      expect([200, 201]).toContain(res.status);
+    }
+  });
+
+  it("concurrent PUTs with the same If-Match: exactly one wins", async () => {
+    const created = await (await putKey("k7")).json();
+    const results = await Promise.all(
+      ["a", "b", "c", "d"].map((name) =>
+        putKey("k7", { name }, { "If-Match": created.meta.etag })
+      )
+    );
+    const statuses = results.map((r) => r.status);
+    expect(statuses.filter((s) => s === 200)).toHaveLength(1);
+    expect(statuses.filter((s) => s === 412)).toHaveLength(3);
+  });
+
+  it("GET is 404 after delete; delete keeps runs, purgeHistory removes them", async () => {
+    const kept = await (await putKey("keep")).json();
+    await db.insert(workflowExecutions).values({
+      workflowId: kept.id,
+      userId: USER,
+      organizationId: ORG_A,
+      status: "success",
+    });
+    const del = await DELETE(
+      new Request("http://x.test/x", { method: "DELETE" }),
+      ctx("keep")
+    );
+    expect(del.status).toBe(204);
+    const gone = await GET(new Request("http://x.test/x"), ctx("keep"));
+    expect(gone.status).toBe(404);
+    expect((await gone.json()).error).toBe("NOT_FOUND");
+    const runs =
+      await queryClient`SELECT deleted_at FROM workflow_executions WHERE workflow_id = ${kept.id}`;
+    expect(runs).toHaveLength(1);
+    expect(runs[0].deleted_at).toBeNull();
+
+    const purged = await (await putKey("purge")).json();
+    await db.insert(workflowExecutions).values({
+      workflowId: purged.id,
+      userId: USER,
+      organizationId: ORG_A,
+      status: "success",
+    });
+    const res = await DELETE(
+      new Request("http://x.test/x?purgeHistory=true", { method: "DELETE" }),
+      ctx("purge")
+    );
+    expect(res.status).toBe(204);
+    const purgedRuns =
+      await queryClient`SELECT deleted_at FROM workflow_executions WHERE workflow_id = ${purged.id}`;
+    expect(purgedRuns[0].deleted_at).not.toBeNull();
+
+    const absent = await DELETE(
+      new Request("http://x.test/x", { method: "DELETE" }),
+      ctx("never-existed")
+    );
+    expect(absent.status).toBe(404);
+  });
+
+  it("another org's key is a 404 on get, put-as-create and delete", async () => {
+    await putKey("theirs");
+    auth.organizationId = ORG_B;
+    const get = await GET(new Request("http://x.test/x"), ctx("theirs"));
+    expect(get.status).toBe(404);
+    const del = await DELETE(
+      new Request("http://x.test/x", { method: "DELETE" }),
+      ctx("theirs")
+    );
+    expect(del.status).toBe(404);
+    const own = await putKey("theirs", { name: "mine" });
+    expect(own.status).toBe(201);
+    expect(await liveRows("theirs")).toBe(2);
+  });
+
+  it("PATCH by id honours If-Match and returns an ETag; without it behaves as before", async () => {
+    auth.organizationId = ORG_A;
+    const createRes = await create(
+      new Request("http://x.test/api/workflows/create", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "wf", nodes, edges: [] }),
+      })
+    );
+    expect(createRes.headers.get("ETag")).toBeTruthy();
+    const { id, meta } = await createRes.json();
+    const params = { params: Promise.resolve({ workflowId: id }) };
+    const patchReq = (body: Json, headers: Record<string, string> = {}) =>
+      new Request("http://x.test/p", {
+        method: "PATCH",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      });
+
+    const stale = await PATCH(
+      patchReq({ name: "n" }, { "If-Match": '"stale"' }),
+      params
+    );
+    expect(stale.status).toBe(412);
+    expect((await stale.json()).currentEtag).toBe(meta.etag);
+    const [row] =
+      await queryClient`SELECT name FROM workflows WHERE id = ${id}`;
+    expect(row.name).toBe("wf");
+
+    const plain = await PATCH(patchReq({ name: "n1" }), params);
+    expect(plain.status).toBe(200);
+    const next = plain.headers.get("ETag");
+    expect(next).toBeTruthy();
+
+    const ok = await PATCH(
+      patchReq({ name: "n2" }, { "If-Match": next ?? "" }),
+      params
+    );
+    expect(ok.status).toBe(200);
+  });
+
+  it("GET by id sends an ETag to members only", async () => {
+    const { id } = await (await putKey("pub")).json();
+    await queryClient`UPDATE workflows SET visibility = 'public' WHERE id = ${id}`;
+    const read = async (): Promise<Response> =>
+      await getById(new Request("http://x.test/x"), {
+        params: Promise.resolve({ workflowId: id }),
+      });
+
+    expect((await read()).headers.get("ETag")).toBeTruthy();
+
+    access.hasFullAccess = false;
+    access.canEdit = false;
+    auth.organizationId = ORG_B;
+    expect((await read()).headers.get("ETag")).toBeNull();
+
+    auth.userId = "";
+    auth.organizationId = "";
+    expect((await read()).headers.get("ETag")).toBeNull();
+  });
+});
