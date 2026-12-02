@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
+import {
+  canonicalWorkflowJson,
+  hashWorkflowDefinition,
+  legacyHashWorkflowDefinition,
+} from "@/lib/workflow/content-hash";
 
 const SHA256_HEX = /^[a-f0-9]{64}$/;
 const nodes = [{ id: "n1", type: "trigger", data: { kind: "Webhook" } }];
@@ -18,6 +22,19 @@ describe("hashWorkflowDefinition", () => {
       { data: { kind: "Webhook" }, type: "trigger", id: "n1" },
     ];
     expect(hashWorkflowDefinition(reordered, edges)).toBe(
+      hashWorkflowDefinition(nodes, edges)
+    );
+  });
+
+  it("ignores the editor run status in data", () => {
+    const running = [
+      {
+        id: "n1",
+        type: "trigger",
+        data: { kind: "Webhook", status: "running" },
+      },
+    ];
+    expect(hashWorkflowDefinition(running, edges)).toBe(
       hashWorkflowDefinition(nodes, edges)
     );
   });
@@ -77,6 +94,32 @@ describe("hashWorkflowDefinition", () => {
     const rewired = [{ id: "e1", source: "n1", target: "n9" }];
     expect(hashWorkflowDefinition(nodes, rewired)).not.toBe(
       hashWorkflowDefinition(nodes, edges)
+    );
+  });
+
+  it("keeps a __proto__ key as data", () => {
+    const withProto = JSON.parse(
+      '[{"id":"n1","type":"action","data":{"__proto__":{"x":1}}}]'
+    );
+    const without = [{ id: "n1", type: "action", data: {} }];
+    expect(canonicalWorkflowJson(withProto, [])).toContain(
+      '"__proto__":{"x":1}'
+    );
+    expect(hashWorkflowDefinition(withProto, [])).not.toBe(
+      hashWorkflowDefinition(without, [])
+    );
+  });
+
+  it("legacy hash still covers data.status", () => {
+    const running = [
+      {
+        id: "n1",
+        type: "trigger",
+        data: { kind: "Webhook", status: "running" },
+      },
+    ];
+    expect(legacyHashWorkflowDefinition(running, edges)).not.toBe(
+      legacyHashWorkflowDefinition(nodes, edges)
     );
   });
 });

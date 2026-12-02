@@ -1,20 +1,6 @@
-/**
- * Sanitizes workflow nodes and edges before persisting to the database.
- *
- * Handles two classes of issues:
- * 1. React Flow UI state leaking into stored data (dragging, measured, selected, etc.)
- * 2. MCP/AI producing inconsistent node formats (wrong type separators, config at wrong level)
- * 3. Missing positions. Applies auto-layout when all nodes are at origin
- * 4. Condition config normalization (missing ids, wrong operator formats, field name aliases)
- * 5. A Web3 Connection on an action that never reads it is dropped, so a step
- *    cannot look pinned to a sender it does not use (lib/workflow/web3-connection.ts)
- *
- * Canonical node format expected by the workflow executor:
- *   { id, type: "trigger"|"action", position: {x,y}, data: { label, description, type, config: { actionType, ...params }, status, enabled? } }
- */
+/** Normalizes workflow nodes and edges before saving; deterministic and idempotent. */
 
 import type { Edge, Node } from "@xyflow/react";
-import { nanoid } from "nanoid";
 import { computeAutoLayout } from "@/lib/workflow/editor/auto-layout";
 import type { ConditionOperator } from "@/lib/workflow/nodes/condition/builder-types";
 import { withoutIgnoredWeb3Connection } from "@/lib/workflow/web3-connection";
@@ -119,10 +105,11 @@ function normalizeOperator(op: unknown): ConditionOperator {
 
 /** Normalize a single condition rule to the canonical format */
 function normalizeConditionRule(
-  raw: Record<string, unknown>
+  raw: Record<string, unknown>,
+  derived: string
 ): Record<string, unknown> {
   return {
-    id: (raw.id as string) || nanoid(),
+    id: (raw.id as string) || derived,
     leftOperand: String(raw.leftOperand ?? raw.field ?? ""),
     operator: normalizeOperator(raw.operator),
     rightOperand: String(raw.rightOperand ?? raw.value ?? ""),
@@ -136,21 +123,64 @@ function normalizeLogic(raw: unknown): "AND" | "OR" {
     : "AND";
 }
 
-/** Normalize a condition group, recursively handling nested groups */
+function isGroupItem(item: Record<string, unknown>): boolean {
+  return "rules" in item || "logic" in item;
+}
+
+/** Every id already present in a group tree, so a derived id never collides with one */
+function collectIds(
+  raw: Record<string, unknown>,
+  taken: Set<string> = new Set()
+): Set<string> {
+  if (raw.id) {
+    taken.add(String(raw.id));
+  }
+  const rules = Array.isArray(raw.rules) ? raw.rules : [];
+  for (const item of rules as Record<string, unknown>[]) {
+    if (isGroupItem(item)) {
+      collectIds(item, taken);
+    } else if (item.id) {
+      taken.add(String(item.id));
+    }
+  }
+  return taken;
+}
+
+/** The first free id for a tree position: the path itself, then the path with "-x" appended */
+function deriveId(path: string, taken: Set<string>): string {
+  let id = path;
+  while (taken.has(id)) {
+    id = `${id}-x`;
+  }
+  taken.add(id);
+  return id;
+}
+
+/** Normalize a group recursively; a missing id becomes its path, e.g. `<nodeId>-g0-g1-r0` */
 function normalizeConditionGroup(
-  raw: Record<string, unknown>
+  raw: Record<string, unknown>,
+  path: string,
+  taken: Set<string>
 ): Record<string, unknown> {
   const rules = Array.isArray(raw.rules) ? raw.rules : [];
   return {
-    id: (raw.id as string) || nanoid(),
+    id: (raw.id as string) || deriveId(path, taken),
     logic: normalizeLogic(raw.logic),
-    rules: rules.map((item: Record<string, unknown>) => {
-      if ("rules" in item || "logic" in item) {
-        return normalizeConditionGroup(item);
+    rules: rules.map((item: Record<string, unknown>, index: number) => {
+      if (isGroupItem(item)) {
+        return normalizeConditionGroup(item, `${path}-g${index}`, taken);
       }
-      return normalizeConditionRule(item);
+      return normalizeConditionRule(item, deriveId(`${path}-r${index}`, taken));
     }),
   };
+}
+
+/** Normalize a node's root condition group; the root is always group 0 of the node */
+function normalizeRootGroup(
+  group: Record<string, unknown>,
+  nodeId: string
+): Record<string, unknown> {
+  return normalizeConditionGroup(group, `${nodeId}-g0`, collectIds(group));
 }
 
 /** The resolver reads `condition` only when it is a non-blank string */
@@ -165,7 +195,6 @@ function toGroupObject(
 ): Record<string, unknown> | undefined {
   if (Array.isArray(raw)) {
     return {
-      id: nanoid(),
       logic: normalizeLogic(logicalOperator),
       rules: raw.flatMap((entry: Record<string, unknown>) =>
         Array.isArray(entry.rules) ? entry.rules : [entry]
@@ -192,7 +221,8 @@ function toGroupObject(
  * would rather read always wins over one it has never read.
  */
 function normalizeConditionConfig(
-  config: Record<string, unknown>
+  config: Record<string, unknown>,
+  nodeId: string
 ): Record<string, unknown> {
   if (config.actionType !== "Condition") {
     return config;
@@ -221,7 +251,7 @@ function normalizeConditionConfig(
     return nested
       ? {
           ...config,
-          conditionConfig: { group: normalizeConditionGroup(nested) },
+          conditionConfig: { group: normalizeRootGroup(nested, nodeId) },
         }
       : config;
   }
@@ -253,7 +283,7 @@ function normalizeConditionConfig(
   return {
     ...rest,
     conditionConfig: {
-      group: normalizeConditionGroup(group),
+      group: normalizeRootGroup(group, nodeId),
     },
   };
 }
@@ -352,7 +382,10 @@ function sanitizeNode(
   const rawConfig = extractConfig(rawData, existingConfig);
 
   // Normalize condition config for Condition nodes (fix ids, operators, field names)
-  const normalizedConfig = normalizeConditionConfig(rawConfig);
+  const normalizedConfig = normalizeConditionConfig(
+    rawConfig,
+    String(raw.id ?? "")
+  );
   const config =
     isTrigger || keepWeb3Connection
       ? normalizedConfig
