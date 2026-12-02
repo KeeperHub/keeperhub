@@ -6,6 +6,7 @@ import { ApiErrorCodes, apiError } from "@/lib/errors/api-envelope";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { authFailureResponse, getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { MAX_PAGE_SIZE } from "@/lib/pagination";
+import { attachWorkflowMetaToList } from "@/lib/workflow/representation";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
 
 /**
@@ -144,11 +145,16 @@ export async function GET(request: Request): Promise<NextResponse> {
       .orderBy(asc(workflows.createdAt), asc(workflows.id));
 
     const map = (rows: Awaited<typeof baseQuery>) =>
-      rows.map((workflow) => ({
-        ...workflow,
-        createdAt: workflow.createdAt.toISOString(),
-        updatedAt: workflow.updatedAt.toISOString(),
-      }));
+      attachWorkflowMetaToList(
+        rows.map((workflow) => ({
+          workflow,
+          body: {
+            ...workflow,
+            createdAt: workflow.createdAt.toISOString(),
+            updatedAt: workflow.updatedAt.toISOString(),
+          },
+        }))
+      );
 
     // The response stays a bare array in both cases. docs/api/index.md tells
     // client authors to key their unwrapping on the endpoint, so the shape has
@@ -156,11 +162,11 @@ export async function GET(request: Request): Promise<NextResponse> {
     // it receives fewer rows than it asked for; because an over-large limit is
     // a 400 rather than a clamp, a short page always means the end of the list.
     if (limit === null) {
-      return NextResponse.json(map(await baseQuery));
+      return NextResponse.json(await map(await baseQuery));
     }
 
     return NextResponse.json(
-      map(await baseQuery.limit(limit).offset(offset ?? 0))
+      await map(await baseQuery.limit(limit).offset(offset ?? 0))
     );
   } catch (error) {
     logSystemError(ErrorCategory.DATABASE, "Failed to get workflows", error, {

@@ -669,5 +669,29 @@ describe("GET /api/openapi agent contracts", () => {
       const doc = await fetchDoc();
       expect(doc.paths["/api/mcp/workflows/paid-workflow/call"]).toBeDefined();
     });
+    it("documents the workflow routes, the strict header, meta and canonicalize", async () => {
+      const doc = await fetchDoc();
+      for (const path of [
+        "/api/workflows/create",
+        "/api/workflows/import",
+        "/api/workflows/{workflowId}",
+        "/api/workflows/canonicalize",
+      ]) {
+        expect(doc.paths[path]).toBeDefined();
+      }
+      expect(
+        JSON.stringify(doc.paths["/api/workflows/create"].post.parameters)
+      ).toContain("KeeperHub-Strict");
+      expect(
+        doc.paths["/api/workflows/create"].post.responses[422]
+      ).toBeDefined();
+      expect(doc.components.schemas.Workflow.properties.meta.$ref).toBe(
+        "#/components/schemas/WorkflowMeta"
+      );
+      expect(doc.components.schemas.WorkflowMeta.required).toContain("etag");
+      expect(
+        doc.paths["/api/workflows/canonicalize"].post.responses[200]
+      ).toBeDefined();
+    });
   });
 });

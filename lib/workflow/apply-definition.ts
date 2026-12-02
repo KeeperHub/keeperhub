@@ -10,6 +10,7 @@ import {
   recordWorkflowSnapshot,
   type WorkflowSnapshotActor,
 } from "@/lib/workflow/history";
+import type { DefinitionIssue } from "@/lib/workflow/strict-mode";
 
 type SavedWorkflow = typeof workflows.$inferSelect;
 
@@ -93,4 +94,41 @@ export async function applyWorkflowDefinition(
   });
 
   return { ok: true, workflow };
+}
+
+const ERROR_CODE = /^[A-Z][A-Z0-9_]*$/;
+
+type GateFailureBody = {
+  error?: unknown;
+  message?: unknown;
+  invalidFields?: unknown;
+};
+
+function issuesFromGateFailure(body: GateFailureBody): DefinitionIssue[] {
+  if (Array.isArray(body.invalidFields) && body.invalidFields.length > 0) {
+    return (body.invalidFields as Record<string, unknown>[]).map((field) => ({
+      path: String(field.path ?? ""),
+      code: String(field.code ?? "INVALID_ACTION_CONFIG"),
+      message: String(field.message ?? ""),
+    }));
+  }
+  const error = typeof body.error === "string" ? body.error : "";
+  return [
+    {
+      path: "",
+      code: ERROR_CODE.test(error) ? error : "SAVE_REJECTED",
+      message: typeof body.message === "string" ? body.message : error,
+    },
+  ];
+}
+
+// Runs the same gates as a save and stops before anything is written.
+export async function dryRunWorkflowDefinition(
+  gates: readonly DefinitionGate[]
+): Promise<DefinitionIssue[]> {
+  const failure = await validateWorkflowDefinition(gates);
+  if (!failure) {
+    return [];
+  }
+  return issuesFromGateFailure((await failure.json()) as GateFailureBody);
 }
