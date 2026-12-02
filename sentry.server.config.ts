@@ -26,8 +26,10 @@ if (SENTRY_DSN) {
     enableLogs: true,
 
     // Replaces sendDefaultPii: no cookies or request bodies (the SDK still
-    // reads incoming bodies, so scrubSentryEvent drops request.data); headers
-    // and query parameters with the SDK's sensitive-name filter. User IP stays on.
+    // reads incoming bodies, so scrubSentryEvent drops request.data). The SDK
+    // filters query strings, and headers only on span attributes; headers on
+    // error events are redacted by the field-name rule in scrubSentryEvent.
+    // User IP stays on.
     dataCollection: {
       cookies: false,
       httpBodies: [],

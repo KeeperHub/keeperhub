@@ -1,6 +1,7 @@
-// Outbound Sentry event scrub (server, edge and browser configs). Cookies,
-// headers, query parameters and bodies are filtered at collection time by the
-// SDK's `dataCollection` option; this pass covers what the SDK does not.
+// Outbound Sentry event scrub (server, edge and browser configs). The SDK's
+// `dataCollection` option turns off cookies and bodies and filters query
+// strings, but never filters `event.request.headers`: on error events the
+// field-name rule below is what redacts credential headers.
 
 import {
   credentialKind,
@@ -14,6 +15,9 @@ import {
 const REDACTED = "[REDACTED]";
 // One oversized string cannot stall the hook or the scans below.
 const MAX_STRING = 64 * 1024;
+// Scanned past the cap, so a secret across it is redacted before the cut.
+const CUT_WINDOW = 8 * 1024;
+const CUT_DELIMITER_RE = /[\s"'`&,;()[\]{}<>]/;
 const TRUNCATED = "...[TRUNCATED]";
 const MAX_DEPTH = 32;
 // Every visited value spends one step.
@@ -28,7 +32,7 @@ const QUERY_NAMES = new Set([
   "url.fragment",
   "http.fragment",
 ]);
-// Stack frame source lines are bundle code, not runtime values.
+// Source lines of a stack frame are bundle code, not runtime values.
 const SOURCE_LINE_NAMES = new Set([
   "context_line",
   "pre_context",
@@ -53,30 +57,66 @@ const EVENT_KEY_ORDER = [
   "spans",
 ];
 
-type Walk = { budget: number; seen: WeakSet<object> };
+type Walk = { budget: number; seen: WeakSet<object>; frames: WeakSet<object> };
 
-function scrubString(name: string | undefined, text: string): string {
-  const capped =
-    text.length > MAX_STRING
-      ? `${text.slice(0, MAX_STRING)}${TRUNCATED}`
-      : text;
-  if (name === undefined) {
-    return redactSecretText(capped);
+// The text up to the last delimiter, so no token is split at the end.
+function cutAtDelimiter(text: string): string {
+  for (let i = text.length - 1; i >= 0; i -= 1) {
+    if (CUT_DELIMITER_RE.test(text.charAt(i))) {
+      return text.slice(0, i + 1);
+    }
   }
-  if (!keepsValue(credentialKind(name), capped)) {
+  return "";
+}
+
+function redactString(name: string | undefined, text: string): string {
+  if (name === undefined) {
+    return redactSecretText(text);
+  }
+  if (!keepsValue(credentialKind(name), text)) {
     return REDACTED;
   }
   const lower = name.toLowerCase();
-  if (SOURCE_LINE_NAMES.has(lower)) {
-    return capped;
-  }
   if (QUERY_NAMES.has(lower)) {
-    return redactSecretText(redactQueryString(capped));
+    return redactSecretText(redactQueryString(text));
   }
   if (URL_PART_NAMES.has(lower)) {
-    return redactSecretText(redactUrl(capped));
+    return redactSecretText(redactUrl(text));
   }
-  return redactSecretText(capped);
+  return redactSecretText(text);
+}
+
+function scrubString(name: string | undefined, text: string): string {
+  if (text.length <= MAX_STRING) {
+    return redactString(name, text);
+  }
+  // Redact with context past the cap, then cut.
+  const scanned = cutAtDelimiter(text.slice(0, MAX_STRING + CUT_WINDOW));
+  return `${redactString(name, scanned).slice(0, MAX_STRING)}${TRUNCATED}`;
+}
+
+function child(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
+}
+
+// Frames of exception and thread stack traces: the only places whose source
+// lines are skipped.
+function stackFrames(event: Record<string, unknown>): WeakSet<object> {
+  const frames = new WeakSet<object>();
+  for (const part of ["exception", "threads"]) {
+    const values = child(event[part], "values");
+    for (const value of Array.isArray(values) ? values : []) {
+      const list = child(child(value, "stacktrace"), "frames");
+      for (const frame of Array.isArray(list) ? list : []) {
+        if (typeof frame === "object" && frame !== null) {
+          frames.add(frame);
+        }
+      }
+    }
+  }
+  return frames;
 }
 
 function scrubValue(
@@ -127,6 +167,7 @@ function scrubContainer(
   }
   const record = container as Record<string, unknown>;
   const keys = Object.keys(record);
+  const frame = walk.frames.has(record);
   for (const [i, key] of keys.entries()) {
     if (walk.budget <= 0) {
       for (const dropped of keys.slice(i)) {
@@ -134,7 +175,11 @@ function scrubContainer(
       }
       return;
     }
-    record[key] = scrubValue(key, record[key], depth, walk);
+    if (frame && SOURCE_LINE_NAMES.has(key)) {
+      walk.budget -= 1;
+    } else {
+      record[key] = scrubValue(key, record[key], depth, walk);
+    }
   }
 }
 
@@ -144,13 +189,18 @@ function scrubContainer(
  * part (extra, contexts and trace data, request headers, tags, user,
  * breadcrumb and span data, frame variables) gets the field-name rule of
  * `credentialKind`, and every string gets `redactSecretText`. The request
- * body is dropped. Returns false when the event could not be scrubbed, and
+ * body is dropped. Request headers on error events rely on that rule alone:
+ * the SDK does not filter them. Returns false when the event could not be scrubbed, and
  * the caller drops it.
  */
 export function scrubSentryEvent(event: object): boolean {
-  const walk: Walk = { budget: WALK_BUDGET, seen: new WeakSet() };
   const record = event as Record<string, unknown>;
   try {
+    const walk: Walk = {
+      budget: WALK_BUDGET,
+      seen: new WeakSet(),
+      frames: stackFrames(record),
+    };
     const request = record.request as Record<string, unknown> | undefined;
     // @sentry/nextjs 10.78 reads incoming bodies whatever dataCollection.httpBodies says.
     if (typeof request === "object" && request !== null) {
