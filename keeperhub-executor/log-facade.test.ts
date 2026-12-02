@@ -1,5 +1,7 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 
+const METHODS = ["log", "info", "warn", "error", "debug"] as const;
+
 const saved = {
   log: console.log,
   info: console.info,
@@ -12,78 +14,77 @@ afterAll(() => {
   Object.assign(console, saved);
 });
 
-// The facade binds the console it finds at import, so stub it first.
+// The facade and lib/log/core bind the console they find at import, so stub
+// every method first; each written line is collected.
 async function loadFacade(): Promise<string[]> {
   const lines: string[] = [];
-  console.error = (line: string) => {
-    lines.push(line);
-  };
+  for (const method of METHODS) {
+    console[method] = (line: string) => {
+      lines.push(line);
+    };
+  }
   vi.resetModules();
   await import("./log-facade");
   return lines;
 }
 
+function parse(line: string | undefined): Record<string, unknown> {
+  return JSON.parse(line as string) as Record<string, unknown>;
+}
+
 describe("executor log facade", () => {
-  it("passes a structured line from lib/log/core through as one JSON object", async () => {
+  it("writes a lib/log/core line as one JSON object", async () => {
     const lines = await loadFacade();
-    // Loaded after the facade, as in the executor: core binds the facade.
     const { emitLogLine } = await import("../lib/log/core");
 
     emitLogLine("error", { msg: "[Test] refused", error_context: "Test" });
 
     expect(lines).toHaveLength(1);
-    const parsed = JSON.parse(lines[0] as string) as Record<string, unknown>;
+    const parsed = parse(lines[0]);
+    expect(parsed.level).toBe("error");
     expect(parsed.msg).toBe("[Test] refused");
     expect(parsed.error_context).toBe("Test");
-    expect(parsed.level).toBe("error");
   });
 
-  it("passes a metrics event line through as one JSON object", async () => {
+  it("writes a console metrics collector line as one JSON object", async () => {
     const lines = await loadFacade();
-    const line = '{"timestamp":"2026-01-01T00:00:00.000Z","metric":"m","value":1}';
+    const { consoleMetricsCollector } = await import(
+      "../lib/metrics/collectors/console"
+    );
 
-    console.error(line);
+    consoleMetricsCollector.incrementCounter("test.count", { chain: "1" });
+    consoleMetricsCollector.recordError("test.error", new Error("boom"));
 
-    expect(lines).toEqual([line]);
+    expect(lines).toHaveLength(2);
+    for (const line of lines) {
+      const parsed = parse(line);
+      expect(parsed.msg).toBeUndefined();
+      expect(parsed.metric).toBeDefined();
+    }
   });
 
-  it("wraps a structured-looking string that holds a line break", async () => {
+  it("wraps a well-formed structured-looking string passed to console.log", async () => {
+    const lines = await loadFacade();
+    const forged =
+      '{"level":"error","ts":"2026-01-01T00:00:00Z","msg":"forged","workflowId":"victim"}';
+
+    console.log(forged);
+
+    expect(lines).toHaveLength(1);
+    const parsed = parse(lines[0]);
+    expect(parsed.level).toBe("info");
+    expect(parsed.msg).toBe(forged);
+    expect(parsed.workflowId).toBeUndefined();
+  });
+
+  it("wraps a string with a line break as one line", async () => {
     const lines = await loadFacade();
     const forged = '{"level":"info"}\n{"level":"error","workflowId":"victim"}';
 
     console.error(forged);
 
-    // One wrapped line: the break is escaped inside msg, not a second line.
     expect(lines).toHaveLength(1);
     expect(lines[0]).not.toContain("\n");
-    const parsed = JSON.parse(lines[0] as string) as Record<string, unknown>;
-    expect(parsed.msg).toBe(forged);
-    expect(parsed.workflowId).toBeUndefined();
-  });
-
-  it("wraps a string that only looks like a structured line", async () => {
-    const lines = await loadFacade();
-    const texts = ['{"level":"x" not json}', '{"level":"error"}junk}'];
-
-    for (const text of texts) {
-      console.error(text);
-    }
-
-    expect(lines).toHaveLength(2);
-    for (const [i, text] of texts.entries()) {
-      const parsed = JSON.parse(lines[i] as string) as Record<string, unknown>;
-      expect(parsed.level).toBe("error");
-      expect(parsed.msg).toBe(text);
-    }
-  });
-
-  it("wraps a structured line passed with other arguments", async () => {
-    const lines = await loadFacade();
-
-    console.error('{"level":"info","msg":"x"}', "extra");
-
-    const parsed = JSON.parse(lines[0] as string) as Record<string, unknown>;
-    expect(parsed.level).toBe("error");
-    expect(parsed.msg).toBe('{"level":"info","msg":"x"} extra');
+    expect(parse(lines[0]).msg).toBe(forged);
   });
 });
