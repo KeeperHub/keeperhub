@@ -24,6 +24,9 @@ Server-owned, read only, under `meta`:
 - `disabledReason` is `"failure_alert"` when the workflow is off and an incident that turned it off still holds
   it (no re-enable since). On the list one batched lookup covers every disabled item; enabled items skip it. A workflow just created, or just turned on by the request, is reported as null without
   a lookup.
+- A reader without full access to a public or unlisted workflow gets `etag`, `contentHash` and `disabledReason` as null
+  and no incidents lookup (the hash would let them test guesses against hidden config); the other fields were
+  already public. `etag` and `contentHash` are also null when a stored definition nests too deeply to hash.
 - A historical read (`GET /api/workflows/{id}?version=N`) returns a snapshot and carries no `meta`: its etag would
   not describe the live row.
 - `/api/workflows/current` returns a draft shape (`id`, `nodes`, `edges`) and carries no `meta`.
@@ -58,6 +61,9 @@ Issue codes:
 - `UNSAFE_INTEGER`: an integer outside the safe range (below 1e21, where JSON prints digits) that loses precision.
   The hint is to send it as a string.
 
+- `DEFINITION_TOO_DEEP`: the definition nests too deeply to compare (a 422 in strict mode; lenient saves never fail
+  on it).
+
 Not issues: keys the sanitizer only adds (derived condition ids, default label, status, positions), rendering
 state (position, selection, size) and `data.status`. On PATCH only the `nodes` and `edges` the request sends are
 compared. Import compares after the export's integration references are stripped. An empty `nodes` array on
@@ -71,15 +77,17 @@ Without the header behaviour is unchanged.
 Same auth as create (write scope, active organization). No extra rate limit beyond what create has. Never writes:
 no row, audit event, history snapshot or schedule sync.
 
-Body `{ nodes, edges, enabled?, key? }`; `key` is ignored for now. `nodes` and `edges` must be arrays of objects,
-otherwise (or for malformed JSON) 400 `INVALID_REQUEST`.
+Body `{ nodes, edges, enabled?, projectId?, tagId?, key? }`; `key` is ignored for now. `nodes` and `edges` must be
+arrays of objects and `projectId` and `tagId` strings or null, otherwise (or for malformed JSON) 400
+`INVALID_REQUEST`. A body over 1 MB (Content-Length) is a 413, as for import. Like create, empty `nodes` is
+canonicalized to the default trigger and action (with fresh ids, so that hash differs per call).
 
 200 `{ "valid": bool, "canonical": { nodes, edges }, "contentHash": "...", "issues": [ {path, code, message, expected?} ], "warnings": [ ] }`.
-`valid: false` still returns 200. `issues` are the strict issues above plus the first failing save gate of a
-create (the same gates, run through the save service's dry run): `INVALID_ACTION_CONFIG` is expanded to one issue
-per invalid field, any other gate is one issue with the gate's error code and an empty `path`. `warnings` is
-reserved and currently always empty. `projectId` and `tagId` are not part of the body, so the project and tag gate
-does not run.
+`valid: false` still returns 200. `issues` are the strict issues above plus the issues of every failing create
+gate (the same gates, run through the save service's dry run without short-circuiting): `INVALID_ACTION_CONFIG`
+is expanded to one issue per invalid field, any other gate is one issue with the gate's error code and an empty
+`path`. `warnings` is reserved and currently always empty. A definition too deep to check returns
+`DEFINITION_TOO_DEEP` with an empty `canonical` and a null `contentHash`.
 
 ## Planned
 

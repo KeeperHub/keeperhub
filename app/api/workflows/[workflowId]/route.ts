@@ -242,7 +242,11 @@ export async function GET(
       responseData.description = sanitizeDescription(responseData.description);
     }
 
-    return NextResponse.json(await attachWorkflowMeta(workflow, responseData));
+    return NextResponse.json(
+      await attachWorkflowMeta(workflow, responseData, {
+        redactPrivate: !hasFullAccess,
+      })
+    );
   } catch (error) {
     logSystemError(ErrorCategory.DATABASE, "Failed to get workflow", error, {
       endpoint: "/api/workflows/[workflowId]",

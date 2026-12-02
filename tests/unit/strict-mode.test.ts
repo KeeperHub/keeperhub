@@ -7,6 +7,7 @@ vi.mock("@/lib/logging", () => ({ logWarn: mockLogWarn }));
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import {
   enforceStrictDefinition,
+  findSanitizerRewrites,
   findStrictIssues,
   isStrictRequest,
   STRICT_HEADER,
@@ -170,12 +171,79 @@ describe("strict mode", () => {
     expect(issuesFor(sent)).toEqual([]);
   });
 
-  it("checks edges", () => {
+  // The sanitizer keeps every compared edge field as it is, so no real input rewrites an edge;
+  // these feed the diff a stored edge that lost a field to show edges are compared.
+  it("detects an edge field the stored form dropped", () => {
+    const issues = findSanitizerRewrites(
+      {
+        edges: [{ id: "e1", source: "a", target: "b", sourceHandle: "out" }],
+      },
+      { edges: [{ id: "e1", source: "a", target: "b" }] }
+    );
+    expect(issues).toEqual([
+      expect.objectContaining({ path: "edges[0].sourceHandle" }),
+    ]);
+  });
+
+  it("accepts an unchanged edge", () => {
+    const edges = [{ id: "e1", source: "a", target: "b", sourceHandle: null }];
+    expect(issuesFor({ nodes: [], edges })).toEqual([]);
+  });
+
+  it("rejects an unsafe integer on an edge", () => {
     const sent: Definition = {
       nodes: [],
-      edges: [{ id: "e1", source: "a", target: "b", sourceHandle: null }],
+      edges: [{ id: "e1", source: "a", target: "b", data: { n: 2 ** 60 } }],
     };
-    expect(issuesFor(sent)).toEqual([]);
+    expect(issuesFor(sent)).toEqual([
+      expect.objectContaining({
+        path: "edges[0].data.n",
+        code: "UNSAFE_INTEGER",
+      }),
+    ]);
+  });
+
+  it("flags items the stored form dropped", () => {
+    const issues = findSanitizerRewrites(
+      { nodes: [{ id: "a" }, { id: "b" }] },
+      { nodes: [{ id: "a" }] }
+    );
+    expect(issues).toEqual([
+      expect.objectContaining({
+        path: "nodes[1]",
+        message: "The sanitizer drops this item.",
+      }),
+    ]);
+  });
+
+  it("flags a dropped key named like an Object.prototype member", () => {
+    for (const key of ["constructor", "toString"]) {
+      const sent = definition([
+        conditionNode({ ...CANONICAL_RULE, [key]: "x" }),
+      ]);
+      const [issue] = issuesFor(sent);
+      expect(issue.path).toBe(
+        `nodes[0].data.config.conditionConfig.group.rules[0].${key}`
+      );
+      expect(issue.message).toContain("drops this key");
+    }
+  });
+
+  it("reports a definition nested too deeply instead of overflowing", () => {
+    let deep: unknown = "leaf";
+    for (let i = 0; i < 200_000; i++) {
+      deep = [deep];
+    }
+    const sent = definition([
+      {
+        id: "a1",
+        type: "action",
+        data: { type: "action", label: "", config: { deep } },
+      },
+    ]);
+    expect(issuesFor(sent)).toEqual([
+      expect.objectContaining({ code: "DEFINITION_TOO_DEEP" }),
+    ]);
   });
 
   describe.each(fixtureNames())("fixture %s", (name) => {
@@ -225,6 +293,62 @@ describe("enforceStrictDefinition", () => {
   it("reads the header", () => {
     expect(isStrictRequest(request(true))).toBe(true);
     expect(isStrictRequest(request(false))).toBe(false);
+  });
+
+  it.each(["0", "true", "", "2"])(
+    "does not enable strict mode for the value %j",
+    (value) => {
+      const lenient = new Request("http://localhost/api/workflows/create", {
+        method: "POST",
+        headers: { [STRICT_HEADER]: value },
+      });
+      expect(isStrictRequest(lenient)).toBe(false);
+    }
+  );
+
+  it("never fails a lenient request on a deeply nested definition", () => {
+    let deep: unknown = "leaf";
+    for (let i = 0; i < 200_000; i++) {
+      deep = [deep];
+    }
+    const sent = definition([
+      {
+        id: "a1",
+        type: "action",
+        data: { type: "action", label: "", config: { deep } },
+      },
+    ]);
+    const response = enforceStrictDefinition({
+      request: request(false),
+      sent,
+      stored: sent,
+      endpoint: "/api/workflows/create",
+    });
+    expect(response).toBeNull();
+    expect(mockLogWarn).not.toHaveBeenCalled();
+  });
+
+  it("answers 422 DEFINITION_TOO_DEEP in strict mode", async () => {
+    let deep: unknown = "leaf";
+    for (let i = 0; i < 200_000; i++) {
+      deep = [deep];
+    }
+    const sent = definition([
+      {
+        id: "a1",
+        type: "action",
+        data: { type: "action", label: "", config: { deep } },
+      },
+    ]);
+    const response = enforceStrictDefinition({
+      request: request(true),
+      sent,
+      stored: sent,
+      endpoint: "/api/workflows/create",
+    });
+    expect(response?.status).toBe(422);
+    const body = (await response?.json()) as { issues: { code: string }[] };
+    expect(body.issues[0].code).toBe("DEFINITION_TOO_DEEP");
   });
 
   it("returns 422 NON_CANONICAL_DEFINITION in strict mode", async () => {

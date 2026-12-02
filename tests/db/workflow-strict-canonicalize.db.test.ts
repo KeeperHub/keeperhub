@@ -16,10 +16,14 @@ vi.mock("server-only", () => ({}));
 // tests/setup.ts globally mocks @/lib/db; the routes need the real one.
 vi.unmock("@/lib/db");
 
-// The audit log is append-only, so the org and user are kept and reused.
 const { ORG_ID, USER_ID } = vi.hoisted(() => ({
   ORG_ID: "test_strict_canon_org",
   USER_ID: "test_strict_canon_user",
+}));
+
+const { auth, access } = vi.hoisted(() => ({
+  auth: { method: "api-key" },
+  access: { full: true },
 }));
 
 vi.mock("@/lib/middleware/auth-helpers", () => ({
@@ -27,7 +31,7 @@ vi.mock("@/lib/middleware/auth-helpers", () => ({
     Promise.resolve({
       userId: USER_ID,
       organizationId: ORG_ID,
-      authMethod: "api_key",
+      authMethod: auth.method,
       apiKeyId: null,
       scope: "mcp:write",
     }),
@@ -37,7 +41,18 @@ vi.mock("@/lib/middleware/auth-helpers", () => ({
 vi.mock("@/lib/middleware/require-scope", () => ({ requireScope: () => null }));
 vi.mock("@/lib/workflow/access", () => ({
   getWorkflowAccess: () =>
-    Promise.resolve({ hasFullAccess: true, canEdit: true, isDeleted: false }),
+    Promise.resolve({
+      hasFullAccess: access.full,
+      canEdit: access.full,
+      isDeleted: false,
+    }),
+}));
+
+// security_audit_log is append-only, so a real audit write would block cleanup.
+const { mockRecordAudit } = vi.hoisted(() => ({ mockRecordAudit: vi.fn() }));
+vi.mock("@/lib/security/audit-log", () => ({
+  recordAuditEvent: mockRecordAudit,
+  buildAuditMetadata: vi.fn(() => ({})),
 }));
 
 const { mockLogWarn } = vi.hoisted(() => ({ mockLogWarn: vi.fn() }));
@@ -54,7 +69,6 @@ import { GET as list } from "@/app/api/workflows/route";
 import { db as db_ } from "@/lib/db";
 import {
   organization,
-  securityAuditLog,
   users,
   workflowFailureIncidents,
   workflowHistory,
@@ -145,6 +159,9 @@ describe("strict mode, meta and canonicalize against a real database", () => {
 
   async function cleanup(): Promise<void> {
     await queryClient`DELETE FROM workflows WHERE organization_id = ${ORG_ID}`;
+    await queryClient`DELETE FROM idempotency_records WHERE organization_id = ${ORG_ID}`;
+    await queryClient`DELETE FROM organization WHERE id = ${ORG_ID}`;
+    await queryClient`DELETE FROM users WHERE id = ${USER_ID}`;
   }
 
   async function counts(): Promise<Record<string, number>> {
@@ -152,15 +169,11 @@ describe("strict mode, meta and canonicalize against a real database", () => {
       .select({ n: sql<number>`count(*)::int` })
       .from(workflows)
       .where(eq(workflows.organizationId, ORG_ID));
-    const [audit] = await db
-      .select({ n: sql<number>`count(*)::int` })
-      .from(securityAuditLog)
-      .where(eq(securityAuditLog.organizationId, ORG_ID));
     const [history] = await db
       .select({ n: sql<number>`count(*)::int` })
       .from(workflowHistory)
       .where(eq(workflowHistory.organizationId, ORG_ID));
-    return { workflows: wf.n, audit: audit.n, history: history.n };
+    return { workflows: wf.n, history: history.n };
   }
 
   async function createWorkflow(
@@ -212,8 +225,11 @@ describe("strict mode, meta and canonicalize against a real database", () => {
   });
 
   beforeEach(async () => {
+    auth.method = "api-key";
+    access.full = true;
     await queryClient`DELETE FROM workflows WHERE organization_id = ${ORG_ID}`;
     mockLogWarn.mockClear();
+    mockRecordAudit.mockClear();
   });
 
   afterAll(async () => {
@@ -690,10 +706,11 @@ describe("strict mode, meta and canonicalize against a real database", () => {
       const empty = await counts();
       await createWorkflow(canonicalNodes(), false);
       const saved = await counts();
-      // A real save does write all three, so equal counts below mean something
+      // A real save writes all three, so the unchanged state below means something
       expect(saved.workflows).toBe(empty.workflows + 1);
-      expect(saved.audit).toBeGreaterThan(empty.audit);
       expect(saved.history).toBeGreaterThan(empty.history);
+      expect(mockRecordAudit).toHaveBeenCalledTimes(1);
+      mockRecordAudit.mockClear();
 
       const before = await counts();
       const [schedulesBefore] =
@@ -706,6 +723,7 @@ describe("strict mode, meta and canonicalize against a real database", () => {
       const [schedulesAfter] =
         await queryClient`SELECT count(*)::int AS n FROM workflow_schedules`;
       expect(await counts()).toEqual(before);
+      expect(mockRecordAudit).not.toHaveBeenCalled();
       expect(schedulesAfter.n).toBe(schedulesBefore.n);
     });
 
@@ -743,5 +761,284 @@ describe("strict mode, meta and canonicalize against a real database", () => {
         ).toEqual(canonical);
       }
     );
+  });
+  describe("meta for readers outside the org", () => {
+    async function getAs(id: string): Promise<Json> {
+      const response = await GET(
+        new Request(`http://localhost:3000/api/workflows/${id}`),
+        { params: Promise.resolve({ workflowId: id }) }
+      );
+      return (await response.json()) as Json;
+    }
+
+    async function publicHeldWorkflow(): Promise<string> {
+      const created = (await (
+        await createWorkflow(canonicalNodes(), false)
+      ).json()) as Json;
+      await db
+        .update(workflows)
+        .set({ enabled: false, visibility: "public" })
+        .where(eq(workflows.id, created.id));
+      const now = new Date();
+      await db.insert(workflowFailureIncidents).values({
+        organizationId: ORG_ID,
+        workflowId: created.id,
+        openedBy: "count",
+        threshold: 3,
+        failureCount: 3,
+        firstFailedAt: now,
+        lastFailedAt: now,
+        workflowDisabledAt: now,
+      });
+      return created.id;
+    }
+
+    it("gives the owner the hash, etag and reason and a reader none of them", async () => {
+      const id = await publicHeldWorkflow();
+      const row = await stored(id);
+
+      const select = vi.spyOn(db_, "select");
+      const owner = await getAs(id);
+      const ownerSelects = select.mock.calls.length;
+      select.mockClear();
+
+      access.full = false;
+      const reader = await getAs(id);
+      const readerSelects = select.mock.calls.length;
+      select.mockRestore();
+
+      expect(owner.meta.disabledReason).toBe("failure_alert");
+      expect(owner.meta.contentHash).toBe(
+        hashWorkflowDefinition(row.nodes, row.edges)
+      );
+      expect(owner.meta.etag).toMatch(/^"[0-9a-f]{16}-\d+"$/);
+
+      expect(reader.meta.contentHash).toBeNull();
+      expect(reader.meta.etag).toBeNull();
+      expect(reader.meta.disabledReason).toBeNull();
+      // Fields that were already public stay
+      expect(reader.meta.organizationId).toBe(ORG_ID);
+      expect(reader.meta.deletedAt).toBeNull();
+      // The incidents lookup is the owner's one extra query
+      expect(ownerSelects).toBe(readerSelects + 1);
+    });
+  });
+
+  describe("idempotency after a strict 422", () => {
+    const key = `strict-422-${Date.now()}`;
+    const aliasBody = {
+      name: "wf",
+      nodes: [TRIGGER, conditionNode({ ...RULE, operator: "equals" })],
+      edges: EDGES,
+    };
+
+    function withKey(strict: boolean): Request {
+      return post("/api/workflows/create", aliasBody, {
+        "Idempotency-Key": key,
+        ...(strict ? { [STRICT_HEADER]: "1" } : {}),
+      });
+    }
+
+    it("releases the key so a retry is evaluated again, not answered 409", async () => {
+      expect((await create(withKey(true))).status).toBe(422);
+      expect((await create(withKey(true))).status).toBe(422);
+      expect((await create(withKey(false))).status).toBe(200);
+    });
+  });
+
+  describe("canonicalize request limits", () => {
+    function withLength(length: number): Request {
+      return new Request("http://localhost:3000/api/workflows/canonicalize", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": String(length),
+        },
+        body: JSON.stringify({ nodes: [], edges: [] }),
+      });
+    }
+
+    it("answers 413 for an oversized body, like import", async () => {
+      const response = await canonicalize(withLength(2_000_000));
+      expect(response.status).toBe(413);
+      expect(((await response.json()) as Json).error).toContain("too large");
+      const imported = await importWorkflow(
+        new Request("http://localhost:3000/api/workflows/import", {
+          method: "POST",
+          headers: { "Content-Length": "2000000" },
+          body: "{}",
+        })
+      );
+      expect(imported.status).toBe(413);
+      expect(((await imported.json()) as Json).error).toContain(
+        "Import too large"
+      );
+    });
+
+    it("reports a deeply nested definition instead of failing", async () => {
+      const depth = 200_000;
+      const deep = `${"[".repeat(depth)}${"]".repeat(depth)}`;
+      const raw = `{"nodes":[{"id":"t1","type":"trigger","data":{"type":"trigger","label":"","config":{"triggerType":"Manual","deep":${deep}}}}],"edges":[]}`;
+      const response = await canonicalize(
+        post("/api/workflows/canonicalize", raw)
+      );
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as Json;
+      expect(body.valid).toBe(false);
+      expect(body.issues[0].code).toBe("DEFINITION_TOO_DEEP");
+      expect(body.contentHash).toBeNull();
+    });
+  });
+
+  describe("canonicalize matches create", () => {
+    async function dryRun(body: Json): Promise<Json> {
+      const response = await canonicalize(
+        post("/api/workflows/canonicalize", body)
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()) as Json;
+    }
+
+    it("returns the default trigger and action for no nodes, as create stores", async () => {
+      const body = await dryRun({ nodes: [], edges: [] });
+      expect(body.valid).toBe(true);
+      expect(body.canonical.nodes.map((n: Json) => n.type)).toEqual([
+        "trigger",
+        "action",
+      ]);
+      expect(body.canonical.edges).toHaveLength(1);
+      const created = (await (
+        await create(
+          post("/api/workflows/create", { name: "wf", nodes: [], edges: [] })
+        )
+      ).json()) as Json;
+      expect(created.nodes.map((n: Json) => n.type)).toEqual([
+        "trigger",
+        "action",
+      ]);
+    });
+
+    it("runs the project gate on projectId and tagId", async () => {
+      const body = await dryRun({
+        nodes: canonicalNodes(),
+        edges: EDGES,
+        projectId: "no-such-project",
+        tagId: "no-such-tag",
+      });
+      expect(body.valid).toBe(false);
+      expect(body.issues[0].message).toContain("Project not found");
+    });
+
+    it("rejects a projectId that is not a string", async () => {
+      const response = await canonicalize(
+        post("/api/workflows/canonicalize", {
+          nodes: canonicalNodes(),
+          edges: EDGES,
+          projectId: 5,
+        })
+      );
+      expect(response.status).toBe(400);
+    });
+
+    it("returns the issues of every failing gate", async () => {
+      const schedule = {
+        ...TRIGGER,
+        data: {
+          ...TRIGGER.data,
+          config: {
+            triggerType: "Schedule",
+            scheduleIntervalSeconds: 5,
+            scheduleTimezone: "UTC",
+            scheduleCron: "0 9 * * *",
+          },
+        },
+      };
+      const body = await dryRun({
+        nodes: [schedule],
+        edges: [],
+        projectId: "no-such-project",
+      });
+      const codes = body.issues.map((i: Json) => i.code);
+      expect(codes).toContain("SCHEDULE_INTERVAL_TOO_SMALL");
+      expect(
+        body.issues.some((i: Json) => i.message.includes("Project not found"))
+      ).toBe(true);
+    });
+
+    it("hashes the sanitized form", async () => {
+      const body = await dryRun({
+        nodes: [TRIGGER, conditionNode({ ...RULE, operator: "equals" })],
+        edges: EDGES,
+      });
+      expect(body.contentHash).toBe(
+        hashWorkflowDefinition(body.canonical.nodes, body.canonical.edges)
+      );
+      expect(body.contentHash).toBe(
+        hashWorkflowDefinition(canonicalNodes(), EDGES)
+      );
+    });
+
+    it("applies the enabled flag to the Pyth trigger check", async () => {
+      process.env.PYTH_API_KEY = "test-key";
+      try {
+        const pyth = {
+          ...TRIGGER,
+          data: {
+            ...TRIGGER.data,
+            config: { triggerType: "Pyth Price" },
+          },
+        };
+        const off = await dryRun({ nodes: [pyth], edges: [] });
+        const on = await dryRun({ nodes: [pyth], edges: [], enabled: true });
+        expect(off.issues.map((i: Json) => i.code)).not.toContain(
+          "INVALID_PYTH_TRIGGER"
+        );
+        expect(on.issues.map((i: Json) => i.code)).toContain(
+          "INVALID_PYTH_TRIGGER"
+        );
+      } finally {
+        Reflect.deleteProperty(process.env, "PYTH_API_KEY");
+      }
+    });
+
+    it("lets an editor session set an EOA connection and refuses an API key", async () => {
+      const write = {
+        id: "w1",
+        type: "action",
+        data: {
+          type: "action",
+          label: "",
+          config: {
+            actionType: "web3/write-contract",
+            network: "1",
+            contractAddress: "0x0000000000000000000000000000000000000001",
+            abi: JSON.stringify([
+              {
+                inputs: [],
+                name: "run",
+                outputs: [],
+                stateMutability: "nonpayable",
+                type: "function",
+              },
+            ]),
+            abiFunction: "run",
+            web3Connection: "eoa",
+          },
+        },
+      };
+      const definition = {
+        nodes: [TRIGGER, write],
+        edges: [{ id: "e1", source: "t1", target: "w1" }],
+      };
+      const asKey = await dryRun(definition);
+      expect(asKey.issues.map((i: Json) => i.code)).toContain(
+        "INVALID_FIELD_VALUE"
+      );
+      auth.method = "session";
+      const asSession = await dryRun(definition);
+      expect(asSession.issues.map((i: Json) => i.code)).not.toContain(
+        "INVALID_FIELD_VALUE"
+      );
+    });
   });
 });

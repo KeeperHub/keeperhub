@@ -339,3 +339,17 @@ export async function validateWorkflowDefinition(
   }
   return null;
 }
+
+// Every failing gate response, not just the first. Writes nothing.
+export async function collectDefinitionFailures(
+  gates: readonly DefinitionGate[]
+): Promise<NextResponse[]> {
+  const failures: NextResponse[] = [];
+  for (const gate of gates) {
+    const response = await runGate(gate);
+    if (response) {
+      failures.push(response);
+    }
+  }
+  return failures;
+}

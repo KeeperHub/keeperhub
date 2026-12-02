@@ -7,13 +7,15 @@ import {
 } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { dryRunWorkflowDefinition } from "@/lib/workflow/apply-definition";
-import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
+import { rejectOversizedBody } from "@/lib/workflow/body-limit";
+import { createDefaultNodes } from "@/lib/workflow/default-definition";
+import { safeContentHash } from "@/lib/workflow/representation";
 import { createGates } from "@/lib/workflow/definition-gates";
 import {
   sanitizeNodesKeepingWeb3Connection,
   sanitizeWorkflowData,
 } from "@/lib/workflow/editor/sanitize-nodes";
-import { findStrictIssues } from "@/lib/workflow/strict-mode";
+import { findStrictIssues, TOO_DEEP_CODE } from "@/lib/workflow/strict-mode";
 
 function isObjectArray(value: unknown): value is Record<string, unknown>[] {
   return (
@@ -22,6 +24,10 @@ function isObjectArray(value: unknown): value is Record<string, unknown>[] {
       (item) => typeof item === "object" && item !== null && !Array.isArray(item)
     )
   );
+}
+
+function isIdOrNull(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === "string";
 }
 
 function badRequest(message: string): NextResponse {
@@ -57,6 +63,11 @@ export async function POST(request: Request): Promise<NextResponse> {
       );
     }
 
+    const tooLarge = rejectOversizedBody(request, "Definition");
+    if (tooLarge) {
+      return tooLarge;
+    }
+
     let body: Record<string, unknown> | null;
     try {
       body = (await request.json()) as Record<string, unknown> | null;
@@ -67,18 +78,39 @@ export async function POST(request: Request): Promise<NextResponse> {
       return badRequest("`nodes` and `edges` must be arrays of objects.");
     }
 
+    if (!(isIdOrNull(body.projectId) && isIdOrNull(body.tagId))) {
+      return badRequest("`projectId` and `tagId` must be strings or null.");
+    }
+
+    // Like create, an empty definition is stored as the default trigger and action.
     const sent = { nodes: body.nodes, edges: body.edges };
-    const sanitized = sanitizeWorkflowData(sent.nodes, sent.edges);
-    const issues = findStrictIssues(sent, sanitized);
+    const isEmpty = sent.nodes.length === 0;
+    const toSanitize = isEmpty ? createDefaultNodes() : sent;
+    const sanitized = sanitizeWorkflowData(
+      toSanitize.nodes as Record<string, unknown>[],
+      toSanitize.edges as Record<string, unknown>[]
+    );
+    const issues = isEmpty ? [] : findStrictIssues(sent, sanitized);
+    if (issues.some((issue) => issue.code === TOO_DEEP_CODE)) {
+      return NextResponse.json({
+        valid: false,
+        canonical: { nodes: [], edges: [] },
+        contentHash: null,
+        issues,
+        warnings: [],
+      });
+    }
     issues.push(
       ...(await dryRunWorkflowDefinition(
         createGates({
           nodes: sanitized.nodes,
-          sentNodes: sanitizeNodesKeepingWeb3Connection(sent.nodes),
+          sentNodes: sanitizeNodesKeepingWeb3Connection(
+            toSanitize.nodes as Record<string, unknown>[]
+          ),
           organizationId,
           enabled: body.enabled,
-          projectId: undefined,
-          tagId: undefined,
+          projectId: body.projectId,
+          tagId: body.tagId,
           editorSession: authContext.authMethod === "session",
         })
       ))
@@ -87,7 +119,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json({
       valid: issues.length === 0,
       canonical: sanitized,
-      contentHash: hashWorkflowDefinition(sanitized.nodes, sanitized.edges),
+      contentHash: safeContentHash(sanitized.nodes, sanitized.edges),
       issues,
       warnings: [],
     });
