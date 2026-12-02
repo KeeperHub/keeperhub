@@ -1,5 +1,6 @@
 import "server-only";
 
+import { scrubErrorText } from "@/lib/rpc/scrub-rpc-urls";
 import { classifyRevert } from "@/lib/web3/decode-revert-error";
 
 /**
@@ -84,7 +85,7 @@ export function formatSafeDeployError(error: unknown): SafeDeployErrorReport {
     };
   }
 
-  const rawMessage = error instanceof Error ? error.message : String(error);
+  const rawMessage = scrubErrorText(error);
   // Heuristic: many provider-layer errors (timeout, ECONNREFUSED, DNS) don't
   // decode through the revert path. Surface a focused message instead of
   // the giant CALL_EXCEPTION blob when we can recognise the pattern.

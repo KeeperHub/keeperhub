@@ -1,4 +1,5 @@
 import "server-only";
+import { scrubSignedTransactions } from "@/lib/rpc/scrub-signed-transactions";
 
 /**
  * Thrown when a directly-signed transaction was broadcast and then reverted
@@ -72,7 +73,8 @@ export class OnChainPendingError extends Error {
   readonly transactionHash: string;
 
   constructor(opts: { message: string; transactionHash: string }) {
-    super(opts.message);
+    // Callers quote the send error, which can carry the signed bytes.
+    super(scrubSignedTransactions(opts.message));
     this.name = "OnChainPendingError";
     this.transactionHash = opts.transactionHash;
   }
