@@ -84,6 +84,7 @@ vi.mock("@/lib/security/audit-log", () => ({
 import { NextResponse } from "next/server";
 import { POST } from "@/app/api/workflows/create/route";
 import { enforceWorkflowFeatures } from "@/lib/features/route-guard";
+import { recordAuditEvent } from "@/lib/security/audit-log";
 
 const EOA_NEEDS_EDITOR_MESSAGE =
   "Only someone in the editor can set or change a step that sends from the EOA; API and MCP callers can send a stored EOA step back exactly as stored, or use default or a Safe.";
@@ -665,6 +666,57 @@ describe("POST /api/workflows/create schedule registration", () => {
     expect(body.error).toBe("SCHEDULE_INTERVAL_TOO_SMALL");
     expect(mockInsert).not.toHaveBeenCalled();
     expect(mockSyncPersistedSchedule).not.toHaveBeenCalled();
+  });
+
+  it("audits the creation", async () => {
+    const response = await POST(
+      request({
+        name: "Audited",
+        nodes: [scheduleTrigger({ scheduleCron: "0 * * * *" })],
+        edges: [],
+      })
+    );
+    const created = await response.json();
+
+    expect(recordAuditEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "workflow.created",
+        resourceType: "workflow",
+        resourceId: created.id,
+        after: { name: "Audited", enabled: created.enabled },
+      })
+    );
+  });
+
+  it("reports the integration error before the schedule interval error", async () => {
+    mockValidateWorkflowIntegrations.mockResolvedValue({ valid: false });
+    const response = await POST(
+      request({
+        name: "Both bad",
+        nodes: [scheduleTrigger({ scheduleIntervalSeconds: 30 })],
+        edges: [],
+      })
+    );
+
+    expect(response.status).toBe(403);
+  });
+
+  it("checks project ownership only after the action configs pass", async () => {
+    const response = await POST(
+      request({
+        name: "Bad config with project",
+        nodes: [
+          baseActionNode({
+            actionType: "discord/send-message",
+            Message: "hello",
+          }),
+        ],
+        edges: [],
+        projectId: "project-1",
+      })
+    );
+
+    expect(response.status).toBe(422);
   });
 });
 

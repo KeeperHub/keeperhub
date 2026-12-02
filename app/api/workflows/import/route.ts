@@ -2,10 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { validateWorkflowIntegrations } from "@/lib/db/integrations";
 import { workflows } from "@/lib/db/schema";
-import { extractActionTypeNodes } from "@/lib/features";
-import { enforceWorkflowFeatures } from "@/lib/features/route-guard";
 import { isAnonymousUser } from "@/lib/is-anonymous";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
@@ -13,24 +10,16 @@ import { getMetricsCollector } from "@/lib/metrics";
 import { MetricNames } from "@/lib/metrics/types";
 import { type DualAuthContext, auditFromAuth, authFailureResponse, getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
-import { IntervalTooSmallError } from "@/lib/cron-utils";
-import {
-  extractScheduleConfig,
-  syncPersistedWorkflowSchedule,
-} from "@/lib/schedule-service";
 import { generateId } from "@/lib/utils/id";
+import { applyWorkflowDefinition } from "@/lib/workflow/apply-definition";
+import { importGates } from "@/lib/workflow/definition-gates";
 import {
   stripIntegrationsFromImportNodes,
   WORKFLOW_EXPORT_VERSION,
   workflowExportV1Schema,
 } from "@/lib/workflow/export-schema";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
-import { recordWorkflowSnapshot } from "@/lib/workflow/history";
 import { releaseUnownedSafes } from "@/lib/workflow/release-unowned-safes";
-import {
-  formatActionConfigValidationResponse,
-  validateWorkflowActionConfigs,
-} from "@/lib/workflow/validation/action-config";
 
 const versionedBodySchema = z
   .object({ version: z.unknown() })
@@ -138,86 +127,25 @@ export async function POST(request: Request): Promise<NextResponse> {
       await releaseUnownedSafes(sanitizedImport.nodes, organizationId);
     const sanitized = { ...sanitizedImport, nodes: importedNodes };
 
-    // Org principal: the imported workflow is org-owned (matches runtime).
-    const validation = await validateWorkflowIntegrations(
-      sanitized.nodes,
-      organizationId
-    );
-    if (!validation.valid) {
-      return NextResponse.json(
-        { error: "Invalid integration references in workflow" },
-        { status: 403 }
-      );
-    }
-
-    // Same pre-check the create and PATCH handlers run, so no import can
-    // persist an interval the dispatcher cannot honour.
-    try {
-      extractScheduleConfig(
-        sanitized.nodes as Parameters<typeof extractScheduleConfig>[0]
-      );
-    } catch (error) {
-      if (error instanceof IntervalTooSmallError) {
-        return NextResponse.json(
-          { error: "SCHEDULE_INTERVAL_TOO_SMALL", message: error.message },
-          { status: 400 }
-        );
-      }
-      throw error;
-    }
-
-    // Run the plan-gate before action-config validation so a plan-gated
-    // action (e.g. Run Code, Send Webhook) reports "upgrade required" instead
-    // of a generic INVALID_ACTION_CONFIG when its config is also incomplete.
-    const featureGuard = await enforceWorkflowFeatures(
-      extractActionTypeNodes(sanitized.nodes),
-      organizationId
-    );
-    if (featureGuard.blocked) {
-      return featureGuard.response;
-    }
-
-    // An import keeps the file's needs-sender marks and leaves its own.
-    const actionConfigValidation = validateWorkflowActionConfigs(
-      sanitized.nodes,
-      { fromImport: true }
-    );
-    if (!actionConfigValidation.valid) {
-      return NextResponse.json(
-        formatActionConfigValidationResponse(actionConfigValidation),
-        { status: 422 }
-      );
-    }
-
-    const workflowId = generateId();
-    const [newWorkflow] = await db
-      .insert(workflows)
-      .values({
-        id: workflowId,
-        name: exportPayload.workflow.name,
-        description: exportPayload.workflow.description,
-        nodes: sanitized.nodes,
-        edges: sanitized.edges,
-        userId,
-        organizationId,
-        isAnonymous: false,
-      })
-      .returning();
-
-    // An imported Schedule trigger needs its own row. The import lands
-    // disabled, so the row stays inert until the user enables it.
-    await syncPersistedWorkflowSchedule(
-      newWorkflow.id,
-      sanitized.nodes as Parameters<typeof syncPersistedWorkflowSchedule>[1],
-      "/api/workflows/import"
-    );
-
-    // The import's first version: History can restore it, and a needs-sender
-    // mark it leaves is one a later save may bring back.
-    await recordWorkflowSnapshot({
-      workflowId: newWorkflow.id,
-      before: null,
-      after: newWorkflow,
+    const result = await applyWorkflowDefinition({
+      gates: importGates({ nodes: sanitized.nodes, organizationId }),
+      persist: async () => {
+        const [inserted] = await db
+          .insert(workflows)
+          .values({
+            id: generateId(),
+            name: exportPayload.workflow.name,
+            description: exportPayload.workflow.description,
+            nodes: sanitized.nodes,
+            edges: sanitized.edges,
+            userId,
+            organizationId,
+            isAnonymous: false,
+          })
+          .returning();
+        return inserted;
+      },
+      schedule: { nodes: sanitized.nodes, endpoint: "/api/workflows/import" },
       actor: {
         userId,
         organizationId,
@@ -225,7 +153,12 @@ export async function POST(request: Request): Promise<NextResponse> {
         apiKeyId: authContext.apiKeyId,
       },
       source: "create",
+      before: null,
     });
+    if (!result.ok) {
+      return result.response;
+    }
+    const newWorkflow = result.workflow;
 
     // Aggregate-only counter to avoid Prometheus label-cardinality blow-up.
     // Per-workflow attribution is available via the structured logs on this

@@ -6,38 +6,23 @@ import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { recordWorkflowCreatedFromSource } from "@/lib/metrics/collectors/prometheus";
 import { authFailureResponse, getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
-import {
-  hasPythPriceTrigger,
-  isPythPriceTriggerEnabled,
-} from "@/lib/pyth/feature-flag";
-import { findPythConfig } from "@/lib/pyth/trigger-config";
-import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
-import { recordWorkflowSnapshot } from "@/lib/workflow/history";
+import { buildAuditMetadata } from "@/lib/security/audit-log";
 import { db } from "@/lib/db";
-import { validateWorkflowIntegrations } from "@/lib/db/integrations";
-import { projects, tags, workflows } from "@/lib/db/schema";
-import { extractActionTypeNodes } from "@/lib/features";
-import { enforceWorkflowFeatures } from "@/lib/features/route-guard";
+import { workflows } from "@/lib/db/schema";
 import {
   beginIdempotentFromRequest,
   idempotencyEarlyResponse,
   recordIdempotentResponse,
 } from "@/lib/idempotency";
-import { IntervalTooSmallError } from "@/lib/cron-utils";
-import {
-  extractScheduleConfig,
-  syncPersistedWorkflowSchedule,
-} from "@/lib/schedule-service";
 import { generateId } from "@/lib/utils/id";
+import { applyWorkflowDefinition } from "@/lib/workflow/apply-definition";
+import { createGates } from "@/lib/workflow/definition-gates";
 import {
   sanitizeNodesKeepingWeb3Connection,
   sanitizeWorkflowData,
 } from "@/lib/workflow/editor/sanitize-nodes";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
-import {
-  formatActionConfigValidationResponse,
-  validateWorkflowActionConfigs,
-} from "@/lib/workflow/validation/action-config";
+
 function createDefaultNodes() {
   const triggerId = nanoid();
   const actionId = nanoid();
@@ -166,195 +151,61 @@ export async function POST(request: Request) {
     nodes = sanitized.nodes;
     edges = sanitized.edges;
 
-    if (!isPythPriceTriggerEnabled() && hasPythPriceTrigger(nodes)) {
-      return NextResponse.json(
-        {
-          error: "PYTH_TRIGGER_DISABLED",
-          message: "Pyth Price triggers are not enabled on this deployment.",
-        },
-        { status: 400 }
-      );
-    }
-
-    // Same rule as enabling through PATCH: a draft may be incomplete, but a
-    // workflow created enabled must carry a config the listener can register.
-    if (body.enabled === true) {
-      try {
-        findPythConfig(nodes);
-      } catch (error) {
-        return NextResponse.json(
-          {
-            error: "INVALID_PYTH_TRIGGER",
-            message:
-              error instanceof Error ? error.message : "Invalid Pyth trigger",
-          },
-          { status: 400 }
-        );
-      }
-    }
-
-    // A 201 from this endpoint does not mean the workflow will run. The gate
-    // below is an AUTHORIZATION check on integrationId, not an existence
-    // check: filterUnauthorizedIntegrationIds treats ids with no matching row
-    // as authorized so stale references stay savable, so a fictional
-    // integrationId is accepted and persisted verbatim. `network` and
-    // `actionType` are not validated against the chain registry or action
-    // catalogue here at all. See the fuller note on the PATCH handler in
-    // app/api/workflows/[workflowId]/route.ts.
-    //
-    // Validate the exact shape that will be persisted. The sanitizer moves
-    // misplaced root fields into data.config, including integrationId.
-    // Org principal: the new workflow is org-owned, so it may only reference
-    // the org's integrations (matches the runtime credential fetch).
-    const validation = await validateWorkflowIntegrations(
-      nodes,
-      organizationId
-    );
-    if (!validation.valid) {
-      return NextResponse.json(
-        { error: "Invalid integration references in workflow" },
-        { status: 403 }
-      );
-    }
-
-    // Same pre-check the PATCH handler runs: reject a sub-minimum interval
-    // before the insert, so a rejected value never lands as persisted nodes
-    // paired with an unregistered schedule.
-    try {
-      extractScheduleConfig(
-        nodes as Parameters<typeof extractScheduleConfig>[0]
-      );
-    } catch (error) {
-      if (error instanceof IntervalTooSmallError) {
-        return NextResponse.json(
-          { error: "SCHEDULE_INTERVAL_TOO_SMALL", message: error.message },
-          { status: 400 }
-        );
-      }
-      throw error;
-    }
-
-    // Run the plan-gate before action-config validation so a plan-gated
-    // action (e.g. Run Code, Send Webhook) reports "upgrade required" instead
-    // of a generic INVALID_ACTION_CONFIG when its config is also incomplete.
-    const featureGuard = await enforceWorkflowFeatures(
-      extractActionTypeNodes(nodes),
-      organizationId
-    );
-    if (featureGuard.blocked) {
-      return featureGuard.response;
-    }
-
-    // On create every Web3 Connection is new.
-    const actionConfigValidation = validateWorkflowActionConfigs(nodes, {
-      web3Connections: {
-        incomingNodes: sentNodes,
-        editorSession: authContext.authMethod === "session",
-      },
-    });
-    if (!actionConfigValidation.valid) {
-      return NextResponse.json(
-        formatActionConfigValidationResponse(actionConfigValidation),
-        { status: 422 }
-      );
-    }
-
-    const workflowName = await generateWorkflowName(body.name, organizationId);
-
-    // Validate projectId/tagId ownership when provided
-    if (body.projectId !== undefined || body.tagId !== undefined) {
-      if (body.projectId) {
-        const projRows = await db
-          .select({ id: projects.id })
-          .from(projects)
-          .where(
-            and(
-              eq(projects.id, body.projectId),
-              eq(projects.organizationId, organizationId ?? "")
-            )
-          );
-        if (projRows.length === 0) {
-          return NextResponse.json(
-            { error: "Project not found in this organization" },
-            { status: 404 }
-          );
-        }
-      }
-
-      if (body.tagId) {
-        const tagRows = await db
-          .select({ id: tags.id })
-          .from(tags)
-          .where(
-            and(
-              eq(tags.id, body.tagId),
-              eq(tags.organizationId, organizationId ?? "")
-            )
-          );
-        if (tagRows.length === 0) {
-          return NextResponse.json(
-            { error: "Tag not found in this organization" },
-            { status: 404 }
-          );
-        }
-      }
-    }
-
-    // Generate workflow ID first
-    const workflowId = generateId();
-
-    const [newWorkflow] = await db
-      .insert(workflows)
-      .values({
-        id: workflowId,
-        name: workflowName,
-        description: body.description,
+    const authActor = {
+      userId,
+      organizationId,
+      authMethod: authContext.authMethod,
+      apiKeyId: authContext.apiKeyId,
+    };
+    const result = await applyWorkflowDefinition({
+      gates: createGates({
         nodes,
-        edges,
-        userId,
+        sentNodes,
         organizationId,
-        isAnonymous: false,
-        projectId: body.projectId || null,
-        tagId: body.tagId || null,
-        ...(typeof body.enabled === "boolean" ? { enabled: body.enabled } : {}),
-      })
-      .returning();
-
-    // A Schedule trigger only reaches the dispatcher through a schedule row,
-    // so create it here rather than leaving it to the next definition save.
-    await syncPersistedWorkflowSchedule(
-      newWorkflow.id,
-      nodes as Parameters<typeof syncPersistedWorkflowSchedule>[1],
-      "/api/workflows/create"
-    );
-
-    await recordAuditEvent({
-      actor: {
-        userId,
-        organizationId,
-        authMethod: authContext.authMethod,
-        apiKeyId: authContext.apiKeyId,
+        enabled: body.enabled,
+        projectId: body.projectId,
+        tagId: body.tagId,
+        editorSession: authContext.authMethod === "session",
+      }),
+      persist: async () => {
+        const workflowName = await generateWorkflowName(
+          body.name,
+          organizationId
+        );
+        const [newWorkflow] = await db
+          .insert(workflows)
+          .values({
+            id: generateId(),
+            name: workflowName,
+            description: body.description,
+            nodes,
+            edges,
+            userId,
+            organizationId,
+            isAnonymous: false,
+            projectId: body.projectId || null,
+            tagId: body.tagId || null,
+            ...(typeof body.enabled === "boolean"
+              ? { enabled: body.enabled }
+              : {}),
+          })
+          .returning();
+        return newWorkflow;
       },
-      action: "workflow.created",
-      resourceType: "workflow",
-      resourceId: newWorkflow.id,
-      after: { name: newWorkflow.name, enabled: newWorkflow.enabled },
-      metadata: buildAuditMetadata(request),
-    });
-
-    // First version snapshot for the change-history timeline.
-    await recordWorkflowSnapshot({
-      workflowId: newWorkflow.id,
-      before: null,
-      after: newWorkflow,
-      actor: {
-        userId,
-        organizationId,
-        authMethod: authContext.authMethod,
-        apiKeyId: authContext.apiKeyId,
-      },
+      schedule: { nodes, endpoint: "/api/workflows/create" },
+      actor: authActor,
       source: "create",
+      before: null,
+      audit: (created) => ({
+        action: "workflow.created",
+        after: { name: created.name, enabled: created.enabled },
+        metadata: buildAuditMetadata(request),
+      }),
     });
+    if (!result.ok) {
+      return result.response;
+    }
+    const newWorkflow = result.workflow;
 
     // Scan-funnel conversion signal: the scan drawer / pending-scan runner
     // tag their create calls with x-keeperhub-source; everything else counts
