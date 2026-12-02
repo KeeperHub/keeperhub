@@ -11,13 +11,12 @@ import { getOrgContext } from "@/lib/middleware/org-context";
 import { isViewerRole } from "@/lib/organization/role-label";
 import { viewerReadOnlyResponse } from "@/lib/security/viewer-policy";
 import { generateId } from "@/lib/utils/id";
+import { CURRENT_WORKFLOW_NAME } from "@/lib/workflow/current-workflow";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import {
   formatActionConfigValidationResponse,
   validateWorkflowActionConfigs,
 } from "@/lib/workflow/validation/action-config";
-
-const CURRENT_WORKFLOW_NAME = "~~__CURRENT__~~";
 
 export async function GET(request: Request) {
   try {

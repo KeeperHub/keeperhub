@@ -1,28 +1,13 @@
-import { and, count, eq, ne } from "drizzle-orm";
+import { and, count, eq, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { projects, workflows } from "@/lib/db/schema";
-import { loadCreators } from "@/lib/security/creator-lookup";
+import { withCreators } from "@/lib/security/creator-lookup";
+import {
+  workflowNotDeleted,
+  workflowNotScratch,
+} from "@/lib/workflow/soft-delete";
 
-export type ProjectListItem = {
-  id: string;
-  name: string;
-  description: string | null;
-  color: string | null;
-  organizationId: string;
-  userId: string;
-  createdAt: string;
-  updatedAt: string;
-  workflowCount: number;
-  createdByName: string | null;
-  createdByEmail: string | null;
-  createdByRole: string | null;
-};
-
-// Lists an org's projects, or only the one matching projectId when given.
-export async function queryOrgProjects(
-  organizationId: string,
-  projectId?: string
-): Promise<ProjectListItem[]> {
+async function queryProjects(organizationId: string, extraFilters: SQL[] = []) {
   const rows = await db
     .select({
       id: projects.id,
@@ -40,34 +25,23 @@ export async function queryOrgProjects(
       workflows,
       and(
         eq(workflows.projectId, projects.id),
-        ne(workflows.name, "__current__")
+        workflowNotScratch(),
+        workflowNotDeleted()
       )
     )
-    .where(
-      projectId
-        ? and(
-            eq(projects.organizationId, organizationId),
-            eq(projects.id, projectId)
-          )
-        : eq(projects.organizationId, organizationId)
-    )
+    .where(and(eq(projects.organizationId, organizationId), ...extraFilters))
     .groupBy(projects.id)
     .orderBy(projects.name);
+  return withCreators(rows, organizationId);
+}
 
-  const creatorMap = await loadCreators(
-    rows.map((p) => p.userId),
-    organizationId
-  );
+export function listOrgProjects(organizationId: string) {
+  return queryProjects(organizationId);
+}
 
-  return rows.map((p) => {
-    const creator = creatorMap.get(p.userId);
-    return {
-      ...p,
-      createdAt: p.createdAt.toISOString(),
-      updatedAt: p.updatedAt.toISOString(),
-      createdByName: creator?.name ?? null,
-      createdByEmail: creator?.email ?? null,
-      createdByRole: creator?.role ?? null,
-    };
-  });
+export async function getOrgProject(organizationId: string, projectId: string) {
+  const [project] = await queryProjects(organizationId, [
+    eq(projects.id, projectId),
+  ]);
+  return project;
 }

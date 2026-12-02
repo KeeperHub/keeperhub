@@ -10,7 +10,7 @@ import {
 } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { COLOR_PALETTE } from "@/lib/palette";
-import { queryOrgProjects } from "@/lib/projects/queries";
+import { listOrgProjects } from "@/lib/projects/queries";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 export async function GET(request: Request) {
@@ -24,7 +24,7 @@ export async function GET(request: Request) {
     }
     const { organizationId } = authCtx;
 
-    const response = await queryOrgProjects(organizationId);
+    const response = await listOrgProjects(organizationId);
 
     return NextResponse.json(response);
   } catch (error) {

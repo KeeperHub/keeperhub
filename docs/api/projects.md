@@ -59,7 +59,15 @@ Returns a single project in the current organization, including its workflow cou
 }
 ```
 
-Returns `404` if the project does not exist or belongs to another organization.
+Returns `404` if the project does not exist or belongs to another organization:
+
+```json
+{
+  "error": "not_found",
+  "detail": "Project not found",
+  "request_id": "6f1c1f0e-3a52-4c1b-9d57-2b0e6d8a9c11"
+}
+```
 
 ## Create Project
 

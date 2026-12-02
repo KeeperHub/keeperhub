@@ -1,27 +1,13 @@
-import { and, count, eq, ne } from "drizzle-orm";
+import { and, count, eq, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { tags, workflows } from "@/lib/db/schema";
-import { loadCreators } from "@/lib/security/creator-lookup";
+import { withCreators } from "@/lib/security/creator-lookup";
+import {
+  workflowNotDeleted,
+  workflowNotScratch,
+} from "@/lib/workflow/soft-delete";
 
-export type TagListItem = {
-  id: string;
-  name: string;
-  color: string | null;
-  organizationId: string;
-  userId: string;
-  createdAt: string;
-  updatedAt: string;
-  workflowCount: number;
-  createdByName: string | null;
-  createdByEmail: string | null;
-  createdByRole: string | null;
-};
-
-// Lists an org's tags, or only the one matching tagId when given.
-export async function queryOrgTags(
-  organizationId: string,
-  tagId?: string
-): Promise<TagListItem[]> {
+async function queryTags(organizationId: string, extraFilters: SQL[] = []) {
   const rows = await db
     .select({
       id: tags.id,
@@ -36,30 +22,23 @@ export async function queryOrgTags(
     .from(tags)
     .leftJoin(
       workflows,
-      and(eq(workflows.tagId, tags.id), ne(workflows.name, "__current__"))
+      and(
+        eq(workflows.tagId, tags.id),
+        workflowNotScratch(),
+        workflowNotDeleted()
+      )
     )
-    .where(
-      tagId
-        ? and(eq(tags.organizationId, organizationId), eq(tags.id, tagId))
-        : eq(tags.organizationId, organizationId)
-    )
+    .where(and(eq(tags.organizationId, organizationId), ...extraFilters))
     .groupBy(tags.id)
     .orderBy(tags.name);
+  return withCreators(rows, organizationId);
+}
 
-  const creatorMap = await loadCreators(
-    rows.map((t) => t.userId),
-    organizationId
-  );
+export function listOrgTags(organizationId: string) {
+  return queryTags(organizationId);
+}
 
-  return rows.map((t) => {
-    const creator = creatorMap.get(t.userId);
-    return {
-      ...t,
-      createdAt: t.createdAt.toISOString(),
-      updatedAt: t.updatedAt.toISOString(),
-      createdByName: creator?.name ?? null,
-      createdByEmail: creator?.email ?? null,
-      createdByRole: creator?.role ?? null,
-    };
-  });
+export async function getOrgTag(organizationId: string, tagId: string) {
+  const [tag] = await queryTags(organizationId, [eq(tags.id, tagId)]);
+  return tag;
 }

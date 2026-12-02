@@ -17,6 +17,10 @@ import {
   workflows,
 } from "../../lib/db/schema";
 import { organizationApiKeys } from "../../lib/db/schema-extensions";
+import {
+  CURRENT_WORKFLOW_NAME,
+  LEGACY_CURRENT_WORKFLOW_NAME,
+} from "../../lib/workflow/current-workflow";
 
 vi.mock("server-only", () => ({}));
 vi.unmock("@/lib/db");
@@ -25,6 +29,7 @@ import { GET as getProject } from "@/app/api/projects/[projectId]/route";
 import { GET as listProjects } from "@/app/api/projects/route";
 import { GET as getTag } from "@/app/api/tags/[tagId]/route";
 import { GET as listTags } from "@/app/api/tags/route";
+import { db } from "@/lib/db";
 
 const queryClient = postgres(process.env.DATABASE_URL ?? "", { max: 2 });
 const testDb = drizzle(queryClient);
@@ -38,6 +43,15 @@ const PROJECT_B = `${PREFIX}project_b`;
 const TAG_A = `${PREFIX}tag_a`;
 const TAG_B = `${PREFIX}tag_b`;
 const WORKFLOW = `${PREFIX}wf`;
+const WORKFLOW_DELETED = `${PREFIX}wf_deleted`;
+const WORKFLOW_CURRENT = `${PREFIX}wf_current`;
+const WORKFLOW_LEGACY = `${PREFIX}wf_legacy`;
+const WORKFLOW_IDS = [
+  WORKFLOW,
+  WORKFLOW_DELETED,
+  WORKFLOW_CURRENT,
+  WORKFLOW_LEGACY,
+];
 const API_KEY = `kh_${PREFIX}secret`;
 const NOW = new Date("2026-01-01T00:00:00.000Z");
 
@@ -58,7 +72,7 @@ function tagCtx(tagId: string): { params: Promise<{ tagId: string }> } {
 }
 
 async function cleanup(): Promise<void> {
-  await testDb.delete(workflows).where(eq(workflows.id, WORKFLOW));
+  await testDb.delete(workflows).where(inArray(workflows.id, WORKFLOW_IDS));
   await testDb
     .delete(projects)
     .where(inArray(projects.id, [PROJECT_A, PROJECT_B]));
@@ -111,16 +125,20 @@ beforeAll(async () => {
       userId: USER,
     },
   ]);
-  await testDb.insert(workflows).values({
-    id: WORKFLOW,
-    name: "wf",
+  const base = {
     userId: USER,
     organizationId: ORG_A,
     projectId: PROJECT_A,
     tagId: TAG_A,
     nodes: [],
     edges: [],
-  });
+  };
+  await testDb.insert(workflows).values([
+    { ...base, id: WORKFLOW, name: "wf" },
+    { ...base, id: WORKFLOW_DELETED, name: "wf deleted", deletedAt: NOW },
+    { ...base, id: WORKFLOW_CURRENT, name: CURRENT_WORKFLOW_NAME },
+    { ...base, id: WORKFLOW_LEGACY, name: LEGACY_CURRENT_WORKFLOW_NAME },
+  ]);
 });
 
 afterAll(async () => {
@@ -129,6 +147,51 @@ afterAll(async () => {
 });
 
 describe("GET /api/projects/[projectId]", () => {
+  it("returns the error envelope on 404", async () => {
+    const res = await getProject(
+      request("/api/projects/missing", API_KEY),
+      projectCtx("missing")
+    );
+    const body = await res.json();
+    expect(body).toMatchObject({
+      error: "not_found",
+      detail: "Project not found",
+    });
+    expect(typeof body.request_id).toBe("string");
+  });
+
+  it("returns 404 for an empty id instead of the whole list", async () => {
+    const res = await getProject(
+      request("/api/projects/", API_KEY),
+      projectCtx("")
+    );
+    expect(res.status).toBe(404);
+  });
+
+  it("returns a fixed message on an internal error", async () => {
+    const realSelect = db.select.bind(db);
+    let calls = 0;
+    // The first select is the API key lookup; fail the resource query after it.
+    const spy = vi.spyOn(db, "select").mockImplementation(((
+      ...args: Parameters<typeof db.select>
+    ) => {
+      calls += 1;
+      if (calls > 1) {
+        throw new Error("secret internal detail");
+      }
+      return realSelect(...args);
+    }) as typeof db.select);
+    const res = await getProject(
+      request("/api/projects/x", API_KEY),
+      projectCtx(PROJECT_A)
+    );
+    spy.mockRestore();
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body.error).toBe("internal_error");
+    expect(body.detail).toBe("Failed to get project");
+  });
+
   it("returns the list item shape for an id in the caller org", async () => {
     const res = await getProject(
       request(`/api/projects/${PROJECT_A}`, API_KEY),
@@ -184,6 +247,45 @@ describe("GET /api/projects/[projectId]", () => {
 });
 
 describe("GET /api/tags/[tagId]", () => {
+  it("returns the error envelope on 404", async () => {
+    const res = await getTag(
+      request("/api/tags/missing", API_KEY),
+      tagCtx("missing")
+    );
+    const body = await res.json();
+    expect(body).toMatchObject({
+      error: "not_found",
+      detail: "Tag not found",
+    });
+    expect(typeof body.request_id).toBe("string");
+  });
+
+  it("returns 404 for an empty id instead of the whole list", async () => {
+    const res = await getTag(request("/api/tags/", API_KEY), tagCtx(""));
+    expect(res.status).toBe(404);
+  });
+
+  it("returns a fixed message on an internal error", async () => {
+    const realSelect = db.select.bind(db);
+    let calls = 0;
+    // The first select is the API key lookup; fail the resource query after it.
+    const spy = vi.spyOn(db, "select").mockImplementation(((
+      ...args: Parameters<typeof db.select>
+    ) => {
+      calls += 1;
+      if (calls > 1) {
+        throw new Error("secret internal detail");
+      }
+      return realSelect(...args);
+    }) as typeof db.select);
+    const res = await getTag(request("/api/tags/x", API_KEY), tagCtx(TAG_A));
+    spy.mockRestore();
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body.error).toBe("internal_error");
+    expect(body.detail).toBe("Failed to get tag");
+  });
+
   it("returns the list item shape for an id in the caller org", async () => {
     const res = await getTag(
       request(`/api/tags/${TAG_A}`, API_KEY),

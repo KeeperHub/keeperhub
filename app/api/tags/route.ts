@@ -11,7 +11,7 @@ import {
 import { requireScope } from "@/lib/middleware/require-scope";
 import { COLOR_PALETTE } from "@/lib/palette";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
-import { queryOrgTags } from "@/lib/tags/queries";
+import { listOrgTags } from "@/lib/tags/queries";
 
 export async function GET(request: Request): Promise<NextResponse> {
   try {
@@ -24,7 +24,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     }
     const { organizationId } = authCtx;
 
-    const response = await queryOrgTags(organizationId);
+    const response = await listOrgTags(organizationId);
 
     return NextResponse.json(response);
   } catch (error) {
