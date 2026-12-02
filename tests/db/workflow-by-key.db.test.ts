@@ -15,14 +15,20 @@ vi.mock("server-only", () => ({}));
 // tests/setup.ts globally mocks @/lib/db; the routes need the real one.
 vi.unmock("@/lib/db");
 
-const { auth, access, audit } = vi.hoisted(() => ({
+const { auth, access, audit, failures } = vi.hoisted(() => ({
+  failures: { auth: false },
   auth: { userId: "", organizationId: "" },
   access: { hasFullAccess: true, canEdit: true, isDeleted: false },
   audit: { count: 0 },
 }));
 
 vi.mock("@/lib/middleware/auth-helpers", () => ({
-  getDualAuthContext: () => Promise.resolve({ ...auth, authMethod: "session" }),
+  getDualAuthContext: () =>
+    Promise.resolve(
+      failures.auth
+        ? { error: "unauthorized" }
+        : { ...auth, authMethod: "session" }
+    ),
   authFailureResponse: () => new Response(null, { status: 401 }),
 }));
 // security_audit_log is append-only, so a real audit write would block cleanup.
@@ -41,7 +47,13 @@ vi.mock("@/lib/workflow/access", () => ({
 import { GET as getById, PATCH } from "@/app/api/workflows/[workflowId]/route";
 import { DELETE, GET, PUT } from "@/app/api/workflows/by-key/[...key]/route";
 import { POST as create } from "@/app/api/workflows/create/route";
-import { organization, users, workflowExecutions } from "@/lib/db/schema";
+import {
+  organization,
+  projects,
+  tags,
+  users,
+  workflowExecutions,
+} from "@/lib/db/schema";
 
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
 const TEST_DB_NAME = /_test(_\w+)?$/;
@@ -86,6 +98,8 @@ describe("workflows by key", () => {
     await queryClient`DELETE FROM workflow_history WHERE workflow_id IN (SELECT id FROM workflows WHERE user_id = ${USER})`;
     await queryClient`DELETE FROM workflow_schedules WHERE workflow_id IN (SELECT id FROM workflows WHERE user_id = ${USER})`;
     await queryClient`DELETE FROM workflows WHERE user_id = ${USER}`;
+    await queryClient`DELETE FROM projects WHERE user_id = ${USER}`;
+    await queryClient`DELETE FROM tags WHERE user_id = ${USER}`;
   }
 
   async function putKey(
@@ -144,6 +158,7 @@ describe("workflows by key", () => {
       canEdit: true,
       isDeleted: false,
     });
+    failures.auth = false;
     auth.userId = USER;
     auth.organizationId = ORG_A;
     await wipe();
@@ -186,13 +201,55 @@ describe("workflows by key", () => {
   });
 
   it("omitted optional fields reset to their defaults", async () => {
-    await putKey("k2", { description: "text", enabled: false });
+    const [project] = await db
+      .insert(projects)
+      .values({ name: "p", organizationId: ORG_A, userId: USER })
+      .returning();
+    const [tag] = await db
+      .insert(tags)
+      .values({
+        name: "t",
+        color: "#000000",
+        organizationId: ORG_A,
+        userId: USER,
+      })
+      .returning();
+    const first = await (
+      await putKey("k2", {
+        description: "text",
+        enabled: true,
+        projectId: project.id,
+        tagId: tag.id,
+      })
+    ).json();
+    expect(first).toMatchObject({
+      description: "text",
+      enabled: true,
+      projectId: project.id,
+      tagId: tag.id,
+    });
+
     const res = await putKey("k2", { name: "wf" });
+    expect(res.status).toBe(200);
     const body = await res.json();
+    expect(body.changed).toBe(true);
     expect(body.description).toBeNull();
     expect(body.enabled).toBe(false);
     expect(body.projectId).toBeNull();
     expect(body.tagId).toBeNull();
+    expect(body.isOwner).toBeUndefined();
+  });
+
+  it("rejects an empty projectId or tagId with 400 and writes nothing", async () => {
+    for (const body of [{ projectId: "" }, { tagId: "" }]) {
+      const res = await putKey("empty-ids", body);
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe("INVALID_REQUEST");
+    }
+    expect(await liveRows("empty-ids")).toBe(0);
+    await putKey("empty-ids");
+    const res = await putKey("empty-ids", { projectId: "" });
+    expect(res.status).toBe(400);
   });
 
   it("rejects a non-canonical definition with 422 and writes nothing", async () => {
@@ -324,6 +381,91 @@ describe("workflows by key", () => {
     expect(statuses.filter((s) => s === 412)).toHaveLength(3);
   });
 
+  it("plain concurrent PUTs are all 200 and never 412", async () => {
+    await putKey("storm");
+    const names = Array.from({ length: 12 }, (_, i) => `body-${i}`);
+    const results = await Promise.all(
+      names.map((name) => putKey("storm", { name }))
+    );
+    expect(results.map((r) => r.status)).toEqual(names.map(() => 200));
+    expect(await liveRows("storm")).toBe(1);
+    const [row] =
+      await queryClient`SELECT name FROM workflows WHERE key = 'storm'`;
+    expect(names).toContain(row.name);
+  });
+
+  it("identical concurrent PUTs change the row once", async () => {
+    const created = await (await putKey("same", { name: "old" })).json();
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => putKey("same", { name: "new" }))
+    );
+    const bodies = await Promise.all(results.map((r) => r.json()));
+    expect(bodies.filter((b) => b.changed)).toHaveLength(1);
+    const [history] =
+      await queryClient`SELECT count(*)::int AS n FROM workflow_history WHERE workflow_id = ${created.id}`;
+    const [row] =
+      await queryClient`SELECT name FROM workflows WHERE id = ${created.id}`;
+    expect(row.name).toBe("new");
+    expect(history.n).toBe(2);
+  });
+
+  it("a PUT racing a soft delete treats the key as gone", async () => {
+    const original = await (await putKey("tomb")).json();
+    const race = async (headers: Record<string, string>): Promise<Response> => {
+      let pending: Promise<Response> | undefined;
+      await queryClient.begin(async (tx) => {
+        await tx`SELECT id FROM workflows WHERE id = ${original.id} FOR UPDATE`;
+        pending = putKey("tomb", { name: "after" }, headers);
+        await new Promise((r) => setTimeout(r, 150));
+        await tx`UPDATE workflows SET deleted_at = now(), key = key WHERE id = ${original.id}`;
+      });
+      return (await pending) as Response;
+    };
+
+    const guarded = await race({ "If-Match": original.meta.etag });
+    expect(guarded.status).toBe(412);
+    await queryClient`UPDATE workflows SET deleted_at = NULL WHERE id = ${original.id}`;
+    const fresh = await (await putKey("tomb")).json();
+    expect(fresh.id).toBe(original.id);
+
+    const plain = await race({});
+    expect(plain.status).toBe(201);
+    const created = await plain.json();
+    expect(created.id).not.toBe(original.id);
+    const [tomb] =
+      await queryClient`SELECT name, deleted_at FROM workflows WHERE id = ${original.id}`;
+    expect(tomb.deleted_at).not.toBeNull();
+    expect(tomb.name).toBe("wf");
+  });
+
+  it("a viewer can neither create, replace nor delete by key", async () => {
+    const existing = await (await putKey("viewed")).json();
+    access.canEdit = false;
+
+    const create = await putKey("viewed-new");
+    expect(create.status).toBe(403);
+    expect(await liveRows("viewed-new")).toBe(0);
+
+    const replace = await putKey("viewed", { name: "changed" });
+    expect(replace.status).toBe(403);
+    const [row] =
+      await queryClient`SELECT name FROM workflows WHERE id = ${existing.id}`;
+    expect(row.name).toBe("wf");
+
+    const del = await DELETE(
+      new Request("http://x.test/x", { method: "DELETE" }),
+      ctx("viewed")
+    );
+    expect(del.status).toBe(403);
+    expect(await liveRows("viewed")).toBe(1);
+  });
+
+  it("answers 401 before it validates the key when unauthenticated", async () => {
+    failures.auth = true;
+    const res = await GET(new Request("http://x.test/x"), ctx("Bad Key"));
+    expect(res.status).toBe(401);
+  });
+
   it("GET is 404 after delete; delete keeps runs, purgeHistory removes them", async () => {
     const kept = await (await putKey("keep")).json();
     await db.insert(workflowExecutions).values({
@@ -422,6 +564,28 @@ describe("workflows by key", () => {
       params
     );
     expect(ok.status).toBe(200);
+  });
+
+  it("concurrent PATCHes with the same If-Match: exactly one wins", async () => {
+    const created = await (await putKey("patch-race")).json();
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        PATCH(
+          new Request("http://x.test/p", {
+            method: "PATCH",
+            headers: {
+              "content-type": "application/json",
+              "If-Match": created.meta.etag,
+            },
+            body: JSON.stringify({ name: `n${i}` }),
+          }),
+          { params: Promise.resolve({ workflowId: created.id }) }
+        )
+      )
+    );
+    const statuses = results.map((r) => r.status);
+    expect(statuses.filter((s) => s === 200)).toHaveLength(1);
+    expect(statuses.filter((s) => s === 412)).toHaveLength(7);
   });
 
   it("GET by id sends an ETag to members only", async () => {

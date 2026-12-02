@@ -1,6 +1,5 @@
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { PATCH as patchWorkflowById } from "@/app/api/workflows/[workflowId]/route";
 import { db } from "@/lib/db";
 import { workflows } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
@@ -37,6 +36,7 @@ import {
   type WorkflowMeta,
   workflowEtagFor,
 } from "@/lib/workflow/representation";
+import { updateWorkflow } from "@/lib/workflow/update-workflow";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
 import {
   findStrictIssues,
@@ -70,9 +70,9 @@ type PutContext = {
   ifNoneMatch: string | null;
 };
 
-const MAX_PATCH_ATTEMPTS = 3;
 const MAX_PUT_ATTEMPTS = 2;
 const RACED = "raced";
+const GONE = "gone";
 
 function notFound(): NextResponse {
   return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
@@ -161,6 +161,23 @@ async function accessFor(
     : null;
 }
 
+// A viewer reads the organization and creates nothing; the proxy only covers sessions.
+async function canCreate(principal: Principal): Promise<boolean> {
+  const access = await getWorkflowAccess(
+    {
+      userId: principal.auth.userId,
+      organizationId: principal.organizationId,
+      isAnonymous: false,
+    },
+    {
+      userId: principal.auth.userId,
+      organizationId: principal.organizationId,
+      authMethod: principal.auth.authMethod,
+    }
+  );
+  return access.canEdit;
+}
+
 async function representation(
   workflow: WorkflowRow,
   options: { skipDisabledLookup?: boolean } = {}
@@ -199,6 +216,11 @@ function parseDefinition(
   const description = optionalString(body.description);
   const projectId = optionalString(body.projectId);
   const tagId = optionalString(body.tagId);
+  if (projectId === "" || tagId === "") {
+    return {
+      response: invalidBody("projectId and tagId must be a non-empty id or null."),
+    };
+  }
   if (
     description === undefined ||
     projectId === undefined ||
@@ -240,6 +262,9 @@ async function createNew(ctx: PutContext): Promise<NextResponse | typeof RACED> 
   const { request, principal, key, definition, stored } = ctx;
   if (ctx.ifMatch !== null) {
     return preconditionFailedResponse(null);
+  }
+  if (!(await canCreate(principal))) {
+    return viewerReadOnlyResponse();
   }
   const { userId } = principal.auth;
   const { organizationId } = principal;
@@ -313,31 +338,11 @@ async function createNew(ctx: PutContext): Promise<NextResponse | typeof RACED> 
   );
 }
 
-function buildPatchRequest(
-  ctx: PutContext,
-  workflowId: string,
-  ifMatch: string
-): Request {
-  const { definition, key } = ctx;
-  const headers = new Headers(ctx.request.headers);
-  headers.delete("content-length");
-  headers.delete("transfer-encoding");
-  headers.set("content-type", "application/json");
-  headers.set("KeeperHub-Strict", "1");
-  headers.set("If-Match", ifMatch);
-  return new Request(new URL(`/api/workflows/${workflowId}`, ctx.request.url), {
-    method: "PATCH",
-    headers,
-    body: JSON.stringify({ ...definition, key }),
-  });
-}
-
-// The by-id PATCH owns the update gates and the atomic If-Match write.
+// The shared update path locks the row, then re-reads it, runs the gates and writes.
 async function replaceExisting(
   ctx: PutContext,
-  existing: WorkflowRow,
-  attemptsLeft: number
-): Promise<NextResponse> {
+  existing: WorkflowRow
+): Promise<NextResponse | typeof GONE> {
   const access = await accessFor(existing, ctx.principal);
   if (!access) {
     return notFound();
@@ -348,36 +353,33 @@ async function replaceExisting(
   if (ctx.ifNoneMatch?.trim() === "*") {
     return preconditionFailedResponse(workflowEtagFor(existing));
   }
-  const failed = checkIfMatch(ctx.ifMatch, existing);
-  if (failed) {
-    return failed;
+  const result = await updateWorkflow({
+    workflowId: existing.id,
+    existing,
+    auth: ctx.principal.auth,
+    request: ctx.request,
+    body: { ...ctx.definition, key: ctx.key },
+    strict: true,
+    ifMatch: ctx.ifMatch,
+    lockFirst: true,
+    isUnchanged: (locked) => isNoOp(ctx, locked),
+  });
+  switch (result.kind) {
+    case "response":
+      return result.response;
+    case "gone":
+      return GONE;
+    case "unchanged":
+      return jsonWithEtag({
+        ...(await representation(result.workflow)),
+        changed: false,
+      });
+    default:
+      return jsonWithEtag({
+        ...(await representation(result.workflow)),
+        changed: true,
+      });
   }
-  if (isNoOp(ctx, existing)) {
-    return jsonWithEtag({ ...(await representation(existing)), changed: false });
-  }
-
-  // Without a specific ETag from the caller the write is last-write-wins; the
-  // row just read is still pinned so a concurrent writer is detected and retried.
-  const callerPinned = ctx.ifMatch !== null && ctx.ifMatch.trim() !== "*";
-  const response = await patchWorkflowById(
-    buildPatchRequest(
-      ctx,
-      existing.id,
-      callerPinned ? (ctx.ifMatch as string) : workflowEtagFor(existing)
-    ),
-    { params: Promise.resolve({ workflowId: existing.id }) }
-  );
-  if (response.status === 412 && !callerPinned && attemptsLeft > 1) {
-    const reloaded = await findLiveByKey(ctx.principal.organizationId, ctx.key);
-    return reloaded
-      ? await replaceExisting(ctx, reloaded, attemptsLeft - 1)
-      : notFound();
-  }
-  if (response.status !== 200) {
-    return response;
-  }
-  const updated = (await response.json()) as { meta: WorkflowMeta };
-  return jsonWithEtag({ ...updated, changed: true });
 }
 
 export async function GET(
@@ -385,13 +387,13 @@ export async function GET(
   context: RouteContext
 ): Promise<NextResponse> {
   try {
-    const keyResult = await readKey(context);
-    if ("response" in keyResult) {
-      return keyResult.response;
-    }
     const authResult = await authenticate(request, false);
     if ("response" in authResult) {
       return authResult.response;
+    }
+    const keyResult = await readKey(context);
+    if ("response" in keyResult) {
+      return keyResult.response;
     }
     const workflow = await findLiveByKey(
       authResult.principal.organizationId,
@@ -418,13 +420,13 @@ export async function PUT(
   context: RouteContext
 ): Promise<NextResponse> {
   try {
-    const keyResult = await readKey(context);
-    if ("response" in keyResult) {
-      return keyResult.response;
-    }
     const authResult = await authenticate(request, true);
     if ("response" in authResult) {
       return authResult.response;
+    }
+    const keyResult = await readKey(context);
+    if ("response" in keyResult) {
+      return keyResult.response;
     }
 
     let body: unknown;
@@ -481,7 +483,11 @@ async function put(ctx: PutContext): Promise<NextResponse> {
   for (let attempt = 1; attempt <= MAX_PUT_ATTEMPTS; attempt++) {
     const existing = await findLiveByKey(ctx.principal.organizationId, ctx.key);
     if (existing) {
-      return await replaceExisting(ctx, existing, MAX_PATCH_ATTEMPTS);
+      const replaced = await replaceExisting(ctx, existing);
+      if (replaced !== GONE) {
+        return replaced;
+      }
+      // Deleted between the read and the lock: the key is gone, so create.
     }
     const created = await createNew(ctx);
     if (created !== RACED) {
@@ -502,13 +508,13 @@ export async function DELETE(
   context: RouteContext
 ): Promise<NextResponse> {
   try {
-    const keyResult = await readKey(context);
-    if ("response" in keyResult) {
-      return keyResult.response;
-    }
     const authResult = await authenticate(request, true);
     if ("response" in authResult) {
       return authResult.response;
+    }
+    const keyResult = await readKey(context);
+    if ("response" in keyResult) {
+      return keyResult.response;
     }
     const { principal } = authResult;
     const workflow = await findLiveByKey(
