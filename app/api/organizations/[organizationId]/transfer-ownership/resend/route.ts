@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { emailFailed, refusal } from "@/lib/org/transfer-errors";
 import { sendRequestNotice } from "@/lib/org/transfer-notices";
-import { openRequest, renewToken } from "@/lib/org/transfer-request";
+import { renewToken } from "@/lib/org/transfer-request";
+import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { getOrgRole } from "@/lib/security/org-role";
 
 /**
@@ -22,13 +24,7 @@ export async function POST(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
     if ((await getOrgRole(session.user.id, organizationId)) !== "owner") {
-      return NextResponse.json(
-        {
-          error: "Only the organization owner can transfer ownership.",
-          code: "not_owner",
-        },
-        { status: 403 }
-      );
+      return refusal("NOT_OWNER");
     }
     const renewed = await renewToken(organizationId);
     if (renewed === null) {
@@ -46,20 +42,28 @@ export async function POST(
         { status: 429 }
       );
     }
-    const pending = await openRequest(organizationId);
-    if (!pending) {
-      return NextResponse.json(
-        { error: "There is no open ownership request.", code: "no_request" },
-        { status: 404 }
-      );
-    }
-    sendRequestNotice({
+    const { token, request: pending } = renewed;
+    const sent = await sendRequestNotice({
       organizationId,
       fromUserId: pending.fromUserId,
       toUserId: pending.toUserId,
-      token: renewed.token,
+      token,
       expiresAt: pending.expiresAt,
-    }).catch(() => undefined);
+    });
+    if (!sent) {
+      return emailFailed();
+    }
+    await recordAuditEvent({
+      actor: {
+        userId: session.user.id,
+        organizationId,
+        authMethod: "session",
+      },
+      action: "org.ownership_transfer_resent",
+      resourceType: "member",
+      resourceId: pending.toMemberId,
+      metadata: buildAuditMetadata(request),
+    });
     return NextResponse.json({ sent: true });
   } catch (error) {
     logSystemError(

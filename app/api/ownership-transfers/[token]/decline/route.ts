@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { closed, openLink } from "@/lib/org/transfer-link";
 import { sendDeclinedNotice } from "@/lib/org/transfer-notices";
-import { declineRequest } from "@/lib/org/transfer-request";
+import { closeRequest } from "@/lib/org/transfer-request";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 /**
@@ -22,7 +22,7 @@ export async function POST(
       return opened.response;
     }
     const { session, request: found } = opened;
-    if (!(await declineRequest(found.id))) {
+    if (!(await closeRequest(found.id))) {
       return closed();
     }
     await recordAuditEvent({

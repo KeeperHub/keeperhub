@@ -73,7 +73,8 @@ function check(rows: Row[], params: Params): Checked {
   if (!caller) {
     return { ok: false, error: "NOT_MEMBER" };
   }
-  if (caller.role !== "owner") {
+  // A deactivated owner can neither send nor still stand behind a request.
+  if (caller.role !== "owner" || caller.deactivatedAt !== null) {
     return { ok: false, error: "NOT_OWNER" };
   }
   if (caller.id === params.newOwnerMemberId) {

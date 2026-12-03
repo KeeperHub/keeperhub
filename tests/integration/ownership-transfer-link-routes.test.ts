@@ -7,7 +7,7 @@ const {
   requestByToken,
   openRequest,
   acceptRequest,
-  declineRequest,
+  closeRequest,
   sendTransferredNotices,
   sendDeclinedNotice,
   recordAuditEvent,
@@ -21,7 +21,7 @@ const {
   requestByToken: vi.fn(),
   openRequest: vi.fn(),
   acceptRequest: vi.fn(),
-  declineRequest: vi.fn(),
+  closeRequest: vi.fn(),
   sendTransferredNotices: vi.fn(),
   sendDeclinedNotice: vi.fn(),
   recordAuditEvent: vi.fn(),
@@ -39,7 +39,7 @@ vi.mock("@/lib/org/transfer-request", () => ({
   requestByToken,
   openRequest,
   acceptRequest,
-  declineRequest,
+  closeRequest,
 }));
 vi.mock("@/lib/org/transfer-notices", () => ({
   sendTransferredNotices,
@@ -139,7 +139,7 @@ beforeEach(() => {
   acceptRequest.mockResolvedValue(ACCEPTED);
   recordAuditEvents.mockResolvedValue(undefined);
   recordAuditEvent.mockResolvedValue(undefined);
-  declineRequest.mockResolvedValue(true);
+  closeRequest.mockResolvedValue(true);
   alertHighRiskAudit.mockImplementation(() => {
     order.push("alert");
   });
@@ -161,7 +161,7 @@ describe.each(ROUTES)("%s link check", (_name, call) => {
   function expectNothingDone(): void {
     expect(authorizeAction).not.toHaveBeenCalled();
     expect(acceptRequest).not.toHaveBeenCalled();
-    expect(declineRequest).not.toHaveBeenCalled();
+    expect(closeRequest).not.toHaveBeenCalled();
     expect(recordAuditEvent).not.toHaveBeenCalled();
     expect(recordAuditEvents).not.toHaveBeenCalled();
   }
@@ -246,8 +246,18 @@ describe("GET /api/ownership-transfers/:token", () => {
       organizationId: ORG,
       organizationName: "Acme Ops",
       fromName: "Alex Rivera",
+      fromEmail: "alex@example.com",
       expiresAt: EXPIRES.toISOString(),
     });
+  });
+
+  it("does not show a wallet login as the requester's email", async () => {
+    requestByToken.mockResolvedValue({
+      ...FOUND,
+      fromEmail: `0x${"ab".repeat(20)}@wallet.keeperhub.com`,
+    });
+
+    expect((await (await view()).json()).fromEmail).toBeNull();
   });
 
   it("names a requester with no name by email", async () => {
@@ -441,7 +451,7 @@ describe("POST /api/ownership-transfers/:token/decline", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ declined: true });
-    expect(declineRequest).toHaveBeenCalledWith("req_1");
+    expect(closeRequest).toHaveBeenCalledWith("req_1");
     expect(recordAuditEvent).toHaveBeenCalledWith({
       actor: { userId: ADMIN_ID, organizationId: ORG, authMethod: "session" },
       action: "org.ownership_transfer_declined",
@@ -459,7 +469,7 @@ describe("POST /api/ownership-transfers/:token/decline", () => {
   });
 
   it("answers 404 request_closed when it was already gone", async () => {
-    declineRequest.mockResolvedValue(false);
+    closeRequest.mockResolvedValue(false);
 
     const response = await decline();
 
@@ -471,7 +481,7 @@ describe("POST /api/ownership-transfers/:token/decline", () => {
   });
 
   it("answers 500 when closing throws", async () => {
-    declineRequest.mockRejectedValue(new Error("db down"));
+    closeRequest.mockRejectedValue(new Error("db down"));
 
     expect((await decline()).status).toBe(500);
     expect(logSystemError).toHaveBeenCalled();

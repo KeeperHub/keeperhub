@@ -17,7 +17,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
 import { useVisualViewportVars } from "@/hooks/use-visual-viewport-vars";
-import { postTransferOwnership } from "@/lib/api-client";
+import {
+  type PendingOwnershipTransfer,
+  postTransferOwnership,
+} from "@/lib/api-client";
 import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { useSession } from "@/lib/auth-client";
 import { personLabel } from "@/lib/org/person-label";
@@ -28,6 +31,7 @@ const UNCONFIRMED =
 
 // The people changed, so trying again cannot help.
 const FINAL_CODES = new Set([
+  "target_unreachable",
   "not_member",
   "target_is_self",
   "target_not_found",
@@ -56,6 +60,7 @@ export function TransferOwnershipDialog({
   organizationName,
   onOpenChange,
   onRequested,
+  openRequest,
 }: {
   /** The admin who would become the owner; null keeps the dialog closed. */
   member: OrgMember | null;
@@ -64,6 +69,8 @@ export function TransferOwnershipDialog({
   onOpenChange: (next: boolean) => void;
   /** After the request is sent, or after any answer that may mean it was. */
   onRequested: (member: OrgMember, sent: boolean) => Promise<void>;
+  /** The open request this one would replace, if any. */
+  openRequest?: PendingOwnershipTransfer | null;
 }): React.ReactElement {
   const { data: session } = useSession();
   const user = session?.user as
@@ -95,6 +102,12 @@ export function TransferOwnershipDialog({
   });
 
   const who = member ? personLabel(member.user, "This admin") : "This admin";
+  // The address the link goes to, so a wrong pick shows before sending.
+  const address =
+    member?.user.email && !isWalletEmail(member.user.email)
+      ? member.user.email
+      : null;
+  const replaces = member ? openRequest : null;
   const matches = sameName(typed, organizationName);
   const locked = flow.error?.final === true;
   const { busy } = flow;
@@ -117,10 +130,11 @@ export function TransferOwnershipDialog({
         <AlertDialogHeader>
           {/* Clear of the close button: a long name runs the title under it. */}
           <AlertDialogTitle className="px-6 sm:pl-0">
-            Make {who} the Owner?
+            Ask {who} to become the Owner?
           </AlertDialogTitle>
           <AlertDialogDescription>
-            We email {who} to accept. Nothing changes until they do.
+            We email {address ? `${who} at ${address}` : who} to accept. Nothing
+            changes until they do.
           </AlertDialogDescription>
         </AlertDialogHeader>
 
@@ -145,11 +159,19 @@ export function TransferOwnershipDialog({
 
         {flow.phase === "intro" && (
           <>
+            {replaces && (
+              <Notice tone="warning">
+                {replaces.memberId === member?.id
+                  ? "You already asked them. Sending again replaces that request and its link. To email the same request again, use Resend email instead."
+                  : `This replaces your request to ${replaces.name}. Their link stops working.`}
+              </Notice>
+            )}
             <ul className="flex list-disc flex-col gap-1.5 pl-[18px] text-sm">
               <li>
                 When {who} accepts, you become an{" "}
                 <strong className="font-semibold">Admin</strong>. You keep
-                workflows, members and the settings admins manage.
+                workflows, members and the settings admins manage. Only {who}{" "}
+                can make you the Owner again.
               </li>
               <li>
                 {who} becomes the{" "}
@@ -171,8 +193,8 @@ export function TransferOwnershipDialog({
 
             <Notice tone="info">
               The organization wallet stays linked to the email it was created
-              with. Transferring ownership doesn&apos;t change it; you can check
-              that email under{" "}
+              with. Transferring ownership doesn&apos;t change it, and a key
+              exported before keeps working. You can check that email under{" "}
               <Link
                 className="underline underline-offset-2"
                 href={`/settings/${encodeURIComponent(organizationId)}/wallets`}

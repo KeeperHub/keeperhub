@@ -1,9 +1,9 @@
 import "server-only";
 
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { db } from "@/lib/db";
-import { organization, users } from "@/lib/db/schema";
+import { member, organization, users } from "@/lib/db/schema";
 import {
   sendOwnershipDeclinedEmail,
   sendOwnershipHandedOverEmail,
@@ -15,8 +15,9 @@ import { deliverableAddress } from "@/lib/notifications/deliverable-address";
 import { personLabel } from "@/lib/org/person-label";
 import { appUrl } from "@/lib/site/identity";
 
-// Emails are best effort: the change they describe has already happened, so
-// a failure is logged only.
+// The request email carries the only copy of the link, so its sender is told
+// whether it went out. The other emails describe what already happened: a
+// failure is logged only.
 
 async function load(organizationId: string, userIds: string[]) {
   const [people, [org]] = await Promise.all([
@@ -40,10 +41,31 @@ async function load(organizationId: string, userIds: string[]) {
   return { org, find };
 }
 
+/** Where the admin can be emailed, or null when nowhere. */
+export async function memberAddress(
+  organizationId: string,
+  memberId: string
+): Promise<string | null> {
+  const [row] = await db
+    .select({
+      email: users.email,
+      emailVerified: users.emailVerified,
+      stepUpEmail: users.stepUpEmail,
+      name: users.name,
+    })
+    .from(member)
+    .innerJoin(users, eq(users.id, member.userId))
+    .where(
+      and(eq(member.id, memberId), eq(member.organizationId, organizationId))
+    )
+    .limit(1);
+  return row ? deliverableAddress(row) : null;
+}
+
 const settingsUrl = (organizationId: string): string =>
   `${appUrl()}/settings/${encodeURIComponent(organizationId)}/organization`;
 
-export const acceptUrl = (token: string): string =>
+const acceptUrl = (token: string): string =>
   `${appUrl()}/ownership-transfer/${encodeURIComponent(token)}`;
 
 function logFailure(error: unknown, organizationId: string, what: string) {
@@ -55,14 +77,14 @@ function logFailure(error: unknown, organizationId: string, what: string) {
   );
 }
 
-/** Ask the admin to accept; the link carries the only copy of the token. */
+/** Ask the admin to accept; true when the email went out. */
 export async function sendRequestNotice(params: {
   organizationId: string;
   fromUserId: string;
   toUserId: string;
   token: string;
   expiresAt: Date;
-}): Promise<void> {
+}): Promise<boolean> {
   try {
     const { org, find } = await load(params.organizationId, [
       params.fromUserId,
@@ -72,9 +94,9 @@ export async function sendRequestNotice(params: {
     const to = find(params.toUserId);
     const address = to && deliverableAddress(to);
     if (!(org && from && to && address)) {
-      return;
+      return false;
     }
-    await sendOwnershipRequestEmail({
+    return await sendOwnershipRequestEmail({
       email: address,
       organizationName: org.name,
       requesterName: personLabel(from),
@@ -84,6 +106,7 @@ export async function sendRequestNotice(params: {
     });
   } catch (error) {
     logFailure(error, params.organizationId, "Request");
+    return false;
   }
 }
 

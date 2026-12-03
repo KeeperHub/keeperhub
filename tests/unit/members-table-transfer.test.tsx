@@ -147,7 +147,17 @@ let root: Root;
 const onRoleChange = vi.fn();
 const onRequested = vi.fn(async () => undefined);
 
-function render(asOwner: boolean, pendingMemberId: string | null = null): void {
+// An open request to one member, as the Users page passes it.
+const pendingFor = (memberId: string, name: string) => ({
+  memberId,
+  name,
+  expiresAt: "2026-12-10T12:00:00.000Z",
+});
+
+function render(
+  asOwner: boolean,
+  pending: ReturnType<typeof pendingFor> | null = null
+): void {
   act(() =>
     root.render(
       <MembersTable
@@ -164,7 +174,7 @@ function render(asOwner: boolean, pendingMemberId: string | null = null): void {
                 organizationId: "org_1",
                 organizationName: ORG_NAME,
                 onRequested,
-                pendingMemberId,
+                pending,
               }
             : undefined
         }
@@ -285,7 +295,7 @@ describe("MembersTable ownership transfer", () => {
     openTransfer();
 
     expect(onRoleChange).not.toHaveBeenCalled();
-    expect(dialog()?.textContent).toContain("Make Sam Lee the Owner?");
+    expect(dialog()?.textContent).toContain("Ask Sam Lee to become the Owner?");
     const wallets = dialog()?.querySelector(
       'a[href="/settings/org_1/wallets"]'
     );
@@ -301,16 +311,36 @@ describe("MembersTable ownership transfer", () => {
     const text = dialog()?.textContent ?? "";
 
     expect(text).toContain(
-      "We email Sam Lee to accept. Nothing changes until they do."
+      "We email Sam Lee at m_admin@example.com to accept. Nothing changes until they do."
     );
     expect(text).toContain(
       "Sam Lee has 7 days to accept. Until then you can resend the email or cancel the transfer."
     );
     expect(text).toContain("When Sam Lee accepts, you become an Admin.");
+    expect(text).toContain("Only Sam Lee can make you the Owner again.");
+    expect(text).not.toContain("replaces");
+  });
+
+  it("warns that a new request replaces the open one to someone else", () => {
+    render(true, pendingFor("m_other", "Lee Chan"));
+    openTransfer();
+
+    expect(dialog()?.textContent).toContain(
+      "This replaces your request to Lee Chan. Their link stops working."
+    );
+  });
+
+  it("points to Resend when the same admin was already asked", () => {
+    render(true, pendingFor(ADMIN.id, "Sam Lee"));
+    openTransfer();
+
+    expect(dialog()?.textContent).toContain(
+      "You already asked them. Sending again replaces that request and its link."
+    );
   });
 
   it("marks only the asked admin's row as an owner transfer pending", () => {
-    render(true, ADMIN.id);
+    render(true, pendingFor(ADMIN.id, "Sam Lee"));
 
     expect(rowOf("Sam Lee").textContent).toContain("Owner transfer pending");
     expect(rowOf("Kim Park").textContent).not.toContain(
@@ -712,21 +742,21 @@ describe("MembersTable ownership transfer", () => {
     expect(buttonNamed("Continue").disabled).toBe(true);
   });
 
-  it("locks the dialog when the server says nothing can change", async () => {
+  it.each([
+    [404, "target_not_found", "no longer in this organization"],
+    [409, "target_unreachable", "We cannot email that Admin"],
+  ])("locks the dialog on %s %s", async (status, code, message) => {
     render(true);
     openTransfer();
     type(ORG_NAME);
     postTransferOwnership.mockResolvedValue(
-      answer(404, {
-        code: "target_not_found",
-        error: "That member is no longer in this organization.",
-      })
+      answer(status, { code, error: `${message}.` })
     );
 
     await click("Continue");
 
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toContain(
-      "no longer in this organization"
+      message
     );
     expect(confirmField().disabled).toBe(true);
     expect(buttonNamed("Continue").disabled).toBe(true);

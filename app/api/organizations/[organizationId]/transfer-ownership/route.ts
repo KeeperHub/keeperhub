@@ -5,87 +5,22 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import { personLabel } from "@/lib/org/person-label";
-import { sendRequestNotice } from "@/lib/org/transfer-notices";
 import {
-  precheckTransfer,
-  type TransferOwnershipError,
-} from "@/lib/org/transfer-ownership";
+  asString,
+  emailFailed,
+  readFields,
+  refusal,
+} from "@/lib/org/transfer-errors";
+import { memberAddress, sendRequestNotice } from "@/lib/org/transfer-notices";
+import { precheckTransfer } from "@/lib/org/transfer-ownership";
 import {
   cancelRequest,
+  closeRequest,
   openRequest,
   saveRequest,
 } from "@/lib/org/transfer-request";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { getOrgRole } from "@/lib/security/org-role";
-
-// Every refusal leaves the roles as they were.
-const ERRORS: Record<
-  TransferOwnershipError,
-  { message: string; status: number; code: string }
-> = {
-  NOT_MEMBER: {
-    message: "You are not a member of this organization.",
-    status: 403,
-    code: "not_member",
-  },
-  NOT_OWNER: {
-    message: "Only the organization owner can transfer ownership.",
-    status: 403,
-    code: "not_owner",
-  },
-  TARGET_IS_SELF: {
-    message: "You are already the Owner of this organization.",
-    status: 400,
-    code: "target_is_self",
-  },
-  TARGET_NOT_FOUND: {
-    message:
-      "That member is no longer in this organization, so nothing changed. You are still the Owner.",
-    status: 404,
-    code: "target_not_found",
-  },
-  TARGET_NOT_ADMIN: {
-    message:
-      "That member is no longer an Admin, so nothing changed. Only an Admin can become the Owner.",
-    status: 409,
-    code: "target_not_admin",
-  },
-  TARGET_DEACTIVATED: {
-    message:
-      "That member's account is deactivated, so nothing changed. A deactivated account cannot own the organization.",
-    status: 409,
-    code: "target_deactivated",
-  },
-};
-
-function refusal(error: TransferOwnershipError): NextResponse {
-  const { message, status, code } = ERRORS[error];
-  return NextResponse.json({ error: message, code }, { status });
-}
-
-type TransferBody = {
-  newOwnerMemberId: string;
-  code?: string;
-  emailOtp?: string;
-  signature?: string;
-};
-
-const asString = (value: unknown): string | undefined =>
-  typeof value === "string" ? value : undefined;
-
-async function readBody(request: Request): Promise<TransferBody> {
-  const body: unknown = await request.json().catch(() => null);
-  const fields =
-    typeof body === "object" && body !== null
-      ? (body as Record<string, unknown>)
-      : {};
-  return {
-    newOwnerMemberId: asString(fields.newOwnerMemberId)?.trim() ?? "",
-    code: asString(fields.code),
-    emailOtp: asString(fields.emailOtp),
-    signature: asString(fields.signature),
-  };
-}
 
 type Context = { params: Promise<{ organizationId: string }> };
 
@@ -111,8 +46,8 @@ export async function POST(
       return UNAUTHORIZED();
     }
 
-    const body = await readBody(request);
-    const { newOwnerMemberId } = body;
+    const { fields, factors } = await readFields(request);
+    const newOwnerMemberId = asString(fields.newOwnerMemberId)?.trim() ?? "";
     if (newOwnerMemberId === "") {
       return NextResponse.json(
         { error: "newOwnerMemberId is required." },
@@ -125,10 +60,14 @@ export async function POST(
       ownerUserId: session.user.id,
       newOwnerMemberId,
     };
-    // Refused before any code is emailed; checked again just before saving.
+    // Refused before any code is emailed; checked again once saved.
     const early = await precheckTransfer(db, params);
     if (early) {
       return refusal(early);
+    }
+    // The link goes only by email, so an admin we cannot email cannot accept.
+    if (!(await memberAddress(organizationId, newOwnerMemberId))) {
+      return refusal("TARGET_UNREACHABLE");
     }
 
     // Owner, plus the second factors every sensitive action asks for. A first
@@ -138,29 +77,38 @@ export async function POST(
       action: STEP_UP_ACTIONS.orgOwnershipTransfer,
       roleFloor: "owner",
       organizationId,
-      body,
+      body: factors,
       headers: request.headers,
     });
     if (!authorized.ok) {
       return authorized.response;
     }
 
-    const late = await precheckTransfer(db, params);
-    if (late) {
-      return refusal(late);
-    }
     const userId = session.user.id;
-    const { token, expiresAt } = await saveRequest({
+    const saved = await saveRequest({
       organizationId,
       fromUserId: userId,
       toMemberId: newOwnerMemberId,
     });
-    // Checked once more with the request saved; a change in between drops it.
+    const { token, expiresAt } = saved;
+    // Checked again with the request saved: a change meanwhile drops it. Also
+    // refused when another request replaced this one.
     const pending = await openRequest(organizationId);
-    if (!pending) {
+    if (pending?.id !== saved.id) {
       return refusal(
         (await precheckTransfer(db, params)) ?? "TARGET_NOT_ADMIN"
       );
+    }
+    const sent = await sendRequestNotice({
+      organizationId,
+      fromUserId: userId,
+      toUserId: pending.toUserId,
+      token,
+      expiresAt,
+    });
+    if (!sent) {
+      await closeRequest(saved.id);
+      return emailFailed();
     }
     await recordAuditEvent({
       actor: { userId, organizationId, authMethod: "session" },
@@ -173,15 +121,6 @@ export async function POST(
       },
       metadata: buildAuditMetadata(request),
     });
-    // Not awaited: a slow mail provider must not hold the answer.
-    sendRequestNotice({
-      organizationId,
-      fromUserId: userId,
-      toUserId: pending.toUserId,
-      token,
-      expiresAt,
-    }).catch(() => undefined);
-
     return NextResponse.json({
       status: "pending",
       newOwnerMemberId,

@@ -759,7 +759,7 @@ export function sendOwnershipHandedOverEmail(
     subject: `You are now an Admin of ${org} on KeeperHub`,
     title: `You are now an Admin of ${org}`,
     paragraphs: [
-      `${to} accepted your request and is now the Owner of ${org}. You are now an Admin: you keep workflows and members, but withdrawing funds, exporting the wallet key, held payments, billing and plans, exporting the audit trail, and deleting the organization are now up to ${to}.`,
+      `${to} accepted your request and is now the Owner of ${org}. You are now an Admin: you keep workflows and members, but withdrawing funds, exporting the wallet key, held payments, billing and plans, exporting the audit trail, and deleting the organization are now up to ${to}. Only ${to} can make you the Owner again.`,
       `Failure alerts now go to ${to} unless people are picked under Settings > Organization > Alerts > Who gets alerts. ${BILLING_STAYS}`,
     ],
     footer: data.walletAccount

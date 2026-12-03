@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
+import { readFields } from "@/lib/org/transfer-errors";
 import { closed, openLink } from "@/lib/org/transfer-link";
 import { sendTransferredNotices } from "@/lib/org/transfer-notices";
 import { acceptRequest } from "@/lib/org/transfer-request";
@@ -12,9 +13,6 @@ import {
   newCorrelationId,
   recordAuditEvents,
 } from "@/lib/security/audit-log";
-
-const asString = (value: unknown): string | undefined =>
-  typeof value === "string" ? value : undefined;
 
 /**
  * POST /api/ownership-transfers/:token/accept
@@ -36,21 +34,13 @@ export async function POST(
     const { session, request: found } = opened;
     const { organizationId } = found;
 
-    const raw: unknown = await request.json().catch(() => null);
-    const fields =
-      typeof raw === "object" && raw !== null
-        ? (raw as Record<string, unknown>)
-        : {};
+    const { factors } = await readFields(request);
     const authorized = await authorizeAction({
       session,
       action: STEP_UP_ACTIONS.orgOwnershipAccept,
       roleFloor: "admin",
       organizationId,
-      body: {
-        code: asString(fields.code),
-        emailOtp: asString(fields.emailOtp),
-        signature: asString(fields.signature),
-      },
+      body: factors,
       headers: request.headers,
     });
     if (!authorized.ok) {

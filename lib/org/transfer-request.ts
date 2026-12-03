@@ -16,12 +16,13 @@ import {
   type TransferOwnershipResult,
   transferOwnership,
 } from "@/lib/org/transfer-ownership";
+import { DAY_MS, MINUTE_MS } from "@/lib/utils/duration";
 import { generateId } from "@/lib/utils/id";
 
 /** How long the admin has to accept. */
-export const REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const REQUEST_TTL_MS = 7 * DAY_MS;
 /** Shortest gap between two emails for the same request. */
-export const RESEND_GAP_MS = 60 * 1000;
+export const RESEND_GAP_MS = MINUTE_MS;
 
 const hashToken = (token: string): string =>
   createHash("sha256").update(token).digest("hex");
@@ -29,6 +30,7 @@ const hashToken = (token: string): string =>
 const newToken = (): string => randomBytes(32).toString("base64url");
 
 export type PendingTransfer = {
+  id: string;
   toMemberId: string;
   toUserId: string;
   toName: string | null;
@@ -78,6 +80,7 @@ export async function openRequest(
     return null;
   }
   return {
+    id: row.id,
     toMemberId: row.toMemberId,
     toUserId: row.toUserId,
     toName: row.toName,
@@ -92,7 +95,7 @@ export async function saveRequest(params: {
   organizationId: string;
   fromUserId: string;
   toMemberId: string;
-}): Promise<{ token: string; expiresAt: Date }> {
+}): Promise<{ id: string; token: string; expiresAt: Date }> {
   const token = newToken();
   const now = new Date();
   const expiresAt = new Date(now.getTime() + REQUEST_TTL_MS);
@@ -113,7 +116,7 @@ export async function saveRequest(params: {
       target: ownershipTransferRequest.organizationId,
       set: values,
     });
-  return { token, expiresAt };
+  return { id: values.id, token, expiresAt };
 }
 
 /**
@@ -122,19 +125,21 @@ export async function saveRequest(params: {
  */
 export async function renewToken(
   organizationId: string
-): Promise<{ token: string } | "too_soon" | null> {
+): Promise<{ token: string; request: PendingTransfer } | "too_soon" | null> {
   // No new link for a request that can no longer go through.
-  if (!(await openRequest(organizationId))) {
+  const open = await openRequest(organizationId);
+  if (!open) {
     return null;
   }
   const token = newToken();
   const now = new Date();
+  // By id: a request that replaced this one meanwhile is left alone.
   const renewed = await db
     .update(ownershipTransferRequest)
     .set({ tokenHash: hashToken(token), sentAt: now })
     .where(
       and(
-        eq(ownershipTransferRequest.organizationId, organizationId),
+        eq(ownershipTransferRequest.id, open.id),
         gt(ownershipTransferRequest.expiresAt, now),
         lte(
           ownershipTransferRequest.sentAt,
@@ -144,7 +149,7 @@ export async function renewToken(
     )
     .returning({ id: ownershipTransferRequest.id });
   if (renewed.length > 0) {
-    return { token };
+    return { token, request: open };
   }
   return (await openRequest(organizationId)) ? "too_soon" : null;
 }
@@ -250,8 +255,8 @@ export async function acceptRequest(
   return result;
 }
 
-/** Closes a request its admin turned down; true when it was still open. */
-export async function declineRequest(requestId: string): Promise<boolean> {
+/** Closes one request (declined, or its email failed); true when it was open. */
+export async function closeRequest(requestId: string): Promise<boolean> {
   const removed = await db
     .delete(ownershipTransferRequest)
     .where(eq(ownershipTransferRequest.id, requestId))

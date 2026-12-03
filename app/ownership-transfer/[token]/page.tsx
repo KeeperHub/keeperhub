@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { Children, useCallback, useEffect, useRef, useState } from "react";
 import { useAuthPrompt } from "@/components/auth/provider";
+import { KeeperHubLogo } from "@/components/icons/keeperhub-logo";
 import { StepUpPhases, useStepUpFlow } from "@/components/org/step-up-flow";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
@@ -22,6 +23,7 @@ type Request = {
   organizationId: string;
   organizationName: string;
   fromName: string;
+  fromEmail?: string | null;
   expiresAt: string;
 };
 
@@ -43,14 +45,32 @@ const CARD =
 function Shell({ children }: { children: React.ReactNode }) {
   return (
     <main className="flex min-h-dvh items-center justify-center p-4">
-      <section className={CARD}>{children}</section>
+      <section className={CARD}>
+        <KeeperHubLogo className="size-8" />
+        {children}
+      </section>
     </main>
   );
 }
 
+// A new title takes focus, so a screen reader hears the new view. Keyed on
+// the text: the views share one heading element.
 function Title({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  const text = Children.toArray(children).join("");
+  useEffect(() => {
+    if (text) {
+      ref.current?.focus();
+    }
+  }, [text]);
   return (
-    <h1 className="font-bold text-xl leading-tight sm:text-2xl">{children}</h1>
+    <h1
+      className="font-bold text-xl leading-tight outline-none sm:text-2xl"
+      ref={ref}
+      tabIndex={-1}
+    >
+      {children}
+    </h1>
   );
 }
 
@@ -68,6 +88,7 @@ export default function OwnershipTransferPage(): React.ReactElement {
   const { openAuthPrompt } = useAuthPrompt();
   const [view, setView] = useState<View>({ kind: "loading" });
   const [declining, setDeclining] = useState(false);
+  const [confirmDecline, setConfirmDecline] = useState(false);
   const [declineError, setDeclineError] = useState<string>();
   // An earlier accept whose answer was lost may have gone through.
   const [maybeDone, setMaybeDone] = useState(false);
@@ -125,6 +146,7 @@ export default function OwnershipTransferPage(): React.ReactElement {
       return;
     }
     setDeclining(true);
+    setConfirmDecline(false);
     setDeclineError(undefined);
     const response = await declineOwnershipLink(token).catch(() => null);
     setDeclining(false);
@@ -196,10 +218,12 @@ export default function OwnershipTransferPage(): React.ReactElement {
   if (view.kind === "closed") {
     return (
       <Shell>
-        <Title>This request is no longer open</Title>
+        <Title>This link no longer works</Title>
         <Lead>
-          It was cancelled, it expired, or the people involved changed roles.
-          Nothing changed. Ask the Owner to send a new one.
+          You may have accepted it already, the Owner may have sent you a newer
+          link or cancelled the request, it may have expired, or someone&apos;s
+          role changed. Check your role under Settings, Users, or ask the Owner
+          to send a new request.
         </Lead>
         <Button asChild className="w-full sm:w-auto" variant="outline">
           <Link href="/">Go to KeeperHub</Link>
@@ -266,9 +290,16 @@ export default function OwnershipTransferPage(): React.ReactElement {
     <Shell>
       <Title>Become the Owner of {organizationName}?</Title>
       <Lead>
-        {fromName} asked you to take over {organizationName}. When you accept,{" "}
-        {fromName} becomes an Admin.
+        {fromName}
+        {view.request.fromEmail ? ` (${view.request.fromEmail})` : ""} asked you
+        to take over {organizationName}. When you accept, {fromName} becomes an
+        Admin.
       </Lead>
+      {user?.email && !isWallet && (
+        <p className="text-muted-foreground text-xs">
+          Signed in as {user.email}
+        </p>
+      )}
 
       {(flow.error || declineError) && (
         <Notice role="alert" tone="danger">
@@ -322,7 +353,8 @@ export default function OwnershipTransferPage(): React.ReactElement {
           </ul>
           <Notice tone="info">
             The organization wallet stays linked to the email it was created
-            with. You can check that email under Wallets after you accept.
+            with, and a key exported before keeps working. You can check the
+            wallet under Wallets after you accept.
           </Notice>
           {needsTwoFactor && (
             <Notice tone="warning">
@@ -341,23 +373,48 @@ export default function OwnershipTransferPage(): React.ReactElement {
           <p className="text-muted-foreground text-xs">
             This request expires on {requestDay(expiresAt)}.
           </p>
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button
-              disabled={busy || flow.error?.final === true}
-              onClick={() => {
-                decline().catch(() => undefined);
-              }}
-              variant="outline"
-            >
-              Decline
-            </Button>
-            <Button
-              disabled={busy || needsTwoFactor || flow.error?.final === true}
-              onClick={flow.begin}
-            >
-              {busy ? "Working..." : "Accept"}
-            </Button>
-          </div>
+          {confirmDecline ? (
+            <div className="space-y-3 rounded-md border p-3">
+              <p className="text-sm">
+                Decline this request? We tell {fromName}; they would have to
+                send a new one.
+              </p>
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <Button
+                  disabled={busy}
+                  onClick={() => setConfirmDecline(false)}
+                  variant="outline"
+                >
+                  Keep the request
+                </Button>
+                <Button
+                  disabled={busy}
+                  onClick={() => {
+                    decline().catch(() => undefined);
+                  }}
+                  variant="destructive"
+                >
+                  {declining ? "Working..." : "Decline request"}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button
+                disabled={busy || flow.error?.final === true}
+                onClick={() => setConfirmDecline(true)}
+                variant="outline"
+              >
+                Decline
+              </Button>
+              <Button
+                disabled={busy || needsTwoFactor || flow.error?.final === true}
+                onClick={flow.begin}
+              >
+                {busy ? "Working..." : "Accept"}
+              </Button>
+            </div>
+          )}
         </>
       )}
     </Shell>

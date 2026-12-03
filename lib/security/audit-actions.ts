@@ -152,6 +152,10 @@ const ACTION_MAP: Record<string, AuditActionDescription> = {
     phrase: "asked an admin to become the owner",
     kind: "change",
   },
+  "org.ownership_transfer_resent": {
+    phrase: "resent an ownership request",
+    kind: "change",
+  },
   "org.ownership_transfer_cancelled": {
     phrase: "cancelled an ownership transfer",
     kind: "change",

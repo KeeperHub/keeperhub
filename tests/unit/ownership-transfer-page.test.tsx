@@ -278,14 +278,16 @@ describe("ownership transfer page views", () => {
     expect(buttonNamed("Accept").disabled).toBe(false);
   });
 
-  it("says a closed request is no longer open", async () => {
+  it("says a closed link no longer works, without claiming nothing changed", async () => {
     getOwnershipLink.mockResolvedValue(
       answer(404, { code: "request_closed", error: "Closed" })
     );
 
     await render();
 
-    expect(heading()).toBe("This request is no longer open");
+    expect(heading()).toBe("This link no longer works");
+    expect(text()).toContain("You may have accepted it already");
+    expect(text()).not.toContain("Nothing changed");
     expect(container.querySelector('a[href="/"]')?.textContent).toBe(
       "Go to KeeperHub"
     );
@@ -333,6 +335,10 @@ describe("ownership transfer page views", () => {
     declineOwnershipLink.mockResolvedValue(answer(200, { declined: true }));
 
     await click("Decline");
+    // One tap only asks; nothing is sent yet.
+    expect(declineOwnershipLink).not.toHaveBeenCalled();
+    expect(text()).toContain("Decline this request? We tell Alex Rivera");
+    await click("Decline request");
 
     expect(declineOwnershipLink).toHaveBeenCalledWith("tok_1");
     expect(heading()).toBe("You declined");
@@ -346,8 +352,46 @@ describe("ownership transfer page views", () => {
     );
 
     await click("Decline");
+    await click("Decline request");
 
-    expect(heading()).toBe("This request is no longer open");
+    expect(heading()).toBe("This link no longer works");
+  });
+
+  it("keeps the request when Decline is not confirmed", async () => {
+    await openRequest();
+
+    await click("Decline");
+    await click("Keep the request");
+
+    expect(declineOwnershipLink).not.toHaveBeenCalled();
+    expect(hasButton("Accept")).toBe(true);
+  });
+
+  it("shows the logo, who asked with their email, and who is signed in", async () => {
+    getOwnershipLink.mockResolvedValue(
+      answer(200, { ...REQUEST, fromEmail: "alex@example.com" })
+    );
+    await render();
+
+    expect(
+      container.querySelector('svg[aria-label="KeeperHub Logo"]')
+    ).not.toBeNull();
+    expect(text()).toContain("Alex Rivera (alex@example.com) asked you");
+    expect(text()).toContain("Signed in as sam@example.com");
+  });
+
+  it("moves focus to the title when the view changes", async () => {
+    await openRequest();
+    expect(document.activeElement).toBe(container.querySelector("h1"));
+    declineOwnershipLink.mockResolvedValue(answer(200, { declined: true }));
+
+    await click("Decline");
+    // A real click leaves focus on the button, which then goes away.
+    buttonNamed("Decline request").focus();
+    await click("Decline request");
+
+    expect(heading()).toBe("You declined");
+    expect(document.activeElement).toBe(container.querySelector("h1"));
   });
 
   it("keeps the request open when Decline fails", async () => {
@@ -355,6 +399,7 @@ describe("ownership transfer page views", () => {
     declineOwnershipLink.mockRejectedValue(new TypeError("offline"));
 
     await click("Decline");
+    await click("Decline request");
 
     expect(alertText()).toBe("We could not decline the request. Try again.");
     expect(buttonNamed("Decline").disabled).toBe(false);

@@ -96,7 +96,17 @@ export function usePendingTransfer(
       if (response.ok) {
         // Shown at once, even if the re-read below fails.
         onOk?.();
-        toast.success(done);
+        const data = (await response.json().catch(() => ({}))) as {
+          cancelled?: boolean;
+        };
+        if (data.cancelled === false) {
+          // Accepted, declined or expired just before.
+          toast.info(
+            "There was no open request to cancel. Check the roles below."
+          );
+        } else {
+          toast.success(done);
+        }
       } else {
         toast.error(await messageOf(response, failed));
       }

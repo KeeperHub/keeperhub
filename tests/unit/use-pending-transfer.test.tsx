@@ -9,16 +9,18 @@ const {
   cancelOwnershipTransfer,
   toastSuccess,
   toastError,
+  toastInfo,
 } = vi.hoisted(() => ({
   getOwnershipTransfer: vi.fn(),
   resendOwnershipTransfer: vi.fn(),
   cancelOwnershipTransfer: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
+  toastInfo: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({
-  toast: { success: toastSuccess, error: toastError },
+  toast: { success: toastSuccess, error: toastError, info: toastInfo },
 }));
 vi.mock("@/lib/api-client", () => ({
   getOwnershipTransfer,
@@ -222,6 +224,23 @@ describe("usePendingTransfer", () => {
     expect(state.pending).toBeNull();
   });
 
+  it("says when there was nothing left to cancel", async () => {
+    pendingIs(PENDING);
+    await mount();
+    cancelOwnershipTransfer.mockResolvedValue(
+      answer(200, { cancelled: false })
+    );
+    pendingIs(null);
+
+    await act(() => state.cancel());
+
+    expect(toastInfo).toHaveBeenCalledWith(
+      "There was no open request to cancel. Check the roles below."
+    );
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(state.pending).toBeNull();
+  });
+
   it("clears a cancelled request even when the re-read fails", async () => {
     pendingIs(PENDING);
     await mount();
@@ -372,6 +391,13 @@ describe("PendingTransferNotice", () => {
     expect(container.querySelector('[role="status"]')?.textContent).toContain(
       "Waiting for Sam Lee to accept ownership. Nothing changes until they do. The request expires on 10 Dec 2026."
     );
+  });
+
+  it("names the UTC day, the one the email names, at any hour", async () => {
+    const { requestDay } = await import("@/lib/org/request-day");
+
+    expect(requestDay("2026-12-10T02:00:00.000Z")).toBe("10 Dec 2026");
+    expect(requestDay("2026-12-10T23:30:00.000Z")).toBe("10 Dec 2026");
   });
 
   it("resends or cancels on the buttons", () => {

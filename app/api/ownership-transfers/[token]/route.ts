@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { personLabel } from "@/lib/org/person-label";
 import { openLink } from "@/lib/org/transfer-link";
@@ -24,6 +25,8 @@ export async function GET(
       organizationId: found.organizationId,
       organizationName: found.organizationName,
       fromName: personLabel({ name: found.fromName, email: found.fromEmail }),
+      // Shown beside the name, which anyone can set; wallet logins are not mail.
+      fromEmail: isWalletEmail(found.fromEmail) ? null : found.fromEmail,
       expiresAt: found.expiresAt.toISOString(),
     });
   } catch (error) {

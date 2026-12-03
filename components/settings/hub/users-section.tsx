@@ -101,7 +101,11 @@ export function UsersSection(): React.ReactElement {
           <div className="px-2 pb-2">
             <PendingTransferNotice
               onCancel={() => {
-                transfer.cancel().catch(() => undefined);
+                // The admin may have just accepted: the roles change too.
+                transfer
+                  .cancel()
+                  .then(() => members.refetch())
+                  .catch(() => undefined);
               }}
               onResend={() => {
                 transfer.resend().catch(() => undefined);
@@ -128,7 +132,7 @@ export function UsersSection(): React.ReactElement {
                 ? {
                     organizationId,
                     organizationName,
-                    pendingMemberId: transfer.pending?.memberId ?? null,
+                    pending: transfer.pending,
                     onRequested: async (member, sent) => {
                       await transfer.afterRequest(member, sent);
                       if (!sent) {

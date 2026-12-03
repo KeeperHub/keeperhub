@@ -11,6 +11,8 @@ const {
   cancelRequest,
   renewToken,
   sendRequestNotice,
+  memberAddress,
+  closeRequest,
   recordAuditEvent,
   getOrgRole,
   logSystemError,
@@ -24,6 +26,8 @@ const {
   cancelRequest: vi.fn(),
   renewToken: vi.fn(),
   sendRequestNotice: vi.fn(),
+  memberAddress: vi.fn(),
+  closeRequest: vi.fn(),
   recordAuditEvent: vi.fn(),
   getOrgRole: vi.fn(),
   logSystemError: vi.fn(),
@@ -40,9 +44,13 @@ vi.mock("@/lib/org/transfer-request", () => ({
   saveRequest,
   openRequest,
   cancelRequest,
+  closeRequest,
   renewToken,
 }));
-vi.mock("@/lib/org/transfer-notices", () => ({ sendRequestNotice }));
+vi.mock("@/lib/org/transfer-notices", () => ({
+  sendRequestNotice,
+  memberAddress,
+}));
 vi.mock("@/lib/security/audit-log", () => ({
   recordAuditEvent,
   buildAuditMetadata: () => ({ ip: "1.2.3.4" }),
@@ -66,6 +74,7 @@ const OWNER_ID = "u_owner";
 const ADMIN_ID = "u_admin";
 const EXPIRES = new Date("2026-12-10T12:00:00.000Z");
 const PENDING = {
+  id: "req_1",
   toMemberId: "m_admin",
   toUserId: ADMIN_ID,
   toName: "Sam Lee",
@@ -76,7 +85,7 @@ const PENDING = {
 const URL_BASE = `http://localhost/api/organizations/${ORG}/transfer-ownership`;
 const CONTEXT = { params: Promise.resolve({ organizationId: ORG }) };
 
-// The email goes out after the answer; let it run.
+// Lets any unawaited work run before the checks.
 function emailsSent(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
@@ -116,11 +125,17 @@ beforeEach(() => {
   });
   authorizeAction.mockResolvedValue({ ok: true });
   precheckTransfer.mockResolvedValue(null);
-  saveRequest.mockResolvedValue({ token: "tok_new", expiresAt: EXPIRES });
+  saveRequest.mockResolvedValue({
+    id: "req_1",
+    token: "tok_new",
+    expiresAt: EXPIRES,
+  });
   openRequest.mockResolvedValue(PENDING);
   cancelRequest.mockResolvedValue(true);
-  renewToken.mockResolvedValue({ token: "tok_renewed" });
-  sendRequestNotice.mockResolvedValue(undefined);
+  closeRequest.mockResolvedValue(true);
+  renewToken.mockResolvedValue({ token: "tok_renewed", request: PENDING });
+  sendRequestNotice.mockResolvedValue(true);
+  memberAddress.mockResolvedValue("sam@example.com");
   recordAuditEvent.mockResolvedValue(undefined);
   getOrgRole.mockResolvedValue("owner");
 });
@@ -217,26 +232,20 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
     );
   });
 
-  it("checks again after step-up and refuses what changed meanwhile", async () => {
-    precheckTransfer
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce("TARGET_NOT_ADMIN");
+  it("refuses an admin we cannot email before any code is sent", async () => {
+    memberAddress.mockResolvedValue(null);
 
     const response = await post({ newOwnerMemberId: "m_admin" });
 
     expect(response.status).toBe(409);
-    expect((await response.json()).code).toBe("target_not_admin");
-    expect(authorizeAction).toHaveBeenCalledTimes(1);
-    expect(precheckTransfer).toHaveBeenCalledTimes(2);
+    expect((await response.json()).code).toBe("target_unreachable");
+    expect(memberAddress).toHaveBeenCalledWith(ORG, "m_admin");
+    expect(authorizeAction).not.toHaveBeenCalled();
     expect(saveRequest).not.toHaveBeenCalled();
-    expect(recordAuditEvent).not.toHaveBeenCalled();
-    await emailsSent();
-    expect(sendRequestNotice).not.toHaveBeenCalled();
   });
 
-  it("refuses when the saved request is dropped at once, with no audit or email", async () => {
+  it("checks again after step-up and refuses what changed meanwhile", async () => {
     precheckTransfer
-      .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce("TARGET_DEACTIVATED");
     openRequest.mockResolvedValue(null);
@@ -245,9 +254,20 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
 
     expect(response.status).toBe(409);
     expect((await response.json()).code).toBe("target_deactivated");
+    expect(authorizeAction).toHaveBeenCalledTimes(1);
     expect(recordAuditEvent).not.toHaveBeenCalled();
     await emailsSent();
     expect(sendRequestNotice).not.toHaveBeenCalled();
+  });
+
+  it("refuses when another request replaced this one meanwhile", async () => {
+    openRequest.mockResolvedValue({ ...PENDING, id: "req_other" });
+
+    const response = await post({ newOwnerMemberId: "m_admin" });
+
+    expect(response.status).toBe(409);
+    expect(sendRequestNotice).not.toHaveBeenCalled();
+    expect(recordAuditEvent).not.toHaveBeenCalled();
   });
 
   it("saves the request, audits it and emails the admin the link; roles stay", async () => {
@@ -284,14 +304,15 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
     });
   });
 
-  it("answers before the email is sent, and still 200 when it fails", async () => {
-    sendRequestNotice.mockReturnValue(new Promise(() => undefined));
-    expect((await post({ newOwnerMemberId: "m_admin" })).status).toBe(200);
+  it("drops the request and answers 503 when the email does not go out", async () => {
+    sendRequestNotice.mockResolvedValue(false);
 
-    sendRequestNotice.mockRejectedValue(new Error("sendgrid down"));
     const response = await post({ newOwnerMemberId: "m_admin" });
-    await emailsSent();
-    expect(response.status).toBe(200);
+
+    expect(response.status).toBe(503);
+    expect((await response.json()).code).toBe("email_send_failed");
+    expect(closeRequest).toHaveBeenCalledWith("req_1");
+    expect(recordAuditEvent).not.toHaveBeenCalled();
   });
 
   it("answers 500 when saving throws, with no audit and no email", async () => {
@@ -440,15 +461,14 @@ describe("POST /api/organizations/:id/transfer-ownership/resend", () => {
     expect(sendRequestNotice).not.toHaveBeenCalled();
   });
 
-  it("answers 404 no_request when the request closed after renewing", async () => {
-    openRequest.mockResolvedValue(null);
+  it("answers 503 when the new email does not go out, and audits nothing", async () => {
+    sendRequestNotice.mockResolvedValue(false);
 
     const response = await resend();
 
-    expect(response.status).toBe(404);
-    expect((await response.json()).code).toBe("no_request");
-    await emailsSent();
-    expect(sendRequestNotice).not.toHaveBeenCalled();
+    expect(response.status).toBe(503);
+    expect((await response.json()).code).toBe("email_send_failed");
+    expect(recordAuditEvent).not.toHaveBeenCalled();
   });
 
   it("answers 429 too_soon right after the last email", async () => {
@@ -475,6 +495,13 @@ describe("POST /api/organizations/:id/transfer-ownership/resend", () => {
       toUserId: ADMIN_ID,
       token: "tok_renewed",
       expiresAt: EXPIRES,
+    });
+    expect(recordAuditEvent).toHaveBeenCalledWith({
+      actor: { userId: OWNER_ID, organizationId: ORG, authMethod: "session" },
+      action: "org.ownership_transfer_resent",
+      resourceType: "member",
+      resourceId: "m_admin",
+      metadata: { ip: "1.2.3.4" },
     });
   });
 

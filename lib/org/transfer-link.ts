@@ -8,8 +8,8 @@ import {
   requestByToken,
 } from "./transfer-request";
 
-export const CLOSED_MESSAGE =
-  "This request is no longer open. It was cancelled, it expired, or the people involved changed roles. Nothing changed.";
+const CLOSED_MESSAGE =
+  "This link no longer works. You may have accepted it already, the Owner may have sent a newer link or cancelled the request, it may have expired, or someone's role changed.";
 
 export const closed = (): NextResponse =>
   NextResponse.json(

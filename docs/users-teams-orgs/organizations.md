@@ -106,15 +106,15 @@ The user who creates an organization becomes its owner. The owner can hand the o
 3. Type the organization's name to confirm and click **Continue**
 4. Enter the code we email you and your authenticator code, then click **Send request**. Wallet accounts enter any codes they turned on, then sign with their wallet.
 
-We email the admin a link. Until they accept, nothing changes: the Users page shows the request as pending, and you can resend the email or cancel the transfer. The admin has 7 days to accept. The request is dropped if, before then, you are no longer the owner or they are no longer an admin.
+We email the admin a link, so they need a verified email address (wallet accounts add one under Account security). Until they accept, nothing changes: the Users page shows the request as pending, and you can resend the email or cancel the transfer. The admin has 7 days to accept. The request is dropped if, before then, you are no longer the owner or they are no longer an admin.
 
 The admin opens the link, signs in with their own account, and clicks **Accept**. They confirm it is them with an emailed code and their authenticator code (wallet accounts sign with their wallet). They can also decline, and you get an email saying so.
 
-When they accept, they become the owner and you become an admin. Withdrawing funds, exporting the wallet key, held payments, billing and plans, exporting the audit trail, and deleting the organization move to the new owner; you keep workflows, members and the settings admins manage. Only an admin can become the owner, so make a member or viewer an admin first. Both of you get an email about the change, and every step is recorded in the audit trail.
+When they accept, they become the owner and you become an admin. Only they can make you the owner again. Withdrawing funds, exporting the wallet key, held payments, billing and plans, exporting the audit trail, and deleting the organization move to the new owner; you keep workflows, members and the settings admins manage. Only an admin can become the owner, so make a member or viewer an admin first. Both of you get an email about the change, and every step is recorded in the audit trail.
 
 To hand the organization over and leave it, see [Leaving an Organization](#leaving-an-organization).
 
-Transferring ownership does not change the email the organization wallet is linked to: it stays the one the wallet was created with. Check it under Settings > Organization > Wallets. Billing receipts keep going to the billing email already on file. Failure alerts go to the owner unless people are picked under Settings > Organization > Alerts > Who gets alerts, so they go to the new owner from then on.
+Transferring ownership does not change the email the organization wallet is linked to: it stays the one the wallet was created with. A wallet key exported before the transfer keeps working. Check it under Settings > Organization > Wallets. Billing receipts keep going to the billing email already on file. Failure alerts go to the owner unless people are picked under Settings > Organization > Alerts > Who gets alerts, so they go to the new owner from then on.
 
 API keys keep working after the transfer, and each acts with its creator's current role: keys the previous owner created now have admin access, so owner-only calls such as held payments fail with them, and keys the new owner created gain those calls. A key stops working when its creator leaves the organization, is removed from it or is deactivated, so create the keys your integrations need under another account before that happens.
 

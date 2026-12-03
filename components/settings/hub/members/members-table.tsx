@@ -22,6 +22,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import type { PendingOwnershipTransfer } from "@/lib/api-client";
 import type { loginIdentifier } from "@/lib/auth/login-identifier";
 import { roleLabel } from "@/lib/organization/role-label";
 import { cn } from "@/lib/utils";
@@ -72,8 +73,8 @@ export function MembersTable({
     organizationId: string;
     organizationName: string;
     onRequested: (member: OrgMember, sent: boolean) => Promise<void>;
-    /** The admin asked to become the owner, while they have not answered. */
-    pendingMemberId: string | null;
+    /** The open request, while the asked admin has not answered. */
+    pending: PendingOwnershipTransfer | null;
   };
 }): React.ReactElement {
   const [pending, setPending] = useState<OrgMember | null>(null);
@@ -188,7 +189,7 @@ export function MembersTable({
                           >
                             {identifier.shown}
                           </span>
-                          {transfer?.pendingMemberId === member.id && (
+                          {transfer?.pending?.memberId === member.id && (
                             <span
                               className={cn(BADGE, WARNING_TEXT, "shrink-0")}
                             >
@@ -247,7 +248,7 @@ export function MembersTable({
                             <>
                               <SelectSeparator />
                               <SelectItem
-                                description="Hand the organization over. You become an Admin. Asks you to confirm."
+                                description="Ask them to take over. You become an Admin when they accept."
                                 value="owner"
                               >
                                 Owner
@@ -302,6 +303,7 @@ export function MembersTable({
           member={transferTo}
           onOpenChange={(next) => !next && setTransferTo(null)}
           onRequested={transfer.onRequested}
+          openRequest={transfer.pending}
           organizationId={transfer.organizationId}
           organizationName={transfer.organizationName}
         />

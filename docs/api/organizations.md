@@ -84,8 +84,9 @@ Every refusal leaves the roles as they were.
 | 404 | `target_not_found` | No such member in this organization (they may have just been removed) |
 | 409 | `target_not_admin` | That member is not an admin (their role may have just changed) |
 | 409 | `target_deactivated` | That member's account is deactivated |
+| 409 | `target_unreachable` | That member has no verified email address to send the link to (wallet accounts need a step-up email) |
 | 429 | `rate_limited` | Too many attempts; wait and try again |
-| 503 | `email_send_failed` | The confirmation code could not be emailed; try again |
+| 503 | `email_send_failed` | The confirmation code, or the request email, could not be sent; nothing was kept, try again |
 | 500 | | Unexpected error. The request may or may not have been sent: check the open request (below) before trying again |
 
 ### See the Open Request
@@ -120,13 +121,14 @@ Owner only (`403` with `code: "not_owner"` otherwise). The link stops working. R
 POST /api/organizations/{organizationId}/transfer-ownership/resend
 ```
 
-Owner only. Emails the admin a new link; the previous link stops working and the expiry date stays the same. Returns `{ "sent": true }`.
+Owner only. Emails the admin a new link; the previous link stops working and the expiry date stays the same. Recorded in the audit log. Returns `{ "sent": true }`.
 
 | Status | `code` | When |
 |--------|--------|------|
 | 403 | `not_owner` | You are not the owner |
 | 404 | `no_request` | There is no open request |
 | 429 | `too_soon` | The email was sent less than a minute ago |
+| 503 | `email_send_failed` | The email could not be sent; try again in a minute |
 
 ### Accept or Decline as the Admin
 
@@ -136,13 +138,14 @@ The emailed link opens `/ownership-transfer/{token}` in the app. The token in th
 GET /api/ownership-transfers/{token}
 ```
 
-What the request asks:
+What the request asks. `fromEmail` is `null` for wallet accounts:
 
 ```json
 {
   "organizationId": "org_123",
   "organizationName": "Acme Ops",
   "fromName": "Alex Rivera",
+  "fromEmail": "alex@example.com",
   "expiresAt": "2026-12-10T12:00:00.000Z"
 }
 ```
@@ -151,7 +154,7 @@ What the request asks:
 POST /api/ownership-transfers/{token}/accept
 ```
 
-The admin confirms it is them with the same step-up as above, for their own account (`org_ownership_accept`): send `code` and `emailOtp`, or `signature` (and any codes their wallet account turned on). On success the roles swap at once, both people are emailed, and the answer is `{ "success": true, "organizationId": "org_123" }`.
+The admin confirms it is them with the same step-up as above, for their own account (`org_ownership_accept`): send `code` and `emailOtp`, or `signature` (and any codes their wallet account turned on). On success the roles swap at once, both people are emailed, and the answer is `{ "success": true, "organizationId": "org_123" }`. From then on only the new owner can make the previous owner the owner again.
 
 ```http
 POST /api/ownership-transfers/{token}/decline
@@ -165,12 +168,12 @@ Nothing changes and the owner is emailed. Returns `{ "declined": true }`.
 | 401 | `factors_required`, `signature_required`, `mfa_code_invalid`, `email_code_invalid`, `wallet_signature_invalid` | Accept only: the step-up codes or signature are missing or wrong |
 | 403 | `not_recipient` | The request was sent to another account; `signedInAs` names the account you are signed in with |
 | 403 | `mfa_not_enrolled`, `mfa_pending` | Accept only: your account has no two-factor authentication set up, or this session has not finished it |
-| 404 | `request_closed` | The link is unknown, was replaced by a newer one, or the request was cancelled, expired, accepted, declined, or can no longer go through. Nothing changed |
+| 404 | `request_closed` | The link is unknown, was replaced by a newer one, or the request was cancelled, expired, accepted, declined, or can no longer go through |
 | 429 | `rate_limited` | Too many attempts; wait and try again |
 | 500 | | Unexpected error. On accept, the transfer may or may not have happened: list the members and check who has `role` `owner` |
 
 ### What Stays the Same
 
-Transferring ownership does not change the email the organization wallet is linked to, or the billing email: billing receipts keep going to the billing email already on file. Failure alerts go to the owner unless people are picked under Settings > Organization > Alerts > Who gets alerts, so they go to the new owner from then on.
+Transferring ownership does not change the email the organization wallet is linked to, or the billing email: billing receipts keep going to the billing email already on file. A wallet key exported before the transfer keeps working. Failure alerts go to the owner unless people are picked under Settings > Organization > Alerts > Who gets alerts, so they go to the new owner from then on.
 
 API keys keep working after the transfer, and each acts with its creator's current role: keys the previous owner created now have admin access, so owner-only calls such as held payments fail with them, and keys the new owner created gain those calls. A key stops working when its creator leaves the organization, is removed from it or is deactivated, so create the keys your integrations need under another account before that happens.

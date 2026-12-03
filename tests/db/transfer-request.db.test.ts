@@ -28,7 +28,7 @@ import {
 import {
   acceptRequest,
   cancelRequest,
-  declineRequest,
+  closeRequest,
   openRequest,
   REQUEST_TTL_MS,
   RESEND_GAP_MS,
@@ -101,9 +101,7 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
     await queryClient`UPDATE member SET role = ${role} WHERE id = ${memberId(userId)}`;
   }
 
-  function ask(
-    toUser: string = ADMIN
-  ): Promise<{ token: string; expiresAt: Date }> {
+  function ask(toUser: string = ADMIN): ReturnType<typeof saveRequest> {
     return saveRequest({
       organizationId: ORG,
       fromUserId: OWNER,
@@ -229,7 +227,7 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
           success: false,
           error: "REQUEST_GONE",
         });
-        expect(await declineRequest(oldId)).toBe(false);
+        expect(await closeRequest(oldId)).toBe(false);
         expect(await rolesOf()).toEqual(before);
         expect(await storedRows()).toHaveLength(1);
       }
@@ -270,9 +268,10 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
 
   describe("openRequest", () => {
     it("returns the pending admin", async () => {
-      const { expiresAt } = await ask();
+      const { id, expiresAt } = await ask();
 
       expect(await openRequest(ORG)).toEqual({
+        id,
         toMemberId: memberId(ADMIN),
         toUserId: ADMIN,
         toName: `Name ${ADMIN}`,
@@ -310,6 +309,12 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
         "the admin's account was deactivated",
         async (): Promise<void> => {
           await queryClient`UPDATE users SET deactivated_at = now() WHERE id = ${ADMIN}`;
+        },
+      ],
+      [
+        "the requester's account was deactivated",
+        async (): Promise<void> => {
+          await queryClient`UPDATE users SET deactivated_at = now() WHERE id = ${OWNER}`;
         },
       ],
       [
@@ -351,7 +356,15 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
 
       const renewed = await renewToken(ORG);
 
-      expect(renewed).toEqual({ token: expect.any(String) });
+      // It names the request it renewed, so the email goes to its admin.
+      expect(renewed).toEqual({
+        token: expect.any(String),
+        request: expect.objectContaining({
+          toMemberId: memberId(ADMIN),
+          toUserId: ADMIN,
+          fromUserId: OWNER,
+        }),
+      });
       const token = (renewed as { token: string }).token;
       expect(token).not.toBe(first.token);
       expect(await requestByToken(first.token)).toBeNull();
@@ -503,14 +516,14 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
     });
   });
 
-  describe("declineRequest", () => {
+  describe("closeRequest", () => {
     it("is true when the request was open, then false", async () => {
       const { token } = await ask();
       const id = await requestId();
 
-      expect(await declineRequest(id)).toBe(true);
+      expect(await closeRequest(id)).toBe(true);
       expect(await requestByToken(token)).toBeNull();
-      expect(await declineRequest(id)).toBe(false);
+      expect(await closeRequest(id)).toBe(false);
       expect((await rolesOf())[OWNER]).toBe("owner");
     });
   });
