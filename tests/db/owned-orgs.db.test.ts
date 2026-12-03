@@ -86,13 +86,17 @@ describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
       .where(eq(users.id, OTHER));
   });
 
-  async function invite(org: string, id: string): Promise<void> {
+  async function invite(
+    org: string,
+    id: string,
+    status = "pending"
+  ): Promise<void> {
     await seedDb.insert(invitation).values({
       id: `${PREFIX}${id}`,
       organizationId: org,
       email: `${id}@owned-orgs.test`,
       role: "admin",
-      status: "pending",
+      status,
       expiresAt: new Date(Date.now() + 86_400_000),
       inviterId: ME,
     });
@@ -171,6 +175,7 @@ describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
     await join(SHARED, OTHER, "owner");
     await invite(SOLO, "solo_inv");
     await invite(SHARED, "shared_inv");
+    await invite(SOLO, "solo_done", "accepted");
 
     const cancelled = await db.transaction((tx) =>
       cancelOwnedOrgInvitations(tx, ME)
@@ -179,6 +184,8 @@ describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
     expect(cancelled).toBe(1);
     expect(await statusOf("solo_inv")).toBe("canceled");
     expect(await statusOf("shared_inv")).toBe("pending");
+    // Only open invitations: an accepted one keeps its status.
+    expect(await statusOf("solo_done")).toBe("accepted");
   });
 
   it("sees an Owner as active until they are deactivated", async () => {
