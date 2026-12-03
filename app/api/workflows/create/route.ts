@@ -23,7 +23,11 @@ import {
 } from "@/lib/workflow/editor/sanitize-nodes";
 import { attachWorkflowMeta, jsonWithEtag } from "@/lib/workflow/representation";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
-import { enforceStrictDefinition } from "@/lib/workflow/strict-mode";
+import {
+  enforceStrictDefinition,
+  guardTooDeep,
+  tooDeepResponse,
+} from "@/lib/workflow/strict-mode";
 
 // Helper to generate workflow name
 async function generateWorkflowName(
@@ -44,6 +48,19 @@ async function generateWorkflowName(
 
   const count = orgWorkflows.length + 1;
   return `Untitled ${count}`;
+}
+
+const WORKFLOW_KEY_ERROR_CODES = new Set(["INVALID_KEY", "KEY_CONFLICT"]);
+
+async function isWorkflowKeyFailure(response: Response): Promise<boolean> {
+  try {
+    const body = (await response.clone().json()) as { error?: unknown };
+    return (
+      typeof body.error === "string" && WORKFLOW_KEY_ERROR_CODES.has(body.error)
+    );
+  } catch {
+    return false;
+  }
 }
 
 export async function POST(request: Request) {
@@ -108,20 +125,28 @@ export async function POST(request: Request) {
     }
 
     // Sanitize nodes/edges: strip React Flow UI state and normalize MCP-generated formats
-    const sentNodes = sanitizeNodesKeepingWeb3Connection(nodes);
-    const sanitized = sanitizeWorkflowData(nodes, edges);
+    const sanitizedResult = guardTooDeep(() => ({
+      sentNodes: sanitizeNodesKeepingWeb3Connection(nodes),
+      sanitized: sanitizeWorkflowData(nodes, edges),
+    }));
+    if (!sanitizedResult.ok) {
+      return recordIdempotentResponse(
+        idem,
+        tooDeepResponse(request, "/api/workflows/create", sanitizedResult.error)
+      );
+    }
+    const { sentNodes, sanitized } = sanitizedResult.value;
     nodes = sanitized.nodes;
     edges = sanitized.edges;
-    if (sentDefinition.nodes.length > 0) {
-      const nonCanonical = enforceStrictDefinition({
-        request,
-        sent: sentDefinition,
-        stored: sanitized,
-        endpoint: "/api/workflows/create",
-      });
-      if (nonCanonical) {
-        return recordIdempotentResponse(idem, nonCanonical);
-      }
+    const nonCanonical = enforceStrictDefinition({
+      request,
+      sent: sentDefinition,
+      stored: sanitized,
+      endpoint: "/api/workflows/create",
+      defaulted: sentDefinition.nodes.length === 0,
+    });
+    if (nonCanonical) {
+      return recordIdempotentResponse(idem, nonCanonical);
     }
 
     const authActor = {
@@ -178,7 +203,9 @@ export async function POST(request: Request) {
       }),
     });
     if (!result.ok) {
-      return result.response;
+      return (await isWorkflowKeyFailure(result.response))
+        ? recordIdempotentResponse(idem, result.response)
+        : result.response;
     }
     const newWorkflow = result.workflow;
 

@@ -1,7 +1,9 @@
-import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { canonicalWorkflowJson } from "@/lib/workflow/content-hash";
+import {
+  canonicalWorkflowJson,
+  hashWorkflowDefinition,
+} from "@/lib/workflow/content-hash";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 
 export const FIXTURES_DIR = join(import.meta.dirname);
@@ -19,7 +21,7 @@ export function buildFixture(input: FixtureInput): BuiltFixture {
   const canonical = canonicalWorkflowJson(stored.nodes, stored.edges);
   return {
     canonical,
-    hash: createHash("sha256").update(canonical).digest("hex"),
+    hash: hashWorkflowDefinition(stored.nodes, stored.edges),
   };
 }
 

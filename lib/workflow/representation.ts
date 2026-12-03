@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import type { workflows } from "@/lib/db/schema";
 import { workflowFailureIncidents } from "@/lib/db/schema";
+import { ErrorCategory, logSystemWarn } from "@/lib/logging";
+import { heldSql } from "@/lib/notifications/failure-alerts/held-sql";
 import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
 
 type WorkflowRow = typeof workflows.$inferSelect;
@@ -61,27 +63,36 @@ export function jsonWithEtag<T extends { meta: WorkflowMeta }>(
   });
 }
 
-/** The ids, among the disabled workflows given, that an incident turned off and still holds. One query. */
+/**
+ * The ids, among the disabled workflows given, that an incident turned off and still holds. One query.
+ * A failed lookup reads as none held: `meta` must not fail a save that already went through.
+ */
 async function loadHeldIds(
   workflowIds: readonly string[]
 ): Promise<Set<string>> {
   if (workflowIds.length === 0) {
     return new Set();
   }
-  // Loaded on demand: the module reads the incidents table when it is first evaluated.
-  const { HELD_SQL } = await import(
-    "@/lib/notifications/failure-alerts/disable-at-limit"
-  );
-  const held = await db
-    .select({ workflowId: workflowFailureIncidents.workflowId })
-    .from(workflowFailureIncidents)
-    .where(
-      and(
-        inArray(workflowFailureIncidents.workflowId, [...workflowIds]),
-        HELD_SQL
-      )
+  try {
+    const held = await db
+      .select({ workflowId: workflowFailureIncidents.workflowId })
+      .from(workflowFailureIncidents)
+      .where(
+        and(
+          inArray(workflowFailureIncidents.workflowId, [...workflowIds]),
+          heldSql()
+        )
+      );
+    return new Set(held.map((row) => row.workflowId));
+  } catch (error) {
+    logSystemWarn(
+      ErrorCategory.DATABASE,
+      "[Meta] Could not look up held workflows, reporting none",
+      error,
+      { operation: "load-held-ids" }
     );
-  return new Set(held.map((row) => row.workflowId));
+    return new Set();
+  }
 }
 
 function isoOrNull(value: Date | null): string | null {

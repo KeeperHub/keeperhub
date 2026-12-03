@@ -22,7 +22,7 @@ Server-owned, read only, under `meta`:
   `deactivatedAt`, `deletedAt` (ISO or null), `disabledReason` (`"failure_alert"` | null).
 - `etag` is `"<contentHash first 16 hex>-<updatedAt epoch ms>"`, quotes included, built by one helper.
 - `disabledReason` is `"failure_alert"` when the workflow is off and an incident that turned it off still holds
-  it (no re-enable since). On the list one batched lookup covers every disabled item; enabled items skip it. A workflow just created, or just turned on by the request, is reported as null without
+  it (no re-enable since). `meta` is on create, import, read and update. On the list it is opt-in with `?include=meta` (a comma list that contains `meta`); without it the list is unchanged and does no hashing or incident lookup. With it, one batched lookup covers every disabled item; enabled items skip it. A failed lookup reports null and logs a warning instead of failing the request. A workflow just created, or just turned on by the request, is reported as null without
   a lookup.
 - A reader without full access to a public or unlisted workflow gets `etag`, `contentHash` and `disabledReason` as null
   and no incidents lookup (the hash would let them test guesses against hidden config); the other fields were
@@ -55,19 +55,21 @@ Any value the sanitizer would change or drop is a 422:
 
 Issue codes:
 - `NON_CANONICAL_VALUE`: a value was changed (operator alias, step type used as node type) or a key would be
-  dropped (field aliases, config keys placed at the data root). `expected` is the value that would be stored.
+  dropped (field aliases, config keys placed at the data root, a `config` at the node root). `expected` is the value that would be stored.
 - `UNKNOWN_OPERATOR`: a condition operator that is neither canonical nor a known alias. Without strict mode it is
-  silently stored as `===` and a warning is logged.
+  silently stored as `===` and a warning is logged. The hint covers rules in a nested group, an array-shaped
+  group and a group at the config root.
 - `UNSAFE_INTEGER`: an integer outside the safe range (below 1e21, where JSON prints digits) that loses precision.
   The hint is to send it as a string.
 
-- `DEFINITION_TOO_DEEP`: the definition nests too deeply to compare (a 422 in strict mode; lenient saves never fail
-  on it).
+- `DEFINITION_TOO_DEEP`: the definition nests too deeply to sanitize or compare (a 422 in strict mode; a lenient
+  save of such a definition is a 400 `{ "error": "..." }`, logged as a user error).
 
 Not issues: keys the sanitizer only adds (derived condition ids, default label, status, positions), rendering
 state (position, selection, size) and `data.status`. On PATCH only the `nodes` and `edges` the request sends are
 compared. Import compares after the export's integration references are stripped. An empty `nodes` array on
-create (defaults are generated) is not checked. The check runs before the other save gates, which keep their
+create (defaults are generated) is not compared, but edges sent with it are reported because the default edge
+replaces them. The check runs before the other save gates, which keep their
 existing codes (`INVALID_ACTION_CONFIG` with `invalidFields[]`, etc.).
 
 Without the header behaviour is unchanged.
@@ -79,15 +81,19 @@ no row, audit event, history snapshot or schedule sync.
 
 Body `{ nodes, edges, enabled?, projectId?, tagId?, key? }`; `key` is ignored for now. `nodes` and `edges` must be
 arrays of objects and `projectId` and `tagId` strings or null, otherwise (or for malformed JSON) 400
-`INVALID_REQUEST`. A body over 1 MB (Content-Length) is a 413, as for import. Like create, empty `nodes` is
+`invalid_input`. A body over 1 MB (Content-Length) is a 413 `payload_too_large`. Errors use the standard
+`{ error, detail, request_id }` envelope, and a 500 carries a fixed `detail`. Like create, empty `nodes` is
 canonicalized to the default trigger and action. Their ids are random, so `contentHash` is null and `warnings`
 carries `{ path: "nodes", code: "DEFAULT_NODES", message }` instead.
 
-200 `{ "valid": bool, "canonical": { nodes, edges }, "contentHash": "...", "issues": [ {path, code, message, expected?} ], "warnings": [ ] }`.
-`valid: false` still returns 200. `issues` are the strict issues above plus the issues of every failing create
-gate (the same gates, run through the save service's dry run without short-circuiting): `INVALID_ACTION_CONFIG`
-is expanded to one issue per invalid field, any other gate is one issue with the gate's error code and an empty
-`path`. `warnings` otherwise stays empty. A definition too deep to check returns
+200 `{ "valid": bool, "canonical": { nodes, edges }, "contentHash": "..." | null, "issues": [ {path, code, message, expected?} ], "warnings": [ ] }`.
+`valid: false` still returns 200. `issues` are the strict issues above plus the issues of every failing gate a PUT by key runs: the create gates plus template syntax (the same gates,
+run through the save service's dry run without short-circuiting). Create and import do not run the template
+syntax gate. Each
+gate reports structured issues: `INVALID_ACTION_CONFIG` is one issue per invalid field, a plan gate rejection
+(`UPGRADE_REQUIRED`) names the node and its `actionType` in the path, a template token issue names its node, and
+project or tag rejections name `projectId` or `tagId`. Edges sent with an empty `nodes` list are reported, since
+they are replaced by the default edge. `warnings` otherwise stays empty. A definition too deep to check returns
 `DEFINITION_TOO_DEEP` with an empty `canonical` and a null `contentHash`.
 
 ## ETag and If-Match

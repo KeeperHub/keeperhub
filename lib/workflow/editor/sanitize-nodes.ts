@@ -1,4 +1,8 @@
-/** Normalizes workflow nodes and edges before saving; deterministic and idempotent. */
+/**
+ * Normalizes workflow nodes and edges before saving: operator aliases, condition
+ * shapes, ignored web3 connections and missing layout. The result is deterministic
+ * and idempotent, so the same client definition always hashes to the same content hash.
+ */
 
 import type { Edge, Node } from "@xyflow/react";
 import { computeAutoLayout } from "@/lib/workflow/editor/auto-layout";
@@ -300,6 +304,98 @@ function normalizeConditionConfig(
   };
 }
 
+export type UnknownOperator = { path: string; operator: unknown };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function scanRule(
+  item: Record<string, unknown>,
+  path: string,
+  out: UnknownOperator[]
+): void {
+  if (isGroupItem(item)) {
+    scanRules(item.rules, `${path}.rules`, out);
+  } else if (
+    Object.hasOwn(item, "operator") &&
+    !isKnownConditionOperator(item.operator)
+  ) {
+    out.push({ path: `${path}.operator`, operator: item.operator });
+  }
+}
+
+function scanRules(rules: unknown, path: string, out: UnknownOperator[]): void {
+  if (!Array.isArray(rules)) {
+    return;
+  }
+  for (const [index, item] of rules.entries()) {
+    if (isRecord(item)) {
+      scanRule(item, `${path}[${index}]`, out);
+    }
+  }
+}
+
+// A group is an object with rules, or the array shape toGroupObject folds into one.
+function scanGroup(raw: unknown, path: string, out: UnknownOperator[]): void {
+  if (!Array.isArray(raw)) {
+    if (isRecord(raw)) {
+      scanRules(raw.rules, `${path}.rules`, out);
+    }
+    return;
+  }
+  for (const [index, entry] of raw.entries()) {
+    if (!isRecord(entry)) {
+      continue;
+    }
+    const entryPath = `${path}[${index}]`;
+    if (Array.isArray(entry.rules)) {
+      scanRules(entry.rules, `${entryPath}.rules`, out);
+    } else {
+      scanRule(entry, entryPath, out);
+    }
+  }
+}
+
+/**
+ * Every condition operator in `nodes` that the sanitizer would coerce to "===",
+ * with the path of the value as it was sent. Reads the same places
+ * normalizeConditionConfig does: the nested group, array-shaped groups and a
+ * group at the config root.
+ */
+export function findUnknownConditionOperators(
+  nodes: unknown
+): UnknownOperator[] {
+  const out: UnknownOperator[] = [];
+  if (!Array.isArray(nodes)) {
+    return out;
+  }
+  for (const [index, node] of nodes.entries()) {
+    if (!isRecord(node)) {
+      continue;
+    }
+    const data = isRecord(node.data) ? node.data : {};
+    const config = buildRawConfig(node, data, isTriggerNode(node));
+    if (config.actionType !== "Condition") {
+      continue;
+    }
+    // A key not known to `data` was moved up from the data root into config
+    const configPath = (key: string): string =>
+      !KNOWN_DATA_FIELDS.has(key) && data[key] !== undefined
+        ? `nodes[${index}].data.${key}`
+        : `nodes[${index}].data.config.${key}`;
+    const nested = isRecord(config.conditionConfig)
+      ? config.conditionConfig
+      : undefined;
+    if (nested?.group !== undefined) {
+      scanGroup(nested.group, `${configPath("conditionConfig")}.group`, out);
+    } else if (config.group !== undefined && !hasConditionExpression(config)) {
+      scanGroup(config.group, configPath("group"), out);
+    }
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Node format normalization
 // ---------------------------------------------------------------------------
@@ -365,14 +461,13 @@ function extractConfig(
   return config;
 }
 
-function sanitizeNode(
+/** The node's config before normalization: data.config plus the fields misplaced at the data root */
+function buildRawConfig(
   raw: Record<string, unknown>,
-  keepWeb3Connection = false
+  rawData: Record<string, unknown>,
+  isTrigger: boolean
 ): Record<string, unknown> {
   const nodeType = String(raw.type ?? "action");
-  const rawData = (raw.data ?? {}) as Record<string, unknown>;
-  const isTrigger = isTriggerNode(raw);
-  const canonicalType = isTrigger ? "trigger" : "action";
 
   // Build config: start with existing data.config, then pick up misplaced root-level fields
   let existingConfig = (rawData.config ?? {}) as Record<string, unknown>;
@@ -391,7 +486,17 @@ function sanitizeNode(
   }
 
   // Extract misplaced config fields from data root level into config
-  const rawConfig = extractConfig(rawData, existingConfig);
+  return extractConfig(rawData, existingConfig);
+}
+
+function sanitizeNode(
+  raw: Record<string, unknown>,
+  keepWeb3Connection = false
+): Record<string, unknown> {
+  const rawData = (raw.data ?? {}) as Record<string, unknown>;
+  const isTrigger = isTriggerNode(raw);
+  const canonicalType = isTrigger ? "trigger" : "action";
+  const rawConfig = buildRawConfig(raw, rawData, isTrigger);
 
   // Normalize condition config for Condition nodes (fix ids, operators, field names)
   const normalizedConfig = normalizeConditionConfig(

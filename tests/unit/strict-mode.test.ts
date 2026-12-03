@@ -1,16 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockLogWarn } = vi.hoisted(() => ({ mockLogWarn: vi.fn() }));
+const { mockLogWarn, mockLogUserError } = vi.hoisted(() => ({
+  mockLogWarn: vi.fn(),
+  mockLogUserError: vi.fn(),
+}));
 
-vi.mock("@/lib/logging", () => ({ logWarn: mockLogWarn }));
+vi.mock("@/lib/logging", () => ({
+  logWarn: mockLogWarn,
+  logUserError: mockLogUserError,
+  ErrorCategory: { VALIDATION: "validation" },
+}));
 
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import {
   enforceStrictDefinition,
+  findDefaultedDefinitionIssues,
   findSanitizerRewrites,
   findStrictIssues,
+  guardTooDeep,
   isStrictRequest,
   STRICT_HEADER,
+  tooDeepResponse,
 } from "@/lib/workflow/strict-mode";
 import {
   type FixtureInput,
@@ -395,5 +405,165 @@ describe("enforceStrictDefinition", () => {
     });
     expect(response).toBeNull();
     expect(mockLogWarn).not.toHaveBeenCalled();
+  });
+});
+
+describe("operator hints beyond the nested group", () => {
+  const BAD = { leftOperand: "a", operator: "approximately" };
+
+  function nodeWith(config: Record<string, unknown>): Record<string, unknown> {
+    return {
+      id: "c1",
+      type: "action",
+      data: {
+        label: "Check",
+        type: "action",
+        config: { actionType: "Condition", ...config },
+      },
+    };
+  }
+
+  function operatorPaths(config: Record<string, unknown>): string[] {
+    return issuesFor(definition([nodeWith(config)]))
+      .filter((issue) => issue.code === "UNKNOWN_OPERATOR")
+      .map((issue) => issue.path);
+  }
+
+  it("covers an array-shaped group", () => {
+    expect(operatorPaths({ conditionConfig: { group: [BAD] } })).toEqual([
+      "nodes[0].data.config.conditionConfig.group[0].operator",
+    ]);
+  });
+
+  it("covers the rules of a group inside an array-shaped group", () => {
+    expect(
+      operatorPaths({
+        conditionConfig: { group: [{ logic: "OR", rules: [BAD] }] },
+      })
+    ).toEqual([
+      "nodes[0].data.config.conditionConfig.group[0].rules[0].operator",
+    ]);
+  });
+
+  it("covers a condition config placed at the data root", () => {
+    const node = {
+      id: "c1",
+      type: "action",
+      data: {
+        label: "Check",
+        type: "action",
+        config: { actionType: "Condition" },
+        conditionConfig: { group: { rules: [BAD] } },
+      },
+    };
+    const paths = issuesFor(definition([node]))
+      .filter((issue) => issue.code === "UNKNOWN_OPERATOR")
+      .map((issue) => issue.path);
+    expect(paths).toEqual([
+      "nodes[0].data.conditionConfig.group.rules[0].operator",
+    ]);
+  });
+
+  it("covers a group at the config root", () => {
+    expect(operatorPaths({ group: { logic: "AND", rules: [BAD] } })).toEqual([
+      "nodes[0].data.config.group.rules[0].operator",
+    ]);
+  });
+
+  it("ignores a root group the sanitizer leaves alone", () => {
+    expect(
+      operatorPaths({
+        condition: "a === 1",
+        group: { logic: "AND", rules: [BAD] },
+      })
+    ).toEqual([]);
+  });
+
+  it("does not hint at a known alias or an absent operator", () => {
+    expect(
+      operatorPaths({
+        conditionConfig: {
+          group: { rules: [{ leftOperand: "a", operator: "equals" }, {}] },
+        },
+      })
+    ).toEqual([]);
+  });
+});
+
+describe("a node-level config", () => {
+  it("is reported as dropped", () => {
+    const node = {
+      id: "t1",
+      type: "trigger",
+      data: { type: "trigger", label: "", config: { triggerType: "Manual" } },
+      config: { triggerType: "Schedule" },
+    };
+    expect(issuesFor(definition([node]))).toEqual([
+      expect.objectContaining({
+        path: "nodes[0].config",
+        code: "NON_CANONICAL_VALUE",
+      }),
+    ]);
+  });
+});
+
+describe("a definition with no nodes", () => {
+  it("reports edges that the default definition replaces", () => {
+    expect(
+      findDefaultedDefinitionIssues({ nodes: [], edges: [{ id: "e" }] })
+    ).toEqual([expect.objectContaining({ path: "edges" })]);
+    expect(findDefaultedDefinitionIssues({ nodes: [], edges: [] })).toEqual([]);
+  });
+});
+
+describe("guardTooDeep and tooDeepResponse", () => {
+  it("returns the value, and turns a RangeError into a result", () => {
+    expect(guardTooDeep(() => 7)).toEqual({ ok: true, value: 7 });
+    const overflow = new RangeError("Maximum call stack size exceeded");
+    expect(
+      guardTooDeep(() => {
+        throw overflow;
+      })
+    ).toEqual({ ok: false, error: overflow });
+  });
+
+  it("rethrows a RangeError that is not a stack overflow", () => {
+    expect(() =>
+      guardTooDeep(() => {
+        throw new RangeError("Invalid array length");
+      })
+    ).toThrow("Invalid array length");
+  });
+
+  it("catches a real stack overflow", () => {
+    const recurse = (n: number): number => recurse(n + 1) + 1;
+    expect(guardTooDeep(() => recurse(0)).ok).toBe(false);
+  });
+
+  it("rethrows anything else", () => {
+    expect(() =>
+      guardTooDeep(() => {
+        throw new TypeError("x");
+      })
+    ).toThrow(TypeError);
+  });
+
+  it("answers 400 when lenient and 422 when strict, logging a user error", async () => {
+    mockLogUserError.mockClear();
+    const error = new RangeError("deep");
+    const url = "http://localhost/api/workflows/create";
+    const lenient = tooDeepResponse(new Request(url), "/e", error);
+    expect(lenient.status).toBe(400);
+    expect(((await lenient.json()) as { error: string }).error).toContain(
+      "nested too deeply"
+    );
+    const strict = tooDeepResponse(
+      new Request(url, { headers: { [STRICT_HEADER]: "1" } }),
+      "/e",
+      error
+    );
+    expect(strict.status).toBe(422);
+    expect(mockLogUserError).toHaveBeenCalledTimes(2);
+    expect(mockLogUserError.mock.calls[0][0]).toBe("validation");
   });
 });

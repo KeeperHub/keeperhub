@@ -2,6 +2,7 @@ import "dotenv/config";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { assertTestDatabase } from "../utils/assert-test-database";
 
 vi.mock("server-only", () => ({}));
 // tests/setup.ts globally mocks @/lib/db; the link hook needs the real one.
@@ -45,6 +46,7 @@ describe("account link and workflow keys", () => {
   }
 
   beforeAll(async () => {
+    assertTestDatabase(DATABASE_URL);
     queryClient = postgres(DATABASE_URL, { max: 2 });
     db = drizzle(queryClient);
     await cleanup();

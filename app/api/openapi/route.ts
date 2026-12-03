@@ -6,6 +6,7 @@ import { sanitizeDescription } from "@/lib/sanitize-description";
 import { docsUrl } from "@/lib/site/identity";
 import { stripTrailingSlashes } from "@/lib/utils/url";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
+import { STRICT_HEADER } from "@/lib/workflow/strict-mode";
 
 export const dynamic = "force-dynamic";
 
@@ -410,7 +411,7 @@ function discoveryPaths(): Record<string, Record<string, unknown>> {
 }
 
 const STRICT_PARAMETER = {
-  name: "KeeperHub-Strict",
+  name: STRICT_HEADER,
   in: "header",
   required: false,
   description:
@@ -458,8 +459,8 @@ const WORKFLOW_META_SCHEMA = {
 const WORKFLOW_SCHEMA = {
   type: "object",
   description:
-    "A workflow. Existing top-level fields are unchanged; `meta` carries the server-owned fields.",
-  required: ["id", "name", "nodes", "edges", "meta"],
+    "A workflow. Existing top-level fields are unchanged; `meta` carries the server-owned fields. It is on create, import, update and a read of the current version, and on a list only with `?include=meta`. A read of a past version (`?version=N`) has none.",
+  required: ["id", "name", "nodes", "edges"],
   properties: {
     id: { type: "string" },
     key: {
@@ -492,7 +493,7 @@ const DEFINITION_ISSUE_SCHEMA = {
     code: {
       type: "string",
       description:
-        "`NON_CANONICAL_VALUE`, `UNKNOWN_OPERATOR`, `UNSAFE_INTEGER`, or the code of a save gate that rejected the definition.",
+        "`NON_CANONICAL_VALUE`, `UNKNOWN_OPERATOR`, `UNSAFE_INTEGER`, `DEFINITION_TOO_DEEP`, or the code of a save gate that rejected the definition.",
     },
     message: { type: "string" },
     expected: { description: "The value the server would store instead." },
@@ -508,21 +509,54 @@ const DEFINITION_SCHEMA = {
   },
 } as const;
 
-const NON_CANONICAL_RESPONSE = {
-  description:
-    "Strict mode only. The definition differs from its canonical form; `issues` lists each rewrite.",
-  content: {
-    "application/json": {
-      schema: {
+// Create, import and update keep the `{ error }` body they have always returned.
+const LEGACY_ERROR_SCHEMA = {
+  type: "object",
+  required: ["error"],
+  properties: { error: { type: "string" } },
+} as const;
+
+function jsonResponse(
+  description: string,
+  schema: Record<string, unknown>
+): Record<string, unknown> {
+  return {
+    description,
+    content: { "application/json": { schema } },
+  };
+}
+
+const ENVELOPE_ERROR = { $ref: "#/components/schemas/Error" } as const;
+
+const NON_CANONICAL_SCHEMA = {
+  type: "object",
+  required: ["error", "message", "issues"],
+  properties: {
+    error: { type: "string", const: "NON_CANONICAL_DEFINITION" },
+    message: { type: "string" },
+    issues: {
+      type: "array",
+      items: { $ref: "#/components/schemas/DefinitionIssue" },
+    },
+  },
+} as const;
+
+const UPGRADE_REQUIRED_SCHEMA = {
+  type: "object",
+  required: ["error", "code", "violations"],
+  properties: {
+    error: { type: "string" },
+    code: { type: "string", const: "upgrade_required" },
+    violations: {
+      type: "array",
+      items: {
         type: "object",
-        required: ["error", "message", "issues"],
         properties: {
-          error: { type: "string", const: "NON_CANONICAL_DEFINITION" },
-          message: { type: "string" },
-          issues: {
-            type: "array",
-            items: { $ref: "#/components/schemas/DefinitionIssue" },
-          },
+          featureId: { type: "string" },
+          featureName: { type: "string" },
+          requiredPlan: { type: "string" },
+          actionType: { type: "string" },
+          nodeIds: { type: "array", items: { type: "string" } },
         },
       },
     },
@@ -582,6 +616,24 @@ const KEY_CONFLICT_RESPONSE = {
   },
 } as const;
 
+const SAVE_422_RESPONSE = jsonResponse(
+  "Strict mode: the definition differs from its canonical form and `issues` lists each rewrite, or the definition is nested too deeply (`DEFINITION_TOO_DEEP`). Otherwise an action configuration is invalid (`INVALID_ACTION_CONFIG`).",
+  {
+    oneOf: [
+      NON_CANONICAL_SCHEMA,
+      {
+        type: "object",
+        required: ["error", "message", "invalidFields"],
+        properties: {
+          error: { type: "string", const: "INVALID_ACTION_CONFIG" },
+          message: { type: "string" },
+          invalidFields: { type: "array", items: { type: "object" } },
+        },
+      },
+    ],
+  }
+);
+
 function workflowResponse(description: string): Record<string, unknown> {
   return {
     description,
@@ -599,8 +651,14 @@ function workflowOperation(
   operationId: string,
   requestSchema: Record<string, unknown>,
   successDescription: string,
-  strict: boolean
+  options: {
+    strict: boolean;
+    maxBytes?: boolean;
+    notFound?: string;
+    conflict?: string;
+  }
 ): Record<string, unknown> {
+  const { strict } = options;
   return {
     operationId,
     summary,
@@ -614,8 +672,46 @@ function workflowOperation(
     },
     responses: {
       200: workflowResponse(successDescription),
-      ...(strict ? { 422: NON_CANONICAL_RESPONSE } : {}),
       ...COMMON_ERROR_RESPONSES,
+      400: jsonResponse(
+        "The request is invalid, or in lenient mode the definition is nested too deeply. The body is `{ error }`.",
+        LEGACY_ERROR_SCHEMA
+      ),
+      402: jsonResponse(
+        "The plan does not include an action in the definition. `code` is `upgrade_required` and `violations` names each feature and node.",
+        UPGRADE_REQUIRED_SCHEMA
+      ),
+      403: {
+        description:
+          "An integration the definition references is not available to the organization (`{ error }`), or the credential lacks the write scope (error envelope).",
+        content: {
+          "application/json": {
+            schema: {
+              oneOf: [LEGACY_ERROR_SCHEMA, ENVELOPE_ERROR],
+            },
+          },
+        },
+      },
+      ...(options.notFound
+        ? { 404: jsonResponse(options.notFound, LEGACY_ERROR_SCHEMA) }
+        : {}),
+      409: jsonResponse(
+        options.conflict ?? "No active organization. The body is `{ error }`.",
+        LEGACY_ERROR_SCHEMA
+      ),
+      ...(options.maxBytes
+        ? {
+            413: jsonResponse(
+              "The body is over 1 MiB. The body is `{ error }`.",
+              LEGACY_ERROR_SCHEMA
+            ),
+          }
+        : {}),
+      ...(strict ? { 422: SAVE_422_RESPONSE } : {}),
+      500: jsonResponse(
+        "The save failed. The body is `{ error }`.",
+        LEGACY_ERROR_SCHEMA
+      ),
     },
   };
 }
@@ -700,7 +796,7 @@ function byKeyPath(): Record<string, unknown> {
         201: putResponse("The workflow was created."),
         409: KEY_CONFLICT_RESPONSE,
         412: PRECONDITION_FAILED_RESPONSE,
-        422: NON_CANONICAL_RESPONSE,
+        422: SAVE_422_RESPONSE,
         ...COMMON_ERROR_RESPONSES,
       },
     },
@@ -737,6 +833,69 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
     schema: { type: "string" },
   };
   return {
+    "/api/workflows": {
+      get: {
+        operationId: "list-workflows",
+        summary: "List the organization's workflows",
+        description:
+          "Without credentials the list is empty; a credential that is refused is a 401.",
+        security: [{ bearerAuth: [] }, {}],
+        parameters: [
+          VERSION_PARAMETER,
+          {
+            name: "limit",
+            in: "query",
+            required: false,
+            description:
+              "Page size, 1 to the maximum page size. A value over the maximum is a 400, not a clamp. Without it the whole list is returned.",
+            schema: { type: "integer", minimum: 1 },
+          },
+          {
+            name: "offset",
+            in: "query",
+            required: false,
+            description: "Rows to skip, 0 or more. Requires `limit`.",
+            schema: { type: "integer", minimum: 0 },
+          },
+          {
+            name: "projectId",
+            in: "query",
+            required: false,
+            description: "Only workflows in this project.",
+            schema: { type: "string" },
+          },
+          {
+            name: "tagId",
+            in: "query",
+            required: false,
+            description: "Only workflows with this tag.",
+            schema: { type: "string" },
+          },
+          {
+            name: "include",
+            in: "query",
+            required: false,
+            description:
+              "Comma-separated extras. `meta` adds the server-owned `meta` object to each item; without it the items carry the same fields as before.",
+            schema: { type: "string", examples: ["meta"] },
+          },
+        ],
+        responses: {
+          200: {
+            description: "The workflows, as a bare array.",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "array",
+                  items: { $ref: "#/components/schemas/Workflow" },
+                },
+              },
+            },
+          },
+          ...COMMON_ERROR_RESPONSES,
+        },
+      },
+    },
     "/api/workflows/create": {
       post: workflowOperation(
         "Create a workflow",
@@ -755,7 +914,10 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
           },
         },
         "The created workflow.",
-        true
+        {
+          strict: true,
+          notFound: "The `projectId` or `tagId` is not in this organization.",
+        }
       ),
     },
     "/api/workflows/import": {
@@ -764,7 +926,7 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
         "import-workflow",
         { type: "object", required: ["version", "workflow", "nodes", "edges"] },
         "The imported workflow.",
-        true
+        { strict: true, maxBytes: true }
       ),
     },
     "/api/workflows/{workflowId}": {
@@ -778,28 +940,34 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
           ...COMMON_ERROR_RESPONSES,
         },
       },
-      patch: {
-        ...workflowOperation(
+      patch: (() => {
+        const operation = workflowOperation(
           "Update a workflow",
           "update-workflow",
           { type: "object", additionalProperties: true },
           "The updated workflow.",
-          true
-        ),
-        parameters: [
-          VERSION_PARAMETER,
-          STRICT_PARAMETER,
-          IF_MATCH_PARAMETER,
-          workflowId,
-        ],
-        responses: {
-          200: workflowResponse("The updated workflow."),
-          409: KEY_CONFLICT_RESPONSE,
-          412: PRECONDITION_FAILED_RESPONSE,
-          422: NON_CANONICAL_RESPONSE,
-          ...COMMON_ERROR_RESPONSES,
-        },
-      },
+          {
+            strict: true,
+            notFound:
+              "The workflow does not exist or is not editable, or the `projectId` or `tagId` is not in this organization.",
+            conflict:
+              "The workflow is deactivated and cannot be enabled, or the key is already in use (`KEY_CONFLICT`). The body is `{ error }`.",
+          }
+        ) as { responses: Record<string, unknown> };
+        return {
+          ...operation,
+          parameters: [
+            VERSION_PARAMETER,
+            STRICT_PARAMETER,
+            IF_MATCH_PARAMETER,
+            workflowId,
+          ],
+          responses: {
+            ...operation.responses,
+            412: PRECONDITION_FAILED_RESPONSE,
+          },
+        };
+      })(),
     },
     "/api/workflows/by-key/{key}": byKeyPath(),
     "/api/workflows/canonicalize": {
@@ -807,7 +975,7 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
         operationId: "canonicalize-workflow",
         summary: "Validate a definition without saving it",
         description:
-          "Runs the strict sanitizer and every save gate and writes nothing. Returns 200 even when the definition is invalid; `issues` are what a real save would return. An empty `nodes` list is canonicalized to the default trigger and action; `contentHash` is then null (the default ids are random) and `warnings` carries `DEFAULT_NODES`.",
+          "Runs the strict sanitizer and the gates a PUT by key runs (the create gates plus template syntax) and writes nothing. Returns 200 even when the definition is invalid; `issues` are what a real save would return. An empty `nodes` list is canonicalized to the default trigger and action; `contentHash` is then null (the default ids are random) and `warnings` carries `DEFAULT_NODES`. Edges sent with an empty `nodes` list are replaced by the default edge and reported as an issue.",
         security: [{ bearerAuth: [] }],
         parameters: [VERSION_PARAMETER],
         requestBody: {
@@ -825,6 +993,7 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
           },
         },
         responses: {
+          ...COMMON_ERROR_RESPONSES,
           200: {
             description: "The canonical definition and any issues.",
             content: {
@@ -841,7 +1010,11 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
                   properties: {
                     valid: { type: "boolean" },
                     canonical: DEFINITION_SCHEMA,
-                    contentHash: { type: "string" },
+                    contentHash: {
+                      type: ["string", "null"],
+                      description:
+                        "Null for an empty `nodes` list, or when the definition is too deep to hash.",
+                    },
                     issues: {
                       type: "array",
                       items: { $ref: "#/components/schemas/DefinitionIssue" },
@@ -852,16 +1025,14 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
               },
             },
           },
-          400: {
-            description:
-              "The body is not JSON, or `nodes` or `edges` is missing.",
-            content: {
-              "application/json": {
-                schema: { $ref: "#/components/schemas/Error" },
-              },
-            },
-          },
-          ...COMMON_ERROR_RESPONSES,
+          400: jsonResponse(
+            "The body is not JSON, `nodes` or `edges` is not an array of objects, or `projectId` or `tagId` is not a string or null.",
+            ENVELOPE_ERROR
+          ),
+          413: jsonResponse(
+            "The body is over 1 MiB. `error` is `payload_too_large`.",
+            ENVELOPE_ERROR
+          ),
         },
       },
     },

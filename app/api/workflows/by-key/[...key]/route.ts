@@ -24,8 +24,9 @@ import {
   sanitizeWorkflowData,
 } from "@/lib/workflow/editor/sanitize-nodes";
 import {
+  isValidWorkflowKey,
   isWorkflowKeyConflict,
-  workflowKeyValidationResponse,
+  WORKFLOW_KEY_ERROR_MESSAGE,
 } from "@/lib/workflow/key";
 import {
   checkIfMatch,
@@ -88,8 +89,15 @@ async function readKey(
 ): Promise<{ key: string } | { response: NextResponse }> {
   const { key: segments } = await context.params;
   const key = segments.join("/");
-  const invalid = workflowKeyValidationResponse(key);
-  return invalid ? { response: invalid } : { key };
+  if (isValidWorkflowKey(key)) {
+    return { key };
+  }
+  return {
+    response: NextResponse.json(
+      { error: "INVALID_KEY", message: WORKFLOW_KEY_ERROR_MESSAGE },
+      { status: 400 }
+    ),
+  };
 }
 
 async function authenticate(

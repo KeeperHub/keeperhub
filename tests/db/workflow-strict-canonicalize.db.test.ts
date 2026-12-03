@@ -26,18 +26,22 @@ const { auth, access } = vi.hoisted(() => ({
   access: { full: true },
 }));
 
-vi.mock("@/lib/middleware/auth-helpers", () => ({
-  getDualAuthContext: () =>
+vi.mock("@/lib/middleware/auth-helpers", () => {
+  const context = () =>
     Promise.resolve({
       userId: USER_ID,
       organizationId: ORG_ID,
       authMethod: auth.method,
       apiKeyId: null,
       scope: "mcp:write",
-    }),
-  authFailureResponse: () => new Response(null, { status: 401 }),
-  auditFromAuth: () => ({}),
-}));
+    });
+  return {
+    getDualAuthContext: context,
+    getDualCreatorContext: context,
+    authFailureResponse: () => new Response(null, { status: 401 }),
+    auditFromAuth: () => ({}),
+  };
+});
 vi.mock("@/lib/middleware/require-scope", () => ({ requireScope: () => null }));
 vi.mock("@/lib/workflow/access", () => ({
   getWorkflowAccess: () =>
@@ -55,10 +59,18 @@ vi.mock("@/lib/security/audit-log", () => ({
   buildAuditMetadata: vi.fn(() => ({})),
 }));
 
-const { mockLogWarn } = vi.hoisted(() => ({ mockLogWarn: vi.fn() }));
+const { mockLogWarn, mockLogUserError, mockLogSystemError } = vi.hoisted(
+  () => ({
+    mockLogWarn: vi.fn(),
+    mockLogUserError: vi.fn(),
+    mockLogSystemError: vi.fn(),
+  })
+);
 vi.mock("@/lib/logging", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/logging")>()),
   logWarn: mockLogWarn,
+  logUserError: mockLogUserError,
+  logSystemError: mockLogSystemError,
 }));
 
 import { GET, PATCH } from "@/app/api/workflows/[workflowId]/route";
@@ -74,6 +86,7 @@ import {
   workflowHistory,
   workflows,
 } from "@/lib/db/schema";
+import { ErrorCategory } from "@/lib/logging";
 import {
   hashWorkflowDefinition,
   normalizeWorkflowDefinition,
@@ -84,11 +97,11 @@ import {
   fixtureNames,
   readFixtureFile,
 } from "../fixtures/workflow-canonical/build";
+import { assertTestDatabase } from "../utils/assert-test-database";
 
 type Json = Record<string, any>;
 
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
-const TEST_DB_NAME = /_test(_\w+)?$/;
 
 const TRIGGER = {
   id: "t1",
@@ -196,10 +209,7 @@ describe("strict mode, meta and canonicalize against a real database", () => {
   }
 
   beforeAll(async () => {
-    const dbName = new URL(DATABASE_URL).pathname.slice(1);
-    if (!TEST_DB_NAME.test(dbName)) {
-      throw new Error(`Refusing to run against database "${dbName}"`);
-    }
+    assertTestDatabase(DATABASE_URL);
     queryClient = postgres(DATABASE_URL, { max: 2 });
     db = drizzle(queryClient);
     await cleanup();
@@ -229,6 +239,8 @@ describe("strict mode, meta and canonicalize against a real database", () => {
     access.full = true;
     await queryClient`DELETE FROM workflows WHERE organization_id = ${ORG_ID}`;
     mockLogWarn.mockClear();
+    mockLogUserError.mockClear();
+    mockLogSystemError.mockClear();
     mockRecordAudit.mockClear();
   });
 
@@ -440,9 +452,9 @@ describe("strict mode, meta and canonicalize against a real database", () => {
   });
 
   describe("meta on the list", () => {
-    async function listAll(): Promise<Json[]> {
+    async function listAll(query = "?include=meta"): Promise<Json[]> {
       const response = await list(
-        new Request("http://localhost:3000/api/workflows")
+        new Request(`http://localhost:3000/api/workflows${query}`)
       );
       return (await response.json()) as Json[];
     }
@@ -464,6 +476,28 @@ describe("strict mode, meta and canonicalize against a real database", () => {
         workflowDisabledAt: now,
       });
     }
+
+    it("is absent, with no hashing or incident lookup, unless asked for", async () => {
+      await createWorkflow(canonicalNodes(), false);
+      await db
+        .update(workflows)
+        .set({ enabled: false })
+        .where(eq(workflows.organizationId, ORG_ID));
+      const select = vi.spyOn(db_, "select");
+      const plain = await listAll("");
+      const other = await listAll("?include=nothing");
+      const selectCalls = select.mock.calls.length;
+      select.mockRestore();
+      expect(plain[0]).not.toHaveProperty("meta");
+      expect(other[0]).not.toHaveProperty("meta");
+      expect(Object.keys(plain[0]).sort()).toEqual(
+        Object.keys((await stored(plain[0].id)) as Json).sort()
+      );
+      // One list query per call, no lookup for the disabled row
+      expect(selectCalls).toBe(2);
+      expect(await listAll("?include=a,meta")).toHaveLength(1);
+      expect((await listAll("?include=a,meta"))[0].meta.id).toBe(plain[0].id);
+    });
 
     it("carries meta on each item, next to the existing fields", async () => {
       const created = (await (
@@ -861,7 +895,7 @@ describe("strict mode, meta and canonicalize against a real database", () => {
     it("answers 413 for an oversized body, like import", async () => {
       const response = await canonicalize(withLength(2_000_000));
       expect(response.status).toBe(413);
-      expect(((await response.json()) as Json).error).toContain("too large");
+      expect(((await response.json()) as Json).error).toBe("payload_too_large");
       const imported = await importWorkflow(
         new Request("http://localhost:3000/api/workflows/import", {
           method: "POST",
@@ -1072,6 +1106,276 @@ describe("strict mode, meta and canonicalize against a real database", () => {
       expect(asSession.issues.map((i: Json) => i.code)).not.toContain(
         "INVALID_FIELD_VALUE"
       );
+    });
+  });
+  describe("review fixes", () => {
+    const DEPTH = 20_000;
+
+    function deepGroup(depth: number): string {
+      return `${'{"rules":['.repeat(depth)}${"]}".repeat(depth)}`;
+    }
+
+    function deepNodes(depth: number): string {
+      return `[${JSON.stringify(TRIGGER)},{"id":"c1","type":"action","position":{"x":272,"y":0},"data":{"type":"action","label":"x","config":{"actionType":"Condition","conditionConfig":{"group":${deepGroup(depth)}}}}}]`;
+    }
+
+    function deepBody(depth: number, extra = ""): string {
+      return `{${extra}"nodes":${deepNodes(depth)},"edges":${JSON.stringify(EDGES)}}`;
+    }
+
+    function strictHeader(strict: boolean): Record<string, string> {
+      return strict ? { [STRICT_HEADER]: "1" } : {};
+    }
+
+    function expectTooDeepLogged(): void {
+      expect(mockLogUserError).toHaveBeenCalledTimes(1);
+      expect(mockLogUserError.mock.calls[0][0]).toBe(ErrorCategory.VALIDATION);
+      expect(mockLogSystemError).not.toHaveBeenCalled();
+    }
+
+    it("canonicalize reports a 20k deep condition as too deep, not a 500", async () => {
+      const response = await canonicalize(
+        post("/api/workflows/canonicalize", deepBody(DEPTH))
+      );
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as Json;
+      expect(body.valid).toBe(false);
+      expect(body.issues[0].code).toBe("DEFINITION_TOO_DEEP");
+      expectTooDeepLogged();
+    });
+
+    it.each([true, false])(
+      "create answers a 20k deep condition cleanly (strict %s)",
+      async (strict) => {
+        const before = await counts();
+        const response = await create(
+          post(
+            "/api/workflows/create",
+            deepBody(DEPTH, '"name":"wf",'),
+            strictHeader(strict)
+          )
+        );
+        const body = (await response.json()) as Json;
+        if (strict) {
+          expect(response.status).toBe(422);
+          expect(body.error).toBe("NON_CANONICAL_DEFINITION");
+          expect(body.issues[0].code).toBe("DEFINITION_TOO_DEEP");
+        } else {
+          expect(response.status).toBe(400);
+          expect(body.error).toContain("nested too deeply");
+        }
+        expect(await counts()).toEqual(before);
+        expectTooDeepLogged();
+      }
+    );
+
+    it.each([true, false])(
+      "import answers a 20k deep condition cleanly (strict %s)",
+      async (strict) => {
+        const raw = `{"version":1,"exportedAt":"${new Date().toISOString()}","workflow":{"name":"imported"},"nodes":${deepNodes(DEPTH)},"edges":${JSON.stringify(EDGES)},"integrationBindings":[]}`;
+        const response = await importWorkflow(
+          post("/api/workflows/import", raw, strictHeader(strict))
+        );
+        expect(response.status).toBe(strict ? 422 : 400);
+        const body = (await response.json()) as Json;
+        expect(strict ? body.issues[0].code : body.error).toMatch(
+          /DEFINITION_TOO_DEEP|nested too deeply/
+        );
+        expectTooDeepLogged();
+      }
+    );
+
+    it.each([true, false])(
+      "PATCH answers a 20k deep condition cleanly (strict %s)",
+      async (strict) => {
+        const created = (await (
+          await createWorkflow(canonicalNodes(), false)
+        ).json()) as Json;
+        const response = await PATCH(
+          new Request(`http://localhost:3000/api/workflows/${created.id}`, {
+            method: "PATCH",
+            headers: {
+              "Content-Type": "application/json",
+              ...strictHeader(strict),
+            },
+            body: deepBody(DEPTH),
+          }),
+          { params: Promise.resolve({ workflowId: created.id }) }
+        );
+        expect(response.status).toBe(strict ? 422 : 400);
+        expectTooDeepLogged();
+        const row = await stored(created.id);
+        expect(row.nodes).toHaveLength(2);
+      }
+    );
+
+    it("a lenient save of a deep but sane condition tree still works", async () => {
+      const response = await create(
+        post("/api/workflows/create", deepBody(300, '"name":"wf",'))
+      );
+      expect(response.status).toBe(200);
+      expect(mockLogUserError).not.toHaveBeenCalled();
+    });
+
+    it("strict reports a node-level config as dropped", async () => {
+      const node = { ...conditionNode(RULE), config: { x: 1 } };
+      const response = await createWorkflow([TRIGGER, node], true);
+      expect(response.status).toBe(422);
+      const body = (await response.json()) as Json;
+      expect(body.issues).toEqual([
+        expect.objectContaining({
+          path: "nodes[1].config",
+          code: "NON_CANONICAL_VALUE",
+        }),
+      ]);
+      expect((await createWorkflow([TRIGGER, node], false)).status).toBe(200);
+    });
+
+    function groupNode(group: unknown, where: "nested" | "root"): Json {
+      return {
+        id: "c1",
+        type: "action",
+        data: {
+          type: "action",
+          label: "Check",
+          config: {
+            actionType: "Condition",
+            ...(where === "nested"
+              ? { conditionConfig: { group } }
+              : { group }),
+          },
+        },
+      };
+    }
+
+    const BAD_RULE = { leftOperand: "a", operator: "approximately" };
+
+    it.each([
+      [
+        "an array-shaped group",
+        groupNode([BAD_RULE], "nested"),
+        "nodes[1].data.config.conditionConfig.group[0].operator",
+      ],
+      [
+        "a group at the config root",
+        groupNode({ logic: "AND", rules: [BAD_RULE] }, "root"),
+        "nodes[1].data.config.group.rules[0].operator",
+      ],
+      [
+        "a nested group",
+        groupNode(
+          { logic: "AND", rules: [{ logic: "OR", rules: [BAD_RULE] }] },
+          "nested"
+        ),
+        "nodes[1].data.config.conditionConfig.group.rules[0].rules[0].operator",
+      ],
+    ])(
+      "hints and logs an unknown operator in %s",
+      async (_name, node, path) => {
+        const strict = await createWorkflow([TRIGGER, node], true);
+        expect(strict.status).toBe(422);
+        const issues = ((await strict.json()) as Json).issues as Json[];
+        expect(issues).toContainEqual(
+          expect.objectContaining({
+            path,
+            code: "UNKNOWN_OPERATOR",
+            expected: "===",
+          })
+        );
+        const lenient = await createWorkflow([TRIGGER, node], false);
+        expect(lenient.status).toBe(200);
+        expect(mockLogWarn).toHaveBeenCalledWith(
+          expect.stringContaining("Unknown condition operator"),
+          expect.objectContaining({ path })
+        );
+      }
+    );
+
+    it("lenient only scans operators: other rewrites are not logged", async () => {
+      const response = await createWorkflow(
+        [TRIGGER, conditionNode({ ...RULE, operator: "equals" })],
+        false
+      );
+      expect(response.status).toBe(200);
+      expect(mockLogWarn).not.toHaveBeenCalled();
+    });
+
+    it("strict create reports edges that an empty nodes list replaces", async () => {
+      const withEdges = await create(
+        post(
+          "/api/workflows/create",
+          { name: "wf", nodes: [], edges: EDGES },
+          { [STRICT_HEADER]: "1" }
+        )
+      );
+      expect(withEdges.status).toBe(422);
+      expect(((await withEdges.json()) as Json).issues[0].path).toBe("edges");
+      const empty = await create(
+        post(
+          "/api/workflows/create",
+          { name: "wf", nodes: [], edges: [] },
+          { [STRICT_HEADER]: "1" }
+        )
+      );
+      expect(empty.status).toBe(200);
+      const lenient = await create(
+        post("/api/workflows/create", { name: "wf", nodes: [], edges: EDGES })
+      );
+      expect(lenient.status).toBe(200);
+    });
+
+    it("canonicalize reports the same empty-nodes edges", async () => {
+      const response = await canonicalize(
+        post("/api/workflows/canonicalize", { nodes: [], edges: EDGES })
+      );
+      const body = (await response.json()) as Json;
+      expect(body.valid).toBe(false);
+      expect(body.issues[0].path).toBe("edges");
+    });
+
+    it("canonicalize runs the template syntax gate, as PATCH does", async () => {
+      const node = {
+        id: "a1",
+        type: "action",
+        data: {
+          type: "action",
+          label: "",
+          config: { actionType: "Send Webhook", message: "{{@a1.out}}" },
+        },
+      };
+      const nodes = [TRIGGER, node];
+      const edges = [{ id: "e1", source: "t1", target: "a1" }];
+      const response = await canonicalize(
+        post("/api/workflows/canonicalize", { nodes, edges })
+      );
+      const body = (await response.json()) as Json;
+      expect(body.valid).toBe(false);
+      const issue = body.issues.find(
+        (i: Json) => i.code === "INVALID_TEMPLATE_SYNTAX"
+      );
+      expect(issue.path).toBe("nodes[1]");
+
+      const created = (await (
+        await createWorkflow(canonicalNodes(), false)
+      ).json()) as Json;
+      const saved = await PATCH(patch(created.id, { nodes, edges }, false), {
+        params: Promise.resolve({ workflowId: created.id }),
+      });
+      expect(saved.status).toBe(400);
+      expect(((await saved.json()) as Json).error).toBe(
+        "INVALID_TEMPLATE_SYNTAX"
+      );
+    });
+
+    it("canonicalize answers errors in the standard envelope", async () => {
+      const malformed = await canonicalize(
+        post("/api/workflows/canonicalize", "{nope")
+      );
+      expect(malformed.status).toBe(400);
+      const body = (await malformed.json()) as Json;
+      expect(body).toMatchObject({ error: "invalid_input" });
+      expect(typeof body.detail).toBe("string");
+      expect(typeof body.request_id).toBe("string");
     });
   });
 });

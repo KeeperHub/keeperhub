@@ -10,6 +10,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { assertTestDatabase } from "../utils/assert-test-database";
 
 vi.mock("server-only", () => ({}));
 // tests/setup.ts globally mocks @/lib/db; the routes need the real one.
@@ -117,6 +118,7 @@ describe("workflow key", () => {
   }
 
   beforeAll(async () => {
+    assertTestDatabase(DATABASE_URL);
     queryClient = postgres(DATABASE_URL, { max: 2 });
     db = drizzle(queryClient);
     await cleanup();

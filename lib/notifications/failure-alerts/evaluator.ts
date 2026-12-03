@@ -59,12 +59,12 @@ import {
 } from "./constants";
 import {
   disableForOpenIncident,
-  HELD_SQL,
   heldWhileDisabled,
   isHeld,
   recordDisable,
   turnOffForIncident,
 } from "./disable-at-limit";
+import { heldSql } from "./held-sql";
 import {
   DISPATCH_TOLERANCE_MS,
   missedDueAt,
@@ -1305,10 +1305,10 @@ export async function closeInactiveIncidents(
       and(
         isNull(workflowFailureIncidents.resolvedAt),
         // Filter in SQL so a wide outage cannot crowd them out; heldWhileDisabled stays open.
-        sql`((${workflows.enabled} = false AND NOT ${HELD_SQL})
+        sql`((${workflows.enabled} = false AND NOT ${heldSql()})
           OR ${workflows.deletedAt} IS NOT NULL
           OR ${workflows.deactivatedAt} IS NOT NULL
-          OR (${organization.deactivatedAt} IS NOT NULL AND NOT ${HELD_SQL})
+          OR (${organization.deactivatedAt} IS NOT NULL AND NOT ${heldSql()})
           OR NOT EXISTS (
             SELECT 1 FROM jsonb_array_elements(
               CASE WHEN jsonb_typeof(${workflows.nodes}) = 'array'

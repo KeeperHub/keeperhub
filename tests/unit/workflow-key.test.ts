@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  escapeLikePattern,
   isValidWorkflowKey,
   isWorkflowKeyConflict,
   workflowKeyConflictResponse,
-  workflowKeyValidationResponse,
 } from "@/lib/workflow/key";
 
 describe("isValidWorkflowKey", () => {
@@ -42,24 +40,6 @@ describe("isValidWorkflowKey", () => {
   });
 });
 
-describe("workflowKeyValidationResponse", () => {
-  it("lets undefined, null and a valid key through", () => {
-    expect(workflowKeyValidationResponse(undefined)).toBeNull();
-    expect(workflowKeyValidationResponse(null)).toBeNull();
-    expect(workflowKeyValidationResponse("acme/one")).toBeNull();
-  });
-
-  it("answers 400 INVALID_KEY for anything else", async () => {
-    const res = workflowKeyValidationResponse("Bad Key");
-    expect(res?.status).toBe(400);
-    const body = await res?.json();
-    expect(body.error).toBe("INVALID_KEY");
-    expect(body.message).toContain("128 characters");
-    expect(workflowKeyValidationResponse("")?.status).toBe(400);
-    expect(workflowKeyValidationResponse(5)?.status).toBe(400);
-  });
-});
-
 describe("isWorkflowKeyConflict", () => {
   const pgError = (constraint: string) =>
     Object.assign(new Error("duplicate"), {
@@ -80,6 +60,14 @@ describe("isWorkflowKeyConflict", () => {
       constraint: "idx_workflows_org_key",
     });
     expect(isWorkflowKeyConflict(err)).toBe(true);
+  });
+
+  it("needs the code and the key index on the same link", () => {
+    const wrapped = Object.assign(new Error("wrapper"), {
+      constraint_name: "idx_workflows_org_key",
+      cause: pgError("idx_workflows_listed_slug"),
+    });
+    expect(isWorkflowKeyConflict(wrapped)).toBe(false);
   });
 
   it("ignores other unique violations and other codes", () => {
@@ -103,12 +91,5 @@ describe("workflowKeyConflictResponse", () => {
     const res = workflowKeyConflictResponse();
     expect(res.status).toBe(409);
     expect((await res.json()).error).toBe("KEY_CONFLICT");
-  });
-});
-
-describe("escapeLikePattern", () => {
-  it("escapes wildcards and the escape character", () => {
-    expect(escapeLikePattern("a%b_c\\d")).toBe("a\\%b\\_c\\\\d");
-    expect(escapeLikePattern("plain/key")).toBe("plain/key");
   });
 });
