@@ -69,7 +69,9 @@ describe("wallet invitation accept: role", () => {
       const response = await get();
 
       expect(response.status).toBe(400);
-      expect((await response.json()).code).toBe("invalid_role");
+      const body = await response.json();
+      expect(body.code).toBe("invalid_role");
+      expect(body.error).toContain("Ask the organization for a new one");
       expect(getInviteChallengeMessage).not.toHaveBeenCalled();
     }
   );

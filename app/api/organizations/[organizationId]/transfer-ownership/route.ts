@@ -1,6 +1,7 @@
 import { eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { db } from "@/lib/db";
 import { organization, users } from "@/lib/db/schema";
 import {
@@ -17,6 +18,7 @@ import {
   type TransferOwnershipError,
   transferOwnership,
 } from "@/lib/org/transfer-ownership";
+import { alertHighRiskAudit } from "@/lib/security/audit-alerts";
 import {
   buildAuditMetadata,
   newCorrelationId,
@@ -40,19 +42,19 @@ const ERRORS: Record<
     code: "not_owner",
   },
   TARGET_IS_SELF: {
-    message: "You are already the owner of this organization.",
+    message: "You are already the Owner of this organization.",
     status: 400,
     code: "target_is_self",
   },
   TARGET_NOT_FOUND: {
     message:
-      "That member is no longer in this organization, so nothing changed. You are still the owner.",
+      "That member is no longer in this organization, so nothing changed. You are still the Owner.",
     status: 404,
     code: "target_not_found",
   },
   TARGET_NOT_ADMIN: {
     message:
-      "That member is no longer an admin, so nothing changed. Only an admin can become the owner.",
+      "That member is no longer an Admin, so nothing changed. Only an Admin can become the Owner.",
     status: 409,
     code: "target_not_admin",
   },
@@ -133,6 +135,7 @@ async function notifyOwnershipChange(params: {
           organizationName: org.name,
           previousOwnerName: personLabel(previous),
           settingsUrl,
+          walletAccount: isWalletEmail(next.email),
         }),
       toPrevious &&
         sendOwnershipHandedOverEmail({
@@ -140,6 +143,7 @@ async function notifyOwnershipChange(params: {
           organizationName: org.name,
           newOwnerName: personLabel(next),
           settingsUrl,
+          walletAccount: isWalletEmail(previous.email),
         }),
     ]);
   } catch (error) {
@@ -229,13 +233,14 @@ export async function POST(
               resourceId: organizationId,
               before: {
                 ownerMemberId: outcome.previousOwnerMemberId,
-                walletCreatorId: outcome.previousWalletCreatorId,
+                walletCreatorIds: outcome.previousWalletCreatorIds,
               },
               after: {
                 ownerMemberId: outcome.newOwnerMemberId,
-                walletCreatorId: outcome.previousWalletCreatorId
-                  ? outcome.newOwnerUserId
-                  : null,
+                walletCreatorIds:
+                  outcome.previousWalletCreatorIds.length > 0
+                    ? [outcome.newOwnerUserId]
+                    : [],
               },
             },
             {
@@ -265,11 +270,22 @@ export async function POST(
       return refusal(result.error);
     }
 
-    await notifyOwnershipChange({
+    // The batch audit write inside the transaction does not alert; both
+    // people are emailed below, so only the security alert is raised here.
+    alertHighRiskAudit({
+      action: "org.ownership_transferred",
+      actorUserId: userId,
+      organizationId,
+      resourceType: "organization",
+      resourceId: organizationId,
+    });
+    // Not awaited: a slow mail provider must not turn a done transfer into a
+    // lost answer. Failures are logged inside.
+    notifyOwnershipChange({
       organizationId,
       previousOwnerUserId: userId,
       newOwnerUserId: result.newOwnerUserId,
-    });
+    }).catch(() => undefined);
 
     return NextResponse.json({
       success: true,

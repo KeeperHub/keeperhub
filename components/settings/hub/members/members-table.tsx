@@ -75,6 +75,10 @@ export function MembersTable({
 }): React.ReactElement {
   const [pending, setPending] = useState<OrgMember | null>(null);
   const [transferTo, setTransferTo] = useState<OrgMember | null>(null);
+  // No longer the owner: forget the pick, so the dialog cannot reopen later.
+  if (!transfer && transferTo) {
+    setTransferTo(null);
+  }
 
   return (
     <>

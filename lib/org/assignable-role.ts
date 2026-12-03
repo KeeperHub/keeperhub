@@ -18,6 +18,9 @@ export function includesOwner(role: string): boolean {
 
 export const ROLE_CHOICE_MESSAGE =
   "Choose Admin, Member or Viewer. To make someone the owner, the owner transfers ownership from Settings > Users.";
+/** Told to the invitee, who cannot change the role. */
+export const INVITATION_ROLE_MESSAGE =
+  "This invitation can no longer be accepted. Ask the organization for a new one.";
 export const OWNER_ROLE_MESSAGE =
   "The owner's role changes only by transferring ownership from Settings > Users.";
 
@@ -38,9 +41,16 @@ export function assertRoleChange(currentRole: string, newRole: unknown): void {
   }
 }
 
-/** An invitation's role, when it is sent and when it is accepted. */
+/** An invitation's role, when it is sent. */
 export function assertInvitableRole(role: unknown): void {
   if (!isAssignableRole(role)) {
     throw new APIError("BAD_REQUEST", { message: ROLE_CHOICE_MESSAGE });
+  }
+}
+
+/** An invitation's role, when it is accepted (one sent with "owner" before this rule). */
+export function assertAcceptableRole(role: unknown): void {
+  if (!isAssignableRole(role)) {
+    throw new APIError("BAD_REQUEST", { message: INVITATION_ROLE_MESSAGE });
   }
 }

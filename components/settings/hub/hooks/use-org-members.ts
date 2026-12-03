@@ -194,7 +194,14 @@ export function useOrgMembers(): OrgMembersState {
 
   const afterTransfer = useCallback(
     async (member: OrgMember, succeeded: boolean): Promise<void> => {
-      if (succeeded) {
+      // A lost answer can hide a transfer that went through.
+      const done =
+        succeeded ||
+        (organizationId !== null &&
+          (await fetchMembers(organizationId).catch(() => [])).some(
+            (row) => row.id === member.id && row.role === "owner"
+          ));
+      if (done) {
         toast.success(
           `${personLabel(member.user)} is now the Owner. You are an Admin.`
         );
@@ -204,7 +211,7 @@ export function useOrgMembers(): OrgMembersState {
       await reloadOrganizations();
       refreshAll();
     },
-    [reloadOrganizations, refreshAll]
+    [organizationId, reloadOrganizations, refreshAll]
   );
 
   // There is no API to re-send an existing invitation, and none to change its

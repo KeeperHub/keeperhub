@@ -20,6 +20,7 @@ vi.unmock("@/lib/db");
 
 import { db } from "@/lib/db";
 import {
+  integrations,
   member,
   organization,
   organizationWallets,
@@ -47,6 +48,7 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
   let seedDb: ReturnType<typeof drizzle>;
 
   async function cleanup(): Promise<void> {
+    await queryClient`DELETE FROM integrations WHERE organization_id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM organization_wallets WHERE organization_id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM member WHERE organization_id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM organization WHERE id LIKE ${`${PREFIX}%`}`;
@@ -86,6 +88,30 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
     });
   }
 
+  async function addConnection(
+    id: string,
+    createdBy: string,
+    type: "web3" | "discord",
+    organizationId = ORG
+  ): Promise<void> {
+    await seedDb.insert(integrations).values({
+      id: `${PREFIX}${id}`,
+      createdBy,
+      organizationId,
+      name: id,
+      type,
+      config: {},
+    });
+  }
+
+  async function connectionCreators(orgId: string): Promise<string[]> {
+    const rows = await queryClient`
+      SELECT created_by FROM integrations
+      WHERE organization_id = ${orgId} ORDER BY id
+    `;
+    return rows.map((row) => row.created_by as string);
+  }
+
   function transfer(
     ownerUserId: string,
     newOwnerMemberId: string,
@@ -117,6 +143,7 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
   });
 
   beforeEach(async () => {
+    await queryClient`DELETE FROM integrations WHERE organization_id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM organization_wallets WHERE organization_id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM member WHERE organization_id LIKE ${`${PREFIX}%`}`;
     await queryClient`UPDATE users SET deactivated_at = NULL WHERE id LIKE ${`${PREFIX}%`}`;
@@ -153,7 +180,7 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
       previousOwnerMemberId: memberId(OWNER),
       newOwnerMemberId: memberId(ADMIN),
       newOwnerUserId: ADMIN,
-      previousWalletCreatorId: null,
+      previousWalletCreatorIds: [],
     });
     expect(await rolesOf(ORG)).toMatchObject({
       [OWNER]: "admin",
@@ -168,24 +195,32 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
     await addWallet("a1", ADMIN_2, false);
     await addWallet("b2", OWNER, true);
     await addWallet("c3", OUTSIDER, true, OTHER_ORG);
+    // The wallet's web3 connection moves; other connections keep their maker.
+    await addConnection("w1", OWNER, "web3");
+    await addConnection("w2", ADMIN_2, "discord");
+    await addConnection("w3", OUTSIDER, "web3", OTHER_ORG);
 
     const result = await transfer(OWNER, memberId(ADMIN));
 
-    expect(result).toMatchObject({
-      success: true,
-      previousWalletCreatorId: OWNER,
-    });
+    expect(result.success).toBe(true);
+    expect(
+      result.success && [...result.previousWalletCreatorIds].sort()
+    ).toEqual([ADMIN_2, OWNER].sort());
     expect(await walletCreators(ORG)).toEqual([ADMIN, ADMIN]);
     expect(await walletCreators(OTHER_ORG)).toEqual([OUTSIDER]);
+    expect(await connectionCreators(ORG)).toEqual([ADMIN, ADMIN_2]);
+    expect(await connectionCreators(OTHER_ORG)).toEqual([OUTSIDER]);
   });
 
   it("leaves the wallet alone when the transfer is refused", async () => {
     await addWallet("b2", OWNER, true);
+    await addConnection("w1", OWNER, "web3");
 
     const result = await transfer(OWNER, memberId(PLAIN));
 
     expect(result.success).toBe(false);
     expect(await walletCreators(ORG)).toEqual([OWNER]);
+    expect(await connectionCreators(ORG)).toEqual([OWNER]);
   });
 
   it("lets the new owner hand it back", async () => {

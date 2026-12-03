@@ -10,6 +10,7 @@ const {
   sendOwnershipHandedOverEmail,
   logSystemWarn,
   logSystemError,
+  alertHighRiskAudit,
   state,
 } = vi.hoisted(() => ({
   getSession: vi.fn(),
@@ -21,6 +22,7 @@ const {
   sendOwnershipHandedOverEmail: vi.fn(),
   logSystemWarn: vi.fn(),
   logSystemError: vi.fn(),
+  alertHighRiskAudit: vi.fn(),
   state: {
     people: [] as Record<string, unknown>[],
     orgRows: [] as { name: string }[],
@@ -45,6 +47,7 @@ vi.mock("@/lib/email", () => ({
   sendOwnershipTransferredEmail,
   sendOwnershipHandedOverEmail,
 }));
+vi.mock("@/lib/security/audit-alerts", () => ({ alertHighRiskAudit }));
 vi.mock("@/lib/site/identity", () => ({
   appUrl: () => "https://app.example",
 }));
@@ -92,6 +95,11 @@ const ADMIN = {
   name: "Sam Lee",
 };
 
+// The emails go out after the answer; let them run.
+function emailsSent(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 function post(body: unknown): Promise<Response> {
   const request = new Request(
     `http://localhost/api/organizations/${ORG}/transfer-ownership`,
@@ -117,7 +125,7 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
       previousOwnerMemberId: "m_owner",
       newOwnerMemberId: "m_admin",
       newOwnerUserId: ADMIN.id,
-      previousWalletCreatorId: OWNER.id,
+      previousWalletCreatorIds: [OWNER.id, "u_old"],
     });
     sendOwnershipTransferredEmail.mockResolvedValue(true);
     sendOwnershipHandedOverEmail.mockResolvedValue(true);
@@ -231,8 +239,11 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
         action: "org.ownership_transferred",
         resourceType: "organization",
         resourceId: ORG,
-        before: { ownerMemberId: "m_owner", walletCreatorId: OWNER.id },
-        after: { ownerMemberId: "m_admin", walletCreatorId: ADMIN.id },
+        before: {
+          ownerMemberId: "m_owner",
+          walletCreatorIds: [OWNER.id, "u_old"],
+        },
+        after: { ownerMemberId: "m_admin", walletCreatorIds: [ADMIN.id] },
         actor,
         correlationId: "corr_1",
       },
@@ -252,19 +263,38 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
         correlationId: "corr_1",
       },
     ]);
+    expect(alertHighRiskAudit).toHaveBeenCalledTimes(1);
+    expect(alertHighRiskAudit).toHaveBeenCalledWith({
+      action: "org.ownership_transferred",
+      actorUserId: OWNER.id,
+      organizationId: ORG,
+      resourceType: "organization",
+      resourceId: ORG,
+    });
+    await emailsSent();
     const settingsUrl = `https://app.example/settings/${ORG}/organization`;
     expect(sendOwnershipTransferredEmail).toHaveBeenCalledWith({
       email: ADMIN.email,
       organizationName: "Acme Ops",
       previousOwnerName: "Alex Rivera",
       settingsUrl,
+      walletAccount: false,
     });
     expect(sendOwnershipHandedOverEmail).toHaveBeenCalledWith({
       email: OWNER.email,
       organizationName: "Acme Ops",
       newOwnerName: "Sam Lee",
       settingsUrl,
+      walletAccount: false,
     });
+  });
+
+  it("answers before the emails are sent", async () => {
+    sendOwnershipTransferredEmail.mockReturnValue(new Promise(() => undefined));
+
+    const response = await post({ newOwnerMemberId: "m_admin" });
+
+    expect(response.status).toBe(200);
   });
 
   it("records no wallet creator when the organization has no wallet", async () => {
@@ -273,14 +303,14 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
       previousOwnerMemberId: "m_owner",
       newOwnerMemberId: "m_admin",
       newOwnerUserId: ADMIN.id,
-      previousWalletCreatorId: null,
+      previousWalletCreatorIds: [],
     });
 
     await post({ newOwnerMemberId: "m_admin" });
 
     const [[first]] = recordAuditEvents.mock.calls[0];
-    expect(first.before.walletCreatorId).toBeNull();
-    expect(first.after.walletCreatorId).toBeNull();
+    expect(first.before.walletCreatorIds).toEqual([]);
+    expect(first.after.walletCreatorIds).toEqual([]);
   });
 
   it.each([
@@ -302,6 +332,8 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
       expect(answer.code).toBe(code);
       expect(answer.error).toEqual(expect.any(String));
       expect(recordAuditEvents).not.toHaveBeenCalled();
+      expect(alertHighRiskAudit).not.toHaveBeenCalled();
+      await emailsSent();
       expect(sendOwnershipTransferredEmail).not.toHaveBeenCalled();
       expect(sendOwnershipHandedOverEmail).not.toHaveBeenCalled();
     }
@@ -311,6 +343,7 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
     state.people = [{ ...OWNER, emailVerified: false }, ADMIN];
 
     await post({ newOwnerMemberId: "m_admin" });
+    await emailsSent();
 
     expect(sendOwnershipTransferredEmail).toHaveBeenCalledTimes(1);
     expect(sendOwnershipHandedOverEmail).not.toHaveBeenCalled();
@@ -329,17 +362,23 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
     ];
 
     await post({ newOwnerMemberId: "m_admin" });
+    await emailsSent();
 
     const [{ email, newOwnerName }] =
       sendOwnershipHandedOverEmail.mock.calls[0];
     expect(email).toBe(OWNER.email);
     expect(newOwnerName).not.toContain("@");
+    // The new owner signs with a wallet, so their email says so.
+    expect(sendOwnershipTransferredEmail.mock.calls[0][0].walletAccount).toBe(
+      true
+    );
   });
 
   it("still answers 200 when the emails fail", async () => {
     sendOwnershipTransferredEmail.mockRejectedValue(new Error("sendgrid down"));
 
     const response = await post({ newOwnerMemberId: "m_admin" });
+    await emailsSent();
 
     expect(response.status).toBe(200);
     expect(logSystemWarn).toHaveBeenCalled();
@@ -349,6 +388,7 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
     state.selectFails = true;
 
     const response = await post({ newOwnerMemberId: "m_admin" });
+    await emailsSent();
 
     expect(response.status).toBe(200);
     expect(sendOwnershipTransferredEmail).not.toHaveBeenCalled();
@@ -361,6 +401,8 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
 
     expect(response.status).toBe(500);
     expect(logSystemError).toHaveBeenCalled();
+    expect(alertHighRiskAudit).not.toHaveBeenCalled();
+    await emailsSent();
     expect(sendOwnershipTransferredEmail).not.toHaveBeenCalled();
   });
 });

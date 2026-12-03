@@ -33,7 +33,12 @@ POST /api/organizations/{organizationId}/transfer-ownership
 
 Hand the organization to one of its admins without leaving it. The caller must be the owner and must be signed in (API keys are not accepted). In one step the owner becomes an admin and the admin becomes the owner, and the new owner takes over the owner-only actions: withdrawing funds, exporting the organization wallet's key, held payments, billing and plans, and deleting the organization. The change is recorded in the audit log and both people are emailed.
 
-**Owner and step-up confirmation required.** The caller's role and the chosen admin are checked first, so a transfer that cannot happen is refused before any code is sent. The owner then passes the same confirmation as other sensitive actions (`org_ownership_transfer`): the first request returns `401` with `code: "factors_required"` and emails a code (or `signature_required` with a `challenge` for a wallet account). Retry with `code` (authenticator), `emailOtp` (the emailed code) and, for a wallet account, `signature`. See [Headless Onboarding](/api/headless-onboarding#2-manage-keys-over-the-api) for the retry protocol.
+**Owner and step-up confirmation required.** The caller's role and the chosen admin are checked first, so a transfer that cannot happen is refused before any code is sent. The owner then passes the same confirmation as other sensitive actions (`org_ownership_transfer`):
+
+- Email accounts: the first request returns `401` with `code: "factors_required"` and emails a code. Retry with `code` (authenticator) and `emailOtp` (the emailed code).
+- Wallet accounts: the first request returns `401` with `code: "signature_required"`, a `challenge`, and a `required` list of factors. If `required` names `totp` or `email` (the emailed code is sent with this answer), send `code` and/or `emailOtp` first: the answer carries a fresh `challenge`. Sign that challenge and send it as `signature` together with the same codes.
+
+See [Headless Onboarding](/api/headless-onboarding#2-manage-keys-over-the-api) for the retry protocol.
 
 ### Request Body
 
@@ -66,7 +71,7 @@ Every refusal leaves the roles as they were.
 | 400 | `target_is_self` | `newOwnerMemberId` is your own membership |
 | 401 | `factors_required`, `signature_required` | The step-up codes or signature are missing; a code has been emailed |
 | 401 | `mfa_code_invalid`, `email_code_invalid`, `wallet_signature_invalid` | A code or the signature is wrong |
-| 401 | | Not signed in |
+| 401 | | Not signed in, or called with an API key (this endpoint takes a signed-in session only) |
 | 403 | `not_member`, `not_owner` | You are not in this organization, or not its owner |
 | 403 | `mfa_not_enrolled`, `mfa_pending` | Your account has no two-factor authentication set up, or this session has not finished it |
 | 404 | `target_not_found` | No such member in this organization (they may have just been removed) |
@@ -74,5 +79,6 @@ Every refusal leaves the roles as they were.
 | 409 | `target_deactivated` | That member's account is deactivated |
 | 429 | `rate_limited` | Too many attempts; wait and try again |
 | 503 | `email_send_failed` | The confirmation code could not be emailed; try again |
+| 500 | | Unexpected error. The transfer may or may not have happened: list the members before trying again |
 
-Transferring ownership does not change the email the organization wallet is linked to, or the billing email.
+Transferring ownership does not change the email the organization wallet is linked to, or the billing email: billing receipts keep going to the billing email already on file. Workflow failure alerts with no chosen recipients go to the owner, so they go to the new owner from then on.

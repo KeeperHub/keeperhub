@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  assertAcceptableRole,
   assertAddableRole,
   assertInvitableRole,
   assertRoleChange,
+  INVITATION_ROLE_MESSAGE,
   includesOwner,
   isAssignableRole,
   OWNER_ROLE_MESSAGE,
@@ -49,6 +51,21 @@ describe("assignable roles", () => {
   ])("reads %j as including owner: %s", (role, expected) => {
     expect(includesOwner(role)).toBe(expected);
   });
+});
+
+describe("assertAcceptableRole", () => {
+  it("lets an invitee accept a single non-owner role", () => {
+    expect(() => assertAcceptableRole("member")).not.toThrow();
+  });
+
+  it.each(["owner", "admin,owner"])(
+    "tells the invitee a %j invitation needs replacing",
+    (role) => {
+      const error = refusal(() => assertAcceptableRole(role));
+      expect(error.status).toBe("BAD_REQUEST");
+      expect(error.message).toBe(INVITATION_ROLE_MESSAGE);
+    }
+  );
 });
 
 describe("assertAddableRole", () => {

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { toast } from "sonner";
 import { DualFactorSteps } from "@/components/auth/dual-factor-steps";
 import { EmailOtpField } from "@/components/auth/email-otp-field";
 import {
@@ -54,6 +55,12 @@ type Answer = {
 // Typed and stored names compared the way people see them.
 const sameName = (a: string, b: string): boolean =>
   a.trim().normalize("NFC") === b.trim().normalize("NFC");
+
+// Wallets may reject with a plain { message } object rather than an Error.
+function reasonOf(failure: unknown): string | undefined {
+  const message = (failure as { message?: unknown } | null)?.message;
+  return typeof message === "string" && message !== "" ? message : undefined;
+}
 
 async function readAnswer(response: Response): Promise<Answer> {
   return (await response
@@ -202,8 +209,7 @@ export function TransferOwnershipDialog({
       // may have come after the change was made.
       const network = failure instanceof TypeError;
       setError({
-        message:
-          !network && failure instanceof Error ? failure.message : UNCONFIRMED,
+        message: (!network && reasonOf(failure)) || UNCONFIRMED,
         final: false,
       });
       if (network) {
@@ -224,6 +230,27 @@ export function TransferOwnershipDialog({
   const walletCodesReady =
     (!walletFactors.includes("totp") || dual.totpCode.trim().length === 6) &&
     (!walletFactors.includes("email") || dual.emailOtp.trim().length === 6);
+
+  // The first answer mints the email code; asking again sends a new one.
+  const resendWalletEmail = async (): Promise<void> => {
+    try {
+      const response = await send({});
+      if (response.status === 401) {
+        dual.setEmailOtp("");
+        toast.success("We sent you a new code.");
+        return;
+      }
+      setError({
+        message: (await readAnswer(response)).error ?? UNCONFIRMED,
+        final: false,
+      });
+    } catch {
+      setError({
+        message: "Could not send a new code. Try again.",
+        final: false,
+      });
+    }
+  };
 
   const backToConfirm = (): void => {
     setError(undefined);
@@ -292,15 +319,28 @@ export function TransferOwnershipDialog({
             {walletFactors.includes("email") && (
               <div className="flex flex-col gap-2">
                 <EmailOtpField
+                  autoFocus
                   id="transfer-wallet-email-otp"
                   label="Email code"
                   onChange={dual.setEmailOtp}
                   value={dual.emailOtp}
                 />
-                <p className="text-muted-foreground text-xs">
-                  We emailed a 6-digit code to your step-up address. It expires
-                  in 5 minutes.
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-muted-foreground text-xs">
+                    We emailed a 6-digit code to your step-up address. It
+                    expires in 5 minutes.
+                  </p>
+                  <Button
+                    disabled={busy}
+                    onClick={() => {
+                      resendWalletEmail().catch(() => undefined);
+                    }}
+                    size="sm"
+                    variant="ghost"
+                  >
+                    Resend
+                  </Button>
+                </div>
               </div>
             )}
             {walletFactors.includes("totp") && (
@@ -308,6 +348,7 @@ export function TransferOwnershipDialog({
                 <Label htmlFor="transfer-wallet-totp">Authenticator code</Label>
                 <Input
                   autoComplete="one-time-code"
+                  autoFocus={!walletFactors.includes("email")}
                   className="text-center font-mono text-lg tracking-[0.3em]"
                   id="transfer-wallet-totp"
                   inputMode="numeric"
@@ -348,7 +389,13 @@ export function TransferOwnershipDialog({
                 {who} becomes the{" "}
                 <strong className="font-semibold">Owner</strong>: withdrawing
                 funds, exporting the wallet key, held payments, billing and
-                plans, and deleting the organization move to them.
+                plans, exporting the audit trail, and deleting the organization
+                move to them.
+              </li>
+              <li>
+                Billing receipts keep going to the billing email already on
+                file. Workflow failure alerts with no chosen recipients go to{" "}
+                {who}.
               </li>
               <li>
                 An organization has one owner. You cannot undo this yourself:
@@ -401,7 +448,7 @@ export function TransferOwnershipDialog({
               />
               <span className="text-muted-foreground text-xs">
                 {isWallet
-                  ? "Next, sign with your wallet to confirm it is you."
+                  ? "Next, confirm it is you: enter any codes you turned on, then sign with your wallet."
                   : "Next, confirm it is you with an emailed code and your authenticator code."}{" "}
                 When it is done, we email you and {who}.
               </span>

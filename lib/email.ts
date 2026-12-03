@@ -651,7 +651,12 @@ type OwnershipChangeData = {
   email: string;
   organizationName: string;
   settingsUrl: string;
+  /** Signs in with a wallet: no password, and owner actions ask for a signature. */
+  walletAccount?: boolean;
 };
+
+const BILLING_STAYS =
+  "Billing receipts keep going to the billing email already on file.";
 
 /** Tell a member they are now the owner of an organization handed to them. */
 export function sendOwnershipTransferredEmail(
@@ -660,12 +665,15 @@ export function sendOwnershipTransferredEmail(
   const { organizationName: org, previousOwnerName: from } = data;
   return sendOwnershipEmail({
     email: data.email,
-    subject: `You are now the owner of ${org} on KeeperHub`,
-    title: `You are now the owner of ${org}`,
+    subject: `You are now the Owner of ${org} on KeeperHub`,
+    title: `You are now the Owner of ${org}`,
     paragraphs: [
-      `${from} made you the owner of ${org} on KeeperHub. ${from} is now an Admin.`,
-      "As the Owner you can withdraw funds from the organization wallet, export its private key, release held payments, manage billing and plans, delete the organization, and make another admin the owner.",
-      "These actions ask for two-factor authentication. If you have not set it up yet, do it under Account security.",
+      `${from} made you the Owner of ${org} on KeeperHub. ${from} is now an Admin.`,
+      "As the Owner you can withdraw funds from the organization wallet, export its private key, release held payments, manage billing and plans, export the audit trail, delete the organization, and make another Admin the Owner.",
+      data.walletAccount
+        ? "These actions ask you to sign with your wallet, plus any codes you turned on."
+        : "These actions ask for two-factor authentication. If you have not set it up yet, do it under Account security.",
+      `Workflow failure alerts that have no chosen recipients now come to you. ${BILLING_STAYS}`,
     ],
     footer: `If you did not expect this, talk to ${from} or contact ${SUPPORT_EMAIL}.`,
     settingsUrl: data.settingsUrl,
@@ -680,12 +688,15 @@ export function sendOwnershipHandedOverEmail(
   const { organizationName: org, newOwnerName: to } = data;
   return sendOwnershipEmail({
     email: data.email,
-    subject: `You are now an admin of ${org} on KeeperHub`,
-    title: `You are now an admin of ${org}`,
+    subject: `You are now an Admin of ${org} on KeeperHub`,
+    title: `You are now an Admin of ${org}`,
     paragraphs: [
-      `You transferred ownership of ${org} to ${to}. You are now an Admin: you keep workflows and members, but withdrawing funds, exporting the wallet key, held payments, billing and plans, and deleting the organization are now up to ${to}.`,
+      `You transferred ownership of ${org} to ${to}. You are now an Admin: you keep workflows and members, but withdrawing funds, exporting the wallet key, held payments, billing and plans, exporting the audit trail, and deleting the organization are now up to ${to}.`,
+      `Workflow failure alerts that have no chosen recipients now go to ${to}. ${BILLING_STAYS}`,
     ],
-    footer: `If you did not do this, change your password, sign out your other sessions under Account security, and contact ${SUPPORT_EMAIL}.`,
+    footer: data.walletAccount
+      ? `If you did not do this, sign out your other sessions under Account security and contact ${SUPPORT_EMAIL}.`
+      : `If you did not do this, change your password, sign out your other sessions under Account security, and contact ${SUPPORT_EMAIL}.`,
     settingsUrl: data.settingsUrl,
     failure: "previous owner notice",
   });

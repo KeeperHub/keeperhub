@@ -50,16 +50,16 @@ vi.mock("next/link", () => ({
     </a>
   ),
 }));
-const { postTransferOwnership, signStepUpChallenge, session } = vi.hoisted(
-  () => ({
+const { postTransferOwnership, signStepUpChallenge, session, toastSuccess } =
+  vi.hoisted(() => ({
     postTransferOwnership: vi.fn(),
     signStepUpChallenge: vi.fn(),
+    toastSuccess: vi.fn(),
     session: {
       email: "alex@example.com",
       twoFactorEnabled: true as boolean | undefined,
     },
-  })
-);
+  }));
 vi.mock("@/lib/api-client", () => ({ postTransferOwnership }));
 vi.mock("@/lib/wallet/step-up-client", () => ({ signStepUpChallenge }));
 vi.mock("@/lib/auth-client", () => ({
@@ -73,7 +73,7 @@ vi.mock("@/lib/auth-client", () => ({
   }),
 }));
 vi.mock("sonner", () => ({
-  toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() },
+  toast: { error: vi.fn(), info: vi.fn(), success: toastSuccess },
 }));
 // The real field is contentEditable, which jsdom does not type into.
 vi.mock("@/components/auth/email-otp-field", () => ({
@@ -409,6 +409,70 @@ describe("MembersTable ownership transfer", () => {
     expect(onTransferred).toHaveBeenCalledWith(ADMIN, true);
   });
 
+  it("keeps the wallet codes on screen after a wrong code", async () => {
+    session.email = WALLET_EMAIL;
+    signStepUpChallenge.mockResolvedValue("0xsig");
+    postTransferOwnership.mockResolvedValueOnce(
+      answer(401, {
+        code: "signature_required",
+        challenge: "c1",
+        required: ["wallet", "totp"],
+      })
+    );
+    render(true);
+    openTransfer();
+    type(ORG_NAME);
+    await click("Continue");
+    type("999999", field("transfer-wallet-totp"));
+    // The server checks the codes only once the signature comes with them.
+    postTransferOwnership
+      .mockResolvedValueOnce(
+        answer(401, { code: "signature_required", challenge: "c2" })
+      )
+      .mockResolvedValueOnce(
+        answer(401, {
+          code: "mfa_code_invalid",
+          error: "Invalid authenticator code",
+        })
+      );
+
+    await click("Sign and transfer");
+
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
+      "Invalid authenticator code"
+    );
+    expect(field("transfer-wallet-totp")).not.toBeNull();
+    expect(field("transfer-wallet-totp").value).toBe("");
+    expect(onTransferred).not.toHaveBeenCalled();
+  });
+
+  it("sends a wallet account a new email code on Resend", async () => {
+    session.email = WALLET_EMAIL;
+    const challenge = answer(401, {
+      code: "signature_required",
+      challenge: "c1",
+      required: ["wallet", "email"],
+    });
+    postTransferOwnership.mockResolvedValueOnce(challenge);
+    render(true);
+    openTransfer();
+    type(ORG_NAME);
+    await click("Continue");
+    postTransferOwnership.mockResolvedValueOnce(
+      answer(401, { code: "signature_required", challenge: "c2" })
+    );
+
+    await click("Resend");
+
+    expect(postTransferOwnership).toHaveBeenLastCalledWith(
+      "org_1",
+      ADMIN.id,
+      {}
+    );
+    expect(toastSuccess).toHaveBeenCalledWith("We sent you a new code.");
+    expect(dialog()?.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("asks a wallet account only for the factors it turned on", async () => {
     session.email = WALLET_EMAIL;
     postTransferOwnership.mockResolvedValueOnce(
@@ -495,6 +559,26 @@ describe("MembersTable ownership transfer", () => {
     expect(onTransferred).toHaveBeenCalledWith(ADMIN, false);
   });
 
+  it("shows a wallet's reason when it rejects with a plain object", async () => {
+    session.email = WALLET_EMAIL;
+    signStepUpChallenge.mockRejectedValue({
+      code: 4001,
+      message: "User denied message signature",
+    });
+    postTransferOwnership.mockResolvedValueOnce(
+      answer(401, { code: "signature_required", challenge: "c1", required: [] })
+    );
+    render(true);
+    openTransfer();
+    type(ORG_NAME);
+
+    await click("Continue");
+
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
+      "User denied message signature"
+    );
+  });
+
   it("keeps a refused wallet signature's own reason", async () => {
     session.email = WALLET_EMAIL;
     signStepUpChallenge.mockRejectedValue(
@@ -528,6 +612,19 @@ describe("MembersTable ownership transfer", () => {
     expect(dialog()).toBeNull();
     // A guard refusal can mean the caller is no longer the owner.
     expect(onTransferred).toHaveBeenCalledWith(ADMIN, false);
+  });
+
+  it("forgets the pick once the caller is no longer the owner", () => {
+    render(true);
+    openTransfer();
+    expect(dialog()).not.toBeNull();
+
+    // A lost answer hid a done transfer: the reload takes Owner away...
+    render(false);
+    expect(dialog()).toBeNull();
+    // ...and handing it back later does not reopen the old dialog.
+    render(true);
+    expect(dialog()).toBeNull();
   });
 
   it("opens fresh for the next admin after a cancel", () => {

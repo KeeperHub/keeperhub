@@ -44,6 +44,7 @@ import {
 } from "@/lib/logging";
 import { revokeRefreshTokensForUserOrg } from "@/lib/mcp/oauth-store";
 import {
+  assertAcceptableRole,
   assertAddableRole,
   assertInvitableRole,
   assertRoleChange,
@@ -481,7 +482,7 @@ const plugins = [
       },
 
       async beforeAcceptInvitation(data) {
-        assertInvitableRole(data.invitation.role);
+        assertAcceptableRole(data.invitation.role);
         await Promise.resolve();
       },
 

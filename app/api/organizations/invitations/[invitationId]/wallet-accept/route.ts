@@ -10,8 +10,8 @@ import { db } from "@/lib/db";
 import { invitation, member } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import {
+  INVITATION_ROLE_MESSAGE,
   isAssignableRole,
-  ROLE_CHOICE_MESSAGE,
 } from "@/lib/org/assignable-role";
 import {
   getInviteChallengeMessage,
@@ -105,7 +105,7 @@ async function loadContext(
     return {
       ok: false,
       status: 400,
-      error: ROLE_CHOICE_MESSAGE,
+      error: INVITATION_ROLE_MESSAGE,
       code: "invalid_role",
     };
   }
