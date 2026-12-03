@@ -97,3 +97,5 @@ See [API Authentication](/api/authentication) for details.
 ### Account Deactivation
 
 You can deactivate your account from Settings > Account > Profile. To confirm, you must type **DEACTIVATE** in the confirmation dialog. Deactivation is a soft delete: your data is preserved, but you will be signed out and unable to sign in. All active sessions are invalidated immediately. To reactivate a deactivated account, contact an administrator.
+
+If you are the Owner of an organization that has other members, transfer ownership to an Admin or delete the organization before you deactivate your account.

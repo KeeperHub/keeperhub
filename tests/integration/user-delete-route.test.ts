@@ -8,12 +8,14 @@ const {
   mockGetSession,
   mockUsersFindFirst,
   mockAuthorizeAction,
+  mockOwnedOrgs,
   txUpdateCalls,
   txDeleteCalls,
 } = vi.hoisted(() => ({
   mockGetSession: vi.fn(),
   mockUsersFindFirst: vi.fn(),
   mockAuthorizeAction: vi.fn(),
+  mockOwnedOrgs: vi.fn(),
   txUpdateCalls: [] as Array<{ table: unknown; value: unknown }>,
   txDeleteCalls: [] as Array<{ table: unknown }>,
 }));
@@ -24,6 +26,11 @@ vi.mock("@/lib/auth", () => ({
 
 vi.mock("@/lib/middleware/authorize-action", () => ({
   authorizeAction: mockAuthorizeAction,
+}));
+
+vi.mock("@/lib/org/owned-orgs", async (importActual) => ({
+  ...(await importActual<typeof import("@/lib/org/owned-orgs")>()),
+  ownedOrgsWithOthers: mockOwnedOrgs,
 }));
 
 // A `.where()` result that is awaitable (for the users update, which awaits it
@@ -106,6 +113,60 @@ beforeEach(() => {
   txUpdateCalls.length = 0;
   txDeleteCalls.length = 0;
   mockAuthorizeAction.mockResolvedValue({ ok: true });
+  mockOwnedOrgs.mockResolvedValue([]);
+});
+
+const ACME = [{ id: "org-1", name: "Acme Ops" }];
+const REFUSED = {
+  error:
+    "You are the Owner of Acme Ops. Transfer ownership to an Admin first (they accept by email), or delete the organization, then deactivate your account.",
+  code: "owner_must_transfer",
+  organizations: ACME,
+};
+
+describe("POST /api/user/delete -- an Owner with others in the organization", () => {
+  beforeEach(() => {
+    mockGetSession.mockResolvedValue({ user: { id: USER_ID } });
+    mockUsersFindFirst.mockResolvedValue({
+      id: USER_ID,
+      isAnonymous: false,
+      deactivatedAt: null,
+    });
+  });
+
+  it("refuses before the step-up, so no code is emailed and nothing is written", async () => {
+    mockOwnedOrgs.mockResolvedValue(ACME);
+
+    const response = await POST(buildRequest({ confirmation: "DEACTIVATE" }));
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual(REFUSED);
+    expect(mockAuthorizeAction).not.toHaveBeenCalled();
+    expect(txUpdateCalls).toHaveLength(0);
+    expect(txDeleteCalls).toHaveLength(0);
+  });
+
+  it("refuses when an accept made them Owner after the first check", async () => {
+    mockOwnedOrgs.mockResolvedValueOnce([]).mockResolvedValueOnce(ACME);
+
+    const response = await POST(buildRequest({ confirmation: "DEACTIVATE" }));
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual(REFUSED);
+    // Checked again under lock, inside the transaction, before any write.
+    expect(mockOwnedOrgs).toHaveBeenLastCalledWith(txStub, USER_ID, true);
+    expect(txUpdateCalls).toHaveLength(0);
+    expect(txDeleteCalls).toHaveLength(0);
+  });
+
+  it("deactivates a sole Owner or a non-owner as before", async () => {
+    const response = await POST(buildRequest({ confirmation: "DEACTIVATE" }));
+
+    expect(response.status).toBe(200);
+    expect(mockOwnedOrgs).toHaveBeenCalledWith(expect.anything(), USER_ID);
+    expect(mockAuthorizeAction).toHaveBeenCalledTimes(1);
+    expect(txUpdateCalls).toHaveLength(2);
+  });
 });
 
 describe("POST /api/user/delete", () => {

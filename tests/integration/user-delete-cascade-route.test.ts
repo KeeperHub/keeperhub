@@ -15,6 +15,12 @@ vi.mock("@/lib/middleware/authorize-action", () => ({
   authorizeAction: (...args: unknown[]) => mockAuthorizeAction(...args),
 }));
 
+// No organization blocks these deactivations.
+vi.mock("@/lib/org/owned-orgs", async (importActual) => ({
+  ...(await importActual<typeof import("@/lib/org/owned-orgs")>()),
+  ownedOrgsWithOthers: () => Promise.resolve([]),
+}));
+
 // Identifiable schema table references so the tx mock can branch on which
 // table an update targets (users vs organizationApiKeys). Defined via
 // vi.hoisted so they exist when the hoisted vi.mock factory runs.

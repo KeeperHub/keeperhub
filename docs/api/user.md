@@ -218,6 +218,12 @@ Soft-deletes the authenticated user account. Requires a confirmation string in t
 }
 ```
 
+### Errors
+
+| Status | `code` | When |
+|--------|--------|------|
+| 409 | `owner_must_transfer` | You are the owner of an organization that has other members; transfer ownership to an admin or delete the organization first. The body lists those organizations in `organizations` (`id`, `name`) |
+
 ## Address Book
 
 Manage saved Ethereum addresses scoped to the active organization. All address book endpoints require an active organization context.

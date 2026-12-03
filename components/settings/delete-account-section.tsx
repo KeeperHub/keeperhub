@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -19,8 +20,20 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Notice } from "@/components/ui/notice";
 import { authClient, useSession } from "@/lib/auth-client";
 import { useDualFactorState } from "@/lib/mfa/use-dual-factor-state";
+import { settingsAnchor } from "./hub/nav";
+
+type Refusal = {
+  error?: string;
+  code?: string;
+  organizations?: Array<{ id: string; name: string }>;
+};
+
+// An Owner whose organization has other members must hand it over first.
+const ownerRefusal = (data: Refusal): Refusal | undefined =>
+  data.code === "owner_must_transfer" ? data : undefined;
 
 export function DeactivateAccountSection(): React.ReactElement {
   const router = useRouter();
@@ -35,6 +48,7 @@ export function DeactivateAccountSection(): React.ReactElement {
   const dual = useDualFactorState();
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
+  const [blocked, setBlocked] = useState<Refusal>();
 
   const emptyCodesFetch = (): Promise<Response> =>
     fetch("/api/user/delete", {
@@ -46,7 +60,35 @@ export function DeactivateAccountSection(): React.ReactElement {
   const resetAll = (): void => {
     setConfirmation("");
     setPhase("confirmation");
+    setBlocked(undefined);
     dual.reset();
+  };
+
+  // The first call checks the Owner rule and emails the code, so a refused
+  // deactivation never reaches the codes.
+  const startCodes = async (): Promise<void> => {
+    setLoading(true);
+    let refused: Refusal | undefined;
+    try {
+      await dual.prefetchEmail(async () => {
+        const response = await emptyCodesFetch();
+        refused = ownerRefusal(
+          (await response
+            .clone()
+            .json()
+            .catch(() => ({}))) as Refusal
+        );
+        return response;
+      });
+    } finally {
+      setLoading(false);
+    }
+    if (refused) {
+      setBlocked(refused);
+      dual.reset();
+      return;
+    }
+    setPhase("codes");
   };
 
   const handleDeactivate = async (): Promise<void> => {
@@ -62,12 +104,16 @@ export function DeactivateAccountSection(): React.ReactElement {
         }),
       });
 
-      const data = (await response.json()) as {
-        error?: string;
-        code?: string;
-      };
+      const data = (await response.json()) as Refusal;
 
       if (!response.ok) {
+        const refused = ownerRefusal(data);
+        if (refused) {
+          setBlocked(refused);
+          setPhase("confirmation");
+          dual.reset();
+          return;
+        }
         if (
           dual.handleResponse(data.code, data.error, (msg) => toast.error(msg))
         ) {
@@ -130,6 +176,25 @@ export function DeactivateAccountSection(): React.ReactElement {
 
               {phase === "confirmation" && (
                 <>
+                  {blocked && (
+                    <Notice role="alert" tone="danger">
+                      {blocked.error}
+                      {blocked.organizations?.map((org) => (
+                        <span className="mt-1 block" key={org.id}>
+                          <Link
+                            className="underline underline-offset-2"
+                            href={`/settings/${encodeURIComponent(org.id)}/users?highlight=${settingsAnchor("Members")}`}
+                            onClick={() => {
+                              setOpen(false);
+                              closeOverlays();
+                            }}
+                          >
+                            Transfer ownership of {org.name}
+                          </Link>
+                        </span>
+                      ))}
+                    </Notice>
+                  )}
                   <div className="space-y-4 py-4">
                     <div className="space-y-2">
                       <Label htmlFor="deactivateConfirmation">
@@ -153,11 +218,18 @@ export function DeactivateAccountSection(): React.ReactElement {
                       Cancel
                     </AlertDialogCancel>
                     <Button
-                      disabled={confirmation !== "DEACTIVATE" || !mfaEnrolled}
-                      onClick={() => setPhase("codes")}
+                      disabled={
+                        confirmation !== "DEACTIVATE" ||
+                        !mfaEnrolled ||
+                        loading ||
+                        blocked !== undefined
+                      }
+                      onClick={() => {
+                        startCodes().catch(() => undefined);
+                      }}
                       variant="destructive"
                     >
-                      Continue
+                      {loading ? "Working..." : "Continue"}
                     </Button>
                   </AlertDialogFooter>
                 </>
