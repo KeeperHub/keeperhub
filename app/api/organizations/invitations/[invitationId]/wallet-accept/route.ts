@@ -1,4 +1,4 @@
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { isAddress } from "viem";
 import { auth } from "@/lib/auth";
@@ -17,6 +17,7 @@ import {
   INVITATION_ROLE_MESSAGE,
   isAssignableRole,
 } from "@/lib/org/assignable-role";
+import { claimPendingInvitation } from "@/lib/org/claim-invitation";
 import {
   getInviteChallengeMessage,
   verifyInviteChallenge,
@@ -222,18 +223,7 @@ export async function POST(
     // waits for this commit, then sees the new member.
     try {
       await db.transaction(async (tx) => {
-        const claimed = await tx
-          .update(invitation)
-          .set({ status: "accepted" })
-          .where(
-            and(
-              eq(invitation.id, invitationId),
-              eq(invitation.status, "pending"),
-              gt(invitation.expiresAt, new Date())
-            )
-          )
-          .returning({ id: invitation.id });
-        if (claimed.length === 0) {
+        if (!(await claimPendingInvitation(tx, invitationId))) {
           throw new Closed("not_pending");
         }
         if (!(await hasActiveOwner(tx, loaded.invite.organizationId))) {

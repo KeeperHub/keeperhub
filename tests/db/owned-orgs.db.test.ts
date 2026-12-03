@@ -20,6 +20,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { invitation, member, organization, users } from "@/lib/db/schema";
 import { hasActiveOwner } from "@/lib/org/active-owner";
+import { claimPendingInvitation } from "@/lib/org/claim-invitation";
 import {
   cancelOwnedOrgInvitations,
   ownedOrgsWithOthers,
@@ -212,5 +213,26 @@ describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
     ).rejects.toThrow("refused");
 
     expect(await statusOf("solo_back")).toBe("pending");
+  });
+
+  it("claims an invitation only while it is pending and unexpired", async () => {
+    await invite(SOLO, "open");
+    await invite(SOLO, "closed", "canceled");
+    await invite(SOLO, "old");
+    await seedDb
+      .update(invitation)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(invitation.id, `${PREFIX}old`));
+
+    const claim = (id: string): Promise<boolean> =>
+      db.transaction((tx) => claimPendingInvitation(tx, `${PREFIX}${id}`));
+
+    expect(await claim("open")).toBe(true);
+    expect(await statusOf("open")).toBe("accepted");
+    expect(await claim("open")).toBe(false);
+    expect(await claim("closed")).toBe(false);
+    expect(await statusOf("closed")).toBe("canceled");
+    expect(await claim("old")).toBe(false);
+    expect(await statusOf("old")).toBe("pending");
   });
 });
