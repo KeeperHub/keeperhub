@@ -33,6 +33,7 @@ import {
 } from "@/lib/step-registry";
 import { deserializeTriggerInput, getErrorMessageAsync } from "@/lib/utils";
 import { hasOwnField, readOwnField } from "@/lib/utils/read-own-field";
+import { markTemplatedNotBefore } from "@/lib/web3/bundles/settings";
 import {
   collectReachable,
   isBackEdge,
@@ -62,7 +63,11 @@ import {
   type ExecutionResult,
   findOrphanedNodes,
 } from "@/lib/workflow/executor/final-success";
-import { runBodyNode } from "@/lib/workflow/executor/for-each-body-runner";
+import {
+  type IterationMeta,
+  nestedLoopDepth,
+  runBodyNode,
+} from "@/lib/workflow/executor/for-each-body-runner";
 import {
   clearOutputCache,
   getCompletedStepOutput,
@@ -2904,6 +2909,12 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     }
     return node.data.type;
   }
+
+  /** The run's loop-back pass at dispatch (traversals admitted so far), set only above 0; the same on replay. */
+  function loopPassMark(): { loopPass?: number } {
+    const pass = loopTracker.totalTraversals();
+    return pass > 0 ? { loopPass: pass } : {};
+  }
   /**
    * Process a node's config by resolving templates and handling special fields
    * (condition, dbQuery). Shared by executeNode and executeBodyNode.
@@ -3009,6 +3020,8 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       processedConfig.code = renderedCode;
     }
     restoreConditionFields(processedConfig, conditionFields);
+    // A templated Not before that renders empty fails the bundle step instead of turning it off.
+    markTemplatedNotBefore(actionType, config, processedConfig);
 
     return processedConfig;
   }
@@ -3033,7 +3046,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     bodyResults: Record<string, ExecutionResult>,
     bodyEdgesBySource: Map<string, string[]>,
     collectNodeId: string | undefined,
-    iterationMeta?: { iterationIndex: number; forEachNodeId: string },
+    iterationMeta?: IterationMeta,
     bodyHandleMap?: EdgesBySourceHandle
   ): Promise<void> {
     await runBodyNode(nodeId, {
@@ -3130,6 +3143,11 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
           forEachNodeId: nestedForEachNodeId,
           forEachNode: nestedForEachNode,
           processedConfig,
+          loopDepth: nestedLoopDepth(iterationMeta),
+          loopPass:
+            iterationMeta?.loopPass === undefined
+              ? {}
+              : { loopPass: iterationMeta.loopPass },
           currentOutputs: scopedOutputs,
           currentResults: bodyResults,
           currentVisited: bodyVisited,
@@ -3175,9 +3193,13 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     forEachNodeId: string;
     forEachNode: WorkflowNode;
     processedConfig: Record<string, unknown>;
+    // Loops around this one's body, counting itself: 1 at the top level.
+    loopDepth: number;
     currentOutputs: NodeOutputs;
     currentResults: Record<string, ExecutionResult>;
     currentVisited: Set<string>;
+    // The run's loop-back pass when the For Each was dispatched; every body step shares it.
+    loopPass: { loopPass?: number };
     /**
      * Dispatch downstream of a Collect node once iterations finish. Used for
      * both the canonical `done`-handle Collect and legacy in-body Collect.
@@ -3196,12 +3218,14 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       forEachNodeId,
       forEachNode,
       processedConfig,
+      loopDepth,
       currentOutputs,
       currentResults,
       currentVisited,
       continueAfterCollect,
       continueWithDoneTargets,
     } = params;
+    const forEachPass = params.loopPass;
 
     // 1. Resolve array
     const resolvedArray = resolveArraySource(
@@ -3279,7 +3303,12 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       // Execute body starting from For Each's direct children
       const bodyVisited = new Set<string>();
       const firstBodyNodes = bodyEdgesBySource.get(forEachNodeId) ?? [];
-      const iterationMeta = { iterationIndex: index, forEachNodeId };
+      const iterationMeta: IterationMeta = {
+        iterationIndex: index,
+        forEachNodeId,
+        ...(loopDepth > 1 && { loopDepth }),
+        ...forEachPass,
+      };
 
       // Parallel For Each iterations are vulnerable to the same SDK
       // checkpoint-resume truncation that KEEP-395 fixed for the main
@@ -3700,7 +3729,8 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
   async function runTopLevelForEach(
     nodeId: string,
     node: WorkflowNode,
-    visited: Set<string>
+    visited: Set<string>,
+    loopPass: { loopPass?: number }
   ): Promise<void> {
     startedForEachLoops.add(nodeId);
     // KEEP-468: same strict-mode treatment as action steps so an
@@ -3725,6 +3755,8 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       forEachNodeId: nodeId,
       forEachNode: node,
       processedConfig: forEachConfig,
+      loopDepth: 1,
+      loopPass,
       currentOutputs: outputs,
       currentResults: results,
       currentVisited: visited,
@@ -3769,6 +3801,8 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     }
     visited.add(nodeId);
     attemptedNodes.add(nodeId);
+    // Before any await: a loop on a parallel branch may admit traversals while this node waits.
+    const pass = loopPassMark();
 
     const node = nodeMap.get(nodeId);
     if (!node) {
@@ -3993,6 +4027,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
           nodeName: getNodeName(node),
           nodeType: actionType,
           triggerType: workflowTriggerType,
+          ...pass,
         };
 
         // Execute the action step with stepHandler (logging is handled inside)
@@ -4072,7 +4107,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
             : undefined;
 
         if (currentActionType === "For Each") {
-          await runTopLevelForEach(nodeId, node, visited);
+          await runTopLevelForEach(nodeId, node, visited, pass);
         } else if (currentActionType === "Condition") {
           // For condition nodes, route to true/false handle targets
           const conditionResult = (result.data as { condition?: boolean })
@@ -4200,7 +4235,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
         } else if (recoveredActionType === "For Each") {
           // The loop's body edges are not top-level downstream edges.
           try {
-            await runTopLevelForEach(nodeId, node, visited);
+            await runTopLevelForEach(nodeId, node, visited, pass);
           } catch (loopError) {
             results[nodeId] = {
               success: false,

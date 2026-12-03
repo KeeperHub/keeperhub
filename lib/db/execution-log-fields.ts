@@ -28,6 +28,11 @@ function logOutputField(field: string): ReturnType<typeof sql> {
   END`;
 }
 
+/** Whether the field holds anything but nothing, "" or "0": a billing check counts an unreadable gasUsed as gas. */
+export function logOutputNonZero(field: string): ReturnType<typeof sql> {
+  return sql`coalesce(${logOutputField(field)}, '0') NOT IN ('0', '')`;
+}
+
 /** logOutputField as a numeric when it is a decimal integer of at most 78 digits (uint256), else NULL: a step's own output can hold anything. */
 export function logOutputWei(field: string): ReturnType<typeof sql> {
   const text = logOutputField(field);
