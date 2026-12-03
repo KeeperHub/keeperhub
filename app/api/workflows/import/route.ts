@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { validateWorkflowIntegrations } from "@/lib/db/integrations";
 import { workflows } from "@/lib/db/schema";
 import { extractActionTypeNodes } from "@/lib/features";
+import { filterUsableIntegrationIds } from "@/lib/integrations/authorization";
 import { enforceWorkflowFeatures } from "@/lib/features/route-guard";
 import { isAnonymousUser } from "@/lib/is-anonymous";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
@@ -20,6 +21,9 @@ import {
 } from "@/lib/schedule-service";
 import { generateId } from "@/lib/utils/id";
 import {
+  CONNECTION_IDS_KEPT,
+  collectConnectionIds,
+  keepUsableConnectionsInImportNodes,
   stripIntegrationsFromImportNodes,
   WORKFLOW_EXPORT_VERSION,
   workflowExportV1Schema,
@@ -125,7 +129,23 @@ export async function POST(request: Request): Promise<NextResponse> {
 
     const exportPayload = parsed.data;
 
-    const importNodes = stripIntegrationsFromImportNodes(exportPayload.nodes);
+    // A file that kept its connection ids keeps only this organization's.
+    let importNodes: Record<string, unknown>[];
+    let stepsNeedingConnection: number | undefined;
+    if (exportPayload.connectionIds === CONNECTION_IDS_KEPT) {
+      const usableIds = await filterUsableIntegrationIds(
+        collectConnectionIds(exportPayload.nodes),
+        { organizationId }
+      );
+      const kept = keepUsableConnectionsInImportNodes(
+        exportPayload.nodes,
+        usableIds
+      );
+      importNodes = kept.nodes;
+      stepsNeedingConnection = kept.stepsNeedingConnection;
+    } else {
+      importNodes = stripIntegrationsFromImportNodes(exportPayload.nodes);
+    }
     const sanitizedImport = sanitizeWorkflowData(
       importNodes,
       exportPayload.edges as Record<string, unknown>[]
@@ -241,6 +261,9 @@ export async function POST(request: Request): Promise<NextResponse> {
       updatedAt: newWorkflow.updatedAt.toISOString(),
       integrationBindings: exportPayload.integrationBindings,
       stepsNeedingSender,
+      ...(stepsNeedingConnection === undefined
+        ? {}
+        : { stepsNeedingConnection }),
     });
   } catch (error) {
     logSystemError(ErrorCategory.DATABASE, "Failed to import workflow", error, {

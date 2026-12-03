@@ -349,7 +349,9 @@ Importing a workflow export applies the same rule to every step, whichever organ
 GET /api/workflows/{workflowId}/download
 ```
 
-Download workflow definition as JSON.
+Download workflow definition as JSON. Connection ids are removed by default so the file can be shared across organizations. Add `?keepConnectionIds=true` to keep them for use inside the same organization; the file then carries a top-level `"connectionIds": "kept"` field.
+
+Importing such a file keeps an id only when it is a connection of the importing organization. Any other id is dropped, and the import response adds `stepsNeedingConnection`, the number of steps that need a connection picked.
 
 ## Generate Code
 

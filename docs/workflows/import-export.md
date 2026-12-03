@@ -20,13 +20,24 @@ Open a workflow, then click the **Download** icon in the top toolbar. The browse
 
 The export contains the workflow's name and description, every node and its config, every edge between them, and the integration-binding stubs (without your actual credentials). Run history and ownership are not exported.
 
+### Export modes
+
+The export dialog offers two modes.
+
+- **Default (connection ids removed).** Each node's connection id, and any connection picked in a node's config, is left out. The file is safe to share with anyone and imports into any organization, which then picks its own connections.
+- **Keep connection ids.** Tick **Keep connection ids** before exporting. The ids stay in the file and the file gets a top-level `"connectionIds": "kept"` field. Use this for files you apply inside the same organization, for example workflows kept in git and applied with Terraform. Credentials are never part of the file in either mode.
+
+Over the API, add `?keepConnectionIds=true` to `GET /api/workflows/{id}/download` to get the second form.
+
 ## Importing
 
 From the [Hub](/workflows/hub) or any workflow list view, click the **Upload** icon next to **New Workflow**, pick the JSON file, and KeeperHub creates a private copy in your account. The slug is auto-suffixed with `(Copy)` if the source name collides, and integration bindings are reset so you can attach your own connections before running.
 
+A file exported with **Keep connection ids** keeps an id only when it is a connection of the organization you import into. Any other id is dropped, exactly as in the default form, and KeeperHub tells you how many steps need a connection picked. An import never binds a connection from another organization.
+
 ## What's in the JSON
 
-Every export has the same six top-level keys:
+Every export has the same six top-level keys, plus `connectionIds` when connection ids were kept:
 
 - `version`: schema version of the export format. Currently `1`.
 - `exportedAt`: ISO 8601 timestamp of when the export was generated. Required, and validated as a datetime on import.
@@ -34,6 +45,7 @@ Every export has the same six top-level keys:
 - `nodes`: array of nodes. Each has `id`, `type`, `position` (canvas coordinates), and `data` (the per-node config).
 - `edges`: array of edges connecting nodes by `id`. Conditional branches use `sourceHandle` set to `"true"` or `"false"`.
 - `integrationBindings`: which connections (Discord, Slack, etc.) the workflow uses. Empty array if the workflow has no integration nodes.
+- `connectionIds` (optional): `"kept"` when the export kept its connection ids. Absent means they were removed.
 
 ## Examples
 

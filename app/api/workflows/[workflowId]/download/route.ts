@@ -10,6 +10,7 @@ import { getWorkflowAccess } from "@/lib/workflow/access";
 import { buildWorkflowExportV1 } from "@/lib/workflow/export-schema";
 import type { WorkflowEdge, WorkflowNode } from "@/lib/workflow/store";
 
+const KEEP_CONNECTION_IDS_PARAM = "keepConnectionIds";
 const FILENAME_SANITIZE_REGEX = /[^a-z0-9]+/g;
 const TRIM_DASHES_REGEX = /^-+|-+$/g;
 
@@ -60,12 +61,18 @@ export async function GET(
       );
     }
 
-    const exportPayload = buildWorkflowExportV1({
-      name: workflow.name,
-      description: workflow.description,
-      nodes: workflow.nodes as WorkflowNode[],
-      edges: workflow.edges as WorkflowEdge[],
-    });
+    const keepConnectionIds =
+      new URL(request.url).searchParams.get(KEEP_CONNECTION_IDS_PARAM) ===
+      "true";
+    const exportPayload = buildWorkflowExportV1(
+      {
+        name: workflow.name,
+        description: workflow.description,
+        nodes: workflow.nodes as WorkflowNode[],
+        edges: workflow.edges as WorkflowEdge[],
+      },
+      { keepConnectionIds }
+    );
 
     const fileName = `${sanitizeFileName(workflow.name)}.workflow.json`;
     // RFC 5987: encode the filename so non-ASCII or special characters
