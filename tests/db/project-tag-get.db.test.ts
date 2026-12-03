@@ -4,7 +4,6 @@
  */
 
 import "dotenv/config";
-import { createHash } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
@@ -30,6 +29,7 @@ import { GET as listProjects } from "@/app/api/projects/route";
 import { GET as getTag } from "@/app/api/tags/[tagId]/route";
 import { GET as listTags } from "@/app/api/tags/route";
 import { db } from "@/lib/db";
+import { generateOrganizationApiKey } from "@/lib/organization-api-key";
 
 const queryClient = postgres(process.env.DATABASE_URL ?? "", { max: 2 });
 const testDb = drizzle(queryClient);
@@ -52,7 +52,8 @@ const WORKFLOW_IDS = [
   WORKFLOW_CURRENT,
   WORKFLOW_LEGACY,
 ];
-const API_KEY = `kh_${PREFIX}secret`;
+const ISSUED_KEY = generateOrganizationApiKey();
+const API_KEY = ISSUED_KEY.key;
 const NOW = new Date("2026-01-01T00:00:00.000Z");
 
 function request(path: string, key?: string): Request {
@@ -102,8 +103,8 @@ beforeAll(async () => {
   await testDb.insert(organizationApiKeys).values({
     organizationId: ORG_A,
     name: "test",
-    keyHash: createHash("sha256").update(API_KEY).digest("hex"),
-    keyPrefix: API_KEY.slice(0, 8),
+    keyHash: ISSUED_KEY.hash,
+    keyPrefix: ISSUED_KEY.prefix,
   });
   await testDb.insert(projects).values([
     { id: PROJECT_A, name: "Alpha", organizationId: ORG_A, userId: USER },
