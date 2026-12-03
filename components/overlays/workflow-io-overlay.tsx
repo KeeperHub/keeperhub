@@ -321,8 +321,8 @@ export function WorkflowIOOverlay({
             />
             <span>
               Keep connection ids. Use this for a file you apply inside this
-              organization, such as one kept in git. The file only imports
-              into an organization that owns those connections.
+              organization, such as one kept in git. Another organization can
+              still import it, without the connections.
             </span>
           </Label>
           <div className="flex justify-end">
