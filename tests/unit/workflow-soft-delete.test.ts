@@ -45,6 +45,10 @@ vi.mock("@/lib/db/schema", () => ({
 
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import {
+  CURRENT_WORKFLOW_NAME,
+  LEGACY_CURRENT_WORKFLOW_NAME,
+} from "@/lib/workflow/current-workflow";
+import {
   filterPickerVisible,
   isWorkflowDeleted,
   workflowNotDeleted,
@@ -142,9 +146,10 @@ describe("filterPickerVisible", () => {
     expect(filterPickerVisible(rows).map((row) => row.id)).toEqual(["a"]);
   });
 
-  it("excludes the internal __current__ stub", () => {
+  it("excludes the internal scratch workflow under both names", () => {
     const rows: PickerRow[] = [
-      { id: "current", name: "__current__", deletedAt: null },
+      { id: "current", name: CURRENT_WORKFLOW_NAME, deletedAt: null },
+      { id: "legacy", name: LEGACY_CURRENT_WORKFLOW_NAME, deletedAt: null },
       { id: "a", name: "Alpha", deletedAt: null },
     ];
 

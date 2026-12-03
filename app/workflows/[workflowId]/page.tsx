@@ -65,6 +65,7 @@ import {
   currentWorkflowIdAtom,
   currentWorkflowInputSchemaAtom,
   currentWorkflowIsListedAtom,
+  currentWorkflowKeyAtom,
   currentWorkflowListedAtAtom,
   currentWorkflowListedSlugAtom,
   currentWorkflowNameAtom,
@@ -231,6 +232,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
   );
   const setCurrentWorkflowProjectId = useSetAtom(currentWorkflowProjectIdAtom);
   const setCurrentWorkflowTagId = useSetAtom(currentWorkflowTagIdAtom);
+  const setCurrentWorkflowKey = useSetAtom(currentWorkflowKeyAtom);
   const updateNodeData = useSetAtom(updateNodeDataAtom);
   const setHasUnsavedChanges = useSetAtom(hasUnsavedChangesAtom);
   const [workflowNotFound, setWorkflowNotFound] = useAtom(workflowNotFoundAtom);
@@ -707,6 +709,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
       setIsWorkflowEnabled(workflow.enabled ?? false); // keeperhub custom field //
       setCurrentWorkflowProjectId(workflow.projectId ?? null);
       setCurrentWorkflowTagId(workflow.tagId ?? null);
+      setCurrentWorkflowKey(workflow.key ?? null);
       setCurrentWorkflowPublicTags(workflow.publicTags ?? []);
       hydrateListingAtoms(workflow);
       setHasUnsavedChanges(false);
@@ -746,6 +749,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     setCurrentWorkflowProjectId,
     setCurrentWorkflowPublicTags,
     setCurrentWorkflowTagId,
+    setCurrentWorkflowKey,
     setHasUnsavedChanges,
     setWorkflowNotFound,
     setCurrentWorkflowDescription,

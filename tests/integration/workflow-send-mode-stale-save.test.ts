@@ -10,6 +10,7 @@ const store = vi.hoisted(() => ({
   nodes: [] as unknown[],
   edges: [] as unknown[],
   writes: 0,
+  draftLookups: 0,
   relayOn: true,
 }));
 
@@ -28,6 +29,7 @@ const schema = vi.hoisted(() => ({
   tags: { id: "id" },
   workflowExecutions: { workflowId: "workflow_id" },
   workflowSchedules: { workflowId: "workflow_id" },
+  workflowFailureIncidents: { workflowId: "workflow_id" },
 }));
 
 function storedRow(): Record<string, unknown> {
@@ -57,6 +59,9 @@ function storedRow(): Record<string, unknown> {
 
 // One chain with a relay; workflows, members and the rest answer with stored rows.
 function fromTable(table: unknown): Record<string, unknown> {
+  if (table === schema.workflows) {
+    store.draftLookups += 1;
+  }
   const rows =
     table === schema.chains
       ? [
@@ -126,6 +131,7 @@ vi.mock("@/lib/middleware/org-context", () => ({
 vi.mock("@/lib/logging", () => ({
   ErrorCategory: { DATABASE: "DATABASE" },
   logSystemError: vi.fn(),
+  logSystemWarn: vi.fn(),
 }));
 
 vi.mock("@/lib/db/integrations", () => ({
@@ -156,6 +162,13 @@ vi.mock("next/cache", () => ({ revalidateTag: vi.fn() }));
 
 import { PATCH } from "@/app/api/workflows/[workflowId]/route";
 import { POST as saveDraft } from "@/app/api/workflows/current/route";
+import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
+import {
+  formatActionConfigValidationResponse,
+  type WorkflowNodeForValidation,
+} from "@/lib/workflow/validation/action-config";
+import { validateWorkflowNodesForSave } from "@/lib/workflow/validation/save";
+import { validateSendModeForSave } from "@/lib/workflow/validation/send-mode";
 import {
   bundleStep,
   NESTED_LOOP,
@@ -380,5 +393,125 @@ describe("Send as Bundle checks get the organization and the edges", () => {
       ],
     });
     expect(single.status).toBe(200);
+  });
+});
+
+describe("a refused bundle save answers with the validator's own body", () => {
+  beforeEach(() => {
+    store.nodes = [];
+    store.edges = [];
+    vi.unstubAllEnvs();
+    vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", `0x${"33".repeat(32)}`);
+  });
+
+  async function expectedBody(
+    saved: Record<string, unknown>[],
+    sent: { nodes: Record<string, unknown>[]; edges: Record<string, unknown>[] }
+  ): Promise<unknown> {
+    const savedNodes = sanitizeWorkflowData(saved, []).nodes;
+    const sanitized = sanitizeWorkflowData(sent.nodes, sent.edges);
+    const validation = await validateWorkflowNodesForSave(
+      sanitized.nodes as WorkflowNodeForValidation[],
+      { savedNodes, organizationId: "org-1", edges: sanitized.edges }
+    );
+    return formatActionConfigValidationResponse(validation);
+  }
+
+  it.each([
+    ["PATCH", patch],
+    ["autosave (current)", draft],
+  ])("%s, outside the rollout", async (_name, save) => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", "orgs:someone-else");
+    const sent = { nodes: [bundleStep()], edges: [] };
+    const body = await (await save(sent)).json();
+    expect(body).toEqual(await expectedBody([], sent));
+    expect(JSON.stringify(body)).toContain(NOT_TURNED_ON);
+  });
+
+  it.each([
+    ["PATCH", patch],
+    ["autosave (current)", draft],
+  ])("%s, in a nested For Each", async (_name, save) => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", "orgs:org-1");
+    const sent = nestedBundleWorkflow();
+    const body = await (await save(sent)).json();
+    expect(body).toEqual(await expectedBody([], sent));
+    expect(JSON.stringify(body)).toContain(NESTED_LOOP);
+  });
+
+  it("PATCH with edges alone", async () => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", "orgs:org-1");
+    const { nodes, edges } = nestedBundleWorkflow();
+    store.nodes = nodes;
+    const saved = sanitizeWorkflowData(nodes, []).nodes;
+    const expected = formatActionConfigValidationResponse(
+      await validateSendModeForSave(saved as WorkflowNodeForValidation[], {
+        savedNodes: saved as WorkflowNodeForValidation[],
+        organizationId: "org-1",
+        edges,
+      })
+    );
+    const response = await patch({ edges });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual(expected);
+  });
+});
+
+// A stored step as an older client wrote it: the Send as key beside the label, not in the config.
+function oldShapeBundleStep(): Record<string, unknown> {
+  const { data, ...rest } = bundleStep() as {
+    data: { config: Record<string, unknown> };
+  };
+  const { sendMode, ...config } = data.config;
+  return { ...rest, data: { ...data, config, sendMode } };
+}
+
+describe("saves read the stored edges, nodes and organization", () => {
+  beforeEach(() => {
+    store.nodes = [];
+    store.edges = [];
+    store.draftLookups = 0;
+    vi.unstubAllEnvs();
+    vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", `0x${"33".repeat(32)}`);
+  });
+
+  it("PATCH with nodes alone checks them against the stored edges", async () => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", "orgs:org-1");
+    const { nodes, edges } = nestedBundleWorkflow();
+    store.nodes = nodes;
+    store.edges = edges;
+    const response = await patch({ nodes });
+    expect(response.status).toBe(422);
+    expect(JSON.stringify(await response.json())).toContain(NESTED_LOOP);
+
+    const unwired = await patch({ nodes, edges: [] });
+    expect(unwired.status).toBe(200);
+  });
+
+  it("PATCH with edges alone reads stored steps in the old shape", async () => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", "orgs:org-1");
+    const { nodes, edges } = nestedBundleWorkflow();
+    store.nodes = nodes.map((node) => {
+      const data = node.data as { config: Record<string, unknown> };
+      const { config, ...rest } = data;
+      return { ...node, data: { ...rest, ...config } };
+    });
+    const response = await patch({ edges });
+    expect(response.status).toBe(422);
+    expect(JSON.stringify(await response.json())).toContain(NESTED_LOOP);
+  });
+
+  it("autosave reads the stored draft once", async () => {
+    store.nodes = [];
+    const response = await draft({ nodes: [bundleStep()], edges: [] });
+    expect(response.status).toBeLessThan(500);
+    expect(store.draftLookups).toBe(1);
+  });
+
+  it("autosave reads a stored draft step in the old shape as saved", async () => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", "orgs:someone-else");
+    store.nodes = [oldShapeBundleStep()];
+    const response = await draft({ nodes: [bundleStep()], edges: [] });
+    expect(response.status).toBe(200);
   });
 });

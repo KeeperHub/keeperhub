@@ -46,6 +46,7 @@
     "scripts/seed/fixtures/dev-workflows.ts",
     "scripts/dev-mint-session.ts",
     "scripts/dev-login.ts",
-    "scripts/dev-login-browser.ts"
+    "scripts/dev-login-browser.ts",
+    "scripts/generate-workflow-canonical-fixtures.ts"
   ]
 }

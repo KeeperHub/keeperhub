@@ -561,8 +561,13 @@ export const workflows = pgTable(
     // deactivated workflow cannot be enabled or triggered manually. Cleared
     // manually on reactivation.
     deactivatedAt: timestamp("deactivated_at"),
+    // Optional stable name, unique per org among live rows.
+    key: text("key"),
   },
   (table) => [
+    uniqueIndex("idx_workflows_org_key")
+      .on(table.organizationId, table.key)
+      .where(sql`${table.key} IS NOT NULL AND ${table.deletedAt} IS NULL`),
     // INFRA-02: globally unique listed slug so external callers can invoke by slug alone
     uniqueIndex("idx_workflows_listed_slug")
       .on(table.listedSlug)
