@@ -829,17 +829,16 @@ async function updateInPlace(
 
 type LockedOutcome =
   | UpdateWorkflowResult
-  | { kind: "stale" }
+  | { kind: "stale"; currentEtag: string | null }
   | { kind: "written"; before: WorkflowRow; after: WorkflowRow };
 
 const MAX_OPTIMISTIC_ATTEMPTS = 10;
 const MAX_JITTER_MS = 25;
 
-function sameVersion(a: WorkflowRow, b: WorkflowRow): boolean {
-  return (
-    a.updatedAt.getTime() === b.updatedAt.getTime() &&
-    workflowEtagFor(a) === workflowEtagFor(b)
-  );
+// Whole-row compare: the gates read many columns, and ops changes such as a
+// deactivation do not bump updatedAt.
+function sameRow(a: WorkflowRow, b: WorkflowRow): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 // Holds the row lock for lock, compare and write only; every query goes through tx.
@@ -859,8 +858,8 @@ async function commitIfCurrent(
   if (failed) {
     return { kind: "response", response: failed };
   }
-  if (!sameVersion(locked, gated)) {
-    return { kind: "stale" };
+  if (!sameRow(locked, gated)) {
+    return { kind: "stale", currentEtag: workflowEtagFor(locked) };
   }
   const [after] = await writeRow(tx, workflowId, updateData);
   if (body.enabled === true && !locked.enabled) {
@@ -873,6 +872,11 @@ async function commitIfCurrent(
 // An entry is removed as soon as its chain drains, so the map holds only
 // workflows with a write in flight.
 const queues = new Map<string, Promise<unknown>>();
+
+/** Workflows with a queued write in flight; for tests. */
+export function queuedWorkflowCount(): number {
+  return queues.size;
+}
 
 async function serialized<T>(id: string, work: () => Promise<T>): Promise<T> {
   const previous = queues.get(id) ?? Promise.resolve();
@@ -939,6 +943,7 @@ async function updateLocked(
   // A caller who pinned an ETag never loops: a changed row is its 412.
   const pinned = input.ifMatch !== null && input.ifMatch.trim() !== "*";
   const attempts = pinned ? 1 : MAX_OPTIMISTIC_ATTEMPTS;
+  let currentEtag: string | null = null;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     let outcome: Awaited<ReturnType<typeof attemptLocked>>;
     try {
@@ -957,6 +962,7 @@ async function updateLocked(
     if (outcome.kind !== "stale") {
       return outcome;
     }
+    currentEtag = outcome.currentEtag;
     await new Promise((resolve) =>
       setTimeout(resolve, Math.random() * MAX_JITTER_MS)
     );
@@ -964,7 +970,7 @@ async function updateLocked(
   if (pinned) {
     return {
       kind: "response",
-      response: preconditionFailedResponse(null),
+      response: preconditionFailedResponse(currentEtag),
     };
   }
   return { kind: "response", response: busyResponse() };

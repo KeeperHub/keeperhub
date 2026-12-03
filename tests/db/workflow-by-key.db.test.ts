@@ -61,6 +61,7 @@ import {
   users,
   workflowExecutions,
 } from "@/lib/db/schema";
+import { queuedWorkflowCount } from "@/lib/workflow/update-workflow";
 
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
 const TEST_DB_NAME = /_test(_\w+)?$/;
@@ -466,6 +467,55 @@ describe("workflows by key", () => {
     const [row] =
       await queryClient`SELECT enabled FROM workflows WHERE id = ${created.id}`;
     expect(row.enabled).toBe(false);
+  });
+
+  it("a deactivation that does not bump updatedAt forces the gates to re-run", async () => {
+    const created = await (await putKey("quiet", { name: "old" })).json();
+    const real = appDb.transaction.bind(appDb);
+    const spy = vi
+      .spyOn(appDb, "transaction")
+      .mockImplementationOnce(((...args: Parameters<typeof real>) =>
+        queryClient`UPDATE workflows SET deactivated_at = now() WHERE id = ${created.id}`.then(
+          () => real(...args)
+        )) as typeof real);
+    const res = await putKey("quiet", { name: "old", enabled: true });
+    spy.mockRestore();
+    expect(res.status).toBe(409);
+    const [row] =
+      await queryClient`SELECT enabled FROM workflows WHERE id = ${created.id}`;
+    expect(row.enabled).toBe(false);
+  });
+
+  it("a caller with an ETag gets one attempt, then a 412 with the current ETag", async () => {
+    const created = await (await putKey("pinned", { name: "old" })).json();
+    const real = appDb.transaction.bind(appDb);
+    const spy = vi
+      .spyOn(appDb, "transaction")
+      .mockImplementation(((...args: Parameters<typeof real>) =>
+        queryClient`UPDATE workflows SET listing_version = listing_version + 1 WHERE id = ${created.id}`.then(
+          () => real(...args)
+        )) as typeof real);
+    const res = await putKey(
+      "pinned",
+      { name: "mine" },
+      { "If-Match": created.meta.etag }
+    );
+    const calls = spy.mock.calls.length;
+    spy.mockRestore();
+    expect(res.status).toBe(412);
+    expect(calls).toBe(1);
+    expect((await res.json()).currentEtag).toBe(created.meta.etag);
+    const [row] =
+      await queryClient`SELECT name FROM workflows WHERE id = ${created.id}`;
+    expect(row.name).toBe("old");
+  });
+
+  it("leaves no queue entries behind after a burst of PUTs", async () => {
+    await putKey("burst");
+    await Promise.all(
+      Array.from({ length: 10 }, (_, i) => putKey("burst", { name: `b${i}` }))
+    );
+    expect(queuedWorkflowCount()).toBe(0);
   });
 
   it("identical concurrent PUTs change the row once", async () => {
