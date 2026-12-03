@@ -37,14 +37,14 @@ A file exported with **Keep connection ids** keeps an id only when it is a conne
 
 ## What's in the JSON
 
-Every export has the same six top-level keys, plus `connectionIds` when connection ids were kept:
+Every export has the same six top-level keys, plus `connectionIds` when connection ids were kept. The exact limits and the rules an import checks are on the [workflow definition](/workflows/definition#export-file-format) page.
 
 - `version`: schema version of the export format. Currently `1`.
 - `exportedAt`: ISO 8601 timestamp of when the export was generated. Required, and validated as a datetime on import.
 - `workflow`: the workflow's `name` and `description`.
-- `nodes`: array of nodes. Each has `id`, `type`, `position` (canvas coordinates), and `data` (the per-node config).
-- `edges`: array of edges connecting nodes by `id`. Conditional branches use `sourceHandle` set to `"true"` or `"false"`.
-- `integrationBindings`: which connections (Discord, Slack, etc.) the workflow uses. Empty array if the workflow has no integration nodes.
+- `nodes`: array of up to 200 nodes. Each has `id`, `type`, `position` (canvas coordinates), and `data` (`label`, `type`, `config`, and optionally `description`, `status`, `enabled`). No other keys are accepted on a node or its `data`.
+- `edges`: array of up to 500 edges connecting nodes by `id`. Conditional branches use `sourceHandle` set to `"true"` or `"false"`, and a For Each uses `"loop"` or `"done"`.
+- `integrationBindings`: which connections (Discord, Slack, etc.) the workflow uses, as `{ nodeId, integrationType }` entries. Each `nodeId` must match a node. Empty array if the workflow has no integration nodes.
 - `connectionIds` (optional): `"kept"` when the export kept its connection ids. Absent means they were removed.
 
 ## Examples
@@ -146,17 +146,17 @@ A scheduled trigger checks an ETH balance every 10 minutes. If it falls below 1 
 
 The `webhookPayload` strings have been trimmed for readability; in a real export they hold the full PagerDuty payload verbatim. Notice the two edges out of `condition-low`: one with `sourceHandle: "true"` (alert) and one with `"false"` (resolve). That's how condition nodes encode if/else branches.
 
-### Auto-harvest staking rewards
+### Scheduled contract call
 
-A simpler 2-node pattern: a daily scheduled trigger reads pending rewards from a staker contract, then writes the harvest call once they cross a threshold. No condition node is needed because the read-then-write chain is unconditional, and the contract reverts if there's nothing to harvest.
+A daily scheduled trigger calls a contract's `harvest` function through `web3/write-contract`. There is no condition node because the call is unconditional. The generic write action takes the contract in `contractAddress`, the ABI as a JSON string in `abi`, the function name in `abiFunction`, and the arguments as a JSON-encoded array string in `functionArgs`.
 
 ```json
 {
   "version": 1,
   "exportedAt": "2026-01-01T12:00:00.000Z",
   "workflow": {
-    "name": "Auto-harvest Uniswap V3 staker",
-    "description": "Daily harvest of staking rewards once they exceed 10 tokens."
+    "name": "Daily harvest",
+    "description": "Calls harvest on a staking contract once a day."
   },
   "nodes": [
     {
@@ -168,7 +168,8 @@ A simpler 2-node pattern: a daily scheduled trigger reads pending rewards from a
         "label": "Daily 12:00 UTC",
         "config": {
           "triggerType": "Schedule",
-          "scheduleCron": "0 12 * * *"
+          "scheduleCron": "0 12 * * *",
+          "scheduleTimezone": "UTC"
         }
       }
     },
@@ -182,9 +183,10 @@ A simpler 2-node pattern: a daily scheduled trigger reads pending rewards from a
         "config": {
           "actionType": "web3/write-contract",
           "network": "1",
-          "address": "0x789...GHI",
-          "functionName": "harvest",
-          "args": []
+          "contractAddress": "0x1111111111111111111111111111111111111111",
+          "abi": "[{\"type\":\"function\",\"name\":\"harvest\",\"stateMutability\":\"nonpayable\",\"inputs\":[],\"outputs\":[]}]",
+          "abiFunction": "harvest",
+          "functionArgs": "[]"
         }
       }
     }
@@ -196,4 +198,4 @@ A simpler 2-node pattern: a daily scheduled trigger reads pending rewards from a
 }
 ```
 
-This is the minimum viable export: two nodes, one edge. `exportedAt` and each node's `position` are required, so include them for every node.
+This is the minimum viable export: two nodes, one edge. `exportedAt` and each node's `position` are required, so include them for every node. The config keys of every action are listed in the [action reference](/plugins/reference).
