@@ -52,6 +52,22 @@ export function workflowEtagFor(
   return contentHash ? workflowEtag(contentHash, workflow.updatedAt) : null;
 }
 
+/** The row as a response body: its dates as ISO strings, every other column as stored. */
+export function serializeWorkflowRow<
+  T extends { createdAt: Date; updatedAt: Date },
+>(
+  row: T
+): Omit<T, "createdAt" | "updatedAt"> & {
+  createdAt: string;
+  updatedAt: string;
+} {
+  return {
+    ...row,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
 /** A JSON response for a body carrying `meta`, with its ETag header. */
 export function jsonWithEtag<T extends { meta: WorkflowMeta }>(
   body: T,

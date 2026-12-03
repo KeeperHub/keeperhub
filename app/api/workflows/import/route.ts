@@ -21,7 +21,11 @@ import {
 } from "@/lib/workflow/export-schema";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import { releaseUnownedSafes } from "@/lib/workflow/release-unowned-safes";
-import { attachWorkflowMeta, jsonWithEtag } from "@/lib/workflow/representation";
+import {
+  attachWorkflowMeta,
+  jsonWithEtag,
+  serializeWorkflowRow,
+} from "@/lib/workflow/representation";
 import {
   enforceStrictDefinition,
   guardTooDeep,
@@ -183,9 +187,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       await attachWorkflowMeta(
         newWorkflow,
         {
-          ...newWorkflow,
-          createdAt: newWorkflow.createdAt.toISOString(),
-          updatedAt: newWorkflow.updatedAt.toISOString(),
+          ...serializeWorkflowRow(newWorkflow),
           integrationBindings: exportPayload.integrationBindings,
           stepsNeedingSender,
         },

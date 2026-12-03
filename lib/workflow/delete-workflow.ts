@@ -8,26 +8,51 @@ import {
 } from "@/lib/db/schema";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import type { WorkflowSnapshotActor } from "@/lib/workflow/history";
+import { lockWorkflowRow } from "@/lib/workflow/preconditions";
 import {
   executionLogNotDeleted,
   executionLogSoftDeleteValues,
   softDeleteValues,
 } from "@/lib/workflow/soft-delete";
 
+type KeyGuard = { key: string; organizationId: string };
+
+function matchesKey(
+  row: typeof workflows.$inferSelect,
+  guard: KeyGuard
+): boolean {
+  return (
+    row.key === guard.key &&
+    row.organizationId === guard.organizationId &&
+    row.deletedAt === null
+  );
+}
+
 /**
  * Soft-deletes the workflow row and removes its schedules. With
  * `purgeHistory`, its runs and their step logs are soft-deleted too, so usage
  * counters that count every row stay whole.
+ *
+ * With `onlyIfKey`, the row is locked first and nothing happens unless it still
+ * has that key, in that organization, and is not deleted: a workflow renamed
+ * since the caller resolved the key keeps its runs. Returns false then.
  */
 export async function softDeleteWorkflow(args: {
   workflowId: string;
   purgeHistory: boolean;
   actor: WorkflowSnapshotActor;
   request: Request;
-}): Promise<void> {
-  const { workflowId, purgeHistory, actor, request } = args;
+  onlyIfKey?: KeyGuard;
+}): Promise<boolean> {
+  const { workflowId, purgeHistory, actor, request, onlyIfKey } = args;
 
-  await db.transaction(async (tx) => {
+  const deleted = await db.transaction(async (tx) => {
+    if (onlyIfKey) {
+      const locked = await lockWorkflowRow(tx, workflowId);
+      if (!(locked && matchesKey(locked, onlyIfKey))) {
+        return false;
+      }
+    }
     if (purgeHistory) {
       // Only the runs not already purged, so a second pass cannot restamp
       // a run to a later instant than the logs it was purged with.
@@ -66,11 +91,25 @@ export async function softDeleteWorkflow(args: {
       .delete(workflowSchedules)
       .where(eq(workflowSchedules.workflowId, workflowId));
 
-    await tx
+    const rows = await tx
       .update(workflows)
       .set(softDeleteValues())
-      .where(eq(workflows.id, workflowId));
+      .where(
+        onlyIfKey
+          ? and(
+              eq(workflows.id, workflowId),
+              eq(workflows.key, onlyIfKey.key),
+              eq(workflows.organizationId, onlyIfKey.organizationId),
+              isNull(workflows.deletedAt)
+            )
+          : eq(workflows.id, workflowId)
+      )
+      .returning({ id: workflows.id });
+    return !onlyIfKey || rows.length > 0;
   });
+  if (!deleted) {
+    return false;
+  }
 
   await recordAuditEvent({
     actor,
@@ -79,4 +118,5 @@ export async function softDeleteWorkflow(args: {
     resourceId: workflowId,
     metadata: { ...buildAuditMetadata(request), forced: purgeHistory },
   });
+  return true;
 }

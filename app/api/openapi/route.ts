@@ -606,13 +606,24 @@ const PRECONDITION_FAILED_RESPONSE = {
   },
 } as const;
 
-const KEY_CONFLICT_RESPONSE = {
-  description:
-    "`KEY_CONFLICT`: another workflow in the organization already uses the key.",
-  content: {
-    "application/json": {
-      schema: { $ref: "#/components/schemas/Error" },
+const KEY_CONFLICT_RESPONSE = jsonResponse(
+  "`KEY_CONFLICT`: another workflow in the organization already uses the key.",
+  {
+    type: "object",
+    required: ["error", "message"],
+    properties: {
+      error: { type: "string", const: "KEY_CONFLICT" },
+      message: { type: "string" },
     },
+  }
+);
+
+const WRITE_CONTENTION_RESPONSE = {
+  description:
+    "`WRITE_CONTENTION`: the workflow kept changing while this save was checked, so nothing was written. Retry the request.",
+  headers: { "Retry-After": RETRY_AFTER_HEADER },
+  content: {
+    "application/json": { schema: { $ref: "#/components/schemas/Error" } },
   },
 } as const;
 
@@ -748,6 +759,15 @@ function byKeyPath(): Record<string, unknown> {
       },
     };
   };
+  const saveResponses = (
+    workflowOperation(
+      "Create or replace a workflow by key",
+      "put-workflow-by-key",
+      { type: "object" },
+      "The saved workflow.",
+      { strict: true, maxBytes: true }
+    ) as { responses: Record<string, unknown> }
+  ).responses;
   return {
     get: {
       operationId: "get-workflow-by-key",
@@ -762,8 +782,7 @@ function byKeyPath(): Record<string, unknown> {
     put: {
       operationId: "put-workflow-by-key",
       summary: "Create or replace a workflow by key",
-      description:
-        "Strict and a full replace: omitted optional fields reset to their defaults. A save that changes nothing returns 200 with `changed: false` and writes nothing.",
+      description: `Strict, as if \`${STRICT_HEADER}: 1\` were sent, and a full replace: omitted optional fields reset to their defaults. A save that changes nothing returns 200 with \`changed: false\` and writes nothing; node positions are not part of that comparison, so a save that only moves nodes changes nothing. A create also checks template syntax, as a replace does. The body is limited to 1 MiB.`,
       security: [{ bearerAuth: [] }],
       parameters: [
         VERSION_PARAMETER,
@@ -792,12 +811,21 @@ function byKeyPath(): Record<string, unknown> {
         },
       },
       responses: {
+        ...saveResponses,
         200: putResponse("The workflow was replaced, or already matched."),
         201: putResponse("The workflow was created."),
+        400: jsonResponse(
+          "The key, the body or a field is invalid (error envelope), or a save gate rejected the definition (`{ error }`, with `message` for most).",
+          { oneOf: [ENVELOPE_ERROR, LEGACY_ERROR_SCHEMA] }
+        ),
+        500: { $ref: "#/components/responses/InternalError" },
+        404: jsonResponse(
+          "The workflow is not visible to the caller (error envelope), or the `projectId` or `tagId` is not in this organization (`{ error }`).",
+          { oneOf: [ENVELOPE_ERROR, LEGACY_ERROR_SCHEMA] }
+        ),
         409: KEY_CONFLICT_RESPONSE,
         412: PRECONDITION_FAILED_RESPONSE,
-        422: SAVE_422_RESPONSE,
-        ...COMMON_ERROR_RESPONSES,
+        503: WRITE_CONTENTION_RESPONSE,
       },
     },
     delete: {

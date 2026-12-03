@@ -21,7 +21,11 @@ import {
   sanitizeNodesKeepingWeb3Connection,
   sanitizeWorkflowData,
 } from "@/lib/workflow/editor/sanitize-nodes";
-import { attachWorkflowMeta, jsonWithEtag } from "@/lib/workflow/representation";
+import {
+  attachWorkflowMeta,
+  jsonWithEtag,
+  serializeWorkflowRow,
+} from "@/lib/workflow/representation";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
 import {
   enforceStrictDefinition,
@@ -48,6 +52,18 @@ async function generateWorkflowName(
 
   const count = orgWorkflows.length + 1;
   return `Untitled ${count}`;
+}
+
+// A replayed create carries the ETag its body already holds in `meta.etag`.
+function replayResponse(early: {
+  status: number;
+  body: unknown;
+}): NextResponse {
+  const etag = (early.body as { meta?: { etag?: unknown } } | null)?.meta?.etag;
+  return NextResponse.json(early.body, {
+    status: early.status,
+    ...(typeof etag === "string" ? { headers: { ETag: etag } } : {}),
+  });
 }
 
 const WORKFLOW_KEY_ERROR_CODES = new Set(["INVALID_KEY", "KEY_CONFLICT"]);
@@ -110,7 +126,7 @@ export async function POST(request: Request) {
     if (idem) {
       const early = idempotencyEarlyResponse(idem);
       if (early) {
-        return NextResponse.json(early.body, { status: early.status });
+        return replayResponse(early);
       }
     }
 
@@ -222,11 +238,7 @@ export async function POST(request: Request) {
       jsonWithEtag(
         await attachWorkflowMeta(
           newWorkflow,
-          {
-            ...newWorkflow,
-            createdAt: newWorkflow.createdAt.toISOString(),
-            updatedAt: newWorkflow.updatedAt.toISOString(),
-          },
+          serializeWorkflowRow(newWorkflow),
           { skipDisabledLookup: true }
         )
       )

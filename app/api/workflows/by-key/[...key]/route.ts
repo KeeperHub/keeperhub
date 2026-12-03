@@ -2,13 +2,14 @@ import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { workflows } from "@/lib/db/schema";
+import { ApiErrorCodes, apiError } from "@/lib/errors/api-envelope";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { deriveWorkflowType } from "@/lib/mcp/calldata";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import {
+  type AuthMethod,
   authFailureResponse,
-  type ResolvedAuthContext,
-  getDualAuthContext,
+  getDualCreatorContext,
 } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { buildAuditMetadata } from "@/lib/security/audit-log";
@@ -16,6 +17,7 @@ import { viewerReadOnlyResponse } from "@/lib/security/viewer-policy";
 import { generateId } from "@/lib/utils/id";
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import { applyWorkflowDefinition } from "@/lib/workflow/apply-definition";
+import { rejectOversizedBody } from "@/lib/workflow/body-limit";
 import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
 import { createGates } from "@/lib/workflow/definition-gates";
 import { softDeleteWorkflow } from "@/lib/workflow/delete-workflow";
@@ -27,30 +29,37 @@ import {
   isValidWorkflowKey,
   isWorkflowKeyConflict,
   WORKFLOW_KEY_ERROR_MESSAGE,
+  workflowKeyConflictResponse,
 } from "@/lib/workflow/key";
-import {
-  checkIfMatch,
-  preconditionFailedResponse,
-} from "@/lib/workflow/preconditions";
+import { preconditionFailedResponse } from "@/lib/workflow/preconditions";
 import {
   attachWorkflowMeta,
   jsonWithEtag,
-  type WorkflowMeta,
+  serializeWorkflowRow,
   workflowEtagFor,
 } from "@/lib/workflow/representation";
-import { updateWorkflow } from "@/lib/workflow/update-workflow";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
 import {
   findStrictIssues,
+  guardTooDeep,
+  logTooDeep,
   nonCanonicalResponse,
+  TOO_DEEP_CODE,
+  tooDeepIssue,
 } from "@/lib/workflow/strict-mode";
+import { replaceWorkflow } from "@/lib/workflow/update-workflow";
+
+const ENDPOINT = "/api/workflows/by-key/[...key]";
 
 type RouteContext = { params: Promise<{ key: string[] }> };
 type WorkflowRow = typeof workflows.$inferSelect;
 type Principal = {
-  auth: ResolvedAuthContext & { userId: string };
   organizationId: string;
+  userId: string;
+  authMethod: AuthMethod;
+  apiKeyId: string | null;
 };
+type Nodes = Record<string, unknown>[];
 
 type Definition = {
   name: string;
@@ -58,8 +67,8 @@ type Definition = {
   enabled: boolean;
   projectId: string | null;
   tagId: string | null;
-  nodes: Record<string, unknown>[];
-  edges: Record<string, unknown>[];
+  nodes: Nodes;
+  edges: Nodes;
 };
 
 type PutContext = {
@@ -67,7 +76,9 @@ type PutContext = {
   principal: Principal;
   key: string;
   definition: Definition;
-  stored: { nodes: Record<string, unknown>[]; edges: Record<string, unknown>[] };
+  // The sanitized definition, and the nodes as sent with only the sender pick kept.
+  stored: { nodes: Nodes; edges: Nodes };
+  sentNodes: Nodes;
   ifMatch: string | null;
   ifNoneMatch: string | null;
 };
@@ -76,16 +87,36 @@ const MAX_PUT_ATTEMPTS = 2;
 const RACED = "raced";
 const GONE = "gone";
 
-function notFound(): NextResponse {
-  return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
+function notFound(request: Request): NextResponse {
+  return apiError({
+    status: 404,
+    code: ApiErrorCodes.NOT_FOUND,
+    detail: "Workflow not found",
+    requestHeaders: request.headers,
+  });
 }
 
-function invalidBody(message: string): NextResponse {
-  return NextResponse.json({ error: "INVALID_REQUEST", message }, { status: 400 });
+function invalidBody(request: Request, detail: string): NextResponse {
+  return apiError({
+    status: 400,
+    code: ApiErrorCodes.INVALID_INPUT,
+    detail,
+    requestHeaders: request.headers,
+  });
+}
+
+function internalError(request: Request, detail: string): NextResponse {
+  return apiError({
+    status: 500,
+    code: ApiErrorCodes.INTERNAL_ERROR,
+    detail,
+    requestHeaders: request.headers,
+  });
 }
 
 async function readKey(
-  context: RouteContext
+  context: RouteContext,
+  request: Request
 ): Promise<{ key: string } | { response: NextResponse }> {
   const { key: segments } = await context.params;
   const key = segments.join("/");
@@ -93,10 +124,12 @@ async function readKey(
     return { key };
   }
   return {
-    response: NextResponse.json(
-      { error: "INVALID_KEY", message: WORKFLOW_KEY_ERROR_MESSAGE },
-      { status: 400 }
-    ),
+    response: apiError({
+      status: 400,
+      code: "INVALID_KEY",
+      detail: WORKFLOW_KEY_ERROR_MESSAGE,
+      requestHeaders: request.headers,
+    }),
   };
 }
 
@@ -104,7 +137,7 @@ async function authenticate(
   request: Request,
   write: boolean
 ): Promise<{ principal: Principal } | { response: NextResponse }> {
-  const auth = await getDualAuthContext(request);
+  const auth = await getDualCreatorContext(request);
   if ("error" in auth) {
     return { response: authFailureResponse(auth, request.headers) };
   }
@@ -116,25 +149,7 @@ async function authenticate(
       return { response: scopeError };
     }
   }
-  if (!auth.userId) {
-    return {
-      response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
-    };
-  }
-  if (!auth.organizationId) {
-    return {
-      response: NextResponse.json(
-        { error: "No active organization" },
-        { status: 409 }
-      ),
-    };
-  }
-  return {
-    principal: {
-      auth: { ...auth, userId: auth.userId },
-      organizationId: auth.organizationId,
-    },
-  };
+  return { principal: auth };
 }
 
 async function findLiveByKey(
@@ -161,9 +176,9 @@ async function accessFor(
   principal: Principal
 ): Promise<{ canEdit: boolean } | null> {
   const access = await getWorkflowAccess(workflow, {
-    userId: principal.auth.userId,
+    userId: principal.userId,
     organizationId: principal.organizationId,
-    authMethod: principal.auth.authMethod,
+    authMethod: principal.authMethod,
   });
   return access.hasFullAccess && !access.isDeleted
     ? { canEdit: access.canEdit }
@@ -174,14 +189,14 @@ async function accessFor(
 async function canCreate(principal: Principal): Promise<boolean> {
   const access = await getWorkflowAccess(
     {
-      userId: principal.auth.userId,
+      userId: principal.userId,
       organizationId: principal.organizationId,
       isAnonymous: false,
     },
     {
-      userId: principal.auth.userId,
+      userId: principal.userId,
       organizationId: principal.organizationId,
-      authMethod: principal.auth.authMethod,
+      authMethod: principal.authMethod,
     }
   );
   return access.canEdit;
@@ -193,11 +208,7 @@ async function representation(
 ): Promise<ReturnType<typeof attachWorkflowMeta<Record<string, unknown>>>> {
   return await attachWorkflowMeta(
     workflow,
-    {
-      ...workflow,
-      createdAt: workflow.createdAt.toISOString(),
-      updatedAt: workflow.updatedAt.toISOString(),
-    },
+    serializeWorkflowRow(workflow),
     options
   );
 }
@@ -210,24 +221,28 @@ function optionalString(value: unknown): string | null | undefined {
 }
 
 function parseDefinition(
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  request: Request
 ): { definition: Definition } | { response: NextResponse } {
   const { name, nodes, edges, enabled } = body;
   if (typeof name !== "string" || name.length === 0) {
-    return { response: invalidBody("name is required.") };
+    return { response: invalidBody(request, "name is required.") };
   }
   if (!(Array.isArray(nodes) && Array.isArray(edges))) {
-    return { response: invalidBody("nodes and edges must be arrays.") };
+    return { response: invalidBody(request, "nodes and edges must be arrays.") };
   }
   if (enabled !== undefined && typeof enabled !== "boolean") {
-    return { response: invalidBody("enabled must be a boolean.") };
+    return { response: invalidBody(request, "enabled must be a boolean.") };
   }
   const description = optionalString(body.description);
   const projectId = optionalString(body.projectId);
   const tagId = optionalString(body.tagId);
   if (projectId === "" || tagId === "") {
     return {
-      response: invalidBody("projectId and tagId must be a non-empty id or null."),
+      response: invalidBody(
+        request,
+        "projectId and tagId must be a non-empty id or null."
+      ),
     };
   }
   if (
@@ -237,6 +252,7 @@ function parseDefinition(
   ) {
     return {
       response: invalidBody(
+        request,
         "description, projectId and tagId must be strings or null."
       ),
     };
@@ -248,12 +264,13 @@ function parseDefinition(
       enabled: enabled ?? false,
       projectId,
       tagId,
-      nodes: nodes as Record<string, unknown>[],
-      edges: edges as Record<string, unknown>[],
+      nodes: nodes as Nodes,
+      edges: edges as Nodes,
     },
   };
 }
 
+// Node positions are not part of the equality rule, so a PUT that only moves nodes is a no-op.
 function isNoOp(ctx: PutContext, existing: WorkflowRow): boolean {
   const { definition, stored } = ctx;
   return (
@@ -275,20 +292,23 @@ async function createNew(ctx: PutContext): Promise<NextResponse | typeof RACED> 
   if (!(await canCreate(principal))) {
     return viewerReadOnlyResponse();
   }
-  const { userId } = principal.auth;
-  const { organizationId } = principal;
+  const { userId, organizationId } = principal;
   let raced = false;
   const result = await applyWorkflowDefinition({
-    gates: createGates({
-      nodes: stored.nodes,
-      sentNodes: sanitizeNodesKeepingWeb3Connection(definition.nodes),
-      organizationId,
-      enabled: definition.enabled,
-      projectId: definition.projectId,
-      tagId: definition.tagId,
-      key,
-      editorSession: principal.auth.authMethod === "session",
-    }),
+    gates: [
+      ...createGates({
+        nodes: stored.nodes,
+        sentNodes: ctx.sentNodes,
+        organizationId,
+        enabled: definition.enabled,
+        projectId: definition.projectId,
+        tagId: definition.tagId,
+        key,
+        editorSession: principal.authMethod === "session",
+      }),
+      // A replace by key rejects a template token that does not parse; so does a create.
+      { gate: "templateSyntax", nodes: definition.nodes },
+    ],
     persist: async () => {
       try {
         const [created] = await db
@@ -315,15 +335,12 @@ async function createNew(ctx: PutContext): Promise<NextResponse | typeof RACED> 
         throw error;
       }
     },
-    schedule: {
-      nodes: stored.nodes,
-      endpoint: "/api/workflows/by-key/[...key]",
-    },
+    schedule: { nodes: stored.nodes, endpoint: ENDPOINT },
     actor: {
       userId,
       organizationId,
-      authMethod: principal.auth.authMethod,
-      apiKeyId: principal.auth.apiKeyId,
+      authMethod: principal.authMethod,
+      apiKeyId: principal.apiKeyId,
     },
     source: "create",
     before: null,
@@ -348,14 +365,13 @@ async function createNew(ctx: PutContext): Promise<NextResponse | typeof RACED> 
   );
 }
 
-// The shared update path locks the row, then re-reads it, runs the gates and writes.
 async function replaceExisting(
   ctx: PutContext,
   existing: WorkflowRow
 ): Promise<NextResponse | typeof GONE> {
   const access = await accessFor(existing, ctx.principal);
   if (!access) {
-    return notFound();
+    return notFound(ctx.request);
   }
   if (!access.canEdit) {
     return viewerReadOnlyResponse();
@@ -363,16 +379,15 @@ async function replaceExisting(
   if (ctx.ifNoneMatch?.trim() === "*") {
     return preconditionFailedResponse(workflowEtagFor(existing));
   }
-  const result = await updateWorkflow({
+  const result = await replaceWorkflow({
     workflowId: existing.id,
-    existing,
-    auth: ctx.principal.auth,
+    key: ctx.key,
+    auth: ctx.principal,
     request: ctx.request,
     body: { ...ctx.definition, key: ctx.key },
-    strict: true,
+    endpoint: ENDPOINT,
     ifMatch: ctx.ifMatch,
-    lockFirst: true,
-    isUnchanged: (locked) => isNoOp(ctx, locked),
+    isUnchanged: (row) => isNoOp(ctx, row),
   });
   switch (result.kind) {
     case "response":
@@ -401,7 +416,7 @@ export async function GET(
     if ("response" in authResult) {
       return authResult.response;
     }
-    const keyResult = await readKey(context);
+    const keyResult = await readKey(context, request);
     if ("response" in keyResult) {
       return keyResult.response;
     }
@@ -410,18 +425,15 @@ export async function GET(
       keyResult.key
     );
     if (!(workflow && (await accessFor(workflow, authResult.principal)))) {
-      return notFound();
+      return notFound(request);
     }
     return jsonWithEtag(await representation(workflow));
   } catch (error) {
     logSystemError(ErrorCategory.DATABASE, "Failed to get workflow", error, {
-      endpoint: "/api/workflows/by-key/[...key]",
+      endpoint: ENDPOINT,
       operation: "get",
     });
-    return NextResponse.json(
-      { error: "Failed to get workflow" },
-      { status: 500 }
-    );
+    return internalError(request, "Failed to get workflow");
   }
 }
 
@@ -434,61 +446,73 @@ export async function PUT(
     if ("response" in authResult) {
       return authResult.response;
     }
-    const keyResult = await readKey(context);
+    const keyResult = await readKey(context, request);
     if ("response" in keyResult) {
       return keyResult.response;
     }
 
+    const oversized = rejectOversizedBody(request, "Definition");
+    if (oversized) {
+      return oversized;
+    }
     let body: unknown;
     try {
       body = await request.json();
     } catch {
-      return invalidBody("The body is not valid JSON.");
+      return invalidBody(request, "The body is not valid JSON.");
     }
     if (!body || typeof body !== "object" || Array.isArray(body)) {
-      return invalidBody("The body must be a JSON object.");
+      return invalidBody(request, "The body must be a JSON object.");
     }
-    const parsed = parseDefinition(body as Record<string, unknown>);
+    const parsed = parseDefinition(body as Record<string, unknown>, request);
     if ("response" in parsed) {
       return parsed.response;
     }
 
     const { definition } = parsed;
-    const stored = sanitizeWorkflowData(definition.nodes, definition.edges) as {
-      nodes: Record<string, unknown>[];
-      edges: Record<string, unknown>[];
-    };
+    const sanitizedResult = guardTooDeep(() => ({
+      stored: sanitizeWorkflowData(definition.nodes, definition.edges) as {
+        nodes: Nodes;
+        edges: Nodes;
+      },
+      sentNodes: sanitizeNodesKeepingWeb3Connection(definition.nodes) as Nodes,
+    }));
+    if (!sanitizedResult.ok) {
+      logTooDeep(ENDPOINT, sanitizedResult.error);
+      return nonCanonicalResponse([tooDeepIssue()]);
+    }
+    const { stored, sentNodes } = sanitizedResult.value;
     const issues = findStrictIssues(
       { nodes: definition.nodes, edges: definition.edges },
       stored
     );
     if (issues.length > 0) {
+      if (issues.some((issue) => issue.code === TOO_DEEP_CODE)) {
+        logTooDeep(ENDPOINT, undefined);
+      }
       return nonCanonicalResponse(issues);
     }
 
-    const ctx: PutContext = {
+    return await put({
       request,
       principal: authResult.principal,
       key: keyResult.key,
       definition,
       stored,
+      sentNodes,
       ifMatch: request.headers.get("If-Match"),
       ifNoneMatch: request.headers.get("If-None-Match"),
-    };
-    return await put(ctx);
+    });
   } catch (error) {
     logSystemError(ErrorCategory.DATABASE, "Failed to put workflow", error, {
-      endpoint: "/api/workflows/by-key/[...key]",
+      endpoint: ENDPOINT,
       operation: "put",
     });
-    return NextResponse.json(
-      { error: "Failed to save workflow" },
-      { status: 500 }
-    );
+    return internalError(request, "Failed to save workflow");
   }
 }
 
-// A create that loses the key race is retried once as an update.
+// A create that loses the key race, or finds the key renamed away, is resolved again.
 async function put(ctx: PutContext): Promise<NextResponse> {
   for (let attempt = 1; attempt <= MAX_PUT_ATTEMPTS; attempt++) {
     const existing = await findLiveByKey(ctx.principal.organizationId, ctx.key);
@@ -497,20 +521,13 @@ async function put(ctx: PutContext): Promise<NextResponse> {
       if (replaced !== GONE) {
         return replaced;
       }
-      // Deleted between the read and the lock: the key is gone, so create.
     }
     const created = await createNew(ctx);
     if (created !== RACED) {
       return created;
     }
   }
-  return NextResponse.json(
-    {
-      error: "KEY_CONFLICT",
-      message: "Another workflow in this organization already uses this key.",
-    },
-    { status: 409 }
-  );
+  return workflowKeyConflictResponse();
 }
 
 export async function DELETE(
@@ -522,7 +539,7 @@ export async function DELETE(
     if ("response" in authResult) {
       return authResult.response;
     }
-    const keyResult = await readKey(context);
+    const keyResult = await readKey(context, request);
     if ("response" in keyResult) {
       return keyResult.response;
     }
@@ -533,32 +550,35 @@ export async function DELETE(
     );
     const access = workflow ? await accessFor(workflow, principal) : null;
     if (!(workflow && access)) {
-      return notFound();
+      return notFound(request);
     }
     if (!access.canEdit) {
       return viewerReadOnlyResponse();
     }
-    await softDeleteWorkflow({
+    const deleted = await softDeleteWorkflow({
       workflowId: workflow.id,
       purgeHistory:
         new URL(request.url).searchParams.get("purgeHistory") === "true",
       actor: {
-        userId: principal.auth.userId,
+        userId: principal.userId,
         organizationId: principal.organizationId,
-        authMethod: principal.auth.authMethod,
-        apiKeyId: principal.auth.apiKeyId,
+        authMethod: principal.authMethod,
+        apiKeyId: principal.apiKeyId,
       },
       request,
+      onlyIfKey: {
+        key: keyResult.key,
+        organizationId: principal.organizationId,
+      },
     });
-    return new NextResponse(null, { status: 204 });
+    return deleted
+      ? new NextResponse(null, { status: 204 })
+      : notFound(request);
   } catch (error) {
     logSystemError(ErrorCategory.DATABASE, "Failed to delete workflow", error, {
-      endpoint: "/api/workflows/by-key/[...key]",
+      endpoint: ENDPOINT,
       operation: "delete",
     });
-    return NextResponse.json(
-      { error: "Failed to delete workflow" },
-      { status: 500 }
-    );
+    return internalError(request, "Failed to delete workflow");
   }
 }

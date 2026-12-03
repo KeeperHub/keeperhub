@@ -7,16 +7,6 @@ import { workflowEtagFor } from "@/lib/workflow/representation";
 type WorkflowRow = typeof workflows.$inferSelect;
 type Executor = Pick<typeof db, "select">;
 
-// Thrown inside a transaction to roll it back when If-Match no longer holds.
-export class PreconditionFailedError extends Error {
-  readonly currentEtag: string | null;
-
-  constructor(currentEtag: string | null) {
-    super("If-Match precondition failed");
-    this.currentEtag = currentEtag;
-  }
-}
-
 /** The stored row, locked until the transaction ends. */
 export async function lockWorkflowRow(
   tx: Executor,
@@ -30,12 +20,22 @@ export async function lockWorkflowRow(
   return row ?? null;
 }
 
-/** `*` matches any existing workflow; otherwise one listed ETag must equal the current one. */
+const WEAK_PREFIX = "W/";
+
+// A CDN may weaken an ETag when it compresses the body; the validator is the same.
+function withoutWeakPrefix(value: string): string {
+  return value.startsWith(WEAK_PREFIX)
+    ? value.slice(WEAK_PREFIX.length)
+    : value;
+}
+
+/** `*` matches any existing workflow; otherwise one listed ETag, weak or strong, must equal the current one. */
 export function ifMatchSatisfied(header: string, currentEtag: string): boolean {
+  const current = withoutWeakPrefix(currentEtag);
   return header
     .split(",")
     .map((value) => value.trim())
-    .some((value) => value === "*" || value === currentEtag);
+    .some((value) => value === "*" || withoutWeakPrefix(value) === current);
 }
 
 export function preconditionFailedResponse(

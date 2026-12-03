@@ -7,7 +7,10 @@ import { ApiErrorCodes, apiError } from "@/lib/errors/api-envelope";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { authFailureResponse, getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { MAX_PAGE_SIZE } from "@/lib/pagination";
-import { attachWorkflowMetaToList } from "@/lib/workflow/representation";
+import {
+  attachWorkflowMetaToList,
+  serializeWorkflowRow,
+} from "@/lib/workflow/representation";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
 
 /**
@@ -163,19 +166,16 @@ export async function GET(request: Request): Promise<NextResponse> {
       // page boundary can appear on both pages while another is skipped.
       .orderBy(asc(workflows.createdAt), asc(workflows.id));
 
-    const toBody = (workflow: Awaited<typeof baseQuery>[number]) => ({
-      ...workflow,
-      createdAt: workflow.createdAt.toISOString(),
-      updatedAt: workflow.updatedAt.toISOString(),
-    });
-
     // `meta` is opt-in: it costs a hash per row and a lookup per page.
     const map = (rows: Awaited<typeof baseQuery>) =>
       wantsMeta(searchParams)
         ? attachWorkflowMetaToList(
-            rows.map((workflow) => ({ workflow, body: toBody(workflow) }))
+            rows.map((workflow) => ({
+              workflow,
+              body: serializeWorkflowRow(workflow),
+            }))
           )
-        : rows.map(toBody);
+        : rows.map(serializeWorkflowRow);
 
     // The response stays a bare array in both cases. docs/api/index.md tells
     // client authors to key their unwrapping on the endpoint, so the shape has

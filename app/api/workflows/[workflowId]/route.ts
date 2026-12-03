@@ -11,17 +11,17 @@ import { getWorkflowAccess } from "@/lib/workflow/access";
 import {
   attachWorkflowMeta,
   jsonWithEtag,
+  serializeWorkflowRow,
 } from "@/lib/workflow/representation";
 import {
   isWorkflowRetired,
   orgDeactivatedColumn,
 } from "@/lib/workflow/executable";
-import { updateWorkflow } from "@/lib/workflow/update-workflow";
+import { patchWorkflow } from "@/lib/workflow/update-workflow";
 import { softDeleteWorkflow } from "@/lib/workflow/delete-workflow";
-import {
-  checkIfMatch,
-} from "@/lib/workflow/preconditions";
+import { checkIfMatch } from "@/lib/workflow/preconditions";
 import { viewerReadOnlyResponse } from "@/lib/security/viewer-policy";
+
 async function fetchWorkflowPublicTags(
   workflowId: string
 ): Promise<Array<{ id: string; name: string; slug: string }>> {
@@ -209,10 +209,8 @@ export async function GET(
     const withMeta = await attachWorkflowMeta(workflow, responseData, {
       redactPrivate: !hasFullAccess,
     });
-    // The ETag hashes the stored definition, so only members get it.
-    return hasFullAccess
-      ? jsonWithEtag(withMeta)
-      : NextResponse.json(withMeta);
+    // The ETag hashes the stored definition; a redacted `meta` has none.
+    return jsonWithEtag(withMeta);
   } catch (error) {
     logSystemError(ErrorCategory.DATABASE, "Failed to get workflow", error, {
       endpoint: "/api/workflows/[workflowId]",
@@ -310,33 +308,24 @@ export async function PATCH(
 
     const body = await request.json();
 
-    const result = await updateWorkflow({
+    const result = await patchWorkflow({
       workflowId,
       existing: existingWorkflow,
       auth: authContext,
       request,
       body,
-      strict: false,
+      endpoint: "/api/workflows/[workflowId]",
       ifMatch,
-      lockFirst: false,
     });
     if (result.kind === "response") {
       return result.response;
-    }
-    if (result.kind !== "updated") {
-      return NextResponse.json({ error: "Workflow not found" }, { status: 404 });
     }
     const updatedWorkflow = result.workflow;
 
     return jsonWithEtag(
       await attachWorkflowMeta(
         updatedWorkflow,
-        {
-          ...updatedWorkflow,
-          createdAt: updatedWorkflow.createdAt.toISOString(),
-          updatedAt: updatedWorkflow.updatedAt.toISOString(),
-          isOwner: true,
-        },
+        { ...serializeWorkflowRow(updatedWorkflow), isOwner: true },
         { skipDisabledLookup: body.enabled === true }
       )
     );
