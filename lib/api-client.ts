@@ -1031,18 +1031,24 @@ export const workflowApi = {
     }>(`/api/workflows/executions/${executionId}/status`),
 
   // Export workflow as a versioned JSON document
-  download: (id: string) =>
-    apiCall<WorkflowExportV1>(`/api/workflows/${id}/download`),
+  download: (id: string, options: { keepConnectionIds?: boolean } = {}) =>
+    apiCall<WorkflowExportV1>(
+      `/api/workflows/${id}/download${
+        options.keepConnectionIds ? "?keepConnectionIds=true" : ""
+      }`
+    ),
 
   // Import a workflow from a v1 JSON export
   import: (payload: WorkflowExportV1) =>
-    apiCall<DuplicatedWorkflow & { integrationBindings?: unknown[] }>(
-      "/api/workflows/import",
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
+    apiCall<
+      DuplicatedWorkflow & {
+        integrationBindings?: unknown[];
+        stepsNeedingConnection?: number;
       }
-    ),
+    >("/api/workflows/import", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   // Auto-save with debouncing (kept for backwards compatibility)
   autoSaveCurrent: (() => {

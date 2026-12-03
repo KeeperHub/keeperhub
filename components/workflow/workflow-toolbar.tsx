@@ -1309,7 +1309,7 @@ function useWorkflowActions(state: ReturnType<typeof useWorkflowState>) {
     });
   };
 
-  const handleDownload = async () => {
+  const handleDownload = async (keepConnectionIds = false) => {
     if (!currentWorkflowId) {
       toast.error("Please save the workflow before exporting");
       return;
@@ -1318,7 +1318,9 @@ function useWorkflowActions(state: ReturnType<typeof useWorkflowState>) {
     setIsDownloading(true);
 
     try {
-      const exportPayload = await api.workflow.download(currentWorkflowId);
+      const exportPayload = await api.workflow.download(currentWorkflowId, {
+        keepConnectionIds,
+      });
 
       const blob = new Blob([JSON.stringify(exportPayload, null, 2)], {
         type: "application/json",
@@ -1914,7 +1916,9 @@ function DownloadButton({
       </Button>
       <WorkflowIOOverlay
         isDownloading={state.isDownloading}
-        onExport={actions.handleDownload}
+        onExport={(options) =>
+          actions.handleDownload(options.keepConnectionIds)
+        }
         onOpenChange={setIoOpen}
         open={ioOpen}
       />

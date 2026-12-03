@@ -3,6 +3,7 @@ import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { workflows } from "@/lib/db/schema";
+import { filterUsableIntegrationIds } from "@/lib/integrations/authorization";
 import { isAnonymousUser } from "@/lib/is-anonymous";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
@@ -15,6 +16,9 @@ import { applyWorkflowDefinition } from "@/lib/workflow/apply-definition";
 import { rejectOversizedBody } from "@/lib/workflow/body-limit";
 import { importGates } from "@/lib/workflow/definition-gates";
 import {
+  CONNECTION_IDS_KEPT,
+  collectConnectionIds,
+  keepUsableConnectionsInImportNodes,
   stripIntegrationsFromImportNodes,
   WORKFLOW_EXPORT_VERSION,
   workflowExportV1Schema,
@@ -115,7 +119,23 @@ export async function POST(request: Request): Promise<NextResponse> {
 
     const exportPayload = parsed.data;
 
-    const importNodes = stripIntegrationsFromImportNodes(exportPayload.nodes);
+    // A file that kept its connection ids keeps only this organization's.
+    let importNodes: Record<string, unknown>[];
+    let stepsNeedingConnection: number | undefined;
+    if (exportPayload.connectionIds === CONNECTION_IDS_KEPT) {
+      const usableIds = await filterUsableIntegrationIds(
+        collectConnectionIds(exportPayload.nodes),
+        { organizationId }
+      );
+      const kept = keepUsableConnectionsInImportNodes(
+        exportPayload.nodes,
+        usableIds
+      );
+      importNodes = kept.nodes;
+      stepsNeedingConnection = kept.stepsNeedingConnection;
+    } else {
+      importNodes = stripIntegrationsFromImportNodes(exportPayload.nodes);
+    }
     const sanitizedResult = guardTooDeep(() =>
       sanitizeWorkflowData(
         importNodes,
@@ -194,6 +214,9 @@ export async function POST(request: Request): Promise<NextResponse> {
           ...serializeWorkflowRow(newWorkflow),
           integrationBindings: exportPayload.integrationBindings,
           stepsNeedingSender,
+          ...(stepsNeedingConnection === undefined
+            ? {}
+            : { stepsNeedingConnection }),
         },
         { skipDisabledLookup: true }
       )
