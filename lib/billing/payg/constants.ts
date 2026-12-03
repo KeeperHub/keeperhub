@@ -13,6 +13,10 @@ export const PAYG_DEFAULT_PERIOD_CAP_USDC = "50";
 export const PAYG_PAYMENT_STATUS = {
   settled: "settled",
   pending: "pending",
+  // Settled, then owed back: the run became free. Caps and usage drop it; it pays the org's next charge.
+  refundDue: "refund_due",
+  // An owed charge that paid a later charge of the same org (that row's credited_from_id names it).
+  credited: "credited",
 } as const;
 export type PaygPaymentStatus =
   (typeof PAYG_PAYMENT_STATUS)[keyof typeof PAYG_PAYMENT_STATUS];

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isBillingEnabled } from "@/lib/billing/feature-flag";
+import { PAYG_PAYMENT_STATUS } from "@/lib/billing/payg/constants";
 import { listPaygPaymentsPage } from "@/lib/billing/payg/payments";
 import { usdcRawToDecimal } from "@/lib/billing/payg/usdc";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
@@ -10,6 +11,29 @@ import {
 import { buildPage, parsePageRequest } from "@/lib/pagination";
 import { buildChainTransactionUrl } from "@/lib/web3/chain-adapter/explorer";
 
+/**
+ * paid: transferred. paid_by_credit: an owed charge paid it, no transfer. credit_due: the run became free,
+ * so the charge is owed back and pays the next one. credit_used: owed back, and it paid a later charge.
+ */
+export type PaygChargeState =
+  | "paid"
+  | "paid_by_credit"
+  | "credit_due"
+  | "credit_used";
+
+function chargeState(row: {
+  status: string;
+  creditedFromId: string | null;
+}): PaygChargeState {
+  if (row.status === PAYG_PAYMENT_STATUS.refundDue) {
+    return "credit_due";
+  }
+  if (row.status === PAYG_PAYMENT_STATUS.credited) {
+    return "credit_used";
+  }
+  return row.creditedFromId ? "paid_by_credit" : "paid";
+}
+
 export type PaygChargeItem = {
   executionId: string;
   workflowId: string | null;
@@ -19,6 +43,9 @@ export type PaygChargeItem = {
   txUrl: string | null;
   chainId: number;
   createdAt: string;
+  state: PaygChargeState;
+  // Paid by an owed charge, not a transfer; kept when this charge is later owed back itself.
+  paidByCredit: boolean;
 };
 
 /**
@@ -63,6 +90,8 @@ export async function GET(request: Request): Promise<NextResponse> {
           txUrl: rawUrl.length > 0 ? rawUrl : null,
           chainId: row.chainId,
           createdAt: row.createdAt.toISOString(),
+          state: chargeState(row),
+          paidByCredit: row.creditedFromId !== null,
         };
       })
     );

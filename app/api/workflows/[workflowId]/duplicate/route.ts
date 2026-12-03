@@ -18,7 +18,12 @@ import { recordWorkflowSnapshot } from "@/lib/workflow/history";
 import { listStepsNeedingSender } from "@/lib/workflow/copy-safe-connections";
 import { releaseUnownedSafes } from "@/lib/workflow/release-unowned-safes";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
-import { clearStrayToggles } from "@/lib/workflow/validation/action-config";
+import {
+  clearStrayToggles,
+  formatActionConfigValidationResponse,
+  type WorkflowNodeForValidation,
+} from "@/lib/workflow/validation/action-config";
+import { validateSendModeForSave } from "@/lib/workflow/validation/send-mode";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
 import {
   isWorkflowRetired,
@@ -225,6 +230,28 @@ export async function POST(
     );
     if (featureGuard.blocked) {
       return featureGuard.response;
+    }
+
+    // A copied bundle step is checked for the copy's organization, so a copy
+    // it cannot run is refused whole; other steps pass as saved.
+    const sendModes = await validateSendModeForSave(
+      newNodes as WorkflowNodeForValidation[],
+      {
+        savedNodes: newNodes as WorkflowNodeForValidation[],
+        recheckBundles: true,
+        copy: true,
+        organizationId,
+        edges: newEdges,
+      }
+    );
+    if (!sendModes.valid) {
+      return NextResponse.json(
+        formatActionConfigValidationResponse(sendModes, {
+          lead: "This workflow cannot be copied into your organization.",
+          end: "Nothing was copied.",
+        }),
+        { status: 422 }
+      );
     }
 
     // Count workflows in the owning org to generate a unique name.
