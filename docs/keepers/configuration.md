@@ -136,8 +136,10 @@ KeeperHub automatically fetches the contract ABI from block explorers. For proxy
 | Field | Description |
 |-------|-------------|
 | Connection * | Slack bot token connection |
-| Channel | Target channel |
+| Channel * | Target channel, by name (`#general`) or ID |
 | Message * | Message content to send |
+| Thread TS | Timestamp (`ts`) of the message to reply to. Leave empty to post to the channel |
+| Also send to channel | When replying in a thread, also show the reply in the channel. Off by default |
 
 ### Send Telegram Message
 
