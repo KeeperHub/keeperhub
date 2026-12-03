@@ -18,6 +18,14 @@ import { useLeaveOrg } from "../hooks/use-leave-org";
 import { settingsAnchor } from "../nav";
 import { SettingsCard } from "../section";
 
+/** Why the Owner cannot leave, and what to do instead. */
+export const OWNER_CANNOT_LEAVE =
+  "You are the Owner, so you cannot leave. Transfer ownership to an Admin first (they accept by email), then leave as an Admin. If no one else is an Admin, make a member an Admin first.";
+
+/** Ownership moves from the Members card on the Users page. */
+export const transferOwnershipHref = (organizationId: string): string =>
+  `/settings/${organizationId}/users?highlight=${settingsAnchor("Members")}`;
+
 export function LeaveOrgCard({
   organizationId,
   organizationName,
@@ -49,7 +57,7 @@ export function LeaveOrgCard({
     <SettingsCard
       description={
         isOwner
-          ? "Deleting removes the organization and everything in it for everyone."
+          ? "The Owner cannot leave. Deleting removes the organization and everything in it for everyone."
           : "Leaving hands your access back."
       }
       title={isOwner ? "Leave or delete" : "Leave"}
@@ -60,7 +68,7 @@ export function LeaveOrgCard({
             <span className="font-medium text-sm">Leave this organization</span>
             <span className="text-muted-foreground text-xs">
               {isOwner
-                ? "You are the Owner, so you cannot leave. Transfer ownership to an Admin first (they accept by email), then leave as an Admin. Or delete the organization below."
+                ? `${OWNER_CANNOT_LEAVE} Or delete the organization below.`
                 : "You lose access to its workflows and wallet."}
             </span>
           </div>
@@ -145,7 +153,6 @@ export function LeaveOrgCard({
   );
 }
 
-/** Ownership moves from the Members card on the Users page. */
 function TransferLink({
   organizationId,
 }: {
@@ -169,7 +176,7 @@ function TransferLink({
     <Button asChild className="shrink-0" variant="outline">
       <Link
         data-testid="leave-org-transfer-link"
-        href={`/settings/${organizationId}/users?highlight=${settingsAnchor("Members")}`}
+        href={transferOwnershipHref(organizationId)}
       >
         {content}
       </Link>

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
-import { emailFailed, refusal } from "@/lib/org/transfer-errors";
+import { emailFailed, refusal, unauthorized } from "@/lib/org/transfer-errors";
 import { sendRequestNotice } from "@/lib/org/transfer-notices";
 import { renewToken } from "@/lib/org/transfer-request";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
@@ -11,7 +11,7 @@ import { getOrgRole } from "@/lib/security/org-role";
  * POST /api/organizations/:organizationId/transfer-ownership/resend
  *
  * The owner emails the asked admin a new link; the old link stops working and
- * the expiry stays. At most one email a minute.
+ * the expiry stays. At most one email a minute; a failed email keeps the old link.
  */
 export async function POST(
   request: Request,
@@ -21,7 +21,7 @@ export async function POST(
     const { organizationId } = await context.params;
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session?.user?.id) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return unauthorized();
     }
     if ((await getOrgRole(session.user.id, organizationId)) !== "owner") {
       return refusal("NOT_OWNER");
@@ -51,7 +51,10 @@ export async function POST(
       expiresAt: pending.expiresAt,
     });
     if (!sent) {
-      return emailFailed();
+      await renewed.undo();
+      return emailFailed(
+        "We could not send the email, so the link sent before still works. Try again in a minute."
+      );
     }
     await recordAuditEvent({
       actor: {

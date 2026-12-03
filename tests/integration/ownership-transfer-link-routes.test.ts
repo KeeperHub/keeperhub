@@ -89,6 +89,7 @@ const FOUND = {
   expiresAt: EXPIRES,
 };
 const OPEN = {
+  id: "req_1",
   toMemberId: "m_admin",
   toUserId: ADMIN_ID,
   toName: "Sam Lee",
@@ -199,8 +200,8 @@ describe.each(ROUTES)("%s link check", (_name, call) => {
     expectNothingDone();
   });
 
-  it("answers 404 request_closed when the open request asks someone else", async () => {
-    openRequest.mockResolvedValue({ ...OPEN, toMemberId: "m_other" });
+  it("answers 404 request_closed when a newer request replaced it, even to the same admin", async () => {
+    openRequest.mockResolvedValue({ ...OPEN, id: "req_2" });
 
     const response = await call();
 
@@ -222,6 +223,23 @@ describe.each(ROUTES)("%s link check", (_name, call) => {
       signedInAs: "other@example.com",
     });
     expectNothingDone();
+  });
+
+  it("names a wallet login by its address, not its synthetic email", async () => {
+    getSession.mockResolvedValue({
+      user: {
+        id: "u_other",
+        email:
+          "0x52908400098527886e0f7030069857d2e4169ee7@wallet.keeperhub.com",
+      },
+    });
+
+    const response = await call();
+
+    expect(response.status).toBe(403);
+    const { signedInAs } = await response.json();
+    expect(signedInAs).not.toContain("@");
+    expect(signedInAs).toMatch(/^0x5290/i);
   });
 });
 
@@ -319,6 +337,7 @@ describe("POST /api/ownership-transfers/:token/accept", () => {
     });
     expect(acceptRequest).toHaveBeenCalledWith(TX, {
       requestId: "req_1",
+      token: TOKEN,
       userId: ADMIN_ID,
     });
     const [events, executor] = recordAuditEvents.mock.calls[0];

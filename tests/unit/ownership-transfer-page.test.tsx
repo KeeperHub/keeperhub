@@ -268,10 +268,16 @@ describe("ownership transfer page views", () => {
     const bullets = [...container.querySelectorAll("li")].map(
       (li) => li.textContent
     );
-    expect(bullets).toHaveLength(3);
+    expect(bullets).toHaveLength(4);
     expect(bullets[0]).toContain("You become the Owner");
-    expect(bullets[2]).toBe(
-      "An organization has one Owner. Only you can hand it on again."
+    expect(bullets[1]).toBe(
+      "Alex Rivera becomes an Admin. Admins can still run workflows and API keys that send from the wallet, within spending limits. Change their role under Settings > Organization > Users if that should stop."
+    );
+    expect(bullets[3]).toBe(
+      "After you accept, only you can make someone else the Owner."
+    );
+    expect(text()).toContain(
+      "If the wallet's private key was exported before, whoever has that copy can still use it."
     );
     expect(text()).toContain("This request expires on 10 Dec 2026.");
     expect(buttonNamed("Decline").disabled).toBe(false);
@@ -378,6 +384,34 @@ describe("ownership transfer page views", () => {
     ).not.toBeNull();
     expect(text()).toContain("Alex Rivera (alex@example.com) asked you");
     expect(text()).toContain("Signed in as sam@example.com");
+  });
+
+  it("moves focus into the Decline confirm and back to Decline", async () => {
+    await openRequest();
+    buttonNamed("Decline").focus();
+
+    await click("Decline");
+    expect(document.activeElement).toBe(buttonNamed("Keep the request"));
+    expect(
+      buttonNamed("Keep the request").getAttribute("aria-describedby")
+    ).toBe("decline-confirm");
+
+    await click("Keep the request");
+    expect(document.activeElement).toBe(buttonNamed("Decline"));
+  });
+
+  it("shows the requester's email only when it is not already their name", async () => {
+    getOwnershipLink.mockResolvedValue(
+      answer(200, {
+        ...REQUEST,
+        fromName: "alex@example.com",
+        fromEmail: "alex@example.com",
+      })
+    );
+    await render();
+
+    expect(text()).toContain("alex@example.com asked you");
+    expect(text()).not.toContain("(alex@example.com)");
   });
 
   it("moves focus to the title when the view changes", async () => {
@@ -531,32 +565,23 @@ describe("ownership transfer page accept", () => {
   });
 
   it.each([
-    [
-      "request_closed",
-      404,
-      "This request is no longer open. Ask the Owner to send a new one.",
-    ],
-    [
-      "not_recipient",
-      403,
-      "This request was sent to another account. Sign in as that account.",
-    ],
-  ])("stops for good when accept answers %s", async (code, status, message) => {
+    ["request_closed", 404, "This link no longer works"],
+    ["not_recipient", 403, "This request is for another account"],
+  ])("shows why when accept answers %s", async (code, status, title) => {
     await openRequest();
     acceptOwnershipLink.mockResolvedValueOnce(
       answer(401, { code: "factors_required" })
     );
     await click("Accept");
     acceptOwnershipLink.mockResolvedValueOnce(
-      answer(status, { code, error: message })
+      answer(status, { code, error: "Refused." })
     );
+    getOwnershipLink.mockResolvedValue(answer(status, { code }));
 
     await click("Accept and become Owner");
 
-    expect(alertText()).toBe(message);
-    expect(container.querySelector('[data-testid="codes"]')).toBeNull();
-    expect(buttonNamed("Accept").disabled).toBe(true);
-    expect(buttonNamed("Decline").disabled).toBe(true);
+    expect(heading()).toBe(title);
+    expect(hasButton("Accept")).toBe(false);
     expect(refetchOrganizations).not.toHaveBeenCalled();
   });
 
@@ -571,33 +596,22 @@ describe("ownership transfer page accept", () => {
     expect(heading()).toBe("Become the Owner of Acme Ops?");
   });
 
-  it("after a lost answer, a closed request points to the settings", async () => {
+  it("after a lost answer, a closed request says it may have gone through", async () => {
     await openRequest();
     acceptOwnershipLink.mockRejectedValueOnce(new TypeError("offline"));
     await click("Accept");
     acceptOwnershipLink.mockResolvedValueOnce(
       answer(404, { code: "request_closed", error: "Closed." })
     );
+    getOwnershipLink.mockResolvedValue(answer(404, { code: "request_closed" }));
 
     await click("Accept");
 
-    expect(text()).toContain("Your earlier try may have gone through.");
-    expect(
-      container.querySelector('a[href="/settings/org_1/organization"]')
-        ?.textContent
-    ).toBe("the organization's settings");
-  });
-
-  it("does not hint at an earlier try when the first answer is closed", async () => {
-    await openRequest();
-    acceptOwnershipLink.mockResolvedValueOnce(
-      answer(404, { code: "request_closed", error: "Closed." })
+    expect(heading()).toBe("This link no longer works");
+    expect(text()).toContain("You may have accepted it already");
+    expect(text()).toContain(
+      "Check your role under Settings > Organization > Users"
     );
-
-    await click("Accept");
-
-    expect(alertText()).toBe("Closed.");
-    expect(text()).not.toContain("earlier try");
   });
 
   it("shows the unsure message after a server error", async () => {

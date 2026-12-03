@@ -101,19 +101,27 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
     await queryClient`UPDATE member SET role = ${role} WHERE id = ${memberId(userId)}`;
   }
 
-  function ask(toUser: string = ADMIN): ReturnType<typeof saveRequest> {
-    return saveRequest({
+  // The link of the last request sent; accept uses it unless told otherwise.
+  let lastToken = "";
+
+  async function ask(toUser: string = ADMIN): ReturnType<typeof saveRequest> {
+    const saved = await saveRequest({
       organizationId: ORG,
       fromUserId: OWNER,
       toMemberId: memberId(toUser),
     });
+    lastToken = saved.token;
+    return saved;
   }
 
   function accept(
     requestId: string,
-    userId: string
+    userId: string,
+    token: string = lastToken
   ): ReturnType<typeof acceptRequest> {
-    return db.transaction((tx) => acceptRequest(tx, { requestId, userId }));
+    return db.transaction((tx) =>
+      acceptRequest(tx, { requestId, token, userId })
+    );
   }
 
   async function requestId(): Promise<string> {
@@ -359,6 +367,7 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
       // It names the request it renewed, so the email goes to its admin.
       expect(renewed).toEqual({
         token: expect.any(String),
+        undo: expect.any(Function),
         request: expect.objectContaining({
           toMemberId: memberId(ADMIN),
           toUserId: ADMIN,
@@ -375,6 +384,38 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
       expect(Date.now() - (row?.sentAt.getTime() ?? 0)).toBeLessThan(5000);
       // The renewal restarts the gap.
       expect(await renewToken(ORG)).toBe("too_soon");
+    });
+
+    it("undo puts the earlier link back and lifts the gap", async () => {
+      const first = await ask();
+      await setTimes({ sentAt: new Date(Date.now() - RESEND_GAP_MS - 1000) });
+      const renewed = await renewToken(ORG);
+      if (!renewed || renewed === "too_soon") {
+        throw new Error("not renewed");
+      }
+
+      await renewed.undo();
+
+      expect((await requestByToken(first.token))?.toUserId).toBe(ADMIN);
+      expect(await requestByToken(renewed.token)).toBeNull();
+      // The email that failed does not count against the gap.
+      expect(await renewToken(ORG)).toEqual(
+        expect.objectContaining({ token: expect.any(String) })
+      );
+    });
+
+    it("undo leaves a request sent meanwhile alone", async () => {
+      await ask();
+      await setTimes({ sentAt: new Date(Date.now() - RESEND_GAP_MS - 1000) });
+      const renewed = await renewToken(ORG);
+      if (!renewed || renewed === "too_soon") {
+        throw new Error("not renewed");
+      }
+      const newer = await ask(ADMIN_2);
+
+      await renewed.undo();
+
+      expect((await stored())?.tokenHash).toBe(sha256(newer.token));
     });
 
     it("is null when there is no request", async () => {
@@ -431,6 +472,25 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
         [ADMIN_2]: "admin",
       });
       expect(await storedRows()).toHaveLength(0);
+    });
+
+    it("refuses a link a Resend retired, then takes the new one", async () => {
+      const first = await ask();
+      const id = await requestId();
+      await setTimes({ sentAt: new Date(Date.now() - RESEND_GAP_MS - 1000) });
+      const renewed = await renewToken(ORG);
+      if (!renewed || renewed === "too_soon") {
+        throw new Error("not renewed");
+      }
+      const before = await rolesOf();
+
+      expect(await accept(id, ADMIN, first.token)).toEqual({
+        success: false,
+        error: "REQUEST_GONE",
+      });
+      expect(await rolesOf()).toEqual(before);
+      expect(await storedRows()).toHaveLength(1);
+      expect((await accept(id, ADMIN, renewed.token)).success).toBe(true);
     });
 
     it("is REQUEST_GONE when the request does not exist", async () => {

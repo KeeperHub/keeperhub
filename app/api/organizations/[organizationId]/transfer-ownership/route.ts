@@ -5,12 +5,8 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import { personLabel } from "@/lib/org/person-label";
-import {
-  asString,
-  emailFailed,
-  readFields,
-  refusal,
-} from "@/lib/org/transfer-errors";
+import { asString, readFields } from "@/lib/org/transfer-body";
+import { emailFailed, refusal, unauthorized } from "@/lib/org/transfer-errors";
 import { memberAddress, sendRequestNotice } from "@/lib/org/transfer-notices";
 import { precheckTransfer } from "@/lib/org/transfer-ownership";
 import {
@@ -23,9 +19,6 @@ import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { getOrgRole } from "@/lib/security/org-role";
 
 type Context = { params: Promise<{ organizationId: string }> };
-
-const UNAUTHORIZED = (): NextResponse =>
-  NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
 /**
  * POST /api/organizations/:organizationId/transfer-ownership
@@ -43,7 +36,7 @@ export async function POST(
     const { organizationId } = await context.params;
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session?.user?.id) {
-      return UNAUTHORIZED();
+      return unauthorized();
     }
 
     const { fields, factors } = await readFields(request);
@@ -91,12 +84,12 @@ export async function POST(
       toMemberId: newOwnerMemberId,
     });
     const { token, expiresAt } = saved;
-    // Checked again with the request saved: a change meanwhile drops it. Also
-    // refused when another request replaced this one.
+    // Checked again with the request saved: a change meanwhile drops it, and
+    // another tab may have replaced or cancelled it.
     const pending = await openRequest(organizationId);
     if (pending?.id !== saved.id) {
       return refusal(
-        (await precheckTransfer(db, params)) ?? "TARGET_NOT_ADMIN"
+        (await precheckTransfer(db, params)) ?? "REQUEST_REPLACED"
       );
     }
     const sent = await sendRequestNotice({
@@ -108,7 +101,9 @@ export async function POST(
     });
     if (!sent) {
       await closeRequest(saved.id);
-      return emailFailed();
+      return emailFailed(
+        "We could not send the email, so no request is open now. Try again in a minute."
+      );
     }
     await recordAuditEvent({
       actor: { userId, organizationId, authMethod: "session" },
@@ -146,7 +141,7 @@ export async function POST(
 /**
  * GET /api/organizations/:organizationId/transfer-ownership
  *
- * The open request, for the owner and admins: who was asked and until when.
+ * The open request, for the owner: who was asked and until when.
  */
 export async function GET(
   request: Request,
@@ -156,14 +151,10 @@ export async function GET(
     const { organizationId } = await context.params;
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session?.user?.id) {
-      return UNAUTHORIZED();
+      return unauthorized();
     }
-    const role = await getOrgRole(session.user.id, organizationId);
-    if (role !== "owner" && role !== "admin") {
-      return NextResponse.json(
-        { error: "Only the owner and admins can see this.", code: "forbidden" },
-        { status: 403 }
-      );
+    if ((await getOrgRole(session.user.id, organizationId)) !== "owner") {
+      return refusal("NOT_OWNER");
     }
     const pending = await openRequest(organizationId);
     return NextResponse.json({
@@ -203,7 +194,7 @@ export async function DELETE(
     const { organizationId } = await context.params;
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session?.user?.id) {
-      return UNAUTHORIZED();
+      return unauthorized();
     }
     if ((await getOrgRole(session.user.id, organizationId)) !== "owner") {
       return refusal("NOT_OWNER");

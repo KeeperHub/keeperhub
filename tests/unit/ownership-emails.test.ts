@@ -67,7 +67,9 @@ describe("ownership emails", () => {
     expect(sent.text).toContain(
       "Alex Rivera asked you to become the Owner of Acme Ops on KeeperHub. Nothing changes until you accept."
     );
-    expect(sent.text).toContain("with your two-factor codes");
+    expect(sent.text).toContain(
+      "with an emailed code and your authenticator code. If you have not set up two-factor authentication, do it under Account security first."
+    );
     // UTC day, so every reader sees the same date.
     expect(sent.text).toContain("The request expires on 10 Dec 2026.");
     expect(sent.text).toContain(`Review the request: ${acceptUrl}`);
@@ -85,7 +87,10 @@ describe("ownership emails", () => {
       walletAccount: true,
     });
     const { text } = lastSent();
-    expect(text).toContain("confirm it is you with your wallet");
+    expect(text).toContain(
+      "confirm it is you with an emailed code and your wallet."
+    );
+    expect(text).not.toContain("authenticator");
     expect(text).not.toContain("two-factor");
   });
 

@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Children, useCallback, useEffect, useRef, useState } from "react";
 import { useAuthPrompt } from "@/components/auth/provider";
+import { StepUpPhases, useStepUpFlow } from "@/components/auth/step-up-flow";
 import { KeeperHubLogo } from "@/components/icons/keeperhub-logo";
-import { StepUpPhases, useStepUpFlow } from "@/components/org/step-up-flow";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { Spinner } from "@/components/ui/spinner";
@@ -90,8 +90,9 @@ export default function OwnershipTransferPage(): React.ReactElement {
   const [declining, setDeclining] = useState(false);
   const [confirmDecline, setConfirmDecline] = useState(false);
   const [declineError, setDeclineError] = useState<string>();
-  // An earlier accept whose answer was lost may have gone through.
-  const [maybeDone, setMaybeDone] = useState(false);
+  const keepRef = useRef<HTMLButtonElement>(null);
+  const declineRef = useRef<HTMLButtonElement>(null);
+  const askedDecline = useRef(false);
   const userId = session?.user?.id;
   const user = session?.user as
     | { email?: string | null; twoFactorEnabled?: boolean | null }
@@ -121,6 +122,16 @@ export default function OwnershipTransferPage(): React.ReactElement {
     }
   }, [userId, load]);
 
+  // Focus follows the Decline confirm as it opens and closes.
+  useEffect(() => {
+    if (confirmDecline) {
+      askedDecline.current = true;
+      keepRef.current?.focus();
+    } else if (askedDecline.current) {
+      declineRef.current?.focus();
+    }
+  }, [confirmDecline]);
+
   const request = view.kind === "open" ? view.request : null;
   const flow = useStepUpFlow({
     send: (factors) => acceptOwnershipLink(token, factors),
@@ -133,9 +144,10 @@ export default function OwnershipTransferPage(): React.ReactElement {
         setView({ kind: "done", request });
       }
     },
+    // A refusal that ends the request shows why, e.g. the closed view.
     onUnsure: async (why) => {
-      if (why === "lost") {
-        setMaybeDone(true);
+      if (why === "final") {
+        await load();
       }
     },
     onGuard: () => undefined,
@@ -222,8 +234,8 @@ export default function OwnershipTransferPage(): React.ReactElement {
         <Lead>
           You may have accepted it already, the Owner may have sent you a newer
           link or cancelled the request, it may have expired, or someone&apos;s
-          role changed. Check your role under Settings, Users, or ask the Owner
-          to send a new request.
+          role changed. Check your role under Settings &gt; Organization &gt;
+          Users, or ask the Owner to send a new request.
         </Lead>
         <Button asChild className="w-full sm:w-auto" variant="outline">
           <Link href="/">Go to KeeperHub</Link>
@@ -266,9 +278,7 @@ export default function OwnershipTransferPage(): React.ReactElement {
     return (
       <Shell>
         <Title>You are now the Owner of {view.request.organizationName}</Title>
-        <Lead>
-          {view.request.fromName} is now an Admin. We emailed you both.
-        </Lead>
+        <Lead>{view.request.fromName} is now an Admin.</Lead>
         <Button asChild className="w-full sm:w-auto">
           <Link
             href={`/settings/${encodeURIComponent(view.request.organizationId)}/organization`}
@@ -283,7 +293,7 @@ export default function OwnershipTransferPage(): React.ReactElement {
   if (view.kind !== "open") {
     return <Shell>{null}</Shell>;
   }
-  const { organizationName, fromName, expiresAt } = view.request;
+  const { organizationName, fromName, fromEmail, expiresAt } = view.request;
   const busy = flow.busy || declining;
 
   return (
@@ -291,7 +301,7 @@ export default function OwnershipTransferPage(): React.ReactElement {
       <Title>Become the Owner of {organizationName}?</Title>
       <Lead>
         {fromName}
-        {view.request.fromEmail ? ` (${view.request.fromEmail})` : ""} asked you
+        {fromEmail && fromEmail !== fromName ? ` (${fromEmail})` : ""} asked you
         to take over {organizationName}. When you accept, {fromName} becomes an
         Admin.
       </Lead>
@@ -304,18 +314,6 @@ export default function OwnershipTransferPage(): React.ReactElement {
       {(flow.error || declineError) && (
         <Notice role="alert" tone="danger">
           {flow.error?.message ?? declineError}
-        </Notice>
-      )}
-      {maybeDone && flow.error?.final && (
-        <Notice tone="info">
-          Your earlier try may have gone through. Check your role in{" "}
-          <Link
-            className="underline underline-offset-2"
-            href={`/settings/${encodeURIComponent(view.request.organizationId)}/organization`}
-          >
-            the organization&apos;s settings
-          </Link>
-          .
         </Notice>
       )}
 
@@ -343,18 +341,24 @@ export default function OwnershipTransferPage(): React.ReactElement {
               delete the organization.
             </li>
             <li>
-              Failure alerts come to you unless people are picked under Who gets
-              alerts. Billing receipts keep going to the billing email already
-              on file.
+              {fromName} becomes an Admin. Admins can still run workflows and
+              API keys that send from the wallet, within spending limits. Change
+              their role under Settings &gt; Organization &gt; Users if that
+              should stop.
             </li>
             <li>
-              An organization has one Owner. Only you can hand it on again.
+              Failure alerts come to you unless people are picked under Settings
+              &gt; Organization &gt; Alerts &gt; Who gets alerts. Billing
+              receipts keep going to the billing email already on file.
             </li>
+            <li>After you accept, only you can make someone else the Owner.</li>
           </ul>
           <Notice tone="info">
             The organization wallet stays linked to the email it was created
-            with, and a key exported before keeps working. You can check the
-            wallet under Wallets after you accept.
+            with (the Recovery email under Wallets). KeeperHub does not use that
+            email to sign in or to approve key exports. If the wallet&apos;s
+            private key was exported before, whoever has that copy can still use
+            it.
           </Notice>
           {needsTwoFactor && (
             <Notice tone="warning">
@@ -375,14 +379,16 @@ export default function OwnershipTransferPage(): React.ReactElement {
           </p>
           {confirmDecline ? (
             <div className="space-y-3 rounded-md border p-3">
-              <p className="text-sm">
+              <p className="text-sm" id="decline-confirm">
                 Decline this request? We tell {fromName}; they would have to
                 send a new one.
               </p>
               <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                 <Button
+                  aria-describedby="decline-confirm"
                   disabled={busy}
                   onClick={() => setConfirmDecline(false)}
+                  ref={keepRef}
                   variant="outline"
                 >
                   Keep the request
@@ -403,6 +409,7 @@ export default function OwnershipTransferPage(): React.ReactElement {
               <Button
                 disabled={busy || flow.error?.final === true}
                 onClick={() => setConfirmDecline(true)}
+                ref={declineRef}
                 variant="outline"
               >
                 Decline

@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
-import { readFields } from "@/lib/org/transfer-errors";
+import { readFields } from "@/lib/org/transfer-body";
 import { closed, openLink } from "@/lib/org/transfer-link";
 import { sendTransferredNotices } from "@/lib/org/transfer-notices";
 import { acceptRequest } from "@/lib/org/transfer-request";
@@ -54,6 +54,7 @@ export async function POST(
     const result = await db.transaction(async (tx) => {
       const outcome = await acceptRequest(tx, {
         requestId: found.id,
+        token,
         userId,
       });
       if (outcome.success) {

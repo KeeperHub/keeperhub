@@ -42,7 +42,7 @@ function reasonOf(failure: unknown): string | undefined {
   return typeof message === "string" && message !== "" ? message : undefined;
 }
 
-export type StepUpFlowOptions = {
+type StepUpFlowOptions = {
   /** Posts the action with whatever factors are ready. */
   send: (factors: StepUpExtra) => Promise<Response>;
   isWallet: boolean;
@@ -60,7 +60,7 @@ export type StepUpFlowOptions = {
   onGuard: () => void;
 };
 
-export type StepUpFlow = {
+type StepUpFlow = {
   phase: Phase;
   busy: boolean;
   error: { message: string; final: boolean } | undefined;

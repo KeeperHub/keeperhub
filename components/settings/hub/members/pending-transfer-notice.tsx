@@ -1,11 +1,12 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { PendingOwnershipTransfer } from "@/lib/api-client";
 import { requestDay } from "@/lib/org/request-day";
 
-/** The owner's open request, with a new email or a cancel. */
+/** The owner's open request, with a new email or a cancel (asked first). */
 export function PendingTransferNotice({
   pending,
   working,
@@ -17,34 +18,92 @@ export function PendingTransferNotice({
   onResend: () => void;
   onCancel: () => void;
 }): React.ReactElement {
+  const [confirming, setConfirming] = useState(false);
+  const keepRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const asked = useRef(false);
+
+  // Focus follows the confirm as it opens and closes.
+  useEffect(() => {
+    if (confirming) {
+      asked.current = true;
+      keepRef.current?.focus();
+    } else if (asked.current) {
+      cancelRef.current?.focus();
+    }
+  }, [confirming]);
+
+  // The notice's muted text would make the buttons look disabled.
+  const button = "text-foreground";
   return (
     <Notice role="status" tone="info">
       <div className="flex flex-col gap-3 @xl/settings:flex-row @xl/settings:items-center @xl/settings:justify-between">
-        <span className="[overflow-wrap:anywhere]">
-          Waiting for <strong className="font-semibold">{pending.name}</strong>{" "}
-          to accept ownership. Nothing changes until they do. The request
-          expires on {requestDay(pending.expiresAt)}.
-        </span>
-        {/* The notice's muted text would make the buttons look disabled. */}
+        {confirming ? (
+          <span
+            className="[overflow-wrap:anywhere]"
+            id="cancel-request-confirm"
+          >
+            Cancel the request? The link we sent{" "}
+            <strong className="font-semibold">{pending.name}</strong> stops
+            working, and a new request asks for your codes again.
+          </span>
+        ) : (
+          <span className="[overflow-wrap:anywhere]">
+            Waiting for{" "}
+            <strong className="font-semibold">{pending.name}</strong> to accept
+            ownership. Nothing changes until they do. The request expires on{" "}
+            {requestDay(pending.expiresAt)}; resending keeps that date.
+          </span>
+        )}
         <span className="flex shrink-0 flex-wrap gap-2">
-          <Button
-            className="text-foreground"
-            disabled={working}
-            onClick={onResend}
-            size="sm"
-            variant="outline"
-          >
-            Resend email
-          </Button>
-          <Button
-            className="text-foreground"
-            disabled={working}
-            onClick={onCancel}
-            size="sm"
-            variant="outline"
-          >
-            Cancel transfer
-          </Button>
+          {confirming ? (
+            <>
+              <Button
+                aria-describedby="cancel-request-confirm"
+                className={button}
+                disabled={working}
+                onClick={() => setConfirming(false)}
+                ref={keepRef}
+                size="sm"
+                variant="outline"
+              >
+                Keep request
+              </Button>
+              <Button
+                disabled={working}
+                onClick={() => {
+                  setConfirming(false);
+                  onCancel();
+                }}
+                size="sm"
+                variant="destructive"
+              >
+                Cancel request
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                className={button}
+                disabled={working}
+                onClick={onResend}
+                size="sm"
+                variant="outline"
+              >
+                Resend email
+              </Button>
+              <Button
+                className={button}
+                disabled={working}
+                onClick={() => setConfirming(true)}
+                ref={cancelRef}
+                size="sm"
+                variant="outline"
+              >
+                Cancel request
+              </Button>
+            </>
+          )}
         </span>
       </div>
     </Notice>

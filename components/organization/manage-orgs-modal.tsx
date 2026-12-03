@@ -29,6 +29,10 @@ import { SpendCapSection } from "@/components/organization/spend-cap-section";
 import { switchAwayFrom } from "@/components/organization/switch-away";
 import { useDigestSettingsOpener } from "@/components/organization/use-digest-deep-link";
 import {
+  OWNER_CANNOT_LEAVE,
+  transferOwnershipHref,
+} from "@/components/settings/hub/organization/leave-org-card";
+import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -1645,14 +1649,12 @@ export function ManageOrgsModal({
                       {isOwner ? (
                         <>
                           <p className="text-muted-foreground text-xs">
-                            You are the Owner, so you cannot leave. Transfer
-                            ownership to an Admin first (they accept by email),
-                            then leave as an Admin. Or delete the organization.
+                            {OWNER_CANNOT_LEAVE} Or delete the organization.
                           </p>
                           <Button asChild className="w-full" variant="outline">
                             <Link
                               data-testid="manage-org-transfer-link"
-                              href={`/settings/${managedOrg.id}/users?highlight=members`}
+                              href={transferOwnershipHref(managedOrg.id)}
                               onClick={() => handleDialogOpenChange(false)}
                             >
                               <ArrowRightLeft className="mr-2 h-4 w-4" />

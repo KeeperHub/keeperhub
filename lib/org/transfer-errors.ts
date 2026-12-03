@@ -3,7 +3,10 @@ import "server-only";
 import { NextResponse } from "next/server";
 import type { TransferOwnershipError } from "@/lib/org/transfer-ownership";
 
-export type TransferRefusal = TransferOwnershipError | "TARGET_UNREACHABLE";
+type TransferRefusal =
+  | TransferOwnershipError
+  | "TARGET_UNREACHABLE"
+  | "REQUEST_REPLACED";
 
 // Every refusal leaves the roles as they were.
 const ERRORS: Record<
@@ -16,7 +19,7 @@ const ERRORS: Record<
     code: "not_member",
   },
   NOT_OWNER: {
-    message: "Only the organization owner can transfer ownership.",
+    message: "Only the organization Owner can transfer ownership.",
     status: 403,
     code: "not_owner",
   },
@@ -49,6 +52,12 @@ const ERRORS: Record<
     status: 409,
     code: "target_unreachable",
   },
+  REQUEST_REPLACED: {
+    message:
+      "Another request replaced this one or it was cancelled meanwhile. Check the Users list.",
+    status: 409,
+    code: "request_replaced",
+  },
 };
 
 export function refusal(error: TransferRefusal): NextResponse {
@@ -56,42 +65,15 @@ export function refusal(error: TransferRefusal): NextResponse {
   return NextResponse.json({ error: message, code }, { status });
 }
 
-/** The request email did not go out; the request was not kept. */
-export const emailFailed = (): NextResponse =>
+export const unauthorized = (): NextResponse =>
   NextResponse.json(
-    {
-      error: "We could not send the email. Try again in a minute.",
-      code: "email_send_failed",
-    },
-    { status: 503 }
+    { error: "Unauthorized", code: "session_required" },
+    { status: 401 }
   );
 
-const asString = (value: unknown): string | undefined =>
-  typeof value === "string" ? value : undefined;
-
-export type StepUpFactors = {
-  code?: string;
-  emailOtp?: string;
-  signature?: string;
-};
-
-/** The JSON body's fields, and the step-up factors in it. */
-export async function readFields(
-  request: Request
-): Promise<{ fields: Record<string, unknown>; factors: StepUpFactors }> {
-  const body: unknown = await request.json().catch(() => null);
-  const fields =
-    typeof body === "object" && body !== null
-      ? (body as Record<string, unknown>)
-      : {};
-  return {
-    fields,
-    factors: {
-      code: asString(fields.code),
-      emailOtp: asString(fields.emailOtp),
-      signature: asString(fields.signature),
-    },
-  };
-}
-
-export { asString };
+/** The email did not go out; the message says what that left behind. */
+export const emailFailed = (message: string): NextResponse =>
+  NextResponse.json(
+    { error: message, code: "email_send_failed" },
+    { status: 503 }
+  );

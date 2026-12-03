@@ -389,7 +389,7 @@ describe("PendingTransferNotice", () => {
     show(false);
 
     expect(container.querySelector('[role="status"]')?.textContent).toContain(
-      "Waiting for Sam Lee to accept ownership. Nothing changes until they do. The request expires on 10 Dec 2026."
+      "Waiting for Sam Lee to accept ownership. Nothing changes until they do. The request expires on 10 Dec 2026; resending keeps that date."
     );
   });
 
@@ -400,20 +400,46 @@ describe("PendingTransferNotice", () => {
     expect(requestDay("2026-12-10T23:30:00.000Z")).toBe("10 Dec 2026");
   });
 
-  it("resends or cancels on the buttons", () => {
+  it("resends on its button", () => {
     show(false);
 
     act(() => button("Resend email").click());
-    act(() => button("Cancel transfer").click());
 
     expect(onResend).toHaveBeenCalledTimes(1);
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it("asks before cancelling, then cancels", () => {
+    show(false);
+
+    act(() => button("Cancel request").click());
+
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(container.textContent).toContain(
+      "Cancel the request? The link we sent Sam Lee stops working, and a new request asks for your codes again."
+    );
+    expect(document.activeElement).toBe(button("Keep request"));
+
+    act(() => button("Cancel request").click());
+
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the request and returns focus when not confirmed", () => {
+    show(false);
+
+    act(() => button("Cancel request").click());
+    act(() => button("Keep request").click());
+
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(button("Cancel request"));
+    expect(container.textContent).toContain("Waiting for Sam Lee");
   });
 
   it("turns both buttons off while working", () => {
     show(true);
 
     expect(button("Resend email").disabled).toBe(true);
-    expect(button("Cancel transfer").disabled).toBe(true);
+    expect(button("Cancel request").disabled).toBe(true);
   });
 });

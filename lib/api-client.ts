@@ -722,20 +722,20 @@ export function postHeldPaymentBroadcast(
   });
 }
 
+const transferPath = (organizationId: string): string =>
+  `/api/organizations/${encodeURIComponent(organizationId)}/transfer-ownership`;
+
 /** Transfer returns the raw Response for the same step-up branching. */
 export function postTransferOwnership(
   organizationId: string,
   newOwnerMemberId: string,
   factors: StepUpExtra
 ): Promise<Response> {
-  return fetch(
-    `/api/organizations/${encodeURIComponent(organizationId)}/transfer-ownership`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ newOwnerMemberId, ...factors }),
-    }
-  );
+  return fetch(transferPath(organizationId), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ newOwnerMemberId, ...factors }),
+  });
 }
 
 export type PendingOwnershipTransfer = {
@@ -743,9 +743,6 @@ export type PendingOwnershipTransfer = {
   name: string;
   expiresAt: string;
 };
-
-const transferPath = (organizationId: string): string =>
-  `/api/organizations/${encodeURIComponent(organizationId)}/transfer-ownership`;
 
 /** The open ownership request, if any; the raw Response for its status. */
 export function getOwnershipTransfer(

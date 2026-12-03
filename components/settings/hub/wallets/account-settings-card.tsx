@@ -86,7 +86,7 @@ export function AccountSettingsCard({
 
         {showKeyTools && email && (
           <Row
-            hint="Used to verify a private-key export. Contact support to change it."
+            hint="The email the wallet was created with. KeeperHub does not use it to sign in or to approve key exports. Contact support to change it."
             label="Recovery email"
           >
             <span className="text-sm">{email}</span>

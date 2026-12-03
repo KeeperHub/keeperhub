@@ -1,0 +1,74 @@
+import { describe, expect, it, vi } from "vitest";
+
+// lib/auth pulls in lib/redis (via login-risk) which imports ioredis.
+vi.mock("ioredis", () => ({ Redis: class {} }));
+
+import { auth } from "@/lib/auth";
+import {
+  INVITATION_ROLE_MESSAGE,
+  OWNER_ROLE_MESSAGE,
+  ROLE_CHOICE_MESSAGE,
+} from "@/lib/org/assignable-role";
+
+type Hook = (data: unknown) => Promise<void>;
+
+// The hooks better-auth runs on its own member and invitation endpoints.
+function hook(name: string): Hook {
+  const plugin = auth.options.plugins?.find((p) => p.id === "organization") as
+    | { options?: { organizationHooks?: Record<string, Hook> } }
+    | undefined;
+  const found = plugin?.options?.organizationHooks?.[name];
+  if (!found) {
+    throw new Error(`${name} is not registered`);
+  }
+  return found;
+}
+
+describe("better-auth role hooks", () => {
+  it("refuses changing the owner's role", async () => {
+    await expect(
+      hook("beforeUpdateMemberRole")({
+        member: { role: "owner" },
+        newRole: "admin",
+      })
+    ).rejects.toThrow(OWNER_ROLE_MESSAGE);
+  });
+
+  it("refuses making an admin the owner", async () => {
+    await expect(
+      hook("beforeUpdateMemberRole")({
+        member: { role: "admin" },
+        newRole: "owner",
+      })
+    ).rejects.toThrow(ROLE_CHOICE_MESSAGE);
+  });
+
+  it("allows an ordinary role change", async () => {
+    await expect(
+      hook("beforeUpdateMemberRole")({
+        member: { role: "member" },
+        newRole: "admin",
+      })
+    ).resolves.toBeUndefined();
+  });
+
+  it("refuses inviting someone as owner", async () => {
+    await expect(
+      hook("beforeCreateInvitation")({
+        invitation: { role: "owner", email: "new@example.com" },
+      })
+    ).rejects.toThrow(ROLE_CHOICE_MESSAGE);
+  });
+
+  it("refuses accepting an old invitation as owner", async () => {
+    await expect(
+      hook("beforeAcceptInvitation")({ invitation: { role: "owner" } })
+    ).rejects.toThrow(INVITATION_ROLE_MESSAGE);
+  });
+
+  it("refuses adding a member with a role list", async () => {
+    await expect(
+      hook("beforeAddMember")({ member: { role: "admin,owner" } })
+    ).rejects.toThrow(ROLE_CHOICE_MESSAGE);
+  });
+});

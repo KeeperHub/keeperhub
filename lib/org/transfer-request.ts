@@ -29,7 +29,7 @@ const hashToken = (token: string): string =>
 
 const newToken = (): string => randomBytes(32).toString("base64url");
 
-export type PendingTransfer = {
+type PendingTransfer = {
   id: string;
   toMemberId: string;
   toUserId: string;
@@ -119,37 +119,66 @@ export async function saveRequest(params: {
   return { id: values.id, token, expiresAt };
 }
 
+type Renewed = {
+  token: string;
+  request: PendingTransfer;
+  /** Puts the earlier link back, e.g. when the new email did not go out. */
+  undo: () => Promise<void>;
+};
+
 /**
  * A new link for the open request (the old one stops working); the expiry
  * stays. Null when there is none, or "too_soon" right after the last email.
  */
 export async function renewToken(
   organizationId: string
-): Promise<{ token: string; request: PendingTransfer } | "too_soon" | null> {
+): Promise<Renewed | "too_soon" | null> {
   // No new link for a request that can no longer go through.
   const open = await openRequest(organizationId);
   if (!open) {
     return null;
   }
   const token = newToken();
+  const tokenHash = hashToken(token);
   const now = new Date();
+  const [before] = await db
+    .select({
+      tokenHash: ownershipTransferRequest.tokenHash,
+      sentAt: ownershipTransferRequest.sentAt,
+    })
+    .from(ownershipTransferRequest)
+    .where(eq(ownershipTransferRequest.id, open.id));
   // By id: a request that replaced this one meanwhile is left alone.
-  const renewed = await db
-    .update(ownershipTransferRequest)
-    .set({ tokenHash: hashToken(token), sentAt: now })
-    .where(
-      and(
-        eq(ownershipTransferRequest.id, open.id),
-        gt(ownershipTransferRequest.expiresAt, now),
-        lte(
-          ownershipTransferRequest.sentAt,
-          new Date(now.getTime() - RESEND_GAP_MS)
+  const renewed = before
+    ? await db
+        .update(ownershipTransferRequest)
+        .set({ tokenHash, sentAt: now })
+        .where(
+          and(
+            eq(ownershipTransferRequest.id, open.id),
+            eq(ownershipTransferRequest.tokenHash, before.tokenHash),
+            gt(ownershipTransferRequest.expiresAt, now),
+            lte(
+              ownershipTransferRequest.sentAt,
+              new Date(now.getTime() - RESEND_GAP_MS)
+            )
+          )
         )
-      )
-    )
-    .returning({ id: ownershipTransferRequest.id });
-  if (renewed.length > 0) {
-    return { token, request: open };
+        .returning({ id: ownershipTransferRequest.id })
+    : [];
+  if (before && renewed.length > 0) {
+    const undo = async (): Promise<void> => {
+      await db
+        .update(ownershipTransferRequest)
+        .set(before)
+        .where(
+          and(
+            eq(ownershipTransferRequest.id, open.id),
+            eq(ownershipTransferRequest.tokenHash, tokenHash)
+          )
+        );
+    };
+    return { token, request: open, undo };
   }
   return (await openRequest(organizationId)) ? "too_soon" : null;
 }
@@ -211,7 +240,7 @@ export async function requestByToken(
   return row ?? null;
 }
 
-export type AcceptError = TransferOwnershipError | "REQUEST_GONE";
+type AcceptError = TransferOwnershipError | "REQUEST_GONE";
 
 /**
  * Runs the transfer the request asked for, under lock, and closes the request.
@@ -219,7 +248,7 @@ export type AcceptError = TransferOwnershipError | "REQUEST_GONE";
  */
 export async function acceptRequest(
   tx: Tx,
-  params: { requestId: string; userId: string }
+  params: { requestId: string; token: string; userId: string }
 ): Promise<
   | Extract<TransferOwnershipResult, { success: true }>
   | { success: false; error: AcceptError }
@@ -234,7 +263,13 @@ export async function acceptRequest(
     })
     .from(ownershipTransferRequest)
     .innerJoin(member, eq(member.id, ownershipTransferRequest.toMemberId))
-    .where(eq(ownershipTransferRequest.id, params.requestId))
+    // The link too: a Resend meanwhile retires it.
+    .where(
+      and(
+        eq(ownershipTransferRequest.id, params.requestId),
+        eq(ownershipTransferRequest.tokenHash, hashToken(params.token))
+      )
+    )
     .for("update", { of: ownershipTransferRequest });
   // Only the asked admin may accept; the route checks this first too.
   if (

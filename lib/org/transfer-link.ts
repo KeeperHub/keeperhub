@@ -2,6 +2,7 @@ import "server-only";
 
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { loginIdentifier } from "@/lib/auth/login-identifier";
 import {
   openRequest,
   type RequestView,
@@ -46,7 +47,7 @@ export async function openLink(
   const found = await requestByToken(token);
   // Also drops a request whose people changed since it was sent.
   const open = found && (await openRequest(found.organizationId));
-  if (!(found && open && open.toMemberId === found.toMemberId)) {
+  if (!(found && open && open.id === found.id)) {
     return { ok: false, response: closed() };
   }
   if (found.toUserId !== session.user.id) {
@@ -56,7 +57,7 @@ export async function openLink(
         {
           error: "This request is for another account.",
           code: "not_recipient",
-          signedInAs: session.user.email,
+          signedInAs: loginIdentifier(session.user.email).shown,
         },
         { status: 403 }
       ),

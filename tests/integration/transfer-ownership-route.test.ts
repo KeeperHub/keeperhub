@@ -73,6 +73,7 @@ const ORG = "org_1";
 const OWNER_ID = "u_owner";
 const ADMIN_ID = "u_admin";
 const EXPIRES = new Date("2026-12-10T12:00:00.000Z");
+const undoRenew = vi.fn();
 const PENDING = {
   id: "req_1",
   toMemberId: "m_admin",
@@ -133,7 +134,11 @@ beforeEach(() => {
   openRequest.mockResolvedValue(PENDING);
   cancelRequest.mockResolvedValue(true);
   closeRequest.mockResolvedValue(true);
-  renewToken.mockResolvedValue({ token: "tok_renewed", request: PENDING });
+  renewToken.mockResolvedValue({
+    token: "tok_renewed",
+    request: PENDING,
+    undo: undoRenew,
+  });
   sendRequestNotice.mockResolvedValue(true);
   memberAddress.mockResolvedValue("sam@example.com");
   recordAuditEvent.mockResolvedValue(undefined);
@@ -266,6 +271,8 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
     const response = await post({ newOwnerMemberId: "m_admin" });
 
     expect(response.status).toBe(409);
+    // Not "no longer an Admin": the admin did not change.
+    expect((await response.json()).code).toBe("request_replaced");
     expect(sendRequestNotice).not.toHaveBeenCalled();
     expect(recordAuditEvent).not.toHaveBeenCalled();
   });
@@ -310,7 +317,11 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
     const response = await post({ newOwnerMemberId: "m_admin" });
 
     expect(response.status).toBe(503);
-    expect((await response.json()).code).toBe("email_send_failed");
+    expect(await response.json()).toEqual({
+      error:
+        "We could not send the email, so no request is open now. Try again in a minute.",
+      code: "email_send_failed",
+    });
     expect(closeRequest).toHaveBeenCalledWith("req_1");
     expect(recordAuditEvent).not.toHaveBeenCalled();
   });
@@ -336,25 +347,20 @@ describe("GET /api/organizations/:id/transfer-ownership", () => {
     expect(openRequest).not.toHaveBeenCalled();
   });
 
-  it.each(["owner", "admin"])(
-    "shows the open request to an %s",
-    async (role) => {
-      getOrgRole.mockResolvedValue(role);
+  it("shows the open request to the owner", async () => {
+    const response = await get();
 
-      const response = await get();
-
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({
-        pending: {
-          memberId: "m_admin",
-          name: "Sam Lee",
-          expiresAt: EXPIRES.toISOString(),
-        },
-      });
-      expect(getOrgRole).toHaveBeenCalledWith(OWNER_ID, ORG);
-      expect(openRequest).toHaveBeenCalledWith(ORG);
-    }
-  );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      pending: {
+        memberId: "m_admin",
+        name: "Sam Lee",
+        expiresAt: EXPIRES.toISOString(),
+      },
+    });
+    expect(getOrgRole).toHaveBeenCalledWith(OWNER_ID, ORG);
+    expect(openRequest).toHaveBeenCalledWith(ORG);
+  });
 
   it("names a member with no name by email", async () => {
     openRequest.mockResolvedValue({ ...PENDING, toName: " " });
@@ -370,15 +376,15 @@ describe("GET /api/organizations/:id/transfer-ownership", () => {
     expect(await (await get()).json()).toEqual({ pending: null });
   });
 
-  it.each(["member", "viewer", null])(
-    "refuses role %s with 403 forbidden",
+  it.each(["admin", "member", "viewer", null])(
+    "refuses role %s with 403 not_owner",
     async (role) => {
       getOrgRole.mockResolvedValue(role);
 
       const response = await get();
 
       expect(response.status).toBe(403);
-      expect((await response.json()).code).toBe("forbidden");
+      expect((await response.json()).code).toBe("not_owner");
       expect(openRequest).not.toHaveBeenCalled();
     }
   );
@@ -461,14 +467,24 @@ describe("POST /api/organizations/:id/transfer-ownership/resend", () => {
     expect(sendRequestNotice).not.toHaveBeenCalled();
   });
 
-  it("answers 503 when the new email does not go out, and audits nothing", async () => {
+  it("puts the earlier link back and answers 503 when the new email does not go out", async () => {
     sendRequestNotice.mockResolvedValue(false);
 
     const response = await resend();
 
     expect(response.status).toBe(503);
-    expect((await response.json()).code).toBe("email_send_failed");
+    expect(await response.json()).toEqual({
+      error:
+        "We could not send the email, so the link sent before still works. Try again in a minute.",
+      code: "email_send_failed",
+    });
+    expect(undoRenew).toHaveBeenCalledTimes(1);
     expect(recordAuditEvent).not.toHaveBeenCalled();
+  });
+
+  it("keeps the new link when the email goes out", async () => {
+    expect((await resend()).status).toBe(200);
+    expect(undoRenew).not.toHaveBeenCalled();
   });
 
   it("answers 429 too_soon right after the last email", async () => {

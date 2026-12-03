@@ -15,7 +15,7 @@ POST /api/organizations/{organizationId}/leave
 
 Remove yourself from an organization. No request body is needed. The OAuth refresh tokens your MCP clients hold for the organization are revoked, and if it was your active organization, your session no longer has an active organization.
 
-The owner cannot leave. Transfer ownership to an admin first (see [Transfer Ownership](#transfer-ownership)); once they accept, you are an admin and can leave.
+The owner cannot leave. Transfer ownership to an admin first (see [Transfer Ownership](#transfer-ownership)); once they accept, you are an admin and can leave. A `newOwnerMemberId` in the body is ignored: the owner can no longer name a successor when leaving.
 
 ### Response
 
@@ -87,15 +87,16 @@ Every refusal leaves the roles as they were.
 | 400 | `target_is_self` | `newOwnerMemberId` is your own membership |
 | 401 | `factors_required`, `signature_required` | The step-up codes or signature are missing; a code has been emailed |
 | 401 | `mfa_code_invalid`, `email_code_invalid`, `wallet_signature_invalid` | A code or the signature is wrong |
-| 401 | | Not signed in, or called with an API key |
+| 401 | `session_required` | Not signed in, or called with an API key |
 | 403 | `not_member`, `not_owner` | You are not in this organization, or not its owner |
 | 403 | `mfa_not_enrolled`, `mfa_pending` | Your account has no two-factor authentication set up, or this session has not finished it |
 | 404 | `target_not_found` | No such member in this organization (they may have just been removed) |
 | 409 | `target_not_admin` | That member is not an admin (their role may have just changed) |
 | 409 | `target_deactivated` | That member's account is deactivated |
 | 409 | `target_unreachable` | That member has no verified email address to send the link to (wallet accounts need a step-up email) |
+| 409 | `request_replaced` | Another request replaced this one, or it was cancelled, while it was being sent |
 | 429 | `rate_limited` | Too many attempts; wait and try again |
-| 503 | `email_send_failed` | The confirmation code, or the request email, could not be sent; nothing was kept, try again |
+| 503 | `email_send_failed` | The confirmation code, or the request email, could not be sent; no request is open (an earlier one it replaced is gone too), try again |
 | 500 | | Unexpected error. The request may or may not have been sent: check the open request (below) before trying again |
 
 ### See the Open Request
@@ -104,7 +105,7 @@ Every refusal leaves the roles as they were.
 GET /api/organizations/{organizationId}/transfer-ownership
 ```
 
-For the owner and admins (others get `403` with `code: "forbidden"`). `pending` is `null` when there is no open request.
+Owner only (`403` with `code: "not_owner"` otherwise). `pending` is `null` when there is no open request.
 
 ```json
 {
@@ -137,7 +138,7 @@ Owner only. Emails the admin a new link; the previous link stops working and the
 | 403 | `not_owner` | You are not the owner |
 | 404 | `no_request` | There is no open request |
 | 429 | `too_soon` | The email was sent less than a minute ago |
-| 503 | `email_send_failed` | The email could not be sent; try again in a minute |
+| 503 | `email_send_failed` | The email could not be sent; the previous link still works, try again in a minute |
 
 ### Accept or Decline as the Admin
 
@@ -183,6 +184,6 @@ Nothing changes and the owner is emailed. Returns `{ "declined": true }`.
 
 ### What Stays the Same
 
-Transferring ownership does not change the email the organization wallet is linked to, or the billing email: billing receipts keep going to the billing email already on file. A wallet key exported before the transfer keeps working. Failure alerts go to the owner unless people are picked under Settings > Organization > Alerts > Who gets alerts, so they go to the new owner from then on.
+Transferring ownership does not change the email the organization wallet is linked to, or the billing email: billing receipts keep going to the billing email already on file. KeeperHub does not use the wallet's email to sign in or to approve key exports. A wallet key exported before the transfer keeps working. The previous owner, now an admin, can still run workflows and API keys that send from the wallet, within spending limits. Failure alerts go to the owner unless people are picked under Settings > Organization > Alerts > Who gets alerts, so they go to the new owner from then on.
 
 API keys keep working after the transfer, and each acts with its creator's current role: keys the previous owner created now have admin access, so owner-only calls such as held payments fail with them, and keys the new owner created gain those calls. A key stops working when its creator leaves the organization, is removed from it or is deactivated, so create the keys your integrations need under another account before that happens.

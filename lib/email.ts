@@ -16,6 +16,7 @@ import {
   logUserError,
   logWarn,
 } from "@/lib/logging";
+import { requestDay } from "@/lib/org/request-day";
 import { SUPPORT_EMAIL } from "@/lib/social-links";
 
 const isTestEnv = !!process.env.CI || process.env.NODE_ENV === "test";
@@ -666,15 +667,6 @@ const SETTINGS_LABEL = "Open organization settings";
 const OWNER_POWERS =
   "withdraw funds from the organization wallet, export its private key, release held payments, manage billing and plans, export the audit trail, delete the organization, and make another Admin the Owner";
 
-/** "10 Dec 2026", the same for every reader. */
-const day = (when: Date): string =>
-  when.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-
 /** Ask an admin to accept ownership; nothing changes until they do. */
 export function sendOwnershipRequestEmail(data: {
   email: string;
@@ -692,7 +684,7 @@ export function sendOwnershipRequestEmail(data: {
     paragraphs: [
       `${from} asked you to become the Owner of ${org} on KeeperHub. Nothing changes until you accept. ${from} then becomes an Admin.`,
       `As the Owner you can ${OWNER_POWERS}.`,
-      `Open the request to accept or decline. You will be asked to sign in and confirm it is you${data.walletAccount ? " with your wallet" : " with your two-factor codes"}. The request expires on ${day(data.expiresAt)}.`,
+      `Open the request to accept or decline. You will be asked to sign in and confirm it is you${data.walletAccount ? " with an emailed code and your wallet" : " with an emailed code and your authenticator code. If you have not set up two-factor authentication, do it under Account security first"}. The request expires on ${requestDay(data.expiresAt)}.`,
     ],
     footer: `If you did not expect this, decline the request or ignore this email: nothing changes. Questions: ${SUPPORT_EMAIL}.`,
     link: data.acceptUrl,
@@ -716,7 +708,7 @@ export function sendOwnershipDeclinedEmail(data: {
     paragraphs: [
       `${who} declined to become the Owner of ${org}. Nothing changed: you are still the Owner.`,
     ],
-    footer: "You can send a new request from Organization settings, Users.",
+    footer: "You can send a new request from Settings > Organization > Users.",
     link: data.settingsUrl,
     linkLabel: SETTINGS_LABEL,
     failure: "ownership declined notice",

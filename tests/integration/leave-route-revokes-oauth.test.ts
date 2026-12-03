@@ -16,7 +16,10 @@ const {
   mockGetSession: vi.fn(),
   mockGetActiveOrgId: vi.fn(),
   mockRecordAudit: vi.fn(),
-  selectState: { currentMember: [] as unknown[] },
+  selectState: {
+    currentMember: [] as unknown[],
+    lockedWith: undefined as string | undefined,
+  },
   txDeleteCalls: [] as Array<{ table: unknown; whereArg: unknown }>,
   txUpdateCalls: [] as Array<{ table: unknown; values: unknown }>,
 }));
@@ -68,7 +71,12 @@ const txStub = {
   select: vi.fn(() => ({
     from: vi.fn(() => ({
       where: vi.fn(() => ({
-        limit: vi.fn(() => Promise.resolve(selectState.currentMember)),
+        limit: vi.fn(() => ({
+          for: vi.fn((strength: string) => {
+            selectState.lockedWith = strength;
+            return Promise.resolve(selectState.currentMember);
+          }),
+        })),
       })),
     })),
   })),
@@ -114,6 +122,7 @@ type AndCondition = { op: "and"; conditions: EqCondition[] };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  selectState.lockedWith = undefined;
   txDeleteCalls.length = 0;
   txUpdateCalls.length = 0;
   selectState.currentMember = [];
@@ -175,6 +184,23 @@ describe("POST /api/organizations/[id]/leave -- who can leave", () => {
     expect(txDeleteCalls).toEqual([]);
     expect(txUpdateCalls).toEqual([]);
     expect(mockRecordAudit).not.toHaveBeenCalled();
+  });
+
+  it("locks the member row it reads, so an accept committing meanwhile is seen", async () => {
+    selectState.currentMember = [{ id: "member-1", role: "member" }];
+
+    await POST(buildRequest(), buildContext());
+
+    expect(selectState.lockedWith).toBe("update");
+  });
+
+  it("refuses a stored role list that includes owner", async () => {
+    selectState.currentMember = [{ id: "member-1", role: "admin,owner" }];
+
+    const response = await POST(buildRequest(), buildContext());
+
+    expect(response.status).toBe(409);
+    expect(txDeleteCalls).toEqual([]);
   });
 
   it("ignores a newOwnerMemberId: the owner is still refused and nobody is promoted", async () => {

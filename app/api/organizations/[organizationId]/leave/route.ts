@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { mcpOauthRefreshTokens, member, sessions } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { getActiveOrgId } from "@/lib/middleware/org-context";
+import { includesOwner } from "@/lib/org/assignable-role";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 type LeaveError = "NOT_MEMBER" | "OWNER_MUST_TRANSFER";
@@ -73,13 +74,15 @@ export async function POST(
             eq(member.userId, session.user.id)
           )
         )
-        .limit(1);
+        .limit(1)
+        // Locked: an accept committing meanwhile must not be deleted.
+        .for("update");
 
       if (!currentMember) {
         return { success: false, error: "NOT_MEMBER" };
       }
 
-      if (currentMember.role === "owner") {
+      if (includesOwner(currentMember.role)) {
         return { success: false, error: "OWNER_MUST_TRANSFER" };
       }
 

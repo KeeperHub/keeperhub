@@ -298,6 +298,9 @@ export function redactQueryString(query: string): string {
   return `${mark}${redactQuery(query.slice(mark.length))}`;
 }
 
+// An ownership-transfer link carries its token in the path, also in relative
+// paths (breadcrumbs, transaction names).
+const OWNERSHIP_LINK_RE = /(\/ownership-transfers?\/)[A-Za-z0-9_-]{16,}/g;
 const URL_RE = /\bhttps?:\/\/[^\s)'"<>]+|wss?:\/\/[^\s)'"<>]+/gi;
 // Chat webhook URLs carry their secret in the path.
 const CHAT_WEBHOOK_URL =
@@ -442,7 +445,8 @@ export function redactSecretText(text: string): string {
   }
   const urls = text
     .replace(CHAT_WEBHOOK_URL, "[REDACTED-URL]")
-    .replace(URL_RE, redactUrl);
+    .replace(URL_RE, redactUrl)
+    .replace(OWNERSHIP_LINK_RE, "$1[REDACTED]");
   return scrubSignedTransactions(
     redactPairs(redactWordLists(redactAuthorization(urls))).replace(
       PREFIXED_KEY_RE,

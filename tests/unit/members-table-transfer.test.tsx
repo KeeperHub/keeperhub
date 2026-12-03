@@ -300,8 +300,12 @@ describe("MembersTable ownership transfer", () => {
       'a[href="/settings/org_1/wallets"]'
     );
     expect(wallets?.textContent).toBe("Wallets");
-    expect(dialog()?.textContent).toContain(
-      "The organization wallet stays linked to the email it was created with."
+    const text = dialog()?.textContent ?? "";
+    expect(text).toContain(
+      "The organization wallet stays linked to the email it was created with (the Recovery email under Wallets)"
+    );
+    expect(text).toContain(
+      "KeeperHub does not use that email to sign in or to approve key exports. If you exported the wallet key, that copy keeps working after the transfer."
     );
   });
 
@@ -314,7 +318,7 @@ describe("MembersTable ownership transfer", () => {
       "We email Sam Lee at m_admin@example.com to accept. Nothing changes until they do."
     );
     expect(text).toContain(
-      "Sam Lee has 7 days to accept. Until then you can resend the email or cancel the transfer."
+      "Sam Lee has 7 days to accept. Until then you can resend the email or cancel the request."
     );
     expect(text).toContain("When Sam Lee accepts, you become an Admin.");
     expect(text).toContain("Only Sam Lee can make you the Owner again.");
@@ -339,25 +343,47 @@ describe("MembersTable ownership transfer", () => {
     );
   });
 
-  it("marks only the asked admin's row as an owner transfer pending", () => {
+  it("says removing the asked admin cancels the request too", () => {
+    const cancelledToo =
+      "Your request for them to become the Owner is cancelled too.";
+    const removeConfirm = (name: string): string => {
+      const remove = container.querySelector<HTMLButtonElement>(
+        `button[aria-label="Remove ${name}"]`
+      );
+      act(() => remove?.click());
+      const text = dialog()?.textContent ?? "";
+      act(() =>
+        [...(dialog()?.querySelectorAll("button") ?? [])]
+          .find((b) => b.textContent === "Cancel")
+          ?.click()
+      );
+      return text;
+    };
     render(true, pendingFor(ADMIN.id, "Sam Lee"));
 
-    expect(rowOf("Sam Lee").textContent).toContain("Owner transfer pending");
+    expect(removeConfirm("Sam Lee")).toContain(cancelledToo);
+    expect(removeConfirm("Kim Park")).not.toContain(cancelledToo);
+  });
+
+  it("marks only the asked admin's row as an ownership request pending", () => {
+    render(true, pendingFor(ADMIN.id, "Sam Lee"));
+
+    expect(rowOf("Sam Lee").textContent).toContain("Ownership request pending");
     expect(rowOf("Kim Park").textContent).not.toContain(
-      "Owner transfer pending"
+      "Ownership request pending"
     );
     expect(rowOf("Alex Rivera").textContent).not.toContain(
-      "Owner transfer pending"
+      "Ownership request pending"
     );
 
     render(true, null);
-    expect(container.textContent).not.toContain("Owner transfer pending");
+    expect(container.textContent).not.toContain("Ownership request pending");
   });
 
   it("shows no pending mark to anyone but the owner", () => {
     render(false);
 
-    expect(container.textContent).not.toContain("Owner transfer pending");
+    expect(container.textContent).not.toContain("Ownership request pending");
   });
 
   it("enables Continue only once the organization name is typed exactly", () => {

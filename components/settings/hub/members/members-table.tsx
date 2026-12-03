@@ -193,7 +193,7 @@ export function MembersTable({
                             <span
                               className={cn(BADGE, WARNING_TEXT, "shrink-0")}
                             >
-                              Owner transfer pending
+                              Ownership request pending
                             </span>
                           )}
                           {/* In a narrow column a fixed role sits on the
@@ -287,7 +287,7 @@ export function MembersTable({
       </Table>
 
       <ConfirmDeleteDialog
-        description={`${pending?.user.name ?? "This member"} loses access to this organization straight away. Their workflows stay.`}
+        description={`${pending?.user.name ?? "This member"} loses access to this organization straight away. Their workflows stay.${pending && transfer?.pending?.memberId === pending.id ? " Your request for them to become the Owner is cancelled too." : ""}`}
         onConfirm={async () => {
           if (pending) {
             await onRemove(pending);

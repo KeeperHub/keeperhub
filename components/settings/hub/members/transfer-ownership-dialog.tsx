@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { StepUpPhases, useStepUpFlow } from "@/components/org/step-up-flow";
+import { StepUpPhases, useStepUpFlow } from "@/components/auth/step-up-flow";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -170,7 +170,7 @@ export function TransferOwnershipDialog({
               <li>
                 When {who} accepts, you become an{" "}
                 <strong className="font-semibold">Admin</strong>. You keep
-                workflows, members and the settings admins manage. Only {who}{" "}
+                workflows, members and the settings Admins manage. Only {who}{" "}
                 can make you the Owner again.
               </li>
               <li>
@@ -183,25 +183,27 @@ export function TransferOwnershipDialog({
               <li>
                 Billing receipts keep going to the billing email already on
                 file. Failure alerts go to {who} unless people are picked under
-                Who gets alerts.
+                Settings &gt; Organization &gt; Alerts &gt; Who gets alerts.
               </li>
               <li>
                 {who} has 7 days to accept. Until then you can resend the email
-                or cancel the transfer.
+                or cancel the request.
               </li>
             </ul>
 
             <Notice tone="info">
               The organization wallet stays linked to the email it was created
-              with. Transferring ownership doesn&apos;t change it, and a key
-              exported before keeps working. You can check that email under{" "}
+              with (the Recovery email under{" "}
               <Link
                 className="underline underline-offset-2"
                 href={`/settings/${encodeURIComponent(organizationId)}/wallets`}
               >
                 Wallets
               </Link>
-              .
+              ); transferring ownership doesn&apos;t change it. KeeperHub does
+              not use that email to sign in or to approve key exports. If you
+              exported the wallet key, that copy keeps working after the
+              transfer.
             </Notice>
 
             {needsTwoFactor && (

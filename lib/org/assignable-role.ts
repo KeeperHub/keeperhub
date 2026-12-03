@@ -17,12 +17,12 @@ export function includesOwner(role: string): boolean {
 }
 
 export const ROLE_CHOICE_MESSAGE =
-  "Choose Admin, Member or Viewer. To make someone the owner, the owner transfers ownership from Settings > Users.";
+  "Choose Admin, Member or Viewer. To make someone the owner, the owner transfers ownership from Settings > Organization > Users.";
 /** Told to the invitee, who cannot change the role. */
 export const INVITATION_ROLE_MESSAGE =
   "This invitation can no longer be accepted. Ask the organization for a new one.";
 export const OWNER_ROLE_MESSAGE =
-  "The owner's role changes only by transferring ownership from Settings > Users.";
+  "The owner's role changes only by transferring ownership from Settings > Organization > Users.";
 
 /** A new member's role: one role, never a list. Owner is allowed: creating an organization adds its owner. */
 export function assertAddableRole(role: string): void {

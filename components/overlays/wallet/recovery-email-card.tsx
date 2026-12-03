@@ -13,8 +13,8 @@ export function RecoveryEmailCard({
       <div className="space-y-1">
         <p className="text-sm">{email}</p>
         <p className="text-muted-foreground text-xs">
-          Used for verification when exporting the private key. Contact support
-          to change this address.
+          The email the wallet was created with. KeeperHub does not use it to
+          sign in or to approve key exports. Contact support to change it.
         </p>
       </div>
     </section>
