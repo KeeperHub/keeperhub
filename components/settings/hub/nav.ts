@@ -672,6 +672,14 @@ export function isSettingsItemVisible(
 }
 
 /** Stable id for a settings card, so a search match can point at one. */
+/** Why the Owner cannot leave, and what to do instead. */
+export const OWNER_CANNOT_LEAVE =
+  "You are the Owner, so you cannot leave. Make an Admin the Owner first (they accept by email), then leave. No other Admin? Make someone an Admin, or invite one.";
+
+/** Ownership moves from the Members card on the Users page. */
+export const transferOwnershipHref = (organizationId: string): string =>
+  `/settings/${organizationId}/users?highlight=${settingsAnchor("Members")}`;
+
 export function settingsAnchor(entry: string): string {
   return entry
     .toLowerCase()

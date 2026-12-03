@@ -2,7 +2,14 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Children, useCallback, useEffect, useRef, useState } from "react";
+import {
+  Children,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { useAuthPrompt } from "@/components/auth/provider";
 import { StepUpPhases, useStepUpFlow } from "@/components/auth/step-up-flow";
 import { KeeperHubLogo } from "@/components/icons/keeperhub-logo";
@@ -93,6 +100,7 @@ export default function OwnershipTransferPage(): React.ReactElement {
   const keepRef = useRef<HTMLButtonElement>(null);
   const declineRef = useRef<HTMLButtonElement>(null);
   const askedDecline = useRef(false);
+  const confirmId = useId();
   const userId = session?.user?.id;
   const user = session?.user as
     | { email?: string | null; twoFactorEnabled?: boolean | null }
@@ -122,15 +130,16 @@ export default function OwnershipTransferPage(): React.ReactElement {
     }
   }, [userId, load]);
 
-  // Focus follows the Decline confirm as it opens and closes.
+  // Focus follows the Decline confirm as it opens and closes; after a failed
+  // decline it waits until Decline is enabled again.
   useEffect(() => {
     if (confirmDecline) {
       askedDecline.current = true;
       keepRef.current?.focus();
-    } else if (askedDecline.current) {
+    } else if (askedDecline.current && !declining) {
       declineRef.current?.focus();
     }
-  }, [confirmDecline]);
+  }, [confirmDecline, declining]);
 
   const request = view.kind === "open" ? view.request : null;
   const flow = useStepUpFlow({
@@ -333,7 +342,7 @@ export default function OwnershipTransferPage(): React.ReactElement {
 
       {flow.phase === "intro" && (
         <>
-          <ul className="flex list-disc flex-col gap-1.5 pl-[18px] text-sm">
+          <ul className="flex list-disc flex-col gap-1.5 pl-5 text-sm">
             <li>
               You become the <strong className="font-semibold">Owner</strong>:
               you can withdraw funds, export the wallet key, release held
@@ -341,10 +350,10 @@ export default function OwnershipTransferPage(): React.ReactElement {
               delete the organization.
             </li>
             <li>
-              {fromName} becomes an Admin. Admins can still run workflows and
-              API keys that send from the wallet, within spending limits. Change
-              their role under Settings &gt; Organization &gt; Users if that
-              should stop.
+              As an Admin, {fromName} can still run workflows and use API keys
+              that send from the wallet, and can change its spending limits.
+              Change their role under Settings &gt; Organization &gt; Users if
+              that should stop.
             </li>
             <li>
               Failure alerts come to you unless people are picked under Settings
@@ -354,11 +363,10 @@ export default function OwnershipTransferPage(): React.ReactElement {
             <li>After you accept, only you can make someone else the Owner.</li>
           </ul>
           <Notice tone="info">
-            The organization wallet stays linked to the email it was created
-            with (the Recovery email under Wallets). KeeperHub does not use that
-            email to sign in or to approve key exports. If the wallet&apos;s
-            private key was exported before, whoever has that copy can still use
-            it.
+            The organization wallet, if there is one, stays linked to the email
+            it was created with. KeeperHub does not use that email to sign in or
+            to approve key exports. If the wallet&apos;s private key was
+            exported before, whoever has that copy can still use it.
           </Notice>
           {needsTwoFactor && (
             <Notice tone="warning">
@@ -379,19 +387,19 @@ export default function OwnershipTransferPage(): React.ReactElement {
           </p>
           {confirmDecline ? (
             <div className="space-y-3 rounded-md border p-3">
-              <p className="text-sm" id="decline-confirm">
+              <p className="text-sm" id={confirmId}>
                 Decline this request? We tell {fromName}; they would have to
                 send a new one.
               </p>
               <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                 <Button
-                  aria-describedby="decline-confirm"
+                  aria-describedby={confirmId}
                   disabled={busy}
                   onClick={() => setConfirmDecline(false)}
                   ref={keepRef}
                   variant="outline"
                 >
-                  Keep the request
+                  Keep request
                 </Button>
                 <Button
                   disabled={busy}

@@ -436,8 +436,8 @@ function redactPairs(text: string): string {
 /**
  * Secrets in free text: chat webhook URLs, provider keys in URL paths,
  * credential query values, Authorization values, credential-named pairs,
- * prefixed keys (sk-, kh_, AKIA, JWTs, PEM blocks) and signed transactions.
- * The one text redactor for Sentry and failure alerts.
+ * prefixed keys (sk-, kh_, AKIA, JWTs, PEM blocks), signed transactions and
+ * ownership-transfer link tokens. The one text redactor for Sentry and failure alerts.
  */
 export function redactSecretText(text: string): string {
   if (!text) {

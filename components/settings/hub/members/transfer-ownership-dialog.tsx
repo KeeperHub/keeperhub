@@ -31,6 +31,7 @@ const UNCONFIRMED =
 
 // The people changed, so trying again cannot help.
 const FINAL_CODES = new Set([
+  "request_replaced",
   "target_unreachable",
   "not_member",
   "target_is_self",
@@ -82,8 +83,20 @@ export function TransferOwnershipDialog({
   const [typed, setTyped] = useState("");
 
   const flow = useStepUpFlow({
-    send: (factors) =>
-      postTransferOwnership(organizationId, member?.id ?? "", factors),
+    send: async (factors) => {
+      const response = await postTransferOwnership(
+        organizationId,
+        member?.id ?? "",
+        factors
+      );
+      // Codes passed but the request email failed: any earlier request it
+      // replaced is gone too, so the list behind is re-read.
+      const codesPassed = Boolean(factors.code || factors.signature);
+      if (response.status === 503 && codesPassed && member) {
+        onRequested(member, false).catch(() => undefined);
+      }
+      return response;
+    },
     isWallet,
     finalCodes: FINAL_CODES,
     unconfirmed: UNCONFIRMED,
@@ -166,12 +179,12 @@ export function TransferOwnershipDialog({
                   : `This replaces your request to ${replaces.name}. Their link stops working.`}
               </Notice>
             )}
-            <ul className="flex list-disc flex-col gap-1.5 pl-[18px] text-sm">
+            <ul className="flex list-disc flex-col gap-1.5 pl-5 text-sm">
               <li>
                 When {who} accepts, you become an{" "}
-                <strong className="font-semibold">Admin</strong>. You keep
-                workflows, members and the settings Admins manage. Only {who}{" "}
-                can make you the Owner again.
+                <strong className="font-semibold">Admin</strong>. You can still
+                manage workflows, members and the settings Admins manage. Only{" "}
+                {who} can make you the Owner again.
               </li>
               <li>
                 {who} becomes the{" "}
@@ -192,18 +205,11 @@ export function TransferOwnershipDialog({
             </ul>
 
             <Notice tone="info">
-              The organization wallet stays linked to the email it was created
-              with (the Recovery email under{" "}
-              <Link
-                className="underline underline-offset-2"
-                href={`/settings/${encodeURIComponent(organizationId)}/wallets`}
-              >
-                Wallets
-              </Link>
-              ); transferring ownership doesn&apos;t change it. KeeperHub does
-              not use that email to sign in or to approve key exports. If you
-              exported the wallet key, that copy keeps working after the
-              transfer.
+              The organization wallet, if there is one, stays linked to the
+              email it was created with; transferring ownership doesn&apos;t
+              change it. KeeperHub does not use that email to sign in or to
+              approve key exports. If the wallet&apos;s private key was exported
+              before, whoever has that copy can still use it.
             </Notice>
 
             {needsTwoFactor && (

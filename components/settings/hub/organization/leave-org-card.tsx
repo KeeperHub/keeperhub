@@ -15,16 +15,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { useLeaveOrg } from "../hooks/use-leave-org";
-import { settingsAnchor } from "../nav";
+import { OWNER_CANNOT_LEAVE, transferOwnershipHref } from "../nav";
 import { SettingsCard } from "../section";
-
-/** Why the Owner cannot leave, and what to do instead. */
-export const OWNER_CANNOT_LEAVE =
-  "You are the Owner, so you cannot leave. Transfer ownership to an Admin first (they accept by email), then leave as an Admin. If no one else is an Admin, make a member an Admin first.";
-
-/** Ownership moves from the Members card on the Users page. */
-export const transferOwnershipHref = (organizationId: string): string =>
-  `/settings/${organizationId}/users?highlight=${settingsAnchor("Members")}`;
 
 export function LeaveOrgCard({
   organizationId,
@@ -57,7 +49,7 @@ export function LeaveOrgCard({
     <SettingsCard
       description={
         isOwner
-          ? "The Owner cannot leave. Deleting removes the organization and everything in it for everyone."
+          ? "Deleting removes the organization and everything in it for everyone."
           : "Leaving hands your access back."
       }
       title={isOwner ? "Leave or delete" : "Leave"}
@@ -68,7 +60,7 @@ export function LeaveOrgCard({
             <span className="font-medium text-sm">Leave this organization</span>
             <span className="text-muted-foreground text-xs">
               {isOwner
-                ? `${OWNER_CANNOT_LEAVE} Or delete the organization below.`
+                ? OWNER_CANNOT_LEAVE
                 : "You lose access to its workflows and wallet."}
             </span>
           </div>

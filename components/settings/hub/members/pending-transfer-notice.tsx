@@ -23,15 +23,16 @@ export function PendingTransferNotice({
   const cancelRef = useRef<HTMLButtonElement>(null);
   const asked = useRef(false);
 
-  // Focus follows the confirm as it opens and closes.
+  // Focus follows the confirm as it opens and closes; after a failed cancel
+  // it waits until the buttons are enabled again.
   useEffect(() => {
     if (confirming) {
       asked.current = true;
       keepRef.current?.focus();
-    } else if (asked.current) {
+    } else if (asked.current && !working) {
       cancelRef.current?.focus();
     }
-  }, [confirming]);
+  }, [confirming, working]);
 
   // The notice's muted text would make the buttons look disabled.
   const button = "text-foreground";
@@ -39,10 +40,7 @@ export function PendingTransferNotice({
     <Notice role="status" tone="info">
       <div className="flex flex-col gap-3 @xl/settings:flex-row @xl/settings:items-center @xl/settings:justify-between">
         {confirming ? (
-          <span
-            className="[overflow-wrap:anywhere]"
-            id="cancel-request-confirm"
-          >
+          <span className="[overflow-wrap:anywhere]">
             Cancel the request? The link we sent{" "}
             <strong className="font-semibold">{pending.name}</strong> stops
             working, and a new request asks for your codes again.
@@ -59,7 +57,6 @@ export function PendingTransferNotice({
           {confirming ? (
             <>
               <Button
-                aria-describedby="cancel-request-confirm"
                 className={button}
                 disabled={working}
                 onClick={() => setConfirming(false)}

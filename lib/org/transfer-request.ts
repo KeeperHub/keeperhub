@@ -122,8 +122,8 @@ export async function saveRequest(params: {
 type Renewed = {
   token: string;
   request: PendingTransfer;
-  /** Puts the earlier link back, e.g. when the new email did not go out. */
-  undo: () => Promise<void>;
+  /** Puts the earlier link back, e.g. when the new email did not go out; false when the request changed meanwhile. */
+  undo: () => Promise<boolean>;
 };
 
 /**
@@ -167,8 +167,8 @@ export async function renewToken(
         .returning({ id: ownershipTransferRequest.id })
     : [];
   if (before && renewed.length > 0) {
-    const undo = async (): Promise<void> => {
-      await db
+    const undo = async (): Promise<boolean> => {
+      const restored = await db
         .update(ownershipTransferRequest)
         .set(before)
         .where(
@@ -176,7 +176,9 @@ export async function renewToken(
             eq(ownershipTransferRequest.id, open.id),
             eq(ownershipTransferRequest.tokenHash, tokenHash)
           )
-        );
+        )
+        .returning({ id: ownershipTransferRequest.id });
+      return restored.length > 0;
     };
     return { token, request: open, undo };
   }

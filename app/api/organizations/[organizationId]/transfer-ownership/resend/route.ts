@@ -51,9 +51,11 @@ export async function POST(
       expiresAt: pending.expiresAt,
     });
     if (!sent) {
-      await renewed.undo();
+      const restored = await renewed.undo().catch(() => false);
       return emailFailed(
-        "We could not send the email, so the link sent before still works. Try again in a minute."
+        restored
+          ? "We could not send the email, so the link sent before still works. Try again in a minute."
+          : "We could not send the email, and the request changed meanwhile. Check the Users list."
       );
     }
     await recordAuditEvent({

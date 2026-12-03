@@ -132,8 +132,8 @@ export function usePendingTransfer(
     cancel: () =>
       act(
         cancelOwnershipTransfer,
-        "Ownership transfer cancelled. Its link no longer works.",
-        "We could not cancel the transfer. Try again.",
+        "Request cancelled. Its link no longer works.",
+        "We could not cancel the request. Try again.",
         () => setPending(null)
       ),
   };

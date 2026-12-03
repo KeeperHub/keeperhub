@@ -94,7 +94,7 @@ Every refusal leaves the roles as they were.
 | 409 | `target_not_admin` | That member is not an admin (their role may have just changed) |
 | 409 | `target_deactivated` | That member's account is deactivated |
 | 409 | `target_unreachable` | That member has no verified email address to send the link to (wallet accounts need a step-up email) |
-| 409 | `request_replaced` | Another request replaced this one, or it was cancelled, while it was being sent |
+| 409 | `request_replaced` | Another request replaced this one, or it was cancelled, while it was being sent; the email may have gone out with a link that no longer works |
 | 429 | `rate_limited` | Too many attempts; wait and try again |
 | 503 | `email_send_failed` | The confirmation code, or the request email, could not be sent; no request is open (an earlier one it replaced is gone too), try again |
 | 500 | | Unexpected error. The request may or may not have been sent: check the open request (below) before trying again |
@@ -138,7 +138,7 @@ Owner only. Emails the admin a new link; the previous link stops working and the
 | 403 | `not_owner` | You are not the owner |
 | 404 | `no_request` | There is no open request |
 | 429 | `too_soon` | The email was sent less than a minute ago |
-| 503 | `email_send_failed` | The email could not be sent; the previous link still works, try again in a minute |
+| 503 | `email_send_failed` | The email could not be sent; the previous link still works unless the request changed meanwhile, try again in a minute |
 
 ### Accept or Decline as the Admin
 
@@ -184,6 +184,6 @@ Nothing changes and the owner is emailed. Returns `{ "declined": true }`.
 
 ### What Stays the Same
 
-Transferring ownership does not change the email the organization wallet is linked to, or the billing email: billing receipts keep going to the billing email already on file. KeeperHub does not use the wallet's email to sign in or to approve key exports. A wallet key exported before the transfer keeps working. The previous owner, now an admin, can still run workflows and API keys that send from the wallet, within spending limits. Failure alerts go to the owner unless people are picked under Settings > Organization > Alerts > Who gets alerts, so they go to the new owner from then on.
+Transferring ownership does not change the email the organization wallet is linked to, or the billing email: billing receipts keep going to the billing email already on file. KeeperHub does not use the wallet's email to sign in or to approve key exports. A wallet key exported before the transfer keeps working. The previous owner, now an admin, can still run workflows and use API keys that send from the wallet, and can change its spending limits. Failure alerts go to the owner unless people are picked under Settings > Organization > Alerts > Who gets alerts, so they go to the new owner from then on.
 
 API keys keep working after the transfer, and each acts with its creator's current role: keys the previous owner created now have admin access, so owner-only calls such as held payments fail with them, and keys the new owner created gain those calls. A key stops working when its creator leaves the organization, is removed from it or is deactivated, so create the keys your integrations need under another account before that happens.

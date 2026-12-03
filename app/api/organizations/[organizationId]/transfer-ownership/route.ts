@@ -105,6 +105,10 @@ export async function POST(
         "We could not send the email, so no request is open now. Try again in a minute."
       );
     }
+    // Another tab may have replaced or cancelled it while the email went out.
+    if ((await openRequest(organizationId))?.id !== saved.id) {
+      return refusal("REQUEST_REPLACED");
+    }
     await recordAuditEvent({
       actor: { userId, organizationId, authMethod: "session" },
       action: "org.ownership_transfer_requested",

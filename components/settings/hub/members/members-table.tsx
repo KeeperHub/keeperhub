@@ -153,8 +153,9 @@ export function MembersTable({
               // The owner is changed only by a transfer and never removed here.
               const roleEditable =
                 canManage && !isSelf && member.role !== "owner";
-              const offersOwner =
-                transfer !== undefined && member.role === "admin";
+              // Shown to the owner on every row; only an Admin can be asked.
+              const showsOwner = transfer !== undefined;
+              const offersOwner = showsOwner && member.role === "admin";
               const identifier = identifiers.get(member.id) ?? {
                 shown: member.user.email,
                 full: member.user.email,
@@ -240,15 +241,20 @@ export function MembersTable({
                         >
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent className={cn(offersOwner && "w-60")}>
+                        <SelectContent className={cn(showsOwner && "w-60")}>
                           <SelectItem value="viewer">Viewer</SelectItem>
                           <SelectItem value="member">Member</SelectItem>
                           <SelectItem value="admin">Admin</SelectItem>
-                          {offersOwner && (
+                          {showsOwner && (
                             <>
                               <SelectSeparator />
                               <SelectItem
-                                description="Ask them to take over. You become an Admin when they accept."
+                                description={
+                                  offersOwner
+                                    ? "Ask them to take over. You become an Admin when they accept."
+                                    : "Make them an Admin first."
+                                }
+                                disabled={!offersOwner}
                                 value="owner"
                               >
                                 Owner

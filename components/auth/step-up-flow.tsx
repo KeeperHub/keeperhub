@@ -79,7 +79,7 @@ type StepUpFlow = {
 };
 
 /**
- * The step-up every sensitive action asks for, driven against one endpoint:
+ * Step-up driven against one endpoint (the ownership dialog and accept page):
  * email and authenticator codes, or a wallet signature plus whatever factors
  * the wallet account turned on (codes first, then one signature on a fresh
  * challenge).

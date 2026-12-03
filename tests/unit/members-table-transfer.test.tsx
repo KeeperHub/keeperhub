@@ -23,13 +23,23 @@ vi.mock("@/components/ui/select", () => {
     SelectItem: ({
       value,
       children,
+      description,
+      disabled,
     }: {
       value: string;
       children: React.ReactNode;
+      description?: React.ReactNode;
+      disabled?: boolean;
     }) => {
       const pick = useContext(Pick);
       return (
-        <button data-option={value} onClick={() => pick(value)} type="button">
+        <button
+          data-option={value}
+          disabled={disabled}
+          onClick={() => pick(value)}
+          title={typeof description === "string" ? description : undefined}
+          type="button"
+        >
           {children}
         </button>
       );
@@ -271,10 +281,12 @@ afterEach(() => {
 describe("MembersTable ownership transfer", () => {
   it("offers Owner on admin rows only, and only to the owner", () => {
     render(true);
-    expect(
-      rowOf("Sam Lee").querySelector('[data-option="owner"]')
-    ).not.toBeNull();
-    expect(rowOf("Kim Park").querySelector('[data-option="owner"]')).toBeNull();
+    const ownerOption = (name: string) =>
+      rowOf(name).querySelector<HTMLButtonElement>('[data-option="owner"]');
+    expect(ownerOption("Sam Lee")?.disabled).toBe(false);
+    // Other rows show it switched off, saying why.
+    expect(ownerOption("Kim Park")?.disabled).toBe(true);
+    expect(ownerOption("Kim Park")?.title).toBe("Make them an Admin first.");
 
     render(false);
     expect(container.querySelector('[data-option="owner"]')).toBeNull();
@@ -296,16 +308,9 @@ describe("MembersTable ownership transfer", () => {
 
     expect(onRoleChange).not.toHaveBeenCalled();
     expect(dialog()?.textContent).toContain("Ask Sam Lee to become the Owner?");
-    const wallets = dialog()?.querySelector(
-      'a[href="/settings/org_1/wallets"]'
-    );
-    expect(wallets?.textContent).toBe("Wallets");
     const text = dialog()?.textContent ?? "";
     expect(text).toContain(
-      "The organization wallet stays linked to the email it was created with (the Recovery email under Wallets)"
-    );
-    expect(text).toContain(
-      "KeeperHub does not use that email to sign in or to approve key exports. If you exported the wallet key, that copy keeps working after the transfer."
+      "The organization wallet, if there is one, stays linked to the email it was created with; transferring ownership doesn't change it. KeeperHub does not use that email to sign in or to approve key exports. If the wallet's private key was exported before, whoever has that copy can still use it."
     );
   });
 
@@ -712,6 +717,26 @@ describe("MembersTable ownership transfer", () => {
     expect(onRequested).not.toHaveBeenCalled();
   });
 
+  it("reloads the roles when the request email fails after the codes passed", async () => {
+    render(true);
+    openTransfer();
+    type(ORG_NAME);
+    postTransferOwnership.mockResolvedValueOnce(
+      answer(401, { code: "factors_required", error: "Codes required" })
+    );
+    await click("Continue");
+    type("111111", field("email-code"));
+    type("222222", field("totp-code"));
+    postTransferOwnership.mockResolvedValueOnce(
+      answer(503, { code: "email_send_failed", error: "Email failed" })
+    );
+
+    await click("Submit codes");
+
+    // An earlier request it replaced is gone, so the list is re-read.
+    expect(onRequested).toHaveBeenCalledWith(ADMIN, false);
+  });
+
   it("reloads the roles when Resend is refused as no longer the owner", async () => {
     session.email = WALLET_EMAIL;
     postTransferOwnership.mockResolvedValueOnce(
@@ -771,6 +796,7 @@ describe("MembersTable ownership transfer", () => {
   it.each([
     [404, "target_not_found", "no longer in this organization"],
     [409, "target_unreachable", "We cannot email that Admin"],
+    [409, "request_replaced", "Another request replaced this one"],
   ])("locks the dialog on %s %s", async (status, code, message) => {
     render(true);
     openTransfer();

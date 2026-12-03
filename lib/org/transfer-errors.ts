@@ -65,9 +65,9 @@ export function refusal(error: TransferRefusal): NextResponse {
   return NextResponse.json({ error: message, code }, { status });
 }
 
-export const unauthorized = (): NextResponse =>
+export const unauthorized = (message = "Unauthorized"): NextResponse =>
   NextResponse.json(
-    { error: "Unauthorized", code: "session_required" },
+    { error: message, code: "session_required" },
     { status: 401 }
   );
 

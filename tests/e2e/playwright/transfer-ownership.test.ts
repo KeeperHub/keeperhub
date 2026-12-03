@@ -276,7 +276,7 @@ test.describe("transferring ownership", () => {
       await expect(notice).toBeVisible();
       await expect(notice).toContainText("expires on 10 Dec 2026");
       await fitsAcross(page, notice, screen);
-      for (const label of ["Resend email", "Cancel transfer"]) {
+      for (const label of ["Resend email", "Cancel request"]) {
         await fitsAcross(
           page,
           notice.getByRole("button", { name: label }),
@@ -284,7 +284,7 @@ test.describe("transferring ownership", () => {
         );
       }
       const row = page.locator("tr", { hasText: ADMIN.name });
-      await expect(row).toContainText("Owner transfer pending");
+      await expect(row).toContainText("Ownership request pending");
       // Still an admin until they accept.
       await expect(row.locator('[aria-label="Role"]')).toHaveText("Admin");
       await shoot(page, `${screen.width}-4-pending`);
@@ -378,7 +378,7 @@ test.describe("transferring ownership", () => {
         hasText: `We asked ${ADMIN.name} to accept. Nothing changes until they do.`,
       })
     ).toBeVisible();
-    await expect(row).toContainText("Owner transfer pending");
+    await expect(row).toContainText("Ownership request pending");
     await expect(row.locator('[aria-label="Role"]')).toHaveText("Admin");
     await expect(
       page
@@ -396,10 +396,18 @@ test.describe("transferring ownership", () => {
     ).toBeVisible();
     // Cancelling also reloads the members; let it land before the test ends.
     const reloaded = page.waitForResponse("**/list-members**");
-    await notice.getByRole("button", { name: "Cancel transfer" }).click();
+    await notice.getByRole("button", { name: "Cancel request" }).click();
+    // It asks first; the notice text changes to the question.
+    const confirm = page.getByRole("status").filter({
+      hasText: "Cancel the request?",
+    });
+    await expect(
+      confirm.getByRole("button", { name: "Keep request" })
+    ).toBeFocused();
+    await confirm.getByRole("button", { name: "Cancel request" }).click();
     await reloaded;
     await expect(notice).toBeHidden();
-    await expect(row).not.toContainText("Owner transfer pending");
+    await expect(row).not.toContainText("Ownership request pending");
   });
 
   test("accepts from the link and links to the settings", async ({ page }) => {

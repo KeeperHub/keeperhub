@@ -271,7 +271,7 @@ describe("ownership transfer page views", () => {
     expect(bullets).toHaveLength(4);
     expect(bullets[0]).toContain("You become the Owner");
     expect(bullets[1]).toBe(
-      "Alex Rivera becomes an Admin. Admins can still run workflows and API keys that send from the wallet, within spending limits. Change their role under Settings > Organization > Users if that should stop."
+      "As an Admin, Alex Rivera can still run workflows and use API keys that send from the wallet, and can change its spending limits. Change their role under Settings > Organization > Users if that should stop."
     );
     expect(bullets[3]).toBe(
       "After you accept, only you can make someone else the Owner."
@@ -367,7 +367,7 @@ describe("ownership transfer page views", () => {
     await openRequest();
 
     await click("Decline");
-    await click("Keep the request");
+    await click("Keep request");
 
     expect(declineOwnershipLink).not.toHaveBeenCalled();
     expect(hasButton("Accept")).toBe(true);
@@ -391,12 +391,14 @@ describe("ownership transfer page views", () => {
     buttonNamed("Decline").focus();
 
     await click("Decline");
-    expect(document.activeElement).toBe(buttonNamed("Keep the request"));
+    expect(document.activeElement).toBe(buttonNamed("Keep request"));
+    const describedBy =
+      buttonNamed("Keep request").getAttribute("aria-describedby");
     expect(
-      buttonNamed("Keep the request").getAttribute("aria-describedby")
-    ).toBe("decline-confirm");
+      describedBy && document.getElementById(describedBy)?.textContent
+    ).toContain("Decline this request?");
 
-    await click("Keep the request");
+    await click("Keep request");
     expect(document.activeElement).toBe(buttonNamed("Decline"));
   });
 
@@ -596,7 +598,7 @@ describe("ownership transfer page accept", () => {
     expect(heading()).toBe("Become the Owner of Acme Ops?");
   });
 
-  it("after a lost answer, a closed request says it may have gone through", async () => {
+  it("after a refused accept, the closed view says it may have gone through", async () => {
     await openRequest();
     acceptOwnershipLink.mockRejectedValueOnce(new TypeError("offline"));
     await click("Accept");

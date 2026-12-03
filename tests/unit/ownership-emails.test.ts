@@ -88,7 +88,7 @@ describe("ownership emails", () => {
     });
     const { text } = lastSent();
     expect(text).toContain(
-      "confirm it is you with an emailed code and your wallet."
+      "confirm it is you with your wallet, plus any codes you turned on."
     );
     expect(text).not.toContain("authenticator");
     expect(text).not.toContain("two-factor");

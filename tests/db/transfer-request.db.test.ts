@@ -394,7 +394,7 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
         throw new Error("not renewed");
       }
 
-      await renewed.undo();
+      expect(await renewed.undo()).toBe(true);
 
       expect((await requestByToken(first.token))?.toUserId).toBe(ADMIN);
       expect(await requestByToken(renewed.token)).toBeNull();
@@ -413,9 +413,26 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
       }
       const newer = await ask(ADMIN_2);
 
-      await renewed.undo();
+      expect(await renewed.undo()).toBe(false);
 
       expect((await stored())?.tokenHash).toBe(sha256(newer.token));
+    });
+
+    it("undo leaves a later Resend's link alone", async () => {
+      await ask();
+      const gap = (): Promise<void> =>
+        setTimes({ sentAt: new Date(Date.now() - RESEND_GAP_MS - 1000) });
+      await gap();
+      const first = await renewToken(ORG);
+      await gap();
+      const second = await renewToken(ORG);
+      if (!(first && second) || first === "too_soon" || second === "too_soon") {
+        throw new Error("not renewed");
+      }
+
+      expect(await first.undo()).toBe(false);
+
+      expect((await stored())?.tokenHash).toBe(sha256(second.token));
     });
 
     it("is null when there is no request", async () => {

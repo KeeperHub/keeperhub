@@ -3,6 +3,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { loginIdentifier } from "@/lib/auth/login-identifier";
+import { unauthorized } from "./transfer-errors";
 import {
   openRequest,
   type RequestView,
@@ -38,10 +39,7 @@ export async function openLink(
   if (!session?.user?.id) {
     return {
       ok: false,
-      response: NextResponse.json(
-        { error: "Sign in to open this request.", code: "session_required" },
-        { status: 401 }
-      ),
+      response: unauthorized("Sign in to open this request."),
     };
   }
   const found = await requestByToken(token);

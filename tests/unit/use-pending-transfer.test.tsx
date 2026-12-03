@@ -219,7 +219,7 @@ describe("usePendingTransfer", () => {
 
     expect(cancelOwnershipTransfer).toHaveBeenCalledWith("org_1");
     expect(toastSuccess).toHaveBeenCalledWith(
-      "Ownership transfer cancelled. Its link no longer works."
+      "Request cancelled. Its link no longer works."
     );
     expect(state.pending).toBeNull();
   });
@@ -320,7 +320,7 @@ describe("usePendingTransfer", () => {
     await act(() => state.cancel());
 
     expect(toastError).toHaveBeenCalledWith(
-      "We could not cancel the transfer. Try again."
+      "We could not cancel the request. Try again."
     );
     expect(state.pending).toEqual(PENDING);
   });
@@ -434,6 +434,17 @@ describe("PendingTransferNotice", () => {
     expect(onCancel).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(button("Cancel request"));
     expect(container.textContent).toContain("Waiting for Sam Lee");
+  });
+
+  it("returns focus to Cancel request once a failed cancel is done", () => {
+    show(false);
+    act(() => button("Cancel request").click());
+    act(() => button("Cancel request").click());
+    // Working: the button is off, so focus waits.
+    show(true);
+    show(false);
+
+    expect(document.activeElement).toBe(button("Cancel request"));
   });
 
   it("turns both buttons off while working", () => {

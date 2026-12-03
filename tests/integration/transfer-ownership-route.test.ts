@@ -134,6 +134,7 @@ beforeEach(() => {
   openRequest.mockResolvedValue(PENDING);
   cancelRequest.mockResolvedValue(true);
   closeRequest.mockResolvedValue(true);
+  undoRenew.mockResolvedValue(true);
   renewToken.mockResolvedValue({
     token: "tok_renewed",
     request: PENDING,
@@ -343,7 +344,9 @@ describe("GET /api/organizations/:id/transfer-ownership", () => {
   it("refuses without a session", async () => {
     getSession.mockResolvedValue(null);
 
-    expect((await get()).status).toBe(401);
+    const response = await get();
+    expect(response.status).toBe(401);
+    expect((await response.json()).code).toBe("session_required");
     expect(openRequest).not.toHaveBeenCalled();
   });
 
@@ -394,7 +397,9 @@ describe("DELETE /api/organizations/:id/transfer-ownership", () => {
   it("refuses without a session", async () => {
     getSession.mockResolvedValue(null);
 
-    expect((await cancel()).status).toBe(401);
+    const response = await cancel();
+    expect(response.status).toBe(401);
+    expect((await response.json()).code).toBe("session_required");
     expect(cancelRequest).not.toHaveBeenCalled();
   });
 
@@ -442,7 +447,9 @@ describe("POST /api/organizations/:id/transfer-ownership/resend", () => {
   it("refuses without a session", async () => {
     getSession.mockResolvedValue(null);
 
-    expect((await resend()).status).toBe(401);
+    const response = await resend();
+    expect(response.status).toBe(401);
+    expect((await response.json()).code).toBe("session_required");
     expect(renewToken).not.toHaveBeenCalled();
   });
 
@@ -479,6 +486,31 @@ describe("POST /api/organizations/:id/transfer-ownership/resend", () => {
       code: "email_send_failed",
     });
     expect(undoRenew).toHaveBeenCalledTimes(1);
+    expect(recordAuditEvent).not.toHaveBeenCalled();
+  });
+
+  it("says to check the list when the request changed before the undo", async () => {
+    sendRequestNotice.mockResolvedValue(false);
+    undoRenew.mockResolvedValue(false);
+
+    const response = await resend();
+
+    expect(response.status).toBe(503);
+    expect((await response.json()).error).toBe(
+      "We could not send the email, and the request changed meanwhile. Check the Users list."
+    );
+  });
+
+  it("refuses when another tab replaced the request while its email went out", async () => {
+    openRequest
+      .mockResolvedValueOnce(PENDING)
+      .mockResolvedValueOnce({ ...PENDING, id: "req_other" });
+
+    const response = await post({ newOwnerMemberId: "m_admin" });
+
+    expect(response.status).toBe(409);
+    expect((await response.json()).code).toBe("request_replaced");
+    expect(sendRequestNotice).toHaveBeenCalled();
     expect(recordAuditEvent).not.toHaveBeenCalled();
   });
 

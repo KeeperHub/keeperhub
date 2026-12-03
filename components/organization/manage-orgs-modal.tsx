@@ -31,7 +31,7 @@ import { useDigestSettingsOpener } from "@/components/organization/use-digest-de
 import {
   OWNER_CANNOT_LEAVE,
   transferOwnershipHref,
-} from "@/components/settings/hub/organization/leave-org-card";
+} from "@/components/settings/hub/nav";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -1649,7 +1649,7 @@ export function ManageOrgsModal({
                       {isOwner ? (
                         <>
                           <p className="text-muted-foreground text-xs">
-                            {OWNER_CANNOT_LEAVE} Or delete the organization.
+                            {OWNER_CANNOT_LEAVE}
                           </p>
                           <Button asChild className="w-full" variant="outline">
                             <Link
