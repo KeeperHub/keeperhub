@@ -97,11 +97,11 @@ import {
   fixtureNames,
   readFixtureFile,
 } from "../fixtures/workflow-canonical/build";
+import { assertTestDatabase } from "../utils/assert-test-database";
 
 type Json = Record<string, any>;
 
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
-const TEST_DB_NAME = /_test(_\w+)?$/;
 
 const TRIGGER = {
   id: "t1",
@@ -209,10 +209,7 @@ describe("strict mode, meta and canonicalize against a real database", () => {
   }
 
   beforeAll(async () => {
-    const dbName = new URL(DATABASE_URL).pathname.slice(1);
-    if (!TEST_DB_NAME.test(dbName)) {
-      throw new Error(`Refusing to run against database "${dbName}"`);
-    }
+    assertTestDatabase(DATABASE_URL);
     queryClient = postgres(DATABASE_URL, { max: 2 });
     db = drizzle(queryClient);
     await cleanup();
