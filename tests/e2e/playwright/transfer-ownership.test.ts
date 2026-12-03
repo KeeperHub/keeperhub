@@ -330,10 +330,14 @@ test.describe("transferring ownership", () => {
         });
       });
       await page.goto("/settings/account", { waitUntil: "domcontentloaded" });
-      await page.getByRole("button", { name: "Deactivate Account" }).click();
       const dialog = page.getByRole("alertdialog", {
         name: "Deactivate your account?",
       });
+      // A click before hydration does nothing, so it is retried.
+      await expect(async () => {
+        await page.getByRole("button", { name: "Deactivate Account" }).click();
+        await expect(dialog).toBeVisible({ timeout: 2000 });
+      }).toPass();
       await dialog.locator("#deactivateConfirmation").fill("DEACTIVATE");
       await dialog.getByRole("button", { name: "Continue" }).click();
 
