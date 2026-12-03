@@ -115,27 +115,47 @@ export async function POST(request: Request) {
       return viewerReadOnlyResponse();
     }
 
+    // Both filters are required: userId scopes the draft to the editing user,
+    // organizationId prevents access after the user has left the org.
+    const findExistingDraft = async () => {
+      const [row] = await db
+        .select()
+        .from(workflows)
+        .where(
+          and(
+            eq(workflows.name, CURRENT_WORKFLOW_NAME),
+            eq(workflows.userId, session.user.id),
+            eq(workflows.organizationId, organizationId)
+          )
+        )
+        .limit(1);
+      return row;
+    };
+
+    // The draft is read only once the integration and plan gates pass.
+    const lookup: { draft?: Awaited<ReturnType<typeof findExistingDraft>> } =
+      {};
     const gateFailure = await validateWorkflowDefinition(
-      draftGates({ nodes, organizationId })
+      draftGates({
+        nodes,
+        organizationId,
+        actionConfigOptions: async () => {
+          lookup.draft = await findExistingDraft();
+          // Nodes kept as in the stored draft (old "(Flashbots)" ones included) pass, as on PATCH.
+          return {
+            organizationId,
+            edges,
+            savedNodes: lookup.draft
+              ? sanitizeWorkflowData(lookup.draft.nodes ?? [], []).nodes
+              : undefined,
+          };
+        },
+      })
     );
     if (gateFailure) {
       return gateFailure;
     }
-
-    // Check if current workflow exists for this user in this org.
-    // Both filters are required: userId scopes the draft to the editing user,
-    // organizationId prevents access after the user has left the org.
-    const [existingWorkflow] = await db
-      .select()
-      .from(workflows)
-      .where(
-        and(
-          eq(workflows.name, CURRENT_WORKFLOW_NAME),
-          eq(workflows.userId, session.user.id),
-          eq(workflows.organizationId, organizationId)
-        )
-      )
-      .limit(1);
+    const existingWorkflow = lookup.draft;
 
     if (existingWorkflow) {
       // Update existing current workflow

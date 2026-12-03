@@ -128,7 +128,11 @@ export async function POST(request: Request): Promise<NextResponse> {
     const sanitized = { ...sanitizedImport, nodes: importedNodes };
 
     const result = await applyWorkflowDefinition({
-      gates: importGates({ nodes: sanitized.nodes, organizationId }),
+      gates: importGates({
+        nodes: sanitized.nodes,
+        edges: sanitized.edges,
+        organizationId,
+      }),
       persist: async () => {
         const [inserted] = await db
           .insert(workflows)
