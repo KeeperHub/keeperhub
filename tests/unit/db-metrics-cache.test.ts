@@ -94,6 +94,7 @@ const DEFAULT_DB_RETURNS: Record<string, unknown> = {
     mrrCentsTotal: 0,
     trialsByOutcome: [],
   },
+  getBundleOpsStateFromDb: { switches: {}, coverageAges: [] },
 };
 
 const dbMocks: Record<string, ReturnType<typeof vi.fn>> = Object.fromEntries(
@@ -176,6 +177,13 @@ const STUCK_PENDING_CHAIN_8453_RE =
   /keeperhub_web3_pending_transactions_stuck\{chain_id="8453"\}\s+2(\s|$)/m;
 const STUCK_PENDING_CHAIN_1_ANY_RE =
   /keeperhub_web3_pending_transactions_stuck\{chain_id="1"\}/m;
+
+const SWITCH_BUNDLE_SEND_OFF_RE =
+  /keeperhub_platform_switch_off\{switch="bundle_send"\}\s+1(\s|$)/m;
+const SWITCH_SKIP_ON_RE =
+  /keeperhub_platform_switch_off\{switch="skip_if_running"\}\s+0(\s|$)/m;
+const COVERAGE_AGE_CHAIN_1_RE =
+  /keeperhub_builder_coverage_measured_age_seconds\{chain_id="1"\}\s+200000(\s|$)/m;
 
 // MRR series. Label order follows the object passed to .set()
 // (plan, tier, billing_status), but stay tolerant of extra labels.
@@ -674,6 +682,18 @@ describe("keeperhub_web3_pending_transactions_stuck gauge", () => {
 
     expect(out).toMatch(STUCK_PENDING_CHAIN_1_RE);
     expect(out).toMatch(STUCK_PENDING_CHAIN_8453_RE);
+  });
+
+  it("emits the platform switches and each chain's builder-coverage age", async () => {
+    dbMocks.getBundleOpsStateFromDb.mockResolvedValue({
+      switches: { bundle_send: true, skip_if_running: false },
+      coverageAges: [{ chainId: 1, ageSeconds: 200_000 }],
+    });
+    await updateDbMetrics();
+    const out = await getDbMetrics();
+    expect(out).toMatch(SWITCH_BUNDLE_SEND_OFF_RE);
+    expect(out).toMatch(SWITCH_SKIP_ON_RE);
+    expect(out).toMatch(COVERAGE_AGE_CHAIN_1_RE);
   });
 
   it("drops a chain's series once its backlog clears", async () => {

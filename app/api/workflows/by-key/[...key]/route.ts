@@ -271,8 +271,13 @@ function parseDefinition(
 }
 
 // Node positions are not part of the equality rule, so a PUT that only moves nodes is a no-op.
-function isNoOp(ctx: PutContext, existing: WorkflowRow): boolean {
-  const { definition, stored } = ctx;
+function isNoOp(
+  ctx: PutContext,
+  existing: WorkflowRow,
+  gated?: { nodes: unknown; edges: unknown }
+): boolean {
+  const { definition } = ctx;
+  const stored = gated ?? ctx.stored;
   return (
     existing.name === definition.name &&
     existing.description === definition.description &&
@@ -299,6 +304,7 @@ async function createNew(ctx: PutContext): Promise<NextResponse | typeof RACED> 
       ...createGates({
         nodes: stored.nodes,
         sentNodes: ctx.sentNodes,
+        edges: stored.edges,
         organizationId,
         enabled: definition.enabled,
         projectId: definition.projectId,
@@ -387,7 +393,7 @@ async function replaceExisting(
     body: { ...ctx.definition, key: ctx.key },
     endpoint: ENDPOINT,
     ifMatch: ctx.ifMatch,
-    isUnchanged: (row) => isNoOp(ctx, row),
+    isUnchanged: (row, gated) => isNoOp(ctx, row, gated),
   });
   switch (result.kind) {
     case "response":

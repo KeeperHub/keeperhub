@@ -252,6 +252,7 @@ describe("CSRF proxy", () => {
       "/api/auth/anything/nested",
       "/api/billing/webhooks/stripe",
       "/api/cron/agentic-wallet-sweeper",
+      "/api/cron/builder-coverage",
       "/api/oauth/register",
       "/api/oauth/token",
       "/api/workflows/wf-123/webhook",

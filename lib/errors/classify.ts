@@ -79,6 +79,10 @@ const CHAIN_REJECTION_PATTERNS: readonly RegExp[] = [
 /** The wallet holds less than the run needs; anchored so a quoted RPC body never matches. */
 export const INSUFFICIENT_BALANCE_PATTERN = /^Insufficient \S+ balance\b/i;
 
+// The nonce manager's refusal when the wallet's queue behind a bundle step is full (WalletBusyError).
+export const WALLET_BUSY_PATTERN =
+  /^Wallet is busy: .* on chain \d+ while a bundle step holds it/i;
+
 /**
  * Ordered list of rules. First match wins. Order matters when patterns
  * overlap; more specific patterns should come before broader ones.
@@ -341,6 +345,16 @@ const RULES: readonly Rule[] = [
     code: DEFAULT_SYSTEM_ERROR_CODE,
   })),
 
+  // User-config: the user's own RPC preference redirected (never followed).
+  // Steps pass its errorClass; this is for paths that classify by text alone.
+  // Anchored to the error or a known step wrapper, so quoted text cannot match.
+  {
+    pattern:
+      /^(?:(?:Failed to check (?:balance|token balance|allowance)|Failed to fetch transaction|Failed to read nonce|Failed to read token metadata(?: or balance)?|Event query failed|Multicall batch \d+\/\d+ failed):\s*)?Your RPC preference for .+ answered with a redirect/i,
+    errorCategory: ErrorCategory.CONFIGURATION,
+    errorType: ExecutionErrorType.USER,
+    code: null,
+  },
   // System: RPC endpoints are KeeperHub-managed infrastructure, so a failover
   // exhaustion is a platform fault, not a third-party dependency failure.
   {
@@ -528,6 +542,13 @@ const RULES: readonly Rule[] = [
     errorType: ExecutionErrorType.USER,
     code: null,
   },
+  // Too many runs, or one of the same workflow, already wait for the wallet: refused at once, nothing sent.
+  {
+    pattern: WALLET_BUSY_PATTERN,
+    errorCategory: ErrorCategory.CONFIGURATION,
+    errorType: ExecutionErrorType.USER,
+    code: null,
+  },
 
   // System: deploy bugs / missing modules / missing secrets
   {
@@ -549,6 +570,18 @@ const RULES: readonly Rule[] = [
     code: "C-0003",
   },
 ];
+
+/** Whether the classifier reads this failure as the Wallet is busy refusal (the first rule it matches). */
+export function isWalletBusyFailure(
+  errorMessage: string | null | undefined
+): boolean {
+  const trimmed = errorMessage?.trim() ?? "";
+  return (
+    trimmed !== "" &&
+    RULES.find((rule) => rule.pattern.test(trimmed))?.pattern ===
+      WALLET_BUSY_PATTERN
+  );
+}
 
 /**
  * Classify a workflow execution error message into an `ErrorCategory` and a

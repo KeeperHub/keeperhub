@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -96,6 +97,10 @@ import {
   users,
   workflowExecutions,
 } from "@/lib/db/schema";
+import {
+  NESTED_LOOP,
+  nestedBundleWorkflow,
+} from "@/tests/utils/bundle-save-fixtures";
 import { assertTestDatabase } from "../utils/assert-test-database";
 
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
@@ -1231,5 +1236,37 @@ describe("workflows by key", () => {
     const runs =
       await queryClient`SELECT id FROM workflow_executions WHERE workflow_id = ${wf.id} AND deleted_at IS NULL`;
     expect(runs).toHaveLength(1);
+  });
+
+  describe("Send as Bundle checks on a PUT", () => {
+    beforeEach(() => {
+      vi.stubEnv("BUNDLE_SEND_ROLLOUT", `orgs:${ORG_A}`);
+      vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", `0x${"33".repeat(32)}`);
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it("a create refuses a bundle step wired into a nested For Each", async () => {
+      const wf = nestedBundleWorkflow();
+      const res = await putKey("bundle-new", wf as Json);
+      expect(res.status).toBe(422);
+      expect(JSON.stringify(await res.json())).toContain(NESTED_LOOP);
+      expect(await liveRows("bundle-new")).toBe(0);
+    });
+
+    it("a replace that changes only the edges checks them against the saved nodes", async () => {
+      const wf = nestedBundleWorkflow();
+      const created = await putKey("bundle-edges", {
+        nodes: wf.nodes,
+        edges: [],
+      });
+      expect(created.status).toBe(201);
+      const id = (await created.json()).id;
+      const nested = await putKey("bundle-edges", wf as Json);
+      expect(nested.status).toBe(422);
+      expect(JSON.stringify(await nested.json())).toContain(NESTED_LOOP);
+      expect((await rowOf(id)).edges).toEqual([]);
+    });
   });
 });

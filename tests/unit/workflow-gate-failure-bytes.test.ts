@@ -28,6 +28,13 @@ import {
   type DefinitionGate,
   validateWorkflowDefinition,
 } from "@/lib/workflow/definition-gates";
+import { formatActionConfigValidationResponse } from "@/lib/workflow/validation/action-config";
+import { validateWorkflowNodesForSave } from "@/lib/workflow/validation/save";
+import { validateSendModeForSave } from "@/lib/workflow/validation/send-mode";
+import {
+  bundleStep,
+  nestedBundleWorkflow,
+} from "../utils/bundle-save-fixtures";
 
 async function wire(gates: DefinitionGate[]): Promise<string> {
   const response = await validateWorkflowDefinition(gates);
@@ -160,6 +167,79 @@ describe("gate failure responses", () => {
     ).toMatchInlineSnapshot(
       `"422 {"error":"INVALID_ACTION_CONFIG","message":"Workflow contains invalid action configuration. Invalid node(s): \\"Broken\\" (actionType). Fix the listed fields and save again.","invalidFields":[{"code":"UNKNOWN_ACTION_TYPE","path":"nodes[0].data.config.actionType","actionType":"Nonexistent/thing","nodeId":"n1","nodeLabel":"Broken","received":"Nonexistent/thing","message":"Unknown action type \\"Nonexistent/thing\\"."}]}"`
     );
+  });
+
+  it("action configs with a bundle step the organization has not turned on", async () => {
+    const nodes = [bundleStep()];
+    const options = { organizationId: "org-1", edges: [] };
+    const wired = await wire([{ gate: "actionConfigs", nodes, options }]);
+    expect(wired).toMatchInlineSnapshot(
+      `"422 {"error":"INVALID_ACTION_CONFIG","message":"Workflow contains invalid action configuration. Invalid node(s): \\"Write\\": Send as: Bundle (sendMode: 'bundle') is not turned on for this organization yet. Set Send as to Normal transaction (sendMode: 'transaction'). Fix the listed fields and save again.","invalidFields":[{"code":"INVALID_FIELD_VALUE","path":"nodes[0].data.config.sendMode","actionType":"web3/write-contract","field":"sendMode","nodeId":"write-1","nodeLabel":"Write","received":"bundle","message":"Send as: Bundle (sendMode: \\"bundle\\") is not turned on for this organization yet. Set Send as to Normal transaction (sendMode: \\"transaction\\")."}]}"`
+    );
+    const direct = formatActionConfigValidationResponse(
+      await validateWorkflowNodesForSave(nodes, options)
+    );
+    expect(wired).toBe(`422 ${JSON.stringify(direct)}`);
+  });
+
+  it("action configs with a bundle step in a nested For Each", async () => {
+    const { nodes, edges } = nestedBundleWorkflow();
+    const options = { organizationId: "org-1", edges };
+    const wired = await wire([{ gate: "actionConfigs", nodes, options }]);
+    expect(wired).toMatchInlineSnapshot(
+      `"422 {"error":"INVALID_ACTION_CONFIG","message":"Workflow contains invalid action configuration. Invalid node(s): \\"Write\\": Send as Bundle cannot run inside a For Each that is inside another For Each yet. Move this step into a single For Each, or set Send as to Normal transaction (sendMode: 'transaction'). Fix the listed fields and save again.","invalidFields":[{"code":"INVALID_FIELD_VALUE","path":"nodes[2].data.config.sendMode","actionType":"web3/write-contract","field":"sendMode","nodeId":"write-1","nodeLabel":"Write","received":"bundle","message":"Send as Bundle cannot run inside a For Each that is inside another For Each yet. Move this step into a single For Each, or set Send as to Normal transaction (sendMode: \\"transaction\\")."}]}"`
+    );
+    const direct = formatActionConfigValidationResponse(
+      await validateWorkflowNodesForSave(nodes, options)
+    );
+    expect(wired).toBe(`422 ${JSON.stringify(direct)}`);
+  });
+
+  it("action configs read their options lazily", async () => {
+    const { nodes, edges } = nestedBundleWorkflow();
+    const options = { organizationId: "org-1", edges };
+    const eager = await wire([{ gate: "actionConfigs", nodes, options }]);
+    const lazy = await wire([
+      { gate: "actionConfigs", nodes, options: () => Promise.resolve(options) },
+    ]);
+    expect(lazy).toBe(eager);
+  });
+
+  it("edges alone wiring a saved bundle step into a nested For Each", async () => {
+    const { nodes, edges } = nestedBundleWorkflow();
+    const wired = await wire([
+      {
+        gate: "edgesSendMode",
+        savedNodes: nodes as never,
+        organizationId: "org-1",
+        edges,
+      },
+    ]);
+    expect(wired).toMatchInlineSnapshot(
+      `"422 {"error":"INVALID_ACTION_CONFIG","message":"Workflow contains invalid action configuration. Invalid node(s): \\"Write\\": Send as Bundle cannot run inside a For Each that is inside another For Each yet. Move this step into a single For Each, or set Send as to Normal transaction (sendMode: 'transaction'). Fix the listed fields and save again.","invalidFields":[{"code":"INVALID_FIELD_VALUE","path":"nodes[2].data.config.sendMode","actionType":"web3/write-contract","field":"sendMode","nodeId":"write-1","nodeLabel":"Write","received":"bundle","message":"Send as Bundle cannot run inside a For Each that is inside another For Each yet. Move this step into a single For Each, or set Send as to Normal transaction (sendMode: \\"transaction\\")."}]}"`
+    );
+    const direct = formatActionConfigValidationResponse(
+      await validateSendModeForSave(nodes as never, {
+        savedNodes: nodes as never,
+        organizationId: "org-1",
+        edges,
+      })
+    );
+    expect(wired).toBe(`422 ${JSON.stringify(direct)}`);
+  });
+
+  it("edges alone that keep every saved step valid", async () => {
+    const { nodes } = nestedBundleWorkflow();
+    expect(
+      await wire([
+        {
+          gate: "edgesSendMode",
+          savedNodes: nodes as never,
+          organizationId: "org-1",
+          edges: [],
+        },
+      ])
+    ).toBe("passes");
   });
 
   it("project and tag without an organization", async () => {
@@ -312,5 +392,28 @@ describe("gate failure issues", () => {
     for (const key of [undefined, null, "acme/one"]) {
       expect(await issuesOf([{ gate: "key", key }])).toEqual([]);
     }
+  });
+
+  it("carries the send-mode issues of an edges rejection", async () => {
+    const { nodes, edges } = nestedBundleWorkflow();
+    const failures = await collectDefinitionFailures([
+      {
+        gate: "edgesSendMode",
+        savedNodes: nodes as never,
+        organizationId: "org-1",
+        edges,
+      },
+    ]);
+    expect(failures).toHaveLength(1);
+    expect(failures[0].status).toBe(422);
+    expect(failures[0].issues).toMatchInlineSnapshot(`
+      [
+        {
+          "code": "INVALID_FIELD_VALUE",
+          "message": "Send as Bundle cannot run inside a For Each that is inside another For Each yet. Move this step into a single For Each, or set Send as to Normal transaction (sendMode: "transaction").",
+          "path": "nodes[2].data.config.sendMode",
+        },
+      ]
+    `);
   });
 });

@@ -515,6 +515,16 @@ type PaygCharge = {
   txUrl: string | null;
   chainId: number;
   createdAt: string;
+  state?: "paid" | "paid_by_credit" | "credit_due" | "credit_used";
+  paidByCredit?: boolean;
+};
+
+// A charge given back as credit says so under its transaction.
+const CHARGE_STATE_NOTE: Partial<
+  Record<NonNullable<PaygCharge["state"]>, string>
+> = {
+  credit_due: "Refunded as credit toward a later charge",
+  credit_used: "Refunded as credit, used by a later charge",
 };
 
 function formatDateTime(iso: string): string {
@@ -699,10 +709,18 @@ function PaygChargesTable({
                           />
                         </td>
                         <td className="py-2 pr-4">
-                          {formatUsdc(row.amountUsdc)}
+                          <ChargeAmount
+                            amountUsdc={row.amountUsdc}
+                            state={row.state}
+                          />
                         </td>
                         <td className="py-2">
-                          <ChargeTx txHash={row.txHash} txUrl={row.txUrl} />
+                          <ChargeTx
+                            paidByCredit={row.paidByCredit === true}
+                            state={row.state}
+                            txHash={row.txHash}
+                            txUrl={row.txUrl}
+                          />
                         </td>
                       </tr>
                     ))}
@@ -745,30 +763,67 @@ function TruncatedCopy({
   );
 }
 
+// A charge refunded as credit is not spend: the charge it paid shows the amount instead.
+function ChargeAmount({
+  amountUsdc,
+  state,
+}: {
+  amountUsdc: string;
+  state?: PaygCharge["state"];
+}): React.ReactElement {
+  if (state === "credit_due" || state === "credit_used") {
+    return (
+      <span
+        className="text-muted-foreground line-through"
+        title="Not kept: refunded as credit"
+      >
+        {formatUsdc(amountUsdc)}
+        <span className="sr-only"> (not kept: refunded as credit)</span>
+      </span>
+    );
+  }
+  return <>{formatUsdc(amountUsdc)}</>;
+}
+
 function ChargeTx({
   txHash,
   txUrl,
+  state,
+  paidByCredit,
 }: {
   txHash: string | null;
   txUrl: string | null;
+  state?: PaygCharge["state"];
+  paidByCredit: boolean;
 }): React.ReactElement {
+  const note = state ? CHARGE_STATE_NOTE[state] : undefined;
   if (!txHash) {
-    return <span className="text-muted-foreground">-</span>;
+    return (
+      <div className="space-y-0.5">
+        <span className="text-muted-foreground">
+          {paidByCredit || state === "paid_by_credit" ? "Paid by credit" : "-"}
+        </span>
+        {note && <p className="text-muted-foreground text-xs">{note}</p>}
+      </div>
+    );
   }
   return (
-    <div className="flex items-center gap-1.5">
-      <TruncatedCopy label="Transaction hash" value={txHash} />
-      {txUrl && (
-        <a
-          aria-label="View transaction on block explorer"
-          className="text-muted-foreground/70 transition-colors hover:text-foreground"
-          href={txUrl}
-          rel="noopener"
-          target="_blank"
-        >
-          <ExternalLink className="size-3.5" />
-        </a>
-      )}
+    <div className="space-y-0.5">
+      <div className="flex items-center gap-1.5">
+        <TruncatedCopy label="Transaction hash" value={txHash} />
+        {txUrl && (
+          <a
+            aria-label="View transaction on block explorer"
+            className="text-muted-foreground/70 transition-colors hover:text-foreground"
+            href={txUrl}
+            rel="noopener"
+            target="_blank"
+          >
+            <ExternalLink className="size-3.5" />
+          </a>
+        )}
+      </div>
+      {note && <p className="text-muted-foreground text-xs">{note}</p>}
     </div>
   );
 }

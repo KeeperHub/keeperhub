@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   validateIntegrations: vi.fn(),
   enforceFeatures: vi.fn(),
   validateActionConfigs: vi.fn(),
+  validateSendMode: vi.fn(),
   syncSchedule: vi.fn(),
   recordAudit: vi.fn(),
   recordSnapshot: vi.fn(),
@@ -28,8 +29,15 @@ vi.mock("@/lib/features/route-guard", () => ({
   enforceWorkflowFeatures: mocks.enforceFeatures,
 }));
 
+vi.mock("@/lib/workflow/validation/save", () => ({
+  validateWorkflowNodesForSave: mocks.validateActionConfigs,
+}));
+
+vi.mock("@/lib/workflow/validation/send-mode", () => ({
+  validateSendModeForSave: mocks.validateSendMode,
+}));
+
 vi.mock("@/lib/workflow/validation/action-config", () => ({
-  validateWorkflowActionConfigs: mocks.validateActionConfigs,
   formatActionConfigValidationResponse: (validation: {
     issues: unknown[];
   }) => ({
@@ -62,6 +70,7 @@ import {
   createGates,
   draftGates,
   importGates,
+  updateEdgesGates,
   updateNodesGates,
   updateProjectTagGates,
   updatePythGates,
@@ -103,7 +112,8 @@ beforeEach(() => {
   vi.unstubAllEnvs();
   mocks.validateIntegrations.mockResolvedValue({ valid: true });
   mocks.enforceFeatures.mockResolvedValue({ blocked: false });
-  mocks.validateActionConfigs.mockReturnValue({ valid: true, issues: [] });
+  mocks.validateActionConfigs.mockResolvedValue({ valid: true, issues: [] });
+  mocks.validateSendMode.mockResolvedValue({ valid: true, issues: [] });
   mocks.syncSchedule.mockResolvedValue(undefined);
   mocks.recordAudit.mockResolvedValue(undefined);
   mocks.recordSnapshot.mockResolvedValue(undefined);
@@ -257,7 +267,7 @@ describe("validateWorkflowDefinition gates", () => {
 
   describe("actionConfigs", () => {
     it("responds 422 with the formatted validation", async () => {
-      mocks.validateActionConfigs.mockReturnValue({
+      mocks.validateActionConfigs.mockResolvedValue({
         valid: false,
         issues: [{ path: "x" }],
       });
@@ -291,6 +301,38 @@ describe("validateWorkflowDefinition gates", () => {
       expect(options).toHaveBeenCalledTimes(1);
       expect(mocks.validateActionConfigs).toHaveBeenCalledWith([], {
         savedNodes: [],
+      });
+    });
+  });
+
+  describe("edgesSendMode", () => {
+    const savedNodes = [{ id: "stored" }] as never;
+    const gate = {
+      gate: "edgesSendMode",
+      savedNodes,
+      organizationId: "org-1",
+      edges: [{ id: "e" }],
+    } as const;
+
+    it("checks the saved nodes as saved against the new edges", async () => {
+      expect(await failureOf([gate])).toBeNull();
+      expect(mocks.validateSendMode).toHaveBeenCalledWith(savedNodes, {
+        savedNodes,
+        organizationId: "org-1",
+        edges: [{ id: "e" }],
+      });
+    });
+
+    it("responds 422 with the formatted validation", async () => {
+      mocks.validateSendMode.mockResolvedValue({
+        valid: false,
+        issues: [{ path: "x" }],
+      });
+      const result = await failureOf([gate]);
+      expect(result?.status).toBe(422);
+      expect(result?.body).toEqual({
+        error: "INVALID_ACTION_CONFIG",
+        issues: [{ path: "x" }],
       });
     });
   });
@@ -617,6 +659,7 @@ describe("gate builders", () => {
     const gates = createGates({
       nodes: sanitized as never,
       sentNodes: sent,
+      edges: [{ id: "edge" }],
       organizationId: "org-1",
       enabled: true,
       projectId: "p1",
@@ -640,6 +683,8 @@ describe("gate builders", () => {
     expect(gates[0]).toMatchObject({ validateConfig: true });
     expect(gates[4]).toMatchObject({
       options: {
+        organizationId: "org-1",
+        edges: [{ id: "edge" }],
         web3Connections: { incomingNodes: sent, editorSession: true },
       },
     });
@@ -655,6 +700,7 @@ describe("gate builders", () => {
     const base = {
       nodes: [] as never,
       sentNodes: [],
+      edges: [],
       organizationId: "org-1",
       projectId: undefined,
       tagId: undefined,
@@ -671,6 +717,7 @@ describe("gate builders", () => {
   it("importGates lists the import gates in order with no Pyth gate", () => {
     const gates = importGates({
       nodes: sanitized as never,
+      edges: [{ id: "edge" }],
       organizationId: "org-1",
     });
     expect(kinds(gates)).toEqual([
@@ -679,7 +726,14 @@ describe("gate builders", () => {
       "planGate",
       "actionConfigs",
     ]);
-    expect(gates[3]).toMatchObject({ options: { fromImport: true } });
+    expect(gates[3]).toMatchObject({
+      options: {
+        keepLegacy: true,
+        organizationId: "org-1",
+        edges: [{ id: "edge" }],
+        fromImport: true,
+      },
+    });
     for (const gate of gates) {
       if ("nodes" in gate) {
         expect(gate.nodes).toBe(sanitized);
@@ -688,12 +742,14 @@ describe("gate builders", () => {
   });
 
   it("draftGates lists the draft gates in order", () => {
+    const options = vi.fn();
     const gates = draftGates({
       nodes: sanitized as never,
       organizationId: "org-1",
+      actionConfigOptions: options,
     });
     expect(kinds(gates)).toEqual(["integrations", "planGate", "actionConfigs"]);
-    expect(gates[2]).toMatchObject({ options: {} });
+    expect((gates[2] as { options: unknown }).options).toBe(options);
   });
 
   it("update builders pin the raw and sanitized node arrays", () => {
@@ -721,6 +777,20 @@ describe("gate builders", () => {
         projectId: "p1",
         tagId: undefined,
         organizationId: null,
+      },
+    ]);
+
+    const edgesGates = updateEdgesGates({
+      savedNodes: sanitized as never,
+      organizationId: null,
+      edges: [{ id: "edge" }],
+    });
+    expect(edgesGates).toEqual([
+      {
+        gate: "edgesSendMode",
+        savedNodes: sanitized,
+        organizationId: undefined,
+        edges: [{ id: "edge" }],
       },
     ]);
 

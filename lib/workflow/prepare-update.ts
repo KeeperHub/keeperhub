@@ -12,6 +12,7 @@ import {
 import type { ResolvedAuthContext } from "@/lib/middleware/auth-helpers";
 import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
 import {
+  updateEdgesGates,
   updateKeyGates,
   updateNodesGates,
   updateProjectTagGates,
@@ -120,6 +121,22 @@ function definitionTouched(
   return (
     hashWorkflowDefinition(existing.nodes, existing.edges) !==
     hashWorkflowDefinition(updateData.nodes, updateData.edges)
+  );
+}
+
+// A patch checks the nodes it sends. A replace always sends them, so it checks them only when they differ and otherwise, like a patch of the edges alone, checks just the edges.
+function nodesNeedSaveGates(
+  mode: PrepareInput["mode"],
+  existing: WorkflowRow,
+  updateData: Record<string, unknown>
+): boolean {
+  if (!Array.isArray(updateData.nodes)) {
+    return false;
+  }
+  return (
+    mode === "patch" ||
+    hashWorkflowDefinition(existing.nodes, []) !==
+      hashWorkflowDefinition(updateData.nodes, [])
   );
 }
 
@@ -257,9 +274,9 @@ export async function prepareUpdate(
     );
   }
 
-  if (Array.isArray(updateData.nodes)) {
+  if (nodesNeedSaveGates(input.mode, existingWorkflow, updateData)) {
     // Integration gate checks authorization, not existence.
-    const incomingNodes = updateData.nodes;
+    const incomingNodes = updateData.nodes as WorkflowNodeForValidation[];
     const storedNodes = existingWorkflow.nodes ?? [];
     const definitionFailure = await validateWorkflowDefinition(
       updateSaveGates({
@@ -270,6 +287,10 @@ export async function prepareUpdate(
           const unkeptMarks = unkeptSenderMarkIds(incomingNodes, savedNodes);
           return {
             savedNodes,
+            organizationId: existingWorkflow.organizationId ?? undefined,
+            edges: Array.isArray(updateData.edges)
+              ? updateData.edges
+              : (existingWorkflow.edges ?? []),
             senderMarksInHistory:
               unkeptMarks.length > 0
                 ? await stepIdsMarkedInHistory(workflowId, unkeptMarks)
@@ -287,6 +308,19 @@ export async function prepareUpdate(
     );
     if (definitionFailure) {
       return definitionFailure;
+    }
+  } else if (Array.isArray(updateData.edges)) {
+    // Edges alone can wire a saved bundle step into a nested For Each.
+    const edgesFailure = await validateWorkflowDefinition(
+      updateEdgesGates({
+        savedNodes: sanitizeWorkflowData(existingWorkflow.nodes ?? [], [])
+          .nodes,
+        organizationId: existingWorkflow.organizationId,
+        edges: updateData.edges,
+      })
+    );
+    if (edgesFailure) {
+      return edgesFailure;
     }
   }
 

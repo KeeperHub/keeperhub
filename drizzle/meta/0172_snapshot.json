@@ -1,5 +1,5 @@
 {
-  "id": "15763f01-e36c-4712-8009-4cbfbd77f511",
+  "id": "34455bb2-650a-43f3-8354-fe7f41aabcbc",
   "prevId": "c0c8cd3d-a851-447d-9818-0e60657c6905",
   "version": "7",
   "dialect": "postgresql",
@@ -979,6 +979,13 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
+        },
+        "broadcast_rpc_urls": {
+          "name": "broadcast_rpc_urls",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "is_testnet": {
           "name": "is_testnet",
@@ -10546,12 +10553,6 @@
           "type": "timestamp",
           "primaryKey": false,
           "notNull": false
-        },
-        "key": {
-          "name": "key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -10612,28 +10613,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_workflows_org_key": {
-          "name": "idx_workflows_org_key",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"workflows\".\"key\" IS NOT NULL AND \"workflows\".\"deleted_at\" IS NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}

@@ -107,7 +107,8 @@ describe("version pill", () => {
     const at = html.indexOf(pill) + pill.length;
     const shown = html
       .slice(at, html.indexOf("</button>", at))
-      .replace(/<[^>]*>/g, "");
+      .split(/<[^>]*>/)
+      .join("");
     expect(shown).toBe("v7");
     const name = /aria-label="([^"]*)"/.exec(pill)?.[1] ?? "";
     expect(name.startsWith(shown)).toBe(true);

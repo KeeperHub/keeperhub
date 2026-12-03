@@ -45,8 +45,11 @@ export type PatchResult =
 export type ReplaceInput = SaveInput & {
   // The key the caller addressed. A row that no longer has it is not the one to replace.
   key: string;
-  // True when a row already equals the request, so nothing is written.
-  isUnchanged: (row: WorkflowRow) => boolean;
+  // True when a row already equals the request, so nothing is written. `gated` is the definition after the gates normalized it.
+  isUnchanged: (
+    row: WorkflowRow,
+    gated?: { nodes: unknown; edges: unknown }
+  ) => boolean;
 };
 
 export type ReplaceResult =

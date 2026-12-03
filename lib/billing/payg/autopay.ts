@@ -9,6 +9,7 @@ import {
   type EIP712TypedData,
   signTypedDataWithTurnkey,
 } from "@/lib/agentic-wallet/sign-typed-data";
+import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { facilitatorClient } from "@/lib/payments/x402/server";
 import { getOrganizationWallet } from "@/lib/web3/wallet-helpers";
 import { hasSufficientUsdc } from "./balance";
@@ -27,14 +28,19 @@ import {
   findPaygPayment,
   getPaygSpentRaw,
   markPaygPaymentSettled,
+  payPaygClaimWithCredit,
   releasePaygClaim,
 } from "./payments";
 import { getPaygPeriod, startOfUtcDay } from "./period";
 import { getPaygExecutionPriceRaw } from "./pricing";
 import { getPaygTreasuryOrNull } from "./treasury";
 
+const UNRECORDED_TRANSFER_MESSAGE =
+  "[PAYG] A settled transfer was not recorded on its charge";
+
 export type AutopayResult =
-  | { ok: true; txHash: string; amountRaw: bigint }
+  // txHash is null when an owed charge of the org paid it (no transfer).
+  | { ok: true; txHash: string | null; amountRaw: bigint }
   | { ok: false; reason: PaygBlockReason };
 
 // The facilitator settle response shape we depend on (from @x402). Kept local
@@ -183,18 +189,6 @@ export async function autopayForExecution(params: {
     return { ok: false, reason: zeroCap };
   }
 
-  // Stop an unfundable run before it costs a Turnkey signature and a
-  // facilitator round-trip. Unknown (unsupported chain, RPC failure) falls
-  // through and settles as before, so a flaky read never blocks a payer.
-  const funded = await hasSufficientUsdc({
-    payerAddress: wallet.walletAddress,
-    amountRaw: priceRaw,
-    chainId: config.chainId,
-  });
-  if (funded === false) {
-    return { ok: false, reason: "insufficient_funds" };
-  }
-
   // Claim the (org, execution) slot with a pending row before settling. The
   // unique constraint makes this the idempotency latch: exactly one caller wins
   // the insert and settles; a concurrent caller loses and backs off. The
@@ -224,6 +218,30 @@ export async function autopayForExecution(params: {
     return { ok: false, reason: capBlock };
   }
 
+  // An owed charge of the org (a free run's) pays this one when it can: no transfer, no balance read.
+  const credited = await payWithCredit({
+    organizationId,
+    executionId,
+    chainId: config.chainId,
+    amountRaw: priceRaw,
+  });
+  if (credited !== "transfer") {
+    return credited;
+  }
+
+  // Stop an unfundable run before it costs a Turnkey signature and a
+  // facilitator round-trip. Unknown (unsupported chain, RPC failure) falls
+  // through and settles as before, so a flaky read never blocks a payer.
+  const funded = await hasSufficientUsdc({
+    payerAddress: wallet.walletAddress,
+    amountRaw: priceRaw,
+    chainId: config.chainId,
+  });
+  if (funded === false) {
+    await releasePaygClaim(organizationId, executionId);
+    return { ok: false, reason: "insufficient_funds" };
+  }
+
   const settlement = await settleViaFacilitator({
     subOrgId: wallet.turnkeySubOrgId,
     // Turnkey's signWith lookup is case-sensitive; the org wallet is stored
@@ -238,18 +256,91 @@ export async function autopayForExecution(params: {
     return { ok: false, reason: settlement.reason };
   }
 
-  await markPaygPaymentSettled(organizationId, executionId, settlement.txHash);
+  // The USDC moved; if the charge does not record it, operators must match the transfer by hand.
+  const logUnrecorded = (error: unknown): void =>
+    logSystemError(ErrorCategory.BILLING, UNRECORDED_TRANSFER_MESSAGE, error, {
+      execution_id: executionId,
+      organization_id: organizationId,
+      tx_hash: settlement.txHash,
+      amount_raw: priceRaw.toString(),
+      chain_id: String(config.chainId),
+      // wallet_address: kept in the log line, scrubbed from Sentry (SENTRY_PII_LABELS).
+      wallet_address: wallet.walletAddress,
+    });
+  let recorded: boolean;
+  try {
+    recorded = await markPaygPaymentSettled(
+      organizationId,
+      executionId,
+      settlement.txHash
+    );
+  } catch (error) {
+    logUnrecorded(error);
+    throw error;
+  }
+  if (!recorded) {
+    logUnrecorded(
+      new Error("No pending charge was left to record the transfer")
+    );
+  }
   return { ok: true, txHash: settlement.txHash, amountRaw: priceRaw };
 }
 
-/** Resolve an existing payment row into a result: its tx when settled,
- * otherwise refuse so a pending or unfinished charge is never re-settled. */
+/**
+ * Pay the claim with an owed charge. "transfer" when none could be used and the claim is still pending, so
+ * the caller transfers; a failed claim whose outcome is unknown is refused, never transferred on top.
+ */
+async function payWithCredit(params: {
+  organizationId: string;
+  executionId: string;
+  chainId: number;
+  amountRaw: bigint;
+}): Promise<AutopayResult | "transfer"> {
+  try {
+    const outcome = await payPaygClaimWithCredit(params);
+    if (outcome.kind === "credited") {
+      return { ok: true, txHash: null, amountRaw: params.amountRaw };
+    }
+    // A claim that is no longer pending has nothing to settle a transfer into: refuse.
+    return outcome.kind === "none"
+      ? "transfer"
+      : { ok: false, reason: "payment_failed" };
+  } catch (error) {
+    logSystemError(
+      ErrorCategory.BILLING,
+      "[PAYG] Could not pay a charge with the organization's credit",
+      error,
+      { execution_id: params.executionId }
+    );
+    const row = await findPaygPayment(
+      params.organizationId,
+      params.executionId
+    ).catch(() => null);
+    if (row?.status === PAYG_PAYMENT_STATUS.pending) {
+      return "transfer";
+    }
+    return row ? settledOrRefuse(row) : { ok: false, reason: "payment_failed" };
+  }
+}
+
+/**
+ * Resolve an existing payment row into a result, so one execution is never charged twice: a settled row is
+ * paid (by its transfer, or by credit with no tx), and so is one owed back or credited onward since. Owed and
+ * credited rows count as paid because they belong to a run that already ended; a run is never charged after
+ * it ends, so this only answers a repeated delivery. Only a pending (unfinished) charge is refused.
+ */
 function settledOrRefuse(existing: {
   txHash: string | null;
   amountRaw: string;
   status: string;
+  creditedFromId?: string | null;
 }): AutopayResult {
-  if (existing.status === PAYG_PAYMENT_STATUS.settled && existing.txHash) {
+  const paid =
+    (existing.status === PAYG_PAYMENT_STATUS.settled &&
+      (existing.txHash !== null || Boolean(existing.creditedFromId))) ||
+    existing.status === PAYG_PAYMENT_STATUS.refundDue ||
+    existing.status === PAYG_PAYMENT_STATUS.credited;
+  if (paid) {
     return {
       ok: true,
       txHash: existing.txHash,

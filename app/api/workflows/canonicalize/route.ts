@@ -134,6 +134,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         ...createGates({
           nodes: sanitized.nodes,
           sentNodes,
+          edges: sanitized.edges,
           organizationId,
           enabled: body.enabled,
           projectId: body.projectId,
