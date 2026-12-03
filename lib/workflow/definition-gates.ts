@@ -219,6 +219,21 @@ async function checkPlanGate(
   return failure(402, body, issues);
 }
 
+// An invalid action-config or send-mode result as its 422 rejection.
+function validationFailure(
+  validation: Parameters<typeof formatActionConfigValidationResponse>[0]
+): GateFailure {
+  return failure(
+    422,
+    formatActionConfigValidationResponse(validation),
+    validation.issues.map((issue) => ({
+      path: issue.path,
+      code: issue.code,
+      message: issue.message,
+    }))
+  );
+}
+
 async function checkActionConfigs(
   gate: Extract<DefinitionGate, { gate: "actionConfigs" }>
 ): Promise<GateResponse> {
@@ -228,9 +243,7 @@ async function checkActionConfigs(
   if (validation.valid) {
     return null;
   }
-  return NextResponse.json(formatActionConfigValidationResponse(validation), {
-    status: 422,
-  });
+  return validationFailure(validation);
 }
 
 async function checkEdgesSendMode(
@@ -244,15 +257,7 @@ async function checkEdgesSendMode(
   if (validation.valid) {
     return null;
   }
-  return failure(
-    422,
-    formatActionConfigValidationResponse(validation),
-    validation.issues.map((issue) => ({
-      path: issue.path,
-      code: issue.code,
-      message: issue.message,
-    }))
-  );
+  return validationFailure(validation);
 }
 
 async function checkProjectTag(

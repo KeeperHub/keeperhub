@@ -29,6 +29,7 @@ const schema = vi.hoisted(() => ({
   tags: { id: "id" },
   workflowExecutions: { workflowId: "workflow_id" },
   workflowSchedules: { workflowId: "workflow_id" },
+  workflowFailureIncidents: { workflowId: "workflow_id" },
 }));
 
 function storedRow(): Record<string, unknown> {
@@ -130,6 +131,7 @@ vi.mock("@/lib/middleware/org-context", () => ({
 vi.mock("@/lib/logging", () => ({
   ErrorCategory: { DATABASE: "DATABASE" },
   logSystemError: vi.fn(),
+  logSystemWarn: vi.fn(),
 }));
 
 vi.mock("@/lib/db/integrations", () => ({
