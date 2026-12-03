@@ -651,7 +651,7 @@ type OwnershipChangeData = {
   email: string;
   organizationName: string;
   settingsUrl: string;
-  /** Signs in with a wallet: no password, and owner actions ask for a signature. */
+  /** Wallet sign-in: no password; owner actions ask for a signature. */
   walletAccount?: boolean;
 };
 
@@ -669,11 +669,11 @@ export function sendOwnershipTransferredEmail(
     title: `You are now the Owner of ${org}`,
     paragraphs: [
       `${from} made you the Owner of ${org} on KeeperHub. ${from} is now an Admin.`,
-      "As the Owner you can withdraw funds from the organization wallet, export its private key, release held payments, manage billing and plans, export the audit trail, delete the organization, and make another Admin the Owner.",
+      "As the Owner you can withdraw funds from the organization wallet, export its private key, release held payments, manage billing and plans, export the audit trail, delete the organization, and make another admin the owner.",
       data.walletAccount
         ? "These actions ask you to sign with your wallet, plus any codes you turned on."
         : "These actions ask for two-factor authentication. If you have not set it up yet, do it under Account security.",
-      `Workflow failure alerts that have no chosen recipients now come to you. ${BILLING_STAYS}`,
+      `Failure alerts now come to you unless people are picked under Who gets alerts. ${BILLING_STAYS}`,
     ],
     footer: `If you did not expect this, talk to ${from} or contact ${SUPPORT_EMAIL}.`,
     settingsUrl: data.settingsUrl,
@@ -692,7 +692,7 @@ export function sendOwnershipHandedOverEmail(
     title: `You are now an Admin of ${org}`,
     paragraphs: [
       `You transferred ownership of ${org} to ${to}. You are now an Admin: you keep workflows and members, but withdrawing funds, exporting the wallet key, held payments, billing and plans, exporting the audit trail, and deleting the organization are now up to ${to}.`,
-      `Workflow failure alerts that have no chosen recipients now go to ${to}. ${BILLING_STAYS}`,
+      `Failure alerts now go to ${to} unless people are picked under Who gets alerts. ${BILLING_STAYS}`,
     ],
     footer: data.walletAccount
       ? `If you did not do this, sign out your other sessions under Account security and contact ${SUPPORT_EMAIL}.`

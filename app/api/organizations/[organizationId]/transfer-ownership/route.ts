@@ -54,7 +54,7 @@ const ERRORS: Record<
   },
   TARGET_NOT_ADMIN: {
     message:
-      "That member is no longer an Admin, so nothing changed. Only an Admin can become the Owner.",
+      "That member is no longer an Admin, so nothing changed. Only an admin can become the owner.",
     status: 409,
     code: "target_not_admin",
   },

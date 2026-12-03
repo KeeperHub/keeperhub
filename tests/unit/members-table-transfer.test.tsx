@@ -262,7 +262,7 @@ describe("MembersTable ownership transfer", () => {
     openTransfer();
 
     expect(onRoleChange).not.toHaveBeenCalled();
-    expect(dialog()?.textContent).toContain("Make Sam Lee the owner?");
+    expect(dialog()?.textContent).toContain("Make Sam Lee the Owner?");
     const wallets = dialog()?.querySelector(
       'a[href="/settings/org_1/wallets"]'
     );
@@ -469,8 +469,56 @@ describe("MembersTable ownership transfer", () => {
       ADMIN.id,
       {}
     );
-    expect(toastSuccess).toHaveBeenCalledWith("We sent you a new code.");
+    expect(toastSuccess).toHaveBeenCalledWith("We emailed you a new code.");
     expect(dialog()?.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("does not claim a new code when Resend gets any other answer", async () => {
+    session.email = WALLET_EMAIL;
+    postTransferOwnership.mockResolvedValueOnce(
+      answer(401, {
+        code: "signature_required",
+        challenge: "c1",
+        required: ["wallet", "email"],
+      })
+    );
+    render(true);
+    openTransfer();
+    type(ORG_NAME);
+    await click("Continue");
+    postTransferOwnership.mockResolvedValueOnce(
+      answer(401, { error: "Unauthorized" })
+    );
+
+    await click("Resend");
+
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
+      "Unauthorized"
+    );
+  });
+
+  it("reloads the roles when Resend is refused as no longer the owner", async () => {
+    session.email = WALLET_EMAIL;
+    postTransferOwnership.mockResolvedValueOnce(
+      answer(401, {
+        code: "signature_required",
+        challenge: "c1",
+        required: ["wallet", "email"],
+      })
+    );
+    render(true);
+    openTransfer();
+    type(ORG_NAME);
+    await click("Continue");
+    postTransferOwnership.mockResolvedValueOnce(
+      answer(403, { code: "not_owner", error: "Only the owner" })
+    );
+
+    await click("Resend");
+
+    expect(dialog()).toBeNull();
+    expect(onTransferred).toHaveBeenCalledWith(ADMIN, false);
   });
 
   it("asks a wallet account only for the factors it turned on", async () => {

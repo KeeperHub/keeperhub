@@ -3,8 +3,9 @@ import { expect, test } from "./fixtures";
 import { box, horizontalOverflow } from "./utils/layout";
 import { openOrgSettings } from "./utils/settings";
 
-// Phone, tablet, small laptop, desktop, wide.
+// Small phone, phone, tablet, small laptop, desktop, wide.
 const SCREENS = [
+  { width: 375, height: 667 },
   { width: 390, height: 844 },
   { width: 768, height: 1024 },
   { width: 1024, height: 768 },
@@ -25,8 +26,14 @@ test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
 
 type Member = { organizationId?: string };
 
+// After a mocked transfer: the admin is the owner and the caller an admin.
+type Roles = { swapped: boolean };
+
 // The signed-in owner's organization, with one admin added to its list.
-async function withAdmin(page: Page): Promise<void> {
+async function withAdmin(
+  page: Page,
+  roles: Roles = { swapped: false }
+): Promise<void> {
   await page.route(
     "**/api/auth/organization/list-members**",
     async (route: Route) => {
@@ -48,7 +55,16 @@ async function withAdmin(page: Page): Promise<void> {
           image: null,
         },
       };
-      const members = [...list, admin];
+      const members = [...list, admin].map((row) => {
+        const entry = row as Member & { role?: string };
+        if (!roles.swapped) {
+          return entry;
+        }
+        if (entry.role === "owner") {
+          return { ...entry, role: "admin" };
+        }
+        return entry === admin ? { ...entry, role: "owner" } : entry;
+      });
       await route.fulfill({
         response,
         json: Array.isArray(data)
@@ -75,14 +91,35 @@ async function withTwoFactor(page: Page): Promise<void> {
   });
 }
 
+// The caller's role in the organization list, which settings trusts first.
+async function withListedRole(page: Page, roles: Roles): Promise<void> {
+  await page.route("**/api/organizations", async (route: Route) => {
+    if (route.request().method() !== "GET" || !roles.swapped) {
+      await route.fallback();
+      return;
+    }
+    const response = await route.fetch();
+    const list = (await response.json()) as { role?: string }[];
+    await route.fulfill({
+      response,
+      json: list.map((org) =>
+        org.role === "owner" ? { ...org, role: "admin" } : org
+      ),
+    });
+  });
+}
+
 async function fitsOnScreen(
   page: Page,
   locator: Locator,
-  width: number
+  screen: { width: number; height: number }
 ): Promise<void> {
   const found = await box(locator);
   expect(found.x).toBeGreaterThanOrEqual(0);
-  expect(found.x + found.width).toBeLessThanOrEqual(width);
+  expect(found.x + found.width).toBeLessThanOrEqual(screen.width);
+  // A tall window scrolls inside instead of running off the screen.
+  expect(found.y).toBeGreaterThanOrEqual(0);
+  expect(found.y + found.height).toBeLessThanOrEqual(screen.height);
   expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
 }
 
@@ -144,15 +181,15 @@ test.describe("transferring ownership", () => {
       await picker.click();
       const owner = page.getByRole("option", { name: /^Owner/ });
       await expect(owner).toBeVisible();
-      await fitsOnScreen(page, page.getByRole("listbox"), screen.width);
+      await fitsOnScreen(page, page.getByRole("listbox"), screen);
       await shoot(page, `${screen.width}-1-picker`);
 
       await owner.click();
       const dialog = page.getByRole("alertdialog");
-      await expect(dialog).toContainText(`Make ${ADMIN.name} the owner?`);
+      await expect(dialog).toContainText(`Make ${ADMIN.name} the Owner?`);
       // Picking Owner changes nothing until the transfer is confirmed.
       await expect(picker).toHaveText("Admin");
-      await fitsOnScreen(page, dialog, screen.width);
+      await fitsOnScreen(page, dialog, screen);
       expect(await titleClearsClose(dialog)).toBe(true);
       const next = dialog.getByRole("button", { name: "Continue" });
       await expect(next).toBeDisabled();
@@ -160,13 +197,55 @@ test.describe("transferring ownership", () => {
 
       const name = await dialog.locator("label .font-mono").innerText();
       await dialog.getByLabel(/to confirm$/).fill(name);
+      // Reachable on the smallest phone, scrolled inside the window.
+      await next.scrollIntoViewIfNeeded();
+      await expect(next).toBeInViewport();
       await expect(next).toBeEnabled();
       await next.click();
 
       await expect(dialog.getByText("Email code").first()).toBeVisible();
       expect(posted).toEqual({ newOwnerMemberId: ADMIN.id });
-      await fitsOnScreen(page, dialog, screen.width);
+      await fitsOnScreen(page, dialog, screen);
       await shoot(page, `${screen.width}-3-codes`);
     });
   }
+
+  test("shows the new roles once the transfer goes through", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const roles: Roles = { swapped: false };
+    await withAdmin(page, roles);
+    await withListedRole(page, roles);
+    await withTwoFactor(page);
+    await page.route(
+      "**/api/organizations/*/transfer-ownership",
+      async (route: Route) => {
+        roles.swapped = true;
+        await route.fulfill({
+          json: { success: true, newOwnerMemberId: ADMIN.id },
+        });
+      }
+    );
+    await openOrgSettings(page, "users");
+
+    const row = page.locator("tr", { hasText: ADMIN.name });
+    await row.locator('[aria-label="Role"]').click();
+    await page.getByRole("option", { name: /^Owner/ }).click();
+    const dialog = page.getByRole("alertdialog");
+    const name = await dialog.locator("label .font-mono").innerText();
+    await dialog.getByLabel(/to confirm$/).fill(name);
+    await dialog.getByRole("button", { name: "Continue" }).click();
+
+    await expect(dialog).toBeHidden();
+    await expect(
+      page.locator("[data-sonner-toast]", {
+        hasText: `${ADMIN.name} is now the Owner. You are an Admin.`,
+      })
+    ).toBeVisible();
+    // The new owner's row is no longer an admin's, so it offers no Owner.
+    await expect(row).toContainText("Owner");
+    await expect(row.locator('[aria-label="Role"]')).toHaveCount(0);
+    await shoot(page, "1280-4-after");
+  });
 });

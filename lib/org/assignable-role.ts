@@ -48,7 +48,7 @@ export function assertInvitableRole(role: unknown): void {
   }
 }
 
-/** An invitation's role, when it is accepted (one sent with "owner" before this rule). */
+/** An invitation's role when accepted (old ones could say "owner"). */
 export function assertAcceptableRole(role: unknown): void {
   if (!isAssignableRole(role)) {
     throw new APIError("BAD_REQUEST", { message: INVITATION_ROLE_MESSAGE });

@@ -232,24 +232,14 @@ export function TransferOwnershipDialog({
     (!walletFactors.includes("email") || dual.emailOtp.trim().length === 6);
 
   // The first answer mints the email code; asking again sends a new one.
-  const resendWalletEmail = async (): Promise<void> => {
-    try {
-      const response = await send({});
-      if (response.status === 401) {
-        dual.setEmailOtp("");
-        toast.success("We sent you a new code.");
-        return;
-      }
-      setError({
-        message: (await readAnswer(response)).error ?? UNCONFIRMED,
-        final: false,
-      });
-    } catch {
-      setError({
-        message: "Could not send a new code. Try again.",
-        final: false,
-      });
+  const resendWalletEmail = async (target: OrgMember): Promise<void> => {
+    const response = await send({});
+    if ((await readAnswer(response)).code === "signature_required") {
+      dual.setEmailOtp("");
+      toast.success("We emailed you a new code.");
+      return;
     }
+    await settle(response, target);
   };
 
   const backToConfirm = (): void => {
@@ -259,7 +249,7 @@ export function TransferOwnershipDialog({
 
   const context = (
     <>
-      Confirm it is you to make <strong>{who}</strong> the owner of{" "}
+      Confirm it is you to make <strong>{who}</strong> the Owner of{" "}
       <strong>{organizationName}</strong>.
     </>
   );
@@ -269,12 +259,12 @@ export function TransferOwnershipDialog({
       onOpenChange={(next) => !(next || busy) && close()}
       open={member !== null}
     >
-      {/* A long name without spaces breaks rather than widening the window. */}
-      <AlertDialogContent className="[overflow-wrap:anywhere]">
+      {/* Long names break; a tall window scrolls on small phones. */}
+      <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto [overflow-wrap:anywhere]">
         <AlertDialogHeader>
           {/* Clear of the close button: a long name runs the title under it. */}
           <AlertDialogTitle className="px-6 sm:pl-0">
-            Make {who} the owner?
+            Make {who} the Owner?
           </AlertDialogTitle>
           <AlertDialogDescription>
             {who} takes over {organizationName} and you become an Admin.
@@ -333,7 +323,7 @@ export function TransferOwnershipDialog({
                   <Button
                     disabled={busy}
                     onClick={() => {
-                      resendWalletEmail().catch(() => undefined);
+                      run(resendWalletEmail).catch(() => undefined);
                     }}
                     size="sm"
                     variant="ghost"
@@ -394,8 +384,8 @@ export function TransferOwnershipDialog({
               </li>
               <li>
                 Billing receipts keep going to the billing email already on
-                file. Workflow failure alerts with no chosen recipients go to{" "}
-                {who}.
+                file. Failure alerts go to {who} unless people are picked under
+                Who gets alerts.
               </li>
               <li>
                 An organization has one owner. You cannot undo this yourself:
@@ -430,7 +420,7 @@ export function TransferOwnershipDialog({
               </Notice>
             )}
 
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-2" data-keyboard-safe>
               <Label htmlFor="transferOwnershipConfirmation">
                 Type{" "}
                 <span className="font-mono font-semibold">

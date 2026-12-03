@@ -31,7 +31,7 @@ The `newOwnerMemberId` field is only required when you are the last remaining ow
 POST /api/organizations/{organizationId}/transfer-ownership
 ```
 
-Hand the organization to one of its admins without leaving it. The caller must be the owner and must be signed in (API keys are not accepted). In one step the owner becomes an admin and the admin becomes the owner, and the new owner takes over the owner-only actions: withdrawing funds, exporting the organization wallet's key, held payments, billing and plans, and deleting the organization. The change is recorded in the audit log and both people are emailed.
+Hand the organization to one of its admins without leaving it. The caller must be the owner and must be signed in (API keys are not accepted). In one step the owner becomes an admin and the admin becomes the owner, and the new owner takes over the owner-only actions: withdrawing funds, exporting the organization wallet's key, held payments, billing and plans, exporting the audit trail, and deleting the organization. The change is recorded in the audit log and both people are emailed.
 
 **Owner and step-up confirmation required.** The caller's role and the chosen admin are checked first, so a transfer that cannot happen is refused before any code is sent. The owner then passes the same confirmation as other sensitive actions (`org_ownership_transfer`):
 
@@ -81,4 +81,4 @@ Every refusal leaves the roles as they were.
 | 503 | `email_send_failed` | The confirmation code could not be emailed; try again |
 | 500 | | Unexpected error. The transfer may or may not have happened: list the members before trying again |
 
-Transferring ownership does not change the email the organization wallet is linked to, or the billing email: billing receipts keep going to the billing email already on file. Workflow failure alerts with no chosen recipients go to the owner, so they go to the new owner from then on.
+Transferring ownership does not change the email the organization wallet is linked to, or the billing email: billing receipts keep going to the billing email already on file. Failure alerts go to the owner unless people are picked under Who gets alerts, so they go to the new owner from then on.

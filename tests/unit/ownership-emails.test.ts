@@ -73,7 +73,7 @@ describe("ownership emails", () => {
     }
     expect(sent.text).toContain("two-factor authentication");
     expect(sent.text).toContain(
-      "Workflow failure alerts that have no chosen recipients now come to you."
+      "Failure alerts now come to you unless people are picked under Who gets alerts."
     );
     expect(sent.text).toContain(
       "Billing receipts keep going to the billing email already on file."
@@ -101,7 +101,7 @@ describe("ownership emails", () => {
       "withdrawing funds, exporting the wallet key, held payments, billing and plans, exporting the audit trail, and deleting the organization are now up to Sam Lee."
     );
     expect(sent.text).toContain(
-      "Workflow failure alerts that have no chosen recipients now go to Sam Lee."
+      "Failure alerts now go to Sam Lee unless people are picked under Who gets alerts."
     );
     expect(sent.text).toContain(
       `If you did not do this, change your password, sign out your other sessions under Account security, and contact ${SUPPORT_EMAIL}.`

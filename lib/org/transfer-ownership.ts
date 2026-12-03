@@ -106,10 +106,11 @@ export async function precheckTransfer(
 
 /**
  * Hand an organization from its owner to one of its admins: the owner becomes
- * an admin and the admin the owner, and the org wallet's creator link (which
- * gates key export) and its web3 connection move with it. Member and user rows are locked first, so a
- * member removed, re-roled or deactivated meanwhile is seen. The owner is
- * demoted before the admin is promoted: one owner row per organization.
+ * an admin and the admin the owner. The org wallet's creator link (which gates
+ * key export) and its web3 connection move with it. Member and user rows are
+ * locked first, so a member removed, re-roled or deactivated meanwhile is
+ * seen. The owner is demoted before the admin is promoted: one owner row per
+ * organization.
  */
 export async function transferOwnership(
   tx: Tx,
