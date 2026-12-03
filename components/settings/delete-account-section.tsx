@@ -23,7 +23,7 @@ import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
 import { authClient, useSession } from "@/lib/auth-client";
 import { useDualFactorState } from "@/lib/mfa/use-dual-factor-state";
-import { settingsAnchor } from "./hub/nav";
+import { transferOwnershipHref } from "./hub/nav";
 
 type Refusal = {
   error?: string;
@@ -183,7 +183,7 @@ export function DeactivateAccountSection(): React.ReactElement {
                         <span className="mt-1 block" key={org.id}>
                           <Link
                             className="underline underline-offset-2"
-                            href={`/settings/${encodeURIComponent(org.id)}/users?highlight=${settingsAnchor("Members")}`}
+                            href={transferOwnershipHref(org.id)}
                             onClick={() => {
                               setOpen(false);
                               closeOverlays();
