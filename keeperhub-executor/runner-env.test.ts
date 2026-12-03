@@ -22,6 +22,17 @@ describe("runner-env", () => {
       const unique = new Set(RUNNER_SYSTEM_ENV_VARS);
       expect(unique.size).toBe(RUNNER_SYSTEM_ENV_VARS.length);
     });
+
+    it("forwards the operator settings a send reads at run time (bundles, wallet queue)", () => {
+      for (const name of [
+        "BUNDLE_BUILDER_RPS",
+        "BUNDLE_SEND_ORG_HOURLY_LIMIT",
+        "BUNDLE_SEND_ROLLOUT",
+        "WALLET_LOCK_MAX_WAITERS",
+      ]) {
+        expect(RUNNER_SYSTEM_ENV_VARS).toContain(name);
+      }
+    });
   });
 
   describe("getRunnerSystemEnvVars", () => {

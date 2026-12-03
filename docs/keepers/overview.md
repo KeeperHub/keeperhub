@@ -124,12 +124,16 @@ Post messages to Discord channels.
 - Dynamic variables from workflow
 
 #### Send Slack Message
-Post messages to Slack channels.
+Post messages to Slack channels, or reply in a thread.
 
 **Configuration:**
 - Connection (Slack bot token)
 - Channel selection
 - Message content
+- Thread TS (optional): reply in the thread of this message
+- Also send to channel (optional): also show a thread reply in the channel
+
+**Output:** Success status, message timestamp (`ts`), channel ID
 
 #### Send Telegram Message
 Send messages to Telegram chats and channels.
