@@ -37,6 +37,13 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/organizations/{organizationId}/transfer-ownership",
+      "route_file": "app/api/organizations/[organizationId]/transfer-ownership/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 112
+    },
+    {
+      "method": "DELETE",
       "path": "/api/projects/{projectId}",
       "route_file": "app/api/projects/[projectId]/route.ts",
       "source": "docs/api/projects.md",
@@ -139,7 +146,7 @@
       "path": "/api/auth/organization/list-members",
       "route_file": "app/api/auth/[...all]/route.ts",
       "source": "docs/api/organizations.md",
-      "line": 53
+      "line": 57
     },
     {
       "method": "GET",
@@ -217,6 +224,20 @@
       "route_file": "app/api/organizations/[organizationId]/failure-alerts/preview/route.ts",
       "source": "docs/api/failure-alerts.md",
       "line": 122
+    },
+    {
+      "method": "GET",
+      "path": "/api/organizations/{organizationId}/transfer-ownership",
+      "route_file": "app/api/organizations/[organizationId]/transfer-ownership/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 94
+    },
+    {
+      "method": "GET",
+      "path": "/api/ownership-transfers/{token}",
+      "route_file": "app/api/ownership-transfers/[token]/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 136
     },
     {
       "method": "GET",
@@ -489,7 +510,28 @@
       "path": "/api/organizations/{organizationId}/transfer-ownership",
       "route_file": "app/api/organizations/[organizationId]/transfer-ownership/route.ts",
       "source": "docs/api/organizations.md",
-      "line": 31
+      "line": 37
+    },
+    {
+      "method": "POST",
+      "path": "/api/organizations/{organizationId}/transfer-ownership/resend",
+      "route_file": "app/api/organizations/[organizationId]/transfer-ownership/resend/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 120
+    },
+    {
+      "method": "POST",
+      "path": "/api/ownership-transfers/{token}/accept",
+      "route_file": "app/api/ownership-transfers/[token]/accept/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 151
+    },
+    {
+      "method": "POST",
+      "path": "/api/ownership-transfers/{token}/decline",
+      "route_file": "app/api/ownership-transfers/[token]/decline/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 157
     },
     {
       "method": "POST",

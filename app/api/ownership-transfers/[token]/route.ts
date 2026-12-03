@@ -1,0 +1,41 @@
+import { NextResponse } from "next/server";
+import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { personLabel } from "@/lib/org/person-label";
+import { openLink } from "@/lib/org/transfer-link";
+
+/**
+ * GET /api/ownership-transfers/:token
+ *
+ * What the emailed link asks: which organization, who asked, until when.
+ * Only for the signed-in admin it was sent to.
+ */
+export async function GET(
+  request: Request,
+  context: { params: Promise<{ token: string }> }
+): Promise<NextResponse> {
+  try {
+    const { token } = await context.params;
+    const opened = await openLink(request, token);
+    if (!opened.ok) {
+      return opened.response;
+    }
+    const { request: found } = opened;
+    return NextResponse.json({
+      organizationId: found.organizationId,
+      organizationName: found.organizationName,
+      fromName: personLabel({ name: found.fromName, email: found.fromEmail }),
+      expiresAt: found.expiresAt.toISOString(),
+    });
+  } catch (error) {
+    logSystemError(
+      ErrorCategory.DATABASE,
+      "[Transfer ownership] Link lookup failed",
+      error,
+      { endpoint: "/api/ownership-transfers/[token]", operation: "view" }
+    );
+    return NextResponse.json(
+      { error: "Failed to load the ownership request" },
+      { status: 500 }
+    );
+  }
+}

@@ -99,14 +99,18 @@ Organizations have four roles: owner, admin, member, and viewer. See [Access Con
 
 ### Organization Ownership
 
-The user who creates an organization becomes its owner. The owner can hand the organization to one of its admins and stay in it as an admin:
+The user who creates an organization becomes its owner. The owner can hand the organization to one of its admins and stay in it as an admin. It takes two steps: you send the request, and the admin accepts it, so nothing changes if you pick the wrong person.
 
 1. Go to Settings > Organization > Users
 2. In an admin's role picker, choose **Owner**
 3. Type the organization's name to confirm and click **Continue**
-4. Enter the code we email you and your authenticator code, then click **Transfer ownership**. Wallet accounts enter any codes they turned on, then sign with their wallet.
+4. Enter the code we email you and your authenticator code, then click **Send request**. Wallet accounts enter any codes they turned on, then sign with their wallet.
 
-That admin becomes the owner and you become an admin. Withdrawing funds, exporting the wallet key, held payments, billing and plans, exporting the audit trail, and deleting the organization move to the new owner; you keep workflows, members and the settings admins manage. Only an admin can become the owner, so make a member or viewer an admin first. Both of you get an email about the change, and it is recorded in the audit trail.
+We email the admin a link. Until they accept, nothing changes: the Users page shows the request as pending, and you can resend the email or cancel the transfer. The admin has 7 days to accept. The request is dropped if, before then, you are no longer the owner or they are no longer an admin.
+
+The admin opens the link, signs in with their own account, and clicks **Accept**. They confirm it is them with an emailed code and their authenticator code (wallet accounts sign with their wallet). They can also decline, and you get an email saying so.
+
+When they accept, they become the owner and you become an admin. Withdrawing funds, exporting the wallet key, held payments, billing and plans, exporting the audit trail, and deleting the organization move to the new owner; you keep workflows, members and the settings admins manage. Only an admin can become the owner, so make a member or viewer an admin first. Both of you get an email about the change, and every step is recorded in the audit trail.
 
 To hand the organization over and leave it, see [Leaving an Organization](#leaving-an-organization).
 

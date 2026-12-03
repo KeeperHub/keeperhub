@@ -1,16 +1,18 @@
 "use client";
 
 import { UserPlus } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { InviteMemberForm } from "@/components/organization/invite-modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { loginIdentifier } from "@/lib/auth/login-identifier";
 import { useSession } from "@/lib/auth-client";
 import { useOrgMembers } from "./hooks/use-org-members";
+import { usePendingTransfer } from "./hooks/use-pending-transfer";
 import { InvitationsCard } from "./invitations-card";
 import { MemberStats } from "./member-stats";
 import { MembersTable } from "./members/members-table";
+import { PendingTransferNotice } from "./members/pending-transfer-notice";
 import { invitationTiming } from "./relative-time";
 import { EmptyState, SectionHeader, SettingsCard } from "./section";
 import { useSettingsContext } from "./settings-context";
@@ -33,6 +35,15 @@ export function UsersSection(): React.ReactElement {
   const members = useOrgMembers();
   const [query, setQuery] = useState("");
   const [inviting, setInviting] = useState(false);
+  const transfer = usePendingTransfer(organizationId, isOwner);
+  const { reload: reloadTransfer } = transfer;
+
+  // A role change or removal can close the request.
+  useEffect(() => {
+    if (members.members) {
+      reloadTransfer();
+    }
+  }, [members.members, reloadTransfer]);
 
   const currentMemberId =
     members.members.find((m) => m.userId === session?.user?.id)?.id ?? null;
@@ -86,6 +97,20 @@ export function UsersSection(): React.ReactElement {
         bodyClassName="p-2"
         title="Members"
       >
+        {isOwner && transfer.pending && (
+          <div className="px-2 pb-2">
+            <PendingTransferNotice
+              onCancel={() => {
+                transfer.cancel().catch(() => undefined);
+              }}
+              onResend={() => {
+                transfer.resend().catch(() => undefined);
+              }}
+              pending={transfer.pending}
+              working={transfer.working}
+            />
+          </div>
+        )}
         {!members.loading && filtered.length === 0 && (
           <EmptyState>No members match that search.</EmptyState>
         )}
@@ -103,7 +128,13 @@ export function UsersSection(): React.ReactElement {
                 ? {
                     organizationId,
                     organizationName,
-                    onTransferred: members.afterTransfer,
+                    pendingMemberId: transfer.pending?.memberId ?? null,
+                    onRequested: async (member, sent) => {
+                      await transfer.afterRequest(member, sent);
+                      if (!sent) {
+                        await members.refetch();
+                      }
+                    },
                   }
                 : undefined
             }

@@ -1,146 +1,138 @@
+import { NextResponse } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
   getSession,
   authorizeAction,
-  transferOwnership,
   precheckTransfer,
-  recordAuditEvents,
-  sendOwnershipTransferredEmail,
-  sendOwnershipHandedOverEmail,
-  logSystemWarn,
+  transferOwnership,
+  saveRequest,
+  openRequest,
+  cancelRequest,
+  renewToken,
+  sendRequestNotice,
+  recordAuditEvent,
+  getOrgRole,
   logSystemError,
-  alertHighRiskAudit,
-  state,
 } = vi.hoisted(() => ({
   getSession: vi.fn(),
   authorizeAction: vi.fn(),
-  transferOwnership: vi.fn(),
   precheckTransfer: vi.fn(),
-  recordAuditEvents: vi.fn(),
-  sendOwnershipTransferredEmail: vi.fn(),
-  sendOwnershipHandedOverEmail: vi.fn(),
-  logSystemWarn: vi.fn(),
+  transferOwnership: vi.fn(),
+  saveRequest: vi.fn(),
+  openRequest: vi.fn(),
+  cancelRequest: vi.fn(),
+  renewToken: vi.fn(),
+  sendRequestNotice: vi.fn(),
+  recordAuditEvent: vi.fn(),
+  getOrgRole: vi.fn(),
   logSystemError: vi.fn(),
-  alertHighRiskAudit: vi.fn(),
-  state: {
-    people: [] as Record<string, unknown>[],
-    orgRows: [] as { name: string }[],
-    selectFails: false,
-  },
 }));
-const TX = { tx: true };
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession } } }));
 vi.mock("@/lib/middleware/authorize-action", () => ({ authorizeAction }));
 vi.mock("@/lib/org/transfer-ownership", () => ({
-  transferOwnership,
   precheckTransfer,
+  transferOwnership,
 }));
+vi.mock("@/lib/org/transfer-request", () => ({
+  saveRequest,
+  openRequest,
+  cancelRequest,
+  renewToken,
+}));
+vi.mock("@/lib/org/transfer-notices", () => ({ sendRequestNotice }));
 vi.mock("@/lib/security/audit-log", () => ({
-  recordAuditEvents,
+  recordAuditEvent,
   buildAuditMetadata: () => ({ ip: "1.2.3.4" }),
-  newCorrelationId: () => "corr_1",
 }));
-vi.mock("@/lib/email", () => ({
-  sendOwnershipTransferredEmail,
-  sendOwnershipHandedOverEmail,
-}));
-vi.mock("@/lib/security/audit-alerts", () => ({ alertHighRiskAudit }));
-vi.mock("@/lib/site/identity", () => ({
-  appUrl: () => "https://app.example",
-}));
+vi.mock("@/lib/security/org-role", () => ({ getOrgRole }));
 vi.mock("@/lib/logging", () => ({
-  ErrorCategory: { DATABASE: "db", EXTERNAL_SERVICE: "ext" },
-  logSystemWarn,
+  ErrorCategory: { DATABASE: "db" },
   logSystemError,
 }));
-vi.mock("@/lib/db/schema", () => ({
-  users: { id: "users.id", _table: "users" },
-  organization: { id: "organization.id", _table: "organization" },
-}));
-vi.mock("@/lib/db", () => ({
-  db: {
-    transaction: (fn: (tx: unknown) => unknown) => fn({ tx: true }),
-    select: () => ({
-      from: (table: { _table: string }) => ({
-        where: () => {
-          const rows = table._table === "users" ? state.people : state.orgRows;
-          const result = state.selectFails
-            ? Promise.reject(new Error("db down"))
-            : Promise.resolve(rows);
-          return Object.assign(result, { limit: () => result });
-        },
-      }),
-    }),
-  },
-}));
+vi.mock("@/lib/db", () => ({ db: { marker: "db" } }));
 
-import { POST } from "@/app/api/organizations/[organizationId]/transfer-ownership/route";
+import { POST as RESEND } from "@/app/api/organizations/[organizationId]/transfer-ownership/resend/route";
+import {
+  DELETE,
+  GET,
+  POST,
+} from "@/app/api/organizations/[organizationId]/transfer-ownership/route";
 
 const ORG = "org_1";
-const OWNER = {
-  id: "u_owner",
-  email: "alex@example.com",
-  emailVerified: true,
-  stepUpEmail: null,
-  name: "Alex Rivera",
+const OWNER_ID = "u_owner";
+const ADMIN_ID = "u_admin";
+const EXPIRES = new Date("2026-12-10T12:00:00.000Z");
+const PENDING = {
+  toMemberId: "m_admin",
+  toUserId: ADMIN_ID,
+  toName: "Sam Lee",
+  toEmail: "sam@example.com",
+  fromUserId: OWNER_ID,
+  expiresAt: EXPIRES,
 };
-const ADMIN = {
-  id: "u_admin",
-  email: "sam@example.com",
-  emailVerified: true,
-  stepUpEmail: null,
-  name: "Sam Lee",
-};
+const URL_BASE = `http://localhost/api/organizations/${ORG}/transfer-ownership`;
+const CONTEXT = { params: Promise.resolve({ organizationId: ORG }) };
 
-// The emails go out after the answer; let them run.
+// The email goes out after the answer; let it run.
 function emailsSent(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 function post(body: unknown): Promise<Response> {
-  const request = new Request(
-    `http://localhost/api/organizations/${ORG}/transfer-ownership`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: typeof body === "string" ? body : JSON.stringify(body),
-    }
-  );
-  return POST(request, { params: Promise.resolve({ organizationId: ORG }) });
+  const request = new Request(URL_BASE, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+  return POST(request, CONTEXT);
 }
 
-describe("POST /api/organizations/:id/transfer-ownership", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    getSession.mockResolvedValue({
-      user: { id: OWNER.id, name: OWNER.name, email: OWNER.email },
-    });
-    authorizeAction.mockResolvedValue({ ok: true });
-    precheckTransfer.mockResolvedValue(null);
-    transferOwnership.mockResolvedValue({
-      success: true,
-      previousOwnerMemberId: "m_owner",
-      newOwnerMemberId: "m_admin",
-      newOwnerUserId: ADMIN.id,
-      previousWalletCreatorIds: [OWNER.id, "u_old"],
-    });
-    sendOwnershipTransferredEmail.mockResolvedValue(true);
-    sendOwnershipHandedOverEmail.mockResolvedValue(true);
-    state.people = [OWNER, ADMIN];
-    state.orgRows = [{ name: "Acme Ops" }];
-    state.selectFails = false;
-  });
+const get = (): Promise<Response> =>
+  GET(new Request(URL_BASE, { method: "GET" }), CONTEXT);
 
+const cancel = (): Promise<Response> =>
+  DELETE(new Request(URL_BASE, { method: "DELETE" }), CONTEXT);
+
+const resend = (): Promise<Response> =>
+  RESEND(new Request(`${URL_BASE}/resend`, { method: "POST" }), CONTEXT);
+
+function factorsRequired(): { ok: false; response: NextResponse } {
+  return {
+    ok: false,
+    response: NextResponse.json(
+      { error: "Codes required", code: "factors_required" },
+      { status: 401 }
+    ),
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  getSession.mockResolvedValue({
+    user: { id: OWNER_ID, name: "Alex Rivera", email: "alex@example.com" },
+  });
+  authorizeAction.mockResolvedValue({ ok: true });
+  precheckTransfer.mockResolvedValue(null);
+  saveRequest.mockResolvedValue({ token: "tok_new", expiresAt: EXPIRES });
+  openRequest.mockResolvedValue(PENDING);
+  cancelRequest.mockResolvedValue(true);
+  renewToken.mockResolvedValue({ token: "tok_renewed" });
+  sendRequestNotice.mockResolvedValue(undefined);
+  recordAuditEvent.mockResolvedValue(undefined);
+  getOrgRole.mockResolvedValue("owner");
+});
+
+describe("POST /api/organizations/:id/transfer-ownership", () => {
   it("refuses without a session", async () => {
     getSession.mockResolvedValue(null);
 
     const response = await post({ newOwnerMemberId: "m_admin" });
 
     expect(response.status).toBe(401);
-    expect(transferOwnership).not.toHaveBeenCalled();
+    expect(saveRequest).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -153,26 +145,54 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
     const response = await post(body);
 
     expect(response.status).toBe(400);
+    expect(precheckTransfer).not.toHaveBeenCalled();
     expect(authorizeAction).not.toHaveBeenCalled();
-    expect(transferOwnership).not.toHaveBeenCalled();
+    expect(saveRequest).not.toHaveBeenCalled();
   });
 
-  it("asks the owner for the step-up codes before anything changes", async () => {
-    const { NextResponse } = await import("next/server");
-    authorizeAction.mockResolvedValue({
-      ok: false,
-      response: NextResponse.json(
-        { error: "Codes required", code: "factors_required" },
-        { status: 401 }
-      ),
-    });
+  it.each([
+    ["NOT_MEMBER", 403, "not_member"],
+    ["NOT_OWNER", 403, "not_owner"],
+    ["TARGET_IS_SELF", 400, "target_is_self"],
+    ["TARGET_NOT_FOUND", 404, "target_not_found"],
+    ["TARGET_NOT_ADMIN", 409, "target_not_admin"],
+    ["TARGET_DEACTIVATED", 409, "target_deactivated"],
+  ])(
+    "refuses %s with %i %s before asking for codes",
+    async (error, status, code) => {
+      precheckTransfer.mockResolvedValue(error);
+
+      const response = await post({ newOwnerMemberId: "m_admin" });
+
+      expect(response.status).toBe(status);
+      const answer = await response.json();
+      expect(answer.code).toBe(code);
+      expect(answer.error).toEqual(expect.any(String));
+      expect(precheckTransfer).toHaveBeenCalledWith(
+        { marker: "db" },
+        {
+          organizationId: ORG,
+          ownerUserId: OWNER_ID,
+          newOwnerMemberId: "m_admin",
+        }
+      );
+      expect(authorizeAction).not.toHaveBeenCalled();
+      expect(saveRequest).not.toHaveBeenCalled();
+      expect(recordAuditEvent).not.toHaveBeenCalled();
+    }
+  );
+
+  it("passes the step-up refusal through and saves nothing", async () => {
+    authorizeAction.mockResolvedValue(factorsRequired());
 
     const response = await post({ newOwnerMemberId: "m_admin" });
 
     expect(response.status).toBe(401);
     expect((await response.json()).code).toBe("factors_required");
-    expect(transferOwnership).not.toHaveBeenCalled();
-    expect(sendOwnershipTransferredEmail).not.toHaveBeenCalled();
+    expect(saveRequest).not.toHaveBeenCalled();
+    expect(recordAuditEvent).not.toHaveBeenCalled();
+    await emailsSent();
+    expect(sendRequestNotice).not.toHaveBeenCalled();
   });
 
   it("checks owner step-up for this organization with the codes sent", async () => {
@@ -197,212 +217,273 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
     );
   });
 
-  it("refuses a transfer that cannot happen before asking for codes", async () => {
-    precheckTransfer.mockResolvedValue("TARGET_NOT_ADMIN");
+  it("checks again after step-up and refuses what changed meanwhile", async () => {
+    precheckTransfer
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce("TARGET_NOT_ADMIN");
 
     const response = await post({ newOwnerMemberId: "m_admin" });
 
     expect(response.status).toBe(409);
     expect((await response.json()).code).toBe("target_not_admin");
-    expect(precheckTransfer).toHaveBeenCalledWith(expect.anything(), {
-      organizationId: ORG,
-      ownerUserId: OWNER.id,
-      newOwnerMemberId: "m_admin",
-    });
-    expect(authorizeAction).not.toHaveBeenCalled();
-    expect(transferOwnership).not.toHaveBeenCalled();
+    expect(authorizeAction).toHaveBeenCalledTimes(1);
+    expect(precheckTransfer).toHaveBeenCalledTimes(2);
+    expect(saveRequest).not.toHaveBeenCalled();
+    expect(recordAuditEvent).not.toHaveBeenCalled();
+    await emailsSent();
+    expect(sendRequestNotice).not.toHaveBeenCalled();
   });
 
-  it("transfers in one transaction with the audit events, then emails both", async () => {
+  it("refuses when the saved request is dropped at once, with no audit or email", async () => {
+    precheckTransfer
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce("TARGET_DEACTIVATED");
+    openRequest.mockResolvedValue(null);
+
+    const response = await post({ newOwnerMemberId: "m_admin" });
+
+    expect(response.status).toBe(409);
+    expect((await response.json()).code).toBe("target_deactivated");
+    expect(recordAuditEvent).not.toHaveBeenCalled();
+    await emailsSent();
+    expect(sendRequestNotice).not.toHaveBeenCalled();
+  });
+
+  it("saves the request, audits it and emails the admin the link; roles stay", async () => {
     const response = await post({ newOwnerMemberId: " m_admin " });
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
-      success: true,
+      status: "pending",
       newOwnerMemberId: "m_admin",
+      expiresAt: EXPIRES.toISOString(),
     });
-    expect(transferOwnership).toHaveBeenCalledWith(TX, {
+    expect(saveRequest).toHaveBeenCalledWith({
       organizationId: ORG,
-      ownerUserId: OWNER.id,
-      newOwnerMemberId: "m_admin",
+      fromUserId: OWNER_ID,
+      toMemberId: "m_admin",
     });
-    const [events, executor] = recordAuditEvents.mock.calls[0];
-    expect(executor).toEqual(TX);
-    expect(executor).toBe(transferOwnership.mock.calls[0][0]);
-    const actor = {
-      userId: OWNER.id,
-      organizationId: ORG,
-      authMethod: "session",
-    };
-    expect(events).toMatchObject([
-      {
-        action: "org.ownership_transferred",
-        resourceType: "organization",
-        resourceId: ORG,
-        before: {
-          ownerMemberId: "m_owner",
-          walletCreatorIds: [OWNER.id, "u_old"],
-        },
-        after: { ownerMemberId: "m_admin", walletCreatorIds: [ADMIN.id] },
-        actor,
-        correlationId: "corr_1",
-      },
-      {
-        action: "member.role_changed",
-        resourceId: "m_owner",
-        before: { role: "owner" },
-        after: { role: "admin" },
-        actor,
-        correlationId: "corr_1",
-      },
-      {
-        action: "member.role_changed",
-        resourceId: "m_admin",
-        before: { role: "admin" },
-        after: { role: "owner" },
-        correlationId: "corr_1",
-      },
-    ]);
-    expect(alertHighRiskAudit).toHaveBeenCalledTimes(1);
-    expect(alertHighRiskAudit).toHaveBeenCalledWith({
-      action: "org.ownership_transferred",
-      actorUserId: OWNER.id,
-      organizationId: ORG,
-      resourceType: "organization",
-      resourceId: ORG,
+    expect(transferOwnership).not.toHaveBeenCalled();
+    expect(recordAuditEvent).toHaveBeenCalledTimes(1);
+    expect(recordAuditEvent).toHaveBeenCalledWith({
+      actor: { userId: OWNER_ID, organizationId: ORG, authMethod: "session" },
+      action: "org.ownership_transfer_requested",
+      resourceType: "member",
+      resourceId: "m_admin",
+      after: { toMemberId: "m_admin", expiresAt: EXPIRES.toISOString() },
+      metadata: { ip: "1.2.3.4" },
     });
     await emailsSent();
-    const settingsUrl = `https://app.example/settings/${ORG}/organization`;
-    expect(sendOwnershipTransferredEmail).toHaveBeenCalledWith({
-      email: ADMIN.email,
-      organizationName: "Acme Ops",
-      previousOwnerName: "Alex Rivera",
-      settingsUrl,
-      walletAccount: false,
-    });
-    expect(sendOwnershipHandedOverEmail).toHaveBeenCalledWith({
-      email: OWNER.email,
-      organizationName: "Acme Ops",
-      newOwnerName: "Sam Lee",
-      settingsUrl,
-      walletAccount: false,
+    expect(sendRequestNotice).toHaveBeenCalledWith({
+      organizationId: ORG,
+      fromUserId: OWNER_ID,
+      toUserId: ADMIN_ID,
+      token: "tok_new",
+      expiresAt: EXPIRES,
     });
   });
 
-  it("answers before the emails are sent", async () => {
-    sendOwnershipTransferredEmail.mockReturnValue(new Promise(() => undefined));
+  it("answers before the email is sent, and still 200 when it fails", async () => {
+    sendRequestNotice.mockReturnValue(new Promise(() => undefined));
+    expect((await post({ newOwnerMemberId: "m_admin" })).status).toBe(200);
 
+    sendRequestNotice.mockRejectedValue(new Error("sendgrid down"));
     const response = await post({ newOwnerMemberId: "m_admin" });
-
+    await emailsSent();
     expect(response.status).toBe(200);
   });
 
-  it("records no wallet creator when the organization has no wallet", async () => {
-    transferOwnership.mockResolvedValue({
-      success: true,
-      previousOwnerMemberId: "m_owner",
-      newOwnerMemberId: "m_admin",
-      newOwnerUserId: ADMIN.id,
-      previousWalletCreatorIds: [],
-    });
-
-    await post({ newOwnerMemberId: "m_admin" });
-
-    const [[first]] = recordAuditEvents.mock.calls[0];
-    expect(first.before.walletCreatorIds).toEqual([]);
-    expect(first.after.walletCreatorIds).toEqual([]);
-  });
-
-  it.each([
-    ["NOT_MEMBER", 403, "not_member"],
-    ["NOT_OWNER", 403, "not_owner"],
-    ["TARGET_IS_SELF", 400, "target_is_self"],
-    ["TARGET_NOT_FOUND", 404, "target_not_found"],
-    ["TARGET_NOT_ADMIN", 409, "target_not_admin"],
-    ["TARGET_DEACTIVATED", 409, "target_deactivated"],
-  ])(
-    "maps %s under lock to %i %s with no audit and no email",
-    async (error, status, code) => {
-      transferOwnership.mockResolvedValue({ success: false, error });
-
-      const response = await post({ newOwnerMemberId: "m_admin" });
-
-      expect(response.status).toBe(status);
-      const answer = await response.json();
-      expect(answer.code).toBe(code);
-      expect(answer.error).toEqual(expect.any(String));
-      expect(recordAuditEvents).not.toHaveBeenCalled();
-      expect(alertHighRiskAudit).not.toHaveBeenCalled();
-      await emailsSent();
-      expect(sendOwnershipTransferredEmail).not.toHaveBeenCalled();
-      expect(sendOwnershipHandedOverEmail).not.toHaveBeenCalled();
-    }
-  );
-
-  it("emails only the people with a deliverable address", async () => {
-    state.people = [{ ...OWNER, emailVerified: false }, ADMIN];
-
-    await post({ newOwnerMemberId: "m_admin" });
-    await emailsSent();
-
-    expect(sendOwnershipTransferredEmail).toHaveBeenCalledTimes(1);
-    expect(sendOwnershipHandedOverEmail).not.toHaveBeenCalled();
-  });
-
-  it("names a wallet account by its address, not its placeholder email", async () => {
-    const wallet = "0x1234567890abcdef1234567890abcdef12345678";
-    state.people = [
-      OWNER,
-      {
-        ...ADMIN,
-        name: "",
-        email: `${wallet}@wallet.keeperhub.com`,
-        stepUpEmail: "sam@example.com",
-      },
-    ];
-
-    await post({ newOwnerMemberId: "m_admin" });
-    await emailsSent();
-
-    const [{ email, newOwnerName }] =
-      sendOwnershipHandedOverEmail.mock.calls[0];
-    expect(email).toBe(OWNER.email);
-    expect(newOwnerName).not.toContain("@");
-    // The new owner signs with a wallet, so their email says so.
-    expect(sendOwnershipTransferredEmail.mock.calls[0][0].walletAccount).toBe(
-      true
-    );
-  });
-
-  it("still answers 200 when the emails fail", async () => {
-    sendOwnershipTransferredEmail.mockRejectedValue(new Error("sendgrid down"));
-
-    const response = await post({ newOwnerMemberId: "m_admin" });
-    await emailsSent();
-
-    expect(response.status).toBe(200);
-    expect(logSystemWarn).toHaveBeenCalled();
-  });
-
-  it("still answers 200 when looking up the recipients fails", async () => {
-    state.selectFails = true;
-
-    const response = await post({ newOwnerMemberId: "m_admin" });
-    await emailsSent();
-
-    expect(response.status).toBe(200);
-    expect(sendOwnershipTransferredEmail).not.toHaveBeenCalled();
-  });
-
-  it("answers 500 when the transaction throws", async () => {
-    transferOwnership.mockRejectedValue(new Error("deadlock"));
+  it("answers 500 when saving throws, with no audit and no email", async () => {
+    saveRequest.mockRejectedValue(new Error("db down"));
 
     const response = await post({ newOwnerMemberId: "m_admin" });
 
     expect(response.status).toBe(500);
     expect(logSystemError).toHaveBeenCalled();
-    expect(alertHighRiskAudit).not.toHaveBeenCalled();
+    expect(recordAuditEvent).not.toHaveBeenCalled();
     await emailsSent();
-    expect(sendOwnershipTransferredEmail).not.toHaveBeenCalled();
+    expect(sendRequestNotice).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/organizations/:id/transfer-ownership", () => {
+  it("refuses without a session", async () => {
+    getSession.mockResolvedValue(null);
+
+    expect((await get()).status).toBe(401);
+    expect(openRequest).not.toHaveBeenCalled();
+  });
+
+  it.each(["owner", "admin"])(
+    "shows the open request to an %s",
+    async (role) => {
+      getOrgRole.mockResolvedValue(role);
+
+      const response = await get();
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        pending: {
+          memberId: "m_admin",
+          name: "Sam Lee",
+          expiresAt: EXPIRES.toISOString(),
+        },
+      });
+      expect(getOrgRole).toHaveBeenCalledWith(OWNER_ID, ORG);
+      expect(openRequest).toHaveBeenCalledWith(ORG);
+    }
+  );
+
+  it("names a member with no name by email", async () => {
+    openRequest.mockResolvedValue({ ...PENDING, toName: " " });
+
+    const { pending } = await (await get()).json();
+
+    expect(pending.name).toBe("sam@example.com");
+  });
+
+  it("answers pending null when there is none", async () => {
+    openRequest.mockResolvedValue(null);
+
+    expect(await (await get()).json()).toEqual({ pending: null });
+  });
+
+  it.each(["member", "viewer", null])(
+    "refuses role %s with 403 forbidden",
+    async (role) => {
+      getOrgRole.mockResolvedValue(role);
+
+      const response = await get();
+
+      expect(response.status).toBe(403);
+      expect((await response.json()).code).toBe("forbidden");
+      expect(openRequest).not.toHaveBeenCalled();
+    }
+  );
+});
+
+describe("DELETE /api/organizations/:id/transfer-ownership", () => {
+  it("refuses without a session", async () => {
+    getSession.mockResolvedValue(null);
+
+    expect((await cancel()).status).toBe(401);
+    expect(cancelRequest).not.toHaveBeenCalled();
+  });
+
+  it.each(["admin", "member", null])(
+    "refuses role %s with 403 not_owner",
+    async (role) => {
+      getOrgRole.mockResolvedValue(role);
+
+      const response = await cancel();
+
+      expect(response.status).toBe(403);
+      expect((await response.json()).code).toBe("not_owner");
+      expect(cancelRequest).not.toHaveBeenCalled();
+      expect(recordAuditEvent).not.toHaveBeenCalled();
+    }
+  );
+
+  it("cancels the open request and audits it", async () => {
+    const response = await cancel();
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ cancelled: true });
+    expect(cancelRequest).toHaveBeenCalledWith(ORG);
+    expect(recordAuditEvent).toHaveBeenCalledWith({
+      actor: { userId: OWNER_ID, organizationId: ORG, authMethod: "session" },
+      action: "org.ownership_transfer_cancelled",
+      resourceType: "organization",
+      resourceId: ORG,
+      metadata: { ip: "1.2.3.4" },
+    });
+  });
+
+  it("audits nothing when there was no request", async () => {
+    cancelRequest.mockResolvedValue(false);
+
+    const response = await cancel();
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ cancelled: false });
+    expect(recordAuditEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/organizations/:id/transfer-ownership/resend", () => {
+  it("refuses without a session", async () => {
+    getSession.mockResolvedValue(null);
+
+    expect((await resend()).status).toBe(401);
+    expect(renewToken).not.toHaveBeenCalled();
+  });
+
+  it("refuses a non-owner with 403 not_owner", async () => {
+    getOrgRole.mockResolvedValue("admin");
+
+    const response = await resend();
+
+    expect(response.status).toBe(403);
+    expect((await response.json()).code).toBe("not_owner");
+    expect(renewToken).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 no_request when there is none", async () => {
+    renewToken.mockResolvedValue(null);
+
+    const response = await resend();
+
+    expect(response.status).toBe(404);
+    expect((await response.json()).code).toBe("no_request");
+    await emailsSent();
+    expect(sendRequestNotice).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 no_request when the request closed after renewing", async () => {
+    openRequest.mockResolvedValue(null);
+
+    const response = await resend();
+
+    expect(response.status).toBe(404);
+    expect((await response.json()).code).toBe("no_request");
+    await emailsSent();
+    expect(sendRequestNotice).not.toHaveBeenCalled();
+  });
+
+  it("answers 429 too_soon right after the last email", async () => {
+    renewToken.mockResolvedValue("too_soon");
+
+    const response = await resend();
+
+    expect(response.status).toBe(429);
+    expect((await response.json()).code).toBe("too_soon");
+    await emailsSent();
+    expect(sendRequestNotice).not.toHaveBeenCalled();
+  });
+
+  it("emails a new link with the same expiry", async () => {
+    const response = await resend();
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ sent: true });
+    expect(renewToken).toHaveBeenCalledWith(ORG);
+    await emailsSent();
+    expect(sendRequestNotice).toHaveBeenCalledWith({
+      organizationId: ORG,
+      fromUserId: OWNER_ID,
+      toUserId: ADMIN_ID,
+      token: "tok_renewed",
+      expiresAt: EXPIRES,
+    });
+  });
+
+  it("answers 500 when renewing throws", async () => {
+    renewToken.mockRejectedValue(new Error("db down"));
+
+    const response = await resend();
+
+    expect(response.status).toBe(500);
+    expect(logSystemError).toHaveBeenCalled();
   });
 });

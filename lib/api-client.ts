@@ -739,6 +739,58 @@ export function postTransferOwnership(
   );
 }
 
+export type PendingOwnershipTransfer = {
+  memberId: string;
+  name: string;
+  expiresAt: string;
+};
+
+const transferPath = (organizationId: string): string =>
+  `/api/organizations/${encodeURIComponent(organizationId)}/transfer-ownership`;
+
+/** The open ownership request, if any; the raw Response for its status. */
+export function getOwnershipTransfer(
+  organizationId: string
+): Promise<Response> {
+  return fetch(transferPath(organizationId));
+}
+
+export function cancelOwnershipTransfer(
+  organizationId: string
+): Promise<Response> {
+  return fetch(transferPath(organizationId), { method: "DELETE" });
+}
+
+export function resendOwnershipTransfer(
+  organizationId: string
+): Promise<Response> {
+  return fetch(`${transferPath(organizationId)}/resend`, { method: "POST" });
+}
+
+const linkPath = (token: string): string =>
+  `/api/ownership-transfers/${encodeURIComponent(token)}`;
+
+/** What an emailed ownership link asks, for its signed-in admin. */
+export function getOwnershipLink(token: string): Promise<Response> {
+  return fetch(linkPath(token));
+}
+
+/** Accept returns the raw Response for the same step-up branching. */
+export function acceptOwnershipLink(
+  token: string,
+  factors: StepUpExtra
+): Promise<Response> {
+  return fetch(`${linkPath(token)}/accept`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(factors),
+  });
+}
+
+export function declineOwnershipLink(token: string): Promise<Response> {
+  return fetch(`${linkPath(token)}/decline`, { method: "POST" });
+}
+
 // User API
 export const userApi = {
   get: () =>

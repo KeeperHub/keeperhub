@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  sendOwnershipDeclinedEmail,
   sendOwnershipHandedOverEmail,
+  sendOwnershipRequestEmail,
   sendOwnershipTransferredEmail,
 } from "@/lib/email";
 import { SUPPORT_EMAIL } from "@/lib/social-links";
@@ -46,6 +48,63 @@ describe("ownership emails", () => {
     vi.unstubAllGlobals();
   });
 
+  it("asks the admin to accept, with the link and the expiry day", async () => {
+    const acceptUrl = "https://app.example/ownership-transfer/tok_1";
+    const ok = await sendOwnershipRequestEmail({
+      email: "sam@example.com",
+      organizationName: "Acme Ops",
+      requesterName: "Alex Rivera",
+      acceptUrl,
+      expiresAt: new Date("2026-12-10T23:30:00Z"),
+    });
+
+    expect(ok).toBe(true);
+    const sent = lastSent();
+    expect(sent.to).toBe("sam@example.com");
+    expect(sent.subject).toBe(
+      "Alex Rivera wants to make you the Owner of Acme Ops"
+    );
+    expect(sent.text).toContain(
+      "Alex Rivera asked you to become the Owner of Acme Ops on KeeperHub. Nothing changes until you accept."
+    );
+    expect(sent.text).toContain("with your two-factor codes");
+    // UTC day, so every reader sees the same date.
+    expect(sent.text).toContain("The request expires on 10 Dec 2026.");
+    expect(sent.text).toContain(`Review the request: ${acceptUrl}`);
+    expect(sent.html).toContain(`href="${acceptUrl}"`);
+    expect(sent.text).toContain("decline the request or ignore this email");
+  });
+
+  it("asks wallet admins to confirm with their wallet", async () => {
+    await sendOwnershipRequestEmail({
+      email: "sam@example.com",
+      organizationName: "Acme Ops",
+      requesterName: "Alex Rivera",
+      acceptUrl: "https://app.example/ownership-transfer/tok_1",
+      expiresAt: new Date("2026-12-10T00:00:00Z"),
+      walletAccount: true,
+    });
+    const { text } = lastSent();
+    expect(text).toContain("confirm it is you with your wallet");
+    expect(text).not.toContain("two-factor");
+  });
+
+  it("tells the owner the admin declined", async () => {
+    await sendOwnershipDeclinedEmail({
+      ...BASE,
+      email: "alex@example.com",
+      organizationName: "Acme Ops",
+      adminName: "Sam Lee",
+    });
+    const sent = lastSent();
+    expect(sent.to).toBe("alex@example.com");
+    expect(sent.subject).toBe(
+      "Sam Lee declined to become the Owner of Acme Ops"
+    );
+    expect(sent.text).toContain("Nothing changed: you are still the Owner.");
+    expect(sent.text).toContain(BASE.settingsUrl);
+  });
+
   it("tells the new owner who handed it over, with a settings link", async () => {
     const ok = await sendOwnershipTransferredEmail({
       ...BASE,
@@ -58,7 +117,7 @@ describe("ownership emails", () => {
     expect(sent.to).toBe("sam@example.com");
     expect(sent.subject).toBe("You are now the Owner of Acme Ops on KeeperHub");
     expect(sent.text).toContain(
-      "Alex Rivera made you the Owner of Acme Ops on KeeperHub. Alex Rivera is now an Admin."
+      "You accepted Alex Rivera's request: you are now the Owner of Acme Ops on KeeperHub. Alex Rivera is now an Admin."
     );
     // The money powers that moved, and the 2FA they ask for.
     for (const power of [
@@ -95,7 +154,7 @@ describe("ownership emails", () => {
     expect(sent.to).toBe("alex@example.com");
     expect(sent.subject).toBe("You are now an Admin of Acme Ops on KeeperHub");
     expect(sent.text).toContain(
-      "You transferred ownership of Acme Ops to Sam Lee. You are now an Admin"
+      "Sam Lee accepted your request and is now the Owner of Acme Ops. You are now an Admin"
     );
     expect(sent.text).toContain(
       "withdrawing funds, exporting the wallet key, held payments, billing and plans, exporting the audit trail, and deleting the organization are now up to Sam Lee."
@@ -104,7 +163,7 @@ describe("ownership emails", () => {
       "Failure alerts now go to Sam Lee unless people are picked under Settings > Organization > Alerts > Who gets alerts."
     );
     expect(sent.text).toContain(
-      `If you did not do this, change your password, sign out your other sessions under Account security, and contact ${SUPPORT_EMAIL}.`
+      `If you did not send this request, change your password, sign out your other sessions under Account security, and contact ${SUPPORT_EMAIL}.`
     );
   });
 

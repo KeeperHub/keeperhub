@@ -90,14 +90,16 @@ vi.mock("@/components/auth/dual-factor-steps", () => ({
   DualFactorSteps: ({
     dual,
     onSubmit,
+    submitLabel,
   }: {
     dual: {
       setTotpCode: (v: string) => void;
       setEmailOtp: (v: string) => void;
     };
     onSubmit: () => Promise<void>;
+    submitLabel: string;
   }) => (
-    <div data-testid="codes">
+    <div data-label={submitLabel} data-testid="codes">
       <input
         id="email-code"
         onChange={(e) => dual.setEmailOtp(e.target.value)}
@@ -122,6 +124,8 @@ import { MembersTable } from "@/components/settings/hub/members/members-table";
 
 const ORG_NAME = "Acme Ops";
 const RESEND_FAILED = "We could not send a new code. Try again.";
+const UNCONFIRMED =
+  "We could not confirm the request was sent. Check the Users list before trying again.";
 const WALLET_EMAIL = `0x${"ab".repeat(20)}@wallet.keeperhub.com`;
 
 function person(id: string, name: string, role: string): OrgMember {
@@ -141,9 +145,9 @@ const MEMBER = person("m_member", "Kim Park", "member");
 let container: HTMLDivElement;
 let root: Root;
 const onRoleChange = vi.fn();
-const onTransferred = vi.fn(async () => undefined);
+const onRequested = vi.fn(async () => undefined);
 
-function render(asOwner: boolean): void {
+function render(asOwner: boolean, pendingMemberId: string | null = null): void {
   act(() =>
     root.render(
       <MembersTable
@@ -159,7 +163,8 @@ function render(asOwner: boolean): void {
             ? {
                 organizationId: "org_1",
                 organizationName: ORG_NAME,
-                onTransferred,
+                onRequested,
+                pendingMemberId,
               }
             : undefined
         }
@@ -218,6 +223,13 @@ function openTransfer(): void {
 function answer(status: number, body: unknown = {}): Response {
   return new Response(JSON.stringify(body), { status });
 }
+
+// What the server answers once the request is saved; no role changes yet.
+const SENT_BODY = {
+  status: "pending",
+  newOwnerMemberId: "m_admin",
+  expiresAt: "2026-12-10T12:00:00.000Z",
+};
 
 async function click(label: string): Promise<void> {
   await act(async () => {
@@ -283,6 +295,41 @@ describe("MembersTable ownership transfer", () => {
     );
   });
 
+  it("says nothing changes until the admin accepts, within 7 days", () => {
+    render(true);
+    openTransfer();
+    const text = dialog()?.textContent ?? "";
+
+    expect(text).toContain(
+      "We email Sam Lee to accept. Nothing changes until they do."
+    );
+    expect(text).toContain(
+      "Sam Lee has 7 days to accept. Until then you can resend the email or cancel the transfer."
+    );
+    expect(text).toContain("When Sam Lee accepts, you become an Admin.");
+  });
+
+  it("marks only the asked admin's row as an owner transfer pending", () => {
+    render(true, ADMIN.id);
+
+    expect(rowOf("Sam Lee").textContent).toContain("Owner transfer pending");
+    expect(rowOf("Kim Park").textContent).not.toContain(
+      "Owner transfer pending"
+    );
+    expect(rowOf("Alex Rivera").textContent).not.toContain(
+      "Owner transfer pending"
+    );
+
+    render(true, null);
+    expect(container.textContent).not.toContain("Owner transfer pending");
+  });
+
+  it("shows no pending mark to anyone but the owner", () => {
+    render(false);
+
+    expect(container.textContent).not.toContain("Owner transfer pending");
+  });
+
   it("enables Continue only once the organization name is typed exactly", () => {
     render(true);
     openTransfer();
@@ -297,7 +344,7 @@ describe("MembersTable ownership transfer", () => {
     expect(next.disabled).toBe(false);
   });
 
-  it("asks for the emailed and authenticator codes, then transfers", async () => {
+  it("asks for the emailed and authenticator codes, then sends the request", async () => {
     render(true);
     openTransfer();
     type(ORG_NAME);
@@ -312,19 +359,20 @@ describe("MembersTable ownership transfer", () => {
       ADMIN.id,
       {}
     );
-    expect(dialog()?.querySelector('[data-testid="codes"]')).not.toBeNull();
-    expect(onTransferred).not.toHaveBeenCalled();
+    const codes = dialog()?.querySelector('[data-testid="codes"]');
+    expect(codes?.getAttribute("data-label")).toBe("Send request");
+    expect(onRequested).not.toHaveBeenCalled();
 
     type("111111", field("email-code"));
     type("222222", field("totp-code"));
-    postTransferOwnership.mockResolvedValueOnce(answer(200, { success: true }));
+    postTransferOwnership.mockResolvedValueOnce(answer(200, SENT_BODY));
     await click("Submit codes");
 
     expect(postTransferOwnership).toHaveBeenLastCalledWith("org_1", ADMIN.id, {
       code: "222222",
       emailOtp: "111111",
     });
-    expect(onTransferred).toHaveBeenCalledWith(ADMIN, true);
+    expect(onRequested).toHaveBeenCalledWith(ADMIN, true);
     expect(dialog()).toBeNull();
   });
 
@@ -349,7 +397,7 @@ describe("MembersTable ownership transfer", () => {
       "Invalid authenticator code"
     );
     expect(dialog()?.querySelector('[data-testid="codes"]')).not.toBeNull();
-    expect(onTransferred).not.toHaveBeenCalled();
+    expect(onRequested).not.toHaveBeenCalled();
   });
 
   it("has a wallet account with no other factor just sign", async () => {
@@ -363,7 +411,7 @@ describe("MembersTable ownership transfer", () => {
           required: ["wallet"],
         })
       )
-      .mockResolvedValueOnce(answer(200, { success: true }));
+      .mockResolvedValueOnce(answer(200, SENT_BODY));
     render(true);
     openTransfer();
     type(ORG_NAME);
@@ -374,7 +422,7 @@ describe("MembersTable ownership transfer", () => {
     expect(postTransferOwnership).toHaveBeenLastCalledWith("org_1", ADMIN.id, {
       signature: "0xsig",
     });
-    expect(onTransferred).toHaveBeenCalledWith(ADMIN, true);
+    expect(onRequested).toHaveBeenCalledWith(ADMIN, true);
   });
 
   it("asks a wallet account for its codes, then signs a fresh challenge", async () => {
@@ -394,7 +442,7 @@ describe("MembersTable ownership transfer", () => {
     await click("Continue");
 
     expect(signStepUpChallenge).not.toHaveBeenCalled();
-    const sign = buttonNamed("Sign and transfer");
+    const sign = buttonNamed("Sign and send");
     expect(sign.disabled).toBe(true);
     type("111111", field("transfer-wallet-email-otp"));
     type("222222", field("transfer-wallet-totp"));
@@ -408,8 +456,8 @@ describe("MembersTable ownership transfer", () => {
           required: ["wallet", "totp", "email"],
         })
       )
-      .mockResolvedValueOnce(answer(200, { success: true }));
-    await click("Sign and transfer");
+      .mockResolvedValueOnce(answer(200, SENT_BODY));
+    await click("Sign and send");
 
     expect(signStepUpChallenge).toHaveBeenCalledWith("c2");
     expect(postTransferOwnership).toHaveBeenLastCalledWith("org_1", ADMIN.id, {
@@ -417,7 +465,7 @@ describe("MembersTable ownership transfer", () => {
       emailOtp: "111111",
       signature: "0xsig",
     });
-    expect(onTransferred).toHaveBeenCalledWith(ADMIN, true);
+    expect(onRequested).toHaveBeenCalledWith(ADMIN, true);
   });
 
   it("keeps the wallet codes on screen after a wrong code", async () => {
@@ -447,14 +495,14 @@ describe("MembersTable ownership transfer", () => {
         })
       );
 
-    await click("Sign and transfer");
+    await click("Sign and send");
 
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
       "Invalid authenticator code"
     );
     expect(field("transfer-wallet-totp")).not.toBeNull();
     expect(field("transfer-wallet-totp").value).toBe("");
-    expect(onTransferred).not.toHaveBeenCalled();
+    expect(onRequested).not.toHaveBeenCalled();
   });
 
   it("sends a wallet account a new email code on Resend", async () => {
@@ -556,7 +604,7 @@ describe("MembersTable ownership transfer", () => {
       expect(alert).toBe(message);
       expect(buttonNamed("Resend")).toBeTruthy();
       expect(toastSuccess).not.toHaveBeenCalled();
-      expect(onTransferred).not.toHaveBeenCalled();
+      expect(onRequested).not.toHaveBeenCalled();
     }
   );
 
@@ -587,7 +635,7 @@ describe("MembersTable ownership transfer", () => {
     await click("Resend");
 
     expect(toastSuccess).not.toHaveBeenCalled();
-    // The email field goes, so Sign and transfer no longer waits for it.
+    // The email field goes, so Sign and send no longer waits for it.
     expect(dialog()?.querySelector("#transfer-wallet-email-otp")).toBeNull();
   });
 
@@ -605,7 +653,7 @@ describe("MembersTable ownership transfer", () => {
       "Email failed"
     );
     expect(buttonNamed("Continue").disabled).toBe(false);
-    expect(onTransferred).not.toHaveBeenCalled();
+    expect(onRequested).not.toHaveBeenCalled();
   });
 
   it("reloads the roles when Resend is refused as no longer the owner", async () => {
@@ -628,7 +676,7 @@ describe("MembersTable ownership transfer", () => {
     await click("Resend");
 
     expect(dialog()).toBeNull();
-    expect(onTransferred).toHaveBeenCalledWith(ADMIN, false);
+    expect(onRequested).toHaveBeenCalledWith(ADMIN, false);
   });
 
   it("asks a wallet account only for the factors it turned on", async () => {
@@ -649,7 +697,7 @@ describe("MembersTable ownership transfer", () => {
     expect(field("transfer-wallet-totp")).not.toBeNull();
     expect(field("transfer-wallet-email-otp")).toBeNull();
     type("222222", field("transfer-wallet-totp"));
-    expect(buttonNamed("Sign and transfer").disabled).toBe(false);
+    expect(buttonNamed("Sign and send").disabled).toBe(false);
   });
 
   it("sends an email account without two-factor to set it up first", () => {
@@ -683,7 +731,7 @@ describe("MembersTable ownership transfer", () => {
     expect(confirmField().disabled).toBe(true);
     expect(buttonNamed("Continue").disabled).toBe(true);
     expect(buttonNamed("Close")).toBeTruthy();
-    expect(onTransferred).toHaveBeenCalledWith(ADMIN, false);
+    expect(onRequested).toHaveBeenCalledWith(ADMIN, false);
   });
 
   it("keeps Continue on after a network failure so it can be retried", async () => {
@@ -694,16 +742,16 @@ describe("MembersTable ownership transfer", () => {
 
     await click("Continue");
 
-    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toContain(
-      "could not confirm the transfer"
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
+      UNCONFIRMED
     );
     expect(buttonNamed("Continue").disabled).toBe(false);
     expect(buttonNamed("Cancel")).toBeTruthy();
-    // It may have gone through, so the roles are reloaded.
-    expect(onTransferred).toHaveBeenCalledWith(ADMIN, false);
+    // It may have been sent, so the request and roles are reloaded.
+    expect(onRequested).toHaveBeenCalledWith(ADMIN, false);
   });
 
-  it("reloads the roles after a server error, which may hide a done transfer", async () => {
+  it("reloads the roles after a server error, which may hide a sent request", async () => {
     render(true);
     openTransfer();
     type(ORG_NAME);
@@ -711,10 +759,10 @@ describe("MembersTable ownership transfer", () => {
 
     await click("Continue");
 
-    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toContain(
-      "could not confirm the transfer"
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
+      UNCONFIRMED
     );
-    expect(onTransferred).toHaveBeenCalledWith(ADMIN, false);
+    expect(onRequested).toHaveBeenCalledWith(ADMIN, false);
   });
 
   it("shows a wallet's reason when it rejects with a plain object", async () => {
@@ -754,7 +802,7 @@ describe("MembersTable ownership transfer", () => {
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
       "You rejected the request"
     );
-    expect(onTransferred).not.toHaveBeenCalled();
+    expect(onRequested).not.toHaveBeenCalled();
   });
 
   it("closes when the account first needs two-factor set up", async () => {
@@ -769,7 +817,7 @@ describe("MembersTable ownership transfer", () => {
 
     expect(dialog()).toBeNull();
     // A guard refusal can mean the caller is no longer the owner.
-    expect(onTransferred).toHaveBeenCalledWith(ADMIN, false);
+    expect(onRequested).toHaveBeenCalledWith(ADMIN, false);
   });
 
   it("forgets the pick once the caller is no longer the owner", () => {
@@ -777,7 +825,7 @@ describe("MembersTable ownership transfer", () => {
     openTransfer();
     expect(dialog()).not.toBeNull();
 
-    // A lost answer hid a done transfer: the reload takes Owner away...
+    // The reload shows the caller is no longer the owner...
     render(false);
     expect(dialog()).toBeNull();
     // ...and handing it back later does not reopen the old dialog.

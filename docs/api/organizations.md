@@ -27,20 +27,24 @@ The `newOwnerMemberId` field is only required when you are the last remaining ow
 
 ## Transfer Ownership
 
+Ownership moves in two steps, so a wrong pick cannot hand the organization to the wrong person: the owner asks one of its admins, and nothing changes until that admin accepts from the emailed link with their own confirmation. Then the owner becomes an admin and the admin becomes the owner, and the new owner takes over the owner-only actions: withdrawing funds, exporting the organization wallet's key, held payments, billing and plans, exporting the audit trail, and deleting the organization. Every step is recorded in the audit log.
+
+All of these endpoints take a signed-in session only (API keys are not accepted).
+
+### Ask an Admin to Become the Owner
+
 ```http
 POST /api/organizations/{organizationId}/transfer-ownership
 ```
 
-Hand the organization to one of its admins without leaving it. The caller must be the owner and must be signed in (API keys are not accepted). In one step the owner becomes an admin and the admin becomes the owner, and the new owner takes over the owner-only actions: withdrawing funds, exporting the organization wallet's key, held payments, billing and plans, exporting the audit trail, and deleting the organization. The change is recorded in the audit log and both people are emailed.
-
-**Owner and step-up confirmation required.** The caller's role and the chosen admin are checked first, so a transfer that cannot happen is refused before any code is sent. The owner then passes the same confirmation as other sensitive actions (`org_ownership_transfer`):
+**Owner and step-up confirmation required.** The caller's role and the chosen admin are checked first, so a request that cannot go through is refused before any code is sent. The owner then passes the same confirmation as other sensitive actions (`org_ownership_transfer`):
 
 - Email accounts: the first request returns `401` with `code: "factors_required"` and emails a code. Retry with `code` (authenticator) and `emailOtp` (the emailed code).
 - Wallet accounts: the first request returns `401` with `code: "signature_required"`, a `challenge`, and a `required` list of factors. If `required` names `totp` or `email` (the emailed code is sent with this answer), send `code` and/or `emailOtp` first: the answer carries a fresh `challenge`. Sign that challenge and send it as `signature` together with the same codes.
 
 See [Headless Onboarding](/api/headless-onboarding#2-manage-keys-over-the-api) for the retry protocol.
 
-### Request Body
+#### Request Body
 
 ```json
 {
@@ -52,16 +56,19 @@ See [Headless Onboarding](/api/headless-onboarding#2-manage-keys-over-the-api) f
 
 `newOwnerMemberId` is the member `id` (not the user id) of an admin in this organization whose account is active, as returned by `GET /api/auth/organization/list-members?organizationId={organizationId}` (each entry in `members` has `id` and `role`). To hand ownership to a member or viewer, make them an admin first.
 
-### Response
+#### Response
 
 ```json
 {
-  "success": true,
-  "newOwnerMemberId": "member_456"
+  "status": "pending",
+  "newOwnerMemberId": "member_456",
+  "expiresAt": "2026-12-10T12:00:00.000Z"
 }
 ```
 
-### Errors
+The admin is emailed a link and has 7 days to accept. An organization has at most one open request: a new one replaces it, and the old link stops working. The request is also dropped if, before it is accepted, the owner stops being the owner or the admin stops being an active admin.
+
+#### Errors
 
 Every refusal leaves the roles as they were.
 
@@ -71,7 +78,7 @@ Every refusal leaves the roles as they were.
 | 400 | `target_is_self` | `newOwnerMemberId` is your own membership |
 | 401 | `factors_required`, `signature_required` | The step-up codes or signature are missing; a code has been emailed |
 | 401 | `mfa_code_invalid`, `email_code_invalid`, `wallet_signature_invalid` | A code or the signature is wrong |
-| 401 | | Not signed in, or called with an API key (this endpoint takes a signed-in session only) |
+| 401 | | Not signed in, or called with an API key |
 | 403 | `not_member`, `not_owner` | You are not in this organization, or not its owner |
 | 403 | `mfa_not_enrolled`, `mfa_pending` | Your account has no two-factor authentication set up, or this session has not finished it |
 | 404 | `target_not_found` | No such member in this organization (they may have just been removed) |
@@ -79,7 +86,90 @@ Every refusal leaves the roles as they were.
 | 409 | `target_deactivated` | That member's account is deactivated |
 | 429 | `rate_limited` | Too many attempts; wait and try again |
 | 503 | `email_send_failed` | The confirmation code could not be emailed; try again |
-| 500 | | Unexpected error. The transfer may or may not have happened: list the members (see above) and check who has `role` `owner` before trying again |
+| 500 | | Unexpected error. The request may or may not have been sent: check the open request (below) before trying again |
+
+### See the Open Request
+
+```http
+GET /api/organizations/{organizationId}/transfer-ownership
+```
+
+For the owner and admins (others get `403` with `code: "forbidden"`). `pending` is `null` when there is no open request.
+
+```json
+{
+  "pending": {
+    "memberId": "member_456",
+    "name": "Sam Lee",
+    "expiresAt": "2026-12-10T12:00:00.000Z"
+  }
+}
+```
+
+### Cancel the Request
+
+```http
+DELETE /api/organizations/{organizationId}/transfer-ownership
+```
+
+Owner only (`403` with `code: "not_owner"` otherwise). The link stops working. Returns `{ "cancelled": true }`, or `{ "cancelled": false }` when there was no open request.
+
+### Resend the Email
+
+```http
+POST /api/organizations/{organizationId}/transfer-ownership/resend
+```
+
+Owner only. Emails the admin a new link; the previous link stops working and the expiry date stays the same. Returns `{ "sent": true }`.
+
+| Status | `code` | When |
+|--------|--------|------|
+| 403 | `not_owner` | You are not the owner |
+| 404 | `no_request` | There is no open request |
+| 429 | `too_soon` | The email was sent less than a minute ago |
+
+### Accept or Decline as the Admin
+
+The emailed link opens `/ownership-transfer/{token}` in the app. The token in that link is what these endpoints take; only the admin the request was sent to, signed in, can use it.
+
+```http
+GET /api/ownership-transfers/{token}
+```
+
+What the request asks:
+
+```json
+{
+  "organizationId": "org_123",
+  "organizationName": "Acme Ops",
+  "fromName": "Alex Rivera",
+  "expiresAt": "2026-12-10T12:00:00.000Z"
+}
+```
+
+```http
+POST /api/ownership-transfers/{token}/accept
+```
+
+The admin confirms it is them with the same step-up as above, for their own account (`org_ownership_accept`): send `code` and `emailOtp`, or `signature` (and any codes their wallet account turned on). On success the roles swap at once, both people are emailed, and the answer is `{ "success": true, "organizationId": "org_123" }`.
+
+```http
+POST /api/ownership-transfers/{token}/decline
+```
+
+Nothing changes and the owner is emailed. Returns `{ "declined": true }`.
+
+| Status | `code` | When |
+|--------|--------|------|
+| 401 | `session_required` | Not signed in |
+| 401 | `factors_required`, `signature_required`, `mfa_code_invalid`, `email_code_invalid`, `wallet_signature_invalid` | Accept only: the step-up codes or signature are missing or wrong |
+| 403 | `not_recipient` | The request was sent to another account; `signedInAs` names the account you are signed in with |
+| 403 | `mfa_not_enrolled`, `mfa_pending` | Accept only: your account has no two-factor authentication set up, or this session has not finished it |
+| 404 | `request_closed` | The link is unknown, was replaced by a newer one, or the request was cancelled, expired, accepted, declined, or can no longer go through. Nothing changed |
+| 429 | `rate_limited` | Too many attempts; wait and try again |
+| 500 | | Unexpected error. On accept, the transfer may or may not have happened: list the members and check who has `role` `owner` |
+
+### What Stays the Same
 
 Transferring ownership does not change the email the organization wallet is linked to, or the billing email: billing receipts keep going to the billing email already on file. Failure alerts go to the owner unless people are picked under Settings > Organization > Alerts > Who gets alerts, so they go to the new owner from then on.
 

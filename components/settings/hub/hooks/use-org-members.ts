@@ -3,10 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { authClient } from "@/lib/auth-client";
-import { useOrganizations } from "@/lib/hooks/use-organization";
-import { personLabel } from "@/lib/org/person-label";
 import { type OrgRole, roleLabel } from "@/lib/organization/role-label";
-import { refetchOrganizations } from "@/lib/refetch-organizations";
 import { useSettingsContext } from "../settings-context";
 import { cacheRead, cacheWrite } from "./settings-cache";
 
@@ -39,8 +36,6 @@ export type OrgMembersState = {
   resendInvitation: (invitation: SentInvitation) => Promise<void>;
   changeRole: (member: OrgMember, role: string) => Promise<void>;
   removeMember: (member: OrgMember) => Promise<void>;
-  /** After a transfer, or one refused because the people changed. */
-  afterTransfer: (member: OrgMember, succeeded: boolean) => Promise<void>;
 };
 
 async function fetchMembers(organizationId: string): Promise<OrgMember[]> {
@@ -63,9 +58,7 @@ async function fetchInvitations(
 }
 
 export function useOrgMembers(): OrgMembersState {
-  const { organizationId, isAdmin, revision, refreshAll } =
-    useSettingsContext();
-  const { reload: reloadOrganizations } = useOrganizations();
+  const { organizationId, isAdmin, revision } = useSettingsContext();
   const membersKey = organizationId ? `members:${organizationId}` : null;
   const invitesKey = organizationId ? `invites:${organizationId}` : null;
   const [members, setMembers] = useState<OrgMember[]>(
@@ -192,28 +185,6 @@ export function useOrgMembers(): OrgMembersState {
     [refetch]
   );
 
-  const afterTransfer = useCallback(
-    async (member: OrgMember, succeeded: boolean): Promise<void> => {
-      // A lost answer can hide a transfer that went through.
-      const done =
-        succeeded ||
-        (organizationId !== null &&
-          (await fetchMembers(organizationId).catch(() => [])).some(
-            (row) => row.id === member.id && row.role === "owner"
-          ));
-      if (done) {
-        toast.success(
-          `${personLabel(member.user)} is now the Owner. You are an Admin.`
-        );
-      }
-      // Roles may have changed either way: reload them everywhere.
-      refetchOrganizations();
-      await reloadOrganizations();
-      refreshAll();
-    },
-    [organizationId, reloadOrganizations, refreshAll]
-  );
-
   // There is no API to re-send an existing invitation, and none to change its
   // role once issued, so a resend is a cancel plus a fresh invite to the same
   // address and role. The old link stops working.
@@ -252,7 +223,6 @@ export function useOrgMembers(): OrgMembersState {
     resendInvitation,
     changeRole,
     removeMember,
-    afterTransfer,
     updatingId,
     invitations,
     invitationsLoading,

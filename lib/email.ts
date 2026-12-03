@@ -615,7 +615,8 @@ type OwnershipEmail = {
   title: string;
   paragraphs: string[];
   footer: string;
-  settingsUrl: string;
+  link: string;
+  linkLabel: string;
   failure: string;
 };
 
@@ -625,13 +626,13 @@ async function sendOwnershipEmail(mail: OwnershipEmail): Promise<boolean> {
   const text = [
     "Hi,",
     ...mail.paragraphs,
-    `Organization settings: ${mail.settingsUrl}`,
+    `${mail.linkLabel}: ${mail.link}`,
     mail.footer,
     "---\nKeeperHub - Blockchain Workflow Automation",
   ].join("\n\n");
   const body = [
     ...mail.paragraphs.map((line) => `<p>${escapeHtml(line)}</p>`),
-    `<p>${emailButton(mail.settingsUrl, "Open organization settings")}</p>`,
+    `<p>${emailButton(mail.link, mail.linkLabel)}</p>`,
   ].join("\n");
   const html = emailLayout(
     escapeHtml(mail.title),
@@ -661,8 +662,68 @@ type OwnershipChangeData = {
 
 const BILLING_STAYS =
   "Billing receipts keep going to the billing email already on file.";
+const SETTINGS_LABEL = "Open organization settings";
+const OWNER_POWERS =
+  "withdraw funds from the organization wallet, export its private key, release held payments, manage billing and plans, export the audit trail, delete the organization, and make another Admin the Owner";
 
-/** Tell a member they are now the owner of an organization handed to them. */
+/** "10 Dec 2026", the same for every reader. */
+const day = (when: Date): string =>
+  when.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
+/** Ask an admin to accept ownership; nothing changes until they do. */
+export function sendOwnershipRequestEmail(data: {
+  email: string;
+  organizationName: string;
+  requesterName: string;
+  acceptUrl: string;
+  expiresAt: Date;
+  walletAccount?: boolean;
+}): Promise<boolean> {
+  const { organizationName: org, requesterName: from } = data;
+  return sendOwnershipEmail({
+    email: data.email,
+    subject: `${from} wants to make you the Owner of ${org}`,
+    title: `Become the Owner of ${org}?`,
+    paragraphs: [
+      `${from} asked you to become the Owner of ${org} on KeeperHub. Nothing changes until you accept. ${from} then becomes an Admin.`,
+      `As the Owner you can ${OWNER_POWERS}.`,
+      `Open the request to accept or decline. You will be asked to sign in and confirm it is you${data.walletAccount ? " with your wallet" : " with your two-factor codes"}. The request expires on ${day(data.expiresAt)}.`,
+    ],
+    footer: `If you did not expect this, decline the request or ignore this email: nothing changes. Questions: ${SUPPORT_EMAIL}.`,
+    link: data.acceptUrl,
+    linkLabel: "Review the request",
+    failure: "ownership request",
+  });
+}
+
+/** Tell the owner their admin turned the request down. */
+export function sendOwnershipDeclinedEmail(data: {
+  email: string;
+  organizationName: string;
+  adminName: string;
+  settingsUrl: string;
+}): Promise<boolean> {
+  const { organizationName: org, adminName: who } = data;
+  return sendOwnershipEmail({
+    email: data.email,
+    subject: `${who} declined to become the Owner of ${org}`,
+    title: `${who} declined`,
+    paragraphs: [
+      `${who} declined to become the Owner of ${org}. Nothing changed: you are still the Owner.`,
+    ],
+    footer: "You can send a new request from Organization settings, Users.",
+    link: data.settingsUrl,
+    linkLabel: SETTINGS_LABEL,
+    failure: "ownership declined notice",
+  });
+}
+
+/** Tell the admin who accepted that they are now the owner. */
 export function sendOwnershipTransferredEmail(
   data: OwnershipChangeData & { previousOwnerName: string }
 ): Promise<boolean> {
@@ -672,20 +733,23 @@ export function sendOwnershipTransferredEmail(
     subject: `You are now the Owner of ${org} on KeeperHub`,
     title: `You are now the Owner of ${org}`,
     paragraphs: [
-      `${from} made you the Owner of ${org} on KeeperHub. ${from} is now an Admin.`,
-      "As the Owner you can withdraw funds from the organization wallet, export its private key, release held payments, manage billing and plans, export the audit trail, delete the organization, and make another Admin the Owner.",
+      `You accepted ${from}'s request: you are now the Owner of ${org} on KeeperHub. ${from} is now an Admin.`,
+      `As the Owner you can ${OWNER_POWERS}.`,
       data.walletAccount
         ? "These actions ask you to sign with your wallet, plus any codes you turned on."
         : "These actions ask for two-factor authentication. If you have not set it up yet, do it under Account security.",
       `Failure alerts now come to you unless people are picked under Settings > Organization > Alerts > Who gets alerts. ${BILLING_STAYS}`,
     ],
-    footer: `If you did not expect this, talk to ${from} or contact ${SUPPORT_EMAIL}.`,
-    settingsUrl: data.settingsUrl,
+    footer: data.walletAccount
+      ? `If you did not accept this, sign out your other sessions under Account security and contact ${SUPPORT_EMAIL}.`
+      : `If you did not accept this, change your password, sign out your other sessions under Account security, and contact ${SUPPORT_EMAIL}.`,
+    link: data.settingsUrl,
+    linkLabel: SETTINGS_LABEL,
     failure: "new owner notice",
   });
 }
 
-/** Tell the previous owner they handed the organization over and are now an admin. */
+/** Tell the previous owner their admin accepted and they are now an admin. */
 export function sendOwnershipHandedOverEmail(
   data: OwnershipChangeData & { newOwnerName: string }
 ): Promise<boolean> {
@@ -695,13 +759,14 @@ export function sendOwnershipHandedOverEmail(
     subject: `You are now an Admin of ${org} on KeeperHub`,
     title: `You are now an Admin of ${org}`,
     paragraphs: [
-      `You transferred ownership of ${org} to ${to}. You are now an Admin: you keep workflows and members, but withdrawing funds, exporting the wallet key, held payments, billing and plans, exporting the audit trail, and deleting the organization are now up to ${to}.`,
+      `${to} accepted your request and is now the Owner of ${org}. You are now an Admin: you keep workflows and members, but withdrawing funds, exporting the wallet key, held payments, billing and plans, exporting the audit trail, and deleting the organization are now up to ${to}.`,
       `Failure alerts now go to ${to} unless people are picked under Settings > Organization > Alerts > Who gets alerts. ${BILLING_STAYS}`,
     ],
     footer: data.walletAccount
-      ? `If you did not do this, sign out your other sessions under Account security and contact ${SUPPORT_EMAIL}.`
-      : `If you did not do this, change your password, sign out your other sessions under Account security, and contact ${SUPPORT_EMAIL}.`,
-    settingsUrl: data.settingsUrl,
+      ? `If you did not send this request, sign out your other sessions under Account security and contact ${SUPPORT_EMAIL}.`
+      : `If you did not send this request, change your password, sign out your other sessions under Account security, and contact ${SUPPORT_EMAIL}.`,
+    link: data.settingsUrl,
+    linkLabel: SETTINGS_LABEL,
     failure: "previous owner notice",
   });
 }

@@ -4,6 +4,7 @@ import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { WARNING_TEXT } from "@/components/ui/notice";
 import {
   Select,
   SelectContent,
@@ -70,7 +71,9 @@ export function MembersTable({
   transfer?: {
     organizationId: string;
     organizationName: string;
-    onTransferred: (member: OrgMember, succeeded: boolean) => Promise<void>;
+    onRequested: (member: OrgMember, sent: boolean) => Promise<void>;
+    /** The admin asked to become the owner, while they have not answered. */
+    pendingMemberId: string | null;
   };
 }): React.ReactElement {
   const [pending, setPending] = useState<OrgMember | null>(null);
@@ -185,6 +188,13 @@ export function MembersTable({
                           >
                             {identifier.shown}
                           </span>
+                          {transfer?.pendingMemberId === member.id && (
+                            <span
+                              className={cn(BADGE, WARNING_TEXT, "shrink-0")}
+                            >
+                              Owner transfer pending
+                            </span>
+                          )}
                           {/* In a narrow column a fixed role sits on the
                               identifier's line, or just under it when the
                               identifier needs the whole line. An editable one
@@ -291,7 +301,7 @@ export function MembersTable({
         <TransferOwnershipDialog
           member={transferTo}
           onOpenChange={(next) => !next && setTransferTo(null)}
-          onTransferred={transfer.onTransferred}
+          onRequested={transfer.onRequested}
           organizationId={transfer.organizationId}
           organizationName={transfer.organizationName}
         />

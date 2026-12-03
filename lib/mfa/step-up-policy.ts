@@ -32,6 +32,7 @@ export const STEP_UP_ACTIONS = {
   tempoHeldPaymentBroadcast: "tempo_held_payment_broadcast",
   sessionRevoke: "session_revoke",
   orgOwnershipTransfer: "org_ownership_transfer",
+  orgOwnershipAccept: "org_ownership_accept",
   // Internal — step-up gated but not user-facing.
   stepUpEmailEnroll: "step_up_email_enroll",
   stepUpEmailRemove: "step_up_email_remove",

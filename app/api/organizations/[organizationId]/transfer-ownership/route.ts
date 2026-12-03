@@ -1,30 +1,22 @@
-import { eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { db } from "@/lib/db";
-import { organization, users } from "@/lib/db/schema";
-import {
-  sendOwnershipHandedOverEmail,
-  sendOwnershipTransferredEmail,
-} from "@/lib/email";
-import { ErrorCategory, logSystemError, logSystemWarn } from "@/lib/logging";
+import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
-import { deliverableAddress } from "@/lib/notifications/deliverable-address";
 import { personLabel } from "@/lib/org/person-label";
+import { sendRequestNotice } from "@/lib/org/transfer-notices";
 import {
   precheckTransfer,
   type TransferOwnershipError,
-  transferOwnership,
 } from "@/lib/org/transfer-ownership";
-import { alertHighRiskAudit } from "@/lib/security/audit-alerts";
 import {
-  buildAuditMetadata,
-  newCorrelationId,
-  recordAuditEvents,
-} from "@/lib/security/audit-log";
-import { appUrl } from "@/lib/site/identity";
+  cancelRequest,
+  openRequest,
+  saveRequest,
+} from "@/lib/org/transfer-request";
+import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
+import { getOrgRole } from "@/lib/security/org-role";
 
 // Every refusal leaves the roles as they were.
 const ERRORS: Record<
@@ -95,83 +87,28 @@ async function readBody(request: Request): Promise<TransferBody> {
   };
 }
 
-// Best effort: the transfer has already happened, so a failed email is logged only.
-async function notifyOwnershipChange(params: {
-  organizationId: string;
-  previousOwnerUserId: string;
-  newOwnerUserId: string;
-}): Promise<void> {
-  const { organizationId, previousOwnerUserId, newOwnerUserId } = params;
-  try {
-    const [people, [org]] = await Promise.all([
-      db
-        .select({
-          id: users.id,
-          email: users.email,
-          emailVerified: users.emailVerified,
-          stepUpEmail: users.stepUpEmail,
-          name: users.name,
-        })
-        .from(users)
-        .where(inArray(users.id, [previousOwnerUserId, newOwnerUserId])),
-      db
-        .select({ name: organization.name })
-        .from(organization)
-        .where(eq(organization.id, organizationId))
-        .limit(1),
-    ]);
-    const previous = people.find((person) => person.id === previousOwnerUserId);
-    const next = people.find((person) => person.id === newOwnerUserId);
-    if (!(org && previous && next)) {
-      return;
-    }
-    const settingsUrl = `${appUrl()}/settings/${encodeURIComponent(organizationId)}/organization`;
-    const toNext = deliverableAddress(next);
-    const toPrevious = deliverableAddress(previous);
-    await Promise.all([
-      toNext &&
-        sendOwnershipTransferredEmail({
-          email: toNext,
-          organizationName: org.name,
-          previousOwnerName: personLabel(previous),
-          settingsUrl,
-          walletAccount: isWalletEmail(next.email),
-        }),
-      toPrevious &&
-        sendOwnershipHandedOverEmail({
-          email: toPrevious,
-          organizationName: org.name,
-          newOwnerName: personLabel(next),
-          settingsUrl,
-          walletAccount: isWalletEmail(previous.email),
-        }),
-    ]);
-  } catch (error) {
-    logSystemWarn(
-      ErrorCategory.EXTERNAL_SERVICE,
-      "[Transfer ownership] Notice email failed",
-      error,
-      { organization_id: organizationId }
-    );
-  }
-}
+type Context = { params: Promise<{ organizationId: string }> };
+
+const UNAUTHORIZED = (): NextResponse =>
+  NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
 /**
  * POST /api/organizations/:organizationId/transfer-ownership
  *
- * The owner hands the organization to one of its admins: the owner becomes an
- * admin, the admin becomes the owner. Session only, behind step-up (2FA code
- * and email code, or a wallet signature); both are emailed.
+ * The owner asks one of its admins to become the owner. Nothing changes yet:
+ * the admin is emailed a link and accepts with their own step-up. Session
+ * only, behind the owner's step-up (2FA code and email code, or a wallet
+ * signature). A new request replaces an open one.
  */
 export async function POST(
   request: Request,
-  context: { params: Promise<{ organizationId: string }> }
+  context: Context
 ): Promise<NextResponse> {
   try {
     const { organizationId } = await context.params;
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session?.user?.id) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return UNAUTHORIZED();
     }
 
     const body = await readBody(request);
@@ -183,12 +120,13 @@ export async function POST(
       );
     }
 
-    // Refused before any code is emailed; checked again under lock below.
-    const early = await precheckTransfer(db, {
+    const params = {
       organizationId,
       ownerUserId: session.user.id,
       newOwnerMemberId,
-    });
+    };
+    // Refused before any code is emailed; checked again just before saving.
+    const early = await precheckTransfer(db, params);
     if (early) {
       return refusal(early);
     }
@@ -207,102 +145,157 @@ export async function POST(
       return authorized.response;
     }
 
-    const userId = session.user.id;
-    const metadata = buildAuditMetadata(request);
-    // One id ties the three events together in the trail.
-    const correlationId = newCorrelationId();
-    const result = await db.transaction(async (tx) => {
-      const outcome = await transferOwnership(tx, {
-        organizationId,
-        ownerUserId: userId,
-        newOwnerMemberId,
-      });
-      if (outcome.success) {
-        const actor = {
-          userId,
-          organizationId,
-          authMethod: "session" as const,
-        };
-        const shared = { actor, metadata, correlationId };
-        await recordAuditEvents(
-          [
-            {
-              ...shared,
-              action: "org.ownership_transferred",
-              resourceType: "organization",
-              resourceId: organizationId,
-              before: {
-                ownerMemberId: outcome.previousOwnerMemberId,
-                walletCreatorIds: outcome.previousWalletCreatorIds,
-              },
-              after: {
-                ownerMemberId: outcome.newOwnerMemberId,
-                walletCreatorIds:
-                  outcome.previousWalletCreatorIds.length > 0
-                    ? [outcome.newOwnerUserId]
-                    : [],
-              },
-            },
-            {
-              ...shared,
-              action: "member.role_changed",
-              resourceType: "member",
-              resourceId: outcome.previousOwnerMemberId,
-              before: { role: "owner" },
-              after: { role: "admin" },
-            },
-            {
-              ...shared,
-              action: "member.role_changed",
-              resourceType: "member",
-              resourceId: outcome.newOwnerMemberId,
-              before: { role: "admin" },
-              after: { role: "owner" },
-            },
-          ],
-          tx
-        );
-      }
-      return outcome;
-    });
-
-    if (!result.success) {
-      return refusal(result.error);
+    const late = await precheckTransfer(db, params);
+    if (late) {
+      return refusal(late);
     }
-
-    // The batch audit write inside the transaction does not alert; both
-    // people are emailed below, so only the security alert is raised here.
-    alertHighRiskAudit({
-      action: "org.ownership_transferred",
-      actorUserId: userId,
+    const userId = session.user.id;
+    const { token, expiresAt } = await saveRequest({
       organizationId,
-      resourceType: "organization",
-      resourceId: organizationId,
+      fromUserId: userId,
+      toMemberId: newOwnerMemberId,
     });
-    // Not awaited: a slow mail provider must not turn a done transfer into a
-    // lost answer. Failures are logged inside.
-    notifyOwnershipChange({
+    // Checked once more with the request saved; a change in between drops it.
+    const pending = await openRequest(organizationId);
+    if (!pending) {
+      return refusal(
+        (await precheckTransfer(db, params)) ?? "TARGET_NOT_ADMIN"
+      );
+    }
+    await recordAuditEvent({
+      actor: { userId, organizationId, authMethod: "session" },
+      action: "org.ownership_transfer_requested",
+      resourceType: "member",
+      resourceId: newOwnerMemberId,
+      after: {
+        toMemberId: newOwnerMemberId,
+        expiresAt: expiresAt.toISOString(),
+      },
+      metadata: buildAuditMetadata(request),
+    });
+    // Not awaited: a slow mail provider must not hold the answer.
+    sendRequestNotice({
       organizationId,
-      previousOwnerUserId: userId,
-      newOwnerUserId: result.newOwnerUserId,
+      fromUserId: userId,
+      toUserId: pending.toUserId,
+      token,
+      expiresAt,
     }).catch(() => undefined);
 
     return NextResponse.json({
-      success: true,
-      newOwnerMemberId: result.newOwnerMemberId,
+      status: "pending",
+      newOwnerMemberId,
+      expiresAt: expiresAt.toISOString(),
     });
   } catch (error) {
     logSystemError(
       ErrorCategory.DATABASE,
-      "[Transfer ownership] Transfer failed",
+      "[Transfer ownership] Request failed",
       error,
       {
         endpoint: "/api/organizations/[organizationId]/transfer-ownership",
-        operation: "transfer",
+        operation: "request",
       }
     );
     return NextResponse.json(
-      { error: "Failed to transfer ownership" },
+      { error: "Failed to send the ownership request" },
+      { status: 500 }
+    );
+  }
+}
+
+/**
+ * GET /api/organizations/:organizationId/transfer-ownership
+ *
+ * The open request, for the owner and admins: who was asked and until when.
+ */
+export async function GET(
+  request: Request,
+  context: Context
+): Promise<NextResponse> {
+  try {
+    const { organizationId } = await context.params;
+    const session = await auth.api.getSession({ headers: request.headers });
+    if (!session?.user?.id) {
+      return UNAUTHORIZED();
+    }
+    const role = await getOrgRole(session.user.id, organizationId);
+    if (role !== "owner" && role !== "admin") {
+      return NextResponse.json(
+        { error: "Only the owner and admins can see this.", code: "forbidden" },
+        { status: 403 }
+      );
+    }
+    const pending = await openRequest(organizationId);
+    return NextResponse.json({
+      pending: pending && {
+        memberId: pending.toMemberId,
+        name: personLabel({ name: pending.toName, email: pending.toEmail }),
+        expiresAt: pending.expiresAt.toISOString(),
+      },
+    });
+  } catch (error) {
+    logSystemError(
+      ErrorCategory.DATABASE,
+      "[Transfer ownership] Status failed",
+      error,
+      {
+        endpoint: "/api/organizations/[organizationId]/transfer-ownership",
+        operation: "status",
+      }
+    );
+    return NextResponse.json(
+      { error: "Failed to load the ownership request" },
+      { status: 500 }
+    );
+  }
+}
+
+/**
+ * DELETE /api/organizations/:organizationId/transfer-ownership
+ *
+ * The owner cancels the open request; its link stops working.
+ */
+export async function DELETE(
+  request: Request,
+  context: Context
+): Promise<NextResponse> {
+  try {
+    const { organizationId } = await context.params;
+    const session = await auth.api.getSession({ headers: request.headers });
+    if (!session?.user?.id) {
+      return UNAUTHORIZED();
+    }
+    if ((await getOrgRole(session.user.id, organizationId)) !== "owner") {
+      return refusal("NOT_OWNER");
+    }
+    const cancelled = await cancelRequest(organizationId);
+    if (cancelled) {
+      await recordAuditEvent({
+        actor: {
+          userId: session.user.id,
+          organizationId,
+          authMethod: "session",
+        },
+        action: "org.ownership_transfer_cancelled",
+        resourceType: "organization",
+        resourceId: organizationId,
+        metadata: buildAuditMetadata(request),
+      });
+    }
+    return NextResponse.json({ cancelled });
+  } catch (error) {
+    logSystemError(
+      ErrorCategory.DATABASE,
+      "[Transfer ownership] Cancel failed",
+      error,
+      {
+        endpoint: "/api/organizations/[organizationId]/transfer-ownership",
+        operation: "cancel",
+      }
+    );
+    return NextResponse.json(
+      { error: "Failed to cancel the ownership request" },
       { status: 500 }
     );
   }

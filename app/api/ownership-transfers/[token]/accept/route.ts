@@ -1,0 +1,155 @@
+import { NextResponse } from "next/server";
+import { db } from "@/lib/db";
+import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
+import { authorizeAction } from "@/lib/middleware/authorize-action";
+import { closed, openLink } from "@/lib/org/transfer-link";
+import { sendTransferredNotices } from "@/lib/org/transfer-notices";
+import { acceptRequest } from "@/lib/org/transfer-request";
+import { alertHighRiskAudit } from "@/lib/security/audit-alerts";
+import {
+  buildAuditMetadata,
+  newCorrelationId,
+  recordAuditEvents,
+} from "@/lib/security/audit-log";
+
+const asString = (value: unknown): string | undefined =>
+  typeof value === "string" ? value : undefined;
+
+/**
+ * POST /api/ownership-transfers/:token/accept
+ *
+ * The asked admin accepts, behind their own step-up (2FA code and email code,
+ * or a wallet signature). Only then are the roles swapped: the requester
+ * becomes an admin and the admin the owner. Both are emailed.
+ */
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ token: string }> }
+): Promise<NextResponse> {
+  try {
+    const { token } = await context.params;
+    const opened = await openLink(request, token);
+    if (!opened.ok) {
+      return opened.response;
+    }
+    const { session, request: found } = opened;
+    const { organizationId } = found;
+
+    const raw: unknown = await request.json().catch(() => null);
+    const fields =
+      typeof raw === "object" && raw !== null
+        ? (raw as Record<string, unknown>)
+        : {};
+    const authorized = await authorizeAction({
+      session,
+      action: STEP_UP_ACTIONS.orgOwnershipAccept,
+      roleFloor: "admin",
+      organizationId,
+      body: {
+        code: asString(fields.code),
+        emailOtp: asString(fields.emailOtp),
+        signature: asString(fields.signature),
+      },
+      headers: request.headers,
+    });
+    if (!authorized.ok) {
+      return authorized.response;
+    }
+
+    const userId = session.user.id;
+    const metadata = buildAuditMetadata(request);
+    // One id ties the three events together in the trail.
+    const correlationId = newCorrelationId();
+    const result = await db.transaction(async (tx) => {
+      const outcome = await acceptRequest(tx, {
+        requestId: found.id,
+        userId,
+      });
+      if (outcome.success) {
+        const shared = {
+          actor: { userId, organizationId, authMethod: "session" as const },
+          metadata,
+          correlationId,
+        };
+        await recordAuditEvents(
+          [
+            {
+              ...shared,
+              action: "org.ownership_transferred",
+              resourceType: "organization",
+              resourceId: organizationId,
+              before: {
+                ownerMemberId: outcome.previousOwnerMemberId,
+                walletCreatorIds: outcome.previousWalletCreatorIds,
+              },
+              after: {
+                ownerMemberId: outcome.newOwnerMemberId,
+                requestedBy: found.fromUserId,
+                walletCreatorIds:
+                  outcome.previousWalletCreatorIds.length > 0
+                    ? [outcome.newOwnerUserId]
+                    : [],
+              },
+            },
+            {
+              ...shared,
+              action: "member.role_changed",
+              resourceType: "member",
+              resourceId: outcome.previousOwnerMemberId,
+              before: { role: "owner" },
+              after: { role: "admin" },
+            },
+            {
+              ...shared,
+              action: "member.role_changed",
+              resourceType: "member",
+              resourceId: outcome.newOwnerMemberId,
+              before: { role: "admin" },
+              after: { role: "owner" },
+            },
+          ],
+          tx
+        );
+      }
+      return outcome;
+    });
+
+    if (!result.success) {
+      return closed();
+    }
+
+    // The batch audit write inside the transaction does not alert; both
+    // people are emailed below, so only the security alert is raised here.
+    alertHighRiskAudit({
+      action: "org.ownership_transferred",
+      actorUserId: userId,
+      organizationId,
+      resourceType: "organization",
+      resourceId: organizationId,
+    });
+    // Not awaited: a slow mail provider must not turn a done transfer into a
+    // lost answer. Failures are logged inside.
+    sendTransferredNotices({
+      organizationId,
+      previousOwnerUserId: found.fromUserId,
+      newOwnerUserId: userId,
+    }).catch(() => undefined);
+
+    return NextResponse.json({ success: true, organizationId });
+  } catch (error) {
+    logSystemError(
+      ErrorCategory.DATABASE,
+      "[Transfer ownership] Accept failed",
+      error,
+      {
+        endpoint: "/api/ownership-transfers/[token]/accept",
+        operation: "accept",
+      }
+    );
+    return NextResponse.json(
+      { error: "Failed to accept ownership" },
+      { status: 500 }
+    );
+  }
+}

@@ -26,14 +26,8 @@ test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
 
 type Member = { organizationId?: string };
 
-// After a mocked transfer: the admin is the owner and the caller an admin.
-type Roles = { swapped: boolean };
-
 // The signed-in owner's organization, with one admin added to its list.
-async function withAdmin(
-  page: Page,
-  roles: Roles = { swapped: false }
-): Promise<void> {
+async function withAdmin(page: Page): Promise<void> {
   await page.route(
     "**/api/auth/organization/list-members**",
     async (route: Route) => {
@@ -55,16 +49,7 @@ async function withAdmin(
           image: null,
         },
       };
-      const members = [...list, admin].map((row) => {
-        const entry = row as Member & { role?: string };
-        if (!roles.swapped) {
-          return entry;
-        }
-        if (entry.role === "owner") {
-          return { ...entry, role: "admin" };
-        }
-        return entry === admin ? { ...entry, role: "owner" } : entry;
-      });
+      const members = [...list, admin];
       await route.fulfill({
         response,
         json: Array.isArray(data)
@@ -91,22 +76,87 @@ async function withTwoFactor(page: Page): Promise<void> {
   });
 }
 
-// The caller's role in the organization list, which settings trusts first.
-async function withListedRole(page: Page, roles: Roles): Promise<void> {
-  await page.route("**/api/organizations", async (route: Route) => {
-    if (route.request().method() !== "GET" || !roles.swapped) {
-      await route.fallback();
-      return;
+const EXPIRES = "2026-12-10T12:00:00.000Z";
+const PENDING = { memberId: ADMIN.id, name: ADMIN.name, expiresAt: EXPIRES };
+
+type Status = { pending: typeof PENDING | null };
+
+// The owner's request endpoints: status, send, cancel and resend.
+async function withRequest(
+  page: Page,
+  status: Status,
+  onPost: (route: Route) => Promise<void>
+): Promise<void> {
+  await page.route(
+    "**/api/organizations/*/transfer-ownership",
+    async (route: Route) => {
+      const method = route.request().method();
+      if (method === "GET") {
+        await route.fulfill({ json: status });
+      } else if (method === "DELETE") {
+        status.pending = null;
+        await route.fulfill({ json: { cancelled: true } });
+      } else {
+        await onPost(route);
+      }
     }
-    const response = await route.fetch();
-    const list = (await response.json()) as { role?: string }[];
-    await route.fulfill({
-      response,
-      json: list.map((org) =>
-        org.role === "owner" ? { ...org, role: "admin" } : org
-      ),
-    });
+  );
+  await page.route(
+    "**/api/organizations/*/transfer-ownership/resend",
+    async (route: Route) => {
+      await route.fulfill({ json: { sent: true } });
+    }
+  );
+}
+
+const TOKEN = "e2e-transfer-token";
+const LINK = {
+  organizationId: "e2e-transfer-org",
+  organizationName: "Konstantinopoulou Whitfield Treasury Operations",
+  fromName: ADMIN.name,
+  expiresAt: EXPIRES,
+};
+
+// The emailed link's endpoints, answered without a real request.
+async function withLink(
+  page: Page,
+  view: { status: number; json: unknown },
+  accept: (route: Route) => Promise<void>
+): Promise<void> {
+  await page.route(`**/api/ownership-transfers/${TOKEN}`, async (route) => {
+    await route.fulfill(view);
   });
+  await page.route(
+    `**/api/ownership-transfers/${TOKEN}/accept`,
+    async (route) => {
+      await accept(route);
+    }
+  );
+  await page.route(
+    `**/api/ownership-transfers/${TOKEN}/decline`,
+    async (route) => {
+      await route.fulfill({ json: { declined: true } });
+    }
+  );
+}
+
+const codesRequired = async (route: Route): Promise<void> => {
+  await route.fulfill({
+    status: 401,
+    json: { code: "factors_required", error: "Codes required" },
+  });
+};
+
+// Sideways, the card and its buttons stay on screen.
+async function fitsAcross(
+  page: Page,
+  locator: Locator,
+  screen: { width: number }
+): Promise<void> {
+  const found = await box(locator);
+  expect(found.x).toBeGreaterThanOrEqual(0);
+  expect(found.x + found.width).toBeLessThanOrEqual(screen.width);
+  expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
 }
 
 async function fitsOnScreen(
@@ -162,16 +212,10 @@ test.describe("transferring ownership", () => {
       await withAdmin(page);
       await withTwoFactor(page);
       let posted: unknown;
-      await page.route(
-        "**/api/organizations/*/transfer-ownership",
-        async (route: Route) => {
-          posted = route.request().postDataJSON();
-          await route.fulfill({
-            status: 401,
-            json: { code: "factors_required", error: "Codes required" },
-          });
-        }
-      );
+      await withRequest(page, { pending: null }, async (route) => {
+        posted = route.request().postDataJSON();
+        await codesRequired(route);
+      });
       await openOrgSettings(page, "users");
 
       // By CSS: an open dialog hides the table from role queries.
@@ -187,6 +231,9 @@ test.describe("transferring ownership", () => {
       await owner.click();
       const dialog = page.getByRole("alertdialog");
       await expect(dialog).toContainText(`Make ${ADMIN.name} the Owner?`);
+      await expect(dialog).toContainText(
+        `We email ${ADMIN.name} to accept. Nothing changes until they do.`
+      );
       // Picking Owner changes nothing until the transfer is confirmed.
       await expect(picker).toHaveText("Admin");
       await fitsOnScreen(page, dialog, screen);
@@ -204,29 +251,95 @@ test.describe("transferring ownership", () => {
       await next.click();
 
       await expect(dialog.getByText("Email code").first()).toBeVisible();
+      // The email code first, then the authenticator step with the submit.
+      await dialog.getByRole("textbox", { name: "Email code" }).fill("123456");
+      await dialog.getByRole("button", { name: "Continue" }).click();
+      await expect(
+        dialog.getByRole("button", { name: "Send request" })
+      ).toBeVisible();
       expect(posted).toEqual({ newOwnerMemberId: ADMIN.id });
       await fitsOnScreen(page, dialog, screen);
       await shoot(page, `${screen.width}-3-codes`);
     });
+
+    test(`fits the pending request at ${screen.width}px`, async ({ page }) => {
+      await page.setViewportSize(screen);
+      await withAdmin(page);
+      await withRequest(page, { pending: { ...PENDING } }, codesRequired);
+      await openOrgSettings(page, "users");
+
+      const notice = page.getByRole("status").filter({
+        hasText: `Waiting for ${ADMIN.name} to accept ownership.`,
+      });
+      await expect(notice).toBeVisible();
+      await expect(notice).toContainText("expires on 10 Dec 2026");
+      await fitsAcross(page, notice, screen);
+      for (const label of ["Resend email", "Cancel transfer"]) {
+        await fitsAcross(
+          page,
+          notice.getByRole("button", { name: label }),
+          screen
+        );
+      }
+      const row = page.locator("tr", { hasText: ADMIN.name });
+      await expect(row).toContainText("Owner transfer pending");
+      // Still an admin until they accept.
+      await expect(row.locator('[aria-label="Role"]')).toHaveText("Admin");
+      await shoot(page, `${screen.width}-4-pending`);
+    });
+
+    test(`fits the accept page at ${screen.width}px`, async ({ page }) => {
+      await page.setViewportSize(screen);
+      await withTwoFactor(page);
+      await withLink(page, { status: 200, json: LINK }, codesRequired);
+      await page.goto(`/ownership-transfer/${TOKEN}`);
+
+      const card = page.locator("main section");
+      await expect(
+        page.getByRole("heading", {
+          name: `Become the Owner of ${LINK.organizationName}?`,
+        })
+      ).toBeVisible();
+      await expect(card).toContainText("This request expires on 10 Dec 2026.");
+      await fitsAcross(page, card, screen);
+      const accept = card.getByRole("button", { name: "Accept", exact: true });
+      await fitsAcross(page, accept, screen);
+      await fitsAcross(
+        page,
+        card.getByRole("button", { name: "Decline" }),
+        screen
+      );
+      await shoot(page, `${screen.width}-5-accept`);
+
+      await accept.click();
+      await expect(card.getByText("Email code").first()).toBeVisible();
+      await card.getByRole("textbox", { name: "Email code" }).fill("123456");
+      await card.getByRole("button", { name: "Continue" }).click();
+      await expect(
+        card.getByRole("button", { name: "Accept and become Owner" })
+      ).toBeVisible();
+      await fitsAcross(page, card, screen);
+      await shoot(page, `${screen.width}-6-accept-codes`);
+    });
   }
 
-  test("shows the new roles once the transfer goes through", async ({
+  test("sends a request and leaves the roles as they were", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
-    const roles: Roles = { swapped: false };
-    await withAdmin(page, roles);
-    await withListedRole(page, roles);
+    await withAdmin(page);
     await withTwoFactor(page);
-    await page.route(
-      "**/api/organizations/*/transfer-ownership",
-      async (route: Route) => {
-        roles.swapped = true;
-        await route.fulfill({
-          json: { success: true, newOwnerMemberId: ADMIN.id },
-        });
-      }
-    );
+    const status: Status = { pending: null };
+    await withRequest(page, status, async (route) => {
+      status.pending = { ...PENDING };
+      await route.fulfill({
+        json: {
+          status: "pending",
+          newOwnerMemberId: ADMIN.id,
+          expiresAt: EXPIRES,
+        },
+      });
+    });
     await openOrgSettings(page, "users");
 
     const row = page.locator("tr", { hasText: ADMIN.name });
@@ -240,18 +353,94 @@ test.describe("transferring ownership", () => {
     await expect(dialog).toBeHidden();
     await expect(
       page.locator("[data-sonner-toast]", {
-        hasText: `${ADMIN.name} is now the Owner. You are an Admin.`,
+        hasText: `We asked ${ADMIN.name} to accept. Nothing changes until they do.`,
       })
     ).toBeVisible();
-    // The new owner's row is no longer an admin's, so it offers no Owner.
-    await expect(row).toContainText("Owner");
-    await expect(row.locator('[aria-label="Role"]')).toHaveCount(0);
-    await expect(row.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
+    await expect(row).toContainText("Owner transfer pending");
+    await expect(row.locator('[aria-label="Role"]')).toHaveText("Admin");
     await expect(
       page
         .getByRole("row")
         .filter({ has: page.getByText("You", { exact: true }) })
-    ).toContainText("Admin");
-    await shoot(page, "1280-4-after");
+    ).toContainText("Owner");
+
+    // Cancelling clears the notice and the pill.
+    const notice = page.getByRole("status").filter({ hasText: "Waiting for" });
+    await notice.getByRole("button", { name: "Resend email" }).click();
+    await expect(
+      page.locator("[data-sonner-toast]", {
+        hasText: "We emailed the request again.",
+      })
+    ).toBeVisible();
+    await notice.getByRole("button", { name: "Cancel transfer" }).click();
+    await expect(notice).toBeHidden();
+    await expect(row).not.toContainText("Owner transfer pending");
+  });
+
+  test("accepts from the link and links to the settings", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await withTwoFactor(page);
+    await withLink(page, { status: 200, json: LINK }, async (route) => {
+      await route.fulfill({
+        json: { success: true, organizationId: LINK.organizationId },
+      });
+    });
+    await page.goto(`/ownership-transfer/${TOKEN}`);
+    await page.getByRole("button", { name: "Accept", exact: true }).click();
+
+    await expect(
+      page.getByRole("heading", {
+        name: `You are now the Owner of ${LINK.organizationName}`,
+      })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Open organization settings" })
+    ).toHaveAttribute("href", `/settings/${LINK.organizationId}/organization`);
+    await shoot(page, "390-7-accepted");
+  });
+
+  test("shows closed, other-account and declined links", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await withLink(
+      page,
+      { status: 404, json: { code: "request_closed", error: "Closed" } },
+      codesRequired
+    );
+    await page.goto(`/ownership-transfer/${TOKEN}`);
+    await expect(
+      page.getByRole("heading", { name: "This request is no longer open" })
+    ).toBeVisible();
+    await shoot(page, "375-8-closed");
+
+    await page.unrouteAll({ behavior: "wait" });
+    await withLink(
+      page,
+      {
+        status: 403,
+        json: { code: "not_recipient", signedInAs: ADMIN.email },
+      },
+      codesRequired
+    );
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "This request is for another account" })
+    ).toBeVisible();
+    await expect(
+      page.getByText(`You are signed in as ${ADMIN.email}`)
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Switch account" })
+    ).toBeVisible();
+    expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
+    await shoot(page, "375-9-wrong");
+
+    await page.unrouteAll({ behavior: "wait" });
+    await withLink(page, { status: 200, json: LINK }, codesRequired);
+    await page.reload();
+    await page.getByRole("button", { name: "Decline" }).click();
+    await expect(
+      page.getByRole("heading", { name: "You declined" })
+    ).toBeVisible();
+    await expect(page.getByText(`We let ${ADMIN.name} know.`)).toBeVisible();
   });
 });
