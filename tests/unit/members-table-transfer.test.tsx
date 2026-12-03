@@ -257,6 +257,16 @@ describe("MembersTable ownership transfer", () => {
     expect(container.querySelector('[data-option="owner"]')).toBeNull();
   });
 
+  it("never offers to remove the owner", () => {
+    render(false);
+    expect(
+      rowOf("Alex Rivera").querySelector('[aria-label^="Remove"]')
+    ).toBeNull();
+    expect(
+      rowOf("Kim Park").querySelector('[aria-label^="Remove"]')
+    ).not.toBeNull();
+  });
+
   it("opens the confirm dialog instead of changing the role", () => {
     render(true);
     openTransfer();
@@ -459,7 +469,11 @@ describe("MembersTable ownership transfer", () => {
     type(ORG_NAME);
     await click("Continue");
     postTransferOwnership.mockResolvedValueOnce(
-      answer(401, { code: "signature_required", challenge: "c2" })
+      answer(401, {
+        code: "signature_required",
+        challenge: "c2",
+        required: ["wallet", "email"],
+      })
     );
 
     await click("Resend");
@@ -469,7 +483,7 @@ describe("MembersTable ownership transfer", () => {
       ADMIN.id,
       {}
     );
-    expect(toastSuccess).toHaveBeenCalledWith("We emailed you a new code.");
+    expect(toastSuccess).toHaveBeenCalledWith("We emailed you a new code");
     expect(dialog()?.querySelector('[role="alert"]')).toBeNull();
   });
 
@@ -496,6 +510,85 @@ describe("MembersTable ownership transfer", () => {
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
       "Unauthorized"
     );
+  });
+
+  it.each([
+    ["a lost connection", () => Promise.reject(new TypeError("offline"))],
+    ["a server error", () => Promise.resolve(answer(500, {}))],
+    [
+      "a failed email",
+      () =>
+        Promise.resolve(
+          answer(503, { code: "email_send_failed", error: "Email failed" })
+        ),
+    ],
+  ])(
+    "says Resend failed after %s, without reloading the roles",
+    async (_, reply) => {
+      session.email = WALLET_EMAIL;
+      postTransferOwnership.mockResolvedValueOnce(
+        answer(401, {
+          code: "signature_required",
+          challenge: "c1",
+          required: ["wallet", "email"],
+        })
+      );
+      render(true);
+      openTransfer();
+      type(ORG_NAME);
+      await click("Continue");
+      postTransferOwnership.mockImplementationOnce(reply);
+
+      await click("Resend");
+
+      const alert = dialog()?.querySelector('[role="alert"]')?.textContent;
+      expect(alert).toMatch(/could not send a new code|Email failed/);
+      expect(toastSuccess).not.toHaveBeenCalled();
+      expect(onTransferred).not.toHaveBeenCalled();
+    }
+  );
+
+  it("claims no new code when the account no longer asks for one", async () => {
+    session.email = WALLET_EMAIL;
+    postTransferOwnership.mockResolvedValueOnce(
+      answer(401, {
+        code: "signature_required",
+        challenge: "c1",
+        required: ["wallet", "email"],
+      })
+    );
+    render(true);
+    openTransfer();
+    type(ORG_NAME);
+    await click("Continue");
+    postTransferOwnership.mockResolvedValueOnce(
+      answer(401, {
+        code: "signature_required",
+        challenge: "c2",
+        required: ["wallet"],
+      })
+    );
+
+    await click("Resend");
+
+    expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it("shows a failed code email as retryable, without reloading the roles", async () => {
+    render(true);
+    openTransfer();
+    type(ORG_NAME);
+    postTransferOwnership.mockResolvedValue(
+      answer(503, { code: "email_send_failed", error: "Email failed" })
+    );
+
+    await click("Continue");
+
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
+      "Email failed"
+    );
+    expect(buttonNamed("Continue").disabled).toBe(false);
+    expect(onTransferred).not.toHaveBeenCalled();
   });
 
   it("reloads the roles when Resend is refused as no longer the owner", async () => {

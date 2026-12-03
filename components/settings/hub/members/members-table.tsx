@@ -146,8 +146,7 @@ export function MembersTable({
           {!loading &&
             members.map((member) => {
               const isSelf = member.id === currentMemberId;
-              // The owner's role changes only by a transfer, which the owner
-              // starts from an admin's picker.
+              // The owner is changed only by a transfer and never removed here.
               const roleEditable =
                 canManage && !isSelf && member.role !== "owner";
               const offersOwner =
@@ -259,7 +258,7 @@ export function MembersTable({
                     {new Date(member.createdAt).toLocaleDateString()}
                   </TableCell>
                   <TableCell className="text-right" role="cell">
-                    {canManage && !isSelf && (
+                    {roleEditable && (
                       <Button
                         aria-label={`Remove ${member.user.name}`}
                         onClick={() => setPending(member)}

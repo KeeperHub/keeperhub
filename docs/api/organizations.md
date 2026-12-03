@@ -50,7 +50,7 @@ See [Headless Onboarding](/api/headless-onboarding#2-manage-keys-over-the-api) f
 }
 ```
 
-`newOwnerMemberId` is the member `id` (not the user id) of an admin in this organization whose account is active, as returned by the organization's member list. To hand ownership to a member or viewer, make them an admin first.
+`newOwnerMemberId` is the member `id` (not the user id) of an admin in this organization whose account is active, as returned by `GET /api/auth/organization/list-members?organizationId={organizationId}` (each entry in `members` has `id` and `role`). To hand ownership to a member or viewer, make them an admin first.
 
 ### Response
 
@@ -79,6 +79,8 @@ Every refusal leaves the roles as they were.
 | 409 | `target_deactivated` | That member's account is deactivated |
 | 429 | `rate_limited` | Too many attempts; wait and try again |
 | 503 | `email_send_failed` | The confirmation code could not be emailed; try again |
-| 500 | | Unexpected error. The transfer may or may not have happened: list the members before trying again |
+| 500 | | Unexpected error. The transfer may or may not have happened: list the members (see above) and check who has `role` `owner` before trying again |
 
-Transferring ownership does not change the email the organization wallet is linked to, or the billing email: billing receipts keep going to the billing email already on file. Failure alerts go to the owner unless people are picked under Who gets alerts, so they go to the new owner from then on.
+Transferring ownership does not change the email the organization wallet is linked to, or the billing email: billing receipts keep going to the billing email already on file. Failure alerts go to the owner unless people are picked under Settings > Alerts > Who gets alerts, so they go to the new owner from then on.
+
+API keys keep working after the transfer: a key acts with its creator's current role, so keys the previous owner created now act as an Admin's. If the new owner later removes the previous owner from the organization, the keys the previous owner created stop working.

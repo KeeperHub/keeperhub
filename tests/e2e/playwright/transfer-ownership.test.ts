@@ -246,6 +246,10 @@ test.describe("transferring ownership", () => {
     // The new owner's row is no longer an admin's, so it offers no Owner.
     await expect(row).toContainText("Owner");
     await expect(row.locator('[aria-label="Role"]')).toHaveCount(0);
+    await expect(row.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
+    await expect(
+      page.getByRole("row").filter({ hasText: "You" })
+    ).toContainText("Admin");
     await shoot(page, "1280-4-after");
   });
 });

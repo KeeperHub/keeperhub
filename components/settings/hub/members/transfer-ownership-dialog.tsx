@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
+import { useVisualViewportVars } from "@/hooks/use-visual-viewport-vars";
 import { postTransferOwnership } from "@/lib/api-client";
 import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { useSession } from "@/lib/auth-client";
@@ -33,6 +34,7 @@ import type { OrgMember } from "../hooks/use-org-members";
 
 const UNCONFIRMED =
   "We could not confirm the transfer. Check the roles in the list before trying again.";
+const RESEND_FAILED = "We could not send a new code. Try again.";
 
 // The people changed, so trying again cannot help.
 const FINAL_CODES = new Set([
@@ -60,6 +62,12 @@ const sameName = (a: string, b: string): boolean =>
 function reasonOf(failure: unknown): string | undefined {
   const message = (failure as { message?: unknown } | null)?.message;
   return typeof message === "string" && message !== "" ? message : undefined;
+}
+
+// Keeps the window above the phone keyboard (keyboard-safe-window).
+function KeyboardSafeVars(): null {
+  useVisualViewportVars();
+  return null;
 }
 
 async function readAnswer(response: Response): Promise<Answer> {
@@ -133,6 +141,10 @@ export function TransferOwnershipDialog({
       setPhase("codes");
     }
     if (dual.handleResponse(data.code, data.error, retry)) {
+      return;
+    }
+    if (data.code === "email_send_failed") {
+      retry(data.error ?? RESEND_FAILED);
       return;
     }
     if (data.code && FINAL_CODES.has(data.code)) {
@@ -232,11 +244,19 @@ export function TransferOwnershipDialog({
     (!walletFactors.includes("email") || dual.emailOtp.trim().length === 6);
 
   // The first answer mints the email code; asking again sends a new one.
+  // It carries no codes, so a lost or failed answer cannot hide a transfer.
   const resendWalletEmail = async (target: OrgMember): Promise<void> => {
-    const response = await send({});
-    if ((await readAnswer(response)).code === "signature_required") {
-      dual.setEmailOtp("");
-      toast.success("We emailed you a new code.");
+    const response = await send({}).catch(() => null);
+    const data = response ? await readAnswer(response) : {};
+    if (!response || response.status >= 500) {
+      setError({ message: data.error ?? RESEND_FAILED, final: false });
+      return;
+    }
+    if (data.code === "signature_required") {
+      if (data.required?.includes("email")) {
+        dual.setEmailOtp("");
+        toast.success("We emailed you a new code");
+      }
       return;
     }
     await settle(response, target);
@@ -261,6 +281,7 @@ export function TransferOwnershipDialog({
     >
       {/* Long names break; a tall window scrolls on small phones. */}
       <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto [overflow-wrap:anywhere]">
+        <KeyboardSafeVars />
         <AlertDialogHeader>
           {/* Clear of the close button: a long name runs the title under it. */}
           <AlertDialogTitle className="px-6 sm:pl-0">
@@ -302,7 +323,7 @@ export function TransferOwnershipDialog({
         )}
 
         {phase === "wallet-codes" && (
-          <>
+          <div className="grid gap-4" data-keyboard-safe>
             <p className="text-muted-foreground text-sm">
               {context} Enter your codes, then sign with your wallet.
             </p>
@@ -365,7 +386,7 @@ export function TransferOwnershipDialog({
                 {busy ? "Working..." : "Sign and transfer"}
               </Button>
             </AlertDialogFooter>
-          </>
+          </div>
         )}
 
         {phase === "confirm" && (
@@ -388,7 +409,7 @@ export function TransferOwnershipDialog({
                 Who gets alerts.
               </li>
               <li>
-                An organization has one owner. You cannot undo this yourself:
+                An organization has one Owner. You cannot undo this yourself:
                 only {who} can hand it back.
               </li>
             </ul>

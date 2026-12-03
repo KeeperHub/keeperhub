@@ -110,7 +110,9 @@ That admin becomes the owner and you become an admin. Withdrawing funds, exporti
 
 To hand the organization over and leave it, see [Leaving an Organization](#leaving-an-organization).
 
-Transferring ownership does not change the email the organization wallet is linked to: it stays the one the wallet was created with. Check it under Settings > Organization > Wallets. Billing receipts keep going to the billing email already on file. Failure alerts go to the owner unless people are picked under Who gets alerts, so they go to the new owner from then on.
+Transferring ownership does not change the email the organization wallet is linked to: it stays the one the wallet was created with. Check it under Settings > Organization > Wallets. Billing receipts keep going to the billing email already on file. Failure alerts go to the owner unless people are picked under Settings > Alerts > Who gets alerts, so they go to the new owner from then on.
+
+API keys keep working after the transfer: a key acts with its creator's current role, so keys the previous owner created now act as an Admin's. If the new owner later removes the previous owner from the organization, the keys the previous owner created stop working.
 
 ## Best Practices
 

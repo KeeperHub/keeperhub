@@ -136,6 +136,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/auth/organization/list-members",
+      "route_file": "app/api/auth/[...all]/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 53
+    },
+    {
+      "method": "GET",
       "path": "/api/chains",
       "route_file": "app/api/chains/route.ts",
       "source": "docs/api/chains.md",
