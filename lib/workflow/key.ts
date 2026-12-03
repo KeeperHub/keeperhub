@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
+import { isUniqueViolation } from "@/lib/db/errors";
 import { findInErrorChain } from "@/lib/errors/cause-chain";
 
 const WORKFLOW_KEY_PATTERN = /^[a-z0-9][a-z0-9._/-]{0,127}$/;
-const LIKE_WILDCARDS = /[\\%_]/g;
 
 const WORKFLOW_KEY_UNIQUE_INDEX = "idx_workflows_org_key";
 
@@ -34,21 +34,18 @@ export function workflowKeyValidationResponse(
 
 // Matches the unique-violation on the org key index only, by constraint name.
 export function isWorkflowKeyConflict(error: unknown): boolean {
+  if (!isUniqueViolation(error)) {
+    return false;
+  }
   return (
     findInErrorChain(error, (candidate) => {
-      const {
-        code,
-        constraint_name: pgName,
-        constraint,
-      } = candidate as {
-        code?: unknown;
+      const { constraint_name: pgName, constraint } = candidate as {
         constraint_name?: unknown;
         constraint?: unknown;
       };
       return (
-        code === "23505" &&
-        (pgName === WORKFLOW_KEY_UNIQUE_INDEX ||
-          constraint === WORKFLOW_KEY_UNIQUE_INDEX)
+        pgName === WORKFLOW_KEY_UNIQUE_INDEX ||
+        constraint === WORKFLOW_KEY_UNIQUE_INDEX
       );
     }) !== undefined
   );
@@ -62,8 +59,4 @@ export function workflowKeyConflictResponse(): NextResponse {
     },
     { status: 409 }
   );
-}
-
-export function escapeLikePattern(value: string): string {
-  return value.replace(LIKE_WILDCARDS, "\\$&");
 }

@@ -6,7 +6,7 @@ import { ApiErrorCodes, apiError } from "@/lib/errors/api-envelope";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { authFailureResponse, getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { MAX_PAGE_SIZE } from "@/lib/pagination";
-import { escapeLikePattern } from "@/lib/workflow/key";
+import { escapeLike } from "@/lib/analytics/like-pattern";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
 
 /**
@@ -139,7 +139,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     }
     if (keyPrefixFilter) {
       conditions.push(
-        like(workflows.key, `${escapeLikePattern(keyPrefixFilter)}%`)
+        like(workflows.key, `${escapeLike(keyPrefixFilter)}%`)
       );
     }
 

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  escapeLikePattern,
   isValidWorkflowKey,
   isWorkflowKeyConflict,
   workflowKeyConflictResponse,
@@ -103,12 +102,5 @@ describe("workflowKeyConflictResponse", () => {
     const res = workflowKeyConflictResponse();
     expect(res.status).toBe(409);
     expect((await res.json()).error).toBe("KEY_CONFLICT");
-  });
-});
-
-describe("escapeLikePattern", () => {
-  it("escapes wildcards and the escape character", () => {
-    expect(escapeLikePattern("a%b_c\\d")).toBe("a\\%b\\_c\\\\d");
-    expect(escapeLikePattern("plain/key")).toBe("plain/key");
   });
 });
