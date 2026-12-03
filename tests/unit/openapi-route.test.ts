@@ -1,5 +1,6 @@
 import { ethers } from "ethers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { STRICT_HEADER } from "@/lib/workflow/strict-mode";
 
 const mockDbSelect = vi.fn();
 
@@ -692,6 +693,48 @@ describe("GET /api/openapi agent contracts", () => {
       expect(
         doc.paths["/api/workflows/canonicalize"].post.responses[200]
       ).toBeDefined();
+    });
+
+    it("documents canonicalize errors with the error envelope and a nullable hash", async () => {
+      const doc = await fetchDoc();
+      const responses = doc.paths["/api/workflows/canonicalize"].post.responses;
+      for (const status of [400, 413]) {
+        expect(responses[status].content["application/json"].schema.$ref).toBe(
+          "#/components/schemas/Error"
+        );
+      }
+      expect(responses[500].$ref).toBe("#/components/responses/InternalError");
+      expect(
+        responses[200].content["application/json"].schema.properties.contentHash
+          .type
+      ).toEqual(["string", "null"]);
+    });
+
+    it("does not require meta, and names the strict header from its constant", async () => {
+      const doc = await fetchDoc();
+      expect(doc.components.schemas.Workflow.required).not.toContain("meta");
+      const parameters = doc.paths["/api/workflows/create"].post
+        .parameters as unknown as { name: string }[];
+      expect(parameters.some((p) => p.name === STRICT_HEADER)).toBe(true);
+    });
+
+    it("documents the list as opt-in for meta", async () => {
+      const doc = await fetchDoc();
+      const parameters = doc.paths["/api/workflows"].get
+        .parameters as unknown as { name: string; in: string }[];
+      expect(parameters.find((p) => p.name === "include")?.in).toBe("query");
+    });
+
+    it("documents the save error bodies in their real shape", async () => {
+      const doc = await fetchDoc();
+      const responses = doc.paths["/api/workflows/import"].post.responses;
+      expect(responses[413]).toBeDefined();
+      expect(
+        responses[422].content["application/json"].schema.oneOf
+      ).toHaveLength(2);
+      expect(
+        responses[400].content["application/json"].schema.required
+      ).toEqual(["error"]);
     });
   });
 });
