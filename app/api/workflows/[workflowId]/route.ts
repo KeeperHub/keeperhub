@@ -33,7 +33,11 @@ import {
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
 import { attachWorkflowMeta } from "@/lib/workflow/representation";
-import { enforceStrictDefinition } from "@/lib/workflow/strict-mode";
+import {
+  enforceStrictDefinition,
+  guardTooDeep,
+  tooDeepResponse,
+} from "@/lib/workflow/strict-mode";
 import {
   isWorkflowRetired,
   orgDeactivatedColumn,
@@ -444,7 +448,15 @@ export async function PATCH(
       );
     }
 
-    const updateData = buildUpdateData(body);
+    const updateResult = guardTooDeep(() => buildUpdateData(body));
+    if (!updateResult.ok) {
+      return tooDeepResponse(
+        request,
+        "/api/workflows/[workflowId]",
+        updateResult.error
+      );
+    }
+    const updateData = updateResult.value;
 
     const nonCanonical = enforceStrictDefinition({
       request,
