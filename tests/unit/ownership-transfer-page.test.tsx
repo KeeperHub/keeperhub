@@ -270,7 +270,7 @@ describe("ownership transfer page views", () => {
     );
     expect(bullets).toHaveLength(4);
     expect(bullets[0]).toBe(
-      "You become the Owner: you can withdraw funds, export the wallet key, release held payments, manage billing and plans, rename the organization, require two-factor for all members, export the audit trail and delete the organization."
+      "You become the Owner: you can withdraw funds, export the wallet key, release held payments, manage billing and plans, require two-factor for all members, export the audit trail and delete the organization."
     );
     expect(bullets[1]).toBe(
       "As an Admin, they can still run workflows and use API keys that send from the wallet, and can change its spending limits and Safe policies. Change their role under Settings > Organization > Users if that should stop."

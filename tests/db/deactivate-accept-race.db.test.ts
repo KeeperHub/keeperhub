@@ -25,8 +25,8 @@ import { ownedOrgsBlockingDeactivation } from "@/lib/org/owned-orgs";
 const SKIP =
   !process.env.DATABASE_URL || process.env.SKIP_INFRA_TESTS === "true";
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
-// Per run, so two runs on one database do not share rows; setup also clears
-// rows a killed run left behind.
+// Per run, so a run's own cleanup touches only its rows; setup also clears
+// rows a killed run left behind (DB tests run one file at a time).
 const BASE = "test_race_deact_";
 const PREFIX = `${BASE}${Date.now().toString(36)}_`;
 
@@ -204,7 +204,10 @@ describe.skipIf(SKIP)("deactivation racing a wallet accept (db-backed)", () => {
     const commitAccept = deferred();
     try {
       const accept = runAccept(joined, commitAccept.promise);
-      await Promise.race([joined.promise, accept]);
+      // A refused accept settles first and names its reason here.
+      expect(
+        await Promise.race([joined.promise.then(() => "joined"), accept])
+      ).toBe("joined");
 
       const deactivation = deactDb.transaction((raw) =>
         ownedOrgsBlockingDeactivation(raw as unknown as Tx, OWNER)

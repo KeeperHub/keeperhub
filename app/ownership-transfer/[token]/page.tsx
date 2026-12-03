@@ -346,9 +346,8 @@ export default function OwnershipTransferPage(): React.ReactElement {
             <li>
               You become the <strong className="font-semibold">Owner</strong>:
               you can withdraw funds, export the wallet key, release held
-              payments, manage billing and plans, rename the organization,
-              require two-factor for all members, export the audit trail and
-              delete the organization.
+              payments, manage billing and plans, require two-factor for all
+              members, export the audit trail and delete the organization.
             </li>
             <li>
               As an Admin, they can still run workflows and use API keys that

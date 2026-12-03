@@ -149,11 +149,6 @@ export function DeactivateAccountSection(): React.ReactElement {
     }
   };
 
-  const blockedLead =
-    blocked?.organizations?.length === 1
-      ? "You own an organization that has other members."
-      : "You own organizations that have other members.";
-
   return (
     // In the settings hub's narrow column this already sits in a card of its
     // own, so the second frame and its inset go.
@@ -187,7 +182,7 @@ export function DeactivateAccountSection(): React.ReactElement {
                 <AlertDialogTitle>Deactivate your account?</AlertDialogTitle>
                 <AlertDialogDescription>
                   {blocked
-                    ? blockedLead
+                    ? "You cannot deactivate yet."
                     : "Your account will be deactivated and you will be signed out. Your data will be preserved, but you will not be able to sign in until the account is reactivated by an administrator. Withdraw any funds from the wallets of organizations you own first: nobody can withdraw them after."}
                 </AlertDialogDescription>
               </AlertDialogHeader>

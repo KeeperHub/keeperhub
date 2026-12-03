@@ -124,9 +124,7 @@ describe("Deactivate account: an Owner with others in the organization", () => {
     expect(document.body.querySelector("#deactivateConfirmation")).toBeNull();
     expect(() => buttonNamed("Continue")).toThrow();
     expect(buttonNamed("Close")).toBeTruthy();
-    expect(document.body.textContent).toContain(
-      "You own an organization that has other members."
-    );
+    expect(document.body.textContent).toContain("You cannot deactivate yet.");
     expect(fetchMock).toHaveBeenCalledTimes(1);
     // A refusal is an answer, not a lost connection.
     const { toast } = await import("sonner");
@@ -147,9 +145,7 @@ describe("Deactivate account: an Owner with others in the organization", () => {
 
     await typeAndContinue();
 
-    expect(document.body.textContent).toContain(
-      "You own organizations that have other members."
-    );
+    expect(document.body.textContent).toContain("You cannot deactivate yet.");
     const links = [
       ...(document.body
         .querySelector('[role="alert"]')
