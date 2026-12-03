@@ -725,6 +725,35 @@ describe("GET /api/openapi agent contracts", () => {
       expect(parameters.find((p) => p.name === "include")?.in).toBe("query");
     });
 
+    it("documents the plan, integration, not-found and conflict answers of a save", async () => {
+      const doc = await fetchDoc();
+      const create = doc.paths["/api/workflows/create"].post.responses;
+      const patch = doc.paths["/api/workflows/{workflowId}"].patch.responses;
+      const imported = doc.paths["/api/workflows/import"].post.responses;
+      for (const responses of [create, patch, imported]) {
+        for (const status of [402, 403, 409]) {
+          expect(responses[status]).toBeDefined();
+        }
+      }
+      expect(create[404].content).toBeDefined();
+      expect(patch[404].content).toBeDefined();
+      expect(create[413]).toBeUndefined();
+      expect(patch[413]).toBeUndefined();
+      expect(imported[413]).toBeDefined();
+    });
+
+    it("documents the list parameters and the anonymous option", async () => {
+      const doc = await fetchDoc();
+      const get = doc.paths["/api/workflows"].get;
+      const names = (get.parameters as unknown as { name: string }[]).map(
+        (p) => p.name
+      );
+      expect(names).toEqual(
+        expect.arrayContaining(["limit", "offset", "projectId", "tagId"])
+      );
+      expect(get.security as unknown).toContainEqual({});
+    });
+
     it("documents the save error bodies in their real shape", async () => {
       const doc = await fetchDoc();
       const responses = doc.paths["/api/workflows/import"].post.responses;

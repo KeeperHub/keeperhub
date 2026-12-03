@@ -536,6 +536,28 @@ const NON_CANONICAL_SCHEMA = {
   },
 } as const;
 
+const UPGRADE_REQUIRED_SCHEMA = {
+  type: "object",
+  required: ["error", "code", "violations"],
+  properties: {
+    error: { type: "string" },
+    code: { type: "string", const: "upgrade_required" },
+    violations: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          featureId: { type: "string" },
+          featureName: { type: "string" },
+          requiredPlan: { type: "string" },
+          actionType: { type: "string" },
+          nodeIds: { type: "array", items: { type: "string" } },
+        },
+      },
+    },
+  },
+} as const;
+
 const SAVE_422_RESPONSE = jsonResponse(
   "Strict mode: the definition differs from its canonical form and `issues` lists each rewrite, or the definition is nested too deeply (`DEFINITION_TOO_DEEP`). Otherwise an action configuration is invalid (`INVALID_ACTION_CONFIG`).",
   {
@@ -570,7 +592,12 @@ function workflowOperation(
   operationId: string,
   requestSchema: Record<string, unknown>,
   successDescription: string,
-  options: { strict: boolean; maxBytes?: boolean }
+  options: {
+    strict: boolean;
+    maxBytes?: boolean;
+    notFound?: string;
+    conflict?: string;
+  }
 ): Record<string, unknown> {
   const { strict } = options;
   return {
@@ -589,6 +616,28 @@ function workflowOperation(
       ...COMMON_ERROR_RESPONSES,
       400: jsonResponse(
         "The request is invalid, or in lenient mode the definition is nested too deeply. The body is `{ error }`.",
+        LEGACY_ERROR_SCHEMA
+      ),
+      402: jsonResponse(
+        "The plan does not include an action in the definition. `code` is `upgrade_required` and `violations` names each feature and node.",
+        UPGRADE_REQUIRED_SCHEMA
+      ),
+      403: {
+        description:
+          "An integration the definition references is not available to the organization (`{ error }`), or the credential lacks the write scope (error envelope).",
+        content: {
+          "application/json": {
+            schema: {
+              oneOf: [LEGACY_ERROR_SCHEMA, ENVELOPE_ERROR],
+            },
+          },
+        },
+      },
+      ...(options.notFound
+        ? { 404: jsonResponse(options.notFound, LEGACY_ERROR_SCHEMA) }
+        : {}),
+      409: jsonResponse(
+        options.conflict ?? "No active organization. The body is `{ error }`.",
         LEGACY_ERROR_SCHEMA
       ),
       ...(options.maxBytes
@@ -621,9 +670,40 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
       get: {
         operationId: "list-workflows",
         summary: "List the organization's workflows",
-        security: [{ bearerAuth: [] }],
+        description:
+          "Without credentials the list is empty; a credential that is refused is a 401.",
+        security: [{ bearerAuth: [] }, {}],
         parameters: [
           VERSION_PARAMETER,
+          {
+            name: "limit",
+            in: "query",
+            required: false,
+            description:
+              "Page size, 1 to the maximum page size. A value over the maximum is a 400, not a clamp. Without it the whole list is returned.",
+            schema: { type: "integer", minimum: 1 },
+          },
+          {
+            name: "offset",
+            in: "query",
+            required: false,
+            description: "Rows to skip, 0 or more. Requires `limit`.",
+            schema: { type: "integer", minimum: 0 },
+          },
+          {
+            name: "projectId",
+            in: "query",
+            required: false,
+            description: "Only workflows in this project.",
+            schema: { type: "string" },
+          },
+          {
+            name: "tagId",
+            in: "query",
+            required: false,
+            description: "Only workflows with this tag.",
+            schema: { type: "string" },
+          },
           {
             name: "include",
             in: "query",
@@ -667,7 +747,10 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
           },
         },
         "The created workflow.",
-        { strict: true }
+        {
+          strict: true,
+          notFound: "The `projectId` or `tagId` is not in this organization.",
+        }
       ),
     },
     "/api/workflows/import": {
@@ -696,7 +779,13 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
           "update-workflow",
           { type: "object", additionalProperties: true },
           "The updated workflow.",
-          { strict: true }
+          {
+            strict: true,
+            notFound:
+              "The workflow does not exist or is not editable, or the `projectId` or `tagId` is not in this organization.",
+            conflict:
+              "The workflow is deactivated and cannot be enabled. The body is `{ error }`.",
+          }
         ),
         parameters: [VERSION_PARAMETER, STRICT_PARAMETER, workflowId],
       },
@@ -706,7 +795,7 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
         operationId: "canonicalize-workflow",
         summary: "Validate a definition without saving it",
         description:
-          "Runs the strict sanitizer and the gates a save can apply (create, update and import, including template syntax) and writes nothing. Returns 200 even when the definition is invalid; `issues` are what a real save would return. An empty `nodes` list is canonicalized to the default trigger and action; `contentHash` is then null (the default ids are random) and `warnings` carries `DEFAULT_NODES`. Edges sent with an empty `nodes` list are replaced by the default edge and reported as an issue.",
+          "Runs the strict sanitizer and the gates a PUT by key runs (the create gates plus template syntax) and writes nothing. Returns 200 even when the definition is invalid; `issues` are what a real save would return. An empty `nodes` list is canonicalized to the default trigger and action; `contentHash` is then null (the default ids are random) and `warnings` carries `DEFAULT_NODES`. Edges sent with an empty `nodes` list are replaced by the default edge and reported as an issue.",
         security: [{ bearerAuth: [] }],
         parameters: [VERSION_PARAMETER],
         requestBody: {
