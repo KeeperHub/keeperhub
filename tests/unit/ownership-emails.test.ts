@@ -162,7 +162,7 @@ describe("ownership emails", () => {
       "Sam Lee accepted your request and is now the Owner of Acme Ops. You are now an Admin"
     );
     expect(sent.text).toContain(
-      "withdrawing funds, exporting the wallet key, held payments, billing and plans, exporting the audit trail, and deleting the organization are now up to Sam Lee."
+      "and API keys you created now act as an Admin. Withdrawing funds, exporting the wallet key, held payments, billing and plans, exporting the audit trail, and deleting the organization are now up to Sam Lee."
     );
     expect(sent.text).toContain(
       "Failure alerts now go to Sam Lee unless people are picked under Settings > Organization > Alerts > Who gets alerts."

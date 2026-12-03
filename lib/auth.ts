@@ -43,11 +43,13 @@ import {
   logWarn,
 } from "@/lib/logging";
 import { revokeRefreshTokensForUserOrg } from "@/lib/mcp/oauth-store";
+import { hasActiveOwner } from "@/lib/org/active-owner";
 import {
   assertAcceptableRole,
   assertAddableRole,
   assertInvitableRole,
   assertRoleChange,
+  INVITATION_ROLE_MESSAGE,
 } from "@/lib/org/assignable-role";
 import { revokeMcpGrantsOnViewerDowngrade } from "@/lib/org/viewer-downgrade";
 import { isViewerRole, VIEWER_ROLE } from "@/lib/organization/role-label";
@@ -483,7 +485,12 @@ const plugins = [
 
       async beforeAcceptInvitation(data) {
         assertAcceptableRole(data.invitation.role);
-        await Promise.resolve();
+        // Nobody joins an organization whose Owner was deactivated.
+        if (!(await hasActiveOwner(db, data.invitation.organizationId))) {
+          throw new APIError("BAD_REQUEST", {
+            message: INVITATION_ROLE_MESSAGE,
+          });
+        }
       },
 
       async beforeCreateInvitation(data) {

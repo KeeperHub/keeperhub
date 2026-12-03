@@ -16,9 +16,14 @@ vi.mock("server-only", () => ({}));
 // tests/setup.ts mocks @/lib/db; this suite needs the real database.
 vi.unmock("@/lib/db");
 
+import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { member, organization, users } from "@/lib/db/schema";
-import { ownedOrgsWithOthers } from "@/lib/org/owned-orgs";
+import { invitation, member, organization, users } from "@/lib/db/schema";
+import { hasActiveOwner } from "@/lib/org/active-owner";
+import {
+  cancelOwnedOrgInvitations,
+  ownedOrgsWithOthers,
+} from "@/lib/org/owned-orgs";
 
 const SKIP =
   !process.env.DATABASE_URL || process.env.SKIP_INFRA_TESTS === "true";
@@ -35,6 +40,7 @@ describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
   let seedDb: ReturnType<typeof drizzle>;
 
   async function cleanup(): Promise<void> {
+    await queryClient`DELETE FROM invitation WHERE organization_id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM member WHERE organization_id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM organization WHERE id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM users WHERE id LIKE ${`${PREFIX}%`}`;
@@ -72,8 +78,33 @@ describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
   });
 
   beforeEach(async () => {
+    await queryClient`DELETE FROM invitation WHERE organization_id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM member WHERE organization_id LIKE ${`${PREFIX}%`}`;
+    await seedDb
+      .update(users)
+      .set({ deactivatedAt: null })
+      .where(eq(users.id, OTHER));
   });
+
+  async function invite(org: string, id: string): Promise<void> {
+    await seedDb.insert(invitation).values({
+      id: `${PREFIX}${id}`,
+      organizationId: org,
+      email: `${id}@owned-orgs.test`,
+      role: "admin",
+      status: "pending",
+      expiresAt: new Date(Date.now() + 86_400_000),
+      inviterId: ME,
+    });
+  }
+
+  async function statusOf(id: string): Promise<string | undefined> {
+    const [row] = await seedDb
+      .select({ status: invitation.status })
+      .from(invitation)
+      .where(eq(invitation.id, `${PREFIX}${id}`));
+    return row?.status;
+  }
 
   afterAll(async () => {
     await cleanup();
@@ -121,5 +152,44 @@ describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
     );
 
     expect(found).toEqual([{ id: SHARED, name: "Shared Org" }]);
+  });
+
+  it("leaves out an organization whose only other member is deactivated", async () => {
+    await join(SHARED, ME, "owner");
+    await join(SHARED, OTHER, "admin");
+    await seedDb
+      .update(users)
+      .set({ deactivatedAt: new Date() })
+      .where(eq(users.id, OTHER));
+
+    expect(await ownedOrgsWithOthers(db, ME)).toEqual([]);
+  });
+
+  it("cancels the open invitations of owned organizations only", async () => {
+    await join(SOLO, ME, "owner");
+    await join(SHARED, ME, "admin");
+    await join(SHARED, OTHER, "owner");
+    await invite(SOLO, "solo_inv");
+    await invite(SHARED, "shared_inv");
+
+    const cancelled = await db.transaction((tx) =>
+      cancelOwnedOrgInvitations(tx, ME)
+    );
+
+    expect(cancelled).toBe(1);
+    expect(await statusOf("solo_inv")).toBe("canceled");
+    expect(await statusOf("shared_inv")).toBe("pending");
+  });
+
+  it("sees an Owner as active until they are deactivated", async () => {
+    await join(SHARED, OTHER, "owner");
+    await join(SHARED, ME, "admin");
+
+    expect(await hasActiveOwner(db, SHARED)).toBe(true);
+    await seedDb
+      .update(users)
+      .set({ deactivatedAt: new Date() })
+      .where(eq(users.id, OTHER));
+    expect(await hasActiveOwner(db, SHARED)).toBe(false);
   });
 });

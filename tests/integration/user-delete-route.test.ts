@@ -9,6 +9,7 @@ const {
   mockUsersFindFirst,
   mockAuthorizeAction,
   mockOwnedOrgs,
+  mockCancelInvites,
   txUpdateCalls,
   txDeleteCalls,
 } = vi.hoisted(() => ({
@@ -16,6 +17,7 @@ const {
   mockUsersFindFirst: vi.fn(),
   mockAuthorizeAction: vi.fn(),
   mockOwnedOrgs: vi.fn(),
+  mockCancelInvites: vi.fn(),
   txUpdateCalls: [] as Array<{ table: unknown; value: unknown }>,
   txDeleteCalls: [] as Array<{ table: unknown }>,
 }));
@@ -31,6 +33,7 @@ vi.mock("@/lib/middleware/authorize-action", () => ({
 vi.mock("@/lib/org/owned-orgs", async (importActual) => ({
   ...(await importActual<typeof import("@/lib/org/owned-orgs")>()),
   ownedOrgsWithOthers: mockOwnedOrgs,
+  cancelOwnedOrgInvitations: mockCancelInvites,
 }));
 
 // A `.where()` result that is awaitable (for the users update, which awaits it
@@ -119,7 +122,7 @@ beforeEach(() => {
 const ACME = [{ id: "org-1", name: "Acme Ops" }];
 const REFUSED = {
   error:
-    "You are the Owner of Acme Ops. Transfer ownership to an Admin first (they accept by email), or delete the organization, then deactivate your account.",
+    "You are the Owner of Acme Ops. Transfer ownership to an Admin first (they accept by email), or delete the organization (withdraw its funds first), then deactivate your account.",
   code: "owner_must_transfer",
   organizations: ACME,
 };
@@ -163,6 +166,11 @@ describe("POST /api/user/delete -- an Owner with others in the organization", ()
     const response = await POST(buildRequest({ confirmation: "DEACTIVATE" }));
 
     expect(response.status).toBe(200);
+    // Invitations go first, so nobody joins after the count under lock.
+    expect(mockCancelInvites).toHaveBeenCalledWith(txStub, USER_ID);
+    expect(mockCancelInvites.mock.invocationCallOrder[0]).toBeLessThan(
+      mockOwnedOrgs.mock.invocationCallOrder[1] ?? 0
+    );
     expect(mockOwnedOrgs).toHaveBeenCalledWith(expect.anything(), USER_ID);
     expect(mockAuthorizeAction).toHaveBeenCalledTimes(1);
     expect(txUpdateCalls).toHaveLength(2);

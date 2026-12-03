@@ -98,4 +98,4 @@ See [API Authentication](/api/authentication) for details.
 
 You can deactivate your account from Settings > Account > Profile. To confirm, you must type **DEACTIVATE** in the confirmation dialog. Deactivation is a soft delete: your data is preserved, but you will be signed out and unable to sign in. All active sessions are invalidated immediately. To reactivate a deactivated account, contact an administrator.
 
-If you are the Owner of an organization that has other members, transfer ownership to an Admin or delete the organization before you deactivate your account.
+If you are the Owner of an organization that has other members, transfer ownership to an Admin or delete the organization (after withdrawing the funds in its wallet) before you deactivate your account. Open invitations to an organization you own alone are cancelled when you deactivate. Withdraw the funds in the wallets of organizations you own first: nobody can withdraw them after.

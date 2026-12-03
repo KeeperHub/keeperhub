@@ -146,8 +146,14 @@ export function TransferOwnershipDialog({
             Ask {who} to become the Owner?
           </AlertDialogTitle>
           <AlertDialogDescription>
-            We email {address ? `${who} at ${address}` : who} to accept. Nothing
-            changes until they do.
+            We email {who}
+            {address && (
+              <>
+                {" "}
+                at <span className="inline-block max-w-full">{address}</span>
+              </>
+            )}{" "}
+            to accept. Nothing changes until they do.
           </AlertDialogDescription>
         </AlertDialogHeader>
 
@@ -183,8 +189,10 @@ export function TransferOwnershipDialog({
               <li>
                 When {who} accepts, you become an{" "}
                 <strong className="font-semibold">Admin</strong>. You can still
-                manage workflows, members and the settings Admins manage. Only{" "}
-                {who} can make you the Owner again.
+                manage workflows, members and the settings Admins manage. API
+                keys you created then act as an Admin, so owner-only calls such
+                as held payments fail with them. Only {who} can make you the
+                Owner again.
               </li>
               <li>
                 {who} becomes the{" "}

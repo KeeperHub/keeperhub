@@ -9,6 +9,7 @@ import {
 import { db } from "@/lib/db";
 import { invitation, member } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { hasActiveOwner } from "@/lib/org/active-owner";
 import {
   INVITATION_ROLE_MESSAGE,
   isAssignableRole,
@@ -102,6 +103,15 @@ async function loadContext(
 
   // Inserted here without better-auth's hooks, so the same role rule applies.
   if (!isAssignableRole(invite.role ?? "member")) {
+    return {
+      ok: false,
+      status: 400,
+      error: INVITATION_ROLE_MESSAGE,
+      code: "invalid_role",
+    };
+  }
+
+  if (!(await hasActiveOwner(db, invite.organizationId))) {
     return {
       ok: false,
       status: 400,

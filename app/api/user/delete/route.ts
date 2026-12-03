@@ -12,6 +12,7 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import {
+  cancelOwnedOrgInvitations,
   type OwnedOrg,
   ownedOrgsWithOthers,
   ownerMustTransferMessage,
@@ -136,7 +137,9 @@ export async function POST(request: Request): Promise<NextResponse> {
     const now = new Date();
     try {
       await db.transaction(async (tx) => {
-        // Again under lock: an ownership accept may have landed meanwhile.
+        // Invitations first, so none is accepted after the count below; then
+        // again under lock, as an ownership accept may have landed meanwhile.
+        await cancelOwnedOrgInvitations(tx, userId);
         const ownedNow = await ownedOrgsWithOthers(tx, userId, true);
         if (ownedNow.length > 0) {
           throw new OwnerMustTransfer(ownedNow);

@@ -19,6 +19,7 @@ vi.mock("@/lib/middleware/authorize-action", () => ({
 vi.mock("@/lib/org/owned-orgs", async (importActual) => ({
   ...(await importActual<typeof import("@/lib/org/owned-orgs")>()),
   ownedOrgsWithOthers: () => Promise.resolve([]),
+  cancelOwnedOrgInvitations: () => Promise.resolve(0),
 }));
 
 // Identifiable schema table references so the tx mock can branch on which

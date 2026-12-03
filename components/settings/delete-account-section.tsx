@@ -23,12 +23,13 @@ import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
 import { authClient, useSession } from "@/lib/auth-client";
 import { useDualFactorState } from "@/lib/mfa/use-dual-factor-state";
+import type { OwnedOrg } from "@/lib/org/owned-orgs";
 import { transferOwnershipHref } from "./hub/nav";
 
 type Refusal = {
   error?: string;
   code?: string;
-  organizations?: Array<{ id: string; name: string }>;
+  organizations?: OwnedOrg[];
 };
 
 // An Owner whose organization has other members must hand it over first.
@@ -69,15 +70,20 @@ export function DeactivateAccountSection(): React.ReactElement {
   const startCodes = async (): Promise<void> => {
     setLoading(true);
     let refused: Refusal | undefined;
+    let failed: string | undefined = "We could not reach KeeperHub. Try again.";
     try {
       await dual.prefetchEmail(async () => {
         const response = await emptyCodesFetch();
-        refused = ownerRefusal(
-          (await response
-            .clone()
-            .json()
-            .catch(() => ({}))) as Refusal
-        );
+        const data = (await response
+          .clone()
+          .json()
+          .catch(() => ({}))) as Refusal;
+        refused = ownerRefusal(data);
+        // A 401 asks for the codes; any other error stays on this step.
+        failed =
+          response.ok || response.status === 401
+            ? undefined
+            : (data.error ?? "We could not start. Try again.");
         return response;
       });
     } finally {
@@ -85,6 +91,11 @@ export function DeactivateAccountSection(): React.ReactElement {
     }
     if (refused) {
       setBlocked(refused);
+      dual.reset();
+      return;
+    }
+    if (failed) {
+      toast.error(failed);
       dual.reset();
       return;
     }
@@ -168,9 +179,9 @@ export function DeactivateAccountSection(): React.ReactElement {
               <AlertDialogHeader>
                 <AlertDialogTitle>Deactivate your account?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  Your account will be deactivated and you will be signed out.
-                  Your data will be preserved, but you will not be able to sign
-                  in until the account is reactivated by an administrator.
+                  {blocked
+                    ? "Other people use an organization you own, so it needs a new Owner first."
+                    : "Your account will be deactivated and you will be signed out. Your data will be preserved, but you will not be able to sign in until the account is reactivated by an administrator. Withdraw any funds from the wallets of organizations you own first: nobody can withdraw them after."}
                 </AlertDialogDescription>
               </AlertDialogHeader>
 
@@ -195,43 +206,52 @@ export function DeactivateAccountSection(): React.ReactElement {
                       ))}
                     </Notice>
                   )}
-                  <div className="space-y-4 py-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="deactivateConfirmation">
-                        Type{" "}
-                        <span className="font-mono font-semibold">
-                          DEACTIVATE
-                        </span>{" "}
-                        to confirm
-                      </Label>
-                      <Input
-                        autoComplete="off"
-                        id="deactivateConfirmation"
-                        onChange={(e) => setConfirmation(e.target.value)}
-                        placeholder="DEACTIVATE"
-                        value={confirmation}
-                      />
-                    </div>
-                  </div>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel onClick={resetAll}>
-                      Cancel
-                    </AlertDialogCancel>
-                    <Button
-                      disabled={
-                        confirmation !== "DEACTIVATE" ||
-                        !mfaEnrolled ||
-                        loading ||
-                        blocked !== undefined
-                      }
-                      onClick={() => {
-                        startCodes().catch(() => undefined);
-                      }}
-                      variant="destructive"
-                    >
-                      {loading ? "Working..." : "Continue"}
-                    </Button>
-                  </AlertDialogFooter>
+                  {blocked ? (
+                    <AlertDialogFooter>
+                      <AlertDialogCancel onClick={resetAll}>
+                        Close
+                      </AlertDialogCancel>
+                    </AlertDialogFooter>
+                  ) : (
+                    <>
+                      <div className="space-y-4 py-4">
+                        <div className="space-y-2">
+                          <Label htmlFor="deactivateConfirmation">
+                            Type{" "}
+                            <span className="font-mono font-semibold">
+                              DEACTIVATE
+                            </span>{" "}
+                            to confirm
+                          </Label>
+                          <Input
+                            autoComplete="off"
+                            id="deactivateConfirmation"
+                            onChange={(e) => setConfirmation(e.target.value)}
+                            placeholder="DEACTIVATE"
+                            value={confirmation}
+                          />
+                        </div>
+                      </div>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel onClick={resetAll}>
+                          Cancel
+                        </AlertDialogCancel>
+                        <Button
+                          disabled={
+                            confirmation !== "DEACTIVATE" ||
+                            !mfaEnrolled ||
+                            loading
+                          }
+                          onClick={() => {
+                            startCodes().catch(() => undefined);
+                          }}
+                          variant="destructive"
+                        >
+                          {loading ? "Working..." : "Continue"}
+                        </Button>
+                      </AlertDialogFooter>
+                    </>
+                  )}
                 </>
               )}
 

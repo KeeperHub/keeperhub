@@ -120,9 +120,38 @@ describe("Deactivate account: an Owner with others in the organization", () => {
     expect(link?.getAttribute("href")).toBe(
       "/settings/org-1/users?highlight=members"
     );
-    expect(buttonNamed("Continue").disabled).toBe(true);
-    expect(document.body.textContent).not.toContain("Deactivate account");
+    // Only the refusal and Close remain: nothing to type or continue.
+    expect(document.body.querySelector("#deactivateConfirmation")).toBeNull();
+    expect(() => buttonNamed("Continue")).toThrow();
+    expect(buttonNamed("Close")).toBeTruthy();
+    expect(document.body.textContent).toContain(
+      "Other people use an organization you own, so it needs a new Owner first."
+    );
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [
+      "a server error",
+      () => Promise.resolve(answer(500, { error: "Boom" })),
+      "Boom",
+    ],
+    [
+      "a lost connection",
+      () => Promise.reject(new TypeError("offline")),
+      "We could not reach KeeperHub. Try again.",
+    ],
+  ])("stays on the confirm step after %s", async (_, reply, message) => {
+    const { toast } = await import("sonner");
+    fetchMock.mockImplementation(reply);
+
+    await typeAndContinue();
+
+    expect(toast.error).toHaveBeenCalledWith(message);
+    expect(
+      document.body.querySelector("#deactivateConfirmation")
+    ).not.toBeNull();
+    expect(buttonNamed("Continue").disabled).toBe(false);
   });
 
   it("goes on to the codes when the server asks for them", async () => {

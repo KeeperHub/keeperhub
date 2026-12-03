@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 // lib/auth pulls in lib/redis (via login-risk) which imports ioredis.
 vi.mock("ioredis", () => ({ Redis: class {} }));
+const { hasActiveOwner } = vi.hoisted(() => ({ hasActiveOwner: vi.fn() }));
+vi.mock("@/lib/org/active-owner", () => ({ hasActiveOwner }));
 
 import { auth } from "@/lib/auth";
 import {
@@ -58,6 +60,27 @@ describe("better-auth role hooks", () => {
         invitation: { role: "owner", email: "new@example.com" },
       })
     ).rejects.toThrow(ROLE_CHOICE_MESSAGE);
+  });
+
+  it("refuses joining an organization whose Owner was deactivated", async () => {
+    hasActiveOwner.mockResolvedValueOnce(false);
+
+    await expect(
+      hook("beforeAcceptInvitation")({
+        invitation: { role: "member", organizationId: "org_1" },
+      })
+    ).rejects.toThrow(INVITATION_ROLE_MESSAGE);
+    expect(hasActiveOwner).toHaveBeenCalledWith(expect.anything(), "org_1");
+  });
+
+  it("lets an invitation be accepted while the Owner is active", async () => {
+    hasActiveOwner.mockResolvedValueOnce(true);
+
+    await expect(
+      hook("beforeAcceptInvitation")({
+        invitation: { role: "member", organizationId: "org_1" },
+      })
+    ).resolves.toBeUndefined();
   });
 
   it("refuses accepting an old invitation as owner", async () => {

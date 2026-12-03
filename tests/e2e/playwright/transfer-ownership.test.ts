@@ -324,7 +324,7 @@ test.describe("transferring ownership", () => {
           status: 409,
           json: {
             code: "owner_must_transfer",
-            error: `You are the Owner of ${org.name}. Transfer ownership to an Admin first (they accept by email), or delete the organization, then deactivate your account.`,
+            error: `You are the Owner of ${org.name}. Transfer ownership to an Admin first (they accept by email), or delete the organization (withdraw its funds first), then deactivate your account.`,
             organizations: [org],
           },
         });
@@ -348,9 +348,14 @@ test.describe("transferring ownership", () => {
         "href",
         `/settings/${org.id}/users?highlight=members`
       );
+      await expect(dialog.getByRole("alert")).toContainText(
+        `You are the Owner of ${org.name}.`
+      );
       await expect(
         dialog.getByRole("button", { name: "Continue" })
-      ).toBeDisabled();
+      ).toHaveCount(0);
+      await expect(dialog.locator("#deactivateConfirmation")).toHaveCount(0);
+      await expect(dialog.getByRole("button", { name: "Close" })).toBeVisible();
       await expect(dialog.locator("#dfs-email-verify")).toHaveCount(0);
       await fitsOnScreen(page, dialog, screen);
       await shoot(page, `${screen.width}-11-deactivate`);
