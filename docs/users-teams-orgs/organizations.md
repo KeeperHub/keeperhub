@@ -68,19 +68,19 @@ Workflows created within an organization are automatically shared with everyone 
 
 ## Leaving an Organization
 
-Members can leave an organization at any time:
+Admins, members, and viewers can leave an organization at any time:
 
 1. Go to Settings > Organization > General
-2. Under Leave or delete, click **Leave**
+2. Under Leave, click **Leave**
 3. Confirm
 
-An organization has exactly one owner. If that is you, leaving means handing
-it over, so the confirmation asks which accepted member takes it. Pending
-invitations do not count: only someone who has already joined can become the
-owner.
+The owner cannot leave. An organization has exactly one owner, so hand it to
+an admin first (see [Organization Ownership](#organization-ownership)): once
+they accept, you are an admin and can leave like anyone else. On the owner's
+General page, **Transfer ownership** under Leave or delete opens Settings >
+Organization > Users, where the transfer starts.
 
-If you are the owner and the only member, there is nobody to hand it to. Leave
-is unavailable and deleting the organization is the way out.
+If nobody else should own the organization, delete it instead.
 
 ## Deleting an Organization
 
@@ -112,7 +112,7 @@ The admin opens the link, signs in with their own account, and clicks **Accept**
 
 When they accept, they become the owner and you become an admin. Only they can make you the owner again. Withdrawing funds, exporting the wallet key, held payments, billing and plans, exporting the audit trail, and deleting the organization move to the new owner; you keep workflows, members and the settings admins manage. Only an admin can become the owner, so make a member or viewer an admin first. Both of you get an email about the change, and every step is recorded in the audit trail.
 
-To hand the organization over and leave it, see [Leaving an Organization](#leaving-an-organization).
+To leave the organization, transfer ownership first and wait for the admin to accept: you are then an admin and can leave it (see [Leaving an Organization](#leaving-an-organization)).
 
 Transferring ownership does not change the email the organization wallet is linked to: it stays the one the wallet was created with. A wallet key exported before the transfer keeps working. Check it under Settings > Organization > Wallets. Billing receipts keep going to the billing email already on file. Failure alerts go to the owner unless people are picked under Settings > Organization > Alerts > Who gets alerts, so they go to the new owner from then on.
 

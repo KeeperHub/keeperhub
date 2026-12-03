@@ -637,11 +637,10 @@ export const organizationApi = {
       }
     ),
 
-  /** Leave organization. When sole owner, pass newOwnerMemberId for atomic transfer + leave. */
-  leave: (organizationId: string, body: { newOwnerMemberId?: string }) =>
+  /** Leave organization. The owner is refused (409 owner_must_transfer). */
+  leave: (organizationId: string) =>
     apiCall<{ success: true }>(`/api/organizations/${organizationId}/leave`, {
       method: "POST",
-      body: JSON.stringify(body),
     }),
 
   /** 2FA enrollment status per member, keyed by user id. Owner/admin only. */

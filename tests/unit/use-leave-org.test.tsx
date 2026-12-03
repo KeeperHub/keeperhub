@@ -32,7 +32,13 @@ vi.mock("@/lib/refetch-organizations", () => ({
   refetchOrganizations: mocks.refetchOrganizations,
 }));
 vi.mock("@/lib/api-client", () => ({
-  ApiError: class extends Error {},
+  ApiError: class extends Error {
+    status: number;
+    constructor(status: number, message: string) {
+      super(message);
+      this.status = status;
+    }
+  },
   api: { organization: { leave: mocks.leave } },
 }));
 vi.mock("@/lib/auth-client", () => ({
@@ -87,7 +93,7 @@ let state: LeaveOrgState | null = null;
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
 function Probe(): null {
-  state = useLeaveOrg("org-1", "Acme", false, []);
+  state = useLeaveOrg("org-1", "Acme");
   return null;
 }
 
@@ -117,6 +123,31 @@ describe("useLeaveOrg", () => {
     expect(mocks.replace).toHaveBeenCalledWith("/settings");
     expect(mocks.switchOrganization).toHaveBeenCalledWith("org-2", "/settings");
     expect(mocks.success).toHaveBeenCalledWith("Left Acme. Now in Beta.");
+  });
+
+  it("leaves with the organization id alone: no successor goes with it", async () => {
+    await act(async () => {
+      await state?.leave();
+    });
+    expect(mocks.leave).toHaveBeenCalledWith("org-1");
+  });
+
+  it("shows the server's refusal and stays put when the owner tries to leave", async () => {
+    const { ApiError } = await import("@/lib/api-client");
+    mocks.leave.mockRejectedValue(
+      new ApiError(
+        409,
+        "Transfer ownership to an Admin first (they accept by email), then leave as an Admin."
+      )
+    );
+    await act(async () => {
+      await state?.leave();
+    });
+    expect(mocks.error).toHaveBeenCalledWith(
+      "Transfer ownership to an Admin first (they accept by email), then leave as an Admin."
+    );
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(state?.working).toBe(false);
   });
 
   it("says what to do when the other organization cannot be opened", async () => {

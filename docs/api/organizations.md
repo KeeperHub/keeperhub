@@ -13,17 +13,26 @@ Manage organization membership programmatically.
 POST /api/organizations/{organizationId}/leave
 ```
 
-Remove yourself from an organization. If you are the sole owner, you must transfer ownership by providing `newOwnerMemberId` in the request body. The new owner must be an accepted member of the organization.
+Remove yourself from an organization. No request body is needed. The OAuth refresh tokens your MCP clients hold for the organization are revoked, and if it was your active organization, your session no longer has an active organization.
 
-### Request Body
+The owner cannot leave. Transfer ownership to an admin first (see [Transfer Ownership](#transfer-ownership)); once they accept, you are an admin and can leave.
+
+### Response
 
 ```json
 {
-  "newOwnerMemberId": "member_456"
+  "success": true
 }
 ```
 
-The `newOwnerMemberId` field is only required when you are the last remaining owner.
+### Errors
+
+| Status | `code` | When |
+|--------|--------|------|
+| 401 | | Not signed in |
+| 403 | `not_member` | You are not a member of this organization |
+| 409 | `owner_must_transfer` | You are the owner; transfer ownership to an admin first |
+| 500 | | Unexpected error |
 
 ## Transfer Ownership
 
