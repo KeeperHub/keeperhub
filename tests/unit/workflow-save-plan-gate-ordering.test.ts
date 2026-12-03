@@ -78,6 +78,12 @@ describe("workflow-save plan-gate ordering", () => {
         gate,
         `${route}: plan-gate must precede action-config validation`
       ).toBeLessThan(config);
+      const integrations = kinds.indexOf("integrations");
+      expect(
+        integrations,
+        `${route}: integrations must precede the plan-gate`
+      ).toBeGreaterThan(-1);
+      expect(integrations).toBeLessThan(gate);
     }
   );
 });

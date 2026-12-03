@@ -10,6 +10,7 @@ const store = vi.hoisted(() => ({
   nodes: [] as unknown[],
   edges: [] as unknown[],
   writes: 0,
+  draftLookups: 0,
   relayOn: true,
 }));
 
@@ -57,6 +58,9 @@ function storedRow(): Record<string, unknown> {
 
 // One chain with a relay; workflows, members and the rest answer with stored rows.
 function fromTable(table: unknown): Record<string, unknown> {
+  if (table === schema.workflows) {
+    store.draftLookups += 1;
+  }
   const rows =
     table === schema.chains
       ? [
@@ -448,5 +452,64 @@ describe("a refused bundle save answers with the validator's own body", () => {
     const response = await patch({ edges });
     expect(response.status).toBe(422);
     expect(await response.json()).toEqual(expected);
+  });
+});
+
+// A stored step as an older client wrote it: the Send as key beside the label, not in the config.
+function oldShapeBundleStep(): Record<string, unknown> {
+  const { data, ...rest } = bundleStep() as {
+    data: { config: Record<string, unknown> };
+  };
+  const { sendMode, ...config } = data.config;
+  return { ...rest, data: { ...data, config, sendMode } };
+}
+
+describe("saves read the stored edges, nodes and organization", () => {
+  beforeEach(() => {
+    store.nodes = [];
+    store.edges = [];
+    store.draftLookups = 0;
+    vi.unstubAllEnvs();
+    vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", `0x${"33".repeat(32)}`);
+  });
+
+  it("PATCH with nodes alone checks them against the stored edges", async () => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", "orgs:org-1");
+    const { nodes, edges } = nestedBundleWorkflow();
+    store.nodes = nodes;
+    store.edges = edges;
+    const response = await patch({ nodes });
+    expect(response.status).toBe(422);
+    expect(JSON.stringify(await response.json())).toContain(NESTED_LOOP);
+
+    const unwired = await patch({ nodes, edges: [] });
+    expect(unwired.status).toBe(200);
+  });
+
+  it("PATCH with edges alone reads stored steps in the old shape", async () => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", "orgs:org-1");
+    const { nodes, edges } = nestedBundleWorkflow();
+    store.nodes = nodes.map((node) => {
+      const data = node.data as { config: Record<string, unknown> };
+      const { config, ...rest } = data;
+      return { ...node, data: { ...rest, ...config } };
+    });
+    const response = await patch({ edges });
+    expect(response.status).toBe(422);
+    expect(JSON.stringify(await response.json())).toContain(NESTED_LOOP);
+  });
+
+  it("autosave reads the stored draft once", async () => {
+    store.nodes = [];
+    const response = await draft({ nodes: [bundleStep()], edges: [] });
+    expect(response.status).toBeLessThan(500);
+    expect(store.draftLookups).toBe(1);
+  });
+
+  it("autosave reads a stored draft step in the old shape as saved", async () => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", "orgs:someone-else");
+    store.nodes = [oldShapeBundleStep()];
+    const response = await draft({ nodes: [bundleStep()], edges: [] });
+    expect(response.status).toBe(200);
   });
 });
