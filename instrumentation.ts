@@ -95,6 +95,10 @@ export async function register() {
       console.log("[Metrics] Prometheus dual-write collector initialized");
     }
 
+    // With bundles rolled out, say once whether the searcher key is usable.
+    const { reportBundleSetup } = await import("@/lib/web3/bundles/rollout");
+    reportBundleSetup();
+
     // Periodic sweep of stale entries in the in-process MCP/IP rate-limit
     // maps. Inline cleanup on the request path can't reach keys that never
     // come back, so without this the maps grow unbounded with one-shot

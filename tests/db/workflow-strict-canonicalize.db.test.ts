@@ -98,6 +98,10 @@ import {
   readFixtureFile,
 } from "../fixtures/workflow-canonical/build";
 import { assertTestDatabase } from "../utils/assert-test-database";
+import {
+  NESTED_LOOP,
+  nestedBundleWorkflow,
+} from "../utils/bundle-save-fixtures";
 
 type Json = Record<string, any>;
 
@@ -734,6 +738,21 @@ describe("strict mode, meta and canonicalize against a real database", () => {
       expect(body.valid).toBe(false);
       expect(body.issues.length).toBeGreaterThan(0);
       expect(body.issues[0].path).toMatch(/^nodes\[1\]/);
+    });
+
+    it("runs the send-mode checks with the organization and the sent edges", async () => {
+      const { nodes, edges } = nestedBundleWorkflow();
+      const { status, body } = await dryRun({
+        nodes: [TRIGGER, ...nodes],
+        edges,
+      });
+      expect(status).toBe(200);
+      expect(body.valid).toBe(false);
+      expect(
+        body.issues.some((issue: { message: string }) =>
+          issue.message.includes(NESTED_LOOP)
+        )
+      ).toBe(true);
     });
 
     it("writes nothing: no workflow, audit row, snapshot or schedule", async () => {

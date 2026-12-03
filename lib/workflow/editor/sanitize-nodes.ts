@@ -7,6 +7,7 @@
 import type { Edge, Node } from "@xyflow/react";
 import { computeAutoLayout } from "@/lib/workflow/editor/auto-layout";
 import type { ConditionOperator } from "@/lib/workflow/nodes/condition/builder-types";
+import { isSavedNodeStatus } from "@/lib/workflow/saved-node-status";
 import { withoutIgnoredWeb3Connection } from "@/lib/workflow/web3-connection";
 
 /** Map common MCP/AI operator aliases to canonical ConditionOperator values */
@@ -513,7 +514,8 @@ function sanitizeNode(
     label: rawData.label ?? "",
     type: canonicalType,
     config,
-    status: rawData.status ?? "idle",
+    // A run view's own states (such as "not-included") are never stored.
+    status: isSavedNodeStatus(rawData.status) ? rawData.status : "idle",
   };
 
   if (rawData.description !== undefined) {

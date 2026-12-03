@@ -54,9 +54,16 @@ export type IngestPayload = {
 async function loadShippableCounters(): Promise<
   Record<string, Counter<string>>
 > {
-  const { rpcMetrics, workflowCounterMetrics, executorBroadcastsTotal, executorBroadcastWriteFailuresTotal } = await import(
-    "../../lib/metrics/collectors/prometheus"
-  );
+  const {
+    rpcMetrics,
+    workflowCounterMetrics,
+    executorBroadcastsTotal,
+    executorBroadcastWriteFailuresTotal,
+    bundleSendsTotal,
+    bundleBuilderAnswersTotal,
+    bundlePaidRevertsTotal,
+    bundleSearcherKeyProblemsTotal,
+  } = await import("../../lib/metrics/collectors/prometheus");
   return {
     keeperhub_executor_broadcasts_total: executorBroadcastsTotal,
     keeperhub_executor_broadcast_write_failures_total:
@@ -73,6 +80,11 @@ async function loadShippableCounters(): Promise<
       workflowCounterMetrics.executionErrorsCreated,
     keeperhub_workflow_executions_finished_total:
       workflowCounterMetrics.executionsFinished,
+    keeperhub_bundle_sends_total: bundleSendsTotal,
+    keeperhub_bundle_builder_answers_total: bundleBuilderAnswersTotal,
+    keeperhub_bundle_paid_reverts_total: bundlePaidRevertsTotal,
+    keeperhub_bundle_searcher_key_problems_total:
+      bundleSearcherKeyProblemsTotal,
   };
 }
 
@@ -89,6 +101,10 @@ export const SHIPPABLE_COUNTER_NAMES = [
   "keeperhub_rpc_errors_by_type_total",
   "keeperhub_workflow_execution_errors_created_total",
   "keeperhub_workflow_executions_finished_total",
+  "keeperhub_bundle_sends_total",
+  "keeperhub_bundle_builder_answers_total",
+  "keeperhub_bundle_paid_reverts_total",
+  "keeperhub_bundle_searcher_key_problems_total",
 ] as const;
 
 export async function collectCounterDeltas(): Promise<MetricDelta[]> {

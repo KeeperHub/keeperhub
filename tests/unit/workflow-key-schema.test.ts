@@ -3,7 +3,7 @@ import { getTableConfig, PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 import { workflows } from "@/lib/db/schema";
 
-const migration = readFileSync("drizzle/0172_workflows_org_key.sql", "utf8");
+const migration = readFileSync("drizzle/0182_workflows_org_key.sql", "utf8");
 
 function squash(sql: string): string {
   return sql
