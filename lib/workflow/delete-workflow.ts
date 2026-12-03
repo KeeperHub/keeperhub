@@ -91,21 +91,26 @@ export async function softDeleteWorkflow(args: {
       .delete(workflowSchedules)
       .where(eq(workflowSchedules.workflowId, workflowId));
 
+    if (!onlyIfKey) {
+      await tx
+        .update(workflows)
+        .set(softDeleteValues())
+        .where(eq(workflows.id, workflowId));
+      return true;
+    }
     const rows = await tx
       .update(workflows)
       .set(softDeleteValues())
       .where(
-        onlyIfKey
-          ? and(
-              eq(workflows.id, workflowId),
-              eq(workflows.key, onlyIfKey.key),
-              eq(workflows.organizationId, onlyIfKey.organizationId),
-              isNull(workflows.deletedAt)
-            )
-          : eq(workflows.id, workflowId)
+        and(
+          eq(workflows.id, workflowId),
+          eq(workflows.key, onlyIfKey.key),
+          eq(workflows.organizationId, onlyIfKey.organizationId),
+          isNull(workflows.deletedAt)
+        )
       )
       .returning({ id: workflows.id });
-    return !onlyIfKey || rows.length > 0;
+    return rows.length > 0;
   });
   if (!deleted) {
     return false;
