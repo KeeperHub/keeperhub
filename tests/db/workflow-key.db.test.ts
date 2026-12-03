@@ -10,6 +10,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { assertTestDatabase } from "../utils/assert-test-database";
 
 vi.mock("server-only", () => ({}));
 // tests/setup.ts globally mocks @/lib/db; the routes need the real one.
@@ -41,7 +42,6 @@ import { GET as list } from "@/app/api/workflows/route";
 import { organization, users } from "@/lib/db/schema";
 
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
-const TEST_DB_NAME = /_test(_\w+)?$/;
 const PREFIX = "test_wf_key_";
 const USER = `${PREFIX}user`;
 const ORG_A = `${PREFIX}org_a`;
@@ -118,10 +118,7 @@ describe("workflow key", () => {
   }
 
   beforeAll(async () => {
-    const dbName = new URL(DATABASE_URL).pathname.slice(1);
-    if (!TEST_DB_NAME.test(dbName)) {
-      throw new Error(`Refusing to run against database "${dbName}"`);
-    }
+    assertTestDatabase(DATABASE_URL);
     queryClient = postgres(DATABASE_URL, { max: 2 });
     db = drizzle(queryClient);
     await cleanup();
