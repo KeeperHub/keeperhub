@@ -19,23 +19,19 @@ vi.unmock("@/lib/db");
 import { eq } from "drizzle-orm";
 import { invitation, member, organization, users } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
-import { hasActiveOwner } from "@/lib/org/active-owner";
-import { claimPendingInvitation } from "@/lib/org/claim-invitation";
-import {
-  cancelOwnedOrgInvitations,
-  ownedOrgsWithOthers,
-} from "@/lib/org/owned-orgs";
+import { InvitationClosed, joinByInvitation } from "@/lib/org/claim-invitation";
+import { ownedOrgsBlockingDeactivation } from "@/lib/org/owned-orgs";
 
 const SKIP =
   !process.env.DATABASE_URL || process.env.SKIP_INFRA_TESTS === "true";
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
-const PREFIX = "test_race_deact_";
+// Per run, so two runs on one database do not share rows.
+const PREFIX = `test_race_deact_${Date.now().toString(36)}_`;
 
 const ORG = `${PREFIX}org`;
 const OWNER = `${PREFIX}owner`;
 const WALLET = `${PREFIX}wallet`;
 const INVITE = `${PREFIX}invite`;
-const INVITEE_MEMBER = `${PREFIX}wallet_member`;
 const BLOCK_WAIT_MS = 300;
 
 type Deferred = { promise: Promise<void>; resolve: () => void };
@@ -139,86 +135,89 @@ describe.skipIf(SKIP)("deactivation racing a wallet accept (db-backed)", () => {
 
   afterAll(async () => {
     await cleanup();
-    await deactClient.end();
-    await acceptClient.end();
+    await deactClient.end({ timeout: 5 });
+    await acceptClient.end({ timeout: 5 });
   });
 
-  // The wallet-accept route's transaction, on its own connection.
+  // The wallet-accept route's join, on its own connection; it stays open
+  // after the insert until `commit` resolves.
   function runAccept(
-    afterClaim: Promise<void> = Promise.resolve()
-  ): Promise<{ claimed: boolean; joined: boolean }> {
-    return acceptDb.transaction(async (raw) => {
-      const tx = raw as unknown as Tx;
-      if (!(await claimPendingInvitation(tx, INVITE))) {
-        return { claimed: false, joined: false };
-      }
-      if (!(await hasActiveOwner(tx, ORG))) {
-        return { claimed: true, joined: false };
-      }
-      await tx.insert(member).values({
-        id: INVITEE_MEMBER,
-        organizationId: ORG,
-        userId: WALLET,
-        role: "admin",
-        createdAt: new Date(),
+    joined: Deferred,
+    commit: Promise<void>
+  ): Promise<"joined" | "not_pending" | "no_active_owner"> {
+    return acceptDb
+      .transaction(async (raw) => {
+        await joinByInvitation(raw as unknown as Tx, {
+          invitationId: INVITE,
+          organizationId: ORG,
+          userId: WALLET,
+          role: "admin",
+        });
+        joined.resolve();
+        await commit;
+        return "joined" as const;
+      })
+      .catch((error: unknown) => {
+        if (error instanceof InvitationClosed) {
+          return error.reason;
+        }
+        throw error;
       });
-      await afterClaim;
-      return { claimed: true, joined: true };
-    });
   }
 
   it("deactivation first: the accept waits, then finds the invitation canceled", async () => {
-    const cancelled = deferred();
+    const checked = deferred();
     const finish = deferred();
     const deactivation = deactDb.transaction(async (raw) => {
-      const tx = raw as unknown as Tx;
-      const count = await cancelOwnedOrgInvitations(tx, OWNER);
-      cancelled.resolve();
+      const blockers = await ownedOrgsBlockingDeactivation(
+        raw as unknown as Tx,
+        OWNER
+      );
+      checked.resolve();
       await finish.promise;
-      return { count, blockers: await ownedOrgsWithOthers(tx, OWNER, true) };
+      return blockers;
     });
+    try {
+      await checked.promise;
+      const accept = runAccept(deferred(), Promise.resolve());
+      const acceptState = track(accept);
+      await wait(BLOCK_WAIT_MS);
+      // The claim is held on the canceled invitation's row lock.
+      expect(acceptState.settled()).toBe(false);
 
-    await cancelled.promise;
-    const accept = runAccept();
-    const acceptState = track(accept);
-    await wait(BLOCK_WAIT_MS);
-    // The claim is held on the canceled invitation's row lock.
-    expect(acceptState.settled()).toBe(false);
-
-    finish.resolve();
-    expect(await deactivation).toEqual({ count: 1, blockers: [] });
-    expect(await accept).toEqual({ claimed: false, joined: false });
-    expect(await statusOfInvite()).toBe("canceled");
-    expect(await inviteeJoined()).toBe(false);
+      finish.resolve();
+      expect(await deactivation).toEqual([]);
+      expect(await accept).toBe("not_pending");
+      expect(await statusOfInvite()).toBe("canceled");
+      expect(await inviteeJoined()).toBe(false);
+    } finally {
+      // A failed check must not leave a transaction holding locks.
+      finish.resolve();
+    }
   });
 
   it("accept first: the deactivation waits, then sees the new member and is refused", async () => {
+    const joined = deferred();
     const commitAccept = deferred();
-    const accept = runAccept(commitAccept.promise);
-    const acceptState = track(accept);
-    // Let the accept claim and insert before the deactivation starts.
-    await wait(BLOCK_WAIT_MS);
-    expect(acceptState.settled()).toBe(false);
+    try {
+      const accept = runAccept(joined, commitAccept.promise);
+      await joined.promise;
 
-    const cancelDone = deferred();
-    const deactivation = deactDb.transaction(async (raw) => {
-      const tx = raw as unknown as Tx;
-      const count = await cancelOwnedOrgInvitations(tx, OWNER);
-      cancelDone.resolve();
-      return { count, blockers: await ownedOrgsWithOthers(tx, OWNER, true) };
-    });
-    const cancelState = track(cancelDone.promise);
-    await wait(BLOCK_WAIT_MS);
-    // The cancel is held until the accept commits.
-    expect(cancelState.settled()).toBe(false);
+      const deactivation = deactDb.transaction((raw) =>
+        ownedOrgsBlockingDeactivation(raw as unknown as Tx, OWNER)
+      );
+      const deactivationState = track(deactivation);
+      await wait(BLOCK_WAIT_MS);
+      // The invitation cancel is held until the accept commits.
+      expect(deactivationState.settled()).toBe(false);
 
-    commitAccept.resolve();
-    expect(await accept).toEqual({ claimed: true, joined: true });
-    expect(await deactivation).toEqual({
-      count: 0,
-      blockers: [{ id: ORG, name: "Race Org" }],
-    });
-    expect(await statusOfInvite()).toBe("accepted");
-    expect(await inviteeJoined()).toBe(true);
+      commitAccept.resolve();
+      expect(await accept).toBe("joined");
+      expect(await deactivation).toEqual([{ id: ORG, name: "Race Org" }]);
+      expect(await statusOfInvite()).toBe("accepted");
+      expect(await inviteeJoined()).toBe(true);
+    } finally {
+      commitAccept.resolve();
+    }
   });
 });

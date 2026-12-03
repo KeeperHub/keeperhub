@@ -274,7 +274,7 @@ test.describe("transferring ownership", () => {
         hasText: `Waiting for ${ADMIN.name} to accept ownership.`,
       });
       await expect(notice).toBeVisible();
-      await expect(notice).toContainText("expires on 10 Dec 2026");
+      await expect(notice).toContainText("expires on 10 Dec 2026, 12:00 UTC");
       await fitsAcross(page, notice, screen);
       for (const label of ["Resend email", "Cancel request"]) {
         await fitsAcross(
@@ -376,7 +376,9 @@ test.describe("transferring ownership", () => {
           name: `Become the Owner of ${LINK.organizationName}?`,
         })
       ).toBeVisible();
-      await expect(card).toContainText("This request expires on 10 Dec 2026.");
+      await expect(card).toContainText(
+        "This request expires on 10 Dec 2026, 12:00 UTC."
+      );
       await fitsAcross(page, card, screen);
       const accept = card.getByRole("button", { name: "Accept", exact: true });
       await fitsAcross(page, accept, screen);

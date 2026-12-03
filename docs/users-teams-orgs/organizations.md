@@ -95,7 +95,7 @@ Organizations have four roles: owner, admin, member, and viewer. See [Access Con
 - **Viewers** can see workflows, run history, and settings, and change nothing. They cannot run workflows or move funds.
 - **Members** collaborate on the organization's workflows: create, edit, delete, enable, disable, and view run history.
 - **Admins** can additionally create and revoke organization API keys and view the security audit trail.
-- **Owners** control the most sensitive actions: withdrawing funds from the organization wallet, exporting the wallet key, and exporting the audit trail.
+- **Owners** control the most sensitive actions: withdrawing funds from the organization wallet, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting the organization.
 
 ### Organization Ownership
 
@@ -106,11 +106,11 @@ The user who creates an organization becomes its owner. The owner can hand the o
 3. Type the organization's name to confirm and click **Continue**
 4. Enter the code we email you and your authenticator code, then click **Send request**. Wallet accounts enter any codes they turned on, then sign with their wallet.
 
-We email the admin a link, so they need a verified email address (wallet accounts add one under Account security). Until they accept, nothing changes: the Users page shows the request as pending, and you can resend the email or cancel the request. The admin has 7 days to accept, counted to the minute from when you sent it (the time shown is in UTC); resending keeps that time. An expired request just disappears from the Users page and nothing changes. The request is dropped if, before then, you are no longer the owner or they are no longer an admin.
+We email the admin a link, so they need a verified email address (wallet accounts add one under Account security). Until they accept, nothing changes: the Users page shows the request as pending, and you can resend the email or cancel the request. The admin has 7 days to accept, counted to the minute from when you sent it (the time shown is in UTC); resending keeps that time. An expired request just disappears from the Users page and nothing changes; send a new one to try again. The request is dropped if, before then, you are no longer the owner or they are no longer an admin.
 
 The admin opens the link, signs in with their own account, and clicks **Accept**. They confirm it is them with an emailed code and their authenticator code (wallet accounts enter the emailed code, and their authenticator code if turned on, then sign with their wallet). They can also decline, and you get an email saying so.
 
-When they accept, they become the owner and you become an admin. Only the new owner can make you the owner again; if the owner can no longer be reached, contact human@keeperhub.com. Withdrawing funds, exporting the wallet key, held payments, revoking Safe allowances, billing and plans, exporting the audit trail, and deleting the organization move to the new owner; you can still manage workflows, members and the settings admins manage. As an admin you can also still run workflows and use API keys that send from the organization wallet, and change its spending limits. Only an admin can become the owner, so make a member or viewer an admin first. Both of you get an email about the change, and every step is recorded in the audit trail.
+When they accept, they become the owner and you become an admin. Only the new owner can make you the owner again; if the owner can no longer be reached, contact human@keeperhub.com. Withdrawing funds, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting the organization move to the new owner; you can still manage workflows, members and the settings admins manage. As an admin you can also still run workflows and use API keys that send from the organization wallet, and change its spending limits and Safe policies. Only an admin can become the owner, so make a member or viewer an admin first. Both of you get an email about the change, and every step is recorded in the audit trail.
 
 To leave the organization, transfer ownership first and wait for the admin to accept: you are then an admin and can leave it (see [Leaving an Organization](#leaving-an-organization)).
 

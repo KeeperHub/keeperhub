@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { isAddress } from "viem";
 import { auth } from "@/lib/auth";
@@ -7,7 +7,7 @@ import {
   walletAddressFromEmail,
 } from "@/lib/auth/wallet-constants";
 import { db } from "@/lib/db";
-import { invitation, member } from "@/lib/db/schema";
+import { invitation } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import {
   hasActiveOwner,
@@ -17,13 +17,12 @@ import {
   INVITATION_ROLE_MESSAGE,
   isAssignableRole,
 } from "@/lib/org/assignable-role";
-import { claimPendingInvitation } from "@/lib/org/claim-invitation";
+import { InvitationClosed, joinByInvitation } from "@/lib/org/claim-invitation";
 import {
   getInviteChallengeMessage,
   verifyInviteChallenge,
 } from "@/lib/org/wallet-invite-challenge";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
-import { generateId } from "@/lib/utils/id";
 
 type InvitationRow = {
   id: string;
@@ -53,15 +52,6 @@ const NOT_PENDING: Refusal = {
   error: "This invitation is no longer pending.",
   code: "not_pending",
 };
-
-// Rolls the join back when the invitation closed while the signature was checked.
-class Closed extends Error {
-  readonly refusal: Refusal;
-  constructor(refusal: Refusal) {
-    super(refusal.code);
-    this.refusal = refusal;
-  }
-}
 
 // Shared guard for both GET (fetch challenge) and POST (accept): the caller must
 // hold a SIWE session that IS the invited wallet account, and the invitation
@@ -224,48 +214,26 @@ export async function POST(
       );
     }
 
-    // Verified the invited wallet signed the live challenge while signed in as
-    // that account; complete the join. Wrapped in a transaction so the existence
-    // check, member insert, and invitation update are atomic — concurrent POSTs
-    // that both pass signature verification cannot both insert a member row.
-    // The invitation is claimed first, still pending and unexpired: a
-    // deactivation that cancelled it meanwhile wins, and one still running
-    // waits for this commit, then sees the new member.
+    // The signature matched; join in one transaction (see joinByInvitation).
     try {
-      await db.transaction(async (tx) => {
-        if (!(await claimPendingInvitation(tx, invitationId))) {
-          throw new Closed(NOT_PENDING);
-        }
-        if (!(await hasActiveOwner(tx, loaded.invite.organizationId))) {
-          throw new Closed(NO_OWNER);
-        }
-        const [existing] = await tx
-          .select({ id: member.id })
-          .from(member)
-          .where(
-            and(
-              eq(member.organizationId, loaded.invite.organizationId),
-              eq(member.userId, loaded.userId)
-            )
-          )
-          .limit(1);
-
-        if (!existing) {
-          await tx.insert(member).values({
-            id: generateId(),
-            organizationId: loaded.invite.organizationId,
-            userId: loaded.userId,
-            role: loaded.invite.role ?? "member",
-            createdAt: new Date(),
-          });
-        }
-      });
+      await db.transaction((tx) =>
+        joinByInvitation(tx, {
+          invitationId,
+          organizationId: loaded.invite.organizationId,
+          userId: loaded.userId,
+          role: loaded.invite.role ?? "member",
+        })
+      );
     } catch (error) {
-      if (!(error instanceof Closed)) {
+      if (!(error instanceof InvitationClosed)) {
         throw error;
       }
-      const { error: message, code, status } = error.refusal;
-      return NextResponse.json({ error: message, code }, { status });
+      const refusal =
+        error.reason === "no_active_owner" ? NO_OWNER : NOT_PENDING;
+      return NextResponse.json(
+        { error: refusal.error, code: refusal.code },
+        { status: refusal.status }
+      );
     }
 
     await recordAuditEvent({

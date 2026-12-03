@@ -36,7 +36,7 @@ The owner cannot leave. Transfer ownership to an admin first (see [Transfer Owne
 
 ## Transfer Ownership
 
-Ownership moves in two steps, so a wrong pick cannot hand the organization to the wrong person: the owner asks one of its admins, and nothing changes until that admin accepts from the emailed link with their own confirmation. Then the owner becomes an admin and the admin becomes the owner, and the new owner takes over the owner-only actions: withdrawing funds, exporting the organization wallet's key, held payments, revoking Safe allowances, billing and plans, exporting the audit trail, and deleting the organization. Every step is recorded in the audit log.
+Ownership moves in two steps, so a wrong pick cannot hand the organization to the wrong person: the owner asks one of its admins, and nothing changes until that admin accepts from the emailed link with their own confirmation. Then the owner becomes an admin and the admin becomes the owner, and the new owner takes over the owner-only actions: withdrawing funds, exporting the organization wallet's key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting the organization. Every step is recorded in the audit log.
 
 All of these endpoints take a signed-in session only (API keys are not accepted).
 

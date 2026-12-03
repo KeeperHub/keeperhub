@@ -198,8 +198,9 @@ export function TransferOwnershipDialog({
               <li>
                 They become the <strong className="font-semibold">Owner</strong>
                 : withdrawing funds, exporting the wallet key, held payments,
-                revoking Safe allowances, billing and plans, exporting the audit
-                trail, and deleting the organization move to them.
+                billing and plans, requiring two-factor for all members,
+                exporting the audit trail, and deleting the organization move to
+                them.
               </li>
               <li>
                 Billing receipts keep going to the billing email already on

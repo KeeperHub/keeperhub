@@ -125,7 +125,7 @@ describe("Deactivate account: an Owner with others in the organization", () => {
     expect(() => buttonNamed("Continue")).toThrow();
     expect(buttonNamed("Close")).toBeTruthy();
     expect(document.body.textContent).toContain(
-      "Organizations you own need a new Owner first."
+      "First hand over or delete the organization you own."
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
     // A refusal is an answer, not a lost connection.

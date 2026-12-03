@@ -389,7 +389,7 @@ describe("PendingTransferNotice", () => {
     show(false);
 
     expect(container.querySelector('[role="status"]')?.textContent).toContain(
-      "Waiting for Sam Lee to accept ownership. Nothing changes until they do. The request expires on 10 Dec 2026, 12:00 UTC. Resending keeps that time."
+      "Waiting for Sam Lee to accept ownership. Nothing changes until they do. The request expires on 10 Dec 2026, 12:00 UTC. Resending sends a new link and keeps that time."
     );
   });
 
@@ -401,6 +401,10 @@ describe("PendingTransferNotice", () => {
     );
     expect(requestExpiry("2026-12-10T23:30:00.000Z")).toBe(
       "10 Dec 2026, 23:30 UTC"
+    );
+    // Same spelling everywhere: no "Sept", leading zeros on the time.
+    expect(requestExpiry("2026-09-03T00:05:00.000Z")).toBe(
+      "3 Sep 2026, 00:05 UTC"
     );
   });
 

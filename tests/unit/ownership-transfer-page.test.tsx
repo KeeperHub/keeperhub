@@ -271,7 +271,7 @@ describe("ownership transfer page views", () => {
     expect(bullets).toHaveLength(4);
     expect(bullets[0]).toContain("You become the Owner");
     expect(bullets[1]).toBe(
-      "As an Admin, they can still run workflows and use API keys that send from the wallet, and can change its spending limits. Change their role under Settings > Organization > Users if that should stop."
+      "As an Admin, they can still run workflows and use API keys that send from the wallet, and can change its spending limits and Safe policies. Change their role under Settings > Organization > Users if that should stop."
     );
     expect(bullets[3]).toBe(
       "After you accept, only you can make someone else the Owner."

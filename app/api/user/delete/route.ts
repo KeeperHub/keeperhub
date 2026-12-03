@@ -12,8 +12,8 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import {
-  cancelOwnedOrgInvitations,
   type OwnedOrg,
+  ownedOrgsBlockingDeactivation,
   ownedOrgsWithOthers,
   ownerMustTransferMessage,
 } from "@/lib/org/owned-orgs";
@@ -137,11 +137,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     const now = new Date();
     try {
       await db.transaction(async (tx) => {
-        // Invitations first: a wallet accept claims its invitation in its own
-        // transaction, so it either loses here or is counted below. Then the
-        // Owner check again, as an ownership accept may have landed meanwhile.
-        await cancelOwnedOrgInvitations(tx, userId);
-        const ownedNow = await ownedOrgsWithOthers(tx, userId, true);
+        const ownedNow = await ownedOrgsBlockingDeactivation(tx, userId);
         if (ownedNow.length > 0) {
           throw new OwnerMustTransfer(ownedNow);
         }

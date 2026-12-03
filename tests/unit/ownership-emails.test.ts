@@ -70,7 +70,7 @@ describe("ownership emails", () => {
     expect(sent.text).toContain(
       "with an emailed code and your authenticator code. If you have not set up two-factor authentication, do it under Account security first."
     );
-    // UTC day, so every reader sees the same date.
+    // UTC time, so every reader sees the same moment.
     expect(sent.text).toContain(
       "The request expires on 10 Dec 2026, 23:30 UTC."
     );
@@ -93,7 +93,8 @@ describe("ownership emails", () => {
       "confirm it is you with your wallet, plus any codes you turned on."
     );
     expect(text).not.toContain("authenticator");
-    expect(text).not.toContain("two-factor");
+    // The powers name the members' two-factor rule; no 2FA setup is asked.
+    expect(text).not.toContain("two-factor authentication");
   });
 
   it("tells the owner the admin declined", async () => {
@@ -132,6 +133,7 @@ describe("ownership emails", () => {
       "export its private key",
       "release held payments",
       "manage billing and plans",
+      "require two-factor for all members",
       "export the audit trail",
       "delete the organization",
     ]) {
@@ -164,7 +166,7 @@ describe("ownership emails", () => {
       "Sam Lee accepted your request and is now the Owner of Acme Ops. You are now an Admin"
     );
     expect(sent.text).toContain(
-      "and API keys you created now act as an Admin. Withdrawing funds, exporting the wallet key, held payments, revoking Safe allowances, billing and plans, exporting the audit trail, and deleting the organization are now up to Sam Lee."
+      "and API keys you created now act as an Admin. Withdrawing funds, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting the organization are now up to Sam Lee."
     );
     expect(sent.text).toContain(
       "Failure alerts now go to Sam Lee unless people are picked under Settings > Organization > Alerts > Who gets alerts."
@@ -183,7 +185,7 @@ describe("ownership emails", () => {
     });
     const toNew = lastSent().text;
     expect(toNew).toContain("sign with your wallet");
-    expect(toNew).not.toContain("two-factor");
+    expect(toNew).not.toContain("two-factor authentication");
 
     await sendOwnershipHandedOverEmail({
       ...BASE,

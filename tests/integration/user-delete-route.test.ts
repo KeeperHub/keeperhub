@@ -9,7 +9,7 @@ const {
   mockUsersFindFirst,
   mockAuthorizeAction,
   mockOwnedOrgs,
-  mockCancelInvites,
+  mockBlocking,
   txUpdateCalls,
   txDeleteCalls,
 } = vi.hoisted(() => ({
@@ -17,7 +17,7 @@ const {
   mockUsersFindFirst: vi.fn(),
   mockAuthorizeAction: vi.fn(),
   mockOwnedOrgs: vi.fn(),
-  mockCancelInvites: vi.fn(),
+  mockBlocking: vi.fn(),
   txUpdateCalls: [] as Array<{ table: unknown; value: unknown }>,
   txDeleteCalls: [] as Array<{ table: unknown }>,
 }));
@@ -33,7 +33,7 @@ vi.mock("@/lib/middleware/authorize-action", () => ({
 vi.mock("@/lib/org/owned-orgs", async (importActual) => ({
   ...(await importActual<typeof import("@/lib/org/owned-orgs")>()),
   ownedOrgsWithOthers: mockOwnedOrgs,
-  cancelOwnedOrgInvitations: mockCancelInvites,
+  ownedOrgsBlockingDeactivation: mockBlocking,
 }));
 
 // A `.where()` result that is awaitable (for the users update, which awaits it
@@ -117,6 +117,7 @@ beforeEach(() => {
   txDeleteCalls.length = 0;
   mockAuthorizeAction.mockResolvedValue({ ok: true });
   mockOwnedOrgs.mockResolvedValue([]);
+  mockBlocking.mockResolvedValue([]);
 });
 
 const ACME = [{ id: "org-1", name: "Acme Ops" }];
@@ -150,14 +151,14 @@ describe("POST /api/user/delete -- an Owner with others in the organization", ()
   });
 
   it("refuses when an accept made them Owner after the first check", async () => {
-    mockOwnedOrgs.mockResolvedValueOnce([]).mockResolvedValueOnce(ACME);
+    mockBlocking.mockResolvedValue(ACME);
 
     const response = await POST(buildRequest({ confirmation: "DEACTIVATE" }));
 
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual(REFUSED);
     // Checked again under lock, inside the transaction, before any write.
-    expect(mockOwnedOrgs).toHaveBeenLastCalledWith(txStub, USER_ID, true);
+    expect(mockBlocking).toHaveBeenCalledWith(txStub, USER_ID);
     expect(txUpdateCalls).toHaveLength(0);
     expect(txDeleteCalls).toHaveLength(0);
   });
@@ -166,11 +167,8 @@ describe("POST /api/user/delete -- an Owner with others in the organization", ()
     const response = await POST(buildRequest({ confirmation: "DEACTIVATE" }));
 
     expect(response.status).toBe(200);
-    // Invitations go first, so nobody joins after the count under lock.
-    expect(mockCancelInvites).toHaveBeenCalledWith(txStub, USER_ID);
-    expect(mockCancelInvites.mock.invocationCallOrder[0]).toBeLessThan(
-      mockOwnedOrgs.mock.invocationCallOrder[1] ?? 0
-    );
+    // The locked check runs inside the transaction (order: DB race test).
+    expect(mockBlocking).toHaveBeenCalledWith(txStub, USER_ID);
     expect(mockOwnedOrgs).toHaveBeenCalledWith(expect.anything(), USER_ID);
     expect(mockAuthorizeAction).toHaveBeenCalledTimes(1);
     expect(txUpdateCalls).toHaveLength(2);

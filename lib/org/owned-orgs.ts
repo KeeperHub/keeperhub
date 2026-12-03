@@ -93,3 +93,16 @@ export function ownerMustTransferMessage(orgs: OwnedOrg[]): string {
   const names = orgs.map((org) => org.name).join(", ");
   return `You are the Owner of ${names}. Transfer ownership to an Admin first (they accept by email), or delete the organization (withdraw its funds first), then deactivate your account.`;
 }
+
+/**
+ * Inside the deactivation transaction: open invitations first, so a wallet
+ * accept either loses its claim here or is counted below; then the locked
+ * Owner check, as an ownership accept may have landed meanwhile.
+ */
+export async function ownedOrgsBlockingDeactivation(
+  tx: Tx,
+  userId: string
+): Promise<OwnedOrg[]> {
+  await cancelOwnedOrgInvitations(tx, userId);
+  return ownedOrgsWithOthers(tx, userId, true);
+}

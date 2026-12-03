@@ -346,14 +346,14 @@ export default function OwnershipTransferPage(): React.ReactElement {
             <li>
               You become the <strong className="font-semibold">Owner</strong>:
               you can withdraw funds, export the wallet key, release held
-              payments, revoke Safe allowances, manage billing and plans, export
-              the audit trail and delete the organization.
+              payments, manage billing and plans, require two-factor for all
+              members, export the audit trail and delete the organization.
             </li>
             <li>
               As an Admin, they can still run workflows and use API keys that
-              send from the wallet, and can change its spending limits. Change
-              their role under Settings &gt; Organization &gt; Users if that
-              should stop.
+              send from the wallet, and can change its spending limits and Safe
+              policies. Change their role under Settings &gt; Organization &gt;
+              Users if that should stop.
             </li>
             <li>
               Failure alerts come to you unless people are picked under Settings
