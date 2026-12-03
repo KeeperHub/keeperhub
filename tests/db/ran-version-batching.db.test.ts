@@ -18,7 +18,8 @@ import { assertTestDatabase } from "../utils/assert-test-database";
 vi.unmock("@/lib/db");
 
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
-const PREFIX = "test_ran_version_batch_";
+// Must not start with another file's prefix; their LIKE cleanup would delete these rows mid-run.
+const PREFIX = "test_rv_batching_";
 const SKEW_MS = 5000;
 const CACHE_LIMIT = 1000;
 
