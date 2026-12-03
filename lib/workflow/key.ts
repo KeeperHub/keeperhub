@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { isUniqueViolation } from "@/lib/db/errors";
-import { findInErrorChain } from "@/lib/errors/cause-chain";
+import { isUniqueViolationOn } from "@/lib/db/errors";
 
 const WORKFLOW_KEY_PATTERN = /^[a-z0-9][a-z0-9._/-]{0,127}$/;
 
@@ -34,21 +33,7 @@ export function workflowKeyValidationResponse(
 
 // Matches the unique-violation on the org key index only, by constraint name.
 export function isWorkflowKeyConflict(error: unknown): boolean {
-  if (!isUniqueViolation(error)) {
-    return false;
-  }
-  return (
-    findInErrorChain(error, (candidate) => {
-      const { constraint_name: pgName, constraint } = candidate as {
-        constraint_name?: unknown;
-        constraint?: unknown;
-      };
-      return (
-        pgName === WORKFLOW_KEY_UNIQUE_INDEX ||
-        constraint === WORKFLOW_KEY_UNIQUE_INDEX
-      );
-    }) !== undefined
-  );
+  return isUniqueViolationOn(error, WORKFLOW_KEY_UNIQUE_INDEX);
 }
 
 export function workflowKeyConflictResponse(): NextResponse {

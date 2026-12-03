@@ -81,6 +81,14 @@ describe("isWorkflowKeyConflict", () => {
     expect(isWorkflowKeyConflict(err)).toBe(true);
   });
 
+  it("needs the code and the key index on the same link", () => {
+    const wrapped = Object.assign(new Error("wrapper"), {
+      constraint_name: "idx_workflows_org_key",
+      cause: pgError("idx_workflows_listed_slug"),
+    });
+    expect(isWorkflowKeyConflict(wrapped)).toBe(false);
+  });
+
   it("ignores other unique violations and other codes", () => {
     expect(isWorkflowKeyConflict(pgError("idx_workflows_listed_slug"))).toBe(
       false
