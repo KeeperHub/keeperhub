@@ -87,8 +87,9 @@ canonicalized to the default trigger and action. Their ids are random, so `conte
 carries `{ path: "nodes", code: "DEFAULT_NODES", message }` instead.
 
 200 `{ "valid": bool, "canonical": { nodes, edges }, "contentHash": "..." | null, "issues": [ {path, code, message, expected?} ], "warnings": [ ] }`.
-`valid: false` still returns 200. `issues` are the strict issues above plus the issues of every failing gate a save can apply: the create gates and the template syntax gate that
-update and import run (the same gates, run through the save service's dry run without short-circuiting). Each
+`valid: false` still returns 200. `issues` are the strict issues above plus the issues of every failing gate a PUT by key runs: the create gates plus template syntax (the same gates,
+run through the save service's dry run without short-circuiting). Create and import do not run the template
+syntax gate. Each
 gate reports structured issues: `INVALID_ACTION_CONFIG` is one issue per invalid field, a plan gate rejection
 (`UPGRADE_REQUIRED`) names the node and its `actionType` in the path, a template token issue names its node, and
 project or tag rejections name `projectId` or `tagId`. Edges sent with an empty `nodes` list are reported, since

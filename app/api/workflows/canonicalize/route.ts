@@ -64,7 +64,7 @@ function unreadable(issues: DefinitionIssue[]): NextResponse {
   });
 }
 
-// Dry run of a save: the strict sanitizer plus the gates any save can apply, nothing written.
+// Dry run of a save: the strict sanitizer plus the gates a PUT by key runs, nothing written.
 export async function POST(request: Request): Promise<NextResponse> {
   try {
     const authContext = await getDualCreatorContext(request);
@@ -140,7 +140,7 @@ export async function POST(request: Request): Promise<NextResponse> {
           tagId: body.tagId,
           editorSession: authContext.authMethod === "session",
         }),
-        // A save through update or import rejects a template token that does not parse
+        // A PUT by key also rejects a template token that does not parse
         { gate: "templateSyntax", nodes: toSanitize.nodes },
       ]))
     );
