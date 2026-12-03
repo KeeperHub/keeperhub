@@ -650,6 +650,69 @@ const SAVE_422_RESPONSE = jsonResponse(
   }
 );
 
+const INSUFFICIENT_SCOPE_SCHEMA = {
+  type: "object",
+  required: [
+    "error",
+    "message",
+    "retryable",
+    "required_scope",
+    "granted_scope",
+  ],
+  properties: {
+    error: { type: "string", const: "insufficient_scope" },
+    message: { type: "string" },
+    retryable: { type: "boolean", const: false },
+    required_scope: { type: "string" },
+    granted_scope: { type: "string" },
+  },
+} as const;
+
+const READ_SECURITY = [{ bearerAuth: [] }, { sessionCookie: [] }] as const;
+// The same, plus no credential at all.
+const ANONYMOUS_READ_SECURITY = [...READ_SECURITY, {}] as const;
+const WRITE_SECURITY = [
+  { bearerAuth: ["mcp:write"] },
+  { sessionCookie: [] },
+] as const;
+
+const SIGN_IN_CHECK =
+  "the session must first finish two-factor enrollment or sign-in verification (with a `code`).";
+const SIGN_IN_CHECK_403 =
+  "A session must first finish two-factor enrollment or sign-in verification. The body is `{ error, code }`, not the error envelope.";
+
+const SCOPE_DENIED =
+  "The key or token lacks the `mcp:write` scope (`insufficient_scope`).";
+const SESSION_REFUSED =
+  "A session can be refused (a viewer, an untrusted origin, a pending sign-in check) with the error envelope or `{ error, code }`, depending on the check.";
+const VIEWER_REFUSED =
+  "A member who may read the workflow but not edit it gets `{ error, code }` with `viewer_read_only`.";
+const INTEGRATION_REFUSED =
+  "An integration the definition references is not available to the organization: `{ error }`.";
+
+/** 403 of a workflow write, with the refusals specific to the route. */
+function workflowWriteForbidden(
+  routeRefusals: string[]
+): Record<string, unknown> {
+  return jsonResponse(
+    [SCOPE_DENIED, SESSION_REFUSED, ...routeRefusals].join(" "),
+    { anyOf: [INSUFFICIENT_SCOPE_SCHEMA, ENVELOPE_ERROR, LEGACY_ERROR_SCHEMA] }
+  );
+}
+
+const SESSION_SIGN_IN_REFUSED =
+  "A session that must first finish two-factor enrollment or sign-in verification is refused with the error envelope or `{ error, code }`, depending on the check.";
+
+/** 403 of a workflow read: only a session with a pending sign-in check. */
+const WORKFLOW_READ_FORBIDDEN = jsonResponse(SESSION_SIGN_IN_REFUSED, {
+  anyOf: [ENVELOPE_ERROR, LEGACY_ERROR_SCHEMA],
+});
+
+const READ_AUTH_NOTE =
+  "Authenticate with an organization API key, an OAuth access token or a session. Any scope may read.";
+const WRITE_AUTH_NOTE =
+  "Authenticate with an organization API key, an OAuth access token or a session. A key or token needs the `mcp:write` scope (or `mcp:admin`); a key with no scope and a non-viewer session may write.";
+
 function workflowResponse(description: string): Record<string, unknown> {
   return {
     description,
@@ -672,13 +735,17 @@ function workflowOperation(
     maxBytes?: boolean;
     notFound?: string;
     conflict?: string;
+    forbidden: string[];
+    /** The route also answers `{ error: "Unauthorized" }` for a credential with no user. */
+    userlessUnauthorized?: boolean;
   }
 ): Record<string, unknown> {
   const { strict } = options;
   return {
     operationId,
     summary,
-    security: [{ bearerAuth: [] }],
+    description: WRITE_AUTH_NOTE,
+    security: WRITE_SECURITY,
     parameters: strict
       ? [VERSION_PARAMETER, STRICT_PARAMETER]
       : [VERSION_PARAMETER],
@@ -697,17 +764,15 @@ function workflowOperation(
         "The plan does not include an action in the definition. `code` is `upgrade_required` and `violations` names each feature and node.",
         UPGRADE_REQUIRED_SCHEMA
       ),
-      403: {
-        description:
-          "An integration the definition references is not available to the organization (`{ error }`), or the credential lacks the write scope (error envelope).",
-        content: {
-          "application/json": {
-            schema: {
-              oneOf: [LEGACY_ERROR_SCHEMA, ENVELOPE_ERROR],
-            },
-          },
-        },
-      },
+      ...(options.userlessUnauthorized
+        ? {
+            401: jsonResponse(
+              "No valid credential (error envelope), or the credential has no user (`{ error }`).",
+              { anyOf: [ENVELOPE_ERROR, LEGACY_ERROR_SCHEMA] }
+            ),
+          }
+        : {}),
+      403: workflowWriteForbidden(options.forbidden),
       ...(options.notFound
         ? { 404: jsonResponse(options.notFound, LEGACY_ERROR_SCHEMA) }
         : {}),
@@ -770,25 +835,31 @@ function byKeyPath(): Record<string, unknown> {
       "put-workflow-by-key",
       { type: "object" },
       "The saved workflow.",
-      { strict: true, maxBytes: true }
+      {
+        strict: true,
+        maxBytes: true,
+        forbidden: [INTEGRATION_REFUSED, VIEWER_REFUSED],
+      }
     ) as { responses: Record<string, unknown> }
   ).responses;
   return {
     get: {
       operationId: "get-workflow-by-key",
       summary: "Read a workflow by key",
-      security: [{ bearerAuth: [] }],
+      description: READ_AUTH_NOTE,
+      security: READ_SECURITY,
       parameters: [VERSION_PARAMETER, key],
       responses: {
         200: workflowResponse("The workflow."),
         ...COMMON_ERROR_RESPONSES,
+        403: WORKFLOW_READ_FORBIDDEN,
       },
     },
     put: {
       operationId: "put-workflow-by-key",
       summary: "Create or replace a workflow by key",
-      description: `Strict, as if \`${STRICT_HEADER}: 1\` were sent, and a full replace: omitted optional fields reset to their defaults. A save that changes nothing returns 200 with \`changed: false\` and writes nothing; node positions are not part of that comparison, so a save that only moves nodes changes nothing. A create also checks template syntax, as a replace does. The body is limited to 1 MiB.`,
-      security: [{ bearerAuth: [] }],
+      description: `Strict, as if \`${STRICT_HEADER}: 1\` were sent, and a full replace: omitted optional fields reset to their defaults. A save that changes nothing returns 200 with \`changed: false\` and writes nothing; node positions are not part of that comparison, so a save that only moves nodes changes nothing. A create also checks template syntax, as a replace does. The body is limited to 1 MiB. ${WRITE_AUTH_NOTE}`,
+      security: WRITE_SECURITY,
       parameters: [
         VERSION_PARAMETER,
         IF_MATCH_PARAMETER,
@@ -836,9 +907,8 @@ function byKeyPath(): Record<string, unknown> {
     delete: {
       operationId: "delete-workflow-by-key",
       summary: "Delete a workflow by key",
-      description:
-        "Soft delete that keeps run history. With `purgeHistory=true` the runs are removed as well.",
-      security: [{ bearerAuth: [] }],
+      description: `Soft delete that keeps run history. With \`purgeHistory=true\` the runs are removed as well. ${WRITE_AUTH_NOTE}`,
+      security: WRITE_SECURITY,
       parameters: [
         VERSION_PARAMETER,
         key,
@@ -852,6 +922,7 @@ function byKeyPath(): Record<string, unknown> {
       responses: {
         204: { description: "The workflow was deleted." },
         ...COMMON_ERROR_RESPONSES,
+        403: workflowWriteForbidden([VIEWER_REFUSED]),
       },
     },
   };
@@ -870,9 +941,8 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
       get: {
         operationId: "list-workflows",
         summary: "List the organization's workflows",
-        description:
-          "Without credentials the list is empty; a credential that is refused is a 401.",
-        security: [{ bearerAuth: [] }, {}],
+        description: `Without credentials the list is empty; a bearer credential that is refused is a 401. ${READ_AUTH_NOTE}`,
+        security: ANONYMOUS_READ_SECURITY,
         parameters: [
           VERSION_PARAMETER,
           {
@@ -926,6 +996,11 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
             },
           },
           ...COMMON_ERROR_RESPONSES,
+          401: jsonResponse(
+            "A bearer credential was sent and refused. The body is `{ error }`.",
+            LEGACY_ERROR_SCHEMA
+          ),
+          403: WORKFLOW_READ_FORBIDDEN,
         },
       },
     },
@@ -950,6 +1025,8 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
         {
           strict: true,
           notFound: "The `projectId` or `tagId` is not in this organization.",
+          forbidden: [INTEGRATION_REFUSED],
+          userlessUnauthorized: true,
         }
       ),
     },
@@ -959,18 +1036,43 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
         "import-workflow",
         { type: "object", required: ["version", "workflow", "nodes", "edges"] },
         "The imported workflow.",
-        { strict: true, maxBytes: true }
+        {
+          strict: true,
+          maxBytes: true,
+          forbidden: [
+            INTEGRATION_REFUSED,
+            "An anonymous session cannot import: `{ error }`.",
+          ],
+          userlessUnauthorized: true,
+        }
       ),
     },
     "/api/workflows/{workflowId}": {
       get: {
         operationId: "get-workflow",
         summary: "Read a workflow",
-        security: [{ bearerAuth: [] }],
+        description: `A public or unlisted workflow is readable without credentials, with its private fields removed. ${READ_AUTH_NOTE}`,
+        security: ANONYMOUS_READ_SECURITY,
         parameters: [VERSION_PARAMETER, workflowId],
         responses: {
           200: workflowResponse("The workflow."),
           ...COMMON_ERROR_RESPONSES,
+          400: jsonResponse(
+            "`version` is not a number. The body is `{ error }`.",
+            LEGACY_ERROR_SCHEMA
+          ),
+          403: jsonResponse(
+            `\`version\` was asked without full access to the workflow: \`{ error: "Forbidden" }\`. ${SESSION_SIGN_IN_REFUSED}`,
+            { anyOf: [ENVELOPE_ERROR, LEGACY_ERROR_SCHEMA] }
+          ),
+          404: jsonResponse(
+            "The workflow does not exist or the caller may not see it, or the version does not exist. The body is `{ error }`.",
+            LEGACY_ERROR_SCHEMA
+          ),
+          500: jsonResponse(
+            "An unexpected server fault. The body is `{ error }`.",
+            LEGACY_ERROR_SCHEMA
+          ),
         },
       },
       patch: (() => {
@@ -985,6 +1087,7 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
               "The workflow does not exist or is not editable, or the `projectId` or `tagId` is not in this organization.",
             conflict:
               "The workflow is deactivated and cannot be enabled, or the key is already in use (`KEY_CONFLICT`). The body is `{ error }`.",
+            forbidden: [INTEGRATION_REFUSED, VIEWER_REFUSED],
           }
         ) as { responses: Record<string, unknown> };
         return {
@@ -1001,6 +1104,50 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
           },
         };
       })(),
+      delete: {
+        operationId: "delete-workflow",
+        summary: "Delete a workflow",
+        description: `Soft delete. A workflow with run history is refused unless \`force=true\`, which also removes the runs. Returns 200, not 204. ${WRITE_AUTH_NOTE}`,
+        security: WRITE_SECURITY,
+        parameters: [
+          VERSION_PARAMETER,
+          workflowId,
+          {
+            name: "force",
+            in: "query",
+            required: false,
+            schema: { type: "boolean" },
+          },
+        ],
+        responses: {
+          200: jsonResponse("The workflow was deleted.", {
+            type: "object",
+            required: ["success"],
+            properties: { success: { type: "boolean", const: true } },
+          }),
+          ...COMMON_ERROR_RESPONSES,
+          403: workflowWriteForbidden([VIEWER_REFUSED]),
+          404: jsonResponse(
+            "The workflow does not exist or the caller may not see it. The body is `{ error }`.",
+            LEGACY_ERROR_SCHEMA
+          ),
+          409: jsonResponse(
+            "The workflow has run history and `force` is not `true`. The body is `{ error }`, with `hasExecutions` when the check found the runs.",
+            {
+              type: "object",
+              required: ["error"],
+              properties: {
+                error: { type: "string" },
+                hasExecutions: { type: "boolean", const: true },
+              },
+            }
+          ),
+          500: jsonResponse(
+            "An unexpected server fault. The body is `{ error }`.",
+            LEGACY_ERROR_SCHEMA
+          ),
+        },
+      },
     },
     "/api/workflows/by-key/{key}": byKeyPath(),
     "/api/workflows/canonicalize": {
@@ -1008,8 +1155,8 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
         operationId: "canonicalize-workflow",
         summary: "Validate a definition without saving it",
         description:
-          "Runs the strict sanitizer and the gates a PUT by key runs (the create gates plus template syntax) and writes nothing. Returns 200 even when the definition is invalid; `issues` are what a real save would return. An empty `nodes` list is canonicalized to the default trigger and action; `contentHash` is then null (the default ids are random) and `warnings` carries `DEFAULT_NODES`. Edges sent with an empty `nodes` list are replaced by the default edge and reported as an issue.",
-        security: [{ bearerAuth: [] }],
+          "Runs the strict sanitizer and the gates a PUT by key runs (the create gates plus template syntax) and writes nothing. Returns 200 even when the definition is invalid; `issues` are what a real save would return. An empty `nodes` list is canonicalized to the default trigger and action; `contentHash` is then null (the default ids are random) and `warnings` carries `DEFAULT_NODES`. Edges sent with an empty `nodes` list are replaced by the default edge and reported as an issue. It writes nothing but still needs the `mcp:write` scope.",
+        security: WRITE_SECURITY,
         parameters: [VERSION_PARAMETER],
         requestBody: {
           required: true,
@@ -1062,6 +1209,7 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
             "The body is not JSON, `nodes` or `edges` is not an array of objects, or `projectId` or `tagId` is not a string or null.",
             ENVELOPE_ERROR
           ),
+          403: workflowWriteForbidden([]),
           413: jsonResponse(
             "The body is over 1 MiB. `error` is `payload_too_large`.",
             ENVELOPE_ERROR
@@ -1154,40 +1302,6 @@ function withCountsAndCreator(ref: string): Record<string, unknown> {
   };
 }
 
-const INSUFFICIENT_SCOPE_SCHEMA = {
-  type: "object",
-  required: [
-    "error",
-    "message",
-    "retryable",
-    "required_scope",
-    "granted_scope",
-  ],
-  properties: {
-    error: { type: "string", const: "insufficient_scope" },
-    message: { type: "string" },
-    retryable: { type: "boolean", const: false },
-    required_scope: { type: "string" },
-    granted_scope: { type: "string" },
-  },
-} as const;
-
-const READ_SECURITY = [{ bearerAuth: [] }, { sessionCookie: [] }] as const;
-const WRITE_SECURITY = [
-  { bearerAuth: ["mcp:write"] },
-  { sessionCookie: [] },
-] as const;
-
-const SIGN_IN_CHECK =
-  "the session must first finish two-factor enrollment or sign-in verification (with a `code`).";
-const SIGN_IN_CHECK_403 =
-  "A session must first finish two-factor enrollment or sign-in verification. The body is `{ error, code }`, not the error envelope.";
-
-const READ_AUTH_NOTE =
-  "Authenticate with an organization API key, an OAuth access token or a session. Any scope may read.";
-const WRITE_AUTH_NOTE =
-  "Authenticate with an organization API key, an OAuth access token or a session. A key or token needs the `mcp:write` scope (or `mcp:admin`); a key with no scope and a non-viewer session may write.";
-
 type OrgResourceSpec = {
   /** Singular noun, as in the routes' messages: "project", "tag". */
   noun: string;
@@ -1232,7 +1346,7 @@ function orgResourcePaths(
     ...legacyAuthErrors,
     403: jsonResponse(
       `The key or token lacks the \`mcp:write\` scope (\`insufficient_scope\`). Otherwise \`{ error }\`: the caller is a viewer, a session request came from an untrusted origin, or ${SIGN_IN_CHECK}`,
-      { oneOf: [INSUFFICIENT_SCOPE_SCHEMA, LEGACY_ERROR_SCHEMA] }
+      { anyOf: [INSUFFICIENT_SCOPE_SCHEMA, LEGACY_ERROR_SCHEMA] }
     ),
   };
 
