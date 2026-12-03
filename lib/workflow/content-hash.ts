@@ -1,26 +1,9 @@
 import { createHash } from "node:crypto";
 
 /**
- * Stable fingerprint of a workflow definition (its nodes + edges). Two
- * purposes that must agree on the same value:
- *
- * - stamped onto `workflow_executions.executed_workflow_hash` at trigger time
- *   so a run is tied to the exact definition that produced it, even after the
- *   workflow is later edited; and
- * - stored as `workflow_history.content_hash` for each saved version, so the
- *   execution's hash resolves to a stored snapshot by an indexed equality join
- *   with no snapshot duplication on the high-volume executions table.
- *
- * The hash (and the history diff that reuses the same normalization) covers
- * the MEANINGFUL definition only: node identity + type + data, and edge
- * connectivity (source/target/handles, which the executor uses to build the
- * run graph). Purely cosmetic ReactFlow state -- node position, selection,
- * measured size, edge styling -- is dropped, so dragging a node around does
- * not produce a new "version" while adding or removing a connection does.
- *
- * Object keys are sorted recursively so semantically identical definitions
- * hash identically (a revert to a prior state reproduces its hash). Array
- * order is preserved -- node/edge ordering is part of the stored definition.
+ * Content hash of a definition: equality rule in tests/fixtures/workflow-canonical/RULE.md.
+ * The save path stores this hash and the history diff compares the same normalized
+ * form, so a save is a no-op exactly when its hash is unchanged.
  */
 
 // Meaningful keys kept per node/edge. Everything else (position, selected,
@@ -54,6 +37,16 @@ function pickAll(items: unknown, keys: readonly string[]): unknown[] {
   return Array.isArray(items) ? items.map((item) => pick(item, keys)) : [];
 }
 
+/** Editor run state (idle/running/success/error) is not part of the definition */
+function withoutRunStatus(node: unknown): unknown {
+  const data = (node as { data?: unknown } | null)?.data;
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    return node;
+  }
+  const { status: _status, ...rest } = data as Record<string, unknown>;
+  return { ...(node as Record<string, unknown>), data: rest };
+}
+
 /**
  * Reduce a workflow definition to the fields that affect behavior, dropping
  * cosmetic state. Used for both the content hash and the history diff so the
@@ -64,7 +57,7 @@ export function normalizeWorkflowDefinition(
   edges: unknown
 ): { nodes: unknown[]; edges: unknown[] } {
   return {
-    nodes: pickAll(nodes, NODE_KEYS),
+    nodes: pickAll(nodes, NODE_KEYS).map(withoutRunStatus),
     edges: pickAll(edges, EDGE_KEYS),
   };
 }
@@ -75,18 +68,56 @@ function canonicalize(value: unknown): unknown {
   }
   if (value && typeof value === "object") {
     const source = value as Record<string, unknown>;
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(source).sort()) {
-      sorted[key] = canonicalize(source[key]);
-    }
-    return sorted;
+    // fromEntries defines own properties, so a "__proto__" key survives
+    return Object.fromEntries(
+      Object.keys(source)
+        .sort()
+        .map((key) => [key, canonicalize(source[key])])
+    );
   }
   return value;
 }
 
-export function hashWorkflowDefinition(nodes: unknown, edges: unknown): string {
-  const canonical = JSON.stringify(
+function sha256(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+/** The canonical JSON string of a definition; its sha256 is the content hash */
+export function canonicalWorkflowJson(nodes: unknown, edges: unknown): string {
+  return JSON.stringify(
     canonicalize(normalizeWorkflowDefinition(nodes, edges))
   );
-  return createHash("sha256").update(canonical).digest("hex");
+}
+
+export function hashWorkflowDefinition(nodes: unknown, edges: unknown): string {
+  return sha256(canonicalWorkflowJson(nodes, edges));
+}
+
+/** The hash as computed before data.status was dropped, frozen as it was (it loses "__proto__" keys). */
+export function legacyHashWorkflowDefinition(
+  nodes: unknown,
+  edges: unknown
+): string {
+  const sortKeys = (value: unknown): unknown => {
+    if (Array.isArray(value)) {
+      return value.map(sortKeys);
+    }
+    if (value && typeof value === "object") {
+      const source = value as Record<string, unknown>;
+      const sorted: Record<string, unknown> = {};
+      for (const key of Object.keys(source).sort()) {
+        sorted[key] = sortKeys(source[key]);
+      }
+      return sorted;
+    }
+    return value;
+  };
+  return sha256(
+    JSON.stringify(
+      sortKeys({
+        nodes: pickAll(nodes, NODE_KEYS),
+        edges: pickAll(edges, EDGE_KEYS),
+      })
+    )
+  );
 }

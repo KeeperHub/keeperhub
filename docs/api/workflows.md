@@ -22,6 +22,8 @@ Returns every workflow unless `limit` is supplied.
 |-----------|------|-------------|
 | `projectId` | string | Optional. Filter workflows by project ID |
 | `tagId` | string | Optional. Filter workflows by tag ID |
+| `key` | string | Optional. Return only the workflow whose key equals this value |
+| `keyPrefix` | string | Optional. Return only workflows whose key starts with this value. `%` and `_` match themselves |
 | `limit` | number | Optional. Page size, 1 to 200. Omit for the complete list |
 | `offset` | number | Optional. Rows to skip, from 0. Requires `limit` |
 
@@ -51,6 +53,7 @@ GET /api/workflows?projectId=proj_123&tagId=tag_456
     "id": "wm3k8nq7xcz2jv4hpbtd5",
     "name": "My Workflow",
     "description": "Monitors ETH balance",
+    "key": "acme/eth-balance-monitor",
     "visibility": "private",
     "nodes": [],
     "edges": [],
@@ -105,6 +108,7 @@ POST /api/workflows/create
 {
   "name": "New Workflow",
   "description": "Optional description",
+  "key": "acme/new-workflow",
   "projectId": "proj_123",
   "nodes": [
     {
@@ -214,6 +218,7 @@ PATCH /api/workflows/{workflowId}
 {
   "name": "Updated Name",
   "description": "Updated description",
+  "key": "acme/updated-name",
   "projectId": "proj_123",
   "tagId": "tag_456",
   "nodes": [...],
@@ -223,6 +228,8 @@ PATCH /api/workflows/{workflowId}
 ```
 
 The `tagId` field assigns the workflow to an organization tag for categorization.
+
+The `key` field is covered under [Workflow Key](#workflow-key).
 
 ### Send as checks on save
 
@@ -245,6 +252,27 @@ A step whose action, network, Send as keys and bundle settings (`notBefore`, `se
 A copy (duplicate, and so Use template and the MCP `deploy_template` tool) checks every bundle step as new, unchanged or not: the rollout, the Safe connection, the settings and the builders (for `bundleBuilders`, only when the network lists none of the step's builders, since a run sends to the ones still listed). One refused step refuses the whole copy (see [Duplicate Workflow](#duplicate-workflow)).
 
 The MCP `validate_workflow` tool reports the same problems as `invalid-send-mode` errors; it checks bundle steps even when unchanged since they were saved, as a run checks them (for `bundleBuilders`, only when the network lists none of the step's builders, since a run sends to the ones still listed), while other steps saved before pass as they do on save.
+
+## Workflow Key
+
+A workflow can carry an optional `key`, a stable name that external tools use to find it without storing its generated ID. Every workflow response includes `key`, which is `null` when none is set.
+
+- Format: 1 to 128 characters, starting with a lowercase letter or digit, followed by lowercase letters, digits, `.`, `_`, `/` or `-`. Each `/`-separated segment must be non-empty and not `.` or `..`, so `a//b`, `a/./b`, `a/../b` and a trailing `/` are rejected.
+- Unique within your organization. Two organizations can use the same key.
+- Set it on create or update. On update, omit `key` to leave it unchanged, send a new value to change it, or send `null` to clear it.
+- A deleted workflow releases its key for reuse.
+- Duplicating, importing or deploying a template never copies a key; the new workflow starts with `key: null`.
+
+A malformed key returns `400` with `INVALID_KEY`. A key already used by another workflow in the organization returns `409`:
+
+```json
+{
+  "error": "KEY_CONFLICT",
+  "message": "Another workflow in this organization already uses this key."
+}
+```
+
+Use `GET /api/workflows?key=acme/new-workflow` to look a workflow up by its key.
 
 ## Delete Workflow
 

@@ -5,11 +5,16 @@ import { SENDER_NOT_CHOSEN } from "@/lib/safe/sender-not-chosen";
 // The nested-loop check loads the executor's loop reader, which is server-only.
 vi.mock("server-only", () => ({}));
 
+import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import {
   buildWorkflowExportV1,
   WORKFLOW_EXPORT_VERSION,
 } from "@/lib/workflow/export-schema";
 import type { WorkflowEdge, WorkflowNode } from "@/lib/workflow/store";
+import {
+  formatActionConfigValidationResponse,
+  type WorkflowNodeForValidation,
+} from "@/lib/workflow/validation/action-config";
 import {
   bundleStep,
   NESTED_LOOP,
@@ -817,6 +822,29 @@ describe("import: Send as Bundle checks and run states", () => {
     const outside = await importPayload(exportOf([bundleStep()]));
     expect(outside.status).toBe(422);
     expect(JSON.stringify(await outside.json())).toContain(NOT_TURNED_ON);
+  });
+
+  it("answers a refused bundle import with the validator's own body", async () => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", `orgs:${orgId}`);
+    const { nodes, edges } = nestedBundleWorkflow();
+    const sanitized = sanitizeWorkflowData(nodes, edges);
+    const { validateWorkflowNodesForSave } = await import(
+      "@/lib/workflow/validation/save"
+    );
+    const expected = formatActionConfigValidationResponse(
+      await validateWorkflowNodesForSave(
+        sanitized.nodes as WorkflowNodeForValidation[],
+        {
+          keepLegacy: true,
+          organizationId: orgId,
+          edges: sanitized.edges,
+          fromImport: true,
+        }
+      )
+    );
+    const response = await importPayload(exportOf(nodes, edges));
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual(expected);
   });
 
   it("exports no run state, and imports a file that still carries one", async () => {
