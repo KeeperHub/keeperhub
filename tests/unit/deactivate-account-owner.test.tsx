@@ -125,9 +125,12 @@ describe("Deactivate account: an Owner with others in the organization", () => {
     expect(() => buttonNamed("Continue")).toThrow();
     expect(buttonNamed("Close")).toBeTruthy();
     expect(document.body.textContent).toContain(
-      "You cannot deactivate your account yet."
+      "Organizations you own need a new Owner first."
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    // A refusal is an answer, not a lost connection.
+    const { toast } = await import("sonner");
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -163,5 +166,7 @@ describe("Deactivate account: an Owner with others in the organization", () => {
     expect(document.body.querySelector("#deactivateConfirmation")).toBeNull();
     // One call: the codes step does not email a second code.
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    const { toast } = await import("sonner");
+    expect(toast.error).not.toHaveBeenCalled();
   });
 });

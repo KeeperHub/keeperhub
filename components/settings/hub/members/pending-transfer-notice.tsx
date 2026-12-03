@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { PendingOwnershipTransfer } from "@/lib/api-client";
-import { requestDay } from "@/lib/org/request-day";
+import { requestExpiry } from "@/lib/org/request-expiry";
 
 /** The owner's open request, with a new email or a cancel (asked first). */
 export function PendingTransferNotice({
@@ -51,7 +51,7 @@ export function PendingTransferNotice({
             Waiting for{" "}
             <strong className="font-semibold">{pending.name}</strong> to accept
             ownership. Nothing changes until they do. The request expires on{" "}
-            {requestDay(pending.expiresAt)}. Resending keeps that date.
+            {requestExpiry(pending.expiresAt)}. Resending keeps that time.
           </span>
         )}
         <span className="flex shrink-0 flex-wrap gap-2">

@@ -182,7 +182,7 @@ export function DeactivateAccountSection(): React.ReactElement {
                 <AlertDialogTitle>Deactivate your account?</AlertDialogTitle>
                 <AlertDialogDescription>
                   {blocked
-                    ? "You cannot deactivate your account yet."
+                    ? "Organizations you own need a new Owner first."
                     : "Your account will be deactivated and you will be signed out. Your data will be preserved, but you will not be able to sign in until the account is reactivated by an administrator. Withdraw any funds from the wallets of organizations you own first: nobody can withdraw them after."}
                 </AlertDialogDescription>
               </AlertDialogHeader>

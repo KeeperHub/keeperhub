@@ -23,7 +23,7 @@ import {
 } from "@/lib/api-client";
 import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { signOut, useSession } from "@/lib/auth-client";
-import { requestDay } from "@/lib/org/request-day";
+import { requestExpiry } from "@/lib/org/request-expiry";
 import { refetchOrganizations } from "@/lib/refetch-organizations";
 
 type Request = {
@@ -312,7 +312,7 @@ export default function OwnershipTransferPage(): React.ReactElement {
       <Lead>
         {fromName}
         {fromEmail && fromEmail !== fromName ? ` (${fromEmail})` : ""} asked you
-        to take over {organizationName}. When you accept, they become an Admin.
+        to take it over. When you accept, they become an Admin.
       </Lead>
       {user?.email && !isWallet && (
         <p className="text-muted-foreground text-xs">
@@ -346,8 +346,8 @@ export default function OwnershipTransferPage(): React.ReactElement {
             <li>
               You become the <strong className="font-semibold">Owner</strong>:
               you can withdraw funds, export the wallet key, release held
-              payments, manage billing and plans, export the audit trail and
-              delete the organization.
+              payments, revoke Safe allowances, manage billing and plans, export
+              the audit trail and delete the organization.
             </li>
             <li>
               As an Admin, they can still run workflows and use API keys that
@@ -379,11 +379,11 @@ export default function OwnershipTransferPage(): React.ReactElement {
                 Account security
               </Link>
               , then come back to this link. It stays open until{" "}
-              {requestDay(expiresAt)}.
+              {requestExpiry(expiresAt)}.
             </Notice>
           )}
           <p className="text-muted-foreground text-xs">
-            This request expires on {requestDay(expiresAt)}.
+            This request expires on {requestExpiry(expiresAt)}.
           </p>
           {confirmDecline ? (
             <div className="space-y-3 rounded-md border p-3">

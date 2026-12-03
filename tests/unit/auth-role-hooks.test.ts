@@ -72,7 +72,7 @@ describe("better-auth role hooks", () => {
       hook("beforeAcceptInvitation")({
         invitation: { role: "member", organizationId: "org_1" },
       })
-    ).rejects.toThrow("no active owner");
+    ).rejects.toMatchObject({ status: "CONFLICT", message: "no active owner" });
     expect(hasActiveOwner).toHaveBeenCalledWith(expect.anything(), "org_1");
   });
 

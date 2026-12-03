@@ -38,19 +38,34 @@ type Loaded =
   | { ok: true; userId: string; invite: InvitationRow; address: string }
   | { ok: false; status: number; error: string; code?: string };
 
-// Shared guard for both GET (fetch challenge) and POST (accept): the caller must
-// hold a SIWE session that IS the invited wallet account, and the invitation
-// must be a live, wallet-typed, pending invite.
-const NO_OWNER = {
+type Refusal = Extract<Loaded, { ok: false }>;
+
+const NO_OWNER: Refusal = {
   ok: false,
   status: 409,
   error: NO_ACTIVE_OWNER_MESSAGE,
   code: "no_active_owner",
-} as const;
+};
+
+const NOT_PENDING: Refusal = {
+  ok: false,
+  status: 409,
+  error: "This invitation is no longer pending.",
+  code: "not_pending",
+};
 
 // Rolls the join back when the invitation closed while the signature was checked.
-class Closed extends Error {}
+class Closed extends Error {
+  readonly refusal: Refusal;
+  constructor(refusal: Refusal) {
+    super(refusal.code);
+    this.refusal = refusal;
+  }
+}
 
+// Shared guard for both GET (fetch challenge) and POST (accept): the caller must
+// hold a SIWE session that IS the invited wallet account, and the invitation
+// must be a live, wallet-typed, pending invite.
 async function loadContext(
   request: Request,
   invitationId: string
@@ -90,12 +105,7 @@ async function loadContext(
     };
   }
   if (invite.status !== "pending") {
-    return {
-      ok: false,
-      status: 409,
-      error: "This invitation is no longer pending.",
-      code: "not_pending",
-    };
+    return NOT_PENDING;
   }
   if (invite.expiresAt.getTime() < Date.now()) {
     return {
@@ -224,10 +234,10 @@ export async function POST(
     try {
       await db.transaction(async (tx) => {
         if (!(await claimPendingInvitation(tx, invitationId))) {
-          throw new Closed("not_pending");
+          throw new Closed(NOT_PENDING);
         }
         if (!(await hasActiveOwner(tx, loaded.invite.organizationId))) {
-          throw new Closed("no_active_owner");
+          throw new Closed(NO_OWNER);
         }
         const [existing] = await tx
           .select({ id: member.id })
@@ -254,18 +264,8 @@ export async function POST(
       if (!(error instanceof Closed)) {
         throw error;
       }
-      return error.message === "no_active_owner"
-        ? NextResponse.json(
-            { error: NO_OWNER.error, code: NO_OWNER.code },
-            { status: NO_OWNER.status }
-          )
-        : NextResponse.json(
-            {
-              error: "This invitation is no longer pending.",
-              code: "not_pending",
-            },
-            { status: 409 }
-          );
+      const { error: message, code, status } = error.refusal;
+      return NextResponse.json({ error: message, code }, { status });
     }
 
     await recordAuditEvent({

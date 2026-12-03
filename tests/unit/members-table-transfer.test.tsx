@@ -320,7 +320,7 @@ describe("MembersTable ownership transfer", () => {
     const text = dialog()?.textContent ?? "";
 
     expect(text).toContain(
-      "We email Sam Lee at m_admin@example.com to accept. Nothing changes until they do."
+      "We email them at m_admin@example.com to accept. Nothing changes until they do."
     );
     expect(text).toContain(
       "They have 7 days to accept. Until then you can resend the email or cancel the request."
@@ -330,7 +330,7 @@ describe("MembersTable ownership transfer", () => {
     expect(
       dialog()?.querySelector('[data-email-part="domain"]')?.textContent
     ).toBe("@example.com");
-    expect(text).toContain("Only they can make you the Owner again.");
+    expect(text).toContain("Only the new Owner can make you the Owner again.");
     expect(text).not.toContain("replaces");
   });
 

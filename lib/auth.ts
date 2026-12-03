@@ -489,7 +489,7 @@ const plugins = [
         assertAcceptableRole(data.invitation.role);
         // Nobody joins an organization whose Owner was deactivated.
         if (!(await hasActiveOwner(db, data.invitation.organizationId))) {
-          throw new APIError("BAD_REQUEST", {
+          throw new APIError("CONFLICT", {
             message: NO_ACTIVE_OWNER_MESSAGE,
           });
         }

@@ -48,7 +48,7 @@ describe("ownership emails", () => {
     vi.unstubAllGlobals();
   });
 
-  it("asks the admin to accept, with the link and the expiry day", async () => {
+  it("asks the admin to accept, with the link and the expiry time", async () => {
     const acceptUrl = "https://app.example/ownership-transfer/tok_1";
     const ok = await sendOwnershipRequestEmail({
       email: "sam@example.com",
@@ -71,7 +71,9 @@ describe("ownership emails", () => {
       "with an emailed code and your authenticator code. If you have not set up two-factor authentication, do it under Account security first."
     );
     // UTC day, so every reader sees the same date.
-    expect(sent.text).toContain("The request expires on 10 Dec 2026.");
+    expect(sent.text).toContain(
+      "The request expires on 10 Dec 2026, 23:30 UTC."
+    );
     expect(sent.text).toContain(`Review the request: ${acceptUrl}`);
     expect(sent.html).toContain(`href="${acceptUrl}"`);
     expect(sent.text).toContain("decline the request or ignore this email");
@@ -162,7 +164,7 @@ describe("ownership emails", () => {
       "Sam Lee accepted your request and is now the Owner of Acme Ops. You are now an Admin"
     );
     expect(sent.text).toContain(
-      "and API keys you created now act as an Admin. Withdrawing funds, exporting the wallet key, held payments, billing and plans, exporting the audit trail, and deleting the organization are now up to Sam Lee."
+      "and API keys you created now act as an Admin. Withdrawing funds, exporting the wallet key, held payments, revoking Safe allowances, billing and plans, exporting the audit trail, and deleting the organization are now up to Sam Lee."
     );
     expect(sent.text).toContain(
       "Failure alerts now go to Sam Lee unless people are picked under Settings > Organization > Alerts > Who gets alerts."

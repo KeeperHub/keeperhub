@@ -16,7 +16,7 @@ import {
   logUserError,
   logWarn,
 } from "@/lib/logging";
-import { requestDay } from "@/lib/org/request-day";
+import { requestExpiry } from "@/lib/org/request-expiry";
 import { SUPPORT_EMAIL } from "@/lib/social-links";
 
 const isTestEnv = !!process.env.CI || process.env.NODE_ENV === "test";
@@ -665,7 +665,7 @@ const BILLING_STAYS =
   "Billing receipts keep going to the billing email already on file.";
 const SETTINGS_LABEL = "Open organization settings";
 const OWNER_POWERS =
-  "withdraw funds from the organization wallet, export its private key, release held payments, manage billing and plans, export the audit trail, delete the organization, and make another Admin the Owner";
+  "withdraw funds from the organization wallet, export its private key, release held payments, revoke Safe allowances, manage billing and plans, export the audit trail, delete the organization, and make another Admin the Owner";
 
 /** Ask an admin to accept ownership; nothing changes until they do. */
 export function sendOwnershipRequestEmail(data: {
@@ -684,7 +684,7 @@ export function sendOwnershipRequestEmail(data: {
     paragraphs: [
       `${from} asked you to become the Owner of ${org} on KeeperHub. Nothing changes until you accept. When you accept, ${from} becomes an Admin.`,
       `As the Owner you can ${OWNER_POWERS}.`,
-      `Open the request to accept or decline. You will be asked to sign in and confirm it is you${data.walletAccount ? " with your wallet, plus any codes you turned on" : " with an emailed code and your authenticator code. If you have not set up two-factor authentication, do it under Account security first"}. The request expires on ${requestDay(data.expiresAt)}.`,
+      `Open the request to accept or decline. You will be asked to sign in and confirm it is you${data.walletAccount ? " with your wallet, plus any codes you turned on" : " with an emailed code and your authenticator code. If you have not set up two-factor authentication, do it under Account security first"}. The request expires on ${requestExpiry(data.expiresAt)}.`,
     ],
     footer: `If you did not expect this, decline the request or ignore this email: nothing changes. Questions: ${SUPPORT_EMAIL}.`,
     link: data.acceptUrl,
@@ -751,7 +751,7 @@ export function sendOwnershipHandedOverEmail(
     subject: `You are now an Admin of ${org} on KeeperHub`,
     title: `You are now an Admin of ${org}`,
     paragraphs: [
-      `${to} accepted your request and is now the Owner of ${org}. You are now an Admin: you can still manage workflows and members, and API keys you created now act as an Admin. Withdrawing funds, exporting the wallet key, held payments, billing and plans, exporting the audit trail, and deleting the organization are now up to ${to}. Only ${to} can make you the Owner again.`,
+      `${to} accepted your request and is now the Owner of ${org}. You are now an Admin: you can still manage workflows and members, and API keys you created now act as an Admin. Withdrawing funds, exporting the wallet key, held payments, revoking Safe allowances, billing and plans, exporting the audit trail, and deleting the organization are now up to ${to}. Only ${to} can make you the Owner again.`,
       `Failure alerts now go to ${to} unless people are picked under Settings > Organization > Alerts > Who gets alerts. ${BILLING_STAYS}`,
     ],
     footer: data.walletAccount

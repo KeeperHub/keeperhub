@@ -385,19 +385,23 @@ describe("PendingTransferNotice", () => {
     return found;
   }
 
-  it("names the admin and the day the request expires", () => {
+  it("names the admin and when the request expires", () => {
     show(false);
 
     expect(container.querySelector('[role="status"]')?.textContent).toContain(
-      "Waiting for Sam Lee to accept ownership. Nothing changes until they do. The request expires on 10 Dec 2026. Resending keeps that date."
+      "Waiting for Sam Lee to accept ownership. Nothing changes until they do. The request expires on 10 Dec 2026, 12:00 UTC. Resending keeps that time."
     );
   });
 
-  it("names the UTC day, the one the email names, at any hour", async () => {
-    const { requestDay } = await import("@/lib/org/request-day");
+  it("names the UTC time, the one the email names", async () => {
+    const { requestExpiry } = await import("@/lib/org/request-expiry");
 
-    expect(requestDay("2026-12-10T02:00:00.000Z")).toBe("10 Dec 2026");
-    expect(requestDay("2026-12-10T23:30:00.000Z")).toBe("10 Dec 2026");
+    expect(requestExpiry("2026-12-10T02:00:00.000Z")).toBe(
+      "10 Dec 2026, 02:00 UTC"
+    );
+    expect(requestExpiry("2026-12-10T23:30:00.000Z")).toBe(
+      "10 Dec 2026, 23:30 UTC"
+    );
   });
 
   it("leaves focus alone on a later Resend once the confirm was closed", () => {

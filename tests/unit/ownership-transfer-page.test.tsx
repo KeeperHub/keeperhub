@@ -263,7 +263,7 @@ describe("ownership transfer page views", () => {
 
     expect(heading()).toBe("Become the Owner of Acme Ops?");
     expect(text()).toContain(
-      "Alex Rivera asked you to take over Acme Ops. When you accept, they become an Admin."
+      "Alex Rivera asked you to take it over. When you accept, they become an Admin."
     );
     const bullets = [...container.querySelectorAll("li")].map(
       (li) => li.textContent
@@ -279,7 +279,7 @@ describe("ownership transfer page views", () => {
     expect(text()).toContain(
       "If the wallet's private key was exported before, whoever has that copy can still use it."
     );
-    expect(text()).toContain("This request expires on 10 Dec 2026.");
+    expect(text()).toContain("This request expires on 10 Dec 2026, 12:00 UTC.");
     expect(buttonNamed("Decline").disabled).toBe(false);
     expect(buttonNamed("Accept").disabled).toBe(false);
   });
@@ -450,7 +450,7 @@ describe("ownership transfer page views", () => {
     expect(
       container.querySelector('a[href="/settings/security"]')?.textContent
     ).toBe("Account security");
-    expect(text()).toContain("It stays open until 10 Dec 2026.");
+    expect(text()).toContain("It stays open until 10 Dec 2026, 12:00 UTC.");
     expect(buttonNamed("Accept").disabled).toBe(true);
     expect(buttonNamed("Decline").disabled).toBe(false);
   });

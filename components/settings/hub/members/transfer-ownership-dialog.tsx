@@ -147,7 +147,7 @@ export function TransferOwnershipDialog({
             Ask {who} to become the Owner?
           </AlertDialogTitle>
           <AlertDialogDescription>
-            We email {who}
+            We email them
             {address && (
               <>
                 {" "}
@@ -192,14 +192,14 @@ export function TransferOwnershipDialog({
                 <strong className="font-semibold">Admin</strong>. You can still
                 manage workflows, members and the settings Admins manage. API
                 keys you created then act as an Admin, so owner-only calls such
-                as held payments fail with them. Only they can make you the
-                Owner again.
+                as held payments fail with them. Only the new Owner can make you
+                the Owner again.
               </li>
               <li>
                 They become the <strong className="font-semibold">Owner</strong>
                 : withdrawing funds, exporting the wallet key, held payments,
-                billing and plans, exporting the audit trail, and deleting the
-                organization move to them.
+                revoking Safe allowances, billing and plans, exporting the audit
+                trail, and deleting the organization move to them.
               </li>
               <li>
                 Billing receipts keep going to the billing email already on
