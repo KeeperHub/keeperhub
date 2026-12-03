@@ -11,6 +11,7 @@ import { auth } from "@/lib/auth";
 import { member, organization, users, workflows } from "@/lib/db/schema";
 
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
+const TEST_DB_NAME = /_test(_\w+)?$/;
 const PREFIX = "test_wf_key_link_";
 
 type LinkHook = (data: {
@@ -45,6 +46,10 @@ describe("account link and workflow keys", () => {
   }
 
   beforeAll(async () => {
+    const dbName = new URL(DATABASE_URL).pathname.slice(1);
+    if (!TEST_DB_NAME.test(dbName)) {
+      throw new Error(`Refusing to run against database "${dbName}"`);
+    }
     queryClient = postgres(DATABASE_URL, { max: 2 });
     db = drizzle(queryClient);
     await cleanup();
