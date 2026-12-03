@@ -718,14 +718,24 @@ describe("GET /api/openapi agent contracts", () => {
       const doc = await fetchDoc();
       const put = doc.paths["/api/workflows/by-key/{key}"].put;
       const responses = put.responses;
-      expect(
-        responses[400].content["application/json"].schema.oneOf
-      ).toContainEqual({ $ref: "#/components/schemas/Error" });
+      const invalid = responses[400].content["application/json"].schema;
+      expect(invalid.oneOf).toBeUndefined();
+      expect(invalid.anyOf[0].properties.error.const).toBe("INVALID_KEY");
+      expect(invalid.anyOf[0].required).toEqual(["error", "message"]);
+      expect(invalid.anyOf[1].$ref).toBe("#/components/schemas/Error");
+      expect(invalid.anyOf[2].required).toEqual(["error"]);
+      expect(responses[400].description).toContain("`invalid_input`");
+      const hidden = responses[404].content["application/json"].schema;
+      expect(hidden.oneOf).toBeUndefined();
+      expect(hidden.anyOf).toHaveLength(2);
       expect(responses[500].$ref).toBe("#/components/responses/InternalError");
       expect(
         responses[413].content["application/json"].schema.required
       ).toEqual(["error"]);
-      const conflict = responses[409].content["application/json"].schema.oneOf;
+      expect(
+        responses[409].content["application/json"].schema.oneOf
+      ).toBeUndefined();
+      const conflict = responses[409].content["application/json"].schema.anyOf;
       expect(conflict[0].properties.error.const).toBe("KEY_CONFLICT");
       expect(conflict[1].required).toEqual(["error"]);
       expect(responses[409].description).toContain(
@@ -752,6 +762,20 @@ describe("GET /api/openapi agent contracts", () => {
         expect(operation.responses[500].$ref).toBe(
           "#/components/responses/InternalError"
         );
+      }
+    });
+
+    it("documents an invalid key on a by-key read or delete as INVALID_KEY", async () => {
+      const doc = await fetchDoc();
+      const { get, delete: del } = doc.paths["/api/workflows/by-key/{key}"];
+      for (const operation of [get, del]) {
+        const schema =
+          operation.responses[400].content["application/json"].schema;
+        expect(schema.anyOf).toHaveLength(2);
+        expect(schema.anyOf[0].properties.error.const).toBe("INVALID_KEY");
+        expect(schema.anyOf[0].required).toEqual(["error", "message"]);
+        expect(schema.anyOf[1].$ref).toBe("#/components/schemas/Error");
+        expect(operation.responses[400].description).toContain("INVALID_KEY");
       }
     });
 

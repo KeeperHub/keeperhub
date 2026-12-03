@@ -609,7 +609,7 @@ const PRECONDITION_FAILED_RESPONSE = {
 const KEY_CONFLICT_RESPONSE = jsonResponse(
   '`KEY_CONFLICT`: another workflow in the organization already uses the key. Or the workflow is deactivated and cannot be enabled: the body is `{ error: "Workflow is deactivated and cannot be enabled" }`.',
   {
-    oneOf: [
+    anyOf: [
       {
         type: "object",
         required: ["error", "message"],
@@ -622,6 +622,18 @@ const KEY_CONFLICT_RESPONSE = jsonResponse(
     ],
   }
 );
+
+const INVALID_KEY_SCHEMA = {
+  type: "object",
+  required: ["error", "message"],
+  properties: {
+    error: { type: "string", const: "INVALID_KEY" },
+    message: { type: "string" },
+  },
+} as const;
+
+const KEY_OR_CALLER_INVALID =
+  "The key is invalid: `INVALID_KEY` with `message`. The credential has no user or no active organization: the error envelope.";
 
 const WRITE_CONTENTION_RESPONSE = {
   description:
@@ -852,6 +864,9 @@ function byKeyPath(): Record<string, unknown> {
       responses: {
         200: workflowResponse("The workflow."),
         ...COMMON_ERROR_RESPONSES,
+        400: jsonResponse(KEY_OR_CALLER_INVALID, {
+          anyOf: [INVALID_KEY_SCHEMA, ENVELOPE_ERROR],
+        }),
         403: WORKFLOW_READ_FORBIDDEN,
       },
     },
@@ -891,13 +906,13 @@ function byKeyPath(): Record<string, unknown> {
         200: putResponse("The workflow was replaced, or already matched."),
         201: putResponse("The workflow was created."),
         400: jsonResponse(
-          "The key, the body or a field is invalid (error envelope), or a save gate rejected the definition (`{ error }`, with `message` for most).",
-          { oneOf: [ENVELOPE_ERROR, LEGACY_ERROR_SCHEMA] }
+          `${KEY_OR_CALLER_INVALID} The body or a field is invalid: the error envelope with \`invalid_input\`. A save gate rejected the definition: \`{ error }\`, with \`message\` for most.`,
+          { anyOf: [INVALID_KEY_SCHEMA, ENVELOPE_ERROR, LEGACY_ERROR_SCHEMA] }
         ),
         500: { $ref: "#/components/responses/InternalError" },
         404: jsonResponse(
           "The workflow is not visible to the caller (error envelope), or the `projectId` or `tagId` is not in this organization (`{ error }`).",
-          { oneOf: [ENVELOPE_ERROR, LEGACY_ERROR_SCHEMA] }
+          { anyOf: [ENVELOPE_ERROR, LEGACY_ERROR_SCHEMA] }
         ),
         409: KEY_CONFLICT_RESPONSE,
         412: PRECONDITION_FAILED_RESPONSE,
@@ -922,6 +937,9 @@ function byKeyPath(): Record<string, unknown> {
       responses: {
         204: { description: "The workflow was deleted." },
         ...COMMON_ERROR_RESPONSES,
+        400: jsonResponse(KEY_OR_CALLER_INVALID, {
+          anyOf: [INVALID_KEY_SCHEMA, ENVELOPE_ERROR],
+        }),
         403: workflowWriteForbidden([VIEWER_REFUSED]),
       },
     },
