@@ -230,9 +230,11 @@ test.describe("transferring ownership", () => {
 
       await owner.click();
       const dialog = page.getByRole("alertdialog");
-      await expect(dialog).toContainText(`Make ${ADMIN.name} the Owner?`);
       await expect(dialog).toContainText(
-        `We email ${ADMIN.name} to accept. Nothing changes until they do.`
+        `Ask ${ADMIN.name} to become the Owner?`
+      );
+      await expect(dialog).toContainText(
+        `We email ${ADMIN.name} at ${ADMIN.email} to accept.`
       );
       // Picking Owner changes nothing until the transfer is confirmed.
       await expect(picker).toHaveText("Admin");
@@ -286,6 +288,26 @@ test.describe("transferring ownership", () => {
       // Still an admin until they accept.
       await expect(row.locator('[aria-label="Role"]')).toHaveText("Admin");
       await shoot(page, `${screen.width}-4-pending`);
+    });
+
+    test(`points the owner from Leave to Users at ${screen.width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(screen);
+      await openOrgSettings(page, "organization");
+
+      await expect(
+        page.getByText("You are the Owner, so you cannot leave.")
+      ).toBeVisible();
+      const transfer = page.getByRole("link", { name: "Transfer ownership" });
+      await transfer.scrollIntoViewIfNeeded();
+      await fitsAcross(page, transfer, screen);
+      await expect(transfer).toHaveAttribute(
+        "href",
+        /\/settings\/[^/]+\/users/
+      );
+      await expect(page.getByRole("button", { name: /^Leave/ })).toHaveCount(0);
+      await shoot(page, `${screen.width}-10-leave`);
     });
 
     test(`fits the accept page at ${screen.width}px`, async ({ page }) => {
@@ -372,7 +394,10 @@ test.describe("transferring ownership", () => {
         hasText: "We emailed the request again.",
       })
     ).toBeVisible();
+    // Cancelling also reloads the members; let it land before the test ends.
+    const reloaded = page.waitForResponse("**/list-members**");
     await notice.getByRole("button", { name: "Cancel transfer" }).click();
+    await reloaded;
     await expect(notice).toBeHidden();
     await expect(row).not.toContainText("Owner transfer pending");
   });
@@ -408,7 +433,7 @@ test.describe("transferring ownership", () => {
     );
     await page.goto(`/ownership-transfer/${TOKEN}`);
     await expect(
-      page.getByRole("heading", { name: "This request is no longer open" })
+      page.getByRole("heading", { name: "This link no longer works" })
     ).toBeVisible();
     await shoot(page, "375-8-closed");
 
@@ -438,6 +463,7 @@ test.describe("transferring ownership", () => {
     await withLink(page, { status: 200, json: LINK }, codesRequired);
     await page.reload();
     await page.getByRole("button", { name: "Decline" }).click();
+    await page.getByRole("button", { name: "Decline request" }).click();
     await expect(
       page.getByRole("heading", { name: "You declined" })
     ).toBeVisible();
