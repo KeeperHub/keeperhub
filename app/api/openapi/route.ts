@@ -1072,6 +1072,348 @@ function workflowPaths(): Record<string, Record<string, unknown>> {
   };
 }
 
+const TIMESTAMP = { type: "string", format: "date-time" } as const;
+
+const PROJECT_SCHEMA = {
+  type: "object",
+  description: "A project as stored.",
+  required: [
+    "id",
+    "name",
+    "description",
+    "color",
+    "organizationId",
+    "userId",
+    "createdAt",
+    "updatedAt",
+  ],
+  properties: {
+    id: { type: "string" },
+    name: { type: "string" },
+    description: { type: ["string", "null"] },
+    color: { type: ["string", "null"], examples: ["#4A90D9"] },
+    organizationId: { type: "string" },
+    userId: { type: "string", description: "The user who created it." },
+    createdAt: TIMESTAMP,
+    updatedAt: TIMESTAMP,
+  },
+} as const;
+
+const TAG_SCHEMA = {
+  type: "object",
+  description: "An organization tag as stored.",
+  required: [
+    "id",
+    "name",
+    "color",
+    "organizationId",
+    "userId",
+    "createdAt",
+    "updatedAt",
+  ],
+  properties: {
+    id: { type: "string" },
+    name: { type: "string" },
+    color: { type: "string", examples: ["#4A90D9"] },
+    organizationId: { type: "string" },
+    userId: { type: "string", description: "The user who created it." },
+    createdAt: TIMESTAMP,
+    updatedAt: TIMESTAMP,
+  },
+} as const;
+
+const WORKFLOW_COUNT = {
+  type: "integer",
+  minimum: 0,
+  description: "Workflows assigned to it, not counting deleted ones.",
+} as const;
+
+function withCountsAndCreator(ref: string): Record<string, unknown> {
+  return {
+    allOf: [
+      { $ref: ref },
+      {
+        type: "object",
+        required: [
+          "workflowCount",
+          "createdByName",
+          "createdByEmail",
+          "createdByRole",
+        ],
+        properties: {
+          workflowCount: WORKFLOW_COUNT,
+          createdByName: { type: ["string", "null"] },
+          createdByEmail: { type: ["string", "null"] },
+          createdByRole: {
+            type: ["string", "null"],
+            description: "The creator's role in the organization.",
+          },
+        },
+      },
+    ],
+  };
+}
+
+const INSUFFICIENT_SCOPE_SCHEMA = {
+  type: "object",
+  required: [
+    "error",
+    "message",
+    "retryable",
+    "required_scope",
+    "granted_scope",
+  ],
+  properties: {
+    error: { type: "string", const: "insufficient_scope" },
+    message: { type: "string" },
+    retryable: { type: "boolean", const: false },
+    required_scope: { type: "string" },
+    granted_scope: { type: "string" },
+  },
+} as const;
+
+const READ_SECURITY = [{ bearerAuth: [] }, { sessionCookie: [] }] as const;
+const WRITE_SECURITY = [
+  { bearerAuth: ["mcp:write"] },
+  { sessionCookie: [] },
+] as const;
+
+const SIGN_IN_CHECK =
+  "the session must first finish two-factor enrollment or sign-in verification (with a `code`).";
+const SIGN_IN_CHECK_403 =
+  "A session must first finish two-factor enrollment or sign-in verification. The body is `{ error, code }`, not the error envelope.";
+
+const READ_AUTH_NOTE =
+  "Authenticate with an organization API key, an OAuth access token or a session. Any scope may read.";
+const WRITE_AUTH_NOTE =
+  "Authenticate with an organization API key, an OAuth access token or a session. A key or token needs the `mcp:write` scope (or `mcp:admin`); a key with no scope and a non-viewer session may write.";
+
+type OrgResourceSpec = {
+  /** Singular noun, as in the routes' messages: "project", "tag". */
+  noun: string;
+  /** Collection path, without the id segment. */
+  path: string;
+  idParameter: string;
+  schemaName: string;
+  createBody: Record<string, unknown>;
+  updateBody: Record<string, unknown>;
+  updateInvalid: string;
+  deleteEffect: string;
+};
+
+/** List, create, read, update and delete for projects and organization tags. */
+function orgResourcePaths(
+  spec: OrgResourceSpec
+): Record<string, Record<string, unknown>> {
+  const { noun, idParameter } = spec;
+  const ref = `#/components/schemas/${spec.schemaName}`;
+  const capitalised = noun.charAt(0).toUpperCase() + noun.slice(1);
+  const id = {
+    name: idParameter,
+    in: "path",
+    required: true,
+    schema: { type: "string" },
+  };
+  const legacy = (description: string): Record<string, unknown> =>
+    jsonResponse(
+      `${description} The body is \`{ error }\`.`,
+      LEGACY_ERROR_SCHEMA
+    );
+  const orgNotFound =
+    "`X-Organization-Id` names an organization the session is not a member of (`Organization not found`)";
+  const notFound = `The ${noun} does not exist or belongs to another organization (\`${capitalised} not found\`), or ${orgNotFound}.`;
+  const legacyAuthErrors = {
+    401: legacy("No valid credential (`Unauthorized`)."),
+    404: legacy(`${orgNotFound}.`),
+    500: legacy("An unexpected server fault."),
+  };
+  const writeErrors = {
+    ...COMMON_ERROR_RESPONSES,
+    ...legacyAuthErrors,
+    403: jsonResponse(
+      `The key or token lacks the \`mcp:write\` scope (\`insufficient_scope\`). Otherwise \`{ error }\`: the caller is a viewer, a session request came from an untrusted origin, or ${SIGN_IN_CHECK}`,
+      { oneOf: [INSUFFICIENT_SCOPE_SCHEMA, LEGACY_ERROR_SCHEMA] }
+    ),
+  };
+
+  return {
+    [spec.path]: {
+      get: {
+        operationId: `list-${noun}s`,
+        summary: `List the organization's ${noun}s`,
+        description: `Ordered by name, each with its workflow count and creator. ${READ_AUTH_NOTE}`,
+        security: READ_SECURITY,
+        parameters: [VERSION_PARAMETER],
+        responses: {
+          200: jsonResponse(`The ${noun}s, as a bare array.`, {
+            type: "array",
+            items: withCountsAndCreator(ref),
+          }),
+          ...COMMON_ERROR_RESPONSES,
+          ...legacyAuthErrors,
+          400: legacy("The caller has no active organization."),
+          403: jsonResponse(SIGN_IN_CHECK_403, LEGACY_ERROR_SCHEMA),
+        },
+      },
+      post: {
+        operationId: `create-${noun}`,
+        summary: `Create a ${noun}`,
+        description: WRITE_AUTH_NOTE,
+        security: WRITE_SECURITY,
+        parameters: [VERSION_PARAMETER],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: spec.createBody } },
+        },
+        responses: {
+          201: jsonResponse(`The created ${noun}.`, {
+            allOf: [
+              { $ref: ref },
+              {
+                type: "object",
+                required: ["workflowCount"],
+                properties: { workflowCount: { type: "integer", const: 0 } },
+              },
+            ],
+          }),
+          ...writeErrors,
+          400: legacy(
+            "`name` is missing or blank (`Name is required`), the caller has no active organization, or the API key has no creating user."
+          ),
+        },
+      },
+    },
+    [`${spec.path}/{${idParameter}}`]: {
+      get: {
+        operationId: `get-${noun}`,
+        summary: `Read a ${noun}`,
+        description: `With its workflow count and creator. ${READ_AUTH_NOTE} Every error uses the error envelope.`,
+        security: READ_SECURITY,
+        parameters: [VERSION_PARAMETER, id],
+        responses: {
+          200: jsonResponse(`The ${noun}.`, withCountsAndCreator(ref)),
+          ...COMMON_ERROR_RESPONSES,
+          400: errorResponse(
+            "The caller has no active organization. `error` is `invalid_input`."
+          ),
+          403: jsonResponse(SIGN_IN_CHECK_403, LEGACY_ERROR_SCHEMA),
+          404: errorResponse(`${notFound} \`error\` is \`not_found\`.`),
+        },
+      },
+      patch: {
+        operationId: `update-${noun}`,
+        summary: `Update a ${noun}`,
+        description: `Only the fields sent change. ${WRITE_AUTH_NOTE}`,
+        security: WRITE_SECURITY,
+        parameters: [VERSION_PARAMETER, id],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: spec.updateBody } },
+        },
+        responses: {
+          200: jsonResponse(
+            `The updated ${noun}, without its workflow count or creator.`,
+            { $ref: ref }
+          ),
+          ...writeErrors,
+          400: legacy(
+            `${spec.updateInvalid}, or the caller has no active organization.`
+          ),
+          404: legacy(notFound),
+        },
+      },
+      delete: {
+        operationId: `delete-${noun}`,
+        summary: `Delete a ${noun}`,
+        description: `${spec.deleteEffect} ${WRITE_AUTH_NOTE}`,
+        security: WRITE_SECURITY,
+        parameters: [VERSION_PARAMETER, id],
+        responses: {
+          200: jsonResponse(`The ${noun} was deleted.`, {
+            type: "object",
+            required: ["success"],
+            properties: { success: { type: "boolean", const: true } },
+          }),
+          ...writeErrors,
+          400: legacy("The caller has no active organization."),
+          404: legacy(notFound),
+        },
+      },
+    },
+  };
+}
+
+const COLOR_INPUT = {
+  type: "string",
+  description:
+    "A color such as `#7B61FF`. Omitted or empty, one is picked from the default palette.",
+} as const;
+
+function projectAndTagPaths(): Record<string, Record<string, unknown>> {
+  return {
+    ...orgResourcePaths({
+      noun: "project",
+      path: "/api/projects",
+      idParameter: "projectId",
+      schemaName: "Project",
+      createBody: {
+        type: "object",
+        required: ["name"],
+        properties: {
+          name: { type: "string", description: "Trimmed; must not be blank." },
+          description: {
+            type: "string",
+            description: "Trimmed; blank is stored as null.",
+          },
+          color: COLOR_INPUT,
+        },
+      },
+      updateBody: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Trimmed; must not be blank." },
+          description: {
+            type: ["string", "null"],
+            description: "Trimmed; blank or null clears it.",
+          },
+          color: {
+            type: ["string", "null"],
+            description: "Empty or null clears it.",
+          },
+        },
+      },
+      updateInvalid: "`name` is blank (`Name cannot be empty`)",
+      deleteEffect:
+        "Its workflows are kept and lose their project. Returns 200, not 204.",
+    }),
+    ...orgResourcePaths({
+      noun: "tag",
+      path: "/api/tags",
+      idParameter: "tagId",
+      schemaName: "Tag",
+      createBody: {
+        type: "object",
+        required: ["name"],
+        properties: {
+          name: { type: "string", description: "Trimmed; must not be blank." },
+          color: COLOR_INPUT,
+        },
+      },
+      updateBody: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Trimmed; must not be blank." },
+          color: { type: "string", description: "Must not be empty." },
+        },
+      },
+      updateInvalid:
+        "`name` is blank (`Name cannot be empty`), `color` is empty or null (`Color cannot be empty`)",
+      deleteEffect:
+        "Its workflows are kept and lose the tag. Returns 200, not 204.",
+    }),
+  };
+}
+
 export async function GET(request: Request): Promise<Response> {
   const baseUrl = deriveBaseUrl(request);
 
@@ -1198,6 +1540,8 @@ export async function GET(request: Request): Promise<Response> {
         Workflow: WORKFLOW_SCHEMA,
         WorkflowMeta: WORKFLOW_META_SCHEMA,
         DefinitionIssue: DEFINITION_ISSUE_SCHEMA,
+        Project: PROJECT_SCHEMA,
+        Tag: TAG_SCHEMA,
       },
       headers: { ...RATE_LIMIT_HEADERS, "Retry-After": RETRY_AFTER_HEADER },
       parameters: { KeeperHubVersion: VERSION_PARAMETER },
@@ -1247,11 +1591,23 @@ export async function GET(request: Request): Promise<Response> {
           type: "http",
           scheme: "bearer",
           description:
-            "An organization API key (prefix `kh_`) or an OAuth access token, sent as `Authorization: Bearer <token>`. Create an organization key from the API Keys screen; verify it with GET /api/keys.",
+            "An organization API key (prefix `kh_`) or an OAuth access token, sent as `Authorization: Bearer <token>`. Create an organization key from the API Keys screen; verify it with GET /api/keys. An operation that lists `mcp:write` here needs a key or token with that scope or `mcp:admin`; a key created without a scope has full access.",
+        },
+        sessionCookie: {
+          type: "apiKey",
+          in: "cookie",
+          name: "better-auth.session_token",
+          description:
+            "The session of a user signed in to the app (`__Secure-better-auth.session_token` over HTTPS). A session carries no scope; a viewer's session can only read. State-changing requests must come from a trusted origin. `X-Organization-Id` picks one of the user's organizations.",
         },
       },
     },
-    paths: { ...discoveryPaths(), ...workflowPaths(), ...paths },
+    paths: {
+      ...discoveryPaths(),
+      ...workflowPaths(),
+      ...projectAndTagPaths(),
+      ...paths,
+    },
   };
 
   return Response.json(doc, {

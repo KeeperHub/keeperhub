@@ -822,6 +822,166 @@ describe("GET /api/openapi agent contracts", () => {
       expect(get.security as unknown).toContainEqual({});
     });
 
+    it("documents the project and tag routes with their methods", async () => {
+      const doc = await fetchDoc();
+      for (const [collection, item] of [
+        ["/api/projects", "/api/projects/{projectId}"],
+        ["/api/tags", "/api/tags/{tagId}"],
+      ]) {
+        expect(Object.keys(doc.paths[collection]).sort()).toEqual([
+          "get",
+          "post",
+        ]);
+        expect(Object.keys(doc.paths[item]).sort()).toEqual([
+          "delete",
+          "get",
+          "patch",
+        ]);
+      }
+    });
+
+    it("pins the project and tag schemas to their table columns", async () => {
+      const { getTableColumns } = await import("drizzle-orm");
+      const schema =
+        await vi.importActual<typeof import("@/lib/db/schema")>(
+          "@/lib/db/schema"
+        );
+      const doc = await fetchDoc();
+      for (const [name, table] of [
+        ["Project", schema.projects],
+        ["Tag", schema.tags],
+      ] as const) {
+        const columns = Object.keys(getTableColumns(table)).sort();
+        const component = doc.components.schemas[name];
+        expect(Object.keys(component.properties).sort()).toEqual(columns);
+        expect([...(component.required as unknown as string[])].sort()).toEqual(
+          columns
+        );
+      }
+      expect(doc.components.schemas.Project.properties.color.type).toEqual([
+        "string",
+        "null",
+      ]);
+      expect(doc.components.schemas.Tag.properties.color.type).toBe("string");
+    });
+
+    it("documents the project and tag success bodies", async () => {
+      const doc = await fetchDoc();
+      for (const [collection, item, name] of [
+        ["/api/projects", "/api/projects/{projectId}", "Project"],
+        ["/api/tags", "/api/tags/{tagId}", "Tag"],
+      ]) {
+        const ref = `#/components/schemas/${name}`;
+        const schemaOf = (response: OpenApiNode): OpenApiNode =>
+          response.content["application/json"].schema;
+        const detail = schemaOf(doc.paths[item].get.responses[200]);
+        expect(detail.allOf[0].$ref).toBe(ref);
+        expect(detail.allOf[1].required).toEqual([
+          "workflowCount",
+          "createdByName",
+          "createdByEmail",
+          "createdByRole",
+        ]);
+        const list = schemaOf(doc.paths[collection].get.responses[200]);
+        expect(list.type).toBe("array");
+        expect(list.items).toEqual(detail);
+        const created = schemaOf(doc.paths[collection].post.responses[201]);
+        expect(created.allOf[0].$ref).toBe(ref);
+        expect(created.allOf[1].properties.workflowCount.const).toBe(0);
+        expect(doc.paths[collection].post.responses[200]).toBeUndefined();
+        expect(
+          doc.paths[collection].post.requestBody.content["application/json"]
+            .schema.required
+        ).toEqual(["name"]);
+        expect(schemaOf(doc.paths[item].patch.responses[200]).$ref).toBe(ref);
+        expect(
+          schemaOf(doc.paths[item].delete.responses[200]).properties.success
+            .const
+        ).toBe(true);
+        expect(doc.paths[item].delete.responses[204]).toBeUndefined();
+      }
+    });
+
+    it("documents the project and tag read 404 in the error envelope", async () => {
+      const doc = await fetchDoc();
+      for (const item of ["/api/projects/{projectId}", "/api/tags/{tagId}"]) {
+        const responses = doc.paths[item].get.responses;
+        expect(responses[404].content["application/json"].schema.$ref).toBe(
+          "#/components/schemas/Error"
+        );
+        expect(responses[404].headers["x-request-id"]).toBeDefined();
+        expect(responses[404].description).toContain("`not_found`");
+        expect(responses[400].content["application/json"].schema.$ref).toBe(
+          "#/components/schemas/Error"
+        );
+        expect(responses[401].$ref).toBe("#/components/responses/Unauthorized");
+        expect(responses[500].$ref).toBe(
+          "#/components/responses/InternalError"
+        );
+      }
+      expect(
+        doc.paths["/api/tags/{tagId}"].get.responses[404].description
+      ).toContain("Tag not found");
+    });
+
+    it("documents the other project and tag errors as `{ error }`", async () => {
+      const doc = await fetchDoc();
+      const operations = [
+        doc.paths["/api/projects"].get,
+        doc.paths["/api/projects"].post,
+        doc.paths["/api/projects/{projectId}"].patch,
+        doc.paths["/api/projects/{projectId}"].delete,
+        doc.paths["/api/tags"].get,
+        doc.paths["/api/tags"].post,
+        doc.paths["/api/tags/{tagId}"].patch,
+        doc.paths["/api/tags/{tagId}"].delete,
+      ];
+      for (const operation of operations) {
+        for (const status of [400, 401, 404, 500]) {
+          expect(
+            operation.responses[status].content["application/json"].schema
+              .required,
+            `${operation.operationId} ${status}`
+          ).toEqual(["error"]);
+        }
+      }
+      expect(
+        doc.paths["/api/projects/{projectId}"].patch.responses[404].description
+      ).toContain("Project not found");
+      expect(
+        doc.paths["/api/tags/{tagId}"].patch.responses[400].description
+      ).toContain("Color cannot be empty");
+    });
+
+    it("documents the auth and scope of the project and tag routes", async () => {
+      const doc = await fetchDoc();
+      expect(doc.components.securitySchemes.sessionCookie).toMatchObject({
+        type: "apiKey",
+        in: "cookie",
+      });
+      const read = [{ bearerAuth: [] }, { sessionCookie: [] }];
+      const write = [{ bearerAuth: ["mcp:write"] }, { sessionCookie: [] }];
+      for (const [collection, item] of [
+        ["/api/projects", "/api/projects/{projectId}"],
+        ["/api/tags", "/api/tags/{tagId}"],
+      ]) {
+        expect(doc.paths[collection].get.security).toEqual(read);
+        expect(doc.paths[item].get.security).toEqual(read);
+        for (const operation of [
+          doc.paths[collection].post,
+          doc.paths[item].patch,
+          doc.paths[item].delete,
+        ]) {
+          expect(operation.security).toEqual(write);
+          const denied =
+            operation.responses[403].content["application/json"].schema.oneOf;
+          expect(denied[0].properties.error.const).toBe("insufficient_scope");
+          expect(denied[0].required).toContain("required_scope");
+          expect(denied[1].required).toEqual(["error"]);
+        }
+      }
+    });
+
     it("documents the save error bodies in their real shape", async () => {
       const doc = await fetchDoc();
       const responses = doc.paths["/api/workflows/import"].post.responses;

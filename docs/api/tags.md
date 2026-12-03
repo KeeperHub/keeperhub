@@ -87,7 +87,7 @@ POST /api/tags
 }
 ```
 
-Both fields are required.
+The `name` field is required. The `color` field is optional. If omitted, a color is automatically assigned from a default palette.
 
 ### Update Organization Tag
 
