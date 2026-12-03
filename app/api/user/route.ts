@@ -71,6 +71,7 @@ export async function GET(request: Request): Promise<NextResponse> {
       ...userData,
       providerId: userAccount?.providerId ?? null,
       walletAddress,
+      organizationId: organizationId ?? null,
     });
   } catch (error) {
     logSystemError(ErrorCategory.DATABASE, "Failed to get user", error, {
