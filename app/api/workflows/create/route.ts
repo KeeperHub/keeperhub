@@ -36,8 +36,8 @@ import {
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
 import {
   formatActionConfigValidationResponse,
-  validateWorkflowActionConfigs,
 } from "@/lib/workflow/validation/action-config";
+import { validateWorkflowNodesForSave } from "@/lib/workflow/validation/save";
 function createDefaultNodes() {
   const triggerId = nanoid();
   const actionId = nanoid();
@@ -246,7 +246,9 @@ export async function POST(request: Request) {
     }
 
     // On create every Web3 Connection is new.
-    const actionConfigValidation = validateWorkflowActionConfigs(nodes, {
+    const actionConfigValidation = await validateWorkflowNodesForSave(nodes, {
+      organizationId,
+      edges,
       web3Connections: {
         incomingNodes: sentNodes,
         editorSession: authContext.authMethod === "session",

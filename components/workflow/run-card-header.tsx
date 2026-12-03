@@ -19,6 +19,8 @@ const SPOKEN_STATUS: Record<string, string> = {
   running: "running",
   cancelled: "cancelled",
   skipped: "skipped",
+  not_landed: "not landed",
+  unconfirmed: "unconfirmed",
 };
 
 function spokenRunStatus(status: string): string {

@@ -149,6 +149,11 @@
       // these files.
       "includes": ["public/**"],
       "linter": { "rules": { "a11y": { "noSvgWithoutTitle": "off" } } }
+    },
+    {
+      // A recorded fixture kept one block per line, so a re-recording diffs line by line.
+      "includes": ["tests/fixtures/builder-coverage-mainnet.json"],
+      "formatter": { "lineWidth": 120 }
     }
   ]
 }
