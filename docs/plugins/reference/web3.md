@@ -299,7 +299,7 @@ Read the raw account info (owner, lamports, data) for a Solana address. Read-onl
 | Output | Description |
 | --- | --- |
 | `success` | Whether the read succeeded. Also true when failOnError is off and a failed read was softened; `exists` is null and `error` is set. |
-| `exists` | Whether the account exists on-chain. Null on a soft-failed (failOnError=false) read, where the answer is unknown -- test for null before treating it as absent. |
+| `exists` | Whether the account exists on-chain. Null on a soft-failed (failOnError=false) read, where the answer is unknown: test for null before treating it as absent. |
 | `owner` | The base58 address of the program that owns the account |
 | `lamports` | Number of lamports assigned to the account |
 | `executable` | Whether the account's data contains a loaded program |

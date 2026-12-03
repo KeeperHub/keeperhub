@@ -18,6 +18,8 @@ export const GENERATED_MARKER =
 const CODE_SPAN_SPLIT = /(`[^`]*`)/;
 const MARKDOWN_SPECIALS = /[\\{}<>|*_[\]]/g;
 const LINE_BREAKS = /\s*\n\s*/g;
+const EM_DASH = /\s*\u2014\s*/g;
+const SPACED_DOUBLE_HYPHEN = /\s+--\s+/g;
 const TEMPLATE_TOKEN = /\{\{[^{}`]*\}\}/g;
 const PIPE = /\|/g;
 const BACKTICK = /`/g;
@@ -33,7 +35,11 @@ export function escapeText(text: string): string {
       if (part.length > 1 && part.startsWith("`") && part.endsWith("`")) {
         return part.replace(PIPE, "\\|");
       }
-      return part.replace(MARKDOWN_SPECIALS, "\\$&").replace(BACKTICK, "\\`");
+      return part
+        .replace(EM_DASH, ", ")
+        .replace(SPACED_DOUBLE_HYPHEN, ": ")
+        .replace(MARKDOWN_SPECIALS, "\\$&")
+        .replace(BACKTICK, "\\`");
     })
     .join("")
     .trim();

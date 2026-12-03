@@ -34,6 +34,17 @@ describe("escapeText", () => {
     expect(escapeText("`a|b` and x_y")).toBe("`a\\|b` and x\\_y");
   });
 
+  it("replaces em dashes and spaced double hyphens", () => {
+    expect(escapeText("true \u2014 on a topic")).toBe("true, on a topic");
+    expect(escapeText("unknown -- test for null")).toBe(
+      "unknown: test for null"
+    );
+  });
+
+  it("leaves dashes inside code spans alone", () => {
+    expect(escapeText("`a -- b`")).toBe("`a -- b`");
+  });
+
   it("flattens line breaks so a cell stays on one row", () => {
     expect(escapeText("one\n  two")).toBe("one two");
   });
