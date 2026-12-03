@@ -21,7 +21,7 @@ type HashPair = { current: string; legacy: string; createdAt: Date };
 const HASH_CACHE_LIMIT = 1000;
 // Keyed by workflow id and version, which are unique per history row.
 const hashCache = new Map<string, HashPair>();
-// Bounds the versions read when a page of runs spans many saves.
+// Deliberate bound: if a page of runs spans more saves, older runs fall back to older candidates or no version.
 const WINDOW_LIMIT = 500;
 
 function cacheHashes(key: string, pair: HashPair): void {
