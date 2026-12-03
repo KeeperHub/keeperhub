@@ -14,18 +14,22 @@ import { findPythConfig } from "@/lib/pyth/trigger-config";
 import { extractScheduleConfig } from "@/lib/schedule-service";
 import type { DefinitionIssue } from "@/lib/workflow/strict-mode";
 import {
-  type ActionConfigValidationOptions,
   formatActionConfigValidationResponse,
-  validateWorkflowActionConfigs,
   type WorkflowNodeForValidation,
 } from "@/lib/workflow/validation/action-config";
+import { validateWorkflowNodesForSave } from "@/lib/workflow/validation/save";
+import { validateSendModeForSave } from "@/lib/workflow/validation/send-mode";
 import { findInvalidTemplateTokens } from "@/lib/workflow/validation/template-syntax";
 
 type ScheduleNodes = Parameters<typeof extractScheduleConfig>[0];
 
+type SaveValidationOptions = NonNullable<
+  Parameters<typeof validateWorkflowNodesForSave>[1]
+>;
+
 type ActionConfigOptionsSource =
-  | ActionConfigValidationOptions
-  | (() => Promise<ActionConfigValidationOptions>);
+  | SaveValidationOptions
+  | (() => Promise<SaveValidationOptions>);
 
 // One definition-level save gate.
 export type DefinitionGate =
@@ -51,6 +55,13 @@ export type DefinitionGate =
       gate: "actionConfigs";
       nodes: WorkflowNodeForValidation[];
       options: ActionConfigOptionsSource;
+    }
+  | {
+      // Edges alone changed: the stored nodes pass as saved, the new edges are checked.
+      gate: "edgesSendMode";
+      savedNodes: WorkflowNodeForValidation[];
+      organizationId: string | undefined;
+      edges: readonly unknown[];
     }
   | {
       gate: "projectTag";
@@ -213,7 +224,23 @@ async function checkActionConfigs(
 ): Promise<GateResponse> {
   const options =
     typeof gate.options === "function" ? await gate.options() : gate.options;
-  const validation = validateWorkflowActionConfigs(gate.nodes, options);
+  const validation = await validateWorkflowNodesForSave(gate.nodes, options);
+  if (validation.valid) {
+    return null;
+  }
+  return NextResponse.json(formatActionConfigValidationResponse(validation), {
+    status: 422,
+  });
+}
+
+async function checkEdgesSendMode(
+  gate: Extract<DefinitionGate, { gate: "edgesSendMode" }>
+): Promise<GateResponse> {
+  const validation = await validateSendModeForSave(gate.savedNodes, {
+    savedNodes: gate.savedNodes,
+    organizationId: gate.organizationId,
+    edges: gate.edges,
+  });
   if (validation.valid) {
     return null;
   }
@@ -291,6 +318,8 @@ function runGate(gate: DefinitionGate): GateResponse | Promise<GateResponse> {
       return checkPlanGate(gate);
     case "actionConfigs":
       return checkActionConfigs(gate);
+    case "edgesSendMode":
+      return checkEdgesSendMode(gate);
     case "projectTag":
       return checkProjectTag(gate);
     default: {
@@ -307,6 +336,7 @@ type Nodes = WorkflowNodeForValidation[];
 type CreateGatesContext = {
   nodes: Nodes;
   sentNodes: readonly unknown[];
+  edges: readonly unknown[];
   organizationId: string;
   enabled: unknown;
   projectId: unknown;
@@ -325,6 +355,8 @@ export function createGates(ctx: CreateGatesContext): DefinitionGate[] {
       gate: "actionConfigs",
       nodes,
       options: {
+        organizationId,
+        edges: ctx.edges,
         web3Connections: {
           incomingNodes: ctx.sentNodes,
           editorSession: ctx.editorSession,
@@ -342,6 +374,7 @@ export function createGates(ctx: CreateGatesContext): DefinitionGate[] {
 
 export function importGates(ctx: {
   nodes: Nodes;
+  edges: readonly unknown[];
   organizationId: string;
 }): DefinitionGate[] {
   const { nodes, organizationId } = ctx;
@@ -349,19 +382,29 @@ export function importGates(ctx: {
     { gate: "integrations", nodes, organizationId },
     { gate: "scheduleInterval", nodes },
     { gate: "planGate", nodes, organizationId },
-    { gate: "actionConfigs", nodes, options: { fromImport: true } },
+    {
+      gate: "actionConfigs",
+      nodes,
+      options: {
+        keepLegacy: true,
+        organizationId,
+        edges: ctx.edges,
+        fromImport: true,
+      },
+    },
   ];
 }
 
 export function draftGates(ctx: {
   nodes: Nodes;
   organizationId: string;
+  actionConfigOptions: ActionConfigOptionsSource;
 }): DefinitionGate[] {
   const { nodes, organizationId } = ctx;
   return [
     { gate: "integrations", nodes, organizationId },
     { gate: "planGate", nodes, organizationId },
-    { gate: "actionConfigs", nodes, options: {} },
+    { gate: "actionConfigs", nodes, options: ctx.actionConfigOptions },
   ];
 }
 
@@ -376,6 +419,21 @@ export function updateNodesGates(ctx: {
   return [
     { gate: "templateSyntax", nodes: ctx.rawNodes },
     { gate: "scheduleInterval", nodes: ctx.sanitizedNodes },
+  ];
+}
+
+export function updateEdgesGates(ctx: {
+  savedNodes: Nodes;
+  organizationId: string | null;
+  edges: readonly unknown[];
+}): DefinitionGate[] {
+  return [
+    {
+      gate: "edgesSendMode",
+      savedNodes: ctx.savedNodes,
+      organizationId: ctx.organizationId ?? undefined,
+      edges: ctx.edges,
+    },
   ];
 }
 

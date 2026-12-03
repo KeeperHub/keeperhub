@@ -3,6 +3,7 @@ import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { recordWorkflowSaved } from "@/lib/workflow/apply-definition";
 import {
+  updateEdgesGates,
   updateNodesGates,
   updateProjectTagGates,
   updatePythGates,
@@ -562,6 +563,10 @@ export async function PATCH(
             const unkeptMarks = unkeptSenderMarkIds(incomingNodes, savedNodes);
             return {
               savedNodes,
+              organizationId: existingWorkflow.organizationId ?? undefined,
+              edges: Array.isArray(updateData.edges)
+                ? updateData.edges
+                : (existingWorkflow.edges ?? []),
               senderMarksInHistory:
                 unkeptMarks.length > 0
                   ? await stepIdsMarkedInHistory(workflowId, unkeptMarks)
@@ -577,6 +582,19 @@ export async function PATCH(
       );
       if (definitionFailure) {
         return definitionFailure;
+      }
+    } else if (Array.isArray(updateData.edges)) {
+      // Edges alone can wire a saved bundle step into a nested For Each.
+      const edgesFailure = await validateWorkflowDefinition(
+        updateEdgesGates({
+          savedNodes: sanitizeWorkflowData(existingWorkflow.nodes ?? [], [])
+            .nodes,
+          organizationId: existingWorkflow.organizationId,
+          edges: updateData.edges,
+        })
+      );
+      if (edgesFailure) {
+        return edgesFailure;
       }
     }
 

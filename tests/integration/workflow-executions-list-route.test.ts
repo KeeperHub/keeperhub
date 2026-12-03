@@ -68,6 +68,8 @@ import { stepCountExtra } from "@/lib/workflow/execution-step-count";
 import { decodeExecutionsCursor } from "@/lib/workflow/executions-cursor";
 
 const WORKFLOW_ID = "wf_1";
+// The gas ledger's sum for one run of the page; the others have none.
+const GAS_ROWS = [{ executionId: "exec_59", gasCostWei: "4200" }];
 const HISTORY_ROWS = [
   { version: 3, contentHash: "hash-a", createdAt: new Date("2026-01-01") },
 ];
@@ -152,11 +154,18 @@ let countedSource: { alias: string } | null = null;
 let countRows: Array<{ total: number }> = [{ total: 46 }];
 
 /**
- * Stand in for the three select shapes the route issues: the bounded
+ * Stand in for the four select shapes the route issues: the bounded
  * subquery of run ids (select id ... limit n ... as alias), the count over
- * that subquery, and the history lookup for ran versions.
+ * that subquery, the page's sponsored gas, and the history lookup for ran versions.
  */
 function selectChain(fields: Record<string, unknown>) {
+  if ("gasCostWei" in fields) {
+    return {
+      from: () => ({
+        where: () => ({ groupBy: () => Promise.resolve(GAS_ROWS) }),
+      }),
+    };
+  }
   if ("total" in fields) {
     return {
       from: (source: { alias: string }) => {
@@ -275,6 +284,12 @@ describe("GET /api/workflows/[workflowId]/executions", () => {
         stepCount: 2,
         ranVersion: 3,
       });
+      // Every run carries its ledger gas; null when it has none.
+      expect(body.executions.map((run) => run.gasCostWei)).toEqual([
+        "4200",
+        null,
+        null,
+      ]);
     });
 
     it("counts each run's steps in the list query, a closed run's too", async () => {
@@ -317,8 +332,9 @@ describe("GET /api/workflows/[workflowId]/executions", () => {
         { extras: { refusals: { sql: SQL } } },
       ];
       const { sql } = new PgDialect().sqlToQuery(args.extras.refusals.sql);
-      expect(sql).toBe(
-        'CASE WHEN "workflow_executions"."status" = \'skipped\' THEN ("workflow_executions"."output"->>\'refusals\')::int END'
+      // Skipped rows only; a refusals that is not a small whole number reads as NULL.
+      expect(sql.replace(/\s+/g, " ")).toBe(
+        'CASE WHEN "workflow_executions"."status" = \'skipped\' THEN CASE WHEN jsonb_typeof("workflow_executions"."output"->\'refusals\') = \'number\' AND "workflow_executions"."output"->>\'refusals\' ~ \'^[0-9]{1,9}$\' THEN ("workflow_executions"."output"->>\'refusals\')::int END END'
       );
     });
 

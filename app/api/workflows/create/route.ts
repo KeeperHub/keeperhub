@@ -146,6 +146,7 @@ export async function POST(request: Request) {
       gates: createGates({
         nodes,
         sentNodes,
+        edges,
         organizationId,
         enabled: body.enabled,
         projectId: body.projectId,
