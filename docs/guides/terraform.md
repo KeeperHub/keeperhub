@@ -55,8 +55,9 @@ several organizations, add one provider block per organization with an `alias` a
 ## A Minimal Example
 
 Build the workflow in the editor, then click the download icon in the editor toolbar,
-**Export workflow as JSON**, and save the file next to your Terraform configuration. See
-[Import/Export](/workflows/import-export) for what the file holds.
+**Export workflow as JSON**. Tick **Keep connection ids** so the steps keep the wallet and
+messaging connections they use, export, and save the file next to your Terraform configuration.
+See [Import/Export](/workflows/import-export) for what the file holds.
 
 ```hcl
 terraform {
@@ -81,9 +82,10 @@ resource "keeperhub_workflow" "rebalance" {
 the organization. The provider reads only the `nodes` and `edges` of the file; the name and other
 settings come from the configuration.
 
-The export leaves out the IDs of the connections a step uses, so the file can be shared. If a step
-uses a wallet or a messaging connection, add its ID back as `integrationId` in that step's
-`config`. Credentials always stay in KeeperHub.
+With **Keep connection ids** ticked, each step keeps the ID of the connection it uses, as
+`integrationId` in its `config`, so the workflow runs as it does in the editor. A plain export
+leaves the IDs out so the file can be shared; add them back by hand if you start from one.
+Credentials always stay in KeeperHub.
 
 Run `terraform plan` to review the change, then `terraform apply` to create the workflow. A new
 workflow starts disabled: turn it on in the app, or set `enabled = true`.
