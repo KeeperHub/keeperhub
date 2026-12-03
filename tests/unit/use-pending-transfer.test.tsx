@@ -389,7 +389,7 @@ describe("PendingTransferNotice", () => {
     show(false);
 
     expect(container.querySelector('[role="status"]')?.textContent).toContain(
-      "Waiting for Sam Lee to accept ownership. Nothing changes until they do. The request expires on 10 Dec 2026; resending keeps that date."
+      "Waiting for Sam Lee to accept ownership. Nothing changes until they do. The request expires on 10 Dec 2026. Resending keeps that date."
     );
   });
 

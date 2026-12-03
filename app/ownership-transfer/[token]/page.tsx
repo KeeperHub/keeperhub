@@ -312,8 +312,7 @@ export default function OwnershipTransferPage(): React.ReactElement {
       <Lead>
         {fromName}
         {fromEmail && fromEmail !== fromName ? ` (${fromEmail})` : ""} asked you
-        to take over {organizationName}. When you accept, {fromName} becomes an
-        Admin.
+        to take over {organizationName}. When you accept, they become an Admin.
       </Lead>
       {user?.email && !isWallet && (
         <p className="text-muted-foreground text-xs">
@@ -351,10 +350,10 @@ export default function OwnershipTransferPage(): React.ReactElement {
               delete the organization.
             </li>
             <li>
-              As an Admin, {fromName} can still run workflows and use API keys
-              that send from the wallet, and can change its spending limits.
-              Change their role under Settings &gt; Organization &gt; Users if
-              that should stop.
+              As an Admin, they can still run workflows and use API keys that
+              send from the wallet, and can change its spending limits. Change
+              their role under Settings &gt; Organization &gt; Users if that
+              should stop.
             </li>
             <li>
               Failure alerts come to you unless people are picked under Settings

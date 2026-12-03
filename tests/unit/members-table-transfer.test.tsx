@@ -323,10 +323,14 @@ describe("MembersTable ownership transfer", () => {
       "We email Sam Lee at m_admin@example.com to accept. Nothing changes until they do."
     );
     expect(text).toContain(
-      "Sam Lee has 7 days to accept. Until then you can resend the email or cancel the request."
+      "They have 7 days to accept. Until then you can resend the email or cancel the request."
     );
-    expect(text).toContain("When Sam Lee accepts, you become an Admin.");
-    expect(text).toContain("Only Sam Lee can make you the Owner again.");
+    expect(text).toContain("When they accept, you become an Admin.");
+    // A long address wraps at its "@" before it breaks mid-word.
+    expect(
+      dialog()?.querySelector('[data-email-part="domain"]')?.textContent
+    ).toBe("@example.com");
+    expect(text).toContain("Only they can make you the Owner again.");
     expect(text).not.toContain("replaces");
   });
 

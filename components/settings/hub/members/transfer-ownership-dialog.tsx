@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { StepUpPhases, useStepUpFlow } from "@/components/auth/step-up-flow";
+import { EmailText } from "@/components/failure-alerts/email-text";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -41,22 +42,6 @@ const FINAL_CODES = new Set([
 ]);
 
 // Typed and stored names compared the way people see them.
-// A long email breaks after "@" or "." before it breaks mid-word.
-function BreakableEmail({ address }: { address: string }): React.ReactElement {
-  let offset = 0;
-  const parts = address.split(/(?<=[@.])/).map((part) => {
-    const key = offset;
-    offset += part.length;
-    return (
-      <Fragment key={key}>
-        {part}
-        <wbr />
-      </Fragment>
-    );
-  });
-  return <>{parts}</>;
-}
-
 const sameName = (a: string, b: string): boolean =>
   a.trim().normalize("NFC") === b.trim().normalize("NFC");
 
@@ -166,7 +151,7 @@ export function TransferOwnershipDialog({
             {address && (
               <>
                 {" "}
-                at <BreakableEmail address={address} />
+                at <EmailText email={address} />
               </>
             )}{" "}
             to accept. Nothing changes until they do.
@@ -203,27 +188,26 @@ export function TransferOwnershipDialog({
             )}
             <ul className="flex list-disc flex-col gap-1.5 pl-5 text-sm">
               <li>
-                When {who} accepts, you become an{" "}
+                When they accept, you become an{" "}
                 <strong className="font-semibold">Admin</strong>. You can still
                 manage workflows, members and the settings Admins manage. API
                 keys you created then act as an Admin, so owner-only calls such
-                as held payments fail with them. Only {who} can make you the
+                as held payments fail with them. Only they can make you the
                 Owner again.
               </li>
               <li>
-                {who} becomes the{" "}
-                <strong className="font-semibold">Owner</strong>: withdrawing
-                funds, exporting the wallet key, held payments, billing and
-                plans, exporting the audit trail, and deleting the organization
-                move to them.
+                They become the <strong className="font-semibold">Owner</strong>
+                : withdrawing funds, exporting the wallet key, held payments,
+                billing and plans, exporting the audit trail, and deleting the
+                organization move to them.
               </li>
               <li>
                 Billing receipts keep going to the billing email already on
-                file. Failure alerts go to {who} unless people are picked under
+                file. Failure alerts go to them unless people are picked under
                 Settings &gt; Organization &gt; Alerts &gt; Who gets alerts.
               </li>
               <li>
-                {who} has 7 days to accept. Until then you can resend the email
+                They have 7 days to accept. Until then you can resend the email
                 or cancel the request.
               </li>
             </ul>

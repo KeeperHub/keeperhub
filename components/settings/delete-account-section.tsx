@@ -70,9 +70,11 @@ export function DeactivateAccountSection(): React.ReactElement {
   const startCodes = async (): Promise<void> => {
     setLoading(true);
     let refused: Refusal | undefined;
-    let failed: string | undefined = "We could not reach KeeperHub. Try again.";
+    let failed: string | undefined;
     try {
       await dual.prefetchEmail(async () => {
+        // Stays set only if the call never answers.
+        failed = "We could not reach KeeperHub. Try again.";
         const response = await emptyCodesFetch();
         const data = (await response
           .clone()
@@ -180,7 +182,7 @@ export function DeactivateAccountSection(): React.ReactElement {
                 <AlertDialogTitle>Deactivate your account?</AlertDialogTitle>
                 <AlertDialogDescription>
                   {blocked
-                    ? "Other people use an organization you own, so it needs a new Owner first."
+                    ? "You cannot deactivate your account yet."
                     : "Your account will be deactivated and you will be signed out. Your data will be preserved, but you will not be able to sign in until the account is reactivated by an administrator. Withdraw any funds from the wallets of organizations you own first: nobody can withdraw them after."}
                 </AlertDialogDescription>
               </AlertDialogHeader>

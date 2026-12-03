@@ -63,10 +63,12 @@ export async function cancelOwnedOrgInvitations(
   tx: Tx,
   userId: string
 ): Promise<number> {
+  // Locked first, so an ownership accept landing meanwhile is waited for.
   const rows = await tx
     .select({ id: member.organizationId, role: member.role })
     .from(member)
-    .where(eq(member.userId, userId));
+    .where(eq(member.userId, userId))
+    .for("update");
   const owned = rows
     .filter((row) => includesOwner(row.role))
     .map((row) => row.id);

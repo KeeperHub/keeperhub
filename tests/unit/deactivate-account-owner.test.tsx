@@ -125,7 +125,7 @@ describe("Deactivate account: an Owner with others in the organization", () => {
     expect(() => buttonNamed("Continue")).toThrow();
     expect(buttonNamed("Close")).toBeTruthy();
     expect(document.body.textContent).toContain(
-      "Other people use an organization you own, so it needs a new Owner first."
+      "You cannot deactivate your account yet."
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });

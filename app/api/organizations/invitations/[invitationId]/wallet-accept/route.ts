@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { isAddress } from "viem";
 import { auth } from "@/lib/auth";
@@ -9,7 +9,10 @@ import {
 import { db } from "@/lib/db";
 import { invitation, member } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
-import { hasActiveOwner } from "@/lib/org/active-owner";
+import {
+  hasActiveOwner,
+  NO_ACTIVE_OWNER_MESSAGE,
+} from "@/lib/org/active-owner";
 import {
   INVITATION_ROLE_MESSAGE,
   isAssignableRole,
@@ -37,6 +40,16 @@ type Loaded =
 // Shared guard for both GET (fetch challenge) and POST (accept): the caller must
 // hold a SIWE session that IS the invited wallet account, and the invitation
 // must be a live, wallet-typed, pending invite.
+const NO_OWNER = {
+  ok: false,
+  status: 409,
+  error: NO_ACTIVE_OWNER_MESSAGE,
+  code: "no_active_owner",
+} as const;
+
+// Rolls the join back when the invitation closed while the signature was checked.
+class Closed extends Error {}
+
 async function loadContext(
   request: Request,
   invitationId: string
@@ -112,12 +125,7 @@ async function loadContext(
   }
 
   if (!(await hasActiveOwner(db, invite.organizationId))) {
-    return {
-      ok: false,
-      status: 400,
-      error: INVITATION_ROLE_MESSAGE,
-      code: "invalid_role",
-    };
+    return NO_OWNER;
   }
 
   const address = walletAddressFromEmail(invite.email);
@@ -209,32 +217,66 @@ export async function POST(
     // that account; complete the join. Wrapped in a transaction so the existence
     // check, member insert, and invitation update are atomic — concurrent POSTs
     // that both pass signature verification cannot both insert a member row.
-    await db.transaction(async (tx) => {
-      const [existing] = await tx
-        .select({ id: member.id })
-        .from(member)
-        .where(
-          and(
-            eq(member.organizationId, loaded.invite.organizationId),
-            eq(member.userId, loaded.userId)
+    // The invitation is claimed first, still pending and unexpired: a
+    // deactivation that cancelled it meanwhile wins, and one still running
+    // waits for this commit, then sees the new member.
+    try {
+      await db.transaction(async (tx) => {
+        const claimed = await tx
+          .update(invitation)
+          .set({ status: "accepted" })
+          .where(
+            and(
+              eq(invitation.id, invitationId),
+              eq(invitation.status, "pending"),
+              gt(invitation.expiresAt, new Date())
+            )
           )
-        )
-        .limit(1);
+          .returning({ id: invitation.id });
+        if (claimed.length === 0) {
+          throw new Closed("not_pending");
+        }
+        if (!(await hasActiveOwner(tx, loaded.invite.organizationId))) {
+          throw new Closed("no_active_owner");
+        }
+        const [existing] = await tx
+          .select({ id: member.id })
+          .from(member)
+          .where(
+            and(
+              eq(member.organizationId, loaded.invite.organizationId),
+              eq(member.userId, loaded.userId)
+            )
+          )
+          .limit(1);
 
-      if (!existing) {
-        await tx.insert(member).values({
-          id: generateId(),
-          organizationId: loaded.invite.organizationId,
-          userId: loaded.userId,
-          role: loaded.invite.role ?? "member",
-          createdAt: new Date(),
-        });
+        if (!existing) {
+          await tx.insert(member).values({
+            id: generateId(),
+            organizationId: loaded.invite.organizationId,
+            userId: loaded.userId,
+            role: loaded.invite.role ?? "member",
+            createdAt: new Date(),
+          });
+        }
+      });
+    } catch (error) {
+      if (!(error instanceof Closed)) {
+        throw error;
       }
-      await tx
-        .update(invitation)
-        .set({ status: "accepted" })
-        .where(eq(invitation.id, invitationId));
-    });
+      return error.message === "no_active_owner"
+        ? NextResponse.json(
+            { error: NO_OWNER.error, code: NO_OWNER.code },
+            { status: NO_OWNER.status }
+          )
+        : NextResponse.json(
+            {
+              error: "This invitation is no longer pending.",
+              code: "not_pending",
+            },
+            { status: 409 }
+          );
+    }
 
     await recordAuditEvent({
       actor: {

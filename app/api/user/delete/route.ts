@@ -137,8 +137,9 @@ export async function POST(request: Request): Promise<NextResponse> {
     const now = new Date();
     try {
       await db.transaction(async (tx) => {
-        // Invitations first, so none is accepted after the count below; then
-        // again under lock, as an ownership accept may have landed meanwhile.
+        // Invitations first: a wallet accept claims its invitation in its own
+        // transaction, so it either loses here or is counted below. Then the
+        // Owner check again, as an ownership accept may have landed meanwhile.
         await cancelOwnedOrgInvitations(tx, userId);
         const ownedNow = await ownedOrgsWithOthers(tx, userId, true);
         if (ownedNow.length > 0) {

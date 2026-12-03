@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, like } from "drizzle-orm";
 import type { db } from "@/lib/db";
 import { member, users } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
@@ -17,8 +17,12 @@ export async function hasActiveOwner(
     .where(
       and(
         eq(member.organizationId, organizationId),
+        like(member.role, "%owner%"),
         isNull(users.deactivatedAt)
       )
     );
   return rows.some((row) => includesOwner(row.role));
 }
+
+export const NO_ACTIVE_OWNER_MESSAGE =
+  "This invitation can no longer be accepted: the organization has no active Owner.";

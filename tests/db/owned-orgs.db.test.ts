@@ -199,4 +199,18 @@ describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
       .where(eq(users.id, OTHER));
     expect(await hasActiveOwner(db, SHARED)).toBe(false);
   });
+
+  it("puts the invitations back when the deactivation is refused", async () => {
+    await join(SOLO, ME, "owner");
+    await invite(SOLO, "solo_back");
+
+    await expect(
+      db.transaction(async (tx) => {
+        await cancelOwnedOrgInvitations(tx, ME);
+        throw new Error("refused");
+      })
+    ).rejects.toThrow("refused");
+
+    expect(await statusOf("solo_back")).toBe("pending");
+  });
 });

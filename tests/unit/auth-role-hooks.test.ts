@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 // lib/auth pulls in lib/redis (via login-risk) which imports ioredis.
 vi.mock("ioredis", () => ({ Redis: class {} }));
 const { hasActiveOwner } = vi.hoisted(() => ({ hasActiveOwner: vi.fn() }));
-vi.mock("@/lib/org/active-owner", () => ({ hasActiveOwner }));
+vi.mock("@/lib/org/active-owner", () => ({
+  hasActiveOwner,
+  NO_ACTIVE_OWNER_MESSAGE: "no active owner",
+}));
 
 import { auth } from "@/lib/auth";
 import {
@@ -69,7 +72,7 @@ describe("better-auth role hooks", () => {
       hook("beforeAcceptInvitation")({
         invitation: { role: "member", organizationId: "org_1" },
       })
-    ).rejects.toThrow(INVITATION_ROLE_MESSAGE);
+    ).rejects.toThrow("no active owner");
     expect(hasActiveOwner).toHaveBeenCalledWith(expect.anything(), "org_1");
   });
 

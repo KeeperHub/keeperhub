@@ -263,7 +263,7 @@ describe("ownership transfer page views", () => {
 
     expect(heading()).toBe("Become the Owner of Acme Ops?");
     expect(text()).toContain(
-      "Alex Rivera asked you to take over Acme Ops. When you accept, Alex Rivera becomes an Admin."
+      "Alex Rivera asked you to take over Acme Ops. When you accept, they become an Admin."
     );
     const bullets = [...container.querySelectorAll("li")].map(
       (li) => li.textContent
@@ -271,7 +271,7 @@ describe("ownership transfer page views", () => {
     expect(bullets).toHaveLength(4);
     expect(bullets[0]).toContain("You become the Owner");
     expect(bullets[1]).toBe(
-      "As an Admin, Alex Rivera can still run workflows and use API keys that send from the wallet, and can change its spending limits. Change their role under Settings > Organization > Users if that should stop."
+      "As an Admin, they can still run workflows and use API keys that send from the wallet, and can change its spending limits. Change their role under Settings > Organization > Users if that should stop."
     );
     expect(bullets[3]).toBe(
       "After you accept, only you can make someone else the Owner."
