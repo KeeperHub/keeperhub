@@ -518,6 +518,36 @@ describe("workflows by key", () => {
     expect(queuedWorkflowCount()).toBe(0);
   });
 
+  it("derives workflowType on create the way an update does", async () => {
+    const writeNode = {
+      id: "w1",
+      type: "action",
+      position: { x: 272, y: 0 },
+      data: {
+        type: "action",
+        label: "Write",
+        config: {
+          actionType: "web3/write-contract",
+          network: "1",
+          contractAddress: "0x0000000000000000000000000000000000000001",
+          abi: '[{"type":"function","name":"ping","inputs":[],"outputs":[],"stateMutability":"nonpayable"}]',
+          abiFunction: "ping",
+          functionArgs: "[]",
+        },
+      },
+    };
+    const body = {
+      nodes: [trigger, writeNode],
+      edges: [{ id: "e1", source: "t1", target: "w1" }],
+    };
+    const res = await putKey("writer", body);
+    expect(res.status).toBe(201);
+    const created = await res.json();
+    expect(created.meta.workflowType).toBe("write");
+    const read = await putKey("reader");
+    expect((await read.json()).meta.workflowType).toBe("read");
+  });
+
   it("identical concurrent PUTs change the row once", async () => {
     const created = await (await putKey("same", { name: "old" })).json();
     const results = await Promise.all(

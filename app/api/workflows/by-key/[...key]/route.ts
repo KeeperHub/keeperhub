@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { workflows } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { deriveWorkflowType } from "@/lib/mcp/calldata";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import {
   authFailureResponse,
@@ -297,6 +298,7 @@ async function createNew(ctx: PutContext): Promise<NextResponse | typeof RACED> 
             tagId: definition.tagId,
             key,
             enabled: definition.enabled,
+            workflowType: deriveWorkflowType(stored.nodes, "read"),
           })
           .returning();
         return created;
