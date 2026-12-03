@@ -1,4 +1,8 @@
-/** Normalizes workflow nodes and edges before saving; deterministic and idempotent. */
+/**
+ * Normalizes workflow nodes and edges before saving: operator aliases, condition
+ * shapes, ignored web3 connections and missing layout. The result is deterministic
+ * and idempotent, so the same client definition always hashes to the same content hash.
+ */
 
 import type { Edge, Node } from "@xyflow/react";
 import { computeAutoLayout } from "@/lib/workflow/editor/auto-layout";

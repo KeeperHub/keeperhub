@@ -25,7 +25,7 @@
       "!docs-site",
       "!components/overlays",
       "!scripts",
-      // Byte-exact canonical JSON consumed by external CI; formatting would break its hash.
+      // Canonical JSON bytes are pinned by the server regression test; formatting would change them.
       "!tests/fixtures/workflow-canonical/**/*.json",
       "!app/api/workflow",
       "!app/api/workflows",

@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
 import { withoutRunStatus } from "@/lib/workflow/editor/strip-run-status";
 
-/** Content hash of a definition: equality rule in tests/fixtures/workflow-canonical/RULE.md. */
+/**
+ * Content hash of a definition: equality rule in tests/fixtures/workflow-canonical/RULE.md.
+ * The save path stores this hash and the history diff compares the same normalized
+ * form, so a save is a no-op exactly when its hash is unchanged.
+ */
 
 // Meaningful keys kept per node/edge. Everything else (position, selected,
 // dragging, width/height, measured, style, animated, markers, zIndex, ...) is
