@@ -10,6 +10,7 @@ vi.mock("@/lib/metrics/instrumentation/plugin", async () =>
   (await import("../mocks/step-mocks")).pluginMetricsPassthrough()
 );
 
+import { renderTemplateString } from "@/lib/workflow/executor/executor.workflow";
 import {
   type CompareToleranceCoreInput,
   type CompareToleranceInput,
@@ -202,5 +203,160 @@ describe("math/compare-tolerance", () => {
     expect((result as CompareFailure).error).toContain(
       "Actual must be a number"
     );
+  });
+});
+
+describe("math/compare-tolerance pairwise inputs", () => {
+  it("compares batch read results at their original positions and names alert findings", async () => {
+    const base = "1000000000000000000000000000000000000000000000";
+    const above = "1000000000000000000000000000000000000000000001";
+    const outputs = {
+      "read-l2": {
+        label: "Read L2 Supplies",
+        data: {
+          results: [
+            { success: true, result: { amount: above } },
+            { success: false, result: { amount: above } },
+            { success: true, result: { amount: base } },
+            { success: true, result: { amount: base } },
+          ],
+        },
+      },
+      "read-l1": {
+        label: "Read L1 Escrows",
+        data: {
+          results: [
+            { success: true, result: { amount: base } },
+            { success: true, result: { amount: base } },
+            null,
+            { success: true, result: { amount: above } },
+          ],
+        },
+      },
+    };
+    const result = await compareToleranceStep(
+      makeInput({
+        actual: renderTemplateString(
+          "{{@read-l2:Read L2 Supplies.results}}",
+          outputs
+        ),
+        expected: renderTemplateString(
+          "{{@read-l1:Read L1 Escrows.results}}",
+          outputs
+        ),
+        fieldPath: "result.amount",
+        labels: '["Optimism", "Arbitrum", "Base", "Starknet"]',
+        direction: "actual-above",
+        tolerance: "0",
+      })
+    );
+
+    expect(result).toMatchObject({
+      success: true,
+      breachedCount: 1,
+      breachedIndexes: [0],
+      breachedLabels: ["Optimism"],
+      skippedCount: 2,
+      skippedIndexes: [1, 2],
+      skippedLabels: ["Arbitrum", "Base"],
+      pairs: [
+        {
+          index: 0,
+          actual: above,
+          expected: base,
+          difference: "1",
+          breached: true,
+          skipped: false,
+        },
+        {
+          index: 1,
+          actual: null,
+          expected: base,
+          difference: null,
+          breached: false,
+          skipped: true,
+        },
+        {
+          index: 2,
+          actual: base,
+          expected: null,
+          difference: null,
+          breached: false,
+          skipped: true,
+        },
+        {
+          index: 3,
+          actual: base,
+          expected: above,
+          difference: "-1",
+          breached: false,
+          skipped: false,
+        },
+      ],
+      summary: `1 of 4 pairs breached. 2 skipped.\nOptimism — actual ${above}, expected ${base}, difference 1\nSkipped pairs — Arbitrum, Base`,
+    });
+  });
+
+  it.each([
+    { direction: undefined, breachedIndexes: [0, 1] },
+    { direction: "actual-below", breachedIndexes: [1] },
+  ])(
+    "applies absolute tolerance with direction $direction",
+    async ({ direction, breachedIndexes }) => {
+      const result = await compareToleranceStep(
+        makeInput({
+          actual: ["103", "97", "102", null],
+          expected: [100, 100, 100, 100],
+          mode: "absolute",
+          tolerance: "2",
+          direction,
+        })
+      );
+
+      expect(result).toMatchObject({
+        success: true,
+        breachedIndexes,
+        breachedLabels: [],
+        skippedIndexes: [3],
+        skippedLabels: [],
+      });
+    }
+  );
+
+  it("skips a null value at the selected path", async () => {
+    const result = await compareToleranceStep(
+      makeInput({
+        actual: [{ result: null }],
+        expected: [{ result: "100" }],
+        fieldPath: "result",
+      })
+    );
+
+    expect(result).toMatchObject({
+      success: true,
+      breachedCount: 0,
+      skippedCount: 1,
+    });
+  });
+
+  it.each<{ config: Partial<CompareToleranceCoreInput>; error: string }>([
+    { config: { expected: "100" }, error: "Expected must be a JSON array" },
+    { config: { expected: [] }, error: "must have the same length" },
+    { config: { labels: [] }, error: "Labels must have one entry per pair" },
+    { config: { actual: "[{}]" }, error: "Actual at index 0 must be a number" },
+    {
+      config: { actual: "[9007199254740993]" },
+      error: "exceeds safe integer precision",
+    },
+    { config: { actual: "[100" }, error: "Actual is not valid JSON" },
+  ])("reports invalid pairwise input: $error", async ({ config, error }) => {
+    const result = await compareToleranceStep(
+      makeInput({ actual: [100], expected: [100], ...config })
+    );
+
+    expect(result).toMatchObject({
+      success: false,
+      error: expect.stringContaining(error),
+    });
   });
 });

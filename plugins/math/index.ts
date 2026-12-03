@@ -206,7 +206,7 @@ const mathPlugin: IntegrationPlugin = {
       slug: "compare-tolerance",
       label: "Compare With Tolerance",
       description:
-        "Compare an actual value against an expected value with a percentage or absolute tolerance. BigInt-safe, so RAD and WAD magnitude values compare without float precision loss.",
+        "Compare two values or two arrays position by position with a percentage or absolute tolerance. BigInt-safe for RAD and WAD magnitude values.",
       category: "Math",
       stepFunction: "compareToleranceStep",
       stepImportPath: "compare-tolerance",
@@ -215,12 +215,13 @@ const mathPlugin: IntegrationPlugin = {
         { field: "success", description: "Whether the comparison ran" },
         {
           field: "withinTolerance",
-          description: "True when the difference is inside the tolerance",
+          description:
+            "Whether a scalar comparison satisfied the configured tolerance",
         },
         {
           field: "breached",
           description:
-            "True when the difference is outside the tolerance - wire this to an alert branch",
+            "Whether a scalar difference exceeded tolerance in the selected direction",
         },
         {
           field: "direction",
@@ -241,9 +242,47 @@ const mathPlugin: IntegrationPlugin = {
         },
         { field: "actual", description: "The normalised actual value" },
         { field: "expected", description: "The normalised expected value" },
+        {
+          field: "breachedCount",
+          description:
+            "Number of pairs that breached tolerance in the selected direction",
+        },
+        {
+          field: "breachedIndexes",
+          description: "Zero-based indexes of breached pairs",
+        },
+        {
+          field: "breachedLabels",
+          description: "Labels of breached pairs, if supplied",
+        },
+        {
+          field: "skippedCount",
+          description:
+            "Number of pairs skipped due to failed or missing values",
+        },
+        {
+          field: "skippedIndexes",
+          description: "Zero-based indexes of skipped pairs",
+        },
+        {
+          field: "skippedLabels",
+          description: "Labels of skipped pairs, if supplied",
+        },
+        {
+          field: "pairs",
+          description:
+            "One entry per position, with actual, expected, difference, breached and skipped",
+        },
+        {
+          field: "summary",
+          description: "Pairwise results formatted for an alert message",
+        },
         { field: "tolerance", description: "The tolerance that was applied" },
         { field: "mode", description: "percent or absolute" },
-        { field: "error", description: "Error message if the comparison failed" },
+        {
+          field: "error",
+          description: "Error message if the comparison failed",
+        },
       ],
       configFields: [
         {
@@ -251,7 +290,9 @@ const mathPlugin: IntegrationPlugin = {
           label: "Actual",
           type: "template-input",
           required: true,
-          placeholder: "{{@node1:Read Contract.result}}",
+          placeholder: "{{@node1:Read L2 Supplies.results}}",
+          helpTip:
+            "Use a number or a JSON array. Reference the results array of a batch read to compare by position. Quote large numbers in JSON to preserve precision.",
           example: "1000000000000000000",
         },
         {
@@ -259,8 +300,41 @@ const mathPlugin: IntegrationPlugin = {
           label: "Expected",
           type: "template-input",
           required: true,
-          placeholder: "{{@node2:Previous Value.result}}",
+          placeholder: "{{@node2:Read L1 Escrows.results}}",
+          helpTip:
+            "Use a number or a JSON array. When comparing arrays, both must have the same length and order.",
           example: "1000000000000000000",
+        },
+        {
+          key: "fieldPath",
+          label: "Field Path",
+          type: "template-input",
+          placeholder: "result",
+          helpText:
+            "Optional dotted path to the value in each array item on both sides.",
+          helpTip:
+            "Use result for batch reads, or leave blank for arrays of numbers. Pairs with a failed read or missing value are skipped.",
+        },
+        {
+          key: "labels",
+          label: "Labels",
+          type: "template-textarea",
+          rows: 2,
+          placeholder: '["Optimism", "Arbitrum"]',
+          helpText:
+            "Optional JSON array with one label per pair, in the same order.",
+        },
+        {
+          key: "direction",
+          label: "Direction",
+          type: "select",
+          options: [
+            { value: "both", label: "Both directions" },
+            { value: "actual-above", label: "Actual above expected" },
+            { value: "actual-below", label: "Actual below expected" },
+          ],
+          defaultValue: "both",
+          helpText: "Only differences in this direction can breach tolerance.",
         },
         {
           key: "mode",
