@@ -250,6 +250,7 @@ describe("ran version batching", () => {
     expect(t.snapshotReads()).toBe(1);
   });
 
+  // Inserts and hashes over a thousand history rows, so it needs more than the default timeout.
   it("evicts the oldest cached hashes once past the cache limit", async () => {
     const id = `${PREFIX}evict`;
     await workflow(id);
@@ -283,5 +284,5 @@ describe("ran version batching", () => {
     expect(await t.resolve(id, [runFor(1)])).toEqual([1]);
     t.restore();
     expect(t.snapshotReads()).toBe(before + 1);
-  });
+  }, 30_000);
 });
