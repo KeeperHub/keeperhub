@@ -22,7 +22,11 @@ import {
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import { releaseUnownedSafes } from "@/lib/workflow/release-unowned-safes";
 import { attachWorkflowMeta } from "@/lib/workflow/representation";
-import { enforceStrictDefinition } from "@/lib/workflow/strict-mode";
+import {
+  enforceStrictDefinition,
+  guardTooDeep,
+  tooDeepResponse,
+} from "@/lib/workflow/strict-mode";
 
 const versionedBodySchema = z
   .object({ version: z.unknown() })
@@ -108,10 +112,20 @@ export async function POST(request: Request): Promise<NextResponse> {
     const exportPayload = parsed.data;
 
     const importNodes = stripIntegrationsFromImportNodes(exportPayload.nodes);
-    const sanitizedImport = sanitizeWorkflowData(
-      importNodes,
-      exportPayload.edges as Record<string, unknown>[]
+    const sanitizedResult = guardTooDeep(() =>
+      sanitizeWorkflowData(
+        importNodes,
+        exportPayload.edges as Record<string, unknown>[]
+      )
     );
+    if (!sanitizedResult.ok) {
+      return tooDeepResponse(
+        request,
+        "/api/workflows/import",
+        sanitizedResult.error
+      );
+    }
+    const sanitizedImport = sanitizedResult.value;
     const nonCanonical = enforceStrictDefinition({
       request,
       sent: { nodes: importNodes, edges: exportPayload.edges },

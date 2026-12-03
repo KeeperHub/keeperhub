@@ -58,6 +58,13 @@ function parseBoundedInt(
   return value;
 }
 
+// `?include=meta`, or a comma list that contains it.
+function wantsMeta(searchParams: URLSearchParams): boolean {
+  return searchParams
+    .getAll("include")
+    .some((value) => value.split(",").includes("meta"));
+}
+
 export async function GET(request: Request): Promise<NextResponse> {
   try {
     const authContext = await getDualAuthContext(request, { required: false });
@@ -156,17 +163,19 @@ export async function GET(request: Request): Promise<NextResponse> {
       // page boundary can appear on both pages while another is skipped.
       .orderBy(asc(workflows.createdAt), asc(workflows.id));
 
+    const toBody = (workflow: Awaited<typeof baseQuery>[number]) => ({
+      ...workflow,
+      createdAt: workflow.createdAt.toISOString(),
+      updatedAt: workflow.updatedAt.toISOString(),
+    });
+
+    // `meta` is opt-in: it costs a hash per row and a lookup per page.
     const map = (rows: Awaited<typeof baseQuery>) =>
-      attachWorkflowMetaToList(
-        rows.map((workflow) => ({
-          workflow,
-          body: {
-            ...workflow,
-            createdAt: workflow.createdAt.toISOString(),
-            updatedAt: workflow.updatedAt.toISOString(),
-          },
-        }))
-      );
+      wantsMeta(searchParams)
+        ? attachWorkflowMetaToList(
+            rows.map((workflow) => ({ workflow, body: toBody(workflow) }))
+          )
+        : rows.map(toBody);
 
     // The response stays a bare array in both cases. docs/api/index.md tells
     // client authors to key their unwrapping on the endpoint, so the shape has

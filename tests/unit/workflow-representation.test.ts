@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const { mockSelect } = vi.hoisted(() => ({ mockSelect: vi.fn() }));
 
 vi.mock("@/lib/db", () => ({ db: { select: mockSelect } }));
-vi.mock("@/lib/notifications/failure-alerts/disable-at-limit", async () => ({
-  HELD_SQL: (await import("drizzle-orm")).sql`1 = 1`,
+const { mockLogWarn } = vi.hoisted(() => ({ mockLogWarn: vi.fn() }));
+vi.mock("@/lib/logging", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/logging")>()),
+  logSystemWarn: mockLogWarn,
 }));
 
 import type { workflows } from "@/lib/db/schema";
@@ -46,6 +48,7 @@ function heldIs(ids: string[]): void {
 describe("workflow meta", () => {
   beforeEach(() => {
     mockSelect.mockReset();
+    mockLogWarn.mockReset();
     heldIs([]);
   });
 
@@ -111,6 +114,16 @@ describe("workflow meta", () => {
       expect(meta.etag).toBeNull();
       expect(meta.disabledReason).toBeNull();
       expect(meta.organizationId).toBe("org-1");
+    });
+
+    it("reports no reason, and warns, when the lookup fails", async () => {
+      mockSelect.mockReturnValue({
+        from: () => ({ where: () => Promise.reject(new Error("db down")) }),
+      });
+      const { meta } = await attachWorkflowMeta(row({ enabled: false }), {});
+      expect(meta.disabledReason).toBeNull();
+      expect(meta.id).toBe("wf-1");
+      expect(mockLogWarn).toHaveBeenCalledTimes(1);
     });
 
     it("runs once for a list, only for the disabled rows", async () => {

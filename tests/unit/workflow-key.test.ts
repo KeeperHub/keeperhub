@@ -3,7 +3,6 @@ import {
   isValidWorkflowKey,
   isWorkflowKeyConflict,
   workflowKeyConflictResponse,
-  workflowKeyValidationResponse,
 } from "@/lib/workflow/key";
 
 describe("isValidWorkflowKey", () => {
@@ -38,24 +37,6 @@ describe("isValidWorkflowKey", () => {
     undefined,
   ])("rejects %s", (key) => {
     expect(isValidWorkflowKey(key)).toBe(false);
-  });
-});
-
-describe("workflowKeyValidationResponse", () => {
-  it("lets undefined, null and a valid key through", () => {
-    expect(workflowKeyValidationResponse(undefined)).toBeNull();
-    expect(workflowKeyValidationResponse(null)).toBeNull();
-    expect(workflowKeyValidationResponse("acme/one")).toBeNull();
-  });
-
-  it("answers 400 INVALID_KEY for anything else", async () => {
-    const res = workflowKeyValidationResponse("Bad Key");
-    expect(res?.status).toBe(400);
-    const body = await res?.json();
-    expect(body.error).toBe("INVALID_KEY");
-    expect(body.message).toContain("128 characters");
-    expect(workflowKeyValidationResponse("")?.status).toBe(400);
-    expect(workflowKeyValidationResponse(5)?.status).toBe(400);
   });
 });
 

@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
-import { logWarn } from "@/lib/logging";
+import { ErrorCategory, logUserError, logWarn } from "@/lib/logging";
 import { normalizeWorkflowDefinition } from "@/lib/workflow/content-hash";
-import { isKnownConditionOperator } from "@/lib/workflow/editor/sanitize-nodes";
+import {
+  findUnknownConditionOperators,
+  type UnknownOperator,
+} from "@/lib/workflow/editor/sanitize-nodes";
 
 /** Opt-in header: reject any definition the sanitizer would rewrite. */
 export const STRICT_HEADER = "KeeperHub-Strict";
@@ -15,25 +18,11 @@ export type DefinitionIssue = {
 
 type Definition = { nodes?: unknown; edges?: unknown };
 
-const RULE_OPERATOR_PATH = /\.rules\[\d+\]\.operator$/;
-
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function describeRewrite(
-  sent: unknown,
-  stored: unknown,
-  path: string
-): DefinitionIssue {
-  if (RULE_OPERATOR_PATH.test(path) && !isKnownConditionOperator(sent)) {
-    return {
-      path,
-      code: "UNKNOWN_OPERATOR",
-      message: `Unknown condition operator ${JSON.stringify(sent)}. Saving without strict mode would silently turn it into "===". Use one of the operators listed in the condition schema.`,
-      expected: stored,
-    };
-  }
+function describeRewrite(stored: unknown, path: string): DefinitionIssue {
   return {
     path,
     code: "NON_CANONICAL_VALUE",
@@ -95,13 +84,13 @@ function diffValue(
   } else if (isPlainObject(sent) && isPlainObject(stored)) {
     diffObject(sent, stored, path, out);
   } else if (sent !== stored) {
-    out.push(describeRewrite(sent, stored, path));
+    out.push(describeRewrite(stored, path));
   }
 }
 
 export const TOO_DEEP_CODE = "DEFINITION_TOO_DEEP";
 
-function tooDeepIssue(): DefinitionIssue {
+export function tooDeepIssue(): DefinitionIssue {
   return {
     path: "",
     code: TOO_DEEP_CODE,
@@ -109,12 +98,21 @@ function tooDeepIssue(): DefinitionIssue {
   };
 }
 
+const STACK_OVERFLOW_MESSAGE = "Maximum call stack size exceeded";
+
+/** A call stack overflow, not any other RangeError (a bad array length, say). */
+export function isStackOverflow(error: unknown): error is RangeError {
+  return (
+    error instanceof RangeError && error.message === STACK_OVERFLOW_MESSAGE
+  );
+}
+
 // A call stack overflow means the definition nests too deeply to walk.
 function guardDepth(walk: () => DefinitionIssue[]): DefinitionIssue[] {
   try {
     return walk();
   } catch (error) {
-    if (error instanceof RangeError) {
+    if (isStackOverflow(error)) {
       return [tooDeepIssue()];
     }
     throw error;
@@ -129,6 +127,20 @@ export function findSanitizerRewrites(
   return guardDepth(() => diffDefinitions(sent, stored));
 }
 
+// The equality rule ignores a node's root keys, but `config` there is dropped, not cosmetic.
+function findRootConfigs(nodes: unknown[], out: DefinitionIssue[]): void {
+  for (const [index, node] of nodes.entries()) {
+    if (isPlainObject(node) && Object.hasOwn(node, "config")) {
+      out.push({
+        path: `nodes[${index}].config`,
+        code: "NON_CANONICAL_VALUE",
+        message:
+          "The sanitizer drops a node's root `config`; put the config under `data.config`.",
+      });
+    }
+  }
+}
+
 function diffDefinitions(
   sent: Definition,
   stored: Definition
@@ -137,6 +149,7 @@ function diffDefinitions(
   const storedDef = normalizeWorkflowDefinition(stored.nodes, stored.edges);
   const out: DefinitionIssue[] = [];
   if (Array.isArray(sent.nodes)) {
+    findRootConfigs(sent.nodes, out);
     diffValue(sentDef.nodes, storedDef.nodes, "nodes", out);
   }
   if (Array.isArray(sent.edges)) {
@@ -181,6 +194,29 @@ function findUnsafeIntegers(
   }
 }
 
+function operatorIssue(unknown: UnknownOperator): DefinitionIssue {
+  return {
+    path: unknown.path,
+    code: "UNKNOWN_OPERATOR",
+    message: `Unknown condition operator ${JSON.stringify(unknown.operator)}. Saving without strict mode would silently turn it into "===". Use one of the operators listed in the condition schema.`,
+    expected: "===",
+  };
+}
+
+// An unknown operator is also a rewrite; its own issue replaces the generic one at the same path.
+function withOperatorIssues(
+  issues: DefinitionIssue[],
+  unknownOperators: UnknownOperator[]
+): DefinitionIssue[] {
+  const byPath = new Map(unknownOperators.map((entry) => [entry.path, entry]));
+  const merged = issues.map((issue) => {
+    const entry = byPath.get(issue.path);
+    byPath.delete(issue.path);
+    return entry ? operatorIssue(entry) : issue;
+  });
+  return [...merged, ...[...byPath.values()].map(operatorIssue)];
+}
+
 /** The strict-mode issues for a definition: sanitizer rewrites plus unsafe integers. */
 export function findStrictIssues(
   sent: Definition,
@@ -190,19 +226,39 @@ export function findStrictIssues(
   if (issues.some((issue) => issue.code === TOO_DEEP_CODE)) {
     return issues;
   }
-  return [
-    ...issues,
-    ...guardDepth(() => {
-      const out: DefinitionIssue[] = [];
-      if (Array.isArray(sent.nodes)) {
-        findUnsafeIntegers(sent.nodes, "nodes", out);
-      }
-      if (Array.isArray(sent.edges)) {
-        findUnsafeIntegers(sent.edges, "edges", out);
-      }
-      return out;
-    }),
-  ];
+  return guardDepth(() => {
+    const out: DefinitionIssue[] = [];
+    if (Array.isArray(sent.nodes)) {
+      findUnsafeIntegers(sent.nodes, "nodes", out);
+    }
+    if (Array.isArray(sent.edges)) {
+      findUnsafeIntegers(sent.edges, "edges", out);
+    }
+    return [
+      ...withOperatorIssues(issues, findUnknownConditionOperators(sent.nodes)),
+      ...out,
+    ];
+  });
+}
+
+/**
+ * Issues for a definition with no nodes that create stores as the default
+ * trigger and action: any edge sent with it is replaced.
+ */
+export function findDefaultedDefinitionIssues(
+  sent: Definition
+): DefinitionIssue[] {
+  if (Array.isArray(sent.edges) && sent.edges.length > 0) {
+    return [
+      {
+        path: "edges",
+        code: "NON_CANONICAL_VALUE",
+        message:
+          "With no nodes, the default trigger and action are saved and these edges are replaced. Send nodes with the edges, or no edges.",
+      },
+    ];
+  }
+  return [];
 }
 
 export function isStrictRequest(request: Request): boolean {
@@ -222,27 +278,72 @@ export function nonCanonicalResponse(
   );
 }
 
+// The depth limits differ on purpose: lenient saves are bounded by the sanitizer's recursion, strict ones by the walker's.
+/** Run a sanitizer pass, reporting a definition nested too deep for the call stack instead of throwing. */
+export function guardTooDeep<T>(
+  run: () => T
+): { ok: true; value: T } | { ok: false; error: RangeError } {
+  try {
+    return { ok: true, value: run() };
+  } catch (error) {
+    if (isStackOverflow(error)) {
+      return { ok: false, error };
+    }
+    throw error;
+  }
+}
+
+export const TOO_DEEP_SAVE_MESSAGE =
+  "The definition is nested too deeply to save. Flatten it.";
+
+export function logTooDeep(endpoint: string, error: unknown): void {
+  logUserError(
+    ErrorCategory.VALIDATION,
+    "[Sanitizer] Definition nested too deeply",
+    error,
+    { endpoint }
+  );
+}
+
+/** The answer to a save whose definition overflowed the sanitizer: 422 in strict mode, else 400. */
+export function tooDeepResponse(
+  request: Request,
+  endpoint: string,
+  error: unknown
+): NextResponse {
+  logTooDeep(endpoint, error);
+  if (isStrictRequest(request)) {
+    return nonCanonicalResponse([tooDeepIssue()]);
+  }
+  return NextResponse.json({ error: TOO_DEEP_SAVE_MESSAGE }, { status: 400 });
+}
+
 /**
  * Strict requests get a 422 listing every rewrite; lenient ones are unchanged
- * apart from a log line when an unknown operator is coerced.
+ * apart from a log line when an unknown operator is coerced. `defaulted` is for
+ * a create whose empty nodes were replaced by the default trigger and action.
  */
 export function enforceStrictDefinition(args: {
   request: Request;
   sent: Definition;
   stored: Definition;
   endpoint: string;
+  defaulted?: boolean;
 }): NextResponse | null {
   if (isStrictRequest(args.request)) {
-    const issues = findStrictIssues(args.sent, args.stored);
+    const issues = args.defaulted
+      ? findDefaultedDefinitionIssues(args.sent)
+      : findStrictIssues(args.sent, args.stored);
     return issues.length > 0 ? nonCanonicalResponse(issues) : null;
   }
-  for (const issue of findSanitizerRewrites(args.sent, args.stored)) {
-    if (issue.code === "UNKNOWN_OPERATOR") {
-      logWarn("[Sanitizer] Unknown condition operator coerced to ===", {
-        endpoint: args.endpoint,
-        path: issue.path,
-      });
-    }
+  const scan = guardTooDeep(() =>
+    findUnknownConditionOperators(args.sent.nodes)
+  );
+  for (const entry of scan.ok ? scan.value : []) {
+    logWarn("[Sanitizer] Unknown condition operator coerced to ===", {
+      endpoint: args.endpoint,
+      path: entry.path,
+    });
   }
   return null;
 }

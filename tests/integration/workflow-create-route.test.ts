@@ -502,24 +502,23 @@ describe("POST /api/workflows/create plan-gating precedence", () => {
     // `code` missing; `timeout` present so it is not a skipped draft). Action-
     // config validation would reject it with INVALID_ACTION_CONFIG/422, so a
     // 402 here proves the plan-gate now runs first.
+    const blockedBody = {
+      error: "This workflow uses features that require a paid plan.",
+      code: "upgrade_required" as const,
+      violations: [
+        {
+          featureId: "action.code",
+          featureName: "Code action",
+          requiredPlan: "pro",
+          actionType: "code/run-code",
+          nodeIds: ["node-1"],
+        },
+      ],
+    };
     vi.mocked(enforceWorkflowFeatures).mockResolvedValueOnce({
       blocked: true,
-      response: NextResponse.json(
-        {
-          error: "This workflow uses features that require a paid plan.",
-          code: "upgrade_required",
-          violations: [
-            {
-              featureId: "action.code",
-              featureName: "Code action",
-              requiredPlan: "pro",
-              actionType: "code/run-code",
-              nodeIds: ["node-1"],
-            },
-          ],
-        },
-        { status: 402 }
-      ),
+      response: NextResponse.json(blockedBody, { status: 402 }),
+      body: blockedBody,
       violations: [],
     });
 

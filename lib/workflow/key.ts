@@ -5,7 +5,7 @@ const WORKFLOW_KEY_PATTERN = /^[a-z0-9][a-z0-9._/-]{0,127}$/;
 
 const WORKFLOW_KEY_UNIQUE_INDEX = "idx_workflows_org_key";
 
-const WORKFLOW_KEY_ERROR_MESSAGE =
+export const WORKFLOW_KEY_ERROR_MESSAGE =
   "key must start with a lowercase letter or digit, contain only lowercase letters, digits, '.', '_', '/' and '-', be at most 128 characters, and have no empty, '.' or '..' segment between slashes.";
 
 const DOT_SEGMENTS = new Set(["", ".", ".."]);
@@ -15,19 +15,6 @@ export function isValidWorkflowKey(value: unknown): value is string {
     typeof value === "string" &&
     WORKFLOW_KEY_PATTERN.test(value) &&
     !value.split("/").some((segment) => DOT_SEGMENTS.has(segment))
-  );
-}
-
-// undefined leaves the key as is, null clears it, a string sets it.
-export function workflowKeyValidationResponse(
-  value: unknown
-): NextResponse | null {
-  if (value === undefined || value === null || isValidWorkflowKey(value)) {
-    return null;
-  }
-  return NextResponse.json(
-    { error: "INVALID_KEY", message: WORKFLOW_KEY_ERROR_MESSAGE },
-    { status: 400 }
   );
 }
 
