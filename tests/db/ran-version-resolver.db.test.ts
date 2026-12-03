@@ -14,6 +14,7 @@ import {
   workflowHistory,
   workflows,
 } from "../../lib/db/schema";
+import { assertTestDatabase } from "../utils/assert-test-database";
 
 // tests/setup.ts globally mocks @/lib/db; the resolver needs the real one.
 vi.unmock("@/lib/db");
@@ -79,6 +80,7 @@ describe("buildRanVersionResolver", () => {
   }
 
   beforeAll(async () => {
+    assertTestDatabase(DATABASE_URL);
     queryClient = postgres(DATABASE_URL, { max: 2 });
     db = drizzle(queryClient);
     await cleanup();
@@ -219,5 +221,20 @@ describe("buildRanVersionResolver", () => {
         { hash: legacyA, startedAt: at(9) },
       ])
     ).toEqual([3, 1, 3]);
+  });
+
+  it("uses a constant number of queries for a page of unmatched runs", async () => {
+    const runs = Array.from({ length: 20 }, (_, i) => ({
+      hash: legacyHashWorkflowDefinition(nodes("idle", `n${i + 21}`), []),
+      startedAt: at(i + 21),
+    }));
+    const spy = vi.spyOn(appDb, "select");
+    spy.mockImplementation(((fields: unknown) =>
+      originalSelect(fields)) as never);
+    const result = await resolve(bigWorkflowId, runs);
+    const queries = spy.mock.calls.length;
+    spy.mockRestore();
+    expect(result).toEqual(runs.map((_, i) => i + 21));
+    expect(queries).toBeLessThanOrEqual(4);
   });
 });

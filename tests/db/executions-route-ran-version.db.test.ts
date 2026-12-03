@@ -33,6 +33,7 @@ import {
   hashWorkflowDefinition,
   legacyHashWorkflowDefinition,
 } from "@/lib/workflow/content-hash";
+import { assertTestDatabase } from "../utils/assert-test-database";
 
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
 const PREFIX = "test_exec_route_rv_";
@@ -66,6 +67,7 @@ describe("GET /api/workflows/:id/executions ranVersion", () => {
   }
 
   beforeAll(async () => {
+    assertTestDatabase(DATABASE_URL);
     queryClient = postgres(DATABASE_URL, { max: 2 });
     db = drizzle(queryClient);
     await cleanup();
