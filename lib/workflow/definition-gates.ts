@@ -15,7 +15,7 @@ import { extractScheduleConfig } from "@/lib/schedule-service";
 import {
   isValidWorkflowKey,
   WORKFLOW_KEY_ERROR_MESSAGE,
-} from "@/lib/workflow/key";
+} from "@/lib/workflow/key-format";
 import type { DefinitionIssue } from "@/lib/workflow/strict-mode";
 import {
   formatActionConfigValidationResponse,

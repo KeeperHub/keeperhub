@@ -26,11 +26,13 @@ import {
   sanitizeWorkflowData,
 } from "@/lib/workflow/editor/sanitize-nodes";
 import {
-  isValidWorkflowKey,
   isWorkflowKeyConflict,
-  WORKFLOW_KEY_ERROR_MESSAGE,
   workflowKeyConflictResponse,
 } from "@/lib/workflow/key";
+import {
+  isValidWorkflowKey,
+  WORKFLOW_KEY_ERROR_MESSAGE,
+} from "@/lib/workflow/key-format";
 import { preconditionFailedResponse } from "@/lib/workflow/preconditions";
 import {
   attachWorkflowMeta,

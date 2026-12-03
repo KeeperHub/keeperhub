@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  isValidWorkflowKey,
   isWorkflowKeyConflict,
   workflowKeyConflictResponse,
 } from "@/lib/workflow/key";
+import { isValidWorkflowKey } from "@/lib/workflow/key-format";
 
 describe("isValidWorkflowKey", () => {
   it.each(["a", "0", "acme/payments.daily-sweep_v2", "a".repeat(128)])(

@@ -39,6 +39,8 @@ export type WorkflowData = {
   enabled?: boolean;
   projectId?: string | null;
   tagId?: string | null;
+  // Org-unique handle other tools address the workflow by; null clears it.
+  key?: string | null;
   isListed?: boolean;
   listedSlug?: string | null;
   inputSchema?: Record<string, unknown> | null;
