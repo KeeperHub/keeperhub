@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { withoutRunStatus } from "@/lib/workflow/editor/strip-run-status";
 
 /**
  * Content hash of a definition: equality rule in tests/fixtures/workflow-canonical/RULE.md.
@@ -35,16 +36,6 @@ function pick(value: unknown, keys: readonly string[]): unknown {
 
 function pickAll(items: unknown, keys: readonly string[]): unknown[] {
   return Array.isArray(items) ? items.map((item) => pick(item, keys)) : [];
-}
-
-/** Editor run state (idle/running/success/error) is not part of the definition */
-function withoutRunStatus(node: unknown): unknown {
-  const data = (node as { data?: unknown } | null)?.data;
-  if (!data || typeof data !== "object" || Array.isArray(data)) {
-    return node;
-  }
-  const { status: _status, ...rest } = data as Record<string, unknown>;
-  return { ...(node as Record<string, unknown>), data: rest };
 }
 
 /**
