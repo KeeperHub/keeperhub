@@ -234,11 +234,15 @@ describe("validateWorkflowDefinition gates", () => {
       mocks.enforceFeatures.mockResolvedValue({
         blocked: true,
         response: NextResponse.json({ error: "upgrade" }, { status: 402 }),
+        body: { error: "upgrade", violations: [] },
       });
       const result = await failureOf([
         { gate: "planGate", nodes: [], organizationId: "org-1" },
       ]);
-      expect(result).toEqual({ status: 402, body: { error: "upgrade" } });
+      expect(result).toEqual({
+        status: 402,
+        body: { error: "upgrade", violations: [] },
+      });
       expect(mocks.enforceFeatures).toHaveBeenCalledWith([], "org-1");
     });
 
@@ -272,6 +276,7 @@ describe("validateWorkflowDefinition gates", () => {
       mocks.enforceFeatures.mockResolvedValue({
         blocked: true,
         response: NextResponse.json({}, { status: 402 }),
+        body: { violations: [] },
       });
       await validateWorkflowDefinition([
         { gate: "planGate", nodes: [], organizationId: null },

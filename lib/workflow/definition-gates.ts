@@ -12,6 +12,7 @@ import {
 } from "@/lib/pyth/feature-flag";
 import { findPythConfig } from "@/lib/pyth/trigger-config";
 import { extractScheduleConfig } from "@/lib/schedule-service";
+import type { DefinitionIssue } from "@/lib/workflow/strict-mode";
 import {
   type ActionConfigValidationOptions,
   formatActionConfigValidationResponse,
@@ -58,18 +59,61 @@ export type DefinitionGate =
       organizationId: string | null;
     };
 
-type GateResponse = NextResponse | null;
+/**
+ * A rejected gate: the status and JSON body a save answers with, and the same
+ * rejection as issues for a dry run. Routes build the response from it.
+ */
+export type GateFailure = {
+  status: number;
+  body: Record<string, unknown>;
+  issues: DefinitionIssue[];
+};
+
+type GateResponse = GateFailure | null;
+
+function failure(
+  status: number,
+  body: Record<string, unknown>,
+  issues: DefinitionIssue[]
+): GateFailure {
+  return { status, body, issues };
+}
+
+// A `{ error, message }` rejection whose error is a stable code.
+function codedFailure(
+  status: number,
+  code: string,
+  message: string
+): GateFailure {
+  return failure(status, { error: code, message }, [
+    { path: "", code, message },
+  ]);
+}
+
+// A `{ error }` rejection that carries only a sentence.
+function plainFailure(
+  status: number,
+  code: string,
+  message: string,
+  path = ""
+): GateFailure {
+  return failure(status, { error: message }, [{ path, code, message }]);
+}
+
+function nodeIndexById(nodes: unknown, id: string): number {
+  return Array.isArray(nodes)
+    ? nodes.findIndex((node) => (node as { id?: unknown } | null)?.id === id)
+    : -1;
+}
 
 function checkPyth(
   gate: Extract<DefinitionGate, { gate: "pyth" }>
 ): GateResponse {
   if (!isPythPriceTriggerEnabled() && hasPythPriceTrigger(gate.nodes)) {
-    return NextResponse.json(
-      {
-        error: "PYTH_TRIGGER_DISABLED",
-        message: "Pyth Price triggers are not enabled on this deployment.",
-      },
-      { status: 400 }
+    return codedFailure(
+      400,
+      "PYTH_TRIGGER_DISABLED",
+      "Pyth Price triggers are not enabled on this deployment."
     );
   }
   if (!gate.validateConfig) {
@@ -78,13 +122,10 @@ function checkPyth(
   try {
     findPythConfig(gate.nodes);
   } catch (error) {
-    return NextResponse.json(
-      {
-        error: "INVALID_PYTH_TRIGGER",
-        message:
-          error instanceof Error ? error.message : "Invalid Pyth trigger",
-      },
-      { status: 400 }
+    return codedFailure(
+      400,
+      "INVALID_PYTH_TRIGGER",
+      error instanceof Error ? error.message : "Invalid Pyth trigger"
     );
   }
   return null;
@@ -95,14 +136,21 @@ function checkTemplateSyntax(nodes: unknown): GateResponse {
   if (invalidTemplates.length === 0) {
     return null;
   }
-  return NextResponse.json(
-    {
-      error: "INVALID_TEMPLATE_SYNTAX",
-      message:
-        "Workflow contains template tokens that do not parse. Fix the listed references and save again.",
-      invalidTemplates,
-    },
-    { status: 400 }
+  const message =
+    "Workflow contains template tokens that do not parse. Fix the listed references and save again.";
+  return failure(
+    400,
+    { error: "INVALID_TEMPLATE_SYNTAX", message, invalidTemplates },
+    invalidTemplates.map((template) => {
+      const index = template.nodeId
+        ? nodeIndexById(nodes, template.nodeId)
+        : -1;
+      return {
+        path: index >= 0 ? `nodes[${index}]` : "",
+        code: "INVALID_TEMPLATE_SYNTAX",
+        message: `${template.token}: ${template.detail}`,
+      };
+    })
   );
 }
 
@@ -111,10 +159,7 @@ function checkScheduleInterval(nodes: unknown): GateResponse {
     extractScheduleConfig(nodes as ScheduleNodes);
   } catch (error) {
     if (error instanceof IntervalTooSmallError) {
-      return NextResponse.json(
-        { error: "SCHEDULE_INTERVAL_TOO_SMALL", message: error.message },
-        { status: 400 }
-      );
+      return codedFailure(400, "SCHEDULE_INTERVAL_TOO_SMALL", error.message);
     }
     throw error;
   }
@@ -131,9 +176,10 @@ async function checkIntegrations(
   if (validation.valid) {
     return null;
   }
-  return NextResponse.json(
-    { error: "Invalid integration references in workflow" },
-    { status: 403 }
+  return plainFailure(
+    403,
+    "INVALID_INTEGRATION_REFERENCE",
+    "Invalid integration references in workflow"
   );
 }
 
@@ -144,7 +190,22 @@ async function checkPlanGate(
     extractActionTypeNodes(gate.nodes),
     gate.organizationId
   );
-  return featureGuard.blocked ? featureGuard.response : null;
+  if (!featureGuard.blocked) {
+    return null;
+  }
+  const { body } = featureGuard;
+  const issues: DefinitionIssue[] = [];
+  for (const violation of body.violations) {
+    for (const nodeId of violation.nodeIds) {
+      const index = nodeIndexById(gate.nodes, nodeId);
+      issues.push({
+        path: index >= 0 ? `nodes[${index}].data.config.actionType` : "nodes",
+        code: "UPGRADE_REQUIRED",
+        message: `The ${violation.actionType} action (${violation.featureName}) requires the ${violation.requiredPlan} plan.`,
+      });
+    }
+  }
+  return failure(402, body, issues);
 }
 
 async function checkActionConfigs(
@@ -156,9 +217,15 @@ async function checkActionConfigs(
   if (validation.valid) {
     return null;
   }
-  return NextResponse.json(formatActionConfigValidationResponse(validation), {
-    status: 422,
-  });
+  return failure(
+    422,
+    formatActionConfigValidationResponse(validation),
+    validation.issues.map((issue) => ({
+      path: issue.path,
+      code: issue.code,
+      message: issue.message,
+    }))
+  );
 }
 
 async function checkProjectTag(
@@ -170,9 +237,11 @@ async function checkProjectTag(
   }
   if (!organizationId) {
     if (projectId || tagId) {
-      return NextResponse.json(
-        { error: "Cannot assign project or tag without an organization" },
-        { status: 400 }
+      return plainFailure(
+        400,
+        "ORGANIZATION_REQUIRED",
+        "Cannot assign project or tag without an organization",
+        projectId ? "projectId" : "tagId"
       );
     }
     return null;
@@ -183,9 +252,11 @@ async function checkProjectTag(
       .from(projects)
       .where(eq(projects.id, projectId as string));
     if (!(rows[0] && rows[0].orgId === organizationId)) {
-      return NextResponse.json(
-        { error: "Project not found in this organization" },
-        { status: 404 }
+      return plainFailure(
+        404,
+        "PROJECT_NOT_FOUND",
+        "Project not found in this organization",
+        "projectId"
       );
     }
   }
@@ -195,9 +266,11 @@ async function checkProjectTag(
       .from(tags)
       .where(eq(tags.id, tagId as string));
     if (!(rows[0] && rows[0].orgId === organizationId)) {
-      return NextResponse.json(
-        { error: "Tag not found in this organization" },
-        { status: 404 }
+      return plainFailure(
+        404,
+        "TAG_NOT_FOUND",
+        "Tag not found in this organization",
+        "tagId"
       );
     }
   }
@@ -327,28 +400,28 @@ export function updateSaveGates(ctx: {
   ];
 }
 
-// Returns the first failing gate response, or null. Writes nothing.
+// Returns the first failing gate's response, or null. Writes nothing.
 export async function validateWorkflowDefinition(
   gates: readonly DefinitionGate[]
 ): Promise<NextResponse | null> {
   for (const gate of gates) {
-    const response = await runGate(gate);
-    if (response) {
-      return response;
+    const rejected = await runGate(gate);
+    if (rejected) {
+      return NextResponse.json(rejected.body, { status: rejected.status });
     }
   }
   return null;
 }
 
-// Every failing gate response, not just the first. Writes nothing.
+// Every failing gate, not just the first. Writes nothing.
 export async function collectDefinitionFailures(
   gates: readonly DefinitionGate[]
-): Promise<NextResponse[]> {
-  const failures: NextResponse[] = [];
+): Promise<GateFailure[]> {
+  const failures: GateFailure[] = [];
   for (const gate of gates) {
-    const response = await runGate(gate);
-    if (response) {
-      failures.push(response);
+    const rejected = await runGate(gate);
+    if (rejected) {
+      failures.push(rejected);
     }
   }
   return failures;
