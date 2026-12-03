@@ -303,6 +303,7 @@ export const ActionNode = memo(({ data, selected, id }: ActionNodeProps) => {
           selected && "border-primary",
           isDisabled && "opacity-50"
         )}
+        data-status={status ?? "idle"}
         data-testid={`action-node-${id}`}
         handles={{ target: true, source: true }}
         nodeId={id}
@@ -387,6 +388,7 @@ export const ActionNode = memo(({ data, selected, id }: ActionNodeProps) => {
         selected && "border-primary",
         isDisabled && "opacity-50"
       )}
+      data-status={status ?? "idle"}
       data-testid={`action-node-${id}`}
       handles={handles}
       nodeId={id}

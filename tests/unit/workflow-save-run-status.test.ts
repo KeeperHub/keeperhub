@@ -74,6 +74,7 @@ describe("stripRunStatus", () => {
 describe("save paths drop run status", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   it("workflowApi.update", async () => {
@@ -137,6 +138,5 @@ describe("save paths drop run status", () => {
     for (const n of lastBody(f).nodes) {
       expect("status" in n.data).toBe(false);
     }
-    vi.useRealTimers();
   });
 });

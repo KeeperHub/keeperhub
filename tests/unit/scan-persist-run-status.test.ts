@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
@@ -18,6 +18,10 @@ function bodyOf(call: unknown[]): Body {
 }
 
 describe("persistSuggestion run status", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("sends no status in the create and the schedule PATCH bodies", async () => {
     const mockFetch = vi
       .fn()

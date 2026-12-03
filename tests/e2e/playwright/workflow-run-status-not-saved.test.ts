@@ -1,5 +1,5 @@
-import postgres from "postgres";
 import { expect, test } from "./fixtures";
+import { getDbConnection } from "./utils/connection";
 import {
   createTestWorkflow,
   deleteTestWorkflow,
@@ -12,7 +12,7 @@ const NON_IDLE = new Set(["running", "success", "error"]);
 type StoredNode = { id: string; data: { status?: string } };
 
 async function readStoredNodes(workflowId: string): Promise<StoredNode[]> {
-  const sql = postgres(process.env.DATABASE_URL as string, { max: 1 });
+  const sql = getDbConnection();
   try {
     const rows =
       await sql`SELECT nodes FROM workflows WHERE id = ${workflowId}`;
@@ -72,7 +72,9 @@ test.describe("Run status stays out of the saved definition", () => {
 
     await triggerWorkflowManually(page);
 
-    const successMarks = page.locator(".react-flow__node .bg-green-500\\/50");
+    const successMarks = page.locator(
+      '.react-flow__node [data-status="success"]'
+    );
     await expect(successMarks.first()).toBeVisible({ timeout: 60_000 });
 
     // A drag forces a save while the run status is still shown on the nodes.
