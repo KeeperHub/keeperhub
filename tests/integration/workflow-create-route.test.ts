@@ -902,4 +902,36 @@ describe("POST /api/workflows/create key failures and idempotency", () => {
     expect(response.status).toBe(422);
     expect(recordIdempotentResponse).not.toHaveBeenCalled();
   });
+
+  it("puts the stored ETag on a replayed create", async () => {
+    const idempotency = await import("@/lib/idempotency");
+    vi.mocked(idempotency.idempotencyEarlyResponse).mockReturnValueOnce({
+      status: 200,
+      body: { id: "wf-1", idempotentReplay: true, meta: { etag: '"abc-1"' } },
+    });
+    const response = await POST(
+      request({ name: "Again", nodes: [], edges: [] })
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("ETag")).toBe('"abc-1"');
+    expect((await response.json()).meta.etag).toBe('"abc-1"');
+  });
+
+  it("sends no ETag on a replayed failure", async () => {
+    const idempotency = await import("@/lib/idempotency");
+    vi.mocked(idempotency.idempotencyEarlyResponse).mockReturnValueOnce({
+      status: 409,
+      body: {
+        error: "Idempotency-Key was reused",
+        code: "idempotency_conflict",
+      },
+    });
+    const response = await POST(
+      request({ name: "Again", nodes: [], edges: [] })
+    );
+
+    expect(response.status).toBe(409);
+    expect(response.headers.get("ETag")).toBeNull();
+  });
 });

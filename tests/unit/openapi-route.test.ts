@@ -714,6 +714,52 @@ describe("GET /api/openapi agent contracts", () => {
       ).toContain("If-Match");
     });
 
+    it("documents the real errors of a PUT by key", async () => {
+      const doc = await fetchDoc();
+      const put = doc.paths["/api/workflows/by-key/{key}"].put;
+      const responses = put.responses;
+      expect(
+        responses[400].content["application/json"].schema.oneOf
+      ).toContainEqual({ $ref: "#/components/schemas/Error" });
+      expect(responses[500].$ref).toBe("#/components/responses/InternalError");
+      expect(
+        responses[413].content["application/json"].schema.required
+      ).toEqual(["error"]);
+      expect(
+        responses[409].content["application/json"].schema.properties.error.const
+      ).toBe("KEY_CONFLICT");
+      expect(responses[503].headers["Retry-After"]).toBeDefined();
+      expect(responses[503].content["application/json"].schema.$ref).toBe(
+        "#/components/schemas/Error"
+      );
+      for (const status of [402, 403, 404, 422]) {
+        expect(responses[status]).toBeDefined();
+      }
+      expect(put.description).toContain(`${STRICT_HEADER}: 1`);
+      expect(put.description).toContain("positions");
+    });
+
+    it("documents the by-key read and delete errors in the error envelope", async () => {
+      const doc = await fetchDoc();
+      const { get, delete: del } = doc.paths["/api/workflows/by-key/{key}"];
+      for (const operation of [get, del]) {
+        expect(operation.responses[404].$ref).toBe(
+          "#/components/responses/NotFound"
+        );
+        expect(operation.responses[500].$ref).toBe(
+          "#/components/responses/InternalError"
+        );
+      }
+    });
+
+    it("keeps the documented answers of a PATCH next to the new 412", async () => {
+      const doc = await fetchDoc();
+      const patch = doc.paths["/api/workflows/{workflowId}"].patch.responses;
+      for (const status of [402, 403, 404, 409, 412, 422]) {
+        expect(patch[status]).toBeDefined();
+      }
+    });
+
     it("documents canonicalize errors with the error envelope and a nullable hash", async () => {
       const doc = await fetchDoc();
       const responses = doc.paths["/api/workflows/canonicalize"].post.responses;

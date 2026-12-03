@@ -102,12 +102,12 @@ they are replaced by the default edge. `warnings` otherwise stays empty. A defin
 - PUT by key and PATCH by id accept `If-Match`. Mismatch: 412 `{ "error": "PRECONDITION_FAILED",
   "message": "...", "currentEtag": "..." }`, nothing written. `If-Match: *` on PUT means "must exist". The check
   and the write run under a row lock, so two writers holding the same ETag cannot both succeed.
-  No `If-Match` keeps last-write-wins.
+  No `If-Match` keeps last-write-wins. A weak validator (`W/"..."`, as a CDN may produce) matches the same ETag.
 - PUT by key also accepts `If-None-Match: *` ("must not exist"): 412 `PRECONDITION_FAILED` with `currentEtag`
   when a live workflow already has the key.
 
 ## GET /api/workflows/by-key/{key}
-200 representation, `ETag` header. 404 `{ "error": "NOT_FOUND" }` when absent or soft-deleted, or in another org.
+200 representation, `ETag` header. 404 (error envelope, `not_found`) when absent or soft-deleted, or in another org.
 Keys may contain `/`; the route is a catch-all and the client sends the key path-escaped per segment. An invalid
 key is 400 `INVALID_KEY`.
 
@@ -115,14 +115,20 @@ key is 400 `INVALID_KEY`.
 Body: `{ name, description?, enabled?, projectId?, tagId?, nodes, edges }` (key comes from the path).
 Full replace: omitted optional fields reset to defaults. 201 created, 200 replaced; body is the representation
 plus `"changed": true|false`. A no-op (canonical definition and scalars equal) is a 200 with `changed: false` and
-no write: `updatedAt`, audit, history and schedules are untouched. Always strict (422 `NON_CANONICAL_DEFINITION`).
-A new key runs the create gates; an existing one is saved through the same update path as PATCH by id. Two
+no write: `updatedAt`, audit, history and schedules are untouched. Node positions are not part of that equality
+rule, so a PUT that only moves nodes is a no-op. Always strict (422 `NON_CANONICAL_DEFINITION`; 422 `DEFINITION_TOO_DEEP`
+for a definition nested too deeply). A body over 1 MiB is 413. A new key runs the create gates plus template syntax; an
+existing one is saved through the same gates as PATCH by id. Under the row lock the workflow must still have the key,
+in the caller's organization, and not be deleted; otherwise the key is resolved again, so a workflow renamed in the
+meantime is never overwritten. A save that keeps losing to concurrent writers is 503 `WRITE_CONTENTION` with
+`Retry-After`. A PUT that only renames a listed workflow does not bump `listingVersion`, as PATCH does not. Two
 creates of one key race on the unique index; the loser retries once as an update, and only a second failure is
 409 `KEY_CONFLICT`.
 
 ## DELETE /api/workflows/by-key/{key}
 Soft delete, keeps run history, never 409 for history. `?purgeHistory=true` is today's `force=true`. 204 on
-success, 404 when absent.
+success, 404 when absent or when the workflow no longer has that key. The key is checked again under the row lock, so
+a renamed workflow is not deleted and its runs are never purged.
 
 ## PATCH /api/workflows/{id}
 Accepts `key` (set, change, null to clear), honours `If-Match`, returns the representation with `ETag`.

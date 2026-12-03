@@ -14,6 +14,7 @@ import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
 import {
   attachWorkflowMeta,
   attachWorkflowMetaToList,
+  serializeWorkflowRow,
   workflowEtag,
 } from "@/lib/workflow/representation";
 
@@ -156,5 +157,25 @@ describe("workflow meta", () => {
     expect(meta.id).toBe("wf-1");
     const [item] = await attachWorkflowMetaToList([{ workflow, body: {} }]);
     expect(item.meta.contentHash).toBeNull();
+  });
+});
+
+describe("serializeWorkflowRow", () => {
+  it("turns the two dates into ISO strings and keeps every other column", () => {
+    const stored = row({ createdAt: new Date("2026-01-01T00:00:00.000Z") });
+    const body = serializeWorkflowRow(stored);
+    expect(body.createdAt).toBe("2026-01-01T00:00:00.000Z");
+    expect(body.updatedAt).toBe(UPDATED.toISOString());
+    expect(body).toEqual({
+      ...stored,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: UPDATED.toISOString(),
+    });
+  });
+
+  it("does not change the row it is given", () => {
+    const stored = row();
+    serializeWorkflowRow(stored);
+    expect(stored.updatedAt).toBe(UPDATED);
   });
 });

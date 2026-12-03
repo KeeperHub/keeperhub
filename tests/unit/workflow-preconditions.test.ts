@@ -23,7 +23,17 @@ describe("ifMatchSatisfied", () => {
     expect(ifMatchSatisfied('"abc-2"', etag)).toBe(false);
   });
 
-  it("never matches a weak ETag", () => {
-    expect(ifMatchSatisfied(`W/${etag}`, etag)).toBe(false);
+  it("matches a weakened ETag with the same validator", () => {
+    expect(ifMatchSatisfied(`W/${etag}`, etag)).toBe(true);
+    expect(ifMatchSatisfied(`"x-1", W/${etag}`, etag)).toBe(true);
+    expect(ifMatchSatisfied(etag, `W/${etag}`)).toBe(true);
+  });
+
+  it("rejects a weakened ETag with a different validator", () => {
+    expect(ifMatchSatisfied('W/"abc-2"', etag)).toBe(false);
+  });
+
+  it("does not treat a W/ inside the validator as a prefix", () => {
+    expect(ifMatchSatisfied('"W/abc-1"', etag)).toBe(false);
   });
 });

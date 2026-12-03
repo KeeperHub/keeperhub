@@ -15,7 +15,14 @@ vi.mock("server-only", () => ({}));
 // tests/setup.ts globally mocks @/lib/db; the routes need the real one.
 vi.unmock("@/lib/db");
 
-const { auth, access, audit, failures, hooks } = vi.hoisted(() => ({
+const { auth, access, audit, failures, hooks, spies } = vi.hoisted(() => ({
+  spies: {
+    userError: vi.fn(),
+    systemError: vi.fn(),
+    findStrictIssues: vi.fn(),
+    enforceStrict: vi.fn(),
+    syncSchedule: vi.fn(),
+  },
   hooks: { afterAccess: undefined as (() => Promise<unknown>) | undefined },
   failures: { auth: false },
   auth: { userId: "", organizationId: "" },
@@ -30,6 +37,12 @@ vi.mock("@/lib/middleware/auth-helpers", () => ({
         ? { error: "unauthorized" }
         : { ...auth, authMethod: "session" }
     ),
+  getDualCreatorContext: () =>
+    Promise.resolve(
+      failures.auth
+        ? { error: "unauthorized", code: "unauthorized", status: 401 }
+        : { ...auth, authMethod: "session", apiKeyId: null }
+    ),
   authFailureResponse: () => new Response(null, { status: 401 }),
 }));
 // security_audit_log is append-only, so a real audit write would block cleanup.
@@ -40,6 +53,28 @@ vi.mock("@/lib/security/audit-log", () => ({
   }),
   buildAuditMetadata: vi.fn(() => ({})),
 }));
+vi.mock("@/lib/logging", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/logging")>()),
+  logUserError: spies.userError,
+  logSystemError: spies.systemError,
+}));
+vi.mock("@/lib/workflow/strict-mode", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/workflow/strict-mode")>();
+  spies.findStrictIssues.mockImplementation(actual.findStrictIssues);
+  spies.enforceStrict.mockImplementation(actual.enforceStrictDefinition);
+  return {
+    ...actual,
+    findStrictIssues: spies.findStrictIssues,
+    enforceStrictDefinition: spies.enforceStrict,
+  };
+});
+vi.mock("@/lib/schedule-service", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/schedule-service")>();
+  spies.syncSchedule.mockImplementation(actual.syncPersistedWorkflowSchedule);
+  return { ...actual, syncPersistedWorkflowSchedule: spies.syncSchedule };
+});
 vi.mock("@/lib/middleware/require-scope", () => ({ requireScope: () => null }));
 vi.mock("@/lib/workflow/access", () => ({
   getWorkflowAccess: async () => {
@@ -61,10 +96,9 @@ import {
   users,
   workflowExecutions,
 } from "@/lib/db/schema";
-import { queuedWorkflowCount } from "@/lib/workflow/update-workflow";
+import { assertTestDatabase } from "../utils/assert-test-database";
 
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
-const TEST_DB_NAME = /_test(_\w+)?$/;
 const PREFIX = "test_wf_bykey_";
 const USER = `${PREFIX}user`;
 const ORG_A = `${PREFIX}org_a`;
@@ -140,7 +174,7 @@ describe("workflows by key", () => {
   }
 
   beforeAll(async () => {
-    expect(new URL(DATABASE_URL).pathname.slice(1)).toMatch(TEST_DB_NAME);
+    assertTestDatabase(DATABASE_URL);
     queryClient = postgres(DATABASE_URL, { max: 10 });
     db = drizzle(queryClient);
     await wipe();
@@ -168,6 +202,11 @@ describe("workflows by key", () => {
     });
     failures.auth = false;
     hooks.afterAccess = undefined;
+    spies.userError.mockClear();
+    spies.systemError.mockClear();
+    spies.findStrictIssues.mockClear();
+    spies.enforceStrict.mockClear();
+    spies.syncSchedule.mockClear();
     auth.userId = USER;
     auth.organizationId = ORG_A;
     await wipe();
@@ -253,7 +292,7 @@ describe("workflows by key", () => {
     for (const body of [{ projectId: "" }, { tagId: "" }]) {
       const res = await putKey("empty-ids", body);
       expect(res.status).toBe(400);
-      expect((await res.json()).error).toBe("INVALID_REQUEST");
+      expect((await res.json()).error).toBe("invalid_input");
     }
     expect(await liveRows("empty-ids")).toBe(0);
     await putKey("empty-ids");
@@ -510,14 +549,6 @@ describe("workflows by key", () => {
     expect(row.name).toBe("old");
   });
 
-  it("leaves no queue entries behind after a burst of PUTs", async () => {
-    await putKey("burst");
-    await Promise.all(
-      Array.from({ length: 10 }, (_, i) => putKey("burst", { name: `b${i}` }))
-    );
-    expect(queuedWorkflowCount()).toBe(0);
-  });
-
   it("derives workflowType on create the way an update does", async () => {
     const writeNode = {
       id: "w1",
@@ -635,7 +666,7 @@ describe("workflows by key", () => {
     expect(del.status).toBe(204);
     const gone = await GET(new Request("http://x.test/x"), ctx("keep"));
     expect(gone.status).toBe(404);
-    expect((await gone.json()).error).toBe("NOT_FOUND");
+    expect((await gone.json()).error).toBe("not_found");
     const runs =
       await queryClient`SELECT deleted_at FROM workflow_executions WHERE workflow_id = ${kept.id}`;
     expect(runs).toHaveLength(1);
@@ -770,5 +801,435 @@ describe("workflows by key", () => {
       etag: null,
       contentHash: null,
     });
+  });
+
+  // Runs `run` after the gates and before the commit transaction opens.
+  function beforeNextTransaction(run: () => Promise<unknown>): () => void {
+    const real = appDb.transaction.bind(appDb);
+    const spy = vi
+      .spyOn(appDb, "transaction")
+      .mockImplementationOnce(((...args: Parameters<typeof real>) =>
+        run().then(() => real(...args))) as typeof real);
+    return () => spy.mockRestore();
+  }
+
+  function patchById(
+    id: string,
+    body: Json,
+    headers: Record<string, string> = {}
+  ): Promise<Response> {
+    return PATCH(
+      new Request("http://x.test/p", {
+        method: "PATCH",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ workflowId: id }) }
+    ) as Promise<Response>;
+  }
+
+  function deleteKey(key: string, query = ""): Promise<Response> {
+    return DELETE(
+      new Request(`http://x.test/x${query}`, { method: "DELETE" }),
+      ctx(key)
+    );
+  }
+
+  async function rowOf(id: string): Promise<Json> {
+    const [row] = await queryClient`SELECT * FROM workflows WHERE id = ${id}`;
+    return row;
+  }
+
+  describe("the key is checked again under the lock", () => {
+    it("a PUT does not overwrite a workflow renamed after the key was resolved", async () => {
+      const old = await (await putKey("moved", { name: "old" })).json();
+      hooks.afterAccess = () =>
+        queryClient`UPDATE workflows SET key = 'moved-away' WHERE id = ${old.id}`;
+      const res = await putKey("moved", { name: "after" });
+      expect(res.status).toBe(201);
+      expect((await res.json()).id).not.toBe(old.id);
+      const row = await rowOf(old.id);
+      expect(row.name).toBe("old");
+      expect(row.key).toBe("moved-away");
+    });
+
+    it("a PUT does not overwrite a workflow renamed between the gates and the lock", async () => {
+      const old = await (await putKey("late", { name: "old" })).json();
+      const restore = beforeNextTransaction(
+        () =>
+          queryClient`UPDATE workflows SET key = 'late-away' WHERE id = ${old.id}`
+      );
+      const res = await putKey("late", { name: "after" });
+      restore();
+      expect(res.status).toBe(201);
+      expect((await res.json()).id).not.toBe(old.id);
+      expect((await rowOf(old.id)).name).toBe("old");
+    });
+
+    it("a PUT does not overwrite a workflow moved to another organization", async () => {
+      const old = await (await putKey("elsewhere", { name: "old" })).json();
+      const restore = beforeNextTransaction(
+        () =>
+          queryClient`UPDATE workflows SET organization_id = ${ORG_B} WHERE id = ${old.id}`
+      );
+      const res = await putKey("elsewhere", { name: "after" });
+      restore();
+      expect(res.status).toBe(201);
+      const row = await rowOf(old.id);
+      expect(row.name).toBe("old");
+      expect(row.organization_id).toBe(ORG_B);
+    });
+
+    it("a PUT with If-Match on a key renamed away is a 412 and writes nothing", async () => {
+      const old = await (await putKey("pinned-away", { name: "old" })).json();
+      hooks.afterAccess = () =>
+        queryClient`UPDATE workflows SET key = 'pinned-gone' WHERE id = ${old.id}`;
+      const res = await putKey(
+        "pinned-away",
+        { name: "after" },
+        { "If-Match": old.meta.etag }
+      );
+      expect(res.status).toBe(412);
+      expect((await rowOf(old.id)).name).toBe("old");
+      expect(await liveRows("pinned-away")).toBe(0);
+    });
+
+    it("a DELETE skips a workflow renamed after the key was resolved and purges none of its runs", async () => {
+      const wf = await (await putKey("del-renamed")).json();
+      await db.insert(workflowExecutions).values({
+        workflowId: wf.id,
+        userId: USER,
+        organizationId: ORG_A,
+        status: "success",
+      });
+      hooks.afterAccess = () =>
+        queryClient`UPDATE workflows SET key = 'del-renamed-away' WHERE id = ${wf.id}`;
+      const before = audit.count;
+      const res = await deleteKey("del-renamed", "?purgeHistory=true");
+      expect(res.status).toBe(404);
+      expect((await rowOf(wf.id)).deleted_at).toBeNull();
+      const runs =
+        await queryClient`SELECT deleted_at FROM workflow_executions WHERE workflow_id = ${wf.id}`;
+      expect(runs[0].deleted_at).toBeNull();
+      expect(audit.count).toBe(before);
+    });
+
+    it("a DELETE of a workflow deleted meanwhile is a 404 that purges nothing", async () => {
+      const wf = await (await putKey("del-twice")).json();
+      await db.insert(workflowExecutions).values({
+        workflowId: wf.id,
+        userId: USER,
+        organizationId: ORG_A,
+        status: "success",
+      });
+      hooks.afterAccess = () =>
+        queryClient`UPDATE workflows SET deleted_at = now() WHERE id = ${wf.id}`;
+      const res = await deleteKey("del-twice", "?purgeHistory=true");
+      expect(res.status).toBe(404);
+      const runs =
+        await queryClient`SELECT deleted_at FROM workflow_executions WHERE workflow_id = ${wf.id}`;
+      expect(runs[0].deleted_at).toBeNull();
+    });
+  });
+
+  describe("PATCH by id with If-Match under the lock", () => {
+    it("is a 404 and writes nothing when the workflow was deleted after it was read", async () => {
+      const wf = await (await putKey("patch-tomb")).json();
+      spies.syncSchedule.mockClear();
+      const restore = beforeNextTransaction(
+        () =>
+          queryClient`UPDATE workflows SET deleted_at = now() WHERE id = ${wf.id}`
+      );
+      const res = await patchById(
+        wf.id,
+        { name: "after", nodes },
+        { "If-Match": wf.meta.etag }
+      );
+      restore();
+      expect(res.status).toBe(404);
+      expect((await rowOf(wf.id)).name).toBe("wf");
+      expect(spies.syncSchedule).not.toHaveBeenCalled();
+    });
+
+    it("is a 412 when the row changed after the gates without moving the ETag", async () => {
+      const wf = await (await putKey("patch-quiet")).json();
+      const restore = beforeNextTransaction(
+        () =>
+          queryClient`UPDATE workflows SET deactivated_at = now() WHERE id = ${wf.id}`
+      );
+      const res = await patchById(
+        wf.id,
+        { enabled: true },
+        { "If-Match": wf.meta.etag }
+      );
+      restore();
+      expect(res.status).toBe(412);
+      expect((await rowOf(wf.id)).enabled).toBe(false);
+    });
+
+    it("a PATCH without If-Match is still a single UPDATE with no transaction", async () => {
+      const wf = await (await putKey("patch-plain")).json();
+      const spy = vi.spyOn(appDb, "transaction");
+      const res = await patchById(wf.id, { name: "plain" });
+      const opened = spy.mock.calls.length;
+      spy.mockRestore();
+      expect(res.status).toBe(200);
+      expect(opened).toBe(0);
+      expect((await rowOf(wf.id)).name).toBe("plain");
+    });
+  });
+
+  describe("PUT input limits and gates", () => {
+    it("answers a 20k deep definition with 422 DEFINITION_TOO_DEEP and logs a user error", async () => {
+      const deep = `${"[".repeat(20_000)}${"]".repeat(20_000)}`;
+      const raw = `{"name":"wf","nodes":[{"id":"t1","type":"trigger","data":{"type":"trigger","label":"","config":{"triggerType":"Manual","deep":${deep}}}}],"edges":[]}`;
+      const res = await PUT(
+        new Request("http://x.test/api/workflows/by-key/deep", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: raw,
+        }),
+        ctx("deep")
+      );
+      expect(res.status).toBe(422);
+      const body = await res.json();
+      expect(body.error).toBe("NON_CANONICAL_DEFINITION");
+      expect(body.issues[0].code).toBe("DEFINITION_TOO_DEEP");
+      expect(spies.userError).toHaveBeenCalledTimes(1);
+      expect(spies.systemError).not.toHaveBeenCalled();
+      expect(await liveRows("deep")).toBe(0);
+    });
+
+    it("answers a deep condition the sanitizer cannot walk with 422 too, and logs it once", async () => {
+      const group = `${'{"rules":['.repeat(20_000)}${"]}".repeat(20_000)}`;
+      const raw = `{"name":"wf","nodes":[{"id":"t1","type":"trigger","position":{"x":0,"y":0},"data":{"type":"trigger","label":"Manual","config":{"triggerType":"Manual"}}},{"id":"c1","type":"action","position":{"x":272,"y":0},"data":{"type":"action","label":"x","config":{"actionType":"Condition","conditionConfig":{"group":${group}}}}}],"edges":[]}`;
+      const res = await PUT(
+        new Request("http://x.test/api/workflows/by-key/deep2", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: raw,
+        }),
+        ctx("deep2")
+      );
+      expect(res.status).toBe(422);
+      expect((await res.json()).issues[0].code).toBe("DEFINITION_TOO_DEEP");
+      expect(spies.userError).toHaveBeenCalledTimes(1);
+      expect(spies.systemError).not.toHaveBeenCalled();
+    });
+
+    it("rejects a body over 1 MiB with 413 before reading it", async () => {
+      const res = await PUT(
+        new Request("http://x.test/api/workflows/by-key/big", {
+          method: "PUT",
+          headers: {
+            "content-type": "application/json",
+            "content-length": "2000000",
+          },
+          body: JSON.stringify({ name: "wf", nodes, edges: [] }),
+        }),
+        ctx("big")
+      );
+      expect(res.status).toBe(413);
+      expect(await liveRows("big")).toBe(0);
+    });
+
+    it("create and replace both reject a template token that does not parse", async () => {
+      const badNodes = [
+        trigger,
+        {
+          id: "a",
+          type: "action",
+          position: { x: 272, y: 0 },
+          data: {
+            type: "action",
+            label: "Say",
+            config: {
+              actionType: "discord/send-message",
+              discordMessage: "{{@trigger.input.ts}}",
+            },
+          },
+        },
+      ];
+      const badEdges = [{ id: "e1", source: "t1", target: "a" }];
+      const created = await putKey("tpl", {
+        nodes: badNodes,
+        edges: badEdges,
+      });
+      expect(created.status).toBe(400);
+      const createdBody = await created.json();
+      expect(createdBody.error).toBe("INVALID_TEMPLATE_SYNTAX");
+      expect(await liveRows("tpl")).toBe(0);
+
+      await putKey("tpl");
+      const replaced = await putKey("tpl", {
+        nodes: badNodes,
+        edges: badEdges,
+      });
+      expect(replaced.status).toBe(400);
+      expect(await replaced.json()).toEqual(createdBody);
+    });
+
+    it("runs the strict check once per PUT", async () => {
+      await putKey("strict-once");
+      spies.findStrictIssues.mockClear();
+      spies.enforceStrict.mockClear();
+      const res = await putKey("strict-once", { name: "second" });
+      expect(res.status).toBe(200);
+      expect(spies.findStrictIssues).toHaveBeenCalledTimes(1);
+      expect(spies.enforceStrict).not.toHaveBeenCalled();
+    });
+
+    it("answers errors in the error envelope", async () => {
+      const bad = await PUT(
+        new Request("http://x.test/x", { method: "PUT", body: "not json" }),
+        ctx("envelope")
+      );
+      expect(bad.status).toBe(400);
+      const body = await bad.json();
+      expect(body).toMatchObject({ error: "invalid_input" });
+      expect(typeof body.detail).toBe("string");
+      expect(typeof body.request_id).toBe("string");
+      expect(bad.headers.get("x-request-id")).toBe(body.request_id);
+
+      const missing = await GET(new Request("http://x.test/x"), ctx("nothing"));
+      expect(missing.status).toBe(404);
+      expect((await missing.json()).request_id).toBeTruthy();
+    });
+
+    it("answers KEY_CONFLICT when the create keeps losing the key race", async () => {
+      const spy = vi.spyOn(appDb, "insert").mockImplementation((() => {
+        throw Object.assign(new Error("duplicate"), {
+          code: "23505",
+          constraint_name: "idx_workflows_org_key",
+        });
+      }) as unknown as typeof appDb.insert);
+      const res = await putKey("always-raced");
+      spy.mockRestore();
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toBe("KEY_CONFLICT");
+    });
+  });
+
+  describe("weak ETags", () => {
+    it("accepts a weakened If-Match on PUT by key and on PATCH by id", async () => {
+      const created = await (await putKey("weak")).json();
+      const put = await putKey(
+        "weak",
+        { name: "n2" },
+        { "If-Match": `W/${created.meta.etag}` }
+      );
+      expect(put.status).toBe(200);
+      expect(put.headers.get("ETag")).not.toMatch(/^W\//);
+      const next = (await put.json()).meta.etag;
+      const patched = await patchById(
+        created.id,
+        { name: "n3" },
+        { "If-Match": `W/${next}` }
+      );
+      expect(patched.status).toBe(200);
+    });
+
+    it("still refuses a weakened ETag that differs", async () => {
+      await putKey("weak-stale");
+      const res = await putKey(
+        "weak-stale",
+        { name: "x" },
+        { "If-Match": 'W/"stale"' }
+      );
+      expect(res.status).toBe(412);
+    });
+  });
+
+  describe("endpoint labels and the listing version", () => {
+    function scheduleEndpoints(): unknown[] {
+      return spies.syncSchedule.mock.calls.map((call) => call[2]);
+    }
+
+    it("labels schedule sync and logs with the route that saved", async () => {
+      const wf = await (await putKey("label")).json();
+      spies.syncSchedule.mockClear();
+      await putKey("label", { name: "again" });
+      expect(scheduleEndpoints()).toEqual(["/api/workflows/by-key/[...key]"]);
+      spies.syncSchedule.mockClear();
+      await patchById(wf.id, { nodes });
+      expect(scheduleEndpoints()).toEqual(["/api/workflows/[workflowId]"]);
+    });
+
+    async function listedWorkflow(key: string): Promise<string> {
+      const { id } = await (await putKey(key)).json();
+      await queryClient`UPDATE workflows SET is_listed = true, listed_slug = ${`slug-${key}`}, input_schema = '{"type":"object"}'::jsonb WHERE id = ${id}`;
+      return id;
+    }
+
+    async function listingVersion(id: string): Promise<number> {
+      return (await rowOf(id)).listing_version;
+    }
+
+    it("a PUT that only renames a listed workflow keeps its listing version, as a PATCH does", async () => {
+      const id = await listedWorkflow("listed-rename");
+      const start = await listingVersion(id);
+      const renamed = await putKey("listed-rename", { name: "renamed" });
+      expect(renamed.status).toBe(200);
+      expect(await listingVersion(id)).toBe(start);
+      const patched = await patchById(id, { name: "renamed again" });
+      expect(patched.status).toBe(200);
+      expect(await listingVersion(id)).toBe(start);
+    });
+
+    it("a PUT that changes the definition of a listed workflow bumps it", async () => {
+      const id = await listedWorkflow("listed-edit");
+      const start = await listingVersion(id);
+      const res = await putKey("listed-edit", {
+        name: "wf",
+        nodes: [
+          {
+            ...trigger,
+            data: { ...trigger.data, label: "Edited" },
+          },
+        ],
+      });
+      expect(res.status).toBe(200);
+      expect(await listingVersion(id)).toBe(start + 1);
+    });
+  });
+
+  it("a PUT that only moves nodes is a no-op", async () => {
+    const created = await (await putKey("moves")).json();
+    const before = await counts(created.id);
+    const moved = await putKey("moves", {
+      nodes: [{ ...trigger, position: { x: 500, y: 300 } }],
+    });
+    expect(moved.status).toBe(200);
+    expect((await moved.json()).changed).toBe(false);
+    expect((await counts(created.id)).updatedAt).toBe(before.updatedAt);
+    expect((await counts(created.id)).history).toBe(before.history);
+  });
+
+  it("runs kept by a delete stay stored but the deleted workflow reads as hidden", async () => {
+    const wf = await (await putKey("kept-hidden")).json();
+    await db.insert(workflowExecutions).values({
+      workflowId: wf.id,
+      userId: USER,
+      organizationId: ORG_A,
+      status: "success",
+    });
+    expect((await deleteKey("kept-hidden")).status).toBe(204);
+    const { getWorkflowAccess } = await vi.importActual<
+      typeof import("@/lib/workflow/access")
+    >("@/lib/workflow/access");
+    const row = await rowOf(wf.id);
+    const access = await getWorkflowAccess(
+      {
+        userId: USER,
+        organizationId: row.organization_id,
+        isAnonymous: false,
+        deletedAt: row.deleted_at,
+      },
+      { userId: USER, organizationId: ORG_A, authMethod: "session" }
+    );
+    expect(access.isDeleted).toBe(true);
+    const runs =
+      await queryClient`SELECT id FROM workflow_executions WHERE workflow_id = ${wf.id} AND deleted_at IS NULL`;
+    expect(runs).toHaveLength(1);
   });
 });
