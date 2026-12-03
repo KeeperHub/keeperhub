@@ -57,7 +57,20 @@ describe("ownership emails", () => {
     const sent = lastSent();
     expect(sent.to).toBe("sam@example.com");
     expect(sent.subject).toBe("You are now the owner of Acme Ops on KeeperHub");
-    expect(sent.text).toContain("Alex Rivera made you the owner of Acme Ops");
+    expect(sent.text).toContain(
+      "Alex Rivera made you the owner of Acme Ops on KeeperHub. Alex Rivera is now an Admin."
+    );
+    // The money powers that moved, and the 2FA they ask for.
+    for (const power of [
+      "withdraw funds",
+      "export its private key",
+      "release held payments",
+      "manage billing and plans",
+      "delete the organization",
+    ]) {
+      expect(sent.text).toContain(power);
+    }
+    expect(sent.text).toContain("two-factor authentication");
     expect(sent.text).toContain(BASE.settingsUrl);
     expect(sent.html).toContain(`href="${BASE.settingsUrl}"`);
     expect(sent.html).toContain("Open organization settings");
@@ -75,10 +88,13 @@ describe("ownership emails", () => {
     expect(sent.to).toBe("alex@example.com");
     expect(sent.subject).toBe("You are now an admin of Acme Ops on KeeperHub");
     expect(sent.text).toContain(
-      "You transferred ownership of Acme Ops to Sam Lee. You are now an admin"
+      "You transferred ownership of Acme Ops to Sam Lee. You are now an Admin"
     );
     expect(sent.text).toContain(
-      `If you did not do this, contact ${SUPPORT_EMAIL}.`
+      "withdrawing funds, exporting the wallet key, held payments, billing and plans, and deleting the organization are now up to Sam Lee."
+    );
+    expect(sent.text).toContain(
+      `If you did not do this, change your password, sign out your other sessions under Account security, and contact ${SUPPORT_EMAIL}.`
     );
   });
 

@@ -13,6 +13,7 @@ import type { Page } from "@/lib/pagination";
 import { refetchSidebarIfTriggerChanged } from "@/lib/refetch-sidebar";
 import type { ActorCredential } from "@/lib/security/credential-label";
 import type { HeldPaymentView } from "@/lib/tempo/held-payment-view";
+import type { StepUpExtra } from "@/lib/wallet/step-up-client";
 import type { StepNeedingSender } from "@/lib/workflow/copy-safe-connections";
 import type { VoteDirection } from "@/lib/workflow/editor/votes";
 import type { WorkflowExportV1 } from "@/lib/workflow/export-schema";
@@ -689,6 +690,22 @@ export function postHeldPaymentBroadcast(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+}
+
+/** Transfer returns the raw Response for the same step-up branching. */
+export function postTransferOwnership(
+  organizationId: string,
+  newOwnerMemberId: string,
+  factors: StepUpExtra
+): Promise<Response> {
+  return fetch(
+    `/api/organizations/${encodeURIComponent(organizationId)}/transfer-ownership`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ newOwnerMemberId, ...factors }),
+    }
+  );
 }
 
 // User API

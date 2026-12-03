@@ -19,7 +19,12 @@ vi.mock("server-only", () => ({}));
 vi.unmock("@/lib/db");
 
 import { db } from "@/lib/db";
-import { member, organization, users } from "@/lib/db/schema";
+import {
+  member,
+  organization,
+  organizationWallets,
+  users,
+} from "@/lib/db/schema";
 import { transferOwnership } from "@/lib/org/transfer-ownership";
 
 const SKIP =
@@ -42,6 +47,7 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
   let seedDb: ReturnType<typeof drizzle>;
 
   async function cleanup(): Promise<void> {
+    await queryClient`DELETE FROM organization_wallets WHERE organization_id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM member WHERE organization_id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM organization WHERE id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM users WHERE id LIKE ${`${PREFIX}%`}`;
@@ -54,6 +60,30 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
     return Object.fromEntries(
       rows.map((row) => [row.user_id as string, row.role as string])
     );
+  }
+
+  async function walletCreators(orgId: string): Promise<string[]> {
+    const rows = await queryClient`
+      SELECT user_id FROM organization_wallets
+      WHERE organization_id = ${orgId} ORDER BY id
+    `;
+    return rows.map((row) => row.user_id as string);
+  }
+
+  async function addWallet(
+    id: string,
+    userId: string,
+    isActive: boolean,
+    organizationId = ORG
+  ): Promise<void> {
+    await seedDb.insert(organizationWallets).values({
+      id: `${PREFIX}${id}`,
+      userId,
+      organizationId,
+      email: `${userId}@transfer-owner.test`,
+      walletAddress: `0x${id.padStart(40, "0")}`,
+      isActive,
+    });
   }
 
   function transfer(
@@ -87,6 +117,7 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
   });
 
   beforeEach(async () => {
+    await queryClient`DELETE FROM organization_wallets WHERE organization_id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM member WHERE organization_id LIKE ${`${PREFIX}%`}`;
     await queryClient`UPDATE users SET deactivated_at = NULL WHERE id LIKE ${`${PREFIX}%`}`;
     const now = new Date();
@@ -122,6 +153,7 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
       previousOwnerMemberId: memberId(OWNER),
       newOwnerMemberId: memberId(ADMIN),
       newOwnerUserId: ADMIN,
+      previousWalletCreatorId: null,
     });
     expect(await rolesOf(ORG)).toMatchObject({
       [OWNER]: "admin",
@@ -129,6 +161,31 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
       [ADMIN_2]: "admin",
       [PLAIN]: "member",
     });
+  });
+
+  it("moves the wallet's creator link, which gates key export, to the new owner", async () => {
+    // An old inactive wallet made by someone else, and the active one.
+    await addWallet("a1", ADMIN_2, false);
+    await addWallet("b2", OWNER, true);
+    await addWallet("c3", OUTSIDER, true, OTHER_ORG);
+
+    const result = await transfer(OWNER, memberId(ADMIN));
+
+    expect(result).toMatchObject({
+      success: true,
+      previousWalletCreatorId: OWNER,
+    });
+    expect(await walletCreators(ORG)).toEqual([ADMIN, ADMIN]);
+    expect(await walletCreators(OTHER_ORG)).toEqual([OUTSIDER]);
+  });
+
+  it("leaves the wallet alone when the transfer is refused", async () => {
+    await addWallet("b2", OWNER, true);
+
+    const result = await transfer(OWNER, memberId(PLAIN));
+
+    expect(result.success).toBe(false);
+    expect(await walletCreators(ORG)).toEqual([OWNER]);
   });
 
   it("lets the new owner hand it back", async () => {

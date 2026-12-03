@@ -50,17 +50,40 @@ vi.mock("next/link", () => ({
     </a>
   ),
 }));
-const { postTransferOwnership, runWalletStepUp, session } = vi.hoisted(() => ({
-  postTransferOwnership: vi.fn(),
-  runWalletStepUp: vi.fn(),
-  session: { email: "alex@example.com" },
-}));
-vi.mock("@/components/settings/hub/hooks/use-org-members", () => ({
-  postTransferOwnership,
-}));
-vi.mock("@/lib/wallet/step-up-client", () => ({ runWalletStepUp }));
+const { postTransferOwnership, signStepUpChallenge, session } = vi.hoisted(
+  () => ({
+    postTransferOwnership: vi.fn(),
+    signStepUpChallenge: vi.fn(),
+    session: {
+      email: "alex@example.com",
+      twoFactorEnabled: true as boolean | undefined,
+    },
+  })
+);
+vi.mock("@/lib/api-client", () => ({ postTransferOwnership }));
+vi.mock("@/lib/wallet/step-up-client", () => ({ signStepUpChallenge }));
 vi.mock("@/lib/auth-client", () => ({
-  useSession: () => ({ data: { user: { email: session.email } } }),
+  useSession: () => ({
+    data: {
+      user: {
+        email: session.email,
+        twoFactorEnabled: session.twoFactorEnabled,
+      },
+    },
+  }),
+}));
+vi.mock("sonner", () => ({
+  toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() },
+}));
+// The real field is contentEditable, which jsdom does not type into.
+vi.mock("@/components/auth/email-otp-field", () => ({
+  EmailOtpField: ({
+    id,
+    onChange,
+  }: {
+    id: string;
+    onChange: (v: string) => void;
+  }) => <input id={id} onChange={(e) => onChange(e.target.value)} />,
 }));
 // The shared code steps, reduced to two fields and a submit.
 vi.mock("@/components/auth/dual-factor-steps", () => ({
@@ -98,6 +121,7 @@ import { MembersTable } from "@/components/settings/hub/members/members-table";
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
 const ORG_NAME = "Acme Ops";
+const WALLET_EMAIL = `0x${"ab".repeat(20)}@wallet.keeperhub.com`;
 
 function person(id: string, name: string, role: string): OrgMember {
   return {
@@ -210,6 +234,7 @@ function field(id: string): HTMLInputElement {
 beforeEach(() => {
   vi.clearAllMocks();
   session.email = "alex@example.com";
+  session.twoFactorEnabled = true;
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -316,23 +341,105 @@ describe("MembersTable ownership transfer", () => {
     expect(onTransferred).not.toHaveBeenCalled();
   });
 
-  it("has a wallet account sign instead of typing codes", async () => {
-    session.email = `0x${"ab".repeat(20)}@wallet.keeperhub.com`;
-    runWalletStepUp.mockImplementation(
-      (send: (extra: { signature: string }) => Promise<Response>) =>
-        send({ signature: "0xsig" })
-    );
-    postTransferOwnership.mockResolvedValue(answer(200, { success: true }));
+  it("has a wallet account with no other factor just sign", async () => {
+    session.email = WALLET_EMAIL;
+    signStepUpChallenge.mockResolvedValue("0xsig");
+    postTransferOwnership
+      .mockResolvedValueOnce(
+        answer(401, {
+          code: "signature_required",
+          challenge: "c1",
+          required: ["wallet"],
+        })
+      )
+      .mockResolvedValueOnce(answer(200, { success: true }));
     render(true);
     openTransfer();
     type(ORG_NAME);
 
-    await click("Sign and transfer");
+    await click("Continue");
 
-    expect(postTransferOwnership).toHaveBeenCalledWith("org_1", ADMIN.id, {
+    expect(signStepUpChallenge).toHaveBeenCalledWith("c1");
+    expect(postTransferOwnership).toHaveBeenLastCalledWith("org_1", ADMIN.id, {
       signature: "0xsig",
     });
     expect(onTransferred).toHaveBeenCalledWith(ADMIN, true);
+  });
+
+  it("asks a wallet account for its codes, then signs a fresh challenge", async () => {
+    session.email = WALLET_EMAIL;
+    signStepUpChallenge.mockResolvedValue("0xsig");
+    postTransferOwnership.mockResolvedValueOnce(
+      answer(401, {
+        code: "signature_required",
+        challenge: "c1",
+        required: ["wallet", "totp", "email"],
+      })
+    );
+    render(true);
+    openTransfer();
+    type(ORG_NAME);
+
+    await click("Continue");
+
+    expect(signStepUpChallenge).not.toHaveBeenCalled();
+    const sign = buttonNamed("Sign and transfer");
+    expect(sign.disabled).toBe(true);
+    type("111111", field("transfer-wallet-email-otp"));
+    type("222222", field("transfer-wallet-totp"));
+    expect(sign.disabled).toBe(false);
+
+    postTransferOwnership
+      .mockResolvedValueOnce(
+        answer(401, {
+          code: "signature_required",
+          challenge: "c2",
+          required: ["wallet", "totp", "email"],
+        })
+      )
+      .mockResolvedValueOnce(answer(200, { success: true }));
+    await click("Sign and transfer");
+
+    expect(signStepUpChallenge).toHaveBeenCalledWith("c2");
+    expect(postTransferOwnership).toHaveBeenLastCalledWith("org_1", ADMIN.id, {
+      code: "222222",
+      emailOtp: "111111",
+      signature: "0xsig",
+    });
+    expect(onTransferred).toHaveBeenCalledWith(ADMIN, true);
+  });
+
+  it("asks a wallet account only for the factors it turned on", async () => {
+    session.email = WALLET_EMAIL;
+    postTransferOwnership.mockResolvedValueOnce(
+      answer(401, {
+        code: "signature_required",
+        challenge: "c1",
+        required: ["wallet", "totp"],
+      })
+    );
+    render(true);
+    openTransfer();
+    type(ORG_NAME);
+
+    await click("Continue");
+
+    expect(field("transfer-wallet-totp")).not.toBeNull();
+    expect(field("transfer-wallet-email-otp")).toBeNull();
+    type("222222", field("transfer-wallet-totp"));
+    expect(buttonNamed("Sign and transfer").disabled).toBe(false);
+  });
+
+  it("sends an email account without two-factor to set it up first", () => {
+    session.twoFactorEnabled = false;
+    render(true);
+    openTransfer();
+    type(ORG_NAME);
+
+    const setup = dialog()?.querySelector('a[href="/settings/security"]');
+    expect(setup?.textContent).toBe("Account security");
+    expect(confirmField().disabled).toBe(true);
+    expect(buttonNamed("Continue").disabled).toBe(true);
   });
 
   it("locks the dialog when the server says nothing can change", async () => {
@@ -340,7 +447,10 @@ describe("MembersTable ownership transfer", () => {
     openTransfer();
     type(ORG_NAME);
     postTransferOwnership.mockResolvedValue(
-      answer(404, { error: "That member is no longer in this organization." })
+      answer(404, {
+        code: "target_not_found",
+        error: "That member is no longer in this organization.",
+      })
     );
 
     await click("Continue");
@@ -362,9 +472,47 @@ describe("MembersTable ownership transfer", () => {
 
     await click("Continue");
 
-    expect(dialog()?.querySelector('[role="alert"]')).not.toBeNull();
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toContain(
+      "could not confirm the transfer"
+    );
     expect(buttonNamed("Continue").disabled).toBe(false);
     expect(buttonNamed("Cancel")).toBeTruthy();
+    // It may have gone through, so the roles are reloaded.
+    expect(onTransferred).toHaveBeenCalledWith(ADMIN, false);
+  });
+
+  it("reloads the roles after a server error, which may hide a done transfer", async () => {
+    render(true);
+    openTransfer();
+    type(ORG_NAME);
+    postTransferOwnership.mockResolvedValue(answer(500, { error: "boom" }));
+
+    await click("Continue");
+
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toContain(
+      "could not confirm the transfer"
+    );
+    expect(onTransferred).toHaveBeenCalledWith(ADMIN, false);
+  });
+
+  it("keeps a refused wallet signature's own reason", async () => {
+    session.email = WALLET_EMAIL;
+    signStepUpChallenge.mockRejectedValue(
+      new Error("You rejected the request")
+    );
+    postTransferOwnership.mockResolvedValueOnce(
+      answer(401, { code: "signature_required", challenge: "c1", required: [] })
+    );
+    render(true);
+    openTransfer();
+    type(ORG_NAME);
+
+    await click("Continue");
+
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
+      "You rejected the request"
+    );
+    expect(onTransferred).not.toHaveBeenCalled();
   });
 
   it("closes when the account first needs two-factor set up", async () => {
@@ -378,7 +526,8 @@ describe("MembersTable ownership transfer", () => {
     await click("Continue");
 
     expect(dialog()).toBeNull();
-    expect(onTransferred).not.toHaveBeenCalled();
+    // A guard refusal can mean the caller is no longer the owner.
+    expect(onTransferred).toHaveBeenCalledWith(ADMIN, false);
   });
 
   it("opens fresh for the next admin after a cancel", () => {

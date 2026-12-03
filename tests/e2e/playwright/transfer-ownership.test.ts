@@ -59,6 +59,22 @@ async function withAdmin(page: Page): Promise<void> {
   );
 }
 
+// The dialog asks email accounts to set up 2FA first; the seeded user has none.
+async function withTwoFactor(page: Page): Promise<void> {
+  await page.route("**/api/auth/get-session**", async (route: Route) => {
+    const response = await route.fetch();
+    const data = (await response.json()) as {
+      user?: Record<string, unknown>;
+    } | null;
+    await route.fulfill({
+      response,
+      json: data?.user
+        ? { ...data, user: { ...data.user, twoFactorEnabled: true } }
+        : data,
+    });
+  });
+}
+
 async function fitsOnScreen(
   page: Page,
   locator: Locator,
@@ -107,6 +123,7 @@ test.describe("transferring ownership", () => {
     }) => {
       await page.setViewportSize(screen);
       await withAdmin(page);
+      await withTwoFactor(page);
       let posted: unknown;
       await page.route(
         "**/api/organizations/*/transfer-ownership",

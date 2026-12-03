@@ -10,6 +10,10 @@ import { db } from "@/lib/db";
 import { invitation, member } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import {
+  isAssignableRole,
+  ROLE_CHOICE_MESSAGE,
+} from "@/lib/org/assignable-role";
+import {
   getInviteChallengeMessage,
   verifyInviteChallenge,
 } from "@/lib/org/wallet-invite-challenge";
@@ -93,6 +97,16 @@ async function loadContext(
       status: 403,
       error: "Sign in with the invited wallet to accept.",
       code: "wrong_account",
+    };
+  }
+
+  // Inserted here without better-auth's hooks, so the same role rule applies.
+  if (!isAssignableRole(invite.role ?? "member")) {
+    return {
+      ok: false,
+      status: 400,
+      error: ROLE_CHOICE_MESSAGE,
+      code: "invalid_role",
     };
   }
 

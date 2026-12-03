@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { DualFactorSteps } from "@/components/auth/dual-factor-steps";
+import { EmailOtpField } from "@/components/auth/email-otp-field";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -16,28 +17,55 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
-import { loginIdentifier } from "@/lib/auth/login-identifier";
+import { postTransferOwnership } from "@/lib/api-client";
 import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { useSession } from "@/lib/auth-client";
 import { handleGuardError } from "@/lib/client/handle-guard-error";
+import type { StepUpFactor } from "@/lib/mfa/step-up-policy";
 import { useDualFactorState } from "@/lib/mfa/use-dual-factor-state";
-import { runWalletStepUp } from "@/lib/wallet/step-up-client";
+import { personLabel } from "@/lib/org/person-label";
 import {
-  type OrgMember,
-  postTransferOwnership,
-  type StepUpFields,
-} from "../hooks/use-org-members";
+  type StepUpExtra,
+  signStepUpChallenge,
+} from "@/lib/wallet/step-up-client";
+import type { OrgMember } from "../hooks/use-org-members";
 
-const RETRY =
-  "Could not transfer ownership. Nothing changed. Check your connection and try again.";
+const UNCONFIRMED =
+  "We could not confirm the transfer. Check the roles in the list before trying again.";
 
-// The transfer's own refusals: the people changed, so a retry cannot help.
-const FINAL_STATUSES = new Set([400, 403, 404]);
+// The people changed, so trying again cannot help.
+const FINAL_CODES = new Set([
+  "not_member",
+  "target_is_self",
+  "target_not_found",
+  "target_not_admin",
+  "target_deactivated",
+]);
+
+type Phase = "confirm" | "codes" | "wallet-codes";
+
+type Answer = {
+  code?: string;
+  error?: string;
+  challenge?: string;
+  required?: StepUpFactor[];
+};
+
+// Typed and stored names compared the way people see them.
+const sameName = (a: string, b: string): boolean =>
+  a.trim().normalize("NFC") === b.trim().normalize("NFC");
+
+async function readAnswer(response: Response): Promise<Answer> {
+  return (await response
+    .clone()
+    .json()
+    .catch(() => ({}))) as Answer;
+}
 
 /**
  * The owner hands the organization to an admin: type its name, then the
  * step-up every sensitive action asks for (email and authenticator codes, or
- * a wallet signature).
+ * a wallet signature plus whatever factors the wallet account turned on).
  */
 export function TransferOwnershipDialog({
   member,
@@ -51,98 +79,171 @@ export function TransferOwnershipDialog({
   organizationId: string;
   organizationName: string;
   onOpenChange: (next: boolean) => void;
-  /** After a transfer, or one refused because the people changed. */
+  /** After a transfer, or after any answer that may mean roles changed. */
   onTransferred: (member: OrgMember, succeeded: boolean) => Promise<void>;
 }): React.ReactElement {
   const { data: session } = useSession();
-  const isWallet = isWalletEmail(session?.user?.email);
+  const user = session?.user as
+    | { email?: string | null; twoFactorEnabled?: boolean | null }
+    | undefined;
+  const isWallet = isWalletEmail(user?.email);
+  // Email accounts need an authenticator for any owner action.
+  const needsTwoFactor = !isWallet && user?.twoFactorEnabled === false;
   const dual = useDualFactorState();
   const [typed, setTyped] = useState("");
-  const [phase, setPhase] = useState<"confirm" | "codes">("confirm");
+  const [phase, setPhase] = useState<Phase>("confirm");
+  const [walletFactors, setWalletFactors] = useState<StepUpFactor[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; final: boolean }>();
 
-  const who =
-    member?.user.name ||
-    (member ? loginIdentifier(member.user.email).shown : "This admin");
-  const matches = typed.trim() === organizationName;
+  const who = member ? personLabel(member.user, "This admin") : "This admin";
+  const matches = sameName(typed, organizationName);
   const locked = error?.final === true;
 
   // Cleared on the way out, so it opens fresh for the next admin.
   const close = (): void => {
     setTyped("");
     setPhase("confirm");
+    setWalletFactors([]);
     setError(undefined);
     dual.reset();
     onOpenChange(false);
   };
 
-  const send = (factors: StepUpFields): Promise<Response> =>
+  const send = (factors: StepUpExtra): Promise<Response> =>
     postTransferOwnership(organizationId, member?.id ?? "", factors);
 
   const settle = async (response: Response, target: OrgMember) => {
     if (await handleGuardError(response)) {
       close();
+      await onTransferred(target, false);
       return;
     }
-    const data = (await response.json().catch(() => ({}))) as {
-      code?: string;
-      error?: string;
-    };
+    const data = await readAnswer(response);
     const retry = (message: string): void =>
       setError({ message, final: false });
-    // The server emailed a code: on to the codes.
     if (data.code === "factors_required") {
       setPhase("codes");
     }
     if (dual.handleResponse(data.code, data.error, retry)) {
       return;
     }
-    if (!data.code && FINAL_STATUSES.has(response.status)) {
+    if (data.code && FINAL_CODES.has(data.code)) {
       setPhase("confirm");
-      setError({ message: data.error ?? RETRY, final: true });
+      setError({ message: data.error ?? UNCONFIRMED, final: true });
       await onTransferred(target, false);
       return;
     }
-    retry(data.error ?? RETRY);
+    if (response.status >= 500) {
+      // It may have gone through before the answer was lost.
+      retry(UNCONFIRMED);
+      await onTransferred(target, false);
+      return;
+    }
+    retry(data.error ?? UNCONFIRMED);
   };
 
-  const attempt = async (factors: StepUpFields = {}): Promise<void> => {
+  const finish = async (response: Response, target: OrgMember) => {
+    if (response.ok) {
+      close();
+      await onTransferred(target, true);
+    } else {
+      await settle(response, target);
+    }
+  };
+
+  // Wallet accounts: the first answer names every factor and emails any code,
+  // so the codes are collected first and the wallet signs once.
+  const startWallet = async (target: OrgMember): Promise<void> => {
+    const first = await send({});
+    const data = await readAnswer(first);
+    if (!(first.status === 401 && data.challenge)) {
+      await finish(first, target);
+      return;
+    }
+    const extra = (data.required ?? []).filter((f) => f !== "wallet");
+    if (extra.length > 0) {
+      setWalletFactors(extra);
+      setPhase("wallet-codes");
+      return;
+    }
+    const signature = await signStepUpChallenge(data.challenge);
+    await finish(await send({ signature }), target);
+  };
+
+  // The codes go first; the wallet then signs a fresh challenge with them.
+  const submitWalletCodes = async (target: OrgMember): Promise<void> => {
+    const codes = {
+      code: dual.totpCode.trim() || undefined,
+      emailOtp: dual.emailOtp.trim() || undefined,
+    };
+    const first = await send(codes);
+    const data = await readAnswer(first);
+    if (!(first.status === 401 && data.challenge)) {
+      await finish(first, target);
+      return;
+    }
+    const signature = await signStepUpChallenge(data.challenge);
+    await finish(await send({ ...codes, signature }), target);
+  };
+
+  const run = async (
+    step: (target: OrgMember) => Promise<void>
+  ): Promise<void> => {
     if (!member) {
       return;
     }
     setBusy(true);
     setError(undefined);
     try {
-      // A wallet account signs a fresh challenge, with any codes it also uses.
-      const response = isWallet
-        ? await runWalletStepUp((extra) => send({ ...factors, ...extra }))
-        : await send(factors);
-      if (response.ok) {
-        close();
-        await onTransferred(member, true);
-      } else {
-        await settle(response, member);
-      }
+      await step(member);
     } catch (failure) {
-      // A refused wallet signature lands here, with its own reason.
+      // A refused wallet signature has its own reason; a lost connection
+      // may have come after the change was made.
+      const network = failure instanceof TypeError;
       setError({
-        message: failure instanceof Error ? failure.message : RETRY,
+        message:
+          !network && failure instanceof Error ? failure.message : UNCONFIRMED,
         final: false,
       });
+      if (network) {
+        await onTransferred(member, false);
+      }
     } finally {
       setBusy(false);
     }
   };
 
-  const confirmLabel = isWallet ? "Sign and transfer" : "Continue";
+  const onContinue = (): void => {
+    const step = isWallet
+      ? startWallet
+      : async (target: OrgMember) => finish(await send({}), target);
+    run(step).catch(() => undefined);
+  };
+
+  const walletCodesReady =
+    (!walletFactors.includes("totp") || dual.totpCode.trim().length === 6) &&
+    (!walletFactors.includes("email") || dual.emailOtp.trim().length === 6);
+
+  const backToConfirm = (): void => {
+    setError(undefined);
+    setPhase("confirm");
+  };
+
+  const context = (
+    <>
+      Confirm it is you to make <strong>{who}</strong> the owner of{" "}
+      <strong>{organizationName}</strong>.
+    </>
+  );
 
   return (
     <AlertDialog
       onOpenChange={(next) => !(next || busy) && close()}
       open={member !== null}
     >
-      <AlertDialogContent>
+      {/* A long name without spaces breaks rather than widening the window. */}
+      <AlertDialogContent className="[overflow-wrap:anywhere]">
         <AlertDialogHeader>
           {/* Clear of the close button: a long name runs the title under it. */}
           <AlertDialogTitle className="px-6 sm:pl-0">
@@ -159,45 +260,99 @@ export function TransferOwnershipDialog({
           </Notice>
         )}
 
-        {phase === "codes" ? (
+        {phase === "codes" && (
           <DualFactorSteps
             busy={busy}
-            context={
-              <>
-                Confirm it is you to make <strong>{who}</strong> the owner of{" "}
-                <strong>{organizationName}</strong>.
-              </>
-            }
+            context={context}
             dual={dual}
-            onBack={() => {
-              setError(undefined);
-              setPhase("confirm");
-            }}
+            onBack={backToConfirm}
             onPrefetchEmail={() => dual.prefetchEmail(() => send({}))}
             onResendEmail={() => dual.resendEmail(() => send({}))}
             onSubmit={() =>
-              attempt({
-                code: dual.totpCode.trim(),
-                emailOtp: dual.emailOtp.trim() || undefined,
-              })
+              run(async (target) =>
+                finish(
+                  await send({
+                    code: dual.totpCode.trim(),
+                    emailOtp: dual.emailOtp.trim() || undefined,
+                  }),
+                  target
+                )
+              )
             }
             submitLabel="Transfer ownership"
             submitVariant="destructive"
           />
-        ) : (
+        )}
+
+        {phase === "wallet-codes" && (
+          <>
+            <p className="text-muted-foreground text-sm">
+              {context} Enter your codes, then sign with your wallet.
+            </p>
+            {walletFactors.includes("email") && (
+              <div className="flex flex-col gap-2">
+                <EmailOtpField
+                  id="transfer-wallet-email-otp"
+                  label="Email code"
+                  onChange={dual.setEmailOtp}
+                  value={dual.emailOtp}
+                />
+                <p className="text-muted-foreground text-xs">
+                  We emailed a 6-digit code to your step-up address. It expires
+                  in 5 minutes.
+                </p>
+              </div>
+            )}
+            {walletFactors.includes("totp") && (
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="transfer-wallet-totp">Authenticator code</Label>
+                <Input
+                  autoComplete="one-time-code"
+                  className="text-center font-mono text-lg tracking-[0.3em]"
+                  id="transfer-wallet-totp"
+                  inputMode="numeric"
+                  maxLength={6}
+                  onChange={(event) =>
+                    dual.setTotpCode(event.target.value.replace(/\D/g, ""))
+                  }
+                  placeholder="000000"
+                  value={dual.totpCode}
+                />
+              </div>
+            )}
+            <AlertDialogFooter>
+              <Button disabled={busy} onClick={backToConfirm} variant="outline">
+                Back
+              </Button>
+              <Button
+                disabled={!walletCodesReady || busy}
+                onClick={() => {
+                  run(submitWalletCodes).catch(() => undefined);
+                }}
+                variant="destructive"
+              >
+                {busy ? "Working..." : "Sign and transfer"}
+              </Button>
+            </AlertDialogFooter>
+          </>
+        )}
+
+        {phase === "confirm" && (
           <>
             <ul className="flex list-disc flex-col gap-1.5 pl-[18px] text-sm">
               <li>
                 You become an <strong className="font-semibold">Admin</strong>.
-                You keep access to workflows, wallets and members.
+                You keep workflows, members and the settings admins manage.
               </li>
               <li>
                 {who} becomes the{" "}
-                <strong className="font-semibold">Owner</strong>: they manage
-                billing and plans, and can delete the organization.
+                <strong className="font-semibold">Owner</strong>: withdrawing
+                funds, exporting the wallet key, held payments, billing and
+                plans, and deleting the organization move to them.
               </li>
               <li>
-                An organization has one owner. Only {who} can hand it on again.
+                An organization has one owner. You cannot undo this yourself:
+                only {who} can hand it back.
               </li>
             </ul>
 
@@ -214,17 +369,31 @@ export function TransferOwnershipDialog({
               .
             </Notice>
 
+            {needsTwoFactor && (
+              <Notice tone="warning">
+                Transferring ownership asks for an authenticator code. Set up
+                two-factor authentication under{" "}
+                <Link
+                  className="underline underline-offset-2"
+                  href="/settings/security"
+                >
+                  Account security
+                </Link>{" "}
+                first.
+              </Notice>
+            )}
+
             <div className="flex flex-col gap-2">
               <Label htmlFor="transferOwnershipConfirmation">
                 Type{" "}
-                <span className="break-all font-mono font-semibold">
+                <span className="font-mono font-semibold">
                   {organizationName}
                 </span>{" "}
                 to confirm
               </Label>
               <Input
                 autoComplete="off"
-                disabled={busy || locked}
+                disabled={busy || locked || needsTwoFactor}
                 id="transferOwnershipConfirmation"
                 onChange={(e) => setTyped(e.target.value)}
                 placeholder={organizationName}
@@ -234,7 +403,7 @@ export function TransferOwnershipDialog({
                 {isWallet
                   ? "Next, sign with your wallet to confirm it is you."
                   : "Next, confirm it is you with an emailed code and your authenticator code."}{" "}
-                We will email you both once it is done.
+                When it is done, we email you and {who}.
               </span>
             </div>
 
@@ -243,13 +412,11 @@ export function TransferOwnershipDialog({
                 {locked ? "Close" : "Cancel"}
               </AlertDialogCancel>
               <Button
-                disabled={!matches || busy || locked}
-                onClick={() => {
-                  attempt().catch(() => undefined);
-                }}
+                disabled={!matches || busy || locked || needsTwoFactor}
+                onClick={onContinue}
                 variant="destructive"
               >
-                {busy ? "Working..." : confirmLabel}
+                {busy ? "Working..." : "Continue"}
               </Button>
             </AlertDialogFooter>
           </>

@@ -1,7 +1,6 @@
 import { eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { loginIdentifier } from "@/lib/auth/login-identifier";
 import { db } from "@/lib/db";
 import { organization, users } from "@/lib/db/schema";
 import {
@@ -12,48 +11,63 @@ import { ErrorCategory, logSystemError, logSystemWarn } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import { deliverableAddress } from "@/lib/notifications/deliverable-address";
-import { appBaseUrl } from "@/lib/notifications/failure-alerts/messages";
+import { personLabel } from "@/lib/org/person-label";
 import {
+  precheckTransfer,
   type TransferOwnershipError,
   transferOwnership,
 } from "@/lib/org/transfer-ownership";
 import {
   buildAuditMetadata,
+  newCorrelationId,
   recordAuditEvents,
 } from "@/lib/security/audit-log";
+import { appUrl } from "@/lib/site/identity";
 
+// Every refusal leaves the roles as they were.
 const ERRORS: Record<
   TransferOwnershipError,
-  { message: string; status: number }
+  { message: string; status: number; code: string }
 > = {
   NOT_MEMBER: {
     message: "You are not a member of this organization.",
     status: 403,
+    code: "not_member",
   },
   NOT_OWNER: {
     message: "Only the organization owner can transfer ownership.",
     status: 403,
+    code: "not_owner",
   },
   TARGET_IS_SELF: {
     message: "You are already the owner of this organization.",
     status: 400,
+    code: "target_is_self",
   },
   TARGET_NOT_FOUND: {
     message:
-      "That member is no longer in this organization. Refresh the list and try again.",
+      "That member is no longer in this organization, so nothing changed. You are still the owner.",
     status: 404,
+    code: "target_not_found",
   },
   TARGET_NOT_ADMIN: {
     message:
-      "Ownership can only go to an admin. Make them an admin first, then transfer ownership.",
-    status: 400,
+      "That member is no longer an admin, so nothing changed. Only an admin can become the owner.",
+    status: 409,
+    code: "target_not_admin",
   },
   TARGET_DEACTIVATED: {
     message:
-      "That member's account is deactivated, so it cannot own the organization.",
-    status: 400,
+      "That member's account is deactivated, so nothing changed. A deactivated account cannot own the organization.",
+    status: 409,
+    code: "target_deactivated",
   },
 };
+
+function refusal(error: TransferOwnershipError): NextResponse {
+  const { message, status, code } = ERRORS[error];
+  return NextResponse.json({ error: message, code }, { status });
+}
 
 type TransferBody = {
   newOwnerMemberId: string;
@@ -78,14 +92,6 @@ async function readBody(request: Request): Promise<TransferBody> {
     signature: asString(fields.signature),
   };
 }
-
-// A wallet account has no mailbox, so it goes by its wallet address.
-const displayName = (person: {
-  name: string | null;
-  email: string | null;
-}): string =>
-  person.name?.trim() ||
-  (person.email ? loginIdentifier(person.email).shown : "A member");
 
 // Best effort: the transfer has already happened, so a failed email is logged only.
 async function notifyOwnershipChange(params: {
@@ -117,7 +123,7 @@ async function notifyOwnershipChange(params: {
     if (!(org && previous && next)) {
       return;
     }
-    const settingsUrl = `${appBaseUrl()}/settings/${encodeURIComponent(organizationId)}/organization`;
+    const settingsUrl = `${appUrl()}/settings/${encodeURIComponent(organizationId)}/organization`;
     const toNext = deliverableAddress(next);
     const toPrevious = deliverableAddress(previous);
     await Promise.all([
@@ -125,14 +131,14 @@ async function notifyOwnershipChange(params: {
         sendOwnershipTransferredEmail({
           email: toNext,
           organizationName: org.name,
-          previousOwnerName: displayName(previous),
+          previousOwnerName: personLabel(previous),
           settingsUrl,
         }),
       toPrevious &&
         sendOwnershipHandedOverEmail({
           email: toPrevious,
           organizationName: org.name,
-          newOwnerName: displayName(next),
+          newOwnerName: personLabel(next),
           settingsUrl,
         }),
     ]);
@@ -173,6 +179,16 @@ export async function POST(
       );
     }
 
+    // Refused before any code is emailed; checked again under lock below.
+    const early = await precheckTransfer(db, {
+      organizationId,
+      ownerUserId: session.user.id,
+      newOwnerMemberId,
+    });
+    if (early) {
+      return refusal(early);
+    }
+
     // Owner, plus the second factors every sensitive action asks for. A first
     // call without codes gets 401 factors_required and an emailed code.
     const authorized = await authorizeAction({
@@ -189,6 +205,8 @@ export async function POST(
 
     const userId = session.user.id;
     const metadata = buildAuditMetadata(request);
+    // One id ties the three events together in the trail.
+    const correlationId = newCorrelationId();
     const result = await db.transaction(async (tx) => {
       const outcome = await transferOwnership(tx, {
         organizationId,
@@ -201,25 +219,40 @@ export async function POST(
           organizationId,
           authMethod: "session" as const,
         };
+        const shared = { actor, metadata, correlationId };
         await recordAuditEvents(
           [
             {
-              actor,
+              ...shared,
+              action: "org.ownership_transferred",
+              resourceType: "organization",
+              resourceId: organizationId,
+              before: {
+                ownerMemberId: outcome.previousOwnerMemberId,
+                walletCreatorId: outcome.previousWalletCreatorId,
+              },
+              after: {
+                ownerMemberId: outcome.newOwnerMemberId,
+                walletCreatorId: outcome.previousWalletCreatorId
+                  ? outcome.newOwnerUserId
+                  : null,
+              },
+            },
+            {
+              ...shared,
               action: "member.role_changed",
               resourceType: "member",
               resourceId: outcome.previousOwnerMemberId,
               before: { role: "owner" },
               after: { role: "admin" },
-              metadata,
             },
             {
-              actor,
+              ...shared,
               action: "member.role_changed",
               resourceType: "member",
               resourceId: outcome.newOwnerMemberId,
               before: { role: "admin" },
               after: { role: "owner" },
-              metadata,
             },
           ],
           tx
@@ -229,8 +262,7 @@ export async function POST(
     });
 
     if (!result.success) {
-      const { message, status } = ERRORS[result.error];
-      return NextResponse.json({ error: message }, { status });
+      return refusal(result.error);
     }
 
     await notifyOwnershipChange({

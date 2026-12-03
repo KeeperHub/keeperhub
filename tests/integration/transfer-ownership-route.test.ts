@@ -4,6 +4,7 @@ const {
   getSession,
   authorizeAction,
   transferOwnership,
+  precheckTransfer,
   recordAuditEvents,
   sendOwnershipTransferredEmail,
   sendOwnershipHandedOverEmail,
@@ -14,6 +15,7 @@ const {
   getSession: vi.fn(),
   authorizeAction: vi.fn(),
   transferOwnership: vi.fn(),
+  precheckTransfer: vi.fn(),
   recordAuditEvents: vi.fn(),
   sendOwnershipTransferredEmail: vi.fn(),
   sendOwnershipHandedOverEmail: vi.fn(),
@@ -30,17 +32,21 @@ const TX = { tx: true };
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession } } }));
 vi.mock("@/lib/middleware/authorize-action", () => ({ authorizeAction }));
-vi.mock("@/lib/org/transfer-ownership", () => ({ transferOwnership }));
+vi.mock("@/lib/org/transfer-ownership", () => ({
+  transferOwnership,
+  precheckTransfer,
+}));
 vi.mock("@/lib/security/audit-log", () => ({
   recordAuditEvents,
   buildAuditMetadata: () => ({ ip: "1.2.3.4" }),
+  newCorrelationId: () => "corr_1",
 }));
 vi.mock("@/lib/email", () => ({
   sendOwnershipTransferredEmail,
   sendOwnershipHandedOverEmail,
 }));
-vi.mock("@/lib/notifications/failure-alerts/messages", () => ({
-  appBaseUrl: () => "https://app.example",
+vi.mock("@/lib/site/identity", () => ({
+  appUrl: () => "https://app.example",
 }));
 vi.mock("@/lib/logging", () => ({
   ErrorCategory: { DATABASE: "db", EXTERNAL_SERVICE: "ext" },
@@ -105,11 +111,13 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
       user: { id: OWNER.id, name: OWNER.name, email: OWNER.email },
     });
     authorizeAction.mockResolvedValue({ ok: true });
+    precheckTransfer.mockResolvedValue(null);
     transferOwnership.mockResolvedValue({
       success: true,
       previousOwnerMemberId: "m_owner",
       newOwnerMemberId: "m_admin",
       newOwnerUserId: ADMIN.id,
+      previousWalletCreatorId: OWNER.id,
     });
     sendOwnershipTransferredEmail.mockResolvedValue(true);
     sendOwnershipHandedOverEmail.mockResolvedValue(true);
@@ -181,7 +189,23 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
     );
   });
 
-  it("transfers in one transaction with both audit events, then emails both", async () => {
+  it("refuses a transfer that cannot happen before asking for codes", async () => {
+    precheckTransfer.mockResolvedValue("TARGET_NOT_ADMIN");
+
+    const response = await post({ newOwnerMemberId: "m_admin" });
+
+    expect(response.status).toBe(409);
+    expect((await response.json()).code).toBe("target_not_admin");
+    expect(precheckTransfer).toHaveBeenCalledWith(expect.anything(), {
+      organizationId: ORG,
+      ownerUserId: OWNER.id,
+      newOwnerMemberId: "m_admin",
+    });
+    expect(authorizeAction).not.toHaveBeenCalled();
+    expect(transferOwnership).not.toHaveBeenCalled();
+  });
+
+  it("transfers in one transaction with the audit events, then emails both", async () => {
     const response = await post({ newOwnerMemberId: " m_admin " });
 
     expect(response.status).toBe(200);
@@ -197,19 +221,35 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
     const [events, executor] = recordAuditEvents.mock.calls[0];
     expect(executor).toEqual(TX);
     expect(executor).toBe(transferOwnership.mock.calls[0][0]);
+    const actor = {
+      userId: OWNER.id,
+      organizationId: ORG,
+      authMethod: "session",
+    };
     expect(events).toMatchObject([
+      {
+        action: "org.ownership_transferred",
+        resourceType: "organization",
+        resourceId: ORG,
+        before: { ownerMemberId: "m_owner", walletCreatorId: OWNER.id },
+        after: { ownerMemberId: "m_admin", walletCreatorId: ADMIN.id },
+        actor,
+        correlationId: "corr_1",
+      },
       {
         action: "member.role_changed",
         resourceId: "m_owner",
         before: { role: "owner" },
         after: { role: "admin" },
-        actor: { userId: OWNER.id, organizationId: ORG, authMethod: "session" },
+        actor,
+        correlationId: "corr_1",
       },
       {
         action: "member.role_changed",
         resourceId: "m_admin",
         before: { role: "admin" },
         after: { role: "owner" },
+        correlationId: "corr_1",
       },
     ]);
     const settingsUrl = `https://app.example/settings/${ORG}/organization`;
@@ -227,24 +267,45 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
     });
   });
 
-  it.each([
-    ["NOT_MEMBER", 403],
-    ["NOT_OWNER", 403],
-    ["TARGET_IS_SELF", 400],
-    ["TARGET_NOT_FOUND", 404],
-    ["TARGET_NOT_ADMIN", 400],
-    ["TARGET_DEACTIVATED", 400],
-  ])("maps %s to %i with no audit and no email", async (error, status) => {
-    transferOwnership.mockResolvedValue({ success: false, error });
+  it("records no wallet creator when the organization has no wallet", async () => {
+    transferOwnership.mockResolvedValue({
+      success: true,
+      previousOwnerMemberId: "m_owner",
+      newOwnerMemberId: "m_admin",
+      newOwnerUserId: ADMIN.id,
+      previousWalletCreatorId: null,
+    });
 
-    const response = await post({ newOwnerMemberId: "m_admin" });
+    await post({ newOwnerMemberId: "m_admin" });
 
-    expect(response.status).toBe(status);
-    expect((await response.json()).error).toEqual(expect.any(String));
-    expect(recordAuditEvents).not.toHaveBeenCalled();
-    expect(sendOwnershipTransferredEmail).not.toHaveBeenCalled();
-    expect(sendOwnershipHandedOverEmail).not.toHaveBeenCalled();
+    const [[first]] = recordAuditEvents.mock.calls[0];
+    expect(first.before.walletCreatorId).toBeNull();
+    expect(first.after.walletCreatorId).toBeNull();
   });
+
+  it.each([
+    ["NOT_MEMBER", 403, "not_member"],
+    ["NOT_OWNER", 403, "not_owner"],
+    ["TARGET_IS_SELF", 400, "target_is_self"],
+    ["TARGET_NOT_FOUND", 404, "target_not_found"],
+    ["TARGET_NOT_ADMIN", 409, "target_not_admin"],
+    ["TARGET_DEACTIVATED", 409, "target_deactivated"],
+  ])(
+    "maps %s under lock to %i %s with no audit and no email",
+    async (error, status, code) => {
+      transferOwnership.mockResolvedValue({ success: false, error });
+
+      const response = await post({ newOwnerMemberId: "m_admin" });
+
+      expect(response.status).toBe(status);
+      const answer = await response.json();
+      expect(answer.code).toBe(code);
+      expect(answer.error).toEqual(expect.any(String));
+      expect(recordAuditEvents).not.toHaveBeenCalled();
+      expect(sendOwnershipTransferredEmail).not.toHaveBeenCalled();
+      expect(sendOwnershipHandedOverEmail).not.toHaveBeenCalled();
+    }
+  );
 
   it("emails only the people with a deliverable address", async () => {
     state.people = [{ ...OWNER, emailVerified: false }, ADMIN];

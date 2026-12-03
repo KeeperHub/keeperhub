@@ -1,7 +1,8 @@
 import "server-only";
 
 import { and, asc, eq, or } from "drizzle-orm";
-import { member, users } from "@/lib/db/schema";
+import type { db } from "@/lib/db";
+import { member, organizationWallets, users } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
 
 export type TransferOwnershipError =
@@ -18,34 +19,30 @@ export type TransferOwnershipResult =
       previousOwnerMemberId: string;
       newOwnerMemberId: string;
       newOwnerUserId: string;
+      /** The org wallet's creator before the move; null without a wallet. */
+      previousWalletCreatorId: string | null;
     }
   | { success: false; error: TransferOwnershipError };
 
-type LockedMember = {
+type Params = {
+  organizationId: string;
+  ownerUserId: string;
+  newOwnerMemberId: string;
+};
+
+type Row = {
   id: string;
   userId: string;
   role: string;
   deactivatedAt: Date | null;
 };
 
-/**
- * Hand an organization from its owner to one of its admins: the owner becomes
- * an admin and the admin the owner. Both rows are locked first, so a member
- * removed or re-roled meanwhile is seen. The owner is demoted before the admin
- * is promoted, because the database allows one owner row per organization.
- */
-export async function transferOwnership(
-  tx: Tx,
-  params: {
-    organizationId: string;
-    ownerUserId: string;
-    newOwnerMemberId: string;
-  }
-): Promise<TransferOwnershipResult> {
-  const { organizationId, ownerUserId, newOwnerMemberId } = params;
+type Checked =
+  | { ok: true; caller: Row; target: Row }
+  | { ok: false; error: TransferOwnershipError };
 
-  // Locked in id order, so two transfers on the same rows cannot deadlock.
-  const rows: LockedMember[] = await tx
+function rowsQuery(executor: Tx | typeof db, params: Params) {
+  return executor
     .select({
       id: member.id,
       userId: member.userId,
@@ -56,33 +53,72 @@ export async function transferOwnership(
     .innerJoin(users, eq(users.id, member.userId))
     .where(
       and(
-        eq(member.organizationId, organizationId),
-        or(eq(member.userId, ownerUserId), eq(member.id, newOwnerMemberId))
+        eq(member.organizationId, params.organizationId),
+        or(
+          eq(member.userId, params.ownerUserId),
+          eq(member.id, params.newOwnerMemberId)
+        )
       )
     )
-    .orderBy(asc(member.id))
-    .for("update", { of: member });
+    .orderBy(asc(member.id));
+}
 
-  const caller = rows.find((row) => row.userId === ownerUserId);
+function check(rows: Row[], params: Params): Checked {
+  const caller = rows.find((row) => row.userId === params.ownerUserId);
   if (!caller) {
-    return { success: false, error: "NOT_MEMBER" };
+    return { ok: false, error: "NOT_MEMBER" };
   }
   if (caller.role !== "owner") {
-    return { success: false, error: "NOT_OWNER" };
+    return { ok: false, error: "NOT_OWNER" };
   }
-  if (caller.id === newOwnerMemberId) {
-    return { success: false, error: "TARGET_IS_SELF" };
+  if (caller.id === params.newOwnerMemberId) {
+    return { ok: false, error: "TARGET_IS_SELF" };
   }
-  const target = rows.find((row) => row.id === newOwnerMemberId);
+  const target = rows.find((row) => row.id === params.newOwnerMemberId);
   if (!target) {
-    return { success: false, error: "TARGET_NOT_FOUND" };
+    return { ok: false, error: "TARGET_NOT_FOUND" };
   }
   if (target.role !== "admin") {
-    return { success: false, error: "TARGET_NOT_ADMIN" };
+    return { ok: false, error: "TARGET_NOT_ADMIN" };
   }
   if (target.deactivatedAt !== null) {
-    return { success: false, error: "TARGET_DEACTIVATED" };
+    return { ok: false, error: "TARGET_DEACTIVATED" };
   }
+  return { ok: true, caller, target };
+}
+
+/**
+ * Unlocked look ahead, so a transfer that cannot happen is refused before the
+ * owner is asked for codes. transferOwnership checks again under lock.
+ */
+export async function precheckTransfer(
+  executor: typeof db,
+  params: Params
+): Promise<TransferOwnershipError | null> {
+  const result = check(await rowsQuery(executor, params), params);
+  return result.ok ? null : result.error;
+}
+
+/**
+ * Hand an organization from its owner to one of its admins: the owner becomes
+ * an admin and the admin the owner, and the org wallet's creator link (which
+ * gates key export) moves with it. Member and user rows are locked first, so a
+ * member removed, re-roled or deactivated meanwhile is seen. The owner is
+ * demoted before the admin is promoted: one owner row per organization.
+ */
+export async function transferOwnership(
+  tx: Tx,
+  params: Params
+): Promise<TransferOwnershipResult> {
+  // Locked in id order, so two transfers on the same rows cannot deadlock.
+  const rows = await rowsQuery(tx, params).for("update", {
+    of: [member, users],
+  });
+  const checked = check(rows, params);
+  if (!checked.ok) {
+    return { success: false, error: checked.error };
+  }
+  const { caller, target } = checked;
 
   await tx
     .update(member)
@@ -93,10 +129,28 @@ export async function transferOwnership(
     .set({ role: "owner" })
     .where(eq(member.id, target.id));
 
+  // Every wallet row moves; the active one names the creator before.
+  const wallets = await tx
+    .select({
+      userId: organizationWallets.userId,
+      isActive: organizationWallets.isActive,
+    })
+    .from(organizationWallets)
+    .where(eq(organizationWallets.organizationId, params.organizationId))
+    .for("update");
+  const wallet = wallets.find((row) => row.isActive) ?? wallets[0];
+  if (wallet) {
+    await tx
+      .update(organizationWallets)
+      .set({ userId: target.userId })
+      .where(eq(organizationWallets.organizationId, params.organizationId));
+  }
+
   return {
     success: true,
     previousOwnerMemberId: caller.id,
     newOwnerMemberId: target.id,
     newOwnerUserId: target.userId,
+    previousWalletCreatorId: wallet?.userId ?? null,
   };
 }

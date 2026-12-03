@@ -663,8 +663,9 @@ export function sendOwnershipTransferredEmail(
     subject: `You are now the owner of ${org} on KeeperHub`,
     title: `You are now the owner of ${org}`,
     paragraphs: [
-      `${from} made you the owner of ${org} on KeeperHub. ${from} is now an admin.`,
-      "As the owner you manage billing, plans and payment, you can delete the organization, and you can make another admin the owner.",
+      `${from} made you the owner of ${org} on KeeperHub. ${from} is now an Admin.`,
+      "As the Owner you can withdraw funds from the organization wallet, export its private key, release held payments, manage billing and plans, delete the organization, and make another admin the owner.",
+      "These actions ask for two-factor authentication. If you have not set it up yet, do it under Account security.",
     ],
     footer: `If you did not expect this, talk to ${from} or contact ${SUPPORT_EMAIL}.`,
     settingsUrl: data.settingsUrl,
@@ -682,9 +683,9 @@ export function sendOwnershipHandedOverEmail(
     subject: `You are now an admin of ${org} on KeeperHub`,
     title: `You are now an admin of ${org}`,
     paragraphs: [
-      `You transferred ownership of ${org} to ${to}. You are now an admin: you keep access to workflows, wallets and members, but billing and deleting the organization are now up to ${to}.`,
+      `You transferred ownership of ${org} to ${to}. You are now an Admin: you keep workflows and members, but withdrawing funds, exporting the wallet key, held payments, billing and plans, and deleting the organization are now up to ${to}.`,
     ],
-    footer: `If you did not do this, contact ${SUPPORT_EMAIL}.`,
+    footer: `If you did not do this, change your password, sign out your other sessions under Account security, and contact ${SUPPORT_EMAIL}.`,
     settingsUrl: data.settingsUrl,
     failure: "previous owner notice",
   });

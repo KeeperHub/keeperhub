@@ -31,9 +31,9 @@ The `newOwnerMemberId` field is only required when you are the last remaining ow
 POST /api/organizations/{organizationId}/transfer-ownership
 ```
 
-Hand the organization to one of its admins without leaving it. The caller must be the owner and must be signed in (API keys are not accepted). In one step the owner becomes an admin and the admin becomes the owner; both changes are recorded in the audit log, and both people are emailed.
+Hand the organization to one of its admins without leaving it. The caller must be the owner and must be signed in (API keys are not accepted). In one step the owner becomes an admin and the admin becomes the owner, and the new owner takes over the owner-only actions: withdrawing funds, exporting the organization wallet's key, held payments, billing and plans, and deleting the organization. The change is recorded in the audit log and both people are emailed.
 
-**Owner and step-up confirmation required.** The role is checked first, so anyone else gets `403` with `code: "not_owner"` and is never sent a code. The owner then passes the same confirmation as other sensitive actions (`org_ownership_transfer`): the first request returns `401` with `code: "factors_required"` and emails a code (or `signature_required` with a `challenge` for a wallet account). Retry with `code` (authenticator), `emailOtp` (the emailed code) and, for a wallet account, `signature`. See [Headless Onboarding](/api/headless-onboarding#2-manage-keys-over-the-api) for the retry protocol.
+**Owner and step-up confirmation required.** The caller's role and the chosen admin are checked first, so a transfer that cannot happen is refused before any code is sent. The owner then passes the same confirmation as other sensitive actions (`org_ownership_transfer`): the first request returns `401` with `code: "factors_required"` and emails a code (or `signature_required` with a `challenge` for a wallet account). Retry with `code` (authenticator), `emailOtp` (the emailed code) and, for a wallet account, `signature`. See [Headless Onboarding](/api/headless-onboarding#2-manage-keys-over-the-api) for the retry protocol.
 
 ### Request Body
 
@@ -45,7 +45,7 @@ Hand the organization to one of its admins without leaving it. The caller must b
 }
 ```
 
-`newOwnerMemberId` is the member id of an admin in this organization whose account is active. To hand ownership to a member or viewer, make them an admin first.
+`newOwnerMemberId` is the member `id` (not the user id) of an admin in this organization whose account is active, as returned by the organization's member list. To hand ownership to a member or viewer, make them an admin first.
 
 ### Response
 
@@ -58,11 +58,21 @@ Hand the organization to one of its admins without leaving it. The caller must b
 
 ### Errors
 
-| Status | When |
-|--------|------|
-| 400 | `newOwnerMemberId` is missing, is your own membership, or belongs to someone who is not an admin or whose account is deactivated |
-| 401 | Not signed in, or the step-up codes or signature are missing or wrong (see `code`) |
-| 403 | You are not the owner of this organization, or your account has no two-factor authentication set up |
-| 404 | No such member in this organization (they may have just been removed) |
+Every refusal leaves the roles as they were.
+
+| Status | `code` | When |
+|--------|--------|------|
+| 400 | | `newOwnerMemberId` is missing |
+| 400 | `target_is_self` | `newOwnerMemberId` is your own membership |
+| 401 | `factors_required`, `signature_required` | The step-up codes or signature are missing; a code has been emailed |
+| 401 | `mfa_code_invalid`, `email_code_invalid`, `wallet_signature_invalid` | A code or the signature is wrong |
+| 401 | | Not signed in |
+| 403 | `not_member`, `not_owner` | You are not in this organization, or not its owner |
+| 403 | `mfa_not_enrolled`, `mfa_pending` | Your account has no two-factor authentication set up, or this session has not finished it |
+| 404 | `target_not_found` | No such member in this organization (they may have just been removed) |
+| 409 | `target_not_admin` | That member is not an admin (their role may have just changed) |
+| 409 | `target_deactivated` | That member's account is deactivated |
+| 429 | `rate_limited` | Too many attempts; wait and try again |
+| 503 | `email_send_failed` | The confirmation code could not be emailed; try again |
 
 Transferring ownership does not change the email the organization wallet is linked to, or the billing email.

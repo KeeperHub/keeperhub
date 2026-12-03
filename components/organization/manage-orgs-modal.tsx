@@ -1675,9 +1675,6 @@ export function ManageOrgsModal({
                               <SelectItem value={"viewer"}>Viewer</SelectItem>
                               <SelectItem value={"member"}>Member</SelectItem>
                               <SelectItem value={"admin"}>Admin</SelectItem>
-                              {isOwner && (
-                                <SelectItem value={"owner"}>Owner</SelectItem>
-                              )}
                             </SelectContent>
                           </Select>
                           <Button

@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { loginIdentifier } from "@/lib/auth/login-identifier";
 import { authClient } from "@/lib/auth-client";
 import { useOrganizations } from "@/lib/hooks/use-organization";
+import { personLabel } from "@/lib/org/person-label";
 import { type OrgRole, roleLabel } from "@/lib/organization/role-label";
 import { refetchOrganizations } from "@/lib/refetch-organizations";
 import { useSettingsContext } from "../settings-context";
@@ -42,28 +42,6 @@ export type OrgMembersState = {
   /** After a transfer, or one refused because the people changed. */
   afterTransfer: (member: OrgMember, succeeded: boolean) => Promise<void>;
 };
-
-export type StepUpFields = {
-  code?: string;
-  emailOtp?: string;
-  signature?: string;
-};
-
-/** POSTs a transfer; a call without codes asks the server to email one. */
-export function postTransferOwnership(
-  organizationId: string,
-  newOwnerMemberId: string,
-  factors: StepUpFields
-): Promise<Response> {
-  return fetch(
-    `/api/organizations/${encodeURIComponent(organizationId)}/transfer-ownership`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ newOwnerMemberId, ...factors }),
-    }
-  );
-}
 
 async function fetchMembers(organizationId: string): Promise<OrgMember[]> {
   const result = await authClient.organization.listMembers({
@@ -218,7 +196,7 @@ export function useOrgMembers(): OrgMembersState {
     async (member: OrgMember, succeeded: boolean): Promise<void> => {
       if (succeeded) {
         toast.success(
-          `Ownership transferred to ${member.user.name || loginIdentifier(member.user.email).shown}`
+          `${personLabel(member.user)} is now the Owner. You are an Admin.`
         );
       }
       // Roles may have changed either way: reload them everywhere.
