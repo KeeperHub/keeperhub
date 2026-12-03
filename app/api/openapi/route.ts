@@ -409,6 +409,285 @@ function discoveryPaths(): Record<string, Record<string, unknown>> {
   };
 }
 
+const STRICT_PARAMETER = {
+  name: "KeeperHub-Strict",
+  in: "header",
+  required: false,
+  description:
+    "Set to `1` to reject, with 422 `NON_CANONICAL_DEFINITION`, any definition the server would rewrite on save. Omit to keep the lenient behaviour.",
+  schema: { type: "string", enum: ["1"] },
+} as const;
+
+const WORKFLOW_META_SCHEMA = {
+  type: "object",
+  description: "Server-owned, read-only fields of a workflow.",
+  required: [
+    "id",
+    "organizationId",
+    "etag",
+    "contentHash",
+    "workflowType",
+    "createdAt",
+    "updatedAt",
+    "deactivatedAt",
+    "deletedAt",
+    "disabledReason",
+  ],
+  properties: {
+    id: { type: "string" },
+    organizationId: { type: ["string", "null"] },
+    etag: {
+      type: ["string", "null"],
+      description:
+        'Strong ETag: `"<contentHash first 16 hex>-<updatedAt epoch ms>"`, quotes included.',
+    },
+    contentHash: {
+      type: ["string", "null"],
+      description:
+        "Null for a reader outside the organization, or when the definition nests too deeply to hash. sha256 of the server's canonical serialization. A server-side value; compare definitions structurally instead.",
+    },
+    workflowType: { type: ["string", "null"], enum: ["read", "write", null] },
+    createdAt: { type: "string", format: "date-time" },
+    updatedAt: { type: "string", format: "date-time" },
+    deactivatedAt: { type: ["string", "null"], format: "date-time" },
+    deletedAt: { type: ["string", "null"], format: "date-time" },
+    disabledReason: { type: ["string", "null"], enum: ["failure_alert", null] },
+  },
+} as const;
+
+const WORKFLOW_SCHEMA = {
+  type: "object",
+  description:
+    "A workflow. Existing top-level fields are unchanged; `meta` carries the server-owned fields.",
+  required: ["id", "name", "nodes", "edges", "meta"],
+  properties: {
+    id: { type: "string" },
+    name: { type: "string" },
+    description: { type: ["string", "null"] },
+    enabled: { type: "boolean" },
+    projectId: { type: ["string", "null"] },
+    tagId: { type: ["string", "null"] },
+    nodes: { type: "array", items: { type: "object" } },
+    edges: { type: "array", items: { type: "object" } },
+    meta: { $ref: "#/components/schemas/WorkflowMeta" },
+  },
+  additionalProperties: true,
+} as const;
+
+const DEFINITION_ISSUE_SCHEMA = {
+  type: "object",
+  required: ["path", "code", "message"],
+  properties: {
+    path: {
+      type: "string",
+      examples: [
+        "nodes[3].data.config.conditionConfig.group.rules[0].operator",
+      ],
+    },
+    code: {
+      type: "string",
+      description:
+        "`NON_CANONICAL_VALUE`, `UNKNOWN_OPERATOR`, `UNSAFE_INTEGER`, or the code of a save gate that rejected the definition.",
+    },
+    message: { type: "string" },
+    expected: { description: "The value the server would store instead." },
+  },
+} as const;
+
+const DEFINITION_SCHEMA = {
+  type: "object",
+  required: ["nodes", "edges"],
+  properties: {
+    nodes: { type: "array", items: { type: "object" } },
+    edges: { type: "array", items: { type: "object" } },
+  },
+} as const;
+
+const NON_CANONICAL_RESPONSE = {
+  description:
+    "Strict mode only. The definition differs from its canonical form; `issues` lists each rewrite.",
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        required: ["error", "message", "issues"],
+        properties: {
+          error: { type: "string", const: "NON_CANONICAL_DEFINITION" },
+          message: { type: "string" },
+          issues: {
+            type: "array",
+            items: { $ref: "#/components/schemas/DefinitionIssue" },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
+function workflowResponse(description: string): Record<string, unknown> {
+  return {
+    description,
+    content: {
+      "application/json": {
+        schema: { $ref: "#/components/schemas/Workflow" },
+      },
+    },
+  };
+}
+
+function workflowOperation(
+  summary: string,
+  operationId: string,
+  requestSchema: Record<string, unknown>,
+  successDescription: string,
+  strict: boolean
+): Record<string, unknown> {
+  return {
+    operationId,
+    summary,
+    security: [{ bearerAuth: [] }],
+    parameters: strict
+      ? [VERSION_PARAMETER, STRICT_PARAMETER]
+      : [VERSION_PARAMETER],
+    requestBody: {
+      required: true,
+      content: { "application/json": { schema: requestSchema } },
+    },
+    responses: {
+      200: workflowResponse(successDescription),
+      ...(strict ? { 422: NON_CANONICAL_RESPONSE } : {}),
+      ...COMMON_ERROR_RESPONSES,
+    },
+  };
+}
+
+/** Workflow create, import, read, update and the canonicalize dry run. */
+function workflowPaths(): Record<string, Record<string, unknown>> {
+  const workflowId = {
+    name: "workflowId",
+    in: "path",
+    required: true,
+    schema: { type: "string" },
+  };
+  return {
+    "/api/workflows/create": {
+      post: workflowOperation(
+        "Create a workflow",
+        "create-workflow",
+        {
+          type: "object",
+          required: ["name", "nodes", "edges"],
+          properties: {
+            name: { type: "string" },
+            description: { type: "string" },
+            enabled: { type: "boolean" },
+            projectId: { type: "string" },
+            tagId: { type: "string" },
+            nodes: { type: "array", items: { type: "object" } },
+            edges: { type: "array", items: { type: "object" } },
+          },
+        },
+        "The created workflow.",
+        true
+      ),
+    },
+    "/api/workflows/import": {
+      post: workflowOperation(
+        "Import a workflow export",
+        "import-workflow",
+        { type: "object", required: ["version", "workflow", "nodes", "edges"] },
+        "The imported workflow.",
+        true
+      ),
+    },
+    "/api/workflows/{workflowId}": {
+      get: {
+        operationId: "get-workflow",
+        summary: "Read a workflow",
+        security: [{ bearerAuth: [] }],
+        parameters: [VERSION_PARAMETER, workflowId],
+        responses: {
+          200: workflowResponse("The workflow."),
+          ...COMMON_ERROR_RESPONSES,
+        },
+      },
+      patch: {
+        ...workflowOperation(
+          "Update a workflow",
+          "update-workflow",
+          { type: "object", additionalProperties: true },
+          "The updated workflow.",
+          true
+        ),
+        parameters: [VERSION_PARAMETER, STRICT_PARAMETER, workflowId],
+      },
+    },
+    "/api/workflows/canonicalize": {
+      post: {
+        operationId: "canonicalize-workflow",
+        summary: "Validate a definition without saving it",
+        description:
+          "Runs the strict sanitizer and every save gate and writes nothing. Returns 200 even when the definition is invalid; `issues` are what a real save would return. An empty `nodes` list is canonicalized to the default trigger and action; `contentHash` is then null (the default ids are random) and `warnings` carries `DEFAULT_NODES`.",
+        security: [{ bearerAuth: [] }],
+        parameters: [VERSION_PARAMETER],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                ...DEFINITION_SCHEMA,
+                properties: {
+                  ...DEFINITION_SCHEMA.properties,
+                  enabled: { type: "boolean" },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: {
+            description: "The canonical definition and any issues.",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: [
+                    "valid",
+                    "canonical",
+                    "contentHash",
+                    "issues",
+                    "warnings",
+                  ],
+                  properties: {
+                    valid: { type: "boolean" },
+                    canonical: DEFINITION_SCHEMA,
+                    contentHash: { type: "string" },
+                    issues: {
+                      type: "array",
+                      items: { $ref: "#/components/schemas/DefinitionIssue" },
+                    },
+                    warnings: { type: "array", items: { type: "object" } },
+                  },
+                },
+              },
+            },
+          },
+          400: {
+            description:
+              "The body is not JSON, or `nodes` or `edges` is missing.",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Error" },
+              },
+            },
+          },
+          ...COMMON_ERROR_RESPONSES,
+        },
+      },
+    },
+  };
+}
+
 export async function GET(request: Request): Promise<Response> {
   const baseUrl = deriveBaseUrl(request);
 
@@ -530,7 +809,12 @@ export async function GET(request: Request): Promise<Response> {
     },
     servers: [{ url: baseUrl }],
     components: {
-      schemas: { Error: ERROR_SCHEMA },
+      schemas: {
+        Error: ERROR_SCHEMA,
+        Workflow: WORKFLOW_SCHEMA,
+        WorkflowMeta: WORKFLOW_META_SCHEMA,
+        DefinitionIssue: DEFINITION_ISSUE_SCHEMA,
+      },
       headers: { ...RATE_LIMIT_HEADERS, "Retry-After": RETRY_AFTER_HEADER },
       parameters: { KeeperHubVersion: VERSION_PARAMETER },
       responses: {
@@ -583,7 +867,7 @@ export async function GET(request: Request): Promise<Response> {
         },
       },
     },
-    paths: { ...discoveryPaths(), ...paths },
+    paths: { ...discoveryPaths(), ...workflowPaths(), ...paths },
   };
 
   return Response.json(doc, {

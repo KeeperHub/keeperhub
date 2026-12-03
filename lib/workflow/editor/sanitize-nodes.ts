@@ -87,6 +87,18 @@ const VALID_OPERATORS = new Set<string>([
   "objectHasKey",
 ]);
 
+/** True when the sanitizer maps this operator to a real one rather than coercing it to "===" */
+export function isKnownConditionOperator(op: unknown): boolean {
+  if (typeof op === "string") {
+    return VALID_OPERATORS.has(op) || Object.hasOwn(OPERATOR_ALIASES, op);
+  }
+  if (typeof op === "object" && op !== null && "key" in op) {
+    const key = (op as Record<string, unknown>).key;
+    return typeof key === "string" && Object.hasOwn(OPERATOR_ALIASES, key);
+  }
+  return false;
+}
+
 /** Normalize a condition operator string to a canonical ConditionOperator value */
 function normalizeOperator(op: unknown): ConditionOperator {
   if (typeof op === "string") {

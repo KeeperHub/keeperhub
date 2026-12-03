@@ -1,5 +1,4 @@
 import { and, eq } from "drizzle-orm";
-import { nanoid } from "nanoid";
 import { NextResponse } from "next/server";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
@@ -15,54 +14,16 @@ import {
   recordIdempotentResponse,
 } from "@/lib/idempotency";
 import { generateId } from "@/lib/utils/id";
+import { createDefaultNodes } from "@/lib/workflow/default-definition";
 import { applyWorkflowDefinition } from "@/lib/workflow/apply-definition";
 import { createGates } from "@/lib/workflow/definition-gates";
 import {
   sanitizeNodesKeepingWeb3Connection,
   sanitizeWorkflowData,
 } from "@/lib/workflow/editor/sanitize-nodes";
+import { attachWorkflowMeta } from "@/lib/workflow/representation";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
-
-function createDefaultNodes() {
-  const triggerId = nanoid();
-  const actionId = nanoid();
-  const edgeId = nanoid();
-
-  const triggerNode = {
-    id: triggerId,
-    type: "trigger" as const,
-    position: { x: 0, y: 0 },
-    data: {
-      label: "",
-      description: "",
-      type: "trigger" as const,
-      config: { triggerType: "Manual" },
-      status: "idle" as const,
-    },
-  };
-
-  const actionNode = {
-    id: actionId,
-    type: "action" as const,
-    position: { x: 272, y: 0 },
-    data: {
-      label: "",
-      description: "",
-      type: "action" as const,
-      config: {},
-      status: "idle" as const,
-    },
-  };
-
-  const edge = {
-    id: edgeId,
-    source: triggerId,
-    target: actionId,
-    type: "animated",
-  };
-
-  return { nodes: [triggerNode, actionNode], edges: [edge] };
-}
+import { enforceStrictDefinition } from "@/lib/workflow/strict-mode";
 
 // Helper to generate workflow name
 async function generateWorkflowName(
@@ -152,6 +113,7 @@ export async function POST(request: Request) {
     // Ensure there are always default nodes (trigger + action) if nodes array is empty
     let nodes = body.nodes;
     let edges = body.edges;
+    const sentDefinition = { nodes, edges };
     if (nodes.length === 0) {
       const defaults = createDefaultNodes();
       nodes = defaults.nodes;
@@ -163,6 +125,17 @@ export async function POST(request: Request) {
     const sanitized = sanitizeWorkflowData(nodes, edges);
     nodes = sanitized.nodes;
     edges = sanitized.edges;
+    if (sentDefinition.nodes.length > 0) {
+      const nonCanonical = enforceStrictDefinition({
+        request,
+        sent: sentDefinition,
+        stored: sanitized,
+        endpoint: "/api/workflows/create",
+      });
+      if (nonCanonical) {
+        return recordIdempotentResponse(idem, nonCanonical);
+      }
+    }
 
     const authActor = {
       userId,
@@ -234,11 +207,17 @@ export async function POST(request: Request) {
 
     return recordIdempotentResponse(
       idem,
-      NextResponse.json({
-        ...newWorkflow,
-        createdAt: newWorkflow.createdAt.toISOString(),
-        updatedAt: newWorkflow.updatedAt.toISOString(),
-      })
+      NextResponse.json(
+        await attachWorkflowMeta(
+          newWorkflow,
+          {
+            ...newWorkflow,
+            createdAt: newWorkflow.createdAt.toISOString(),
+            updatedAt: newWorkflow.updatedAt.toISOString(),
+          },
+          { skipDisabledLookup: true }
+        )
+      )
     );
   } catch (error) {
     logSystemError(ErrorCategory.DATABASE, "Failed to create workflow", error, {

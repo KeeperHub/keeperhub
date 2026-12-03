@@ -1,0 +1,128 @@
+# Workflow API v1 (internal spec)
+
+Shared by the app, the Terraform provider and the CLI. Sections marked "Planned" describe agreed behaviour that
+later changes add; everything else is implemented.
+
+All requests authenticate with an org API key: `Authorization: Bearer kh_...`. The key fixes the org.
+Clients send `KeeperHub-Version: 1`. Errors are JSON `{ "error": "<CODE>", "message": "<human text>", ... }`.
+
+## Representation
+
+Routes that return a workflow (GET by id, create, import, PATCH, and each item of GET /api/workflows) add a `meta` object next to the existing
+top-level fields. Nothing existing is removed or renamed.
+
+Desired fields (what a client sends and compares):
+- `name`: string. `description`: string | null. `enabled`: boolean.
+- `projectId`: string | null. `tagId`: string | null.
+- `nodes`: array. `edges`: array. Stored and returned exactly as saved in strict mode (key order aside).
+- Planned: `key`: string | null, format `^[a-z0-9][a-z0-9._/-]{0,127}$`, unique per org among live rows.
+
+Server-owned, read only, under `meta`:
+- `id`, `organizationId`, `etag`, `contentHash`, `workflowType`, `createdAt`, `updatedAt` (ISO 8601),
+  `deactivatedAt`, `deletedAt` (ISO or null), `disabledReason` (`"failure_alert"` | null).
+- `etag` is `"<contentHash first 16 hex>-<updatedAt epoch ms>"`, quotes included, built by one helper.
+- `disabledReason` is `"failure_alert"` when the workflow is off and an incident that turned it off still holds
+  it (no re-enable since). On the list one batched lookup covers every disabled item; enabled items skip it. A workflow just created, or just turned on by the request, is reported as null without
+  a lookup.
+- A reader without full access to a public or unlisted workflow gets `etag`, `contentHash` and `disabledReason` as null
+  and no incidents lookup (the hash would let them test guesses against hidden config); the other fields were
+  already public. `etag` and `contentHash` are also null when a stored definition nests too deeply to hash.
+- A historical read (`GET /api/workflows/{id}?version=N`) returns a snapshot and carries no `meta`: its etag would
+  not describe the live row.
+- `/api/workflows/current` returns a draft shape (`id`, `nodes`, `edges`) and carries no `meta`.
+
+## Equality and hash
+
+Clients compare structurally: parse both definitions, keep nodes' `id`, `type`, `data` minus `data.status`
+(drop `position` and UI-only keys), edges' `id`, `source`, `target`, `sourceHandle`, `targetHandle`, `data`;
+key order irrelevant, array order kept, numbers by value. Clients never recompute `contentHash`: it is a
+server-side value (sha256 of the server's JS canonical serialization) used for ETags and history.
+Strict mode guarantees a canonical file round-trips, so clients need no sanitizer of their own.
+Fixtures: `tests/fixtures/workflow-canonical/<case>/{input.json,canonical.json,hash.txt,legacy-hash.txt}` and
+`RULE.md`.
+
+## Strict mode
+
+Header `KeeperHub-Strict: 1` on create, import and PATCH (always on for canonicalize; planned for PUT by key).
+The sanitizer runs as usual and its result is compared with what the caller sent, on the equality rule above.
+Any value the sanitizer would change or drop is a 422:
+
+```json
+{ "error": "NON_CANONICAL_DEFINITION", "message": "...", "issues": [
+  { "path": "nodes[3].data.config.conditionConfig.group.rules[0].operator",
+    "code": "NON_CANONICAL_VALUE", "message": "...", "expected": "===" } ] }
+```
+
+Issue codes:
+- `NON_CANONICAL_VALUE`: a value was changed (operator alias, step type used as node type) or a key would be
+  dropped (field aliases, config keys placed at the data root). `expected` is the value that would be stored.
+- `UNKNOWN_OPERATOR`: a condition operator that is neither canonical nor a known alias. Without strict mode it is
+  silently stored as `===` and a warning is logged.
+- `UNSAFE_INTEGER`: an integer outside the safe range (below 1e21, where JSON prints digits) that loses precision.
+  The hint is to send it as a string.
+
+- `DEFINITION_TOO_DEEP`: the definition nests too deeply to compare (a 422 in strict mode; lenient saves never fail
+  on it).
+
+Not issues: keys the sanitizer only adds (derived condition ids, default label, status, positions), rendering
+state (position, selection, size) and `data.status`. On PATCH only the `nodes` and `edges` the request sends are
+compared. Import compares after the export's integration references are stripped. An empty `nodes` array on
+create (defaults are generated) is not checked. The check runs before the other save gates, which keep their
+existing codes (`INVALID_ACTION_CONFIG` with `invalidFields[]`, etc.).
+
+Without the header behaviour is unchanged.
+
+## POST /api/workflows/canonicalize
+
+Same auth as create (write scope, active organization). No extra rate limit beyond what create has. Never writes:
+no row, audit event, history snapshot or schedule sync.
+
+Body `{ nodes, edges, enabled?, projectId?, tagId?, key? }`; `key` is ignored for now. `nodes` and `edges` must be
+arrays of objects and `projectId` and `tagId` strings or null, otherwise (or for malformed JSON) 400
+`INVALID_REQUEST`. A body over 1 MB (Content-Length) is a 413, as for import. Like create, empty `nodes` is
+canonicalized to the default trigger and action. Their ids are random, so `contentHash` is null and `warnings`
+carries `{ path: "nodes", code: "DEFAULT_NODES", message }` instead.
+
+200 `{ "valid": bool, "canonical": { nodes, edges }, "contentHash": "...", "issues": [ {path, code, message, expected?} ], "warnings": [ ] }`.
+`valid: false` still returns 200. `issues` are the strict issues above plus the issues of every failing create
+gate (the same gates, run through the save service's dry run without short-circuiting): `INVALID_ACTION_CONFIG`
+is expanded to one issue per invalid field, any other gate is one issue with the gate's error code and an empty
+`path`. `warnings` otherwise stays empty. A definition too deep to check returns
+`DEFINITION_TOO_DEEP` with an empty `canonical` and a null `contentHash`.
+
+## Planned
+
+### ETag and If-Match
+- `ETag` response header and `meta.etag`: strong ETag as above.
+- PUT by key and PATCH by id accept `If-Match`. Mismatch: 412 `{ "error": "PRECONDITION_FAILED",
+  "message": "...", "currentEtag": "..." }`, nothing written. `If-Match: *` on PUT means "must exist".
+  No `If-Match` keeps last-write-wins.
+
+### GET /api/workflows/by-key/{key}
+200 representation, `ETag` header. 404 `{ "error": "NOT_FOUND" }` when absent or soft-deleted.
+Keys may contain `/`; the route is a catch-all and the client sends the key path-escaped per segment.
+
+### PUT /api/workflows/by-key/{key}
+Body: `{ name, description?, enabled?, projectId?, tagId?, nodes, edges }` (key comes from the path).
+Full replace: omitted optional fields reset to defaults. 201 created, 200 replaced; body is the representation
+plus `"changed": true|false`. A no-op (canonical definition and scalars equal) is a 200 with `changed: false` and
+no write. Runs the save service in strict mode. 409 `KEY_CONFLICT` only if the race retry fails.
+
+### DELETE /api/workflows/by-key/{key}
+Soft delete, keeps run history. `?purgeHistory=true` is today's `force=true`. 204 on success, 404 when absent.
+
+### PATCH /api/workflows/{id}
+Accepts `key` (set, change, null to clear), honours `If-Match`, returns the representation with `ETag`.
+
+### GET /api/workflows?key=&keyPrefix=
+List filtered by exact key or key prefix, org scoped.
+
+### Projects and tags
+`GET /api/projects/{id}`, `GET /api/tags/{id}`: 200 item, 404 cross-org or missing.
+
+## OpenAPI
+
+`/api/openapi` lists create, import, read, update and canonicalize, the `Workflow`, `WorkflowMeta` and
+`DefinitionIssue` schemas and the strict header. The by-key paths are added with the routes. Provider configure
+check: the document contains `/api/workflows/by-key/{key}`; otherwise fail with "this KeeperHub server does not
+support workflow keys yet".
