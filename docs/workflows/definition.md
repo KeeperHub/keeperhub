@@ -230,10 +230,12 @@ An exported workflow is one JSON file in the shape below. [Import and export](/w
 | `workflow.description` | Optional, up to 2,000 characters. |
 | `nodes` | Up to 200 nodes. Each node has exactly `id` (non-empty), `type`, `position` and `data`, and no other keys. `data` has exactly `label` (up to 500 characters), `type` (`"trigger"` or `"action"`), and optionally `description` (up to 2,000 characters), `config`, `status` and `enabled`. Keys inside `config` are free. |
 | `edges` | Up to 500 edges. Each has `id`, `source` and `target`, and may add `type`, `sourceHandle`, `targetHandle`, `label` and `data`. |
+| `connectionIds` | Optional. The exact value `"kept"` marks a file exported with its connection ids kept. Any other value, or no key, means the ids were removed. |
 | `integrationBindings` | One `{ nodeId, integrationType }` for each action node that used a connection. The `nodeId` must match a node, and `integrationType` must match that node's `config.integrationType` when it has one. |
 
 Rules applied on top of the shape:
 
 - Any node config that holds a `webhookUrl` must use `https://`.
-- Export removes `integrationId`, `integrationConfig` and any field that selects a second connection, records the connection type in `integrationBindings`, drops the run `status`, and leaves out placeholder nodes and the edges that touched them. Import removes them again, and keeps a `web3Connection` only when it names a Safe or the `needs-sender` mark.
+- By default, export removes `integrationId`, `integrationConfig` and any field that selects a second connection, records the connection type in `integrationBindings`, drops the run `status`, and leaves out placeholder nodes and the edges that touched them. Import removes them again, and keeps a `web3Connection` only when it names a Safe or the `needs-sender` mark.
+- An export made with connection ids kept (`?keepConnectionIds=true` on the download route, or **Keep connection ids** in the export dialog) leaves those ids in place and sets `"connectionIds": "kept"`. On import, an id is kept only when it is a usable connection of the organization importing the file. Every other id is removed as in a default file, and the response reports `stepsNeedingConnection`, the number of steps that lost one and need a connection picked. An import never binds a connection from another organization.
 - Run history and ownership are not part of the file.
