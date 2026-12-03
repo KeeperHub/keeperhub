@@ -98,12 +98,21 @@ export function tooDeepIssue(): DefinitionIssue {
   };
 }
 
+const STACK_OVERFLOW_MESSAGE = "Maximum call stack size exceeded";
+
+/** A call stack overflow, not any other RangeError (a bad array length, say). */
+export function isStackOverflow(error: unknown): error is RangeError {
+  return (
+    error instanceof RangeError && error.message === STACK_OVERFLOW_MESSAGE
+  );
+}
+
 // A call stack overflow means the definition nests too deeply to walk.
 function guardDepth(walk: () => DefinitionIssue[]): DefinitionIssue[] {
   try {
     return walk();
   } catch (error) {
-    if (error instanceof RangeError) {
+    if (isStackOverflow(error)) {
       return [tooDeepIssue()];
     }
     throw error;
@@ -269,6 +278,7 @@ export function nonCanonicalResponse(
   );
 }
 
+// The depth limits differ on purpose: lenient saves are bounded by the sanitizer's recursion, strict ones by the walker's.
 /** Run a sanitizer pass, reporting a definition nested too deep for the call stack instead of throwing. */
 export function guardTooDeep<T>(
   run: () => T
@@ -276,7 +286,7 @@ export function guardTooDeep<T>(
   try {
     return { ok: true, value: run() };
   } catch (error) {
-    if (error instanceof RangeError) {
+    if (isStackOverflow(error)) {
       return { ok: false, error };
     }
     throw error;

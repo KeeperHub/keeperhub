@@ -527,6 +527,19 @@ describe("guardTooDeep and tooDeepResponse", () => {
     ).toEqual({ ok: false, error: overflow });
   });
 
+  it("rethrows a RangeError that is not a stack overflow", () => {
+    expect(() =>
+      guardTooDeep(() => {
+        throw new RangeError("Invalid array length");
+      })
+    ).toThrow("Invalid array length");
+  });
+
+  it("catches a real stack overflow", () => {
+    const recurse = (n: number): number => recurse(n + 1) + 1;
+    expect(guardTooDeep(() => recurse(0)).ok).toBe(false);
+  });
+
   it("rethrows anything else", () => {
     expect(() =>
       guardTooDeep(() => {
