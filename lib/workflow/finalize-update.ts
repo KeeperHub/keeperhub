@@ -15,7 +15,7 @@ import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
 
 type WorkflowRow = typeof workflows.$inferSelect;
 
-export type FinalizeInput = {
+type FinalizeInput = {
   workflowId: string;
   auth: Pick<
     ResolvedAuthContext,

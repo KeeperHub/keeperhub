@@ -32,3 +32,19 @@ export function workflowKeyConflictResponse(): NextResponse {
     { status: 409 }
   );
 }
+
+/** The row is the live workflow this key names in this organization. */
+export function isLiveWorkflowForKey(
+  row: {
+    key: string | null;
+    organizationId: string | null;
+    deletedAt: Date | null;
+  },
+  target: { key: string; organizationId: string | null }
+): boolean {
+  return (
+    row.key === target.key &&
+    row.organizationId === target.organizationId &&
+    row.deletedAt === null
+  );
+}

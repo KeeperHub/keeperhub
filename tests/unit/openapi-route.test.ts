@@ -725,9 +725,12 @@ describe("GET /api/openapi agent contracts", () => {
       expect(
         responses[413].content["application/json"].schema.required
       ).toEqual(["error"]);
-      expect(
-        responses[409].content["application/json"].schema.properties.error.const
-      ).toBe("KEY_CONFLICT");
+      const conflict = responses[409].content["application/json"].schema.oneOf;
+      expect(conflict[0].properties.error.const).toBe("KEY_CONFLICT");
+      expect(conflict[1].required).toEqual(["error"]);
+      expect(responses[409].description).toContain(
+        "Workflow is deactivated and cannot be enabled"
+      );
       expect(responses[503].headers["Retry-After"]).toBeDefined();
       expect(responses[503].content["application/json"].schema.$ref).toBe(
         "#/components/schemas/Error"

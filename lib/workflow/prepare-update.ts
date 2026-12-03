@@ -48,7 +48,7 @@ import {
 
 type WorkflowRow = typeof workflows.$inferSelect;
 
-export type PrepareInput = {
+type PrepareInput = {
   workflowId: string;
   auth: Pick<
     ResolvedAuthContext,

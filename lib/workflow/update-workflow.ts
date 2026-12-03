@@ -6,6 +6,7 @@ import { apiError } from "@/lib/errors/api-envelope";
 import type { ResolvedAuthContext } from "@/lib/middleware/auth-helpers";
 import { finalizeUpdate } from "@/lib/workflow/finalize-update";
 import {
+  isLiveWorkflowForKey,
   isWorkflowKeyConflict,
   workflowKeyConflictResponse,
 } from "@/lib/workflow/key";
@@ -33,26 +34,23 @@ type SaveInput = {
   ifMatch: string | null;
 };
 
-export type PatchInput = SaveInput & {
+type PatchInput = SaveInput & {
   // The row read before the call; the gates run against it.
   existing: WorkflowRow;
 };
 
-export type PatchResult =
+type PatchResult =
   | { kind: "response"; response: NextResponse }
   | { kind: "updated"; workflow: WorkflowRow };
 
-export type ReplaceInput = SaveInput & {
+type ReplaceInput = SaveInput & {
   // The key the caller addressed. A row that no longer has it is not the one to replace.
   key: string;
-  // True when a row already equals the request, so nothing is written. `gated` is the definition after the gates normalized it.
-  isUnchanged: (
-    row: WorkflowRow,
-    gated?: { nodes: unknown; edges: unknown }
-  ) => boolean;
+  // True when a row already equals the request, so nothing is written.
+  isUnchanged: (row: WorkflowRow) => boolean;
 };
 
-export type ReplaceResult =
+type ReplaceResult =
   | PatchResult
   | { kind: "gone" }
   | { kind: "unchanged"; workflow: WorkflowRow };
@@ -211,16 +209,6 @@ async function readRow(workflowId: string): Promise<WorkflowRow | null> {
   return row ?? null;
 }
 
-// The row still is the live workflow this key names in the caller's organization.
-function isLiveForKey(row: WorkflowRow | null, input: ReplaceInput): boolean {
-  return (
-    row !== null &&
-    row.key === input.key &&
-    row.organizationId === input.auth.organizationId &&
-    row.deletedAt === null
-  );
-}
-
 // Lock, compare and write; every query goes through `tx`.
 async function commitIfCurrent(
   input: ReplaceInput,
@@ -230,7 +218,15 @@ async function commitIfCurrent(
 ): Promise<Attempt> {
   const { workflowId, body, ifMatch } = input;
   const locked = await lockWorkflowRow(tx, workflowId);
-  if (!(locked && isLiveForKey(locked, input))) {
+  if (
+    !(
+      locked &&
+      isLiveWorkflowForKey(locked, {
+        key: input.key,
+        organizationId: input.auth.organizationId,
+      })
+    )
+  ) {
     return { kind: "gone" };
   }
   const failed = checkIfMatch(ifMatch, locked);
@@ -252,7 +248,15 @@ async function commitIfCurrent(
 
 async function attempt(input: ReplaceInput): Promise<Attempt> {
   const row = await readRow(input.workflowId);
-  if (!(row && isLiveForKey(row, input))) {
+  if (
+    !(
+      row &&
+      isLiveWorkflowForKey(row, {
+        key: input.key,
+        organizationId: input.auth.organizationId,
+      })
+    )
+  ) {
     return { kind: "gone" };
   }
   const failed = checkIfMatch(input.ifMatch, row);
@@ -303,6 +307,8 @@ function contentionResponse(request: Request): NextResponse {
  * 412 with the current ETag, because it asked for exactly that version.
  * Anyone else repeats from step 1 with jitter, up to MAX_OPTIMISTIC_ATTEMPTS,
  * then gets 503 `WRITE_CONTENTION`; the row lock alone orders the writers.
+ * Node gates run only when the nodes differ, as a PATCH without `nodes` skips
+ * them, so turning `enabled` on with unchanged nodes does not re-run the plan gate.
  */
 export async function replaceWorkflow(
   input: ReplaceInput

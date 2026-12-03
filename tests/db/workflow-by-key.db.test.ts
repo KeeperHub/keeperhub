@@ -23,6 +23,7 @@ const { auth, access, audit, failures, hooks, spies } = vi.hoisted(() => ({
     findStrictIssues: vi.fn(),
     enforceStrict: vi.fn(),
     syncSchedule: vi.fn(),
+    plan: vi.fn(),
   },
   hooks: { afterAccess: undefined as (() => Promise<unknown>) | undefined },
   failures: { auth: false },
@@ -69,6 +70,12 @@ vi.mock("@/lib/workflow/strict-mode", async (importOriginal) => {
     findStrictIssues: spies.findStrictIssues,
     enforceStrictDefinition: spies.enforceStrict,
   };
+});
+vi.mock("@/lib/features/route-guard", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/features/route-guard")>();
+  spies.plan.mockImplementation(actual.enforceWorkflowFeatures);
+  return { ...actual, enforceWorkflowFeatures: spies.plan };
 });
 vi.mock("@/lib/schedule-service", async (importOriginal) => {
   const actual =
@@ -145,6 +152,7 @@ describe("workflows by key", () => {
     await queryClient`DELETE FROM workflow_history WHERE workflow_id IN (SELECT id FROM workflows WHERE user_id = ${USER})`;
     await queryClient`DELETE FROM workflow_schedules WHERE workflow_id IN (SELECT id FROM workflows WHERE user_id = ${USER})`;
     await queryClient`DELETE FROM workflows WHERE user_id = ${USER}`;
+    await queryClient`DELETE FROM integrations WHERE created_by = ${USER}`;
     await queryClient`DELETE FROM projects WHERE user_id = ${USER}`;
     await queryClient`DELETE FROM tags WHERE user_id = ${USER}`;
   }
@@ -212,6 +220,7 @@ describe("workflows by key", () => {
     spies.findStrictIssues.mockClear();
     spies.enforceStrict.mockClear();
     spies.syncSchedule.mockClear();
+    spies.plan.mockClear();
     auth.userId = USER;
     auth.organizationId = ORG_A;
     await wipe();
@@ -1268,5 +1277,317 @@ describe("workflows by key", () => {
       expect(JSON.stringify(await nested.json())).toContain(NESTED_LOOP);
       expect((await rowOf(id)).edges).toEqual([]);
     });
+  });
+
+  describe("a PUT that changes one scalar writes", () => {
+    it.each(["projectId", "tagId", "description"])(
+      "%s alone",
+      async (field) => {
+        const [project] = await db
+          .insert(projects)
+          .values({ name: "p", organizationId: ORG_A, userId: USER })
+          .returning();
+        const [tag] = await db
+          .insert(tags)
+          .values({
+            name: "t",
+            color: "#000000",
+            organizationId: ORG_A,
+            userId: USER,
+          })
+          .returning();
+        const values: Json = {
+          projectId: project.id,
+          tagId: tag.id,
+          description: "new text",
+        };
+        const key = `scalar-${field.toLowerCase()}`;
+        const created = await (await putKey(key)).json();
+        const before = await counts(created.id);
+        await new Promise((r) => setTimeout(r, 15));
+        const res = await putKey(key, { [field]: values[field] });
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.changed).toBe(true);
+        expect(body[field]).toBe(values[field]);
+        expect((await counts(created.id)).updatedAt).toBeGreaterThan(
+          before.updatedAt
+        );
+      }
+    );
+  });
+
+  describe("which gates a replace runs", () => {
+    const discord = (config: Json): Json => ({
+      id: "d1",
+      type: "action",
+      position: { x: 272, y: 0 },
+      data: {
+        type: "action",
+        label: "Say",
+        config: { actionType: "discord/send-message", ...config },
+      },
+    });
+    const wire = [{ id: "e1", source: "t1", target: "d1" }];
+    async function foreignIntegration(): Promise<string> {
+      await queryClient`INSERT INTO integrations (id, created_by, organization_id, name, type, config) VALUES ('int_foreign_2927', ${USER}, ${ORG_B}, 'd', 'discord', '{}'::jsonb) ON CONFLICT DO NOTHING`;
+      return "int_foreign_2927";
+    }
+
+    it("refuses changed nodes with an unavailable integration", async () => {
+      await putKey("gate-int");
+      const foreign = { id: await foreignIntegration() };
+      const res = await putKey("gate-int", {
+        nodes: [
+          trigger,
+          discord({
+            discordMessage: "hi",
+            integrationId: foreign.id,
+          }),
+        ],
+        edges: wire,
+      });
+      expect(res.status).toBe(403);
+      expect((await res.json()).error).toBe(
+        "Invalid integration references in workflow"
+      );
+    });
+
+    it("refuses changed nodes the plan does not allow", async () => {
+      await putKey("gate-plan");
+      spies.plan.mockResolvedValueOnce({
+        blocked: true,
+        response: new Response(null, { status: 402 }),
+        violations: [],
+        body: {
+          error: "upgrade",
+          code: "upgrade_required",
+          violations: [
+            {
+              featureId: "f",
+              featureName: "F",
+              requiredPlan: "pro",
+              actionType: "discord/send-message",
+              nodeIds: ["d1"],
+            },
+          ],
+        },
+      } as never);
+      const res = await putKey("gate-plan", {
+        nodes: [trigger, discord({ discordMessage: "hi" })],
+        edges: wire,
+      });
+      expect(res.status).toBe(402);
+    });
+
+    it("refuses changed nodes with an invalid action configuration", async () => {
+      await putKey("gate-config");
+      const res = await putKey("gate-config", {
+        nodes: [trigger, discord({ Message: "x" })],
+        edges: wire,
+      });
+      expect(res.status).toBe(422);
+      expect((await res.json()).error).toBe("INVALID_ACTION_CONFIG");
+    });
+
+    it("does not run the node gates when only a scalar changes", async () => {
+      const created = await (await putKey("gate-skip")).json();
+      const badConfig = discord({
+        Message: "x",
+        integrationId: await foreignIntegration(),
+      });
+      await queryClient`UPDATE workflows SET nodes = ${JSON.stringify([trigger, badConfig])}::jsonb, edges = ${JSON.stringify(wire)}::jsonb WHERE id = ${created.id}`;
+      spies.plan.mockClear();
+      const res = await putKey("gate-skip", {
+        name: "renamed",
+        nodes: [trigger, badConfig],
+        edges: wire,
+      });
+      expect(res.status).toBe(200);
+      expect((await res.json()).name).toBe("renamed");
+      expect(spies.plan).not.toHaveBeenCalled();
+    });
+
+    it("does not re-run the plan gate when only enabled turns on", async () => {
+      await putKey("gate-enable");
+      spies.plan.mockClear();
+      const res = await putKey("gate-enable", { enabled: true });
+      expect(res.status).toBe(200);
+      expect(spies.plan).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("turning a workflow on restarts its schedule clock", () => {
+    async function seedSchedule(id: string): Promise<void> {
+      await queryClient`INSERT INTO workflow_schedules (id, workflow_id, cron_expression, updated_at) VALUES (${`sched-${id}`}, ${id}, '0 * * * *', '2000-01-01')`;
+    }
+
+    async function scheduleTouched(id: string): Promise<boolean> {
+      const [row] =
+        await queryClient`SELECT updated_at > '2001-01-01' AS touched FROM workflow_schedules WHERE workflow_id = ${id}`;
+      return row.touched;
+    }
+
+    it("in a PATCH with If-Match", async () => {
+      const wf = await (await putKey("clock-patch")).json();
+      await seedSchedule(wf.id);
+      spies.syncSchedule.mockImplementationOnce(() => Promise.resolve());
+      const res = await patchById(
+        wf.id,
+        { enabled: true },
+        { "If-Match": wf.meta.etag }
+      );
+      expect(res.status).toBe(200);
+      expect(await scheduleTouched(wf.id)).toBe(true);
+    });
+
+    it("in a PUT replace", async () => {
+      const wf = await (await putKey("clock-put")).json();
+      await seedSchedule(wf.id);
+      spies.syncSchedule.mockImplementationOnce(() => Promise.resolve());
+      const res = await putKey("clock-put", { enabled: true });
+      expect(res.status).toBe(200);
+      expect(await scheduleTouched(wf.id)).toBe(true);
+    });
+
+    it("not when the workflow stays off", async () => {
+      const wf = await (await putKey("clock-off")).json();
+      await seedSchedule(wf.id);
+      spies.syncSchedule.mockImplementationOnce(() => Promise.resolve());
+      await putKey("clock-off", { name: "renamed" });
+      expect(await scheduleTouched(wf.id)).toBe(false);
+    });
+  });
+
+  describe("error bodies keep their contract shapes", () => {
+    it("400 INVALID_KEY is { error, message }", async () => {
+      const res = await GET(new Request("http://x.test/x"), ctx("Bad"));
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(Object.keys(body).sort()).toEqual(["error", "message"]);
+      expect(body.error).toBe("INVALID_KEY");
+    });
+
+    it("409, 412 and 422 are not wrapped in the envelope", async () => {
+      const created = await (await putKey("shapes")).json();
+      const stale = await (
+        await putKey("shapes", { name: "x" }, { "If-Match": '"stale"' })
+      ).json();
+      expect(Object.keys(stale).sort()).toEqual([
+        "currentEtag",
+        "error",
+        "message",
+      ]);
+      expect(stale.error).toBe("PRECONDITION_FAILED");
+      expect(stale.currentEtag).toBe(created.meta.etag);
+
+      const spy = vi.spyOn(appDb, "insert").mockImplementation((() => {
+        throw Object.assign(new Error("duplicate"), {
+          code: "23505",
+          constraint_name: "idx_workflows_org_key",
+        });
+      }) as unknown as typeof appDb.insert);
+      const conflict = await (await putKey("shapes-raced")).json();
+      spy.mockRestore();
+      expect(Object.keys(conflict).sort()).toEqual(["error", "message"]);
+      expect(conflict.error).toBe("KEY_CONFLICT");
+
+      const canon = await (
+        await putKey("shapes", {
+          nodes: [
+            trigger,
+            {
+              id: "c1",
+              type: "action",
+              position: { x: 1, y: 1 },
+              data: {
+                type: "action",
+                label: "Check",
+                config: {
+                  actionType: "Condition",
+                  conditionConfig: {
+                    group: {
+                      id: "g",
+                      logic: "AND",
+                      rules: [
+                        {
+                          id: "r",
+                          leftOperand: "a",
+                          operator: "equals",
+                          rightOperand: "1",
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+          ],
+          edges: [{ id: "e1", source: "t1", target: "c1" }],
+        })
+      ).json();
+      expect(Object.keys(canon).sort()).toEqual(["error", "issues", "message"]);
+      expect(canon.error).toBe("NON_CANONICAL_DEFINITION");
+    });
+
+    it("400, 404 and 503 use the envelope", async () => {
+      const bad = await (
+        await PUT(
+          new Request("http://x.test/x", { method: "PUT", body: "{" }),
+          ctx("env")
+        )
+      ).json();
+      expect(Object.keys(bad).sort()).toEqual([
+        "detail",
+        "error",
+        "request_id",
+      ]);
+      const created = await (await putKey("env-busy")).json();
+      const real = appDb.transaction.bind(appDb);
+      const spy = vi
+        .spyOn(appDb, "transaction")
+        .mockImplementation(((...args: Parameters<typeof real>) =>
+          queryClient`UPDATE workflows SET updated_at = updated_at + interval '1 second' WHERE id = ${created.id}`.then(
+            () => real(...args)
+          )) as typeof real);
+      const busy = await putKey("env-busy", { name: "mine" });
+      spy.mockRestore();
+      expect(busy.status).toBe(503);
+      const body = await busy.json();
+      expect(body.error).toBe("WRITE_CONTENTION");
+      expect(Object.keys(body).sort()).toEqual([
+        "detail",
+        "error",
+        "request_id",
+      ]);
+    }, 20_000);
+  });
+
+  it("a repeated PUT of a send-mode step is a no-op", async () => {
+    const writeNode = {
+      id: "w1",
+      type: "action",
+      position: { x: 272, y: 0 },
+      data: {
+        type: "action",
+        label: "Write",
+        config: {
+          actionType: "web3/write-contract",
+          network: "1",
+          contractAddress: "0x0000000000000000000000000000000000000001",
+          abi: '[{"type":"function","name":"ping","inputs":[],"outputs":[],"stateMutability":"nonpayable"}]',
+          abiFunction: "ping",
+          functionArgs: "[]",
+        },
+      },
+    };
+    const body = {
+      nodes: [trigger, writeNode],
+      edges: [{ id: "e1", source: "t1", target: "w1" }],
+    };
+    const first = await (await putKey("repeat-send", body)).json();
+    const again = await (await putKey("repeat-send", body)).json();
+    expect(again.changed).toBe(false);
+    expect(again.meta.etag).toBe(first.meta.etag);
   });
 });

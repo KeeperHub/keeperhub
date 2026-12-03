@@ -106,6 +106,15 @@ they are replaced by the default edge. `warnings` otherwise stays empty. A defin
 - PUT by key also accepts `If-None-Match: *` ("must not exist"): 412 `PRECONDITION_FAILED` with `currentEtag`
   when a live workflow already has the key.
 
+## Error bodies of the by-key routes
+The error envelope `{ error, detail, request_id }` (with an `x-request-id` header) is used for 400 `invalid_input`,
+404 `not_found`, 500 `internal_error` and 503 `WRITE_CONTENTION` (with `Retry-After`). These keep their own shapes:
+- 400 `INVALID_KEY`: `{ error, message }`
+- 409 `KEY_CONFLICT`: `{ error, message }`; enabling a deactivated workflow is 409 `{ error: "Workflow is deactivated and cannot be enabled" }`
+- 412 `PRECONDITION_FAILED`: `{ error, message, currentEtag }`
+- 422 `NON_CANONICAL_DEFINITION`: `{ error, message, issues }`, with `DEFINITION_TOO_DEEP` among the issues for a definition nested too deeply
+- 413 and the save-gate rejections (402, 403, 400 for a gate) keep the `{ error }` bodies of create.
+
 ## GET /api/workflows/by-key/{key}
 200 representation, `ETag` header. 404 (error envelope, `not_found`) when absent or soft-deleted, or in another org.
 Keys may contain `/`; the route is a catch-all and the client sends the key path-escaped per segment. An invalid
@@ -118,7 +127,7 @@ plus `"changed": true|false`. A no-op (canonical definition and scalars equal) i
 no write: `updatedAt`, audit, history and schedules are untouched. Node positions are not part of that equality
 rule, so a PUT that only moves nodes is a no-op. Always strict (422 `NON_CANONICAL_DEFINITION`; 422 `DEFINITION_TOO_DEEP`
 for a definition nested too deeply). A body over 1 MiB is 413. A new key runs the create gates plus template syntax; an
-existing one is saved through the same gates as PATCH by id. Under the row lock the workflow must still have the key,
+existing one is saved through the same gates as PATCH by id: the node gates (integrations, plan, action configs, Send as) run when the nodes differ from the stored ones, otherwise only the edges are checked. Turning `enabled` on with unchanged nodes does not re-run the plan gate, as PATCH `{ enabled: true }` does not. Under the row lock the workflow must still have the key,
 in the caller's organization, and not be deleted; otherwise the key is resolved again, so a workflow renamed in the
 meantime is never overwritten. A save that keeps losing to concurrent writers is 503 `WRITE_CONTENTION` with
 `Retry-After`. A PUT that only renames a listed workflow does not bump `listingVersion`, as PATCH does not. Two

@@ -115,8 +115,7 @@ function internalError(request: Request, detail: string): NextResponse {
 }
 
 async function readKey(
-  context: RouteContext,
-  request: Request
+  context: RouteContext
 ): Promise<{ key: string } | { response: NextResponse }> {
   const { key: segments } = await context.params;
   const key = segments.join("/");
@@ -124,12 +123,10 @@ async function readKey(
     return { key };
   }
   return {
-    response: apiError({
-      status: 400,
-      code: "INVALID_KEY",
-      detail: WORKFLOW_KEY_ERROR_MESSAGE,
-      requestHeaders: request.headers,
-    }),
+    response: NextResponse.json(
+      { error: "INVALID_KEY", message: WORKFLOW_KEY_ERROR_MESSAGE },
+      { status: 400 }
+    ),
   };
 }
 
@@ -271,13 +268,8 @@ function parseDefinition(
 }
 
 // Node positions are not part of the equality rule, so a PUT that only moves nodes is a no-op.
-function isNoOp(
-  ctx: PutContext,
-  existing: WorkflowRow,
-  gated?: { nodes: unknown; edges: unknown }
-): boolean {
-  const { definition } = ctx;
-  const stored = gated ?? ctx.stored;
+function isNoOp(ctx: PutContext, existing: WorkflowRow): boolean {
+  const { definition, stored } = ctx;
   return (
     existing.name === definition.name &&
     existing.description === definition.description &&
@@ -393,7 +385,7 @@ async function replaceExisting(
     body: { ...ctx.definition, key: ctx.key },
     endpoint: ENDPOINT,
     ifMatch: ctx.ifMatch,
-    isUnchanged: (row, gated) => isNoOp(ctx, row, gated),
+    isUnchanged: (row) => isNoOp(ctx, row),
   });
   switch (result.kind) {
     case "response":
@@ -422,7 +414,7 @@ export async function GET(
     if ("response" in authResult) {
       return authResult.response;
     }
-    const keyResult = await readKey(context, request);
+    const keyResult = await readKey(context);
     if ("response" in keyResult) {
       return keyResult.response;
     }
@@ -452,7 +444,7 @@ export async function PUT(
     if ("response" in authResult) {
       return authResult.response;
     }
-    const keyResult = await readKey(context, request);
+    const keyResult = await readKey(context);
     if ("response" in keyResult) {
       return keyResult.response;
     }
@@ -545,7 +537,7 @@ export async function DELETE(
     if ("response" in authResult) {
       return authResult.response;
     }
-    const keyResult = await readKey(context, request);
+    const keyResult = await readKey(context);
     if ("response" in keyResult) {
       return keyResult.response;
     }

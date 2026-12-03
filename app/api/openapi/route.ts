@@ -607,14 +607,19 @@ const PRECONDITION_FAILED_RESPONSE = {
 } as const;
 
 const KEY_CONFLICT_RESPONSE = jsonResponse(
-  "`KEY_CONFLICT`: another workflow in the organization already uses the key.",
+  '`KEY_CONFLICT`: another workflow in the organization already uses the key. Or the workflow is deactivated and cannot be enabled: the body is `{ error: "Workflow is deactivated and cannot be enabled" }`.',
   {
-    type: "object",
-    required: ["error", "message"],
-    properties: {
-      error: { type: "string", const: "KEY_CONFLICT" },
-      message: { type: "string" },
-    },
+    oneOf: [
+      {
+        type: "object",
+        required: ["error", "message"],
+        properties: {
+          error: { type: "string", const: "KEY_CONFLICT" },
+          message: { type: "string" },
+        },
+      },
+      LEGACY_ERROR_SCHEMA,
+    ],
   }
 );
 

@@ -8,6 +8,7 @@ import {
 } from "@/lib/db/schema";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import type { WorkflowSnapshotActor } from "@/lib/workflow/history";
+import { isLiveWorkflowForKey } from "@/lib/workflow/key";
 import { lockWorkflowRow } from "@/lib/workflow/preconditions";
 import {
   executionLogNotDeleted,
@@ -16,17 +17,6 @@ import {
 } from "@/lib/workflow/soft-delete";
 
 type KeyGuard = { key: string; organizationId: string };
-
-function matchesKey(
-  row: typeof workflows.$inferSelect,
-  guard: KeyGuard
-): boolean {
-  return (
-    row.key === guard.key &&
-    row.organizationId === guard.organizationId &&
-    row.deletedAt === null
-  );
-}
 
 /**
  * Soft-deletes the workflow row and removes its schedules. With
@@ -49,7 +39,7 @@ export async function softDeleteWorkflow(args: {
   const deleted = await db.transaction(async (tx) => {
     if (onlyIfKey) {
       const locked = await lockWorkflowRow(tx, workflowId);
-      if (!(locked && matchesKey(locked, onlyIfKey))) {
+      if (!(locked && isLiveWorkflowForKey(locked, onlyIfKey))) {
         return false;
       }
     }
