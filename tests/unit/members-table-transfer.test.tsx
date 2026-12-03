@@ -121,6 +121,7 @@ import { MembersTable } from "@/components/settings/hub/members/members-table";
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
 const ORG_NAME = "Acme Ops";
+const RESEND_FAILED = "We could not send a new code. Try again.";
 const WALLET_EMAIL = `0x${"ab".repeat(20)}@wallet.keeperhub.com`;
 
 function person(id: string, name: string, role: string): OrgMember {
@@ -513,10 +514,20 @@ describe("MembersTable ownership transfer", () => {
   });
 
   it.each([
-    ["a lost connection", () => Promise.reject(new TypeError("offline"))],
-    ["a server error", () => Promise.resolve(answer(500, {}))],
+    [
+      "a lost connection",
+      RESEND_FAILED,
+      () => Promise.reject(new TypeError("offline")),
+    ],
+    [
+      "a server error",
+      RESEND_FAILED,
+      () =>
+        Promise.resolve(answer(500, { error: "Failed to transfer ownership" })),
+    ],
     [
       "a failed email",
+      "Email failed",
       () =>
         Promise.resolve(
           answer(503, { code: "email_send_failed", error: "Email failed" })
@@ -524,7 +535,7 @@ describe("MembersTable ownership transfer", () => {
     ],
   ])(
     "says Resend failed after %s, without reloading the roles",
-    async (_, reply) => {
+    async (_, message, reply) => {
       session.email = WALLET_EMAIL;
       postTransferOwnership.mockResolvedValueOnce(
         answer(401, {
@@ -542,7 +553,8 @@ describe("MembersTable ownership transfer", () => {
       await click("Resend");
 
       const alert = dialog()?.querySelector('[role="alert"]')?.textContent;
-      expect(alert).toMatch(/could not send a new code|Email failed/);
+      expect(alert).toBe(message);
+      expect(buttonNamed("Resend")).toBeTruthy();
       expect(toastSuccess).not.toHaveBeenCalled();
       expect(onTransferred).not.toHaveBeenCalled();
     }
@@ -561,6 +573,9 @@ describe("MembersTable ownership transfer", () => {
     openTransfer();
     type(ORG_NAME);
     await click("Continue");
+    expect(
+      dialog()?.querySelector("#transfer-wallet-email-otp")
+    ).not.toBeNull();
     postTransferOwnership.mockResolvedValueOnce(
       answer(401, {
         code: "signature_required",
@@ -572,6 +587,8 @@ describe("MembersTable ownership transfer", () => {
     await click("Resend");
 
     expect(toastSuccess).not.toHaveBeenCalled();
+    // The email field goes, so Sign and transfer no longer waits for it.
+    expect(dialog()?.querySelector("#transfer-wallet-email-otp")).toBeNull();
   });
 
   it("shows a failed code email as retryable, without reloading the roles", async () => {

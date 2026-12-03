@@ -248,7 +248,9 @@ test.describe("transferring ownership", () => {
     await expect(row.locator('[aria-label="Role"]')).toHaveCount(0);
     await expect(row.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
     await expect(
-      page.getByRole("row").filter({ hasText: "You" })
+      page
+        .getByRole("row")
+        .filter({ has: page.getByText("You", { exact: true }) })
     ).toContainText("Admin");
     await shoot(page, "1280-4-after");
   });

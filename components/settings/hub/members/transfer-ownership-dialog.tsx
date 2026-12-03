@@ -249,11 +249,14 @@ export function TransferOwnershipDialog({
     const response = await send({}).catch(() => null);
     const data = response ? await readAnswer(response) : {};
     if (!response || response.status >= 500) {
-      setError({ message: data.error ?? RESEND_FAILED, final: false });
+      const reason = data.code === "email_send_failed" ? data.error : undefined;
+      setError({ message: reason ?? RESEND_FAILED, final: false });
       return;
     }
     if (data.code === "signature_required") {
-      if (data.required?.includes("email")) {
+      const extra = (data.required ?? []).filter((f) => f !== "wallet");
+      setWalletFactors(extra);
+      if (extra.includes("email")) {
         dual.setEmailOtp("");
         toast.success("We emailed you a new code");
       }
