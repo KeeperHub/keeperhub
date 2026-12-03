@@ -125,12 +125,40 @@ describe("Deactivate account: an Owner with others in the organization", () => {
     expect(() => buttonNamed("Continue")).toThrow();
     expect(buttonNamed("Close")).toBeTruthy();
     expect(document.body.textContent).toContain(
-      "First hand over or delete the organization you own."
+      "You own an organization that has other members."
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
     // A refusal is an answer, not a lost connection.
     const { toast } = await import("sonner");
     expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("names organizations in the plural when there are several", async () => {
+    fetchMock.mockResolvedValue(
+      answer(409, {
+        error: "You are the Owner of Acme Ops, Beta Labs.",
+        code: "owner_must_transfer",
+        organizations: [
+          { id: "org-1", name: "Acme Ops" },
+          { id: "org-2", name: "Beta Labs" },
+        ],
+      })
+    );
+
+    await typeAndContinue();
+
+    expect(document.body.textContent).toContain(
+      "You own organizations that have other members."
+    );
+    const links = [
+      ...(document.body
+        .querySelector('[role="alert"]')
+        ?.querySelectorAll("a") ?? []),
+    ].map((link) => link.textContent);
+    expect(links).toEqual([
+      "Transfer ownership of Acme Ops",
+      "Transfer ownership of Beta Labs",
+    ]);
   });
 
   it.each([

@@ -17,7 +17,11 @@ import {
   INVITATION_ROLE_MESSAGE,
   isAssignableRole,
 } from "@/lib/org/assignable-role";
-import { InvitationClosed, joinByInvitation } from "@/lib/org/claim-invitation";
+import {
+  type ClosedReason,
+  InvitationClosed,
+  joinByInvitation,
+} from "@/lib/org/claim-invitation";
 import {
   getInviteChallengeMessage,
   verifyInviteChallenge,
@@ -51,6 +55,11 @@ const NOT_PENDING: Refusal = {
   status: 409,
   error: "This invitation is no longer pending.",
   code: "not_pending",
+};
+
+const CLOSED_REPLY: Record<ClosedReason, Refusal> = {
+  not_pending: NOT_PENDING,
+  no_active_owner: NO_OWNER,
 };
 
 // Shared guard for both GET (fetch challenge) and POST (accept): the caller must
@@ -228,8 +237,7 @@ export async function POST(
       if (!(error instanceof InvitationClosed)) {
         throw error;
       }
-      const refusal =
-        error.reason === "no_active_owner" ? NO_OWNER : NOT_PENDING;
+      const refusal = CLOSED_REPLY[error.reason];
       return NextResponse.json(
         { error: refusal.error, code: refusal.code },
         { status: refusal.status }

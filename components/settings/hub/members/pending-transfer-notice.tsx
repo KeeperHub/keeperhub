@@ -51,8 +51,8 @@ export function PendingTransferNotice({
             Waiting for{" "}
             <strong className="font-semibold">{pending.name}</strong> to accept
             ownership. Nothing changes until they do. The request expires on{" "}
-            {requestExpiry(pending.expiresAt)}. Resending sends a new link and
-            keeps that time.
+            {requestExpiry(pending.expiresAt)}. Resending issues a new link and
+            invalidates the old one; the time stays the same.
           </span>
         )}
         <span className="flex shrink-0 flex-wrap gap-2">

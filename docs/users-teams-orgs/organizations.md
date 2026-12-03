@@ -95,7 +95,7 @@ Organizations have four roles: owner, admin, member, and viewer. See [Access Con
 - **Viewers** can see workflows, run history, and settings, and change nothing. They cannot run workflows or move funds.
 - **Members** collaborate on the organization's workflows: create, edit, delete, enable, disable, and view run history.
 - **Admins** can additionally create and revoke organization API keys and view the security audit trail.
-- **Owners** control the most sensitive actions: withdrawing funds from the organization wallet, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting the organization.
+- **Owners** control the most sensitive actions: withdrawing funds from the organization wallet, exporting the wallet key, held payments, billing and plans, renaming the organization, requiring two-factor for all members, exporting the audit trail, and deleting the organization.
 
 ### Organization Ownership
 
@@ -110,7 +110,7 @@ We email the admin a link, so they need a verified email address (wallet account
 
 The admin opens the link, signs in with their own account, and clicks **Accept**. They confirm it is them with an emailed code and their authenticator code (wallet accounts enter the emailed code, and their authenticator code if turned on, then sign with their wallet). They can also decline, and you get an email saying so.
 
-When they accept, they become the owner and you become an admin. Only the new owner can make you the owner again; if the owner can no longer be reached, contact human@keeperhub.com. Withdrawing funds, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting the organization move to the new owner; you can still manage workflows, members and the settings admins manage. As an admin you can also still run workflows and use API keys that send from the organization wallet, and change its spending limits and Safe policies. Only an admin can become the owner, so make a member or viewer an admin first. Both of you get an email about the change, and every step is recorded in the audit trail.
+When they accept, they become the owner and you become an admin. Only the new owner can make you the owner again; if the owner can no longer be reached, contact human@keeperhub.com. Withdrawing funds, exporting the wallet key, held payments, billing and plans, renaming the organization, requiring two-factor for all members, exporting the audit trail, and deleting the organization move to the new owner; you can still manage workflows, members and the settings admins manage. As an admin you can also still run workflows and use API keys that send from the organization wallet, and change its spending limits and Safe policies. Only an admin can become the owner, so make a member or viewer an admin first. Both of you get an email about the change, and every step is recorded in the audit trail.
 
 To leave the organization, transfer ownership first and wait for the admin to accept: you are then an admin and can leave it (see [Leaving an Organization](#leaving-an-organization)).
 

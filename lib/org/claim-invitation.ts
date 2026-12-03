@@ -1,3 +1,4 @@
+import "server-only";
 import { and, eq, gt } from "drizzle-orm";
 import { invitation, member } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
@@ -23,10 +24,12 @@ export async function claimPendingInvitation(
   return claimed.length > 0;
 }
 
+export type ClosedReason = "not_pending" | "no_active_owner";
+
 /** Thrown to roll the join back; the reason names why. */
 export class InvitationClosed extends Error {
-  readonly reason: "not_pending" | "no_active_owner";
-  constructor(reason: "not_pending" | "no_active_owner") {
+  readonly reason: ClosedReason;
+  constructor(reason: ClosedReason) {
     super(reason);
     this.reason = reason;
   }

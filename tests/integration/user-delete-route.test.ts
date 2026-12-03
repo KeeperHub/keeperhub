@@ -123,7 +123,7 @@ beforeEach(() => {
 const ACME = [{ id: "org-1", name: "Acme Ops" }];
 const REFUSED = {
   error:
-    "You are the Owner of Acme Ops. Transfer ownership to an Admin first (they accept by email), or delete the organization (withdraw its funds first), then deactivate your account.",
+    "You are the Owner of Acme Ops. Transfer ownership to an Admin (they accept by email), or delete the organization (withdraw its funds first), then deactivate your account.",
   code: "owner_must_transfer",
   organizations: ACME,
 };

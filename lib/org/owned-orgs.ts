@@ -91,7 +91,11 @@ export async function cancelOwnedOrgInvitations(
 /** Why the Owner cannot deactivate, naming the organizations. */
 export function ownerMustTransferMessage(orgs: OwnedOrg[]): string {
   const names = orgs.map((org) => org.name).join(", ");
-  return `You are the Owner of ${names}. Transfer ownership to an Admin first (they accept by email), or delete the organization (withdraw its funds first), then deactivate your account.`;
+  const handOver =
+    orgs.length === 1
+      ? "Transfer ownership to an Admin (they accept by email), or delete the organization (withdraw its funds first)"
+      : "Transfer ownership of each to an Admin (they accept by email), or delete them (withdraw their funds first)";
+  return `You are the Owner of ${names}. ${handOver}, then deactivate your account.`;
 }
 
 /**

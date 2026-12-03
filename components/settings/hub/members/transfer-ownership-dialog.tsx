@@ -190,7 +190,7 @@ export function TransferOwnershipDialog({
               <li>
                 When they accept, you become an{" "}
                 <strong className="font-semibold">Admin</strong>. You can still
-                manage workflows, members and the settings Admins manage. API
+                manage workflows, members and every setting not listed below. API
                 keys you created then act as an Admin, so owner-only calls such
                 as held payments fail with them. Only the new Owner can make you
                 the Owner again.
@@ -198,9 +198,9 @@ export function TransferOwnershipDialog({
               <li>
                 They become the <strong className="font-semibold">Owner</strong>
                 : withdrawing funds, exporting the wallet key, held payments,
-                billing and plans, requiring two-factor for all members,
-                exporting the audit trail, and deleting the organization move to
-                them.
+                billing and plans, renaming the organization, requiring
+                two-factor for all members, exporting the audit trail, and
+                deleting the organization move to them.
               </li>
               <li>
                 Billing receipts keep going to the billing email already on
@@ -209,7 +209,8 @@ export function TransferOwnershipDialog({
               </li>
               <li>
                 They have 7 days to accept. Until then you can resend the email
-                or cancel the request.
+                or cancel the request. If it expires, nothing changes; send a
+                new one.
               </li>
             </ul>
 

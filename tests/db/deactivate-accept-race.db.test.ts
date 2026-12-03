@@ -25,8 +25,10 @@ import { ownedOrgsBlockingDeactivation } from "@/lib/org/owned-orgs";
 const SKIP =
   !process.env.DATABASE_URL || process.env.SKIP_INFRA_TESTS === "true";
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
-// Per run, so two runs on one database do not share rows.
-const PREFIX = `test_race_deact_${Date.now().toString(36)}_`;
+// Per run, so two runs on one database do not share rows; setup also clears
+// rows a killed run left behind.
+const BASE = "test_race_deact_";
+const PREFIX = `${BASE}${Date.now().toString(36)}_`;
 
 const ORG = `${PREFIX}org`;
 const OWNER = `${PREFIX}owner`;
@@ -67,11 +69,11 @@ describe.skipIf(SKIP)("deactivation racing a wallet accept (db-backed)", () => {
   let deactDb: ReturnType<typeof drizzle>;
   let acceptDb: ReturnType<typeof drizzle>;
 
-  async function cleanup(): Promise<void> {
-    await deactClient`DELETE FROM invitation WHERE organization_id LIKE ${`${PREFIX}%`}`;
-    await deactClient`DELETE FROM member WHERE organization_id LIKE ${`${PREFIX}%`}`;
-    await deactClient`DELETE FROM organization WHERE id LIKE ${`${PREFIX}%`}`;
-    await deactClient`DELETE FROM users WHERE id LIKE ${`${PREFIX}%`}`;
+  async function cleanup(prefix = PREFIX): Promise<void> {
+    await deactClient`DELETE FROM invitation WHERE organization_id LIKE ${`${prefix}%`}`;
+    await deactClient`DELETE FROM member WHERE organization_id LIKE ${`${prefix}%`}`;
+    await deactClient`DELETE FROM organization WHERE id LIKE ${`${prefix}%`}`;
+    await deactClient`DELETE FROM users WHERE id LIKE ${`${prefix}%`}`;
   }
 
   async function statusOfInvite(): Promise<string | undefined> {
@@ -95,7 +97,7 @@ describe.skipIf(SKIP)("deactivation racing a wallet accept (db-backed)", () => {
     acceptClient = postgres(DATABASE_URL);
     deactDb = drizzle(deactClient);
     acceptDb = drizzle(acceptClient);
-    await cleanup();
+    await cleanup(BASE);
     const now = new Date();
     await deactDb.insert(users).values(
       [OWNER, WALLET].map((id) => ({
@@ -178,7 +180,8 @@ describe.skipIf(SKIP)("deactivation racing a wallet accept (db-backed)", () => {
       return blockers;
     });
     try {
-      await checked.promise;
+      // A failing check reports its error, not a timeout.
+      await Promise.race([checked.promise, deactivation]);
       const accept = runAccept(deferred(), Promise.resolve());
       const acceptState = track(accept);
       await wait(BLOCK_WAIT_MS);
@@ -201,7 +204,7 @@ describe.skipIf(SKIP)("deactivation racing a wallet accept (db-backed)", () => {
     const commitAccept = deferred();
     try {
       const accept = runAccept(joined, commitAccept.promise);
-      await joined.promise;
+      await Promise.race([joined.promise, accept]);
 
       const deactivation = deactDb.transaction((raw) =>
         ownedOrgsBlockingDeactivation(raw as unknown as Tx, OWNER)

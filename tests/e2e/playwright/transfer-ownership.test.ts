@@ -324,7 +324,7 @@ test.describe("transferring ownership", () => {
           status: 409,
           json: {
             code: "owner_must_transfer",
-            error: `You are the Owner of ${org.name}. Transfer ownership to an Admin first (they accept by email), or delete the organization (withdraw its funds first), then deactivate your account.`,
+            error: `You are the Owner of ${org.name}. Transfer ownership to an Admin (they accept by email), or delete the organization (withdraw its funds first), then deactivate your account.`,
             organizations: [org],
           },
         });

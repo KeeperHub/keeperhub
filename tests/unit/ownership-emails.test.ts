@@ -133,6 +133,7 @@ describe("ownership emails", () => {
       "export its private key",
       "release held payments",
       "manage billing and plans",
+      "rename the organization",
       "require two-factor for all members",
       "export the audit trail",
       "delete the organization",
@@ -166,7 +167,7 @@ describe("ownership emails", () => {
       "Sam Lee accepted your request and is now the Owner of Acme Ops. You are now an Admin"
     );
     expect(sent.text).toContain(
-      "and API keys you created now act as an Admin. Withdrawing funds, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting the organization are now up to Sam Lee."
+      "and API keys you created now act as an Admin. Withdrawing funds, exporting the wallet key, held payments, billing and plans, renaming the organization, requiring two-factor for all members, exporting the audit trail, and deleting the organization are now up to Sam Lee."
     );
     expect(sent.text).toContain(
       "Failure alerts now go to Sam Lee unless people are picked under Settings > Organization > Alerts > Who gets alerts."

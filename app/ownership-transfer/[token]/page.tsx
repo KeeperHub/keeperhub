@@ -346,8 +346,9 @@ export default function OwnershipTransferPage(): React.ReactElement {
             <li>
               You become the <strong className="font-semibold">Owner</strong>:
               you can withdraw funds, export the wallet key, release held
-              payments, manage billing and plans, require two-factor for all
-              members, export the audit trail and delete the organization.
+              payments, manage billing and plans, rename the organization,
+              require two-factor for all members, export the audit trail and
+              delete the organization.
             </li>
             <li>
               As an Admin, they can still run workflows and use API keys that
@@ -360,7 +361,10 @@ export default function OwnershipTransferPage(): React.ReactElement {
               &gt; Organization &gt; Alerts &gt; Who gets alerts. Billing
               receipts keep going to the billing email already on file.
             </li>
-            <li>After you accept, only you can make someone else the Owner.</li>
+            <li>
+              After you accept, only you can make someone else the Owner, and
+              you cannot leave the organization until you do.
+            </li>
           </ul>
           <Notice tone="info">
             The organization wallet, if there is one, stays linked to the email
