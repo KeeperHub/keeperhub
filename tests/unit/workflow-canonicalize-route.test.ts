@@ -24,7 +24,6 @@ vi.mock("@/lib/middleware/auth-helpers", async () => {
       }),
   };
 });
-vi.mock("@/lib/middleware/require-scope", () => ({ requireScope: () => null }));
 vi.mock("@/lib/workflow/apply-definition", () => ({
   dryRunWorkflowDefinition: mocks.dryRun,
 }));
@@ -89,6 +88,19 @@ describe("POST /api/workflows/canonicalize errors", () => {
     expect(JSON.stringify(body)).not.toContain("10.0.0.5");
     expect(typeof body.request_id).toBe("string");
     expect(mocks.logSystemError).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a read-scope API key with a 403 before reading the body", async () => {
+    mocks.creator.mockResolvedValue({
+      organizationId: "org-1",
+      userId: "user-1",
+      authMethod: "api-key",
+      apiKeyId: "key-1",
+      scope: "mcp:read",
+    });
+    const response = await POST(request({ nodes: NODES, edges: [] }));
+    expect(response.status).toBe(403);
+    expect(mocks.dryRun).not.toHaveBeenCalled();
   });
 
   it("answers an oversized body with 413 in the envelope", async () => {
