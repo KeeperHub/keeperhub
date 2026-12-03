@@ -25,9 +25,15 @@ GET /api/user
   "image": "https://...",
   "isAnonymous": false,
   "providerId": "google",
-  "walletAddress": "0x..."
+  "walletAddress": "0x...",
+  "organizationId": "org_123"
 }
 ```
+
+`organizationId` is the organization the caller is acting in: the organization an
+API key belongs to, or the active organization of a session. It is `null` when
+there is none. Use it to call organization-scoped routes such as
+`/api/organizations/{organizationId}/failure-alerts`.
 
 `walletAddress` is the **active organization's** wallet, the address that signs
 and funds executions. It is not the address a wallet (`providerId: "siwe"`) user

@@ -5,7 +5,7 @@
       "path": "/api/address-book/{entryId}",
       "route_file": "app/api/address-book/[entryId]/route.ts",
       "source": "docs/api/user.md",
-      "line": 261
+      "line": 267
     },
     {
       "method": "DELETE",
@@ -54,7 +54,7 @@
       "path": "/api/user/rpc-preferences/{chainId}",
       "route_file": "app/api/user/rpc-preferences/[chainId]/route.ts",
       "source": "docs/api/user.md",
-      "line": 154
+      "line": 160
     },
     {
       "method": "DELETE",
@@ -75,7 +75,7 @@
       "path": "/api/address-book",
       "route_file": "app/api/address-book/route.ts",
       "source": "docs/api/user.md",
-      "line": 228
+      "line": 234
     },
     {
       "method": "GET",
@@ -265,28 +265,28 @@
       "path": "/api/user/rpc-preferences",
       "route_file": "app/api/user/rpc-preferences/route.ts",
       "source": "docs/api/user.md",
-      "line": 95
+      "line": 101
     },
     {
       "method": "GET",
       "path": "/api/user/rpc-preferences/{chainId}",
       "route_file": "app/api/user/rpc-preferences/[chainId]/route.ts",
       "source": "docs/api/user.md",
-      "line": 131
+      "line": 137
     },
     {
       "method": "GET",
       "path": "/api/user/wallet",
       "route_file": "app/api/user/wallet/route.ts",
       "source": "docs/api/user.md",
-      "line": 56
+      "line": 62
     },
     {
       "method": "GET",
       "path": "/api/user/wallet/balances",
       "route_file": "app/api/user/wallet/balances/route.ts",
       "source": "docs/api/user.md",
-      "line": 84
+      "line": 90
     },
     {
       "method": "GET",
@@ -370,7 +370,7 @@
       "path": "/api/address-book/{entryId}",
       "route_file": "app/api/address-book/[entryId]/route.ts",
       "source": "docs/api/user.md",
-      "line": 253
+      "line": 259
     },
     {
       "method": "PATCH",
@@ -391,7 +391,7 @@
       "path": "/api/user",
       "route_file": "app/api/user/route.ts",
       "source": "docs/api/user.md",
-      "line": 40
+      "line": 46
     },
     {
       "method": "PATCH",
@@ -405,7 +405,7 @@
       "path": "/api/address-book",
       "route_file": "app/api/address-book/route.ts",
       "source": "docs/api/user.md",
-      "line": 236
+      "line": 242
     },
     {
       "method": "POST",
@@ -517,21 +517,21 @@
       "path": "/api/user/delete",
       "route_file": "app/api/user/delete/route.ts",
       "source": "docs/api/user.md",
-      "line": 208
+      "line": 214
     },
     {
       "method": "POST",
       "path": "/api/user/forgot-password",
       "route_file": "app/api/user/forgot-password/route.ts",
       "source": "docs/api/user.md",
-      "line": 179
+      "line": 185
     },
     {
       "method": "POST",
       "path": "/api/user/password",
       "route_file": "app/api/user/password/route.ts",
       "source": "docs/api/user.md",
-      "line": 162
+      "line": 168
     },
     {
       "method": "POST",
@@ -622,7 +622,7 @@
       "path": "/api/user/rpc-preferences/{chainId}",
       "route_file": "app/api/user/rpc-preferences/[chainId]/route.ts",
       "source": "docs/api/user.md",
-      "line": 137
+      "line": 143
     },
     {
       "method": "PUT",
