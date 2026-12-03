@@ -82,7 +82,7 @@ Time-based scheduled trigger using cron expressions
 
 Trigger type: `Webhook`.
 
-HTTP webhook trigger - workflow executes when webhook URL receives a request
+HTTP webhook trigger - workflow executes when webhook URL receives a request. Each top-level key of the JSON request body is an output of the trigger, referenced as `{{@triggerNodeId:Label.<key>}}`; there is no body, headers, method or query wrapper.
 
 ### Inputs
 
@@ -95,10 +95,6 @@ HTTP webhook trigger - workflow executes when webhook URL receives a request
 
 | Output | Type | Description |
 | --- | --- | --- |
-| `body` | `object` | Webhook request body |
-| `headers` | `object` | Webhook request headers |
-| `method` | `string` | HTTP method (GET, POST, etc.) |
-| `query` | `object` | Query parameters |
 | `triggeredAt` | `string` | ISO timestamp when the webhook was received (available on all trigger types) |
 
 ## Blockchain Event
