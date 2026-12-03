@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { StepUpPhases, useStepUpFlow } from "@/components/auth/step-up-flow";
 import {
   AlertDialog,
@@ -41,6 +41,22 @@ const FINAL_CODES = new Set([
 ]);
 
 // Typed and stored names compared the way people see them.
+// A long email breaks after "@" or "." before it breaks mid-word.
+function BreakableEmail({ address }: { address: string }): React.ReactElement {
+  let offset = 0;
+  const parts = address.split(/(?<=[@.])/).map((part) => {
+    const key = offset;
+    offset += part.length;
+    return (
+      <Fragment key={key}>
+        {part}
+        <wbr />
+      </Fragment>
+    );
+  });
+  return <>{parts}</>;
+}
+
 const sameName = (a: string, b: string): boolean =>
   a.trim().normalize("NFC") === b.trim().normalize("NFC");
 
@@ -150,7 +166,7 @@ export function TransferOwnershipDialog({
             {address && (
               <>
                 {" "}
-                at <span className="inline-block max-w-full">{address}</span>
+                at <BreakableEmail address={address} />
               </>
             )}{" "}
             to accept. Nothing changes until they do.

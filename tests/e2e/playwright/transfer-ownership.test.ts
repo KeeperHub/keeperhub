@@ -355,7 +355,10 @@ test.describe("transferring ownership", () => {
         dialog.getByRole("button", { name: "Continue" })
       ).toHaveCount(0);
       await expect(dialog.locator("#deactivateConfirmation")).toHaveCount(0);
-      await expect(dialog.getByRole("button", { name: "Close" })).toBeVisible();
+      // The footer button, not the corner X (also named Close).
+      await expect(
+        dialog.locator('[data-slot="alert-dialog-cancel"]')
+      ).toHaveText("Close");
       await expect(dialog.locator("#dfs-email-verify")).toHaveCount(0);
       await fitsOnScreen(page, dialog, screen);
       await shoot(page, `${screen.width}-11-deactivate`);
