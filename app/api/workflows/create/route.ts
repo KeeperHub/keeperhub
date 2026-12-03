@@ -85,6 +85,19 @@ async function generateWorkflowName(
   return `Untitled ${count}`;
 }
 
+const WORKFLOW_KEY_ERROR_CODES = new Set(["INVALID_KEY", "KEY_CONFLICT"]);
+
+async function isWorkflowKeyFailure(response: Response): Promise<boolean> {
+  try {
+    const body = (await response.clone().json()) as { error?: unknown };
+    return (
+      typeof body.error === "string" && WORKFLOW_KEY_ERROR_CODES.has(body.error)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function POST(request: Request) {
   try {
     const authContext = await getDualAuthContext(request);
@@ -205,7 +218,9 @@ export async function POST(request: Request) {
       }),
     });
     if (!result.ok) {
-      return result.response;
+      return (await isWorkflowKeyFailure(result.response))
+        ? recordIdempotentResponse(idem, result.response)
+        : result.response;
     }
     const newWorkflow = result.workflow;
 

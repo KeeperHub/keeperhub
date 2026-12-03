@@ -84,6 +84,7 @@ vi.mock("@/lib/security/audit-log", () => ({
 import { NextResponse } from "next/server";
 import { POST } from "@/app/api/workflows/create/route";
 import { enforceWorkflowFeatures } from "@/lib/features/route-guard";
+import { recordIdempotentResponse } from "@/lib/idempotency";
 import { recordAuditEvent } from "@/lib/security/audit-log";
 
 const EOA_NEEDS_EDITOR_MESSAGE =
@@ -837,5 +838,69 @@ describe("POST /api/workflows/create Pyth availability", () => {
         process.env.PYTH_API_KEY = originalPythApiKey;
       }
     }
+  });
+});
+
+describe("POST /api/workflows/create key failures and idempotency", () => {
+  const idem = { kind: "proceed" };
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    const idempotency = await import("@/lib/idempotency");
+    vi.mocked(idempotency.beginIdempotentFromRequest).mockResolvedValue(
+      idem as never
+    );
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: "user-123",
+      organizationId: "org-123",
+      authMethod: "session",
+    });
+    mockValidateWorkflowIntegrations.mockResolvedValue({ valid: true });
+    mockSyncPersistedSchedule.mockResolvedValue(undefined);
+  });
+
+  it("settles the reservation when the key is invalid", async () => {
+    const response = await POST(
+      request({ name: "Keyed", nodes: [], edges: [], key: "Bad Key" })
+    );
+
+    expect(response.status).toBe(400);
+    expect(recordIdempotentResponse).toHaveBeenCalledWith(idem, response);
+  });
+
+  it("settles the reservation when the key conflicts", async () => {
+    mockInsert.mockReturnValue({
+      values: vi.fn(() => ({
+        returning: vi.fn().mockRejectedValue({
+          code: "23505",
+          constraint_name: "idx_workflows_org_key",
+        }),
+      })),
+    });
+    const response = await POST(
+      request({ name: "Keyed", nodes: [], edges: [], key: "acme/sweep" })
+    );
+
+    expect(response.status).toBe(409);
+    expect((await response.clone().json()).error).toBe("KEY_CONFLICT");
+    expect(recordIdempotentResponse).toHaveBeenCalledWith(idem, response);
+  });
+
+  it("leaves other gate failures to the existing behaviour", async () => {
+    const response = await POST(
+      request({
+        name: "Bad config",
+        nodes: [
+          baseActionNode({
+            actionType: "discord/send-message",
+            Message: "hello",
+          }),
+        ],
+        edges: [],
+      })
+    );
+
+    expect(response.status).toBe(422);
+    expect(recordIdempotentResponse).not.toHaveBeenCalled();
   });
 });
