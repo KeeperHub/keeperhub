@@ -310,6 +310,48 @@ test.describe("transferring ownership", () => {
       await shoot(page, `${screen.width}-10-leave`);
     });
 
+    test(`refuses the owner's deactivation at ${screen.width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(screen);
+      await withTwoFactor(page);
+      const org = {
+        id: "e2e-org-1",
+        name: "A Rather Long Organization Name Ltd",
+      };
+      await page.route("**/api/user/delete", async (route: Route) => {
+        await route.fulfill({
+          status: 409,
+          json: {
+            code: "owner_must_transfer",
+            error: `You are the Owner of ${org.name}. Transfer ownership to an Admin first (they accept by email), or delete the organization, then deactivate your account.`,
+            organizations: [org],
+          },
+        });
+      });
+      await page.goto("/settings/account", { waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: "Deactivate Account" }).click();
+      const dialog = page.getByRole("alertdialog", {
+        name: "Deactivate your account?",
+      });
+      await dialog.locator("#deactivateConfirmation").fill("DEACTIVATE");
+      await dialog.getByRole("button", { name: "Continue" }).click();
+
+      const link = dialog.getByRole("link", {
+        name: `Transfer ownership of ${org.name}`,
+      });
+      await expect(link).toHaveAttribute(
+        "href",
+        `/settings/${org.id}/users?highlight=members`
+      );
+      await expect(
+        dialog.getByRole("button", { name: "Continue" })
+      ).toBeDisabled();
+      await expect(dialog.locator("#dfs-email-verify")).toHaveCount(0);
+      await fitsOnScreen(page, dialog, screen);
+      await shoot(page, `${screen.width}-11-deactivate`);
+    });
+
     test(`fits the accept page at ${screen.width}px`, async ({ page }) => {
       await page.setViewportSize(screen);
       await withTwoFactor(page);

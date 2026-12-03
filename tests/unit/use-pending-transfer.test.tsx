@@ -400,6 +400,18 @@ describe("PendingTransferNotice", () => {
     expect(requestDay("2026-12-10T23:30:00.000Z")).toBe("10 Dec 2026");
   });
 
+  it("leaves focus alone on a later Resend once the confirm was closed", () => {
+    show(false);
+    act(() => button("Cancel request").click());
+    act(() => button("Keep request").click());
+    button("Resend email").focus();
+
+    show(true);
+    show(false);
+
+    expect(document.activeElement).toBe(button("Resend email"));
+  });
+
   it("resends on its button", () => {
     show(false);
 
@@ -438,10 +450,19 @@ describe("PendingTransferNotice", () => {
 
   it("returns focus to Cancel request once a failed cancel is done", () => {
     show(false);
+    // The page turns the buttons off in the same click, as the real one does.
+    onCancel.mockImplementationOnce(() =>
+      root.render(
+        <PendingTransferNotice
+          onCancel={onCancel}
+          onResend={onResend}
+          pending={PENDING}
+          working
+        />
+      )
+    );
     act(() => button("Cancel request").click());
     act(() => button("Cancel request").click());
-    // Working: the button is off, so focus waits.
-    show(true);
     show(false);
 
     expect(document.activeElement).toBe(button("Cancel request"));

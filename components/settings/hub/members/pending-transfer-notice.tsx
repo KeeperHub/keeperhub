@@ -23,13 +23,14 @@ export function PendingTransferNotice({
   const cancelRef = useRef<HTMLButtonElement>(null);
   const asked = useRef(false);
 
-  // Focus follows the confirm as it opens and closes; after a failed cancel
-  // it waits until the buttons are enabled again.
+  // Focus follows the confirm as it opens and closes, once; after a failed
+  // cancel it waits until the buttons are enabled again.
   useEffect(() => {
     if (confirming) {
       asked.current = true;
       keepRef.current?.focus();
     } else if (asked.current && !working) {
+      asked.current = false;
       cancelRef.current?.focus();
     }
   }, [confirming, working]);

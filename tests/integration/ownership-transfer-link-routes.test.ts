@@ -173,7 +173,10 @@ describe.each(ROUTES)("%s link check", (_name, call) => {
     const response = await call();
 
     expect(response.status).toBe(401);
-    expect((await response.json()).code).toBe("session_required");
+    expect(await response.json()).toMatchObject({
+      code: "session_required",
+      error: "Sign in to open this request.",
+    });
     expect(requestByToken).not.toHaveBeenCalled();
     expectNothingDone();
   });

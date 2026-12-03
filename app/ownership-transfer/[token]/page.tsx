@@ -137,6 +137,7 @@ export default function OwnershipTransferPage(): React.ReactElement {
       askedDecline.current = true;
       keepRef.current?.focus();
     } else if (askedDecline.current && !declining) {
+      askedDecline.current = false;
       declineRef.current?.focus();
     }
   }, [confirmDecline, declining]);

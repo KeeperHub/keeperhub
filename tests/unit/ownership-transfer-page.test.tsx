@@ -439,6 +439,7 @@ describe("ownership transfer page views", () => {
 
     expect(alertText()).toBe("We could not decline the request. Try again.");
     expect(buttonNamed("Decline").disabled).toBe(false);
+    expect(document.activeElement).toBe(buttonNamed("Decline"));
   });
 
   it("asks an email account without two-factor to set it up first", async () => {
