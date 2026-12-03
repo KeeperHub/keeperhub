@@ -259,13 +259,16 @@ describe("ran version batching", () => {
     const base = Date.UTC(2026, 5, 1);
     const defs = Array.from({ length: total }, (_, i) => def(`ev${i + 1}`));
     const time = (v: number): Date => new Date(base + v * 60_000);
+    // Stored newest first so an unordered snapshot read cannot return versions in ascending order.
     await history(
       id,
-      defs.map((d, i) => ({
-        version: i + 1,
-        definition: d,
-        createdAt: time(i + 1),
-      }))
+      defs
+        .map((d, i) => ({
+          version: i + 1,
+          definition: d,
+          createdAt: time(i + 1),
+        }))
+        .reverse()
     );
     const runFor = (v: number): Run => ({
       hash: legacy(defs[v - 1]),
