@@ -120,7 +120,9 @@ async function hashVersions(
         eq(workflowHistory.workflowId, workflowId),
         inArray(workflowHistory.version, missing)
       )
-    );
+    )
+    // Cache insertion order drives eviction, so read in version order, not heap order.
+    .orderBy(workflowHistory.version);
   for (const row of rows) {
     const pair = {
       current: hashWorkflowDefinition(row.nodes, row.edges),
