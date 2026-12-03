@@ -160,6 +160,7 @@ export const currentWorkflowNameAtom = atom<string>("");
 export const currentWorkflowDescriptionAtom = atom<string>("");
 export const currentWorkflowProjectIdAtom = atom<string | null>(null);
 export const currentWorkflowTagIdAtom = atom<string | null>(null);
+export const currentWorkflowKeyAtom = atom<string | null>(null);
 export const currentWorkflowVisibilityAtom =
   atom<WorkflowVisibility>("private");
 export const currentWorkflowPublicTagsAtom = atom<
@@ -739,6 +740,7 @@ export const resetWorkflowStateForOrgSwitchAtom = atom(null, (_get, set) => {
   set(currentWorkflowDescriptionAtom, "");
   set(currentWorkflowProjectIdAtom, null);
   set(currentWorkflowTagIdAtom, null);
+  set(currentWorkflowKeyAtom, null);
   set(currentWorkflowVisibilityAtom, "private");
   set(currentWorkflowPublicTagsAtom, []);
   set(isWorkflowOwnerAtom, true);

@@ -632,7 +632,7 @@ function ExpandableRunRow({
     }
   }, [expanded, steps.length, run.id, run.source]);
 
-  const isDeleted = run.workflowName === "(Deleted)";
+  const isDeleted = isWorkflowDeleted(run);
   const runName =
     run.source === "workflow"
       ? (run.workflowName ?? "Unnamed Workflow")
@@ -760,7 +760,7 @@ function WaitingGroupRow({
   }, [expanded, latest.id, loadedFor]);
 
   const runName = latest.workflowName ?? "Unnamed Workflow";
-  const isDeleted = latest.workflowName === "(Deleted)";
+  const isDeleted = isWorkflowDeleted(latest);
   const ChevronIcon = expanded ? ChevronDown : ChevronRight;
   return (
     <>
@@ -873,6 +873,13 @@ function WaitingGroupRow({
   );
 }
 
+const DELETED_WORKFLOW_NAME = "(Deleted)";
+
+/** Whether a run belongs to a deleted workflow, which has no pages to open. */
+function isWorkflowDeleted(run: UnifiedRun): boolean {
+  return run.workflowDeleted ?? run.workflowName === DELETED_WORKFLOW_NAME;
+}
+
 /** The Name cell: the run's name and, for a workflow run, a link that opens it in a new tab. */
 function WorkflowNameCell({
   name,
@@ -900,6 +907,16 @@ function WorkflowNameCell({
         >
           {name}
         </span>
+        {source === "workflow" && isDeleted ? (
+          <Badge
+            className="text-muted-foreground"
+            data-testid="analytics-run-deleted-badge"
+            title="This workflow was deleted. The run history is kept."
+            variant="outline"
+          >
+            Deleted
+          </Badge>
+        ) : null}
         {source === "workflow" && workflowId && !isDeleted ? (
           <a
             aria-label={`Open ${name} in a new tab`}

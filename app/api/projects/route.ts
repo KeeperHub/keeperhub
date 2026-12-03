@@ -1,7 +1,7 @@
-import { and, count, eq, ne } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { projects, workflows } from "@/lib/db/schema";
+import { projects } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import {
@@ -10,8 +10,8 @@ import {
 } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { COLOR_PALETTE } from "@/lib/palette";
+import { listOrgProjects } from "@/lib/projects/queries";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
-import { loadCreators } from "@/lib/security/creator-lookup";
 
 export async function GET(request: Request) {
   try {
@@ -24,46 +24,7 @@ export async function GET(request: Request) {
     }
     const { organizationId } = authCtx;
 
-    const orgProjects = await db
-      .select({
-        id: projects.id,
-        name: projects.name,
-        description: projects.description,
-        color: projects.color,
-        organizationId: projects.organizationId,
-        userId: projects.userId,
-        createdAt: projects.createdAt,
-        updatedAt: projects.updatedAt,
-        workflowCount: count(workflows.id),
-      })
-      .from(projects)
-      .leftJoin(
-        workflows,
-        and(
-          eq(workflows.projectId, projects.id),
-          ne(workflows.name, "__current__")
-        )
-      )
-      .where(eq(projects.organizationId, organizationId))
-      .groupBy(projects.id)
-      .orderBy(projects.name);
-
-    const creatorMap = await loadCreators(
-      orgProjects.map((p) => p.userId),
-      organizationId
-    );
-
-    const response = orgProjects.map((p) => {
-      const creator = creatorMap.get(p.userId);
-      return {
-        ...p,
-        createdAt: p.createdAt.toISOString(),
-        updatedAt: p.updatedAt.toISOString(),
-        createdByName: creator?.name ?? null,
-        createdByEmail: creator?.email ?? null,
-        createdByRole: creator?.role ?? null,
-      };
-    });
+    const response = await listOrgProjects(organizationId);
 
     return NextResponse.json(response);
   } catch (error) {

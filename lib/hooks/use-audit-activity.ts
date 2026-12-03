@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
 import { DAY_MS } from "@/lib/utils/duration";
+import { isScratchWorkflowName } from "@/lib/workflow/current-workflow";
 
 /** Sentinel value meaning "no date filter". */
 export const ALL = "all";
@@ -172,7 +173,7 @@ export function useAuditActivity(options?: {
         const byId = new Map<string, ResourceOption>();
         for (const list of results) {
           for (const w of list) {
-            if (w.name !== "__current__") {
+            if (!isScratchWorkflowName(w.name)) {
               byId.set(w.id, { id: w.id, label: w.name });
             }
           }

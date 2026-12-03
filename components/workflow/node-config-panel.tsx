@@ -40,6 +40,7 @@ import {
   currentWorkflowIdAtom,
   currentWorkflowNameAtom,
   currentWorkflowProjectIdAtom,
+  currentWorkflowKeyAtom,
   currentWorkflowTagIdAtom,
   deleteEdgeAtom,
   deleteNodeAtom,
@@ -61,6 +62,7 @@ import {
   workflowNotFoundAtom,
   workflowDeletedAtAtom,
 } from "@/lib/workflow/store";
+import { WorkflowKeyField } from "@/components/workflow/workflow-key-field";
 import { configTransformFor } from "@/lib/workflow/editor/action-type-transition";
 import { getReadOnlyNotice } from "@/lib/workflow/read-only-notice";
 import {
@@ -176,6 +178,9 @@ export const PanelInner = () => {
   );
   const [currentWorkflowTagId, setCurrentWorkflowTagId] = useAtom(
     currentWorkflowTagIdAtom
+  );
+  const [currentWorkflowKey, setCurrentWorkflowKey] = useAtom(
+    currentWorkflowKeyAtom
   );
   const isOwner = useAtomValue(isWorkflowOwnerAtom);
   const noteConfigWrite = useActionSwitchNotice();
@@ -941,6 +946,12 @@ export const PanelInner = () => {
                 value={currentWorkflowDescription}
               />
             </div>
+            <WorkflowKeyField
+              disabled={!isOwner}
+              onSaved={setCurrentWorkflowKey}
+              savedKey={currentWorkflowKey}
+              workflowId={currentWorkflowId}
+            />
             <div className="space-y-2">
               <Label className="ml-1">Project</Label>
               <ProjectSelect

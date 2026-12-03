@@ -19,6 +19,7 @@ vi.mock("@/lib/api-client", () => ({
 }));
 
 import WorkflowsIndexPage from "@/app/workflows/page";
+import { CURRENT_WORKFLOW_NAME } from "@/lib/workflow/current-workflow";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -72,7 +73,7 @@ describe("workflows index", () => {
         "scratch",
         "2026-10-13T00:00:00Z",
         "2026-10-13T00:00:00Z",
-        "__current__"
+        CURRENT_WORKFLOW_NAME
       ),
       workflow("real", "2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z"),
     ]);
@@ -86,7 +87,7 @@ describe("workflows index", () => {
         "scratch",
         "2026-10-13T00:00:00Z",
         "2026-10-13T00:00:00Z",
-        "__current__"
+        CURRENT_WORKFLOW_NAME
       ),
     ]);
     await renderPage();

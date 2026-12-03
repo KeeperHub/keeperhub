@@ -686,6 +686,34 @@ function validateCreatorFields(
 }
 
 /**
+ * getDualAuthContext for routes that need both a user and an active
+ * organization, as the creator-tracking routes do. A missing one comes back as
+ * an AuthFailure, so the caller renders it with `authFailureResponse`.
+ */
+export async function getDualCreatorContext(request: Request): Promise<
+  | {
+      organizationId: string;
+      userId: string;
+      authMethod: AuthMethod;
+      apiKeyId: string | null;
+      scope?: string;
+    }
+  | AuthFailure
+> {
+  const context = await getDualAuthContext(request);
+  if ("error" in context) {
+    return context;
+  }
+  return validateCreatorFields(
+    context.organizationId,
+    context.userId,
+    context.authMethod,
+    context.apiKeyId,
+    context.scope
+  );
+}
+
+/**
  * Render an auth rejection as the documented error envelope.
  *
  * Routes that resolve auth through this module reject in the same shape, so

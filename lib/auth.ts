@@ -359,6 +359,8 @@ const plugins = [
             userId: toUserId,
             organizationId: targetMembership.organizationId,
             isAnonymous: false,
+            // A key is unique per org, so it cannot follow the workflow across.
+            key: null,
           })
           .where(eq(workflows.userId, fromUserId));
 
