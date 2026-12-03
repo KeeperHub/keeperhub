@@ -31,6 +31,7 @@ export const STEP_UP_ACTIONS = {
   // Releasing a held Tempo payment moves funds on-chain, so it is step-up gated.
   tempoHeldPaymentBroadcast: "tempo_held_payment_broadcast",
   sessionRevoke: "session_revoke",
+  orgOwnershipTransfer: "org_ownership_transfer",
   // Internal — step-up gated but not user-facing.
   stepUpEmailEnroll: "step_up_email_enroll",
   stepUpEmailRemove: "step_up_email_remove",

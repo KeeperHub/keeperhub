@@ -101,6 +101,17 @@ Organizations have four roles: owner, admin, member, and viewer. See [Access Con
 
 The user who creates an organization becomes its owner. Ownership can be transferred to another accepted member, which is required when the sole owner leaves the organization.
 
+The owner can also hand the organization over and stay in it:
+
+1. Go to Settings > Organization > Users
+2. In an admin's role picker, choose **Owner**
+3. Type the organization's name to confirm and click **Continue**
+4. Enter the code we email you and your authenticator code, then click **Transfer ownership**. Wallet accounts sign with their wallet instead.
+
+That admin becomes the owner and you become an admin. Only an admin can become the owner, so make a member or viewer an admin first. Both of you get an email about the change, and it is recorded in the audit trail.
+
+Transferring ownership does not change the email the organization wallet is linked to: it stays the one the wallet was created with. Check it under Settings > Organization > Wallets.
+
 ## Best Practices
 
 ### Naming Conventions

@@ -602,6 +602,94 @@ KeeperHub - Blockchain Workflow Automation
   return success;
 }
 
+// Line breaks would let a crafted name add lines to the subject.
+const SUBJECT_LINE_BREAKS = /[\r\n]+/g;
+
+type OwnershipEmail = {
+  email: string;
+  subject: string;
+  title: string;
+  paragraphs: string[];
+  footer: string;
+  settingsUrl: string;
+  failure: string;
+};
+
+// Paragraphs and footer are plain text; they are escaped for the HTML part.
+async function sendOwnershipEmail(mail: OwnershipEmail): Promise<boolean> {
+  const subject = mail.subject.replace(SUBJECT_LINE_BREAKS, " ");
+  const text = [
+    "Hi,",
+    ...mail.paragraphs,
+    `Organization settings: ${mail.settingsUrl}`,
+    mail.footer,
+    "---\nKeeperHub - Blockchain Workflow Automation",
+  ].join("\n\n");
+  const body = [
+    ...mail.paragraphs.map((line) => `<p>${escapeHtml(line)}</p>`),
+    `<p>${emailButton(mail.settingsUrl, "Open organization settings")}</p>`,
+  ].join("\n");
+  const html = emailLayout(
+    escapeHtml(mail.title),
+    body,
+    escapeHtml(mail.footer)
+  );
+
+  const success = await sendEmail({ to: mail.email, subject, text, html });
+  if (!(success || isTestEnv)) {
+    logUserError(
+      ErrorCategory.EXTERNAL_SERVICE,
+      `[Email] Failed to send ${mail.failure}`,
+      new Error(`Failed to send ${mail.failure}`),
+      { service: "sendgrid" }
+    );
+  }
+  return success;
+}
+
+type OwnershipChangeData = {
+  email: string;
+  organizationName: string;
+  settingsUrl: string;
+};
+
+/** Tell a member they are now the owner of an organization handed to them. */
+export function sendOwnershipTransferredEmail(
+  data: OwnershipChangeData & { previousOwnerName: string }
+): Promise<boolean> {
+  const { organizationName: org, previousOwnerName: from } = data;
+  return sendOwnershipEmail({
+    email: data.email,
+    subject: `You are now the owner of ${org} on KeeperHub`,
+    title: `You are now the owner of ${org}`,
+    paragraphs: [
+      `${from} made you the owner of ${org} on KeeperHub. ${from} is now an admin.`,
+      "As the owner you manage billing, plans and payment, you can delete the organization, and you can make another admin the owner.",
+    ],
+    footer: `If you did not expect this, talk to ${from} or contact ${SUPPORT_EMAIL}.`,
+    settingsUrl: data.settingsUrl,
+    failure: "new owner notice",
+  });
+}
+
+/** Tell the previous owner they handed the organization over and are now an admin. */
+export function sendOwnershipHandedOverEmail(
+  data: OwnershipChangeData & { newOwnerName: string }
+): Promise<boolean> {
+  const { organizationName: org, newOwnerName: to } = data;
+  return sendOwnershipEmail({
+    email: data.email,
+    subject: `You are now an admin of ${org} on KeeperHub`,
+    title: `You are now an admin of ${org}`,
+    paragraphs: [
+      `You transferred ownership of ${org} to ${to}. You are now an admin: you keep access to workflows, wallets and members, but billing and deleting the organization are now up to ${to}.`,
+    ],
+    footer: `If you did not do this, contact ${SUPPORT_EMAIL}.`,
+    settingsUrl: data.settingsUrl,
+    failure: "previous owner notice",
+  });
+}
+
 type NewDeviceData = {
   email: string;
   ip: string | null;

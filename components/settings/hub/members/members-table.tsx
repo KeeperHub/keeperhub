@@ -8,6 +8,7 @@ import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -32,6 +33,7 @@ import {
   SETTINGS_HEAD_ROW,
   SETTINGS_ROW,
 } from "../section";
+import { TransferOwnershipDialog } from "./transfer-ownership-dialog";
 
 const SKELETON_ROWS = ["a", "b"] as const;
 
@@ -52,6 +54,7 @@ export function MembersTable({
   updatingId,
   onRoleChange,
   onRemove,
+  transfer,
 }: {
   members: OrgMember[];
   /** Draws the same rows blanked, so the card keeps its height. */
@@ -63,8 +66,15 @@ export function MembersTable({
   updatingId: string | null;
   onRoleChange: (member: OrgMember, role: string) => Promise<void>;
   onRemove: (member: OrgMember) => Promise<void>;
+  /** Set only for the owner: admins' pickers then offer Owner. */
+  transfer?: {
+    organizationId: string;
+    organizationName: string;
+    onTransferred: (member: OrgMember, succeeded: boolean) => Promise<void>;
+  };
 }): React.ReactElement {
   const [pending, setPending] = useState<OrgMember | null>(null);
+  const [transferTo, setTransferTo] = useState<OrgMember | null>(null);
 
   return (
     <>
@@ -132,10 +142,12 @@ export function MembersTable({
           {!loading &&
             members.map((member) => {
               const isSelf = member.id === currentMemberId;
-              // One owner per org (DB-enforced); transferring ownership happens in
-              // the leave flow, so the picker only offers the two editable roles.
+              // The owner's role changes only by a transfer, which the owner
+              // starts from an admin's picker.
               const roleEditable =
                 canManage && !isSelf && member.role !== "owner";
+              const offersOwner =
+                transfer !== undefined && member.role === "admin";
               const identifier = identifiers.get(member.id) ?? {
                 shown: member.user.email,
                 full: member.user.email,
@@ -198,7 +210,14 @@ export function MembersTable({
                     {roleEditable ? (
                       <Select
                         disabled={updatingId === member.id}
-                        onValueChange={(role) => onRoleChange(member, role)}
+                        onValueChange={(role) => {
+                          // The row keeps its role until the transfer is confirmed.
+                          if (role === "owner") {
+                            setTransferTo(member);
+                          } else {
+                            onRoleChange(member, role);
+                          }
+                        }}
                         value={member.role}
                       >
                         <SelectTrigger
@@ -207,10 +226,21 @@ export function MembersTable({
                         >
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent>
+                        <SelectContent className={cn(offersOwner && "w-60")}>
                           <SelectItem value="viewer">Viewer</SelectItem>
                           <SelectItem value="member">Member</SelectItem>
                           <SelectItem value="admin">Admin</SelectItem>
+                          {offersOwner && (
+                            <>
+                              <SelectSeparator />
+                              <SelectItem
+                                description="Hand the organization over. You become an Admin. Asks you to confirm."
+                                value="owner"
+                              >
+                                Owner
+                              </SelectItem>
+                            </>
+                          )}
                         </SelectContent>
                       </Select>
                     ) : (
@@ -253,6 +283,16 @@ export function MembersTable({
         open={pending !== null}
         title="Remove member"
       />
+
+      {transfer && (
+        <TransferOwnershipDialog
+          member={transferTo}
+          onOpenChange={(next) => !next && setTransferTo(null)}
+          onTransferred={transfer.onTransferred}
+          organizationId={transfer.organizationId}
+          organizationName={transfer.organizationName}
+        />
+      )}
     </>
   );
 }

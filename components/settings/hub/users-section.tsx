@@ -27,7 +27,8 @@ function roleRank(role: string): number {
 }
 
 export function UsersSection(): React.ReactElement {
-  const { isAdmin } = useSettingsContext();
+  const { isAdmin, isOwner, organizationId, organizationName } =
+    useSettingsContext();
   const { data: session } = useSession();
   const members = useOrgMembers();
   const [query, setQuery] = useState("");
@@ -97,6 +98,15 @@ export function UsersSection(): React.ReactElement {
             members={filtered}
             onRemove={members.removeMember}
             onRoleChange={members.changeRole}
+            transfer={
+              isOwner && organizationId && organizationName
+                ? {
+                    organizationId,
+                    organizationName,
+                    onTransferred: members.afterTransfer,
+                  }
+                : undefined
+            }
             updatingId={members.updatingId}
           />
         )}

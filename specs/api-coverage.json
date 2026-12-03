@@ -479,6 +479,13 @@
     },
     {
       "method": "POST",
+      "path": "/api/organizations/{organizationId}/transfer-ownership",
+      "route_file": "app/api/organizations/[organizationId]/transfer-ownership/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 31
+    },
+    {
+      "method": "POST",
       "path": "/api/projects",
       "route_file": "app/api/projects/route.ts",
       "source": "docs/api/projects.md",

@@ -1,0 +1,216 @@
+import "dotenv/config";
+import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+vi.mock("server-only", () => ({}));
+
+// tests/setup.ts mocks @/lib/db; this suite needs the real database and its
+// one-owner index.
+vi.unmock("@/lib/db");
+
+import { db } from "@/lib/db";
+import { member, organization, users } from "@/lib/db/schema";
+import { transferOwnership } from "@/lib/org/transfer-ownership";
+
+const SKIP =
+  !process.env.DATABASE_URL || process.env.SKIP_INFRA_TESTS === "true";
+const DATABASE_URL = process.env.DATABASE_URL ?? "";
+const PREFIX = "test_transfer_owner_";
+
+const ORG = `${PREFIX}org`;
+const OTHER_ORG = `${PREFIX}other`;
+const OWNER = `${PREFIX}owner`;
+const ADMIN = `${PREFIX}admin`;
+const ADMIN_2 = `${PREFIX}admin2`;
+const PLAIN = `${PREFIX}member`;
+const GONE = `${PREFIX}deactivated`;
+const OUTSIDER = `${PREFIX}outsider`;
+const memberId = (user: string): string => `${user}_m`;
+
+describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
+  let queryClient: ReturnType<typeof postgres>;
+  let seedDb: ReturnType<typeof drizzle>;
+
+  async function cleanup(): Promise<void> {
+    await queryClient`DELETE FROM member WHERE organization_id LIKE ${`${PREFIX}%`}`;
+    await queryClient`DELETE FROM organization WHERE id LIKE ${`${PREFIX}%`}`;
+    await queryClient`DELETE FROM users WHERE id LIKE ${`${PREFIX}%`}`;
+  }
+
+  async function rolesOf(orgId: string): Promise<Record<string, string>> {
+    const rows = await queryClient`
+      SELECT user_id, role FROM member WHERE organization_id = ${orgId}
+    `;
+    return Object.fromEntries(
+      rows.map((row) => [row.user_id as string, row.role as string])
+    );
+  }
+
+  function transfer(
+    ownerUserId: string,
+    newOwnerMemberId: string,
+    organizationId = ORG
+  ): ReturnType<typeof transferOwnership> {
+    return db.transaction((tx) =>
+      transferOwnership(tx, { organizationId, ownerUserId, newOwnerMemberId })
+    );
+  }
+
+  beforeAll(async () => {
+    queryClient = postgres(DATABASE_URL);
+    seedDb = drizzle(queryClient);
+    await cleanup();
+    const now = new Date();
+    await seedDb.insert(users).values(
+      [OWNER, ADMIN, ADMIN_2, PLAIN, GONE, OUTSIDER].map((id) => ({
+        id,
+        email: `${id}@transfer-owner.test`,
+        emailVerified: true,
+        createdAt: now,
+        updatedAt: now,
+      }))
+    );
+    await seedDb.insert(organization).values([
+      { id: ORG, name: ORG, slug: ORG, createdAt: now },
+      { id: OTHER_ORG, name: OTHER_ORG, slug: OTHER_ORG, createdAt: now },
+    ]);
+  });
+
+  beforeEach(async () => {
+    await queryClient`DELETE FROM member WHERE organization_id LIKE ${`${PREFIX}%`}`;
+    await queryClient`UPDATE users SET deactivated_at = NULL WHERE id LIKE ${`${PREFIX}%`}`;
+    const now = new Date();
+    const rows: [string, string, string][] = [
+      [ORG, OWNER, "owner"],
+      [ORG, ADMIN, "admin"],
+      [ORG, ADMIN_2, "admin"],
+      [ORG, PLAIN, "member"],
+      [ORG, GONE, "admin"],
+      [OTHER_ORG, OUTSIDER, "admin"],
+    ];
+    await seedDb.insert(member).values(
+      rows.map(([organizationId, userId, role]) => ({
+        id: memberId(userId),
+        organizationId,
+        userId,
+        role,
+        createdAt: now,
+      }))
+    );
+  });
+
+  afterAll(async () => {
+    await cleanup();
+    await queryClient.end();
+  });
+
+  it("swaps the roles: the owner becomes an admin, the admin the owner", async () => {
+    const result = await transfer(OWNER, memberId(ADMIN));
+
+    expect(result).toEqual({
+      success: true,
+      previousOwnerMemberId: memberId(OWNER),
+      newOwnerMemberId: memberId(ADMIN),
+      newOwnerUserId: ADMIN,
+    });
+    expect(await rolesOf(ORG)).toMatchObject({
+      [OWNER]: "admin",
+      [ADMIN]: "owner",
+      [ADMIN_2]: "admin",
+      [PLAIN]: "member",
+    });
+  });
+
+  it("lets the new owner hand it back", async () => {
+    await transfer(OWNER, memberId(ADMIN));
+    const back = await transfer(ADMIN, memberId(OWNER));
+
+    expect(back.success).toBe(true);
+    expect((await rolesOf(ORG))[OWNER]).toBe("owner");
+    expect((await rolesOf(ORG))[ADMIN]).toBe("admin");
+  });
+
+  it.each([
+    [
+      "a member who is not an admin",
+      OWNER,
+      memberId(PLAIN),
+      "TARGET_NOT_ADMIN",
+    ],
+    ["the owner themselves", OWNER, memberId(OWNER), "TARGET_IS_SELF"],
+    [
+      "a member of another organization",
+      OWNER,
+      memberId(OUTSIDER),
+      "TARGET_NOT_FOUND",
+    ],
+    ["an unknown member id", OWNER, `${PREFIX}nobody`, "TARGET_NOT_FOUND"],
+    ["a caller who is only an admin", ADMIN, memberId(ADMIN_2), "NOT_OWNER"],
+    [
+      "a caller outside the organization",
+      OUTSIDER,
+      memberId(ADMIN),
+      "NOT_MEMBER",
+    ],
+  ])("refuses %s and changes nothing", async (_case, caller, target, error) => {
+    const before = await rolesOf(ORG);
+
+    const result = await transfer(caller, target);
+
+    expect(result).toEqual({ success: false, error });
+    expect(await rolesOf(ORG)).toEqual(before);
+  });
+
+  it("refuses an admin whose account is deactivated", async () => {
+    await queryClient`UPDATE users SET deactivated_at = now() WHERE id = ${GONE}`;
+
+    const result = await transfer(OWNER, memberId(GONE));
+
+    expect(result).toEqual({ success: false, error: "TARGET_DEACTIVATED" });
+    expect((await rolesOf(ORG))[OWNER]).toBe("owner");
+  });
+
+  it("leaves exactly one owner when two transfers race", async () => {
+    const results = await Promise.all([
+      transfer(OWNER, memberId(ADMIN)),
+      transfer(OWNER, memberId(ADMIN_2)),
+    ]);
+
+    expect(results.filter((result) => result.success)).toHaveLength(1);
+    expect(results.filter((result) => !result.success)).toEqual([
+      { success: false, error: "NOT_OWNER" },
+    ]);
+    const owners = Object.values(await rolesOf(ORG)).filter(
+      (role) => role === "owner"
+    );
+    expect(owners).toHaveLength(1);
+    expect((await rolesOf(ORG))[OWNER]).toBe("admin");
+  });
+
+  it("waits for a removal in progress and then refuses the removed admin", async () => {
+    let pending: ReturnType<typeof transfer> | undefined;
+    await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT id FROM member WHERE id = ${memberId(ADMIN)} FOR UPDATE`
+      );
+      pending = transfer(OWNER, memberId(ADMIN));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await tx.execute(sql`DELETE FROM member WHERE id = ${memberId(ADMIN)}`);
+    });
+
+    const result = await pending;
+
+    expect(result).toEqual({ success: false, error: "TARGET_NOT_FOUND" });
+    expect((await rolesOf(ORG))[OWNER]).toBe("owner");
+  });
+});
