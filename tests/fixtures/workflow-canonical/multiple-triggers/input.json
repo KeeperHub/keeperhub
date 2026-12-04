@@ -1,0 +1,51 @@
+{
+  "nodes": [
+    {
+      "id": "t1",
+      "type": "trigger",
+      "data": {
+        "label": "Manual",
+        "type": "trigger",
+        "config": {
+          "triggerType": "Manual"
+        }
+      }
+    },
+    {
+      "id": "t2",
+      "type": "trigger",
+      "data": {
+        "label": "Schedule",
+        "type": "trigger",
+        "config": {
+          "triggerType": "Schedule",
+          "scheduleCron": "0 * * * *"
+        }
+      }
+    },
+    {
+      "id": "a1",
+      "type": "action",
+      "data": {
+        "label": "Check Balance",
+        "type": "action",
+        "config": {
+          "actionType": "web3/check-balance",
+          "network": "1"
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "t1",
+      "target": "a1"
+    },
+    {
+      "id": "e2",
+      "source": "t2",
+      "target": "a1"
+    }
+  ]
+}

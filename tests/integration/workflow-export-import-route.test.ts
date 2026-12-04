@@ -5,11 +5,16 @@ import { SENDER_NOT_CHOSEN } from "@/lib/safe/sender-not-chosen";
 // The nested-loop check loads the executor's loop reader, which is server-only.
 vi.mock("server-only", () => ({}));
 
+import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import {
   buildWorkflowExportV1,
   WORKFLOW_EXPORT_VERSION,
 } from "@/lib/workflow/export-schema";
 import type { WorkflowEdge, WorkflowNode } from "@/lib/workflow/store";
+import {
+  formatActionConfigValidationResponse,
+  type WorkflowNodeForValidation,
+} from "@/lib/workflow/validation/action-config";
 import {
   bundleStep,
   NESTED_LOOP,
@@ -160,6 +165,13 @@ vi.mock("@/lib/db", () => ({
 
 vi.mock("@/lib/db/integrations", () => ({
   validateWorkflowIntegrations: vi.fn().mockResolvedValue({ valid: true }),
+}));
+
+const { mockUsableIds } = vi.hoisted(() => ({
+  mockUsableIds: vi.fn(),
+}));
+vi.mock("@/lib/integrations/authorization", () => ({
+  filterUsableIntegrationIds: mockUsableIds,
 }));
 
 vi.mock("@/lib/features/route-guard", () => ({
@@ -772,6 +784,190 @@ describe("POST /api/workflows/import", () => {
   });
 });
 
+describe("import: connection ids", () => {
+  const connectedNode = (id: string, integrationId: string): WorkflowNode =>
+    ({
+      id,
+      type: "action",
+      position: { x: 200, y: 0 },
+      data: {
+        label: id,
+        type: "action",
+        config: {
+          actionType: "webhook/send-webhook",
+          webhookUrl: "https://example.com/webhook",
+          webhookMethod: "POST",
+          integrationId,
+        },
+      },
+    }) as unknown as WorkflowNode;
+
+  const triggerNode = storedWorkflow.nodes[0] as unknown as WorkflowNode;
+
+  const importFile = async (
+    payload: unknown
+  ): Promise<{ status: number; body: Record<string, unknown> }> => {
+    const { POST } = await import("@/app/api/workflows/import/route");
+    const response = await POST(
+      new Request("http://localhost/api/workflows/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+    );
+    return { status: response.status, body: await response.json() };
+  };
+
+  const insertedConfig = (id: string): Record<string, unknown> => {
+    const nodes = insertedRows[0].nodes as {
+      id: string;
+      data: { config: Record<string, unknown> };
+    }[];
+    return nodes.find((n) => n.id === id)?.data.config ?? {};
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    insertedRows.length = 0;
+    mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
+    mockOwnedSafes.mockResolvedValue([]);
+  });
+
+  it("keeps an own-organization id from a file that kept its ids", async () => {
+    mockUsableIds.mockResolvedValue(new Set(["int-own"]));
+    const file = buildWorkflowExportV1(
+      {
+        name: "kept",
+        description: null,
+        nodes: [triggerNode, connectedNode("send", "int-own")],
+        edges: [],
+      },
+      { keepConnectionIds: true }
+    );
+
+    const { status, body } = await importFile(file);
+
+    expect(status).toBe(200);
+    expect(mockUsableIds).toHaveBeenCalledWith(["int-own"], {
+      organizationId: orgId,
+    });
+    expect(insertedConfig("send").integrationId).toBe("int-own");
+    expect(body.stepsNeedingConnection).toBe(0);
+  });
+
+  it("drops a foreign id and reports the step", async () => {
+    mockUsableIds.mockResolvedValue(new Set(["int-own"]));
+    const file = buildWorkflowExportV1(
+      {
+        name: "kept",
+        description: null,
+        nodes: [
+          triggerNode,
+          connectedNode("mine", "int-own"),
+          connectedNode("theirs", "int-foreign"),
+        ],
+        edges: [],
+      },
+      { keepConnectionIds: true }
+    );
+
+    const { status, body } = await importFile(file);
+
+    expect(status).toBe(200);
+    expect(insertedConfig("mine").integrationId).toBe("int-own");
+    expect(insertedConfig("theirs").integrationId).toBeUndefined();
+    expect(body.stepsNeedingConnection).toBe(1);
+  });
+
+  it("imports a file with an unknown marker as stripped", async () => {
+    for (const marker of ["future-mode", null]) {
+      insertedRows.length = 0;
+      mockUsableIds.mockClear();
+      const file = {
+        ...buildWorkflowExportV1({
+          name: "unknown marker",
+          description: null,
+          nodes: [triggerNode, connectedNode("send", "int-own")],
+          edges: [],
+        }),
+        connectionIds: marker,
+      };
+      (file.nodes[1].data.config as Record<string, unknown>).integrationId =
+        "int-own";
+
+      const { status, body } = await importFile(file);
+
+      expect(status).toBe(200);
+      expect(mockUsableIds).not.toHaveBeenCalled();
+      expect(insertedConfig("send").integrationId).toBeUndefined();
+      expect("stepsNeedingConnection" in body).toBe(false);
+    }
+  });
+
+  it("treats a stripped file as today and never checks connections", async () => {
+    const file = buildWorkflowExportV1({
+      name: "stripped",
+      description: null,
+      nodes: [triggerNode, connectedNode("send", "int-own")],
+      edges: [],
+    });
+    // A hand-edited id in a file without the marker is not trusted.
+    (file.nodes[1].data.config as Record<string, unknown>).integrationId =
+      "int-own";
+
+    const { status, body } = await importFile(file);
+
+    expect(status).toBe(200);
+    expect(mockUsableIds).not.toHaveBeenCalled();
+    expect(insertedConfig("send").integrationId).toBeUndefined();
+    expect("stepsNeedingConnection" in body).toBe(false);
+  });
+});
+
+describe("download: connection ids", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockDbQuery.workflows.findFirst.mockResolvedValue(storedWorkflow);
+    mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
+  });
+
+  const download = async (query: string): Promise<Record<string, unknown>> => {
+    const { GET } = await import(
+      "@/app/api/workflows/[workflowId]/download/route"
+    );
+    const response = await GET(
+      new Request(
+        `http://localhost/api/workflows/wf-export-1/download${query}`
+      ),
+      { params: Promise.resolve({ workflowId: "wf-export-1" }) }
+    );
+    return response.json();
+  };
+
+  it("keeps ids and marks the file with keepConnectionIds=true", async () => {
+    const body = (await download("?keepConnectionIds=true")) as {
+      connectionIds?: string;
+      nodes: { id: string; data: { config: Record<string, unknown> } }[];
+    };
+    expect(body.connectionIds).toBe("kept");
+    expect(
+      body.nodes.find((n) => n.id === "action-1")?.data.config.integrationId
+    ).toBe("secret-integration-uuid");
+  });
+
+  it("strips ids and adds no marker by default or for any other value", async () => {
+    for (const query of [
+      "",
+      "?keepConnectionIds=false",
+      "?keepConnectionIds=1",
+    ]) {
+      const body = await download(query);
+      expect("connectionIds" in body).toBe(false);
+      expect(JSON.stringify(body)).not.toContain("secret-integration-uuid");
+    }
+  });
+});
+
 describe("import: Send as Bundle checks and run states", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -817,6 +1013,29 @@ describe("import: Send as Bundle checks and run states", () => {
     const outside = await importPayload(exportOf([bundleStep()]));
     expect(outside.status).toBe(422);
     expect(JSON.stringify(await outside.json())).toContain(NOT_TURNED_ON);
+  });
+
+  it("answers a refused bundle import with the validator's own body", async () => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", `orgs:${orgId}`);
+    const { nodes, edges } = nestedBundleWorkflow();
+    const sanitized = sanitizeWorkflowData(nodes, edges);
+    const { validateWorkflowNodesForSave } = await import(
+      "@/lib/workflow/validation/save"
+    );
+    const expected = formatActionConfigValidationResponse(
+      await validateWorkflowNodesForSave(
+        sanitized.nodes as WorkflowNodeForValidation[],
+        {
+          keepLegacy: true,
+          organizationId: orgId,
+          edges: sanitized.edges,
+          fromImport: true,
+        }
+      )
+    );
+    const response = await importPayload(exportOf(nodes, edges));
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual(expected);
   });
 
   it("exports no run state, and imports a file that still carries one", async () => {

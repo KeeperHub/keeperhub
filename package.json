@@ -39,6 +39,7 @@
     "db:setup": "pnpm db:migrate && pnpm db:setup-workflow && pnpm db:seed",
     "db:setup-workflow": "node node_modules/@workflow/world-postgres/bin/setup.js",
     "discover-plugins": "tsx scripts/discover-plugins.ts",
+    "generate:action-reference": "tsx scripts/generate-action-reference.ts",
     "pin-agent-card": "tsx scripts/pin-agent-card.ts",
     "update-agent-uri": "tsx scripts/update-agent-uri.ts",
     "create-plugin": "tsx scripts/create-plugin.ts",
