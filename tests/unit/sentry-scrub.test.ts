@@ -223,6 +223,21 @@ describe("error and status codes are not credentials", () => {
 });
 
 describe("URL attributes", () => {
+  it("masks an ownership link's token, in full and relative URLs", () => {
+    const token = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde";
+    const event = scrubbed({
+      transaction: `/ownership-transfer/${token}`,
+      request: { url: `https://app.keeperhub.com/ownership-transfer/${token}` },
+      breadcrumbs: [
+        { data: { url: `/api/ownership-transfers/${token}/accept` } },
+      ],
+    });
+    expect(JSON.stringify(event)).not.toContain(token);
+    expect(event.breadcrumbs[0].data.url).toBe(
+      "/api/ownership-transfers/[REDACTED]/accept"
+    );
+  });
+
   it("keeps the path and the query of a URL without credentials", () => {
     const data = {
       "url.full": "https://api.coingecko.com/api/v3/simple/price?ids=eth",

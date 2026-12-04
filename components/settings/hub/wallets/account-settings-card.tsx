@@ -86,7 +86,7 @@ export function AccountSettingsCard({
 
         {showKeyTools && email && (
           <Row
-            hint="Used to verify a private-key export. Contact support to change it."
+            hint="The email the wallet was created with. Contact support to change it."
             label="Recovery email"
           >
             <span className="text-sm">{email}</span>

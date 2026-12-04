@@ -43,6 +43,16 @@ import {
   logWarn,
 } from "@/lib/logging";
 import { revokeRefreshTokensForUserOrg } from "@/lib/mcp/oauth-store";
+import {
+  hasActiveOwner,
+  NO_ACTIVE_OWNER_MESSAGE,
+} from "@/lib/org/active-owner";
+import {
+  assertAcceptableRole,
+  assertAddableRole,
+  assertInvitableRole,
+  assertRoleChange,
+} from "@/lib/org/assignable-role";
 import { revokeMcpGrantsOnViewerDowngrade } from "@/lib/org/viewer-downgrade";
 import { isViewerRole, VIEWER_ROLE } from "@/lib/organization/role-label";
 import { recordAuditEvent } from "@/lib/security/audit-log";
@@ -464,7 +474,29 @@ const plugins = [
         await Promise.resolve();
       },
 
+      // Roles that would add or swap an owner outside the protected transfer.
+      async beforeAddMember(data) {
+        assertAddableRole(data.member.role);
+        await Promise.resolve();
+      },
+
+      async beforeUpdateMemberRole(data) {
+        assertRoleChange(data.member.role, data.newRole);
+        await Promise.resolve();
+      },
+
+      async beforeAcceptInvitation(data) {
+        assertAcceptableRole(data.invitation.role);
+        // Nobody joins an organization whose Owner was deactivated.
+        if (!(await hasActiveOwner(db, data.invitation.organizationId))) {
+          throw new APIError("CONFLICT", {
+            message: NO_ACTIVE_OWNER_MESSAGE,
+          });
+        }
+      },
+
       async beforeCreateInvitation(data) {
+        assertInvitableRole(data.invitation.role);
         if (isDisposableEmailDomain(data.invitation.email)) {
           throw new APIError("BAD_REQUEST", {
             message: DISPOSABLE_EMAIL_REJECTION_MESSAGE,

@@ -1,6 +1,7 @@
 "use client";
 
-import { LogOut, Trash2 } from "lucide-react";
+import { ArrowRightLeft, LogOut, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import {
   AlertDialog,
@@ -13,46 +14,29 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { useLeaveOrg } from "../hooks/use-leave-org";
-import type { OrgMember } from "../hooks/use-org-members";
+import { OWNER_CANNOT_LEAVE, transferOwnershipHref } from "../nav";
 import { SettingsCard } from "../section";
 
 export function LeaveOrgCard({
   organizationId,
   organizationName,
   isOwner,
-  members,
 }: {
   organizationId: string | null;
   organizationName: string;
   isOwner: boolean;
-  members: OrgMember[];
 }): React.ReactElement {
-  const state = useLeaveOrg(organizationId, organizationName, isOwner, members);
+  const state = useLeaveOrg(organizationId, organizationName);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [successorId, setSuccessorId] = useState<string | null>(null);
 
   // The organization drops out of the list the moment it is gone, taking its
   // name with it, so the dialogs fall back rather than reading "Delete ?".
   const label = organizationName || "this organization";
 
-  const openLeave = (): void => {
-    setSuccessorId(state.otherMembers[0]?.id ?? null);
-    setConfirmLeave(true);
-  };
-
   const doLeave = async (): Promise<void> => {
-    await state.leave(
-      state.needsSuccessor ? (successorId ?? undefined) : undefined
-    );
+    await state.leave();
     setConfirmLeave(false);
   };
 
@@ -65,7 +49,7 @@ export function LeaveOrgCard({
     <SettingsCard
       description={
         isOwner
-          ? "Leaving hands your access back. Deleting removes the organization and everything in it for everyone."
+          ? "Deleting removes the organization and everything in it for everyone."
           : "Leaving hands your access back."
       }
       title={isOwner ? "Leave or delete" : "Leave"}
@@ -75,20 +59,24 @@ export function LeaveOrgCard({
           <div className="flex min-w-0 flex-col">
             <span className="font-medium text-sm">Leave this organization</span>
             <span className="text-muted-foreground text-xs">
-              {state.canLeave
-                ? "You lose access to its workflows and wallet."
-                : "You are the only owner and the only member, so there is nobody to hand it to. Delete it instead."}
+              {isOwner
+                ? OWNER_CANNOT_LEAVE
+                : "You lose access to its workflows and wallet."}
             </span>
           </div>
-          <Button
-            className="shrink-0"
-            disabled={!state.canLeave || state.working}
-            onClick={openLeave}
-            variant="outline"
-          >
-            <LogOut className="size-4" />
-            Leave
-          </Button>
+          {isOwner ? (
+            <TransferLink organizationId={organizationId} />
+          ) : (
+            <Button
+              className="shrink-0"
+              disabled={state.working}
+              onClick={() => setConfirmLeave(true)}
+              variant="outline"
+            >
+              <LogOut className="size-4" />
+              Leave
+            </Button>
+          )}
         </div>
 
         {isOwner && (
@@ -120,36 +108,12 @@ export function LeaveOrgCard({
           <AlertDialogHeader>
             <AlertDialogTitle>Leave {label}?</AlertDialogTitle>
             <AlertDialogDescription>
-              {state.needsSuccessor
-                ? "You are its only owner, so choose who takes over before you go."
-                : "You will lose access to this organization's workflows and wallet."}
+              You will lose access to this organization's workflows and wallet.
             </AlertDialogDescription>
           </AlertDialogHeader>
-
-          {state.needsSuccessor && (
-            <Select
-              onValueChange={setSuccessorId}
-              value={successorId ?? undefined}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder="Choose the new owner" />
-              </SelectTrigger>
-              <SelectContent>
-                {state.otherMembers.map((member) => (
-                  <SelectItem key={member.id} value={member.id}>
-                    {member.user.name || member.user.email}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={state.working || (state.needsSuccessor && !successorId)}
-              onClick={doLeave}
-            >
+            <AlertDialogAction disabled={state.working} onClick={doLeave}>
               Leave
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -178,5 +142,36 @@ export function LeaveOrgCard({
         </AlertDialogContent>
       </AlertDialog>
     </SettingsCard>
+  );
+}
+
+function TransferLink({
+  organizationId,
+}: {
+  organizationId: string | null;
+}): React.ReactElement {
+  const content = (
+    <>
+      <ArrowRightLeft className="size-4" />
+      Transfer ownership
+    </>
+  );
+  // Until the organization has loaded there is no path to go to.
+  if (!organizationId) {
+    return (
+      <Button className="shrink-0" disabled variant="outline">
+        {content}
+      </Button>
+    );
+  }
+  return (
+    <Button asChild className="shrink-0" variant="outline">
+      <Link
+        data-testid="leave-org-transfer-link"
+        href={transferOwnershipHref(organizationId)}
+      >
+        {content}
+      </Link>
+    </Button>
   );
 }
