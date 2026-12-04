@@ -15,16 +15,21 @@ type MockUser =
   | undefined;
 
 let mockUserForSelect: MockUser;
+const { lockRows } = vi.hoisted(() => ({
+  lockRows: vi.fn((_strength: string, _table: unknown) => Promise.resolve([])),
+}));
 let mockShouldThrow = false;
 
 vi.mock("@/lib/db", () => {
   const txMock = {
     select: vi.fn(() => ({
-      from: vi.fn(() => ({
+      from: vi.fn((table: unknown) => ({
         where: vi.fn(() => ({
           limit: vi.fn(() =>
             Promise.resolve(mockUserForSelect ? [mockUserForSelect] : [])
           ),
+          // The user's member rows, locked for an invitation accept to wait on.
+          for: (strength: string) => lockRows(strength, table),
         })),
       })),
     })),
@@ -59,6 +64,7 @@ vi.mock("@/lib/db/schema", () => ({
     updatedAt: "updated_at",
   },
   sessions: { userId: "user_id" },
+  member: { id: "id", userId: "user_id" },
   organizationApiKeys: { createdBy: "created_by", revokedAt: "revoked_at" },
 }));
 
@@ -145,6 +151,8 @@ describe("POST /api/admin/users/:userId/deactivate", () => {
       expect(data.userId).toBe(TEST_USER_ID);
       expect(data.deactivatedAt).toBeDefined();
       expect(data.email).toBeUndefined();
+      const { member } = await import("@/lib/db/schema");
+      expect(lockRows).toHaveBeenCalledWith("update", member);
     });
   });
 

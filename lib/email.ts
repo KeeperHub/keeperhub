@@ -16,6 +16,7 @@ import {
   logUserError,
   logWarn,
 } from "@/lib/logging";
+import { requestExpiry } from "@/lib/org/request-expiry";
 import { SUPPORT_EMAIL } from "@/lib/social-links";
 
 const isTestEnv = !!process.env.CI || process.env.NODE_ENV === "test";
@@ -604,6 +605,162 @@ KeeperHub - Blockchain Workflow Automation
   }
 
   return success;
+}
+
+// Line breaks would let a crafted name add lines to the subject.
+const SUBJECT_LINE_BREAKS = /[\r\n]+/g;
+
+type OwnershipEmail = {
+  email: string;
+  subject: string;
+  title: string;
+  paragraphs: string[];
+  footer: string;
+  link: string;
+  linkLabel: string;
+  failure: string;
+};
+
+// Paragraphs and footer are plain text; they are escaped for the HTML part.
+async function sendOwnershipEmail(mail: OwnershipEmail): Promise<boolean> {
+  const subject = mail.subject.replace(SUBJECT_LINE_BREAKS, " ");
+  const text = [
+    "Hi,",
+    ...mail.paragraphs,
+    `${mail.linkLabel}: ${mail.link}`,
+    mail.footer,
+    "---\nKeeperHub - Blockchain Workflow Automation",
+  ].join("\n\n");
+  const body = [
+    ...mail.paragraphs.map((line) => `<p>${escapeHtml(line)}</p>`),
+    `<p>${emailButton(mail.link, mail.linkLabel)}</p>`,
+  ].join("\n");
+  const html = emailLayout(
+    escapeHtml(mail.title),
+    body,
+    escapeHtml(mail.footer)
+  );
+
+  const success = await sendEmail({ to: mail.email, subject, text, html });
+  if (!(success || isTestEnv)) {
+    logUserError(
+      ErrorCategory.EXTERNAL_SERVICE,
+      `[Email] Failed to send ${mail.failure}`,
+      new Error(`Failed to send ${mail.failure}`),
+      { service: "sendgrid" }
+    );
+  }
+  return success;
+}
+
+type OwnershipChangeData = {
+  email: string;
+  organizationName: string;
+  settingsUrl: string;
+  /** Wallet sign-in: no password; owner actions ask for a signature. */
+  walletAccount?: boolean;
+};
+
+const BILLING_STAYS =
+  "Billing receipts keep going to the billing email already on file.";
+const SETTINGS_LABEL = "Open organization settings";
+const OWNER_POWERS =
+  "withdraw funds from the organization wallet, export its private key, release held payments, manage billing and plans, require two-factor for all members, export the audit trail, delete the organization, and make another Admin the Owner";
+
+/** Ask an admin to accept ownership; nothing changes until they do. */
+export function sendOwnershipRequestEmail(data: {
+  email: string;
+  organizationName: string;
+  requesterName: string;
+  acceptUrl: string;
+  expiresAt: Date;
+  walletAccount?: boolean;
+}): Promise<boolean> {
+  const { organizationName: org, requesterName: from } = data;
+  return sendOwnershipEmail({
+    email: data.email,
+    subject: `${from} wants to make you the Owner of ${org}`,
+    title: `Become the Owner of ${org}?`,
+    paragraphs: [
+      `${from} asked you to become the Owner of ${org} on KeeperHub. Nothing changes until you accept. When you accept, ${from} becomes an Admin.`,
+      `As the Owner you can ${OWNER_POWERS}.`,
+      `Open the request to accept or decline. You will be asked to sign in and confirm it is you${data.walletAccount ? " with your wallet, plus any codes you turned on" : " with an emailed code and your authenticator code. If you have not set up two-factor authentication, do it under Account security first"}. The request expires on ${requestExpiry(data.expiresAt)}.`,
+    ],
+    footer: `If you did not expect this, decline the request or ignore this email: nothing changes. Questions: ${SUPPORT_EMAIL}.`,
+    link: data.acceptUrl,
+    linkLabel: "Review the request",
+    failure: "ownership request",
+  });
+}
+
+/** Tell the owner their admin turned the request down. */
+export function sendOwnershipDeclinedEmail(data: {
+  email: string;
+  organizationName: string;
+  adminName: string;
+  settingsUrl: string;
+}): Promise<boolean> {
+  const { organizationName: org, adminName: who } = data;
+  return sendOwnershipEmail({
+    email: data.email,
+    subject: `${who} declined to become the Owner of ${org}`,
+    title: `${who} declined`,
+    paragraphs: [
+      `${who} declined to become the Owner of ${org}. Nothing changed: you are still the Owner.`,
+    ],
+    footer: "You can send a new request from Settings > Organization > Users.",
+    link: data.settingsUrl,
+    linkLabel: SETTINGS_LABEL,
+    failure: "ownership declined notice",
+  });
+}
+
+/** Tell the admin who accepted that they are now the owner. */
+export function sendOwnershipTransferredEmail(
+  data: OwnershipChangeData & { previousOwnerName: string }
+): Promise<boolean> {
+  const { organizationName: org, previousOwnerName: from } = data;
+  return sendOwnershipEmail({
+    email: data.email,
+    subject: `You are now the Owner of ${org} on KeeperHub`,
+    title: `You are now the Owner of ${org}`,
+    paragraphs: [
+      `You accepted ${from}'s request: you are now the Owner of ${org} on KeeperHub. ${from} is now an Admin.`,
+      `As the Owner you can ${OWNER_POWERS}.`,
+      data.walletAccount
+        ? "These actions ask you to sign with your wallet, plus any codes you turned on."
+        : "These actions ask for two-factor authentication. If you have not set it up yet, do it under Account security.",
+      `Failure alerts now come to you unless people are picked under Settings > Organization > Alerts > Who gets alerts. ${BILLING_STAYS}`,
+    ],
+    footer: data.walletAccount
+      ? `If you did not accept this, sign out your other sessions under Account security and contact ${SUPPORT_EMAIL}.`
+      : `If you did not accept this, change your password, sign out your other sessions under Account security, and contact ${SUPPORT_EMAIL}.`,
+    link: data.settingsUrl,
+    linkLabel: SETTINGS_LABEL,
+    failure: "new owner notice",
+  });
+}
+
+/** Tell the previous owner their admin accepted and they are now an admin. */
+export function sendOwnershipHandedOverEmail(
+  data: OwnershipChangeData & { newOwnerName: string }
+): Promise<boolean> {
+  const { organizationName: org, newOwnerName: to } = data;
+  return sendOwnershipEmail({
+    email: data.email,
+    subject: `You are now an Admin of ${org} on KeeperHub`,
+    title: `You are now an Admin of ${org}`,
+    paragraphs: [
+      `${to} accepted your request and is now the Owner of ${org}. You are now an Admin: you can still manage workflows and members, and API keys you created now act as an Admin. Withdrawing funds, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting the organization are now up to ${to}. Only ${to} can make you the Owner again.`,
+      `Failure alerts now go to ${to} unless people are picked under Settings > Organization > Alerts > Who gets alerts. ${BILLING_STAYS}`,
+    ],
+    footer: data.walletAccount
+      ? `If you did not send this request, sign out your other sessions under Account security and contact ${SUPPORT_EMAIL}.`
+      : `If you did not send this request, change your password, sign out your other sessions under Account security, and contact ${SUPPORT_EMAIL}.`,
+    link: data.settingsUrl,
+    linkLabel: SETTINGS_LABEL,
+    failure: "previous owner notice",
+  });
 }
 
 type NewDeviceData = {

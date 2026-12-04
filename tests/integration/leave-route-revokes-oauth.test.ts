@@ -5,18 +5,24 @@ vi.mock("server-only", () => ({}));
 const USER_ID = "user-1";
 const ORG_ID = "org-1";
 
-const { mockGetSession, mockGetActiveOrgId, selectState, txDeleteCalls } =
-  vi.hoisted(() => ({
-    mockGetSession: vi.fn(),
-    mockGetActiveOrgId: vi.fn(),
-    selectState: {
-      currentMember: [] as unknown[],
-      ownerCount: [] as unknown[],
-      newOwner: [] as unknown[],
-      limitCalls: 0,
-    },
-    txDeleteCalls: [] as Array<{ table: unknown; whereArg: unknown }>,
-  }));
+const {
+  mockGetSession,
+  mockGetActiveOrgId,
+  mockRecordAudit,
+  selectState,
+  txDeleteCalls,
+  txUpdateCalls,
+} = vi.hoisted(() => ({
+  mockGetSession: vi.fn(),
+  mockGetActiveOrgId: vi.fn(),
+  mockRecordAudit: vi.fn(),
+  selectState: {
+    currentMember: [] as unknown[],
+    lockedWith: undefined as string | undefined,
+  },
+  txDeleteCalls: [] as Array<{ table: unknown; whereArg: unknown }>,
+  txUpdateCalls: [] as Array<{ table: unknown; values: unknown }>,
+}));
 
 vi.mock("@/lib/auth", () => ({
   auth: { api: { getSession: mockGetSession } },
@@ -28,6 +34,11 @@ vi.mock("@/lib/auth-session-token-hash", () => ({
 
 vi.mock("@/lib/middleware/org-context", () => ({
   getActiveOrgId: mockGetActiveOrgId,
+}));
+
+vi.mock("@/lib/security/audit-log", () => ({
+  buildAuditMetadata: () => ({}),
+  recordAuditEvent: mockRecordAudit,
 }));
 
 vi.mock("@/lib/logging", () => ({
@@ -59,21 +70,14 @@ vi.mock("@/lib/db/schema", () => ({
 const txStub = {
   select: vi.fn(() => ({
     from: vi.fn(() => ({
-      where: vi.fn(() =>
-        // The owner-count query awaits .where() directly; the member-role and
-        // new-owner lookups chain .limit() off it. Serve all shapes from one
-        // stub: the first .limit() is the current-member lookup, the second
-        // (sole-owner path only) is the new-owner lookup.
-        Object.assign(Promise.resolve(selectState.ownerCount), {
-          limit: vi.fn(() => {
-            const isFirstLimit = selectState.limitCalls === 0;
-            selectState.limitCalls += 1;
-            return Promise.resolve(
-              isFirstLimit ? selectState.currentMember : selectState.newOwner
-            );
+      where: vi.fn(() => ({
+        limit: vi.fn(() => ({
+          for: vi.fn((strength: string) => {
+            selectState.lockedWith = strength;
+            return Promise.resolve(selectState.currentMember);
           }),
-        })
-      ),
+        })),
+      })),
     })),
   })),
   delete: vi.fn((table: unknown) => ({
@@ -82,8 +86,11 @@ const txStub = {
       return Promise.resolve(undefined);
     }),
   })),
-  update: vi.fn(() => ({
-    set: vi.fn(() => ({ where: vi.fn().mockResolvedValue(undefined) })),
+  update: vi.fn((table: unknown) => ({
+    set: vi.fn((values: unknown) => {
+      txUpdateCalls.push({ table, values });
+      return { where: vi.fn().mockResolvedValue(undefined) };
+    }),
   })),
 };
 
@@ -97,11 +104,12 @@ vi.mock("@/lib/db", () => ({
 
 import { POST } from "@/app/api/organizations/[organizationId]/leave/route";
 
-function buildRequest(body: unknown): Request {
+// No body by default: leaving takes none.
+function buildRequest(body?: string): Request {
   return new Request(`http://localhost/api/organizations/${ORG_ID}/leave`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    body,
   });
 }
 
@@ -114,24 +122,24 @@ type AndCondition = { op: "and"; conditions: EqCondition[] };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  selectState.lockedWith = undefined;
   txDeleteCalls.length = 0;
+  txUpdateCalls.length = 0;
   selectState.currentMember = [];
-  selectState.ownerCount = [];
-  selectState.newOwner = [];
-  selectState.limitCalls = 0;
   mockGetActiveOrgId.mockReturnValue(null);
+  mockGetSession.mockResolvedValue({
+    user: { id: USER_ID },
+    session: { token: "raw-token" },
+  });
 });
+
+const deletedTables = (): unknown[] => txDeleteCalls.map((c) => c.table);
 
 describe("POST /api/organizations/[id]/leave -- OAuth refresh token revocation", () => {
   it("deletes the leaving user's MCP OAuth refresh tokens for the org", async () => {
-    mockGetSession.mockResolvedValue({
-      user: { id: USER_ID },
-      session: { token: "raw-token" },
-    });
     selectState.currentMember = [{ id: "member-1", role: "member" }];
-    selectState.ownerCount = [{ id: "owner-other" }];
 
-    const response = await POST(buildRequest({}), buildContext());
+    const response = await POST(buildRequest("{}"), buildContext());
 
     expect(response.status).toBe(200);
 
@@ -158,46 +166,129 @@ describe("POST /api/organizations/[id]/leave -- OAuth refresh token revocation",
       value: ORG_ID,
     });
   });
+});
 
-  it("deletes the leaving user's MCP OAuth refresh tokens on the sole-owner path", async () => {
-    mockGetSession.mockResolvedValue({
-      user: { id: USER_ID },
-      session: { token: "raw-token" },
-    });
-    // Caller is the only owner, so the route requires a successor and takes the
-    // ownership-transfer branch before removing the member.
+describe("POST /api/organizations/[id]/leave -- who can leave", () => {
+  it("refuses the owner with owner_must_transfer and removes nothing", async () => {
     selectState.currentMember = [{ id: "member-1", role: "owner" }];
-    selectState.ownerCount = [{ id: "member-1" }];
-    selectState.newOwner = [{ id: "member-2" }];
+    mockGetActiveOrgId.mockReturnValue(ORG_ID);
+
+    const response = await POST(buildRequest(), buildContext());
+
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { error: string; code: string };
+    expect(body.code).toBe("owner_must_transfer");
+    expect(body.error).toBe(
+      "Transfer ownership to an Admin first (they accept by email), then leave as an Admin."
+    );
+    expect(txDeleteCalls).toEqual([]);
+    expect(txUpdateCalls).toEqual([]);
+    expect(mockRecordAudit).not.toHaveBeenCalled();
+  });
+
+  it("locks the member row it reads, so an accept committing meanwhile is seen", async () => {
+    selectState.currentMember = [{ id: "member-1", role: "member" }];
+
+    await POST(buildRequest(), buildContext());
+
+    expect(selectState.lockedWith).toBe("update");
+  });
+
+  it("refuses a stored role list that includes owner", async () => {
+    selectState.currentMember = [{ id: "member-1", role: "admin,owner" }];
+
+    const response = await POST(buildRequest(), buildContext());
+
+    expect(response.status).toBe(409);
+    expect(txDeleteCalls).toEqual([]);
+  });
+
+  it("ignores a newOwnerMemberId: the owner is still refused and nobody is promoted", async () => {
+    selectState.currentMember = [{ id: "member-1", role: "owner" }];
 
     const response = await POST(
-      buildRequest({ newOwnerMemberId: "member-2" }),
+      buildRequest(JSON.stringify({ newOwnerMemberId: "member-2" })),
       buildContext()
     );
 
+    expect(response.status).toBe(409);
+    expect(((await response.json()) as { code: string }).code).toBe(
+      "owner_must_transfer"
+    );
+    expect(txDeleteCalls).toEqual([]);
+    expect(txUpdateCalls).toEqual([]);
+    expect(mockRecordAudit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no body", undefined],
+    ["an empty body", ""],
+    ["a body that is not JSON", "not json"],
+  ])("lets a non-owner leave with %s", async (_label, body) => {
+    selectState.currentMember = [{ id: "member-1", role: "admin" }];
+
+    const response = await POST(buildRequest(body), buildContext());
+
     expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ success: true });
+  });
 
-    const oauthDelete = txDeleteCalls.find((call) => {
-      const where = call.whereArg as AndCondition;
-      return (
-        where?.op === "and" &&
-        where.conditions.some((c) => c.column === "mcp.userId")
-      );
-    });
+  it("removes a non-owner's membership and tokens, clears the active org and records member.left", async () => {
+    selectState.currentMember = [{ id: "member-1", role: "viewer" }];
+    mockGetActiveOrgId.mockReturnValue(ORG_ID);
 
-    expect(oauthDelete).toBeDefined();
-    const conditions = (
-      (oauthDelete as { whereArg: unknown }).whereArg as AndCondition
-    ).conditions;
-    expect(conditions).toContainEqual({
+    const response = await POST(buildRequest(), buildContext());
+
+    expect(response.status).toBe(200);
+    expect(deletedTables()).toHaveLength(2);
+    expect(txDeleteCalls[0]?.whereArg).toEqual({
       op: "eq",
-      column: "mcp.userId",
-      value: USER_ID,
+      column: "member.id",
+      value: "member-1",
     });
-    expect(conditions).toContainEqual({
-      op: "eq",
-      column: "mcp.organizationId",
-      value: ORG_ID,
-    });
+    // Only the session's active org changes; no role is touched.
+    expect(txUpdateCalls).toEqual([
+      {
+        table: { token: "sessions.token" },
+        values: { activeOrganizationId: null },
+      },
+    ]);
+    expect(mockRecordAudit).toHaveBeenCalledOnce();
+    expect(mockRecordAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "member.left",
+        resourceId: USER_ID,
+        actor: expect.objectContaining({ organizationId: ORG_ID }),
+      })
+    );
+  });
+
+  it("leaves the session alone when the org left is not the active one", async () => {
+    selectState.currentMember = [{ id: "member-1", role: "member" }];
+
+    const response = await POST(buildRequest(), buildContext());
+
+    expect(response.status).toBe(200);
+    expect(txUpdateCalls).toEqual([]);
+  });
+
+  it("refuses someone who is not a member with not_member", async () => {
+    const response = await POST(buildRequest(), buildContext());
+
+    expect(response.status).toBe(403);
+    expect(((await response.json()) as { code: string }).code).toBe(
+      "not_member"
+    );
+    expect(txDeleteCalls).toEqual([]);
+    expect(mockRecordAudit).not.toHaveBeenCalled();
+  });
+
+  it("refuses a caller who is not signed in", async () => {
+    mockGetSession.mockResolvedValue(null);
+
+    const response = await POST(buildRequest(), buildContext());
+
+    expect(response.status).toBe(401);
+    expect(txDeleteCalls).toEqual([]);
   });
 });
