@@ -253,6 +253,7 @@ describe("Workflow duplicate API", () => {
     vi.mocked(enforceWorkflowFeatures).mockResolvedValueOnce({
       blocked: true,
       response: blockedResponse as never,
+      body: { error: "", code: "upgrade_required", violations: [] },
       violations: [],
     });
     mockDbQuery.workflows.findFirst.mockResolvedValue({

@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import {
+  CURRENT_WORKFLOW_NAME,
+  LEGACY_CURRENT_WORKFLOW_NAME,
+} from "@/lib/workflow/current-workflow";
 import { latestVisibleWorkflow } from "@/lib/workflow/latest-workflow";
 
 function workflow(
@@ -28,7 +32,9 @@ describe("latestVisibleWorkflow", () => {
   it("skips the scratch workflow and deleted ones", () => {
     expect(
       latestVisibleWorkflow([
-        workflow("scratch", "2026-10-05T00:00:00Z", { name: "__current__" }),
+        workflow("scratch", "2026-10-05T00:00:00Z", {
+          name: CURRENT_WORKFLOW_NAME,
+        }),
         workflow("gone", "2026-10-04T00:00:00Z", {
           deletedAt: "2026-10-04T00:00:00Z",
         }),
@@ -37,10 +43,15 @@ describe("latestVisibleWorkflow", () => {
     ).toBe("kept");
   });
 
-  it("returns nothing when no workflow is visible", () => {
+  it("returns nothing when only scratch workflows remain", () => {
     expect(
       latestVisibleWorkflow([
-        workflow("scratch", "2026-10-05T00:00:00Z", { name: "__current__" }),
+        workflow("scratch", "2026-10-05T00:00:00Z", {
+          name: CURRENT_WORKFLOW_NAME,
+        }),
+        workflow("legacy", "2026-10-06T00:00:00Z", {
+          name: LEGACY_CURRENT_WORKFLOW_NAME,
+        }),
       ])
     ).toBeUndefined();
   });

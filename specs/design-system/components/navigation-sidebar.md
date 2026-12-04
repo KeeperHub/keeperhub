@@ -152,7 +152,7 @@ select inside the panel closes only that.
   in over 300ms and out over 200ms (the values of `--duration-slower` and
   `--duration-slow`), and does not slide with reduced motion.
 - Workflows opens `/workflows?latest=edited`: the workflow edited most
-  recently (never the internal `__current__` one), as there is no room for the
+  recently (never the internal scratch workflow), as there is no room for the
   workflow list. `/workflows` without it opens the newest.
 - Items that need an account, and Workflows without a session, ask a
   signed-out visitor to sign in. Nothing can be picked until the session has
@@ -223,7 +223,7 @@ select inside the panel closes only that.
   the drawer): switching to it again would clear the workflow editor. The
   page being behind (above) is the exception.
 - A failed switch changes nothing. A switch from a workflow opens the new
-  organization's last-edited workflow (never `__current__` or a deleted one).
+  organization's last-edited workflow (never the internal scratch workflow or a deleted one).
   Leaving or deleting one that is not active only says so ("Left X").
   Leaving or deleting the active organization, from Settings or the manage
   organizations dialog, opens another and says so ("Left X. Now in Y.");

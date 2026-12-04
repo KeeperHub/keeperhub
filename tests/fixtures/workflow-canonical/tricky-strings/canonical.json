@@ -1,0 +1,1 @@
+{"edges":[{"id":"e1","source":"t1","target":"a1"}],"nodes":[{"data":{"config":{"triggerType":"Manual"},"label":"Manual","type":"trigger"},"id":"t1","type":"trigger"},{"data":{"config":{"actionType":"discord/send-message","html":"<script>alert(1)</script>","message":"a < b && c > d \"q\" \\ back\\slash 'x'"},"label":"Say <b>&\"","type":"action"},"id":"a1","type":"action"}]}

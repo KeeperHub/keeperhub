@@ -220,7 +220,7 @@ export function useOrganization() {
 
       try {
         // The new org's last-edited workflow the lists show (not the
-        // internal __current__ one, nor a deleted one).
+        // internal current-workflow one, nor a deleted one).
         const mostRecent = latestVisibleWorkflow(await api.workflow.getAll());
         open(mostRecent ? `/workflows/${mostRecent.id}` : "/", true);
       } catch (fetchError) {

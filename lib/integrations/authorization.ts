@@ -92,18 +92,13 @@ export function isIntegrationUsable(
   }
 }
 
-/**
- * Given a set of integration ids and the executing principal, return the
- * subset the principal is NOT authorized to use.
- *
- * Non-existent ids (e.g. deleted integrations) are treated as authorized -
- * stale references must stay savable and must not leak existence. Owner
- * deactivation is batched into a single query to avoid N+1.
- */
-export async function filterUnauthorizedIntegrationIds(
+type IntegrationDecision = { id: string; usable: boolean };
+
+// One decision per integration that exists; ids with no row are not listed.
+async function decideIntegrations(
   integrationIds: string[],
   principal: IntegrationPrincipal
-): Promise<string[]> {
+): Promise<IntegrationDecision[]> {
   if (integrationIds.length === 0) {
     return [];
   }
@@ -132,14 +127,39 @@ export async function filterUnauthorizedIntegrationIds(
     deactivatedOwners.add(user.id);
   }
 
-  const unauthorized: string[] = [];
-  for (const row of rows) {
-    const usable = isIntegrationUsable(row, principal, {
+  return rows.map((row) => ({
+    id: row.id,
+    usable: isIntegrationUsable(row, principal, {
       isOwnerDeactivated: deactivatedOwners.has(row.createdBy),
-    });
-    if (!usable) {
-      unauthorized.push(row.id);
-    }
-  }
-  return unauthorized;
+    }),
+  }));
+}
+
+/**
+ * Given a set of integration ids and the executing principal, return the
+ * subset the principal is NOT authorized to use.
+ *
+ * Non-existent ids (e.g. deleted integrations) are treated as authorized -
+ * stale references must stay savable and must not leak existence. Owner
+ * deactivation is batched into a single query to avoid N+1.
+ */
+export async function filterUnauthorizedIntegrationIds(
+  integrationIds: string[],
+  principal: IntegrationPrincipal
+): Promise<string[]> {
+  const decisions = await decideIntegrations(integrationIds, principal);
+  return decisions.filter((d) => !d.usable).map((d) => d.id);
+}
+
+/**
+ * The subset of the ids that exist and the principal may use. Unlike the
+ * filter above, an id with no row is left out: an import keeps a connection
+ * only when it is really the organization's.
+ */
+export async function filterUsableIntegrationIds(
+  integrationIds: string[],
+  principal: IntegrationPrincipal
+): Promise<Set<string>> {
+  const decisions = await decideIntegrations(integrationIds, principal);
+  return new Set(decisions.filter((d) => d.usable).map((d) => d.id));
 }

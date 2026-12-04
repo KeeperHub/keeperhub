@@ -2,7 +2,7 @@
 
 import { Download, Upload } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type ChangeEvent, useCallback, useState } from "react";
+import { type ChangeEvent, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -38,12 +38,22 @@ const MAX_IMPORT_BYTES = 1_048_576;
 type WorkflowIOOverlayProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Called when the user clicks "Export JSON". Plan 42-08 wires this to actions.handleDownload. */
-  onExport: () => void;
+  /** Called when the user clicks "Export JSON". */
+  onExport: (options: { keepConnectionIds: boolean }) => void;
   isDownloading?: boolean;
   /** Optional success callback after import; otherwise router.push to the new workflow. */
   onImported?: (workflowId: string) => void;
 };
+
+function toastStepsNeedingConnection(count: number | undefined): void {
+  if (!count) {
+    return;
+  }
+  toast.warning(
+    `${count} ${count === 1 ? "step needs" : "steps need"} a connection picked. Connection ids from another organization are not imported.`,
+    { closeButton: true, duration: Number.POSITIVE_INFINITY }
+  );
+}
 
 export function WorkflowIOOverlay({
   open,
@@ -59,6 +69,7 @@ export function WorkflowIOOverlay({
   const [submitting, setSubmitting] = useState(false);
   const [codeSteps, setCodeSteps] = useState<CodeStepDescriptor[]>([]);
   const [codeStepsConfirmed, setCodeStepsConfirmed] = useState(false);
+  const [keepConnectionIds, setKeepConnectionIds] = useState(false);
 
   const resetImportState = useCallback(() => {
     setFileName(null);
@@ -73,11 +84,17 @@ export function WorkflowIOOverlay({
     (next: boolean) => {
       if (!next) {
         resetImportState();
+        setKeepConnectionIds(false);
       }
       onOpenChange(next);
     },
     [onOpenChange, resetImportState]
   );
+
+  // Every export starts with connection ids removed, however the dialog opened.
+  useEffect(() => {
+    setKeepConnectionIds(false);
+  }, [open]);
 
   const handleFile = useCallback(async (file: File) => {
     setError(null);
@@ -148,6 +165,7 @@ export function WorkflowIOOverlay({
       setSubmitting(false);
       toast.success("Workflow imported");
       toastStepsNeedingSender(created);
+      toastStepsNeedingConnection(created.stepsNeedingConnection);
       onOpenChange(false);
       // Reset internal state explicitly here too (handleOpenChange also resets on next open).
       resetImportState();
@@ -296,12 +314,23 @@ export function WorkflowIOOverlay({
             preserve the structure of nodes and edges; you will need to
             reconnect any integrations after import.
           </p>
+          <Label className="cursor-pointer items-start gap-2 font-normal text-sm">
+            <Checkbox
+              checked={keepConnectionIds}
+              onCheckedChange={(v) => setKeepConnectionIds(v === true)}
+            />
+            <span>
+              Keep connection ids. Use this for a file you apply inside this
+              organization, such as one kept in git. Another organization can
+              still import it, without the connections.
+            </span>
+          </Label>
           <div className="flex justify-end">
             <Button
               disabled={isDownloading}
               onClick={() => {
-                onExport();
-                onOpenChange(false);
+                onExport({ keepConnectionIds });
+                handleOpenChange(false);
               }}
               type="button"
               variant="default"

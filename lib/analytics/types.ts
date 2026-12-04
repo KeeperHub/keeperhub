@@ -57,6 +57,8 @@ export type UnifiedRun = {
   durationMs: number | null;
   workflowId: string | null;
   workflowName: string | null;
+  /** True when the run's workflow was deleted; the run itself stays listed. */
+  workflowDeleted?: boolean;
   directType: DirectType | null;
   network: string | null;
   /**
