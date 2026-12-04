@@ -531,6 +531,20 @@ app:
       type: parameterStore
       name: failure-alerts-rollout
       parameter_name: /eks/techops-staging/keeperhub/failure-alerts-rollout
+    # Bundle sends rollout: off | all | orgs:<id>,<id> (a percent turns it off).
+    # Read by lib/web3/bundles/rollout.ts. The searcher key is the master key
+    # (0x-prefixed 32-byte hex, holds no funds); missing or invalid offers
+    # bundles to no one. Create both params before deploy (a missing SSM param
+    # blocks the pod): /eks/techops-staging/keeperhub/bundle-send-rollout and
+    # /eks/techops-staging/keeperhub/bundle-searcher-private-key
+    BUNDLE_SEND_ROLLOUT:
+      type: parameterStore
+      name: bundle-send-rollout
+      parameter_name: /eks/techops-staging/keeperhub/bundle-send-rollout
+    BUNDLE_SEARCHER_PRIVATE_KEY:
+      type: parameterStore
+      name: bundle-searcher-private-key
+      parameter_name: /eks/techops-staging/keeperhub/bundle-searcher-private-key
     # Free trials (server-side runtime flags). TRIALS_ENABLED gates the trial
     # offer + in-app nudge; the rest tune length and repeat behavior.
     # TRIALS_ENABLED and TRIAL_TIER come from Parameter Store so we can flip the
@@ -1258,6 +1272,16 @@ executor:
       type: parameterStore
       name: turnkey-organization-id
       parameter_name: /eks/techops-staging/keeperhub/turnkey-organization-id
+    # Bundle sends: same params as the app. The rollout is forwarded to runner
+    # pods as a value, the searcher key as a Secret ref (keeperhub-executor/k8s-job.ts).
+    BUNDLE_SEND_ROLLOUT:
+      type: parameterStore
+      name: bundle-send-rollout
+      parameter_name: /eks/techops-staging/keeperhub/bundle-send-rollout
+    BUNDLE_SEARCHER_PRIVATE_KEY:
+      type: parameterStore
+      name: bundle-searcher-private-key
+      parameter_name: /eks/techops-staging/keeperhub/bundle-searcher-private-key
     CHAIN_RPC_CONFIG:
       type: parameterStore
       name: chain-rpc-config
