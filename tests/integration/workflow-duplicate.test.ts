@@ -76,6 +76,12 @@ vi.mock("@/lib/workflow/history", () => ({
   recordWorkflowSnapshot: mockRecordSnapshot,
 }));
 
+// The RPC coverage check reads organization RPC tables this db stub lacks;
+// its refusals are covered in workflow-rpc-coverage-refusal.test.ts.
+vi.mock("@/lib/rpc/engine/org/http", () => ({
+  workflowCoverageResponse: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock("@/lib/db", () => ({
   db: {
     query: mockDbQuery,

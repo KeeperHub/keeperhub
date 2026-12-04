@@ -355,7 +355,7 @@ type CopyReads = {
   ) => Promise<{ mined?: MinedHash; replaced: boolean }>;
 };
 
-/** Whether the session's endpoints are the user's own RPC preference (a bare provider is not). */
+/** Whether the session reaches the organization's own endpoints (a bare provider does not). */
 function readsUserRpc(rpc: RpcProviderManager | ethers.Provider): boolean {
   return (
     "usesUserRpc" in rpc &&
@@ -364,10 +364,16 @@ function readsUserRpc(rpc: RpcProviderManager | ethers.Provider): boolean {
   );
 }
 
-/** The platform's endpoints for a chain (never a user's RPC preference); loaded on use, as it pulls in the RPC config. */
+/** KeeperHub's endpoints for a chain (never the organization's own); loaded on use, as it pulls in the RPC engine. */
 async function platformRpc(chainId: number): Promise<RpcProviderManager> {
-  const { getRpcProvider } = await import("@/lib/rpc/provider-factory");
-  return await getRpcProvider({ chainId });
+  const { PlatformRpcPurpose, platformScope, rpc } = await import(
+    "@/lib/rpc/engine"
+  );
+  const client = await rpc.evm(
+    platformScope(PlatformRpcPurpose.SEND_CHECK),
+    chainId
+  );
+  return client.manager;
 }
 
 type BundleWindowState = "open" | "closed" | "unreadable";

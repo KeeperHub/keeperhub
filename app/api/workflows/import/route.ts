@@ -25,6 +25,8 @@ import {
   workflowExportV1Schema,
 } from "@/lib/workflow/export-schema";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
+import { stripOrgRpcSelection } from "@/lib/workflow/strip-org-rpc-selection";
+import { workflowCoverageResponse } from "@/lib/rpc/engine/org/http";
 import { recordWorkflowSnapshot } from "@/lib/workflow/history";
 import { releaseUnownedSafes } from "@/lib/workflow/release-unowned-safes";
 import { formatActionConfigValidationResponse } from "@/lib/workflow/validation/action-config";
@@ -125,7 +127,11 @@ export async function POST(request: Request): Promise<NextResponse> {
 
     const exportPayload = parsed.data;
 
-    const importNodes = stripIntegrationsFromImportNodes(exportPayload.nodes);
+    // An export may come from any organization, so its pinned RPC configs
+    // are cleared along with its integrations.
+    const importNodes = stripOrgRpcSelection(
+      stripIntegrationsFromImportNodes(exportPayload.nodes)
+    );
     const sanitizedImport = sanitizeWorkflowData(
       importNodes,
       exportPayload.edges as Record<string, unknown>[]
@@ -193,6 +199,15 @@ export async function POST(request: Request): Promise<NextResponse> {
     }
 
     const workflowId = generateId();
+    const rpcRefusal = await workflowCoverageResponse(organizationId, {
+      id: workflowId,
+      name: exportPayload.workflow.name,
+      nodes: sanitized.nodes,
+    });
+    if (rpcRefusal) {
+      return rpcRefusal;
+    }
+
     const [newWorkflow] = await db
       .insert(workflows)
       .values({

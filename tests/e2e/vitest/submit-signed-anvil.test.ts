@@ -27,8 +27,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { getRpcProviderFromUrls } from "@/lib/rpc/provider-factory";
-import type { RpcProviderManager } from "@/lib/rpc/providers";
+import {
+  createRpcProviderManager,
+  type RpcProviderManager,
+} from "@/lib/rpc/providers";
 import { isOnChainPendingError } from "@/lib/web3/onchain-revert";
 import {
   NonceConflictError,
@@ -90,12 +92,12 @@ describe.skipIf(shouldSkip)(
     let wallet: ethers.Wallet;
 
     beforeAll(async () => {
-      rpcManager = await getRpcProviderFromUrls(
-        await closedPortUrl(),
-        ANVIL_URL,
-        CHAIN_ID,
-        "anvil-test"
-      );
+      rpcManager = createRpcProviderManager({
+        primaryRpcUrl: await closedPortUrl(),
+        fallbackRpcUrl: ANVIL_URL,
+        chainId: CHAIN_ID,
+        chainName: "anvil-test",
+      });
       // Wallet stays connected to the healthy fallback so the unrelated
       // populateTransaction-time chainId/network lookups never hit the
       // dead primary; the broadcast itself still goes through rpcManager.
@@ -188,12 +190,11 @@ describe.skipIf(shouldSkip)(
     }, async () => {
       // A different signature means a different hash: the reconcile finds
       // neither receipt nor mempool entry for OUR hash and throws.
-      const healthyOnly = await getRpcProviderFromUrls(
-        ANVIL_URL,
-        undefined,
-        CHAIN_ID,
-        "anvil-test-healthy"
-      );
+      const healthyOnly = createRpcProviderManager({
+        primaryRpcUrl: ANVIL_URL,
+        chainId: CHAIN_ID,
+        chainName: "anvil-test-healthy",
+      });
       const { error } = await sendOnConsumedNonce(healthyOnly);
       expect(error).toBeInstanceOf(NonceConflictError);
     });

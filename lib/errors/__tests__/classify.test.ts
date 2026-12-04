@@ -447,9 +447,9 @@ describe("classifyExecutionError", () => {
     });
   });
 
-  describe("user: the user's own RPC preference redirected", () => {
+  describe("user: the organization's own RPC endpoint redirected", () => {
     const redirect =
-      "Your RPC preference for Ethereum answered with a redirect, which is not followed; set it to the final https:// address";
+      "Your RPC endpoint for Ethereum answered with a redirect, which is not followed; set it to the final https:// address";
 
     it("the bare error: configuration + user", () => {
       const r = classifyExecutionError(redirect);
@@ -496,16 +496,16 @@ describe("classifyExecutionError", () => {
 
     it("does not match the phrase quoted inside another error", () => {
       const r = classifyExecutionError(
-        "RPC failed on both endpoints. Primary: execution reverted: Your RPC preference for X answered with a redirect"
+        "RPC failed on both endpoints. Primary: execution reverted: Your RPC endpoint for X answered with a redirect"
       );
       expect(r.errorType).toBe("system");
       expect(r.code).toBe("N-0001");
     });
 
     it.each([
-      "Failed to read nonce: execution reverted: Your RPC preference for X answered with a redirect",
-      "Contract failed: Event query failed: Your RPC preference for X answered with a redirect",
-      "Some step failed to check balance: Your RPC preference for X answered with a redirect",
+      "Failed to read nonce: execution reverted: Your RPC endpoint for X answered with a redirect",
+      "Contract failed: Event query failed: Your RPC endpoint for X answered with a redirect",
+      "Some step failed to check balance: Your RPC endpoint for X answered with a redirect",
     ])("does not match it quoted behind a wrapper: %s", (message) => {
       expect(classifyExecutionError(message).errorType).not.toBe("user");
     });

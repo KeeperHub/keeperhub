@@ -157,7 +157,7 @@ type Logging = typeof import("@/lib/workflow/executor/logging");
 type Schema = typeof import("@/lib/db/schema");
 type Ext = typeof import("@/lib/db/schema-extensions");
 type Nonces = typeof import("@/lib/web3/nonce-manager");
-type Providers = typeof import("@/lib/rpc/provider-factory");
+type Engine = typeof import("@/lib/rpc/engine");
 type Db = typeof import("@/lib/db").db;
 type Alerts = typeof import("@/lib/notifications/failure-alerts/streak");
 type AlertRuns =
@@ -170,7 +170,7 @@ let ext: Ext;
 let step: Step;
 let logging: Logging;
 let nonces: Nonces;
-let providers: Providers;
+let engine: Engine;
 let alerts: Alerts;
 let alertRuns: AlertRuns;
 let builders: FakeBuilder[];
@@ -340,7 +340,7 @@ describe.skipIf(SKIP)("Send as Bundle (anvil, fake builders)", () => {
     step = await import("@/plugins/web3/steps/write-contract");
     logging = await import("@/lib/workflow/executor/logging");
     nonces = await import("@/lib/web3/nonce-manager");
-    providers = await import("@/lib/rpc/provider-factory");
+    engine = await import("@/lib/rpc/engine");
     alerts = await import("@/lib/notifications/failure-alerts/streak");
     alertRuns = await import("@/lib/notifications/failure-alerts/streak-runs");
     const { rawConsole } = await import("@/lib/log/core");
@@ -710,7 +710,10 @@ describe.skipIf(SKIP)("Send as Bundle (anvil, fake builders)", () => {
     expect(await minedNonce()).toBe(nonce + 1);
 
     // The wallet's next session finds it and settles the run.
-    const rpcManager = await providers.getRpcProvider({ chainId: CHAIN_ID });
+    const { manager: rpcManager } = await engine.rpc.evm(
+      engine.platformScope(engine.PlatformRpcPurpose.SEND_CHECK),
+      CHAIN_ID
+    );
     const manager = nonces.getNonceManager();
     const { session } = await manager.startSession(
       wallet.address,
@@ -833,7 +836,10 @@ describe.skipIf(SKIP)("Send as Bundle (anvil, fake builders)", () => {
   }, 30_000);
 
   it("checks for a bundle in flight again under the lock, before signing", async () => {
-    const rpcManager = await providers.getRpcProvider({ chainId: CHAIN_ID });
+    const { manager: rpcManager } = await engine.rpc.evm(
+      engine.platformScope(engine.PlatformRpcPurpose.SEND_CHECK),
+      CHAIN_ID
+    );
     const manager = nonces.getNonceManager();
     const holder = await manager.startSession(
       wallet.address,

@@ -22,7 +22,7 @@ import {
   logSystemWarn,
   logUserError,
 } from "@/lib/logging";
-import { getRpcProvider } from "@/lib/rpc/provider-factory";
+import { PlatformRpcPurpose, platformScope, rpc } from "@/lib/rpc/engine";
 import {
   type BundleSendOutcomeLabel,
   recordBundleSend,
@@ -397,7 +397,11 @@ async function linkOf(
   hash: string
 ): Promise<string | undefined> {
   try {
-    return await getChainAdapter(chainId).getTransactionUrl(hash);
+    // An explorer link needs no RPC, so KeeperHub's scope is enough.
+    return await getChainAdapter(
+      chainId,
+      platformScope(PlatformRpcPurpose.SEND_CHECK)
+    ).getTransactionUrl(hash);
   } catch {
     // The hash alone is enough to look up the transaction.
     return;
@@ -744,7 +748,7 @@ function failureOf(
       ? `The target blocks' times could not be predicted on this network (the RPC may be lagging), so nothing was sent. Run it again, or set Send as to Normal transaction (sendMode: "${SEND_MODE.TRANSACTION}").`
       : `${message}${simulation ? ` (simulated as of target block ${simulation.assumedBlockNumber}, timestamp ${simulation.assumedTimestamp})` : ""}`,
     ...(simulation && { simulation }),
-    // A redirecting RPC preference of the user's stays their fault behind this text.
+    // An organization endpoint that redirects stays its fault behind this text.
     ...declaredErrorClass(error),
     broadcastAttempted: false,
     ...(rejection.kind === "unknown" ? {} : { rejection }),
@@ -819,7 +823,7 @@ async function waitingCheck(write: BundleWrite): Promise<AheadCheck> {
         error: isTriggerBlockNotReached(error)
           ? TRIGGER_NOT_REACHED_ERROR
           : `The latest block could not be read to check Not before, so nothing was sent: ${getErrorMessage(error)}`,
-        // A redirecting RPC preference of the user's stays their fault.
+        // An organization endpoint that redirects stays its fault.
         errorClass:
           declaredErrorClass(error).errorClass ?? ExecutionErrorType.EXTERNAL,
         broadcastAttempted: false,
@@ -1407,11 +1411,7 @@ async function sendInSession(
       let signer: ethers.Signer;
       try {
         signer = await beforeDeadline(
-          initializeWalletSigner(
-            write.organizationId,
-            write.rpcUrl,
-            write.chainId
-          ),
+          initializeWalletSigner(write.organizationId, write.rpcManager),
           preRecordEnd
         );
       } catch (error) {
@@ -1503,7 +1503,7 @@ async function sendInSession(
   );
 }
 
-/** The platform's endpoints when the step reads through the user's own RPC, else none (its own are the platform's). */
+/** KeeperHub's endpoints when the step reads through the organization's own, else none (its own are KeeperHub's). */
 async function platformVerdictRpc(
   write: BundleWrite
 ): Promise<RpcProviderManager | undefined> {
@@ -1513,7 +1513,11 @@ async function platformVerdictRpc(
   ) {
     return;
   }
-  return await getRpcProvider({ chainId: write.chainId });
+  const client = await rpc.evm(
+    platformScope(PlatformRpcPurpose.SEND_CHECK),
+    write.chainId
+  );
+  return client.manager;
 }
 
 /** The lock's pre-record budget ran out before anything was signed: an RPC or signer issue, nothing sent. */

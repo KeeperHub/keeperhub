@@ -53,7 +53,7 @@ async function isAnvilReachable(): Promise<boolean> {
 const skipForCi = process.env.SKIP_INFRA_TESTS === "true";
 const shouldSkip = skipForCi || !(await isAnvilReachable());
 
-describe.skipIf(shouldSkip)("traceExecutedCallWithFailover (anvil E2E)", () => {
+describe.skipIf(shouldSkip)("traceExecutedCall (anvil E2E)", () => {
   let provider: ethers.JsonRpcProvider;
   let rpcManager: RpcProviderManager;
   let wallet: ethers.Wallet;
@@ -72,16 +72,13 @@ describe.skipIf(shouldSkip)("traceExecutedCallWithFailover (anvil E2E)", () => {
 
   beforeAll(async () => {
     vi.stubEnv("SAFE_FETCH_SHADOW", "true");
-    const { getRpcProviderFromUrls } = await import(
-      "@/lib/rpc/provider-factory"
-    );
+    const { createRpcProviderManager } = await import("@/lib/rpc/providers");
     trace = await import("@/lib/web3/trace-executed-call");
-    rpcManager = await getRpcProviderFromUrls(
-      ANVIL_URL,
-      undefined,
-      CHAIN_ID,
-      "anvil-trace-test"
-    );
+    rpcManager = createRpcProviderManager({
+      primaryRpcUrl: ANVIL_URL,
+      chainId: CHAIN_ID,
+      chainName: "anvil-trace-test",
+    });
     provider = new ethers.JsonRpcProvider(ANVIL_URL, CHAIN_ID, {
       staticNetwork: true,
       // The 250ms read cache returns a stale nonce for back-to-back transfers.
@@ -102,15 +99,11 @@ describe.skipIf(shouldSkip)("traceExecutedCallWithFailover (anvil E2E)", () => {
   }, async () => {
     const hash = await sendTransfer(TARGET);
 
-    const executed = await trace.traceExecutedCallWithFailover(
-      rpcManager,
-      hash,
-      {
-        target: TARGET,
-        abi: ABI,
-        functionName: "transfer",
-      }
-    );
+    const executed = await trace.traceExecutedCall(rpcManager, hash, {
+      target: TARGET,
+      abi: ABI,
+      functionName: "transfer",
+    });
 
     expect(executed).toMatchObject({
       contractAddress: TARGET,
@@ -130,15 +123,11 @@ describe.skipIf(shouldSkip)("traceExecutedCallWithFailover (anvil E2E)", () => {
   }, async () => {
     const hash = await sendTransfer(WRAPPER);
 
-    const executed = await trace.traceExecutedCallWithFailover(
-      rpcManager,
-      hash,
-      {
-        target: TARGET,
-        abi: ABI,
-        functionName: "transfer",
-      }
-    );
+    const executed = await trace.traceExecutedCall(rpcManager, hash, {
+      target: TARGET,
+      abi: ABI,
+      functionName: "transfer",
+    });
 
     expect(executed).toMatchObject({
       contractAddress: TARGET,

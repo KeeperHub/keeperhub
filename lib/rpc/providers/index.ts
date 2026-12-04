@@ -1,15 +1,19 @@
 import { ethers, isError } from "ethers";
-import {
-  ErrorCategory,
-  logSystemError,
-  logSystemWarn,
-  logUserError,
-} from "@/lib/logging";
 import { sleep } from "@/lib/sleep";
 import { isConnectionRefusal } from "../connection-refusal";
-import { RPC_ENDPOINT, type RpcEndpoint } from "../rpc-endpoint";
+import { OrgRpcError } from "../engine/org-rpc-error";
+import { collectorFromSink } from "../engine/telemetry/collector-adapter";
+import { createPlatformSink } from "../engine/telemetry/platform-sink";
+import {
+  RpcErrorType,
+  RpcOperationType,
+  RpcTelemetryEventType,
+  type RpcTelemetrySink,
+} from "../engine/telemetry/sink";
+import { RpcChainType, RpcOrigin, RpcRoutePosition } from "../engine/types";
 import { safeEthersGetUrlWithin } from "../safe-ethers-fetch";
 import { redactAllUrls, scrubRpcUrls } from "../scrub-rpc-urls";
+import { BoundedCache } from "./bounded-cache";
 import {
   isNonRetryableError,
   isTransportFailure,
@@ -22,6 +26,10 @@ import {
   RpcUserEndpointError,
 } from "./transport-error";
 
+export {
+  RpcErrorType,
+  RpcOperationType,
+} from "../engine/telemetry/sink";
 export {
   isNonRetryableError,
   isTransportFailure,
@@ -42,18 +50,6 @@ export {
  * Interface for metrics collection - allows dependency injection
  * so both server-side (console/structured) and frontend (no-op) can use this
  */
-export type RpcErrorType =
-  | "timeout"
-  | "rate_limit"
-  | "connection"
-  | "rpc_error";
-
-export type RpcOperationType =
-  | "read"
-  | "write"
-  | "preflight"
-  | "write-broadcast";
-
 export type RpcMetricsCollector = {
   recordPrimaryAttempt(chainName: string, operation?: RpcOperationType): void;
   recordPrimaryFailure(chainName: string, operation?: RpcOperationType): void;
@@ -64,18 +60,18 @@ export type RpcMetricsCollector = {
   recordBothFailed(chainName: string): void;
   recordSuccess(
     chainName: string,
-    provider: RpcEndpoint,
+    provider: RpcRoutePosition,
     operation?: RpcOperationType
   ): void;
   recordLatency(
     chainName: string,
-    provider: RpcEndpoint,
+    provider: RpcRoutePosition,
     durationMs: number,
     operation?: RpcOperationType
   ): void;
   recordErrorType(
     chainName: string,
-    provider: RpcEndpoint,
+    provider: RpcRoutePosition,
     errorType: RpcErrorType,
     operation?: RpcOperationType
   ): void;
@@ -120,14 +116,14 @@ export const noopMetricsCollector: RpcMetricsCollector = {
   },
   recordSuccess: (
     _chain: string,
-    _provider: RpcEndpoint,
+    _provider: RpcRoutePosition,
     _operation?: RpcOperationType
   ) => {
     /* noop */
   },
   recordLatency: (
     _chain: string,
-    _provider: RpcEndpoint,
+    _provider: RpcRoutePosition,
     _durationMs: number,
     _operation?: RpcOperationType
   ) => {
@@ -135,7 +131,7 @@ export const noopMetricsCollector: RpcMetricsCollector = {
   },
   recordErrorType: (
     _chain: string,
-    _provider: RpcEndpoint,
+    _provider: RpcRoutePosition,
     _errorType: RpcErrorType,
     _operation?: RpcOperationType
   ) => {
@@ -147,13 +143,13 @@ export const noopMetricsCollector: RpcMetricsCollector = {
  * Console-based metrics collector for debugging
  */
 export const consoleMetricsCollector: RpcMetricsCollector = {
-  recordPrimaryAttempt: (chain, operation = "read") =>
+  recordPrimaryAttempt: (chain, operation = RpcOperationType.READ) =>
     console.debug(`[RPC Metrics] Primary attempt: ${chain} [${operation}]`),
-  recordPrimaryFailure: (chain, operation = "read") =>
+  recordPrimaryFailure: (chain, operation = RpcOperationType.READ) =>
     console.debug(`[RPC Metrics] Primary failure: ${chain} [${operation}]`),
-  recordFallbackAttempt: (chain, operation = "read") =>
+  recordFallbackAttempt: (chain, operation = RpcOperationType.READ) =>
     console.debug(`[RPC Metrics] Fallback attempt: ${chain} [${operation}]`),
-  recordFallbackFailure: (chain, operation = "read") =>
+  recordFallbackFailure: (chain, operation = RpcOperationType.READ) =>
     console.debug(`[RPC Metrics] Fallback failure: ${chain} [${operation}]`),
   recordFailoverEvent: (chain) =>
     console.debug(`[RPC Metrics] Failover event: ${chain}`),
@@ -161,15 +157,25 @@ export const consoleMetricsCollector: RpcMetricsCollector = {
     console.debug(`[RPC Metrics] Recovery event: ${chain}`),
   recordBothFailed: (chain) =>
     console.debug(`[RPC Metrics] Both endpoints failed: ${chain}`),
-  recordSuccess: (chain, provider, operation = "read") =>
+  recordSuccess: (chain, provider, operation = RpcOperationType.READ) =>
     console.debug(
       `[RPC Metrics] Success on ${provider}: ${chain} [${operation}]`
     ),
-  recordLatency: (chain, provider, durationMs, operation = "read") =>
+  recordLatency: (
+    chain,
+    provider,
+    durationMs,
+    operation = RpcOperationType.READ
+  ) =>
     console.debug(
       `[RPC Metrics] Latency ${provider} ${chain}: ${durationMs}ms [${operation}]`
     ),
-  recordErrorType: (chain, provider, errorType, operation = "read") =>
+  recordErrorType: (
+    chain,
+    provider,
+    errorType,
+    operation = RpcOperationType.READ
+  ) =>
     console.debug(
       `[RPC Metrics] Error ${errorType} on ${provider}: ${chain} [${operation}]`
     ),
@@ -182,14 +188,14 @@ export const consoleMetricsCollector: RpcMetricsCollector = {
  */
 export function classifyRpcError(error: unknown): RpcErrorType {
   if (error instanceof Error && error.message.startsWith("Timeout after ")) {
-    return "timeout";
+    return RpcErrorType.TIMEOUT;
   }
   if (isError(error, "SERVER_ERROR")) {
     const serverErr = error as ethers.EthersError & {
       response?: { statusCode?: number };
     };
     if (serverErr.response?.statusCode === 429) {
-      return "rate_limit";
+      return RpcErrorType.RATE_LIMIT;
     }
   }
   if (
@@ -198,9 +204,9 @@ export function classifyRpcError(error: unknown): RpcErrorType {
       error.message.includes(pattern)
     )
   ) {
-    return "connection";
+    return RpcErrorType.CONNECTION;
   }
-  return "rpc_error";
+  return RpcErrorType.RPC_ERROR;
 }
 
 export type RpcProviderConfig = {
@@ -214,10 +220,13 @@ export type RpcProviderConfig = {
   // primary. Defaults to false, so a manager built from raw URLs keeps
   // attributing its failures to KeeperHub.
   primaryIsPrivateRelay?: boolean;
+  /**
+   * Who runs the endpoints. An exhausted round on a route that includes an
+   * organization endpoint raises OrgRpcError, which platform logging drops.
+   */
+  failureOwner?: RpcOrigin;
   // Extra public RPCs a signed write is also sent to (chains.broadcast_rpc_urls).
   broadcastRpcUrls?: readonly string[];
-  // True when every endpoint but the relay is the user's own RPC preference.
-  userRpc?: boolean;
 };
 
 export type RpcProviderMetrics = {
@@ -230,7 +239,7 @@ export type RpcProviderMetrics = {
 };
 
 type EndpointFailure = {
-  endpoint: RpcEndpoint;
+  endpoint: RpcRoutePosition;
   transport?: boolean;
   allAttemptsConnectionRefused?: boolean;
   allAttemptsRedirected?: boolean;
@@ -277,10 +286,26 @@ export function lastEndpointErrorOf(error: unknown): Error | undefined {
 export type RpcProviderManagerOptions = {
   config: RpcProviderConfig;
   metricsCollector?: RpcMetricsCollector;
+  /**
+   * Where this manager's counters and lifecycle logs go. Defaults to the
+   * KeeperHub sink over `metricsCollector`; the RPC engine passes a route
+   * sink so organization endpoints never reach platform telemetry.
+   */
+  telemetry?: RpcTelemetrySink;
   onFailoverStateChange?: FailoverStateChangeCallback;
+  /** The engine's route key, naming the endpoints this manager reads from. */
+  cacheKey?: string;
 };
 
+let unkeyedManagers = 0;
+
 export class RpcProviderManager {
+  /**
+   * Names the endpoints behind this manager without revealing them. Caches of
+   * on-chain answers key on it, so one route's answer is never reused for
+   * another route's caller.
+   */
+  readonly cacheKey: string;
   private primaryProvider: ethers.JsonRpcProvider | null = null;
   private fallbackProvider: ethers.JsonRpcProvider | null = null;
   private readonly config: Required<
@@ -289,7 +314,7 @@ export class RpcProviderManager {
     fallbackRpcUrl?: string;
   };
   private readonly metrics: RpcProviderMetrics;
-  private readonly metricsCollector: RpcMetricsCollector;
+  private readonly telemetry: RpcTelemetrySink;
   private isUsingFallback = false;
   private onFailoverStateChange?: FailoverStateChangeCallback;
 
@@ -301,9 +326,13 @@ export class RpcProviderManager {
     const {
       config,
       metricsCollector = noopMetricsCollector,
+      telemetry,
       onFailoverStateChange,
+      cacheKey,
     } = options;
     this.onFailoverStateChange = onFailoverStateChange;
+    unkeyedManagers += cacheKey ? 0 : 1;
+    this.cacheKey = cacheKey ?? `manager-${unkeyedManagers}`;
 
     this.config = {
       primaryRpcUrl: config.primaryRpcUrl,
@@ -313,11 +342,17 @@ export class RpcProviderManager {
       chainName: config.chainName ?? "unknown",
       chainId: config.chainId ?? 1,
       primaryIsPrivateRelay: config.primaryIsPrivateRelay ?? false,
+      failureOwner: config.failureOwner ?? RpcOrigin.PLATFORM,
       broadcastRpcUrls: config.broadcastRpcUrls ?? [],
-      userRpc: config.userRpc ?? false,
     };
 
-    this.metricsCollector = metricsCollector;
+    this.telemetry =
+      telemetry ??
+      createPlatformSink({
+        family: RpcChainType.EVM,
+        chainName: this.config.chainName,
+        collector: metricsCollector,
+      });
 
     this.metrics = {
       primaryAttempts: 0,
@@ -389,9 +424,9 @@ export class RpcProviderManager {
     return this.config.primaryIsPrivateRelay;
   }
 
-  /** True when the endpoints are the user's own RPC preference, not the platform's. */
+  /** True when the route reaches the organization's own endpoints, not only KeeperHub's. */
   usesUserRpc(): boolean {
-    return this.config.userRpc;
+    return this.config.failureOwner === RpcOrigin.ORG;
   }
 
   // Relay URL and chain pairs seen to match, and mismatches already alerted on.
@@ -429,15 +464,13 @@ export class RpcProviderManager {
       const error = new PrivateRelayUnavailableError(
         `This step is set to Send as: Private relay, but the private relay for ${this.config.chainName} is misconfigured (it serves chain ${served}, not ${this.config.chainId}). Set Send as to Normal transaction (sendMode: "transaction") only if a public send is acceptable.`
       );
-      // Our configuration is wrong: alert once per relay and chain; the step fails as USER.
+      // The relay setting is wrong: reported once per relay and chain; the step fails as USER.
       if (!RpcProviderManager.reportedRelayChains.has(key)) {
         RpcProviderManager.reportedRelayChains.add(key);
-        logSystemError(
-          ErrorCategory.CONFIGURATION,
-          "[RPC] Private relay serves another chain",
+        this.telemetry.event({
+          type: RpcTelemetryEventType.RELAY_WRONG_CHAIN,
           error,
-          { chain_id: String(this.config.chainId) }
-        );
+        });
       }
       throw error;
     }
@@ -453,7 +486,7 @@ export class RpcProviderManager {
 
   async executeWithFailover<T>(
     operation: (provider: ethers.JsonRpcProvider) => Promise<T>,
-    operationType: RpcOperationType = "read"
+    operationType: RpcOperationType = RpcOperationType.READ
   ): Promise<T> {
     this.metrics.totalRequests += 1;
 
@@ -464,55 +497,36 @@ export class RpcProviderManager {
         const fallbackResult = await this.tryProvider(
           fallbackProvider,
           operation,
-          RPC_ENDPOINT.FALLBACK,
+          RpcRoutePosition.FALLBACK,
           this.config.maxRetries,
           operationType
         );
 
         if (fallbackResult.success) {
-          this.metricsCollector.recordSuccess(
-            this.config.chainName,
-            RPC_ENDPOINT.FALLBACK,
-            operationType
-          );
+          this.telemetry.success(RpcRoutePosition.FALLBACK, operationType);
           return fallbackResult.result as T;
         }
 
         // Fallback failed - try primary in case it recovered. Not an outage
         // yet, so a Sentry warning with no error metric and no page.
-        logSystemWarn(
-          ErrorCategory.NETWORK_RPC,
-          `[RPC] Fallback RPC failed for ${this.config.chainName}, attempting primary recovery`,
-          fallbackResult.error,
-          {
-            event: "RPC_FALLBACK_FAILED",
-            chain: this.config.chainName,
-          }
-        );
+        this.telemetry.event({
+          type: RpcTelemetryEventType.FALLBACK_FAILED,
+          error: fallbackResult.error ?? "Unknown error",
+        });
 
         const primaryProvider = this.getPrimaryProvider();
         const primaryResult = await this.tryProvider(
           primaryProvider,
           operation,
-          RPC_ENDPOINT.PRIMARY,
+          RpcRoutePosition.PRIMARY,
           this.config.maxRetries,
           operationType
         );
 
         if (primaryResult.success) {
-          console.info(
-            JSON.stringify({
-              level: "info",
-              event: "RPC_FAILOVER_RECOVERY",
-              message: `Primary RPC recovered for ${this.config.chainName}, switching back from fallback`,
-              chain: this.config.chainName,
-              previousState: RPC_ENDPOINT.FALLBACK,
-              newState: RPC_ENDPOINT.PRIMARY,
-              timestamp: new Date().toISOString(),
-            })
-          );
+          this.telemetry.event({ type: RpcTelemetryEventType.RECOVERED });
           this.isUsingFallback = false;
-          this.metricsCollector.recordRecoveryEvent(this.config.chainName);
+          this.telemetry.recovery();
           this.onFailoverStateChange?.(
             this.config.chainName,
             false,
@@ -523,8 +537,8 @@ export class RpcProviderManager {
 
         // Both failed -- throw without redundant retry
         const failures = [
-          endpointFailure(RPC_ENDPOINT.FALLBACK, fallbackResult),
-          endpointFailure(RPC_ENDPOINT.PRIMARY, primaryResult),
+          endpointFailure(RpcRoutePosition.FALLBACK, fallbackResult),
+          endpointFailure(RpcRoutePosition.PRIMARY, primaryResult),
         ];
         // A platform fault (error level, system-error metric) unless the user's
         // own URL redirected. The Sentry event only reaches Sentry from the
@@ -548,29 +562,25 @@ export class RpcProviderManager {
     const primaryResult = await this.tryProvider(
       primaryProvider,
       operation,
-      RPC_ENDPOINT.PRIMARY,
+      RpcRoutePosition.PRIMARY,
       this.config.maxRetries,
       operationType
     );
 
     if (primaryResult.success) {
-      this.metricsCollector.recordSuccess(
-        this.config.chainName,
-        RPC_ENDPOINT.PRIMARY,
-        operationType
-      );
+      this.telemetry.success(RpcRoutePosition.PRIMARY, operationType);
       return primaryResult.result as T;
     }
 
     const fallbackProvider = this.getFallbackProvider();
     if (fallbackProvider) {
       this.metrics.lastFailoverTime = new Date();
-      this.metricsCollector.recordFailoverEvent(this.config.chainName);
+      this.telemetry.failover();
 
       const fallbackResult = await this.tryProvider(
         fallbackProvider,
         operation,
-        RPC_ENDPOINT.FALLBACK,
+        RpcRoutePosition.FALLBACK,
         this.config.maxRetries,
         operationType
       );
@@ -578,17 +588,10 @@ export class RpcProviderManager {
       if (fallbackResult.success) {
         // The call was served, so this is a recovery event rather than an
         // outage: Sentry warning, no error metric, no page.
-        logSystemWarn(
-          ErrorCategory.NETWORK_RPC,
-          `[RPC] Primary RPC failed for ${this.config.chainName}, switching to fallback`,
-          primaryResult.error,
-          {
-            event: "RPC_FAILOVER_ACTIVATED",
-            chain: this.config.chainName,
-            previous_state: RPC_ENDPOINT.PRIMARY,
-            new_state: RPC_ENDPOINT.FALLBACK,
-          }
-        );
+        this.telemetry.event({
+          type: RpcTelemetryEventType.FAILOVER_ACTIVATED,
+          error: primaryResult.error ?? "Unknown error",
+        });
         // A relay manager tries the relay first on every call: one refused
         // read must not send later transactions to the public fallback.
         if (!this.config.primaryIsPrivateRelay) {
@@ -599,8 +602,8 @@ export class RpcProviderManager {
       }
 
       const failures = [
-        endpointFailure(RPC_ENDPOINT.PRIMARY, primaryResult),
-        endpointFailure(RPC_ENDPOINT.FALLBACK, fallbackResult),
+        endpointFailure(RpcRoutePosition.PRIMARY, primaryResult),
+        endpointFailure(RpcRoutePosition.FALLBACK, fallbackResult),
       ];
       this.reportBothFailed(
         failures,
@@ -614,60 +617,49 @@ export class RpcProviderManager {
 
     throw this.failoverError(
       `RPC failed on primary endpoint: ${primaryResult.error}`,
-      [endpointFailure(RPC_ENDPOINT.PRIMARY, primaryResult)]
+      [endpointFailure(RpcRoutePosition.PRIMARY, primaryResult)]
     );
   }
 
-  /** True when every failure is a redirect from the user's own RPC preference. */
+  /** True when every failure is a redirect from the organization's own endpoint. */
   private onlyUserRedirects(failures: readonly EndpointFailure[]): boolean {
     return (
       failures.length > 0 &&
       failures.every(
         (failure) =>
           failure.allAttemptsRedirected === true &&
-          this.config.userRpc &&
+          this.usesUserRpc() &&
           !(
-            failure.endpoint === RPC_ENDPOINT.PRIMARY &&
+            failure.endpoint === RpcRoutePosition.PRIMARY &&
             this.config.primaryIsPrivateRelay
           )
       )
     );
   }
 
-  /** Both endpoints failed: a platform fault, unless the user's own URL redirected. */
+  /**
+   * Both endpoints failed: a platform fault on KeeperHub endpoints, unless
+   * the organization's own URL redirected (its configuration, reported to
+   * no one but the step) or both only lagged. The sink keeps organization
+   * endpoints out of platform logs.
+   */
   private reportBothFailed(
     failures: readonly EndpointFailure[],
     detail: string
   ): void {
     if (this.onlyUserRedirects(failures)) {
-      logUserError(
-        ErrorCategory.CONFIGURATION,
-        `[RPC] User RPC preference redirected for ${this.config.chainName}`,
-        detail,
-        { event: "RPC_USER_ENDPOINT_REDIRECT", chain: this.config.chainName }
-      );
       return;
     }
     // Both answered but stayed behind the block a run waits for: lag, not an outage.
     if (laggedOnly(failures)) {
-      logSystemWarn(
-        ErrorCategory.NETWORK_RPC,
-        `[RPC] Both primary and fallback RPC are behind for ${this.config.chainName}`,
+      this.telemetry.event({
+        type: RpcTelemetryEventType.BOTH_LAGGING,
         detail,
-        { event: "RPC_BOTH_ENDPOINTS_LAGGING", chain: this.config.chainName }
-      );
+      });
       return;
     }
-    this.metricsCollector.recordBothFailed(this.config.chainName);
-    logSystemError(
-      ErrorCategory.NETWORK_RPC,
-      `[RPC] Both primary and fallback RPC failed for ${this.config.chainName}`,
-      detail,
-      {
-        event: "RPC_BOTH_ENDPOINTS_FAILED",
-        chain: this.config.chainName,
-      }
-    );
+    this.telemetry.bothFailed();
+    this.telemetry.event({ type: RpcTelemetryEventType.BOTH_FAILED, detail });
   }
 
   /**
@@ -676,8 +668,8 @@ export class RpcProviderManager {
    * Becomes a relay error only when the round never touched an endpoint we
    * operate AND every attempt failed on transport. In practice that is the
    * strict private-mempool case, where the swap left the relay as the only
-   * endpoint. A round where only the user's own RPC preference redirected is
-   * a user error. Anything else stays a plain Error so the message classifier
+   * endpoint. A round where only the organization's own endpoint redirected
+   * is a user error. Anything else stays a plain Error so the message classifier
    * keeps deciding, which for RPC means a platform fault.
    */
   private failoverError(
@@ -685,10 +677,10 @@ export class RpcProviderManager {
     failures: readonly EndpointFailure[]
   ): Error {
     if (this.onlyUserRedirects(failures)) {
-      // The user's own URL: their configuration, not a platform fault. It took the bytes.
+      // The organization's own URL: its configuration, not a platform fault. It took the bytes.
       return Object.assign(
         new RpcUserEndpointError(
-          `Your RPC preference for ${this.config.chainName} answered with a redirect, which is not followed; set it to the final https:// address`
+          `Your RPC endpoint for ${this.config.chainName} answered with a redirect, which is not followed; set it to the final https:// address`
         ),
         { allAttemptsConnectionRefused: false }
       );
@@ -702,12 +694,17 @@ export class RpcProviderManager {
     const allOnTheRelay = failures.every(
       (failure) =>
         failure.transport &&
-        failure.endpoint === RPC_ENDPOINT.PRIMARY &&
+        failure.endpoint === RpcRoutePosition.PRIMARY &&
         this.config.primaryIsPrivateRelay
     );
-    const result = allOnTheRelay
-      ? new RpcRelayTransportError(redacted)
-      : new Error(redacted);
+    let result: Error;
+    if (this.config.failureOwner === RpcOrigin.ORG) {
+      result = new OrgRpcError(redacted);
+    } else if (allOnTheRelay) {
+      result = new RpcRelayTransportError(redacted);
+    } else {
+      result = new Error(redacted);
+    }
     // A write-broadcast classifier must know whether *every retry attempt*
     // was refused. The rendered message only contains each endpoint's final
     // error, so text alone can turn "timeout, then refused" into "never sent".
@@ -721,41 +718,27 @@ export class RpcProviderManager {
   }
 
   private recordAttempt(
-    providerType: RpcEndpoint,
-    operationType: RpcOperationType = "read"
+    providerType: RpcRoutePosition,
+    operationType: RpcOperationType = RpcOperationType.READ
   ): void {
-    if (providerType === RPC_ENDPOINT.PRIMARY) {
+    if (providerType === RpcRoutePosition.PRIMARY) {
       this.metrics.primaryAttempts += 1;
-      this.metricsCollector.recordPrimaryAttempt(
-        this.config.chainName,
-        operationType
-      );
     } else {
       this.metrics.fallbackAttempts += 1;
-      this.metricsCollector.recordFallbackAttempt(
-        this.config.chainName,
-        operationType
-      );
     }
+    this.telemetry.attempt(providerType, operationType);
   }
 
   private recordFailure(
-    providerType: RpcEndpoint,
-    operationType: RpcOperationType = "read"
+    providerType: RpcRoutePosition,
+    operationType: RpcOperationType = RpcOperationType.READ
   ): void {
-    if (providerType === RPC_ENDPOINT.PRIMARY) {
+    if (providerType === RpcRoutePosition.PRIMARY) {
       this.metrics.primaryFailures += 1;
-      this.metricsCollector.recordPrimaryFailure(
-        this.config.chainName,
-        operationType
-      );
     } else {
       this.metrics.fallbackFailures += 1;
-      this.metricsCollector.recordFallbackFailure(
-        this.config.chainName,
-        operationType
-      );
     }
+    this.telemetry.failure(providerType, operationType);
   }
 
   /**
@@ -816,9 +799,9 @@ export class RpcProviderManager {
   private async tryProvider<T>(
     provider: ethers.JsonRpcProvider,
     operation: (p: ethers.JsonRpcProvider) => Promise<T>,
-    providerType: RpcEndpoint,
+    providerType: RpcRoutePosition,
     maxRetries: number,
-    operationType: RpcOperationType = "read"
+    operationType: RpcOperationType = RpcOperationType.READ
   ): Promise<{
     success: boolean;
     result?: T;
@@ -846,22 +829,12 @@ export class RpcProviderManager {
         );
 
         const durationMs = performance.now() - startTime;
-        this.metricsCollector.recordLatency(
-          this.config.chainName,
-          providerType,
-          durationMs,
-          operationType
-        );
+        this.telemetry.latency(providerType, durationMs, operationType);
 
         return { success: true, result };
       } catch (error: unknown) {
         const durationMs = performance.now() - startTime;
-        this.metricsCollector.recordLatency(
-          this.config.chainName,
-          providerType,
-          durationMs,
-          operationType
-        );
+        this.telemetry.latency(providerType, durationMs, operationType);
 
         lastError = error instanceof Error ? error : new Error(String(error));
         attemptCount += 1;
@@ -870,8 +843,7 @@ export class RpcProviderManager {
         allAttemptsRedirected =
           allAttemptsRedirected && error instanceof RpcRedirectError;
         this.recordFailure(providerType, operationType);
-        this.metricsCollector.recordErrorType(
-          this.config.chainName,
+        this.telemetry.errorType(
           providerType,
           this.classifyError(error),
           operationType
@@ -916,6 +888,31 @@ export class RpcProviderManager {
     ]);
   }
 
+  /**
+   * One attempt on the endpoint serving calls now: no retry, no failover, and
+   * the failover state is left as it is. For optional reads, where a failure
+   * says nothing about the endpoint's health, such as a method it lacks.
+   */
+  async executeOnActive<T>(
+    operation: (provider: ethers.JsonRpcProvider) => Promise<T>,
+    operationType: RpcOperationType = RpcOperationType.READ
+  ): Promise<T> {
+    this.metrics.totalRequests += 1;
+    const position = this.getCurrentProviderType();
+    const result = await this.tryProvider(
+      this.getProvider(),
+      operation,
+      position,
+      1,
+      operationType
+    );
+    if (!result.success) {
+      throw new Error(result.error ?? "RPC call failed");
+    }
+    this.telemetry.success(position, operationType);
+    return result.result as T;
+  }
+
   getMetrics(): Readonly<RpcProviderMetrics> {
     return { ...this.metrics };
   }
@@ -924,8 +921,10 @@ export class RpcProviderManager {
     return this.isUsingFallback;
   }
 
-  getCurrentProviderType(): RpcEndpoint {
-    return this.isUsingFallback ? RPC_ENDPOINT.FALLBACK : RPC_ENDPOINT.PRIMARY;
+  getCurrentProviderType(): RpcRoutePosition {
+    return this.isUsingFallback
+      ? RpcRoutePosition.FALLBACK
+      : RpcRoutePosition.PRIMARY;
   }
 
   /**
@@ -965,13 +964,28 @@ export class RpcProviderManager {
     return this.config.chainName;
   }
 
+  /**
+   * A collector view over this manager's telemetry sink, for code that
+   * records around the manager by hand; it obeys the same routing.
+   */
   getMetricsCollector(): RpcMetricsCollector {
-    return this.metricsCollector;
+    return collectorFromSink(this.telemetry);
+  }
+
+  /** Report that this manager was created and cached. */
+  reportCreated(): void {
+    this.telemetry.event({
+      type: RpcTelemetryEventType.CREATED,
+      hasFallback: Boolean(this.config.fallbackRpcUrl),
+    });
   }
 }
 
-// Cache managers by RPC URL combination to persist failover state across requests
-const managerCache = new Map<string, RpcProviderManager>();
+// Managers are cached per route to keep failover state across requests. The
+// engine adds one per organization route, so the cache is bounded; a dropped
+// manager holds no timers and is freed once no call still uses it.
+const MANAGER_CACHE_LIMIT = 1000;
+const managerCache = new BoundedCache<RpcProviderManager>(MANAGER_CACHE_LIMIT);
 
 export type CreateRpcProviderManagerOptions = {
   primaryRpcUrl: string;
@@ -981,16 +995,25 @@ export type CreateRpcProviderManagerOptions = {
   chainName?: string;
   chainId?: number;
   primaryIsPrivateRelay?: boolean;
+  failureOwner?: RpcOrigin;
   broadcastRpcUrls?: readonly string[];
-  userRpc?: boolean;
   metricsCollector?: RpcMetricsCollector;
+  telemetry?: RpcTelemetrySink;
   onFailoverStateChange?: FailoverStateChangeCallback;
+  /**
+   * Overrides the URL-based cache key. The RPC engine passes its route key so
+   * two routes over the same URLs but with different attribution never
+   * share a manager (and its telemetry sink).
+   */
+  cacheKey?: string;
 };
 
 export function createRpcProviderManager(
   options: CreateRpcProviderManagerOptions
 ): RpcProviderManager {
-  const cacheKey = `${options.primaryRpcUrl}|${options.fallbackRpcUrl || ""}|${options.chainId ?? ""}|${options.primaryIsPrivateRelay ? "relay" : ""}|${(options.broadcastRpcUrls ?? []).join(",")}|${options.userRpc ? "user" : ""}`;
+  const cacheKey =
+    options.cacheKey ??
+    `${options.primaryRpcUrl}|${options.fallbackRpcUrl || ""}|${options.chainId ?? ""}|${options.primaryIsPrivateRelay ? "relay" : ""}|${(options.broadcastRpcUrls ?? []).join(",")}`;
 
   let manager = managerCache.get(cacheKey);
   if (!manager) {
@@ -1003,23 +1026,16 @@ export function createRpcProviderManager(
         chainName: options.chainName,
         chainId: options.chainId,
         primaryIsPrivateRelay: options.primaryIsPrivateRelay,
+        failureOwner: options.failureOwner,
         broadcastRpcUrls: options.broadcastRpcUrls,
-        userRpc: options.userRpc,
       },
       metricsCollector: options.metricsCollector,
+      telemetry: options.telemetry,
       onFailoverStateChange: options.onFailoverStateChange,
+      cacheKey: options.cacheKey,
     });
     managerCache.set(cacheKey, manager);
-    console.info(
-      JSON.stringify({
-        level: "info",
-        event: "RPC_PROVIDER_CREATED",
-        message: `Created RPC provider manager for ${options.chainName || "unknown"}`,
-        chain: options.chainName || "unknown",
-        hasFallback: !!options.fallbackRpcUrl,
-        timestamp: new Date().toISOString(),
-      })
-    );
+    manager.reportCreated();
   } else if (options.onFailoverStateChange) {
     // Update callback on existing manager if provided
     manager.setFailoverStateChangeCallback(options.onFailoverStateChange);

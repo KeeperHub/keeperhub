@@ -185,18 +185,26 @@ const sweepChain = vi.hoisted(() => {
     fallbackNode: unknown;
   };
 });
-vi.mock("@/lib/rpc/provider-factory", () => ({
-  getRpcProvider: async () => {
-    sweepChain.platformBuilds += 1;
-    if (sweepChain.platformFails) {
-      throw new Error("Chain not found or not enabled");
-    }
-    if (sweepChain.platformHangs) {
-      return await new Promise<never>(() => undefined);
-    }
-    return sweepManager();
-  },
-}));
+// KeeperHub's endpoints for the sweep and the nonce verdicts (the SEND_CHECK scope).
+vi.mock("@/lib/rpc/engine", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/rpc/engine")>();
+  return {
+    ...actual,
+    rpc: {
+      ...actual.rpc,
+      evm: async () => {
+        sweepChain.platformBuilds += 1;
+        if (sweepChain.platformFails) {
+          throw new Error("Chain not found or not enabled");
+        }
+        if (sweepChain.platformHangs) {
+          return await new Promise<never>(() => undefined);
+        }
+        return { manager: sweepManager() };
+      },
+    },
+  };
+});
 // The platform's failover manager over sweepChain.
 const sweepManager = () => ({
   executeWithFailover: async (

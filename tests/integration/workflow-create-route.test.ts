@@ -3,6 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // The route records a workflow snapshot, pulling in history -> version-diff ->
 // step-registry, which `import "server-only"`. Stub the guard for vitest.
 vi.mock("server-only", () => ({}));
+// The RPC coverage refusal has its own tests; these cover the other save rules.
+vi.mock("@/lib/rpc/engine/org/http", () => ({
+  workflowCoverageResponse: () => Promise.resolve(null),
+}));
 
 const {
   mockGetDualAuthContext,
