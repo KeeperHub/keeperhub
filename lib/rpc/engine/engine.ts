@@ -376,6 +376,7 @@ export function createRpcEngine(deps: RpcEngineDeps): RpcEngine {
         primaryIsPrivateRelay:
           resolved.primary.role === RpcEndpointRole.PRIVATE,
         failureOwner: failureOwnerOf(resolved),
+        broadcastRpcUrls: resolved.broadcast.map((url) => url.reveal()),
         telemetry: managerSink,
         onFailoverStateChange,
         maxRetries: request.tuning?.maxRetries,

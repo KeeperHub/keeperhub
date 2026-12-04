@@ -410,6 +410,10 @@ describe("toRpcChainOptions", () => {
       explorerApiType: null,
       isTestnet: false,
       usePrivateMempoolRpc: false,
+      bundleBuilders: [],
+      tipLimitGwei: null,
+      bundleBuilderOf: {},
+      bundleBuilderShares: null,
     };
     const options = toRpcChainOptions([
       {

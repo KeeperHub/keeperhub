@@ -1,3 +1,4 @@
+import { relayUseOf } from "@/lib/web3/send-mode";
 import { WorkflowTriggerEnum } from "@/lib/workflow/store";
 import { resolveRoute } from "../resolve-route";
 import {
@@ -22,7 +23,6 @@ const NODE_TYPE_ACTION = "action";
 /** Where triggers, and actions without their own picker key, keep the network. */
 export const DEFAULT_NETWORK_CONFIG_KEY = "network";
 const TRIGGER_TYPE_CONFIG_KEY = "triggerType";
-const PRIVATE_MEMPOOL_CONFIG_KEY = "usePrivateMempool";
 const ACTION_TYPE_CONFIG_KEY = "actionType";
 
 /** Whether an action type calls its chain over RPC; unknown types count. */
@@ -105,10 +105,10 @@ function nodeRpcUse(
       return null;
     }
     return {
+      // Read the way the send reads it: only a required relay needs one;
+      // the old flag alone sends publicly where there is none.
       purpose:
-        config[PRIVATE_MEMPOOL_CONFIG_KEY] === true
-          ? RpcPurpose.WRITE
-          : RpcPurpose.READ,
+        relayUseOf(config) === "required" ? RpcPurpose.WRITE : RpcPurpose.READ,
       networkKey,
     };
   }

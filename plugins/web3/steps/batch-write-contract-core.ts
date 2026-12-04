@@ -12,11 +12,15 @@
  * confirmed payable (not view) in lib/contracts/abis/multicall3.json.
  */
 import "server-only";
+import { broadcastAttemptedOf } from "@/lib/web3/pre-send";
 import {
   type BroadcastInfo,
-  isPreBroadcastNetworkError,
+  type SendReport,
+  type SendRoute,
+  sendReportFields,
 } from "@/lib/web3/submit-signed";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { userOrSystemErrorClass } from "@/lib/errors/classify";
 
 import { eq } from "drizzle-orm";
 import { ethers } from "ethers";
@@ -46,8 +50,11 @@ import {
   getOrganizationWalletAddress,
   initializeWalletSigner,
 } from "@/lib/web3/wallet-helpers";
+import { web3ConnectionFailure } from "@/lib/safe/sender-not-chosen";
 import { resolveSignerForNode, SIGNER_MODE } from "@/lib/safe/signer-resolver";
+import { signerWeb3Connection } from "@/lib/workflow/web3-connection";
 import { type RpcProviderManager, rpcRelayErrorClass } from "@/lib/rpc/providers";
+import { resolveWriteRpc } from "@/lib/rpc/send-provider";
 import { getChainAdapter } from "@/lib/web3/chain-adapter";
 import {
   preflightGasBalance,
@@ -73,7 +80,6 @@ import type { TriggerBlock } from "@/lib/web3/next-block-limits";
 import {
   type NextBlockSimulation,
   type NextBlockSimulationOptions,
-  failedNextBlockCheck,
   getNextBlockSimulation,
   isNextBlockSimulationUnsupported,
   nextBlockFailure,
@@ -86,6 +92,7 @@ import { resolveOrganizationContext } from "@/lib/web3/resolve-org-context";
 import type { TransactionContext } from "@/lib/web3/transaction-manager";
 import { withNonceSession } from "@/lib/web3/transaction-manager";
 import { generateId } from "@/lib/utils/id";
+import { SEND_MODE, unsupportedSendMode } from "@/lib/web3/send-mode";
 import {
   type AbiOutputParam,
   structureAbiOutputs,
@@ -118,7 +125,13 @@ export type BatchWriteContractCoreInput = {
   // Optional maxFeePerGas ceiling (in gwei). The send is refused when it is
   // below the current base fee.
   maxFeeGwei?: string;
-  usePrivateMempool?: boolean;
+  // sendMode "private-relay" is refused before sending (relayRefusal). The old
+  // flag alone (any stored value) still uses the relay where the chain has one.
+  sendMode?: string;
+  usePrivateMempool?: unknown;
+  // Only with that old flag on a relay chain: false gives the relay manager a
+  // public fallback, which the eth_call check reaches at Latest (an HTTP refusal
+  // such as Protect's 403 is retried there), never at Next block.
   strict?: boolean;
   web3Connection?: string;
   // See WriteContractCoreInput: "next-block" simulates as of the next block.
@@ -156,6 +169,8 @@ export type BatchWriteContractResult =
     simulation?: NextBlockSimulation;
     // The block the per-call results were checked against.
     resultsSimulation?: NextBlockSimulation;
+    route?: SendRoute;
+    included?: boolean;
     // How the transaction went out; builder labels only, never URLs.
     broadcast?: BroadcastInfo;
   }
@@ -165,6 +180,8 @@ export type BatchWriteContractResult =
     rejection?: RevertKind;
     errorClass?: ExecutionErrorType;
     simulation?: NextBlockSimulation;
+    route?: SendRoute;
+    included?: boolean;
     transactionHash?: string;
     chainId?: number;
     // Present when the pre-broadcast simulation ran and decoded per-call
@@ -204,6 +221,7 @@ export function applyBatchFailOnError(
     success: true,
     error: redactAllUrls(result.error),
     rejection: result.rejection,
+    ...sendReportFields(result),
     // Carried forward when present (e.g. an all-calls-failed simulation
     // abort): unlike transactionHash, these are pre-broadcast diagnostics
     // with no KEEP-966 reconciliation risk, so there is no reason to drop
@@ -578,8 +596,6 @@ async function batchWriteContractCoreImpl(
     gasLimitMultiplier,
     priorityFeeGwei,
     maxFeeGwei,
-    usePrivateMempool,
-    strict,
     web3Connection,
     simulateAt,
     simulateTimestampOffsetSec,
@@ -633,16 +649,8 @@ async function batchWriteContractCoreImpl(
   const rpcScope = rpcScopeFromStep(input, organizationId);
 
   let chainId: number;
-  let rpcClient: EvmRpcClient;
   try {
     chainId = getChainIdFromNetwork(network);
-    rpcClient = await rpc.evm(rpcScope, chainId, {
-      purpose: RpcPurpose.WRITE,
-      privateMempool: usePrivateMempool
-        ? { strict: strict ?? true }
-        : undefined,
-    });
-    await rpcClient.manager.resolveActiveRpcUrl();
   } catch (error) {
     return {
       success: false,
@@ -653,7 +661,24 @@ async function batchWriteContractCoreImpl(
           : ExecutionErrorType.SYSTEM,
     };
   }
-  const rpcManager = rpcClient.manager;
+  // sendMode "private-relay" is refused before sending. The old flag alone runs as
+  // before Send as: the relay where the chain has one (its eth_call check can then
+  // fail, as the editor warns), else public.
+  const resolved = await resolveWriteRpc(input, {
+    chainId,
+    scope: rpcScope,
+    relayRefusal: unsupportedSendMode(
+      "web3/batch-write-contract",
+      SEND_MODE.PRIVATE_RELAY
+    ),
+    log: { tag: "[Batch Write Contract]", action: "batch-write-contract" },
+    fallbackClass: ExecutionErrorType.SYSTEM,
+  });
+  if (!resolved.ok) {
+    return { success: false, ...resolved.failure };
+  }
+  const { rpcManager, rpcClient, rpcUrl, relayRequested } =
+    resolved.rpc;
 
   if (maxFeeOverride !== undefined) {
     const capError = await maxFeeBelowBaseFeeError(rpcManager, maxFeeOverride);
@@ -681,19 +706,24 @@ async function batchWriteContractCoreImpl(
 
   let signerMode: Awaited<ReturnType<typeof resolveSignerForNode>>;
   try {
-    signerMode = await resolveSignerForNode({ organizationId, chainId, web3Connection });
+    // A no-sender mark is inert on Batch: resolved as unset.
+    signerMode = await resolveSignerForNode({
+      organizationId,
+      chainId,
+      web3Connection: signerWeb3Connection(
+        "web3/batch-write-contract",
+        web3Connection
+      ),
+    });
   } catch (error) {
-    return {
-      success: false,
-      error: `Failed to resolve Web3 Connection: ${getErrorMessage(error)}`,
-      errorClass: ExecutionErrorType.SYSTEM,
-    };
+    // A class keeps failOnError=false from softening it; USER or SYSTEM by message.
+    return web3ConnectionFailure(error, userOrSystemErrorClass);
   }
   if (signerMode.kind !== SIGNER_MODE.EOA) {
     return {
       success: false,
       error:
-        "Batch Write Contract only supports the default EOA Web3 Connection. Safe/Role routing would change msg.sender for every batched call, which is not supported here. Use individual Write Contract nodes for Safe execution instead.",
+        "Batch Write Contract sends every call from your EOA, but this step resolves to a Safe. Pick EOA in its Web3 Connection, or use Write Contract steps to send from the Safe.",
       errorClass: ExecutionErrorType.USER,
     };
   }
@@ -796,7 +826,7 @@ async function batchWriteContractCoreImpl(
 
   // Looked up before the wallet lock; private mempool sends stay on the relay.
   const builderRpcUrls =
-    simulation !== undefined && !usePrivateMempool
+    simulation !== undefined && !relayRequested
       ? await builderRpcUrlsFor(rpcClient.route)
       : undefined;
 
@@ -812,6 +842,7 @@ async function batchWriteContractCoreImpl(
     }
 
     let receivedTransactionHash: string | undefined;
+    const sendReport: SendReport = {};
     try {
       const receipt = await adapter.executeContractCall(
         signer,
@@ -835,6 +866,7 @@ async function batchWriteContractCoreImpl(
             simulation && checkedAt
               ? { ...simulation, basedOn: checkedAt }
               : simulation,
+          sendReport,
           builderRpcUrls,
         }
       );
@@ -857,6 +889,7 @@ async function batchWriteContractCoreImpl(
         totalCalls: results.length,
         ...(receipt.simulation ? { simulation: receipt.simulation } : {}),
         ...(checkedAt ? { resultsSimulation: checkedAt } : {}),
+        ...sendReportFields(sendReport),
         ...(receipt.broadcast ? { broadcast: receipt.broadcast } : {}),
       };
     } catch (error) {
@@ -880,14 +913,9 @@ async function batchWriteContractCoreImpl(
         ),
         ...(errorClass ? { errorClass } : {}),
         ...(broadcastHash ? { transactionHash: broadcastHash, chainId } : {}),
-        broadcastAttempted: broadcastHash
-          ? true
-          : rejection.kind !== "unknown" ||
-              isPreBroadcastNetworkError(error) ||
-              failedNextBlockCheck(error)
-            ? false
-            : true,
+        broadcastAttempted: broadcastAttemptedOf(error, broadcastHash, rejection),
         ...(rejection.kind !== "unknown" ? { rejection } : {}),
+        ...sendReportFields(sendReport),
       };
       // aggregate3 is atomic, so a confirmed on-chain revert (receipt status
       // 0) is the one case where every call's outcome is actually known:

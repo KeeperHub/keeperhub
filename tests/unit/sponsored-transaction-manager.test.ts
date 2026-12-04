@@ -155,6 +155,7 @@ function evmClient(
     organizationId: origin === RpcOrigin.ORG ? "org_1" : null,
     ownRpcOnly: false,
     notices: [],
+    broadcast: [],
   };
   return {
     route,

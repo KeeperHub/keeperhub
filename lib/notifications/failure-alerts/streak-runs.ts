@@ -4,6 +4,7 @@ import { and, desc, eq, gte, isNotNull, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { countedRunSql } from "@/lib/db/counted-runs";
 import { workflowExecutions } from "@/lib/db/schema";
+import { WALLET_BUSY_PATTERN } from "@/lib/errors/classify";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { STATE_REFUSAL_PATTERN } from "@/lib/workflow/not-executable";
 import {
@@ -45,9 +46,13 @@ const SPANS_ACCEPTED_SQL = acceptedRunBetween(
   false
 );
 
+/** output.refusals as an int when it is a plain JSON integer of at most 9 digits, else NULL: a run's output can hold anything. */
+const STORED_REFUSALS_SQL = sql`CASE WHEN jsonb_typeof(${workflowExecutions.output}->'refusals') = 'number'
+  THEN substring(${workflowExecutions.output}->>'refusals' from '^[0-9]{1,9}$')::int END`;
+
 /** Refusals a row stands for: one if an accepted run split it (only the later one counts); old rows hold one. */
 const REFUSALS_SQL = sql<number>`CASE WHEN ${SPANS_ACCEPTED_SQL} THEN 1
-  ELSE greatest(coalesce((${workflowExecutions.output}->>'refusals')::int, 1), 1) END`;
+  ELSE greatest(coalesce(${STORED_REFUSALS_SQL}, 1), 1) END`;
 
 /** Finished automated attempts, platform errors and expired signals left out. */
 export function attemptConditions(workflowId: string, since: Date | null) {
@@ -56,6 +61,8 @@ export function attemptConditions(workflowId: string, since: Date | null) {
     isNotNull(workflowExecutions.completedAt),
     isNull(workflowExecutions.deletedAt),
     AUTOMATED_RUN_SQL,
+    // A not landed run is accepted (as acceptedRunSql), so it ends a refusal streak;
+    // the failure streak steps over it (loadStreakRuns).
     sql`${workflowExecutions.status} NOT IN ('phantom', 'system_error')`,
     sql`(${workflowExecutions.status} <> 'error'
       OR ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.SYSTEM})`,
@@ -170,13 +177,20 @@ export async function loadNewestRefusal(
   return row ?? null;
 }
 
+// classify.ts's Wallet is busy rule, for Postgres (~* matches without case, as the i flag does).
+const WALLET_BUSY_SQL = WALLET_BUSY_PATTERN.source;
+
 /** The key of idx_workflow_executions_workflow_started_counted (0169); written the same so the planner matches it. */
 const COUNTED_STARTED_AT_SQL = sql`(CASE WHEN ${workflowExecutions.status} <> 'skipped' THEN ${workflowExecutions.startedAt} END)`;
 
-/** Newest finished runs, without platform errors or refusals (summarizeStreak steps over them too). */
+/**
+ * Newest finished runs, without platform errors or refusals (summarizeStreak
+ * steps over them too). Not landed runs only for the not-landing streak.
+ */
 export async function loadStreakRuns(
   workflowId: string,
-  limit: number
+  limit: number,
+  options: { notLanded?: boolean } = {}
 ): Promise<StreakRun[]> {
   return await db
     .select({
@@ -190,6 +204,7 @@ export async function loadStreakRuns(
       errorType: workflowExecutions.errorType,
       errorCategory: workflowExecutions.errorCategory,
       billable: workflowExecutions.billable,
+      skipSwitchOff: workflowExecutions.skipSwitchOff,
     })
     .from(workflowExecutions)
     .where(
@@ -200,6 +215,15 @@ export async function loadStreakRuns(
         sql`(${workflowExecutions.status} <> 'error'
           OR ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.SYSTEM})`,
         sql`NOT ${REFUSED_RUN_SQL}`,
+        // Stepped over by summarizeStreak; filtered here so it takes no window slot.
+        // A literal, in the predicate of idx_..._started_landed (0176): no heap filter.
+        options.notLanded
+          ? undefined
+          : sql`${workflowExecutions.status} <> 'not_landed'`,
+        // A busy run the skip_if_running switch let through takes no window slot (streak.ts steps over it too).
+        // Trimmed as the classifier trims; a NULL error is no busy refusal and stays (streak.ts agrees).
+        sql`NOT (${workflowExecutions.skipSwitchOff} IS TRUE AND ${workflowExecutions.status} = 'error'
+          AND btrim(coalesce(${workflowExecutions.error}, '')) ~* ${WALLET_BUSY_SQL})`,
         // The index predicate, verbatim (literals), so the planner can use it.
         countedRunSql(workflowExecutions)
       )

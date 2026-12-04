@@ -40,6 +40,7 @@ type FamilyLogSpec = {
     failoverActivated: string;
     recovered: string;
     bothFailed: string;
+    bothLagging: string;
     created: string;
   };
 };
@@ -63,6 +64,7 @@ const FAMILY_LOGS: Record<RpcChainType, FamilyLogSpec> = {
       failoverActivated: "RPC_FAILOVER_ACTIVATED",
       recovered: "RPC_FAILOVER_RECOVERY",
       bothFailed: "RPC_BOTH_ENDPOINTS_FAILED",
+      bothLagging: "RPC_BOTH_ENDPOINTS_LAGGING",
       created: "RPC_PROVIDER_CREATED",
     },
   },
@@ -76,6 +78,7 @@ const FAMILY_LOGS: Record<RpcChainType, FamilyLogSpec> = {
       failoverActivated: "SOLANA_RPC_FAILOVER_ACTIVATED",
       recovered: "SOLANA_RPC_FAILOVER_RECOVERY",
       bothFailed: "SOLANA_RPC_BOTH_ENDPOINTS_FAILED",
+      bothLagging: "SOLANA_RPC_BOTH_ENDPOINTS_LAGGING",
       created: "SOLANA_RPC_PROVIDER_CREATED",
     },
   },
@@ -135,6 +138,24 @@ function emitEvent(
         `${spec.prefix} Both primary and fallback RPC failed for ${chain}`,
         event.detail,
         { event: spec.events.bothFailed, chain }
+      );
+      return;
+    case RpcTelemetryEventType.BOTH_LAGGING:
+      // Both answered but stayed behind: lag, not an outage.
+      logSystemWarn(
+        ErrorCategory.NETWORK_RPC,
+        `${spec.prefix} Both primary and fallback RPC are behind for ${chain}`,
+        event.detail,
+        { event: spec.events.bothLagging, chain }
+      );
+      return;
+    case RpcTelemetryEventType.RELAY_WRONG_CHAIN:
+      // KeeperHub's relay setting is wrong; the step itself fails as a user error.
+      logSystemError(
+        ErrorCategory.CONFIGURATION,
+        `${spec.prefix} Private relay serves another chain`,
+        event.error,
+        { chain }
       );
       return;
     case RpcTelemetryEventType.CREATED:

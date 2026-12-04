@@ -22,6 +22,10 @@ export const RpcTelemetryEventType = {
   FAILOVER_ACTIVATED: "failover-activated",
   RECOVERED: "recovered",
   BOTH_FAILED: "both-failed",
+  /** Both endpoints answered but stayed behind the block the call waited for. */
+  BOTH_LAGGING: "both-lagging",
+  /** The private relay on the primary serves another chain. */
+  RELAY_WRONG_CHAIN: "relay-wrong-chain",
   CREATED: "created",
 } as const;
 export type RpcTelemetryEventType =
@@ -33,6 +37,8 @@ export type RpcTelemetryEvent =
   | { type: typeof RpcTelemetryEventType.FAILOVER_ACTIVATED; error: string }
   | { type: typeof RpcTelemetryEventType.RECOVERED }
   | { type: typeof RpcTelemetryEventType.BOTH_FAILED; detail: string }
+  | { type: typeof RpcTelemetryEventType.BOTH_LAGGING; detail: string }
+  | { type: typeof RpcTelemetryEventType.RELAY_WRONG_CHAIN; error: Error }
   | { type: typeof RpcTelemetryEventType.CREATED; hasFallback: boolean };
 
 /**

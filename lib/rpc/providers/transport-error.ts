@@ -21,15 +21,60 @@ export class RpcRelayTransportError extends Error {
 }
 
 /**
- * The fault domain an RPC failure declares, or undefined when it declares
- * none (the caller keeps its own classification). A relay transport failure
- * and a failure on an organization's own endpoints are both external.
+ * The step asked for the private relay and none is usable on its chain (no
+ * relay, or one serving another chain). Refused before anything is sent.
+ */
+export class PrivateRelayUnavailableError extends Error {
+  override readonly name = "PrivateRelayUnavailableError" as const;
+  readonly errorClass = ExecutionErrorType.USER;
+}
+
+/** A `sendMode` that names no mode: refused rather than sent as Normal. */
+export class InvalidSendModeError extends Error {
+  override readonly name = "InvalidSendModeError" as const;
+  readonly errorClass = ExecutionErrorType.USER;
+}
+
+/** An RPC endpoint answered with a 3xx: redirects are never followed. */
+export class RpcRedirectError extends Error {
+  override readonly name = "RpcRedirectError" as const;
+}
+
+export const RPC_REDIRECT_MESSAGE =
+  "RPC endpoint answered with a redirect, which is not followed";
+
+/** Every endpoint tried was the organization's own and it redirected. */
+export class RpcUserEndpointError extends Error {
+  override readonly name = "RpcUserEndpointError" as const;
+  readonly errorClass = ExecutionErrorType.USER;
+}
+
+/**
+ * The fault domain a relay, Send as or organization endpoint failure
+ * declares, or undefined for anything else (the caller keeps its own
+ * classification). A failure on an organization's own endpoints is external.
  */
 export function rpcRelayErrorClass(
   error: unknown
 ): ExecutionErrorType | undefined {
-  if (error instanceof RpcRelayTransportError) {
+  if (
+    error instanceof RpcRelayTransportError ||
+    error instanceof PrivateRelayUnavailableError ||
+    error instanceof InvalidSendModeError ||
+    error instanceof RpcUserEndpointError
+  ) {
     return error.errorClass;
   }
   return isOrgRpcError(error) ? ExecutionErrorType.EXTERNAL : undefined;
+}
+
+/**
+ * `{ errorClass }` when the error declares one, for a step that wraps an RPC
+ * error in its own message: the class survives the new text.
+ */
+export function declaredErrorClass(error: unknown): {
+  errorClass?: ExecutionErrorType;
+} {
+  const errorClass = rpcRelayErrorClass(error);
+  return errorClass ? { errorClass } : {};
 }

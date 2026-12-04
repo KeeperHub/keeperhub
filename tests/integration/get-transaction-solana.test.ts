@@ -2,11 +2,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-vi.mock("ethers", () => ({
-  ethers: {
-    formatEther: vi.fn((value: bigint) => value.toString()),
-  },
-}));
+vi.mock("ethers", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("ethers")>();
+  return {
+    ...actual,
+    ethers: {
+      ...actual.ethers,
+      formatEther: vi.fn((value: bigint) => value.toString()),
+    },
+  };
+});
 
 const { mockConnectionGetTransaction, mockRpcSolana } = vi.hoisted(() => ({
   mockConnectionGetTransaction: vi.fn(),

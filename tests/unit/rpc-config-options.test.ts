@@ -7,7 +7,6 @@ import {
   CHAIN_DEFAULT_LABEL,
   type OrgRpcEditorState,
   PLATFORM_LABEL,
-  privateMempoolVariant,
   type RpcConfigSummary,
 } from "@/lib/workflow/editor/rpc-config-options";
 
@@ -157,64 +156,6 @@ describe("buildRpcConfigOptions", () => {
       RpcSelectionMode.AUTO,
       RpcSelectionMode.PLATFORM,
     ]);
-  });
-});
-
-describe("privateMempoolVariant", () => {
-  const mainnet = {
-    chainId: MAINNET,
-    name: "Ethereum",
-    hasPlatformRelay: true,
-  };
-  const base = { chainId: BASE, name: "Base", hasPlatformRelay: false };
-  const privateConfig = summary({
-    chainId: BASE,
-    slots: [RpcConfigUrlSlot.HTTP_PRIMARY, RpcConfigUrlSlot.PRIVATE_TX],
-  });
-
-  it("offers KeeperHub's relay where the chain has one", () => {
-    expect(privateMempoolVariant(mainnet, undefined, state([]))).toEqual({
-      offered: true,
-      label: "Ethereum (Flashbots)",
-      disabledReason: null,
-    });
-    expect(privateMempoolVariant(base, undefined, state([]))).toEqual({
-      offered: false,
-    });
-  });
-
-  it("offers the node's config when it has a private URL", () => {
-    expect(
-      privateMempoolVariant(base, undefined, state([privateConfig]))
-    ).toMatchObject({ offered: true, disabledReason: null });
-  });
-
-  it("follows the node's KeeperHub choice over a private config", () => {
-    expect(
-      privateMempoolVariant(
-        base,
-        RpcSelectionMode.PLATFORM,
-        state([privateConfig])
-      )
-    ).toEqual({ offered: false });
-  });
-
-  it("locks the entry under own RPC only without a private URL", () => {
-    const variant = privateMempoolVariant(
-      mainnet,
-      undefined,
-      state([summary()], [MAINNET])
-    );
-    expect(variant).toMatchObject({ offered: true });
-    expect(variant.offered && variant.disabledReason).toMatch(
-      /private transaction URL/
-    );
-  });
-
-  it("offers the entry under own RPC only with a private URL", () => {
-    expect(
-      privateMempoolVariant(base, undefined, state([privateConfig], [BASE]))
-    ).toMatchObject({ offered: true, disabledReason: null });
   });
 });
 

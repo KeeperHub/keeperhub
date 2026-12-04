@@ -59,6 +59,7 @@ export type ActionConfigFieldBase = {
     | "gas-sponsorship-switch" // "Sponsor gas" toggle on a write action; default-on, skips the sponsored route entirely when off
     | "datetime" // Native date + time picker (stores an ISO 8601 string)
     | "select" // Dropdown select
+    | "multi-select" // A list of names (JSON array of strings); its editorRenderer draws it
     | "chain-select" // Dynamic chain selector that fetches from /api/chains
     | "rpc-config-select" // Which RPC endpoints the node uses; derived for every action with a chain-select
     | "schema-builder" // Schema builder for structured output
@@ -103,10 +104,9 @@ export type ActionConfigFieldBase = {
   // Default value
   defaultValue?: string;
 
-  // For chain-select on write actions: also render private mempool variants
-  // (e.g., "Ethereum Mainnet (Flashbots)") for chains with usePrivateMempoolRpc=true.
-  // On selection, sets both the network field AND config.usePrivateMempool.
-  showPrivateVariants?: boolean;
+  // Draw the field with this registered editor renderer instead of its
+  // type's own; the type still decides validation and schemas.
+  editorRenderer?: "send-mode" | "bundle-setting" | "unix-time";
 
   // For chain-select: false when the chain picks something other than RPC
   // endpoints (an explorer, say). Such actions get no RPC selector and do not
@@ -731,9 +731,12 @@ export function isToggleField(type: string | undefined): boolean {
 /** A field's JSON type; the action schema and the pin schema both use it. */
 export function fieldJsonType(
   type: string | undefined
-): "string" | "number" | "boolean" {
+): "string" | "number" | "boolean" | "array" {
   if (type === "number") {
     return "number";
+  }
+  if (type === "multi-select") {
+    return "array";
   }
   if (isToggleField(type) || type === "protocol-bool") {
     return "boolean";

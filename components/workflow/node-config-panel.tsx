@@ -59,8 +59,10 @@ import {
   showDeleteDialogAtom,
   updateNodeDataAtom,
   workflowNotFoundAtom,
+  workflowDeletedAtAtom,
 } from "@/lib/workflow/store";
-import { buildConfigForActionTypeChange } from "@/lib/workflow/editor/action-type-transition";
+import { configTransformFor } from "@/lib/workflow/editor/action-type-transition";
+import { getReadOnlyNotice } from "@/lib/workflow/read-only-notice";
 import {
   applyConfigUpdate,
   CLEARED_FIELDS_TOAST_ID,
@@ -71,6 +73,7 @@ import { findActionById } from "@/plugins/registry";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { ActionConfig } from "./config/action-config";
 import { ActionGrid } from "./config/action-grid";
+import { useActionSwitchNotice } from "./config/send-mode-field";
 
 import { TriggerConfig } from "./config/trigger-config";
 import { WorkflowRuns } from "./workflow-runs";
@@ -175,9 +178,11 @@ export const PanelInner = () => {
     currentWorkflowTagIdAtom
   );
   const isOwner = useAtomValue(isWorkflowOwnerAtom);
+  const noteConfigWrite = useActionSwitchNotice();
   // Viewers of the workflow's org cannot edit but may read its run and
   // version history.
   const isViewer = useAtomValue(isWorkflowViewerAtom);
+  const workflowDeletedAt = useAtomValue(workflowDeletedAtAtom);
   const canReadHistory = isOwner || isViewer;
   const workflowNotFound = useAtomValue(workflowNotFoundAtom);
   const updateNodeData = useSetAtom(updateNodeDataAtom);
@@ -531,12 +536,13 @@ export const PanelInner = () => {
   );
 
   // Widened value type to support structured config objects (e.g. conditionConfig)
-  // and booleans (e.g. usePrivateMempool for Flashbots routing).
+  // and booleans (e.g. usePrivateMempool, kept in step with Send as).
   const handleUpdateConfig = (
     key: string,
     value: string | boolean | Record<string, unknown> | undefined
   ): void => {
-    if (selectedNode) {
+    // Viewers see the form read-only; nothing they click may change the node.
+    if (selectedNode && isOwner) {
       // An action type change prunes leftovers from the previous action and
       // seeds the new action's defaults so showWhen conditions and validation
       // evaluate immediately. See buildConfigForActionTypeChange for details.
@@ -545,10 +551,9 @@ export const PanelInner = () => {
         selectedNode.data.config ?? {},
         key,
         value,
-        key === "actionType" && typeof value === "string"
-          ? (config) => buildConfigForActionTypeChange(value, config)
-          : undefined
+        configTransformFor(key, value)
       );
+      const before = selectedNode.data.config ?? {};
 
       pendingConfigRef.current = batch;
       queueMicrotask(() => {
@@ -562,6 +567,22 @@ export const PanelInner = () => {
         }
       });
       updateNodeData({ id: selectedNode.id, data: { config: newConfig } });
+      const nodeId = selectedNode.id;
+      noteConfigWrite({
+        nodeId,
+        key,
+        before,
+        after: newConfig,
+        // Undo also cancels the new action's integration auto-select.
+        onUndo: () => {
+          autoSelectAbortControllersRef.current[nodeId]?.abort();
+          setPendingIntegrationNodes((prev: Set<string>) => {
+            const next = new Set(prev);
+            next.delete(nodeId);
+            return next;
+          });
+        },
+      });
 
       // When action type changes, auto-select integration if only one exists
       if (key === "actionType" && typeof value === "string") {
@@ -961,9 +982,10 @@ export const PanelInner = () => {
             {!isOwner && (
               <div className="rounded-lg border border-muted bg-muted/30 p-3">
                 <p className="text-muted-foreground text-sm">
-                  {isViewer
-                    ? "You have view-only access to this organization."
-                    : "You're viewing this workflow in read-only mode. Use it as a template to create your own editable copy."}
+                  {getReadOnlyNotice({
+                    isViewer,
+                    deletedAt: workflowDeletedAt,
+                  })}
                 </p>
               </div>
             )}
@@ -1100,9 +1122,10 @@ export const PanelInner = () => {
               {!isOwner && (
                 <div className="rounded-lg border border-muted bg-muted/30 p-3">
                   <p className="text-muted-foreground text-sm">
-                    {isViewer
-                      ? "You have view-only access to this organization."
-                      : "You're viewing this workflow in read-only mode. Use it as a template to create your own editable copy."}
+                    {getReadOnlyNotice({
+                      isViewer,
+                      deletedAt: workflowDeletedAt,
+                    })}
                   </p>
                 </div>
               )}

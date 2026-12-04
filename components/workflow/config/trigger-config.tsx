@@ -32,6 +32,7 @@ import {
 import { rpcSelectionFieldGroup } from "@/lib/workflow/rpc-selection-field";
 import type { ActionConfigField } from "@/plugins/registry";
 import { ActionConfigRenderer } from "./action-config-renderer";
+import { BlockTriggerOptions } from "./block-trigger-options";
 import { CronScheduleBuilder } from "./cron-schedule-builder";
 import { SchemaBuilder } from "./schema-builder";
 import { PythTriggerConfig } from "./pyth-trigger-config";
@@ -317,6 +318,11 @@ export function TriggerConfig({
                   Fire the workflow every N blocks on the selected network.
                 </p>
               </div>
+              <BlockTriggerOptions
+                config={config}
+                disabled={disabled}
+                onUpdateConfig={onUpdateConfig}
+              />
               <ActionConfigRenderer
                 config={config}
                 disabled={disabled}

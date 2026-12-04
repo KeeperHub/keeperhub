@@ -27,6 +27,7 @@ Returns execution history for a workflow.
     "output": {...},
     "startedAt": "2024-01-01T00:00:00Z",
     "completedAt": "2024-01-01T00:00:05Z",
+    "stepCount": 3,
     "transactionHashes": [
       {
         "hash": "0x111...",
@@ -39,6 +40,10 @@ Returns execution history for a workflow.
   }
 ]
 ```
+
+`stepCount` is the number of distinct steps the run has logged so far, the trigger included, among the entries the [logs](#get-execution-logs) endpoint returns. A step that runs once per loop pass counts once. Unlike `completedSteps`, it also counts failed and still-running steps.
+
+Every run also has `skipReason` and `waiting`. `skipReason` is `null` unless the run is `skipped` for one of these reasons: `"bundle-in-flight"` (a Send as Bundle or Bundle and public step sent nothing because an earlier bundle of the workflow could still land, or its public copy is not mined yet), `"bundle-waiting"` (a Send as Bundle or Bundle and public step's Not before time was still too far ahead, so it sent nothing; the run's other steps still ran), `"bundle-paused"` (KeeperHub had paused bundle sends, so a bundle step sent nothing and paid no gas; such a run also has `errorCode` `"bundle-paused"`), `"bundle-switch-unread"` (KeeperHub could not check whether bundle sends are on, so a bundle step sent nothing; it always counts toward your plan's runs; such a run also has `errorCode` `"bundle-switch-unread"`) or `"while-running"` (skipped because the previous run was still running). A waiting run has `errorCode` `"bundle-waiting"`. On a `"bundle-waiting"` run, `waiting` is `{ notBefore, firstAllowedBlock, latestBlock, sendAheadBlocks }` from that step's output (see [Send ahead with Not before](/plugins/web3#send-ahead-with-not-before)), so back-to-back waiting runs with the same `notBefore` can be shown as one; it is `null` on every other run. More `skipReason` values may be added.
 
 A run's `input` or `output` larger than 1 MiB is returned as `{ "_truncated": true, "originalSize": <bytes>, "preview": "<first 1024 characters>" }` in place of the value.
 
@@ -63,14 +68,20 @@ Add `view=summary` for a lighter, paginated list. Each run omits `input`, `outpu
       "completedAt": "2024-01-01T00:00:05Z",
       "totalSteps": 3,
       "completedSteps": 3,
+      "stepCount": 3,
       "transactionHashes": [...],
-      "ranVersion": 2
+      "ranVersion": 2,
+      "skipReason": null,
+      "waiting": null,
+      "gasCostWei": null
     }
   ],
   "nextCursor": "WyIyMDI0LTAxLTAxIDAwOjAwOjAwIiwibjVseXkwNjZ6enBsdjY0Z2lqbTB5Il0",
   "total": 46
 }
 ```
+
+Each summary run also has `gasCostWei`: the gas KeeperHub sponsored for the run from gas credits, in wei as a decimal string, or `null` when none was recorded; gas your own wallet paid is not included (Send as Bundle is never sponsored).
 
 `nextCursor` is opaque and `null` on the last page. `total` counts the workflow's runs across all pages; it is exact up to 10,000 and reported as 10,000 for a workflow with more. Summary responses carry an `ETag`; send it back in `If-None-Match` to receive `304 Not Modified` when nothing has changed.
 
@@ -120,17 +131,23 @@ Returns real-time execution status with progress tracking.
 }
 ```
 
+A `nodeStatuses` entry for a Write Contract step sent with Send as Bundle can also carry `outcome`: `"not-included"` when the step succeeded but its bundle was not included in any of its blocks (its `notIncludedReason` says why), `"skipped-in-flight"` when it sent nothing because an earlier bundle from the workflow could still land, `"landed-late"` when its bundle was missed but its transaction was mined later and the run re-settled (the run's `transactionHashes` then list it), and `"landed-late-reverted"` when that late transaction reverted (the run is then `error`), `"public-pending"` when a Bundle and public step's public copy was sent and is not mined yet (the run is then `unconfirmed`), and `"waiting"` when it sent nothing because its Not before time was still too far ahead, because KeeperHub had paused bundle sends (its output then has `paused: true`), or because KeeperHub could not check whether bundle sends are on (its output then has `switchUnread: true`); the run is then `skipped`, unless another bundle step in it sent a bundle. For a step that ran more than once through a loop back, `"landed-late"` has exceptions (see [Status Values](#status-values)). Once a late revert has made the run `error`, later late landings of its other steps are still recorded (the run's `transactionHashes` and fee) and those steps show `"landed-late"`; the run stays `error`. Its `status` stays `success`; the editor shows such a step as Not included, Skipped, Landed late, Reverted late (in red), Unconfirmed, Waiting, Bundles paused (when KeeperHub had paused bundle sends) or Not sent (when it could not check whether they are on) rather than plain green. More values may be added. The public read-only view carries `outcome` too.
+
 ### Status Values
 
 | Status | Description | Terminal |
 |--------|-------------|----------|
 | `pending` | Execution queued | no |
 | `running` | Currently executing | no |
-| `unconfirmed` | On-chain writes were submitted but their receipts could not be read conclusively. Keep polling | **no** |
+| `unconfirmed` | On-chain writes were submitted but their receipts could not be read conclusively, or the run's outcome could not be read yet. Keep polling | **no** |
 | `success` | Completed successfully | yes |
 | `error` | Failed with error | yes |
 | `system_error` | Failed for an infrastructure reason, or was reaped after going stale | yes |
 | `cancelled` | Manually cancelled | yes |
+| `skipped` | Refused before it started, skipped behind a run that was still going, or a Send as Bundle or Bundle and public step sent no transaction because an earlier run's bundle (or public copy) could still land, its Not before time was still too far ahead, or KeeperHub had paused bundle sends (the run's other steps still ran, and may have sent transactions; `skipReason` says which). Not a failure. A waiting run counts toward your plan's runs like any other run, and so do skips behind an earlier run's bundle (or public copy), unless KeeperHub's operators had turned "Skip if the previous run is still running" off platform-wide for a workflow that asked for it ([Configuration](/keepers/configuration#skip-if-the-previous-run-is-still-running)); a run skipped because KeeperHub had paused bundle sends does not, unless another of its steps sent a transaction or paid gas ([Billing in the Web3 docs](/plugins/web3#send-as-bundle)) | yes |
+| `not_landed` | Finished, but a bundle in it was not seen in its target blocks (for example no block builder picked it up). Neither a success nor a failure, and counts toward your plan's runs. A bundle that could not be checked (`notIncludedReason` `not-checked`) can still land within about a day (less for a workflow that sends very often from one wallet, which keeps a shorter history); then the run changes to `success`, or to `error` if the call reverted. Re-read the run if that matters, and put a deadline in the calldata of calls that must not run late | yes, but see below: it can still change within about a day |
+
+`not_landed` is the only terminal status that can still change: a bundle that could not be checked can still land within about a day; then the run changes to `success` (or, if one of its steps missed on more than one loop-back pass, stays `not_landed` and lists the transaction and its fee), or to `error` if the call reverted (see [Loops in the Web3 docs](/plugins/web3#send-as-bundle)). `pollIntervalHint` is `0` for it, so a poller stops there; re-read the run later if a late landing matters to you. A run can also change while it stays `not_landed`: when one of its bundles is mined late while another is still missing, its `transactionHashes` and `gasUsedWei` gain that transaction and its fee, its `error` reason changes to say a bundle was mined later and paid gas, and the step shows `landed-late` (not for an entry with `loopPass`; for a step with more than one log row, only the missed row (entry has `missedPass`) or the row whose `transactionHash` equals the entry's `hash` or `signedAs`); if that transaction reverted, the run becomes `error` at once.
 
 Treat this list as a lower bound rather than a closed set, and decide terminality from the `pollIntervalHint` response body field (or the `X-Poll-Interval-Hint` response header) rather than from the status string. The server computes that hint from its own terminal set, so it stays correct for statuses added after your client shipped; `0` means terminal. A client that routes an unrecognised status into a failing `default` branch reports a failure for a run that is still settling.
 
@@ -146,7 +163,10 @@ Treat this list as a lower bound rather than a closed set, and decide terminalit
 | `chainId` | number (optional) | EIP-155 chain id, when emitted by the step |
 | `network` | string (optional) | Network slug (e.g. `mainnet`, `arbitrum`) |
 | `iterationIndex` | number (optional) | 0-based For-Each loop index; present only for entries produced inside a For-Each iteration |
-| `verified` | boolean (optional) | Whether this hash positively confirmed on-chain. An execution settles as `success` only when every entry is `true` |
+| `loopPass` | number (optional) | Present only on a Send as Bundle or Bundle and public transaction mined late for a step that missed on more than one loop-back pass: the pass that sent it (0 before the first loop back). The step's `outcome` stays `not-included`; step logs and `nodeStatuses` carry no pass, so it names the step (`nodeId`, `iterationIndex`) but not which of the step's log rows (passes) it belongs to |
+| `missedPass` | boolean (optional) | `true` on a Send as Bundle or Bundle and public transaction mined late that KeeperHub matched to its step's one missed pass; it is also set on ordinary one-pass late landings. When the step has more than one log row, only that missed row shows `landed-late` or `landed-late-reverted` from this entry; with more than one log row, without the field the row stays `not-included` |
+| `signedAs` | string (optional) | Present when the hash first listed was not found but another transaction the run signed for the same bundle was mined: `hash` is the mined one and `signedAs` the one first listed (the step's logged `transactionHash`) |
+| `verified` | boolean (optional) | Whether this hash positively confirmed on-chain. Every entry must be `true` for the execution to settle as `success`, but that alone is not enough |
 | `receiptStatus` | string (optional) | `success`, `reverted`, `safe_inner_failure`, `not_found`, or `timeout` |
 | `blockNumber` | number (optional) | Block the transaction was mined in, read from the fetched receipt |
 | `gasUsed` | string (optional) | Gas used, read from the fetched receipt |
@@ -164,7 +184,7 @@ An empty array carries one of two meanings: the run produced no on-chain writes,
 GET /api/workflows/executions/{executionId}/wait?timeoutMs=30000
 ```
 
-Blocks until the execution reaches a terminal state (`success`, `error`, or `cancelled`) or the timeout elapses, then returns the execution receipt including `transactionHashes`. This replaces the client-side `while (!terminal) { sleep + GET status }` polling loop.
+Blocks until the execution reaches a terminal state (`success`, `error`, `system_error`, `cancelled`, `skipped` or `not_landed`) or the timeout elapses, then returns the execution receipt including `transactionHashes`. This replaces the client-side `while (!terminal) { sleep + GET status }` polling loop.
 
 `timeoutMs` is optional (default `25000`, max `60000`). If the execution is still running when the timeout elapses, the response returns with `completed: false` and the current status — re-call to keep waiting.
 
@@ -193,11 +213,11 @@ Blocks until the execution reaches a terminal state (`success`, `error`, or `can
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `status` | enum | `pending`, `running`, `success`, `error`, `cancelled` |
+| `status` | enum | `pending`, `running`, `unconfirmed`, `success`, `error`, `system_error`, `cancelled`, `skipped`, `not_landed` |
 | `completed` | boolean | `true` once the execution reached a terminal state; `false` if the wait timed out while still running |
 | `transactionHashes` | array | Ordered on-chain writes (same shape as the status endpoint) |
 | `output` | object | Workflow output |
-| `error` | string \| null | Error message when `status` is `error` |
+| `error` | string \| null | Error message when `status` is `error` or `system_error`. For `skipped` and `not_landed` it is a short reason, not a failure (for example why a bundle step skipped); it changes when a late landing leaves the run `not_landed` with another bundle still missing, and is cleared if a late landing changes the run to `success`. A URL that may hold a key (an RPC endpoint, a query string, a long opaque path segment) shows as `[REDACTED-URL]`, or with `[REDACTED]` in place of the key (`?[REDACTED-QUERY]` for a query string). In an error from a step other than a Web3 step, a block explorer link keeps an EVM address (`0x` + 40 hex) anywhere in its path and a transaction or block hash (`0x` + 64 hex) after `/tx/` or `/block/`; a Web3 step's error replaces every URL, and a link with a query string, a link on an RPC provider's domain and a Solana explorer link (base58 hashes) are replaced whole. Signed transaction bytes show as `[REDACTED-SIGNED-TX]`. The RPC node's reason (balance, nonce, revert) is kept. In the rare case the check itself fails, the whole message reads `[REDACTED-UNCHECKED-TEXT]` |
 | `gasUsedWei` | string \| null | Run-total gas in wei |
 | `completedAt` | timestamp \| null | When the execution finished, null while running |
 
@@ -212,6 +232,8 @@ Returns detailed per-node logs for an execution along with the execution row its
 `logs` is ordered by `timestamp` descending (most recent first).
 
 A step's `input`, `output` or `outputRaw` larger than 1 MiB is returned as `{ "_truncated": true, "originalSize": <bytes>, "preview": "<first 1024 characters>" }` in place of the value; the same limit applies when the step runs, so a step whose result would exceed it fails with an error naming the size.
+
+`error` is redacted when you read it here, on the execution and on each log entry. An http(s) or ws(s) URL is replaced whole with `[REDACTED-URL]` when it holds a user name or password, a query string, a fragment with a parameter (`#access_token=...`), an RPC provider host or a key-shaped path segment; in a log entry from a `web3/` step every http(s) and ws(s) URL is replaced. In other schemes the user name and password are masked and the host is kept (`postgres://[REDACTED]@host/...`). Other URLs, such as `https://docs.vendor.com/errors#rate-limit`, are returned unchanged.
 
 ### Response
 
@@ -274,7 +296,7 @@ A step's `input`, `output` or `outputRaw` larger than 1 MiB is returned as `{ "_
 | `status` | enum | `pending`, `running`, `success`, `error`, `cancelled` |
 | `input` | object | Resolved step input (after template expansion). Sensitive fields are redacted |
 | `output` | object | Step return value. Shape depends on `nodeType` — see below |
-| `error` | string \| null | Error message if `status === "error"` |
+| `error` | string \| null | Error message if `status === "error"`, redacted the same way as the execution `error` above |
 | `duration` | string | Milliseconds the step ran for, as a numeric string |
 | `startedAt` | timestamp | When the step started |
 | `completedAt` | timestamp | When the step finished (null while running) |

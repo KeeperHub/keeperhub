@@ -1,6 +1,6 @@
 {
-  "id": "858dbee7-0084-4249-bf3d-1fb5222ea40e",
-  "prevId": "475cb4be-9a9d-449e-a297-a7656674458d",
+  "id": "27ba3940-bf23-4019-b280-e763718bae21",
+  "prevId": "34455bb2-650a-43f3-8354-fe7f41aabcbc",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -980,6 +980,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "broadcast_rpc_urls": {
+          "name": "broadcast_rpc_urls",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
         "is_testnet": {
           "name": "is_testnet",
           "type": "boolean",
@@ -1273,24 +1280,6 @@
         "completed_at": {
           "name": "completed_at",
           "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "rpc_origin": {
-          "name": "rpc_origin",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "rpc_config_id": {
-          "name": "rpc_config_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "rpc_failed_over": {
-          "name": "rpc_failed_over",
-          "type": "boolean",
           "primaryKey": false,
           "notNull": false
         }
@@ -4432,416 +4421,6 @@
           "nullsNotDistinct": false,
           "columns": [
             "key_hash"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.organization_rpc_chain_policy": {
-      "name": "organization_rpc_chain_policy",
-      "schema": "",
-      "columns": {
-        "organization_id": {
-          "name": "organization_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "chain_id": {
-          "name": "chain_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "own_rpc_only": {
-          "name": "own_rpc_only",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "changed_by": {
-          "name": "changed_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "changed_at": {
-          "name": "changed_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "organization_rpc_chain_policy_organization_id_organization_id_fk": {
-          "name": "organization_rpc_chain_policy_organization_id_organization_id_fk",
-          "tableFrom": "organization_rpc_chain_policy",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "organization_rpc_chain_policy_organization_id_chain_id_pk": {
-          "name": "organization_rpc_chain_policy_organization_id_chain_id_pk",
-          "columns": [
-            "organization_id",
-            "chain_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.organization_rpc_configs": {
-      "name": "organization_rpc_configs",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "organization_id": {
-          "name": "organization_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "chain_id": {
-          "name": "chain_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "is_default": {
-          "name": "is_default",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "enabled": {
-          "name": "enabled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
-        "encrypted_urls": {
-          "name": "encrypted_urls",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "verification": {
-          "name": "verification",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "updated_by": {
-          "name": "updated_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "uq_org_rpc_configs_default": {
-          "name": "uq_org_rpc_configs_default",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "chain_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"organization_rpc_configs\".\"is_default\"",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "uq_org_rpc_configs_name": {
-          "name": "uq_org_rpc_configs_name",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "chain_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "name",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_org_rpc_configs_org_chain": {
-          "name": "idx_org_rpc_configs_org_chain",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "chain_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "organization_rpc_configs_organization_id_organization_id_fk": {
-          "name": "organization_rpc_configs_organization_id_organization_id_fk",
-          "tableFrom": "organization_rpc_configs",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.organization_rpc_usage_hourly": {
-      "name": "organization_rpc_usage_hourly",
-      "schema": "",
-      "columns": {
-        "organization_id": {
-          "name": "organization_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "config_id": {
-          "name": "config_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "origin": {
-          "name": "origin",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "chain_id": {
-          "name": "chain_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "transport": {
-          "name": "transport",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "hour": {
-          "name": "hour",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "requests": {
-          "name": "requests",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "errors": {
-          "name": "errors",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "timeouts": {
-          "name": "timeouts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "rate_limited": {
-          "name": "rate_limited",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "failovers": {
-          "name": "failovers",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "latency_ms_sum": {
-          "name": "latency_ms_sum",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "latency_ms_max": {
-          "name": "latency_ms_max",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "ws_connects": {
-          "name": "ws_connects",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "ws_reconnects": {
-          "name": "ws_reconnects",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "events_received": {
-          "name": "events_received",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        }
-      },
-      "indexes": {
-        "idx_org_rpc_usage_org_hour": {
-          "name": "idx_org_rpc_usage_org_hour",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "hour",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "organization_rpc_usage_hourly_organization_id_organization_id_fk": {
-          "name": "organization_rpc_usage_hourly_organization_id_organization_id_fk",
-          "tableFrom": "organization_rpc_usage_hourly",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "uq_org_rpc_usage_bucket": {
-          "name": "uq_org_rpc_usage_bucket",
-          "nullsNotDistinct": true,
-          "columns": [
-            "organization_id",
-            "config_id",
-            "origin",
-            "chain_id",
-            "transport",
-            "hour"
           ]
         }
       },
@@ -9063,24 +8642,6 @@
           "type": "timestamp",
           "primaryKey": false,
           "notNull": false
-        },
-        "rpc_origin": {
-          "name": "rpc_origin",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "rpc_config_id": {
-          "name": "rpc_config_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "rpc_failed_over": {
-          "name": "rpc_failed_over",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -9486,6 +9047,28 @@
             }
           ],
           "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_workflow_executions_skipped_behind": {
+          "name": "idx_workflow_executions_skipped_behind",
+          "columns": [
+            {
+              "expression": "workflow_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "completed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"workflow_executions\".\"status\" = 'skipped' AND \"workflow_executions\".\"dispatch_key\" LIKE 'skipped-behind:%'",
           "concurrently": false,
           "method": "btree",
           "with": {}

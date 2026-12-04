@@ -15,6 +15,12 @@ import {
   runWithRpcAttribution,
 } from "@/lib/rpc/engine/step-attribution";
 import { redactAllUrls, redactSecretUrls } from "@/lib/rpc/scrub-rpc-urls";
+import {
+  scrubSignedTransactions,
+  scrubSignedTransactionsInPlace,
+} from "@/lib/rpc/scrub-signed-transactions";
+import { senderNotChosenFailure } from "@/lib/safe/sender-not-chosen";
+import { toJsonSafe } from "@/lib/utils/json-safe";
 import { redactSensitiveData } from "@/lib/utils/redact";
 import type { TriggerBlock } from "@/lib/web3/next-block-limits";
 import {
@@ -28,6 +34,7 @@ import {
   stepClaimScope,
 } from "@/lib/workflow/executor/step-claim";
 import {
+  recordRunOutcomeIfPresent,
   recordStepSuccess,
   recordTransactionHashIfPresent,
 } from "@/lib/workflow/executor/step-success-tracker";
@@ -35,6 +42,7 @@ import {
   oversizeStepResult,
   storedOutputOverflow,
 } from "@/lib/workflow/executor/stored-output-cap";
+import { stepNeedsSender } from "@/lib/workflow/web3-connection";
 import {
   incrementCompletedSteps,
   logStepCompleteDb,
@@ -51,6 +59,10 @@ export type StepContext = {
   triggerType?: string;
   iterationIndex?: number;
   forEachNodeId?: string;
+  // Set inside a nested For Each body: how many loops enclose the step.
+  loopDepth?: number;
+  // Loop-back traversals admitted in the run when the step was dispatched; unset is 0.
+  loopPass?: number;
   organizationId?: string;
   // Set by direct-execution routes that already reserved this execution's
   // native value against the daily cap (checkAndReserveExecution). Tells a
@@ -118,6 +130,102 @@ function redactStepError(
     : redactSecretUrls(message);
 }
 
+const KEPT_ON_FALLBACK = new Set(["success", "error", "code"]);
+
+/**
+ * Scrub every field of an error result before it is stored. If the in-place
+ * sweep ran out of budget, scrub its JSON text instead, so a signed tx after
+ * the first 50k entries is not stored either.
+ */
+function scrubErrorResult(result: Record<string, unknown>): void {
+  if (scrubSignedTransactionsInPlace(result)) {
+    return;
+  }
+  try {
+    // The stored-output form: BigInt and circular values do not throw.
+    const text = JSON.stringify(toJsonSafe(result));
+    const scrubbed = scrubSignedTransactions(text);
+    if (scrubbed === text) {
+      return;
+    }
+    const parsed = JSON.parse(scrubbed) as Record<string, unknown>;
+    for (const key of Object.keys(result)) {
+      Reflect.deleteProperty(result, key);
+    }
+    Object.assign(result, parsed);
+  } catch {
+    // A throwing getter or Proxy: keep only the error fields.
+    for (const key of Object.keys(result)) {
+      if (!KEPT_ON_FALLBACK.has(key)) {
+        Reflect.deleteProperty(result, key);
+      }
+    }
+  }
+}
+
+/** Write a redacted field and read it back: false when the write did not take (frozen, sloppy mode, a trap). */
+function setRedacted(
+  target: Error,
+  field: "message" | "stack",
+  text: string
+): boolean {
+  try {
+    target[field] = text;
+    return target[field] === text;
+  } catch {
+    return false;
+  }
+}
+
+/** A thrown value's text for a replacement Error, scrubbed like a stored result. */
+function thrownText(thrown: unknown): string {
+  try {
+    return JSON.stringify(toJsonSafe(thrown)) ?? String(thrown);
+  } catch {
+    return "The step threw a value that could not be read";
+  }
+}
+
+/**
+ * Redact a thrown value in place (a string is returned redacted). A value
+ * that cannot be fully redacted in place (a frozen message, stack or nested
+ * field) is replaced by a new Error carrying the redacted text.
+ */
+function redactThrown(
+  thrown: unknown,
+  context: StepContext | undefined
+): unknown {
+  if (typeof thrown === "string") {
+    return redactStepError(thrown, context);
+  }
+  if (thrown instanceof Error) {
+    const message = redactStepError(thrown.message, context);
+    const stack =
+      thrown.stack === undefined
+        ? undefined
+        : redactStepError(thrown.stack, context);
+    const kept =
+      setRedacted(thrown, "message", message) &&
+      (stack === undefined || setRedacted(thrown, "stack", stack));
+    // Its writable fields are scrubbed either way, as a caller may hold the original.
+    const fieldsScrubbed = scrubSignedTransactionsInPlace(thrown);
+    if (!(kept && fieldsScrubbed)) {
+      const replacement = new Error(message);
+      replacement.name = thrown.name;
+      if (stack !== undefined) {
+        replacement.stack = stack;
+      }
+      return replacement;
+    }
+    return thrown;
+  }
+  // A thrown plain object (or ethers-style fields) can hold the signed bytes of a refused send.
+  if (!scrubSignedTransactionsInPlace(thrown)) {
+    return new Error(redactStepError(thrownText(thrown), context));
+  }
+  return thrown;
+}
+
 /**
  * Every identity the step carries for its action: `_actionType` is set by the
  * executor and the direct-execution route, `nodeType` by the step context.
@@ -132,6 +240,14 @@ function stepActionTypes(
     typeof actionType === "string" ? actionType : undefined,
     context?.nodeType,
   ];
+}
+
+// The executor passes the action as `_actionType` beside the spread config.
+function waitsForSender(loggedInput: unknown): boolean {
+  const input = loggedInput as Record<string, unknown> | null;
+  return stepNeedsSender(
+    input && { ...input, actionType: input._actionType ?? input.actionType }
+  );
 }
 
 /**
@@ -362,13 +478,14 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
     if (decision.outcome === "reuse") {
       // The winner's row already carries this step; writing another would be
       // the duplicate being removed. The tracker still has to learn about it:
-      // resolveTransactionHashesForSuccess only scans the logs when the
+      // resolveSuccessFacts only reads hashes from the logs when the
       // tracker is entirely empty, so a pod that ran one web3 write and
       // reused another would otherwise drop the reused hash from the run's
       // transactionHashes and from receipt verification.
       const reused = decision.output as TOutput;
       recordStepSuccess(claim.executionId, claim.nodeId, reused);
       recordTransactionHashIfPresent(context, reused);
+      recordRunOutcomeIfPresent(context, reused);
       return reused;
     }
   }
@@ -393,12 +510,18 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
   const logInfo = await logStepStart(context, loggedInput);
 
   try {
+    // A step that reads its sender and has none never runs.
+    const senderBlock = waitsForSender(loggedInput)
+      ? senderNotChosenFailure()
+      : null;
     // Plan gate at the layer every dispatched step passes through, so a gated
     // action cannot run for an unpaid org via a route that skipped its guard.
-    const planBlock = await checkActionPlanGate(
-      stepActionTypes(loggedInput, context),
-      context?.organizationId
-    );
+    const planBlock =
+      senderBlock ??
+      (await checkActionPlanGate(
+        stepActionTypes(loggedInput, context),
+        context?.organizationId
+      ));
     const produced: TOutput = planBlock
       ? (planBlock as unknown as TOutput)
       : await stepLogic();
@@ -408,7 +531,7 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
     // it truncated instead would let a resume feed the marker downstream as
     // if it were the step's data.
     const overflow = storedOutputOverflow(produced);
-    const result: TOutput =
+    let result: TOutput =
       overflow === null
         ? produced
         : (oversizeStepResult(overflow) as unknown as TOutput);
@@ -420,6 +543,10 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
       "success" in result &&
       (result as { success: boolean }).success === false;
 
+    if (isErrorResult && !Object.isExtensible(result)) {
+      // A frozen or sealed result cannot be redacted in place (sloppy mode ignores the writes): store a copy.
+      result = { ...result };
+    }
     if (isErrorResult) {
       const errorResult = result as {
         success: false;
@@ -430,13 +557,24 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
       // is what gets persisted (output/outputRaw), returned to the executor,
       // and threaded into the run-level error.
       if (errorResult.error) {
-        errorResult.error = redactStepError(errorResult.error, context);
+        const redacted = redactStepError(errorResult.error, context);
+        try {
+          errorResult.error = redacted;
+        } catch {
+          // Strict mode throws on a non-writable field; sloppy mode ignores it: both handled below.
+        }
+        if (errorResult.error !== redacted) {
+          // A non-writable `error` field: store a copy that carries the redacted text.
+          result = { ...result, error: redacted };
+        }
       }
+      scrubErrorResult(result as Record<string, unknown>);
+      const storedError = (result as { error?: string }).error;
       await logStepComplete(
         logInfo,
         "error",
         result,
-        errorResult.error || "Step execution failed",
+        storedError || "Step execution failed",
         context?.executionId
       );
 
@@ -453,7 +591,7 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
         stepType: context?.nodeType || "unknown",
         durationMs: Date.now() - logInfo.startTime,
         success: false,
-        error: errorResult.error,
+        error: storedError,
         code: errorResult.code,
       });
     } else {
@@ -480,6 +618,7 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
           iterationKey
         );
         recordTransactionHashIfPresent(context, result);
+        recordRunOutcomeIfPresent(context, result);
       }
 
       recordStepMetrics({
@@ -519,16 +658,10 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
     }
 
     return result;
-  } catch (error) {
-    if (error instanceof Error) {
-      try {
-        // Redact before rethrow so the executor's fatal catch and every
-        // downstream consumer of the thrown error see the clean message.
-        error.message = redactStepError(error.message, context);
-      } catch {
-        // Frozen/proxied error object; read-path redaction still applies.
-      }
-    }
+  } catch (thrown) {
+    // Redact before rethrow so the executor's fatal catch and every
+    // downstream consumer of the thrown error see the clean text.
+    const error = redactThrown(thrown, context);
     const errorMessage =
       error instanceof Error ? error.message : "Unknown error";
     await logStepComplete(

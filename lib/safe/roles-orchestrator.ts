@@ -35,6 +35,7 @@ import {
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { startSafeRoleInstallMetrics } from "@/lib/metrics/instrumentation/safe";
 import { RpcPurpose, rpc, rpcScopeForOrganization } from "@/lib/rpc/engine";
+import { scrubErrorText } from "@/lib/rpc/scrub-rpc-urls";
 import { buildExecTransactionCalldata } from "@/lib/safe/allowance-module";
 import {
   TEMPLATE_SPECS,
@@ -1193,7 +1194,7 @@ export async function installRolesWithInitialConfig(
     );
     return {
       success: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: scrubErrorText(error),
     };
   }
 }
@@ -1875,7 +1876,7 @@ export async function updateRolesConfig(
     );
     return {
       success: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: scrubErrorText(error),
     };
   }
 }
@@ -2050,7 +2051,7 @@ export async function setRoleTokenAllowance(
     );
     return {
       success: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: scrubErrorText(error),
     };
   }
 }
@@ -2178,7 +2179,7 @@ export async function revokeRoleTokenAllowance(input: {
     );
     return {
       success: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: scrubErrorText(error),
     };
   }
 }
@@ -3026,7 +3027,7 @@ export async function reconcileSafeRoleFromChain(
     );
     return {
       success: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: scrubErrorText(error),
     };
   }
 }

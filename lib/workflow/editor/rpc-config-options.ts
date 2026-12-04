@@ -1,5 +1,4 @@
 import type { OrgRpcConfigView } from "@/lib/rpc/engine/org/service";
-import { RpcConfigUrlSlot } from "@/lib/rpc/engine/org/url-slots";
 import { parseRpcSelection } from "@/lib/rpc/engine/scope";
 import { RpcSelectionMode } from "@/lib/rpc/engine/types";
 
@@ -37,7 +36,6 @@ const MESSAGES = {
     "No RPC config covers this network. Add one in your organization settings.",
   platformForbidden:
     "This network is set to use only your organization's endpoints.",
-  noPrivateUrl: "Add a private transaction URL to this network's RPC config.",
 } as const;
 
 /** Where a node's RPC selection leads on one network. */
@@ -242,48 +240,4 @@ export function buildRpcConfigOptions(
     });
   }
   return { value: selection.configId, options, problem, inUse };
-}
-
-export type PrivateMempoolVariant =
-  | { offered: false }
-  | { offered: true; label: string; disabledReason: string | null };
-
-/**
- * Whether a chain's private mempool entry is offered on a node, and why it is
- * locked when it is. A config with a private transaction URL always offers
- * it; otherwise KeeperHub's relay does, unless the organization uses its own
- * RPC only on that chain.
- */
-export function privateMempoolVariant(
-  chain: { chainId: number; name: string; hasPlatformRelay: boolean },
-  rpcValue: unknown,
-  state: OrgRpcEditorState
-): PrivateMempoolVariant {
-  const resolution = resolveNodeRpc(rpcValue, chain.chainId, state);
-  if (
-    resolution.kind === "config" &&
-    resolution.config.slots.includes(RpcConfigUrlSlot.PRIVATE_TX)
-  ) {
-    return {
-      offered: true,
-      label: `${chain.name} (Private, ${resolution.config.name})`,
-      disabledReason: null,
-    };
-  }
-  if (isOwnRpcOnly(state, chain.chainId)) {
-    return chain.hasPlatformRelay || resolution.kind === "config"
-      ? {
-          offered: true,
-          label: `${chain.name} (Private)`,
-          disabledReason: MESSAGES.noPrivateUrl,
-        }
-      : { offered: false };
-  }
-  return chain.hasPlatformRelay
-    ? {
-        offered: true,
-        label: `${chain.name} (Flashbots)`,
-        disabledReason: null,
-      }
-    : { offered: false };
 }

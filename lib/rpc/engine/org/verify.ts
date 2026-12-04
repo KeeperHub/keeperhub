@@ -3,7 +3,7 @@ import { ethers, type WebSocketLike } from "ethers";
 import WebSocket from "ws";
 import { SsrfBlockedError, validatingLookup } from "@/lib/safe-fetch";
 import { safeSolanaFetch } from "../../providers/solana";
-import { safeEthersGetUrl } from "../../safe-ethers-fetch";
+import { safeEthersGetUrlWithin } from "../../safe-ethers-fetch";
 import { SOLANA_GENESIS_HASHES } from "../../solana-chains";
 import { runCheckingOrganizationUrl } from "../organization-url-check";
 import { resolveEndpointAddresses } from "../public-endpoint";
@@ -91,7 +91,7 @@ function evmProbeClient(
   }
   const request = new ethers.FetchRequest(url);
   request.timeout = PROBE_TIMEOUT_MS;
-  request.getUrlFunc = safeEthersGetUrl;
+  request.getUrlFunc = safeEthersGetUrlWithin(PROBE_TIMEOUT_MS);
   const provider = new ethers.JsonRpcProvider(request, network, {
     staticNetwork: true,
     batchMaxCount: 1,

@@ -51,6 +51,7 @@ import { buildAttribution } from "../lib/security/request-attribution";
 import { verifySqsMessageSignature } from "../lib/sqs-message-auth";
 import { generateId } from "../lib/utils/id";
 import { ErrorCategory, logSystemError } from "../lib/logging";
+import { isSwitchedOff } from "../lib/platform-switches";
 import { checkConcurrencyLimit } from "../lib/workflow/concurrency";
 import { hashWorkflowDefinition } from "../lib/workflow/content-hash";
 import {
@@ -570,6 +571,21 @@ function dropDuplicateDelivery(
   );
 }
 
+/**
+ * A missed-slot block run the dispatcher enqueued without a row (its phantom call failed), while an
+ * operator paused missed-slot runs: the platform never saw it, so it is refused here.
+ */
+export async function missedSlotRunPaused(
+  message: ExecutorMessage
+): Promise<boolean> {
+  return (
+    message.triggerType === "block" &&
+    !message.executionId &&
+    message.triggerData.missedSlot === true &&
+    (await isSwitchedOff("missed_slot_runs"))
+  );
+}
+
 async function processExecutorMessage(
   message: ExecutorMessage,
   latency?: ExecutionLatency
@@ -580,6 +596,14 @@ async function processExecutorMessage(
     `[Executor] Processing ${triggerType} trigger for workflow ${workflowId}` +
       (latency ? ` correlationId=${latency.correlationId}` : "")
   );
+
+  if (await missedSlotRunPaused(message)) {
+    console.log(
+      `[Executor] Missed-slot runs are paused on the platform; dropping the block run for workflow ${workflowId}`
+    );
+    await recordSkippedSample(db, { workflowId, reason: "platform_paused" });
+    return;
+  }
 
   // Load the workflow and evaluate its lifecycle state in one round-trip.
   // A soft-deleted or deactivated workflow - or one whose owning org is

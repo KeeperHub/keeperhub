@@ -106,14 +106,14 @@ describe("chainUsagesOf", () => {
     expect(usages).toEqual([]);
   });
 
-  it("marks private mempool writes and reads the node selection", () => {
+  it("marks private relay writes and reads the node selection", () => {
     const [usage] = chainUsagesOf({
       id: "wf_1",
       name: "Flow",
       nodes: [
         action("a1", {
           network: String(MAINNET),
-          usePrivateMempool: true,
+          sendMode: "private-relay",
           [RPC_SELECTION_CONFIG_KEY]: "cfg_archive",
         }),
       ],
@@ -124,6 +124,18 @@ describe("chainUsagesOf", () => {
       mode: RpcSelectionMode.CONFIG,
       configId: "cfg_archive",
     });
+  });
+
+  it("counts the old private flag alone as a read, since it sends publicly without a relay", () => {
+    const [usage] = chainUsagesOf({
+      id: "wf_1",
+      name: "Flow",
+      nodes: [
+        action("a1", { network: String(MAINNET), usePrivateMempool: true }),
+      ],
+    });
+    expect(usage.purpose).toBe(RpcPurpose.READ);
+    expect(usage.privateMempool).toBeUndefined();
   });
 
   it("skips actions that do not call their chain over RPC", () => {

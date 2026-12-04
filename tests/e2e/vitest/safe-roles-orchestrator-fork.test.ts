@@ -198,6 +198,7 @@ vi.mock("@/lib/rpc/engine", async (importOriginal) => {
     organizationId: null,
     ownRpcOnly: false,
     notices: [],
+    broadcast: [],
   };
   const client: EvmRpcClient = {
     route,

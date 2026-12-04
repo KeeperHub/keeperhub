@@ -81,6 +81,8 @@ describe.skipIf(shouldSkip)("traceExecutedCall (anvil E2E)", () => {
     });
     provider = new ethers.JsonRpcProvider(ANVIL_URL, CHAIN_ID, {
       staticNetwork: true,
+      // The 250ms read cache returns a stale nonce for back-to-back transfers.
+      cacheTimeout: -1,
     });
     wallet = new ethers.Wallet(ANVIL_PRIV_0, provider);
     await provider.send("anvil_setCode", [TARGET, TARGET_CODE]);

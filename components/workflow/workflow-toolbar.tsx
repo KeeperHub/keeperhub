@@ -41,12 +41,15 @@ import { GoLiveOverlay } from "@/components/overlays/go-live-overlay";
 import { ListingOverlay } from "@/components/overlays/listing-overlay";
 import { ManualRunInputOverlay } from "@/components/overlays/manual-run-input-overlay";
 import { WalletToolbarButton } from "@/components/workflow/wallet-toolbar-button";
+import { toastStepsNeedingSender } from "@/lib/client/needs-sender-toast";
+import { stepNeedsSender } from "@/lib/workflow/web3-connection";
 import { BUILTIN_NODE_ID } from "@/lib/workflow/editor/builtin-variables";
 import { useAuthPrompt } from "@/components/auth/provider";
 import { isAnonymousUser } from "@/lib/is-anonymous";
 import {
   ApiError,
   api,
+  DUPLICATE_ERROR_TOAST,
   type Project,
   type Tag,
   WORKFLOW_SAVE_ERROR_TOAST,
@@ -88,6 +91,7 @@ import {
   canRedoAtom,
   canUndoAtom,
   cancelPendingAutosave,
+  canvasNodeStatus,
   clearWorkflowAtom,
   currentExecutionIdAtom,
   currentWorkflowIdAtom,
@@ -111,6 +115,7 @@ import {
   isWorkflowEnabled,
   isWorkflowOwnerAtom,
   isWorkflowViewerAtom,
+  type NodeRunStatus,
   nodesAtom,
   previewVersionAtom,
   propertiesPanelActiveTabAtom,
@@ -121,6 +126,7 @@ import {
   selectedExecutionIdAtom,
   selectedNodeAtom,
   shouldShowEnableSwitch,
+  workflowDeletedAtAtom,
   workflowEnableToggleAtom,
   triggerExecuteAtom,
   undoAtom,
@@ -166,9 +172,9 @@ function updateNodesStatus(
   nodes: WorkflowNode[],
   updateNodeData: (update: {
     id: string;
-    data: { status?: "idle" | "running" | "success" | "error" };
+    data: { status?: NodeRunStatus };
   }) => void,
-  status: "idle" | "running" | "success" | "error"
+  status: NodeRunStatus
 ) {
   for (const node of nodes) {
     updateNodeData({ id: node.id, data: { status } });
@@ -398,7 +404,16 @@ function getNodeMissingFields(
       )
     );
 
-  const allMissingFields = [...missingFields, ...missingEntryFields];
+  // A copy off a Safe not in the organization's wallets has no sender yet.
+  const missingSender = stepNeedsSender(config)
+    ? [{ fieldKey: "web3Connection", fieldLabel: "Sender (Web3 Connection)" }]
+    : [];
+
+  const allMissingFields = [
+    ...missingFields,
+    ...missingEntryFields,
+    ...missingSender,
+  ];
 
   if (allMissingFields.length === 0) {
     return null;
@@ -501,7 +516,7 @@ type ExecuteTestWorkflowParams = {
   nodes: WorkflowNode[];
   updateNodeData: (update: {
     id: string;
-    data: { status?: "idle" | "running" | "success" | "error" };
+    data: { status?: NodeRunStatus };
   }) => void;
   pollingIntervalRef: React.MutableRefObject<NodeJS.Timeout | null>;
   setIsExecuting: (value: boolean) => void;
@@ -592,13 +607,7 @@ async function executeTestWorkflow({
         for (const nodeStatus of statusData.nodeStatuses) {
           updateNodeData({
             id: nodeStatus.nodeId,
-            data: {
-              status: nodeStatus.status as
-                | "idle"
-                | "running"
-                | "success"
-                | "error",
-            },
+            data: { status: canvasNodeStatus(nodeStatus) },
           });
         }
 
@@ -643,7 +652,7 @@ type WorkflowHandlerParams = {
   edges: WorkflowEdge[];
   updateNodeData: (update: {
     id: string;
-    data: { status?: "idle" | "running" | "success" | "error" };
+    data: { status?: NodeRunStatus };
   }) => void;
   isExecuting: boolean;
   setIsExecuting: (value: boolean) => void;
@@ -1514,10 +1523,17 @@ function useWorkflowActions(state: ReturnType<typeof useWorkflowState>) {
       const newWorkflow = await api.workflow.duplicate(currentWorkflowId);
       refetchSidebar({ workflowCreated: true });
       toast.success("Template ready in your workflows");
+      toastStepsNeedingSender(newWorkflow);
       router.push(`/workflows/${newWorkflow.id}`);
     } catch (error) {
       console.error("Failed to duplicate workflow:", error);
-      toast.error("Failed to duplicate workflow. Please try again.");
+      toast.error(
+        workflowSaveErrorMessage(
+          error,
+          "Failed to duplicate workflow. Please try again."
+        ),
+        DUPLICATE_ERROR_TOAST
+      );
     } finally {
       setIsDuplicating(false);
     }
@@ -2389,6 +2405,7 @@ export const WorkflowToolbar = ({
   // Signed-out visitors have no role yet may still use one, so gate on viewer only.
   const { isViewer } = useOrgAccess();
   const isWorkflowViewer = useAtomValue(isWorkflowViewerAtom);
+  const workflowDeletedAt = useAtomValue(workflowDeletedAtAtom);
   // The phone menu's button, where the org switcher hands focus when it is
   // hidden (below xs).
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -2442,6 +2459,7 @@ export const WorkflowToolbar = ({
     Boolean(effectiveWorkflowId) &&
     !state.isOwner &&
     !isWorkflowViewer &&
+    !workflowDeletedAt &&
     state.workflowVisibility === "public";
   // A read-only member of the workflow's org: a badge, never Use template.
   const showsViewOnlyBadge =

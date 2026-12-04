@@ -11,6 +11,8 @@ import type { NodeExecutionStatus } from "@/lib/errors/execution-status";
 import { ErrorCategory, logSystemError, logUserError } from "@/lib/logging";
 import { computeAutoLayout } from "@/lib/workflow/editor/auto-layout";
 import { buildExecutionLogsMap } from "@/lib/workflow/editor/template-helpers";
+import type { NodeOutcome } from "@/lib/workflow/executor/run-outcome-keys";
+import { isSavedNodeStatus } from "@/lib/workflow/saved-node-status";
 
 export type WorkflowNodeType = "trigger" | "action" | "add";
 
@@ -65,12 +67,48 @@ const TRIGGER_TYPES: ReadonlySet<string> = new Set(
   Object.values(WorkflowTriggerEnum)
 );
 
+/**
+ * A node's state in the run on screen. A bundle step that missed, sent nothing
+ * or landed late has its own state; these are never saved with the workflow.
+ */
+export type NodeRunStatus =
+  | "idle"
+  | "running"
+  | "success"
+  | "error"
+  | "not-included"
+  | "skipped"
+  | "landed-late"
+  | "landed-late-reverted"
+  | "public-pending"
+  | "waiting";
+
+const OUTCOME_STATUS: Record<NodeOutcome, NodeRunStatus> = {
+  "not-included": "not-included",
+  "skipped-in-flight": "skipped",
+  "landed-late": "landed-late",
+  "landed-late-reverted": "landed-late-reverted",
+  "public-pending": "public-pending",
+  waiting: "waiting",
+};
+
+/** How the canvas shows a node of a run, from the status route's entry. */
+export function canvasNodeStatus(entry: {
+  status: string;
+  outcome?: NodeOutcome;
+}): NodeRunStatus {
+  if (entry.outcome) {
+    return OUTCOME_STATUS[entry.outcome];
+  }
+  return isSavedNodeStatus(entry.status) ? entry.status : "idle";
+}
+
 export type WorkflowNodeData = {
   label: string;
   description?: string;
   type: WorkflowNodeType;
   config?: Record<string, unknown>;
-  status?: "idle" | "running" | "success" | "error";
+  status?: NodeRunStatus;
   enabled?: boolean; // Whether the step is enabled (defaults to true)
   onClick?: () => void; // For the "add" node type
 };
@@ -131,6 +169,9 @@ export const isWorkflowOwnerAtom = atom<boolean>(true); // Whether current user 
 // The caller reads this workflow as a viewer of its organization: full read
 // access (runs, history) but no edits.
 export const isWorkflowViewerAtom = atom<boolean>(false);
+// When the workflow was deleted (ISO string), or null for a live workflow. A
+// deleted workflow opens read-only for its organization.
+export const workflowDeletedAtAtom = atom<string | null>(null);
 export const isWorkflowEnabled = atom<boolean>(false);
 // The toolbar's Enable switch handler (validation, sign-in prompt, API call),
 // published for the Configuration sheet's switch so it always acts on the
@@ -213,6 +254,8 @@ export type ExecutionLogEntry = {
   nodeType: string;
   status: NodeExecutionStatus;
   output?: unknown;
+  // Not included, while the run lists a late landing of one of its loop-back passes.
+  loopPassPaid?: true;
 };
 
 // Map of nodeId -> execution log entry for the currently selected execution
@@ -700,6 +743,7 @@ export const resetWorkflowStateForOrgSwitchAtom = atom(null, (_get, set) => {
   set(currentWorkflowPublicTagsAtom, []);
   set(isWorkflowOwnerAtom, true);
   set(isWorkflowViewerAtom, false);
+  set(workflowDeletedAtAtom, null);
   set(isWorkflowEnabled, false);
   set(workflowNotFoundAtom, false);
   set(currentExecutionIdAtom, null);

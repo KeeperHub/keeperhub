@@ -336,16 +336,29 @@ function endpointIdentity(
   ];
 }
 
+/** Extra broadcast RPCs, on a route of KeeperHub endpoints only. */
+function broadcastFor(
+  parts: RouteParts,
+  platform: PlatformEndpoints
+): readonly SecretUrl[] {
+  const platformOnly =
+    parts.primary.origin === RpcOrigin.PLATFORM &&
+    (parts.fallback?.origin ?? RpcOrigin.PLATFORM) === RpcOrigin.PLATFORM;
+  return platformOnly ? (platform.broadcast ?? []) : [];
+}
+
 function routeKey(
   chainId: number,
   organizationId: string | null,
-  parts: RouteParts
+  parts: RouteParts,
+  broadcast: readonly SecretUrl[]
 ): string {
   const identity = JSON.stringify([
     chainId,
     organizationId,
     endpointIdentity(parts.primary),
     endpointIdentity(parts.fallback),
+    broadcast.map((url) => url.reveal()),
   ]);
   return createHash(FINGERPRINT_HASH)
     .update(identity)
@@ -398,10 +411,11 @@ export function resolveRoute(input: ResolveRouteInput): ResolveRouteResult {
     return partsResult;
   }
   const { parts } = partsResult;
+  const broadcast = broadcastFor(parts, platform);
   return {
     ok: true,
     route: {
-      key: routeKey(chainId, organizationId, parts),
+      key: routeKey(chainId, organizationId, parts, broadcast),
       chain,
       transport: parts.primary.transport,
       primary: parts.primary,
@@ -409,6 +423,7 @@ export function resolveRoute(input: ResolveRouteInput): ResolveRouteResult {
       organizationId,
       ownRpcOnly,
       notices: parts.notices,
+      broadcast,
     },
   };
 }

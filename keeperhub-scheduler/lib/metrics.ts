@@ -184,8 +184,15 @@ export const sqsEnqueueTotal = new Counter({
 
 export const dispatchRefusedTotal = new Counter({
   name: `${PREFIX}_dispatch_refused_total`,
-  help: "Block triggers refused at admission (over plan limit or gated action) and skipped without enqueueing, per chain. Not an error: the block matched, the org may not run it.",
+  help: "Block triggers refused at admission and skipped without enqueueing, per chain and reason: execution_limit (over the plan limit) or plan_feature (a gated action), where the block matched but the org may not run it; platform_paused, an operator switch that stops missed-slot runs. Not an error.",
   labelNames: ["chain", "reason"] as const,
+  registers: [registry],
+});
+
+const skipCheckFailedTotal = new Counter({
+  name: `${PREFIX}_skip_check_failed_total`,
+  help: "Blocks of skip-if-running workflows not dispatched because the platform's skip check failed (fails closed), per chain: transport errors, 5xx and unexpected 4xx (such as an auth failure), not a workflow that is deleted or deactivated, or whose organization or owner is deactivated. Sustained growth means such keepers are not running.",
+  labelNames: ["chain"] as const,
   registers: [registry],
 });
 
@@ -299,6 +306,9 @@ export const metrics = {
   recordDispatchRefused(chain: string, reason: string): void {
     dispatchRefusedTotal.inc({ chain, reason });
   },
+  recordSkipCheckFailed(chain: string): void {
+    skipCheckFailedTotal.inc({ chain });
+  },
   recordUnhandledRejection(): void {
     unhandledRejectionsTotal.inc();
   },
@@ -348,6 +358,7 @@ export const silentChainMetrics: ChainMetrics = {
   recordReconnect: noop,
   recordUrlFlip: noop,
   recordSqsEnqueue: noop,
+  recordSkipCheckFailed: noop,
   recordDispatchRefused: noop,
   observeReconnectDuration: noop,
   observeBlockLag: noop,

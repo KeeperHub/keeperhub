@@ -76,6 +76,7 @@ function route(
     organizationId,
     ownRpcOnly: false,
     notices: [],
+    broadcast: [],
   };
 }
 

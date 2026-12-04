@@ -513,18 +513,15 @@ jobs:
           # Write-bearing L2 protocols provision balances by storage
           # fabrication (eth_getStorageAt) and native gas (anvil_setBalance),
           # which public upstreams reject as archive requests. Prefer the
-          # dedicated secret, then an Alchemy archive upstream derived from
-          # CHAIN_RPC_CONFIG, and only fall back to the public default
-          # (read-only-safe) last.
-          ARCHIVE_FROM_CONFIG=""
+          # dedicated secret, then both CHAIN_RPC_CONFIG endpoints for the
+          # chain (fallback, then primary), and only fall back to the public
+          # default (read-only-safe) last.
+          FALLBACK_FROM_CONFIG=""
+          PRIMARY_FROM_CONFIG=""
           case "${{ matrix.chain_id }}" in
             8453) CFG_KEY="base-mainnet" ;;
             42161) CFG_KEY="arbitrum-mainnet" ;;
           esac
-          # fallbackRpcUrl is the archive-grade endpoint for both chains (Base
-          # -> Alchemy, Arbitrum -> arb1.arbitrum.io), verified to serve the
-          # storage/account reads fabrication needs; the primary is the
-          # techops load balancer used for reads.
           # chain-config stores the value gzip-compressed and base64-encoded
           # behind a KHGZ1 prefix (see update-ssm-parameter.yml). jq cannot read
           # that, and `// empty` swallows the failure, so a compressed secret
@@ -541,11 +538,13 @@ jobs:
               *) DECODED_CFG="$CHAIN_RPC_CONFIG" ;;
             esac
             if [ -n "$DECODED_CFG" ]; then
-              # Prefer the archive-grade fallback, but accept the primary so a
-              # config without a fallback still beats the public default.
-              ARCHIVE_FROM_CONFIG=$(printf '%s' "$DECODED_CFG" | jq -r --arg k "$CFG_KEY" \
-                '.[$k].fallbackRpcUrl // .[$k].primaryRpcUrl // empty' 2>/dev/null) || ARCHIVE_FROM_CONFIG=""
-              if [ -z "$ARCHIVE_FROM_CONFIG" ]; then
+              # Both are candidates, so an exhausted fallback provider still
+              # leaves the primary ahead of the public default.
+              FALLBACK_FROM_CONFIG=$(printf '%s' "$DECODED_CFG" | jq -r --arg k "$CFG_KEY" \
+                '.[$k].fallbackRpcUrl // empty' 2>/dev/null) || FALLBACK_FROM_CONFIG=""
+              PRIMARY_FROM_CONFIG=$(printf '%s' "$DECODED_CFG" | jq -r --arg k "$CFG_KEY" \
+                '.[$k].primaryRpcUrl // empty' 2>/dev/null) || PRIMARY_FROM_CONFIG=""
+              if [ -z "$FALLBACK_FROM_CONFIG" ] && [ -z "$PRIMARY_FROM_CONFIG" ]; then
                 echo "::warning::CHAIN_RPC_CONFIG parsed but has no RPC URL for ${CFG_KEY}; falling back to the public upstream"
               fi
             fi
@@ -564,7 +563,8 @@ jobs:
           HEAD=""
           for CANDIDATE in \
             "ANVIL_FORK_*_URL secret|$SECRET_URL" \
-            "CHAIN_RPC_CONFIG|$ARCHIVE_FROM_CONFIG" \
+            "CHAIN_RPC_CONFIG fallback|$FALLBACK_FROM_CONFIG" \
+            "CHAIN_RPC_CONFIG primary|$PRIMARY_FROM_CONFIG" \
             "public default (matrix.default_upstream)|${{ matrix.default_upstream }}"; do
             SOURCE="${CANDIDATE%%|*}"
             URL="${CANDIDATE#*|}"
@@ -769,7 +769,7 @@ jobs:
           # answers 503 before it reads either value and both are inert.
           # They stay wired so re-enabling the flag needs one edit, not three.
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          ai_model: claude-3-5-haiku-20241022
+          ai_model: claude-haiku-5-5
           safe_fetch_shadow: "true"
           # Forward sandbox config to the app container so the production build
           # does not throw at run-code module load. The sandbox-run-code suite

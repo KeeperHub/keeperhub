@@ -69,6 +69,11 @@ export const PlatformRpcPurpose = {
   NO_ORGANIZATION: "no-organization",
   /** Reads whose result is cached for every organization, such as an ABI. */
   SHARED_CACHE: "shared-cache",
+  /**
+   * KeeperHub's own reads about a send, such as whether a bundle or its public
+   * copy landed, checked on its endpoints rather than the organization's.
+   */
+  SEND_CHECK: "send-check",
 } as const;
 export type PlatformRpcPurpose =
   (typeof PlatformRpcPurpose)[keyof typeof PlatformRpcPurpose];
@@ -111,6 +116,8 @@ export type PlatformEndpoints = {
   wssFallback?: SecretUrl;
   /** Set only when the chain routes private-mempool writes through a relay. */
   privateTx?: SecretUrl;
+  /** Extra public RPCs a signed write is also sent to, after the primary. */
+  broadcast?: readonly SecretUrl[];
 };
 
 /** An organization's endpoints for one chain. */
@@ -183,4 +190,9 @@ export type RpcRoute = {
   organizationId: string | null;
   ownRpcOnly: boolean;
   notices: readonly RpcRouteNotice[];
+  /**
+   * KeeperHub's extra broadcast RPCs, on a route of KeeperHub endpoints only.
+   * A route that reaches an organization's endpoints never sends there.
+   */
+  broadcast: readonly SecretUrl[];
 };

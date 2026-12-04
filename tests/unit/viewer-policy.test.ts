@@ -89,6 +89,7 @@ const EXPECTED_VIEWER_EXEMPT = [
   "app/api/internal/rpc-usage/route.ts",
   "app/api/internal/schedules/[scheduleId]/route.ts",
   "app/api/internal/wallet-unlock/route.ts",
+  "app/api/mcp/connections/[connectionId]/route.ts",
   "app/api/mcp/workflows/[slug]/call/route.ts",
   "app/api/oauth/register/route.ts",
   "app/api/oauth/token/route.ts",

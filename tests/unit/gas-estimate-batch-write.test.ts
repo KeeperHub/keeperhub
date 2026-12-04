@@ -67,8 +67,18 @@ vi.mock("@/lib/rpc/engine", async () => ({
   rpc: {
     evm: async (...args: unknown[]) => ({
       manager: await mockRpcManager(...args),
+      route: {
+        chain: { chainId: 1, name: "Ethereum" },
+        primary: { role: "primary" },
+        ownRpcOnly: false,
+      },
     }),
   },
+}));
+
+vi.mock("@/lib/logging", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/logging")>()),
+  logSystemError: vi.fn(),
 }));
 
 const mockResolveSignerForNode = vi.fn();
@@ -79,8 +89,14 @@ vi.mock("@/lib/safe/signer-resolver", () => ({
 }));
 
 import { POST } from "@/app/api/gas/estimate/route";
+import { logSystemError } from "@/lib/logging";
 import { RpcRouteError, RpcRouteErrorCode } from "@/lib/rpc/engine/route-error";
 import { orgScope } from "@/lib/rpc/engine/scope";
+import { RpcPurpose } from "@/lib/rpc/engine/types";
+import {
+  SENDER_NOT_CHOSEN,
+  SenderNotChosenError,
+} from "@/lib/safe/sender-not-chosen";
 
 const WORK_ABI = JSON.stringify([
   {
@@ -188,7 +204,12 @@ describe("POST /api/gas/estimate - batch-write-contract", () => {
       })
     );
 
-    expect(mockRpcManager).toHaveBeenCalledWith(orgScope("org-1"), 1);
+    // The send's own route, as the step's write would take.
+    expect(mockRpcManager).toHaveBeenCalledWith(
+      orgScope("org-1"),
+      1,
+      expect.objectContaining({ purpose: RpcPurpose.WRITE })
+    );
   });
 
   it("answers 400 with the route error when the organization cannot reach the chain", async () => {
@@ -304,6 +325,94 @@ describe("POST /api/gas/estimate - batch-write-contract", () => {
     expect(data.error).toContain("EOA");
     expect(mockBuildCallsWithMeta).not.toHaveBeenCalled();
     expect(mockEstimateGas).not.toHaveBeenCalled();
+  });
+
+  it("estimates a step with the inert mark as if no sender were set", async () => {
+    const response = await POST(
+      makeRequest({
+        chainId: 1,
+        actionSlug: "batch-write-contract",
+        config: {
+          calls: JSON.stringify(SAMPLE_CALLS),
+          web3Connection: SENDER_NOT_CHOSEN,
+        },
+      })
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockResolveSignerForNode).toHaveBeenCalledWith(
+      expect.objectContaining({ web3Connection: undefined })
+    );
+    expect(mockEstimateGas).toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "write-contract",
+      { contractAddress: JOB_1, abi: WORK_ABI, abiFunction: "work" },
+    ],
+    ["transfer-funds", { recipientAddress: JOB_1, amount: "1" }],
+    ["transfer-token", { recipientAddress: JOB_1, amount: "1" }],
+  ])("refuses %s with no sender before any RPC", async (actionSlug, config) => {
+    const response = await POST(
+      makeRequest({
+        chainId: 1,
+        actionSlug,
+        config: { ...config, web3Connection: SENDER_NOT_CHOSEN },
+      })
+    );
+
+    expect(response.status).toBe(400);
+    const data = (await response.json()) as { error: string };
+    expect(data.error).toBe(new SenderNotChosenError().message);
+    expect(mockRpcManager).not.toHaveBeenCalled();
+    expect(mockResolveSignerForNode).not.toHaveBeenCalled();
+  });
+
+  it("answers any other sender lookup failure with a 400, not a 500", async () => {
+    mockResolveSignerForNode.mockRejectedValueOnce(
+      new Error("web3Connection names a Safe that is not deployed")
+    );
+
+    const response = await POST(
+      makeRequest({
+        chainId: 1,
+        actionSlug: "batch-write-contract",
+        config: {
+          calls: JSON.stringify(SAMPLE_CALLS),
+          web3Connection: "safe:gone",
+        },
+      })
+    );
+
+    expect(response.status).toBe(400);
+    const data = (await response.json()) as { error: string };
+    expect(data.error).toBe(
+      "Failed to resolve Web3 Connection: web3Connection names a Safe that is not deployed"
+    );
+    expect(mockRpcManager).not.toHaveBeenCalled();
+    expect(logSystemError).not.toHaveBeenCalled();
+  });
+
+  it("keeps a fault in the sender lookup on the 500 path, logged", async () => {
+    mockResolveSignerForNode.mockRejectedValueOnce(
+      new Error("connection terminated unexpectedly")
+    );
+
+    const response = await POST(
+      makeRequest({
+        chainId: 1,
+        actionSlug: "batch-write-contract",
+        config: {
+          calls: JSON.stringify(SAMPLE_CALLS),
+          web3Connection: "safe:abc",
+        },
+      })
+    );
+
+    expect(response.status).toBe(500);
+    expect(mockRpcManager).not.toHaveBeenCalled();
+    expect(logSystemError).toHaveBeenCalled();
   });
 
   it("passes chainId and the node's web3Connection to resolveSignerForNode", async () => {

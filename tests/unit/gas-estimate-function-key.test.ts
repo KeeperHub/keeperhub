@@ -35,6 +35,12 @@ vi.mock("@/lib/rpc/engine", async () => ({
       manager: {
         executeWithFailover: (fn: (provider: unknown) => unknown) =>
           fn({ estimateGas }),
+        hasPrivateRelayPrimary: () => false,
+      },
+      route: {
+        chain: { chainId: 1, name: "Ethereum" },
+        primary: { role: "primary" },
+        ownRpcOnly: false,
       },
     }),
   },

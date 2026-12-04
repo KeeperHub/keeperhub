@@ -34,6 +34,11 @@ export type BlockWorkflowGroups = {
 
 type ResponseWorkflow = FetchBlockWorkflowsResponse["workflows"][number];
 
+// Same reading as the app's resolveSwitch: true or "true" is on, anything else off.
+function isOn(value: string | boolean | undefined): boolean {
+  return value === true || value === "true";
+}
+
 function toBlockWorkflow(workflow: ResponseWorkflow): BlockWorkflow {
   const config = workflow.nodes[0]?.data?.config;
   return {
@@ -43,6 +48,8 @@ function toBlockWorkflow(workflow: ResponseWorkflow): BlockWorkflow {
     organizationId: workflow.organizationId,
     network: config?.network ?? String(workflow.rpcRoute?.chainId ?? ""),
     blockInterval: Number(config?.blockInterval) || 1,
+    skipIfRunning: isOn(config?.skipIfRunning),
+    runOnMissedSlot: isOn(config?.runOnMissedSlot),
   };
 }
 

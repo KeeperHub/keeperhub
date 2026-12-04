@@ -252,14 +252,16 @@ export function rpcStepDetail(step: {
   rpcOrigin: RpcOrigin | null;
   rpcConfigId: string | null;
   rpcConfigName: string | null;
-  rpcEndpoints: RpcEndpointUsageView[];
+  /** Absent from an older server's answer, which only had the attribution. */
+  rpcEndpoints?: RpcEndpointUsageView[];
 }): RpcStepDetail {
-  const [only, ...others] = step.rpcEndpoints;
+  const endpoints = step.rpcEndpoints ?? [];
+  const [only, ...others] = endpoints;
   if (only && others.length === 0 && only.errors === 0) {
     return { kind: "single", endpoint: only };
   }
   if (only) {
-    return { kind: "list", endpoints: step.rpcEndpoints };
+    return { kind: "list", endpoints };
   }
   if (step.rpcOrigin === null) {
     return { kind: "none" };

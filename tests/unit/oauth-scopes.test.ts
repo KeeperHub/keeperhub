@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   isToolAllowed,
   parseScopeInput,
+  roleScopeCeiling,
+  scopeOutgrows,
   scopeSatisfies,
 } from "@/lib/mcp/oauth-scopes";
 
@@ -153,5 +155,35 @@ describe("parseScopeInput — null means unrestricted, so only omission may reac
     expect(parseScopeInput(["mcp:write"])).toBe("mcp:write");
     expect(parseScopeInput("mcp:read mcp:write")).toBe("mcp:read mcp:write");
     expect(parseScopeInput(["mcp:write", "bogus"])).toBe("mcp:write");
+  });
+});
+
+describe("roleScopeCeiling", () => {
+  it("holds a viewer to read", () => {
+    expect(roleScopeCeiling("viewer")).toBe("mcp:read");
+  });
+
+  it.each(["owner", "admin", "member", null, undefined])(
+    "sets no ceiling for %s",
+    (role) => {
+      expect(roleScopeCeiling(role)).toBeNull();
+    }
+  );
+});
+
+describe("scopeOutgrows", () => {
+  it("flags a session that could write when the credential now only reads", () => {
+    expect(scopeOutgrows("mcp:write", "mcp:read")).toBe(true);
+    expect(scopeOutgrows("mcp:read mcp:write", "mcp:read")).toBe(true);
+  });
+
+  it("flags an unscoped session under a scoped credential", () => {
+    expect(scopeOutgrows(undefined, "mcp:read")).toBe(true);
+  });
+
+  it("keeps a session at or below the credential's scope", () => {
+    expect(scopeOutgrows("mcp:read", "mcp:read")).toBe(false);
+    expect(scopeOutgrows("mcp:read", "mcp:write")).toBe(false);
+    expect(scopeOutgrows("mcp:write", undefined)).toBe(false);
   });
 });

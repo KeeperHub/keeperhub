@@ -84,10 +84,16 @@ vi.mock("@/lib/rpc/engine", async (importOriginal) => ({
     evm: vi.fn().mockImplementation(() =>
       Promise.resolve({
         manager: {
+          hasPrivateRelayPrimary: () => false,
           resolveActiveRpcUrl: vi
             .fn()
             .mockResolvedValue("https://rpc.example.com"),
           executeWithFailover: mockExecuteWithFailover,
+        },
+        route: {
+          chain: { chainId: 1, name: "Ethereum" },
+          primary: { role: "primary" },
+          ownRpcOnly: false,
         },
       })
     ),
@@ -224,6 +230,8 @@ vi.mock("@/lib/contracts/abis/erc20.json", () => ({
   ],
 }));
 
+import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { RpcUserEndpointError } from "@/lib/rpc/providers";
 import type { TransferTokenCoreInput } from "@/plugins/web3/steps/transfer-token-core";
 import { transferTokenCore } from "@/plugins/web3/steps/transfer-token-core";
 
@@ -364,6 +372,86 @@ describe("transfer-token-core - executedCall on direct send", () => {
         functionName: "transfer",
       })
     );
+  });
+});
+
+describe("transfer-token-core - Send as", () => {
+  it("selects the relay from sendMode alone", async () => {
+    const { rpc } = await import("@/lib/rpc/engine");
+    vi.mocked(rpc.evm).mockClear();
+    await transferTokenCore(makeInput({ sendMode: "private-relay" }));
+    expect(vi.mocked(rpc.evm).mock.calls[0]?.[2]).toMatchObject({
+      privateMempool: { strict: true },
+    });
+  });
+
+  it("asks for the relay only where there is one for an old non-boolean flag", async () => {
+    const { rpc } = await import("@/lib/rpc/engine");
+    vi.mocked(rpc.evm).mockClear();
+    await transferTokenCore(
+      makeInput({ usePrivateMempool: 1 as unknown as boolean })
+    );
+    expect(vi.mocked(rpc.evm).mock.calls[0]?.[2]).toMatchObject({
+      privateMempool: { strict: true },
+    });
+  });
+
+  it("refuses an unknown sendMode as a user error before any RPC", async () => {
+    const { rpc } = await import("@/lib/rpc/engine");
+    vi.mocked(rpc.evm).mockClear();
+    const result = await transferTokenCore(
+      makeInput({ sendMode: "private_relay" })
+    );
+    expect(result).toMatchObject({ success: false, errorClass: "user" });
+    expect(vi.mocked(rpc.evm)).not.toHaveBeenCalled();
+  });
+
+  it("fails as a user error when the chain has no relay", async () => {
+    const { rpc } = await import("@/lib/rpc/engine");
+    const { PrivateRelayUnavailableError } = await import(
+      "@/lib/rpc/providers/transport-error"
+    );
+    vi.mocked(rpc.evm).mockRejectedValueOnce(
+      new PrivateRelayUnavailableError("no relay")
+    );
+    const result = await transferTokenCore(
+      makeInput({ sendMode: "private-relay" })
+    );
+    expect(result).toMatchObject({
+      success: false,
+      error: "no relay",
+      errorClass: "user",
+    });
+  });
+});
+
+describe("transfer-token-core - a redirecting RPC", () => {
+  const USER_REDIRECT =
+    "Your RPC endpoint for Ethereum answered with a redirect, which is not followed; set it to the final https:// address";
+
+  it("keeps the organization's own endpoint the user's fault through the metadata read", async () => {
+    mockExecuteWithFailover.mockRejectedValue(
+      new RpcUserEndpointError(USER_REDIRECT)
+    );
+    const result = await transferTokenCore(makeInput());
+    expect(result).toMatchObject({
+      success: false,
+      error: `Failed to read token metadata or balance: ${USER_REDIRECT}`,
+      errorClass: ExecutionErrorType.USER,
+    });
+  });
+
+  it("leaves a platform URL's redirect without a class", async () => {
+    mockExecuteWithFailover.mockRejectedValue(
+      new Error("RPC failed on both endpoints: redirect")
+    );
+    const result = await transferTokenCore(makeInput());
+    expect(result).toMatchObject({
+      success: false,
+      error:
+        "Failed to read token metadata or balance: RPC failed on both endpoints: redirect",
+    });
+    expect((result as { errorClass?: unknown }).errorClass).toBeUndefined();
   });
 });
 

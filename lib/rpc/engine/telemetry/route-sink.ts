@@ -33,6 +33,8 @@ const EVENT_POSITIONS: Record<
   [RpcTelemetryEventType.FAILOVER_ACTIVATED]: [RpcRoutePosition.PRIMARY],
   [RpcTelemetryEventType.RECOVERED]: [RpcRoutePosition.PRIMARY],
   [RpcTelemetryEventType.BOTH_FAILED]: BOTH_POSITIONS,
+  [RpcTelemetryEventType.BOTH_LAGGING]: BOTH_POSITIONS,
+  [RpcTelemetryEventType.RELAY_WRONG_CHAIN]: [RpcRoutePosition.PRIMARY],
   [RpcTelemetryEventType.CREATED]: BOTH_POSITIONS,
 };
 

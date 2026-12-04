@@ -65,6 +65,7 @@ function route(primary: RpcEndpoint): RpcRoute {
     organizationId: ORG_ID,
     ownRpcOnly: false,
     notices: [],
+    broadcast: [],
   };
 }
 

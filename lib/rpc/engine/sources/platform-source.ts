@@ -3,7 +3,11 @@ import { db } from "@/lib/db";
 import { type Chain, chains } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError, logWarn } from "@/lib/logging";
 import { getErrorMessage } from "@/lib/utils";
-import { type BuilderRpcUrls, normalizeBuilderRpcUrls } from "../../rpc-config";
+import {
+  type BuilderRpcUrls,
+  cleanBroadcastRpcUrls,
+  normalizeBuilderRpcUrls,
+} from "../../rpc-config";
 import { SecretUrl } from "../secret-url";
 import {
   type PlatformEndpoints,
@@ -34,6 +38,7 @@ type ChainRow = Pick<
   | "defaultFallbackWss"
   | "usePrivateMempoolRpc"
   | "defaultPrivateRpcUrl"
+  | "broadcastRpcUrls"
 >;
 
 /** Map a `chains` row to the engine's shape. Throws on a malformed URL. */
@@ -56,6 +61,12 @@ export function platformRecordFromChainRow(row: ChainRow): PlatformChainRecord {
       privateTx: row.usePrivateMempoolRpc
         ? SecretUrl.parseOptional(row.defaultPrivateRpcUrl)
         : undefined,
+      // Cleaned again at run time: a stored list may predate the seed's checks.
+      broadcast: cleanBroadcastRpcUrls(row.broadcastRpcUrls, [
+        row.defaultPrimaryRpc,
+        row.defaultFallbackRpc,
+        row.defaultPrivateRpcUrl,
+      ]).map((url) => SecretUrl.parse(url)),
     },
   };
 }

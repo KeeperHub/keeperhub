@@ -9,6 +9,7 @@ import { chains, type SafeWallet, safeWallets } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError, logUserError } from "@/lib/logging";
 import { startSafeDeployMetrics } from "@/lib/metrics/instrumentation/safe";
 import { RpcPurpose, rpc, rpcScopeForOrganization } from "@/lib/rpc/engine";
+import { scrubErrorText } from "@/lib/rpc/scrub-rpc-urls";
 import {
   buildCreateProxyCalldata,
   buildSetupCalldata,
@@ -486,7 +487,7 @@ export async function reconcileSafeWalletForChain(input: {
     return {
       chainId,
       status: "failed",
-      error: error instanceof Error ? error.message : String(error),
+      error: scrubErrorText(error),
     };
   }
 }
@@ -550,7 +551,7 @@ async function reconcileRoleForSafe(
     );
     return {
       status: "failed",
-      error: error instanceof Error ? error.message : String(error),
+      error: scrubErrorText(error),
     };
   }
 }

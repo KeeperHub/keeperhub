@@ -517,3 +517,33 @@ describe("resolveRoute", () => {
     });
   });
 });
+
+describe("extra broadcast endpoints", () => {
+  const withBroadcast: PlatformEndpoints = {
+    ...platform,
+    broadcast: [url("https://extra-broadcast.example.com/rpc")],
+  };
+
+  it("carries KeeperHub's on a route of KeeperHub endpoints only", () => {
+    const route = ok(resolveRoute(input({ platform: withBroadcast })));
+    expect(route.broadcast.map((entry) => entry.hostname)).toEqual([
+      "extra-broadcast.example.com",
+    ]);
+  });
+
+  it("never carries them on a route that reaches the organization's endpoints", () => {
+    const route = ok(
+      resolveRoute(
+        input({ platform: withBroadcast, org: orgState([config()]) })
+      )
+    );
+    expect(route.primary.origin).toBe(RpcOrigin.ORG);
+    expect(route.broadcast).toEqual([]);
+  });
+
+  it("keeps routes with and without them apart", () => {
+    const bare = ok(resolveRoute(input()));
+    const extra = ok(resolveRoute(input({ platform: withBroadcast })));
+    expect(bare.key).not.toBe(extra.key);
+  });
+});
