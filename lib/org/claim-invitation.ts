@@ -2,7 +2,7 @@ import "server-only";
 import { and, eq, gt } from "drizzle-orm";
 import { invitation, member } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
-import { hasActiveOwner } from "@/lib/org/active-owner";
+import { hasActiveOwner, lockOwnerRows } from "@/lib/org/active-owner";
 import { generateId } from "@/lib/utils/id";
 
 /** Marks the invitation accepted if it is still pending and unexpired. */
@@ -37,8 +37,8 @@ export class InvitationClosed extends Error {
 
 /**
  * Claims the invitation, then adds the member, inside the caller's
- * transaction. The claim comes first so a deactivation that cancelled the
- * invitation wins, and one still running waits for this commit.
+ * transaction. The Owner's rows are locked first, in the order deactivation
+ * takes them, so a deactivation still running is waited for, not deadlocked.
  */
 export async function joinByInvitation(
   tx: Tx,
@@ -49,6 +49,7 @@ export async function joinByInvitation(
     role: string;
   }
 ): Promise<void> {
+  await lockOwnerRows(tx, join.organizationId);
   if (!(await claimPendingInvitation(tx, join.invitationId))) {
     throw new InvitationClosed("not_pending");
   }

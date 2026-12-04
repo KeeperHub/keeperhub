@@ -53,6 +53,8 @@ import {
   assertInvitableRole,
   assertRoleChange,
 } from "@/lib/org/assignable-role";
+import { keepJoinIfOwnerActive } from "@/lib/org/join-guard";
+import { noteKeepsOwnerRefusal } from "@/lib/org/keeps-owner";
 import { revokeMcpGrantsOnViewerDowngrade } from "@/lib/org/viewer-downgrade";
 import { isViewerRole, VIEWER_ROLE } from "@/lib/organization/role-label";
 import { recordAuditEvent } from "@/lib/security/audit-log";
@@ -491,6 +493,7 @@ const plugins = [
         if (!(await hasActiveOwner(db, data.invitation.organizationId))) {
           throw new APIError("CONFLICT", {
             message: NO_ACTIVE_OWNER_MESSAGE,
+            code: "NO_ACTIVE_OWNER",
           });
         }
       },
@@ -520,6 +523,41 @@ const plugins = [
       },
 
       async afterAcceptInvitation(data) {
+        // The Owner may have been deactivated between beforeAcceptInvitation and the join.
+        let kept = true;
+        try {
+          kept = await keepJoinIfOwnerActive({
+            organizationId: data.organization.id,
+            memberId: data.member.id,
+            userId: data.user.id,
+            invitationId: data.invitation.id,
+          });
+        } catch (error) {
+          // Keeps the join: the guard only matters in a rare race.
+          logSystemError(
+            ErrorCategory.DATABASE,
+            "[Org] Owner re-check after invitation accept failed",
+            error,
+            { organizationId: data.organization.id }
+          );
+        }
+        if (!kept) {
+          await recordAuditEvent({
+            actor: {
+              userId: data.user.id,
+              organizationId: data.organization.id,
+              authMethod: "session",
+            },
+            action: "member.join_undone",
+            resourceType: "member",
+            resourceId: data.member.id,
+            before: { role: data.member.role },
+          });
+          throw new APIError("CONFLICT", {
+            message: NO_ACTIVE_OWNER_MESSAGE,
+            code: "NO_ACTIVE_OWNER",
+          });
+        }
         await recordAuditEvent({
           actor: {
             userId: data.user.id,
@@ -1227,6 +1265,7 @@ export const auth = betterAuth({
   },
   onAPIError: {
     onError: (error, _ctx) => {
+      noteKeepsOwnerRefusal(error);
       // KEEP-612: emit the sessions-backstop detection signal if this error
       // is the migration-0090 KH001 reject (a deactivated-user session insert
       // that bypassed the session.create.before gate). reportSessionBackstop

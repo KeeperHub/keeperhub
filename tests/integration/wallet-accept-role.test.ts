@@ -20,6 +20,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession } } }));
 vi.mock("@/lib/org/active-owner", () => ({
   hasActiveOwner,
+  lockOwnerRows: vi.fn(),
   NO_ACTIVE_OWNER_MESSAGE: "no active owner",
 }));
 vi.mock("@/lib/org/wallet-invite-challenge", () => ({

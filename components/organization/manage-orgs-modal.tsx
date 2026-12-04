@@ -788,6 +788,13 @@ export function ManageOrgsModal({
     }
   }, [organizationId, isStaleRequest]);
 
+  // After a refused change: roles may have moved under us (an ownership
+  // transfer), so reload them, our own role included.
+  const reloadRoles = useCallback(() => {
+    fetchMembers();
+    refetchOrganizations();
+  }, [fetchMembers]);
+
   // Fetch per-member 2FA status. Owner/admin-gated on the server; we only
   // call it when the caller can manage the org to avoid a guaranteed 403.
   const fetchTwoFactorStatuses = useCallback(async () => {
@@ -1079,6 +1086,7 @@ export function ManageOrgsModal({
 
       if (error) {
         toast.error(error.message || "Failed to remove member");
+        reloadRoles();
         return;
       }
 
@@ -1106,6 +1114,7 @@ export function ManageOrgsModal({
 
         if (error) {
           toast.error(error.message || "Failed to update role");
+          reloadRoles();
           return;
         }
 
@@ -1117,7 +1126,7 @@ export function ManageOrgsModal({
         setUpdatingRoleMemberId(null);
       }
     },
-    [managedOrgId, fetchMembers]
+    [managedOrgId, fetchMembers, reloadRoles]
   );
 
   const handleAcceptInvitation = async (invitationId: string) => {
@@ -1138,6 +1147,8 @@ export function ManageOrgsModal({
               result.error.code ||
               "Failed to accept invitation"
           );
+          // It may have been cancelled meanwhile: show the current list.
+          fetchInvitations();
           return;
         }
       }
@@ -1152,6 +1163,8 @@ export function ManageOrgsModal({
       router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "An error occurred");
+      // A wallet invitation may have been cancelled meanwhile too.
+      fetchInvitations();
     } finally {
       setProcessingInvite(null);
     }

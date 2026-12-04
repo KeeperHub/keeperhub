@@ -1,7 +1,7 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { organizationApiKeys, sessions, users } from "@/lib/db/schema";
+import { member, organizationApiKeys, sessions, users } from "@/lib/db/schema";
 import { sendAccountDeactivatedEmail } from "@/lib/email";
 import { authenticateKhAdmin } from "@/lib/kh-admin-auth";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
@@ -53,6 +53,12 @@ export async function POST(
         return { conflict: "already_deactivated" as const };
       }
 
+      // As self-deactivation does, so an invitation accept landing now waits.
+      await tx
+        .select({ id: member.id })
+        .from(member)
+        .where(eq(member.userId, userId))
+        .for("update");
       await tx
         .update(users)
         .set({ deactivatedAt: now, updatedAt: now })
