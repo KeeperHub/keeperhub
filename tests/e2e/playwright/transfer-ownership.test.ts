@@ -234,7 +234,7 @@ test.describe("transferring ownership", () => {
         `Ask ${ADMIN.name} to become the Owner?`
       );
       await expect(dialog).toContainText(
-        `We email ${ADMIN.name} at ${ADMIN.email} to accept.`
+        `We email them at ${ADMIN.email} to accept.`
       );
       // Picking Owner changes nothing until the transfer is confirmed.
       await expect(picker).toHaveText("Admin");
