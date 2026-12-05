@@ -8,6 +8,7 @@ import {
 } from "@/lib/db/integrations";
 import { member, users } from "@/lib/db/schema";
 import { ApiErrorCodes, apiError } from "@/lib/errors/api-envelope";
+import { filterVisibleIntegrationIds } from "@/lib/integrations/authorization";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
@@ -117,11 +118,16 @@ export async function GET(request: Request) {
       }
     }
 
-    const integrations = await getIntegrations(
+    const allIntegrations = await getIntegrations(
       userId ?? "",
       typeFilter || undefined,
       organizationId
     );
+    const visibleIds = await filterVisibleIntegrationIds(
+      allIntegrations.map((i) => i.id),
+      { userId, organizationId }
+    );
+    const integrations = allIntegrations.filter((i) => visibleIds.has(i.id));
 
     // Enrich creators (name/email + org role) so the activity-history fallback
     // can attribute a pre-audit "added" entry to whoever created it.
