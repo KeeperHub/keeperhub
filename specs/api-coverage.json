@@ -465,6 +465,13 @@
     },
     {
       "method": "POST",
+      "path": "/api/integrations/test",
+      "route_file": "app/api/integrations/test/route.ts",
+      "source": "docs/api/integrations.md",
+      "line": 145
+    },
+    {
+      "method": "POST",
       "path": "/api/integrations/{integrationId}/test",
       "route_file": "app/api/integrations/[integrationId]/test/route.ts",
       "source": "docs/api/integrations.md",
