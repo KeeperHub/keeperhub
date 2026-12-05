@@ -2844,6 +2844,183 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(rows).toHaveLength(1);
     });
 
+    it("a workflow copy of an org method keeps its health, stopped included", async () => {
+      const org = await makeOrg("copyorg");
+      const failing = await makeChannel(org, "discord", "always", "live");
+      const failedAt = at(-90);
+      const deliveredAt = at(-30);
+      await db
+        .update(failureAlertChannels)
+        .set({
+          lastFailedAt: failedAt,
+          lastError: "HTTP 500",
+          lastDeliveredAt: deliveredAt,
+        })
+        .where(eq(failureAlertChannels.id, failing.id));
+      const dead = await makeChannel(org, "telegram", "backup", "dead", {
+        destination: "-1001234567890",
+      });
+      const stoppedAt = at(-3 * 24 * 60);
+      await db
+        .update(failureAlertChannels)
+        .set({ stoppedAt, stoppedReason: "Telegram said: chat not found" })
+        .where(eq(failureAlertChannels.id, dead.id));
+      const wf = await makeWorkflow(org, "Copy keeper");
+      // The saved rows decide: a stale browser stoppedReason on a working one, none on the stopped one.
+      const payload = (c: Channel, stoppedReason?: string) => ({
+        id: c.id,
+        kind: c.kind,
+        integrationId: c.integrationId,
+        destination: c.destination,
+        role: c.role,
+        stoppedReason,
+      });
+      const before = providers.calls.length;
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: {
+          threshold: 5,
+          customChannels: true,
+          channels: [payload(failing, "It stopped working."), payload(dead)],
+          version: 0,
+        },
+      });
+      // Checked when the org saved them, so not checked again.
+      expect(providers.calls.length).toBe(before);
+      const own = await db
+        .select()
+        .from(failureAlertChannels)
+        .where(eq(failureAlertChannels.workflowId, wf));
+      expect(own).toHaveLength(2);
+      expect(own.map((c) => c.id)).not.toContain(failing.id);
+      const discord = own.find((c) => c.kind === "discord");
+      expect(discord?.lastError).toBe("HTTP 500");
+      expect(discord?.lastFailedAt?.getTime()).toBe(failedAt.getTime());
+      expect(discord?.stoppedAt).toBeNull();
+      expect(discord?.lastDeliveredAt?.getTime()).toBe(deliveredAt.getTime());
+      const telegram = own.find((c) => c.kind === "telegram");
+      expect(telegram?.stoppedAt?.getTime()).toBe(stoppedAt.getTime());
+      expect(telegram?.stoppedReason).toBe("Telegram said: chat not found");
+      expect((await channelById(failing.id))?.workflowId).toBeNull();
+    });
+
+    it("says nobody is reachable when the email cap is hit and the methods it uses are stopped", async () => {
+      const org = await makeOrg("wfcap");
+      const wf = await makeWorkflow(org, "Capped keeper");
+      const view = async () => {
+        const loaded = await workflowSettings.loadWorkflowForAlerts(wf);
+        if (!loaded) {
+          throw new Error("workflow not found");
+        }
+        return workflowSettings.loadWorkflowAlertView(loaded, org.userId);
+      };
+      // On the org rules it matches the org.
+      const onOrg = await view();
+      expect(onOrg.effective.unreachable).toBe(false);
+      expect(onOrg.effective.unreachable).toBe(onOrg.org.unreachable);
+
+      // Its own people, the org's one method stopped, the email cap reached.
+      const orgSlack = await makeChannel(org, "slack", "always", "live");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: wf,
+        organizationId: org.orgId,
+        threshold: 3,
+        recipientUserIds: [org.userId],
+      });
+      await db
+        .update(failureAlertChannels)
+        .set({ stoppedAt: new Date() })
+        .where(eq(failureAlertChannels.id, orgSlack.id));
+      await db.execute(sql`
+        INSERT INTO alert_email_usage (organization_id, period_start, sent)
+        VALUES (${org.orgId}, date_trunc('month', now() AT TIME ZONE 'UTC'), 1000000)
+        ON CONFLICT DO NOTHING`);
+      expect((await view()).effective.unreachable).toBe(true);
+
+      // The org's method working again reaches someone.
+      await db
+        .update(failureAlertChannels)
+        .set({ stoppedAt: null })
+        .where(eq(failureAlertChannels.id, orgSlack.id));
+      expect((await view()).effective.unreachable).toBe(false);
+    });
+
+    it("says nobody is reachable from the workflow's own people and methods", async () => {
+      const wallet = await makeOrg("wfreach", { walletOnly: true });
+      const wf = await makeWorkflow(wallet, "Custom keeper");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: wf,
+        organizationId: wallet.orgId,
+        threshold: 3,
+      });
+      const view = async () => {
+        const loaded = await workflowSettings.loadWorkflowForAlerts(wf);
+        if (!loaded) {
+          throw new Error("workflow not found");
+        }
+        return workflowSettings.loadWorkflowAlertView(loaded, wallet.userId);
+      };
+      // Following the org, it reaches nobody, like the org.
+      expect((await view()).effective.unreachable).toBe(true);
+
+      // Its own working method reaches someone; the org still reaches nobody.
+      const own = await makeChannel(wallet, "slack", "always", "live");
+      await db
+        .update(failureAlertChannels)
+        .set({ workflowId: wf })
+        .where(eq(failureAlertChannels.id, own.id));
+      await db
+        .update(workflowFailureAlertOverrides)
+        .set({ customChannels: true })
+        .where(eq(workflowFailureAlertOverrides.workflowId, wf));
+      const withOwn = await view();
+      expect(withOwn.org.unreachable).toBe(true);
+      expect(withOwn.effective.unreachable).toBe(false);
+
+      // Once that method stops, nobody again.
+      await db
+        .update(failureAlertChannels)
+        .set({ stoppedAt: new Date() })
+        .where(eq(failureAlertChannels.id, own.id));
+      expect((await view()).effective.unreachable).toBe(true);
+    });
+
+    it("checks another workflow's method as a new one, not a copy", async () => {
+      const org = await makeOrg("copyother");
+      const other = await makeWorkflow(org, "Other keeper");
+      const theirs = await makeChannel(org, "discord", "always", "dead");
+      await db
+        .update(failureAlertChannels)
+        .set({ workflowId: other })
+        .where(eq(failureAlertChannels.id, theirs.id));
+      const wf = await makeWorkflow(org, "Copy keeper 2");
+      const before = providers.calls.length;
+      const error = await settingsError(() =>
+        workflowSettings.saveWorkflowOverride({
+          workflowId: wf,
+          organizationId: org.orgId,
+          userId: org.userId,
+          body: {
+            customChannels: true,
+            channels: [
+              {
+                id: theirs.id,
+                kind: theirs.kind,
+                integrationId: theirs.integrationId,
+                destination: theirs.destination,
+                role: theirs.role,
+              },
+            ],
+            version: 0,
+          },
+        })
+      );
+      expect(error.status).toBe(400);
+      expect(providers.calls.length).toBeGreaterThan(before);
+    });
+
     it("refuses more than 20 channels before checking any of them", async () => {
       const integrationId = await makeConnection(zeta, "telegram", "live");
       const before = providers.calls.length;

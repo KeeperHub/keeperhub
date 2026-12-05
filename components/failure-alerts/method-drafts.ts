@@ -228,3 +228,49 @@ export function channelStatus(
   }
   return "untested";
 }
+
+/** The org's methods as a workflow's own drafts; a stopped one is copied stopped. */
+export function orgMethodDrafts(channels: ChannelView[]): DraftChannel[] {
+  return channels.map((c) => ({
+    ...draftFromView(c),
+    stoppedReason: c.stoppedAt
+      ? (c.stoppedReason ?? "It stopped working.")
+      : undefined,
+  }));
+}
+
+/** Where the methods send, as one comparable value. */
+function methodKeys(channels: DraftChannel[]): string {
+  return JSON.stringify(
+    channels
+      .map((c) =>
+        JSON.stringify([c.integrationId, c.destination.trim(), c.role])
+      )
+      .sort()
+  );
+}
+
+/** An edit of people that still follow the org: back to null (follow) when it matches the org's again. */
+export function peopleDraft(
+  next: string[],
+  orgPeople: string[],
+  storedFollows: boolean
+): string[] | null {
+  return storedFollows && sameIds(next, orgPeople) ? null : next;
+}
+
+/** Like peopleDraft, for methods; a saved own list stays its own until "Use the org's" is pressed. */
+export function methodsDraft(
+  next: DraftChannel[],
+  orgChannels: ChannelView[],
+  storedFollows: boolean
+): DraftChannel[] | null {
+  return storedFollows &&
+    methodKeys(next) === methodKeys(orgMethodDrafts(orgChannels))
+    ? null
+    : next;
+}
+
+function sameIds(a: string[], b: string[]): boolean {
+  return a.length === b.length && b.every((id) => a.includes(id));
+}

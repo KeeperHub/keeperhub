@@ -76,6 +76,7 @@ import {
   failedRuns,
   formatWhen,
   incidentTitle,
+  TOUCH_TARGET,
   timeLimitLabel,
   toLocalInput,
 } from "./format";
@@ -85,8 +86,10 @@ import {
   channelsPayload,
   type DraftChannel,
   draftsFromViews,
+  methodsDraft,
   needsDestination,
-  nextKey,
+  orgMethodDrafts,
+  peopleDraft,
 } from "./method-drafts";
 import { NotificationHistory } from "./notification-history";
 import { AlertsSwitch, ChangePauseLink } from "./pause-alerts";
@@ -414,6 +417,7 @@ export function WorkflowFailureAlerts({
 
   const [threshold, setThreshold] = useState("");
   const [timeLimit, setTimeLimit] = useState("org");
+  // Null while they follow the org; the editors then show the org's.
   const [customRecipients, setCustomRecipients] = useState<string[] | null>(
     null
   );
@@ -427,6 +431,9 @@ export function WorkflowFailureAlerts({
   // The tab on screen; the rules in use are marked on their tab.
   const [tab, setTab] = useState<"org" | "custom">("org");
   const panelRef = useRef<HTMLDivElement>(null);
+  const followLinesRef = useRef<HTMLDivElement>(null);
+  // For an Undo toast that outlives this workflow or a newer edit; stamp goes up on each rules switch and link click.
+  const undoGuardRef = useRef({ url: "", following: false, stamp: 0 });
   const pauseButtonRef = useRef<HTMLButtonElement>(null);
   // Which button opened the panel, to give focus back to when it closes.
   const openerRef = useRef<Panel>(null);
@@ -702,6 +709,12 @@ export function WorkflowFailureAlerts({
         ...prev,
         connections: body.connections,
         unsharedConnections: body.unsharedConnections,
+        // The org's people and methods are shown while this workflow follows them.
+        org: {
+          ...prev.org,
+          recipientUserIds: body.org.recipientUserIds,
+          channels: body.org.channels,
+        },
         override: sameVersion
           ? {
               ...prev.override,
@@ -933,6 +946,13 @@ export function WorkflowFailureAlerts({
     disableWorkflow: view.override.disableWorkflow,
   };
   const draftKey = JSON.stringify(draftRules);
+  undoGuardRef.current = {
+    url,
+    following: customRecipients === null && customChannels === null,
+    stamp: undoGuardRef.current.stamp,
+  };
+  const shownPeople = customRecipients ?? view.org.recipientUserIds;
+  const shownMethods = customChannels ?? orgMethodDrafts(view.org.channels);
   const rulesDirty =
     custom && canManage && draftKey !== JSON.stringify(savedRules);
   // A new method waits until it has a connection (and a chat, channel or service).
@@ -1022,10 +1042,10 @@ export function WorkflowFailureAlerts({
     }
   };
 
-  /** Picking Custom rules saves the org's values as this workflow's own. */
+  /** Picking Custom rules saves the org's values as this workflow's own; people and methods follow the org until changed. */
   const switchToCustom = async (): Promise<void> => {
     cancelAutosave();
-    await put(
+    const ok = await put(
       (latest) => ({
         threshold: latest.org.threshold,
         timeLimitMinutes: latest.org.timeLimitMinutes ?? 0,
@@ -1038,6 +1058,9 @@ export function WorkflowFailureAlerts({
       "This workflow now has its own rules",
       { reset: true }
     );
+    if (ok) {
+      undoGuardRef.current.stamp += 1;
+    }
   };
 
   const followOrgSetting = async (): Promise<void> => {
@@ -1054,6 +1077,7 @@ export function WorkflowFailureAlerts({
     );
     droppedKeyRef.current = null;
     if (ok) {
+      undoGuardRef.current.stamp += 1;
       setPanel(null);
     } else {
       // Say so on the tab it was pressed on; retrying is pressing it again.
@@ -1499,102 +1523,123 @@ export function WorkflowFailureAlerts({
                 >
                   <section className="space-y-3">
                     <h3 className="font-semibold text-sm">Who gets alerts</h3>
-                    <div className="space-y-2">
-                      <h4 className="font-medium text-xs">Email</h4>
-                      <div className="space-y-2">
-                        <div className="flex items-center gap-2">
-                          <Checkbox
-                            checked={customRecipients !== null}
-                            id="wf-own-recipients"
-                            onCheckedChange={(checked) =>
-                              setCustomRecipients(
-                                checked === true
-                                  ? [...view.org.recipientUserIds]
-                                  : null
-                              )
-                            }
-                          />
-                          <Label
-                            className="text-xs"
-                            htmlFor="wf-own-recipients"
-                          >
-                            Email different people
-                          </Label>
-                        </div>
-                        {customRecipients === null ? (
-                          <p className="text-muted-foreground text-xs">
-                            <TextWithEmails
-                              text={`${view.effective.emails.join(", ") || "Nobody reachable"} (same as org)`}
-                            />
-                          </p>
-                        ) : (
-                          <ul aria-label="Email" data-testid="wf-email-card">
-                            <EmailMethodCard
-                              canManage
-                              emailUsage={view.org.emailUsage}
-                              members={view.members}
-                              onChange={setCustomRecipients}
-                              organizationId={view.organizationId}
-                              recipients={customRecipients}
-                              savedRecipients={
-                                view.override.recipientUserIds ??
-                                view.org.recipientUserIds
-                              }
-                              startOpen={
-                                view.override.recipientUserIds === null
-                              }
-                            />
-                          </ul>
-                        )}
-                      </div>
+                    <div
+                      aria-live="polite"
+                      className="space-y-1 text-muted-foreground text-xs outline-none"
+                      data-testid="wf-follows-org"
+                      ref={followLinesRef}
+                      tabIndex={-1}
+                    >
+                      <p>
+                        {customRecipients === null
+                          ? "Email: the org's people. Org changes reach it."
+                          : "Email: this workflow's own people. Org changes do not reach it."}
+                      </p>
+                      <p>
+                        {customChannels === null
+                          ? "Methods: the org's. Org changes reach them."
+                          : "Methods: this workflow's own. Org changes do not reach them."}
+                      </p>
+                      {customRecipients === null && customChannels === null ? (
+                        <p>Change them here to give this workflow its own.</p>
+                      ) : (
+                        <button
+                          className={`underline underline-offset-4 ${TOUCH_TARGET}`}
+                          onClick={() => {
+                            const people = customRecipients;
+                            const methods = customChannels;
+                            setCustomRecipients(null);
+                            setCustomChannels(null);
+                            // The link goes away, so focus stays on the lines it changed.
+                            followLinesRef.current?.focus();
+                            undoGuardRef.current.stamp += 1;
+                            const stamp = undoGuardRef.current.stamp;
+                            toast("Using the org's people and methods", {
+                              action: {
+                                label: "Undo",
+                                onClick: () => {
+                                  const now = undoGuardRef.current;
+                                  if (now.url !== url) {
+                                    toast(
+                                      "Not undone: that was on another workflow."
+                                    );
+                                  } else if (
+                                    now.following &&
+                                    now.stamp === stamp
+                                  ) {
+                                    setCustomRecipients(people);
+                                    setCustomChannels(methods);
+                                  } else {
+                                    toast(
+                                      "Not undone: who gets alerts changed since."
+                                    );
+                                  }
+                                },
+                              },
+                            });
+                          }}
+                          type="button"
+                        >
+                          Use the org's people and methods
+                        </button>
+                      )}
                     </div>
-                    <div className="space-y-2">
-                      <h4 className="font-medium text-xs">Methods</h4>
-                      <div className="space-y-2">
-                        <div className="flex items-center gap-2">
-                          <Checkbox
-                            checked={customChannels !== null}
-                            id="wf-own-channels"
-                            onCheckedChange={(checked) =>
-                              setCustomChannels(
-                                checked === true
-                                  ? view.org.channels.map((c) => ({
-                                      key: nextKey(),
-                                      kind: c.kind,
-                                      integrationId: c.integrationId,
-                                      destination: c.destination,
-                                      role: c.role,
-                                      // A stopped org method is copied stopped.
-                                      stoppedReason: c.stoppedAt
-                                        ? (c.stoppedReason ??
-                                          "It stopped working.")
-                                        : undefined,
-                                    }))
-                                  : null
-                              )
-                            }
-                          />
-                          <Label className="text-xs" htmlFor="wf-own-channels">
-                            Use different methods
-                          </Label>
-                        </div>
-                        {customChannels !== null && (
-                          <ChannelListEditor
-                            channels={customChannels}
-                            connections={view.connections}
-                            onChange={setCustomChannels}
-                            onConnectionsChanged={refreshConnections}
-                            onTested={refreshConnections}
-                            organizationId={view.organizationId}
-                            savedChannels={view.override.channels}
-                            unsharedConnections={view.unsharedConnections}
-                          />
-                        )}
-                      </div>
-                    </div>
+                    <ul
+                      aria-label="Email"
+                      className="space-y-3"
+                      data-testid="wf-email-card"
+                    >
+                      <EmailMethodCard
+                        canManage
+                        emailUsage={view.org.emailUsage}
+                        members={view.members}
+                        onChange={(ids) =>
+                          setCustomRecipients(
+                            peopleDraft(
+                              ids,
+                              view.org.recipientUserIds,
+                              view.override.recipientUserIds === null
+                            )
+                          )
+                        }
+                        organizationId={view.organizationId}
+                        recipients={shownPeople}
+                        savedRecipients={
+                          view.override.recipientUserIds ??
+                          view.org.recipientUserIds
+                        }
+                      />
+                    </ul>
+                    <ChannelListEditor
+                      channels={shownMethods}
+                      connections={view.connections}
+                      onChange={(list) =>
+                        setCustomChannels(
+                          methodsDraft(
+                            list,
+                            view.org.channels,
+                            !view.override.customChannels
+                          )
+                        )
+                      }
+                      onConnectionsChanged={refreshConnections}
+                      onTested={refreshConnections}
+                      organizationId={view.organizationId}
+                      savedChannels={
+                        view.override.customChannels
+                          ? view.override.channels
+                          : view.org.channels
+                      }
+                      unsharedConnections={view.unsharedConnections}
+                    />
                   </section>
                   <section className="space-y-3 border-t pt-3">
                     <h3 className="font-semibold text-sm">When to alert</h3>
+                    <p className="text-muted-foreground text-xs">
+                      Copied from the org's rules. To follow the org's changes
+                      instead, leave "Alert after" empty and pick "(same as
+                      org)" for the time limit.
+                    </p>
                     <div className="flex flex-wrap items-center gap-2">
                       <Label
                         className="font-normal"
@@ -1687,10 +1732,6 @@ export function WorkflowFailureAlerts({
                         workflow.
                       </p>
                     </div>
-                    <p className="text-muted-foreground text-xs">
-                      Starts from the org's rules. Saved here, they stay as they
-                      are even if the org rules change.
-                    </p>
                     <OrgToggles
                       note="Same as the org rules."
                       notifyRecovery={view.org.notifyRecovery}
@@ -1778,9 +1819,12 @@ export function WorkflowFailureAlerts({
           </Tabs>
 
           <p className="text-muted-foreground text-xs">{FUNDS_RULE}</p>
-          {view.org.unreachable && !custom && (
+          {view.effective.unreachable && (
             <Notice tone="danger">
-              Nobody can be reached right now. Fix it in{" "}
+              Nobody can get this workflow's alerts right now.{" "}
+              {custom
+                ? "Change who gets them in Custom rules, or fix it in "
+                : "Fix it in "}
               <Link
                 className="underline underline-offset-4"
                 href={`/settings/${view.organizationId}/alerts?tab=setup`}
