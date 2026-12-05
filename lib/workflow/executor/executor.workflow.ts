@@ -1295,6 +1295,16 @@ const JSON_TEXT_FIELD_TYPES = new Set([
   "call-list-builder",
 ]);
 
+// Plain-text bodies (XML, form data) are sent raw, so only JSON-shaped text is escaped
+function looksLikeJsonText(text: string): boolean {
+  const trimmed = text.trimStart();
+  // A leading "{{" is a template token, not a JSON object.
+  return (
+    trimmed.startsWith("[") ||
+    (trimmed.startsWith("{") && !trimmed.startsWith("{{"))
+  );
+}
+
 // System actions have no plugin config fields; these hold JSON text
 const SYSTEM_JSON_TEXT_FIELDS = new Map<string, string[]>([
   ["HTTP Request", ["httpHeaders", "httpBody"]],
@@ -1312,7 +1322,8 @@ export function getEscapedSubstitutionFields(
 ): EscapedSubstitutionField[] {
   const escaped: EscapedSubstitutionField[] = [];
   for (const key of SYSTEM_JSON_TEXT_FIELDS.get(actionType) ?? []) {
-    if (typeof config[key] === "string") {
+    const text = config[key];
+    if (typeof text === "string" && looksLikeJsonText(text)) {
       escaped.push({ key, escapeValue: escapeJsonStringSubstitution });
     }
   }
@@ -1321,11 +1332,13 @@ export function getEscapedSubstitutionFields(
     return escaped;
   }
   for (const field of flattenConfigFields(action.configFields)) {
-    if (typeof config[field.key] !== "string") {
+    const fieldText = config[field.key];
+    if (typeof fieldText !== "string") {
       continue;
     }
     const isJsonText =
-      field.valueFormat === "json" || JSON_TEXT_FIELD_TYPES.has(field.type);
+      (field.valueFormat === "json" || JSON_TEXT_FIELD_TYPES.has(field.type)) &&
+      looksLikeJsonText(fieldText);
     const rule = isJsonText
       ? { as: "json-string", when: undefined }
       : field.escapeSubstitutions;

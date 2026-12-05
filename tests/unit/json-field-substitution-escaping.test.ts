@@ -126,6 +126,22 @@ describe("getEscapedSubstitutionFields for JSON text fields", () => {
     }
   });
 
+  it("skips a body that is plain text rather than JSON", () => {
+    expect(
+      getEscapedSubstitutionFields("HTTP Request", {
+        httpBody: '<a b="{{@w:Webhook.plain}}"/>',
+      })
+    ).toEqual([]);
+  });
+
+  it("skips a plain text body that starts with a template token", () => {
+    expect(
+      getEscapedSubstitutionFields("HTTP Request", {
+        httpBody: '{{@w:Webhook.greeting}} "{{@w:Webhook.plain}}"',
+      })
+    ).toEqual([]);
+  });
+
   it("skips a JSON field whose value is not a string", () => {
     expect(
       getEscapedSubstitutionFields("HTTP Request", { httpBody: { a: 1 } })
