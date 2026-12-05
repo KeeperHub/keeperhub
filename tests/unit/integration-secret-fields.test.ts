@@ -108,6 +108,26 @@ describe("mergeSecretConfig", () => {
     expect(result.webhookUrl).toBe("https://discord.com/api/webhooks/stored");
   });
 
+  it("keeps a stored secret url field when it arrives blank", () => {
+    const result = mergeSecretConfig(
+      { EVM_CHAIN_RPC_URL: "https://rpc.example/v2/stored-key" },
+      { EVM_CHAIN_RPC_URL: "" },
+      "evm-chain"
+    );
+
+    expect(result.EVM_CHAIN_RPC_URL).toBe("https://rpc.example/v2/stored-key");
+  });
+
+  it("replaces a secret url field when a new value is supplied", () => {
+    const result = mergeSecretConfig(
+      { EVM_CHAIN_RPC_URL: "https://rpc.example/v2/stored-key" },
+      { EVM_CHAIN_RPC_URL: "https://other.example/v2/new-key" },
+      "evm-chain"
+    );
+
+    expect(result.EVM_CHAIN_RPC_URL).toBe("https://other.example/v2/new-key");
+  });
+
   it("preserves an existing secret when the key is absent", () => {
     const result = mergeSecretConfig(
       { apiKey: "sk-stored", apiUrl: "https://old.example" },
