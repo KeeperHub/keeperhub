@@ -107,9 +107,12 @@ vi.mock("@/lib/db", () => ({
           })),
           where: vi.fn(() => ({ limit: mockOrgGateLimit })),
         })),
-        innerJoin: vi.fn(() => ({
-          where: vi.fn(() => ({ limit: mockMemberLimit })),
-        })),
+        innerJoin: vi.fn(() => {
+          const joined = {
+            where: vi.fn(() => ({ limit: mockMemberLimit })),
+          };
+          return { ...joined, innerJoin: vi.fn(() => joined) };
+        }),
         where: vi.fn(() => ({
           limit: mockMemberLimit,
         })),

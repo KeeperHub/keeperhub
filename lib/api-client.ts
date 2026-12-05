@@ -743,6 +743,7 @@ export const userApi = {
     email?: string;
     code?: string;
     emailOtp?: string;
+    newEmailOtp?: string;
   }) =>
     apiCall<{ success: boolean }>("/api/user", {
       method: "PATCH",

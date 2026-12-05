@@ -263,6 +263,7 @@ beforeEach(() => {
   mockVerifyHmacRequest.mockResolvedValue({
     ok: true,
     subOrgId: TEST_SUB_ORG,
+    keyVersion: 1,
   });
 });
 
@@ -302,7 +303,11 @@ describe("POST /api/agentic-wallet/rotate-hmac", () => {
   });
 
   it("first rotation on an empty sub-org inserts v1 with no expiry", async () => {
-    // No seeded rows.
+    mockVerifyHmacRequest.mockResolvedValue({
+      ok: true,
+      subOrgId: TEST_SUB_ORG,
+      keyVersion: 0,
+    });
     const res = await POST(makeReq());
     expect(res.status).toBe(200);
     const body = (await res.json()) as { keyVersion: number };
@@ -336,6 +341,11 @@ describe("POST /api/agentic-wallet/rotate-hmac", () => {
     // should be active.
     seedRow(TEST_SUB_ORG, 1, null);
     seedRow(TEST_SUB_ORG, 2, null);
+    mockVerifyHmacRequest.mockResolvedValue({
+      ok: true,
+      subOrgId: TEST_SUB_ORG,
+      keyVersion: 2,
+    });
 
     const before = Date.now();
     const res = await POST(makeReq());
@@ -362,6 +372,19 @@ describe("POST /api/agentic-wallet/rotate-hmac", () => {
       expect(ts).toBeLessThanOrEqual(after + GRACE_MS + 60_000);
     }
     expect(v3?.expiresAt).toBeNull();
+  });
+
+  it("refuses rotation signed with a grace-period version and leaves rows unchanged", async () => {
+    const graceUntil = new Date(Date.now() + GRACE_MS);
+    seedRow(TEST_SUB_ORG, 1, graceUntil);
+    seedRow(TEST_SUB_ORG, 2, null);
+    const snapshot = JSON.stringify(hmacRows);
+
+    const res = await POST(makeReq());
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { code: string };
+    expect(body.code).toBe("STALE_KEY_VERSION");
+    expect(JSON.stringify(hmacRows)).toBe(snapshot);
   });
 
   it("returns 500 INTERNAL and logs via logSystemError when DB select throws", async () => {

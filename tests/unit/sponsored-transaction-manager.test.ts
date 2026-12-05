@@ -97,7 +97,7 @@ const baseTxParams = {
   organizationId: "org_1",
   executionId: "exec_1",
   chainId: 11_155_111,
-  rpcUrl: "https://rpc.example.com",
+  rpcUrl: "https://user-rpc.example.com",
   walletAddress: "0xwallet",
   to: "0xrecipient",
 };
@@ -283,7 +283,7 @@ describe("executeSponsoredTransaction", () => {
     expect(result?.success).toBe(true);
   });
 
-  it("passes rpcUrl and chainId to getGasTokenPriceUsd", async () => {
+  it("passes the platform rpc url and chainId to getGasTokenPriceUsd", async () => {
     setupSuccessfulSponsorship();
     const mainnetParams = { ...baseTxParams, chainId: 8453 };
 
@@ -293,6 +293,35 @@ describe("executeSponsoredTransaction", () => {
       "https://rpc.example.com",
       8453
     );
+  });
+
+  it("never reads receipts from the caller-supplied rpc url", async () => {
+    setupSuccessfulSponsorship();
+
+    await executeSponsoredTransaction({ ...baseTxParams, chainId: 8453 });
+
+    expect(mockResolveRpcConfig).toHaveBeenCalledWith(8453);
+    const urls = mockWaitForTransactionReceipt.mock.calls.map(
+      (call: unknown[]) => (call[0] as { url: string }).url
+    );
+    expect(urls).not.toContain("https://user-rpc.example.com");
+    expect(urls).toContain("https://rpc.example.com");
+    for (const call of mockGetGasTokenPriceUsd.mock.calls) {
+      expect(call[0]).not.toBe("https://user-rpc.example.com");
+    }
+  });
+
+  it("raises a pending error when no platform rpc is available", async () => {
+    setupSuccessfulSponsorship();
+    mockResolveRpcConfig.mockResolvedValue(null);
+
+    const error = await executeSponsoredTransaction(baseTxParams).catch(
+      (e: unknown) => e
+    );
+
+    expect(isSponsoredTxPendingError(error)).toBe(true);
+    expect(mockWaitForTransactionReceipt).not.toHaveBeenCalled();
+    expect(mockGetGasTokenPriceUsd).not.toHaveBeenCalled();
   });
 
   it("records gas usage with zero price on testnet chains", async () => {

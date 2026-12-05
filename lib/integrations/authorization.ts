@@ -1,9 +1,10 @@
 import "server-only";
 
-import { and, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   type IntegrationVisibility,
+  integrationGrants,
   integrations,
   users,
 } from "@/lib/db/schema";
@@ -60,6 +61,16 @@ export async function isIntegrationCreatorDeactivated(
   return rows.length > 0;
 }
 
+function belongsToOrg(
+  integration: IntegrationAuthRow,
+  organizationId: string | null
+): boolean {
+  return (
+    integration.organizationId !== null &&
+    integration.organizationId === organizationId
+  );
+}
+
 /**
  * Pure authorization decision for a single (integration, principal) pair.
  * No I/O - the caller resolves the AuthContext via batched queries. Kept pure
@@ -79,10 +90,7 @@ export function isIntegrationUsable(
 
   switch (integration.visibility) {
     case "organization":
-      return (
-        integration.organizationId !== null &&
-        integration.organizationId === principal.organizationId
-      );
+      return belongsToOrg(integration, principal.organizationId);
     case "specific_members":
       // Per-user grants do not resolve for the org principal.
       return false;
@@ -162,4 +170,94 @@ export async function filterUsableIntegrationIds(
 ): Promise<Set<string>> {
   const decisions = await decideIntegrations(integrationIds, principal);
   return new Set(decisions.filter((d) => d.usable).map((d) => d.id));
+}
+
+/** Who is calling a user-facing integration route. */
+export type IntegrationCaller = {
+  userId?: string | null;
+  organizationId?: string | null;
+};
+
+/**
+ * Pure visibility decision for a caller. A user sees what they created, a
+ * specific_members integration they hold a grant for, and any organization
+ * integration of their org. A caller without a user acts as the org principal.
+ */
+export function isIntegrationVisibleToCaller(
+  integration: IntegrationAuthRow,
+  caller: IntegrationCaller,
+  hasGrant: boolean
+): boolean {
+  const userId = caller.userId || null;
+  if (userId && integration.createdBy === userId) {
+    return true;
+  }
+  const sameOrg = belongsToOrg(integration, caller.organizationId ?? null);
+  switch (integration.visibility) {
+    case "organization":
+      return sameOrg;
+    case "specific_members":
+      return Boolean(userId) && sameOrg && hasGrant;
+    default:
+      return false;
+  }
+}
+
+/**
+ * Returns the subset of the given integration ids the caller may see. Ids that
+ * do not exist are omitted.
+ */
+export async function filterVisibleIntegrationIds(
+  integrationIds: string[],
+  caller: IntegrationCaller
+): Promise<Set<string>> {
+  if (integrationIds.length === 0) {
+    return new Set();
+  }
+  const rows = await db
+    .select({
+      id: integrations.id,
+      createdBy: integrations.createdBy,
+      organizationId: integrations.organizationId,
+      visibility: integrations.visibility,
+    })
+    .from(integrations)
+    .where(inArray(integrations.id, integrationIds));
+
+  const userId = caller.userId || null;
+  const granted = new Set<string>();
+  const needsGrantCheck = rows
+    .filter((row) => row.visibility === "specific_members")
+    .map((row) => row.id);
+  if (userId && needsGrantCheck.length > 0) {
+    const grants = await db
+      .select({ integrationId: integrationGrants.integrationId })
+      .from(integrationGrants)
+      .where(
+        and(
+          eq(integrationGrants.userId, userId),
+          inArray(integrationGrants.integrationId, needsGrantCheck)
+        )
+      );
+    for (const grant of grants) {
+      granted.add(grant.integrationId);
+    }
+  }
+
+  const visible = new Set<string>();
+  for (const row of rows) {
+    if (isIntegrationVisibleToCaller(row, caller, granted.has(row.id))) {
+      visible.add(row.id);
+    }
+  }
+  return visible;
+}
+
+/** Whether the caller may see a single integration. */
+export async function canCallerSeeIntegration(
+  integrationId: string,
+  caller: IntegrationCaller
+): Promise<boolean> {
+  const visible = await filterVisibleIntegrationIds([integrationId], caller);
+  return visible.has(integrationId);
 }

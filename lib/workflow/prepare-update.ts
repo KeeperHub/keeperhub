@@ -6,6 +6,7 @@ import {
   findFirstWriteActionNode,
 } from "@/lib/mcp/calldata";
 import {
+  checkListingPriceUpdate,
   findBareAtLiterals,
   isInputSchemaPresent,
 } from "@/lib/mcp/listing-validators";
@@ -240,6 +241,16 @@ export async function prepareUpdate(
   );
   if (projectTagFailure) {
     return projectTagFailure;
+  }
+
+  const priceFailure = checkListingPriceUpdate(body, existingWorkflow);
+  if (priceFailure) {
+    return NextResponse.json(
+      { error: priceFailure.code, message: priceFailure.message },
+      {
+        status: priceFailure.code === "INVALID_PRICE" ? 400 : 409,
+      }
+    );
   }
 
   // Reserved-slug guard (HUB-11): reject listed slugs that collide with reserved

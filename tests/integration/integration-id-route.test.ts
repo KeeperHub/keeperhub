@@ -30,6 +30,11 @@ vi.mock("@/lib/db/integrations", () => ({
   getIntegration: mockGetIntegration,
 }));
 
+vi.mock("@/lib/integrations/authorization", () => ({
+  canCallerSeeIntegration: vi.fn(() => Promise.resolve(true)),
+  isIntegrationCreatorDeactivated: vi.fn(() => Promise.resolve(false)),
+}));
+
 vi.mock("@/lib/middleware/auth-helpers", () => ({
   getDualAuthContext: vi.fn(() =>
     Promise.resolve({ userId: "user-1", organizationId: "org-1" })

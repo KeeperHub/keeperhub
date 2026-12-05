@@ -30,9 +30,11 @@ vi.mock("@/lib/middleware/require-scope", () => ({
 const { mockCreatorDeactivated } = vi.hoisted(() => ({
   mockCreatorDeactivated: vi.fn(),
 }));
+const { mockCanSee } = vi.hoisted(() => ({ mockCanSee: vi.fn() }));
 vi.mock("@/lib/integrations/authorization", () => ({
   isIntegrationCreatorDeactivated: (...args: unknown[]) =>
     mockCreatorDeactivated(...args),
+  canCallerSeeIntegration: (...args: unknown[]) => mockCanSee(...args),
 }));
 
 vi.mock("@/lib/logging", () => ({
@@ -86,6 +88,8 @@ beforeEach(() => {
   mockGetIntegrationFromDb.mockReset();
   mockAuth.mockReset();
   mockRequireScope.mockReset();
+  mockCanSee.mockReset();
+  mockCanSee.mockResolvedValue(true);
   clearRoutingKeyCache();
 
   mockAuth.mockResolvedValue({
@@ -213,6 +217,19 @@ describe("POST /api/integrations/[integrationId]/pagerduty/test-node", () => {
 
   it("refuses a connection belonging to another organisation", async () => {
     mockGetIntegrationFromDb.mockResolvedValue(null);
+    const res = await POST(request({ serviceId: "PSVC1" }), { params });
+    expect(res.status).toBe(404);
+    expect(safeFetch).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 when the connection is not visible to the caller", async () => {
+    mockGetIntegrationFromDb.mockResolvedValue({
+      id: "int-1",
+      type: "pagerduty",
+      createdBy: "other",
+      config: {},
+    });
+    mockCanSee.mockResolvedValue(false);
     const res = await POST(request({ serviceId: "PSVC1" }), { params });
     expect(res.status).toBe(404);
     expect(safeFetch).not.toHaveBeenCalled();
