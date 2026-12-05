@@ -1251,6 +1251,12 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
     it("resolves a page queued without its connection through an org method on the same service", async () => {
       const org = await makeOrg("pdlegacy");
       const wf = await makeWorkflow(org, "Legacy pager");
+      // An older method on the same service that stopped: passed over for a working one.
+      const stale = await makeChannel(org, "pagerduty", "always", "dead");
+      await db
+        .update(failureAlertChannels)
+        .set({ stoppedAt: new Date(), createdAt: at(-60) })
+        .where(eq(failureAlertChannels.id, stale.id));
       const orgMethod = await makeChannel(org, "pagerduty", "always", "live");
       const own = await makeChannel(org, "pagerduty", "always", "live");
       await db
@@ -1289,9 +1295,98 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         (d) => d.channelId === own.id && d.kind === "recovery"
       );
       expect(resolveRow?.state, resolveRow?.lastError ?? "").toBe("delivered");
-      // The org's method is used, not stopped or charged with the removed one's history.
+      // The org's method only lends its connection: its own record is untouched.
       const after = await channelById(orgMethod.id);
-      expect(after?.stoppedAt).toBeNull();
+      expect(after?.lastDeliveredAt).toBeNull();
+      expect(after?.lastFailedAt).toBeNull();
+    });
+
+    it("resolves on the service the page went to after its method is pointed elsewhere", async () => {
+      const org = await makeOrg("pdretarget");
+      const method = await makeChannel(org, "pagerduty", "always", "live");
+      const wf = await makeWorkflow(org, "Retargeted pager");
+      await addFailures(org, wf, 5);
+      await runCycle();
+      const page = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === method.id && d.kind === "alert"
+      );
+      expect(page?.state, page?.lastError ?? "").toBe("delivered");
+      const paged = await channelById(method.id);
+
+      // Same method, now on another service, while the incident is open.
+      await db
+        .update(failureAlertChannels)
+        .set({ destination: "PFA0999" })
+        .where(eq(failureAlertChannels.id, method.id));
+      const before = providers.calls.length;
+      await addRun(org, wf, "success");
+      await runCycle();
+      await endRecoveryHold(org.orgId);
+      await runCycle();
+      const resolveRow = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === method.id && d.kind === "recovery"
+      );
+      expect(resolveRow?.state, resolveRow?.lastError ?? "").toBe("delivered");
+      // The old service's routing key is cached from the page; the new one is never asked for.
+      const calls = providers.calls.slice(before);
+      expect(calls.some((c) => c.url.includes("PFA0999"))).toBe(false);
+      const resolves = calls
+        .filter((c) => c.url.includes("events.pagerduty.com/v2/enqueue"))
+        .map(
+          (c) =>
+            JSON.parse(c.body) as { event_action: string; dedup_key: string }
+        )
+        .filter((e) => e.event_action === "resolve");
+      expect(resolves.map((e) => e.dedup_key)).toEqual([
+        `kh-fa-${page?.incidentId}`,
+      ]);
+      // Not sent through the method as it is now, so its record is not this send's.
+      expect((await channelById(method.id))?.lastDeliveredAt).toEqual(
+        paged?.lastDeliveredAt
+      );
+    });
+
+    it("resolves through another method on the service when the page's connection is gone", async () => {
+      const org = await makeOrg("pdgone");
+      const wf = await makeWorkflow(org, "Reconnected pager");
+      const own = await makeChannel(org, "pagerduty", "always", "live");
+      await db
+        .update(failureAlertChannels)
+        .set({ workflowId: wf })
+        .where(eq(failureAlertChannels.id, own.id));
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: wf,
+        organizationId: org.orgId,
+        customChannels: true,
+      });
+      await addFailures(org, wf, 5);
+      await runCycle();
+      const page = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === own.id && d.kind === "alert"
+      );
+      expect(page?.state, page?.lastError ?? "").toBe("delivered");
+
+      // PagerDuty reconnected: the old connection and its method go, a new org method takes the service.
+      await makeChannel(org, "pagerduty", "always", "live");
+      await db
+        .delete(failureAlertChannels)
+        .where(eq(failureAlertChannels.id, own.id));
+      await db
+        .delete(integrations)
+        .where(eq(integrations.id, own.integrationId));
+      await db
+        .update(workflowFailureAlertOverrides)
+        .set({ customChannels: false })
+        .where(eq(workflowFailureAlertOverrides.workflowId, wf));
+
+      await addRun(org, wf, "success");
+      await runCycle();
+      await endRecoveryHold(org.orgId);
+      await runCycle();
+      const resolveRow = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === own.id && d.kind === "recovery"
+      );
+      expect(resolveRow?.state, resolveRow?.lastError ?? "").toBe("delivered");
     });
 
     it("posts the alert to a working Discord channel set to Always", async () => {

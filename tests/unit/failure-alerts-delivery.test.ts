@@ -12,9 +12,8 @@ const { nextRetryDelayMs } = await import(
 const { channelLabel } = await import(
   "@/lib/notifications/failure-alerts/view-types"
 );
-const { dedupKeyFor, pagerDutyConnectionOf, rowContext } = await import(
-  "@/lib/notifications/failure-alerts/queue-rows"
-);
+const { dedupKeyFor, pagerDutyConnectionOf, withPagerDutyConnection } =
+  await import("@/lib/notifications/failure-alerts/queue-rows");
 const { explainFailure } = await import(
   "@/lib/notifications/failure-alerts/senders"
 );
@@ -142,14 +141,19 @@ describe("page connection", () => {
     expect(rows[2]?.context).toMatchObject({ by: "x" });
   });
 
-  it("gives a backup page its own connection, not the failed page's", () => {
-    const inherited = rowContext(undefined, channel("pagerduty"));
-    const backup = rowContext(
-      inherited,
+  it("gives a backup page its own connection, and other backups none", () => {
+    const failedPage = withPagerDutyConnection(
+      { backupReason: "x" },
+      channel("pagerduty")
+    );
+    const pageBackup = withPagerDutyConnection(
+      failedPage,
       channel("pagerduty", { integrationId: "i-other" })
     );
-    expect(pagerDutyConnectionOf(backup)).toBe("i-other");
-    expect(rowContext(inherited, channel("slack"))).toBe(inherited);
+    expect(pagerDutyConnectionOf(pageBackup)).toBe("i-other");
+    const chatBackup = withPagerDutyConnection(failedPage, channel("slack"));
+    expect(pagerDutyConnectionOf(chatBackup)).toBeUndefined();
+    expect(chatBackup).toEqual({ backupReason: "x" });
   });
 });
 

@@ -28,6 +28,7 @@ import {
 } from "@/lib/db/schema";
 import type { FailureAlertDeliveryState } from "@/lib/db/schema-failure-alerts";
 import type { Tx } from "@/lib/db/tx";
+import { filterUsableIntegrationIds } from "@/lib/integrations/authorization";
 import { ErrorCategory, logSystemError, logSystemWarn } from "@/lib/logging";
 import {
   loadOrgMembers,
@@ -70,7 +71,7 @@ import {
   incidentScope,
   insertDeliveries,
   pagerDutyConnectionOf,
-  rowContext,
+  withPagerDutyConnection,
 } from "./queue-rows";
 import { splitByRollout } from "./rollout";
 import {
@@ -685,19 +686,22 @@ async function sendRow(
     return outcome;
   }
 
-  const channel =
-    (row.channelId ? ctx.channels.get(row.channelId) : undefined) ??
-    (isPagerDutyResolve(row) ? await removedPagerDuty(row) : undefined);
-  if (!channel) {
+  const live = row.channelId ? ctx.channels.get(row.channelId) : undefined;
+  const target = isPagerDutyResolve(row)
+    ? await resolveTarget(row, live)
+    : { channel: live, detached: false };
+  if (!target.channel) {
     return {
       ok: false,
       retryable: false,
       channelHealthy: true,
-      message: "The channel was removed from the notification settings.",
+      message: isPagerDutyResolve(row)
+        ? "The PagerDuty method was removed, so KeeperHub could not resolve the incident there. Resolve it in PagerDuty."
+        : "The channel was removed from the notification settings.",
     };
   }
-  return await sendChannelMessage({
-    channel,
+  const outcome = await sendChannelMessage({
+    channel: target.channel,
     organizationId: row.organizationId,
     rendered: content.rendered,
     dedupKey: row.incidentId ? `kh-fa-${row.incidentId}` : undefined,
@@ -714,46 +718,72 @@ async function sendRow(
       ? "warning"
       : "error",
   });
+  // Not sent through the method on file: its health is not this send's to judge.
+  return target.detached ? { ...outcome, channelHealthy: true } : outcome;
 }
 
 const WARNING_ONLY: ReadonlySet<string> = new Set(["missed", "not_landing"]);
 
 /**
- * A resolve whose method was removed while its incident was open: it goes
- * through the page's own connection, or (rows queued before it was recorded)
- * a method of the org's with the same PagerDuty service. Its id stays the
- * removed one, so a failure never stops a method that is still in use.
+ * A resolve goes where its page went: the page's service, through its
+ * connection. The method on file is used only while it still points there;
+ * once it was removed or retargeted, the page's recorded connection is tried
+ * first, then the method's, then any org method on that service (working
+ * ones first), keeping the first the org can still use.
  */
-async function removedPagerDuty(
-  row: DeliveryRow
-): Promise<ChannelConfig | undefined> {
-  const destination = row.recipient === row.channel ? "" : row.recipient;
-  let integrationId = pagerDutyConnectionOf(row.context);
-  if (!integrationId) {
-    const [same] = await db
-      .select({ integrationId: failureAlertChannels.integrationId })
-      .from(failureAlertChannels)
-      .where(
-        and(
-          eq(failureAlertChannels.organizationId, row.organizationId),
-          eq(failureAlertChannels.kind, "pagerduty"),
-          eq(failureAlertChannels.destination, destination)
-        )
-      )
-      .orderBy(failureAlertChannels.createdAt)
-      .limit(1);
-    integrationId = same?.integrationId;
+async function resolveTarget(
+  row: DeliveryRow,
+  live: ChannelConfig | undefined
+): Promise<{ channel: ChannelConfig | undefined; detached: boolean }> {
+  const service = row.recipient === row.channel ? "" : row.recipient;
+  const recorded = pagerDutyConnectionOf(row.context);
+  const pointsThere =
+    live?.kind === "pagerduty" && live.destination === service;
+  if (pointsThere && (!recorded || live.integrationId === recorded)) {
+    return { channel: live, detached: false };
   }
+  const sameService = await db
+    .select({ integrationId: failureAlertChannels.integrationId })
+    .from(failureAlertChannels)
+    .where(
+      and(
+        eq(failureAlertChannels.organizationId, row.organizationId),
+        eq(failureAlertChannels.kind, "pagerduty"),
+        eq(failureAlertChannels.destination, service)
+      )
+    )
+    .orderBy(
+      sql`${failureAlertChannels.stoppedAt} IS NOT NULL`,
+      failureAlertChannels.createdAt,
+      failureAlertChannels.id
+    );
+  const candidates = [
+    ...new Set(
+      [
+        recorded,
+        pointsThere ? live.integrationId : undefined,
+        ...sameService.map((m) => m.integrationId),
+      ].filter((id): id is string => Boolean(id))
+    ),
+  ];
+  const usable = await filterUsableIntegrationIds(candidates, {
+    organizationId: row.organizationId,
+  });
+  const integrationId =
+    candidates.find((id) => usable.has(id)) ?? candidates[0];
   if (!integrationId) {
-    return;
+    return { channel: undefined, detached: true };
   }
   return {
-    id: row.channelId ?? "",
-    kind: "pagerduty",
-    integrationId,
-    destination,
-    role: "always",
-    stoppedAt: null,
+    channel: {
+      id: row.channelId ?? "",
+      kind: "pagerduty",
+      integrationId,
+      destination: service,
+      role: "always",
+      stoppedAt: null,
+    },
+    detached: true,
   };
 }
 
@@ -1337,7 +1367,7 @@ async function queueBackupFor(row: DeliveryRow, now: Date): Promise<number> {
     }
     targets.push({
       ...base,
-      context: rowContext(base.context, channel),
+      context: withPagerDutyConnection(base.context, channel),
       channel: channel.kind,
       channelId: channel.id,
       recipient,

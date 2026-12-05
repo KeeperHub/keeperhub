@@ -44,15 +44,19 @@ export function channelRecipient(channel: {
 /** Context key for the PagerDuty connection a page went through. */
 export const PAGERDUTY_CONNECTION_KEY = "pagerDutyIntegrationId";
 
-/** A page remembers its connection, so its resolve still goes out after the method is removed. */
-export function rowContext(
+/** A page remembers its connection, so its resolve still goes where the page went; other rows carry none. */
+export function withPagerDutyConnection(
   context: Record<string, unknown> | null | undefined,
   channel: { kind: string; integrationId: string }
 ): Record<string, unknown> | undefined {
-  if (channel.kind !== "pagerduty") {
+  if (channel.kind === "pagerduty") {
+    return { ...context, [PAGERDUTY_CONNECTION_KEY]: channel.integrationId };
+  }
+  if (!(context && PAGERDUTY_CONNECTION_KEY in context)) {
     return context ?? undefined;
   }
-  return { ...context, [PAGERDUTY_CONNECTION_KEY]: channel.integrationId };
+  const { [PAGERDUTY_CONNECTION_KEY]: _dropped, ...rest } = context;
+  return rest;
 }
 
 /** The connection a page row recorded, if any. */
@@ -137,7 +141,7 @@ export function buildMessageRows(params: {
     }
     rows.push({
       ...base,
-      context: rowContext(params.context, channel),
+      context: withPagerDutyConnection(params.context, channel),
       channel: channel.kind,
       channelId: channel.id,
       recipient: channelRecipient(channel),
