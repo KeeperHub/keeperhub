@@ -170,7 +170,7 @@ export type ActionConfigFieldBase = {
   // the step runs, so resolved data cannot change the meaning of the author's
   // own markup. `when` gates the rule on a sibling field using showWhen syntax.
   escapeSubstitutions?: {
-    as: "html";
+    as: "html" | "json-string";
     when?:
       | { field: string; equals: string }
       | { field: string; oneOf: string[] };

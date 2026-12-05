@@ -1208,19 +1208,24 @@ export function renderTemplateString(
   value: string,
   outputs: NodeOutputs,
   tracker?: TemplateResolutionTracker,
-  escapeValue?: (substituted: string) => string,
+  escapeValue?: SubstitutionEscaper,
   path = ""
 ): string {
   let result = "";
   let cursor = 0;
+  let authoredText = "";
   for (const token of findTemplateTokens(value)) {
     if (!isReferenceToken(token)) {
       continue;
     }
     const authored = value.slice(cursor, token.start);
     recordAuthoredLeftovers(authored, tracker, path);
+    authoredText += authored;
+    const escapeHere = escapeValue
+      ? (substituted: string): string => escapeValue(substituted, authoredText)
+      : undefined;
     result +=
-      authored + resolveConfigMatch(token, outputs, tracker, path, escapeValue);
+      authored + resolveConfigMatch(token, outputs, tracker, path, escapeHere);
     cursor = token.end;
   }
   const tail = value.slice(cursor);
@@ -1242,34 +1247,102 @@ export function escapeHtmlSubstitution(substituted: string): string {
   );
 }
 
-const SUBSTITUTION_ESCAPERS = new Map<string, (substituted: string) => string>([
+/** Receives the substituted text and the author's own text before the reference. */
+type SubstitutionEscaper = (
+  substituted: string,
+  authoredBefore: string
+) => string;
+
+/** True when the end of `authored` sits inside an open JSON string literal. */
+function endsInsideJsonString(authored: string): boolean {
+  let inString = false;
+  for (let i = 0; i < authored.length; i++) {
+    const char = authored[i];
+    if (inString && char === "\\") {
+      i++;
+    } else if (char === '"') {
+      inString = !inString;
+    }
+  }
+  return inString;
+}
+
+/** Escape a value substituted inside a JSON string literal; other positions are left as they are. */
+export function escapeJsonStringSubstitution(
+  substituted: string,
+  authoredBefore: string
+): string {
+  if (!endsInsideJsonString(authoredBefore)) {
+    return substituted;
+  }
+  return JSON.stringify(substituted).slice(1, -1);
+}
+
+const SUBSTITUTION_ESCAPERS = new Map<string, SubstitutionEscaper>([
   ["html", escapeHtmlSubstitution],
+  ["json-string", escapeJsonStringSubstitution],
 ]);
 
 export type EscapedSubstitutionField = {
   key: string;
-  escapeValue: (substituted: string) => string;
+  escapeValue: SubstitutionEscaper;
 };
+
+// Field types whose value is JSON text parsed by the step
+const JSON_TEXT_FIELD_TYPES = new Set([
+  "abi-function-args",
+  "abi-event-args",
+  "call-list-builder",
+]);
+
+// Plain-text bodies (XML, form data) are sent raw, so only JSON-shaped text is escaped
+function looksLikeJsonText(text: string): boolean {
+  const trimmed = text.trimStart();
+  // A leading "{{" is a template token, not a JSON object.
+  return (
+    trimmed.startsWith("[") ||
+    (trimmed.startsWith("{") && !trimmed.startsWith("{{"))
+  );
+}
+
+// System actions have no plugin config fields; these hold JSON text
+const SYSTEM_JSON_TEXT_FIELDS = new Map<string, string[]>([
+  ["HTTP Request", ["httpHeaders", "httpBody"]],
+]);
 
 /**
  * String config fields that opted into substitution escaping and whose
- * `when` predicate holds for this node's config.
+ * `when` predicate holds for this node's config. Fields holding JSON text
+ * (`valueFormat: "json"`, ABI argument fields, HTTP Request headers and body)
+ * escape values substituted inside a JSON string.
  */
 export function getEscapedSubstitutionFields(
   actionType: string,
   config: Record<string, unknown>
 ): EscapedSubstitutionField[] {
+  const escaped: EscapedSubstitutionField[] = [];
+  for (const key of SYSTEM_JSON_TEXT_FIELDS.get(actionType) ?? []) {
+    const text = config[key];
+    if (typeof text === "string" && looksLikeJsonText(text)) {
+      escaped.push({ key, escapeValue: escapeJsonStringSubstitution });
+    }
+  }
   const action = findActionById(actionType);
   if (!action) {
-    return [];
+    return escaped;
   }
-  const escaped: EscapedSubstitutionField[] = [];
   for (const field of flattenConfigFields(action.configFields)) {
-    const rule = field.escapeSubstitutions;
-    if (!rule || typeof config[field.key] !== "string") {
+    const fieldText = config[field.key];
+    if (typeof fieldText !== "string") {
       continue;
     }
-    if (!evaluateShowWhen(rule.when, config)) {
+    const isJsonText =
+      (field.valueFormat === "json" || JSON_TEXT_FIELD_TYPES.has(field.type)) &&
+      looksLikeJsonText(fieldText);
+    const rule = isJsonText
+      ? { as: "json-string", when: undefined }
+      : field.escapeSubstitutions;
+    if (!(rule && evaluateShowWhen(rule.when, config))) {
       continue;
     }
     const escapeValue = SUBSTITUTION_ESCAPERS.get(rule.as);
