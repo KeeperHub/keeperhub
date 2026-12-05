@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 import { getIntegration as getIntegrationFromDb } from "@/lib/db/integrations";
 import { handleDatabaseTest, handlePluginTest } from "@/lib/db/test-connection";
 import {
+  canCallerSeeIntegration,
+  isIntegrationCreatorDeactivated,
+} from "@/lib/integrations/authorization";
+import {
   mergeSecretConfig,
   removeClearedKeys,
 } from "@/lib/integrations/secret-fields";
@@ -94,10 +98,28 @@ export async function POST(
       organizationId
     );
 
-    if (!integration) {
+    if (
+      !(
+        integration &&
+        (await canCallerSeeIntegration(integrationId, {
+          userId,
+          organizationId,
+        }))
+      )
+    ) {
       return NextResponse.json(
         { error: "Integration not found" },
         { status: 404 }
+      );
+    }
+
+    if (await isIntegrationCreatorDeactivated(integration.createdBy)) {
+      return NextResponse.json(
+        {
+          error:
+            "The person who created this connection has been deactivated, which freezes the connections they added. Recreate it under an active member.",
+        },
+        { status: 403 }
       );
     }
 
