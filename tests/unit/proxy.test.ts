@@ -192,6 +192,21 @@ describe("CSRF proxy", () => {
     await expect(res.json()).resolves.toEqual({ error: "Invalid origin" });
   });
 
+  it("masks an ownership link token in the blocked-request log", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const token = "tok_abcdefghijklmnopqrstuvwxyz";
+
+    await proxy(
+      make(`/api/ownership-transfers/${token}/accept`, {
+        method: "POST",
+        headers: { cookie: "better-auth.session_token=abc" },
+      })
+    );
+
+    expect(JSON.stringify(info.mock.calls)).not.toContain(token);
+    info.mockRestore();
+  });
+
   it("falls back to Referer when Origin is absent", async () => {
     const res = await proxy(
       make("/api/workflows", {

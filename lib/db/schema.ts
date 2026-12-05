@@ -408,6 +408,28 @@ export const invitation = pgTable("invitation", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+// A pending ownership transfer: the owner asked, the admin has not accepted.
+// One per organization; the token is stored hashed.
+export const ownershipTransferRequest = pgTable("ownership_transfer_request", {
+  id: text("id")
+    .primaryKey()
+    .$defaultFn(() => generateId()),
+  organizationId: text("organization_id")
+    .notNull()
+    .unique()
+    .references(() => organization.id, { onDelete: "cascade" }),
+  fromUserId: text("from_user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  toMemberId: text("to_member_id")
+    .notNull()
+    .references(() => member.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  expiresAt: timestamp("expires_at").notNull(),
+  sentAt: timestamp("sent_at").notNull().defaultNow(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 export const addressBookEntry = pgTable(
   "address_book_entry",
   {

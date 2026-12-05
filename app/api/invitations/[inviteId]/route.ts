@@ -118,6 +118,23 @@ export async function GET(request: Request, { params }: RouteParams) {
       );
     }
 
+    // Cancelled by an Admin, replaced by a new invite to the same email, or
+    // when its Owner was deactivated or a join found no active Owner
+    if (inv.status === "canceled") {
+      return NextResponse.json(
+        {
+          error:
+            "This invitation was cancelled. Ask the organization for a new one if you still need access.",
+          canceled: true,
+          invitation: {
+            email: inv.email,
+            organizationName: inv.organizationName,
+          },
+        },
+        { status: HttpStatus.GONE, headers: NO_STORE_HEADERS }
+      );
+    }
+
     // Return invitation details
     return applyRateLimitHeaders(
       NextResponse.json(
