@@ -12,6 +12,7 @@
  * Response shape:
  *   200 { newSecret: string, keyVersion: number }
  *   401 { error }                           -- HMAC verification failed
+ *   403 { error, code: "STALE_KEY_VERSION" } -- signed with a non-current version
  *   500 { error: "Rotate failed", code: "INTERNAL" }
  *
  * Grace-window stamping is done with a SINGLE UPDATE whose predicate
@@ -62,6 +63,16 @@ export async function POST(request: Request): Promise<Response> {
       .limit(1);
 
     const currentVersion = rows[0]?.keyVersion ?? 0;
+    // Only the current version may rotate; grace-period versions are refused.
+    if (auth.keyVersion !== currentVersion) {
+      return Response.json(
+        {
+          error: "Rotation requires the current key version",
+          code: "STALE_KEY_VERSION",
+        },
+        { status: 403 }
+      );
+    }
     const newVersion = currentVersion + 1;
     const newSecret = randomBytes(SECRET_BYTES).toString("hex");
 

@@ -57,7 +57,7 @@ export function computeSignature(
 }
 
 export type VerifyHmacResult =
-  | { ok: true; subOrgId: string }
+  | { ok: true; subOrgId: string; keyVersion: number }
   | { ok: false; status: number; error: string };
 
 export async function verifyHmacRequest(
@@ -138,7 +138,7 @@ export async function verifyHmacRequest(
       providedSigBuf.length === expectedBuf.length &&
       timingSafeEqual(providedSigBuf, expectedBuf)
     ) {
-      return { ok: true, subOrgId };
+      return { ok: true, subOrgId, keyVersion: candidate.keyVersion };
     }
   }
 
