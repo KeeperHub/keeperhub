@@ -700,16 +700,22 @@ async function closeIncident(params: {
     const sendAt = held ? new Date(now.getTime() + RECOVERY_HOLD_MS) : now;
     const keyOf = (row: (typeof prior)[number]): string =>
       `${row.channel}:${row.channelId ?? ""}:${row.recipient}`;
-    // The latest page to a method lends its connection, whichever row is kept.
-    const connections = new Map<string, { id: string; at: number }>();
+    // The latest delivered page to a method lends its connection (else the latest page).
+    const connections = new Map<
+      string,
+      { id: string; delivered: boolean; at: number }
+    >();
     for (const row of prior) {
-      const recorded = pagerDutyConnectionOf(row.context);
-      const seenAt = connections.get(keyOf(row))?.at ?? -1;
-      if (recorded && row.createdAt.getTime() > seenAt) {
-        connections.set(keyOf(row), {
-          id: recorded,
-          at: row.createdAt.getTime(),
-        });
+      const id = pagerDutyConnectionOf(row.context);
+      const delivered = row.state === "delivered";
+      const at = row.createdAt.getTime();
+      const kept = connections.get(keyOf(row));
+      const better =
+        !kept ||
+        (delivered && !kept.delivered) ||
+        (delivered === kept.delivered && at > kept.at);
+      if (id && better) {
+        connections.set(keyOf(row), { id, delivered, at });
       }
     }
     for (const row of prior) {

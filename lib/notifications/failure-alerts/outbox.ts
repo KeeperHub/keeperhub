@@ -729,7 +729,7 @@ const NO_PAGERDUTY_METHOD: DeliveryOutcome = {
   retryable: false,
   channelHealthy: true,
   message:
-    "No PagerDuty method sends to this service any more, so KeeperHub could not resolve the incident. Resolve it in PagerDuty.",
+    "No PagerDuty method sends to this service any more, so KeeperHub could not resolve the incident.",
 };
 
 /**
@@ -775,39 +775,51 @@ async function sendResolve(
   const usable = await filterUsableIntegrationIds(candidates, {
     organizationId: row.organizationId,
   });
-  const tries = candidates.filter((id) => usable.has(id));
-  let failed: DeliveryOutcome | undefined;
+  // The method on file is always tried, so a broken one is still judged.
+  const usableTries = candidates.filter(
+    (id) => usable.has(id) || id === onService?.integrationId
+  );
   // With none usable, one try gives the real reason.
-  for (const integrationId of tries.length > 0
-    ? tries
-    : candidates.slice(0, 1)) {
-    const judged = onService?.integrationId === integrationId;
+  const tries = usableTries.length > 0 ? usableTries : candidates.slice(0, 1);
+  let failed: DeliveryOutcome | undefined;
+  let ownFailure: DeliveryOutcome | undefined;
+  for (const integrationId of tries) {
+    const asIs =
+      onService?.integrationId === integrationId ? onService : undefined;
     const outcome = await send(
-      judged && onService
-        ? onService
-        : {
-            id: row.channelId ?? "",
-            kind: "pagerduty",
-            integrationId,
-            destination: service,
-            role: "always",
-            stoppedAt: null,
-          }
+      asIs ?? {
+        id: row.channelId ?? "",
+        kind: "pagerduty",
+        integrationId,
+        destination: service,
+        role: "always",
+        stoppedAt: null,
+      }
     );
     // Not the method on file as it is: its health is not this send's to judge.
-    const counted = judged ? outcome : { ...outcome, channelHealthy: true };
-    if (counted.ok || counted.retryable) {
+    const counted = asIs ? outcome : { ...outcome, channelHealthy: true };
+    if (outcome.ok && !asIs && ownFailure && onService) {
+      // The method on file failed first: record that, without stopping it for a resolve that went out.
+      await recordChannelHealth(onService.id, ownFailure, new Date());
+    }
+    if (outcome.ok || outcome.retryable) {
       return counted;
+    }
+    if (asIs) {
+      ownFailure = outcome;
     }
     failed ??= counted;
   }
-  if (!failed) {
-    return NO_PAGERDUTY_METHOD;
-  }
-  return {
-    ...failed,
-    message: `${failed.message} Resolve the incident in PagerDuty.`,
-  };
+  return failed ?? NO_PAGERDUTY_METHOD;
+}
+
+const ENDS_SENTENCE = /[.!?]$/;
+
+/** A failed resolve's own entry says the incident is still open. */
+function unresolvedMessage(message: string): string {
+  const trimmed = message.trim();
+  const sentence = ENDS_SENTENCE.test(trimmed) ? trimmed : `${trimmed}.`;
+  return `${sentence} Resolve the incident in PagerDuty.`;
 }
 
 async function finishRow(
@@ -1181,7 +1193,9 @@ async function processRow(
   stats.failed += 1;
   await finishRow(row, "failed", {
     lastStatus: outcome.status ?? null,
-    lastError: outcome.message,
+    lastError: isPagerDutyResolve(row)
+      ? unresolvedMessage(outcome.message)
+      : outcome.message,
   });
   // An hour of retryable errors may be the provider's outage: the daily check judges the channel.
   if (
