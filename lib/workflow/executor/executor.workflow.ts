@@ -1554,6 +1554,17 @@ function replaceQueryTokens(
   return result + query.slice(last);
 }
 
+/** Picks the SQL template for a Database Query: dbQuery, else the legacy query field. */
+export function resolveDatabaseQuerySource(config: Record<string, unknown>): {
+  source: unknown;
+  fromQueryAlias: boolean;
+} {
+  if (!config.dbQuery && typeof config.query === "string") {
+    return { source: config.query, fromQueryAlias: true };
+  }
+  return { source: config.dbQuery, fromQueryAlias: false };
+}
+
 /**
  * Extract template references from a SQL query string and convert them to
  * PostgreSQL parameterized query placeholders ($1, $2, ...).
@@ -2927,9 +2938,13 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
   ): Record<string, unknown> {
     const { rest: configWithoutSpecial, lifted: conditionFields } =
       liftConditionFields(config);
-    const originalDbQuery = config.dbQuery;
+    const { source: originalDbQuery, fromQueryAlias } =
+      resolveDatabaseQuerySource(config);
     if (actionType === "Database Query") {
       configWithoutSpecial.dbQuery = undefined;
+      if (fromQueryAlias) {
+        configWithoutSpecial.query = undefined;
+      }
     }
     const originalCode = config.code;
     if (actionType === "code/run-code") {

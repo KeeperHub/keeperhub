@@ -11,6 +11,7 @@ import {
 import type { StepUpFactor } from "@/lib/mfa/step-up-policy";
 import type { AuthMethod } from "@/lib/middleware/auth-helpers";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
+import { isCrossOrgTokenCaller } from "@/lib/middleware/org-binding";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
@@ -38,7 +39,7 @@ async function requireOrgRole(
   if (!userId) {
     return { ok: false, status: 400, error: "Auth context missing user" };
   }
-  if (authMethod === "api-key" && callerOrgId !== organizationId) {
+  if (isCrossOrgTokenCaller(authMethod, callerOrgId, organizationId)) {
     return { ok: false, status: 403, error: "Forbidden" };
   }
 

@@ -128,6 +128,8 @@ Each MCP connection is scoped to a single organization. The org is determined by
 
 All tools operate within this org -- listing workflows, creating workflows, executing, and viewing integrations. There is no way to access another org's resources from the same connection.
 
+Organization settings endpoints apply the same binding: an OAuth token or API key can act only on the organization it belongs to, even when its user is a member of others. Revoking an agent connection requires the `mcp:write` scope.
+
 ### Switching Organizations
 
 To work with a different org, re-authenticate:

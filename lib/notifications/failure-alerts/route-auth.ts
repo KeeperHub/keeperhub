@@ -10,6 +10,7 @@ import {
   type DualAuthContext,
   getDualAuthContext,
 } from "@/lib/middleware/auth-helpers";
+import { isCrossOrgTokenCaller } from "@/lib/middleware/org-binding";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { isFailureAlertsEnabledForOrg } from "./rollout";
 import { SettingsError } from "./settings";
@@ -76,7 +77,9 @@ export async function orgAccess(
   auth: Authenticated,
   organizationId: string
 ): Promise<OrgAccess | NextResponse> {
-  if (auth.authMethod !== "session" && auth.organizationId !== organizationId) {
+  if (
+    isCrossOrgTokenCaller(auth.authMethod, auth.organizationId, organizationId)
+  ) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   const role = await activeOrgRole(auth.userId, organizationId);
