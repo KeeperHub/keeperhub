@@ -49,8 +49,8 @@ kh auth login
 This uses the device code flow: it prints a URL and a short code. Open the URL in any browser,
 including on another machine, and enter the code. Codes expire after 15 minutes; re-run the
 command if yours does. If your account uses two-factor authentication, complete the two-factor
-verification in the browser before approving the code. Completing the flow mints an organization API key and stores the token in
-your OS keyring.
+verification in the browser before approving the code. Completing the flow mints an organization
+API key and stores the token in your OS keyring.
 
 For CI, skip the interactive flow and set `KH_API_KEY` to an organization key created in the app
 under your avatar, then **API Keys**, then the **Organisation** tab.
