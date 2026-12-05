@@ -494,7 +494,10 @@ export async function saveWorkflowOverride(params: {
     channels =
       body.channels === undefined
         ? null
-        : await parseChannels(body.channels, organizationId, { verify: true });
+        : await parseChannels(body.channels, organizationId, {
+            verify: true,
+            workflowId,
+          });
   }
   const pause = parsePause(body, now);
   const expectedVersion = parseVersion(body.version);

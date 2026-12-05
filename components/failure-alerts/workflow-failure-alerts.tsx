@@ -76,6 +76,7 @@ import {
   failedRuns,
   formatWhen,
   incidentTitle,
+  TOUCH_TARGET,
   timeLimitLabel,
   toLocalInput,
 } from "./format";
@@ -430,6 +431,7 @@ export function WorkflowFailureAlerts({
   // The tab on screen; the rules in use are marked on their tab.
   const [tab, setTab] = useState<"org" | "custom">("org");
   const panelRef = useRef<HTMLDivElement>(null);
+  const followLinesRef = useRef<HTMLDivElement>(null);
   const pauseButtonRef = useRef<HTMLButtonElement>(null);
   // Which button opened the panel, to give focus back to when it closes.
   const openerRef = useRef<Panel>(null);
@@ -705,26 +707,11 @@ export function WorkflowFailureAlerts({
         ...prev,
         connections: body.connections,
         unsharedConnections: body.unsharedConnections,
-        // Health only: the org's methods are shown here while this workflow follows them.
+        // The org's people and methods are shown while this workflow follows them.
         org: {
           ...prev.org,
-          channels: prev.org.channels.map((c) => {
-            const n = body.org.channels.find((m) => m.id === c.id);
-            return n
-              ? {
-                  ...c,
-                  stoppedAt: n.stoppedAt,
-                  stoppedReason: n.stoppedReason,
-                  lastDeliveredAt: n.lastDeliveredAt,
-                  lastFailedAt: n.lastFailedAt,
-                  lastError: n.lastError,
-                  lastTestedAt: n.lastTestedAt,
-                  lastTestOk: n.lastTestOk,
-                  lastHealthCheckAt: n.lastHealthCheckAt,
-                  connectionMissing: n.connectionMissing,
-                }
-              : c;
-          }),
+          recipientUserIds: body.org.recipientUserIds,
+          channels: body.org.channels,
         },
         override: sameVersion
           ? {
@@ -1527,27 +1514,42 @@ export function WorkflowFailureAlerts({
                     <h3 className="font-semibold text-sm">Who gets alerts</h3>
                     <div
                       aria-live="polite"
-                      className="space-y-1 text-muted-foreground text-xs"
+                      className="space-y-1 text-muted-foreground text-xs outline-none"
                       data-testid="wf-follows-org"
+                      ref={followLinesRef}
+                      tabIndex={-1}
                     >
                       <p>
                         {customRecipients === null
-                          ? "Email: the org's people, and it follows their changes."
+                          ? "Email: the org's people. Org changes reach it."
                           : "Email: this workflow's own people. Org changes do not reach it."}
                       </p>
                       <p>
                         {customChannels === null
-                          ? "Methods: the org's, and they follow its changes."
+                          ? "Methods: the org's. Org changes reach them."
                           : "Methods: this workflow's own. Org changes do not reach them."}
                       </p>
                       {customRecipients === null && customChannels === null ? (
                         <p>Change them here to give this workflow its own.</p>
                       ) : (
                         <button
-                          className="underline underline-offset-4"
+                          className={`underline underline-offset-4 ${TOUCH_TARGET}`}
                           onClick={() => {
+                            const people = customRecipients;
+                            const methods = customChannels;
                             setCustomRecipients(null);
                             setCustomChannels(null);
+                            // The link goes away, so focus stays on the lines it changed.
+                            followLinesRef.current?.focus();
+                            toast("Using the org's people and methods", {
+                              action: {
+                                label: "Undo",
+                                onClick: () => {
+                                  setCustomRecipients(people);
+                                  setCustomChannels(methods);
+                                },
+                              },
+                            });
                           }}
                           type="button"
                         >
@@ -1699,8 +1701,8 @@ export function WorkflowFailureAlerts({
                       </p>
                     </div>
                     <p className="text-muted-foreground text-xs">
-                      These start from the org's rules and stay as set here. An
-                      empty failed-runs box or "(same as org)" follows the org.
+                      Copied from the org's rules. Org changes reach only an
+                      empty "Alert after" or a "(same as org)" time limit.
                     </p>
                     <OrgToggles
                       note="Same as the org rules."

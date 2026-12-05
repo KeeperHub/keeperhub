@@ -450,6 +450,7 @@ type ChannelInput = {
 type ChannelHealth = {
   stoppedAt: Date | null;
   stoppedReason: string | null;
+  lastDeliveredAt: Date | null;
   lastFailedAt: Date | null;
   lastError: string | null;
   lastTestOk: boolean | null;
@@ -493,7 +494,8 @@ export function parseTimeLimit(raw: unknown): number | null {
 export async function parseChannels(
   raw: unknown,
   organizationId: string,
-  options: { verify?: boolean } = {}
+  /** workflowId: the list being saved (null for the org's); rows elsewhere count as new. */
+  options: { verify?: boolean; workflowId?: string | null } = {}
 ): Promise<ChannelInput[]> {
   if (!Array.isArray(raw)) {
     throw new SettingsError("channels must be a list.");
@@ -518,9 +520,9 @@ export async function parseChannels(
             kind: failureAlertChannels.kind,
             integrationId: failureAlertChannels.integrationId,
             destination: failureAlertChannels.destination,
-            workflowId: failureAlertChannels.workflowId,
             stoppedAt: failureAlertChannels.stoppedAt,
             stoppedReason: failureAlertChannels.stoppedReason,
+            lastDeliveredAt: failureAlertChannels.lastDeliveredAt,
             lastFailedAt: failureAlertChannels.lastFailedAt,
             lastError: failureAlertChannels.lastError,
             lastTestOk: failureAlertChannels.lastTestOk,
@@ -531,7 +533,13 @@ export async function parseChannels(
           .where(
             and(
               eq(failureAlertChannels.organizationId, organizationId),
-              inArray(failureAlertChannels.id, savedIds)
+              inArray(failureAlertChannels.id, savedIds),
+              options.workflowId
+                ? or(
+                    isNull(failureAlertChannels.workflowId),
+                    eq(failureAlertChannels.workflowId, options.workflowId)
+                  )
+                : isNull(failureAlertChannels.workflowId)
             )
           )
       : [];
@@ -556,7 +564,7 @@ export async function parseChannels(
         integrationId,
         destination: unchanged.destination,
         role: item?.role === "backup" ? "backup" : "always",
-        source: unchanged.workflowId === null ? unchanged : undefined,
+        source: unchanged,
       });
       continue;
     }
@@ -605,10 +613,8 @@ export async function parseChannels(
         typeof item?.stoppedReason === "string" && item.stoppedReason.trim()
           ? RESTORED_STOPPED_REASON
           : undefined,
-      // Only an org-level row is copied with its health.
       source: saved.find(
         (row) =>
-          row.workflowId === null &&
           row.id === item?.id &&
           row.integrationId === integrationId &&
           row.destination === target
@@ -687,7 +693,7 @@ async function verifyNewTargets(
   );
 }
 
-/** A workflow's copy of an org method keeps its health; a new one was just checked. */
+/** A workflow's copy of an org method keeps its health, stopped included; a new one was just checked. */
 function newChannelHealth(channel: ChannelInput): Partial<ChannelHealth> {
   const source = channel.source;
   if (!source) {
@@ -697,17 +703,21 @@ function newChannelHealth(channel: ChannelInput): Partial<ChannelHealth> {
   }
   // The saved row says whether it is stopped, not the browser's copy of it.
   const stopped = source.stoppedAt !== null;
+  const stop = {
+    stoppedAt: stopped ? source.stoppedAt : null,
+    stoppedReason: stopped
+      ? (source.stoppedReason ?? RESTORED_STOPPED_REASON)
+      : null,
+  };
   // Fields named one by one: the saved row also carries its id.
   return {
+    ...stop,
+    lastDeliveredAt: source.lastDeliveredAt,
     lastFailedAt: source.lastFailedAt,
     lastError: source.lastError,
     lastTestOk: source.lastTestOk,
     lastTestedAt: source.lastTestedAt,
     lastHealthCheckAt: source.lastHealthCheckAt,
-    stoppedAt: stopped ? (source.stoppedAt ?? new Date()) : null,
-    stoppedReason: stopped
-      ? (source.stoppedReason ?? RESTORED_STOPPED_REASON)
-      : null,
   };
 }
 

@@ -2850,7 +2850,11 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       const failedAt = at(-90);
       await db
         .update(failureAlertChannels)
-        .set({ lastFailedAt: failedAt, lastError: "HTTP 500" })
+        .set({
+          lastFailedAt: failedAt,
+          lastError: "HTTP 500",
+          lastDeliveredAt: at(-30),
+        })
         .where(eq(failureAlertChannels.id, failing.id));
       const dead = await makeChannel(org, "telegram", "backup", "dead", {
         destination: "-1001234567890",
@@ -2894,49 +2898,45 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(discord?.lastError).toBe("HTTP 500");
       expect(discord?.lastFailedAt?.getTime()).toBe(failedAt.getTime());
       expect(discord?.stoppedAt).toBeNull();
+      expect(discord?.lastDeliveredAt).not.toBeNull();
       const telegram = own.find((c) => c.kind === "telegram");
       expect(telegram?.stoppedAt?.getTime()).toBe(stoppedAt.getTime());
       expect(telegram?.stoppedReason).toBe("Telegram said: chat not found");
       expect((await channelById(failing.id))?.workflowId).toBeNull();
     });
 
-    it("does not copy the health of another workflow's method", async () => {
+    it("checks another workflow's method as a new one, not a copy", async () => {
       const org = await makeOrg("copyother");
       const other = await makeWorkflow(org, "Other keeper");
-      const theirs = await makeChannel(org, "discord", "always", "live");
+      const theirs = await makeChannel(org, "discord", "always", "dead");
       await db
         .update(failureAlertChannels)
-        .set({
-          workflowId: other,
-          stoppedAt: at(-60),
-          stoppedReason: "Discord said: unknown webhook",
-        })
+        .set({ workflowId: other })
         .where(eq(failureAlertChannels.id, theirs.id));
       const wf = await makeWorkflow(org, "Copy keeper 2");
-      await workflowSettings.saveWorkflowOverride({
-        workflowId: wf,
-        organizationId: org.orgId,
-        userId: org.userId,
-        body: {
-          customChannels: true,
-          channels: [
-            {
-              id: theirs.id,
-              kind: theirs.kind,
-              integrationId: theirs.integrationId,
-              destination: theirs.destination,
-              role: theirs.role,
-            },
-          ],
-          version: 0,
-        },
-      });
-      const [own] = await db
-        .select()
-        .from(failureAlertChannels)
-        .where(eq(failureAlertChannels.workflowId, wf));
-      expect(own?.stoppedAt).toBeNull();
-      expect(own?.lastHealthCheckAt).not.toBeNull();
+      const before = providers.calls.length;
+      const error = await settingsError(() =>
+        workflowSettings.saveWorkflowOverride({
+          workflowId: wf,
+          organizationId: org.orgId,
+          userId: org.userId,
+          body: {
+            customChannels: true,
+            channels: [
+              {
+                id: theirs.id,
+                kind: theirs.kind,
+                integrationId: theirs.integrationId,
+                destination: theirs.destination,
+                role: theirs.role,
+              },
+            ],
+            version: 0,
+          },
+        })
+      );
+      expect(error.status).toBe(400);
+      expect(providers.calls.length).toBeGreaterThan(before);
     });
 
     it("refuses more than 20 channels before checking any of them", async () => {
