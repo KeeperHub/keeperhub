@@ -24,6 +24,11 @@ vi.mock("@/lib/db/integrations", () => ({
   getIntegration: mockGetIntegration,
 }));
 
+vi.mock("@/lib/integrations/authorization", () => ({
+  canCallerSeeIntegration: vi.fn(() => Promise.resolve(true)),
+  isIntegrationCreatorDeactivated: vi.fn(() => Promise.resolve(false)),
+}));
+
 vi.mock("@/lib/db/test-connection", () => ({
   handleDatabaseTest: mockHandleDatabaseTest,
   handlePluginTest: mockHandlePluginTest,
