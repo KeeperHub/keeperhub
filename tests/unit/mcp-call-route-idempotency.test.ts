@@ -573,7 +573,7 @@ describe("marketplace call route HTTP idempotency", () => {
     expect(mockStart).toHaveBeenCalledTimes(1);
   });
 
-  it("returns 503 and releases idempotency when x402 recordPayment fails", async () => {
+  it("delivers and finalizes idempotency when x402 recordPayment fails after settlement", async () => {
     setupDbSelectWorkflow(PAID_WORKFLOW);
     setupDbInsertExecution("exec-paid-fail");
     mockDetectProtocol.mockReturnValue("x402");
@@ -581,11 +581,13 @@ describe("marketplace call route HTTP idempotency", () => {
     mockDbTransaction.mockRejectedValue(new Error("db down"));
     mockDbUpdate.mockReturnValue({
       set: vi.fn().mockReturnValue({
-        where: vi.fn().mockReturnValue({
-          returning: vi
-            .fn()
-            .mockResolvedValue([{ workflowId: PAID_WORKFLOW.id }]),
-        }),
+        where: vi.fn().mockReturnValue(
+          Object.assign(Promise.resolve([]), {
+            returning: vi
+              .fn()
+              .mockResolvedValue([{ workflowId: PAID_WORKFLOW.id }]),
+          })
+        ),
       }),
     });
 
@@ -597,15 +599,14 @@ describe("marketplace call route HTTP idempotency", () => {
       }),
       { params: Promise.resolve({ slug: "paid-workflow" }) }
     );
-    const body = (await response.json()) as { error: string };
 
-    expect(response.status).toBe(503);
-    expect(body.error).toContain("Payment could not be recorded");
+    expect(response.status).toBe(200);
+    expect(mockStart).toHaveBeenCalled();
     expect(mockSafeRecordIdempotentResponse).toHaveBeenCalledWith(
       expect.anything(),
       expect.any(Response),
-      "release",
-      expect.any(String)
+      "success",
+      expect.stringContaining("recordPayment error")
     );
   });
 

@@ -82,6 +82,9 @@ export const PAYMENT_RAILS: Readonly<Record<string, PaymentRail>> = {
   [TEMPO_RAIL.network]: TEMPO_RAIL,
 } as const;
 
+/** x402 requirement field that makes the gate settle before the handler runs. */
+export const X402_SETTLE_FIRST_EXTRA = { paymentFlow: "upfront" } as const;
+
 /** Rails advertised and settled under `protocol`. */
 export function railsFor(protocol: PaymentProtocol): PaymentRail[] {
   return Object.values(PAYMENT_RAILS).filter((rail) =>
