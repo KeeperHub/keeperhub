@@ -17,7 +17,7 @@ Connect directly to KeeperHub's hosted MCP server. No local process or CLI insta
 claude mcp add --transport http --scope user keeperhub https://app.keeperhub.com/mcp
 ```
 
-Then run `/mcp` inside Claude Code to complete the OAuth authorization via browser. KeeperHub will ask you to approve access, and the token is stored automatically.
+Then run `/mcp` inside Claude Code to complete the OAuth authorization via browser. The consent screen shows the client name and the host that approval sends you to, so check that the host is the app you expect before approving. Once you approve, the token is stored automatically.
 
 For headless or CI environments where browser auth is not available, pass an API key:
 
@@ -127,6 +127,8 @@ Each MCP connection is scoped to a single organization. The org is determined by
 - **API key:** The org the key was created in (visible on the API Keys page).
 
 All tools operate within this org -- listing workflows, creating workflows, executing, and viewing integrations. There is no way to access another org's resources from the same connection.
+
+Organization settings endpoints apply the same binding: an OAuth token or API key can act only on the organization it belongs to, even when its user is a member of others. Revoking an agent connection requires the `mcp:write` scope.
 
 ### Switching Organizations
 
@@ -390,7 +392,7 @@ Condition nodes have dual output paths with `true` and `false` source handles. C
 
 Conditions support these operators: `==` (soft equals), `===` (equals), `!=` (soft not equals), `!==` (not equals), `>`, `>=`, `<`, `<=`, `contains`, `startsWith`, `endsWith`, `matchesRegex`, `notMatchesRegex`, `isEmpty`, `isNotEmpty`, `exists`, `doesNotExist`, `isNull`, `isNotNull`, `isUndefined`, `isNotUndefined`.
 
-`matchesRegex` and `notMatchesRegex` take an [RE2](https://github.com/google/re2/wiki/Syntax) pattern: close to JavaScript's syntax, without lookahead, lookbehind, back-references or `\u` escapes. Start it with `(?i)` to ignore case. The pattern must be typed, not a template reference. In a visual rule, `rightOperand` is the pattern exactly as it should run, e.g. `^0x[0-9a-fA-F]{40}$`, with spaces at either end trimmed. A pattern that is one quoted string, or `/.../` with flags or regex syntax inside, is refused; to match a quote, put a backslash before it in the pattern. In JSON, each backslash and quote of the pattern gets one more backslash, e.g. `{ "leftOperand": "{{@n1:Webhook.body}}", "operator": "matchesRegex", "rightOperand": "^\\\"ok\\\"$" }` for the pattern `^\"ok\"$`. In an expression, write `matchesRegex({{@nodeId:Label.field}}, "^0x[0-9a-fA-F]{40}$")` and double each backslash inside the quotes (`"^\\d+$"`); `notMatchesRegex` is a rule operator only, so write `!matchesRegex(...)` for it. A list or object value fails the run; `null` is tested as the text `null`. A missing value fails the run.
+`matchesRegex` and `notMatchesRegex` take an [RE2](https://github.com/google/re2/wiki/Syntax) pattern: close to JavaScript's syntax, without lookahead, lookbehind, back-references or `\u` escapes. Start it with `(?i)` to ignore case. The pattern must be typed, not a template reference. In a visual rule, `rightOperand` is the pattern exactly as it should run, e.g. `^0x[0-9a-fA-F]{40}$`, with spaces at either end trimmed. A pattern that is one quoted string, or `/.../` with flags or regex syntax inside, is refused; to match a quote, put a backslash before it in the pattern. In JSON, each backslash and quote of the pattern gets one more backslash, e.g. `{ "leftOperand": "{{@n1:Webhook.message}}", "operator": "matchesRegex", "rightOperand": "^\\\"ok\\\"$" }` for the pattern `^\"ok\"$`. In an expression, write `matchesRegex({{@nodeId:Label.field}}, "^0x[0-9a-fA-F]{40}$")` and double each backslash inside the quotes (`"^\\d+$"`); `notMatchesRegex` is a rule operator only, so write `!matchesRegex(...)` for it. A list or object value fails the run; `null` is tested as the text `null`. A missing value fails the run.
 
 Regex limits:
 

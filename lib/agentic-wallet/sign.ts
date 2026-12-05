@@ -40,7 +40,11 @@ import {
   type TurnkeySignRawPayloadActivityResult,
 } from "@/lib/turnkey/activity";
 import { getTurnkeyClientForOrg } from "@/lib/turnkey/agentic-wallet";
-import { BASE_CHAIN_ID, USDC_BASE_ADDRESS } from "./constants";
+import {
+  BASE_CHAIN_ID,
+  isTempoUsdcCurrency,
+  USDC_BASE_ADDRESS,
+} from "./constants";
 
 const MPP_AUTH_PREFIX = "Payment ";
 
@@ -400,6 +404,12 @@ export async function signMppTransaction(
   ) {
     throw new TurnkeyUpstreamError(
       "MPP charge challenge missing recipient, currency, or non-zero amount"
+    );
+  }
+
+  if (!isTempoUsdcCurrency(request.currency)) {
+    throw new TurnkeyUpstreamError(
+      "MPP charge currency is not the Tempo USDC token"
     );
   }
 

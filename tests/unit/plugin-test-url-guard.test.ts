@@ -4,15 +4,19 @@ vi.mock("server-only", () => ({}));
 
 // Keep the SSRF guard's `instanceof SsrfBlockedError` check working while
 // avoiding loading the real server-only safe-fetch module (undici/sentry).
-const { assertUrlIsPublic, FakeSsrfBlockedError } = vi.hoisted(() => {
-  class HoistedSsrfBlockedError extends Error {}
-  return {
-    assertUrlIsPublic: vi.fn(),
-    FakeSsrfBlockedError: HoistedSsrfBlockedError,
-  };
-});
+const { assertUrlIsPublic, FakeSsrfBlockedError, mockLogSecurityEvent } =
+  vi.hoisted(() => {
+    class HoistedSsrfBlockedError extends Error {}
+    return {
+      assertUrlIsPublic: vi.fn(),
+      FakeSsrfBlockedError: HoistedSsrfBlockedError,
+      mockLogSecurityEvent: vi.fn(),
+    };
+  });
+vi.mock("@/lib/logging", () => ({ logSecurityEvent: mockLogSecurityEvent }));
 vi.mock("@/lib/safe-fetch", () => ({
   assertUrlIsPublic,
+  currentSafeFetchCaller: () => ({ userId: "user-1", organizationId: "org-1" }),
   SsrfBlockedError: FakeSsrfBlockedError,
 }));
 
@@ -56,6 +60,7 @@ function pluginWithUrlField() {
 describe("handlePluginTest url-field SSRF guard", () => {
   beforeEach(() => {
     assertUrlIsPublic.mockReset();
+    mockLogSecurityEvent.mockReset();
     testFn.mockReset();
     getIntegration.mockReset();
     getCredentialMapping.mockReset().mockReturnValue({});
@@ -76,6 +81,14 @@ describe("handlePluginTest url-field SSRF guard", () => {
     expect(result.status).toBe("error");
     expect(result.message).toContain("Blockscout Instance URL");
     expect(testFn).not.toHaveBeenCalled();
+    expect(mockLogSecurityEvent).toHaveBeenCalledWith(
+      "ssrf_connection_blocked",
+      expect.objectContaining({
+        plugin: "blockscout",
+        userId: "user-1",
+        organizationId: "org-1",
+      })
+    );
   });
 
   it("allows a public url field and runs the test", async () => {
@@ -103,5 +116,66 @@ describe("handlePluginTest url-field SSRF guard", () => {
     expect(assertUrlIsPublic).not.toHaveBeenCalled();
     expect(testFn).toHaveBeenCalledTimes(1);
     expect(result.status).toBe("success");
+  });
+});
+
+describe("handlePluginTest url-field SSRF guard for secret url fields", () => {
+  it("still checks a url field flagged secret", async () => {
+    assertUrlIsPublic
+      .mockReset()
+      .mockRejectedValue(
+        new FakeSsrfBlockedError("blocked by SSRF policy (private).")
+      );
+    testFn.mockReset();
+    getCredentialMapping.mockReset().mockReturnValue({});
+    getIntegration.mockReturnValue({
+      type: "evm-chain",
+      formFields: [
+        {
+          id: "rpcUrl",
+          label: "JSON-RPC URL",
+          type: "url" as const,
+          secret: true,
+          configKey: "EVM_CHAIN_RPC_URL",
+        },
+      ],
+      testConfig: { getTestFunction: () => Promise.resolve(testFn) },
+    });
+
+    const result = await handlePluginTest("evm-chain", {
+      EVM_CHAIN_RPC_URL: "http://10.0.0.1",
+    });
+
+    expect(result.status).toBe("error");
+    expect(assertUrlIsPublic).toHaveBeenCalledWith("http://10.0.0.1");
+    expect(testFn).not.toHaveBeenCalled();
+  });
+
+  it("does not echo a malformed secret url in the error", async () => {
+    assertUrlIsPublic
+      .mockReset()
+      .mockRejectedValue(new TypeError("Invalid URL: not-a-url-key123"));
+    testFn.mockReset();
+    getCredentialMapping.mockReset().mockReturnValue({});
+    getIntegration.mockReturnValue({
+      type: "evm-chain",
+      formFields: [
+        {
+          id: "rpcUrl",
+          label: "JSON-RPC URL",
+          type: "url" as const,
+          secret: true,
+          configKey: "EVM_CHAIN_RPC_URL",
+        },
+      ],
+      testConfig: { getTestFunction: () => Promise.resolve(testFn) },
+    });
+
+    const result = await handlePluginTest("evm-chain", {
+      EVM_CHAIN_RPC_URL: "not-a-url-key123",
+    });
+
+    expect(result.status).toBe("error");
+    expect(result.message).not.toContain("key123");
   });
 });

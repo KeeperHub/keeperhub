@@ -81,9 +81,12 @@ vi.mock("@/lib/db", () => ({
     query: mockDbQuery,
     select: vi.fn(() => ({
       from: vi.fn((table: unknown) => ({
-        innerJoin: vi.fn(() => ({
-          where: vi.fn(() => ({ limit: mockMemberLimit })),
-        })),
+        innerJoin: vi.fn(() => {
+          const joined = {
+            where: vi.fn(() => ({ limit: mockMemberLimit })),
+          };
+          return { ...joined, innerJoin: vi.fn(() => joined) };
+        }),
         leftJoin: vi.fn(() => ({
           where: vi.fn(() => ({ limit: mockMemberLimit })),
         })),
@@ -253,6 +256,7 @@ describe("Workflow duplicate API", () => {
     vi.mocked(enforceWorkflowFeatures).mockResolvedValueOnce({
       blocked: true,
       response: blockedResponse as never,
+      body: { error: "", code: "upgrade_required", violations: [] },
       violations: [],
     });
     mockDbQuery.workflows.findFirst.mockResolvedValue({

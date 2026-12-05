@@ -32,7 +32,7 @@ group, which is split in two:
 **Profile** holds who you are and the organizations inviting you:
 
 - Update display name
-- Change email address
+- Change email address (a code sent to the new address confirms it)
 - Accept or decline organization invitations
 - Deactivate your account
 

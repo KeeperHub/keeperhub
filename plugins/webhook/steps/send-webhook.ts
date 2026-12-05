@@ -4,6 +4,13 @@ import { ErrorCategory, logUserError } from "@/lib/logging";
 import { assertUrlIsPublic, safeFetch, SsrfBlockedError } from "@/lib/safe-fetch";
 import { runPluginStep, type StepInput } from "@/lib/workflow/executor/step-handler";
 import { getErrorMessage } from "@/lib/utils";
+import { readBoundedBody } from "@/lib/workflow/bounded-body";
+import {
+  formatStoredBytes,
+  MAX_STORED_OUTPUT_BYTES,
+} from "@/lib/workflow/output-limits";
+
+const FETCH_TIMEOUT_MS = 30_000;
 
 type SendWebhookResult =
   | { success: true; statusCode: number; response: unknown }
@@ -175,20 +182,24 @@ async function stepHandler(
     const response = await safeFetch(url, {
       ...fetchOptions,
       plugin: "webhook",
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
 
-    let responseData: unknown;
-    const contentType = response.headers.get("content-type");
+    const body = await readBoundedBody(response, MAX_STORED_OUTPUT_BYTES);
+    if (!body.ok) {
+      return {
+        success: false,
+        error: `Webhook response body of ${formatStoredBytes(body.bytes)} exceeds the ${formatStoredBytes(MAX_STORED_OUTPUT_BYTES)} limit for step output.`,
+      };
+    }
 
-    if (contentType?.includes("application/json")) {
+    let responseData: unknown = body.text;
+    if (response.headers.get("content-type")?.includes("application/json")) {
       try {
-        responseData = await response.json();
+        responseData = JSON.parse(body.text);
       } catch {
-        // If JSON parsing fails, try text
-        responseData = await response.text();
+        // Not valid JSON: keep the text
       }
-    } else {
-      responseData = await response.text();
     }
 
     if (!response.ok) {

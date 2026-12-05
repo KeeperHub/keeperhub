@@ -9,7 +9,7 @@
  * only a value that actually is a SQLSTATE -- see `isSqlState`.
  */
 
-import { MAX_CAUSE_DEPTH } from "@/lib/errors/cause-chain";
+import { findInErrorChain, MAX_CAUSE_DEPTH } from "@/lib/errors/cause-chain";
 
 export type CuratedDbError = { message: string; status: number };
 
@@ -123,6 +123,26 @@ const DEADLOCK_DETECTED = "40P01";
 /** True when a caught DB error is a deadlock Postgres broke by aborting this side. */
 export function isDeadlock(err: unknown): boolean {
   return pgErrorCode(err) === DEADLOCK_DETECTED;
+}
+
+/**
+ * True when one link of the error chain is a unique violation on the named
+ * constraint: code and constraint must come from the same link.
+ */
+export function isUniqueViolationOn(err: unknown, constraint: string): boolean {
+  return (
+    findInErrorChain(err, (candidate) => {
+      const link = candidate as {
+        code?: unknown;
+        constraint_name?: unknown;
+        constraint?: unknown;
+      };
+      return (
+        link.code === UNIQUE_VIOLATION &&
+        (link.constraint_name === constraint || link.constraint === constraint)
+      );
+    }) !== undefined
+  );
 }
 
 /** Default curated response per Postgres SQLSTATE code. */

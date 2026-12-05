@@ -1,5 +1,10 @@
-import { isNull, type SQL } from "drizzle-orm";
+import { isNull, notInArray, type SQL } from "drizzle-orm";
 import { workflowExecutionLogs, workflows } from "@/lib/db/schema";
+import {
+  CURRENT_WORKFLOW_NAME,
+  isScratchWorkflowName,
+  LEGACY_CURRENT_WORKFLOW_NAME,
+} from "@/lib/workflow/current-workflow";
 
 /**
  * KEEP-440: Drizzle predicate that excludes soft-deleted workflow rows.
@@ -11,6 +16,14 @@ import { workflowExecutionLogs, workflows } from "@/lib/db/schema";
  */
 export function workflowNotDeleted(): SQL {
   return isNull(workflows.deletedAt);
+}
+
+/** Drizzle predicate that excludes the internal scratch workflow under either name. */
+export function workflowNotScratch(): SQL {
+  return notInArray(workflows.name, [
+    CURRENT_WORKFLOW_NAME,
+    LEGACY_CURRENT_WORKFLOW_NAME,
+  ]);
 }
 
 /** KEEP-440: true when a fetched workflow row has been soft-deleted. */
@@ -64,7 +77,7 @@ export function executionLogSoftDeleteValues(at: Date): { deletedAt: Date } {
 
 /**
  * Filter the owner-facing workflow list down to entries that belong in the
- * sidebar picker: the internal `__current__` stub is excluded, and the
+ * sidebar picker: the internal scratch-workflow stub is excluded, and the
  * deletedAt check is a second line of defence behind the route's own
  * workflowNotDeleted() filter. Disabled rows are intentionally kept -- the
  * picker greys them out and tags them rather than hiding them.
@@ -75,6 +88,6 @@ export function filterPickerVisible<
   return entries.filter(
     // `== null` matches both null and undefined without coercing the
     // `Date | string` arms, which would mis-handle a `new Date(0)` or "".
-    (entry) => entry.name !== "__current__" && entry.deletedAt == null
+    (entry) => !isScratchWorkflowName(entry.name) && entry.deletedAt == null
   );
 }
