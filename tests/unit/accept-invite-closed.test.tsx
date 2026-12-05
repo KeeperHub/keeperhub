@@ -180,6 +180,7 @@ describe("accepting an invitation the organization can no longer take", () => {
     expect(document.body.textContent).not.toContain("Invitation Unavailable");
     // No error shown, and the button stays busy until the page reloads.
     expect(document.body.textContent).not.toContain("recipient");
+    expect(document.body.textContent).not.toContain("Reloading");
     expect(button("Accept Invitation")).toBeUndefined();
   });
 
@@ -366,5 +367,49 @@ describe("other ways in end on the same screen", () => {
     });
     expect(document.body.textContent).toContain("Invitation Unavailable");
     expect(document.querySelector("#otp")).toBeNull();
+  });
+
+  it("a new account signed in elsewhere reloads quietly after its email code", async () => {
+    mocks.signedIn = false;
+    mocks.signUp.mockResolvedValue({ data: {} });
+    mocks.verifyEmail.mockResolvedValue({ data: {} });
+    mocks.signIn.mockResolvedValue({ data: {} });
+    const reload = vi.fn();
+    vi.spyOn(window, "location", "get").mockReturnValue({
+      ...window.location,
+      reload,
+    });
+    mocks.acceptInvitation.mockResolvedValue({
+      error: {
+        code: "YOU_ARE_NOT_THE_RECIPIENT_OF_THE_INVITATION",
+        message: "You are not the recipient of the invitation",
+        status: 403,
+      },
+    });
+    await render();
+
+    act(() =>
+      type(
+        document.querySelector<HTMLInputElement>("#password"),
+        "longpassword"
+      )
+    );
+    await submit("Create Account & Join");
+    act(() => type(document.querySelector<HTMLInputElement>("#otp"), "123456"));
+    const verify = [...document.body.querySelectorAll("button")].find(
+      (b) => b.getAttribute("type") === "submit"
+    );
+    await act(async () => {
+      verify?.click();
+      await flush();
+      await flush();
+    });
+
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).not.toContain("recipient");
+    expect(document.body.textContent).not.toContain("Reloading");
+    // The form stays, its button busy, until the page reloads.
+    expect(document.querySelector("#otp")).not.toBeNull();
+    expect(button("Verify & Join")).toBeUndefined();
   });
 });
