@@ -1310,60 +1310,127 @@ function formatCodeValue(value: unknown): string {
  * Handles both stored format {{@nodeId:Label.field}} and display format
  * {{Label.field}} (fallback).
  */
-// Character ranges [start, end) of `//` line comments and block comments in JS
-// source. String/template literals are tracked so a `//` or `{{...}}` inside a
-// string is NOT treated as a comment -- only genuine comments are returned.
-function computeCommentRanges(code: string): [number, number][] {
-  const ranges: [number, number][] = [];
-  const n = code.length;
-  let i = 0;
-  let stringDelim: string | null = null;
-  while (i < n) {
-    const c = code[i];
-    if (stringDelim) {
-      if (c === "\\") {
-        i += 2;
-        continue;
-      }
-      if (c === stringDelim) {
-        stringDelim = null;
-      }
-      i++;
-      continue;
-    }
-    // "\u0060" is a backtick, written as an escape on purpose. A raw backtick
-    // here is unpaired within this file, and @workflow/builders' directive
-    // detector pairs backticks with a regex that ignores string context. One
-    // unpaired tick desynchronizes it for the rest of the file and blanks the
-    // "use workflow" directive in executeWorkflow below, so the function ships
-    // untransformed and start() rejects it at runtime. See KEEP-1302.
-    if (c === '"' || c === "'" || c === "\u0060") {
-      stringDelim = c;
-      i++;
-      continue;
-    }
-    if (c === "/" && code[i + 1] === "/") {
-      const start = i;
-      i += 2;
-      while (i < n && code[i] !== "\n") {
-        i++;
-      }
-      ranges.push([start, i]);
-      continue;
-    }
-    if (c === "/" && code[i + 1] === "*") {
-      const start = i;
-      i += 2;
-      while (i < n && !(code[i] === "*" && code[i + 1] === "/")) {
-        i++;
-      }
-      i = Math.min(i + 2, n);
-      ranges.push([start, i]);
-      continue;
-    }
-    i++;
+type CodeScan = {
+  comments: [number, number][];
+  strings: { start: number; end: number; delim: string }[];
+};
+
+type ScanState = {
+  i: number;
+  mode: string;
+  braceDepth: number;
+  templateStack: number[];
+  stringStart: number;
+};
+
+function endStringSpan(scan: CodeScan, state: ScanState, end: number): void {
+  scan.strings.push({ start: state.stringStart, end, delim: state.mode });
+}
+
+// Advance through string text; returns after one step.
+function scanStringChar(code: string, scan: CodeScan, state: ScanState): void {
+  const c = code[state.i];
+  if (c === "\\") {
+    state.i += 2;
+    return;
   }
-  return ranges;
+  if (state.mode === "\u0060" && c === "$" && code[state.i + 1] === "{") {
+    endStringSpan(scan, state, state.i);
+    state.templateStack.push(state.braceDepth);
+    state.braceDepth = 0;
+    state.mode = "code";
+    state.i += 2;
+    return;
+  }
+  if (c === state.mode) {
+    endStringSpan(scan, state, state.i);
+    state.mode = "code";
+  }
+  state.i++;
+}
+
+function scanComment(code: string, scan: CodeScan, state: ScanState): boolean {
+  const start = state.i;
+  if (code[start + 1] === "/") {
+    state.i += 2;
+    while (state.i < code.length && code[state.i] !== "\n") {
+      state.i++;
+    }
+  } else if (code[start + 1] === "*") {
+    state.i += 2;
+    while (
+      state.i < code.length &&
+      !(code[state.i] === "*" && code[state.i + 1] === "/")
+    ) {
+      state.i++;
+    }
+    state.i = Math.min(state.i + 2, code.length);
+  } else {
+    return false;
+  }
+  scan.comments.push([start, state.i]);
+  return true;
+}
+
+function scanCodeChar(code: string, scan: CodeScan, state: ScanState): void {
+  const c = code[state.i];
+  // "\u0060" is a backtick, written as an escape on purpose. A raw backtick
+  // here is unpaired within this file, and @workflow/builders' directive
+  // detector pairs backticks with a regex that ignores string context. One
+  // unpaired tick desynchronizes it for the rest of the file and blanks the
+  // "use workflow" directive in executeWorkflow below, so the function ships
+  // untransformed and start() rejects it at runtime. See KEEP-1302.
+  if (c === '"' || c === "'" || c === "\u0060") {
+    state.mode = c;
+    state.i++;
+    state.stringStart = state.i;
+    return;
+  }
+  if (c === "/" && scanComment(code, scan, state)) {
+    return;
+  }
+  if (c === "{") {
+    state.braceDepth++;
+  } else if (c === "}") {
+    if (state.braceDepth === 0 && state.templateStack.length > 0) {
+      state.braceDepth = state.templateStack.pop() ?? 0;
+      state.mode = "\u0060";
+      state.stringStart = state.i + 1;
+    } else if (state.braceDepth > 0) {
+      state.braceDepth--;
+    }
+  }
+  state.i++;
+}
+
+// Comment ranges [start, end) and string-literal text spans in JS source.
+// Template `${...}` expressions are code, so a `//` or `{{...}}` inside a
+// string is NOT a comment -- only genuine comments are returned.
+function scanCode(code: string): CodeScan {
+  const scan: CodeScan = { comments: [], strings: [] };
+  const state: ScanState = {
+    i: 0,
+    mode: "code",
+    braceDepth: 0,
+    templateStack: [],
+    stringStart: 0,
+  };
+  while (state.i < code.length) {
+    if (state.mode === "code") {
+      scanCodeChar(code, scan, state);
+    } else {
+      scanStringChar(code, scan, state);
+    }
+  }
+  return scan;
+}
+
+function precededByOddBackslashes(code: string, offset: number): boolean {
+  let count = 0;
+  for (let k = offset - 1; k >= 0 && code[k] === "\\"; k--) {
+    count++;
+  }
+  return count % 2 === 1;
 }
 
 function offsetInRanges(offset: number, ranges: [number, number][]): boolean {
@@ -1445,6 +1512,45 @@ function resolveDisplayCodeRef(
   return formatCodeValue(resolved);
 }
 
+function isObjectKey(
+  code: string,
+  span: { start: number; end: number }
+): boolean {
+  const before = code
+    .slice(0, span.start - 1)
+    .trimEnd()
+    .slice(-1);
+  const after = code
+    .slice(span.end + 1)
+    .trimStart()
+    .slice(0, 1);
+  return (before === "{" || before === ",") && after === ":";
+}
+
+type CodeEdit = { start: number; end: number; text: string };
+
+const CODE_REFS_NAME = "__kh_refs";
+
+// Text for a ref inside a quoted string or template literal: a bound value.
+function boundRefText(index: number, delim: string, escaped: boolean): string {
+  const bound = `${CODE_REFS_NAME}[${index}]`;
+  const lead = escaped ? "\\" : "";
+  if (delim === "\u0060") {
+    return `${lead}\${${bound}}`;
+  }
+  return `${lead}${delim} + ${bound} + ${delim}`;
+}
+
+function applyCodeEdits(code: string, edits: CodeEdit[]): string {
+  let result = "";
+  let last = 0;
+  for (const edit of edits.sort((a, b) => a.start - b.start)) {
+    result += code.slice(last, edit.start) + edit.text;
+    last = edit.end;
+  }
+  return result + code.slice(last);
+}
+
 export function processCodeTemplates(
   code: string,
   outputs: NodeOutputs,
@@ -1453,32 +1559,80 @@ export function processCodeTemplates(
   // Refs inside comments or commented-out code are documentation, not
   // dependencies: they must not be resolved or fail strict resolution. Scan the
   // original code so match offsets line up with the comment ranges.
-  const commentRanges = computeCommentRanges(code);
+  const scan = scanCode(code);
+  const commentRanges = scan.comments;
+  const edits: CodeEdit[] = [];
+  const boundRefs: string[] = [];
+  const wrappedSpans = new Set<(typeof scan.strings)[number]>();
+  let spanIndex = 0;
 
   // Stored refs and display refs resolve in one pass so offsets align with
   // the comment scan.
-  return replaceTemplateTokens(code, (token) => {
+  for (const token of findTemplateTokens(code)) {
     const full = `{{${token.body}}}`;
     if (
       !isReferenceToken(token) ||
       offsetInRanges(token.start, commentRanges)
     ) {
-      return full;
+      continue;
     }
     const line = lineNumberAt(code, token.start);
     const stored = parseStoredRef(token.body);
-    if (stored) {
-      return resolveStoredCodeRef(
-        full,
-        stored.nodeId,
-        stored.rest,
-        outputs,
-        tracker,
-        line
-      );
+    const text = stored
+      ? resolveStoredCodeRef(
+          full,
+          stored.nodeId,
+          stored.rest,
+          outputs,
+          tracker,
+          line
+        )
+      : resolveDisplayCodeRef(full, token.body, outputs, tracker, line);
+    while (
+      spanIndex < scan.strings.length &&
+      scan.strings[spanIndex].end <= token.start
+    ) {
+      spanIndex++;
     }
-    return resolveDisplayCodeRef(full, token.body, outputs, tracker, line);
-  });
+    const candidate = scan.strings[spanIndex];
+    const span =
+      candidate !== undefined && candidate.start <= token.start
+        ? candidate
+        : undefined;
+    if (span === undefined || text === full) {
+      edits.push({ start: token.start, end: token.end, text });
+      continue;
+    }
+    boundRefs.push(text);
+    edits.push({
+      start: token.start,
+      end: token.end,
+      text: boundRefText(
+        boundRefs.length - 1,
+        span.delim,
+        precededByOddBackslashes(code, token.start)
+      ),
+    });
+    wrappedSpans.add(span);
+  }
+
+  // A quoted literal that now concatenates is wrapped as one operand, or as a
+  // computed key when it is an object property name.
+  for (const span of wrappedSpans) {
+    if (span.delim !== "\u0060") {
+      const [open, close] = isObjectKey(code, span) ? ["[", "]"] : ["(", ")"];
+      edits.push({ start: span.start - 1, end: span.start - 1, text: open });
+      edits.push({ start: span.end + 1, end: span.end + 1, text: close });
+    }
+  }
+
+  const rendered = applyCodeEdits(code, edits);
+  if (boundRefs.length === 0) {
+    return rendered;
+  }
+  // One line-preserving prelude defines the bound values as parsed data.
+  const prelude = `const ${CODE_REFS_NAME}=JSON.parse(${JSON.stringify(JSON.stringify(boundRefs))});`;
+  return prelude + rendered;
 }
 
 /**
