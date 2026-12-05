@@ -279,8 +279,9 @@ export async function authenticateOAuthToken(
   // current membership on every use so a token keeps no authority after the
   // user is removed from (or leaves) the organization.
   //
-  // Note: getOrgRole joins on users.deactivatedAt IS NULL, so
-  // this check also rejects a deactivated user. The explicit deactivation
+  // Note: getOrgRole requires users.deactivatedAt and
+  // organization.deactivatedAt to be NULL, so this check also rejects a
+  // deactivated user or organization. The explicit user deactivation
   // guard above is therefore retained for its security telemetry (the Sentry
   // captureMessage / console.warn), not for access control - it surfaces the
   // anomaly that this membership check would otherwise reject silently.

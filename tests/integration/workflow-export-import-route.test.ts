@@ -134,9 +134,12 @@ vi.mock("@/lib/db", () => ({
     query: mockDbQuery,
     select: vi.fn(() => ({
       from: vi.fn((table: unknown) => ({
-        innerJoin: vi.fn(() => ({
-          where: vi.fn(() => ({ limit: mockMemberLimit })),
-        })),
+        innerJoin: vi.fn(() => {
+          const joined = {
+            where: vi.fn(() => ({ limit: mockMemberLimit })),
+          };
+          return { ...joined, innerJoin: vi.fn(() => joined) };
+        }),
         where: vi.fn(() => ({
           limit: isSafeWallets(table) ? mockOwnedSafes : mockMemberLimit,
         })),

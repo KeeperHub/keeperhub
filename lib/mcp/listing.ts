@@ -9,6 +9,7 @@ import {
 import {
   findBareAtLiterals,
   isInputSchemaPresent,
+  isValidListingPrice,
 } from "@/lib/mcp/listing-validators";
 import { workflowNotRetiredConditions } from "@/lib/workflow/executable";
 import {
@@ -23,6 +24,7 @@ export type ListingErrorCode =
   | "NOT_FOUND"
   | "SLUG_CONFLICT"
   | "PRICE_CHANGE_WHILE_LISTED"
+  | "INVALID_PRICE"
   | "INVALID_INPUT"
   | "SLUG_REQUIRED"
   | "MISSING_WRITE_ACTION"
@@ -407,6 +409,13 @@ export async function updateWorkflowListing(
   }
 
   const current = existing[0];
+
+  if (
+    patch.priceUsdcPerCall !== undefined &&
+    !isValidListingPrice(patch.priceUsdcPerCall)
+  ) {
+    return { ok: false, error: "INVALID_PRICE" };
+  }
 
   if (patch.priceUsdcPerCall !== undefined && current.isListed === true) {
     return { ok: false, error: "PRICE_CHANGE_WHILE_LISTED" };

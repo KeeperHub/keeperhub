@@ -146,7 +146,6 @@ export async function executeSponsoredTransaction(
   return await settleSponsoredTx(
     submitResult.txHash,
     submitResult.sendTransactionStatusId,
-    params.rpcUrl,
     params.organizationId,
     params.chainId,
     params.executionId,
@@ -216,7 +215,6 @@ export async function executeSponsoredContractTransaction(
   return await settleSponsoredTx(
     submitResult.txHash,
     submitResult.sendTransactionStatusId,
-    params.rpcUrl,
     params.organizationId,
     params.chainId,
     params.executionId,
@@ -298,21 +296,18 @@ export type ReceiptWaitOptions = {
 };
 
 /**
- * Every endpoint worth asking for the receipt, most-likely first: the URL the
- * caller broadcast against, then the chain's configured primary and fallback.
- * Deduped, since the caller's URL is usually the primary already.
+ * Platform endpoints for the chain (primary, then fallback). Receipts, revert
+ * replays and prices that feed billing are read only from these, never from a
+ * user-supplied RPC.
  */
-async function receiptRpcUrls(
-  rpcUrl: string,
-  chainId: number
-): Promise<string[]> {
+async function platformRpcUrls(chainId: number): Promise<string[]> {
   let config: Awaited<ReturnType<typeof resolveRpcConfig>> = null;
   try {
     config = await resolveRpcConfig(chainId);
   } catch {
-    // Config lookup is an optimization; the caller's URL alone still works.
+    // Handled by the caller as "no endpoint available".
   }
-  const candidates = [rpcUrl, config?.primaryRpcUrl, config?.fallbackRpcUrl];
+  const candidates = [config?.primaryRpcUrl, config?.fallbackRpcUrl];
   return [...new Set(candidates.filter((url): url is string => Boolean(url)))];
 }
 
@@ -330,7 +325,7 @@ async function receiptRpcUrls(
 async function waitForSponsoredReceipt(
   txHash: Hex,
   sendTransactionStatusId: string,
-  rpcUrl: string,
+  urls: string[],
   chainId: number,
   options: ReceiptWaitOptions = {}
 ): Promise<TransactionReceipt> {
@@ -338,7 +333,6 @@ async function waitForSponsoredReceipt(
   const perEndpointMs = options.perEndpointMs ?? RECEIPT_WAIT_PER_ENDPOINT_MS;
   const roundDelayMs = options.roundDelayMs ?? RECEIPT_WAIT_ROUND_DELAY_MS;
 
-  const urls = await receiptRpcUrls(rpcUrl, chainId);
   const deadline = Date.now() + budgetMs;
   let lastError: unknown;
   let firstRound = true;
@@ -401,20 +395,29 @@ async function waitForSponsoredReceipt(
 async function finalizeSponsoredTx(
   txHash: Hex,
   sendTransactionStatusId: string,
-  rpcUrl: string,
   organizationId: string,
   chainId: number,
   executionId: string,
   receiptWait?: ReceiptWaitOptions
 ): Promise<SponsoredTransactionResult> {
+  const urls = await platformRpcUrls(chainId);
+  const platformRpcUrl = urls[0];
+  if (platformRpcUrl === undefined) {
+    throw new SponsoredTxPendingError({
+      message:
+        "Sponsored transaction was broadcast but no platform RPC endpoint is available to read its receipt",
+      sendTransactionStatusId,
+      txHash,
+    });
+  }
   const publicClient = createPublicClient({
-    transport: http(rpcUrl),
+    transport: http(platformRpcUrl),
   });
 
   const receipt = await waitForSponsoredReceipt(
     txHash,
     sendTransactionStatusId,
-    rpcUrl,
+    urls,
     chainId,
     receiptWait
   );
@@ -462,7 +465,7 @@ async function finalizeSponsoredTx(
   const isTestnet = isTestnetChain(chainId);
   const ethPriceUsd = isTestnet
     ? TESTNET_ETH_PRICE_USD
-    : await getGasTokenPriceUsd(rpcUrl, chainId);
+    : await getGasTokenPriceUsd(platformRpcUrl, chainId);
 
   try {
     await recordGasUsage({
@@ -521,7 +524,6 @@ async function finalizeSponsoredTx(
 async function settleSponsoredTx(
   txHash: Hex,
   sendTransactionStatusId: string,
-  rpcUrl: string,
   organizationId: string,
   chainId: number,
   executionId: string,
@@ -531,7 +533,6 @@ async function settleSponsoredTx(
     return await finalizeSponsoredTx(
       txHash,
       sendTransactionStatusId,
-      rpcUrl,
       organizationId,
       chainId,
       executionId,

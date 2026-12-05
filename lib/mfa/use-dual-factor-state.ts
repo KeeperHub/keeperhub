@@ -41,6 +41,9 @@ export type UseDualFactorState = {
   totpCode: string;
   emailOtp: string;
   awaitingEmailOtp: boolean;
+  /** Code emailed to the new address during an email change. */
+  newEmailOtp: string;
+  setNewEmailOtp: (value: string) => void;
   setTotpCode: (value: string) => void;
   setEmailOtp: (value: string) => void;
   setAwaitingEmailOtp: (value: boolean) => void;
@@ -87,11 +90,13 @@ export function useDualFactorState(): UseDualFactorState {
   const [totpCode, setTotpCode] = useState("");
   const [emailOtp, setEmailOtp] = useState("");
   const [awaitingEmailOtp, setAwaitingEmailOtp] = useState(false);
+  const [newEmailOtp, setNewEmailOtp] = useState("");
   const prefetchedRef = useRef(false);
 
   const reset = (): void => {
     setTotpCode("");
     setEmailOtp("");
+    setNewEmailOtp("");
     setAwaitingEmailOtp(false);
     prefetchedRef.current = false;
   };
@@ -120,6 +125,11 @@ export function useDualFactorState(): UseDualFactorState {
     if (code === "email_code_invalid") {
       setEmailOtp("");
       onError(error ?? "Invalid email code");
+      return true;
+    }
+    if (code === "new_email_code_invalid") {
+      setNewEmailOtp("");
+      onError(error ?? "Invalid code for the new email address");
       return true;
     }
     return false;
@@ -176,6 +186,8 @@ export function useDualFactorState(): UseDualFactorState {
     totpCode,
     emailOtp,
     awaitingEmailOtp,
+    newEmailOtp,
+    setNewEmailOtp,
     setTotpCode,
     setEmailOtp,
     setAwaitingEmailOtp,

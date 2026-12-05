@@ -189,6 +189,8 @@ Requires a Coinbase Developer Platform account. Supports x402. Includes general-
 
 On Base, the agent signs an EIP-3009 `TransferWithAuthorization`. A facilitator submits the transaction and pays the gas; the agent only debits the USDC amount. No ETH required.
 
+On both networks, the payment settles before the workflow runs. A call whose payment does not settle never runs, and repeating a payment signature returns a result only when that payment settled.
+
 On Tempo, the agent signs an MPP payment proof and the MPP facilitator pays network fees. The agent only debits USDC.e. When both networks are on offer, agents using the KeeperHub wallet auto-select MPP because it settles faster and cheaper.
 
 ## Changing your listing

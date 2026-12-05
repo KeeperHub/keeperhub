@@ -9,6 +9,8 @@
  *     "javascript:" / "data:" payloads)
  *   - protocol-relative URLs like "//evil.com/path"
  *   - backslash-bearing paths (some browsers normalise to "/")
+ *   - control characters (browsers strip tabs/newlines when parsing)
+ *   - values that resolve to a different origin than the app
  *   - paths whose first segment is an internal Next.js / Sentry
  *     surface that should never be a user-visible destination
  *     (Sentry tunnel `/monitoring`, `/api/`, `/_next/`, ...)
@@ -30,6 +32,29 @@ const FORBIDDEN_PREFIXES: readonly string[] = [
 const FORBIDDEN_PATHS: ReadonlySet<string> = new Set(["/404", "/500"]);
 
 const QUERY_OR_FRAGMENT = /[?#]/;
+
+const DEL_CHAR_CODE = 0x7f;
+const SPACE_CHAR_CODE = 0x20;
+
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < SPACE_CHAR_CODE || code === DEL_CHAR_CODE) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const PARSE_BASE = "http://sanitize.invalid";
+
+function staysOnSameOrigin(value: string): boolean {
+  try {
+    return new URL(value, PARSE_BASE).origin === PARSE_BASE;
+  } catch {
+    return false;
+  }
+}
 
 function isForbidden(pathOnly: string): boolean {
   for (const prefix of FORBIDDEN_PREFIXES) {
@@ -63,6 +88,9 @@ export function sanitizeNextPath(value: unknown): string {
     return "/";
   }
   if (value.includes("\\")) {
+    return "/";
+  }
+  if (hasControlChars(value) || !staysOnSameOrigin(value)) {
     return "/";
   }
 

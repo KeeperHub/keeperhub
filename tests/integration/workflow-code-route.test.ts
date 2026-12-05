@@ -44,9 +44,12 @@ vi.mock("@/lib/db", () => ({
   db: {
     select: vi.fn(() => ({
       from: vi.fn(() => ({
-        innerJoin: vi.fn(() => ({
-          where: vi.fn(() => ({ limit: mockMemberLimit })),
-        })),
+        innerJoin: vi.fn(() => {
+          const joined = {
+            where: vi.fn(() => ({ limit: mockMemberLimit })),
+          };
+          return { ...joined, innerJoin: vi.fn(() => joined) };
+        }),
         where: vi.fn(() => ({
           limit: mockMemberLimit,
         })),
@@ -59,6 +62,7 @@ vi.mock("@/lib/db", () => ({
 }));
 
 vi.mock("@/lib/db/schema", () => ({
+  organization: { id: "id", deactivatedAt: "deactivated_at" },
   member: { id: "id", organizationId: "organizationId", userId: "userId" },
   users: { id: "id", deactivatedAt: "deactivated_at" },
   workflows: { id: "id" },

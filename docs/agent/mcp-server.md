@@ -17,7 +17,7 @@ Connect directly to KeeperHub's hosted MCP server. No local process or CLI insta
 claude mcp add --transport http --scope user keeperhub https://app.keeperhub.com/mcp
 ```
 
-Then run `/mcp` inside Claude Code to complete the OAuth authorization via browser. KeeperHub will ask you to approve access, and the token is stored automatically.
+Then run `/mcp` inside Claude Code to complete the OAuth authorization via browser. The consent screen shows the client name and the host that approval sends you to, so check that the host is the app you expect before approving. Once you approve, the token is stored automatically.
 
 For headless or CI environments where browser auth is not available, pass an API key:
 
@@ -127,6 +127,8 @@ Each MCP connection is scoped to a single organization. The org is determined by
 - **API key:** The org the key was created in (visible on the API Keys page).
 
 All tools operate within this org -- listing workflows, creating workflows, executing, and viewing integrations. There is no way to access another org's resources from the same connection.
+
+Organization settings endpoints apply the same binding: an OAuth token or API key can act only on the organization it belongs to, even when its user is a member of others. Revoking an agent connection requires the `mcp:write` scope.
 
 ### Switching Organizations
 

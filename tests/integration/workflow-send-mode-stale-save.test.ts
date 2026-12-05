@@ -15,6 +15,7 @@ const store = vi.hoisted(() => ({
 }));
 
 const schema = vi.hoisted(() => ({
+  organization: { id: "id", deactivatedAt: "deactivated_at" },
   workflows: { id: "id", name: "name", userId: "user_id" },
   chains: {
     chainId: "chain_id",
