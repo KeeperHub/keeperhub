@@ -90,4 +90,19 @@ describe("processCodeTemplates string contexts", () => {
       `// ${REF}\nreturn 1;`
     );
   });
+
+  it("keeps a leading use strict directive in effect", () => {
+    expect(
+      run(
+        `"use strict";\nreturn (function () { return this === undefined; })() && "${REF}";`,
+        "x"
+      )
+    ).toBe('"x"');
+    expect(
+      run(
+        `'use strict'\nreturn (function () { return this === undefined; })() && "${REF}";`,
+        "x"
+      )
+    ).toBe('"x"');
+  });
 });

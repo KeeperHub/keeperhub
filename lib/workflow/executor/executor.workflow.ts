@@ -1531,6 +1531,9 @@ type CodeEdit = { start: number; end: number; text: string };
 
 const CODE_REFS_NAME = "__kh_refs";
 
+const DIRECTIVE_PROLOGUE =
+  /^(?:\s|\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/|(?:"[^"\\\n]*"|'[^'\\\n]*')[^\S\n]*(?:;|\n))*/;
+
 // Text for a ref inside a quoted string or template literal: a bound value.
 function boundRefText(index: number, delim: string, escaped: boolean): string {
   const bound = `${CODE_REFS_NAME}[${index}]`;
@@ -1630,9 +1633,11 @@ export function processCodeTemplates(
   if (boundRefs.length === 0) {
     return rendered;
   }
-  // One line-preserving prelude defines the bound values as parsed data.
+  // One line-preserving prelude, placed after any directive prologue so a
+  // leading "use strict" keeps its effect.
   const prelude = `const ${CODE_REFS_NAME}=JSON.parse(${JSON.stringify(JSON.stringify(boundRefs))});`;
-  return prelude + rendered;
+  const prologueEnd = DIRECTIVE_PROLOGUE.exec(rendered)?.[0].length ?? 0;
+  return rendered.slice(0, prologueEnd) + prelude + rendered.slice(prologueEnd);
 }
 
 /**
