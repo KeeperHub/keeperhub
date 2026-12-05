@@ -534,7 +534,7 @@ export async function parseChannels(
             and(
               eq(failureAlertChannels.organizationId, organizationId),
               inArray(failureAlertChannels.id, savedIds),
-              options.workflowId
+              typeof options.workflowId === "string"
                 ? or(
                     isNull(failureAlertChannels.workflowId),
                     eq(failureAlertChannels.workflowId, options.workflowId)

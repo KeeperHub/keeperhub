@@ -432,6 +432,8 @@ export function WorkflowFailureAlerts({
   const [tab, setTab] = useState<"org" | "custom">("org");
   const panelRef = useRef<HTMLDivElement>(null);
   const followLinesRef = useRef<HTMLDivElement>(null);
+  // For an Undo toast that outlives this workflow or a newer edit.
+  const undoGuardRef = useRef({ url: "", following: false });
   const pauseButtonRef = useRef<HTMLButtonElement>(null);
   // Which button opened the panel, to give focus back to when it closes.
   const openerRef = useRef<Panel>(null);
@@ -944,6 +946,10 @@ export function WorkflowFailureAlerts({
     disableWorkflow: view.override.disableWorkflow,
   };
   const draftKey = JSON.stringify(draftRules);
+  undoGuardRef.current = {
+    url,
+    following: customRecipients === null && customChannels === null,
+  };
   const shownPeople = customRecipients ?? view.org.recipientUserIds;
   const shownMethods = customChannels ?? orgMethodDrafts(view.org.channels);
   const rulesDirty =
@@ -1545,8 +1551,11 @@ export function WorkflowFailureAlerts({
                               action: {
                                 label: "Undo",
                                 onClick: () => {
-                                  setCustomRecipients(people);
-                                  setCustomChannels(methods);
+                                  const now = undoGuardRef.current;
+                                  if (now.url === url && now.following) {
+                                    setCustomRecipients(people);
+                                    setCustomChannels(methods);
+                                  }
                                 },
                               },
                             });
@@ -1608,6 +1617,11 @@ export function WorkflowFailureAlerts({
                   </section>
                   <section className="space-y-3 border-t pt-3">
                     <h3 className="font-semibold text-sm">When to alert</h3>
+                    <p className="text-muted-foreground text-xs">
+                      Alert after and the time limit start as the org's. Leave
+                      the box empty or pick "(same as org)" to keep following
+                      the org.
+                    </p>
                     <div className="flex flex-wrap items-center gap-2">
                       <Label
                         className="font-normal"
@@ -1700,10 +1714,6 @@ export function WorkflowFailureAlerts({
                         workflow.
                       </p>
                     </div>
-                    <p className="text-muted-foreground text-xs">
-                      Copied from the org's rules. Org changes reach only an
-                      empty "Alert after" or a "(same as org)" time limit.
-                    </p>
                     <OrgToggles
                       note="Same as the org rules."
                       notifyRecovery={view.org.notifyRecovery}
@@ -1791,18 +1801,24 @@ export function WorkflowFailureAlerts({
           </Tabs>
 
           <p className="text-muted-foreground text-xs">{FUNDS_RULE}</p>
-          {view.org.unreachable && !custom && (
-            <Notice tone="danger">
-              Nobody can be reached right now. Fix it in{" "}
-              <Link
-                className="underline underline-offset-4"
-                href={`/settings/${view.organizationId}/alerts?tab=setup`}
-              >
-                Alerts
-              </Link>
-              .
-            </Notice>
-          )}
+          {/* Custom rules that follow the org's people and methods are unreachable with it. */}
+          {view.org.unreachable &&
+            !(
+              custom &&
+              (view.override.recipientUserIds !== null ||
+                view.override.customChannels)
+            ) && (
+              <Notice tone="danger">
+                Nobody can be reached right now. Fix it in{" "}
+                <Link
+                  className="underline underline-offset-4"
+                  href={`/settings/${view.organizationId}/alerts?tab=setup`}
+                >
+                  Alerts
+                </Link>
+                .
+              </Notice>
+            )}
           {!canManage && (
             <p className="text-muted-foreground text-xs">
               Only owners and admins can change alert settings.

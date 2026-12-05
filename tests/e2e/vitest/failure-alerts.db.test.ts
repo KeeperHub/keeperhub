@@ -2848,12 +2848,13 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       const org = await makeOrg("copyorg");
       const failing = await makeChannel(org, "discord", "always", "live");
       const failedAt = at(-90);
+      const deliveredAt = at(-30);
       await db
         .update(failureAlertChannels)
         .set({
           lastFailedAt: failedAt,
           lastError: "HTTP 500",
-          lastDeliveredAt: at(-30),
+          lastDeliveredAt: deliveredAt,
         })
         .where(eq(failureAlertChannels.id, failing.id));
       const dead = await makeChannel(org, "telegram", "backup", "dead", {
@@ -2898,7 +2899,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(discord?.lastError).toBe("HTTP 500");
       expect(discord?.lastFailedAt?.getTime()).toBe(failedAt.getTime());
       expect(discord?.stoppedAt).toBeNull();
-      expect(discord?.lastDeliveredAt).not.toBeNull();
+      expect(discord?.lastDeliveredAt?.getTime()).toBe(deliveredAt.getTime());
       const telegram = own.find((c) => c.kind === "telegram");
       expect(telegram?.stoppedAt?.getTime()).toBe(stoppedAt.getTime());
       expect(telegram?.stoppedReason).toBe("Telegram said: chat not found");

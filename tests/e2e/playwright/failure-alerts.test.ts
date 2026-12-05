@@ -563,7 +563,9 @@ test.describe("Failure alerts", () => {
     ).toBeVisible();
 
     // Methods: the org's are shown and still followed; the owner's unshared connection is greyed out.
-    await expect(custom).toContainText("Same as the org's");
+    await expect(custom.getByTestId("wf-follows-org")).toContainText(
+      "Email: the org's people."
+    );
     await expect
       .poll(
         async () => (await readOverride(fixture.alertedId))?.customChannels,
