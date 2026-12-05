@@ -49,9 +49,9 @@ const HEX_INTEGER_RE = /^0x[0-9a-fA-F]+$/;
 /**
  * The token entry points that let value leave the org's wallet. `transfer` and
  * `transferFrom` move tokens now; `approve` and the allowance increases hand a
- * third party the standing right to move them later. The `WithMemo` pair is TIP-20 (Tempo), where they
- * are the ordinary way to send: the memo rides along and the amount sits one
- * argument earlier than in the ERC-20 forms.
+ * third party the standing right to move them later. The `WithMemo` pair is
+ * TIP-20 (Tempo), where they are the ordinary way to send: the memo rides
+ * along and the amount sits one argument earlier than in the ERC-20 forms.
  */
 const ERC20_OUTFLOW_ABI = [
   "function transfer(address to, uint256 amount)",
