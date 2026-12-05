@@ -4,21 +4,17 @@ vi.mock("server-only", () => ({}));
 
 const {
   mockUsersFindFirst,
-  mockGetAuthCode,
-  mockDeleteAuthCode,
+  mockConsumeAuthCode,
   mockGetOAuthClient,
-  mockGetRefreshToken,
-  mockDeleteRefreshToken,
+  mockConsumeRefreshToken,
   mockStoreRefreshToken,
   mockCreateAccessToken,
   mockGetOrgRole,
 } = vi.hoisted(() => ({
   mockUsersFindFirst: vi.fn(),
-  mockGetAuthCode: vi.fn(),
-  mockDeleteAuthCode: vi.fn(),
+  mockConsumeAuthCode: vi.fn(),
   mockGetOAuthClient: vi.fn(),
-  mockGetRefreshToken: vi.fn(),
-  mockDeleteRefreshToken: vi.fn(),
+  mockConsumeRefreshToken: vi.fn(),
   mockStoreRefreshToken: vi.fn(),
   mockCreateAccessToken: vi.fn(),
   mockGetOrgRole: vi.fn(),
@@ -39,11 +35,9 @@ vi.mock("@/lib/security/org-role", () => ({
 }));
 
 vi.mock("@/lib/mcp/oauth-store", () => ({
-  deleteAuthCode: mockDeleteAuthCode,
-  deleteRefreshToken: mockDeleteRefreshToken,
-  getAuthCode: mockGetAuthCode,
+  consumeAuthCode: mockConsumeAuthCode,
   getOAuthClient: mockGetOAuthClient,
-  getRefreshToken: mockGetRefreshToken,
+  consumeRefreshToken: mockConsumeRefreshToken,
   REFRESH_TOKEN_TTL_MS: 30 * 24 * 60 * 60 * 1000,
   storeRefreshToken: mockStoreRefreshToken,
 }));
@@ -101,7 +95,7 @@ beforeEach(() => {
 describe("POST /api/oauth/token -- authorization_code grant", () => {
   it("issues tokens for an active user", async () => {
     stubActiveOAuthClient();
-    mockGetAuthCode.mockResolvedValue({
+    mockConsumeAuthCode.mockResolvedValue({
       userId: TEST_USER_ID,
       organizationId: TEST_ORG_ID,
       clientId: TEST_CLIENT_ID,
@@ -126,12 +120,39 @@ describe("POST /api/oauth/token -- authorization_code grant", () => {
     expect(mockStoreRefreshToken).toHaveBeenCalledTimes(1);
   });
 
+  it("mints one token pair when the same code is exchanged twice at once", async () => {
+    stubActiveOAuthClient();
+    mockConsumeAuthCode.mockResolvedValueOnce({
+      userId: TEST_USER_ID,
+      organizationId: TEST_ORG_ID,
+      clientId: TEST_CLIENT_ID,
+      redirectUri: TEST_REDIRECT_URI,
+      codeChallenge: PKCE_CHALLENGE_S256,
+      codeChallengeMethod: "S256",
+      scope: "read",
+    });
+    mockConsumeAuthCode.mockResolvedValue(undefined);
+    mockUsersFindFirst.mockResolvedValue({ deactivatedAt: null });
+
+    const request = {
+      grant_type: "authorization_code",
+      code: "auth-code-1",
+      client_id: TEST_CLIENT_ID,
+      redirect_uri: TEST_REDIRECT_URI,
+      code_verifier: PKCE_VERIFIER,
+    };
+    const responses = await Promise.all([postForm(request), postForm(request)]);
+
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 400]);
+    expect(mockStoreRefreshToken).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects authorization_code exchange for a deactivated user", async () => {
     // Reproduces the gap between auth-code consent and code exchange: the
     // user is deactivated after consenting, an attacker holding the code
     // tries to redeem it. Must fail before any token is minted or stored.
     stubActiveOAuthClient();
-    mockGetAuthCode.mockResolvedValue({
+    mockConsumeAuthCode.mockResolvedValue({
       userId: TEST_USER_ID,
       organizationId: TEST_ORG_ID,
       clientId: TEST_CLIENT_ID,
@@ -165,7 +186,7 @@ describe("POST /api/oauth/token -- authorization_code grant", () => {
 describe("POST /api/oauth/token -- authorization_code grant roles", () => {
   it("issues tokens to a viewer for a read-only grant", async () => {
     stubActiveOAuthClient();
-    mockGetAuthCode.mockResolvedValue({
+    mockConsumeAuthCode.mockResolvedValue({
       userId: TEST_USER_ID,
       organizationId: TEST_ORG_ID,
       clientId: TEST_CLIENT_ID,
@@ -186,14 +207,13 @@ describe("POST /api/oauth/token -- authorization_code grant roles", () => {
     });
 
     expect(response.status).toBe(200);
-    expect(mockDeleteAuthCode).toHaveBeenCalledWith("auth-code-1");
     expect(mockCreateAccessToken).toHaveBeenCalledTimes(1);
     expect(mockStoreRefreshToken).toHaveBeenCalledTimes(1);
   });
 
   it("refuses a viewer's code exchange for a grant made with write", async () => {
     stubActiveOAuthClient();
-    mockGetAuthCode.mockResolvedValue({
+    mockConsumeAuthCode.mockResolvedValue({
       userId: TEST_USER_ID,
       organizationId: TEST_ORG_ID,
       clientId: TEST_CLIENT_ID,
@@ -216,7 +236,6 @@ describe("POST /api/oauth/token -- authorization_code grant roles", () => {
     expect(response.status).toBe(401);
     const body = (await response.json()) as EnvelopeBody;
     expect(body.error).toBe("invalid_grant");
-    expect(mockDeleteAuthCode).toHaveBeenCalledWith("auth-code-1");
     expect(mockCreateAccessToken).not.toHaveBeenCalled();
     expect(mockStoreRefreshToken).not.toHaveBeenCalled();
   });
@@ -225,7 +244,7 @@ describe("POST /api/oauth/token -- authorization_code grant roles", () => {
 describe("POST /api/oauth/token -- refresh_token grant", () => {
   it("rotates tokens for an active user", async () => {
     stubActiveOAuthClient();
-    mockGetRefreshToken.mockResolvedValue({
+    mockConsumeRefreshToken.mockResolvedValue({
       userId: TEST_USER_ID,
       organizationId: TEST_ORG_ID,
       clientId: TEST_CLIENT_ID,
@@ -241,9 +260,30 @@ describe("POST /api/oauth/token -- refresh_token grant", () => {
     });
 
     expect(response.status).toBe(200);
-    expect(mockDeleteRefreshToken).toHaveBeenCalledWith("refresh-1");
     expect(mockStoreRefreshToken).toHaveBeenCalledTimes(1);
     expect(mockCreateAccessToken).toHaveBeenCalledTimes(1);
+  });
+
+  it("rotates once when the same refresh token is used twice at once", async () => {
+    stubActiveOAuthClient();
+    mockConsumeRefreshToken.mockResolvedValueOnce({
+      userId: TEST_USER_ID,
+      organizationId: TEST_ORG_ID,
+      clientId: TEST_CLIENT_ID,
+      scope: "read",
+    });
+    mockConsumeRefreshToken.mockResolvedValue(undefined);
+    mockUsersFindFirst.mockResolvedValue({ deactivatedAt: null });
+
+    const request = {
+      grant_type: "refresh_token",
+      refresh_token: "refresh-1",
+      client_id: TEST_CLIENT_ID,
+    };
+    const responses = await Promise.all([postForm(request), postForm(request)]);
+
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 400]);
+    expect(mockStoreRefreshToken).toHaveBeenCalledTimes(1);
   });
 
   it("rejects refresh_token exchange when no longer an org member", async () => {
@@ -251,7 +291,7 @@ describe("POST /api/oauth/token -- refresh_token grant", () => {
     // issued. The presented token is still rotated out, but no fresh
     // org-scoped credential is minted in its place.
     stubActiveOAuthClient();
-    mockGetRefreshToken.mockResolvedValue({
+    mockConsumeRefreshToken.mockResolvedValue({
       userId: TEST_USER_ID,
       organizationId: TEST_ORG_ID,
       clientId: TEST_CLIENT_ID,
@@ -272,14 +312,13 @@ describe("POST /api/oauth/token -- refresh_token grant", () => {
     expect(body.detail).toBe("User is no longer a member of this organization");
     expect(body.error_description).toBe(body.detail);
     expect(mockGetOrgRole).toHaveBeenCalledWith(TEST_USER_ID, TEST_ORG_ID);
-    expect(mockDeleteRefreshToken).toHaveBeenCalledWith("refresh-1");
     expect(mockStoreRefreshToken).not.toHaveBeenCalled();
     expect(mockCreateAccessToken).not.toHaveBeenCalled();
   });
 
   it("rotates a viewer's read-only grant", async () => {
     stubActiveOAuthClient();
-    mockGetRefreshToken.mockResolvedValue({
+    mockConsumeRefreshToken.mockResolvedValue({
       userId: TEST_USER_ID,
       organizationId: TEST_ORG_ID,
       clientId: TEST_CLIENT_ID,
@@ -301,7 +340,7 @@ describe("POST /api/oauth/token -- refresh_token grant", () => {
 
   it("refuses to renew a viewer's grant made with write", async () => {
     stubActiveOAuthClient();
-    mockGetRefreshToken.mockResolvedValue({
+    mockConsumeRefreshToken.mockResolvedValue({
       userId: TEST_USER_ID,
       organizationId: TEST_ORG_ID,
       clientId: TEST_CLIENT_ID,
@@ -319,7 +358,6 @@ describe("POST /api/oauth/token -- refresh_token grant", () => {
     expect(response.status).toBe(401);
     const body = (await response.json()) as EnvelopeBody;
     expect(body.error).toBe("invalid_grant");
-    expect(mockDeleteRefreshToken).toHaveBeenCalledWith("refresh-1");
     expect(mockStoreRefreshToken).not.toHaveBeenCalled();
     expect(mockCreateAccessToken).not.toHaveBeenCalled();
   });
@@ -330,7 +368,7 @@ describe("POST /api/oauth/token -- refresh_token grant", () => {
     // Must fail before storing a new refresh token (otherwise the
     // attacker could indefinitely cycle the credential).
     stubActiveOAuthClient();
-    mockGetRefreshToken.mockResolvedValue({
+    mockConsumeRefreshToken.mockResolvedValue({
       userId: TEST_USER_ID,
       organizationId: TEST_ORG_ID,
       clientId: TEST_CLIENT_ID,
@@ -354,7 +392,6 @@ describe("POST /api/oauth/token -- refresh_token grant", () => {
     // The presented refresh token must still be invalidated -- attacker
     // does not get to keep replaying the same token after a deactivated
     // attempt.
-    expect(mockDeleteRefreshToken).toHaveBeenCalledWith("refresh-1");
     expect(mockStoreRefreshToken).not.toHaveBeenCalled();
     expect(mockCreateAccessToken).not.toHaveBeenCalled();
   });
