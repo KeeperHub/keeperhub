@@ -518,6 +518,7 @@ export async function parseChannels(
             kind: failureAlertChannels.kind,
             integrationId: failureAlertChannels.integrationId,
             destination: failureAlertChannels.destination,
+            workflowId: failureAlertChannels.workflowId,
             stoppedAt: failureAlertChannels.stoppedAt,
             stoppedReason: failureAlertChannels.stoppedReason,
             lastFailedAt: failureAlertChannels.lastFailedAt,
@@ -555,7 +556,7 @@ export async function parseChannels(
         integrationId,
         destination: unchanged.destination,
         role: item?.role === "backup" ? "backup" : "always",
-        source: unchanged,
+        source: unchanged.workflowId === null ? unchanged : undefined,
       });
       continue;
     }
@@ -604,8 +605,10 @@ export async function parseChannels(
         typeof item?.stoppedReason === "string" && item.stoppedReason.trim()
           ? RESTORED_STOPPED_REASON
           : undefined,
+      // Only an org-level row is copied with its health.
       source: saved.find(
         (row) =>
+          row.workflowId === null &&
           row.id === item?.id &&
           row.integrationId === integrationId &&
           row.destination === target
@@ -684,7 +687,7 @@ async function verifyNewTargets(
   );
 }
 
-/** A copy of a saved row (the org's, into a workflow) keeps its health; a new one was just checked. */
+/** A workflow's copy of an org method keeps its health; a new one was just checked. */
 function newChannelHealth(channel: ChannelInput): Partial<ChannelHealth> {
   const source = channel.source;
   if (!source) {
@@ -692,7 +695,8 @@ function newChannelHealth(channel: ChannelInput): Partial<ChannelHealth> {
       ? { stoppedAt: new Date(), stoppedReason: channel.stoppedReason }
       : { lastHealthCheckAt: new Date() };
   }
-  const stopped = source.stoppedAt !== null || Boolean(channel.stoppedReason);
+  // The saved row says whether it is stopped, not the browser's copy of it.
+  const stopped = source.stoppedAt !== null;
   // Fields named one by one: the saved row also carries its id.
   return {
     lastFailedAt: source.lastFailedAt,
@@ -702,9 +706,7 @@ function newChannelHealth(channel: ChannelInput): Partial<ChannelHealth> {
     lastHealthCheckAt: source.lastHealthCheckAt,
     stoppedAt: stopped ? (source.stoppedAt ?? new Date()) : null,
     stoppedReason: stopped
-      ? (source.stoppedReason ??
-        channel.stoppedReason ??
-        RESTORED_STOPPED_REASON)
+      ? (source.stoppedReason ?? RESTORED_STOPPED_REASON)
       : null,
   };
 }

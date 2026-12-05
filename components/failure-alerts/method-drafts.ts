@@ -239,32 +239,38 @@ export function orgMethodDrafts(channels: ChannelView[]): DraftChannel[] {
   }));
 }
 
+/** Where the methods send, as one comparable value. */
 function methodKeys(channels: DraftChannel[]): string {
   return JSON.stringify(
     channels
-      .map((c) => JSON.stringify([c.integrationId, c.destination, c.role]))
+      .map((c) =>
+        JSON.stringify([c.integrationId, c.destination.trim(), c.role])
+      )
       .sort()
   );
 }
 
-/** Custom rules' people and methods to save: ones equal to the org's are stored as "follow the org", so org changes still reach them. */
-export function whoGetsAlerts(
-  org: { recipientUserIds: string[]; channels: ChannelView[] },
-  people: string[],
-  methods: DraftChannel[]
-): {
-  recipientUserIds: string[] | null;
-  customChannels: boolean;
-  channels: ChannelPayload[];
-} {
-  const samePeople =
-    people.length === org.recipientUserIds.length &&
-    org.recipientUserIds.every((id) => people.includes(id));
-  const sameMethods =
-    methodKeys(methods) === methodKeys(orgMethodDrafts(org.channels));
-  return {
-    recipientUserIds: samePeople ? null : people,
-    customChannels: !sameMethods,
-    channels: sameMethods ? [] : channelsPayload(methods),
-  };
+/** An edit of people that still follow the org: back to null (follow) when it matches the org's again. */
+export function peopleDraft(
+  next: string[],
+  orgPeople: string[],
+  storedFollows: boolean
+): string[] | null {
+  return storedFollows && sameIds(next, orgPeople) ? null : next;
+}
+
+/** Like peopleDraft, for methods; a saved own list stays its own until "Use the org's" is pressed. */
+export function methodsDraft(
+  next: DraftChannel[],
+  orgChannels: ChannelView[],
+  storedFollows: boolean
+): DraftChannel[] | null {
+  return storedFollows &&
+    methodKeys(next) === methodKeys(orgMethodDrafts(orgChannels))
+    ? null
+    : next;
+}
+
+function sameIds(a: string[], b: string[]): boolean {
+  return a.length === b.length && b.every((id) => a.includes(id));
 }

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   draftsFromViews,
+  methodsDraft,
   orgMethodDrafts,
-  whoGetsAlerts,
+  peopleDraft,
 } from "@/components/failure-alerts/method-drafts";
 import type { ChannelView } from "@/lib/notifications/failure-alerts/view-types";
 
@@ -33,54 +34,57 @@ const org = {
   channels: [view("alerts"), view("pager", { role: "backup" })],
 };
 
-describe("whoGetsAlerts", () => {
-  it("stores the org's own people and methods as following the org", () => {
+describe("peopleDraft", () => {
+  it("goes back to following when an edit matches the org's again", () => {
+    expect(peopleDraft(["oncall", "owner"], org.recipientUserIds, true)).toBe(
+      null
+    );
+  });
+
+  it("keeps a different set as the workflow's own", () => {
+    expect(peopleDraft(["owner"], org.recipientUserIds, true)).toEqual([
+      "owner",
+    ]);
+  });
+
+  it("keeps a saved own list its own even when it equals the org's", () => {
     expect(
-      whoGetsAlerts(org, ["oncall", "owner"], orgMethodDrafts(org.channels))
-    ).toEqual({ recipientUserIds: null, customChannels: false, channels: [] });
+      peopleDraft(["owner", "oncall"], org.recipientUserIds, false)
+    ).toEqual(["owner", "oncall"]);
+  });
+});
+
+describe("methodsDraft", () => {
+  const drafts = orgMethodDrafts(org.channels);
+  const [first, second] = drafts;
+  if (!(first && second)) {
+    throw new Error("two drafts expected");
+  }
+
+  it("goes back to following when the methods match the org's again", () => {
+    expect(methodsDraft([second, first], org.channels, true)).toBeNull();
   });
 
   it("follows the org with no chat methods at all", () => {
-    expect(
-      whoGetsAlerts(
-        { recipientUserIds: ["owner"], channels: [] },
-        ["owner"],
-        []
-      )
-    ).toEqual({ recipientUserIds: null, customChannels: false, channels: [] });
-  });
-
-  it("keeps a different set of people as the workflow's own", () => {
-    expect(
-      whoGetsAlerts(org, ["owner"], orgMethodDrafts(org.channels))
-        .recipientUserIds
-    ).toEqual(["owner"]);
-    expect(whoGetsAlerts(org, ["owner", "oncall", "dev"], [])).toMatchObject({
-      recipientUserIds: ["owner", "oncall", "dev"],
-      customChannels: true,
-      channels: [],
-    });
+    expect(methodsDraft([], [], true)).toBeNull();
   });
 
   it("treats a removed, added or re-roled method as its own", () => {
-    const [first, second] = orgMethodDrafts(org.channels);
-    if (!(first && second)) {
-      throw new Error("two drafts expected");
-    }
-    const removed = whoGetsAlerts(org, org.recipientUserIds, [first]);
-    expect(removed.customChannels).toBe(true);
-    expect(removed.channels.map((c) => c.id)).toEqual(["alerts"]);
-    const reroled = whoGetsAlerts(org, org.recipientUserIds, [
-      first,
-      { ...second, role: "always" },
-    ]);
-    expect(reroled.customChannels).toBe(true);
-    const added = whoGetsAlerts(org, org.recipientUserIds, [
-      first,
-      second,
-      ...draftsFromViews([view("extra")]),
-    ]);
-    expect(added.channels).toHaveLength(3);
+    expect(methodsDraft([first], org.channels, true)).toEqual([first]);
+    expect(
+      methodsDraft([first, { ...second, role: "always" }], org.channels, true)
+    ).toHaveLength(2);
+    expect(
+      methodsDraft(
+        [first, second, ...draftsFromViews([view("extra")])],
+        org.channels,
+        true
+      )
+    ).toHaveLength(3);
+  });
+
+  it("keeps a saved own list its own even when it equals the org's", () => {
+    expect(methodsDraft(drafts, org.channels, false)).toBe(drafts);
   });
 
   it("copies a stopped org method stopped", () => {
