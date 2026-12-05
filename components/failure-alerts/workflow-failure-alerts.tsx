@@ -432,8 +432,8 @@ export function WorkflowFailureAlerts({
   const [tab, setTab] = useState<"org" | "custom">("org");
   const panelRef = useRef<HTMLDivElement>(null);
   const followLinesRef = useRef<HTMLDivElement>(null);
-  // For an Undo toast that outlives this workflow or a newer edit.
-  const undoGuardRef = useRef({ url: "", following: false, resets: 0 });
+  // For an Undo toast that outlives this workflow or a newer edit; stamp goes up on each rules switch and link click.
+  const undoGuardRef = useRef({ url: "", following: false, stamp: 0 });
   const pauseButtonRef = useRef<HTMLButtonElement>(null);
   // Which button opened the panel, to give focus back to when it closes.
   const openerRef = useRef<Panel>(null);
@@ -949,7 +949,7 @@ export function WorkflowFailureAlerts({
   undoGuardRef.current = {
     url,
     following: customRecipients === null && customChannels === null,
-    resets: undoGuardRef.current.resets,
+    stamp: undoGuardRef.current.stamp,
   };
   const shownPeople = customRecipients ?? view.org.recipientUserIds;
   const shownMethods = customChannels ?? orgMethodDrafts(view.org.channels);
@@ -1045,8 +1045,7 @@ export function WorkflowFailureAlerts({
   /** Picking Custom rules saves the org's values as this workflow's own; people and methods follow the org until changed. */
   const switchToCustom = async (): Promise<void> => {
     cancelAutosave();
-    undoGuardRef.current.resets += 1;
-    await put(
+    const ok = await put(
       (latest) => ({
         threshold: latest.org.threshold,
         timeLimitMinutes: latest.org.timeLimitMinutes ?? 0,
@@ -1059,12 +1058,14 @@ export function WorkflowFailureAlerts({
       "This workflow now has its own rules",
       { reset: true }
     );
+    if (ok) {
+      undoGuardRef.current.stamp += 1;
+    }
   };
 
   const followOrgSetting = async (): Promise<void> => {
     // Going back to the org rules drops the custom ones, edits included.
     cancelAutosave();
-    undoGuardRef.current.resets += 1;
     const dropped = draftKey;
     droppedKeyRef.current = dropped;
     const ok = await put(
@@ -1076,6 +1077,7 @@ export function WorkflowFailureAlerts({
     );
     droppedKeyRef.current = null;
     if (ok) {
+      undoGuardRef.current.stamp += 1;
       setPanel(null);
     } else {
       // Say so on the tab it was pressed on; retrying is pressing it again.
@@ -1550,22 +1552,26 @@ export function WorkflowFailureAlerts({
                             setCustomChannels(null);
                             // The link goes away, so focus stays on the lines it changed.
                             followLinesRef.current?.focus();
-                            const resets = undoGuardRef.current.resets;
+                            undoGuardRef.current.stamp += 1;
+                            const stamp = undoGuardRef.current.stamp;
                             toast("Using the org's people and methods", {
                               action: {
                                 label: "Undo",
                                 onClick: () => {
                                   const now = undoGuardRef.current;
-                                  if (
-                                    now.url === url &&
+                                  if (now.url !== url) {
+                                    toast(
+                                      "Not undone: that was on another workflow."
+                                    );
+                                  } else if (
                                     now.following &&
-                                    now.resets === resets
+                                    now.stamp === stamp
                                   ) {
                                     setCustomRecipients(people);
                                     setCustomChannels(methods);
                                   } else {
                                     toast(
-                                      "Not undone: the rules changed since."
+                                      "Not undone: who gets alerts changed since."
                                     );
                                   }
                                 },
@@ -1815,9 +1821,9 @@ export function WorkflowFailureAlerts({
           <p className="text-muted-foreground text-xs">{FUNDS_RULE}</p>
           {view.effective.unreachable && (
             <Notice tone="danger">
-              Nobody this workflow alerts can be reached right now.{" "}
+              Nobody can get this workflow's alerts right now.{" "}
               {custom
-                ? "Change who gets alerts in Custom rules, or fix it in "
+                ? "Change who gets them in Custom rules, or fix it in "
                 : "Fix it in "}
               <Link
                 className="underline underline-offset-4"

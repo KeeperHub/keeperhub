@@ -2906,6 +2906,47 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect((await channelById(failing.id))?.workflowId).toBeNull();
     });
 
+    it("says nobody is reachable when the email cap is hit and the methods it uses are stopped", async () => {
+      const org = await makeOrg("wfcap");
+      const wf = await makeWorkflow(org, "Capped keeper");
+      const view = async () => {
+        const loaded = await workflowSettings.loadWorkflowForAlerts(wf);
+        if (!loaded) {
+          throw new Error("workflow not found");
+        }
+        return workflowSettings.loadWorkflowAlertView(loaded, org.userId);
+      };
+      // On the org rules it matches the org.
+      const onOrg = await view();
+      expect(onOrg.effective.unreachable).toBe(false);
+      expect(onOrg.effective.unreachable).toBe(onOrg.org.unreachable);
+
+      // Its own people, the org's one method stopped, the email cap reached.
+      const orgSlack = await makeChannel(org, "slack", "always", "live");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: wf,
+        organizationId: org.orgId,
+        threshold: 3,
+        recipientUserIds: [org.userId],
+      });
+      await db
+        .update(failureAlertChannels)
+        .set({ stoppedAt: new Date() })
+        .where(eq(failureAlertChannels.id, orgSlack.id));
+      await db.execute(sql`
+        INSERT INTO alert_email_usage (organization_id, period_start, sent)
+        VALUES (${org.orgId}, date_trunc('month', now() AT TIME ZONE 'UTC'), 1000000)
+        ON CONFLICT DO NOTHING`);
+      expect((await view()).effective.unreachable).toBe(true);
+
+      // The org's method working again reaches someone.
+      await db
+        .update(failureAlertChannels)
+        .set({ stoppedAt: null })
+        .where(eq(failureAlertChannels.id, orgSlack.id));
+      expect((await view()).effective.unreachable).toBe(false);
+    });
+
     it("says nobody is reachable from the workflow's own people and methods", async () => {
       const wallet = await makeOrg("wfreach", { walletOnly: true });
       const wf = await makeWorkflow(wallet, "Custom keeper");
