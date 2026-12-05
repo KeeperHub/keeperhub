@@ -5,7 +5,7 @@
       "path": "/api/address-book/{entryId}",
       "route_file": "app/api/address-book/[entryId]/route.ts",
       "source": "docs/api/user.md",
-      "line": 274
+      "line": 276
     },
     {
       "method": "DELETE",
@@ -82,7 +82,7 @@
       "path": "/api/address-book",
       "route_file": "app/api/address-book/route.ts",
       "source": "docs/api/user.md",
-      "line": 241
+      "line": 243
     },
     {
       "method": "GET",
@@ -384,7 +384,7 @@
       "path": "/api/address-book/{entryId}",
       "route_file": "app/api/address-book/[entryId]/route.ts",
       "source": "docs/api/user.md",
-      "line": 266
+      "line": 268
     },
     {
       "method": "PATCH",
@@ -419,7 +419,7 @@
       "path": "/api/address-book",
       "route_file": "app/api/address-book/route.ts",
       "source": "docs/api/user.md",
-      "line": 249
+      "line": 251
     },
     {
       "method": "POST",

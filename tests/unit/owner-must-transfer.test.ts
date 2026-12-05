@@ -21,7 +21,7 @@ describe("ownerMustTransferMessage", () => {
     expect(
       ownerMustTransferMessage([org("Acme Ops", true), org("Beta Labs", true)])
     ).toBe(
-      "You are the Owner of Acme Ops and Beta Labs. Transfer each organization to an Admin (they accept by email) or delete it (withdraw its funds first), then deactivate your account."
+      "You are the Owner of Acme Ops and Beta Labs. Transfer ownership of each to an Admin (they accept by email) or delete it (withdraw its funds first), then deactivate your account."
     );
   });
 
@@ -38,7 +38,7 @@ describe("ownerMustTransferMessage", () => {
         org("Beta Labs", false),
       ])
     ).toBe(
-      "You are the Owner of Acme Ops and Beta Labs. None of them has an Admin yet: to transfer one, make someone there an Admin first. Transfer each organization to an Admin (they accept by email) or delete it (withdraw its funds first), then deactivate your account."
+      "You are the Owner of Acme Ops and Beta Labs. Neither has an Admin yet: to transfer one, make someone there an Admin first. Transfer ownership of each to an Admin (they accept by email) or delete it (withdraw its funds first), then deactivate your account."
     );
   });
 
@@ -46,7 +46,7 @@ describe("ownerMustTransferMessage", () => {
     expect(
       ownerMustTransferMessage([org("Acme Ops", true), org("Beta Labs", false)])
     ).toBe(
-      "You are the Owner of Acme Ops and Beta Labs. Beta Labs has no Admin yet: to transfer it, make someone there an Admin first. Transfer each organization to an Admin (they accept by email) or delete it (withdraw its funds first), then deactivate your account."
+      "You are the Owner of Acme Ops and Beta Labs. Beta Labs has no Admin yet: to transfer it, make someone there an Admin first. Transfer ownership of each to an Admin (they accept by email) or delete it (withdraw its funds first), then deactivate your account."
     );
   });
 
@@ -58,7 +58,7 @@ describe("ownerMustTransferMessage", () => {
         org("Gamma Co", false),
       ])
     ).toBe(
-      "You are the Owner of Acme Ops, Beta Labs and Gamma Co. Beta Labs and Gamma Co have no Admin yet: to transfer one, make someone there an Admin first. Transfer each organization to an Admin (they accept by email) or delete it (withdraw its funds first), then deactivate your account."
+      "You are the Owner of Acme Ops, Beta Labs and Gamma Co. Beta Labs and Gamma Co have no Admin yet: to transfer one, make someone there an Admin first. Transfer ownership of each to an Admin (they accept by email) or delete it (withdraw its funds first), then deactivate your account."
     );
   });
 });

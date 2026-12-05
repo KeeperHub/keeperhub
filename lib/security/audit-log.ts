@@ -1,6 +1,5 @@
 import deepDiff from "deep-diff";
 import { db } from "@/lib/db";
-import { isDeadlock } from "@/lib/db/errors";
 import { securityAuditLog } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { getMetricsCollector } from "@/lib/metrics";
@@ -208,10 +207,6 @@ export async function recordAuditEvent(
       });
     }
   } catch (error) {
-    // A deadlock rolls back the caller's transaction: the caller handles it.
-    if (composed && isDeadlock(error)) {
-      throw error;
-    }
     logSystemError(
       ErrorCategory.DATABASE,
       "Failed to record security audit event",
@@ -247,10 +242,6 @@ export async function recordAuditEvents(
       .insert(securityAuditLog)
       .values(events.map((event) => toInsertValues(event)));
   } catch (error) {
-    // A deadlock rolls back the caller's transaction: the caller handles it.
-    if (composed && isDeadlock(error)) {
-      throw error;
-    }
     logSystemError(
       ErrorCategory.DATABASE,
       "Failed to record security audit events",

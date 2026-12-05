@@ -130,14 +130,14 @@ function handOverOf(orgs: OwnedOrg[]): string {
     return `${first} (they accept by email), or delete the organization (withdraw its funds first), then deactivate your account.`;
   }
   const steps =
-    "Transfer each organization to an Admin (they accept by email) or delete it (withdraw its funds first), then deactivate your account.";
+    "Transfer ownership of each to an Admin (they accept by email) or delete it (withdraw its funds first), then deactivate your account.";
   if (withoutAdmin.length === 0) {
     return steps;
   }
   // The Admin step only matters for an organization being transferred.
   let lacking = `${namesOf(withoutAdmin)} have no Admin yet: to transfer one`;
   if (withoutAdmin.length === orgs.length) {
-    lacking = "None of them has an Admin yet: to transfer one";
+    lacking = `${orgs.length === 2 ? "Neither" : "None of them"} has an Admin yet: to transfer one`;
   } else if (withoutAdmin.length === 1) {
     lacking = `${namesOf(withoutAdmin)} has no Admin yet: to transfer it`;
   }
