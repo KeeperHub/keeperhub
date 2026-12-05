@@ -896,6 +896,13 @@ export const workflowExecutions = pgTable(
     // Backs the FK to organization: without it the RI check on an organization
     // delete or key change scans this table, the largest one, under lock.
     index("idx_workflow_executions_organization_id").on(table.organizationId),
+    // Back the ON DELETE SET NULL api-key FKs so deleting a key does not scan this table.
+    index("idx_workflow_executions_triggered_by_user_api_key_id")
+      .on(table.triggeredByUserApiKeyId)
+      .where(sql`${table.triggeredByUserApiKeyId} IS NOT NULL`),
+    index("idx_workflow_executions_triggered_by_org_api_key_id")
+      .on(table.triggeredByOrgApiKeyId)
+      .where(sql`${table.triggeredByOrgApiKeyId} IS NOT NULL`),
     // Resolve "which runs executed this snapshot" / join to workflow_history.
     index("idx_workflow_executions_executed_hash").on(
       table.executedWorkflowHash
