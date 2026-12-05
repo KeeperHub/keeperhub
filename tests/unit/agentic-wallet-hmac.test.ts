@@ -557,10 +557,11 @@ describe("verifyHmacRequest X-KH-Key-Version header", () => {
       },
     });
     const result = await verifyHmacRequest(request, body);
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.subOrgId).toBe(TEST_SUB_ORG);
-    }
+    expect(result).toEqual({
+      ok: true,
+      subOrgId: TEST_SUB_ORG,
+      keyVersion: 1,
+    });
   });
 
   it("rejects v1-signed request when no X-KH-Key-Version header is sent (lookup defaults to v2)", async () => {

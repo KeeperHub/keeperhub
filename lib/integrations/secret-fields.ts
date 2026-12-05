@@ -2,7 +2,10 @@ import type {
   IntegrationConfig,
   IntegrationType,
 } from "@/lib/types/integration";
+import { stripTrailingSlashes } from "@/lib/utils/url";
 import { getIntegration as getPluginDefinition } from "@/plugins/registry";
+
+const URL_AUTHORITY = /^([a-z][a-z0-9+.-]*:\/\/[^/?#]*)/i;
 
 /**
  * Secret config keys for integration types that have no plugin definition to
@@ -10,6 +13,14 @@ import { getIntegration as getPluginDefinition } from "@/plugins/registry";
  */
 const SYSTEM_SECRET_CONFIG_KEYS: Record<string, readonly string[]> = {
   database: ["password", "url"],
+};
+
+/**
+ * Non-secret config keys that decide where a stored secret is sent, for
+ * integration types that have no plugin definition to derive them from.
+ */
+const SYSTEM_DESTINATION_CONFIG_KEYS: Record<string, readonly string[]> = {
+  database: ["host", "port", "sslMode", "username", "database"],
 };
 
 /**
@@ -41,6 +52,69 @@ export function getSecretConfigKeys(
     }
   }
   return keys;
+}
+
+/**
+ * Config keys that decide where a secret is sent: the system list for types
+ * without a plugin, otherwise the plugin's `url` form fields.
+ */
+export function getDestinationConfigKeys(
+  integrationType: IntegrationType | string
+): Set<string> {
+  const systemKeys = SYSTEM_DESTINATION_CONFIG_KEYS[integrationType];
+  if (systemKeys) {
+    return new Set(systemKeys);
+  }
+
+  const keys = new Set<string>();
+  const plugin = getPluginDefinition(integrationType as IntegrationType);
+  for (const field of plugin?.formFields ?? []) {
+    if (field.type === "url") {
+      keys.add(field.configKey);
+    }
+  }
+  return keys;
+}
+
+function normalizeDestinationValue(value: unknown, key: string): string {
+  if (value === undefined || value === null) {
+    return "";
+  }
+  const trimmed = stripTrailingSlashes(String(value).trim());
+  const match = URL_AUTHORITY.exec(trimmed);
+  if (match) {
+    return match[1].toLowerCase() + trimmed.slice(match[1].length);
+  }
+  return key === "host" ? trimmed.toLowerCase() : trimmed;
+}
+
+/** True when the value differs from the stored one, ignoring spacing, trailing slashes and host case. */
+export function isDestinationValueChanged(
+  existing: unknown,
+  incoming: unknown,
+  key = ""
+): boolean {
+  return (
+    normalizeDestinationValue(existing, key) !==
+    normalizeDestinationValue(incoming, key)
+  );
+}
+
+/** True when the incoming config moves any destination field to a new value. */
+export function hasDestinationChange(
+  existingConfig: IntegrationConfig,
+  incomingConfig: IntegrationConfig,
+  integrationType: IntegrationType | string
+): boolean {
+  for (const key of getDestinationConfigKeys(integrationType)) {
+    if (
+      incomingConfig[key] !== undefined &&
+      isDestinationValueChanged(existingConfig[key], incomingConfig[key], key)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function isSecretConfigKey(
@@ -80,7 +154,8 @@ export function stripSecretConfig(
 /**
  * Merge an incoming config over the stored one, keeping a stored secret when
  * the update leaves that field empty. Clients never receive secrets back, so
- * an unchanged secret arrives as blank rather than as its own value.
+ * an unchanged secret arrives as blank rather than as its own value. When a
+ * destination field changes, a secret not supplied anew is dropped.
  */
 export function mergeSecretConfig(
   existingConfig: IntegrationConfig,
@@ -89,6 +164,18 @@ export function mergeSecretConfig(
 ): IntegrationConfig {
   const secretKeys = getSecretConfigKeys(integrationType);
   const merged: IntegrationConfig = { ...existingConfig };
+
+  if (
+    secretKeys !== null &&
+    hasDestinationChange(existingConfig, incomingConfig, integrationType)
+  ) {
+    for (const key of secretKeys) {
+      const value = incomingConfig[key];
+      if (value === undefined || value === "") {
+        delete merged[key];
+      }
+    }
+  }
 
   for (const [key, value] of Object.entries(incomingConfig)) {
     if (secretKeys === null || secretKeys.has(key)) {

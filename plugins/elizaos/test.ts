@@ -41,8 +41,16 @@ export async function testElizaOS(
     const response = await fetch(healthUrl, {
       method: "GET",
       headers,
+      redirect: "manual",
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
+
+    if (response.status >= 300 && response.status < 400) {
+      return {
+        success: false,
+        error: `ElizaOS instance redirected (HTTP ${response.status}) and the connection test does not follow redirects. Set the server URL to the address that serves /health.`,
+      };
+    }
 
     if (!response.ok) {
       return {

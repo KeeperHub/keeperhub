@@ -4,6 +4,7 @@ vi.mock("server-only", () => ({}));
 
 import {
   extractTemplateParameters,
+  resolveDatabaseQuerySource,
   resolveDisplayTemplate,
   resolveTemplateToRawValue,
 } from "@/lib/workflow/executor/executor.workflow";
@@ -327,5 +328,44 @@ VALUES ('foo', now(), {{@abc_123:HTTP Request.data.comments}}::jsonb) RETURNING 
       expect(paramValues).toHaveLength(1);
       expect(paramValues[0]).toEqual(HTTP_STEP_OUTPUT.data.comments);
     });
+  });
+});
+
+describe("resolveDatabaseQuerySource", () => {
+  const outputs = makeOutputs({
+    node_1: { label: "Trigger", data: { name: "x' OR '1'='1" } },
+  });
+  const template = "SELECT * FROM t WHERE n = {{@node_1:Trigger.name}}";
+
+  it("binds template values from the legacy query field as parameters", () => {
+    const { source, fromQueryAlias } = resolveDatabaseQuerySource({
+      query: template,
+    });
+    expect(fromQueryAlias).toBe(true);
+    const { parameterizedQuery, paramValues } = extractTemplateParameters(
+      source as string,
+      outputs
+    );
+    expect(parameterizedQuery).toBe("SELECT * FROM t WHERE n = $1");
+    expect(paramValues).toEqual(["x' OR '1'='1"]);
+  });
+
+  it("uses dbQuery unchanged when only dbQuery is set", () => {
+    expect(resolveDatabaseQuerySource({ dbQuery: template })).toEqual({
+      source: template,
+      fromQueryAlias: false,
+    });
+  });
+
+  it("keeps dbQuery ahead of query when both are set", () => {
+    expect(
+      resolveDatabaseQuerySource({ dbQuery: template, query: "SELECT 2" })
+    ).toEqual({ source: template, fromQueryAlias: false });
+  });
+
+  it("falls back to query when dbQuery is empty", () => {
+    expect(
+      resolveDatabaseQuerySource({ dbQuery: "", query: "SELECT 2" })
+    ).toEqual({ source: "SELECT 2", fromQueryAlias: true });
   });
 });
