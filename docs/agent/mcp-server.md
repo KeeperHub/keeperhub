@@ -17,7 +17,7 @@ Connect directly to KeeperHub's hosted MCP server. No local process or CLI insta
 claude mcp add --transport http --scope user keeperhub https://app.keeperhub.com/mcp
 ```
 
-Then run `/mcp` inside Claude Code to complete the OAuth authorization via browser. KeeperHub will ask you to approve access, and the token is stored automatically.
+Then run `/mcp` inside Claude Code to complete the OAuth authorization via browser. The consent screen shows the client name and the host that approval sends you to, so check that the host is the app you expect before approving. Once you approve, the token is stored automatically.
 
 For headless or CI environments where browser auth is not available, pass an API key:
 
