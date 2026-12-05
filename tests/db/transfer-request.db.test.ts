@@ -510,6 +510,41 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
       expect((await accept(id, ADMIN, renewed.token)).success).toBe(true);
     });
 
+    it("waits for a member removal under way instead of deadlocking with it", async () => {
+      await ask();
+      const id = await requestId();
+      // A removal has the asked Admin's member row; its cascade will need the request row.
+      const removal = await queryClient.reserve();
+      try {
+        await removal`BEGIN`;
+        await removal`SELECT id FROM member WHERE id = ${memberId(ADMIN)} FOR UPDATE`;
+        const accepting = accept(id, ADMIN);
+        // Wait until the accept is blocked on a lock.
+        for (let i = 0; i < 50; i += 1) {
+          const [waiting] = await queryClient`
+            SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted
+          `;
+          if ((waiting?.n as number) > 0) {
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        // The cascade gets the request row: the accept has not taken it yet.
+        await removal`SET LOCAL lock_timeout = '3s'`;
+        await removal`DELETE FROM member WHERE id = ${memberId(ADMIN)}`;
+        await removal`COMMIT`;
+
+        expect(await accepting).toEqual({
+          success: false,
+          error: "REQUEST_GONE",
+        });
+      } finally {
+        removal.release();
+      }
+      expect(await storedRows()).toHaveLength(0);
+      expect((await rolesOf())[OWNER]).toBe("owner");
+    });
+
     it("is REQUEST_GONE when the request does not exist", async () => {
       const before = await rolesOf();
 

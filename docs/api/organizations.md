@@ -179,7 +179,7 @@ Nothing changes and the owner is emailed. Returns `{ "declined": true }`.
 | 403 | `not_recipient` | The request was sent to another account; `signedInAs` names the account you are signed in with |
 | 403 | `mfa_not_enrolled`, `mfa_pending` | Accept only: your account has no two-factor authentication set up, or this session has not finished it |
 | 404 | `request_closed` | The link is unknown, was replaced by a newer one, or the request was cancelled, expired, accepted, declined, or can no longer go through |
-| 429 | `rate_limited` | Too many attempts; wait and try again |
+| 429 | `rate_limited` | Accept only: too many attempts; wait and try again |
 | 500 | | Unexpected error. On accept, the transfer may or may not have happened: list the members and check who has `role` `owner` |
 
 ### What Stays the Same

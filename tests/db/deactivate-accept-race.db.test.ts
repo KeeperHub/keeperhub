@@ -189,7 +189,10 @@ describe.skipIf(SKIP)("deactivation racing a wallet accept (db-backed)", () => {
       expect(acceptState.settled()).toBe(false);
 
       finish.resolve();
-      expect(await deactivation).toEqual([]);
+      expect(await deactivation).toEqual({
+        blocking: [],
+        cancelled: [{ id: INVITE, organizationId: ORG }],
+      });
       expect(await accept).toBe("not_pending");
       expect(await statusOfInvite()).toBe("canceled");
       expect(await inviteeJoined()).toBe(false);
@@ -219,7 +222,11 @@ describe.skipIf(SKIP)("deactivation racing a wallet accept (db-backed)", () => {
 
       commitAccept.resolve();
       expect(await accept).toBe("joined");
-      expect(await deactivation).toEqual([{ id: ORG, name: "Race Org" }]);
+      // The accept took the invitation, so none is left to cancel.
+      expect(await deactivation).toEqual({
+        blocking: [{ id: ORG, name: "Race Org", hasAdmin: true }],
+        cancelled: [],
+      });
       expect(await statusOfInvite()).toBe("accepted");
       expect(await inviteeJoined()).toBe(true);
     } finally {

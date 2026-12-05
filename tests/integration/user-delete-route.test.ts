@@ -117,10 +117,10 @@ beforeEach(() => {
   txDeleteCalls.length = 0;
   mockAuthorizeAction.mockResolvedValue({ ok: true });
   mockOwnedOrgs.mockResolvedValue([]);
-  mockBlocking.mockResolvedValue([]);
+  mockBlocking.mockResolvedValue({ blocking: [], cancelled: [] });
 });
 
-const ACME = [{ id: "org-1", name: "Acme Ops" }];
+const ACME = [{ id: "org-1", name: "Acme Ops", hasAdmin: true }];
 const REFUSED = {
   error:
     "You are the Owner of Acme Ops. Transfer ownership to an Admin (they accept by email), or delete the organization (withdraw its funds first), then deactivate your account.",
@@ -151,7 +151,7 @@ describe("POST /api/user/delete -- an Owner with others in the organization", ()
   });
 
   it("refuses when an accept made them Owner after the first check", async () => {
-    mockBlocking.mockResolvedValue(ACME);
+    mockBlocking.mockResolvedValue({ blocking: ACME, cancelled: [] });
 
     const response = await POST(buildRequest({ confirmation: "DEACTIVATE" }));
 

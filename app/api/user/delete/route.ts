@@ -137,9 +137,12 @@ export async function POST(request: Request): Promise<NextResponse> {
     const now = new Date();
     try {
       await db.transaction(async (tx) => {
-        const ownedNow = await ownedOrgsBlockingDeactivation(tx, userId);
-        if (ownedNow.length > 0) {
-          throw new OwnerMustTransfer(ownedNow);
+        const { blocking, cancelled } = await ownedOrgsBlockingDeactivation(
+          tx,
+          userId
+        );
+        if (blocking.length > 0) {
+          throw new OwnerMustTransfer(blocking);
         }
         await tx
           .update(users)
@@ -198,6 +201,7 @@ export async function POST(request: Request): Promise<NextResponse> {
               sessionsRevoked: revokedSessions.length,
               apiKeysRevoked: revokedKeys.length,
               walletAddressesRetained: walletCount?.count ?? 0,
+              invitationsCancelled: cancelled.length,
             },
           },
           {
@@ -217,6 +221,16 @@ export async function POST(request: Request): Promise<NextResponse> {
             resourceType: "api_key",
             resourceId: key.id,
             correlationId,
+          })),
+          // Open invitations of orgs this user owned: nobody joins an org
+          // whose Owner is gone. Org-scoped like the keys above.
+          ...cancelled.map((invite) => ({
+            actor: { ...actor, organizationId: invite.organizationId },
+            action: "member.invitation_cancelled",
+            resourceType: "invitation",
+            resourceId: invite.id,
+            correlationId,
+            metadata: { reason: "owner_deactivated" },
           })),
         ];
         await recordAuditEvents(events, tx);

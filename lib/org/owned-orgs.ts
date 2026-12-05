@@ -1,12 +1,16 @@
 import "server-only";
 
-import { and, count, eq, inArray, isNull, ne } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { db } from "@/lib/db";
 import { invitation, member, organization, users } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
 import { includesOwner } from "@/lib/org/assignable-role";
 
-export type OwnedOrg = { id: string; name: string };
+/** hasAdmin: an active Admin is there to take ownership. */
+export type OwnedOrg = { id: string; name: string; hasAdmin: boolean };
+
+/** An invitation cancelled because its organization's Owner is leaving. */
+export type CancelledInvitation = { id: string; organizationId: string };
 
 /**
  * Organizations the user owns that another active member is also in: they
@@ -33,7 +37,14 @@ export async function ownedOrgsWithOthers(
     return [];
   }
   const others = await executor
-    .select({ id: member.organizationId, total: count() })
+    .select({
+      id: member.organizationId,
+      total: count(),
+      admins:
+        sql<number>`count(*) filter (where ${member.role} = 'admin')`.mapWith(
+          Number
+        ),
+    })
     .from(member)
     .innerJoin(users, eq(users.id, member.userId))
     .where(
@@ -47,22 +58,26 @@ export async function ownedOrgsWithOthers(
       )
     )
     .groupBy(member.organizationId);
-  const shared = new Set(
-    others.filter((row) => row.total > 0).map((row) => row.id)
+  const shared = new Map(
+    others.filter((row) => row.total > 0).map((row) => [row.id, row.admins])
   );
   return owned
     .filter((row) => shared.has(row.id))
-    .map(({ id, name }) => ({ id, name }));
+    .map(({ id, name }) => ({
+      id,
+      name,
+      hasAdmin: (shared.get(id) ?? 0) > 0,
+    }));
 }
 
 /**
  * Cancels the open invitations of every organization the user owns, so nobody
- * joins one after its Owner is deactivated. Returns how many were cancelled.
+ * joins one after its Owner is deactivated. Returns the ones it cancelled.
  */
 export async function cancelOwnedOrgInvitations(
   tx: Tx,
   userId: string
-): Promise<number> {
+): Promise<CancelledInvitation[]> {
   // Locked first, so an ownership accept landing meanwhile is waited for.
   const rows = await tx
     .select({ id: member.organizationId, role: member.role })
@@ -73,9 +88,9 @@ export async function cancelOwnedOrgInvitations(
     .filter((row) => includesOwner(row.role))
     .map((row) => row.id);
   if (owned.length === 0) {
-    return 0;
+    return [];
   }
-  const cancelled = await tx
+  return await tx
     .update(invitation)
     .set({ status: "canceled" })
     .where(
@@ -84,29 +99,49 @@ export async function cancelOwnedOrgInvitations(
         eq(invitation.status, "pending")
       )
     )
-    .returning({ id: invitation.id });
-  return cancelled.length;
+    .returning({
+      id: invitation.id,
+      organizationId: invitation.organizationId,
+    });
+}
+
+const namesOf = (orgs: OwnedOrg[]): string =>
+  orgs.map((org) => org.name).join(", ");
+
+/** How to hand over: ownership goes only to an Admin, so one may be needed first. */
+function handOverOf(orgs: OwnedOrg[]): string {
+  const withoutAdmin = orgs.filter((org) => !org.hasAdmin);
+  if (orgs.length === 1) {
+    return withoutAdmin.length > 0
+      ? "Make a member an Admin and transfer ownership to them (they accept by email), or delete the organization (withdraw its funds first)"
+      : "Transfer ownership to an Admin (they accept by email), or delete the organization (withdraw its funds first)";
+  }
+  const deleteThem = "or delete them (withdraw their funds first)";
+  if (withoutAdmin.length === orgs.length) {
+    return `Make a member of each an Admin and transfer ownership to them (they accept by email), ${deleteThem}`;
+  }
+  if (withoutAdmin.length > 0) {
+    return `Transfer ownership of each to an Admin (they accept by email; make a member an Admin first in ${namesOf(withoutAdmin)}), ${deleteThem}`;
+  }
+  return `Transfer ownership of each to an Admin (they accept by email), ${deleteThem}`;
 }
 
 /** Why the Owner cannot deactivate, naming the organizations. */
 export function ownerMustTransferMessage(orgs: OwnedOrg[]): string {
-  const names = orgs.map((org) => org.name).join(", ");
-  const handOver =
-    orgs.length === 1
-      ? "Transfer ownership to an Admin (they accept by email), or delete the organization (withdraw its funds first)"
-      : "Transfer ownership of each to an Admin (they accept by email), or delete them (withdraw their funds first)";
-  return `You are the Owner of ${names}. ${handOver}, then deactivate your account.`;
+  return `You are the Owner of ${namesOf(orgs)}. ${handOverOf(orgs)}, then deactivate your account.`;
 }
 
 /**
  * Inside the deactivation transaction: open invitations first, so a wallet
  * accept either loses its claim here or is counted below; then the locked
- * Owner check, as an ownership accept may have landed meanwhile.
+ * Owner check, as an ownership accept may have landed meanwhile. Returns the
+ * cancelled invitations too, for the audit trail.
  */
 export async function ownedOrgsBlockingDeactivation(
   tx: Tx,
   userId: string
-): Promise<OwnedOrg[]> {
-  await cancelOwnedOrgInvitations(tx, userId);
-  return ownedOrgsWithOthers(tx, userId, true);
+): Promise<{ blocking: OwnedOrg[]; cancelled: CancelledInvitation[] }> {
+  const cancelled = await cancelOwnedOrgInvitations(tx, userId);
+  const blocking = await ownedOrgsWithOthers(tx, userId, true);
+  return { blocking, cancelled };
 }

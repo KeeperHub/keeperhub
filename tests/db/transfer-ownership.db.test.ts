@@ -26,7 +26,10 @@ import {
   organizationWallets,
   users,
 } from "@/lib/db/schema";
-import { transferOwnership } from "@/lib/org/transfer-ownership";
+import {
+  lockTransferRows,
+  transferOwnership,
+} from "@/lib/org/transfer-ownership";
 
 const SKIP =
   !process.env.DATABASE_URL || process.env.SKIP_INFRA_TESTS === "true";
@@ -52,6 +55,7 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
     await queryClient`DELETE FROM organization_wallets WHERE organization_id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM member WHERE organization_id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM organization WHERE id LIKE ${`${PREFIX}%`}`;
+    await queryClient`DELETE FROM sessions WHERE user_id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM users WHERE id LIKE ${`${PREFIX}%`}`;
   }
 
@@ -304,5 +308,35 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
 
     expect(result).toEqual({ success: false, error: "TARGET_NOT_FOUND" });
     expect((await rolesOf(ORG))[OWNER]).toBe("owner");
+  });
+
+  it("lets a session for either user be created while a transfer holds their rows", async () => {
+    await db.transaction(async (tx) => {
+      await lockTransferRows(tx, {
+        organizationId: ORG,
+        ownerUserId: OWNER,
+        newOwnerMemberId: memberId(ADMIN),
+      });
+      // A sign-in meanwhile must not wait for the accept to commit.
+      const signIn = await queryClient.reserve();
+      try {
+        await signIn`BEGIN`;
+        await signIn`SET LOCAL lock_timeout = '1s'`;
+        for (const userId of [OWNER, ADMIN]) {
+          await signIn`
+            INSERT INTO sessions (id, token, user_id, expires_at, created_at, updated_at)
+            VALUES (${`${userId}_s`}, ${`${userId}_t`}, ${userId}, now() + interval '1 minute', now(), now())
+          `;
+        }
+        await signIn`COMMIT`;
+      } finally {
+        signIn.release();
+      }
+    });
+
+    const [row] = await queryClient`
+      SELECT count(*)::int AS n FROM sessions WHERE user_id IN (${OWNER}, ${ADMIN})
+    `;
+    expect(row?.n).toBe(2);
   });
 });

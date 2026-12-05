@@ -1,7 +1,8 @@
 import "server-only";
 
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { and, eq, gt, lte } from "drizzle-orm";
+import { hashSessionToken as hashToken } from "@/lib/auth-session-token-hash";
 import { db } from "@/lib/db";
 import {
   member,
@@ -11,6 +12,7 @@ import {
 } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
 import {
+  lockTransferRows,
   precheckTransfer,
   type TransferOwnershipError,
   type TransferOwnershipResult,
@@ -23,9 +25,6 @@ import { generateId } from "@/lib/utils/id";
 export const REQUEST_TTL_MS = 7 * DAY_MS;
 /** Shortest gap between two emails for the same request. */
 export const RESEND_GAP_MS = MINUTE_MS;
-
-const hashToken = (token: string): string =>
-  createHash("sha256").update(token).digest("hex");
 
 const newToken = (): string => randomBytes(32).toString("base64url");
 
@@ -255,27 +254,43 @@ export async function acceptRequest(
   | Extract<TransferOwnershipResult, { success: true }>
   | { success: false; error: AcceptError }
 > {
-  const [row] = await tx
-    .select({
-      organizationId: ownershipTransferRequest.organizationId,
-      fromUserId: ownershipTransferRequest.fromUserId,
-      toMemberId: ownershipTransferRequest.toMemberId,
-      toUserId: member.userId,
-      expiresAt: ownershipTransferRequest.expiresAt,
-    })
-    .from(ownershipTransferRequest)
-    .innerJoin(member, eq(member.id, ownershipTransferRequest.toMemberId))
-    // The link too: a Resend meanwhile retires it.
-    .where(
-      and(
-        eq(ownershipTransferRequest.id, params.requestId),
-        eq(ownershipTransferRequest.tokenHash, hashToken(params.token))
-      )
-    )
-    .for("update", { of: ownershipTransferRequest });
+  const requestRow = () =>
+    tx
+      .select({
+        organizationId: ownershipTransferRequest.organizationId,
+        fromUserId: ownershipTransferRequest.fromUserId,
+        toMemberId: ownershipTransferRequest.toMemberId,
+        toUserId: member.userId,
+        expiresAt: ownershipTransferRequest.expiresAt,
+      })
+      .from(ownershipTransferRequest)
+      .innerJoin(member, eq(member.id, ownershipTransferRequest.toMemberId))
+      // The link too: a Resend meanwhile retires it.
+      .where(
+        and(
+          eq(ownershipTransferRequest.id, params.requestId),
+          eq(ownershipTransferRequest.tokenHash, hashToken(params.token))
+        )
+      );
+  const [seen] = await requestRow();
+  if (!seen) {
+    return { success: false, error: "REQUEST_GONE" };
+  }
+  // Member rows before the request row, the order a member removal takes
+  // (member, then the request through its cascade), so the two cannot deadlock.
+  await lockTransferRows(tx, {
+    organizationId: seen.organizationId,
+    ownerUserId: seen.fromUserId,
+    newOwnerMemberId: seen.toMemberId,
+  });
+  const [row] = await requestRow().for("update", {
+    of: ownershipTransferRequest,
+  });
   // Only the asked admin may accept; the route checks this first too.
   if (
     !row ||
+    row.fromUserId !== seen.fromUserId ||
+    row.toMemberId !== seen.toMemberId ||
     row.expiresAt.getTime() <= Date.now() ||
     row.toUserId !== params.userId
   ) {
