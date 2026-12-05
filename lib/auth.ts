@@ -966,6 +966,22 @@ export const auth = betterAuth({
       },
     },
     session: {
+      update: {
+        // Refresh must not extend a session that still needs step-up.
+        before: (data, context) => {
+          const current = context?.context?.session?.session as
+            | { requiresMfa?: boolean; expiresAt?: Date }
+            | undefined;
+          if (
+            current?.requiresMfa === true &&
+            data.expiresAt &&
+            current.expiresAt
+          ) {
+            return Promise.resolve({ data: { expiresAt: current.expiresAt } });
+          }
+          return Promise.resolve(undefined);
+        },
+      },
       create: {
         // Reject session creation when the user has been deactivated.
         // Better Auth's OAuth callback otherwise mints a fresh session on
@@ -1239,11 +1255,13 @@ export const auth = betterAuth({
   },
   session: {
     additionalFields: {
-      requiresMfa: { type: "boolean", defaultValue: false },
-      mfaVerifiedAt: { type: "date", required: false },
-      riskFlagsJson: { type: "string", required: false },
+      requiresMfa: { type: "boolean", defaultValue: false, input: false },
+      mfaVerifiedAt: { type: "date", required: false, input: false },
+      riskFlagsJson: { type: "string", required: false, input: false },
     },
   },
+  // Session fields are only written by server code, never by clients.
+  disabledPaths: ["/update-session"],
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: true,
@@ -1283,6 +1301,8 @@ export const auth = betterAuth({
       clientSecret: process.env.GOOGLE_CLIENT_SECRET || "",
       enabled: !!process.env.GOOGLE_CLIENT_ID,
       prompt: "login",
+      // Sign-in must go through the OAuth callback so the step-up finalize runs.
+      disableIdTokenSignIn: true,
     },
   },
   rateLimit: {
