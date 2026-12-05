@@ -56,6 +56,24 @@ Note: OAuth users cannot update email or name.
 }
 ```
 
+### Changing the Email Address
+
+A new email address takes effect only after its owner confirms it. The change takes two requests:
+
+1. Send `{ "email": "new@example.com" }`. KeeperHub emails a 6-digit code to the new address and a second code to the current address, then responds with `401` and `code: "factors_required"`. Responses use `400` for an invalid or reserved address, `429` when too many codes were requested (up to 5 per hour per user and 3 per hour per address), and `503` when an email cannot be sent.
+2. Send the same request again with `code` (authenticator code), `emailOtp` (code sent to the current address) and `newEmailOtp` (code sent to the new address).
+
+```json
+{
+  "email": "new@example.com",
+  "code": "123456",
+  "emailOtp": "654321",
+  "newEmailOtp": "112233"
+}
+```
+
+A wrong or expired `newEmailOtp` returns `401` with `code: "new_email_code_invalid"`. If the address already belongs to another account, the second request returns `409` after all codes are verified. Codes expire after 10 minutes for the new address and 5 minutes for the current address. After the change succeeds, the new address is marked verified.
+
 ## Get Wallet
 
 ```http
