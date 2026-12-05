@@ -9,6 +9,7 @@ const {
   mockGetSession,
   mockGetActiveOrgId,
   mockRecordAudit,
+  mockLogWarn,
   selectState,
   txDeleteCalls,
   txUpdateCalls,
@@ -16,6 +17,7 @@ const {
   mockGetSession: vi.fn(),
   mockGetActiveOrgId: vi.fn(),
   mockRecordAudit: vi.fn(),
+  mockLogWarn: vi.fn(),
   selectState: {
     currentMember: [] as unknown[],
     lockedWith: undefined as string | undefined,
@@ -44,7 +46,7 @@ vi.mock("@/lib/security/audit-log", () => ({
 vi.mock("@/lib/logging", () => ({
   ErrorCategory: { DATABASE: "DATABASE" },
   logSystemError: vi.fn(),
-  logSystemWarn: vi.fn(),
+  logSystemWarn: mockLogWarn,
 }));
 
 // Capture the structured filter objects so the test can assert exactly which
@@ -202,6 +204,11 @@ describe("POST /api/organizations/[id]/leave -- who can leave", () => {
     const body = (await response.json()) as { code: string };
     expect(body.code).toBe("ORGANIZATION_MUST_KEEP_OWNER");
     expect(mockRecordAudit).not.toHaveBeenCalled();
+    expect(mockLogWarn).toHaveBeenCalledWith(
+      "DATABASE",
+      "[Org] Refused a leave that would leave no Owner",
+      expect.anything()
+    );
   });
 
   it("locks the member row it reads, so an accept committing meanwhile is seen", async () => {

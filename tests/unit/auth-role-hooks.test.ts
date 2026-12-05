@@ -155,7 +155,7 @@ describe("better-auth role hooks", () => {
         expect.anything(),
         "[Org] Undid a join: the organization has no active Owner",
         undefined,
-        { organizationId: "org_1" }
+        { organizationId: "org_1", invitationId: "inv_1" }
       );
     });
 

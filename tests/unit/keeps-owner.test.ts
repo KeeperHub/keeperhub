@@ -36,6 +36,14 @@ describe("keeping an Owner: the reply", () => {
   it("knows the trigger's refusal under a wrapper, and nothing else", () => {
     expect(isKeepsOwnerRefusal(refusal)).toBe(true);
     expect(isKeepsOwnerRefusal(otherCheck)).toBe(false);
+    // Same name, another kind of error.
+    const otherCode = new Error("Failed query", {
+      cause: Object.assign(new Error("dup"), {
+        code: "23505",
+        constraint_name: "member_org_keeps_owner",
+      }),
+    });
+    expect(isKeepsOwnerRefusal(otherCode)).toBe(false);
     expect(isKeepsOwnerRefusal(new Error("boom"))).toBe(false);
     expect(isKeepsOwnerRefusal(undefined)).toBe(false);
   });

@@ -202,22 +202,16 @@ const NO_LONGER_OPEN =
 const CLOSED_CODES = new Set(["NO_ACTIVE_OWNER", "INVALID_INVITATION_ROLE"]);
 // Signed out, or in as another account, since the page loaded.
 const RELOAD_CODES = new Set(["wrong_account", "wallet_signin_required"]);
-// Closed wallet refusals whose own text says what to do; others read as closed.
-const WALLET_OWN_MESSAGE = new Set([
-  "no_active_owner",
-  "expired",
-  "invalid_role",
-  "not_wallet_invite",
-]);
-// Wallet accept refusals a retry cannot get past.
-const WALLET_CLOSED_CODES = new Set([
-  "no_active_owner",
-  "not_pending",
-  "expired",
-  "invalid_role",
-  "not_wallet_invite",
-  "invalid_address",
-  "not_found",
+// Wallet refusals a retry cannot get past; true when their own text says
+// what to do, otherwise they read as no longer open.
+const WALLET_CLOSED_CODES = new Map([
+  ["no_active_owner", true],
+  ["expired", true],
+  ["invalid_role", true],
+  ["not_wallet_invite", true],
+  ["not_pending", false],
+  ["invalid_address", false],
+  ["not_found", false],
 ]);
 
 type AcceptResult =
@@ -230,6 +224,11 @@ async function acceptInvitation(invitationId: string): Promise<AcceptResult> {
   });
 
   if (response.error) {
+    // Signed in as another account since the page loaded: show that card.
+    if (response.error.code === "YOU_ARE_NOT_THE_RECIPIENT_OF_THE_INVITATION") {
+      window.location.reload();
+      return { success: false, error: "Reloading...", closed: false };
+    }
     // Cancelled or no longer pending: a retry cannot succeed.
     if (response.error.code === "INVITATION_NOT_FOUND") {
       return { success: false, error: NO_LONGER_OPEN, closed: true };
@@ -291,12 +290,13 @@ function AcceptDirectState({
         window.location.reload();
         return;
       }
-      if (
-        err instanceof WalletInviteRefused &&
-        WALLET_CLOSED_CODES.has(err.code ?? "")
-      ) {
+      const ownText =
+        err instanceof WalletInviteRefused
+          ? WALLET_CLOSED_CODES.get(err.code ?? "")
+          : undefined;
+      if (err instanceof WalletInviteRefused && ownText !== undefined) {
         onClosed(
-          WALLET_OWN_MESSAGE.has(err.code ?? "") ? err.message : NO_LONGER_OPEN,
+          ownText ? err.message : NO_LONGER_OPEN,
           err.code === "expired"
         );
         return;
@@ -409,13 +409,13 @@ function EmailMismatchState({
           <h1 className="font-semibold text-xl">Wrong Account</h1>
           <p className="text-muted-foreground text-sm">
             This invitation is for{" "}
-            <span className="break-all font-medium text-foreground">
+            <span className="break-words font-medium text-foreground">
               {invitation.email}
             </span>
           </p>
           <p className="text-muted-foreground text-sm">
             You&apos;re currently signed in as{" "}
-            <span className="break-all font-medium text-foreground">
+            <span className="break-words font-medium text-foreground">
               {currentEmail}
             </span>
           </p>

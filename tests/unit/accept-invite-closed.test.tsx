@@ -160,6 +160,26 @@ describe("accepting an invitation the organization can no longer take", () => {
     expect(home?.textContent).toBe("Go to KeeperHub");
   });
 
+  it("reloads when signed in as another account since the page loaded", async () => {
+    const reload = vi.fn();
+    vi.spyOn(window, "location", "get").mockReturnValue({
+      ...window.location,
+      reload,
+    });
+    mocks.acceptInvitation.mockResolvedValue({
+      error: {
+        code: "YOU_ARE_NOT_THE_RECIPIENT_OF_THE_INVITATION",
+        message: "You are not the recipient of the invitation",
+        status: 403,
+      },
+    });
+
+    await acceptOnce();
+
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).not.toContain("Invitation Unavailable");
+  });
+
   it("an invitation whose role can no longer be given", async () => {
     mocks.acceptInvitation.mockResolvedValue({
       error: {

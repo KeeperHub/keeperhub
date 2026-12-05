@@ -71,7 +71,7 @@ export async function POST(
         return { conflict: "not_found" as const };
       }
       if (existing.deactivatedAt) {
-        return { conflict: "already_deactivated" as const };
+        throw new AlreadyDeactivated();
       }
 
       // As self-deactivation does: member rows first (so an accept landing now
@@ -85,7 +85,7 @@ export async function POST(
         .where(and(eq(users.id, userId), isNull(users.deactivatedAt)))
         .returning({ id: users.id });
       if (updated.length === 0) {
-        // Rolls the cancels back: another deactivation got here first.
+        // Another deactivation got here first: rolls the cancels back.
         throw new AlreadyDeactivated();
       }
       await recordAuditEvents(
@@ -122,13 +122,7 @@ export async function POST(
     });
 
     if ("conflict" in result) {
-      if (result.conflict === "not_found") {
-        return NextResponse.json({ error: "User not found" }, { status: 404 });
-      }
-      return NextResponse.json(
-        { error: "User is already deactivated" },
-        { status: 409 }
-      );
+      return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
     await recordAuditEvent({

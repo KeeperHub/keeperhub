@@ -12,11 +12,13 @@ import {
 } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/email", () => ({ sendAccountDeactivatedEmail: vi.fn() }));
 
 // tests/setup.ts mocks @/lib/db; this suite needs the real database.
 vi.unmock("@/lib/db");
 
 import { and, eq, isNull, type SQL, sql } from "drizzle-orm";
+import { POST as staffDeactivate } from "@/app/api/admin/users/[userId]/deactivate/route";
 import { db } from "@/lib/db";
 import {
   invitation,
@@ -631,6 +633,66 @@ describe.skipIf(SKIP)("an organization keeps its Owner (db-backed)", () => {
           .update(users)
           .set({ deactivatedAt: null })
           .where(eq(users.id, JOINER));
+      }
+    });
+  });
+
+  describe("a staff deactivation racing another", () => {
+    it("waits for the one holding the Owner's rows, then answers 409 and keeps the invitations", async () => {
+      const secret = "kha_keeps_owner_test";
+      vi.stubEnv("KH_ADMIN_SECRET", secret);
+      await mainDb.insert(invitation).values({
+        id: INVITE,
+        organizationId: ORG,
+        email: `${PREFIX}new@keeps-owner.test`,
+        role: "member",
+        status: "pending",
+        expiresAt: new Date(Date.now() + 86_400_000),
+        inviterId: OWNER,
+      });
+      const locked = deferred();
+      const commit = deferred();
+      let holder = 0;
+      // The first deactivation, as the routes take it: member rows, then users.
+      const first = otherDb.transaction(async (raw) => {
+        holder = await backendPid(raw);
+        await raw
+          .select({ id: member.id })
+          .from(member)
+          .where(eq(member.userId, OWNER))
+          .orderBy(member.id)
+          .for("update");
+        await raw
+          .update(users)
+          .set({ deactivatedAt: new Date() })
+          .where(and(eq(users.id, OWNER), isNull(users.deactivatedAt)));
+        locked.resolve();
+        await commit.promise;
+      });
+      try {
+        await Promise.race([locked.promise, first]);
+        const second = staffDeactivate(
+          new Request("http://localhost/api/admin/users/x/deactivate", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${secret}` },
+            body: JSON.stringify({ notifyUser: false }),
+          }),
+          { params: Promise.resolve({ userId: OWNER }) }
+        );
+        await untilBlocked(holder);
+
+        commit.resolve();
+        await first;
+        expect((await second).status).toBe(409);
+        // Its cancels rolled back with it.
+        const [invite] = await mainDb
+          .select({ status: invitation.status })
+          .from(invitation)
+          .where(eq(invitation.id, INVITE));
+        expect(invite.status).toBe("pending");
+      } finally {
+        commit.resolve();
+        vi.unstubAllEnvs();
       }
     });
   });

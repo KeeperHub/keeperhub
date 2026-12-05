@@ -570,7 +570,10 @@ const plugins = [
             ErrorCategory.DATABASE,
             "[Org] Undid a join: the organization has no active Owner",
             undefined,
-            { organizationId: data.organization.id }
+            {
+              organizationId: data.organization.id,
+              invitationId: data.invitation.id,
+            }
           );
           await recordAuditEvent({
             actor: {
