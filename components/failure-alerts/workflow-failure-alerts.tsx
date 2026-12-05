@@ -84,9 +84,10 @@ import { EmailMethodCard } from "./method-card";
 import {
   channelsPayload,
   type DraftChannel,
-  draftFromView,
   draftsFromViews,
   needsDestination,
+  orgMethodDrafts,
+  whoGetsAlerts,
 } from "./method-drafts";
 import { NotificationHistory } from "./notification-history";
 import { AlertsSwitch, ChangePauseLink } from "./pause-alerts";
@@ -143,16 +144,6 @@ function describeTimeLimit(minutes: number | null): string {
   return minutes ? ` or ${timeLimitLabel(minutes)} of failing` : "";
 }
 
-/** The org's methods as this workflow's own; a stopped one is copied stopped. */
-function orgMethodDrafts(org: Loaded["org"]): DraftChannel[] {
-  return org.channels.map((c) => ({
-    ...draftFromView(c),
-    stoppedReason: c.stoppedAt
-      ? (c.stoppedReason ?? "It stopped working.")
-      : undefined,
-  }));
-}
-
 /** Custom rules always name who gets alerts: the org's, until changed here. */
 function customPeople(view: Loaded): string[] {
   return view.override.recipientUserIds ?? [...view.org.recipientUserIds];
@@ -161,7 +152,7 @@ function customPeople(view: Loaded): string[] {
 function customMethods(view: Loaded): DraftChannel[] {
   return view.override.customChannels
     ? draftsFromViews(view.override.channels)
-    : orgMethodDrafts(view.org);
+    : orgMethodDrafts(view.org.channels);
 }
 
 /** The org rules alone, as the Org rules tab shows them even while this workflow has its own. */
@@ -715,6 +706,13 @@ export function WorkflowFailureAlerts({
         ...prev,
         connections: body.connections,
         unsharedConnections: body.unsharedConnections,
+        // The org's methods are shown here while this workflow follows them.
+        org: {
+          ...prev.org,
+          channels: prev.org.channels.map(
+            (c) => body.org.channels.find((n) => n.id === c.id) ?? c
+          ),
+        },
         override: sameVersion
           ? {
               ...prev.override,
@@ -930,20 +928,18 @@ export function WorkflowFailureAlerts({
   const draftRules = {
     threshold: threshold.trim() ? Number(threshold) : null,
     timeLimitMinutes: timeLimitValue(),
-    recipientUserIds: customRecipients,
-    customChannels: true,
-    channels: channelsPayload(customChannels),
+    ...whoGetsAlerts(view.org, customRecipients, customChannels),
     disableWorkflow,
   };
   const savedRules = {
     threshold: view.override.threshold,
     timeLimitMinutes: view.override.timeLimitMinutes,
-    recipientUserIds: customPeople(view),
-    customChannels: true,
-    channels: channelsPayload(customMethods(view)),
+    ...whoGetsAlerts(view.org, customPeople(view), customMethods(view)),
     disableWorkflow: view.override.disableWorkflow,
   };
   const draftKey = JSON.stringify(draftRules);
+  const followsOrg =
+    draftRules.recipientUserIds === null && !draftRules.customChannels;
   const rulesDirty =
     custom && canManage && draftKey !== JSON.stringify(savedRules);
   // A new method waits until it has a connection (and a chat, channel or service).
@@ -1033,20 +1029,16 @@ export function WorkflowFailureAlerts({
     }
   };
 
-  /** Picking Custom rules saves the org's rules, people and methods included, as this workflow's own. */
+  /** Picking Custom rules saves the org's values as this workflow's own; people and methods follow the org until changed. */
   const switchToCustom = async (): Promise<void> => {
     cancelAutosave();
     await put(
       (latest) => ({
         threshold: latest.org.threshold,
         timeLimitMinutes: latest.org.timeLimitMinutes ?? 0,
-        recipientUserIds:
-          latest.org.recipientUserIds.length > 0
-            ? [...latest.org.recipientUserIds]
-            : null,
-        customChannels: true,
-        // Org ids let the server copy them without checking them again.
-        channels: channelsPayload(orgMethodDrafts(latest.org)),
+        recipientUserIds: null,
+        customChannels: false,
+        channels: [],
         disableWorkflow: false,
         ...keptPause(latest),
       }),
@@ -1512,44 +1504,42 @@ export function WorkflowFailureAlerts({
                   data-testid="failure-alerts-custom"
                   ref={panelRef}
                 >
-                  <p className="text-muted-foreground text-xs">
-                    Starts as a copy of the org's rules, people and methods
-                    included. Saved here, they stay as they are even if the org
-                    rules change.
-                  </p>
                   <section className="space-y-3">
                     <h3 className="font-semibold text-sm">Who gets alerts</h3>
-                    <div className="space-y-2">
-                      <h4 className="font-medium text-xs">Email</h4>
-                      <ul aria-label="Email" data-testid="wf-email-card">
-                        <EmailMethodCard
-                          canManage
-                          emailUsage={view.org.emailUsage}
-                          members={view.members}
-                          onChange={setCustomRecipients}
-                          organizationId={view.organizationId}
-                          recipients={customRecipients}
-                          savedRecipients={customPeople(view)}
-                        />
-                      </ul>
-                    </div>
-                    <div className="space-y-2">
-                      <h4 className="font-medium text-xs">Methods</h4>
-                      <ChannelListEditor
-                        channels={customChannels}
-                        connections={view.connections}
-                        onChange={setCustomChannels}
-                        onConnectionsChanged={refreshConnections}
-                        onTested={refreshConnections}
+                    <p className="text-muted-foreground text-xs">
+                      {followsOrg
+                        ? "Same as the org's, and they follow its changes. Change them here to give this workflow its own."
+                        : "Changed here, so org changes to them do not reach this workflow. Make them match the org's again to follow it."}
+                    </p>
+                    <ul
+                      aria-label="Alert methods"
+                      className="space-y-3"
+                      data-testid="wf-email-card"
+                    >
+                      <EmailMethodCard
+                        canManage
+                        emailUsage={view.org.emailUsage}
+                        members={view.members}
+                        onChange={setCustomRecipients}
                         organizationId={view.organizationId}
-                        savedChannels={
-                          view.override.customChannels
-                            ? view.override.channels
-                            : view.org.channels
-                        }
-                        unsharedConnections={view.unsharedConnections}
+                        recipients={customRecipients}
+                        savedRecipients={customPeople(view)}
                       />
-                    </div>
+                    </ul>
+                    <ChannelListEditor
+                      channels={customChannels}
+                      connections={view.connections}
+                      onChange={setCustomChannels}
+                      onConnectionsChanged={refreshConnections}
+                      onTested={refreshConnections}
+                      organizationId={view.organizationId}
+                      savedChannels={
+                        view.override.customChannels
+                          ? view.override.channels
+                          : view.org.channels
+                      }
+                      unsharedConnections={view.unsharedConnections}
+                    />
                   </section>
                   <section className="space-y-3 border-t pt-3">
                     <h3 className="font-semibold text-sm">When to alert</h3>
@@ -1645,6 +1635,10 @@ export function WorkflowFailureAlerts({
                         workflow.
                       </p>
                     </div>
+                    <p className="text-muted-foreground text-xs">
+                      Starts from the org's rules. Saved here, they stay as they
+                      are even if the org rules change.
+                    </p>
                     <OrgToggles
                       note="Same as the org rules."
                       notifyRecovery={view.org.notifyRecovery}

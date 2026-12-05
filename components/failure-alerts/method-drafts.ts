@@ -228,3 +228,43 @@ export function channelStatus(
   }
   return "untested";
 }
+
+/** The org's methods as a workflow's own drafts; a stopped one is copied stopped. */
+export function orgMethodDrafts(channels: ChannelView[]): DraftChannel[] {
+  return channels.map((c) => ({
+    ...draftFromView(c),
+    stoppedReason: c.stoppedAt
+      ? (c.stoppedReason ?? "It stopped working.")
+      : undefined,
+  }));
+}
+
+function methodKeys(channels: DraftChannel[]): string {
+  return JSON.stringify(
+    channels
+      .map((c) => JSON.stringify([c.integrationId, c.destination, c.role]))
+      .sort()
+  );
+}
+
+/** Custom rules' people and methods to save: ones equal to the org's are stored as "follow the org", so org changes still reach them. */
+export function whoGetsAlerts(
+  org: { recipientUserIds: string[]; channels: ChannelView[] },
+  people: string[],
+  methods: DraftChannel[]
+): {
+  recipientUserIds: string[] | null;
+  customChannels: boolean;
+  channels: ChannelPayload[];
+} {
+  const samePeople =
+    people.length === org.recipientUserIds.length &&
+    org.recipientUserIds.every((id) => people.includes(id));
+  const sameMethods =
+    methodKeys(methods) === methodKeys(orgMethodDrafts(org.channels));
+  return {
+    recipientUserIds: samePeople ? null : people,
+    customChannels: !sameMethods,
+    channels: sameMethods ? [] : channelsPayload(methods),
+  };
+}

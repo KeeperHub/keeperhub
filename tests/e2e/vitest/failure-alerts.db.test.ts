@@ -2844,40 +2844,42 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(rows).toHaveLength(1);
     });
 
-    it("custom rules start as an unchecked copy of the org's people and methods", async () => {
+    it("a workflow copy of an org method keeps its health, stopped included", async () => {
       const org = await makeOrg("copyorg");
-      const live = await makeChannel(org, "discord", "always", "live");
+      const failing = await makeChannel(org, "discord", "always", "live");
+      const failedAt = at(-90);
+      await db
+        .update(failureAlertChannels)
+        .set({ lastFailedAt: failedAt, lastError: "HTTP 500" })
+        .where(eq(failureAlertChannels.id, failing.id));
       const dead = await makeChannel(org, "telegram", "backup", "dead", {
         destination: "-1001234567890",
       });
+      const stoppedAt = at(-3 * 24 * 60);
       await db
         .update(failureAlertChannels)
-        .set({ stoppedAt: new Date(), stoppedReason: "It stopped working." })
+        .set({ stoppedAt, stoppedReason: "Telegram said: chat not found" })
         .where(eq(failureAlertChannels.id, dead.id));
       const wf = await makeWorkflow(org, "Copy keeper");
-      const save = (body: Record<string, unknown>) =>
-        workflowSettings.saveWorkflowOverride({
-          workflowId: wf,
-          organizationId: org.orgId,
-          userId: org.userId,
-          body,
-        });
-      const payload = (c: Channel, stoppedReason?: string) => ({
+      // Org ids, and no stoppedReason even for the stopped one.
+      const payload = (c: Channel) => ({
         id: c.id,
         kind: c.kind,
         integrationId: c.integrationId,
         destination: c.destination,
         role: c.role,
-        stoppedReason,
       });
       const before = providers.calls.length;
-      await save({
-        threshold: 5,
-        timeLimitMinutes: 0,
-        recipientUserIds: [org.userId],
-        customChannels: true,
-        channels: [payload(live), payload(dead, "It stopped working.")],
-        version: 0,
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: {
+          threshold: 5,
+          customChannels: true,
+          channels: [payload(failing), payload(dead)],
+          version: 0,
+        },
       });
       // Checked when the org saved them, so not checked again.
       expect(providers.calls.length).toBe(before);
@@ -2886,36 +2888,15 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         .from(failureAlertChannels)
         .where(eq(failureAlertChannels.workflowId, wf));
       expect(own).toHaveLength(2);
-      expect(own.map((c) => c.id)).not.toContain(live.id);
-      expect(own.find((c) => c.kind === "telegram")?.stoppedAt).not.toBeNull();
-      expect((await channelById(live.id))?.workflowId).toBeNull();
-
-      const listed = async () =>
-        (
-          await settings.loadOrgSettingsView(org.orgId, org.userId)
-        ).customWorkflows.find((w) => w.id === wf);
-      expect(await listed()).toMatchObject({
-        customRecipients: false,
-        customChannels: false,
-      });
-
-      // Dropping one makes the methods its own.
-      const kept = own.find((c) => c.kind === "discord");
-      if (!kept) {
-        throw new Error("discord copy missing");
-      }
-      await save({
-        threshold: 5,
-        timeLimitMinutes: 0,
-        recipientUserIds: [org.userId],
-        customChannels: true,
-        channels: [payload({ ...kept, token: "" })],
-        version: 1,
-      });
-      expect(await listed()).toMatchObject({
-        customRecipients: false,
-        customChannels: true,
-      });
+      expect(own.map((c) => c.id)).not.toContain(failing.id);
+      const discord = own.find((c) => c.kind === "discord");
+      expect(discord?.lastError).toBe("HTTP 500");
+      expect(discord?.lastFailedAt?.getTime()).toBe(failedAt.getTime());
+      expect(discord?.stoppedAt).toBeNull();
+      const telegram = own.find((c) => c.kind === "telegram");
+      expect(telegram?.stoppedAt?.getTime()).toBe(stoppedAt.getTime());
+      expect(telegram?.stoppedReason).toBe("Telegram said: chat not found");
+      expect((await channelById(failing.id))?.workflowId).toBeNull();
     });
 
     it("refuses more than 20 channels before checking any of them", async () => {

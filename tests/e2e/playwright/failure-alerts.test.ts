@@ -546,7 +546,7 @@ test.describe("Failure alerts", () => {
     const custom = section.getByTestId("failure-alerts-custom");
     await expect(custom).toBeVisible(SAVE_TIMEOUT);
 
-    // Email: the Settings card, copied from the org, with the owner locked in as the last recipient.
+    // Email: the Settings card with the org's people, the owner locked in as the last recipient.
     const email = custom
       .getByTestId("wf-email-card")
       .getByTestId("failure-alert-method");
@@ -562,13 +562,14 @@ test.describe("Failure alerts", () => {
       email.getByTestId("failure-alerts-last-recipient")
     ).toBeVisible();
 
-    // Methods: copied from the org on the switch; the owner's unshared connection is greyed out.
+    // Methods: the org's are shown and still followed; the owner's unshared connection is greyed out.
+    await expect(custom).toContainText("Same as the org's");
     await expect
       .poll(
         async () => (await readOverride(fixture.alertedId))?.customChannels,
         SAVE_TIMEOUT
       )
-      .toBe(true);
+      .toBe(false);
     const telegram = custom
       .getByTestId("failure-alert-method")
       .and(page.locator('[data-kind="telegram"]'));

@@ -275,19 +275,6 @@ function capReached(usage: { used: number; limit: number } | null): boolean {
   return usage !== null && usage.used >= usage.limit;
 }
 
-function sameIds(a: string[], b: string[]): boolean {
-  return a.length === b.length && b.every((id) => a.includes(id));
-}
-
-/** Where a method sends, and as what. */
-function methodKey(m: {
-  integrationId: string;
-  destination: string;
-  role: string;
-}): string {
-  return JSON.stringify([m.integrationId, m.destination, m.role]);
-}
-
 export async function loadOrgSettingsView(
   organizationId: string,
   viewerUserId: string
@@ -349,8 +336,6 @@ export async function loadOrgSettingsView(
         workflowId: failureAlertChannels.workflowId,
         stoppedAt: failureAlertChannels.stoppedAt,
         integrationId: failureAlertChannels.integrationId,
-        destination: failureAlertChannels.destination,
-        role: failureAlertChannels.role,
       })
       .from(failureAlertChannels)
       .where(
@@ -378,18 +363,9 @@ export async function loadOrgSettingsView(
   // Who delivery emails: people who left dropped, the owners back when needed.
   const recipientUserIds = recipientIdsFor(policy.recipientUserIds, members);
   const defaults = recipientIdsFor(null, members);
-  const recipientsAreDefault = sameIds(recipientUserIds, defaults);
-  // A workflow holding a copy of the org's people or methods is not listed as having its own.
-  const orgMethods = channels.map(methodKey);
-  const ownMethods = new Map<string, string[]>();
-  for (const m of workflowMethods) {
-    if (m.workflowId) {
-      ownMethods.set(m.workflowId, [
-        ...(ownMethods.get(m.workflowId) ?? []),
-        methodKey(m),
-      ]);
-    }
-  }
+  const recipientsAreDefault =
+    recipientUserIds.length === defaults.length &&
+    defaults.every((id) => recipientUserIds.includes(id));
 
   return {
     enabled: isFailureAlertsEnabledForOrg(organizationId),
@@ -415,15 +391,8 @@ export async function loadOrgSettingsView(
       pauseUntilSuccess: row.pauseUntilSuccess,
       threshold: row.threshold,
       timeLimitMinutes: row.timeLimitMinutes,
-      customRecipients:
-        row.recipientUserIds !== null &&
-        !sameIds(
-          recipientIdsFor(row.recipientUserIds, members),
-          recipientUserIds
-        ),
-      customChannels:
-        row.customChannels &&
-        !sameIds(ownMethods.get(row.id) ?? [], orgMethods),
+      customRecipients: row.recipientUserIds !== null,
+      customChannels: row.customChannels,
       disableWorkflow: row.disableWorkflow,
       // Only methods it uses: ones left from before "own methods" was turned off do not count.
       brokenMethods: row.customChannels
@@ -474,6 +443,18 @@ type ChannelInput = {
   role: FailureAlertChannelRole;
   /** Undo of a deleted channel restores it stopped; can stop, never restart. */
   stoppedReason?: string;
+  /** The saved row it names, so a copy keeps that row's health. */
+  source?: ChannelHealth;
+};
+
+type ChannelHealth = {
+  stoppedAt: Date | null;
+  stoppedReason: string | null;
+  lastFailedAt: Date | null;
+  lastError: string | null;
+  lastTestOk: boolean | null;
+  lastTestedAt: Date | null;
+  lastHealthCheckAt: Date | null;
 };
 
 const TELEGRAM_CHAT_ID = /^(-?\d{5,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$/;
@@ -537,6 +518,13 @@ export async function parseChannels(
             kind: failureAlertChannels.kind,
             integrationId: failureAlertChannels.integrationId,
             destination: failureAlertChannels.destination,
+            stoppedAt: failureAlertChannels.stoppedAt,
+            stoppedReason: failureAlertChannels.stoppedReason,
+            lastFailedAt: failureAlertChannels.lastFailedAt,
+            lastError: failureAlertChannels.lastError,
+            lastTestOk: failureAlertChannels.lastTestOk,
+            lastTestedAt: failureAlertChannels.lastTestedAt,
+            lastHealthCheckAt: failureAlertChannels.lastHealthCheckAt,
           })
           .from(failureAlertChannels)
           .where(
@@ -567,6 +555,7 @@ export async function parseChannels(
         integrationId,
         destination: unchanged.destination,
         role: item?.role === "backup" ? "backup" : "always",
+        source: unchanged,
       });
       continue;
     }
@@ -615,6 +604,12 @@ export async function parseChannels(
         typeof item?.stoppedReason === "string" && item.stoppedReason.trim()
           ? RESTORED_STOPPED_REASON
           : undefined,
+      source: saved.find(
+        (row) =>
+          row.id === item?.id &&
+          row.integrationId === integrationId &&
+          row.destination === target
+      ),
     });
   }
   if (options.verify) {
@@ -687,6 +682,31 @@ async function verifyNewTargets(
       ? `${label} could not be checked right now (${reason}). Try saving again in a minute.`
       : `${label} cannot receive notifications: ${reason}. Fix it, then save.`
   );
+}
+
+/** A copy of a saved row (the org's, into a workflow) keeps its health; a new one was just checked. */
+function newChannelHealth(channel: ChannelInput): Partial<ChannelHealth> {
+  const source = channel.source;
+  if (!source) {
+    return channel.stoppedReason
+      ? { stoppedAt: new Date(), stoppedReason: channel.stoppedReason }
+      : { lastHealthCheckAt: new Date() };
+  }
+  const stopped = source.stoppedAt !== null || Boolean(channel.stoppedReason);
+  // Fields named one by one: the saved row also carries its id.
+  return {
+    lastFailedAt: source.lastFailedAt,
+    lastError: source.lastError,
+    lastTestOk: source.lastTestOk,
+    lastTestedAt: source.lastTestedAt,
+    lastHealthCheckAt: source.lastHealthCheckAt,
+    stoppedAt: stopped ? (source.stoppedAt ?? new Date()) : null,
+    stoppedReason: stopped
+      ? (source.stoppedReason ??
+        channel.stoppedReason ??
+        RESTORED_STOPPED_REASON)
+      : null,
+  };
 }
 
 /** Replace a channel list; kept rows keep their id, health and history. */
@@ -782,10 +802,7 @@ export async function replaceChannels(
       destination: channel.destination,
       role: channel.role,
       createdBy: userId,
-      // Saving ran the silent check, so a new method starts checked.
-      ...(channel.stoppedReason
-        ? { stoppedAt: new Date(), stoppedReason: channel.stoppedReason }
-        : { lastHealthCheckAt: new Date() }),
+      ...newChannelHealth(channel),
     });
   }
 }
