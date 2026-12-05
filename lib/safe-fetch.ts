@@ -523,7 +523,7 @@ export function checkConnectTarget(
  * directly instead of through `safeFetch`.
  */
 export function runWithSafeFetchPlugin<T>(plugin: string, fn: () => T): T {
-  return pluginContext.run({ ...pluginContext.getStore(), plugin }, fn);
+  return pluginContext.run({ plugin, caller: currentSafeFetchCaller() }, fn);
 }
 
 /** Run `fn` with `caller` ids attached to every block recorded inside it. */
