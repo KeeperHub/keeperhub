@@ -102,6 +102,7 @@ vi.mock("@/lib/security/audit-log", async (importActual) => {
 });
 
 import { POST } from "@/app/api/user/delete/route";
+import { recordAuditEvents } from "@/lib/security/audit-log";
 
 function buildRequest(body: unknown): Request {
   return new Request("http://localhost/api/user/delete", {
@@ -117,10 +118,10 @@ beforeEach(() => {
   txDeleteCalls.length = 0;
   mockAuthorizeAction.mockResolvedValue({ ok: true });
   mockOwnedOrgs.mockResolvedValue([]);
-  mockBlocking.mockResolvedValue([]);
+  mockBlocking.mockResolvedValue({ blocking: [], cancelled: [] });
 });
 
-const ACME = [{ id: "org-1", name: "Acme Ops" }];
+const ACME = [{ id: "org-1", name: "Acme Ops", hasAdmin: true }];
 const REFUSED = {
   error:
     "You are the Owner of Acme Ops. Transfer ownership to an Admin (they accept by email), or delete the organization (withdraw its funds first), then deactivate your account.",
@@ -151,7 +152,7 @@ describe("POST /api/user/delete -- an Owner with others in the organization", ()
   });
 
   it("refuses when an accept made them Owner after the first check", async () => {
-    mockBlocking.mockResolvedValue(ACME);
+    mockBlocking.mockResolvedValue({ blocking: ACME, cancelled: [] });
 
     const response = await POST(buildRequest({ confirmation: "DEACTIVATE" }));
 
@@ -161,6 +162,8 @@ describe("POST /api/user/delete -- an Owner with others in the organization", ()
     expect(mockBlocking).toHaveBeenCalledWith(txStub, USER_ID);
     expect(txUpdateCalls).toHaveLength(0);
     expect(txDeleteCalls).toHaveLength(0);
+    // Its invitation cancels roll back with it: no events for them.
+    expect(recordAuditEvents).not.toHaveBeenCalled();
   });
 
   it("deactivates a sole Owner or a non-owner as before", async () => {

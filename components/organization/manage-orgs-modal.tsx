@@ -28,10 +28,7 @@ import { MfaEnforcementSection } from "@/components/organization/mfa-enforcement
 import { SpendCapSection } from "@/components/organization/spend-cap-section";
 import { switchAwayFrom } from "@/components/organization/switch-away";
 import { useDigestSettingsOpener } from "@/components/organization/use-digest-deep-link";
-import {
-  OWNER_CANNOT_LEAVE,
-  transferOwnershipHref,
-} from "@/components/settings/hub/nav";
+import { transferOwnershipHref } from "@/components/settings/hub/nav";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -71,6 +68,7 @@ import {
   useOrganization,
   useOrganizations,
 } from "@/lib/hooks/use-organization";
+import { OWNER_CANNOT_LEAVE } from "@/lib/org/leave-copy";
 import { refetchOrganizations } from "@/lib/refetch-organizations";
 import type { MemberRole } from "@/lib/types/organization";
 import { acceptWalletInvite } from "@/lib/wallet/invite-accept-client";

@@ -8,7 +8,7 @@ const MAX_CAUSE_DEPTH = 5;
 export const KEEPS_OWNER_MESSAGE =
   "The organization's Owners just changed, so this change was not made. Check the current roles and try again.";
 
-/** The 0183 trigger's refusal, under any wrappers. */
+/** The member_org_keeps_owner trigger's refusal, under any wrappers. */
 export function isKeepsOwnerRefusal(error: unknown): boolean {
   let current: unknown = error;
   for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth++) {

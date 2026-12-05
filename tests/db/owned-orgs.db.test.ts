@@ -33,8 +33,10 @@ const PREFIX = "test_owned_orgs_";
 
 const SHARED = `${PREFIX}shared`;
 const SOLO = `${PREFIX}solo`;
+const SHARED_2 = `${PREFIX}shared2`;
 const ME = `${PREFIX}me`;
 const OTHER = `${PREFIX}other`;
+const THIRD = `${PREFIX}third`;
 
 describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
   let queryClient: ReturnType<typeof postgres>;
@@ -63,7 +65,7 @@ describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
     await cleanup();
     const now = new Date();
     await seedDb.insert(users).values(
-      [ME, OTHER].map((id) => ({
+      [ME, OTHER, THIRD].map((id) => ({
         id,
         name: `Name ${id}`,
         email: `${id}@owned-orgs.test`,
@@ -75,6 +77,7 @@ describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
     await seedDb.insert(organization).values([
       { id: SHARED, name: "Shared Org", slug: SHARED, createdAt: now },
       { id: SOLO, name: "Solo Org", slug: SOLO, createdAt: now },
+      { id: SHARED_2, name: "Second Org", slug: SHARED_2, createdAt: now },
     ]);
   });
 
@@ -121,7 +124,7 @@ describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
     await join(SHARED, OTHER, "viewer");
 
     expect(await ownedOrgsWithOthers(db, ME)).toEqual([
-      { id: SHARED, name: "Shared Org" },
+      { id: SHARED, name: "Shared Org", hasAdmin: false },
     ]);
   });
 
@@ -143,7 +146,7 @@ describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
     await join(SHARED, OTHER, "member");
 
     expect(await ownedOrgsWithOthers(db, ME)).toEqual([
-      { id: SHARED, name: "Shared Org" },
+      { id: SHARED, name: "Shared Org", hasAdmin: false },
     ]);
   });
 
@@ -156,7 +159,7 @@ describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
       ownedOrgsWithOthers(tx, ME, true)
     );
 
-    expect(found).toEqual([{ id: SHARED, name: "Shared Org" }]);
+    expect(found).toEqual([{ id: SHARED, name: "Shared Org", hasAdmin: true }]);
   });
 
   it("leaves out an organization whose only other member is deactivated", async () => {
@@ -168,6 +171,35 @@ describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
       .where(eq(users.id, OTHER));
 
     expect(await ownedOrgsWithOthers(db, ME)).toEqual([]);
+  });
+
+  it("counts only an active Admin as one who can take ownership", async () => {
+    await join(SHARED, ME, "owner");
+    await join(SHARED, OTHER, "admin");
+    await join(SHARED, THIRD, "member");
+    await seedDb
+      .update(users)
+      .set({ deactivatedAt: new Date() })
+      .where(eq(users.id, OTHER));
+
+    expect(await ownedOrgsWithOthers(db, ME)).toEqual([
+      { id: SHARED, name: "Shared Org", hasAdmin: false },
+    ]);
+  });
+
+  it("tells, per organization, whether an Admin can take ownership", async () => {
+    await join(SHARED, ME, "owner");
+    await join(SHARED, OTHER, "admin");
+    await join(SHARED_2, ME, "owner");
+    // A role list is not an Admin the transfer would accept.
+    await join(SHARED_2, THIRD, "admin,owner");
+
+    const found = await ownedOrgsWithOthers(db, ME);
+
+    expect(found.sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+      { id: SHARED, name: "Shared Org", hasAdmin: true },
+      { id: SHARED_2, name: "Second Org", hasAdmin: false },
+    ]);
   });
 
   it("cancels the open invitations of owned organizations only", async () => {
@@ -182,7 +214,14 @@ describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
       cancelOwnedOrgInvitations(tx, ME)
     );
 
-    expect(cancelled).toBe(1);
+    expect(cancelled).toEqual([
+      {
+        id: `${PREFIX}solo_inv`,
+        organizationId: SOLO,
+        email: "solo_inv@owned-orgs.test",
+        role: "admin",
+      },
+    ]);
     expect(await statusOf("solo_inv")).toBe("canceled");
     expect(await statusOf("shared_inv")).toBe("pending");
     // Only open invitations: an accepted one keeps its status.

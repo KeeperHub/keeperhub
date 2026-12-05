@@ -1,6 +1,6 @@
 {
-  "id": "067b899d-40c3-436f-a328-2292d92548cd",
-  "prevId": "9becf3f0-c2b2-4bdf-8629-216c36114f3b",
+  "id": "2c2f2eb4-21ab-453d-a718-2ee5a32651e1",
+  "prevId": "7ee12db8-3c1c-414e-9ce2-6d5ce8b354cb",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -5228,124 +5228,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.ownership_transfer_request": {
-      "name": "ownership_transfer_request",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "organization_id": {
-          "name": "organization_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "from_user_id": {
-          "name": "from_user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "to_member_id": {
-          "name": "to_member_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "token_hash": {
-          "name": "token_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "sent_at": {
-          "name": "sent_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "ownership_transfer_request_organization_id_organization_id_fk": {
-          "name": "ownership_transfer_request_organization_id_organization_id_fk",
-          "tableFrom": "ownership_transfer_request",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "ownership_transfer_request_from_user_id_users_id_fk": {
-          "name": "ownership_transfer_request_from_user_id_users_id_fk",
-          "tableFrom": "ownership_transfer_request",
-          "tableTo": "users",
-          "columnsFrom": [
-            "from_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "ownership_transfer_request_to_member_id_member_id_fk": {
-          "name": "ownership_transfer_request_to_member_id_member_id_fk",
-          "tableFrom": "ownership_transfer_request",
-          "tableTo": "member",
-          "columnsFrom": [
-            "to_member_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "ownership_transfer_request_organization_id_unique": {
-          "name": "ownership_transfer_request_organization_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "organization_id"
-          ]
-        },
-        "ownership_transfer_request_token_hash_unique": {
-          "name": "ownership_transfer_request_token_hash_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "token_hash"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.payg_config": {
       "name": "payg_config",
       "schema": "",
@@ -9427,6 +9309,38 @@
           "method": "btree",
           "with": {}
         },
+        "idx_workflow_executions_triggered_by_user_api_key_id": {
+          "name": "idx_workflow_executions_triggered_by_user_api_key_id",
+          "columns": [
+            {
+              "expression": "triggered_by_user_api_key_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"workflow_executions\".\"triggered_by_user_api_key_id\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_workflow_executions_triggered_by_org_api_key_id": {
+          "name": "idx_workflow_executions_triggered_by_org_api_key_id",
+          "columns": [
+            {
+              "expression": "triggered_by_org_api_key_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"workflow_executions\".\"triggered_by_org_api_key_id\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "idx_workflow_executions_executed_hash": {
           "name": "idx_workflow_executions_executed_hash",
           "columns": [
@@ -11003,6 +10917,12 @@
           "type": "timestamp",
           "primaryKey": false,
           "notNull": false
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -11063,6 +10983,28 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_workflows_org_key": {
+          "name": "idx_workflows_org_key",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"workflows\".\"key\" IS NOT NULL AND \"workflows\".\"deleted_at\" IS NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}

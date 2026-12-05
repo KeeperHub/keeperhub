@@ -41,6 +41,7 @@ vi.mock("@/lib/safe-fetch", async (importOriginal) => {
   return { ...actual, safeFetch };
 });
 
+import { MAX_STORED_OUTPUT_BYTES } from "@/lib/workflow/output-limits";
 import { sendWebhookStep } from "@/plugins/webhook/steps/send-webhook";
 
 const baseInput = {
@@ -93,12 +94,12 @@ describe("sendWebhookStep SSRF guard", () => {
     // 93.184.216.34 (example.com) is a public address; the IP-literal path in
     // assertUrlIsPublic resolves synchronously without DNS, so this stays
     // deterministic and offline.
-    safeFetch.mockResolvedValue({
-      ok: true,
-      status: 200,
-      headers: { get: () => "application/json" },
-      json: () => Promise.resolve({ received: true }),
-    });
+    safeFetch.mockResolvedValue(
+      new Response(JSON.stringify({ received: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    );
 
     const result = await sendWebhookStep({
       ...baseInput,
@@ -109,6 +110,33 @@ describe("sendWebhookStep SSRF guard", () => {
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.statusCode).toBe(200);
+    }
+  });
+
+  it("passes an abort signal to safeFetch", async () => {
+    safeFetch.mockResolvedValue(new Response("ok", { status: 200 }));
+
+    await sendWebhookStep({
+      ...baseInput,
+      webhookUrl: "http://93.184.216.34/hook",
+    });
+
+    expect(safeFetch.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("fails when the response body exceeds the output limit", async () => {
+    safeFetch.mockResolvedValue(
+      new Response("x".repeat(MAX_STORED_OUTPUT_BYTES + 1), { status: 200 })
+    );
+
+    const result = await sendWebhookStep({
+      ...baseInput,
+      webhookUrl: "http://93.184.216.34/hook",
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("exceeds");
     }
   });
 });

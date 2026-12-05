@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { isDeadlock } from "@/lib/db/errors";
+import { ErrorCategory, logSystemError, logSystemWarn } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import { readFields } from "@/lib/org/transfer-body";
@@ -129,6 +130,17 @@ export async function POST(
 
     return NextResponse.json({ success: true, organizationId });
   } catch (error) {
+    // Lost a lock race (the organization or member removed at that moment):
+    // nothing changed. Logged so a new lock cycle shows up.
+    if (isDeadlock(error)) {
+      logSystemWarn(
+        ErrorCategory.DATABASE,
+        "[Transfer ownership] Accept lost a deadlock",
+        error,
+        { endpoint: "/api/ownership-transfers/[token]/accept" }
+      );
+      return closed();
+    }
     logSystemError(
       ErrorCategory.DATABASE,
       "[Transfer ownership] Accept failed",

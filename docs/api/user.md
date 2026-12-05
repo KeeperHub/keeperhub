@@ -25,9 +25,15 @@ GET /api/user
   "image": "https://...",
   "isAnonymous": false,
   "providerId": "google",
-  "walletAddress": "0x..."
+  "walletAddress": "0x...",
+  "organizationId": "org_123"
 }
 ```
+
+`organizationId` is the organization the caller is acting in: the organization an
+API key belongs to, or the active organization of a session. It is `null` when
+there is none. Use it to call organization-scoped routes such as
+`/api/organizations/{organizationId}/failure-alerts`.
 
 `walletAddress` is the **active organization's** wallet, the address that signs
 and funds executions. It is not the address a wallet (`providerId: "siwe"`) user
@@ -49,6 +55,24 @@ Note: OAuth users cannot update email or name.
   "name": "New Name"
 }
 ```
+
+### Changing the Email Address
+
+A new email address takes effect only after its owner confirms it. The change takes two requests:
+
+1. Send `{ "email": "new@example.com" }`. KeeperHub emails a 6-digit code to the new address and a second code to the current address, then responds with `401` and `code: "factors_required"`. Responses use `400` for an invalid or reserved address, `429` when too many codes were requested (up to 5 per hour per user and 3 per hour per address), and `503` when an email cannot be sent.
+2. Send the same request again with `code` (authenticator code), `emailOtp` (code sent to the current address) and `newEmailOtp` (code sent to the new address).
+
+```json
+{
+  "email": "new@example.com",
+  "code": "123456",
+  "emailOtp": "654321",
+  "newEmailOtp": "112233"
+}
+```
+
+A wrong or expired `newEmailOtp` returns `401` with `code: "new_email_code_invalid"`. If the address already belongs to another account, the second request returns `409` after all codes are verified. Codes expire after 10 minutes for the new address and 5 minutes for the current address. After the change succeeds, the new address is marked verified.
 
 ## Get Wallet
 
@@ -214,17 +238,40 @@ Soft-deletes the authenticated user account. Requires a confirmation string in t
 
 ```json
 {
-  "confirmation": "DEACTIVATE"
+  "confirmation": "DEACTIVATE",
+  "code": "123456",
+  "emailOtp": "654321"
 }
 ```
+
+A wallet account sends `signature` instead, plus any codes its `required` list names:
+
+```json
+{
+  "confirmation": "DEACTIVATE",
+  "signature": "0x..."
+}
+```
+
+After the owner check below, you confirm it is you with the same step-up as other sensitive actions (`account_deactivate`). An email account needs two-factor authentication set up, and sends `code` (authenticator) and `emailOtp` (the emailed code). A wallet account signs a `challenge` as `signature`, plus any codes its `required` list names. The first request without them returns `401` with the challenge; see [Transfer Ownership](/api/organizations#ask-an-admin-to-become-the-owner) for the order of steps, which a wallet account follows too.
 
 ### Errors
 
 | Status | `code` | When |
 |--------|--------|------|
-| 409 | `owner_must_transfer` | You are the owner of an organization that has other active members; transfer ownership to an admin or delete the organization first. The body lists those organizations in `organizations` (`id`, `name`) |
+| 401 | `factors_required`, `signature_required` | The step-up codes or signature are missing; a code has been emailed if your account uses one, and a wallet account gets a `challenge` to sign |
+| 401 | `mfa_code_invalid`, `email_code_invalid`, `wallet_signature_invalid` | A code or the signature is wrong |
+| 401 | `wallet_not_linked` | A wallet account has no wallet linked to sign with |
+| 403 | `mfa_not_enrolled`, `mfa_pending` | Your account has no two-factor authentication set up, or this session has not finished it |
+| 403 | `org_mfa_enrollment_required` | You sign in with a wallet, your active organization requires two-factor authentication, and your account has none |
+| 409 | `owner_must_transfer` | You are the owner of an organization that has other active members; transfer ownership to an admin, or delete the organization (withdraw its funds first). The body lists those organizations in `organizations` (`id`, `name`, `hasAdmin`). When `hasAdmin` is false there is no active admin to transfer to yet: make someone an admin first |
+| 429 | `rate_limited` | Too many attempts; wait the number of seconds in the `Retry-After` header, then try again |
+| 503 | `email_send_failed` | The confirmation code could not be sent; try again |
+| 500 | `server_misconfigured` | The step-up could not run; nothing changed, try again later |
 
-Deactivating cancels the open invitations of organizations you own alone, so nobody joins them afterwards.
+Deactivating cancels the open invitations of organizations you own alone, so nobody joins them afterwards. Each cancelled invitation is recorded in that organization's audit log.
+
+The owner check runs again after the step-up, so `409` `owner_must_transfer` can still come back if you became an owner in between (an accepted transfer); the codes are spent and nothing changed.
 
 ## Address Book
 

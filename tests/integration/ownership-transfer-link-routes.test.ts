@@ -14,6 +14,7 @@ const {
   recordAuditEvents,
   alertHighRiskAudit,
   logSystemError,
+  logSystemWarn,
   order,
 } = vi.hoisted(() => ({
   getSession: vi.fn(),
@@ -28,6 +29,7 @@ const {
   recordAuditEvents: vi.fn(),
   alertHighRiskAudit: vi.fn(),
   logSystemError: vi.fn(),
+  logSystemWarn: vi.fn(),
   order: [] as string[],
 }));
 const TX = { tx: true };
@@ -55,6 +57,7 @@ vi.mock("@/lib/security/audit-alerts", () => ({ alertHighRiskAudit }));
 vi.mock("@/lib/logging", () => ({
   ErrorCategory: { DATABASE: "db" },
   logSystemError,
+  logSystemWarn,
 }));
 vi.mock("@/lib/db", () => ({
   db: {
@@ -453,8 +456,26 @@ describe("POST /api/ownership-transfers/:token/accept", () => {
     }
   );
 
+  it("answers 404 request_closed when Postgres broke a deadlock on this side", async () => {
+    acceptRequest.mockRejectedValue(
+      Object.assign(new Error("Failed query"), {
+        cause: Object.assign(new Error("deadlock detected"), { code: "40P01" }),
+      })
+    );
+
+    const response = await accept();
+
+    expect(response.status).toBe(404);
+    expect((await response.json()).code).toBe("request_closed");
+    expect(logSystemError).not.toHaveBeenCalled();
+    expect(logSystemWarn).toHaveBeenCalledTimes(1);
+    expect(alertHighRiskAudit).not.toHaveBeenCalled();
+    await emailsSent();
+    expect(sendTransferredNotices).not.toHaveBeenCalled();
+  });
+
   it("answers 500 when the transaction throws, with no alert or email", async () => {
-    acceptRequest.mockRejectedValue(new Error("deadlock"));
+    acceptRequest.mockRejectedValue(new Error("boom"));
 
     const response = await accept();
 

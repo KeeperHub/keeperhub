@@ -16,6 +16,7 @@ import type { ActorCredential } from "@/lib/security/credential-label";
 import type { HeldPaymentView } from "@/lib/tempo/held-payment-view";
 import type { StepUpExtra } from "@/lib/wallet/step-up-client";
 import type { StepNeedingSender } from "@/lib/workflow/copy-safe-connections";
+import { stripRunStatus } from "@/lib/workflow/editor/strip-run-status";
 import type { VoteDirection } from "@/lib/workflow/editor/votes";
 import type {
   NodeOutcome,
@@ -39,6 +40,8 @@ export type WorkflowData = {
   enabled?: boolean;
   projectId?: string | null;
   tagId?: string | null;
+  // Org-unique handle other tools address the workflow by; null clears it.
+  key?: string | null;
   isListed?: boolean;
   listedSlug?: string | null;
   inputSchema?: Record<string, unknown> | null;
@@ -805,6 +808,7 @@ export const userApi = {
     email?: string;
     code?: string;
     emailOtp?: string;
+    newEmailOtp?: string;
   }) =>
     apiCall<{ success: boolean }>("/api/user", {
       method: "PATCH",
@@ -887,7 +891,7 @@ export const workflowApi = {
   create: (workflow: Omit<WorkflowData, "id">) =>
     apiCall<SavedWorkflow>("/api/workflows/create", {
       method: "POST",
-      body: JSON.stringify(workflow),
+      body: JSON.stringify(stripRunStatus(workflow)),
     }),
 
   // Update a workflow. The editor's saves of the nodes (autosave, Save, AI
@@ -899,7 +903,7 @@ export const workflowApi = {
   ): Promise<SavedWorkflow> => {
     const saved = await apiCall<SavedWorkflow>(`/api/workflows/${id}`, {
       method: "PATCH",
-      body: JSON.stringify(workflow),
+      body: JSON.stringify(stripRunStatus(workflow)),
     });
     if (workflow.nodes) {
       refetchSidebarIfTriggerChanged(id, workflow.nodes);
@@ -946,7 +950,7 @@ export const workflowApi = {
   saveCurrent: (nodes: WorkflowNode[], edges: WorkflowEdge[]) =>
     apiCall<WorkflowData>("/api/workflows/current", {
       method: "POST",
-      body: JSON.stringify({ nodes, edges }),
+      body: JSON.stringify(stripRunStatus({ nodes, edges })),
     }),
 
   // Execute workflow
@@ -1093,18 +1097,24 @@ export const workflowApi = {
     }>(`/api/workflows/executions/${executionId}/status`),
 
   // Export workflow as a versioned JSON document
-  download: (id: string) =>
-    apiCall<WorkflowExportV1>(`/api/workflows/${id}/download`),
+  download: (id: string, options: { keepConnectionIds?: boolean } = {}) =>
+    apiCall<WorkflowExportV1>(
+      `/api/workflows/${id}/download${
+        options.keepConnectionIds ? "?keepConnectionIds=true" : ""
+      }`
+    ),
 
   // Import a workflow from a v1 JSON export
   import: (payload: WorkflowExportV1) =>
-    apiCall<DuplicatedWorkflow & { integrationBindings?: unknown[] }>(
-      "/api/workflows/import",
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
+    apiCall<
+      DuplicatedWorkflow & {
+        integrationBindings?: unknown[];
+        stepsNeedingConnection?: number;
       }
-    ),
+    >("/api/workflows/import", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   // Auto-save with debouncing (kept for backwards compatibility)
   autoSaveCurrent: (() => {

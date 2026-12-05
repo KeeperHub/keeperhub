@@ -2,13 +2,22 @@ import { NextResponse } from "next/server";
 import { getIntegration as getIntegrationFromDb } from "@/lib/db/integrations";
 import { handleDatabaseTest, handlePluginTest } from "@/lib/db/test-connection";
 import {
+  canCallerSeeIntegration,
+  isIntegrationCreatorDeactivated,
+} from "@/lib/integrations/authorization";
+import {
   mergeSecretConfig,
   removeClearedKeys,
 } from "@/lib/integrations/secret-fields";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
+import { runWithSafeFetchCaller } from "@/lib/safe-fetch";
 import type { IntegrationConfig } from "@/lib/types/integration";
+import {
+  integrationTestCaller,
+  integrationTestRateLimitResponse,
+} from "../../_lib/rate-limit";
 
 export type { TestConnectionResult } from "@/lib/db/test-connection";
 
@@ -66,6 +75,11 @@ export async function POST(
       );
     }
 
+    const rateLimited = integrationTestRateLimitResponse(authContext);
+    if (rateLimited) {
+      return rateLimited;
+    }
+
     const scopeError = requireScope(authContext.scope, SCOPE_MCP_WRITE, {
       credentialType: authContext.authMethod,
     });
@@ -94,10 +108,28 @@ export async function POST(
       organizationId
     );
 
-    if (!integration) {
+    if (
+      !(
+        integration &&
+        (await canCallerSeeIntegration(integrationId, {
+          userId,
+          organizationId,
+        }))
+      )
+    ) {
       return NextResponse.json(
         { error: "Integration not found" },
         { status: 404 }
+      );
+    }
+
+    if (await isIntegrationCreatorDeactivated(integration.createdBy)) {
+      return NextResponse.json(
+        {
+          error:
+            "The person who created this connection has been deactivated, which freezes the connections they added. Recreate it under an active member.",
+        },
+        { status: 403 }
       );
     }
 
@@ -128,12 +160,22 @@ export async function POST(
       body.configOverrides ?? {}
     );
 
+    const caller = integrationTestCaller(
+      authContext,
+      integration.type,
+      integrationId
+    );
+
     if (integration.type === "database") {
-      const result = await handleDatabaseTest(testConfig);
+      const result = await runWithSafeFetchCaller(caller, () =>
+        handleDatabaseTest(testConfig)
+      );
       return NextResponse.json(result);
     }
 
-    const result = await handlePluginTest(integration.type, testConfig);
+    const result = await runWithSafeFetchCaller(caller, () =>
+      handlePluginTest(integration.type, testConfig)
+    );
     if (
       result.message === "Invalid integration type" ||
       result.message === "Integration does not support testing"

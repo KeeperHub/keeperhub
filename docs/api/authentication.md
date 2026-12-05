@@ -121,6 +121,16 @@ Deactivating a user account from the dashboard immediately revokes the credentia
 
 There is currently no reactivation flow. If a deactivated user wants to come back, they sign up again and provision new credentials.
 
+## Deactivated organizations
+
+While an organization is deactivated, every credential scoped to it stops working:
+
+- **Sessions** can no longer reach the organization and receive `404`.
+- **Organization API keys** (`kh_`) return `401`.
+- **MCP OAuth tokens** (agent connections) return `401`.
+
+The credentials themselves are kept, and they work again if an administrator reactivates the organization.
+
 ## Webhook Authentication
 
 For webhook triggers, use a user-scoped key (`wfb_`) with the workflow-specific webhook URL:

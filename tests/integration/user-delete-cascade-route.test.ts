@@ -15,11 +15,17 @@ vi.mock("@/lib/middleware/authorize-action", () => ({
   authorizeAction: (...args: unknown[]) => mockAuthorizeAction(...args),
 }));
 
-// No organization blocks these deactivations.
+// No organization blocks these deactivations; one invitation is cancelled.
 vi.mock("@/lib/org/owned-orgs", async (importActual) => ({
   ...(await importActual<typeof import("@/lib/org/owned-orgs")>()),
   ownedOrgsWithOthers: () => Promise.resolve([]),
-  ownedOrgsBlockingDeactivation: () => Promise.resolve([]),
+  ownedOrgsBlockingDeactivation: () =>
+    Promise.resolve({
+      blocking: [],
+      cancelled: [
+        { id: "inv1", organizationId: "o2", email: "a@x.test", role: "admin" },
+      ],
+    }),
 }));
 
 // Identifiable schema table references so the tx mock can branch on which
@@ -130,12 +136,22 @@ describe("POST /api/user/delete cascade audit", () => {
       RecordAuditEventArgs[],
       unknown,
     ];
-    // root + session summary + one row per revoked key.
+    // root + session summary + one row per revoked key and cancelled invitation.
     expect(events.map((e) => e.action)).toEqual([
       "account.deactivated",
       "session.revoked",
       "org_api_key.revoked",
+      "member.invitation_cancelled",
     ]);
+    expect(events[0].metadata?.invitationsCancelled).toBe(1);
+    // Org-scoped, naming the invitation.
+    const inviteEvent = events.find(
+      (e) => e.action === "member.invitation_cancelled"
+    );
+    expect(inviteEvent?.resourceId).toBe("inv1");
+    expect(inviteEvent?.actor.organizationId).toBe("o2");
+    // Says which invitation, as member.invited does.
+    expect(inviteEvent?.before).toEqual({ email: "a@x.test", role: "admin" });
     // All share one correlation id.
     const ids = new Set(events.map((e) => e.correlationId));
     expect(ids.size).toBe(1);

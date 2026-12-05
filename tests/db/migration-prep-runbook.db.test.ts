@@ -26,6 +26,11 @@ const HOT_TABLES = [
   "workflow_executions",
 ];
 const LAST_BEFORE_PREP = 171;
+// Prep for later @requires-db-prep migrations on hot tables, as their headers give it.
+const LATER_PREP = [
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_workflow_executions_triggered_by_user_api_key_id ON workflow_executions USING btree (triggered_by_user_api_key_id) WHERE triggered_by_user_api_key_id IS NOT NULL",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_workflow_executions_triggered_by_org_api_key_id ON workflow_executions USING btree (triggered_by_org_api_key_id) WHERE triggered_by_org_api_key_id IS NOT NULL",
+];
 const BREAKPOINT = "--> statement-breakpoint";
 const SQL_COMMENT_RE = /^\s*--.*$/gm;
 const RUNBOOK = path.join(process.cwd(), "specs/bundle-sends-operations.md");
@@ -167,6 +172,11 @@ describe.skipIf(skip)("db-prep runbook for 0172 to 0181", () => {
         "SELECT current_setting('statement_timeout') AS s, current_setting('lock_timeout') AS l"
       );
       afterBlock = `${rows[0].s}/${rows[0].l}`;
+      await client.query("SET lock_timeout = 0");
+      await client.query("SET statement_timeout = 0");
+      for (const line of LATER_PREP) {
+        await client.query(line);
+      }
     });
     await admin.query(`CREATE DATABASE "${invalid}" TEMPLATE "${prepped}"`);
   }, 180_000);

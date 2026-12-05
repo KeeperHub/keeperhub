@@ -32,6 +32,7 @@ import {
 } from "@/lib/agentic-wallet/approval";
 import {
   ALLOWED_TEMPO_CHAIN_IDS,
+  isTempoUsdcCurrency,
   TEMPO_MAINNET_CHAIN_ID,
 } from "@/lib/agentic-wallet/constants";
 import { reserveSpend, rollbackSpend } from "@/lib/agentic-wallet/daily-spend";
@@ -73,7 +74,12 @@ const MAX_VALIDITY_SECONDS = 10 * 60;
 const VALID_AFTER_FUTURE_SLACK_SECONDS = 60;
 
 type TempoChargePeek =
-  | { kind: "charge"; amountMicro: string; recipient: string }
+  | {
+      kind: "charge";
+      amountMicro: string;
+      recipient: string;
+      currency: unknown;
+    }
   | { kind: "proof" }
   | { kind: "invalid" };
 
@@ -98,6 +104,7 @@ function peekTempoCharge(serialized: string): TempoChargePeek {
     const request = parsed.request as unknown as {
       recipient?: unknown;
       amount?: unknown;
+      currency?: unknown;
     };
     const amount = request?.amount;
     if (
@@ -112,6 +119,7 @@ function peekTempoCharge(serialized: string): TempoChargePeek {
       kind: "charge",
       amountMicro: String(amount),
       recipient: request.recipient,
+      currency: request.currency,
     };
   } catch {
     return { kind: "invalid" };
@@ -342,6 +350,15 @@ export async function POST(request: Request): Promise<Response> {
           {
             error: "payTo does not match workflow creator wallet",
             code: "PAYTO_MISMATCH",
+          },
+          { status: 403 }
+        );
+      }
+      if (!isTempoUsdcCurrency(peeked.currency)) {
+        return Response.json(
+          {
+            error: "currency is not the Tempo USDC token",
+            code: "CURRENCY_MISMATCH",
           },
           { status: 403 }
         );

@@ -3,21 +3,17 @@ import { NextResponse } from "next/server";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { validateWorkflowIntegrations } from "@/lib/db/integrations";
 import { workflows } from "@/lib/db/schema";
-import { extractActionTypeNodes } from "@/lib/features";
-import { enforceWorkflowFeatures } from "@/lib/features/route-guard";
 import { getOrgContext } from "@/lib/middleware/org-context";
 import { isViewerRole } from "@/lib/organization/role-label";
 import { viewerReadOnlyResponse } from "@/lib/security/viewer-policy";
 import { generateId } from "@/lib/utils/id";
-import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
+import { CURRENT_WORKFLOW_NAME } from "@/lib/workflow/current-workflow";
 import {
-  formatActionConfigValidationResponse,
-} from "@/lib/workflow/validation/action-config";
-import { validateWorkflowNodesForSave } from "@/lib/workflow/validation/save";
-
-const CURRENT_WORKFLOW_NAME = "~~__CURRENT__~~";
+  draftGates,
+  validateWorkflowDefinition,
+} from "@/lib/workflow/definition-gates";
+import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 
 export async function GET(request: Request) {
   try {
@@ -118,58 +114,47 @@ export async function POST(request: Request) {
       return viewerReadOnlyResponse();
     }
 
-    // Org principal: drafts are org-owned like any workflow (matches runtime).
-    const integrationValidation = await validateWorkflowIntegrations(
-      nodes,
-      organizationId
-    );
-    if (!integrationValidation.valid) {
-      return NextResponse.json(
-        { error: "Invalid integration references in workflow" },
-        { status: 403 }
-      );
-    }
-
-    // Run the plan-gate before action-config validation so a plan-gated
-    // action (e.g. Run Code, Send Webhook) reports "upgrade required" instead
-    // of a generic INVALID_ACTION_CONFIG when its config is also incomplete.
-    const featureGuard = await enforceWorkflowFeatures(
-      extractActionTypeNodes(nodes),
-      organizationId
-    );
-    if (featureGuard.blocked) {
-      return featureGuard.response;
-    }
-
-    // Check if current workflow exists for this user in this org.
     // Both filters are required: userId scopes the draft to the editing user,
     // organizationId prevents access after the user has left the org.
-    const [existingWorkflow] = await db
-      .select()
-      .from(workflows)
-      .where(
-        and(
-          eq(workflows.name, CURRENT_WORKFLOW_NAME),
-          eq(workflows.userId, session.user.id),
-          eq(workflows.organizationId, organizationId)
+    const findExistingDraft = async () => {
+      const [row] = await db
+        .select()
+        .from(workflows)
+        .where(
+          and(
+            eq(workflows.name, CURRENT_WORKFLOW_NAME),
+            eq(workflows.userId, session.user.id),
+            eq(workflows.organizationId, organizationId)
+          )
         )
-      )
-      .limit(1);
+        .limit(1);
+      return row;
+    };
 
-    // Nodes kept as in the stored draft (old "(Flashbots)" ones included) pass, as on PATCH.
-    const actionConfigValidation = await validateWorkflowNodesForSave(nodes, {
-      organizationId,
-      edges,
-      savedNodes: existingWorkflow
-        ? sanitizeWorkflowData(existingWorkflow.nodes ?? [], []).nodes
-        : undefined,
-    });
-    if (!actionConfigValidation.valid) {
-      return NextResponse.json(
-        formatActionConfigValidationResponse(actionConfigValidation),
-        { status: 422 }
-      );
+    // The draft is read only once the integration and plan gates pass.
+    const lookup: { draft?: Awaited<ReturnType<typeof findExistingDraft>> } =
+      {};
+    const gateFailure = await validateWorkflowDefinition(
+      draftGates({
+        nodes,
+        organizationId,
+        actionConfigOptions: async () => {
+          lookup.draft = await findExistingDraft();
+          // Nodes kept as in the stored draft (old "(Flashbots)" ones included) pass, as on PATCH.
+          return {
+            organizationId,
+            edges,
+            savedNodes: lookup.draft
+              ? sanitizeWorkflowData(lookup.draft.nodes ?? [], []).nodes
+              : undefined,
+          };
+        },
+      })
+    );
+    if (gateFailure) {
+      return gateFailure;
     }
+    const existingWorkflow = lookup.draft;
 
     if (existingWorkflow) {
       // Update existing current workflow

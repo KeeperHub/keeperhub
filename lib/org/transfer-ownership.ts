@@ -93,6 +93,11 @@ function check(rows: Row[], params: Params): Checked {
   return { ok: true, caller, target };
 }
 
+/** The owner's and the target's member and user rows, locked in id order. */
+export function lockTransferRows(tx: Tx, params: Params): Promise<Row[]> {
+  return rowsQuery(tx, params).for("no key update", { of: [member, users] });
+}
+
 /**
  * Unlocked look ahead, so a transfer that cannot happen is refused before the
  * owner is asked for codes. transferOwnership checks again under lock.
@@ -117,10 +122,10 @@ export async function transferOwnership(
   tx: Tx,
   params: Params
 ): Promise<TransferOwnershipResult> {
-  // Locked in id order, so two transfers on the same rows cannot deadlock.
-  const rows = await rowsQuery(tx, params).for("update", {
-    of: [member, users],
-  });
+  // Locked in id order, so two transfers in one organization cannot deadlock.
+  // NO KEY UPDATE still serialises role and deactivation writes, but lets
+  // sessions and API keys referencing these users be inserted meanwhile.
+  const rows = await lockTransferRows(tx, params);
   const checked = check(rows, params);
   if (!checked.ok) {
     return { success: false, error: checked.error };

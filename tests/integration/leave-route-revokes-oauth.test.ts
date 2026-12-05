@@ -179,7 +179,7 @@ describe("POST /api/organizations/[id]/leave -- who can leave", () => {
     const body = (await response.json()) as { error: string; code: string };
     expect(body.code).toBe("owner_must_transfer");
     expect(body.error).toBe(
-      "Transfer ownership to an Admin first (they accept by email), then leave as an Admin."
+      "You are the Owner, so you cannot leave. If there is no Admin yet, make someone an Admin or invite one. Transfer ownership to an Admin (they accept by email), then leave. Or delete the organization (withdraw its funds first)."
     );
     expect(txDeleteCalls).toEqual([]);
     expect(txUpdateCalls).toEqual([]);

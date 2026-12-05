@@ -145,6 +145,10 @@ const ACTION_MAP: Record<string, AuditActionDescription> = {
   },
   "account.reactivated": { phrase: "reactivated the account", kind: "add" },
   "member.invited": { phrase: "invited a member", kind: "add" },
+  "member.invitation_cancelled": {
+    phrase: "cancelled an invitation",
+    kind: "remove",
+  },
   "member.joined": { phrase: "joined the organization", kind: "add" },
   "member.join_undone": {
     phrase: "could not join because the owner was deactivated",

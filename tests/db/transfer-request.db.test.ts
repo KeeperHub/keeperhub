@@ -517,6 +517,49 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
       expect((await accept(id, ADMIN, renewed.token)).success).toBe(true);
     });
 
+    it("waits for a member removal under way instead of deadlocking with it", async () => {
+      await ask();
+      const id = await requestId();
+      // A removal has the asked Admin's member row; its cascade will need the request row.
+      const removal = await queryClient.reserve();
+      let accepting: ReturnType<typeof accept> | undefined;
+      try {
+        await removal`BEGIN`;
+        await removal`SELECT id FROM member WHERE id = ${memberId(ADMIN)} FOR UPDATE`;
+        const [{ pid }] = await removal`SELECT pg_backend_pid() AS pid`;
+        accepting = accept(id, ADMIN);
+        // Some session (the accept) is blocked by the removal's lock.
+        let waiting = false;
+        for (let i = 0; i < 100 && !waiting; i += 1) {
+          const [row] = await queryClient`
+            SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE ${pid}::int = ANY(pg_blocking_pids(pid))
+          `;
+          waiting = (row?.n as number) > 0;
+          if (!waiting) {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+        }
+        expect(waiting).toBe(true);
+        // The cascade gets the request row: the accept has not taken it yet.
+        await removal`SET LOCAL lock_timeout = '3s'`;
+        await removal`DELETE FROM member WHERE id = ${memberId(ADMIN)}`;
+        await removal`COMMIT`;
+
+        expect(await accepting).toEqual({
+          success: false,
+          error: "REQUEST_GONE",
+        });
+      } finally {
+        // On a failure above: end the removal and let the accept settle.
+        await removal`ROLLBACK`.catch(() => undefined);
+        removal.release();
+        await accepting?.catch(() => undefined);
+      }
+      expect(await storedRows()).toHaveLength(0);
+      expect((await rolesOf())[OWNER]).toBe("owner");
+    });
+
     it("is REQUEST_GONE when the request does not exist", async () => {
       const before = await rolesOf();
 

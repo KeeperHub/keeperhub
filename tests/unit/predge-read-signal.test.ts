@@ -30,6 +30,7 @@ vi.mock("@/lib/safe-fetch", () => ({
   safeFetch,
   assertUrlIsPublic: vi.fn(() => Promise.resolve()),
   SsrfBlockedError: class SsrfBlockedError extends Error {},
+  currentSafeFetchCaller: () => undefined,
 }));
 
 import { handlePluginTest } from "@/lib/db/test-connection";

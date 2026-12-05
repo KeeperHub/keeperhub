@@ -360,6 +360,7 @@ describe("elizaos test connection", () => {
           Accept: "application/json",
           Authorization: "Bearer secret",
         },
+        redirect: "manual",
         signal: expect.any(AbortSignal),
       }
     );

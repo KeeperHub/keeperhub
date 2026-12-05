@@ -7,6 +7,7 @@ import { mcpOauthRefreshTokens, member, sessions } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { getActiveOrgId } from "@/lib/middleware/org-context";
 import { includesOwner } from "@/lib/org/assignable-role";
+import { OWNER_CANNOT_LEAVE } from "@/lib/org/leave-copy";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 type LeaveError = "NOT_MEMBER" | "OWNER_MUST_TRANSFER";
@@ -24,8 +25,7 @@ const ERRORS: Record<
     code: "not_member",
   },
   OWNER_MUST_TRANSFER: {
-    message:
-      "Transfer ownership to an Admin first (they accept by email), then leave as an Admin.",
+    message: OWNER_CANNOT_LEAVE,
     status: 409,
     code: "owner_must_transfer",
   },

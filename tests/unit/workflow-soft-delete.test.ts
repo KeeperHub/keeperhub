@@ -15,11 +15,14 @@ vi.mock("@/lib/db", () => ({
   db: {
     select: vi.fn(() => ({
       from: vi.fn(() => ({
-        innerJoin: vi.fn(() => ({
-          where: vi.fn(() => ({
-            limit: mockMemberLimit,
-          })),
-        })),
+        innerJoin: vi.fn(() => {
+          const joined = {
+            where: vi.fn(() => ({
+              limit: mockMemberLimit,
+            })),
+          };
+          return { ...joined, innerJoin: vi.fn(() => joined) };
+        }),
         where: vi.fn(() => ({
           limit: mockMemberLimit,
         })),
@@ -38,12 +41,20 @@ vi.mock("@/lib/db/schema", () => ({
     id: "id",
     deactivatedAt: "deactivated_at",
   },
+  organization: {
+    id: "id",
+    deactivatedAt: "deactivated_at",
+  },
   workflows: {
     deletedAt: "deleted_at",
   },
 }));
 
 import { getWorkflowAccess } from "@/lib/workflow/access";
+import {
+  CURRENT_WORKFLOW_NAME,
+  LEGACY_CURRENT_WORKFLOW_NAME,
+} from "@/lib/workflow/current-workflow";
 import {
   filterPickerVisible,
   isWorkflowDeleted,
@@ -142,9 +153,10 @@ describe("filterPickerVisible", () => {
     expect(filterPickerVisible(rows).map((row) => row.id)).toEqual(["a"]);
   });
 
-  it("excludes the internal __current__ stub", () => {
+  it("excludes the internal scratch workflow under both names", () => {
     const rows: PickerRow[] = [
-      { id: "current", name: "__current__", deletedAt: null },
+      { id: "current", name: CURRENT_WORKFLOW_NAME, deletedAt: null },
+      { id: "legacy", name: LEGACY_CURRENT_WORKFLOW_NAME, deletedAt: null },
       { id: "a", name: "Alpha", deletedAt: null },
     ];
 
