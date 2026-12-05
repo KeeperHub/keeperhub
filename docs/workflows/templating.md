@@ -122,7 +122,7 @@ Templates work in any string-valued config field. Common places:
 - Action input fields (URLs, addresses, message bodies)
 - Conditions (Condition node expressions), in the stored format only
 - Database Query parameters (parameterized as `$1`, `$2`, ... at execution time)
-- Run Code source (string-valued upstream data is JSON-stringified into the code so it remains valid JavaScript when inlined)
+- Run Code source (string-valued upstream data is JSON-stringified into the code so it remains valid JavaScript when inlined; inside a string or template literal the value stays part of that string)
 - JSON fields such as the HTTP Request and webhook body and headers, and contract function arguments: a reference inside a quoted JSON string is escaped so the value stays a string, and a reference outside quotes, such as `{"data": {{@node:Label.rows}}}`, inserts the value as JSON
 
 Templates do **not** work inside binary fields (images, file uploads) or inside the workflow's structural metadata (node ids, edge ids, position).
