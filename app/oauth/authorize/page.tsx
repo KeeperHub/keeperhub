@@ -23,6 +23,7 @@ import { getScopePolicyForMint, policyCeiling } from "@/lib/mcp/scope-policy";
 import { getOrgContext } from "@/lib/middleware/org-context";
 import { ConsentForm } from "./_components/consent-form";
 import { isConsentOrgMismatch } from "./_lib/consent-binding";
+import { getRedirectDisplayHost } from "./_lib/redirect-host";
 
 type AuthorizeSearchParams = {
   client_id?: string;
@@ -335,6 +336,13 @@ export default async function AuthorizePage({
               {client.clientName}
             </span>{" "}
             is requesting access to your account.
+          </p>
+          <p className="text-muted-foreground text-sm">
+            Approving will send you to{" "}
+            <span className="font-medium text-foreground">
+              {getRedirectDisplayHost(redirectUri)}
+            </span>
+            . Only continue if you trust this app.
           </p>
         </div>
 
