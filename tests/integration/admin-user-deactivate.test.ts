@@ -22,23 +22,27 @@ const { cancelOwnedOrgInvitations, recordAuditEvent, recordAuditEvents } =
     recordAuditEvents: vi.fn(),
   }));
 let mockShouldThrow = false;
+// Rows the guarded users update changed: none when another deactivation won.
+let mockUpdated: { id: string }[] = [];
 
 vi.mock("@/lib/db", () => {
   const txMock = {
     select: vi.fn(() => ({
       from: vi.fn(() => ({
         where: vi.fn(() => ({
-          limit: vi.fn(() => ({
-            for: vi.fn(() =>
-              Promise.resolve(mockUserForSelect ? [mockUserForSelect] : [])
-            ),
-          })),
+          limit: vi.fn(() =>
+            Promise.resolve(mockUserForSelect ? [mockUserForSelect] : [])
+          ),
         })),
       })),
     })),
     update: vi.fn(() => ({
       set: vi.fn(() => ({
-        where: vi.fn(() => Promise.resolve()),
+        where: vi.fn(() =>
+          Object.assign(Promise.resolve(), {
+            returning: vi.fn(() => Promise.resolve(mockUpdated)),
+          })
+        ),
       })),
     })),
     delete: vi.fn(() => ({
@@ -124,6 +128,7 @@ describe("POST /api/admin/users/:userId/deactivate", () => {
     cancelOwnedOrgInvitations.mockResolvedValue([]);
     mockUserForSelect = undefined;
     mockShouldThrow = false;
+    mockUpdated = [{ id: TEST_USER_ID }];
     vi.stubEnv("KH_ADMIN_SECRET", TEST_SECRET);
   });
 
@@ -188,12 +193,9 @@ describe("POST /api/admin/users/:userId/deactivate", () => {
       const res = await POST(makeRequest(TEST_SECRET), makeContext());
 
       expect(res.status).toBe(200);
-      // Written after commit, after the root event that raises the alert.
+      // Written in the transaction, with the cancels.
       const [events, executor] = recordAuditEvents.mock.calls[0];
-      expect(executor).toBeUndefined();
-      expect(recordAuditEvent.mock.invocationCallOrder[0]).toBeLessThan(
-        recordAuditEvents.mock.invocationCallOrder[0]
-      );
+      expect(executor).toBeDefined();
       expect(events).toHaveLength(2);
       expect(events[0]).toMatchObject({
         action: "member.invitation_cancelled",
@@ -212,6 +214,25 @@ describe("POST /api/admin/users/:userId/deactivate", () => {
       ]);
       expect(ids.size).toBe(1);
       expect(root.correlationId).toBeTruthy();
+    });
+  });
+
+  describe("two deactivations at once", () => {
+    it("answers 409 when another one got there first, and records nothing", async () => {
+      mockUserForSelect = {
+        id: TEST_USER_ID,
+        name: TEST_NAME,
+        email: TEST_EMAIL,
+        deactivatedAt: null,
+      };
+      mockUpdated = [];
+
+      const res = await POST(makeRequest(TEST_SECRET), makeContext());
+
+      expect(res.status).toBe(409);
+      expect(recordAuditEvent).not.toHaveBeenCalled();
+      expect(recordAuditEvents).not.toHaveBeenCalled();
+      expect(sendAccountDeactivatedEmail).not.toHaveBeenCalled();
     });
   });
 

@@ -12,10 +12,14 @@ const { keepJoinIfOwnerActive, recordAuditEvent } = vi.hoisted(() => ({
   recordAuditEvent: vi.fn(),
 }));
 vi.mock("@/lib/org/join-guard", () => ({ keepJoinIfOwnerActive }));
-const { logSystemError } = vi.hoisted(() => ({ logSystemError: vi.fn() }));
+const { logSystemError, logSystemWarn } = vi.hoisted(() => ({
+  logSystemError: vi.fn(),
+  logSystemWarn: vi.fn(),
+}));
 vi.mock("@/lib/logging", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/logging")>()),
   logSystemError,
+  logSystemWarn,
 }));
 vi.mock("@/lib/security/audit-log", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/security/audit-log")>()),
@@ -146,6 +150,12 @@ describe("better-auth role hooks", () => {
           resourceId: "mem_1",
           metadata: { invitationId: "inv_1" },
         })
+      );
+      expect(logSystemWarn).toHaveBeenCalledWith(
+        expect.anything(),
+        "[Org] Undid a join: the organization has no active Owner",
+        undefined,
+        { organizationId: "org_1" }
       );
     });
 

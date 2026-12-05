@@ -1,33 +1,28 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { findInErrorChain } from "@/lib/errors/cause-chain";
 import { ErrorCategory, logSystemWarn } from "@/lib/logging";
 
 // No "server-only" here: lib/auth imports it, and tests load lib/auth.
 const CONSTRAINT = "member_org_keeps_owner";
-const MAX_CAUSE_DEPTH = 5;
 
 export const KEEPS_OWNER_MESSAGE =
   "The organization's Owner just changed, so this change was not made. Check the current roles and try again.";
 
 /** The member_org_keeps_owner trigger's refusal, under any wrappers. */
 export function isKeepsOwnerRefusal(error: unknown): boolean {
-  let current: unknown = error;
-  for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth++) {
-    if (!current || typeof current !== "object") {
-      return false;
-    }
-    const { code, constraint_name, constraint } = current as Record<
-      string,
-      unknown
-    >;
-    if (
-      code === "23514" &&
-      (constraint_name === CONSTRAINT || constraint === CONSTRAINT)
-    ) {
-      return true;
-    }
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
+  return (
+    findInErrorChain(error, (candidate) => {
+      const link = candidate as {
+        code?: unknown;
+        constraint_name?: unknown;
+        constraint?: unknown;
+      };
+      return (
+        link.code === "23514" &&
+        (link.constraint_name === CONSTRAINT || link.constraint === CONSTRAINT)
+      );
+    }) !== undefined
+  );
 }
 
 const refusals = new AsyncLocalStorage<{ refused: boolean }>();

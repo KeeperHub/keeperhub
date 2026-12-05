@@ -200,6 +200,15 @@ const NO_LONGER_OPEN =
   "This invitation is no longer open. Ask the organization for a new one if you still need access.";
 // Email accept refusals a retry cannot get past.
 const CLOSED_CODES = new Set(["NO_ACTIVE_OWNER", "INVALID_INVITATION_ROLE"]);
+// Signed out, or in as another account, since the page loaded.
+const RELOAD_CODES = new Set(["wrong_account", "wallet_signin_required"]);
+// Closed wallet refusals whose own text says what to do; others read as closed.
+const WALLET_OWN_MESSAGE = new Set([
+  "no_active_owner",
+  "expired",
+  "invalid_role",
+  "not_wallet_invite",
+]);
 // Wallet accept refusals a retry cannot get past.
 const WALLET_CLOSED_CODES = new Set([
   "no_active_owner",
@@ -274,8 +283,11 @@ function AcceptDirectState({
       }
       onSuccess();
     } catch (err) {
-      // Signed in as another account since the page loaded: show that card.
-      if (err instanceof WalletInviteRefused && err.code === "wrong_account") {
+      // The session changed since the page loaded: show the card that fits it.
+      if (
+        err instanceof WalletInviteRefused &&
+        RELOAD_CODES.has(err.code ?? "")
+      ) {
         window.location.reload();
         return;
       }
@@ -283,7 +295,10 @@ function AcceptDirectState({
         err instanceof WalletInviteRefused &&
         WALLET_CLOSED_CODES.has(err.code ?? "")
       ) {
-        onClosed(err.message, err.code === "expired");
+        onClosed(
+          WALLET_OWN_MESSAGE.has(err.code ?? "") ? err.message : NO_LONGER_OPEN,
+          err.code === "expired"
+        );
         return;
       }
       console.error("Failed to accept invitation:", err);
@@ -394,13 +409,15 @@ function EmailMismatchState({
           <h1 className="font-semibold text-xl">Wrong Account</h1>
           <p className="text-muted-foreground text-sm">
             This invitation is for{" "}
-            <span className="font-medium text-foreground">
+            <span className="break-all font-medium text-foreground">
               {invitation.email}
             </span>
           </p>
           <p className="text-muted-foreground text-sm">
             You&apos;re currently signed in as{" "}
-            <span className="font-medium text-foreground">{currentEmail}</span>
+            <span className="break-all font-medium text-foreground">
+              {currentEmail}
+            </span>
           </p>
         </div>
 

@@ -4,7 +4,7 @@ import { auth } from "@/lib/auth";
 import { hashSessionToken } from "@/lib/auth-session-token-hash";
 import { db } from "@/lib/db";
 import { mcpOauthRefreshTokens, member, sessions } from "@/lib/db/schema";
-import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { ErrorCategory, logSystemError, logSystemWarn } from "@/lib/logging";
 import { getActiveOrgId } from "@/lib/middleware/org-context";
 import { includesOwner } from "@/lib/org/assignable-role";
 import {
@@ -133,8 +133,13 @@ export async function POST(
 
     return NextResponse.json({ success: true }, { status: 200 });
   } catch (err) {
-    // Became the Owner while leaving: nothing was removed.
+    // Backstop: the role is read under lock above, so this should not happen.
     if (isKeepsOwnerRefusal(err)) {
+      logSystemWarn(
+        ErrorCategory.DATABASE,
+        "[Org] Refused a leave that would leave no Owner",
+        err
+      );
       return NextResponse.json(
         { error: KEEPS_OWNER_MESSAGE, code: "ORGANIZATION_MUST_KEEP_OWNER" },
         { status: 409 }

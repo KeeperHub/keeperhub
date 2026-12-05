@@ -135,6 +135,15 @@ describe("wallet invitation accept: role", () => {
     }
   );
 
+  it("names an unknown invitation not_found, so the page can close", async () => {
+    state.invite = undefined as unknown as Record<string, unknown>;
+
+    const response = await get();
+
+    expect(response.status).toBe(404);
+    expect((await response.json()).code).toBe("not_found");
+  });
+
   it("refuses when the organization's Owner was deactivated", async () => {
     hasActiveOwner.mockResolvedValue(false);
 

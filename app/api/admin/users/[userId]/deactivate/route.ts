@@ -17,6 +17,8 @@ import {
   recordAuditEvents,
 } from "@/lib/security/audit-log";
 
+class AlreadyDeactivated extends Error {}
+
 const ADMIN_ACTOR: AuditActor = {
   userId: null,
   organizationId: null,
@@ -63,9 +65,7 @@ export async function POST(
         })
         .from(users)
         .where(eq(users.id, userId))
-        .limit(1)
-        // Two deactivations of one user run one after the other.
-        .for("update");
+        .limit(1);
 
       if (!existing) {
         return { conflict: "not_found" as const };
@@ -74,14 +74,24 @@ export async function POST(
         return { conflict: "already_deactivated" as const };
       }
 
-      // As self-deactivation does: locks the member rows, so an invitation
-      // accept landing now waits, and cancels the open invitations of orgs
-      // this user owns, which nobody could accept without an active Owner.
+      // As self-deactivation does: member rows first (so an accept landing now
+      // waits), cancelling the invitations of orgs left with no active Owner.
       const cancelled = await cancelOwnedOrgInvitations(tx, userId);
-      await tx
+      // Guarded, not locked first: locking users before member rows would
+      // deadlock with self-deactivation and ownership transfers.
+      const updated = await tx
         .update(users)
         .set({ deactivatedAt: now, updatedAt: now })
-        .where(eq(users.id, userId));
+        .where(and(eq(users.id, userId), isNull(users.deactivatedAt)))
+        .returning({ id: users.id });
+      if (updated.length === 0) {
+        // Rolls the cancels back: another deactivation got here first.
+        throw new AlreadyDeactivated();
+      }
+      await recordAuditEvents(
+        invitationCancelledEvents(cancelled, ADMIN_ACTOR, correlationId),
+        tx
+      );
 
       // Invalidate all active sessions immediately.
       await tx.delete(sessions).where(eq(sessions.userId, userId));
@@ -107,7 +117,7 @@ export async function POST(
         name: existing.name,
         email: existing.email,
         deactivatedAt: now,
-        cancelled,
+        invitationsCancelled: cancelled.length,
       };
     });
 
@@ -120,6 +130,19 @@ export async function POST(
         { status: 409 }
       );
     }
+
+    await recordAuditEvent({
+      actor: ADMIN_ACTOR,
+      action: "account.deactivated",
+      resourceType: "user",
+      resourceId: result.userId,
+      correlationId,
+      after: { deactivatedAt: result.deactivatedAt.toISOString() },
+      metadata: {
+        ...buildAuditMetadata(request),
+        invitationsCancelled: result.invitationsCancelled,
+      },
+    });
 
     // Best-effort notification, fired after the transaction commits. A failed
     // send must not fail the deactivation -- the account is already disabled.
@@ -139,28 +162,17 @@ export async function POST(
       }
     }
 
-    await recordAuditEvent({
-      actor: ADMIN_ACTOR,
-      action: "account.deactivated",
-      resourceType: "user",
-      resourceId: result.userId,
-      correlationId,
-      after: { deactivatedAt: result.deactivatedAt.toISOString() },
-      metadata: {
-        ...buildAuditMetadata(request),
-        invitationsCancelled: result.cancelled.length,
-      },
-    });
-    // After the root event, which raises the alert; best-effort like it.
-    await recordAuditEvents(
-      invitationCancelledEvents(result.cancelled, ADMIN_ACTOR, correlationId)
-    );
-
     return NextResponse.json({
       userId: result.userId,
       deactivatedAt: result.deactivatedAt,
     });
   } catch (error) {
+    if (error instanceof AlreadyDeactivated) {
+      return NextResponse.json(
+        { error: "User is already deactivated" },
+        { status: 409 }
+      );
+    }
     logSystemError(
       ErrorCategory.DATABASE,
       "[Admin] Failed to deactivate user",

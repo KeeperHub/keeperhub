@@ -32,7 +32,6 @@ The owner cannot leave. Transfer ownership to an admin first (see [Transfer Owne
 | 401 | | Not signed in |
 | 403 | `not_member` | You are not a member of this organization |
 | 409 | `owner_must_transfer` | You are the owner; transfer ownership to an admin first, or delete the organization (withdraw its funds first) |
-| 409 | `ORGANIZATION_MUST_KEEP_OWNER` | You became the owner while leaving; nothing changed. Check your role and try again |
 | 500 | | Unexpected error |
 
 ## Transfer Ownership
@@ -199,12 +198,15 @@ API keys keep working after the transfer, and each acts with its creator's curre
 
 ## Every Organization Keeps an Owner
 
-An organization with other members always has an owner. A change that would leave it with members but no owner is refused, and nothing changes:
+An organization with other members always has an active owner. A member change that would leave it with members but no owner is refused, and nobody joins an organization whose owner's account is deactivated. Nothing changes on any of these refusals.
 
-| Status | `code` | When | What to do |
-|--------|--------|------|------------|
-| 409 | `ORGANIZATION_MUST_KEEP_OWNER` | Removing a member, changing a role or leaving raced an ownership transfer | List the members, check who is the owner, then try again |
-| 409 | `NO_ACTIVE_OWNER` | Accepting an invitation to an organization whose owner's account is deactivated | Ask the organization for a new invitation once it has an active owner |
-| 400 | `INVALID_INVITATION_ROLE` | Accepting an invitation whose role can no longer be given (for example, an old invitation to be the owner) | Ask the organization for a new invitation |
+These are the member endpoints under `/api/auth/organization/`. Their errors carry the text in `message`, not `error`, next to an uppercase `code`.
+
+| Endpoint | Status | `code` | When | What to do |
+|----------|--------|--------|------|------------|
+| `update-member-role`, `remove-member`, `leave` | 409 | `ORGANIZATION_MUST_KEEP_OWNER` | The change raced an ownership transfer | List the members, check who is the owner, then try again |
+| `accept-invitation` | 409 | `NO_ACTIVE_OWNER` | The organization's owner is deactivated | Contact the organization; nobody can join until it has an active owner |
+| `accept-invitation` | 400 | `INVALID_INVITATION_ROLE` | The invitation's role can no longer be given (for example, an old invitation to be the owner) | Ask the organization for a new invitation |
+| `accept-invitation` | 400 | `INVITATION_NOT_FOUND` | The invitation was cancelled, replaced, expired or already used | Ask the organization for a new invitation |
 
 When an owner's account is deactivated, the open invitations of the organizations they own are cancelled, unless another active owner remains.

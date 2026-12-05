@@ -16,7 +16,7 @@ vi.mock("server-only", () => ({}));
 // tests/setup.ts mocks @/lib/db; this suite needs the real database.
 vi.unmock("@/lib/db");
 
-import { eq, type SQL, sql } from "drizzle-orm";
+import { and, eq, isNull, type SQL, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   invitation,
@@ -636,7 +636,7 @@ describe.skipIf(SKIP)("an organization keeps its Owner (db-backed)", () => {
   });
 
   describe("a wallet invitation accept", () => {
-    it("waits for a staff deactivation of the Owner, then is refused", async () => {
+    it("waits for a staff deactivation of the Owner, then finds the invitation cancelled", async () => {
       await mainDb.delete(member).where(eq(member.id, ADMIN_ROW));
       await mainDb.insert(invitation).values({
         id: INVITE,
@@ -650,18 +650,15 @@ describe.skipIf(SKIP)("an organization keeps its Owner (db-backed)", () => {
       const locked = deferred();
       const commit = deferred();
       let holder = 0;
-      // What the staff route does: lock the member rows, then deactivate.
+      // What the staff route does: lock the member rows and cancel the owned
+      // orgs' invitations, then deactivate only if not already.
       const deactivation = otherDb.transaction(async (raw) => {
         holder = await backendPid(raw);
-        await raw
-          .select({ id: member.id })
-          .from(member)
-          .where(eq(member.userId, OWNER))
-          .for("update");
+        await cancelOwnedOrgInvitations(raw as unknown as Tx, OWNER);
         await raw
           .update(users)
           .set({ deactivatedAt: new Date() })
-          .where(eq(users.id, OWNER));
+          .where(and(eq(users.id, OWNER), isNull(users.deactivatedAt)));
         locked.resolve();
         await commit.promise;
       });
@@ -686,7 +683,12 @@ describe.skipIf(SKIP)("an organization keeps its Owner (db-backed)", () => {
 
         commit.resolve();
         await deactivation;
-        expect(await accept).toBe("no_active_owner");
+        expect(await accept).toBe("not_pending");
+        const [invite] = await mainDb
+          .select({ status: invitation.status })
+          .from(invitation)
+          .where(eq(invitation.id, INVITE));
+        expect(invite.status).toBe("canceled");
         const joined = await mainDb
           .select({ id: member.id })
           .from(member)

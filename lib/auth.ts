@@ -565,6 +565,13 @@ const plugins = [
           );
         }
         if (!kept) {
+          // Accepted while the last Owner was being deactivated: worth seeing.
+          logSystemWarn(
+            ErrorCategory.DATABASE,
+            "[Org] Undid a join: the organization has no active Owner",
+            undefined,
+            { organizationId: data.organization.id }
+          );
           await recordAuditEvent({
             actor: {
               userId: data.user.id,

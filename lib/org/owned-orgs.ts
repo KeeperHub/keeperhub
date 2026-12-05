@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, count, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, like, ne, sql } from "drizzle-orm";
 import type { db } from "@/lib/db";
 import { invitation, member, organization, users } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
@@ -110,6 +110,7 @@ export async function cancelOwnedOrgInvitations(
       and(
         inArray(member.organizationId, owned),
         ne(member.userId, userId),
+        like(member.role, "%owner%"),
         isNull(users.deactivatedAt)
       )
     );

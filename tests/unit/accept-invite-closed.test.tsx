@@ -245,12 +245,6 @@ describe("other ways in end on the same screen", () => {
       "This invitation is not for a wallet account.",
       "Invitation Unavailable",
     ],
-    [
-      "invalid_address",
-      "Invitation address is invalid.",
-      "Invitation Unavailable",
-    ],
-    ["not_found", "Invitation not found", "Invitation Unavailable"],
   ])("a wallet invitee refused with %s", async (code, message, title) => {
     mocks.email = WALLET_EMAIL;
     mocks.acceptWalletInvite.mockRejectedValue(
@@ -264,25 +258,46 @@ describe("other ways in end on the same screen", () => {
     expect(button("Sign to join")).toBeUndefined();
   });
 
-  it("reloads on wrong_account, to show the signed-in account's card", async () => {
-    const reload = vi.fn();
-    vi.spyOn(window, "location", "get").mockReturnValue({
-      ...window.location,
-      reload,
-    });
-    mocks.email = WALLET_EMAIL;
-    mocks.acceptWalletInvite.mockRejectedValue(
-      new WalletInviteRefused(
-        "Sign in with the invited wallet to accept.",
-        "wrong_account"
-      )
-    );
+  it.each([
+    ["not_found", "Invitation not found"],
+    ["not_pending", "This invitation is no longer pending."],
+    ["invalid_address", "Invitation address is invalid."],
+  ])(
+    "a wallet invitee refused with %s reads as no longer open",
+    async (code, message) => {
+      mocks.email = WALLET_EMAIL;
+      mocks.acceptWalletInvite.mockRejectedValue(
+        new WalletInviteRefused(message, code)
+      );
 
-    await acceptOnce("Sign to join");
+      await acceptOnce("Sign to join");
 
-    expect(reload).toHaveBeenCalledTimes(1);
-    expect(document.body.textContent).not.toContain("Invitation Unavailable");
-  });
+      expect(document.body.textContent).toContain("Invitation Unavailable");
+      expect(document.body.textContent).toContain("no longer open");
+      expect(document.body.textContent).not.toContain(message);
+      expect(button("Sign to join")).toBeUndefined();
+    }
+  );
+
+  it.each(["wrong_account", "wallet_signin_required"])(
+    "reloads on %s, to show the card for the current session",
+    async (code) => {
+      const reload = vi.fn();
+      vi.spyOn(window, "location", "get").mockReturnValue({
+        ...window.location,
+        reload,
+      });
+      mocks.email = WALLET_EMAIL;
+      mocks.acceptWalletInvite.mockRejectedValue(
+        new WalletInviteRefused("Sign in again.", code)
+      );
+
+      await acceptOnce("Sign to join");
+
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(document.body.textContent).not.toContain("Invitation Unavailable");
+    }
+  );
 
   it("keeps the wallet button for a refusal a retry can get past", async () => {
     mocks.email = WALLET_EMAIL;
