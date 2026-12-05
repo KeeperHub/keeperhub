@@ -33,8 +33,18 @@ const FORBIDDEN_PATHS: ReadonlySet<string> = new Set(["/404", "/500"]);
 
 const QUERY_OR_FRAGMENT = /[?#]/;
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the purpose
-const CONTROL_CHARS = /[\x00-\x1f\x7f]/;
+const DEL_CHAR_CODE = 0x7f;
+const SPACE_CHAR_CODE = 0x20;
+
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < SPACE_CHAR_CODE || code === DEL_CHAR_CODE) {
+      return true;
+    }
+  }
+  return false;
+}
 
 const PARSE_BASE = "http://sanitize.invalid";
 
@@ -80,7 +90,7 @@ export function sanitizeNextPath(value: unknown): string {
   if (value.includes("\\")) {
     return "/";
   }
-  if (CONTROL_CHARS.test(value) || !staysOnSameOrigin(value)) {
+  if (hasControlChars(value) || !staysOnSameOrigin(value)) {
     return "/";
   }
 
