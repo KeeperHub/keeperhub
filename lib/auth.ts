@@ -88,6 +88,15 @@ import {
 // SIWE wallet emails are always `0x<40-hex>@wallet.keeperhub.com`.
 const WALLET_LOCAL_PART_RE = /^0x[0-9a-f]{40}$/i;
 
+function isSiweCreate(
+  context: { path?: string } | null | undefined,
+  localPart: string
+): boolean {
+  return (
+    context?.path === "/siwe/verify" && WALLET_LOCAL_PART_RE.test(localPart)
+  );
+}
+
 // Construct schema object for drizzle adapter
 const schema = {
   user: users,
@@ -772,7 +781,7 @@ export const auth = betterAuth({
   databaseHooks: {
     user: {
       create: {
-        before: async (user) => {
+        before: async (user, context) => {
           // Reject signups from disposable / temporary email domains on both
           // paths -- email+password and OAuth callbacks both flow through
           // user.create. Throwing APIError surfaces the shared rejection
@@ -787,13 +796,10 @@ export const auth = betterAuth({
           // address never surfaces in the org name or the audit trail. The
           // user confirms or edits it in the rename modal on first login.
           //
-          // The SIWE plugin always mints emails as `0x<40-hex>@wallet.keeperhub.com`.
-          // Block any other local-part so attackers cannot self-register with
-          // the wallet domain via the email+password flow and get classified
-          // as a wallet account everywhere (bypassing TOTP enrollment gates).
+          // The wallet email domain is reserved for the SIWE verify endpoint.
           const localPart = walletAddressFromEmail(email);
           if (localPart !== null) {
-            if (!WALLET_LOCAL_PART_RE.test(localPart)) {
+            if (!isSiweCreate(context, localPart)) {
               throw new APIError("BAD_REQUEST", {
                 message: "This email domain is reserved.",
               });
