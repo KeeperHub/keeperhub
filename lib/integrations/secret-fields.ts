@@ -47,7 +47,7 @@ export function getSecretConfigKeys(
 
   const keys = new Set<string>();
   for (const field of plugin.formFields) {
-    if (field.type === "password") {
+    if (field.type === "password" || field.secret) {
       keys.add(field.configKey);
     }
   }
@@ -106,10 +106,16 @@ export function hasDestinationChange(
   incomingConfig: IntegrationConfig,
   integrationType: IntegrationType | string
 ): boolean {
+  const secretKeys = getSecretConfigKeys(integrationType);
   for (const key of getDestinationConfigKeys(integrationType)) {
+    const incoming = incomingConfig[key];
+    // A blank secret destination means unchanged, as for any other secret.
+    const blankSecret =
+      incoming === "" && (secretKeys === null || secretKeys.has(key));
     if (
-      incomingConfig[key] !== undefined &&
-      isDestinationValueChanged(existingConfig[key], incomingConfig[key], key)
+      incoming !== undefined &&
+      !blankSecret &&
+      isDestinationValueChanged(existingConfig[key], incoming, key)
     ) {
       return true;
     }
