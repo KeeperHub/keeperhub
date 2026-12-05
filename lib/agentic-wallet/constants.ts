@@ -19,6 +19,12 @@ export const USDC_TEMPO_ADDRESS = TEMPO_RAIL.asset;
 export const USDC_BASE_LC = USDC_BASE_ADDRESS.toLowerCase();
 export const USDC_TEMPO_LC = USDC_TEMPO_ADDRESS.toLowerCase();
 
+export function isTempoUsdcCurrency(currency: unknown): boolean {
+  return (
+    typeof currency === "string" && currency.toLowerCase() === USDC_TEMPO_LC
+  );
+}
+
 export const BASE_CHAIN_ID = BASE_RAIL.chainId;
 export const TEMPO_MAINNET_CHAIN_ID = TEMPO_RAIL.chainId;
 // Tempo testnet — matches the Tempo public testnet chain id. Confirmed
