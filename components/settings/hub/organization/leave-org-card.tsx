@@ -14,8 +14,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { OWNER_CANNOT_LEAVE } from "@/lib/org/leave-copy";
 import { useLeaveOrg } from "../hooks/use-leave-org";
-import { OWNER_CANNOT_LEAVE, transferOwnershipHref } from "../nav";
+import { transferOwnershipHref } from "../nav";
 import { SettingsCard } from "../section";
 
 export function LeaveOrgCard({

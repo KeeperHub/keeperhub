@@ -2,69 +2,63 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { ownerMustTransferMessage } from "@/lib/org/owned-orgs";
+import { type OwnedOrg, ownerMustTransferMessage } from "@/lib/org/owned-orgs";
+
+const org = (name: string, hasAdmin: boolean): OwnedOrg => ({
+  id: name,
+  name,
+  hasAdmin,
+});
 
 describe("ownerMustTransferMessage", () => {
   it("speaks of one organization in the singular", () => {
-    expect(
-      ownerMustTransferMessage([{ id: "o1", name: "Acme Ops", hasAdmin: true }])
-    ).toBe(
+    expect(ownerMustTransferMessage([org("Acme Ops", true)])).toBe(
       "You are the Owner of Acme Ops. Transfer ownership to an Admin (they accept by email), or delete the organization (withdraw its funds first), then deactivate your account."
     );
   });
 
   it("speaks of several in the plural", () => {
     expect(
-      ownerMustTransferMessage([
-        { id: "o1", name: "Acme Ops", hasAdmin: true },
-        { id: "o2", name: "Beta Labs", hasAdmin: true },
-      ])
+      ownerMustTransferMessage([org("Acme Ops", true), org("Beta Labs", true)])
     ).toBe(
-      "You are the Owner of Acme Ops, Beta Labs. Transfer ownership of each to an Admin (they accept by email), or delete the organizations (withdraw their funds first), then deactivate your account."
+      "You are the Owner of Acme Ops and Beta Labs. Transfer ownership of each to an Admin (they accept by email), or delete the organizations (withdraw their funds first), then deactivate your account."
     );
   });
 
-  it("says to make a member an Admin first when there is none", () => {
-    expect(
-      ownerMustTransferMessage([
-        { id: "o1", name: "Acme Ops", hasAdmin: false },
-      ])
-    ).toBe(
-      "You are the Owner of Acme Ops. Make a member an Admin and transfer ownership to them (they accept by email), or delete the organization (withdraw its funds first), then deactivate your account."
+  it("says to make someone an Admin first when there is none", () => {
+    expect(ownerMustTransferMessage([org("Acme Ops", false)])).toBe(
+      "You are the Owner of Acme Ops. Make someone in it an Admin and transfer ownership to them (they accept by email), or delete the organization (withdraw its funds first), then deactivate your account."
     );
   });
 
   it("says it for each when none of several has an Admin", () => {
     expect(
       ownerMustTransferMessage([
-        { id: "o1", name: "Acme Ops", hasAdmin: false },
-        { id: "o2", name: "Beta Labs", hasAdmin: false },
+        org("Acme Ops", false),
+        org("Beta Labs", false),
       ])
     ).toBe(
-      "You are the Owner of Acme Ops, Beta Labs. Make a member of each an Admin and transfer ownership to them (they accept by email), or delete the organizations (withdraw their funds first), then deactivate your account."
+      "You are the Owner of Acme Ops and Beta Labs. Make someone in each an Admin and transfer ownership to them (they accept by email), or delete the organizations (withdraw their funds first), then deactivate your account."
+    );
+  });
+
+  it("names the one without an Admin first, as the step before the transfer", () => {
+    expect(
+      ownerMustTransferMessage([org("Acme Ops", true), org("Beta Labs", false)])
+    ).toBe(
+      "You are the Owner of Acme Ops and Beta Labs. Beta Labs has no Admin yet, so make someone there an Admin first. Then transfer ownership of each to an Admin (they accept by email), or delete the organizations (withdraw their funds first), and deactivate your account."
     );
   });
 
   it("says have for several without an Admin among others", () => {
     expect(
       ownerMustTransferMessage([
-        { id: "o1", name: "Acme Ops", hasAdmin: true },
-        { id: "o2", name: "Beta Labs", hasAdmin: false },
-        { id: "o3", name: "Gamma Co", hasAdmin: false },
+        org("Acme Ops", true),
+        org("Beta Labs", false),
+        org("Gamma Co", false),
       ])
     ).toBe(
-      "You are the Owner of Acme Ops, Beta Labs, Gamma Co. Transfer ownership of each to an Admin (they accept by email), or delete the organizations (withdraw their funds first), then deactivate your account. Beta Labs, Gamma Co have no Admin yet: make a member an Admin there first."
-    );
-  });
-
-  it("names the organizations without an Admin when only some have one", () => {
-    expect(
-      ownerMustTransferMessage([
-        { id: "o1", name: "Acme Ops", hasAdmin: true },
-        { id: "o2", name: "Beta Labs", hasAdmin: false },
-      ])
-    ).toBe(
-      "You are the Owner of Acme Ops, Beta Labs. Transfer ownership of each to an Admin (they accept by email), or delete the organizations (withdraw their funds first), then deactivate your account. Beta Labs has no Admin yet: make a member an Admin there first."
+      "You are the Owner of Acme Ops, Beta Labs and Gamma Co. Beta Labs and Gamma Co have no Admin yet, so make someone in each an Admin first. Then transfer ownership of each to an Admin (they accept by email), or delete the organizations (withdraw their funds first), and deactivate your account."
     );
   });
 });

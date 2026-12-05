@@ -1,6 +1,10 @@
 import { and, count, eq, isNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import {
+  isWalletEmail,
+  walletAddressFromEmail,
+} from "@/lib/auth/wallet-constants";
 import { db } from "@/lib/db";
 import {
   organizationApiKeys,
@@ -230,7 +234,13 @@ export async function POST(request: Request): Promise<NextResponse> {
             resourceType: "invitation",
             resourceId: invite.id,
             correlationId,
-            before: { email: invite.email, role: invite.role },
+            // A wallet account's email is synthetic: record its address instead.
+            before: isWalletEmail(invite.email)
+              ? {
+                  walletAddress: walletAddressFromEmail(invite.email),
+                  role: invite.role,
+                }
+              : { email: invite.email, role: invite.role },
             metadata: { reason: "owner_deactivated" },
           })),
         ];

@@ -519,13 +519,14 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
       try {
         await removal`BEGIN`;
         await removal`SELECT id FROM member WHERE id = ${memberId(ADMIN)} FOR UPDATE`;
+        const [{ pid }] = await removal`SELECT pg_backend_pid() AS pid`;
         accepting = accept(id, ADMIN);
-        // The accept's own member-row lock waits (its query names the lock mode).
+        // Some session (the accept) is blocked by the removal's lock.
         let waiting = false;
         for (let i = 0; i < 100 && !waiting; i += 1) {
           const [row] = await queryClient`
             SELECT count(*)::int AS n FROM pg_stat_activity
-            WHERE wait_event_type = 'Lock' AND query ILIKE '%for no key update%'
+            WHERE ${pid}::int = ANY(pg_blocking_pids(pid))
           `;
           waiting = (row?.n as number) > 0;
           if (!waiting) {

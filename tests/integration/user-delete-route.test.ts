@@ -102,6 +102,7 @@ vi.mock("@/lib/security/audit-log", async (importActual) => {
 });
 
 import { POST } from "@/app/api/user/delete/route";
+import { recordAuditEvents } from "@/lib/security/audit-log";
 
 function buildRequest(body: unknown): Request {
   return new Request("http://localhost/api/user/delete", {
@@ -161,6 +162,8 @@ describe("POST /api/user/delete -- an Owner with others in the organization", ()
     expect(mockBlocking).toHaveBeenCalledWith(txStub, USER_ID);
     expect(txUpdateCalls).toHaveLength(0);
     expect(txDeleteCalls).toHaveLength(0);
+    // Its invitation cancels roll back with it: no events for them.
+    expect(recordAuditEvents).not.toHaveBeenCalled();
   });
 
   it("deactivates a sole Owner or a non-owner as before", async () => {

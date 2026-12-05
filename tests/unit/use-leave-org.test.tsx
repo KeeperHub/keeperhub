@@ -137,14 +137,14 @@ describe("useLeaveOrg", () => {
     mocks.leave.mockRejectedValue(
       new ApiError(
         409,
-        "Transfer ownership to an Admin first (they accept by email), then leave as an Admin. If there is no Admin, make a member an Admin first."
+        "You are the Owner, so you cannot leave. Transfer ownership to an Admin first (they accept by email), then leave. No other Admin? Make someone an Admin, or invite one."
       )
     );
     await act(async () => {
       await state?.leave();
     });
     expect(mocks.error).toHaveBeenCalledWith(
-      "Transfer ownership to an Admin first (they accept by email), then leave as an Admin. If there is no Admin, make a member an Admin first."
+      "You are the Owner, so you cannot leave. Transfer ownership to an Admin first (they accept by email), then leave. No other Admin? Make someone an Admin, or invite one."
     );
     expect(mocks.replace).not.toHaveBeenCalled();
     expect(state?.working).toBe(false);

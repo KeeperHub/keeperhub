@@ -87,16 +87,19 @@ Every refusal leaves the roles as they were.
 | 400 | `target_is_self` | `newOwnerMemberId` is your own membership |
 | 401 | `factors_required`, `signature_required` | The step-up codes or signature are missing; a code has been emailed |
 | 401 | `mfa_code_invalid`, `email_code_invalid`, `wallet_signature_invalid` | A code or the signature is wrong |
+| 401 | `wallet_not_linked` | A wallet account has no wallet linked to sign with |
 | 401 | `session_required` | Not signed in, or called with an API key |
 | 403 | `not_member`, `not_owner` | You are not in this organization, or not its owner |
 | 403 | `mfa_not_enrolled`, `mfa_pending` | Your account has no two-factor authentication set up, or this session has not finished it |
+| 403 | `org_mfa_enrollment_required` | You sign in with a wallet, the organization requires two-factor authentication, and your account has none |
 | 404 | `target_not_found` | No such member in this organization (they may have just been removed) |
 | 409 | `target_not_admin` | That member is not an admin (their role may have just changed) |
 | 409 | `target_deactivated` | That member's account is deactivated |
 | 409 | `target_unreachable` | That member has no verified email address to send the link to (wallet accounts need a step-up email) |
 | 409 | `request_replaced` | Another request replaced this one, or it was cancelled, while it was being sent; the email may have gone out with a link that no longer works |
-| 429 | `rate_limited` | Too many attempts; wait and try again |
+| 429 | `rate_limited` | Too many attempts; wait for the `Retry-After` header's seconds and try again |
 | 503 | `email_send_failed` | The confirmation code, or the request email, could not be sent; no request is open (an earlier one it replaced is gone too), try again |
+| 500 | `server_misconfigured` | The step-up could not run; nothing was sent, try again later |
 | 500 | | Unexpected error. The request may or may not have been sent: check the open request (below) before trying again |
 
 ### See the Open Request
@@ -179,12 +182,13 @@ Nothing changes and the owner is emailed. Returns `{ "declined": true }`.
 | 401 | `wallet_not_linked` | Accept only: a wallet account has no wallet linked to sign with |
 | 403 | `not_recipient` | The request was sent to another account; `signedInAs` names the account you are signed in with |
 | 403 | `mfa_not_enrolled`, `mfa_pending` | Accept only: your account has no two-factor authentication set up, or this session has not finished it |
-| 403 | `org_mfa_enrollment_required` | Accept only: the organization requires two-factor authentication and your account has none |
+| 403 | `org_mfa_enrollment_required` | Accept only: you sign in with a wallet, the organization requires two-factor authentication, and your account has none |
 | 403 | `not_admin_or_owner` | Accept only: you are no longer an admin of the organization |
 | 404 | `request_closed` | The link is unknown, was replaced by a newer one, or the request was cancelled, expired, accepted, declined, or can no longer go through |
-| 429 | `rate_limited` | Accept only: too many attempts; wait and try again |
+| 429 | `rate_limited` | Accept only: too many attempts; wait for the `Retry-After` header's seconds and try again |
 | 503 | `email_send_failed` | Accept only: the emailed code could not be sent; try again |
-| 500 | `server_misconfigured`, or none | Unexpected error. On accept, the transfer may or may not have happened: list the members and check who has `role` `owner` |
+| 500 | `server_misconfigured` | Accept only: the step-up could not run; nothing changed, try again later |
+| 500 | | Unexpected error. On accept, the transfer may or may not have happened: list the members and check who has `role` `owner` |
 
 ### What Stays the Same
 

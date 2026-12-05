@@ -24,6 +24,12 @@ vi.mock("@/lib/org/owned-orgs", async (importActual) => ({
       blocking: [],
       cancelled: [
         { id: "inv1", organizationId: "o2", email: "a@x.test", role: "admin" },
+        {
+          id: "inv2",
+          organizationId: "o2",
+          email: "0xabc@wallet.keeperhub.com",
+          role: "member",
+        },
       ],
     }),
 }));
@@ -142,16 +148,22 @@ describe("POST /api/user/delete cascade audit", () => {
       "session.revoked",
       "org_api_key.revoked",
       "member.invitation_cancelled",
+      "member.invitation_cancelled",
     ]);
-    expect(events[0].metadata?.invitationsCancelled).toBe(1);
+    expect(events[0].metadata?.invitationsCancelled).toBe(2);
     // Org-scoped, naming the invitation.
     const inviteEvent = events.find(
       (e) => e.action === "member.invitation_cancelled"
     );
     expect(inviteEvent?.resourceId).toBe("inv1");
     expect(inviteEvent?.actor.organizationId).toBe("o2");
-    // Says which invitation, as member.invited does.
+    // Says which invitation, as member.invited does; a wallet invitee by address.
     expect(inviteEvent?.before).toEqual({ email: "a@x.test", role: "admin" });
+    const walletEvent = events.find((e) => e.resourceId === "inv2");
+    expect(walletEvent?.before).toEqual({
+      walletAddress: "0xabc",
+      role: "member",
+    });
     // All share one correlation id.
     const ids = new Set(events.map((e) => e.correlationId));
     expect(ids.size).toBe(1);

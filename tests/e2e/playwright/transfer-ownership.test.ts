@@ -318,6 +318,7 @@ test.describe("transferring ownership", () => {
       const org = {
         id: "e2e-org-1",
         name: "A Rather Long Organization Name Ltd",
+        hasAdmin: true,
       };
       await page.route("**/api/user/delete", async (route: Route) => {
         await route.fulfill({

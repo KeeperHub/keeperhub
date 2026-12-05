@@ -202,9 +202,9 @@ export function DeactivateAccountSection(): React.ReactElement {
                               closeOverlays();
                             }}
                           >
-                            {org.hasAdmin === false
-                              ? `Make an Admin in ${org.name}`
-                              : `Transfer ownership of ${org.name}`}
+                            {org.hasAdmin
+                              ? `Transfer ownership of ${org.name}`
+                              : `Make someone an Admin in ${org.name}`}
                           </Link>
                         </span>
                       ))}

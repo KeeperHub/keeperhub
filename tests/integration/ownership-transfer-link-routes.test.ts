@@ -14,6 +14,7 @@ const {
   recordAuditEvents,
   alertHighRiskAudit,
   logSystemError,
+  logSystemWarn,
   order,
 } = vi.hoisted(() => ({
   getSession: vi.fn(),
@@ -28,6 +29,7 @@ const {
   recordAuditEvents: vi.fn(),
   alertHighRiskAudit: vi.fn(),
   logSystemError: vi.fn(),
+  logSystemWarn: vi.fn(),
   order: [] as string[],
 }));
 const TX = { tx: true };
@@ -55,6 +57,7 @@ vi.mock("@/lib/security/audit-alerts", () => ({ alertHighRiskAudit }));
 vi.mock("@/lib/logging", () => ({
   ErrorCategory: { DATABASE: "db" },
   logSystemError,
+  logSystemWarn,
 }));
 vi.mock("@/lib/db", () => ({
   db: {
@@ -453,25 +456,47 @@ describe("POST /api/ownership-transfers/:token/accept", () => {
     }
   );
 
-  it("answers 404 request_closed when Postgres broke a deadlock on this side", async () => {
-    acceptRequest.mockRejectedValue(
-      Object.assign(new Error("Failed query"), {
-        cause: Object.assign(new Error("deadlock detected"), { code: "40P01" }),
-      })
-    );
+  const deadlock = (): Error =>
+    Object.assign(new Error("Failed query"), {
+      cause: Object.assign(new Error("deadlock detected"), { code: "40P01" }),
+    });
+
+  it("tries once more after Postgres broke a deadlock on this side, and logs it", async () => {
+    acceptRequest.mockRejectedValueOnce(deadlock());
+
+    const response = await accept();
+
+    expect(response.status).toBe(200);
+    expect(acceptRequest).toHaveBeenCalledTimes(2);
+    expect(logSystemWarn).toHaveBeenCalledTimes(1);
+    expect(logSystemError).not.toHaveBeenCalled();
+  });
+
+  it("answers request_closed when the retry finds the request gone", async () => {
+    acceptRequest
+      .mockRejectedValueOnce(deadlock())
+      .mockResolvedValueOnce({ success: false, error: "REQUEST_GONE" });
 
     const response = await accept();
 
     expect(response.status).toBe(404);
     expect((await response.json()).code).toBe("request_closed");
-    expect(logSystemError).not.toHaveBeenCalled();
+    expect(logSystemWarn).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers 500 when the retry deadlocks too", async () => {
+    acceptRequest.mockRejectedValue(deadlock());
+
+    const response = await accept();
+
+    expect(response.status).toBe(500);
+    expect(acceptRequest).toHaveBeenCalledTimes(2);
+    expect(logSystemError).toHaveBeenCalled();
     expect(alertHighRiskAudit).not.toHaveBeenCalled();
-    await emailsSent();
-    expect(sendTransferredNotices).not.toHaveBeenCalled();
   });
 
   it("answers 500 when the transaction throws, with no alert or email", async () => {
-    acceptRequest.mockRejectedValue(new Error("deadlock"));
+    acceptRequest.mockRejectedValue(new Error("boom"));
 
     const response = await accept();
 

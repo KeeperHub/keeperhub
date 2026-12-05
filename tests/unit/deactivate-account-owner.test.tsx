@@ -105,7 +105,7 @@ describe("Deactivate account: an Owner with others in the organization", () => {
       answer(409, {
         error: "You are the Owner of Acme Ops. Transfer ownership first.",
         code: "owner_must_transfer",
-        organizations: [{ id: "org-1", name: "Acme Ops" }],
+        organizations: [{ id: "org-1", name: "Acme Ops", hasAdmin: true }],
       })
     );
 
@@ -154,7 +154,7 @@ describe("Deactivate account: an Owner with others in the organization", () => {
     // An organization with no Admin to pick asks for one first.
     expect(links).toEqual([
       "Transfer ownership of Acme Ops",
-      "Make an Admin in Beta Labs",
+      "Make someone an Admin in Beta Labs",
     ]);
   });
 

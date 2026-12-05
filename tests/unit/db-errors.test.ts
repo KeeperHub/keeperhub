@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   curateDbError,
+  isDeadlock,
   isStatementTimeout,
   isUniqueViolation,
 } from "@/lib/db/errors";
@@ -188,5 +189,13 @@ describe("curateDbError", () => {
     const curated = curateDbError(driverError);
     expect(curated.message).not.toContain("workflow_executions_pkey");
     expect(curated.message).toBe("This record already exists.");
+  });
+});
+
+describe("isDeadlock", () => {
+  it("is true for deadlock_detected under a wrapper, false for others", () => {
+    expect(isDeadlock(wrapToDepth(1, "40P01"))).toBe(true);
+    expect(isDeadlock({ code: "23505" })).toBe(false);
+    expect(isDeadlock(new Error("deadlock"))).toBe(false);
   });
 });
