@@ -2844,6 +2844,78 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(rows).toHaveLength(1);
     });
 
+    it("custom rules start as an unchecked copy of the org's people and methods", async () => {
+      const org = await makeOrg("copyorg");
+      const live = await makeChannel(org, "discord", "always", "live");
+      const dead = await makeChannel(org, "telegram", "backup", "dead");
+      await db
+        .update(failureAlertChannels)
+        .set({ stoppedAt: new Date(), stoppedReason: "It stopped working." })
+        .where(eq(failureAlertChannels.id, dead.id));
+      const wf = await makeWorkflow(org, "Copy keeper");
+      const save = (body: Record<string, unknown>) =>
+        workflowSettings.saveWorkflowOverride({
+          workflowId: wf,
+          organizationId: org.orgId,
+          userId: org.userId,
+          body,
+        });
+      const payload = (c: Channel, stoppedReason?: string) => ({
+        id: c.id,
+        kind: c.kind,
+        integrationId: c.integrationId,
+        destination: c.destination,
+        role: c.role,
+        stoppedReason,
+      });
+      const before = providers.calls.length;
+      await save({
+        threshold: 5,
+        timeLimitMinutes: 0,
+        recipientUserIds: [org.userId],
+        customChannels: true,
+        channels: [payload(live), payload(dead, "It stopped working.")],
+        version: 0,
+      });
+      // Checked when the org saved them, so not checked again.
+      expect(providers.calls.length).toBe(before);
+      const own = await db
+        .select()
+        .from(failureAlertChannels)
+        .where(eq(failureAlertChannels.workflowId, wf));
+      expect(own).toHaveLength(2);
+      expect(own.map((c) => c.id)).not.toContain(live.id);
+      expect(own.find((c) => c.kind === "telegram")?.stoppedAt).not.toBeNull();
+      expect((await channelById(live.id))?.workflowId).toBeNull();
+
+      const listed = async () =>
+        (
+          await settings.loadOrgSettingsView(org.orgId, org.userId)
+        ).customWorkflows.find((w) => w.id === wf);
+      expect(await listed()).toMatchObject({
+        customRecipients: false,
+        customChannels: false,
+      });
+
+      // Dropping one makes the methods its own.
+      const kept = own.find((c) => c.kind === "discord");
+      if (!kept) {
+        throw new Error("discord copy missing");
+      }
+      await save({
+        threshold: 5,
+        timeLimitMinutes: 0,
+        recipientUserIds: [org.userId],
+        customChannels: true,
+        channels: [payload({ ...kept, token: "" })],
+        version: 1,
+      });
+      expect(await listed()).toMatchObject({
+        customRecipients: false,
+        customChannels: true,
+      });
+    });
+
     it("refuses more than 20 channels before checking any of them", async () => {
       const integrationId = await makeConnection(zeta, "telegram", "live");
       const before = providers.calls.length;

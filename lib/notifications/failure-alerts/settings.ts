@@ -275,6 +275,19 @@ function capReached(usage: { used: number; limit: number } | null): boolean {
   return usage !== null && usage.used >= usage.limit;
 }
 
+function sameIds(a: string[], b: string[]): boolean {
+  return a.length === b.length && b.every((id) => a.includes(id));
+}
+
+/** Where a method sends, and as what. */
+function methodKey(m: {
+  integrationId: string;
+  destination: string;
+  role: string;
+}): string {
+  return JSON.stringify([m.integrationId, m.destination, m.role]);
+}
+
 export async function loadOrgSettingsView(
   organizationId: string,
   viewerUserId: string
@@ -336,6 +349,8 @@ export async function loadOrgSettingsView(
         workflowId: failureAlertChannels.workflowId,
         stoppedAt: failureAlertChannels.stoppedAt,
         integrationId: failureAlertChannels.integrationId,
+        destination: failureAlertChannels.destination,
+        role: failureAlertChannels.role,
       })
       .from(failureAlertChannels)
       .where(
@@ -363,9 +378,18 @@ export async function loadOrgSettingsView(
   // Who delivery emails: people who left dropped, the owners back when needed.
   const recipientUserIds = recipientIdsFor(policy.recipientUserIds, members);
   const defaults = recipientIdsFor(null, members);
-  const recipientsAreDefault =
-    recipientUserIds.length === defaults.length &&
-    defaults.every((id) => recipientUserIds.includes(id));
+  const recipientsAreDefault = sameIds(recipientUserIds, defaults);
+  // A workflow holding a copy of the org's people or methods is not listed as having its own.
+  const orgMethods = channels.map(methodKey);
+  const ownMethods = new Map<string, string[]>();
+  for (const m of workflowMethods) {
+    if (m.workflowId) {
+      ownMethods.set(m.workflowId, [
+        ...(ownMethods.get(m.workflowId) ?? []),
+        methodKey(m),
+      ]);
+    }
+  }
 
   return {
     enabled: isFailureAlertsEnabledForOrg(organizationId),
@@ -391,8 +415,15 @@ export async function loadOrgSettingsView(
       pauseUntilSuccess: row.pauseUntilSuccess,
       threshold: row.threshold,
       timeLimitMinutes: row.timeLimitMinutes,
-      customRecipients: row.recipientUserIds !== null,
-      customChannels: row.customChannels,
+      customRecipients:
+        row.recipientUserIds !== null &&
+        !sameIds(
+          recipientIdsFor(row.recipientUserIds, members),
+          recipientUserIds
+        ),
+      customChannels:
+        row.customChannels &&
+        !sameIds(ownMethods.get(row.id) ?? [], orgMethods),
       disableWorkflow: row.disableWorkflow,
       // Only methods it uses: ones left from before "own methods" was turned off do not count.
       brokenMethods: row.customChannels
