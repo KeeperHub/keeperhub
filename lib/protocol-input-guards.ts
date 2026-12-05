@@ -71,7 +71,67 @@ function contractAddressOn(
   return address?.toLowerCase();
 }
 
+// Hex zero, or a decimal zero with or without a point ("0", "0.0", ".000").
+// Empty and bare-point strings are not zero and do not match.
+const ZERO_AMOUNT_RE = /^(0x0*|0+(\.0*)?|\.0+)$/i;
+
+// SwapRouter02 treats these two addresses as flags: address(1) is rewritten to
+// msg.sender and address(2) to the router itself.
+const SWAP_ROUTER_SENTINEL_RECIPIENTS: readonly string[] = [
+  "0x0000000000000000000000000000000000000001",
+  "0x0000000000000000000000000000000000000002",
+];
+
+/** True for a zero amount written as a number, bigint, or decimal/hex string. */
+function isZeroAmount(value: unknown): boolean {
+  if (typeof value === "number") {
+    return value === 0;
+  }
+  if (typeof value === "bigint") {
+    return value === BigInt(0);
+  }
+  if (typeof value !== "string") {
+    return false;
+  }
+  const trimmed = value.trim();
+  return trimmed !== "" && ZERO_AMOUNT_RE.test(trimmed);
+}
+
+const SWAP_RECIPIENT_REJECT = (value: unknown): string | null => {
+  const recipient = normalizeAddress(value);
+  if (
+    recipient === undefined ||
+    !SWAP_ROUTER_SENTINEL_RECIPIENTS.includes(recipient.toLowerCase())
+  ) {
+    return null;
+  }
+  return "Recipient cannot be address(1) or address(2): the Uniswap swap router reads address(1) as the caller and address(2) as the router itself, so the output is left in the router where its public sweepToken lets anyone take it. Set the wallet or contract that should receive the output.";
+};
+
 const GUARDS: readonly ProtocolInputGuard[] = [
+  {
+    protocolSlug: "uniswap",
+    functionName: "exactInputSingle",
+    field: "recipient",
+    reject: SWAP_RECIPIENT_REJECT,
+  },
+  {
+    protocolSlug: "uniswap",
+    functionName: "exactOutputSingle",
+    field: "recipient",
+    reject: SWAP_RECIPIENT_REJECT,
+  },
+  {
+    // Zero amountIn is the router's CONTRACT_BALANCE flag: it swaps whatever
+    // tokenIn the router already holds, not zero tokens.
+    protocolSlug: "uniswap",
+    functionName: "exactInputSingle",
+    field: "amountIn",
+    reject: (value) =>
+      isZeroAmount(value)
+        ? "Amount In cannot be zero: the Uniswap swap router reads zero as its entire held balance of the input token, not as an empty swap. Enter the amount to swap."
+        : null,
+  },
   {
     // NonfungiblePositionManager.collect rewrites a zero recipient to the
     // position manager itself, and its `sweepToken` is unrestricted, so the
