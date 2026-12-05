@@ -127,12 +127,12 @@ async function assertPluginUrlFieldsArePublic(
       if (error instanceof SsrfBlockedError) {
         return { status: "error", message: `${field.label}: ${error.message}` };
       }
+      // A secret url field may be a stored value: never echo it back.
+      const fallback = "URL is invalid or could not be resolved";
       return {
         status: "error",
         message:
-          error instanceof Error
-            ? error.message
-            : "URL is invalid or could not be resolved",
+          error instanceof Error && !field.secret ? error.message : fallback,
       };
     }
   }
