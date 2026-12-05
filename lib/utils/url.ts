@@ -1,7 +1,7 @@
 /**
  * Trailing-slash normalisation for base URLs.
  *
- * This regex had been declared eighteen times across the app under three
+ * This normalisation had been declared eighteen times across the app under three
  * names (TRAILING_SLASH, TRAILING_SLASH_RE, RE_TRAILING_SLASH) in two
  * different flavours: /\/$/ strips one slash, /\/+$/ strips every trailing
  * slash. Both flavours shipped under the name TRAILING_SLASH, so a base URL
@@ -13,8 +13,10 @@
  * the behaviour they all want.
  */
 
-const TRAILING_SLASHES = /\/+$/;
-
 export function stripTrailingSlashes(value: string): string {
-  return value.replace(TRAILING_SLASHES, "");
+  let end = value.length;
+  while (end > 0 && value[end - 1] === "/") {
+    end -= 1;
+  }
+  return value.slice(0, end);
 }

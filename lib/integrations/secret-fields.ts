@@ -2,9 +2,9 @@ import type {
   IntegrationConfig,
   IntegrationType,
 } from "@/lib/types/integration";
+import { stripTrailingSlashes } from "@/lib/utils/url";
 import { getIntegration as getPluginDefinition } from "@/plugins/registry";
 
-const TRAILING_SLASHES = /\/+$/;
 const URL_AUTHORITY = /^([a-z][a-z0-9+.-]*:\/\/[^/?#]*)/i;
 
 /**
@@ -80,7 +80,7 @@ function normalizeDestinationValue(value: unknown, key: string): string {
   if (value === undefined || value === null) {
     return "";
   }
-  const trimmed = String(value).trim().replace(TRAILING_SLASHES, "");
+  const trimmed = stripTrailingSlashes(String(value).trim());
   const match = URL_AUTHORITY.exec(trimmed);
   if (match) {
     return match[1].toLowerCase() + trimmed.slice(match[1].length);
