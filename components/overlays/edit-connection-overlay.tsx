@@ -403,7 +403,7 @@ export function EditConnectionForm({
 
     const renderedFields = formFields.map((field) => {
       const help = renderFieldHelp(field);
-      if (field.type === "password") {
+      if (field.type === "password" || field.secret) {
         return (
           <SecretField
             configKey={field.configKey}

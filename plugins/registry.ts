@@ -422,6 +422,8 @@ export type IntegrationPlugin = {
     exclusiveGroup?: string;
     /** Shown on the divider that opens the group, on its first field. */
     exclusiveGroupLabel?: string;
+    /** Treat this non-password field as a credential: never returned to clients. */
+    secret?: boolean;
   }>;
 
   // Testing configuration (lazy-loaded to avoid bundling Node.js packages in client)

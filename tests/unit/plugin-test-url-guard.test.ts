@@ -105,3 +105,36 @@ describe("handlePluginTest url-field SSRF guard", () => {
     expect(result.status).toBe("success");
   });
 });
+
+describe("handlePluginTest url-field SSRF guard for secret url fields", () => {
+  it("still checks a url field flagged secret", async () => {
+    assertUrlIsPublic
+      .mockReset()
+      .mockRejectedValue(
+        new FakeSsrfBlockedError("blocked by SSRF policy (private).")
+      );
+    testFn.mockReset();
+    getCredentialMapping.mockReset().mockReturnValue({});
+    getIntegration.mockReturnValue({
+      type: "evm-chain",
+      formFields: [
+        {
+          id: "rpcUrl",
+          label: "JSON-RPC URL",
+          type: "url" as const,
+          secret: true,
+          configKey: "EVM_CHAIN_RPC_URL",
+        },
+      ],
+      testConfig: { getTestFunction: () => Promise.resolve(testFn) },
+    });
+
+    const result = await handlePluginTest("evm-chain", {
+      EVM_CHAIN_RPC_URL: "http://10.0.0.1",
+    });
+
+    expect(result.status).toBe("error");
+    expect(assertUrlIsPublic).toHaveBeenCalledWith("http://10.0.0.1");
+    expect(testFn).not.toHaveBeenCalled();
+  });
+});

@@ -13,6 +13,12 @@ describe("getSecretConfigKeys", () => {
     expect(getSecretConfigKeys("sendgrid")).toEqual(new Set(["apiKey"]));
   });
 
+  it("includes url fields flagged secret", () => {
+    expect(getSecretConfigKeys("evm-chain")).toEqual(
+      new Set(["EVM_CHAIN_RPC_URL"])
+    );
+  });
+
   it("declares secret keys for system integrations with no plugin", () => {
     expect(getSecretConfigKeys("database")).toEqual(
       new Set(["password", "url"])
@@ -66,6 +72,28 @@ describe("stripSecretConfig", () => {
 
   it("handles empty config", () => {
     expect(stripSecretConfig({}, "database")).toEqual({});
+  });
+});
+
+describe("stripSecretConfig for flagged url fields", () => {
+  it("keeps the evm-chain RPC field typed url so the SSRF pre-flight applies", async () => {
+    const { getIntegration } = await import("@/plugins/registry");
+    const field = getIntegration("evm-chain")?.formFields.find(
+      (f) => f.configKey === "EVM_CHAIN_RPC_URL"
+    );
+    expect(field?.type).toBe("url");
+    expect(field?.secret).toBe(true);
+  });
+
+  it("removes the evm-chain RPC URL and keeps the display name", () => {
+    const stripped = stripSecretConfig(
+      {
+        EVM_CHAIN_RPC_URL: "https://rpc.example.com/v2/key",
+        EVM_CHAIN_NAME: "Example",
+      },
+      "evm-chain"
+    );
+    expect(stripped).toEqual({ EVM_CHAIN_NAME: "Example" });
   });
 });
 
@@ -139,7 +167,7 @@ describe("no plugin leaks a credential through a response", () => {
 
     for (const plugin of getAllIntegrations()) {
       const secretFields = plugin.formFields.filter(
-        (field) => field.type === "password"
+        (field) => field.type === "password" || field.secret
       );
       if (secretFields.length === 0) {
         continue;

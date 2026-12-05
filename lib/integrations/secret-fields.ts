@@ -36,7 +36,7 @@ export function getSecretConfigKeys(
 
   const keys = new Set<string>();
   for (const field of plugin.formFields) {
-    if (field.type === "password") {
+    if (field.type === "password" || field.secret) {
       keys.add(field.configKey);
     }
   }
