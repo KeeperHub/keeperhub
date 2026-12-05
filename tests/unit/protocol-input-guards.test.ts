@@ -104,6 +104,47 @@ describe("protocol input guards", () => {
     }
   });
 
+  // SwapRouter02 reads address(1) as msg.sender and address(2) as the router
+  // itself, and amountIn of zero as the router's whole held balance. The
+  // output or input then sits in a contract whose sweepToken is public.
+  it("rejects router sentinel recipients and zero amountIn on uniswap swaps", () => {
+    const routerSelf = "0x0000000000000000000000000000000000000002";
+    const callerSentinel = "0x0000000000000000000000000000000000000001";
+    for (const functionName of ["exactInputSingle", "exactOutputSingle"]) {
+      for (const recipient of [routerSelf, callerSentinel]) {
+        expect(
+          checkProtocolInputGuards("uniswap", functionName, {
+            recipient,
+            amountIn: "1",
+          }).ok,
+          `${functionName} recipient ${recipient}`
+        ).toBe(false);
+      }
+    }
+    for (const amountIn of ["0", "0.0", "0.000", ".0", "0x0", 0]) {
+      expect(
+        checkProtocolInputGuards("uniswap", "exactInputSingle", {
+          recipient: WALLET,
+          amountIn,
+        }).ok,
+        `amountIn ${String(amountIn)}`
+      ).toBe(false);
+    }
+    // Empty input is not a zero amount; the encoder rejects it with its own message.
+    expect(
+      checkProtocolInputGuards("uniswap", "exactInputSingle", {
+        recipient: WALLET,
+        amountIn: "",
+      }).ok
+    ).toBe(true);
+    expect(
+      checkProtocolInputGuards("uniswap", "exactInputSingle", {
+        recipient: WALLET,
+        amountIn: "1",
+      }).ok
+    ).toBe(true);
+  });
+
   it("does not fire on other functions or other protocols", () => {
     expect(
       checkProtocolInputGuards("uniswap", "decreaseLiquidity", {
