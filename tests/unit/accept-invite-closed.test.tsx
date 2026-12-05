@@ -217,6 +217,48 @@ describe("other ways in end on the same screen", () => {
     expect(button("Sign to join")).toBeUndefined();
   });
 
+  it.each([
+    ["expired", "This invitation has expired.", "Invitation Expired"],
+    [
+      "wrong_account",
+      "Sign in with the invited wallet to accept.",
+      "Invitation Unavailable",
+    ],
+    [
+      "invalid_role",
+      "This invitation's role cannot be accepted.",
+      "Invitation Unavailable",
+    ],
+    [
+      "not_wallet_invite",
+      "This invitation is not for a wallet account.",
+      "Invitation Unavailable",
+    ],
+  ])("a wallet invitee refused with %s", async (code, message, title) => {
+    mocks.email = WALLET_EMAIL;
+    mocks.acceptWalletInvite.mockRejectedValue(
+      new WalletInviteRefused(message, code)
+    );
+
+    await acceptOnce("Sign to join");
+
+    expect(document.body.textContent).toContain(title);
+    expect(document.body.textContent).toContain(message);
+    expect(button("Sign to join")).toBeUndefined();
+  });
+
+  it("keeps the wallet button for a refusal a retry can get past", async () => {
+    mocks.email = WALLET_EMAIL;
+    mocks.acceptWalletInvite.mockRejectedValue(
+      new WalletInviteRefused("Signature request was rejected.", undefined)
+    );
+
+    await acceptOnce("Sign to join");
+
+    expect(document.body.textContent).not.toContain("Invitation Unavailable");
+    expect(button("Sign to join")).toBeDefined();
+  });
+
   it("a new account refused after its email code", async () => {
     mocks.signedIn = false;
     mocks.signUp.mockResolvedValue({ data: {} });

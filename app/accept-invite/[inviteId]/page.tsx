@@ -199,7 +199,14 @@ async function trySignIn(email: string, password: string) {
 const NO_LONGER_OPEN =
   "This invitation is no longer open. Ask the organization for a new one if you still need access.";
 // Wallet accept refusals a retry cannot get past.
-const WALLET_CLOSED_CODES = new Set(["no_active_owner", "not_pending"]);
+const WALLET_CLOSED_CODES = new Set([
+  "no_active_owner",
+  "not_pending",
+  "expired",
+  "wrong_account",
+  "invalid_role",
+  "not_wallet_invite",
+]);
 
 type AcceptResult =
   | { success: true }
@@ -234,7 +241,7 @@ function AcceptDirectState({
 }: {
   invitation: InvitationData;
   onSuccess: () => void;
-  onClosed: (message: string) => void;
+  onClosed: (message: string, expired?: boolean) => void;
 }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -268,7 +275,7 @@ function AcceptDirectState({
         err instanceof WalletInviteRefused &&
         WALLET_CLOSED_CODES.has(err.code ?? "")
       ) {
-        onClosed(err.message);
+        onClosed(err.message, err.code === "expired");
         return;
       }
       console.error("Failed to accept invitation:", err);
@@ -424,7 +431,7 @@ function VerificationFormState({
   storedPassword: string;
   onSuccess: () => void;
   onBack: () => void;
-  onClosed: (message: string) => void;
+  onClosed: (message: string, expired?: boolean) => void;
 }) {
   const [otp, setOtp] = useState("");
   const [formError, setFormError] = useState("");
@@ -906,11 +913,12 @@ export default function AcceptInvitePage() {
   };
 
   // Refused for good: show why, with no Accept button to press again.
-  const handleClosed = (message: string) => {
+  const handleClosed = (message: string, expired = false) => {
     setVerificationData({ showVerification: false, storedPassword: "" });
     setInviteError({
       error: message,
-      unavailable: true,
+      expired,
+      unavailable: !expired,
       invitation: invitation
         ? {
             email: invitation.email,

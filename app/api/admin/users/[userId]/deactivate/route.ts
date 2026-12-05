@@ -1,11 +1,28 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { member, organizationApiKeys, sessions, users } from "@/lib/db/schema";
+import { organizationApiKeys, sessions, users } from "@/lib/db/schema";
 import { sendAccountDeactivatedEmail } from "@/lib/email";
 import { authenticateKhAdmin } from "@/lib/kh-admin-auth";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
-import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
+import {
+  cancelOwnedOrgInvitations,
+  invitationCancelledEvents,
+} from "@/lib/org/owned-orgs";
+import {
+  type AuditActor,
+  buildAuditMetadata,
+  newCorrelationId,
+  recordAuditEvent,
+  recordAuditEvents,
+} from "@/lib/security/audit-log";
+
+const ADMIN_ACTOR: AuditActor = {
+  userId: null,
+  organizationId: null,
+  authMethod: "kh-admin",
+  actorLabel: "KeeperHub admin",
+};
 
 // The body is optional; callers (raita-bot auto-block, on-call tooling) may
 // POST nothing at all. notifyUser defaults to true so a deactivated user is
@@ -33,6 +50,8 @@ export async function POST(
 
   try {
     const now = new Date();
+    // Ties the invitation cancels to the deactivation in the trail.
+    const correlationId = newCorrelationId();
 
     const result = await db.transaction(async (tx) => {
       const [existing] = await tx
@@ -53,12 +72,14 @@ export async function POST(
         return { conflict: "already_deactivated" as const };
       }
 
-      // As self-deactivation does, so an invitation accept landing now waits.
-      await tx
-        .select({ id: member.id })
-        .from(member)
-        .where(eq(member.userId, userId))
-        .for("update");
+      // As self-deactivation does: locks the member rows, so an invitation
+      // accept landing now waits, and cancels the open invitations of orgs
+      // this user owns, which nobody could accept without an active Owner.
+      const cancelled = await cancelOwnedOrgInvitations(tx, userId);
+      await recordAuditEvents(
+        invitationCancelledEvents(cancelled, ADMIN_ACTOR, correlationId),
+        tx
+      );
       await tx
         .update(users)
         .set({ deactivatedAt: now, updatedAt: now })
@@ -88,6 +109,7 @@ export async function POST(
         name: existing.name,
         email: existing.email,
         deactivatedAt: now,
+        invitationsCancelled: cancelled.length,
       };
     });
 
@@ -120,17 +142,16 @@ export async function POST(
     }
 
     await recordAuditEvent({
-      actor: {
-        userId: null,
-        organizationId: null,
-        authMethod: "kh-admin",
-        actorLabel: "KeeperHub admin",
-      },
+      actor: ADMIN_ACTOR,
       action: "account.deactivated",
       resourceType: "user",
       resourceId: result.userId,
+      correlationId,
       after: { deactivatedAt: result.deactivatedAt.toISOString() },
-      metadata: buildAuditMetadata(request),
+      metadata: {
+        ...buildAuditMetadata(request),
+        invitationsCancelled: result.invitationsCancelled,
+      },
     });
 
     return NextResponse.json({

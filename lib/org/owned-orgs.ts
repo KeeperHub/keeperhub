@@ -5,6 +5,10 @@ import type { db } from "@/lib/db";
 import { invitation, member, organization, users } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
 import { includesOwner } from "@/lib/org/assignable-role";
+import type {
+  AuditActor,
+  RecordAuditEventArgs,
+} from "@/lib/security/audit-log";
 
 /** hasAdmin: an active Admin is there to take ownership. */
 export type OwnedOrg = { id: string; name: string; hasAdmin: boolean };
@@ -83,11 +87,13 @@ export async function cancelOwnedOrgInvitations(
   tx: Tx,
   userId: string
 ): Promise<CancelledInvitation[]> {
-  // Locked first, so an ownership accept landing meanwhile is waited for.
+  // Locked first, in id order, so an ownership accept landing meanwhile is
+  // waited for and two deactivations take the rows the same way.
   const rows = await tx
     .select({ id: member.organizationId, role: member.role })
     .from(member)
     .where(eq(member.userId, userId))
+    .orderBy(member.id)
     .for("update");
   const owned = rows
     .filter((row) => includesOwner(row.role))
@@ -110,6 +116,23 @@ export async function cancelOwnedOrgInvitations(
       email: invitation.email,
       role: invitation.role,
     });
+}
+
+/** One audit event per cancelled invitation, scoped to its organization. */
+export function invitationCancelledEvents(
+  cancelled: CancelledInvitation[],
+  actor: AuditActor,
+  correlationId: string
+): RecordAuditEventArgs[] {
+  return cancelled.map((invite) => ({
+    actor: { ...actor, organizationId: invite.organizationId },
+    action: "member.invitation_cancelled",
+    resourceType: "invitation",
+    resourceId: invite.id,
+    correlationId,
+    before: { email: invite.email, role: invite.role },
+    metadata: { reason: "owner_deactivated" },
+  }));
 }
 
 /** "A", "A and B", "A, B and C". */

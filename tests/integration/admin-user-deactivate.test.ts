@@ -15,21 +15,22 @@ type MockUser =
   | undefined;
 
 let mockUserForSelect: MockUser;
-const { lockRows } = vi.hoisted(() => ({
-  lockRows: vi.fn((_strength: string, _table: unknown) => Promise.resolve([])),
-}));
+const { cancelOwnedOrgInvitations, recordAuditEvent, recordAuditEvents } =
+  vi.hoisted(() => ({
+    cancelOwnedOrgInvitations: vi.fn(),
+    recordAuditEvent: vi.fn(),
+    recordAuditEvents: vi.fn(),
+  }));
 let mockShouldThrow = false;
 
 vi.mock("@/lib/db", () => {
   const txMock = {
     select: vi.fn(() => ({
-      from: vi.fn((table: unknown) => ({
+      from: vi.fn(() => ({
         where: vi.fn(() => ({
           limit: vi.fn(() =>
             Promise.resolve(mockUserForSelect ? [mockUserForSelect] : [])
           ),
-          // The user's member rows, locked for an invitation accept to wait on.
-          for: (strength: string) => lockRows(strength, table),
         })),
       })),
     })),
@@ -66,6 +67,17 @@ vi.mock("@/lib/db/schema", () => ({
   sessions: { userId: "user_id" },
   member: { id: "id", userId: "user_id" },
   organizationApiKeys: { createdBy: "created_by", revokedAt: "revoked_at" },
+}));
+
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/org/owned-orgs", async (importActual) => ({
+  ...(await importActual<typeof import("@/lib/org/owned-orgs")>()),
+  cancelOwnedOrgInvitations,
+}));
+vi.mock("@/lib/security/audit-log", async (importActual) => ({
+  ...(await importActual<typeof import("@/lib/security/audit-log")>()),
+  recordAuditEvent,
+  recordAuditEvents,
 }));
 
 vi.mock("@/lib/logging", () => ({
@@ -107,6 +119,7 @@ function makeContext(userId = TEST_USER_ID) {
 describe("POST /api/admin/users/:userId/deactivate", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    cancelOwnedOrgInvitations.mockResolvedValue([]);
     mockUserForSelect = undefined;
     mockShouldThrow = false;
     vi.stubEnv("KH_ADMIN_SECRET", TEST_SECRET);
@@ -151,8 +164,49 @@ describe("POST /api/admin/users/:userId/deactivate", () => {
       expect(data.userId).toBe(TEST_USER_ID);
       expect(data.deactivatedAt).toBeDefined();
       expect(data.email).toBeUndefined();
-      const { member } = await import("@/lib/db/schema");
-      expect(lockRows).toHaveBeenCalledWith("update", member);
+      // Locks the member rows and cancels the owned orgs' invitations.
+      expect(cancelOwnedOrgInvitations).toHaveBeenCalledWith(
+        expect.anything(),
+        TEST_USER_ID
+      );
+    });
+
+    it("records each cancelled invitation under the deactivation's correlation id", async () => {
+      mockUserForSelect = {
+        id: TEST_USER_ID,
+        name: TEST_NAME,
+        email: TEST_EMAIL,
+        deactivatedAt: null,
+      };
+      cancelOwnedOrgInvitations.mockResolvedValueOnce([
+        { id: "inv1", organizationId: "o1", email: "a@x.test", role: "admin" },
+        { id: "inv2", organizationId: "o2", email: "b@x.test", role: "member" },
+      ]);
+
+      const res = await POST(makeRequest(TEST_SECRET), makeContext());
+
+      expect(res.status).toBe(200);
+      // Written inside the transaction, with the cancels.
+      const [events, executor] = recordAuditEvents.mock.calls[0];
+      expect(executor).toBeDefined();
+      expect(events).toHaveLength(2);
+      expect(events[0]).toMatchObject({
+        action: "member.invitation_cancelled",
+        resourceType: "invitation",
+        resourceId: "inv1",
+        actor: { organizationId: "o1", authMethod: "kh-admin" },
+        before: { email: "a@x.test", role: "admin" },
+        metadata: { reason: "owner_deactivated" },
+      });
+      const root = recordAuditEvent.mock.calls[0][0];
+      expect(root.action).toBe("account.deactivated");
+      expect(root.metadata.invitationsCancelled).toBe(2);
+      const ids = new Set([
+        root.correlationId,
+        ...events.map((e: { correlationId: string }) => e.correlationId),
+      ]);
+      expect(ids.size).toBe(1);
+      expect(root.correlationId).toBeTruthy();
     });
   });
 
