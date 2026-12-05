@@ -137,8 +137,8 @@ describe("Deactivate account: an Owner with others in the organization", () => {
         error: "You are the Owner of Acme Ops, Beta Labs.",
         code: "owner_must_transfer",
         organizations: [
-          { id: "org-1", name: "Acme Ops" },
-          { id: "org-2", name: "Beta Labs" },
+          { id: "org-1", name: "Acme Ops", hasAdmin: true },
+          { id: "org-2", name: "Beta Labs", hasAdmin: false },
         ],
       })
     );
@@ -151,9 +151,10 @@ describe("Deactivate account: an Owner with others in the organization", () => {
         .querySelector('[role="alert"]')
         ?.querySelectorAll("a") ?? []),
     ].map((link) => link.textContent);
+    // An organization with no Admin to pick asks for one first.
     expect(links).toEqual([
       "Transfer ownership of Acme Ops",
-      "Transfer ownership of Beta Labs",
+      "Make an Admin in Beta Labs",
     ]);
   });
 

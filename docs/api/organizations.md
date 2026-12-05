@@ -176,11 +176,15 @@ Nothing changes and the owner is emailed. Returns `{ "declined": true }`.
 |--------|--------|------|
 | 401 | `session_required` | Not signed in |
 | 401 | `factors_required`, `signature_required`, `mfa_code_invalid`, `email_code_invalid`, `wallet_signature_invalid` | Accept only: the step-up codes or signature are missing or wrong |
+| 401 | `wallet_not_linked` | Accept only: a wallet account has no wallet linked to sign with |
 | 403 | `not_recipient` | The request was sent to another account; `signedInAs` names the account you are signed in with |
 | 403 | `mfa_not_enrolled`, `mfa_pending` | Accept only: your account has no two-factor authentication set up, or this session has not finished it |
+| 403 | `org_mfa_enrollment_required` | Accept only: the organization requires two-factor authentication and your account has none |
+| 403 | `not_admin_or_owner` | Accept only: you are no longer an admin of the organization |
 | 404 | `request_closed` | The link is unknown, was replaced by a newer one, or the request was cancelled, expired, accepted, declined, or can no longer go through |
 | 429 | `rate_limited` | Accept only: too many attempts; wait and try again |
-| 500 | | Unexpected error. On accept, the transfer may or may not have happened: list the members and check who has `role` `owner` |
+| 503 | `email_send_failed` | Accept only: the emailed code could not be sent; try again |
+| 500 | `server_misconfigured`, or none | Unexpected error. On accept, the transfer may or may not have happened: list the members and check who has `role` `owner` |
 
 ### What Stays the Same
 

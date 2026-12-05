@@ -25,7 +25,7 @@ const ERRORS: Record<
   },
   OWNER_MUST_TRANSFER: {
     message:
-      "Transfer ownership to an Admin first (they accept by email), then leave as an Admin.",
+      "Transfer ownership to an Admin first (they accept by email), then leave as an Admin. If there is no Admin, make a member an Admin first.",
     status: 409,
     code: "owner_must_transfer",
   },

@@ -10,7 +10,12 @@ import { includesOwner } from "@/lib/org/assignable-role";
 export type OwnedOrg = { id: string; name: string; hasAdmin: boolean };
 
 /** An invitation cancelled because its organization's Owner is leaving. */
-export type CancelledInvitation = { id: string; organizationId: string };
+export type CancelledInvitation = {
+  id: string;
+  organizationId: string;
+  email: string;
+  role: string | null;
+};
 
 /**
  * Organizations the user owns that another active member is also in: they
@@ -102,6 +107,8 @@ export async function cancelOwnedOrgInvitations(
     .returning({
       id: invitation.id,
       organizationId: invitation.organizationId,
+      email: invitation.email,
+      role: invitation.role,
     });
 }
 
@@ -112,30 +119,35 @@ const namesOf = (orgs: OwnedOrg[]): string =>
 function handOverOf(orgs: OwnedOrg[]): string {
   const withoutAdmin = orgs.filter((org) => !org.hasAdmin);
   if (orgs.length === 1) {
-    return withoutAdmin.length > 0
-      ? "Make a member an Admin and transfer ownership to them (they accept by email), or delete the organization (withdraw its funds first)"
-      : "Transfer ownership to an Admin (they accept by email), or delete the organization (withdraw its funds first)";
+    const first =
+      withoutAdmin.length > 0
+        ? "Make a member an Admin and transfer ownership to them"
+        : "Transfer ownership to an Admin";
+    return `${first} (they accept by email), or delete the organization (withdraw its funds first), then deactivate your account.`;
   }
-  const deleteThem = "or delete them (withdraw their funds first)";
-  if (withoutAdmin.length === orgs.length) {
-    return `Make a member of each an Admin and transfer ownership to them (they accept by email), ${deleteThem}`;
+  const first =
+    withoutAdmin.length === orgs.length
+      ? "Make a member of each an Admin and transfer ownership to them"
+      : "Transfer ownership of each to an Admin";
+  const steps = `${first} (they accept by email), or delete the organizations (withdraw their funds first), then deactivate your account.`;
+  if (withoutAdmin.length === 0 || withoutAdmin.length === orgs.length) {
+    return steps;
   }
-  if (withoutAdmin.length > 0) {
-    return `Transfer ownership of each to an Admin (they accept by email; make a member an Admin first in ${namesOf(withoutAdmin)}), ${deleteThem}`;
-  }
-  return `Transfer ownership of each to an Admin (they accept by email), ${deleteThem}`;
+  const verb = withoutAdmin.length === 1 ? "has" : "have";
+  return `${steps} ${namesOf(withoutAdmin)} ${verb} no Admin yet: make a member an Admin there first.`;
 }
 
 /** Why the Owner cannot deactivate, naming the organizations. */
 export function ownerMustTransferMessage(orgs: OwnedOrg[]): string {
-  return `You are the Owner of ${namesOf(orgs)}. ${handOverOf(orgs)}, then deactivate your account.`;
+  return `You are the Owner of ${namesOf(orgs)}. ${handOverOf(orgs)}`;
 }
 
 /**
- * Inside the deactivation transaction: open invitations first, so a wallet
- * accept either loses its claim here or is counted below; then the locked
- * Owner check, as an ownership accept may have landed meanwhile. Returns the
- * cancelled invitations too, for the audit trail.
+ * Inside the deactivation transaction: cancels the open invitations of owned
+ * organizations first, so a wallet accept either loses its claim here or is
+ * counted below; then the locked Owner check, as an ownership accept may have
+ * landed meanwhile. Returns both: the organizations that block, and the
+ * invitations cancelled (rolled back with the transaction if it is refused).
  */
 export async function ownedOrgsBlockingDeactivation(
   tx: Tx,

@@ -2,7 +2,7 @@ import "server-only";
 
 import { randomBytes } from "node:crypto";
 import { and, eq, gt, lte } from "drizzle-orm";
-import { hashSessionToken as hashToken } from "@/lib/auth-session-token-hash";
+import { hashSessionToken } from "@/lib/auth-session-token-hash";
 import { db } from "@/lib/db";
 import {
   member,
@@ -103,7 +103,7 @@ export async function saveRequest(params: {
     id: generateId(),
     fromUserId: params.fromUserId,
     toMemberId: params.toMemberId,
-    tokenHash: hashToken(token),
+    tokenHash: hashSessionToken(token),
     expiresAt,
     sentAt: now,
     createdAt: now,
@@ -138,7 +138,7 @@ export async function renewToken(
     return null;
   }
   const token = newToken();
-  const tokenHash = hashToken(token);
+  const tokenHash = hashSessionToken(token);
   const now = new Date();
   const [before] = await db
     .select({
@@ -233,7 +233,7 @@ export async function requestByToken(
     .innerJoin(member, eq(member.id, ownershipTransferRequest.toMemberId))
     .where(
       and(
-        eq(ownershipTransferRequest.tokenHash, hashToken(token)),
+        eq(ownershipTransferRequest.tokenHash, hashSessionToken(token)),
         gt(ownershipTransferRequest.expiresAt, new Date())
       )
     )
@@ -269,11 +269,16 @@ export async function acceptRequest(
       .where(
         and(
           eq(ownershipTransferRequest.id, params.requestId),
-          eq(ownershipTransferRequest.tokenHash, hashToken(params.token))
+          eq(ownershipTransferRequest.tokenHash, hashSessionToken(params.token))
         )
       );
   const [seen] = await requestRow();
-  if (!seen) {
+  // Refused before taking any lock; checked again under lock below.
+  if (
+    !seen ||
+    seen.expiresAt.getTime() <= Date.now() ||
+    seen.toUserId !== params.userId
+  ) {
     return { success: false, error: "REQUEST_GONE" };
   }
   // Member rows before the request row, the order a member removal takes
@@ -296,6 +301,7 @@ export async function acceptRequest(
   ) {
     return { success: false, error: "REQUEST_GONE" };
   }
+  // Takes the same row locks again; this transaction already holds them.
   const result = await transferOwnership(tx, {
     organizationId: row.organizationId,
     ownerUserId: row.fromUserId,

@@ -330,6 +330,7 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
         }
         await signIn`COMMIT`;
       } finally {
+        await signIn`ROLLBACK`.catch(() => undefined);
         signIn.release();
       }
     });

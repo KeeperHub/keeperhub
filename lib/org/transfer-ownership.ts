@@ -122,7 +122,7 @@ export async function transferOwnership(
   tx: Tx,
   params: Params
 ): Promise<TransferOwnershipResult> {
-  // Locked in id order, so two transfers on the same rows cannot deadlock.
+  // Locked in id order, so two transfers in one organization cannot deadlock.
   // NO KEY UPDATE still serialises role and deactivation writes, but lets
   // sessions and API keys referencing these users be inserted meanwhile.
   const rows = await lockTransferRows(tx, params);

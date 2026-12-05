@@ -33,6 +33,7 @@ const PREFIX = "test_owned_orgs_";
 
 const SHARED = `${PREFIX}shared`;
 const SOLO = `${PREFIX}solo`;
+const SHARED_2 = `${PREFIX}shared2`;
 const ME = `${PREFIX}me`;
 const OTHER = `${PREFIX}other`;
 const THIRD = `${PREFIX}third`;
@@ -76,6 +77,7 @@ describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
     await seedDb.insert(organization).values([
       { id: SHARED, name: "Shared Org", slug: SHARED, createdAt: now },
       { id: SOLO, name: "Solo Org", slug: SOLO, createdAt: now },
+      { id: SHARED_2, name: "Second Org", slug: SHARED_2, createdAt: now },
     ]);
   });
 
@@ -185,6 +187,21 @@ describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
     ]);
   });
 
+  it("tells, per organization, whether an Admin can take ownership", async () => {
+    await join(SHARED, ME, "owner");
+    await join(SHARED, OTHER, "admin");
+    await join(SHARED_2, ME, "owner");
+    // A role list is not an Admin the transfer would accept.
+    await join(SHARED_2, THIRD, "admin,owner");
+
+    const found = await ownedOrgsWithOthers(db, ME);
+
+    expect(found.sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+      { id: SHARED, name: "Shared Org", hasAdmin: true },
+      { id: SHARED_2, name: "Second Org", hasAdmin: false },
+    ]);
+  });
+
   it("cancels the open invitations of owned organizations only", async () => {
     await join(SOLO, ME, "owner");
     await join(SHARED, ME, "admin");
@@ -198,7 +215,12 @@ describe.skipIf(SKIP)("ownedOrgsWithOthers (db-backed)", () => {
     );
 
     expect(cancelled).toEqual([
-      { id: `${PREFIX}solo_inv`, organizationId: SOLO },
+      {
+        id: `${PREFIX}solo_inv`,
+        organizationId: SOLO,
+        email: "solo_inv@owned-orgs.test",
+        role: "admin",
+      },
     ]);
     expect(await statusOf("solo_inv")).toBe("canceled");
     expect(await statusOf("shared_inv")).toBe("pending");

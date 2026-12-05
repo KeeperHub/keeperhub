@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { isDeadlock } from "@/lib/db/errors";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
@@ -129,6 +130,10 @@ export async function POST(
 
     return NextResponse.json({ success: true, organizationId });
   } catch (error) {
+    // Lost a lock race (an organization deleted at that moment): nothing changed.
+    if (isDeadlock(error)) {
+      return closed();
+    }
     logSystemError(
       ErrorCategory.DATABASE,
       "[Transfer ownership] Accept failed",

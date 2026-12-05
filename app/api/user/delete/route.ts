@@ -230,6 +230,7 @@ export async function POST(request: Request): Promise<NextResponse> {
             resourceType: "invitation",
             resourceId: invite.id,
             correlationId,
+            before: { email: invite.email, role: invite.role },
             metadata: { reason: "owner_deactivated" },
           })),
         ];

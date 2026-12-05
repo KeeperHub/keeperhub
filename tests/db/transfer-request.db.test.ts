@@ -515,20 +515,24 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
       const id = await requestId();
       // A removal has the asked Admin's member row; its cascade will need the request row.
       const removal = await queryClient.reserve();
+      let accepting: ReturnType<typeof accept> | undefined;
       try {
         await removal`BEGIN`;
         await removal`SELECT id FROM member WHERE id = ${memberId(ADMIN)} FOR UPDATE`;
-        const accepting = accept(id, ADMIN);
-        // Wait until the accept is blocked on a lock.
-        for (let i = 0; i < 50; i += 1) {
-          const [waiting] = await queryClient`
-            SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted
+        accepting = accept(id, ADMIN);
+        // The accept's own member-row lock waits (its query names the lock mode).
+        let waiting = false;
+        for (let i = 0; i < 100 && !waiting; i += 1) {
+          const [row] = await queryClient`
+            SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE wait_event_type = 'Lock' AND query ILIKE '%for no key update%'
           `;
-          if ((waiting?.n as number) > 0) {
-            break;
+          waiting = (row?.n as number) > 0;
+          if (!waiting) {
+            await new Promise((resolve) => setTimeout(resolve, 20));
           }
-          await new Promise((resolve) => setTimeout(resolve, 20));
         }
+        expect(waiting).toBe(true);
         // The cascade gets the request row: the accept has not taken it yet.
         await removal`SET LOCAL lock_timeout = '3s'`;
         await removal`DELETE FROM member WHERE id = ${memberId(ADMIN)}`;
@@ -539,7 +543,10 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
           error: "REQUEST_GONE",
         });
       } finally {
+        // On a failure above: end the removal and let the accept settle.
+        await removal`ROLLBACK`.catch(() => undefined);
         removal.release();
+        await accepting?.catch(() => undefined);
       }
       expect(await storedRows()).toHaveLength(0);
       expect((await rolesOf())[OWNER]).toBe("owner");

@@ -191,7 +191,14 @@ describe.skipIf(SKIP)("deactivation racing a wallet accept (db-backed)", () => {
       finish.resolve();
       expect(await deactivation).toEqual({
         blocking: [],
-        cancelled: [{ id: INVITE, organizationId: ORG }],
+        cancelled: [
+          {
+            id: INVITE,
+            organizationId: ORG,
+            email: `${WALLET}@race.test`,
+            role: "admin",
+          },
+        ],
       });
       expect(await accept).toBe("not_pending");
       expect(await statusOfInvite()).toBe("canceled");

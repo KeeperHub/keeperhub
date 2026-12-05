@@ -222,7 +222,7 @@ Soft-deletes the authenticated user account. Requires a confirmation string in t
 
 | Status | `code` | When |
 |--------|--------|------|
-| 409 | `owner_must_transfer` | You are the owner of an organization that has other active members; transfer ownership to an admin or delete the organization first. The body lists those organizations in `organizations` (`id`, `name`, and `hasAdmin`, false when there is no active admin to transfer to yet) |
+| 409 | `owner_must_transfer` | You are the owner of an organization that has other active members; transfer ownership to an admin or delete the organization first. The body lists those organizations in `organizations` (`id`, `name`, and `hasAdmin`: when it is false there is no active admin to transfer to yet, so make a member an admin first) |
 
 Deactivating cancels the open invitations of organizations you own alone, so nobody joins them afterwards. Each cancelled invitation is recorded in that organization's audit log.
 

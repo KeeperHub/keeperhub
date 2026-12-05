@@ -22,7 +22,9 @@ vi.mock("@/lib/org/owned-orgs", async (importActual) => ({
   ownedOrgsBlockingDeactivation: () =>
     Promise.resolve({
       blocking: [],
-      cancelled: [{ id: "inv1", organizationId: "o2" }],
+      cancelled: [
+        { id: "inv1", organizationId: "o2", email: "a@x.test", role: "admin" },
+      ],
     }),
 }));
 
@@ -148,6 +150,8 @@ describe("POST /api/user/delete cascade audit", () => {
     );
     expect(inviteEvent?.resourceId).toBe("inv1");
     expect(inviteEvent?.actor.organizationId).toBe("o2");
+    // Says which invitation, as member.invited does.
+    expect(inviteEvent?.before).toEqual({ email: "a@x.test", role: "admin" });
     // All share one correlation id.
     const ids = new Set(events.map((e) => e.correlationId));
     expect(ids.size).toBe(1);

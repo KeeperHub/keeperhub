@@ -117,6 +117,14 @@ export function isUniqueViolation(err: unknown): boolean {
   return pgErrorCode(err) === UNIQUE_VIOLATION;
 }
 
+/** Postgres `deadlock_detected`: Postgres aborted this side of a lock cycle. */
+const DEADLOCK_DETECTED = "40P01";
+
+/** True when a caught DB error is a deadlock Postgres broke by aborting this side. */
+export function isDeadlock(err: unknown): boolean {
+  return pgErrorCode(err) === DEADLOCK_DETECTED;
+}
+
 /** Default curated response per Postgres SQLSTATE code. */
 const PG_CODE_DEFAULTS: Record<string, CuratedDbError> = {
   [UNIQUE_VIOLATION]: { message: "This record already exists.", status: 409 },
