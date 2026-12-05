@@ -61,6 +61,24 @@ export function ProfileForm({
             onTotpChange={account.dual.setTotpCode}
             totpCode={account.dual.totpCode}
           />
+          {account.dual.awaitingEmailOtp && (
+            <div className="mt-3 space-y-2">
+              <Label htmlFor="profile-new-email-otp">
+                Code sent to your new email
+              </Label>
+              <Input
+                autoComplete="one-time-code"
+                className="text-center font-mono text-lg tracking-[0.3em]"
+                id="profile-new-email-otp"
+                inputMode="numeric"
+                maxLength={6}
+                onChange={(e) =>
+                  account.dual.setNewEmailOtp(e.target.value.replace(/\D/g, ""))
+                }
+                value={account.dual.newEmailOtp}
+              />
+            </div>
+          )}
         </div>
       )}
 

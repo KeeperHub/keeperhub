@@ -15,6 +15,8 @@ function dualWithEmailCode(): UseDualFactorState {
     totpCode: "",
     emailOtp: "123456",
     awaitingEmailOtp: true,
+    newEmailOtp: "",
+    setNewEmailOtp: vi.fn(),
     setTotpCode: vi.fn(),
     setEmailOtp: vi.fn(),
     setAwaitingEmailOtp: vi.fn(),
