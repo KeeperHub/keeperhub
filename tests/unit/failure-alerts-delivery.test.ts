@@ -12,7 +12,7 @@ const { nextRetryDelayMs } = await import(
 const { channelLabel } = await import(
   "@/lib/notifications/failure-alerts/view-types"
 );
-const { dedupKeyFor } = await import(
+const { dedupKeyFor, pagerDutyConnectionOf, rowContext } = await import(
   "@/lib/notifications/failure-alerts/queue-rows"
 );
 const { explainFailure } = await import(
@@ -117,6 +117,39 @@ describe("buildMessageRows", () => {
       recipient: "(nobody reachable)",
       state: "failed",
     });
+  });
+});
+
+describe("page connection", () => {
+  it("records the PagerDuty connection on its row only", () => {
+    const rows = buildMessageRows({
+      scope: "i:inc",
+      organizationId: "org",
+      incidentId: "inc",
+      kind: "alert",
+      sequence: 0,
+      emails: ["a@x.dev"],
+      channels: [channel("slack"), channel("pagerduty")],
+      includePagerDuty: true,
+      context: { by: "x" },
+      now,
+    });
+    expect(rows.map((r) => pagerDutyConnectionOf(r.context))).toEqual([
+      undefined,
+      undefined,
+      "i-pagerduty",
+    ]);
+    expect(rows[2]?.context).toMatchObject({ by: "x" });
+  });
+
+  it("gives a backup page its own connection, not the failed page's", () => {
+    const inherited = rowContext(undefined, channel("pagerduty"));
+    const backup = rowContext(
+      inherited,
+      channel("pagerduty", { integrationId: "i-other" })
+    );
+    expect(pagerDutyConnectionOf(backup)).toBe("i-other");
+    expect(rowContext(inherited, channel("slack"))).toBe(inherited);
   });
 });
 

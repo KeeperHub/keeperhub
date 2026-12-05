@@ -69,6 +69,8 @@ import {
   groupScope,
   incidentScope,
   insertDeliveries,
+  pagerDutyConnectionOf,
+  rowContext,
 } from "./queue-rows";
 import { splitByRollout } from "./rollout";
 import {
@@ -683,7 +685,9 @@ async function sendRow(
     return outcome;
   }
 
-  const channel = row.channelId ? ctx.channels.get(row.channelId) : undefined;
+  const channel =
+    (row.channelId ? ctx.channels.get(row.channelId) : undefined) ??
+    (isPagerDutyResolve(row) ? await removedPagerDuty(row) : undefined);
   if (!channel) {
     return {
       ok: false,
@@ -713,6 +717,45 @@ async function sendRow(
 }
 
 const WARNING_ONLY: ReadonlySet<string> = new Set(["missed", "not_landing"]);
+
+/**
+ * A resolve whose method was removed while its incident was open: it goes
+ * through the page's own connection, or (rows queued before it was recorded)
+ * a method of the org's with the same PagerDuty service. Its id stays the
+ * removed one, so a failure never stops a method that is still in use.
+ */
+async function removedPagerDuty(
+  row: DeliveryRow
+): Promise<ChannelConfig | undefined> {
+  const destination = row.recipient === row.channel ? "" : row.recipient;
+  let integrationId = pagerDutyConnectionOf(row.context);
+  if (!integrationId) {
+    const [same] = await db
+      .select({ integrationId: failureAlertChannels.integrationId })
+      .from(failureAlertChannels)
+      .where(
+        and(
+          eq(failureAlertChannels.organizationId, row.organizationId),
+          eq(failureAlertChannels.kind, "pagerduty"),
+          eq(failureAlertChannels.destination, destination)
+        )
+      )
+      .orderBy(failureAlertChannels.createdAt)
+      .limit(1);
+    integrationId = same?.integrationId;
+  }
+  if (!integrationId) {
+    return;
+  }
+  return {
+    id: row.channelId ?? "",
+    kind: "pagerduty",
+    integrationId,
+    destination,
+    role: "always",
+    stoppedAt: null,
+  };
+}
 
 async function finishRow(
   row: DeliveryRow,
@@ -1294,6 +1337,7 @@ async function queueBackupFor(row: DeliveryRow, now: Date): Promise<number> {
     }
     targets.push({
       ...base,
+      context: rowContext(base.context, channel),
       channel: channel.kind,
       channelId: channel.id,
       recipient,

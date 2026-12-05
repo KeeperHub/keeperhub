@@ -90,6 +90,8 @@ import {
   groupScope,
   incidentScope,
   insertDeliveries,
+  PAGERDUTY_CONNECTION_KEY,
+  pagerDutyConnectionOf,
   rowsForPolicy,
 } from "./queue-rows";
 import { isFailureAlertsEnabledForOrg, splitByRollout } from "./rollout";
@@ -651,6 +653,7 @@ async function closeIncident(params: {
         recipient: failureAlertDeliveries.recipient,
         state: failureAlertDeliveries.state,
         attempts: failureAlertDeliveries.attempts,
+        context: failureAlertDeliveries.context,
       })
       .from(failureAlertDeliveries)
       .where(
@@ -717,6 +720,10 @@ async function closeIncident(params: {
         sendAt.getTime(),
         inFlight ? now.getTime() + PAGERDUTY_IN_FLIGHT_MS : 0
       );
+      // The resolve goes through the page's connection, even if its method is removed by then.
+      const connection = pagerDuty
+        ? pagerDutyConnectionOf(row.context)
+        : undefined;
       rows.push({
         scope: incidentScope(incident.id),
         organizationId: incident.organizationId,
@@ -726,7 +733,12 @@ async function closeIncident(params: {
         channel: row.channel,
         channelId: row.channelId,
         recipient: row.recipient,
-        context: params.recoveryContext,
+        context: connection
+          ? {
+              ...params.recoveryContext,
+              [PAGERDUTY_CONNECTION_KEY]: connection,
+            }
+          : params.recoveryContext,
         nextAttemptAt: new Date(due),
         // Not a backup trigger (recoveries have none): dueSince reads the hold from it.
         backupAt: new Date(due + BACKUP_AFTER_MS[row.channel]),
