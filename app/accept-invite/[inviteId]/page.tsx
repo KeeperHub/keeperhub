@@ -216,6 +216,7 @@ const WALLET_CLOSED_CODES = new Map([
 
 type AcceptResult =
   | { success: true }
+  | { success: false; reloading: true }
   | { success: false; error: string; closed: boolean };
 
 async function acceptInvitation(invitationId: string): Promise<AcceptResult> {
@@ -227,7 +228,7 @@ async function acceptInvitation(invitationId: string): Promise<AcceptResult> {
     // Signed in as another account since the page loaded: show that card.
     if (response.error.code === "YOU_ARE_NOT_THE_RECIPIENT_OF_THE_INVITATION") {
       window.location.reload();
-      return { success: false, error: "Reloading...", closed: false };
+      return { success: false, reloading: true };
     }
     // Cancelled or no longer pending: a retry cannot succeed.
     if (response.error.code === "INVITATION_NOT_FOUND") {
@@ -272,6 +273,9 @@ function AcceptDirectState({
       }
       const result = await acceptInvitation(invitation.id);
       if (!result.success) {
+        if ("reloading" in result) {
+          return;
+        }
         if (result.closed) {
           onClosed(result.error);
           return;
@@ -328,7 +332,9 @@ function AcceptDirectState({
               ? "Sign the challenge with your wallet to join."
               : "You're signed in as "}
             {!isWallet && (
-              <span className="font-medium">{invitation.email}</span>
+              <span className="break-words font-medium">
+                {invitation.email}
+              </span>
             )}
           </div>
 
@@ -492,6 +498,9 @@ function VerificationFormState({
 
       const acceptResult = await acceptInvitation(invitation.id);
       if (!acceptResult.success) {
+        if ("reloading" in acceptResult) {
+          return;
+        }
         if (acceptResult.closed) {
           onClosed(acceptResult.error);
           return;
@@ -544,7 +553,7 @@ function VerificationFormState({
           <h1 className="font-semibold text-2xl">Verify Your Email</h1>
           <p className="text-muted-foreground text-sm">
             Enter the 6-digit code sent to{" "}
-            <span className="font-medium text-foreground">
+            <span className="break-words font-medium text-foreground">
               {invitation.email}
             </span>
           </p>

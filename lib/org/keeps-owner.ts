@@ -12,6 +12,7 @@ export const KEEPS_OWNER_MESSAGE =
 export function isKeepsOwnerRefusal(error: unknown): boolean {
   return (
     findInErrorChain(error, (candidate) => {
+      // postgres.js names the constraint in constraint_name.
       const link = candidate as { code?: unknown; constraint_name?: unknown };
       return link.code === "23514" && link.constraint_name === CONSTRAINT;
     }) !== undefined

@@ -178,6 +178,9 @@ describe("accepting an invitation the organization can no longer take", () => {
 
     expect(reload).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).not.toContain("Invitation Unavailable");
+    // No error shown, and the button stays busy until the page reloads.
+    expect(document.body.textContent).not.toContain("recipient");
+    expect(button("Accept Invitation")).toBeUndefined();
   });
 
   it("an invitation whose role can no longer be given", async () => {
