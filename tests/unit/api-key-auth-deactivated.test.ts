@@ -16,9 +16,10 @@ vi.mock("@/lib/db", () => ({
   db: {
     select: vi.fn(() => ({
       from: vi.fn(() => ({
-        leftJoin: vi.fn(function leftJoin() {
+        innerJoin: vi.fn(function join() {
           return {
-            leftJoin,
+            innerJoin: join,
+            leftJoin: join,
             where: vi.fn(() => ({
               limit: mockSelectLimit,
             })),
@@ -31,6 +32,7 @@ vi.mock("@/lib/db", () => ({
 }));
 
 vi.mock("@/lib/db/schema", () => ({
+  organization: { id: "id", deactivatedAt: "deactivated_at" },
   member: {
     id: "id",
     organizationId: "organization_id",
