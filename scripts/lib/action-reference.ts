@@ -21,14 +21,13 @@ const LINE_BREAKS = /\s*\n\s*/g;
 const EM_DASH = /\s*\u2014\s*/g;
 const SPACED_DOUBLE_HYPHEN = /\s+--\s+/g;
 const TEMPLATE_TOKEN = /\{\{[^{}`]*\}\}/g;
-const PIPE = /\|/g;
-const BACKSLASH_BEFORE_PIPE = /\\(?=\\*\|)/g;
+const CODE_SPAN_PIPE_ESCAPES = /\\(?=\\*\|)|\|/g;
 const BACKTICK = /`/g;
 const TYPE_SEPARATOR = " - ";
 
 /** Escapes pipes in a code span so a table cell never splits, including after a backslash. */
 function escapeCodePipes(span: string): string {
-  return span.replace(BACKSLASH_BEFORE_PIPE, "\\\\").replace(PIPE, "\\|");
+  return span.replace(CODE_SPAN_PIPE_ESCAPES, "\\$&");
 }
 
 /** Plain text made safe for a markdown table cell; backtick spans pass through. */
