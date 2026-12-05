@@ -24,7 +24,12 @@ import {
   logAnonymousExecutionBlock,
 } from "@/lib/auth-anonymous-guard";
 import { db } from "@/lib/db";
-import { member, organizationApiKeys, users } from "@/lib/db/schema";
+import {
+  member,
+  organization,
+  organizationApiKeys,
+  users,
+} from "@/lib/db/schema";
 import { ErrorCategory, logSecurityEvent, logSystemError } from "@/lib/logging";
 import { clampScope, roleScopeCeiling } from "@/lib/mcp/oauth-scopes";
 import {
@@ -115,6 +120,10 @@ export async function authenticateApiKey(
         creatorRole: member.role,
       })
       .from(organizationApiKeys)
+      .innerJoin(
+        organization,
+        eq(organization.id, organizationApiKeys.organizationId)
+      )
       .leftJoin(users, eq(users.id, organizationApiKeys.createdBy))
       .leftJoin(
         member,
@@ -127,6 +136,7 @@ export async function authenticateApiKey(
         and(
           eq(organizationApiKeys.keyHash, keyHash),
           isNull(organizationApiKeys.revokedAt), // Only active keys
+          isNull(organization.deactivatedAt),
           or(
             isNull(organizationApiKeys.expiresAt),
             gt(organizationApiKeys.expiresAt, now)
