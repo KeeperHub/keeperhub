@@ -38,7 +38,6 @@ vi.mock("@/lib/middleware/auth-helpers", () => ({
 }));
 
 const mockWalletSelectWhere = vi.fn();
-const mockDbDelete = vi.fn();
 
 vi.mock("@/lib/db", () => ({
   db: {
@@ -49,7 +48,6 @@ vi.mock("@/lib/db", () => ({
         }),
       })),
     })),
-    delete: (...args: unknown[]) => mockDbDelete(...args),
   },
 }));
 
@@ -65,7 +63,6 @@ vi.mock("@/lib/db/schema", () => ({
     createdAt: "created_at",
     isActive: "is_active",
   },
-  integrations: {},
 }));
 
 vi.mock("@/lib/logging", () => ({
@@ -186,8 +183,7 @@ describe("DELETE /api/user/wallet", () => {
     const body = await res.json();
     expect(body.code).toBe("wallet_delete_unsupported");
     expect(body.error).toContain("not supported");
-    expect(mockGetDualAuthContext).not.toHaveBeenCalled();
+    expect(mockGetSession).not.toHaveBeenCalled();
     expect(mockWalletSelectWhere).not.toHaveBeenCalled();
-    expect(mockDbDelete).not.toHaveBeenCalled();
   });
 });
