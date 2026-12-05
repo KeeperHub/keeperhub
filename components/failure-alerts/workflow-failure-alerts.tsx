@@ -433,7 +433,7 @@ export function WorkflowFailureAlerts({
   const panelRef = useRef<HTMLDivElement>(null);
   const followLinesRef = useRef<HTMLDivElement>(null);
   // For an Undo toast that outlives this workflow or a newer edit.
-  const undoGuardRef = useRef({ url: "", following: false });
+  const undoGuardRef = useRef({ url: "", following: false, resets: 0 });
   const pauseButtonRef = useRef<HTMLButtonElement>(null);
   // Which button opened the panel, to give focus back to when it closes.
   const openerRef = useRef<Panel>(null);
@@ -949,6 +949,7 @@ export function WorkflowFailureAlerts({
   undoGuardRef.current = {
     url,
     following: customRecipients === null && customChannels === null,
+    resets: undoGuardRef.current.resets,
   };
   const shownPeople = customRecipients ?? view.org.recipientUserIds;
   const shownMethods = customChannels ?? orgMethodDrafts(view.org.channels);
@@ -1044,6 +1045,7 @@ export function WorkflowFailureAlerts({
   /** Picking Custom rules saves the org's values as this workflow's own; people and methods follow the org until changed. */
   const switchToCustom = async (): Promise<void> => {
     cancelAutosave();
+    undoGuardRef.current.resets += 1;
     await put(
       (latest) => ({
         threshold: latest.org.threshold,
@@ -1062,6 +1064,7 @@ export function WorkflowFailureAlerts({
   const followOrgSetting = async (): Promise<void> => {
     // Going back to the org rules drops the custom ones, edits included.
     cancelAutosave();
+    undoGuardRef.current.resets += 1;
     const dropped = draftKey;
     droppedKeyRef.current = dropped;
     const ok = await put(
@@ -1547,14 +1550,23 @@ export function WorkflowFailureAlerts({
                             setCustomChannels(null);
                             // The link goes away, so focus stays on the lines it changed.
                             followLinesRef.current?.focus();
+                            const resets = undoGuardRef.current.resets;
                             toast("Using the org's people and methods", {
                               action: {
                                 label: "Undo",
                                 onClick: () => {
                                   const now = undoGuardRef.current;
-                                  if (now.url === url && now.following) {
+                                  if (
+                                    now.url === url &&
+                                    now.following &&
+                                    now.resets === resets
+                                  ) {
                                     setCustomRecipients(people);
                                     setCustomChannels(methods);
+                                  } else {
+                                    toast(
+                                      "Not undone: the rules changed since."
+                                    );
                                   }
                                 },
                               },
@@ -1618,9 +1630,9 @@ export function WorkflowFailureAlerts({
                   <section className="space-y-3 border-t pt-3">
                     <h3 className="font-semibold text-sm">When to alert</h3>
                     <p className="text-muted-foreground text-xs">
-                      Alert after and the time limit start as the org's. Leave
-                      the box empty or pick "(same as org)" to keep following
-                      the org.
+                      Copied from the org's rules. To follow the org's changes
+                      instead, leave "Alert after" empty and pick "(same as
+                      org)" for the time limit.
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
                       <Label
@@ -1801,24 +1813,21 @@ export function WorkflowFailureAlerts({
           </Tabs>
 
           <p className="text-muted-foreground text-xs">{FUNDS_RULE}</p>
-          {/* Custom rules that follow the org's people and methods are unreachable with it. */}
-          {view.org.unreachable &&
-            !(
-              custom &&
-              (view.override.recipientUserIds !== null ||
-                view.override.customChannels)
-            ) && (
-              <Notice tone="danger">
-                Nobody can be reached right now. Fix it in{" "}
-                <Link
-                  className="underline underline-offset-4"
-                  href={`/settings/${view.organizationId}/alerts?tab=setup`}
-                >
-                  Alerts
-                </Link>
-                .
-              </Notice>
-            )}
+          {view.effective.unreachable && (
+            <Notice tone="danger">
+              Nobody this workflow alerts can be reached right now.{" "}
+              {custom
+                ? "Change who gets alerts in Custom rules, or fix it in "
+                : "Fix it in "}
+              <Link
+                className="underline underline-offset-4"
+                href={`/settings/${view.organizationId}/alerts?tab=setup`}
+              >
+                Alerts
+              </Link>
+              .
+            </Notice>
+          )}
           {!canManage && (
             <p className="text-muted-foreground text-xs">
               Only owners and admins can change alert settings.

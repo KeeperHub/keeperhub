@@ -39,7 +39,9 @@ import {
   resolveRecipientEmails,
 } from "./policy";
 import {
+  capReached,
   checkVersion,
+  isReachable,
   loadChannelViews,
   loadOrgSettingsView,
   loadUsableConnections,
@@ -166,6 +168,10 @@ export async function loadWorkflowAlertView(
   const channelViews = override?.customChannels
     ? workflowChannels
     : org.channels;
+  const effectiveEmails = resolveRecipientEmails(
+    policy.recipientUserIds,
+    members
+  );
 
   return {
     workflowId: workflow.id,
@@ -207,11 +213,14 @@ export async function loadWorkflowAlertView(
     effective: {
       threshold: policy.threshold,
       timeLimitMinutes: policy.timeLimitMinutes,
-      emails: resolveRecipientEmails(policy.recipientUserIds, members).map(
-        mask
-      ),
+      emails: effectiveEmails.map(mask),
       channels: channelViews,
       source: policy.source,
+      unreachable: !isReachable(
+        effectiveEmails,
+        channelViews,
+        capReached(org.emailUsage)
+      ),
     },
     status: {
       failures: summary.failures,

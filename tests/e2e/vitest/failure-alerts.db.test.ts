@@ -2906,6 +2906,46 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect((await channelById(failing.id))?.workflowId).toBeNull();
     });
 
+    it("says nobody is reachable from the workflow's own people and methods", async () => {
+      const wallet = await makeOrg("wfreach", { walletOnly: true });
+      const wf = await makeWorkflow(wallet, "Custom keeper");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: wf,
+        organizationId: wallet.orgId,
+        threshold: 3,
+      });
+      const view = async () => {
+        const loaded = await workflowSettings.loadWorkflowForAlerts(wf);
+        if (!loaded) {
+          throw new Error("workflow not found");
+        }
+        return workflowSettings.loadWorkflowAlertView(loaded, wallet.userId);
+      };
+      // Following the org, it reaches nobody, like the org.
+      expect((await view()).effective.unreachable).toBe(true);
+
+      // Its own working method reaches someone; the org still reaches nobody.
+      const own = await makeChannel(wallet, "slack", "always", "live");
+      await db
+        .update(failureAlertChannels)
+        .set({ workflowId: wf })
+        .where(eq(failureAlertChannels.id, own.id));
+      await db
+        .update(workflowFailureAlertOverrides)
+        .set({ customChannels: true })
+        .where(eq(workflowFailureAlertOverrides.workflowId, wf));
+      const withOwn = await view();
+      expect(withOwn.org.unreachable).toBe(true);
+      expect(withOwn.effective.unreachable).toBe(false);
+
+      // Once that method stops, nobody again.
+      await db
+        .update(failureAlertChannels)
+        .set({ stoppedAt: new Date() })
+        .where(eq(failureAlertChannels.id, own.id));
+      expect((await view()).effective.unreachable).toBe(true);
+    });
+
     it("checks another workflow's method as a new one, not a copy", async () => {
       const org = await makeOrg("copyother");
       const other = await makeWorkflow(org, "Other keeper");

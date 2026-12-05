@@ -271,7 +271,9 @@ export function isReachable(
   );
 }
 
-function capReached(usage: { used: number; limit: number } | null): boolean {
+export function capReached(
+  usage: { used: number; limit: number } | null
+): boolean {
   return usage !== null && usage.used >= usage.limit;
 }
 

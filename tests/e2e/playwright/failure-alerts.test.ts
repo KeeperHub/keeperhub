@@ -566,6 +566,9 @@ test.describe("Failure alerts", () => {
     await expect(custom.getByTestId("wf-follows-org")).toContainText(
       "Email: the org's people."
     );
+    await expect(custom.getByTestId("wf-follows-org")).toContainText(
+      "Methods: the org's."
+    );
     await expect
       .poll(
         async () => (await readOverride(fixture.alertedId))?.customChannels,
