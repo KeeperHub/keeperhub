@@ -16,8 +16,6 @@ import {
   workflows,
 } from "@/lib/db/schema";
 import type { PaymentDeliverable } from "@/lib/db/schema-payments";
-import { classifyExecutionError } from "@/lib/errors/classify";
-import { recordExecutionErrorFinalized } from "@/lib/errors/finalize-error";
 import { extractActionTypeNodes } from "@/lib/features";
 import { enforceWorkflowFeatures } from "@/lib/features/route-guard";
 import { HttpStatus } from "@/lib/http-status";
@@ -762,32 +760,6 @@ async function handlePaidWorkflow(
             }
           });
         } catch (err) {
-          // KEEP-545: classify and record per-execution counter increment.
-          const errorMessage =
-            err instanceof Error
-              ? `recordPayment failed: ${err.message}`
-              : "recordPayment failed";
-          const classification = classifyExecutionError(errorMessage);
-
-          const updated = await db
-            .update(workflowExecutions)
-            .set({
-              status: "error",
-              error: errorMessage,
-              errorCategory: classification.errorCategory,
-              errorType: classification.errorType,
-              errorCode: classification.code,
-            })
-            .where(eq(workflowExecutions.id, executionId))
-            .returning({ workflowId: workflowExecutions.workflowId });
-
-          if (updated.length > 0) {
-            await recordExecutionErrorFinalized({
-              workflowId: updated[0].workflowId,
-              errorMessage,
-              persistedStatus: "error",
-            });
-          }
           // Settlement is final before this handler runs. Deliver anyway and
           // log loudly: a missing earnings row can be reconciled by hand.
           logSystemError(

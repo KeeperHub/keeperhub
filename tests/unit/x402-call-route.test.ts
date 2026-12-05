@@ -770,7 +770,7 @@ describe("POST /api/mcp/workflows/[slug]/call", () => {
     expect(mockAuthenticateOAuthToken).not.toHaveBeenCalled();
   });
 
-  it("Test 15: when recordPayment throws after settlement, still runs the paid workflow", async () => {
+  it("Test 15: when recordPayment throws after settlement, still runs the paid workflow without marking it failed", async () => {
     setupDbSelectWorkflow(LISTED_WORKFLOW);
     setupDbInsertExecution("exec-orphan-1");
     makePassThroughGatePayment();
@@ -781,13 +781,7 @@ describe("POST /api/mcp/workflows/[slug]/call", () => {
     });
 
     const setMock = vi.fn().mockReturnValue({
-      where: vi.fn().mockReturnValue(
-        Object.assign(Promise.resolve([]), {
-          returning: vi
-            .fn()
-            .mockResolvedValue([{ workflowId: LISTED_WORKFLOW.id }]),
-        })
-      ),
+      where: vi.fn().mockReturnValue(Promise.resolve([])),
     });
     mockDbUpdate.mockReturnValue({ set: setMock });
 
@@ -799,12 +793,8 @@ describe("POST /api/mcp/workflows/[slug]/call", () => {
     const response = await POST(request, { params });
 
     expect(response.status).toBe(200);
-    expect(mockDbUpdate).toHaveBeenCalled();
-    expect(setMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        status: "error",
-        error: expect.stringContaining("recordPayment failed"),
-      })
+    expect(setMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ status: "error" })
     );
     expect(mockStart).toHaveBeenCalled();
   });
