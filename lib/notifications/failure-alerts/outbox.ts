@@ -28,6 +28,7 @@ import {
 } from "@/lib/db/schema";
 import type { FailureAlertDeliveryState } from "@/lib/db/schema-failure-alerts";
 import type { Tx } from "@/lib/db/tx";
+import { filterUsableIntegrationIds } from "@/lib/integrations/authorization";
 import { ErrorCategory, logSystemError, logSystemWarn } from "@/lib/logging";
 import {
   loadOrgMembers,
@@ -69,6 +70,9 @@ import {
   groupScope,
   incidentScope,
   insertDeliveries,
+  pagerDutyConnectionOf,
+  withoutPagerDutyConnection,
+  withPagerDutyConnection,
 } from "./queue-rows";
 import { splitByRollout } from "./rollout";
 import {
@@ -683,8 +687,31 @@ async function sendRow(
     return outcome;
   }
 
-  const channel = row.channelId ? ctx.channels.get(row.channelId) : undefined;
-  if (!channel) {
+  const live = row.channelId ? ctx.channels.get(row.channelId) : undefined;
+  const severity = WARNING_ONLY.has(
+    (row.incidentId && (await ctx.incident(row.incidentId))?.openedBy) || ""
+  )
+    ? "warning"
+    : "error";
+  const send = async (channel: ChannelConfig): Promise<DeliveryOutcome> =>
+    await sendChannelMessage({
+      channel,
+      organizationId: row.organizationId,
+      rendered: content.rendered,
+      dedupKey: row.incidentId ? `kh-fa-${row.incidentId}` : undefined,
+      pagerDutyAction: row.kind === "recovery" ? "resolve" : "trigger",
+      details: content.details,
+      link: content.link,
+      pagerDutyGroup:
+        typeof row.context?.group === "string" ? row.context.group : undefined,
+      // A missed run is usually our scheduler, and bundles that missed cost
+      // nothing: neither is an emergency of theirs.
+      pagerDutySeverity: severity,
+    });
+  if (isPagerDutyResolve(row)) {
+    return await sendResolve(row, live, send);
+  }
+  if (!live) {
     return {
       ok: false,
       retryable: false,
@@ -692,27 +719,108 @@ async function sendRow(
       message: "The channel was removed from the notification settings.",
     };
   }
-  return await sendChannelMessage({
-    channel,
-    organizationId: row.organizationId,
-    rendered: content.rendered,
-    dedupKey: row.incidentId ? `kh-fa-${row.incidentId}` : undefined,
-    pagerDutyAction: row.kind === "recovery" ? "resolve" : "trigger",
-    details: content.details,
-    link: content.link,
-    pagerDutyGroup:
-      typeof row.context?.group === "string" ? row.context.group : undefined,
-    // A missed run is usually our scheduler, and bundles that missed cost
-    // nothing: neither is an emergency of theirs.
-    pagerDutySeverity: WARNING_ONLY.has(
-      (row.incidentId && (await ctx.incident(row.incidentId))?.openedBy) || ""
-    )
-      ? "warning"
-      : "error",
-  });
+  return await send(live);
 }
 
 const WARNING_ONLY: ReadonlySet<string> = new Set(["missed", "not_landing"]);
+
+const NO_PAGERDUTY_METHOD: DeliveryOutcome = {
+  ok: false,
+  retryable: false,
+  channelHealthy: true,
+  message:
+    "No PagerDuty method sends to this service any more, so KeeperHub could not resolve the incident.",
+};
+
+/**
+ * A resolve goes to the service its page went to. Any connection that can
+ * read that service gets its routing key, so closes the same PagerDuty
+ * incident: the method on file is tried first while it still points there,
+ * then the page's connection, the method's, and org methods on the service
+ * (working ones first), moving on when one cannot reach it.
+ */
+async function sendResolve(
+  row: DeliveryRow,
+  live: ChannelConfig | undefined,
+  send: (channel: ChannelConfig) => Promise<DeliveryOutcome>
+): Promise<DeliveryOutcome> {
+  const service = row.recipient === row.channel ? "" : row.recipient;
+  const pagerDuty = live?.kind === "pagerduty" ? live : undefined;
+  const onService = pagerDuty?.destination === service ? pagerDuty : undefined;
+  const sameService = await db
+    .select({ integrationId: failureAlertChannels.integrationId })
+    .from(failureAlertChannels)
+    .where(
+      and(
+        eq(failureAlertChannels.organizationId, row.organizationId),
+        eq(failureAlertChannels.kind, "pagerduty"),
+        eq(failureAlertChannels.destination, service)
+      )
+    )
+    .orderBy(
+      sql`${failureAlertChannels.stoppedAt} IS NOT NULL`,
+      failureAlertChannels.createdAt,
+      failureAlertChannels.id
+    );
+  const candidates = [
+    ...new Set(
+      [
+        onService?.integrationId,
+        pagerDutyConnectionOf(row.context),
+        pagerDuty?.integrationId,
+        ...sameService.map((m) => m.integrationId),
+      ].filter((id): id is string => Boolean(id))
+    ),
+  ];
+  const usable = await filterUsableIntegrationIds(candidates, {
+    organizationId: row.organizationId,
+  });
+  // The method on file is always tried, so a broken one is still judged.
+  const usableTries = candidates.filter(
+    (id) => usable.has(id) || id === onService?.integrationId
+  );
+  // With none usable, one try gives the real reason.
+  const tries = usableTries.length > 0 ? usableTries : candidates.slice(0, 1);
+  let failed: DeliveryOutcome | undefined;
+  let ownFailure: DeliveryOutcome | undefined;
+  for (const integrationId of tries) {
+    const asIs =
+      onService?.integrationId === integrationId ? onService : undefined;
+    const outcome = await send(
+      asIs ?? {
+        id: row.channelId ?? "",
+        kind: "pagerduty",
+        integrationId,
+        destination: service,
+        role: "always",
+        stoppedAt: null,
+      }
+    );
+    // Not the method on file as it is: its health is not this send's to judge.
+    const counted = asIs ? outcome : { ...outcome, channelHealthy: true };
+    if (outcome.ok && !asIs && ownFailure && onService) {
+      // The method on file failed first: record that, without stopping it for a resolve that went out.
+      await recordChannelHealth(onService.id, ownFailure, new Date());
+    }
+    if (outcome.ok || outcome.retryable) {
+      return counted;
+    }
+    if (asIs) {
+      ownFailure = outcome;
+    }
+    failed ??= counted;
+  }
+  return failed ?? NO_PAGERDUTY_METHOD;
+}
+
+const ENDS_SENTENCE = /[.!?]$/;
+
+/** A failed resolve's own entry says the incident is still open. */
+function unresolvedMessage(message: string): string {
+  const trimmed = message.trim();
+  const sentence = ENDS_SENTENCE.test(trimmed) ? trimmed : `${trimmed}.`;
+  return `${sentence} Resolve the incident in PagerDuty.`;
+}
 
 async function finishRow(
   row: DeliveryRow,
@@ -1085,7 +1193,9 @@ async function processRow(
   stats.failed += 1;
   await finishRow(row, "failed", {
     lastStatus: outcome.status ?? null,
-    lastError: outcome.message,
+    lastError: isPagerDutyResolve(row)
+      ? unresolvedMessage(outcome.message)
+      : outcome.message,
   });
   // An hour of retryable errors may be the provider's outage: the daily check judges the channel.
   if (
@@ -1275,7 +1385,10 @@ async function queueBackupFor(row: DeliveryRow, now: Date): Promise<number> {
     sequence: row.sequence,
     isBackup: true,
     nextAttemptAt: sendAt,
-    context: { ...(row.context ?? {}), backupReason: reason },
+    context: withoutPagerDutyConnection({
+      ...row.context,
+      backupReason: reason,
+    }),
   };
 
   for (const channel of channels) {
@@ -1294,6 +1407,7 @@ async function queueBackupFor(row: DeliveryRow, now: Date): Promise<number> {
     }
     targets.push({
       ...base,
+      context: withPagerDutyConnection(base.context, channel),
       channel: channel.kind,
       channelId: channel.id,
       recipient,

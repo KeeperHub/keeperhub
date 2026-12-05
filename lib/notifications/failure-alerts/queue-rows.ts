@@ -41,6 +41,39 @@ export function channelRecipient(channel: {
   return channel.destination || channel.kind;
 }
 
+/** Context key for the PagerDuty connection a page went through. */
+export const PAGERDUTY_CONNECTION_KEY = "pagerDutyIntegrationId";
+
+/** A page remembers its connection, so its resolve still goes where the page went; other rows carry none. */
+export function withPagerDutyConnection(
+  context: Record<string, unknown> | null | undefined,
+  channel: { kind: string; integrationId: string }
+): Record<string, unknown> | undefined {
+  if (channel.kind === "pagerduty") {
+    return { ...context, [PAGERDUTY_CONNECTION_KEY]: channel.integrationId };
+  }
+  return withoutPagerDutyConnection(context);
+}
+
+/** A row's context without a page's connection, for rows that are not pages. */
+export function withoutPagerDutyConnection(
+  context: Record<string, unknown> | null | undefined
+): Record<string, unknown> | undefined {
+  if (!(context && PAGERDUTY_CONNECTION_KEY in context)) {
+    return context ?? undefined;
+  }
+  const { [PAGERDUTY_CONNECTION_KEY]: _dropped, ...rest } = context;
+  return rest;
+}
+
+/** The connection a page row recorded, if any. */
+export function pagerDutyConnectionOf(
+  context: Record<string, unknown> | null | undefined
+): string | undefined {
+  const id = context?.[PAGERDUTY_CONNECTION_KEY];
+  return typeof id === "string" && id !== "" ? id : undefined;
+}
+
 export function dedupKeyFor(row: DeliveryInsert): string {
   return [
     row.scope,
@@ -115,6 +148,7 @@ export function buildMessageRows(params: {
     }
     rows.push({
       ...base,
+      context: withPagerDutyConnection(params.context, channel),
       channel: channel.kind,
       channelId: channel.id,
       recipient: channelRecipient(channel),
