@@ -48,8 +48,8 @@ const HEX_INTEGER_RE = /^0x[0-9a-fA-F]+$/;
 
 /**
  * The token entry points that let value leave the org's wallet. `transfer` and
- * `transferFrom` move tokens now; `approve` hands a third party the standing
- * right to move them later. The `WithMemo` pair is TIP-20 (Tempo), where they
+ * `transferFrom` move tokens now; `approve` and the allowance increases hand a
+ * third party the standing right to move them later. The `WithMemo` pair is TIP-20 (Tempo), where they
  * are the ordinary way to send: the memo rides along and the amount sits one
  * argument earlier than in the ERC-20 forms.
  */
@@ -57,6 +57,8 @@ const ERC20_OUTFLOW_ABI = [
   "function transfer(address to, uint256 amount)",
   "function transferFrom(address from, address to, uint256 amount)",
   "function approve(address spender, uint256 amount)",
+  "function increaseAllowance(address spender, uint256 addedValue)",
+  "function increaseApproval(address spender, uint256 addedValue)",
   "function transferWithMemo(address to, uint256 amount, bytes32 memo)",
   "function transferFromWithMemo(address from, address to, uint256 amount, bytes32 memo)",
 ] as const;
@@ -79,6 +81,8 @@ type OutflowFn =
   | "transfer"
   | "transferFrom"
   | "approve"
+  | "increaseAllowance"
+  | "increaseApproval"
   | "transferWithMemo"
   | "transferFromWithMemo";
 
@@ -96,6 +100,8 @@ const OUTFLOW_SHAPES: Readonly<Record<OutflowFn, OutflowShape>> = {
     amountIndex: 2,
   },
   approve: { inputTypes: ["address", "uint256"], amountIndex: 1 },
+  increaseAllowance: { inputTypes: ["address", "uint256"], amountIndex: 1 },
+  increaseApproval: { inputTypes: ["address", "uint256"], amountIndex: 1 },
   transferWithMemo: {
     inputTypes: ["address", "uint256", "bytes32"],
     amountIndex: 1,
@@ -105,6 +111,13 @@ const OUTFLOW_SHAPES: Readonly<Record<OutflowFn, OutflowShape>> = {
     amountIndex: 2,
   },
 };
+
+/** Functions that grant a spender allowance rather than moving tokens. */
+const ALLOWANCE_FNS: ReadonlySet<OutflowFn> = new Set([
+  "approve",
+  "increaseAllowance",
+  "increaseApproval",
+]);
 
 /**
  * Functions whose first argument names the payer rather than the payee.
@@ -456,7 +469,7 @@ export async function checkStablecoinCalldataBatch(params: {
       continue;
     }
 
-    if (decoded.fn === "approve") {
+    if (ALLOWANCE_FNS.has(decoded.fn)) {
       const decision = decide({
         organizationId: params.organizationId,
         chainId: params.chainId,
@@ -570,13 +583,13 @@ function decide(params: {
   // address and are deliberately absent from the allowlist: a caller-supplied
   // spender is exactly the case that must not be auto-trusted.
   const permittedApproval =
-    fn === "approve" && isKnownProtocolSpender(params.spender);
+    ALLOWANCE_FNS.has(fn) && isKnownProtocolSpender(params.spender);
 
   return compareAgainstCap({
     microUsd,
     capMicroUsd: BigInt(getDefaultStablecoinTransferCapMicroUsd()),
     blocked: !permittedApproval,
-    verb: fn === "approve" ? "approval" : "transfer",
+    verb: ALLOWANCE_FNS.has(fn) ? "approval" : "transfer",
     unit: token.symbol,
     event: {
       organizationId: params.organizationId,
