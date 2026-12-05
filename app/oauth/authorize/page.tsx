@@ -332,14 +332,14 @@ export default async function AuthorizePage({
             Authorize Access
           </h2>
           <p className="text-muted-foreground text-sm">
-            <span className="font-medium text-foreground">
+            <span className="break-words font-medium text-foreground">
               {client.clientName}
             </span>{" "}
             is requesting access to your account.
           </p>
           <p className="text-muted-foreground text-sm">
             Approving will send you to{" "}
-            <span className="font-medium text-foreground">
+            <span className="break-all font-medium text-foreground">
               {getRedirectDisplayHost(redirectUri)}
             </span>
             . Only continue if you trust this app.
