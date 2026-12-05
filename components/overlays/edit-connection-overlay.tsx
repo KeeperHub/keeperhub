@@ -19,7 +19,10 @@ import {
   validateDatabaseConfig,
   type DatabaseTab,
 } from "@/components/database-connection-form";
-import { getSecretConfigKeys } from "@/lib/integrations/secret-fields";
+import {
+  getSecretConfigKeys,
+  hasDestinationChange,
+} from "@/lib/integrations/secret-fields";
 import { SYSTEM_INTEGRATION_LABELS } from "@/lib/integrations/system";
 import { getCustomIntegrationFormHandler } from "@/lib/workflow/editor/extension-registry";
 import type { IntegrationConfig } from "@/lib/types/integration";
@@ -105,6 +108,7 @@ export function EditConnectionForm({
   const [testing, setTesting] = useState(false);
   const [name, setName] = useState(integration.name);
   const [config, setConfig] = useState<Record<string, string>>({});
+  const [loadedConfig, setLoadedConfig] = useState<Record<string, string>>({});
   const [dbTab, setDbTab] = useState<DatabaseTab>("url");
 
   useEffect(() => {
@@ -119,6 +123,7 @@ export function EditConnectionForm({
         setName(full.name);
         const normalized = normalizeConfig(full.config);
         setConfig(normalized);
+        setLoadedConfig(normalized);
         setStoredSecrets(full.storedSecretKeys ?? []);
         if (integration.type === "database") {
           setDbTab(detectDefaultTab(normalized));
@@ -182,6 +187,16 @@ export function EditConnectionForm({
    * without new secret values, validation is skipped (server-side test/merge).
    */
   const getConfigValidationError = (): string | null => {
+    const keptSecrets = storedSecrets.filter((key) => !clearedKeys.has(key));
+    const noSecretReentered =
+      keptSecrets.length > 0 &&
+      keptSecrets.every((key) => (config[key] ?? "").length === 0);
+    if (
+      noSecretReentered &&
+      hasDestinationChange(loadedConfig, config, integration.type)
+    ) {
+      return "The connection destination changed. Re-enter the stored credentials to continue.";
+    }
     if (integration.type !== "database") {
       return null;
     }

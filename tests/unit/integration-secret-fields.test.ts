@@ -83,12 +83,74 @@ describe("mergeSecretConfig", () => {
   it("preserves an existing secret when the key is absent", () => {
     const result = mergeSecretConfig(
       { apiKey: "sk-stored", apiUrl: "https://old.example" },
-      { apiUrl: "https://new.example" },
+      { apiKey: "", note: "x" },
       "blockscout"
     );
 
     expect(result.apiKey).toBe("sk-stored");
+    expect(result.apiUrl).toBe("https://old.example");
+  });
+
+  it("drops a kept secret when the destination url changes", () => {
+    const result = mergeSecretConfig(
+      { apiKey: "sk-stored", apiUrl: "https://old.example" },
+      { apiUrl: "https://new.example" },
+      "blockscout"
+    );
+
+    expect(result.apiKey).toBeUndefined();
     expect(result.apiUrl).toBe("https://new.example");
+  });
+
+  it("drops a blank secret when the destination url changes", () => {
+    const result = mergeSecretConfig(
+      { apiKey: "sk-stored", apiUrl: "https://old.example" },
+      { apiKey: "", apiUrl: "https://new.example" },
+      "blockscout"
+    );
+
+    expect(result.apiKey).toBeUndefined();
+  });
+
+  it("uses a newly supplied secret when the destination changes", () => {
+    const result = mergeSecretConfig(
+      { apiKey: "sk-stored", apiUrl: "https://old.example" },
+      { apiKey: "sk-new", apiUrl: "https://new.example" },
+      "blockscout"
+    );
+
+    expect(result.apiKey).toBe("sk-new");
+  });
+
+  it("keeps the secret when the destination differs only by case, spacing or trailing slash", () => {
+    const result = mergeSecretConfig(
+      { apiKey: "sk-stored", apiUrl: "https://Old.example" },
+      { apiUrl: " https://old.example/ " },
+      "blockscout"
+    );
+
+    expect(result.apiKey).toBe("sk-stored");
+  });
+
+  it("drops the database password when the host changes", () => {
+    const result = mergeSecretConfig(
+      { host: "db.example", port: "5432", password: "pass", url: "u" },
+      { host: "other.example" },
+      "database"
+    );
+
+    expect(result.password).toBeUndefined();
+    expect(result.url).toBeUndefined();
+  });
+
+  it("keeps the database password when the host is resent unchanged", () => {
+    const result = mergeSecretConfig(
+      { host: "db.example", port: "5432", password: "pass" },
+      { host: "DB.example", port: "5432" },
+      "database"
+    );
+
+    expect(result.password).toBe("pass");
   });
 
   it("overwrites a secret when the incoming value is non-empty", () => {
@@ -104,13 +166,13 @@ describe("mergeSecretConfig", () => {
   it("overwrites non-secret fields unconditionally", () => {
     const result = mergeSecretConfig(
       { host: "old-host.com", port: "5432", password: "pass" },
-      { host: "", port: "5433" },
+      { host: "", port: "5433", password: "new-pass" },
       "database"
     );
 
     expect(result.host).toBe("");
     expect(result.port).toBe("5433");
-    expect(result.password).toBe("pass");
+    expect(result.password).toBe("new-pass");
   });
 
   it("keeps every existing value for an unrecognised type", () => {
