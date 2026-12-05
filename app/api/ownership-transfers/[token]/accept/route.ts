@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { isDeadlock } from "@/lib/db/errors";
-import { ErrorCategory, logSystemError, logSystemWarn } from "@/lib/logging";
+import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import { readFields } from "@/lib/org/transfer-body";
@@ -52,78 +52,60 @@ export async function POST(
     const metadata = buildAuditMetadata(request);
     // One id ties the three events together in the trail.
     const correlationId = newCorrelationId();
-    const run = () =>
-      db.transaction(async (tx) => {
-        const outcome = await acceptRequest(tx, {
-          requestId: found.id,
-          token,
-          userId,
-        });
-        if (outcome.success) {
-          const shared = {
-            actor: { userId, organizationId, authMethod: "session" as const },
-            metadata,
-            correlationId,
-          };
-          await recordAuditEvents(
-            [
-              {
-                ...shared,
-                action: "org.ownership_transferred",
-                resourceType: "organization",
-                resourceId: organizationId,
-                before: {
-                  ownerMemberId: outcome.previousOwnerMemberId,
-                  walletCreatorIds: outcome.previousWalletCreatorIds,
-                },
-                after: {
-                  ownerMemberId: outcome.newOwnerMemberId,
-                  requestedBy: found.fromUserId,
-                  walletCreatorIds:
-                    outcome.previousWalletCreatorIds.length > 0
-                      ? [outcome.newOwnerUserId]
-                      : [],
-                },
-              },
-              {
-                ...shared,
-                action: "member.role_changed",
-                resourceType: "member",
-                resourceId: outcome.previousOwnerMemberId,
-                before: { role: "owner" },
-                after: { role: "admin" },
-              },
-              {
-                ...shared,
-                action: "member.role_changed",
-                resourceType: "member",
-                resourceId: outcome.newOwnerMemberId,
-                before: { role: "admin" },
-                after: { role: "owner" },
-              },
-            ],
-            tx
-          );
-        }
-        return outcome;
+    const result = await db.transaction(async (tx) => {
+      const outcome = await acceptRequest(tx, {
+        requestId: found.id,
+        token,
+        userId,
       });
-    let result: Awaited<ReturnType<typeof run>>;
-    try {
-      result = await run();
-    } catch (error) {
-      if (!isDeadlock(error)) {
-        throw error;
+      if (outcome.success) {
+        const shared = {
+          actor: { userId, organizationId, authMethod: "session" as const },
+          metadata,
+          correlationId,
+        };
+        await recordAuditEvents(
+          [
+            {
+              ...shared,
+              action: "org.ownership_transferred",
+              resourceType: "organization",
+              resourceId: organizationId,
+              before: {
+                ownerMemberId: outcome.previousOwnerMemberId,
+                walletCreatorIds: outcome.previousWalletCreatorIds,
+              },
+              after: {
+                ownerMemberId: outcome.newOwnerMemberId,
+                requestedBy: found.fromUserId,
+                walletCreatorIds:
+                  outcome.previousWalletCreatorIds.length > 0
+                    ? [outcome.newOwnerUserId]
+                    : [],
+              },
+            },
+            {
+              ...shared,
+              action: "member.role_changed",
+              resourceType: "member",
+              resourceId: outcome.previousOwnerMemberId,
+              before: { role: "owner" },
+              after: { role: "admin" },
+            },
+            {
+              ...shared,
+              action: "member.role_changed",
+              resourceType: "member",
+              resourceId: outcome.newOwnerMemberId,
+              before: { role: "admin" },
+              after: { role: "owner" },
+            },
+          ],
+          tx
+        );
       }
-      // Postgres broke a lock cycle (an organization or user deleted at that
-      // moment) by rolling this side back: nothing changed, so try once more.
-      logSystemWarn(
-        ErrorCategory.DATABASE,
-        "[Transfer ownership] Accept retried after a deadlock",
-        error,
-        { endpoint: "/api/ownership-transfers/[token]/accept" }
-      );
-      result = await run();
-    }
+      return outcome;
+    });
 
     if (!result.success) {
       return closed();
@@ -148,6 +130,10 @@ export async function POST(
 
     return NextResponse.json({ success: true, organizationId });
   } catch (error) {
+    // Lost a lock race (an organization deleted at that moment): nothing changed.
+    if (isDeadlock(error)) {
+      return closed();
+    }
     logSystemError(
       ErrorCategory.DATABASE,
       "[Transfer ownership] Accept failed",

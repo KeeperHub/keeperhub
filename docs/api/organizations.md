@@ -15,7 +15,7 @@ POST /api/organizations/{organizationId}/leave
 
 Remove yourself from an organization. No request body is needed. The OAuth refresh tokens your MCP clients hold for the organization are revoked, and if it was your active organization, your session no longer has an active organization.
 
-The owner cannot leave. Transfer ownership to an admin first (see [Transfer Ownership](#transfer-ownership)); once they accept, you are an admin and can leave. A `newOwnerMemberId` in the body is ignored: the owner can no longer name a successor when leaving.
+The owner cannot leave. Transfer ownership to an admin first (see [Transfer Ownership](#transfer-ownership)); once they accept, you are an admin and can leave. Or delete the organization instead. A `newOwnerMemberId` in the body is ignored: the owner can no longer name a successor when leaving.
 
 ### Response
 
@@ -31,7 +31,7 @@ The owner cannot leave. Transfer ownership to an admin first (see [Transfer Owne
 |--------|--------|------|
 | 401 | | Not signed in |
 | 403 | `not_member` | You are not a member of this organization |
-| 409 | `owner_must_transfer` | You are the owner; transfer ownership to an admin first |
+| 409 | `owner_must_transfer` | You are the owner; transfer ownership to an admin first, or delete the organization |
 | 500 | | Unexpected error |
 
 ## Transfer Ownership
@@ -85,7 +85,7 @@ Every refusal leaves the roles as they were.
 |--------|--------|------|
 | 400 | | `newOwnerMemberId` is missing |
 | 400 | `target_is_self` | `newOwnerMemberId` is your own membership |
-| 401 | `factors_required`, `signature_required` | The step-up codes or signature are missing; a code has been emailed |
+| 401 | `factors_required`, `signature_required` | The step-up codes or signature are missing; an email account has been emailed a code, a wallet account gets a `challenge` to sign (see above) |
 | 401 | `mfa_code_invalid`, `email_code_invalid`, `wallet_signature_invalid` | A code or the signature is wrong |
 | 401 | `wallet_not_linked` | A wallet account has no wallet linked to sign with |
 | 401 | `session_required` | Not signed in, or called with an API key |
@@ -97,7 +97,7 @@ Every refusal leaves the roles as they were.
 | 409 | `target_deactivated` | That member's account is deactivated |
 | 409 | `target_unreachable` | That member has no verified email address to send the link to (wallet accounts need a step-up email) |
 | 409 | `request_replaced` | Another request replaced this one, or it was cancelled, while it was being sent; the email may have gone out with a link that no longer works |
-| 429 | `rate_limited` | Too many attempts; wait for the `Retry-After` header's seconds and try again |
+| 429 | `rate_limited` | Too many attempts; wait the number of seconds in the `Retry-After` header, then try again |
 | 503 | `email_send_failed` | The confirmation code, or the request email, could not be sent; no request is open (an earlier one it replaced is gone too), try again |
 | 500 | `server_misconfigured` | The step-up could not run; nothing was sent, try again later |
 | 500 | | Unexpected error. The request may or may not have been sent: check the open request (below) before trying again |
@@ -185,7 +185,7 @@ Nothing changes and the owner is emailed. Returns `{ "declined": true }`.
 | 403 | `org_mfa_enrollment_required` | Accept only: you sign in with a wallet, the organization requires two-factor authentication, and your account has none |
 | 403 | `not_admin_or_owner` | Accept only: you are no longer an admin of the organization |
 | 404 | `request_closed` | The link is unknown, was replaced by a newer one, or the request was cancelled, expired, accepted, declined, or can no longer go through |
-| 429 | `rate_limited` | Accept only: too many attempts; wait for the `Retry-After` header's seconds and try again |
+| 429 | `rate_limited` | Accept only: too many attempts; wait the number of seconds in the `Retry-After` header, then try again |
 | 503 | `email_send_failed` | Accept only: the emailed code could not be sent; try again |
 | 500 | `server_misconfigured` | Accept only: the step-up could not run; nothing changed, try again later |
 | 500 | | Unexpected error. On accept, the transfer may or may not have happened: list the members and check who has `role` `owner` |

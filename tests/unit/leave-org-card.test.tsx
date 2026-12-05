@@ -83,7 +83,7 @@ describe("LeaveOrgCard", () => {
   it("tells the owner why they cannot leave and points to the Users page", () => {
     render(true);
     expect(container.textContent).toContain(
-      "You are the Owner, so you cannot leave. Transfer ownership to an Admin first (they accept by email), then leave. No other Admin? Make someone an Admin, or invite one."
+      "You are the Owner, so you cannot leave. Transfer ownership to an Admin first (they accept by email), then leave, or delete the organization instead. No Admin yet? Make someone an Admin, or invite one."
     );
     const link = transferLink();
     expect(link?.getAttribute("href")).toBe(

@@ -214,14 +214,19 @@ Soft-deletes the authenticated user account. Requires a confirmation string in t
 
 ```json
 {
-  "confirmation": "DEACTIVATE"
+  "confirmation": "DEACTIVATE",
+  "code": "123456",
+  "emailOtp": "654321"
 }
 ```
+
+After the owner check below, you confirm it is you with the same step-up as other sensitive actions (`account_deactivate`): send `code` (authenticator) and `emailOtp` (the emailed code), or `signature` for a wallet account. The first request without them returns `401` with the challenge; see [Transfer Ownership](/api/organizations#ask-an-admin-to-become-the-owner) for the retry steps.
 
 ### Errors
 
 | Status | `code` | When |
 |--------|--------|------|
+| 401, 403, 429, 500, 503 | step-up codes | The step-up refused or could not run, with the same codes as [sending a transfer request](/api/organizations#ask-an-admin-to-become-the-owner) (`factors_required`, `signature_required`, `mfa_not_enrolled`, `rate_limited`, `email_send_failed`, `server_misconfigured` and the others); nothing changed |
 | 409 | `owner_must_transfer` | You are the owner of an organization that has other active members; transfer ownership to an admin or delete the organization first. The body lists those organizations in `organizations` (`id`, `name`, `hasAdmin`). When `hasAdmin` is false there is no active admin to transfer to yet: make someone an admin first |
 
 Deactivating cancels the open invitations of organizations you own alone, so nobody joins them afterwards. Each cancelled invitation is recorded in that organization's audit log.

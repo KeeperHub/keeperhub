@@ -181,6 +181,31 @@ describe("recordAuditEvents", () => {
     await expect(
       recordAuditEvents([{ actor, action: "session.revoked" }], executor)
     ).rejects.toThrow("batch failed");
+    expect(mockIncrementCounter).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a deadlock to the caller's transaction: rethrown, not counted", async () => {
+    const deadlock = Object.assign(new Error("Failed query"), {
+      cause: Object.assign(new Error("deadlock detected"), { code: "40P01" }),
+    });
+    const executor = {
+      insert: vi.fn(() => ({ values: vi.fn().mockRejectedValue(deadlock) })),
+    } as unknown as AuditExecutor;
+
+    await expect(
+      recordAuditEvents([{ actor, action: "session.revoked" }], executor)
+    ).rejects.toBe(deadlock);
+    await expect(
+      recordAuditEvent({ actor, action: "session.revoked", executor })
+    ).rejects.toBe(deadlock);
+    expect(mockIncrementCounter).not.toHaveBeenCalled();
+
+    // The best-effort path still swallows and counts it.
+    mockValues.mockRejectedValue(deadlock);
+    await expect(
+      recordAuditEvents([{ actor, action: "session.revoked" }])
+    ).resolves.toBeUndefined();
+    expect(mockIncrementCounter).toHaveBeenCalledTimes(1);
   });
 });
 

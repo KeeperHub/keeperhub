@@ -125,23 +125,23 @@ function handOverOf(orgs: OwnedOrg[]): string {
   if (orgs.length === 1) {
     const first =
       withoutAdmin.length > 0
-        ? "Make someone in it an Admin and transfer ownership to them"
+        ? "Make someone there an Admin and transfer ownership to them"
         : "Transfer ownership to an Admin";
     return `${first} (they accept by email), or delete the organization (withdraw its funds first), then deactivate your account.`;
   }
-  const deleteThem = "or delete the organizations (withdraw their funds first)";
-  if (withoutAdmin.length === orgs.length) {
-    return `Make someone in each an Admin and transfer ownership to them (they accept by email), ${deleteThem}, then deactivate your account.`;
-  }
+  const steps =
+    "Transfer each organization to an Admin (they accept by email) or delete it (withdraw its funds first), then deactivate your account.";
   if (withoutAdmin.length === 0) {
-    return `Transfer ownership of each to an Admin (they accept by email), ${deleteThem}, then deactivate your account.`;
+    return steps;
   }
-  // The missing Admin comes first: it is the step before the transfer.
-  const lacking =
-    withoutAdmin.length === 1
-      ? `${namesOf(withoutAdmin)} has no Admin yet, so make someone there an Admin first.`
-      : `${namesOf(withoutAdmin)} have no Admin yet, so make someone in each an Admin first.`;
-  return `${lacking} Then transfer ownership of each to an Admin (they accept by email), ${deleteThem}, and deactivate your account.`;
+  // The Admin step only matters for an organization being transferred.
+  let lacking = `${namesOf(withoutAdmin)} have no Admin yet: to transfer one`;
+  if (withoutAdmin.length === orgs.length) {
+    lacking = "None of them has an Admin yet: to transfer one";
+  } else if (withoutAdmin.length === 1) {
+    lacking = `${namesOf(withoutAdmin)} has no Admin yet: to transfer it`;
+  }
+  return `${lacking}, make someone there an Admin first. ${steps}`;
 }
 
 /** Why the Owner cannot deactivate, naming the organizations. */
