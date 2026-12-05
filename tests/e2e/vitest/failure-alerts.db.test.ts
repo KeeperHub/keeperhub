@@ -2847,7 +2847,9 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
     it("custom rules start as an unchecked copy of the org's people and methods", async () => {
       const org = await makeOrg("copyorg");
       const live = await makeChannel(org, "discord", "always", "live");
-      const dead = await makeChannel(org, "telegram", "backup", "dead");
+      const dead = await makeChannel(org, "telegram", "backup", "dead", {
+        destination: "-1001234567890",
+      });
       await db
         .update(failureAlertChannels)
         .set({ stoppedAt: new Date(), stoppedReason: "It stopped working." })
