@@ -528,7 +528,7 @@ describe.skipIf(SKIP)("an organization keeps its Owner (db-backed)", () => {
         expect(keptState.settled()).toBe(false);
 
         commit.resolve();
-        expect(await deactivation).toEqual([]);
+        expect((await deactivation).blocking).toEqual([]);
         expect(await kept).toBe(false);
         expect(await joinState()).toEqual({
           joined: false,
