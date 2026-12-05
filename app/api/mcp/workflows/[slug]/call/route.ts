@@ -587,40 +587,14 @@ async function gateWriteCall(
             chain: meta.chain,
           });
         } catch (err) {
-          if (meta.protocol === "mpp") {
-            // MPP settles BEFORE this handler runs, and there is no refund
-            // path. The caller's funds have already moved, so failing here
-            // would take money and deliver nothing. Deliver, and log loudly:
-            // a missing earnings row can be reconciled by hand, a stolen
-            // payment cannot. Router finalizes via getIdem after withReceipt.
-            logSystemError(
-              ErrorCategory.DATABASE,
-              "[x402/call] Calldata payment row lost after MPP settlement",
-              err,
-              { workflowId: workflow.id, paymentHash: meta.paymentHash }
-            );
-            return calldataResponse(deliverable);
-          }
-          // x402 settles AFTER this handler returns and skips settlement
-          // entirely for any >=400 response, so a 503 here means no funds
-          // move and the same signature can simply be retried.
+          // Settlement is final before this handler runs and there is no
+          // refund path, so deliver and log loudly: a missing earnings row
+          // can be reconciled by hand.
           logSystemError(
             ErrorCategory.DATABASE,
-            "[x402/call] Failed to record calldata payment, settlement cancelled",
+            "[x402/call] Calldata payment row lost after settlement",
             err,
-            { workflowId: workflow.id }
-          );
-          return await safeRecordIdempotentResponse(
-            idem,
-            NextResponse.json(
-              {
-                error:
-                  "Payment could not be recorded. No funds were taken -- retry the same request.",
-              },
-              { status: HttpStatus.SERVICE_UNAVAILABLE, headers: corsHeaders }
-            ),
-            "release",
-            "[x402/call] Idempotency finalize failed after calldata recordPayment error"
+            { workflowId: workflow.id, paymentHash: meta.paymentHash }
           );
         }
 
@@ -814,47 +788,23 @@ async function handlePaidWorkflow(
               persistedStatus: "error",
             });
           }
-          if (meta.protocol === "mpp") {
-            // MPP settles BEFORE this handler runs. Deliver anyway and log
-            // loudly: a missing earnings row can be reconciled by hand.
-            // Router finalizes via getIdem after withReceipt.
-            logSystemError(
-              ErrorCategory.DATABASE,
-              "[x402/call] Execution payment row lost after MPP settlement",
-              err,
-              { workflowId: workflow.id, executionId }
-            );
-            await startExecutionInBackground(workflow, body, executionId);
-            const responseBody = await withIdempotencyHeartbeat(idem, () =>
-              buildCallCompletionResponse(executionId, workflow.outputMapping)
-            );
-            return await recordCompletionResponse(
-              idem,
-              responseBody,
-              "[x402/call] Idempotency finalize failed after MPP recordPayment error",
-              true
-            );
-          }
-          // x402 settles AFTER this handler returns and skips settlement
-          // entirely for any >=400 response, so a 503 here means no funds
-          // move and the same signature can simply be retried.
+          // Settlement is final before this handler runs. Deliver anyway and
+          // log loudly: a missing earnings row can be reconciled by hand.
           logSystemError(
             ErrorCategory.DATABASE,
-            "[x402/call] Failed to record execution payment, settlement cancelled",
+            "[x402/call] Execution payment row lost after settlement",
             err,
             { workflowId: workflow.id, executionId }
           );
-          return await safeRecordIdempotentResponse(
+          await startExecutionInBackground(workflow, body, executionId);
+          const lostRowBody = await withIdempotencyHeartbeat(idem, () =>
+            buildCallCompletionResponse(executionId, workflow.outputMapping)
+          );
+          return await recordCompletionResponse(
             idem,
-            NextResponse.json(
-              {
-                error:
-                  "Payment could not be recorded. No funds were taken -- retry the same request.",
-              },
-              { status: HttpStatus.SERVICE_UNAVAILABLE, headers: corsHeaders }
-            ),
-            "release",
-            "[x402/call] Idempotency finalize failed after recordPayment error"
+            lostRowBody,
+            "[x402/call] Idempotency finalize failed after recordPayment error",
+            meta.protocol === "mpp"
           );
         }
 
