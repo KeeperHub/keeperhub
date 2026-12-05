@@ -238,9 +238,40 @@ Soft-deletes the authenticated user account. Requires a confirmation string in t
 
 ```json
 {
-  "confirmation": "DEACTIVATE"
+  "confirmation": "DEACTIVATE",
+  "code": "123456",
+  "emailOtp": "654321"
 }
 ```
+
+A wallet account sends `signature` instead, plus any codes its `required` list names:
+
+```json
+{
+  "confirmation": "DEACTIVATE",
+  "signature": "0x..."
+}
+```
+
+After the owner check below, you confirm it is you with the same step-up as other sensitive actions (`account_deactivate`). An email account needs two-factor authentication set up, and sends `code` (authenticator) and `emailOtp` (the emailed code). A wallet account signs a `challenge` as `signature`, plus any codes its `required` list names. The first request without them returns `401` with the challenge; see [Transfer Ownership](/api/organizations#ask-an-admin-to-become-the-owner) for the order of steps, which a wallet account follows too.
+
+### Errors
+
+| Status | `code` | When |
+|--------|--------|------|
+| 401 | `factors_required`, `signature_required` | The step-up codes or signature are missing; a code has been emailed if your account uses one, and a wallet account gets a `challenge` to sign |
+| 401 | `mfa_code_invalid`, `email_code_invalid`, `wallet_signature_invalid` | A code or the signature is wrong |
+| 401 | `wallet_not_linked` | A wallet account has no wallet linked to sign with |
+| 403 | `mfa_not_enrolled`, `mfa_pending` | Your account has no two-factor authentication set up, or this session has not finished it |
+| 403 | `org_mfa_enrollment_required` | You sign in with a wallet, your active organization requires two-factor authentication, and your account has none |
+| 409 | `owner_must_transfer` | You are the owner of an organization that has other active members; transfer ownership to an admin, or delete the organization (withdraw its funds first). The body lists those organizations in `organizations` (`id`, `name`, `hasAdmin`). When `hasAdmin` is false there is no active admin to transfer to yet: make someone an admin first |
+| 429 | `rate_limited` | Too many attempts; wait the number of seconds in the `Retry-After` header, then try again |
+| 503 | `email_send_failed` | The confirmation code could not be sent; try again |
+| 500 | `server_misconfigured` | The step-up could not run; nothing changed, try again later |
+
+Deactivating cancels the open invitations of organizations you own alone, so nobody joins them afterwards. Each cancelled invitation is recorded in that organization's audit log.
+
+The owner check runs again after the step-up, so `409` `owner_must_transfer` can still come back if you became an owner in between (an accepted transfer); the codes are spent and nothing changed.
 
 ## Address Book
 
