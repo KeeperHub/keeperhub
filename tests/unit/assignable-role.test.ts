@@ -11,11 +11,13 @@ import {
   ROLE_CHOICE_MESSAGE,
 } from "@/lib/org/assignable-role";
 
-function refusal(run: () => void): { status?: string; message?: string } {
+type Refusal = { status?: string; message?: string; body?: { code?: string } };
+
+function refusal(run: () => void): Refusal {
   try {
     run();
   } catch (error) {
-    return error as { status?: string; message?: string };
+    return error as Refusal;
   }
   throw new Error("expected a refusal");
 }
@@ -64,6 +66,8 @@ describe("assertAcceptableRole", () => {
       const error = refusal(() => assertAcceptableRole(role));
       expect(error.status).toBe("BAD_REQUEST");
       expect(error.message).toBe(INVITATION_ROLE_MESSAGE);
+      // The accept page closes on this code.
+      expect(error.body?.code).toBe("INVALID_INVITATION_ROLE");
     }
   );
 });

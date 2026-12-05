@@ -242,6 +242,27 @@ describe("ManageOrgsModal leave", () => {
     });
     expect(mocks.leave).toHaveBeenCalledWith("org-1");
   });
+
+  it("reloads the roles when leaving is refused", async () => {
+    mocks.role = "member";
+    mocks.leave.mockRejectedValue(new Error("refused"));
+    await openManagedOrg();
+    const loads = mocks.listMembers.mock.calls.length;
+
+    act(() => buttonNamed("Leave Organization")?.click());
+    const dialog = document.body.querySelector('[role="alertdialog"]');
+    const confirm = [...(dialog?.querySelectorAll("button") ?? [])].find(
+      (b) => b.textContent?.trim() === "Leave Organization"
+    );
+    await act(async () => {
+      confirm?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(mocks.leave).toHaveBeenCalledWith("org-1");
+    expect(mocks.listMembers.mock.calls.length).toBeGreaterThan(loads);
+    expect(refetchOrganizations).toHaveBeenCalled();
+  });
 });
 
 describe("ManageOrgsModal member changes", () => {

@@ -28,9 +28,11 @@ vi.mock("@/lib/db", () => {
     select: vi.fn(() => ({
       from: vi.fn(() => ({
         where: vi.fn(() => ({
-          limit: vi.fn(() =>
-            Promise.resolve(mockUserForSelect ? [mockUserForSelect] : [])
-          ),
+          limit: vi.fn(() => ({
+            for: vi.fn(() =>
+              Promise.resolve(mockUserForSelect ? [mockUserForSelect] : [])
+            ),
+          })),
         })),
       })),
     })),
@@ -186,9 +188,12 @@ describe("POST /api/admin/users/:userId/deactivate", () => {
       const res = await POST(makeRequest(TEST_SECRET), makeContext());
 
       expect(res.status).toBe(200);
-      // Written inside the transaction, with the cancels.
+      // Written after commit, after the root event that raises the alert.
       const [events, executor] = recordAuditEvents.mock.calls[0];
-      expect(executor).toBeDefined();
+      expect(executor).toBeUndefined();
+      expect(recordAuditEvent.mock.invocationCallOrder[0]).toBeLessThan(
+        recordAuditEvents.mock.invocationCallOrder[0]
+      );
       expect(events).toHaveLength(2);
       expect(events[0]).toMatchObject({
         action: "member.invitation_cancelled",

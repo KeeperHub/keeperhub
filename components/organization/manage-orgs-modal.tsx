@@ -1215,6 +1215,7 @@ export function ManageOrgsModal({
       const message =
         err instanceof ApiError ? err.message : "Failed to leave organization";
       toast.error(message);
+      reloadRoles();
     }
   }, [
     managedOrg,
@@ -1224,6 +1225,7 @@ export function ManageOrgsModal({
     switchOrganization,
     router,
     goHome,
+    reloadRoles,
   ]);
 
   const handleDeleteOrg = async () => {

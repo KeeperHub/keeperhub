@@ -135,6 +135,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   act(() => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
@@ -157,6 +158,21 @@ describe("accepting an invitation the organization can no longer take", () => {
     // Not a dead end.
     const home = document.body.querySelector<HTMLAnchorElement>('a[href="/"]');
     expect(home?.textContent).toBe("Go to KeeperHub");
+  });
+
+  it("an invitation whose role can no longer be given", async () => {
+    mocks.acceptInvitation.mockResolvedValue({
+      error: {
+        code: "INVALID_INVITATION_ROLE",
+        message: "This invitation can no longer be accepted.",
+        status: 400,
+      },
+    });
+
+    await acceptOnce();
+
+    expect(document.body.textContent).toContain("Invitation Unavailable");
+    expect(button("Accept Invitation")).toBeUndefined();
   });
 
   it("keeps the form for other errors, so the person can retry", async () => {
@@ -220,11 +236,6 @@ describe("other ways in end on the same screen", () => {
   it.each([
     ["expired", "This invitation has expired.", "Invitation Expired"],
     [
-      "wrong_account",
-      "Sign in with the invited wallet to accept.",
-      "Invitation Unavailable",
-    ],
-    [
       "invalid_role",
       "This invitation's role cannot be accepted.",
       "Invitation Unavailable",
@@ -234,6 +245,12 @@ describe("other ways in end on the same screen", () => {
       "This invitation is not for a wallet account.",
       "Invitation Unavailable",
     ],
+    [
+      "invalid_address",
+      "Invitation address is invalid.",
+      "Invitation Unavailable",
+    ],
+    ["not_found", "Invitation not found", "Invitation Unavailable"],
   ])("a wallet invitee refused with %s", async (code, message, title) => {
     mocks.email = WALLET_EMAIL;
     mocks.acceptWalletInvite.mockRejectedValue(
@@ -245,6 +262,26 @@ describe("other ways in end on the same screen", () => {
     expect(document.body.textContent).toContain(title);
     expect(document.body.textContent).toContain(message);
     expect(button("Sign to join")).toBeUndefined();
+  });
+
+  it("reloads on wrong_account, to show the signed-in account's card", async () => {
+    const reload = vi.fn();
+    vi.spyOn(window, "location", "get").mockReturnValue({
+      ...window.location,
+      reload,
+    });
+    mocks.email = WALLET_EMAIL;
+    mocks.acceptWalletInvite.mockRejectedValue(
+      new WalletInviteRefused(
+        "Sign in with the invited wallet to accept.",
+        "wrong_account"
+      )
+    );
+
+    await acceptOnce("Sign to join");
+
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).not.toContain("Invitation Unavailable");
   });
 
   it("keeps the wallet button for a refusal a retry can get past", async () => {

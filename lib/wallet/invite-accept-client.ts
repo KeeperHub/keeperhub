@@ -20,7 +20,9 @@ async function refusal(
     error?: string;
     code?: string;
   };
-  return new WalletInviteRefused(data.error ?? fallback, data.code);
+  // The route's 404 carries no code.
+  const code = data.code ?? (response.status === 404 ? "not_found" : undefined);
+  return new WalletInviteRefused(data.error ?? fallback, code);
 }
 
 /**

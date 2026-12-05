@@ -30,7 +30,10 @@ import { lockOwnerRows } from "@/lib/org/active-owner";
 import { InvitationClosed, joinByInvitation } from "@/lib/org/claim-invitation";
 import { keepJoinIfOwnerActive } from "@/lib/org/join-guard";
 import { isKeepsOwnerRefusal } from "@/lib/org/keeps-owner";
-import { ownedOrgsBlockingDeactivation } from "@/lib/org/owned-orgs";
+import {
+  cancelOwnedOrgInvitations,
+  ownedOrgsBlockingDeactivation,
+} from "@/lib/org/owned-orgs";
 import { transferOwnership } from "@/lib/org/transfer-ownership";
 
 const SKIP =
@@ -581,6 +584,53 @@ describe.skipIf(SKIP)("an organization keeps its Owner (db-backed)", () => {
         commit.resolve();
         release.resolve();
         await guard;
+      }
+    });
+  });
+
+  describe("cancelling an Owner's invitations on deactivation", () => {
+    it("leaves them open while another active Owner keeps the organization", async () => {
+      // One plain "owner" per organization: a second is a stored role list.
+      await addMember(JOINER_ROW, JOINER, "admin,owner");
+      await mainDb.insert(invitation).values({
+        id: INVITE,
+        organizationId: ORG,
+        email: `${PREFIX}new@keeps-owner.test`,
+        role: "member",
+        status: "pending",
+        expiresAt: new Date(Date.now() + 86_400_000),
+        inviterId: OWNER,
+      });
+      const status = async (): Promise<string> => {
+        const [row] = await mainDb
+          .select({ status: invitation.status })
+          .from(invitation)
+          .where(eq(invitation.id, INVITE));
+        return row.status;
+      };
+
+      const kept = await db.transaction((tx) =>
+        cancelOwnedOrgInvitations(tx, OWNER)
+      );
+      expect(kept).toEqual([]);
+      expect(await status()).toBe("pending");
+
+      // The other Owner deactivated: now nobody keeps it.
+      await mainDb
+        .update(users)
+        .set({ deactivatedAt: new Date() })
+        .where(eq(users.id, JOINER));
+      try {
+        const cancelled = await db.transaction((tx) =>
+          cancelOwnedOrgInvitations(tx, OWNER)
+        );
+        expect(cancelled.map((row) => row.id)).toEqual([INVITE]);
+        expect(await status()).toBe("canceled");
+      } finally {
+        await mainDb
+          .update(users)
+          .set({ deactivatedAt: null })
+          .where(eq(users.id, JOINER));
       }
     });
   });

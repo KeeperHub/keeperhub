@@ -575,6 +575,7 @@ const plugins = [
             resourceType: "member",
             resourceId: data.member.id,
             before: { role: data.member.role },
+            metadata: { invitationId: data.invitation.id },
           });
           throw new APIError("CONFLICT", {
             message: NO_ACTIVE_OWNER_MESSAGE,

@@ -144,6 +144,7 @@ describe("better-auth role hooks", () => {
         expect.objectContaining({
           action: "member.join_undone",
           resourceId: "mem_1",
+          metadata: { invitationId: "inv_1" },
         })
       );
     });

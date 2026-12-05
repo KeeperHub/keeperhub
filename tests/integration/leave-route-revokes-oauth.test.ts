@@ -44,6 +44,7 @@ vi.mock("@/lib/security/audit-log", () => ({
 vi.mock("@/lib/logging", () => ({
   ErrorCategory: { DATABASE: "DATABASE" },
   logSystemError: vi.fn(),
+  logSystemWarn: vi.fn(),
 }));
 
 // Capture the structured filter objects so the test can assert exactly which
@@ -183,6 +184,23 @@ describe("POST /api/organizations/[id]/leave -- who can leave", () => {
     );
     expect(txDeleteCalls).toEqual([]);
     expect(txUpdateCalls).toEqual([]);
+    expect(mockRecordAudit).not.toHaveBeenCalled();
+  });
+
+  it("answers the keep-an-Owner refusal with a 409, not a 500", async () => {
+    selectState.currentMember = [{ id: "member-1", role: "member" }];
+    txStub.delete.mockImplementationOnce(() => {
+      throw Object.assign(new Error("would leave no owner"), {
+        code: "23514",
+        constraint_name: "member_org_keeps_owner",
+      });
+    });
+
+    const response = await POST(buildRequest(), buildContext());
+
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { code: string };
+    expect(body.code).toBe("ORGANIZATION_MUST_KEEP_OWNER");
     expect(mockRecordAudit).not.toHaveBeenCalled();
   });
 

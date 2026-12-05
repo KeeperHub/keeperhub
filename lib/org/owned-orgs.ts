@@ -80,8 +80,9 @@ export async function ownedOrgsWithOthers(
 }
 
 /**
- * Cancels the open invitations of every organization the user owns, so nobody
- * joins one after its Owner is deactivated. Returns the ones it cancelled.
+ * Cancels the open invitations of every organization the user owns that no
+ * other active Owner keeps, so nobody joins one after its last Owner is
+ * deactivated. Returns the ones it cancelled.
  */
 export async function cancelOwnedOrgInvitations(
   tx: Tx,
@@ -101,12 +102,30 @@ export async function cancelOwnedOrgInvitations(
   if (owned.length === 0) {
     return [];
   }
+  const coOwners = await tx
+    .select({ id: member.organizationId, role: member.role })
+    .from(member)
+    .innerJoin(users, eq(users.id, member.userId))
+    .where(
+      and(
+        inArray(member.organizationId, owned),
+        ne(member.userId, userId),
+        isNull(users.deactivatedAt)
+      )
+    );
+  const kept = new Set(
+    coOwners.filter((row) => includesOwner(row.role)).map((row) => row.id)
+  );
+  const orphaned = owned.filter((id) => !kept.has(id));
+  if (orphaned.length === 0) {
+    return [];
+  }
   return await tx
     .update(invitation)
     .set({ status: "canceled" })
     .where(
       and(
-        inArray(invitation.organizationId, owned),
+        inArray(invitation.organizationId, orphaned),
         eq(invitation.status, "pending")
       )
     )

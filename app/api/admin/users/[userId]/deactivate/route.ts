@@ -63,7 +63,9 @@ export async function POST(
         })
         .from(users)
         .where(eq(users.id, userId))
-        .limit(1);
+        .limit(1)
+        // Two deactivations of one user run one after the other.
+        .for("update");
 
       if (!existing) {
         return { conflict: "not_found" as const };
@@ -76,10 +78,6 @@ export async function POST(
       // accept landing now waits, and cancels the open invitations of orgs
       // this user owns, which nobody could accept without an active Owner.
       const cancelled = await cancelOwnedOrgInvitations(tx, userId);
-      await recordAuditEvents(
-        invitationCancelledEvents(cancelled, ADMIN_ACTOR, correlationId),
-        tx
-      );
       await tx
         .update(users)
         .set({ deactivatedAt: now, updatedAt: now })
@@ -109,7 +107,7 @@ export async function POST(
         name: existing.name,
         email: existing.email,
         deactivatedAt: now,
-        invitationsCancelled: cancelled.length,
+        cancelled,
       };
     });
 
@@ -150,9 +148,13 @@ export async function POST(
       after: { deactivatedAt: result.deactivatedAt.toISOString() },
       metadata: {
         ...buildAuditMetadata(request),
-        invitationsCancelled: result.invitationsCancelled,
+        invitationsCancelled: result.cancelled.length,
       },
     });
+    // After the root event, which raises the alert; best-effort like it.
+    await recordAuditEvents(
+      invitationCancelledEvents(result.cancelled, ADMIN_ACTOR, correlationId)
+    );
 
     return NextResponse.json({
       userId: result.userId,

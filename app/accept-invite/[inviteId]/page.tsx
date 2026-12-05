@@ -198,14 +198,17 @@ async function trySignIn(email: string, password: string) {
 
 const NO_LONGER_OPEN =
   "This invitation is no longer open. Ask the organization for a new one if you still need access.";
+// Email accept refusals a retry cannot get past.
+const CLOSED_CODES = new Set(["NO_ACTIVE_OWNER", "INVALID_INVITATION_ROLE"]);
 // Wallet accept refusals a retry cannot get past.
 const WALLET_CLOSED_CODES = new Set([
   "no_active_owner",
   "not_pending",
   "expired",
-  "wrong_account",
   "invalid_role",
   "not_wallet_invite",
+  "invalid_address",
+  "not_found",
 ]);
 
 type AcceptResult =
@@ -225,8 +228,8 @@ async function acceptInvitation(invitationId: string): Promise<AcceptResult> {
     return {
       success: false,
       error: response.error.message || "Failed to accept invitation",
-      // The organization has no active Owner: a retry cannot succeed either.
-      closed: response.error.code === "NO_ACTIVE_OWNER",
+      // No active Owner, or a role nobody can join with.
+      closed: CLOSED_CODES.has(response.error.code ?? ""),
     };
   }
 
@@ -271,6 +274,11 @@ function AcceptDirectState({
       }
       onSuccess();
     } catch (err) {
+      // Signed in as another account since the page loaded: show that card.
+      if (err instanceof WalletInviteRefused && err.code === "wrong_account") {
+        window.location.reload();
+        return;
+      }
       if (
         err instanceof WalletInviteRefused &&
         WALLET_CLOSED_CODES.has(err.code ?? "")
@@ -431,7 +439,7 @@ function VerificationFormState({
   storedPassword: string;
   onSuccess: () => void;
   onBack: () => void;
-  onClosed: (message: string, expired?: boolean) => void;
+  onClosed: (message: string) => void;
 }) {
   const [otp, setOtp] = useState("");
   const [formError, setFormError] = useState("");

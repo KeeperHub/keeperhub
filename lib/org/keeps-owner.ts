@@ -6,7 +6,7 @@ const CONSTRAINT = "member_org_keeps_owner";
 const MAX_CAUSE_DEPTH = 5;
 
 export const KEEPS_OWNER_MESSAGE =
-  "The organization's Owners just changed, so this change was not made. Check the current roles and try again.";
+  "The organization's Owner just changed, so this change was not made. Check the current roles and try again.";
 
 /** The member_org_keeps_owner trigger's refusal, under any wrappers. */
 export function isKeepsOwnerRefusal(error: unknown): boolean {

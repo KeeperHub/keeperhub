@@ -59,6 +59,17 @@ describe("acceptWalletInvite refusals", () => {
     expect(error.message).toBe("This invitation is no longer pending.");
   });
 
+  it("names a 404 with no code not_found, so the page can close", async () => {
+    stubFetch(
+      Response.json({ error: "Invitation not found" }, { status: 404 })
+    );
+
+    const error = await refusal();
+
+    expect(error.code).toBe("not_found");
+    expect(error.message).toBe("Invitation not found");
+  });
+
   it("falls back to a plain message when the body is not JSON", async () => {
     stubFetch(new Response("bad gateway", { status: 502 }));
 

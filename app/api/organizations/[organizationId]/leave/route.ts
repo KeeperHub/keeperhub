@@ -7,6 +7,10 @@ import { mcpOauthRefreshTokens, member, sessions } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { getActiveOrgId } from "@/lib/middleware/org-context";
 import { includesOwner } from "@/lib/org/assignable-role";
+import {
+  isKeepsOwnerRefusal,
+  KEEPS_OWNER_MESSAGE,
+} from "@/lib/org/keeps-owner";
 import { OWNER_CANNOT_LEAVE } from "@/lib/org/leave-copy";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
@@ -129,6 +133,13 @@ export async function POST(
 
     return NextResponse.json({ success: true }, { status: 200 });
   } catch (err) {
+    // Became the Owner while leaving: nothing was removed.
+    if (isKeepsOwnerRefusal(err)) {
+      return NextResponse.json(
+        { error: KEEPS_OWNER_MESSAGE, code: "ORGANIZATION_MUST_KEEP_OWNER" },
+        { status: 409 }
+      );
+    }
     logSystemError(ErrorCategory.DATABASE, "Leave organization failed", err, {
       endpoint: "/api/organizations/[organizationId]/leave",
       operation: "leave",

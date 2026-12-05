@@ -118,8 +118,8 @@ export async function GET(request: Request, { params }: RouteParams) {
       );
     }
 
-    // Cancelled by an Admin, or when its Owner was deactivated (by themselves
-    // or by staff) or a join found no active Owner
+    // Cancelled by an Admin, replaced by a new invite to the same email, or
+    // when its Owner was deactivated or a join found no active Owner
     if (inv.status === "canceled") {
       return NextResponse.json(
         {
