@@ -654,6 +654,7 @@ async function closeIncident(params: {
         state: failureAlertDeliveries.state,
         attempts: failureAlertDeliveries.attempts,
         context: failureAlertDeliveries.context,
+        createdAt: failureAlertDeliveries.createdAt,
       })
       .from(failureAlertDeliveries)
       .where(
@@ -699,12 +700,16 @@ async function closeIncident(params: {
     const sendAt = held ? new Date(now.getTime() + RECOVERY_HOLD_MS) : now;
     const keyOf = (row: (typeof prior)[number]): string =>
       `${row.channel}:${row.channelId ?? ""}:${row.recipient}`;
-    // Any earlier page to a method lends its connection, whichever row is kept.
-    const connections = new Map<string, string>();
+    // The latest page to a method lends its connection, whichever row is kept.
+    const connections = new Map<string, { id: string; at: number }>();
     for (const row of prior) {
       const recorded = pagerDutyConnectionOf(row.context);
-      if (recorded && !connections.has(keyOf(row))) {
-        connections.set(keyOf(row), recorded);
+      const seenAt = connections.get(keyOf(row))?.at ?? -1;
+      if (recorded && row.createdAt.getTime() > seenAt) {
+        connections.set(keyOf(row), {
+          id: recorded,
+          at: row.createdAt.getTime(),
+        });
       }
     }
     for (const row of prior) {
@@ -731,7 +736,7 @@ async function closeIncident(params: {
         inFlight ? now.getTime() + PAGERDUTY_IN_FLIGHT_MS : 0
       );
       // The resolve goes through the page's connection, even if its method is removed by then.
-      const connection = pagerDuty ? connections.get(key) : undefined;
+      const connection = pagerDuty ? connections.get(key)?.id : undefined;
       rows.push({
         scope: incidentScope(incident.id),
         organizationId: incident.organizationId,

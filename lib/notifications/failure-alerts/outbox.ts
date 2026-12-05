@@ -71,6 +71,7 @@ import {
   incidentScope,
   insertDeliveries,
   pagerDutyConnectionOf,
+  withoutPagerDutyConnection,
   withPagerDutyConnection,
 } from "./queue-rows";
 import { splitByRollout } from "./rollout";
@@ -687,61 +688,65 @@ async function sendRow(
   }
 
   const live = row.channelId ? ctx.channels.get(row.channelId) : undefined;
-  const target = isPagerDutyResolve(row)
-    ? await resolveTarget(row, live)
-    : { channel: live, detached: false };
-  if (!target.channel) {
+  const severity = WARNING_ONLY.has(
+    (row.incidentId && (await ctx.incident(row.incidentId))?.openedBy) || ""
+  )
+    ? "warning"
+    : "error";
+  const send = async (channel: ChannelConfig): Promise<DeliveryOutcome> =>
+    await sendChannelMessage({
+      channel,
+      organizationId: row.organizationId,
+      rendered: content.rendered,
+      dedupKey: row.incidentId ? `kh-fa-${row.incidentId}` : undefined,
+      pagerDutyAction: row.kind === "recovery" ? "resolve" : "trigger",
+      details: content.details,
+      link: content.link,
+      pagerDutyGroup:
+        typeof row.context?.group === "string" ? row.context.group : undefined,
+      // A missed run is usually our scheduler, and bundles that missed cost
+      // nothing: neither is an emergency of theirs.
+      pagerDutySeverity: severity,
+    });
+  if (isPagerDutyResolve(row)) {
+    return await sendResolve(row, live, send);
+  }
+  if (!live) {
     return {
       ok: false,
       retryable: false,
       channelHealthy: true,
-      message: isPagerDutyResolve(row)
-        ? "The PagerDuty method was removed, so KeeperHub could not resolve the incident there. Resolve it in PagerDuty."
-        : "The channel was removed from the notification settings.",
+      message: "The channel was removed from the notification settings.",
     };
   }
-  const outcome = await sendChannelMessage({
-    channel: target.channel,
-    organizationId: row.organizationId,
-    rendered: content.rendered,
-    dedupKey: row.incidentId ? `kh-fa-${row.incidentId}` : undefined,
-    pagerDutyAction: row.kind === "recovery" ? "resolve" : "trigger",
-    details: content.details,
-    link: content.link,
-    pagerDutyGroup:
-      typeof row.context?.group === "string" ? row.context.group : undefined,
-    // A missed run is usually our scheduler, and bundles that missed cost
-    // nothing: neither is an emergency of theirs.
-    pagerDutySeverity: WARNING_ONLY.has(
-      (row.incidentId && (await ctx.incident(row.incidentId))?.openedBy) || ""
-    )
-      ? "warning"
-      : "error",
-  });
-  // Not sent through the method on file: its health is not this send's to judge.
-  return target.detached ? { ...outcome, channelHealthy: true } : outcome;
+  return await send(live);
 }
 
 const WARNING_ONLY: ReadonlySet<string> = new Set(["missed", "not_landing"]);
 
+const NO_PAGERDUTY_METHOD: DeliveryOutcome = {
+  ok: false,
+  retryable: false,
+  channelHealthy: true,
+  message:
+    "No PagerDuty method sends to this service any more, so KeeperHub could not resolve the incident. Resolve it in PagerDuty.",
+};
+
 /**
- * A resolve goes where its page went: the page's service, through its
- * connection. The method on file is used only while it still points there;
- * once it was removed or retargeted, the page's recorded connection is tried
- * first, then the method's, then any org method on that service (working
- * ones first), keeping the first the org can still use.
+ * A resolve goes to the service its page went to. Any connection that can
+ * read that service gets its routing key, so closes the same PagerDuty
+ * incident: the method on file is tried first while it still points there,
+ * then the page's connection, the method's, and org methods on the service
+ * (working ones first), moving on when one cannot reach it.
  */
-async function resolveTarget(
+async function sendResolve(
   row: DeliveryRow,
-  live: ChannelConfig | undefined
-): Promise<{ channel: ChannelConfig | undefined; detached: boolean }> {
+  live: ChannelConfig | undefined,
+  send: (channel: ChannelConfig) => Promise<DeliveryOutcome>
+): Promise<DeliveryOutcome> {
   const service = row.recipient === row.channel ? "" : row.recipient;
-  const recorded = pagerDutyConnectionOf(row.context);
-  const pointsThere =
-    live?.kind === "pagerduty" && live.destination === service;
-  if (pointsThere && (!recorded || live.integrationId === recorded)) {
-    return { channel: live, detached: false };
-  }
+  const pagerDuty = live?.kind === "pagerduty" ? live : undefined;
+  const onService = pagerDuty?.destination === service ? pagerDuty : undefined;
   const sameService = await db
     .select({ integrationId: failureAlertChannels.integrationId })
     .from(failureAlertChannels)
@@ -760,8 +765,9 @@ async function resolveTarget(
   const candidates = [
     ...new Set(
       [
-        recorded,
-        pointsThere ? live.integrationId : undefined,
+        onService?.integrationId,
+        pagerDutyConnectionOf(row.context),
+        pagerDuty?.integrationId,
         ...sameService.map((m) => m.integrationId),
       ].filter((id): id is string => Boolean(id))
     ),
@@ -769,21 +775,38 @@ async function resolveTarget(
   const usable = await filterUsableIntegrationIds(candidates, {
     organizationId: row.organizationId,
   });
-  const integrationId =
-    candidates.find((id) => usable.has(id)) ?? candidates[0];
-  if (!integrationId) {
-    return { channel: undefined, detached: true };
+  const tries = candidates.filter((id) => usable.has(id));
+  let failed: DeliveryOutcome | undefined;
+  // With none usable, one try gives the real reason.
+  for (const integrationId of tries.length > 0
+    ? tries
+    : candidates.slice(0, 1)) {
+    const judged = onService?.integrationId === integrationId;
+    const outcome = await send(
+      judged && onService
+        ? onService
+        : {
+            id: row.channelId ?? "",
+            kind: "pagerduty",
+            integrationId,
+            destination: service,
+            role: "always",
+            stoppedAt: null,
+          }
+    );
+    // Not the method on file as it is: its health is not this send's to judge.
+    const counted = judged ? outcome : { ...outcome, channelHealthy: true };
+    if (counted.ok || counted.retryable) {
+      return counted;
+    }
+    failed ??= counted;
+  }
+  if (!failed) {
+    return NO_PAGERDUTY_METHOD;
   }
   return {
-    channel: {
-      id: row.channelId ?? "",
-      kind: "pagerduty",
-      integrationId,
-      destination: service,
-      role: "always",
-      stoppedAt: null,
-    },
-    detached: true,
+    ...failed,
+    message: `${failed.message} Resolve the incident in PagerDuty.`,
   };
 }
 
@@ -1348,7 +1371,10 @@ async function queueBackupFor(row: DeliveryRow, now: Date): Promise<number> {
     sequence: row.sequence,
     isBackup: true,
     nextAttemptAt: sendAt,
-    context: { ...(row.context ?? {}), backupReason: reason },
+    context: withoutPagerDutyConnection({
+      ...row.context,
+      backupReason: reason,
+    }),
   };
 
   for (const channel of channels) {

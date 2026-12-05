@@ -52,6 +52,13 @@ export function withPagerDutyConnection(
   if (channel.kind === "pagerduty") {
     return { ...context, [PAGERDUTY_CONNECTION_KEY]: channel.integrationId };
   }
+  return withoutPagerDutyConnection(context);
+}
+
+/** A row's context without a page's connection, for rows that are not pages. */
+export function withoutPagerDutyConnection(
+  context: Record<string, unknown> | null | undefined
+): Record<string, unknown> | undefined {
   if (!(context && PAGERDUTY_CONNECTION_KEY in context)) {
     return context ?? undefined;
   }
