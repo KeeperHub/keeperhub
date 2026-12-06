@@ -115,10 +115,26 @@ type Loaded = WorkflowAlertView & { canManage: boolean };
 type OwnLists = {
   people: string[] | null;
   methods: DraftChannel[] | null;
-  /** Its own saved methods then; saving the drop deletes them. */
   ownBefore: WorkflowAlertView["override"]["channels"];
 };
 type Panel = null | "pause";
+const NOT_UNDONE_CLOSED =
+  "Not undone: the Alerts section was closed. Open it again to change who gets alerts.";
+const NOT_UNDONE_CHANGED = "Not undone: the alert rules changed since.";
+/** A method can be saved once it has a connection (and a chat, channel or service). */
+const methodReady = (c: DraftChannel): boolean =>
+  Boolean(
+    c.integrationId && (!needsDestination(c.kind) || c.destination.trim())
+  );
+/** Focus left with a toast (or went nowhere), not into a field in use. */
+const focusLost = (): boolean => {
+  const active = document.activeElement;
+  return (
+    !active ||
+    active === document.body ||
+    active.closest("[data-sonner-toaster]") !== null
+  );
+};
 /** Custom rules save this long after the last edit. */
 const AUTOSAVE_MS = 1500;
 
@@ -997,10 +1013,7 @@ export function WorkflowFailureAlerts({
   const rulesDirty =
     custom && canManage && draftKey !== JSON.stringify(savedRules);
   // A new method waits until it has a connection (and a chat, channel or service).
-  const methodsReady = (customChannels ?? []).every(
-    (c) =>
-      c.integrationId && (!needsDestination(c.kind) || c.destination.trim())
-  );
+  const methodsReady = (customChannels ?? []).every(methodReady);
   const rulesReady = !thresholdInvalid && methodsReady;
 
   /** The custom rules as edited, with the pause as stored, for any save of the draft. */
@@ -1111,29 +1124,24 @@ export function WorkflowFailureAlerts({
 
   /** Saves the own people and methods back after a switch to the org rules dropped them. */
   const putOwnBack = async (own: OwnLists, stamp: number): Promise<void> => {
-    const now = undoGuardRef.current;
-    if (!mountedRef.current) {
-      toast(
-        "Not undone: the Alerts section was closed. Open it again to change who gets alerts."
-      );
+    toast.loading("Putting them back...", { id: SAVE_TOAST });
+    // A rules switch already queued decides whether this still applies.
+    await savesSettled();
+    const refusal = undoRefusal(stamp, "org");
+    if (refusal) {
+      toast(refusal, { id: SAVE_TOAST });
       return;
     }
-    if (
-      now.url !== url ||
-      now.stamp !== stamp ||
-      viewRef.current?.effective.source === "custom"
-    ) {
-      toast("Not undone: the alert rules changed since.");
-      return;
-    }
+    // An unfinished new method cannot be saved; the rest still can.
+    const methods = own.methods?.filter(methodReady) ?? null;
     const ok = await put(
       (latest) => ({
         threshold: null,
         timeLimitMinutes: null,
         recipientUserIds: own.people,
-        customChannels: own.methods !== null,
-        channels: own.methods
-          ? channelsPayload(restoredMethods(own.methods, own.ownBefore, []))
+        customChannels: methods !== null,
+        channels: methods
+          ? channelsPayload(restoredMethods(methods, own.ownBefore, []))
           : [],
         disableWorkflow: false,
         ...keptPause(latest),
@@ -1141,9 +1149,44 @@ export function WorkflowFailureAlerts({
       "This workflow's own people and methods are back",
       { reset: true }
     );
-    if (ok) {
-      undoGuardRef.current.stamp += 1;
+    const after = ok ? null : undoRefusal(stamp, "org");
+    if (after) {
+      toast(after, { id: SAVE_TOAST });
+    } else if (!ok) {
+      // The lists live only here, so the Undo is offered again.
+      toast.error("Not undone: it was not saved. Press Undo to try again.", {
+        id: SAVE_TOAST,
+        duration: Number.POSITIVE_INFINITY,
+        action: {
+          label: "Undo",
+          onClick: () => {
+            putOwnBack(own, stamp).catch(() => undefined);
+          },
+        },
+      });
     }
+  };
+
+  /**
+   * Why an Undo from `stamp` no longer applies, or null. Every rules switch and
+   * reload here bumps the stamp; a save from another tab is refused as stale.
+   */
+  const undoRefusal = (stamp: number, on: "custom" | "org"): string | null => {
+    const now = undoGuardRef.current;
+    if (!mountedRef.current) {
+      return NOT_UNDONE_CLOSED;
+    }
+    if (now.url !== url) {
+      return "Not undone: that was on another workflow.";
+    }
+    if (on === "custom" && viewRef.current?.effective.source !== "custom") {
+      // A drop that left nothing custom moved the workflow to the org rules.
+      return "Not undone: this workflow is on the org rules now. Pick Custom rules and add them again.";
+    }
+    if (now.stamp !== stamp) {
+      return NOT_UNDONE_CHANGED;
+    }
+    return null;
   };
 
   /** `own`: dropped by "Use the org's people and methods", which offers an Undo. */
@@ -1166,7 +1209,9 @@ export function WorkflowFailureAlerts({
       if (own) {
         const stamp = undoGuardRef.current.stamp;
         // The custom tab it was pressed on is gone; focus goes to the tab now in use.
-        orgTabRef.current?.focus();
+        if (focusLost()) {
+          orgTabRef.current?.focus();
+        }
         toast(
           "Back on the org rules: nothing else on this workflow was its own",
           {
@@ -1184,7 +1229,9 @@ export function WorkflowFailureAlerts({
       setFailedKey(dropped);
       setFailedReset(true);
       toast.error(
-        "Still on the custom rules: the switch to the org rules was not saved.",
+        own
+          ? "Still using this workflow's own people and methods: the change was not saved."
+          : "Still on the custom rules: the switch to the org rules was not saved.",
         {
           id: SAVE_TOAST,
         }
@@ -1221,20 +1268,13 @@ export function WorkflowFailureAlerts({
       if (draftSaveRef.current) {
         await savesSettled();
       }
-      const now = undoGuardRef.current;
+      const refusal =
+        undoRefusal(stamp, "custom") ??
+        (undoGuardRef.current.following ? null : NOT_UNDONE_CHANGED);
       const latest = viewRef.current;
-      if (!mountedRef.current) {
-        toast(
-          "Not undone: the Alerts section was closed. Open it again to change who gets alerts."
-        );
-      } else if (now.url !== url) {
-        toast("Not undone: that was on another workflow.");
-      } else if (latest?.effective.source !== "custom") {
-        // A drop that left nothing custom moved the workflow to the org rules.
-        toast(
-          "Not undone: this workflow is on the org rules now. Pick Custom rules and add them again."
-        );
-      } else if (now.following && now.stamp === stamp) {
+      if (refusal || !latest) {
+        toast(refusal ?? NOT_UNDONE_CHANGED);
+      } else {
         setFollowChosen(false);
         // A refusal of the drop no longer applies; a stale version still does.
         if (!saveErrorRef.current?.stale) {
@@ -1250,17 +1290,9 @@ export function WorkflowFailureAlerts({
               latest.override.customChannels ? latest.override.channels : []
             )
         );
-        // Only when focus left with the toast, not from a field in use.
-        const active = document.activeElement;
-        if (
-          !active ||
-          active === document.body ||
-          active.closest("[data-sonner-toaster]")
-        ) {
+        if (focusLost()) {
           followLinesRef.current?.focus();
         }
-      } else {
-        toast("Not undone: the alert rules changed since.");
       }
     };
     toast("Using the org's people and methods", {

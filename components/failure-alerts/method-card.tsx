@@ -453,6 +453,16 @@ function ChannelHealth({
       </span>
     );
   }
+  if (!saved && draft.stoppedReason && draft.id) {
+    // A copy of a stopped org method takes the org method's health when saved.
+    return (
+      <span>
+        {draft.kind === "slack"
+          ? "Stopped in the org's methods, so it is saved stopped. Once saved, Test it to turn it back on."
+          : "Stopped in the org's methods, so it is saved stopped. Once saved, Test it to turn it back on, or the daily check will."}
+      </span>
+    );
+  }
   if (!saved && draft.stoppedReason) {
     return (
       <span>
@@ -826,7 +836,7 @@ export function ChannelMethodCard({
     const current = latestDraft.current;
     if (sameTarget(current, draft)) {
       setResult(outcome);
-      // A method put back stopped that passes is saved live (the save checks it again).
+      // A pass turns on a method put back stopped; the save checks it again.
       onChange({
         ...current,
         testedOk: outcome.delivered,

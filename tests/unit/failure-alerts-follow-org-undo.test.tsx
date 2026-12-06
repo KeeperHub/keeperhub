@@ -25,6 +25,7 @@ vi.mock("sonner", () => {
     toast: Object.assign(record, {
       error: record,
       success: record,
+      loading: record,
       dismiss: (): void => undefined,
     }),
   };
@@ -410,43 +411,6 @@ describe("Undo of Use the org's people and methods", () => {
     );
   });
 
-  it("goes back to the org rules when nothing else is its own, and Undo saves them back", async () => {
-    const own = ownView();
-    getView = () => ({
-      ...own,
-      override: { ...own.override, threshold: null },
-    });
-    const onOrg = followingView();
-    putReplies.push(async () => ({
-      ...onOrg,
-      override: { ...onOrg.override, threshold: null },
-      effective: { ...onOrg.effective, source: "org" },
-    }));
-    await render();
-    act(() => button("Use the org's people and methods").click());
-    await flush();
-    expect(puts).toHaveLength(1);
-    expect(puts[0]).not.toHaveProperty("customChannels");
-    expect(document.activeElement?.getAttribute("data-testid")).toBe(
-      "failure-alerts-tab-org"
-    );
-    const shown = toasts.find(
-      (t) =>
-        t.message ===
-        "Back on the org rules: nothing else on this workflow was its own"
-    );
-    const undo = (shown?.options as ToastOptions | undefined)?.action;
-    if (!undo) {
-      throw new Error("no Undo");
-    }
-    act(() => undo.onClick());
-    await flush();
-    expect(puts).toHaveLength(2);
-    expect(puts[1]?.recipientUserIds).toEqual(["u1"]);
-    expect(puts[1]?.customChannels).toBe(true);
-    expect(puts[1]?.channels).toEqual(RESTORED);
-  });
-
   it("says it did nothing when the workflow left the custom rules meanwhile", async () => {
     const onOrg = followingView();
     putReplies.push(async () => ({
@@ -588,6 +552,239 @@ describe("Undo of Use the org's people and methods", () => {
     await flush();
     await undo();
     expect(messages()).toContain("Not undone: that was on another workflow.");
+  });
+});
+
+/** On custom rules with only its own people and methods: the link goes back to the org rules. */
+function onlyOwnPeopleAndMethods(): void {
+  const own = ownView();
+  getView = () => ({ ...own, override: { ...own.override, threshold: null } });
+}
+
+/** The answer to a save that put the workflow back on the org rules. */
+function orgRulesView(): Loaded {
+  const onOrg = followingView();
+  return {
+    ...onOrg,
+    override: { ...onOrg.override, threshold: null },
+    effective: { ...onOrg.effective, source: "org" },
+  };
+}
+
+/** The answer to the Undo: its own people and methods again. */
+function ownAgainView(): Loaded {
+  const own = ownView({ version: 3 });
+  return { ...own, override: { ...own.override, threshold: null } };
+}
+
+/** Opens a rules tab (the tabs switch on a press, not on focus). */
+function showTab(name: "org" | "custom"): void {
+  const trigger = container.querySelector<HTMLElement>(
+    `[data-testid=failure-alerts-tab-${name}]`
+  );
+  act(() => {
+    trigger?.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, button: 0 })
+    );
+  });
+}
+
+const SWITCHED =
+  "Back on the org rules: nothing else on this workflow was its own";
+
+/** Presses the link with nothing else its own; gives the toast's Undo. */
+async function switchToOrgRules(): Promise<() => Promise<void>> {
+  putReplies.push(async () => orgRulesView());
+  act(() => button("Use the org's people and methods").click());
+  await flush();
+  return undoOf(SWITCHED);
+}
+
+/** The Undo of the newest toast with this message. */
+function undoOf(message: string): () => Promise<void> {
+  const shown = toasts.findLast((t) => t.message === message);
+  const undo = (shown?.options as ToastOptions | undefined)?.action;
+  if (!undo) {
+    throw new Error(`no Undo on ${message}`);
+  }
+  return async () => {
+    act(() => undo.onClick());
+    await flush();
+  };
+}
+
+describe("Undo of the switch to the org rules", () => {
+  it("saves the own people and methods back, the stopped method stopped", async () => {
+    onlyOwnPeopleAndMethods();
+    await render();
+    const undo = await switchToOrgRules();
+    expect(puts).toHaveLength(1);
+    expect(puts[0]).not.toHaveProperty("customChannels");
+    expect(document.activeElement?.getAttribute("data-testid")).toBe(
+      "failure-alerts-tab-org"
+    );
+    putReplies.push(async () => ownAgainView());
+    await undo();
+    expect(puts).toHaveLength(2);
+    expect(puts[1]?.recipientUserIds).toEqual(["u1"]);
+    expect(puts[1]?.customChannels).toBe(true);
+    expect(puts[1]?.channels).toEqual(RESTORED);
+    expect(messages()).toContain(
+      "This workflow's own people and methods are back"
+    );
+    expect(container.textContent).toContain(OWN_PEOPLE);
+  });
+
+  it("leaves out a method that was not finished", async () => {
+    onlyOwnPeopleAndMethods();
+    await render();
+    act(() => button("Add a method").click());
+    const undo = await switchToOrgRules();
+    await undo();
+    expect(puts).toHaveLength(2);
+    expect(puts[1]?.channels).toEqual(RESTORED);
+  });
+
+  it("offers the Undo again when its save fails", async () => {
+    onlyOwnPeopleAndMethods();
+    await render();
+    const undo = await switchToOrgRules();
+    putReplies.push(async () =>
+      Response.json(
+        { error: "KeeperHub had a problem saving." },
+        { status: 500 }
+      )
+    );
+    await undo();
+    expect(puts).toHaveLength(2);
+    putReplies.push(async () => ownAgainView());
+    await undoOf("Not undone: it was not saved. Press Undo to try again.")();
+    expect(puts).toHaveLength(3);
+    expect(puts[2]?.channels).toEqual(RESTORED);
+    expect(messages().at(-1)).toBe(
+      "This workflow's own people and methods are back"
+    );
+  });
+
+  it("says it did nothing once the panel is gone", async () => {
+    onlyOwnPeopleAndMethods();
+    await render();
+    const undo = await switchToOrgRules();
+    act(() => root.unmount());
+    root = createRoot(container);
+    await flush();
+    await undo();
+    expect(puts).toHaveLength(1);
+    expect(messages().at(-1)).toBe(
+      "Not undone: the Alerts section was closed. Open it again to change who gets alerts."
+    );
+  });
+
+  it("waits for a switch to custom rules already on its way, then does nothing", async () => {
+    onlyOwnPeopleAndMethods();
+    await render();
+    const undo = await switchToOrgRules();
+    const land = heldSave(ownAgainView);
+    showTab("custom");
+    act(() => button("Use custom rules").click());
+    await flush();
+    await undo();
+    expect(puts).toHaveLength(2);
+    await landSave(land);
+    expect(puts).toHaveLength(2);
+    expect(messages().at(-1)).toBe(
+      "Not undone: the alert rules changed since."
+    );
+  });
+
+  it("keeps focus on a control the user moved to while it saved", async () => {
+    onlyOwnPeopleAndMethods();
+    await render();
+    const land = heldSave(orgRulesView);
+    act(() => button("Use the org's people and methods").click());
+    await flush();
+    const custom = container.querySelector<HTMLElement>(
+      "[data-testid=failure-alerts-tab-custom]"
+    );
+    act(() => custom?.focus());
+    await landSave(land);
+    expect(messages()).toContain(SWITCHED);
+    expect(document.activeElement).toBe(custom);
+  });
+
+  it("says what was not changed when the switch is not saved", async () => {
+    onlyOwnPeopleAndMethods();
+    putReplies.push(async () =>
+      Response.json(
+        { error: "KeeperHub had a problem saving." },
+        { status: 500 }
+      )
+    );
+    await render();
+    act(() => button("Use the org's people and methods").click());
+    await flush();
+    expect(messages().at(-1)).toBe(
+      "Still using this workflow's own people and methods: the change was not saved."
+    );
+  });
+});
+
+describe("a copy of a stopped org method", () => {
+  it("says it is saved stopped while an edit keeps it unsaved", async () => {
+    const own = ownView();
+    const dead = {
+      stoppedAt: "2026-12-02T00:00:00.000Z",
+      stoppedReason: "Slack said: channel_not_found",
+    };
+    getView = () => ({
+      ...own,
+      org: {
+        ...own.org,
+        channels: [channel("org-dead", dead), channel("org-1")],
+      },
+      override: { ...own.override, customChannels: false, channels: [] },
+    });
+    await render();
+    act(() => orgMethod("Edit").click());
+    act(() => orgMethod("Remove").click());
+    // Its list is saved as the workflow's own while another edit is made.
+    const land = heldSave(() => {
+      const shown = getView();
+      return {
+        ...shown,
+        version: 2,
+        override: {
+          ...shown.override,
+          customChannels: true,
+          channels: [
+            channel("own-copy", { ...dead, destination: "#org-dead" }),
+          ],
+        },
+      };
+    });
+    await autosave();
+    openEmail();
+    act(() => boBox().click());
+    await landSave(land);
+    expect(container.textContent).toContain(
+      "Stopped in the org's methods, so it is saved stopped. Once saved, Test it to turn it back on."
+    );
+    expect(container.textContent).not.toContain("Put back as stopped");
+  });
+});
+
+describe("the Use org rules button", () => {
+  it("says it is back on the org rules, with no Undo", async () => {
+    await render();
+    showTab("org");
+    act(() => button("Use org rules").click());
+    await flush();
+    expect(puts).toHaveLength(1);
+    const shown = toasts.find((t) => t.message === "Back on the org rules");
+    expect(shown).toBeDefined();
+    expect(
+      (shown?.options as ToastOptions | undefined)?.action
+    ).toBeUndefined();
   });
 });
 
