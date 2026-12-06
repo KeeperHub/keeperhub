@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { ChannelPayload } from "../../../components/failure-alerts/method-drafts";
 import { EXECUTION_LIMIT_REFUSAL } from "../../../lib/billing/dispatch-refusal";
 import {
   failureAlertChannels,
@@ -25,6 +26,7 @@ import {
 } from "../../../lib/db/schema";
 import { parseHistoryCursor } from "../../../lib/notifications/failure-alerts/history-entry";
 import { SKIP_REASON } from "../../../lib/notifications/failure-alerts/stored-reasons";
+import type { WorkflowAlertView } from "../../../lib/notifications/failure-alerts/view-types";
 
 // vitest runs in Node, not an SSR context.
 vi.mock("server-only", () => ({}));
@@ -2867,7 +2869,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         .where(eq(failureAlertChannels.id, dead.id));
       const wf = await makeWorkflow(org, "Copy keeper");
       // The saved rows decide: a stale browser stoppedReason on a working one, none on the stopped one.
-      const payload = (c: Channel, stoppedReason?: string) => ({
+      const payload = (c: Channel, stoppedReason?: string): ChannelPayload => ({
         id: c.id,
         kind: c.kind,
         integrationId: c.integrationId,
@@ -2909,7 +2911,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
     it("says nobody is reachable when the email cap is hit and the methods it uses are stopped", async () => {
       const org = await makeOrg("wfcap");
       const wf = await makeWorkflow(org, "Capped keeper");
-      const view = async () => {
+      const view = async (): Promise<WorkflowAlertView> => {
         const loaded = await workflowSettings.loadWorkflowForAlerts(wf);
         if (!loaded) {
           throw new Error("workflow not found");
@@ -2955,7 +2957,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         organizationId: wallet.orgId,
         threshold: 3,
       });
-      const view = async () => {
+      const view = async (): Promise<WorkflowAlertView> => {
         const loaded = await workflowSettings.loadWorkflowForAlerts(wf);
         if (!loaded) {
           throw new Error("workflow not found");

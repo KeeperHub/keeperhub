@@ -239,6 +239,31 @@ export function orgMethodDrafts(channels: ChannelView[]): DraftChannel[] {
   }));
 }
 
+/**
+ * Methods put back by Undo. One whose own saved row is gone since (`before` held it,
+ * `stored` does not) comes back new, and stopped if it was.
+ */
+export function restoredMethods(
+  methods: DraftChannel[],
+  before: ChannelView[],
+  stored: ChannelView[]
+): DraftChannel[] {
+  return methods.map((method) => {
+    const was = before.find((v) => v.id === method.id);
+    if (!was || stored.some((v) => v.id === method.id)) {
+      return method;
+    }
+    return {
+      ...method,
+      id: undefined,
+      key: nextKey(),
+      stoppedReason: was.stoppedAt
+        ? (was.stoppedReason ?? "It stopped working.")
+        : method.stoppedReason,
+    };
+  });
+}
+
 /** Where the methods send, as one comparable value. */
 function methodKeys(channels: DraftChannel[]): string {
   return JSON.stringify(

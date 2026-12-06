@@ -4,6 +4,7 @@ import {
   methodsDraft,
   orgMethodDrafts,
   peopleDraft,
+  restoredMethods,
 } from "@/components/failure-alerts/method-drafts";
 import type { ChannelView } from "@/lib/notifications/failure-alerts/view-types";
 
@@ -92,5 +93,32 @@ describe("methodsDraft", () => {
       view("dead", { stoppedAt: "2026-12-01T00:00:00Z" }),
     ]);
     expect(stopped?.stoppedReason).toBe("It stopped working.");
+  });
+});
+
+describe("restoredMethods", () => {
+  const dead = view("dead", {
+    stoppedAt: "2026-12-01T00:00:00Z",
+    stoppedReason: "Slack said: channel_not_found",
+  });
+  const live = view("live");
+  const drafts = draftsFromViews([dead, live]);
+
+  it("keeps the ids of rows that are still saved", () => {
+    expect(restoredMethods(drafts, [dead, live], [dead, live])).toEqual(drafts);
+  });
+
+  it("puts back deleted rows as new, a stopped one stopped", () => {
+    const [back, other] = restoredMethods(drafts, [dead, live], []);
+    expect(back?.id).toBeUndefined();
+    expect(back?.key).not.toBe("dead");
+    expect(back?.stoppedReason).toBe("Slack said: channel_not_found");
+    expect(other?.id).toBeUndefined();
+    expect(other?.stoppedReason).toBeUndefined();
+  });
+
+  it("leaves methods that were not the workflow's own saved rows alone", () => {
+    const org = draftsFromViews([view("org-row")]);
+    expect(restoredMethods(org, [dead, live], [])).toEqual(org);
   });
 });

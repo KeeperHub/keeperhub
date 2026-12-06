@@ -90,6 +90,7 @@ import {
   needsDestination,
   orgMethodDrafts,
   peopleDraft,
+  restoredMethods,
 } from "./method-drafts";
 import { NotificationHistory } from "./notification-history";
 import { AlertsSwitch, ChangePauseLink } from "./pause-alerts";
@@ -424,6 +425,8 @@ export function WorkflowFailureAlerts({
   const [customChannels, setCustomChannels] = useState<DraftChannel[] | null>(
     null
   );
+  // "Use the org's people and methods" was pressed and not saved yet: edits compare with the org's.
+  const [followChosen, setFollowChosen] = useState(false);
   const [pauseDate, setPauseDate] = useState("");
   const [pauseChoice, setPauseChoice] = useState<string | null>(null);
   const [pauseReason, setPauseReason] = useState("");
@@ -434,6 +437,8 @@ export function WorkflowFailureAlerts({
   const followLinesRef = useRef<HTMLDivElement>(null);
   // For an Undo toast that outlives this workflow or a newer edit; stamp goes up on each rules switch and link click.
   const undoGuardRef = useRef({ url: "", following: false, stamp: 0 });
+  // False once the panel is gone, so a late Undo says it did nothing.
+  const mountedRef = useRef(true);
   const pauseButtonRef = useRef<HTMLButtonElement>(null);
   // Which button opened the panel, to give focus back to when it closes.
   const openerRef = useRef<Panel>(null);
@@ -499,6 +504,7 @@ export function WorkflowFailureAlerts({
       }
       setTimeLimit(limit);
       setCustomRecipients(next.override.recipientUserIds);
+      setFollowChosen(false);
       setDisableWorkflow(next.override.disableWorkflow);
       setCustomChannels(
         next.override.customChannels
@@ -659,6 +665,13 @@ export function WorkflowFailureAlerts({
     };
   }, []);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   // Leaving the panel (another node picked) sends a pending edit at once.
   useEffect(
     () => () => {
@@ -714,7 +727,9 @@ export function WorkflowFailureAlerts({
           ...prev.org,
           recipientUserIds: body.org.recipientUserIds,
           channels: body.org.channels,
+          unreachable: body.org.unreachable,
         },
+        effective: sameVersion ? body.effective : prev.effective,
         override: sameVersion
           ? {
               ...prev.override,
@@ -802,6 +817,15 @@ export function WorkflowFailureAlerts({
     view.org.pause && new Date(view.org.pause.until).getTime() > Date.now()
       ? view.org.pause
       : null;
+
+  /** Resolves once no save is queued or running. */
+  const savesSettled = async (): Promise<void> => {
+    const pending = queueRef.current;
+    await pending.catch(() => undefined);
+    if (queueRef.current !== pending) {
+      await savesSettled();
+    }
+  };
 
   const cancelAutosave = (): void => {
     if (timerRef.current !== null) {
@@ -951,6 +975,9 @@ export function WorkflowFailureAlerts({
     following: customRecipients === null && customChannels === null,
     stamp: undoGuardRef.current.stamp,
   };
+  // Edits that match the org's go back to following it, unless an own list is saved and kept.
+  const peopleFollow = followChosen || view.override.recipientUserIds === null;
+  const methodsFollow = followChosen || !view.override.customChannels;
   const shownPeople = customRecipients ?? view.org.recipientUserIds;
   const shownMethods = customChannels ?? orgMethodDrafts(view.org.channels);
   const rulesDirty =
@@ -1548,32 +1575,55 @@ export function WorkflowFailureAlerts({
                           onClick={() => {
                             const people = customRecipients;
                             const methods = customChannels;
+                            const before = (viewRef.current ?? view).override;
+                            // The workflow's own saved methods; saving the drop deletes them.
+                            const ownBefore = before.customChannels
+                              ? before.channels
+                              : [];
                             setCustomRecipients(null);
                             setCustomChannels(null);
+                            setFollowChosen(true);
                             // The link goes away, so focus stays on the lines it changed.
                             followLinesRef.current?.focus();
                             undoGuardRef.current.stamp += 1;
                             const stamp = undoGuardRef.current.stamp;
+                            const undo = async (): Promise<void> => {
+                              // Put back against what a save of the drop left.
+                              await savesSettled();
+                              const now = undoGuardRef.current;
+                              if (!mountedRef.current) {
+                                toast(
+                                  "Not undone: the Alerts section was closed."
+                                );
+                              } else if (now.url !== url) {
+                                toast(
+                                  "Not undone: that was on another workflow."
+                                );
+                              } else if (now.following && now.stamp === stamp) {
+                                const stored = viewRef.current?.override;
+                                setFollowChosen(false);
+                                setCustomRecipients(people);
+                                setCustomChannels(
+                                  methods &&
+                                    restoredMethods(
+                                      methods,
+                                      ownBefore,
+                                      stored?.customChannels
+                                        ? stored.channels
+                                        : []
+                                    )
+                                );
+                              } else {
+                                toast(
+                                  "Not undone: who gets alerts changed since."
+                                );
+                              }
+                            };
                             toast("Using the org's people and methods", {
                               action: {
                                 label: "Undo",
                                 onClick: () => {
-                                  const now = undoGuardRef.current;
-                                  if (now.url !== url) {
-                                    toast(
-                                      "Not undone: that was on another workflow."
-                                    );
-                                  } else if (
-                                    now.following &&
-                                    now.stamp === stamp
-                                  ) {
-                                    setCustomRecipients(people);
-                                    setCustomChannels(methods);
-                                  } else {
-                                    toast(
-                                      "Not undone: who gets alerts changed since."
-                                    );
-                                  }
+                                  undo().catch(() => undefined);
                                 },
                               },
                             });
@@ -1598,15 +1648,16 @@ export function WorkflowFailureAlerts({
                             peopleDraft(
                               ids,
                               view.org.recipientUserIds,
-                              view.override.recipientUserIds === null
+                              peopleFollow
                             )
                           )
                         }
                         organizationId={view.organizationId}
                         recipients={shownPeople}
                         savedRecipients={
-                          view.override.recipientUserIds ??
-                          view.org.recipientUserIds
+                          peopleFollow
+                            ? view.org.recipientUserIds
+                            : (view.override.recipientUserIds ?? [])
                         }
                       />
                     </ul>
@@ -1615,20 +1666,16 @@ export function WorkflowFailureAlerts({
                       connections={view.connections}
                       onChange={(list) =>
                         setCustomChannels(
-                          methodsDraft(
-                            list,
-                            view.org.channels,
-                            !view.override.customChannels
-                          )
+                          methodsDraft(list, view.org.channels, methodsFollow)
                         )
                       }
                       onConnectionsChanged={refreshConnections}
                       onTested={refreshConnections}
                       organizationId={view.organizationId}
                       savedChannels={
-                        view.override.customChannels
-                          ? view.override.channels
-                          : view.org.channels
+                        methodsFollow
+                          ? view.org.channels
+                          : view.override.channels
                       }
                       unsharedConnections={view.unsharedConnections}
                     />
@@ -1822,7 +1869,7 @@ export function WorkflowFailureAlerts({
           {view.effective.unreachable && (
             <Notice tone="danger">
               Nobody can get this workflow's alerts right now.{" "}
-              {custom
+              {custom && canManage
                 ? "Change who gets them in Custom rules, or fix it in "
                 : "Fix it in "}
               <Link
