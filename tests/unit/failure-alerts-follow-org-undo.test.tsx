@@ -410,19 +410,41 @@ describe("Undo of Use the org's people and methods", () => {
     );
   });
 
-  it("goes back to the org rules when nothing else on the workflow is its own", async () => {
+  it("goes back to the org rules when nothing else is its own, and Undo saves them back", async () => {
     const own = ownView();
     getView = () => ({
       ...own,
       override: { ...own.override, threshold: null },
     });
+    const onOrg = followingView();
+    putReplies.push(async () => ({
+      ...onOrg,
+      override: { ...onOrg.override, threshold: null },
+      effective: { ...onOrg.effective, source: "org" },
+    }));
     await render();
     act(() => button("Use the org's people and methods").click());
     await flush();
     expect(puts).toHaveLength(1);
     expect(puts[0]).not.toHaveProperty("customChannels");
-    expect(messages()).toContain("Back on the org rules");
-    expect(messages()).not.toContain("Using the org's people and methods");
+    expect(document.activeElement?.getAttribute("data-testid")).toBe(
+      "failure-alerts-tab-org"
+    );
+    const shown = toasts.find(
+      (t) =>
+        t.message ===
+        "Back on the org rules: nothing else on this workflow was its own"
+    );
+    const undo = (shown?.options as ToastOptions | undefined)?.action;
+    if (!undo) {
+      throw new Error("no Undo");
+    }
+    act(() => undo.onClick());
+    await flush();
+    expect(puts).toHaveLength(2);
+    expect(puts[1]?.recipientUserIds).toEqual(["u1"]);
+    expect(puts[1]?.customChannels).toBe(true);
+    expect(puts[1]?.channels).toEqual(RESTORED);
   });
 
   it("says it did nothing when the workflow left the custom rules meanwhile", async () => {
@@ -452,6 +474,57 @@ describe("Undo of Use the org's people and methods", () => {
     await autosave();
     await undo();
     expect(button("Reload")).toBeTruthy();
+  });
+
+  it("saves a restored stopped method live once its Test passes", async () => {
+    await render();
+    const undo = await useOrgRules();
+    await autosave();
+    await undo();
+    const row = (name: string): HTMLButtonElement | undefined =>
+      [...container.querySelectorAll("button")].find((b) => {
+        const label = b.getAttribute("aria-label") ?? "";
+        return label.startsWith(`${name} `) && label.includes("#own-dead");
+      });
+    act(() => row("Fix")?.click());
+    const test = row("Test");
+    if (!test) {
+      throw new Error("no Test button");
+    }
+    act(() => test.click());
+    await flush();
+    await autosave();
+    const sent = puts
+      .at(-1)
+      ?.channels.find((c) => c.destination === "#own-dead");
+    expect(sent).toBeDefined();
+    expect(sent).not.toHaveProperty("stoppedReason");
+  });
+
+  it("is refused after a reload, even when the reloaded rules follow the org", async () => {
+    putReplies.push(async () =>
+      Response.json({ error: "Someone else saved first." }, { status: 409 })
+    );
+    await render();
+    const undo = await useOrgRules();
+    await autosave();
+    getView = () => followingView();
+    act(() => button("Reload").click());
+    await flush();
+    await undo();
+    expect(messages()).toContain("Not undone: the alert rules changed since.");
+  });
+
+  it("leaves focus in a field the user moved to while it waited", async () => {
+    const land = heldSave();
+    await render();
+    const undo = await useOrgRules();
+    await autosave();
+    await undo();
+    const field = container.querySelector<HTMLInputElement>("input");
+    act(() => field?.focus());
+    await landSave(land);
+    expect(document.activeElement).toBe(field);
   });
 
   it("checks a restored stopped method that is sent somewhere else", async () => {

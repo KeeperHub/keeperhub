@@ -457,8 +457,8 @@ function ChannelHealth({
     return (
       <span>
         {draft.kind === "slack"
-          ? "Put back as stopped. Once saved, Test it to turn it back on."
-          : "Put back as stopped. Once saved, it turns back on when the daily check passes, or Test it."}
+          ? "Put back as stopped. Test it to turn it back on."
+          : "Put back as stopped. Test it to turn it back on, or the daily check will once it is saved."}
       </span>
     );
   }
@@ -826,7 +826,13 @@ export function ChannelMethodCard({
     const current = latestDraft.current;
     if (sameTarget(current, draft)) {
       setResult(outcome);
-      onChange({ ...current, testedOk: outcome.delivered });
+      // A method put back stopped that passes is saved live (the save checks it again).
+      onChange({
+        ...current,
+        testedOk: outcome.delivered,
+        stoppedReason:
+          outcome.delivered && !current.id ? undefined : current.stoppedReason,
+      });
     }
   };
 

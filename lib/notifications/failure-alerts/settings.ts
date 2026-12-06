@@ -449,16 +449,17 @@ type ChannelInput = {
   source?: ChannelHealth;
 };
 
-type ChannelHealth = {
-  stoppedAt: Date | null;
-  stoppedReason: string | null;
-  lastDeliveredAt: Date | null;
-  lastFailedAt: Date | null;
-  lastError: string | null;
-  lastTestOk: boolean | null;
-  lastTestedAt: Date | null;
-  lastHealthCheckAt: Date | null;
-};
+type ChannelHealth = Pick<
+  typeof failureAlertChannels.$inferSelect,
+  | "stoppedAt"
+  | "stoppedReason"
+  | "lastDeliveredAt"
+  | "lastFailedAt"
+  | "lastError"
+  | "lastTestOk"
+  | "lastTestedAt"
+  | "lastHealthCheckAt"
+>;
 
 const TELEGRAM_CHAT_ID = /^(-?\d{5,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$/;
 // A Slack channel name (up to 80 characters, no spaces) or ID, with an optional #.

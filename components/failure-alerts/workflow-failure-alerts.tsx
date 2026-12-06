@@ -111,6 +111,13 @@ const hasBundleStepAtom = atom((get) =>
 );
 
 type Loaded = WorkflowAlertView & { canManage: boolean };
+/** The workflow's own people and methods as they were when "Use the org's" was pressed. */
+type OwnLists = {
+  people: string[] | null;
+  methods: DraftChannel[] | null;
+  /** Its own saved methods then; saving the drop deletes them. */
+  ownBefore: WorkflowAlertView["override"]["channels"];
+};
 type Panel = null | "pause";
 /** Custom rules save this long after the last edit. */
 const AUTOSAVE_MS = 1500;
@@ -437,6 +444,7 @@ export function WorkflowFailureAlerts({
   const [tab, setTab] = useState<"org" | "custom">("org");
   const panelRef = useRef<HTMLDivElement>(null);
   const followLinesRef = useRef<HTMLDivElement>(null);
+  const orgTabRef = useRef<HTMLButtonElement>(null);
   // For an Undo toast that outlives this workflow or a newer edit; stamp goes up on each rules switch and link click.
   const undoGuardRef = useRef({ url: "", following: false, stamp: 0 });
   // False once the panel is gone, so a late Undo says it did nothing.
@@ -1101,7 +1109,45 @@ export function WorkflowFailureAlerts({
     }
   };
 
-  const followOrgSetting = async (): Promise<void> => {
+  /** Saves the own people and methods back after a switch to the org rules dropped them. */
+  const putOwnBack = async (own: OwnLists, stamp: number): Promise<void> => {
+    const now = undoGuardRef.current;
+    if (!mountedRef.current) {
+      toast(
+        "Not undone: the Alerts section was closed. Open it again to change who gets alerts."
+      );
+      return;
+    }
+    if (
+      now.url !== url ||
+      now.stamp !== stamp ||
+      viewRef.current?.effective.source === "custom"
+    ) {
+      toast("Not undone: the alert rules changed since.");
+      return;
+    }
+    const ok = await put(
+      (latest) => ({
+        threshold: null,
+        timeLimitMinutes: null,
+        recipientUserIds: own.people,
+        customChannels: own.methods !== null,
+        channels: own.methods
+          ? channelsPayload(restoredMethods(own.methods, own.ownBefore, []))
+          : [],
+        disableWorkflow: false,
+        ...keptPause(latest),
+      }),
+      "This workflow's own people and methods are back",
+      { reset: true }
+    );
+    if (ok) {
+      undoGuardRef.current.stamp += 1;
+    }
+  };
+
+  /** `own`: dropped by "Use the org's people and methods", which offers an Undo. */
+  const followOrgSetting = async (own?: OwnLists): Promise<void> => {
     // Going back to the org rules drops the custom ones, edits included.
     cancelAutosave();
     const dropped = draftKey;
@@ -1110,13 +1156,29 @@ export function WorkflowFailureAlerts({
       (latest) => ({
         ...keptPause(latest),
       }),
-      "Back on the org rules",
+      own ? null : "Back on the org rules",
       { reset: true }
     );
     droppedKeyRef.current = null;
     if (ok) {
       undoGuardRef.current.stamp += 1;
       setPanel(null);
+      if (own) {
+        const stamp = undoGuardRef.current.stamp;
+        // The custom tab it was pressed on is gone; focus goes to the tab now in use.
+        orgTabRef.current?.focus();
+        toast(
+          "Back on the org rules: nothing else on this workflow was its own",
+          {
+            action: {
+              label: "Undo",
+              onClick: () => {
+                putOwnBack(own, stamp).catch(() => undefined);
+              },
+            },
+          }
+        );
+      }
     } else {
       // Say so on the tab it was pressed on; retrying is pressing it again.
       setFailedKey(dropped);
@@ -1133,19 +1195,19 @@ export function WorkflowFailureAlerts({
   /** Drops this workflow's own people and methods, with an Undo that puts them back. */
   const followOrgPeopleAndMethods = (): void => {
     // With nothing else of its own left, this is going back to the org rules.
-    if (
-      draftRules.threshold === null &&
-      draftRules.timeLimitMinutes === null &&
-      !disableWorkflow
-    ) {
-      followOrgSetting().catch(() => undefined);
-      return;
-    }
     const people = customRecipients;
     const methods = customChannels;
     const before = (viewRef.current ?? view).override;
     // The workflow's own saved methods; saving the drop deletes them.
     const ownBefore = before.customChannels ? before.channels : [];
+    if (
+      draftRules.threshold === null &&
+      draftRules.timeLimitMinutes === null &&
+      !disableWorkflow
+    ) {
+      followOrgSetting({ people, methods, ownBefore }).catch(() => undefined);
+      return;
+    }
     setCustomRecipients(null);
     setCustomChannels(null);
     followGenRef.current += 1;
@@ -1215,6 +1277,8 @@ export function WorkflowFailureAlerts({
     <SaveError
       error={saveError}
       onReload={() => {
+        // An Undo still on screen was for the rules before this reload.
+        undoGuardRef.current.stamp += 1;
         setSaveError(null);
         setPanel(null);
         load().catch(() => undefined);
@@ -1593,7 +1657,11 @@ export function WorkflowFailureAlerts({
               aria-label="Which rules this workflow follows"
               className="grid h-9 w-full grid-cols-2"
             >
-              <TabsTrigger data-testid="failure-alerts-tab-org" value="org">
+              <TabsTrigger
+                data-testid="failure-alerts-tab-org"
+                ref={orgTabRef}
+                value="org"
+              >
                 Org rules
                 {!custom && <Check aria-label="in use" className="size-3.5" />}
               </TabsTrigger>
@@ -1623,7 +1691,9 @@ export function WorkflowFailureAlerts({
                     className={WRAP_BUTTON}
                     data-testid="failure-alerts-reset"
                     disabled={saving}
-                    onClick={followOrgSetting}
+                    onClick={() => {
+                      followOrgSetting().catch(() => undefined);
+                    }}
                     size="sm"
                     type="button"
                   >

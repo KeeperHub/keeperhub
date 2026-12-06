@@ -3137,6 +3137,48 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(own?.stoppedAt).not.toBeNull();
     });
 
+    it("treats another workflow's method id like none when it comes back stopped", async () => {
+      const org = await makeOrg("copyghost2");
+      const other = await makeWorkflow(org, "Other keeper 2");
+      const theirs = await makeChannel(org, "telegram", "always", "dead", {
+        destination: "-1001234567890",
+      });
+      await db
+        .update(failureAlertChannels)
+        .set({ workflowId: other })
+        .where(eq(failureAlertChannels.id, theirs.id));
+      const wf = await makeWorkflow(org, "Ghost keeper 2");
+      const before = providers.calls.length;
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: {
+          threshold: 5,
+          customChannels: true,
+          channels: [
+            {
+              id: theirs.id,
+              kind: theirs.kind,
+              integrationId: theirs.integrationId,
+              destination: theirs.destination,
+              role: theirs.role,
+              stoppedReason: "It stopped working.",
+            },
+          ],
+          version: 0,
+        },
+      });
+      expect(providers.calls.length).toBe(before);
+      const [own] = await db
+        .select()
+        .from(failureAlertChannels)
+        .where(eq(failureAlertChannels.workflowId, wf));
+      expect(own?.id).not.toBe(theirs.id);
+      expect(own?.stoppedAt).not.toBeNull();
+      expect((await channelById(theirs.id))?.workflowId).toBe(other);
+    });
+
     it("refuses a stale version before checking any method", async () => {
       const org = await makeOrg("copystale");
       const integrationId = await makeConnection(org, "telegram", "live");
