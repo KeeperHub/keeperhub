@@ -42,7 +42,7 @@ export function channelRecipient(channel: {
 }
 
 /** Context key for the PagerDuty connection a page went through. */
-export const PAGERDUTY_CONNECTION_KEY = "pagerDutyIntegrationId";
+const PAGERDUTY_CONNECTION_KEY = "pagerDutyIntegrationId";
 
 /** A page remembers its connection, so its resolve still goes where the page went; other rows carry none. */
 export function withPagerDutyConnection(

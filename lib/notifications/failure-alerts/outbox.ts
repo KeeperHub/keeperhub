@@ -728,15 +728,14 @@ const NO_PAGERDUTY_METHOD: DeliveryOutcome = {
   retryable: false,
   channelHealthy: true,
   message:
-    "No PagerDuty method sends to this service any more, so KeeperHub could not resolve the incident.",
+    "No PagerDuty method this workflow can use sends to this service any more.",
 };
 
+const RATE_LIMITED = 429;
+
 /**
- * A resolve goes to the service its page went to. Any connection that can
- * read that service gets its routing key, so closes the same PagerDuty
- * incident: the method on file is tried first while it still points there,
- * then the page's connection, the method's, and the org's or this workflow's
- * methods on the service (working ones first), moving on when one fails.
+ * Resolves on the page's service through the first connection that can: the method on file,
+ * the page's connection, the method's, then the org's or this workflow's methods there.
  */
 async function sendResolve(
   row: DeliveryRow,
@@ -814,6 +813,11 @@ async function sendResolve(
     if (asIs) {
       ownFailure = outcome;
     }
+    // Rate limited: wait it out rather than spend every connection on the same service.
+    if (outcome.status === RATE_LIMITED) {
+      result = counted;
+      break;
+    }
     // A retryable failure may clear later, but the next connection may work now.
     if (outcome.retryable) {
       retry ??= counted;
@@ -822,9 +826,22 @@ async function sendResolve(
     }
   }
   result ??= retry ?? failed ?? NO_PAGERDUTY_METHOD;
-  if (ownFailure && result !== ownFailure && !ownFailure.channelHealthy) {
-    // The row's outcome is another connection's: record the method on file's failure without stopping it.
-    await recordChannelHealth(onService?.id ?? null, ownFailure, new Date());
+  if (
+    ownFailure &&
+    result !== ownFailure &&
+    !(ownFailure.channelHealthy || ownFailure.retryable)
+  ) {
+    // Another connection decided the row, but the method on file is broken for good: judge it as its own send would.
+    const now = new Date();
+    await recordChannelHealth(row.channelId, ownFailure, now);
+    if (row.channelId) {
+      await stopChannel(
+        row.channelId,
+        ownFailure.message,
+        row.organizationId,
+        now
+      );
+    }
   }
   return result;
 }
