@@ -40,6 +40,7 @@ import {
   isChannelDirty,
   METHODS_FULL,
   newMethodDraft,
+  restoredStop,
   restoreMethod,
   sameTarget,
 } from "./method-drafts";
@@ -725,9 +726,7 @@ export function OrgFailureAlertsSection({
         integrationId: view.integrationId,
         destination: view.destination,
         role: view.role,
-        stoppedReason: view.stoppedAt
-          ? (view.stoppedReason ?? "It stopped working.")
-          : undefined,
+        stoppedReason: restoredStop(view),
       };
       const channels = savedChannelsPayload(saved.channels);
       // Unsaved cards count too, so the page never shows more than the cap.

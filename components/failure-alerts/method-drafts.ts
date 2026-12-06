@@ -229,14 +229,35 @@ export function channelStatus(
   return "untested";
 }
 
+/** Marks a saved stopped method so its copy or restore is saved stopped too. */
+export function restoredStop(view: ChannelView): string | undefined {
+  return view.stoppedAt
+    ? (view.stoppedReason ?? "It stopped working.")
+    : undefined;
+}
+
 /** The org's methods as a workflow's own drafts; a stopped one is copied stopped. */
 export function orgMethodDrafts(channels: ChannelView[]): DraftChannel[] {
   return channels.map((c) => ({
     ...draftFromView(c),
-    stoppedReason: c.stoppedAt
-      ? (c.stoppedReason ?? "It stopped working.")
-      : undefined,
+    stoppedReason: restoredStop(c),
   }));
+}
+
+/** A removed method put back as a new row; stopped if its saved row was, unless it now sends elsewhere. */
+export function asRestored(
+  draft: DraftChannel,
+  saved: ChannelView | undefined
+): DraftChannel {
+  return {
+    ...draft,
+    id: undefined,
+    key: nextKey(),
+    stoppedReason:
+      saved && sameTarget(draft, saved)
+        ? (restoredStop(saved) ?? draft.stoppedReason)
+        : draft.stoppedReason,
+  };
 }
 
 /**
@@ -250,17 +271,9 @@ export function restoredMethods(
 ): DraftChannel[] {
   return methods.map((method) => {
     const was = before.find((v) => v.id === method.id);
-    if (!was || stored.some((v) => v.id === method.id)) {
-      return method;
-    }
-    return {
-      ...method,
-      id: undefined,
-      key: nextKey(),
-      stoppedReason: was.stoppedAt
-        ? (was.stoppedReason ?? "It stopped working.")
-        : method.stoppedReason,
-    };
+    return !was || stored.some((v) => v.id === method.id)
+      ? method
+      : asRestored(method, was);
   });
 }
 

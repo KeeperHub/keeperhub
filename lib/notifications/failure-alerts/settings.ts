@@ -605,22 +605,25 @@ export async function parseChannels(
         `${connection.name} is already in the list${target ? ` for ${target}` : ""}.`
       );
     }
+    const sameId = saved.find((row) => row.id === item?.id);
+    const source =
+      sameId?.integrationId === integrationId && sameId.destination === target
+        ? sameId
+        : undefined;
     parsed.push({
       id: typeof item?.id === "string" ? item.id : undefined,
       kind: connection.kind,
       integrationId,
       destination: target,
       role: item?.role === "backup" ? "backup" : "always",
+      // A saved method sent somewhere else is checked as new, so it starts live.
       stoppedReason:
-        typeof item?.stoppedReason === "string" && item.stoppedReason.trim()
+        typeof item?.stoppedReason === "string" &&
+        item.stoppedReason.trim() &&
+        !(sameId && !source)
           ? RESTORED_STOPPED_REASON
           : undefined,
-      source: saved.find(
-        (row) =>
-          row.id === item?.id &&
-          row.integrationId === integrationId &&
-          row.destination === target
-      ),
+      source,
     });
   }
   if (options.verify) {

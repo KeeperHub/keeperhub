@@ -3023,6 +3023,110 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(providers.calls.length).toBeGreaterThan(before);
     });
 
+    it("starts a stopped org method's copy live once its new target passes the check", async () => {
+      const org = await makeOrg("copymoved");
+      const dead = await makeChannel(org, "telegram", "always", "live", {
+        destination: "-1001234567890",
+      });
+      await db
+        .update(failureAlertChannels)
+        .set({ stoppedAt: at(-60), stoppedReason: "Telegram said: blocked" })
+        .where(eq(failureAlertChannels.id, dead.id));
+      const wf = await makeWorkflow(org, "Moved keeper");
+      const before = providers.calls.length;
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: {
+          threshold: 5,
+          customChannels: true,
+          channels: [
+            {
+              id: dead.id,
+              kind: dead.kind,
+              integrationId: dead.integrationId,
+              destination: "-1009876543210",
+              role: dead.role,
+              stoppedReason: "It stopped working.",
+            },
+          ],
+          version: 0,
+        },
+      });
+      expect(providers.calls.length).toBeGreaterThan(before);
+      const [own] = await db
+        .select()
+        .from(failureAlertChannels)
+        .where(eq(failureAlertChannels.workflowId, wf));
+      expect(own?.destination).toBe("-1009876543210");
+      expect(own?.stoppedAt).toBeNull();
+      expect(own?.stoppedReason).toBeNull();
+    });
+
+    it("checks a method id from another organization as a new method", async () => {
+      const org = await makeOrg("copymine");
+      const stranger = await makeOrg("copytheirs");
+      const theirs = await makeChannel(stranger, "telegram", "always", "live", {
+        destination: "-1001234567890",
+      });
+      const mine = await makeConnection(org, "telegram", "live");
+      const wf = await makeWorkflow(org, "Foreign keeper");
+      const before = providers.calls.length;
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: {
+          threshold: 5,
+          customChannels: true,
+          channels: [
+            {
+              id: theirs.id,
+              kind: "telegram",
+              integrationId: mine,
+              destination: theirs.destination,
+              role: "always",
+            },
+          ],
+          version: 0,
+        },
+      });
+      expect(providers.calls.length).toBeGreaterThan(before);
+      const own = await db
+        .select()
+        .from(failureAlertChannels)
+        .where(eq(failureAlertChannels.workflowId, wf));
+      expect(own).toHaveLength(1);
+      expect(own[0]?.id).not.toBe(theirs.id);
+      const untouched = await channelById(theirs.id);
+      expect(untouched?.organizationId).toBe(stranger.orgId);
+      expect(untouched?.workflowId).toBeNull();
+    });
+
+    it("refuses a stale version before checking any method", async () => {
+      const org = await makeOrg("copystale");
+      const integrationId = await makeConnection(org, "telegram", "live");
+      const wf = await makeWorkflow(org, "Stale keeper");
+      const before = providers.calls.length;
+      const error = await settingsError(() =>
+        workflowSettings.saveWorkflowOverride({
+          workflowId: wf,
+          organizationId: org.orgId,
+          userId: org.userId,
+          body: {
+            customChannels: true,
+            channels: [
+              { integrationId, destination: "-1005550001", role: "always" },
+            ],
+            version: 7,
+          },
+        })
+      );
+      expect(error.status).toBe(409);
+      expect(providers.calls.length).toBe(before);
+    });
+
     it("refuses more than 20 channels before checking any of them", async () => {
       const integrationId = await makeConnection(zeta, "telegram", "live");
       const before = providers.calls.length;

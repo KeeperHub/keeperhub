@@ -496,6 +496,19 @@ export async function saveWorkflowOverride(params: {
     }
   }
 
+  const expectedVersion = parseVersion(body.version);
+  const currentVersion = async (tx: Tx | typeof db): Promise<number> => {
+    const [row] = await tx
+      .select({ version: workflowFailureAlertOverrides.version })
+      .from(workflowFailureAlertOverrides)
+      .where(eq(workflowFailureAlertOverrides.workflowId, workflowId));
+    return row?.version ?? 0;
+  };
+  // A stale save is refused before its methods are checked, so a retry keeps its check slots.
+  if (expectedVersion !== null) {
+    checkVersion(expectedVersion, await currentVersion(db));
+  }
+
   const customChannels = body.customChannels === true;
   // Own channels left out of the body stay as they are; only [] clears them.
   let channels: Awaited<ReturnType<typeof parseChannels>> | null = [];
@@ -509,14 +522,6 @@ export async function saveWorkflowOverride(params: {
           });
   }
   const pause = parsePause(body, now);
-  const expectedVersion = parseVersion(body.version);
-  const currentVersion = async (tx: Tx): Promise<number> => {
-    const [row] = await tx
-      .select({ version: workflowFailureAlertOverrides.version })
-      .from(workflowFailureAlertOverrides)
-      .where(eq(workflowFailureAlertOverrides.workflowId, workflowId));
-    return row?.version ?? 0;
-  };
   const disableWorkflow = body.disableWorkflow === true;
 
   const empty =

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  type DraftChannel,
   draftsFromViews,
   methodsDraft,
   orgMethodDrafts,
@@ -115,6 +116,16 @@ describe("restoredMethods", () => {
     expect(back?.stoppedReason).toBe("Slack said: channel_not_found");
     expect(other?.id).toBeUndefined();
     expect(other?.stoppedReason).toBeUndefined();
+  });
+
+  it("does not stop a method that now sends somewhere else", () => {
+    const [moved] = restoredMethods(
+      [{ ...drafts[0], destination: "#elsewhere" } as DraftChannel],
+      [dead, live],
+      []
+    );
+    expect(moved?.id).toBeUndefined();
+    expect(moved?.stoppedReason).toBeUndefined();
   });
 
   it("leaves methods that were not the workflow's own saved rows alone", () => {

@@ -427,6 +427,8 @@ export function WorkflowFailureAlerts({
   );
   // "Use the org's people and methods" was pressed and not saved yet: edits compare with the org's.
   const [followChosen, setFollowChosen] = useState(false);
+  // Goes up on each press, so only a save sent after the latest one clears followChosen.
+  const followGenRef = useRef(0);
   const [pauseDate, setPauseDate] = useState("");
   const [pauseChoice, setPauseChoice] = useState<string | null>(null);
   const [pauseReason, setPauseReason] = useState("");
@@ -998,6 +1000,7 @@ export function WorkflowFailureAlerts({
   const saveDraft = (): Promise<boolean> => {
     cancelAutosave();
     const key = draftKey;
+    const followGen = followChosen ? followGenRef.current : null;
     if (droppedKeyRef.current === key) {
       return Promise.resolve(true);
     }
@@ -1018,6 +1021,10 @@ export function WorkflowFailureAlerts({
       }
       if (ok) {
         savedKeyRef.current = key;
+        // Saved after the press: the stored rules now say whether it follows.
+        if (followGen === followGenRef.current) {
+          setFollowChosen(false);
+        }
       }
       setFailedKey(ok ? null : key);
       setFailedReset(false);
@@ -1117,6 +1124,66 @@ export function WorkflowFailureAlerts({
         }
       );
     }
+  };
+
+  /** Drops this workflow's own people and methods, with an Undo that puts them back. */
+  const followOrgPeopleAndMethods = (): void => {
+    const people = customRecipients;
+    const methods = customChannels;
+    const before = (viewRef.current ?? view).override;
+    // The workflow's own saved methods; saving the drop deletes them.
+    const ownBefore = before.customChannels ? before.channels : [];
+    setCustomRecipients(null);
+    setCustomChannels(null);
+    followGenRef.current += 1;
+    setFollowChosen(true);
+    // The link goes away, so focus stays on the lines it changed.
+    followLinesRef.current?.focus();
+    undoGuardRef.current.stamp += 1;
+    const stamp = undoGuardRef.current.stamp;
+    const undo = async (): Promise<void> => {
+      // A drop already sent is put back against what its save left.
+      if (draftSaveRef.current) {
+        await savesSettled();
+      }
+      const now = undoGuardRef.current;
+      const latest = viewRef.current;
+      if (!mountedRef.current) {
+        toast(
+          "Not undone: the Alerts section was closed. Open it again to change who gets alerts."
+        );
+      } else if (now.url !== url) {
+        toast("Not undone: that was on another workflow.");
+      } else if (latest?.effective.source !== "custom") {
+        // A drop that left nothing custom moved the workflow to the org rules.
+        toast(
+          "Not undone: this workflow is on the org rules now. Pick Custom rules to give it its own."
+        );
+      } else if (now.following && now.stamp === stamp) {
+        setFollowChosen(false);
+        setSaveError(null);
+        setCustomRecipients(people);
+        setCustomChannels(
+          methods &&
+            restoredMethods(
+              methods,
+              ownBefore,
+              latest.override.customChannels ? latest.override.channels : []
+            )
+        );
+        followLinesRef.current?.focus();
+      } else {
+        toast("Not undone: the alert rules changed since.");
+      }
+    };
+    toast("Using the org's people and methods", {
+      action: {
+        label: "Undo",
+        onClick: () => {
+          undo().catch(() => undefined);
+        },
+      },
+    });
   };
 
   const saveErrorBox = (
@@ -1552,7 +1619,7 @@ export function WorkflowFailureAlerts({
                     <h3 className="font-semibold text-sm">Who gets alerts</h3>
                     <div
                       aria-live="polite"
-                      className="space-y-1 text-muted-foreground text-xs outline-none"
+                      className="space-y-1 rounded-sm text-muted-foreground text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       data-testid="wf-follows-org"
                       ref={followLinesRef}
                       tabIndex={-1}
@@ -1572,62 +1639,7 @@ export function WorkflowFailureAlerts({
                       ) : (
                         <button
                           className={`underline underline-offset-4 ${TOUCH_TARGET}`}
-                          onClick={() => {
-                            const people = customRecipients;
-                            const methods = customChannels;
-                            const before = (viewRef.current ?? view).override;
-                            // The workflow's own saved methods; saving the drop deletes them.
-                            const ownBefore = before.customChannels
-                              ? before.channels
-                              : [];
-                            setCustomRecipients(null);
-                            setCustomChannels(null);
-                            setFollowChosen(true);
-                            // The link goes away, so focus stays on the lines it changed.
-                            followLinesRef.current?.focus();
-                            undoGuardRef.current.stamp += 1;
-                            const stamp = undoGuardRef.current.stamp;
-                            const undo = async (): Promise<void> => {
-                              // Put back against what a save of the drop left.
-                              await savesSettled();
-                              const now = undoGuardRef.current;
-                              if (!mountedRef.current) {
-                                toast(
-                                  "Not undone: the Alerts section was closed."
-                                );
-                              } else if (now.url !== url) {
-                                toast(
-                                  "Not undone: that was on another workflow."
-                                );
-                              } else if (now.following && now.stamp === stamp) {
-                                const stored = viewRef.current?.override;
-                                setFollowChosen(false);
-                                setCustomRecipients(people);
-                                setCustomChannels(
-                                  methods &&
-                                    restoredMethods(
-                                      methods,
-                                      ownBefore,
-                                      stored?.customChannels
-                                        ? stored.channels
-                                        : []
-                                    )
-                                );
-                              } else {
-                                toast(
-                                  "Not undone: who gets alerts changed since."
-                                );
-                              }
-                            };
-                            toast("Using the org's people and methods", {
-                              action: {
-                                label: "Undo",
-                                onClick: () => {
-                                  undo().catch(() => undefined);
-                                },
-                              },
-                            });
-                          }}
+                          onClick={followOrgPeopleAndMethods}
                           type="button"
                         >
                           Use the org's people and methods
@@ -1869,16 +1881,22 @@ export function WorkflowFailureAlerts({
           {view.effective.unreachable && (
             <Notice tone="danger">
               Nobody can get this workflow's alerts right now.{" "}
-              {custom && canManage
-                ? "Change who gets them in Custom rules, or fix it in "
-                : "Fix it in "}
-              <Link
-                className="underline underline-offset-4"
-                href={`/settings/${view.organizationId}/alerts?tab=setup`}
-              >
-                Alerts
-              </Link>
-              .
+              {canManage ? (
+                <>
+                  {custom
+                    ? "Change who gets them in Custom rules, or fix it in "
+                    : "Fix it in "}
+                  <Link
+                    className="underline underline-offset-4"
+                    href={`/settings/${view.organizationId}/alerts?tab=setup`}
+                  >
+                    Alerts
+                  </Link>
+                  .
+                </>
+              ) : (
+                "Ask an owner or admin to fix it."
+              )}
             </Notice>
           )}
           {!canManage && (

@@ -162,7 +162,7 @@ type PutBody = {
 let container: HTMLDivElement;
 let root: Root;
 let getView: () => Loaded;
-let putReplies: (() => Promise<Loaded>)[];
+let putReplies: (() => Promise<Loaded | Response>)[];
 const puts: PutBody[] = [];
 
 function respond(data: unknown): Response {
@@ -187,7 +187,8 @@ beforeEach(() => {
       if (init?.method === "PUT") {
         puts.push(JSON.parse(String(init.body)) as PutBody);
         const reply = putReplies.shift();
-        return respond(reply ? await reply() : followingView());
+        const answer = reply ? await reply() : followingView();
+        return answer instanceof Response ? answer : respond(answer);
       }
       return respond(getView());
     })
@@ -270,6 +271,65 @@ const RESTORED = [
   },
 ];
 
+/** A save that lands only when the test says so. */
+function heldSave(answer: () => Loaded | Response = followingView): () => void {
+  let land: (() => void) | undefined;
+  putReplies.push(
+    () =>
+      new Promise<Loaded | Response>((resolve) => {
+        land = () => resolve(answer());
+      })
+  );
+  return () => land?.();
+}
+
+async function landSave(land: () => void): Promise<void> {
+  await act(async () => {
+    land();
+    await Promise.resolve();
+  });
+  await flush();
+}
+
+function openEmail(): void {
+  const edit = [...container.querySelectorAll("button")].find((b) =>
+    b.getAttribute("aria-label")?.startsWith("Edit Email")
+  );
+  if (!edit) {
+    throw new Error("no Edit Email");
+  }
+  act(() => edit.click());
+}
+
+/** Bo's box in the email card's list. */
+function boBox(): HTMLButtonElement {
+  const item = [...container.querySelectorAll("li")].find(
+    (li) =>
+      li.textContent?.includes("Bo") &&
+      li.querySelectorAll("[role=checkbox]").length === 1
+  );
+  const box = item?.querySelector<HTMLButtonElement>("[role=checkbox]");
+  if (!box) {
+    throw new Error("no checkbox for Bo");
+  }
+  return box;
+}
+
+function orgMethod(action: string): HTMLButtonElement {
+  const found = [...container.querySelectorAll("button")].find((b) => {
+    const name = b.getAttribute("aria-label") ?? "";
+    return name.startsWith(`${action} `) && name.includes("#org-1");
+  });
+  if (!found) {
+    throw new Error(`no ${action} button`);
+  }
+  return found;
+}
+
+const messages = (): string[] => toasts.map((t) => t.message);
+const OWN_PEOPLE = "Email: this workflow's own people";
+const ORG_PEOPLE = "Email: the org's people. Org changes reach it.";
+
 describe("Undo of Use the org's people and methods", () => {
   it("puts back methods whose rows the drop deleted as new, the stopped one stopped", async () => {
     await render();
@@ -286,13 +346,7 @@ describe("Undo of Use the org's people and methods", () => {
   });
 
   it("waits for a save of the drop still on its way before putting them back", async () => {
-    let land: (() => void) | undefined;
-    putReplies.push(
-      () =>
-        new Promise<Loaded>((resolve) => {
-          land = () => resolve(followingView());
-        })
-    );
+    const land = heldSave();
     await render();
     const undo = await useOrgRules();
     await autosave();
@@ -300,11 +354,7 @@ describe("Undo of Use the org's people and methods", () => {
     // Undo is pressed while the drop's request is out; it lands after.
     await undo();
     expect(puts).toHaveLength(1);
-    await act(async () => {
-      land?.();
-      await Promise.resolve();
-    });
-    await flush();
+    await landSave(land);
     await autosave();
     expect(puts).toHaveLength(2);
     expect(puts[1]?.channels).toEqual(RESTORED);
@@ -313,9 +363,35 @@ describe("Undo of Use the org's people and methods", () => {
   it("keeps the saved rows when it comes before the drop was saved", async () => {
     await render();
     const undo = await useOrgRules();
+    // Pressing the toast's Undo takes focus out of the panel.
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
     await undo();
+    expect(document.activeElement?.getAttribute("data-testid")).toBe(
+      "wf-follows-org"
+    );
     await autosave();
     expect(puts).toHaveLength(0);
+    expect(container.textContent).toContain(OWN_PEOPLE);
+  });
+
+  it("keeps the saved rows, and clears the error, after the drop's save failed", async () => {
+    putReplies.push(async () =>
+      Response.json(
+        { error: "KeeperHub had a problem saving." },
+        { status: 500 }
+      )
+    );
+    await render();
+    const undo = await useOrgRules();
+    await autosave();
+    expect(container.textContent).toContain("KeeperHub had a problem saving.");
+    await undo();
+    await autosave();
+    expect(puts).toHaveLength(1);
+    expect(container.textContent).toContain(OWN_PEOPLE);
+    expect(container.textContent).not.toContain(
+      "KeeperHub had a problem saving."
+    );
   });
 
   it("says it did nothing once the panel is gone", async () => {
@@ -325,93 +401,166 @@ describe("Undo of Use the org's people and methods", () => {
     root = createRoot(container);
     await flush();
     await undo();
-    expect(toasts.map((t) => t.message)).toContain(
-      "Not undone: the Alerts section was closed."
+    expect(messages()).toContain(
+      "Not undone: the Alerts section was closed. Open it again to change who gets alerts."
     );
+  });
+
+  it("says it did nothing when the drop moved the workflow to the org rules", async () => {
+    const own = ownView();
+    getView = () => ({
+      ...own,
+      override: { ...own.override, threshold: null },
+    });
+    const onOrg = followingView();
+    putReplies.push(async () => ({
+      ...onOrg,
+      override: { ...onOrg.override, threshold: null },
+      effective: { ...onOrg.effective, source: "org" },
+    }));
+    await render();
+    const undo = await useOrgRules();
+    await autosave();
+    await undo();
+    await autosave();
+    expect(puts).toHaveLength(1);
+    expect(messages()).toContain(
+      "Not undone: this workflow is on the org rules now. Pick Custom rules to give it its own."
+    );
+  });
+
+  it("says it did nothing after another edit, even one made while it waited", async () => {
+    const land = heldSave();
+    await render();
+    const undo = await useOrgRules();
+    await autosave();
+    await undo();
+    openEmail();
+    act(() => boBox().click());
+    await landSave(land);
+    expect(messages()).toContain("Not undone: the alert rules changed since.");
+    expect(container.textContent).toContain(OWN_PEOPLE);
+  });
+
+  it("says it did nothing on another workflow", async () => {
+    await render();
+    const undo = await useOrgRules();
+    act(() => {
+      root.render(
+        <WorkflowFailureAlerts triggerType="schedule" workflowId="wf-2" />
+      );
+    });
+    await flush();
+    await undo();
+    expect(messages()).toContain("Not undone: that was on another workflow.");
   });
 });
 
-describe("the org's methods before the drop is saved", () => {
-  it("show the org's health, stay the org's after a Test, and the banner follows the refresh", async () => {
+describe("before the drop is saved", () => {
+  it("shows the org's methods with their health, not as unsaved", async () => {
     await render();
     await useOrgRules();
     expect(container.textContent).not.toContain("Not saved");
-    getView = () => ({
-      ...ownView(),
-      org: { ...ownView().org, unreachable: true },
-      effective: { ...ownView().effective, unreachable: true },
-    });
-    const orgMethod = (action: string): HTMLButtonElement => {
-      const found = [...container.querySelectorAll("button")].find((b) => {
-        const name = b.getAttribute("aria-label") ?? "";
-        return name.startsWith(`${action} `) && name.includes("#org-1");
-      });
-      if (!found) {
-        throw new Error(`no ${action} button`);
-      }
-      return found;
-    };
+  });
+
+  it("keeps the org's methods after a Test result", async () => {
+    await render();
+    await useOrgRules();
     act(() => orgMethod("Edit").click());
     act(() => orgMethod("Test").click());
     await flush();
     expect(container.textContent).toContain(
       "Methods: the org's. Org changes reach them."
     );
-    expect(container.textContent).toContain(
-      "Nobody can get this workflow's alerts right now."
-    );
   });
 
-  it("keep the org's people after a person is unticked and ticked again", async () => {
+  it("keeps the org's people after a person is unticked and ticked again", async () => {
     await render();
     await useOrgRules();
-    const email = [...container.querySelectorAll("button")].find((b) =>
-      b.getAttribute("aria-label")?.startsWith("Edit Email")
-    );
-    act(() => email?.click());
-    const bo = (): HTMLButtonElement => {
-      const item = [...container.querySelectorAll("li")].find(
-        (li) =>
-          li.textContent?.includes("Bo") &&
-          li.querySelectorAll("[role=checkbox]").length === 1
-      );
-      const box = item?.querySelector<HTMLButtonElement>("[role=checkbox]");
-      if (!box) {
-        throw new Error("no checkbox for Bo");
-      }
-      return box;
-    };
-    act(() => bo().click());
-    expect(container.textContent).toContain(
-      "Email: this workflow's own people"
-    );
-    act(() => bo().click());
-    expect(container.textContent).toContain(
-      "Email: the org's people. Org changes reach it."
-    );
+    openEmail();
+    act(() => boBox().click());
+    expect(container.textContent).toContain(OWN_PEOPLE);
+    act(() => boBox().click());
+    expect(container.textContent).toContain(ORG_PEOPLE);
   });
 });
 
-describe("after Undo", () => {
-  it("keeps an own list its own when it matches the org's again", async () => {
+describe("the follow choice", () => {
+  it("ends with a reload of the stored rules", async () => {
+    putReplies.push(async () =>
+      Response.json({ error: "Someone else saved first." }, { status: 409 })
+    );
+    await render();
+    await useOrgRules();
+    await autosave();
+    act(() => button("Reload").click());
+    await flush();
+    openEmail();
+    act(() => boBox().click());
+    expect(container.textContent).toContain(OWN_PEOPLE);
+  });
+
+  it("ends once an edit made after it is saved, even while another edit waits", async () => {
+    const own = ownView();
+    const land = heldSave(() => ({
+      ...followingView(),
+      override: { ...followingView().override, recipientUserIds: ["u1"] },
+    }));
+    getView = () => ({
+      ...own,
+      override: { ...own.override, recipientUserIds: null },
+    });
+    await render();
+    await useOrgRules();
+    openEmail();
+    act(() => boBox().click());
+    await autosave();
+    expect(puts[0]?.recipientUserIds).toEqual(["u1"]);
+    // Another edit while that save is out keeps the drafts on screen.
+    act(() => orgMethod("Edit").click());
+    act(() => orgMethod("Remove").click());
+    await landSave(land);
+    act(() => boBox().click());
+    expect(container.textContent).toContain(OWN_PEOPLE);
+  });
+
+  it("is over after Undo: an own list stays its own when it matches the org's", async () => {
     await render();
     const undo = await useOrgRules();
     await undo();
-    const email = [...container.querySelectorAll("button")].find((b) =>
-      b.getAttribute("aria-label")?.startsWith("Edit Email")
-    );
-    act(() => email?.click());
-    const item = [...container.querySelectorAll("li")].find(
-      (li) =>
-        li.textContent?.includes("Bo") &&
-        li.querySelectorAll("[role=checkbox]").length === 1
-    );
-    const box = item?.querySelector<HTMLButtonElement>("[role=checkbox]");
-    expect(box?.getAttribute("aria-checked")).toBe("false");
-    act(() => box?.click());
-    expect(box?.getAttribute("aria-checked")).toBe("true");
+    openEmail();
+    const box = boBox();
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    act(() => box.click());
+    expect(box.getAttribute("aria-checked")).toBe("true");
+    expect(container.textContent).toContain(OWN_PEOPLE);
+  });
+});
+
+describe("refreshing the methods' status", () => {
+  it("updates the nobody-reachable banner", async () => {
+    await render();
+    getView = () => ({
+      ...ownView(),
+      org: { ...ownView().org, unreachable: true },
+      effective: { ...ownView().effective, unreachable: true },
+    });
+    const own = [...container.querySelectorAll("button")].find((b) => {
+      const name = b.getAttribute("aria-label") ?? "";
+      return name.startsWith("Edit ") && name.includes("#own-live");
+    });
+    act(() => own?.click());
+    const test = [...container.querySelectorAll("button")].find((b) => {
+      const name = b.getAttribute("aria-label") ?? "";
+      return name.startsWith("Test ") && name.includes("#own-live");
+    });
+    if (!test) {
+      throw new Error("no Test button");
+    }
+    act(() => test.click());
+    await flush();
     expect(container.textContent).toContain(
-      "Email: this workflow's own people"
+      "Nobody can get this workflow's alerts right now."
     );
   });
 });
@@ -426,15 +575,15 @@ describe("the nobody-reachable banner", () => {
     getView = () => unreachable(true);
     await render();
     expect(container.textContent).toContain(
-      "Change who gets them in Custom rules"
+      "Change who gets them in Custom rules, or fix it in Alerts."
     );
   });
 
-  it("does not tell others to change Custom rules", async () => {
+  it("asks others to get an owner or admin to fix it", async () => {
     getView = () => unreachable(false);
     await render();
     expect(container.textContent).toContain(
-      "Nobody can get this workflow's alerts right now. Fix it in Alerts."
+      "Nobody can get this workflow's alerts right now. Ask an owner or admin to fix it."
     );
     expect(container.textContent).not.toContain("Custom rules,");
   });
