@@ -1537,11 +1537,12 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       providers.revoked.add(method.token);
       await clearRoutingKeys();
       const before = providers.calls.length;
+      let report: Awaited<ReturnType<typeof runCycle>> | undefined;
       try {
         await addRun(org, wf, "success");
         await runCycle();
         await endRecoveryHold(org.orgId);
-        await runCycle();
+        report = await runCycle();
       } finally {
         providers.revoked.delete(method.token);
       }
@@ -1550,6 +1551,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       );
       expect(resolveRow?.state, resolveRow?.lastError ?? "").toBe("delivered");
       expect(resolvesSince(before)).toEqual([`kh-fa-${page?.incidentId}`]);
+      expect(report?.channelsStopped).toBe(1);
       // Broken for good: its failure is on record, it is stopped, and the org is told.
       const after = await channelById(method.id);
       expect(after?.lastFailedAt).not.toBeNull();
@@ -1869,7 +1871,16 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       }
       const retried = (await deliveriesOf(org.orgId)).find(isResolve);
       expect(retried?.state, retried?.lastError ?? "").toBe("delivered");
+      expect(resolvesSince(before)).toEqual([
+        `kh-fa-${page?.incidentId}`,
+        `kh-fa-${page?.incidentId}`,
+      ]);
       expect(await stoppedNotices(org)).toHaveLength(1);
+      const still = await channelById(method.id);
+      expect([still?.stoppedAt, still?.stoppedReason]).toEqual([
+        after?.stoppedAt,
+        after?.stoppedReason,
+      ]);
     });
 
     it("tries a live method's connection on the service before a stopped one's", async () => {

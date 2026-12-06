@@ -731,7 +731,7 @@ const NO_PAGERDUTY_METHOD: DeliveryOutcome = {
     "None of the PagerDuty methods this workflow can use sends to this service any more.",
 };
 
-/** A send's outcome, plus the method on file's own lasting failure when another connection decided the row. */
+/** A send's outcome; methodFailure: the method's lasting failure when another connection decided. */
 type RowOutcome = DeliveryOutcome & { methodFailure?: DeliveryOutcome };
 
 /**
@@ -1164,17 +1164,26 @@ async function processRow(
   if (!(methodFailure && row.channelId)) {
     return;
   }
-  // Judged as its own send would be, once the row is settled.
-  await recordChannelHealth(row.channelId, methodFailure, now);
-  if (
-    await stopChannel(
-      row.channelId,
-      methodFailure.message,
-      row.organizationId,
-      now
-    )
-  ) {
-    stats.channelsStopped += 1;
+  // Judged as its own send would be, once the row is settled; a failure here must not reopen it.
+  try {
+    await recordChannelHealth(row.channelId, methodFailure, now);
+    if (
+      await stopChannel(
+        row.channelId,
+        methodFailure.message,
+        row.organizationId,
+        now
+      )
+    ) {
+      stats.channelsStopped += 1;
+    }
+  } catch (error) {
+    logSystemError(
+      ErrorCategory.DATABASE,
+      "[FailureAlerts] Could not stop a PagerDuty method after its resolve",
+      error,
+      { delivery_id: row.id, channel_id: row.channelId }
+    );
   }
 }
 
