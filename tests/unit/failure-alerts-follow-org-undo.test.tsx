@@ -663,7 +663,7 @@ describe("Undo of the switch to the org rules", () => {
     expect(puts).toHaveLength(2);
     expect(puts[1]?.channels).toEqual(RESTORED);
     expect(messages().at(-1)).toBe(
-      "This workflow's own people and methods are back, without the unfinished method"
+      "This workflow's own people and methods are back. The unfinished method was not saved."
     );
   });
 
@@ -672,11 +672,49 @@ describe("Undo of the switch to the org rules", () => {
     await render();
     removeOwnMethods();
     act(() => button("Add a method").click());
+    act(() => button("Add a method").click());
     const undo = await switchToOrgRules();
+    putReplies.push(async () => ownAgainView());
     await undo();
     expect(puts).toHaveLength(2);
     expect(puts[1]?.recipientUserIds).toEqual(["u1"]);
     expect(puts[1]?.customChannels).toBe(false);
+    expect(messages().at(-1)).toBe(
+      "This workflow's own people are back, with the org's methods. The 2 unfinished methods were not saved."
+    );
+  });
+
+  it("puts back an own list left empty on purpose", async () => {
+    onlyOwnPeopleAndMethods();
+    await render();
+    removeOwnMethods();
+    const undo = await switchToOrgRules();
+    putReplies.push(async () => ownAgainView());
+    await undo();
+    expect(puts).toHaveLength(2);
+    expect(puts[1]?.recipientUserIds).toEqual(["u1"]);
+    expect(puts[1]?.customChannels).toBe(true);
+    expect(puts[1]?.channels).toEqual([]);
+    expect(messages().at(-1)).toBe(
+      "This workflow's own people and methods are back"
+    );
+  });
+
+  it("puts back an empty own list when the people follow the org", async () => {
+    const own = ownView();
+    getView = () => ({
+      ...own,
+      override: { ...own.override, threshold: null, recipientUserIds: null },
+    });
+    await render();
+    removeOwnMethods();
+    const undo = await switchToOrgRules();
+    putReplies.push(async () => ownAgainView());
+    await undo();
+    expect(puts).toHaveLength(2);
+    expect(puts[1]?.recipientUserIds).toBeNull();
+    expect(puts[1]?.customChannels).toBe(true);
+    expect(messages().at(-1)).toBe("This workflow's own methods are back");
   });
 
   it("does nothing when its only own thing was an unfinished method", async () => {
@@ -692,7 +730,7 @@ describe("Undo of the switch to the org rules", () => {
     await undo();
     expect(puts).toHaveLength(1);
     expect(messages().at(-1)).toBe(
-      "Not undone: its only method of its own was not finished."
+      "Not undone: there is nothing to put back. The unfinished method was not saved."
     );
   });
 
@@ -709,7 +747,12 @@ describe("Undo of the switch to the org rules", () => {
     await undo();
     expect(puts).toHaveLength(2);
     putReplies.push(async () => ownAgainView());
-    await undoOf("Not undone: it was not saved. Press Undo to try again.")();
+    const retry = toasts.at(-1);
+    expect(retry?.message).toBe("Not undone: it was not saved.");
+    expect(retry?.options).toMatchObject({
+      description: "KeeperHub had a problem saving.",
+    });
+    await undoOf("Not undone: it was not saved.")();
     expect(puts).toHaveLength(3);
     expect(puts[2]?.channels).toEqual(RESTORED);
     expect(messages().at(-1)).toBe(

@@ -121,6 +121,8 @@ type Panel = null | "pause";
 const NOT_UNDONE_CLOSED =
   "Not undone: the Alerts section was closed. Open it again to change who gets alerts.";
 const NOT_UNDONE_CHANGED = "Not undone: the alert rules changed since.";
+/** How long a failed Undo stays offered again. */
+const UNDO_RETRY_MS = 30_000;
 /** A method can be saved once it has a connection (and a chat, channel or service). */
 const methodReady = (c: DraftChannel): boolean =>
   Boolean(
@@ -1132,11 +1134,25 @@ export function WorkflowFailureAlerts({
     // An unfinished new method cannot be saved; the rest still can.
     const finished = own.methods?.filter(methodReady) ?? null;
     const leftOut = (own.methods?.length ?? 0) - (finished?.length ?? 0);
-    // With none of its own methods finished, it keeps the org's, not none.
-    const methods = finished?.length ? finished : null;
+    // Only unfinished methods of its own: it keeps the org's, not none. An empty own list stays.
+    const orgMethods = leftOut > 0 && finished?.length === 0;
+    const methods = orgMethods ? null : finished;
+    const unfinished =
+      leftOut === 1
+        ? "The unfinished method was not saved."
+        : `The ${leftOut} unfinished methods were not saved.`;
     if (own.people === null && methods === null) {
-      toast("Not undone: its only method of its own was not finished.");
+      toast(`Not undone: there is nothing to put back. ${unfinished}`, {
+        id: SAVE_TOAST,
+      });
       return;
+    }
+    let back = "This workflow's own methods are back";
+    if (own.people !== null) {
+      back =
+        methods === null
+          ? "This workflow's own people are back, with the org's methods"
+          : "This workflow's own people and methods are back";
     }
     toast.loading("Putting them back...", { id: SAVE_TOAST });
     // A rules switch already queued decides whether this still applies.
@@ -1159,9 +1175,7 @@ export function WorkflowFailureAlerts({
         disableWorkflow: false,
         ...keptPause(latest),
       }),
-      leftOut > 0
-        ? `This workflow's own people and methods are back, without ${leftOut === 1 ? "the unfinished method" : `${leftOut} unfinished methods`}`
-        : "This workflow's own people and methods are back",
+      leftOut > 0 ? `${back}. ${unfinished}` : back,
       {
         reset: true,
         onRefused: (refusal) => {
@@ -1177,12 +1191,12 @@ export function WorkflowFailureAlerts({
       toast(after, { id: SAVE_TOAST });
     } else if (failed.refusal?.retryable) {
       // The lists live only here, so a save that may work later is offered again.
-      toast.error("Not undone: it was not saved. Press Undo to try again.", {
+      toast.error("Not undone: it was not saved.", {
         id: SAVE_TOAST,
         description: failed.refusal.message,
-        duration: 30_000,
+        duration: UNDO_RETRY_MS,
         action: {
-          label: "Undo",
+          label: "Try again",
           onClick: () => {
             putOwnBack(own, stamp).catch(() => undefined);
           },
