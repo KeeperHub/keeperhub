@@ -696,7 +696,7 @@ describe("Undo of the switch to the org rules", () => {
     expect(puts[1]?.customChannels).toBe(true);
     expect(puts[1]?.channels).toEqual([]);
     expect(messages().at(-1)).toBe(
-      "This workflow's own people and methods are back"
+      "This workflow's own people are back, with no chat or PagerDuty methods"
     );
   });
 
@@ -714,7 +714,10 @@ describe("Undo of the switch to the org rules", () => {
     expect(puts).toHaveLength(2);
     expect(puts[1]?.recipientUserIds).toBeNull();
     expect(puts[1]?.customChannels).toBe(true);
-    expect(messages().at(-1)).toBe("This workflow's own methods are back");
+    expect(puts[1]?.channels).toEqual([]);
+    expect(messages().at(-1)).toBe(
+      "This workflow is back to no chat or PagerDuty methods"
+    );
   });
 
   it("does nothing when its only own thing was an unfinished method", async () => {
@@ -730,7 +733,7 @@ describe("Undo of the switch to the org rules", () => {
     await undo();
     expect(puts).toHaveLength(1);
     expect(messages().at(-1)).toBe(
-      "Not undone: there is nothing to put back. The unfinished method was not saved."
+      "Not undone: its only method of its own was not finished, so it was not saved."
     );
   });
 
@@ -751,6 +754,8 @@ describe("Undo of the switch to the org rules", () => {
     expect(retry?.message).toBe("Not undone: it was not saved.");
     expect(retry?.options).toMatchObject({
       description: "KeeperHub had a problem saving.",
+      duration: 30_000,
+      action: { label: "Try again" },
     });
     await undoOf("Not undone: it was not saved.")();
     expect(puts).toHaveLength(3);

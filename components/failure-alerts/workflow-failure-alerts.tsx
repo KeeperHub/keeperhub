@@ -1137,22 +1137,32 @@ export function WorkflowFailureAlerts({
     // Only unfinished methods of its own: it keeps the org's, not none. An empty own list stays.
     const orgMethods = leftOut > 0 && finished?.length === 0;
     const methods = orgMethods ? null : finished;
-    const unfinished =
-      leftOut === 1
-        ? "The unfinished method was not saved."
-        : `The ${leftOut} unfinished methods were not saved.`;
+    let unfinished = "";
+    if (leftOut > 0) {
+      unfinished =
+        leftOut === 1
+          ? " The unfinished method was not saved."
+          : ` The ${leftOut} unfinished methods were not saved.`;
+    }
     if (own.people === null && methods === null) {
-      toast(`Not undone: there is nothing to put back. ${unfinished}`, {
-        id: SAVE_TOAST,
-      });
+      toast(
+        leftOut === 1
+          ? "Not undone: its only method of its own was not finished, so it was not saved."
+          : `Not undone: none of its ${leftOut} methods of its own was finished, so none was saved.`,
+        { id: SAVE_TOAST }
+      );
       return;
     }
-    let back = "This workflow's own methods are back";
-    if (own.people !== null) {
-      back =
-        methods === null
-          ? "This workflow's own people are back, with the org's methods"
-          : "This workflow's own people and methods are back";
+    const people = own.people === null ? "" : "own people ";
+    let back = "This workflow's own people and methods are back";
+    if (methods === null) {
+      back = "This workflow's own people are back, with the org's methods";
+    } else if (methods.length === 0) {
+      back = people
+        ? "This workflow's own people are back, with no chat or PagerDuty methods"
+        : "This workflow is back to no chat or PagerDuty methods";
+    } else if (!people) {
+      back = "This workflow's own methods are back";
     }
     toast.loading("Putting them back...", { id: SAVE_TOAST });
     // A rules switch already queued decides whether this still applies.
@@ -1175,7 +1185,7 @@ export function WorkflowFailureAlerts({
         disableWorkflow: false,
         ...keptPause(latest),
       }),
-      leftOut > 0 ? `${back}. ${unfinished}` : back,
+      unfinished ? `${back}.${unfinished}` : back,
       {
         reset: true,
         onRefused: (refusal) => {
