@@ -1668,6 +1668,46 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(after?.stoppedAt).toBeNull();
     });
 
+    it("resolves through another of this workflow's own methods on the service", async () => {
+      const org = await makeOrg("pdsibling");
+      const wf = await makeWorkflow(org, "Two-key pager");
+      const own = await makeChannel(org, "pagerduty", "always", "live");
+      const sibling = await makeChannel(org, "pagerduty", "backup", "live");
+      await db
+        .update(failureAlertChannels)
+        .set({ workflowId: wf })
+        .where(inArray(failureAlertChannels.id, [own.id, sibling.id]));
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: wf,
+        organizationId: org.orgId,
+        customChannels: true,
+      });
+      await addFailures(org, wf, 5);
+      await runCycle();
+      const page = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === own.id && d.kind === "alert"
+      );
+      expect(page?.state, page?.lastError ?? "").toBe("delivered");
+      // The paging method and its connection go; its sibling stays.
+      await db
+        .delete(failureAlertChannels)
+        .where(eq(failureAlertChannels.id, own.id));
+      await db
+        .delete(integrations)
+        .where(eq(integrations.id, own.integrationId));
+      const before = providers.calls.length;
+
+      await addRun(org, wf, "success");
+      await runCycle();
+      await endRecoveryHold(org.orgId);
+      await runCycle();
+      const resolveRow = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === own.id && d.kind === "recovery"
+      );
+      expect(resolveRow?.state, resolveRow?.lastError ?? "").toBe("delivered");
+      expect(resolvesSince(before)).toEqual([`kh-fa-${page?.incidentId}`]);
+    });
+
     it("never resolves through another workflow's own method on the service", async () => {
       const org = await makeOrg("pdborrow");
       const wf = await makeWorkflow(org, "Lone pager");
