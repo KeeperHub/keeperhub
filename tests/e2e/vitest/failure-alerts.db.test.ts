@@ -39,6 +39,8 @@ const providers = vi.hoisted(() => {
   const DEAD = "fa-dead";
   // Tokens a provider no longer accepts, as if revoked after they worked.
   const revoked = new Set<string>();
+  // Tokens whose PagerDuty API answers 503 for now.
+  const down = new Set<string>();
   const json = (status: number, body: unknown): Response =>
     new Response(JSON.stringify(body), {
       status,
@@ -70,6 +72,9 @@ const providers = vi.hoisted(() => {
           dead ? { ok: false, error: "invalid_auth" } : { ok: true }
         );
       case "api.pagerduty.com": {
+        if ([...down].some((t) => marker.includes(t))) {
+          return json(503, { error: { message: "Service Unavailable" } });
+        }
         if (dead) {
           return json(401, { error: { message: "Unauthorized", code: 2006 } });
         }
@@ -117,7 +122,7 @@ const providers = vi.hoisted(() => {
     return Promise.resolve(answer(url, method, marker));
   }
 
-  return { calls, safeFetch, revoked };
+  return { calls, safeFetch, revoked, down };
 });
 
 vi.mock("@/lib/safe-fetch", async (importOriginal) => ({
@@ -1579,6 +1584,147 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(after?.lastFailedAt).not.toBeNull();
       expect(after?.lastError ?? "").not.toMatch(/Resolve the incident/);
       expect(after?.stoppedAt).toBeNull();
+    });
+
+    it("moves past a connection whose PagerDuty API is down to one that resolves now", async () => {
+      const org = await makeOrg("pdpastdown");
+      const method = await makeChannel(org, "pagerduty", "always", "live");
+      const wf = await makeWorkflow(org, "Outage-proof pager");
+      await addFailures(org, wf, 5);
+      await runCycle();
+      const page = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === method.id && d.kind === "alert"
+      );
+      expect(page?.state, page?.lastError ?? "").toBe("delivered");
+      // The method moves to a new connection whose PagerDuty API is down.
+      const fresh = await makeChannel(org, "pagerduty", "backup", "live");
+      await db
+        .delete(failureAlertChannels)
+        .where(eq(failureAlertChannels.id, fresh.id));
+      await db
+        .update(failureAlertChannels)
+        .set({ integrationId: fresh.integrationId })
+        .where(eq(failureAlertChannels.id, method.id));
+      providers.down.add(fresh.token);
+      await clearRoutingKeys();
+      const before = providers.calls.length;
+      try {
+        await addRun(org, wf, "success");
+        await runCycle();
+        await endRecoveryHold(org.orgId);
+        await runCycle();
+      } finally {
+        providers.down.delete(fresh.token);
+      }
+      const resolveRow = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === method.id && d.kind === "recovery"
+      );
+      // Resolved on the first attempt, through the page's connection.
+      expect(resolveRow?.state, resolveRow?.lastError ?? "").toBe("delivered");
+      expect(resolveRow?.attempts).toBe(1);
+      expect(resolvesSince(before)).toEqual([`kh-fa-${page?.incidentId}`]);
+      expect((await channelById(method.id))?.stoppedAt).toBeNull();
+    });
+
+    it("records the method on file's failure when the next connection is down for now", async () => {
+      const org = await makeOrg("pdowndown");
+      const method = await makeChannel(org, "pagerduty", "always", "live");
+      const wf = await makeWorkflow(org, "Twice-broken pager");
+      await addFailures(org, wf, 5);
+      await runCycle();
+      const page = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === method.id && d.kind === "alert"
+      );
+      expect(page?.state, page?.lastError ?? "").toBe("delivered");
+      // The method's new connection is revoked; the page's connection is down for now.
+      const fresh = await makeChannel(org, "pagerduty", "backup", "live");
+      await db
+        .delete(failureAlertChannels)
+        .where(eq(failureAlertChannels.id, fresh.id));
+      await db
+        .update(failureAlertChannels)
+        .set({ integrationId: fresh.integrationId })
+        .where(eq(failureAlertChannels.id, method.id));
+      providers.revoked.add(fresh.token);
+      providers.down.add(method.token);
+      await clearRoutingKeys();
+      try {
+        await addRun(org, wf, "success");
+        await runCycle();
+        await endRecoveryHold(org.orgId);
+        await runCycle();
+      } finally {
+        providers.revoked.delete(fresh.token);
+        providers.down.delete(method.token);
+      }
+      const resolveRow = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === method.id && d.kind === "recovery"
+      );
+      expect(resolveRow?.state, resolveRow?.lastError ?? "").toBe("retrying");
+      // The method on file's own failure is on record, and it is not stopped.
+      const after = await channelById(method.id);
+      expect(after?.lastFailedAt).not.toBeNull();
+      expect(after?.lastError ?? "").not.toMatch(/Service Unavailable/);
+      expect(after?.stoppedAt).toBeNull();
+    });
+
+    it("never resolves through another workflow's own method on the service", async () => {
+      const org = await makeOrg("pdborrow");
+      const wf = await makeWorkflow(org, "Lone pager");
+      const own = await makeChannel(org, "pagerduty", "always", "live");
+      await db
+        .update(failureAlertChannels)
+        .set({ workflowId: wf })
+        .where(eq(failureAlertChannels.id, own.id));
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: wf,
+        organizationId: org.orgId,
+        customChannels: true,
+      });
+      await addFailures(org, wf, 5);
+      await runCycle();
+      const page = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === own.id && d.kind === "alert"
+      );
+      expect(page?.state, page?.lastError ?? "").toBe("delivered");
+      // Another workflow has its own method on the same service.
+      const other = await makeWorkflow(org, "Neighbour pager");
+      const neighbour = await makeChannel(org, "pagerduty", "always", "live");
+      await db
+        .update(failureAlertChannels)
+        .set({ workflowId: other })
+        .where(eq(failureAlertChannels.id, neighbour.id));
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: other,
+        organizationId: org.orgId,
+        customChannels: true,
+      });
+      // This workflow's connection and method go.
+      await db
+        .delete(failureAlertChannels)
+        .where(eq(failureAlertChannels.id, own.id));
+      await db
+        .delete(integrations)
+        .where(eq(integrations.id, own.integrationId));
+      await db
+        .update(workflowFailureAlertOverrides)
+        .set({ customChannels: false })
+        .where(eq(workflowFailureAlertOverrides.workflowId, wf));
+      const before = providers.calls.length;
+
+      await addRun(org, wf, "success");
+      await runCycle();
+      await endRecoveryHold(org.orgId);
+      await runCycle();
+      const resolveRow = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === own.id && d.kind === "recovery"
+      );
+      expect(resolveRow?.state).toBe("failed");
+      expect(resolvesSince(before)).toEqual([]);
+      const borrowed = providers.calls
+        .slice(before)
+        .filter((c) => c.auth.includes(neighbour.token));
+      expect(borrowed).toEqual([]);
     });
 
     it("still tries the method on file when its connection is deleted, and records that it failed", async () => {

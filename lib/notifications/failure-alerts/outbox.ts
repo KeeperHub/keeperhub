@@ -688,9 +688,8 @@ async function sendRow(
   }
 
   const live = row.channelId ? ctx.channels.get(row.channelId) : undefined;
-  const severity = WARNING_ONLY.has(
-    (row.incidentId && (await ctx.incident(row.incidentId))?.openedBy) || ""
-  )
+  const incident = row.incidentId ? await ctx.incident(row.incidentId) : null;
+  const severity = WARNING_ONLY.has(incident?.openedBy ?? "")
     ? "warning"
     : "error";
   const send = async (channel: ChannelConfig): Promise<DeliveryOutcome> =>
@@ -709,7 +708,7 @@ async function sendRow(
       pagerDutySeverity: severity,
     });
   if (isPagerDutyResolve(row)) {
-    return await sendResolve(row, live, send);
+    return await sendResolve(row, live, incident?.workflowId, send);
   }
   if (!live) {
     return {
@@ -736,12 +735,13 @@ const NO_PAGERDUTY_METHOD: DeliveryOutcome = {
  * A resolve goes to the service its page went to. Any connection that can
  * read that service gets its routing key, so closes the same PagerDuty
  * incident: the method on file is tried first while it still points there,
- * then the page's connection, the method's, and org methods on the service
- * (working ones first), moving on when one cannot reach it.
+ * then the page's connection, the method's, and the org's or this workflow's
+ * methods on the service (working ones first), moving on when one fails.
  */
 async function sendResolve(
   row: DeliveryRow,
   live: ChannelConfig | undefined,
+  workflowId: string | undefined,
   send: (channel: ChannelConfig) => Promise<DeliveryOutcome>
 ): Promise<DeliveryOutcome> {
   const service = row.recipient === row.channel ? "" : row.recipient;
@@ -754,7 +754,14 @@ async function sendResolve(
       and(
         eq(failureAlertChannels.organizationId, row.organizationId),
         eq(failureAlertChannels.kind, "pagerduty"),
-        eq(failureAlertChannels.destination, service)
+        eq(failureAlertChannels.destination, service),
+        // Never another workflow's own method: its connection is not this incident's to use.
+        workflowId
+          ? or(
+              isNull(failureAlertChannels.workflowId),
+              eq(failureAlertChannels.workflowId, workflowId)
+            )
+          : isNull(failureAlertChannels.workflowId)
       )
     )
     .orderBy(
@@ -782,7 +789,9 @@ async function sendResolve(
   // With none usable, one try gives the real reason.
   const tries = usableTries.length > 0 ? usableTries : candidates.slice(0, 1);
   let failed: DeliveryOutcome | undefined;
+  let retry: DeliveryOutcome | undefined;
   let ownFailure: DeliveryOutcome | undefined;
+  let result: DeliveryOutcome | undefined;
   for (const integrationId of tries) {
     const asIs =
       onService?.integrationId === integrationId ? onService : undefined;
@@ -798,19 +807,26 @@ async function sendResolve(
     );
     // Not the method on file as it is: its health is not this send's to judge.
     const counted = asIs ? outcome : { ...outcome, channelHealthy: true };
-    if (outcome.ok && !asIs && ownFailure && onService) {
-      // The method on file failed first: record that, without stopping it for a resolve that went out.
-      await recordChannelHealth(onService.id, ownFailure, new Date());
-    }
-    if (outcome.ok || outcome.retryable) {
-      return counted;
+    if (outcome.ok) {
+      result = counted;
+      break;
     }
     if (asIs) {
       ownFailure = outcome;
     }
-    failed ??= counted;
+    // A retryable failure may clear later, but the next connection may work now.
+    if (outcome.retryable) {
+      retry ??= counted;
+    } else {
+      failed ??= counted;
+    }
   }
-  return failed ?? NO_PAGERDUTY_METHOD;
+  result ??= retry ?? failed ?? NO_PAGERDUTY_METHOD;
+  if (ownFailure && result !== ownFailure && !ownFailure.channelHealthy) {
+    // The row's outcome is another connection's: record the method on file's failure without stopping it.
+    await recordChannelHealth(onService?.id ?? null, ownFailure, new Date());
+  }
+  return result;
 }
 
 const ENDS_SENTENCE = /[.!?]$/;
