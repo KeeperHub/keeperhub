@@ -458,8 +458,8 @@ function ChannelHealth({
     return (
       <span>
         {draft.kind === "slack"
-          ? "Stopped in the org's methods, so it is saved stopped. Once saved, Test it to turn it back on."
-          : "Stopped in the org's methods, so it is saved stopped. Once saved, Test it to turn it back on, or the daily check will."}
+          ? "Copied stopped from the org's methods. Test it after it is saved to turn it back on."
+          : "Copied stopped from the org's methods. Test it after it is saved to turn it back on, or the daily check will."}
       </span>
     );
   }

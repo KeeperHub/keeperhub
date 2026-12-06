@@ -881,6 +881,8 @@ export function WorkflowFailureAlerts({
       reset?: boolean;
       /** Called when its request goes out, after any save queued ahead of it. */
       onStart?: () => void;
+      /** Called with the refusal when the save fails. */
+      onRefused?: (refusal: SaveRefusal) => void;
     } = {}
   ): Promise<boolean> => {
     inFlightRef.current += 1;
@@ -902,7 +904,9 @@ export function WorkflowFailureAlerts({
           pauseChange?: PauseChange;
         };
         if (!res.ok) {
-          setSaveError(refusalFrom(res.status, data.error));
+          const refusal = refusalFrom(res.status, data.error);
+          setSaveError(refusal);
+          options.onRefused?.(refusal);
           return false;
         }
         // An edit made while this was saving stays on screen and saves next.
@@ -925,6 +929,7 @@ export function WorkflowFailureAlerts({
         return true;
       } catch {
         setSaveError(NETWORK_REFUSAL);
+        options.onRefused?.(NETWORK_REFUSAL);
         return false;
       } finally {
         inFlightRef.current -= 1;
@@ -1124,6 +1129,15 @@ export function WorkflowFailureAlerts({
 
   /** Saves the own people and methods back after a switch to the org rules dropped them. */
   const putOwnBack = async (own: OwnLists, stamp: number): Promise<void> => {
+    // An unfinished new method cannot be saved; the rest still can.
+    const finished = own.methods?.filter(methodReady) ?? null;
+    const leftOut = (own.methods?.length ?? 0) - (finished?.length ?? 0);
+    // With none of its own methods finished, it keeps the org's, not none.
+    const methods = finished?.length ? finished : null;
+    if (own.people === null && methods === null) {
+      toast("Not undone: its only method of its own was not finished.");
+      return;
+    }
     toast.loading("Putting them back...", { id: SAVE_TOAST });
     // A rules switch already queued decides whether this still applies.
     await savesSettled();
@@ -1132,8 +1146,7 @@ export function WorkflowFailureAlerts({
       toast(refusal, { id: SAVE_TOAST });
       return;
     }
-    // An unfinished new method cannot be saved; the rest still can.
-    const methods = own.methods?.filter(methodReady) ?? null;
+    const failed: { refusal: SaveRefusal | null } = { refusal: null };
     const ok = await put(
       (latest) => ({
         threshold: null,
@@ -1146,17 +1159,28 @@ export function WorkflowFailureAlerts({
         disableWorkflow: false,
         ...keptPause(latest),
       }),
-      "This workflow's own people and methods are back",
-      { reset: true }
+      leftOut > 0
+        ? `This workflow's own people and methods are back, without ${leftOut === 1 ? "the unfinished method" : `${leftOut} unfinished methods`}`
+        : "This workflow's own people and methods are back",
+      {
+        reset: true,
+        onRefused: (refusal) => {
+          failed.refusal = refusal;
+        },
+      }
     );
-    const after = ok ? null : undoRefusal(stamp, "org");
+    if (ok) {
+      return;
+    }
+    const after = undoRefusal(stamp, "org");
     if (after) {
       toast(after, { id: SAVE_TOAST });
-    } else if (!ok) {
-      // The lists live only here, so the Undo is offered again.
+    } else if (failed.refusal?.retryable) {
+      // The lists live only here, so a save that may work later is offered again.
       toast.error("Not undone: it was not saved. Press Undo to try again.", {
         id: SAVE_TOAST,
-        duration: Number.POSITIVE_INFINITY,
+        description: failed.refusal.message,
+        duration: 30_000,
         action: {
           label: "Undo",
           onClick: () => {
@@ -1164,12 +1188,17 @@ export function WorkflowFailureAlerts({
           },
         },
       });
+    } else {
+      toast.error("Not undone: it was not saved.", {
+        id: SAVE_TOAST,
+        description: failed.refusal?.message,
+      });
     }
   };
 
   /**
-   * Why an Undo from `stamp` no longer applies, or null. Every rules switch and
-   * reload here bumps the stamp; a save from another tab is refused as stale.
+   * Why an Undo from `stamp` no longer applies, or null. A switch to custom or org
+   * rules, a drop and a reload bump the stamp; another tab's save is refused as stale.
    */
   const undoRefusal = (stamp: number, on: "custom" | "org"): string | null => {
     const now = undoGuardRef.current;

@@ -600,6 +600,23 @@ async function switchToOrgRules(): Promise<() => Promise<void>> {
   return undoOf(SWITCHED);
 }
 
+/** Removes the workflow's two saved methods in the editor. */
+function removeOwnMethods(): void {
+  for (const target of ["#own-dead", "#own-live"]) {
+    const find = (action: string): HTMLButtonElement | undefined =>
+      [...container.querySelectorAll("button")].find((b) => {
+        const name = b.getAttribute("aria-label") ?? "";
+        return name.startsWith(`${action} `) && name.includes(target);
+      });
+    act(() => (find("Fix") ?? find("Edit"))?.click());
+    const remove = find("Remove");
+    if (!remove) {
+      throw new Error(`no Remove for ${target}`);
+    }
+    act(() => remove.click());
+  }
+}
+
 /** The Undo of the newest toast with this message. */
 function undoOf(message: string): () => Promise<void> {
   const shown = toasts.findLast((t) => t.message === message);
@@ -641,9 +658,42 @@ describe("Undo of the switch to the org rules", () => {
     await render();
     act(() => button("Add a method").click());
     const undo = await switchToOrgRules();
+    putReplies.push(async () => ownAgainView());
     await undo();
     expect(puts).toHaveLength(2);
     expect(puts[1]?.channels).toEqual(RESTORED);
+    expect(messages().at(-1)).toBe(
+      "This workflow's own people and methods are back, without the unfinished method"
+    );
+  });
+
+  it("keeps the org's methods when none of its own was finished", async () => {
+    onlyOwnPeopleAndMethods();
+    await render();
+    removeOwnMethods();
+    act(() => button("Add a method").click());
+    const undo = await switchToOrgRules();
+    await undo();
+    expect(puts).toHaveLength(2);
+    expect(puts[1]?.recipientUserIds).toEqual(["u1"]);
+    expect(puts[1]?.customChannels).toBe(false);
+  });
+
+  it("does nothing when its only own thing was an unfinished method", async () => {
+    const own = ownView();
+    getView = () => ({
+      ...own,
+      override: { ...own.override, threshold: null, recipientUserIds: null },
+    });
+    await render();
+    removeOwnMethods();
+    act(() => button("Add a method").click());
+    const undo = await switchToOrgRules();
+    await undo();
+    expect(puts).toHaveLength(1);
+    expect(messages().at(-1)).toBe(
+      "Not undone: its only method of its own was not finished."
+    );
   });
 
   it("offers the Undo again when its save fails", async () => {
@@ -665,6 +715,24 @@ describe("Undo of the switch to the org rules", () => {
     expect(messages().at(-1)).toBe(
       "This workflow's own people and methods are back"
     );
+  });
+
+  it("shows the reason, with no retry, when the save is refused", async () => {
+    onlyOwnPeopleAndMethods();
+    await render();
+    const undo = await switchToOrgRules();
+    putReplies.push(async () =>
+      Response.json({ error: "Someone else saved first." }, { status: 409 })
+    );
+    await undo();
+    const shown = toasts.at(-1);
+    expect(shown?.message).toBe("Not undone: it was not saved.");
+    expect(shown?.options).toMatchObject({
+      description: "Someone else saved first.",
+    });
+    expect(
+      (shown?.options as ToastOptions | undefined)?.action
+    ).toBeUndefined();
   });
 
   it("says it did nothing once the panel is gone", async () => {
@@ -768,7 +836,7 @@ describe("a copy of a stopped org method", () => {
     act(() => boBox().click());
     await landSave(land);
     expect(container.textContent).toContain(
-      "Stopped in the org's methods, so it is saved stopped. Once saved, Test it to turn it back on."
+      "Copied stopped from the org's methods. Test it after it is saved to turn it back on."
     );
     expect(container.textContent).not.toContain("Put back as stopped");
   });
