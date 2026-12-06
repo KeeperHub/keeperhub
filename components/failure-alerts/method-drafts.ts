@@ -200,6 +200,10 @@ export function channelStatus(
     if (missing) {
       return "missing";
     }
+    // Put back stopped: it is saved stopped.
+    if (draft.stoppedReason) {
+      return "stopped";
+    }
     return draft.testedOk === false ? "failed" : "unsaved";
   }
   if (missing || saved.connectionMissing) {
@@ -244,6 +248,18 @@ export function orgMethodDrafts(channels: ChannelView[]): DraftChannel[] {
   }));
 }
 
+function restoredReason(
+  draft: DraftChannel,
+  saved: ChannelView | undefined
+): string | undefined {
+  if (!saved) {
+    return draft.stoppedReason;
+  }
+  return sameTarget(draft, saved)
+    ? (restoredStop(saved) ?? draft.stoppedReason)
+    : undefined;
+}
+
 /** A removed method put back as a new row; stopped if its saved row was, unless it now sends elsewhere. */
 export function asRestored(
   draft: DraftChannel,
@@ -253,10 +269,7 @@ export function asRestored(
     ...draft,
     id: undefined,
     key: nextKey(),
-    stoppedReason:
-      saved && sameTarget(draft, saved)
-        ? (restoredStop(saved) ?? draft.stoppedReason)
-        : draft.stoppedReason,
+    stoppedReason: restoredReason(draft, saved),
   };
 }
 

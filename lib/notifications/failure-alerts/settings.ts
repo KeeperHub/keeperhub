@@ -464,7 +464,7 @@ const TELEGRAM_CHAT_ID = /^(-?\d{5,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$/;
 // A Slack channel name (up to 80 characters, no spaces) or ID, with an optional #.
 const SLACK_CHANNEL = /^#?[^\s#<>@&|,]{1,80}$/u;
 // Undo brings a stopped method back stopped; the browser's reason text is not kept.
-const RESTORED_STOPPED_REASON = "It had stopped working when it was removed";
+const RESTORED_STOPPED_REASON = "It had stopped working before it was put back";
 const TRAILING_PERIOD = /\.+$/;
 
 export function parseThreshold(raw: unknown): number {
@@ -605,13 +605,15 @@ export async function parseChannels(
         `${connection.name} is already in the list${target ? ` for ${target}` : ""}.`
       );
     }
+    // An id that is not a saved method of this org or workflow counts as none.
     const sameId = saved.find((row) => row.id === item?.id);
     const source =
       sameId?.integrationId === integrationId && sameId.destination === target
         ? sameId
         : undefined;
+    const retargeted = sameId !== undefined && source === undefined;
     parsed.push({
-      id: typeof item?.id === "string" ? item.id : undefined,
+      id: sameId?.id,
       kind: connection.kind,
       integrationId,
       destination: target,
@@ -620,7 +622,7 @@ export async function parseChannels(
       stoppedReason:
         typeof item?.stoppedReason === "string" &&
         item.stoppedReason.trim() &&
-        !(sameId && !source)
+        !retargeted
           ? RESTORED_STOPPED_REASON
           : undefined,
       source,

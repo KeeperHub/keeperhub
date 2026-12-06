@@ -441,6 +441,7 @@ export function WorkflowFailureAlerts({
   const undoGuardRef = useRef({ url: "", following: false, stamp: 0 });
   // False once the panel is gone, so a late Undo says it did nothing.
   const mountedRef = useRef(true);
+  const saveErrorRef = useRef<SaveRefusal | null>(null);
   const pauseButtonRef = useRef<HTMLButtonElement>(null);
   // Which button opened the panel, to give focus back to when it closes.
   const openerRef = useRef<Panel>(null);
@@ -673,6 +674,14 @@ export function WorkflowFailureAlerts({
       mountedRef.current = false;
     };
   }, []);
+
+  // What a late Undo checks, kept current after each render.
+  useEffect(() => {
+    undoGuardRef.current.url = url;
+    undoGuardRef.current.following =
+      customRecipients === null && customChannels === null;
+    saveErrorRef.current = saveError;
+  });
 
   // Leaving the panel (another node picked) sends a pending edit at once.
   useEffect(
@@ -972,11 +981,6 @@ export function WorkflowFailureAlerts({
     disableWorkflow: view.override.disableWorkflow,
   };
   const draftKey = JSON.stringify(draftRules);
-  undoGuardRef.current = {
-    url,
-    following: customRecipients === null && customChannels === null,
-    stamp: undoGuardRef.current.stamp,
-  };
   // Edits that match the org's go back to following it, unless an own list is saved and kept.
   const peopleFollow = followChosen || view.override.recipientUserIds === null;
   const methodsFollow = followChosen || !view.override.customChannels;
@@ -1128,6 +1132,15 @@ export function WorkflowFailureAlerts({
 
   /** Drops this workflow's own people and methods, with an Undo that puts them back. */
   const followOrgPeopleAndMethods = (): void => {
+    // With nothing else of its own left, this is going back to the org rules.
+    if (
+      draftRules.threshold === null &&
+      draftRules.timeLimitMinutes === null &&
+      !disableWorkflow
+    ) {
+      followOrgSetting().catch(() => undefined);
+      return;
+    }
     const people = customRecipients;
     const methods = customChannels;
     const before = (viewRef.current ?? view).override;
@@ -1157,11 +1170,15 @@ export function WorkflowFailureAlerts({
       } else if (latest?.effective.source !== "custom") {
         // A drop that left nothing custom moved the workflow to the org rules.
         toast(
-          "Not undone: this workflow is on the org rules now. Pick Custom rules to give it its own."
+          "Not undone: this workflow is on the org rules now. Pick Custom rules and add them again."
         );
       } else if (now.following && now.stamp === stamp) {
         setFollowChosen(false);
-        setSaveError(null);
+        // A refusal of the drop no longer applies; a stale version still does.
+        if (!saveErrorRef.current?.stale) {
+          setSaveError(null);
+          toast.dismiss(SAVE_TOAST);
+        }
         setCustomRecipients(people);
         setCustomChannels(
           methods &&
@@ -1171,7 +1188,15 @@ export function WorkflowFailureAlerts({
               latest.override.customChannels ? latest.override.channels : []
             )
         );
-        followLinesRef.current?.focus();
+        // Only when focus left with the toast, not from a field in use.
+        const active = document.activeElement;
+        if (
+          !active ||
+          active === document.body ||
+          active.closest("[data-sonner-toaster]")
+        ) {
+          followLinesRef.current?.focus();
+        }
       } else {
         toast("Not undone: the alert rules changed since.");
       }

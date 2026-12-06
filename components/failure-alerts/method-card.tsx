@@ -453,6 +453,15 @@ function ChannelHealth({
       </span>
     );
   }
+  if (!saved && draft.stoppedReason) {
+    return (
+      <span>
+        {draft.kind === "slack"
+          ? "Put back as stopped. Once saved, Test it to turn it back on."
+          : "Put back as stopped. Once saved, it turns back on when the daily check passes, or Test it."}
+      </span>
+    );
+  }
   if (!saved) {
     return (
       <span className="text-muted-foreground">
@@ -764,9 +773,10 @@ export function ChannelMethodCard({
   const edit = (patch: Partial<DraftChannel>): void => {
     save.reset();
     const next = { ...draft, ...patch };
-    // A test only vouches for the target it was run against.
+    // A test only vouches for the target it was run against; a new target is checked, not restored stopped.
     if (!sameTarget(next, draft)) {
       next.testedOk = undefined;
+      next.stoppedReason = undefined;
       setResult(null);
     }
     onChange(next);

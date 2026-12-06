@@ -22,7 +22,11 @@ vi.mock("sonner", () => {
     toasts.push({ message, options });
   };
   return {
-    toast: Object.assign(record, { error: record, success: record }),
+    toast: Object.assign(record, {
+      error: record,
+      success: record,
+      dismiss: (): void => undefined,
+    }),
   };
 });
 
@@ -406,12 +410,22 @@ describe("Undo of Use the org's people and methods", () => {
     );
   });
 
-  it("says it did nothing when the drop moved the workflow to the org rules", async () => {
+  it("goes back to the org rules when nothing else on the workflow is its own", async () => {
     const own = ownView();
     getView = () => ({
       ...own,
       override: { ...own.override, threshold: null },
     });
+    await render();
+    act(() => button("Use the org's people and methods").click());
+    await flush();
+    expect(puts).toHaveLength(1);
+    expect(puts[0]).not.toHaveProperty("customChannels");
+    expect(messages()).toContain("Back on the org rules");
+    expect(messages()).not.toContain("Using the org's people and methods");
+  });
+
+  it("says it did nothing when the workflow left the custom rules meanwhile", async () => {
     const onOrg = followingView();
     putReplies.push(async () => ({
       ...onOrg,
@@ -425,8 +439,56 @@ describe("Undo of Use the org's people and methods", () => {
     await autosave();
     expect(puts).toHaveLength(1);
     expect(messages()).toContain(
-      "Not undone: this workflow is on the org rules now. Pick Custom rules to give it its own."
+      "Not undone: this workflow is on the org rules now. Pick Custom rules and add them again."
     );
+  });
+
+  it("keeps a stale-version refusal, so the panel still offers a reload", async () => {
+    putReplies.push(async () =>
+      Response.json({ error: "Someone else saved first." }, { status: 409 })
+    );
+    await render();
+    const undo = await useOrgRules();
+    await autosave();
+    await undo();
+    expect(button("Reload")).toBeTruthy();
+  });
+
+  it("checks a restored stopped method that is sent somewhere else", async () => {
+    await render();
+    const undo = await useOrgRules();
+    await autosave();
+    await undo();
+    const dead = [...container.querySelectorAll("li")].find(
+      (li) =>
+        li.textContent?.includes("#own-dead") &&
+        li.querySelectorAll("li").length === 0
+    );
+    expect(dead?.textContent).toContain("Put back as stopped.");
+    const fix = [...(dead?.querySelectorAll("button") ?? [])].find((b) =>
+      b.getAttribute("aria-label")?.startsWith("Fix ")
+    );
+    act(() => fix?.click());
+    const input = [
+      ...container.querySelectorAll<HTMLInputElement>("input"),
+    ].find((i) => i.value === "#own-dead");
+    if (!input) {
+      throw new Error("no destination input");
+    }
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value"
+    )?.set;
+    act(() => {
+      setValue?.call(input, "#own-fixed");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await autosave();
+    const sent = puts
+      .at(-1)
+      ?.channels.find((c) => c.destination === "#own-fixed");
+    expect(sent).toBeDefined();
+    expect(sent).not.toHaveProperty("stoppedReason");
   });
 
   it("says it did nothing after another edit, even one made while it waited", async () => {
@@ -522,6 +584,21 @@ describe("the follow choice", () => {
     await landSave(land);
     act(() => boBox().click());
     expect(container.textContent).toContain(OWN_PEOPLE);
+  });
+
+  it("is not ended by an earlier save that lands after the press", async () => {
+    const land = heldSave(() => ({ ...ownView(), version: 2 }));
+    await render();
+    openEmail();
+    act(() => boBox().click());
+    await autosave();
+    expect(puts).toHaveLength(1);
+    await useOrgRules();
+    await landSave(land);
+    expect(container.textContent).toContain(
+      "Methods: the org's. Org changes reach them."
+    );
+    expect(container.textContent).not.toContain("Not saved");
   });
 
   it("is over after Undo: an own list stays its own when it matches the org's", async () => {

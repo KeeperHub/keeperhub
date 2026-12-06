@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  channelStatus,
   type DraftChannel,
   draftsFromViews,
   methodsDraft,
@@ -120,7 +121,13 @@ describe("restoredMethods", () => {
 
   it("does not stop a method that now sends somewhere else", () => {
     const [moved] = restoredMethods(
-      [{ ...drafts[0], destination: "#elsewhere" } as DraftChannel],
+      [
+        {
+          ...drafts[0],
+          destination: "#elsewhere",
+          stoppedReason: "It stopped working.",
+        } as DraftChannel,
+      ],
       [dead, live],
       []
     );
@@ -131,5 +138,24 @@ describe("restoredMethods", () => {
   it("leaves methods that were not the workflow's own saved rows alone", () => {
     const org = draftsFromViews([view("org-row")]);
     expect(restoredMethods(org, [dead, live], [])).toEqual(org);
+  });
+});
+
+describe("channelStatus", () => {
+  it("shows a method put back stopped as stopped before it is saved", () => {
+    const [draft] = draftsFromViews([view("back")]);
+    if (!draft) {
+      throw new Error("draft expected");
+    }
+    expect(
+      channelStatus(
+        { ...draft, id: undefined, stoppedReason: "It stopped working." },
+        undefined,
+        true
+      )
+    ).toBe("stopped");
+    expect(channelStatus({ ...draft, id: undefined }, undefined, true)).toBe(
+      "unsaved"
+    );
   });
 });

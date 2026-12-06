@@ -29,7 +29,7 @@ GET /api/workflows/{workflowId}/failure-alerts
 
 Returns the organization's rules, the workflow's own settings (`override`), the settings in effect (`effective`), its current failing state, and `version`, which a change must send back.
 
-`effective.source` is `"custom"` when the workflow has any rule of its own. Its people and methods can still follow the organization: `override.recipientUserIds` is `null` while its email follows the organization's people, and `override.customChannels` is `false` while its methods follow the organization's. `effective.unreachable` is `true` when nobody the workflow's alerts go to can get them: no one on the email list can receive email and none of its methods works.
+`effective.source` is `"custom"` when the workflow has any rule of its own. Its people and methods can still follow the organization: `override.recipientUserIds` is `null` while its email follows the organization's people, and `override.customChannels` is `false` while its methods follow the organization's. `effective.unreachable` is `true` when nobody the workflow's alerts go to can get them: no email can be sent (nobody on the list can receive it and no owner or admin can either, or the monthly email limit is reached) and every method is stopped or has lost its connection.
 
 While the workflow's alerts are paused, `override` carries `pausedUntil`, `pauseUntilSuccess`, `pauseReason`, `pausedBy` and `pausedByAccount`; otherwise they are `null` (`pauseUntilSuccess` is `false`).
 
@@ -56,9 +56,9 @@ PUT /api/workflows/{workflowId}/failure-alerts
 | `pauseUntilSuccess` | boolean | Pause until the workflow works again, at most 7 days |
 | `pauseReason` | string | Required to pause, extend or change a pause: 3 to 200 characters |
 
-A save replaces the workflow's settings: send every field. A field left out follows the organization (`disableWorkflow` becomes `false`), except `channels`, which stays as it is. If nothing is left of the workflow's own, it goes back to the organization's rules. A `409` means someone saved first: read the settings again and send the change with the new `version`.
+A save replaces the workflow's settings: send every field, including ones you are not changing. A field left out follows the organization (`disableWorkflow` becomes `false`). Leaving out `customChannels` or `recipientUserIds` moves the workflow's alerts to the organization's methods or people and deletes its own methods. Only `channels` left out stays as it is, while `customChannels` is `true`. If nothing is left of the workflow's own, it goes back to the organization's rules. A `409` means someone saved first: read the settings again and send the change with the new `version`.
 
-Each item in `channels` has the same shape as in the organization's settings: `integrationId`, `destination`, `role`, and `id` to keep a method. Sending the `id` of one of the organization's methods, with its target unchanged, copies it with its health and does not check it again; a stopped one is copied stopped. An `id` that is not one of the organization's or this workflow's methods counts as a new method. With `customChannels: true` on a workflow that follows the organization, leaving `channels` out gives it an empty list of its own.
+Each item in `channels` has the same shape as in the organization's settings: `integrationId`, `destination`, `role`, and `id` to keep a method. Sending the `id` of one of the organization's methods, with its target unchanged, copies it with its health and does not check it again; a stopped one is copied stopped. An `id` that is not one of the organization's or this workflow's methods is ignored: the item counts as a new method. With `customChannels: true` on a workflow that follows the organization, leaving `channels` out gives it an empty list of its own.
 
 Sending the pause fields unchanged keeps the pause as it is. Sending neither `pausedUntil` nor `pauseUntilSuccess` resumes. The response is the same as the `GET`, plus `pauseChange`: `paused`, `changed`, `resumed`, or `null` when the pause did not change.
 
@@ -92,7 +92,7 @@ Needs an owner or admin.
 | `recipientUserIds` | string[] | Members to email. Must include at least one owner or admin who can receive email |
 | `channels` | object[] | Optional. The full list of chat and PagerDuty methods, up to 20; leave it out to keep them as they are |
 
-Each item in `channels` has `integrationId` (a connection shared with the organization), `destination` (chat ID, channel or PagerDuty service, depending on the connection) and `role` (`"always"` or `"backup"`); send `id` to keep an existing method. Each new or changed method is checked before it is saved; one that cannot receive alerts is refused with `400`. A new method sent with a non-empty `stoppedReason` (a stopped method put back) is not checked: it is saved stopped and sends nothing until a test passes.
+Each item in `channels` has `integrationId` (a connection shared with the organization), `destination` (chat ID, channel or PagerDuty service, depending on the connection) and `role` (`"always"` or `"backup"`); send `id` to keep an existing method. Each new or changed method is checked before it is saved; one that cannot receive alerts is refused with `400`. A new method sent with a non-empty `stoppedReason` (a stopped method put back) is not checked: it is saved stopped and sends nothing until a test passes, or, except for Slack, the next daily check passes.
 
 ## Pause Organization Alerts
 

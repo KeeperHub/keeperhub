@@ -3104,6 +3104,39 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(untouched?.workflowId).toBeNull();
     });
 
+    it("treats an unknown id like none: a method put back stopped is not checked", async () => {
+      const org = await makeOrg("copyghost");
+      const integrationId = await makeConnection(org, "telegram", "dead");
+      const wf = await makeWorkflow(org, "Ghost keeper");
+      const before = providers.calls.length;
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: {
+          threshold: 5,
+          customChannels: true,
+          channels: [
+            {
+              id: crypto.randomUUID(),
+              kind: "telegram",
+              integrationId,
+              destination: "-1001234567890",
+              role: "always",
+              stoppedReason: "It stopped working.",
+            },
+          ],
+          version: 0,
+        },
+      });
+      expect(providers.calls.length).toBe(before);
+      const [own] = await db
+        .select()
+        .from(failureAlertChannels)
+        .where(eq(failureAlertChannels.workflowId, wf));
+      expect(own?.stoppedAt).not.toBeNull();
+    });
+
     it("refuses a stale version before checking any method", async () => {
       const org = await makeOrg("copystale");
       const integrationId = await makeConnection(org, "telegram", "live");
@@ -3212,7 +3245,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(restored?.stoppedAt).toBeTruthy();
       // The browser's text is not stored: it could say anything.
       expect(restored?.stoppedReason).toBe(
-        "It had stopped working when it was removed"
+        "It had stopped working before it was put back"
       );
     });
 
