@@ -90,7 +90,9 @@ import {
   groupScope,
   incidentScope,
   insertDeliveries,
+  pagerDutyConnectionOf,
   rowsForPolicy,
+  withPagerDutyConnection,
 } from "./queue-rows";
 import { isFailureAlertsEnabledForOrg, splitByRollout } from "./rollout";
 import { lockOrgSettings } from "./settings";
@@ -651,6 +653,8 @@ async function closeIncident(params: {
         recipient: failureAlertDeliveries.recipient,
         state: failureAlertDeliveries.state,
         attempts: failureAlertDeliveries.attempts,
+        context: failureAlertDeliveries.context,
+        createdAt: failureAlertDeliveries.createdAt,
       })
       .from(failureAlertDeliveries)
       .where(
@@ -694,6 +698,26 @@ async function closeIncident(params: {
     // Held as reopenRecovered reads it: a failure (refusal, miss) in the hold reopens it.
     const held = HELD_CLOSES[holdKindOf(incident.openedBy)].includes(reason);
     const sendAt = held ? new Date(now.getTime() + RECOVERY_HOLD_MS) : now;
+    const keyOf = (row: (typeof prior)[number]): string =>
+      `${row.channel}:${row.channelId ?? ""}:${row.recipient}`;
+    // The latest delivered page to a method lends its connection (else the latest page).
+    const connections = new Map<
+      string,
+      { id: string; delivered: boolean; at: number }
+    >();
+    for (const row of prior) {
+      const id = pagerDutyConnectionOf(row.context);
+      const delivered = row.state === "delivered";
+      const at = row.createdAt.getTime();
+      const kept = connections.get(keyOf(row));
+      const better =
+        !kept ||
+        (delivered && !kept.delivered) ||
+        (delivered === kept.delivered && at > kept.at);
+      if (id && better) {
+        connections.set(keyOf(row), { id, delivered, at });
+      }
+    }
     for (const row of prior) {
       const pagerDuty = row.channel === "pagerduty";
       // Delay the resolve so it lands after a page still in flight.
@@ -708,7 +732,7 @@ async function closeIncident(params: {
       ) {
         continue;
       }
-      const key = `${row.channel}:${row.channelId ?? ""}:${row.recipient}`;
+      const key = keyOf(row);
       if (seen.has(key)) {
         continue;
       }
@@ -717,6 +741,8 @@ async function closeIncident(params: {
         sendAt.getTime(),
         inFlight ? now.getTime() + PAGERDUTY_IN_FLIGHT_MS : 0
       );
+      // The resolve goes through the page's connection, even if its method is removed by then.
+      const connection = pagerDuty ? connections.get(key)?.id : undefined;
       rows.push({
         scope: incidentScope(incident.id),
         organizationId: incident.organizationId,
@@ -726,7 +752,12 @@ async function closeIncident(params: {
         channel: row.channel,
         channelId: row.channelId,
         recipient: row.recipient,
-        context: params.recoveryContext,
+        context: connection
+          ? withPagerDutyConnection(params.recoveryContext, {
+              kind: "pagerduty",
+              integrationId: connection,
+            })
+          : params.recoveryContext,
         nextAttemptAt: new Date(due),
         // Not a backup trigger (recoveries have none): dueSince reads the hold from it.
         backupAt: new Date(due + BACKUP_AFTER_MS[row.channel]),
