@@ -1180,7 +1180,7 @@ async function processRow(
   } catch (error) {
     logSystemError(
       ErrorCategory.DATABASE,
-      "[FailureAlerts] Could not stop a PagerDuty method after its resolve",
+      "[FailureAlerts] Could not record or stop a PagerDuty method after its resolve",
       error,
       { delivery_id: row.id, channel_id: row.channelId }
     );
