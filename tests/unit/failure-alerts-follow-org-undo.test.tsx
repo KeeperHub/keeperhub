@@ -629,9 +629,10 @@ describe("Undo of the switch to the org rules", () => {
     expect(puts[1]?.recipientUserIds).toEqual(["u1"]);
     expect(puts[1]?.customChannels).toBe(true);
     expect(puts[1]?.channels).toEqual(RESTORED);
-    expect(messages()).toContain(
-      "This workflow's own people and methods are back"
-    );
+    expect(messages().slice(-2)).toEqual([
+      "Putting them back...",
+      "This workflow's own people and methods are back",
+    ]);
     expect(container.textContent).toContain(OWN_PEOPLE);
   });
 
