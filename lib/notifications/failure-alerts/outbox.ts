@@ -666,7 +666,7 @@ const CAPPED_KINDS: ReadonlySet<string> = new Set([
 async function sendRow(
   row: DeliveryRow,
   ctx: Context
-): Promise<DeliveryOutcome | "capped" | "gone"> {
+): Promise<RowOutcome | "capped" | "gone"> {
   const content = await renderRow(row, ctx);
   if (!content) {
     return "gone";
@@ -728,10 +728,11 @@ const NO_PAGERDUTY_METHOD: DeliveryOutcome = {
   retryable: false,
   channelHealthy: true,
   message:
-    "No PagerDuty method this workflow can use sends to this service any more.",
+    "None of the PagerDuty methods this workflow can use sends to this service any more.",
 };
 
-const RATE_LIMITED = 429;
+/** A send's outcome, plus the method on file's own lasting failure when another connection decided the row. */
+type RowOutcome = DeliveryOutcome & { methodFailure?: DeliveryOutcome };
 
 /**
  * Resolves on the page's service through the first connection that can: the method on file,
@@ -742,7 +743,7 @@ async function sendResolve(
   live: ChannelConfig | undefined,
   workflowId: string | undefined,
   send: (channel: ChannelConfig) => Promise<DeliveryOutcome>
-): Promise<DeliveryOutcome> {
+): Promise<RowOutcome> {
   const service = row.recipient === row.channel ? "" : row.recipient;
   const pagerDuty = live?.kind === "pagerduty" ? live : undefined;
   const onService = pagerDuty?.destination === service ? pagerDuty : undefined;
@@ -813,8 +814,8 @@ async function sendResolve(
     if (asIs) {
       ownFailure = outcome;
     }
-    // Rate limited: wait it out rather than spend every connection on the same service.
-    if (outcome.status === RATE_LIMITED) {
+    // The limit is on the service's key, which every connection shares: wait it out.
+    if (outcome.serviceLimited) {
       result = counted;
       break;
     }
@@ -826,24 +827,12 @@ async function sendResolve(
     }
   }
   result ??= retry ?? failed ?? NO_PAGERDUTY_METHOD;
-  if (
-    ownFailure &&
-    result !== ownFailure &&
-    !(ownFailure.channelHealthy || ownFailure.retryable)
-  ) {
-    // Another connection decided the row, but the method on file is broken for good: judge it as its own send would.
-    const now = new Date();
-    await recordChannelHealth(row.channelId, ownFailure, now);
-    if (row.channelId) {
-      await stopChannel(
-        row.channelId,
-        ownFailure.message,
-        row.organizationId,
-        now
-      );
-    }
-  }
-  return result;
+  // Another connection's outcome is healthy for the method; a lasting failure of its own still counts.
+  const lasting =
+    ownFailure && !(ownFailure.channelHealthy || ownFailure.retryable);
+  return lasting && result.channelHealthy
+    ? { ...result, methodFailure: ownFailure }
+    : result;
 }
 
 const ENDS_SENTENCE = /[.!?]$/;
@@ -1169,6 +1158,32 @@ async function processRow(
   // The time of this send, not the cycle's start: a long cycle would otherwise
   // make a one-minute retry due at once and date deliveries too early.
   const now = new Date();
+  await settleRow(row, outcome, now, stats);
+  const methodFailure =
+    typeof outcome === "object" ? outcome.methodFailure : undefined;
+  if (!(methodFailure && row.channelId)) {
+    return;
+  }
+  // Judged as its own send would be, once the row is settled.
+  await recordChannelHealth(row.channelId, methodFailure, now);
+  if (
+    await stopChannel(
+      row.channelId,
+      methodFailure.message,
+      row.organizationId,
+      now
+    )
+  ) {
+    stats.channelsStopped += 1;
+  }
+}
+
+async function settleRow(
+  row: DeliveryRow,
+  outcome: DeliveryOutcome | "capped" | "gone",
+  now: Date,
+  stats: DrainStats
+): Promise<void> {
   if (outcome === "gone") {
     await finishRow(row, "skipped", {
       lastError: SKIP_REASON.gone,

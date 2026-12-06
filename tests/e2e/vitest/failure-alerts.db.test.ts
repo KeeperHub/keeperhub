@@ -41,7 +41,7 @@ const providers = vi.hoisted(() => {
   const revoked = new Set<string>();
   // Tokens whose PagerDuty API answers 503 for now.
   const down = new Set<string>();
-  // Routing keys the Events API rate-limits for now.
+  // Routing keys (Events API) or tokens (REST API) rate-limited for now.
   const limited = new Set<string>();
   const json = (status: number, body: unknown): Response =>
     new Response(JSON.stringify(body), {
@@ -74,6 +74,9 @@ const providers = vi.hoisted(() => {
           dead ? { ok: false, error: "invalid_auth" } : { ok: true }
         );
       case "api.pagerduty.com": {
+        if ([...limited].some((t) => marker.includes(t))) {
+          return json(429, { error: { message: "Rate Limit Exceeded" } });
+        }
         if ([...down].some((t) => marker.includes(t))) {
           return json(503, { error: { message: "Service Unavailable" } });
         }
@@ -422,7 +425,6 @@ async function clearRoutingKeys(): Promise<void> {
   core.clearRoutingKeyCache();
 }
 
-/** Dedup keys of PagerDuty resolves sent since a point in the call log. */
 /** A PagerDuty method of the workflow's own, with the workflow on its own methods. */
 async function ownPagerDutyMethod(
   org: Org,
@@ -440,6 +442,7 @@ async function ownPagerDutyMethod(
   return own;
 }
 
+/** Dedup keys of PagerDuty resolves sent since a point in the call log. */
 function resolvesSince(before: number): string[] {
   return providers.calls
     .slice(before)
@@ -1547,8 +1550,10 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       );
       expect(resolveRow?.state, resolveRow?.lastError ?? "").toBe("delivered");
       expect(resolvesSince(before)).toEqual([`kh-fa-${page?.incidentId}`]);
-      // Broken for good: stopped, with its own reason, and the org is told.
+      // Broken for good: its failure is on record, it is stopped, and the org is told.
       const after = await channelById(method.id);
+      expect(after?.lastFailedAt).not.toBeNull();
+      expect(after?.lastError ?? "").toMatch(/HTTP 401/);
       expect(after?.stoppedAt).not.toBeNull();
       expect(after?.stoppedReason ?? "").toMatch(/HTTP 401/);
       expect(await stoppedNotices(org)).toHaveLength(1);
@@ -1780,6 +1785,93 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect((await channelById(method.id))?.stoppedAt).toBeNull();
     });
 
+    it("moves past a connection whose own API token is rate-limited", async () => {
+      const org = await makeOrg("pdtokenlimit");
+      const method = await makeChannel(org, "pagerduty", "always", "live");
+      const wf = await makeWorkflow(org, "Busy-token pager");
+      await addFailures(org, wf, 5);
+      await runCycle();
+      const page = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === method.id && d.kind === "alert"
+      );
+      expect(page?.state, page?.lastError ?? "").toBe("delivered");
+      await makeChannel(org, "pagerduty", "backup", "live");
+      // The token's limit is its own: another connection's token is not limited.
+      providers.limited.add(method.token);
+      await clearRoutingKeys();
+      const before = providers.calls.length;
+      try {
+        await addRun(org, wf, "success");
+        await runCycle();
+        await endRecoveryHold(org.orgId);
+        await runCycle();
+      } finally {
+        providers.limited.delete(method.token);
+      }
+      const resolveRow = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === method.id && d.kind === "recovery"
+      );
+      expect(resolveRow?.state, resolveRow?.lastError ?? "").toBe("delivered");
+      expect(resolveRow?.attempts).toBe(1);
+      expect(resolvesSince(before)).toEqual([`kh-fa-${page?.incidentId}`]);
+      const after = await channelById(method.id);
+      expect([after?.stoppedAt, after?.lastFailedAt]).toEqual([null, null]);
+    });
+
+    it("stops the method on file whose key is revoked while the service is rate-limited, once", async () => {
+      const org = await makeOrg("pdrevokedlimit");
+      const method = await makeChannel(org, "pagerduty", "always", "live");
+      const wf = await makeWorkflow(org, "Revoked and throttled pager");
+      await addFailures(org, wf, 5);
+      await runCycle();
+      const page = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === method.id && d.kind === "alert"
+      );
+      expect(page?.state, page?.lastError ?? "").toBe("delivered");
+      // The method's new connection is revoked; the page's connection hits the service's limit.
+      const fresh = await makeChannel(org, "pagerduty", "backup", "live");
+      await db
+        .delete(failureAlertChannels)
+        .where(eq(failureAlertChannels.id, fresh.id));
+      await db
+        .update(failureAlertChannels)
+        .set({ integrationId: fresh.integrationId })
+        .where(eq(failureAlertChannels.id, method.id));
+      providers.revoked.add(fresh.token);
+      providers.limited.add("fa-live-routing");
+      await clearRoutingKeys();
+      const before = providers.calls.length;
+      try {
+        await addRun(org, wf, "success");
+        await runCycle();
+        await endRecoveryHold(org.orgId);
+        await runCycle();
+      } finally {
+        providers.limited.delete("fa-live-routing");
+      }
+      const isResolve = (d: { channelId: string | null; kind: string }) =>
+        d.channelId === method.id && d.kind === "recovery";
+      const resolveRow = (await deliveriesOf(org.orgId)).find(isResolve);
+      expect(resolveRow?.state, resolveRow?.lastError ?? "").toBe("retrying");
+      expect(resolvesSince(before)).toEqual([`kh-fa-${page?.incidentId}`]);
+      const after = await channelById(method.id);
+      expect(after?.stoppedAt).not.toBeNull();
+      expect(after?.stoppedReason ?? "").toMatch(/HTTP 401/);
+      // The retry resolves through the page's connection and stops nothing again.
+      try {
+        await db
+          .update(failureAlertDeliveries)
+          .set({ nextAttemptAt: at(-1) })
+          .where(eq(failureAlertDeliveries.id, resolveRow?.id ?? ""));
+        await runCycle();
+      } finally {
+        providers.revoked.delete(fresh.token);
+      }
+      const retried = (await deliveriesOf(org.orgId)).find(isResolve);
+      expect(retried?.state, retried?.lastError ?? "").toBe("delivered");
+      expect(await stoppedNotices(org)).toHaveLength(1);
+    });
+
     it("tries a live method's connection on the service before a stopped one's", async () => {
       const org = await makeOrg("pdlivefirst");
       const wf = await makeWorkflow(org, "Choosy pager");
@@ -1904,7 +1996,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(withDeadKey).toEqual([]);
     });
 
-    it("says no PagerDuty method this workflow can use sends to the service when an old page's method is gone", async () => {
+    it("says none of the PagerDuty methods this workflow can use sends to the service when an old page's method is gone", async () => {
       const org = await makeOrg("pdnomethod");
       const wf = await makeWorkflow(org, "Orphaned pager");
       const own = await ownPagerDutyMethod(org, wf);
@@ -1937,7 +2029,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       );
       expect(resolveRow?.state).toBe("failed");
       expect(resolveRow?.lastError).toBe(
-        "No PagerDuty method this workflow can use sends to this service any more. Resolve the incident in PagerDuty."
+        "None of the PagerDuty methods this workflow can use sends to this service any more. Resolve the incident in PagerDuty."
       );
       expect(resolvesSince(before)).toEqual([]);
     });
