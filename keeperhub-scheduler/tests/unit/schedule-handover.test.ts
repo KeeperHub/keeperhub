@@ -20,10 +20,7 @@ vi.mock("../../lib/phantom.js", () => ({
 }));
 
 import { sqs } from "../../lib/sqs-client.js";
-import {
-  FALLBACK_LOOKBACK_MS,
-  SCHEDULE_PROGRESS_ANNOTATION,
-} from "../../schedule-dispatcher/schedule-progress.js";
+import { SCHEDULE_PROGRESS_ANNOTATION } from "../../schedule-dispatcher/schedule-progress.js";
 import { ScheduleTicker } from "../../schedule-dispatcher/ticker.js";
 
 const mockedSqsSend = vi.mocked(sqs.send);
@@ -163,9 +160,6 @@ describe("schedule dispatcher leader handover", () => {
   });
 
   it("covers the handover gap with the fallback lookback when no annotation was handed off", async () => {
-    expect(FALLBACK_LOOKBACK_MS).toBeGreaterThan(
-      TAKEOVER.getTime() - LAST_PASS.getTime(),
-    );
     stubSchedules([hourlySchedule]);
 
     vi.setSystemTime(TAKEOVER);
@@ -196,20 +190,18 @@ describe("schedule dispatcher leader handover", () => {
     expect(sentTriggerTimes()).toEqual([GAP_SLOT]);
   });
 
-  it("clamps handed-off progress older than the lookback", async () => {
-    stubSchedules([
-      { ...everyMinuteAt10s, anchorAt: "2024-01-15T08:00:30.000Z" },
-    ]);
+  it("clamps handed-off progress older than the catch-up limit", async () => {
+    stubSchedules([everyMinuteAt10s]);
 
     vi.setSystemTime(LAST_PASS);
     await leadOnePass({
       [SCHEDULE_PROGRESS_ANNOTATION]: "2024-01-15T08:57:02.000Z",
     });
 
-    // Unclamped, 08:57:30 would fire too; the lookback starts the window at 08:58:17.
+    // Unclamped, 08:57:10 would fire too; the limit starts the window at 08:57:17.
     expect(sentTriggerTimes()).toEqual([
-      "2024-01-15T08:58:30.000Z",
-      "2024-01-15T08:59:30.000Z",
+      "2024-01-15T08:58:10.000Z",
+      "2024-01-15T08:59:10.000Z",
     ]);
     expect(capWarned()).toBe(true);
   });
@@ -267,7 +259,7 @@ describe("schedule dispatcher leader handover", () => {
     expect(sentTriggerTimes()).toEqual([GAP_SLOT]);
   });
 
-  it("keeps the window of a failed pass for the next tick", async () => {
+  it("retries one failed pass in full on the next tick", async () => {
     const handoff = {
       [SCHEDULE_PROGRESS_ANNOTATION]: LAST_PASS.toISOString(),
     };
@@ -303,28 +295,36 @@ describe("schedule dispatcher leader handover", () => {
     });
   });
 
-  it("caps a window retried after repeated failed passes", async () => {
-    const api = stubFlakySchedules([everyMinuteAt10s]);
-    api.down = true;
+  it("keeps the full window after a slow pass that succeeded", async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        calls += 1;
+        if (calls === 2) {
+          await new Promise((resolve) => setTimeout(resolve, 125_000));
+        }
+        return {
+          ok: true,
+          json: async () => ({ schedules: [everyMinuteAt10s] }),
+        };
+      }),
+    );
 
-    // 62 s old at the first pass, so the takeover keeps it.
     vi.setSystemTime(LAST_PASS);
     const ticker = new ScheduleTicker(() => true);
-    ticker.start({
-      [SCHEDULE_PROGRESS_ANNOTATION]: "2024-01-15T08:59:00.000Z",
-    });
-    // Passes at 09:00:02 and 09:01:02 fail; 09:02:02 succeeds.
-    await vi.advanceTimersByTimeAsync(61_500);
-    api.down = false;
-    await vi.advanceTimersByTimeAsync(60_000);
+    ticker.start({ [SCHEDULE_PROGRESS_ANNOTATION]: LAST_PASS.toISOString() });
+    // Passes at 09:00:02, 09:01:02 (done at 09:03:07) and 09:04:02.
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
     ticker.stop();
 
-    // 08:59:10 is inside the handed-off window but before the cap at 08:59:17.
     expect(sentTriggerTimes()).toEqual([
       "2024-01-15T09:00:10.000Z",
       "2024-01-15T09:01:10.000Z",
+      "2024-01-15T09:02:10.000Z",
+      "2024-01-15T09:03:10.000Z",
     ]);
-    expect(capWarned()).toBe(true);
+    expect(capWarned()).toBe(false);
   });
 
   it("retries the lookback window of a failed first pass when no annotation was handed off", async () => {
@@ -339,7 +339,7 @@ describe("schedule dispatcher leader handover", () => {
     expect(sentTriggerTimes()).toEqual([]);
     expect(ticker.progressAnnotations()).toEqual({});
 
-    // The 09:02:02 tick still starts at 08:59:32, the first pass's lookback.
+    // The 09:02:02 tick still starts at 08:58:32, the takeover lookback.
     api.down = false;
     await vi.advanceTimersByTimeAsync(60_000);
     ticker.stop();
@@ -350,7 +350,7 @@ describe("schedule dispatcher leader handover", () => {
     });
   });
 
-  it("does not replay every missed minute after a long fetch outage", async () => {
+  it("sends at most four runs of a per-minute schedule after a long fetch outage", async () => {
     const api = stubFlakySchedules([
       {
         id: "sched-minute",
@@ -376,8 +376,9 @@ describe("schedule dispatcher leader handover", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     ticker.stop();
 
-    // The 09:11:02 pass reaches back to 09:08:17, not to 09:00:02.
+    // The 09:11:02 pass reaches 165 s back from the 09:10:02 attempt, to 09:07:17.
     expect(sentTriggerTimes()).toEqual([
+      "2024-01-15T09:08:00.000Z",
       "2024-01-15T09:09:00.000Z",
       "2024-01-15T09:10:00.000Z",
       "2024-01-15T09:11:00.000Z",

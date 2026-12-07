@@ -2,8 +2,8 @@ import { dispatch } from "./dispatch.js";
 import {
   SCHEDULE_PROGRESS_ANNOTATION,
   TICK_INTERVAL_MS,
-  capCatchUp,
   parseScheduleProgress,
+  passWindowStart,
   takeoverWindowStart,
 } from "./schedule-progress.js";
 
@@ -35,9 +35,10 @@ function msUntilNextTick(): number {
  * `stop()` on losing it, so a standby holds an idle ticker and never dispatches.
  */
 export class ScheduleTicker {
-  // Each pass covers (windowStart, now]; it moves only when dispatch()
-  // returns, so a failed pass is retried. Set on every start.
+  // Start of the next window; moves to a pass's `now` only when it succeeds.
   private windowStart = new Date(0);
+  // `now` of this term's last pass, whether it succeeded or failed.
+  private attemptedThrough: Date | null = null;
   // Progress for the next leader: what was handed to us until one of our
   // passes finishes, then the end of that pass.
   private handedOn: Date | null = null;
@@ -60,6 +61,7 @@ export class ScheduleTicker {
       now,
     );
     this.windowStart = takeoverWindowStart(this.handedOn, now);
+    this.attemptedThrough = null;
     console.log("[Dispatcher] Became leader, running initial dispatch...");
     void this.tick();
   }
@@ -102,12 +104,13 @@ export class ScheduleTicker {
     }
     const term = this.term;
     const now = new Date();
-    const from = capCatchUp(this.windowStart, now);
+    const from = passWindowStart(this.windowStart, this.attemptedThrough);
     const finished = await this.runOnce(from, now);
     // Leadership flapped mid-pass: the new term owns progress and the timer.
     if (term !== this.term) {
       return;
     }
+    this.attemptedThrough = now;
     if (finished) {
       this.windowStart = now;
       this.handedOn = now;
