@@ -2007,6 +2007,29 @@ describe("writeContractCore broadcastAttempted evidence", () => {
     }
   });
 
+  it("keeps a wallet every endpoint refused for funds a user failure with nothing sent", async () => {
+    mockExecuteContractCall.mockRejectedValueOnce(
+      new PreBroadcastNetworkError(
+        "RPC failed on both endpoints. Primary: insufficient funds for intrinsic transaction cost (code=INSUFFICIENT_FUNDS). Fallback: insufficient funds for intrinsic transaction cost (code=INSUFFICIENT_FUNDS)",
+        new Error("insufficient funds")
+      )
+    );
+
+    const result = await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(result).toMatchObject({ success: false, broadcastAttempted: false });
+    if (!result.success) {
+      expect(result.errorClass).toBeUndefined();
+      expect(result.transactionHash).toBeUndefined();
+    }
+  });
+
   it("reports broadcastAttempted: true for a generic send failure", async () => {
     mockExecuteContractCall.mockRejectedValueOnce(new Error("boom"));
 
