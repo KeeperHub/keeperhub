@@ -14,7 +14,10 @@ vi.mock("@/lib/logging", () => ({
 
 import { type RpcOperationType, RpcProviderManager } from "@/lib/rpc/providers";
 import { isDuplicateMessage } from "@/lib/web3/json-rpc-answer";
-import { broadcastTransactionHash } from "@/lib/web3/onchain-revert";
+import {
+  broadcastTransactionHash,
+  isOnChainPendingError,
+} from "@/lib/web3/onchain-revert";
 import {
   isNonceConflictError,
   isPreBroadcastNetworkError,
@@ -613,7 +616,8 @@ describe("submitRawSignedWithFailover", () => {
     });
   });
 
-  it("keeps the hash as pending on a node's insufficient-funds answer (never tagged pre-broadcast)", async () => {
+  // No node answer under info.error: the attempt's delivery is unclear.
+  it("keeps the hash as pending on an insufficient-funds error that carries no node answer", async () => {
     const { rpcManager } = makeMockRpcManager({
       sendRawTransaction: vi
         .fn()
@@ -641,19 +645,9 @@ describe("submitRawSignedWithFailover", () => {
 
   it("flags a node's definite rejection on every attempt as not sent, keeping the node's answer", async () => {
     // As ethers throws it: the JSON-RPC error under info.error.
-    const rejection = makeError(
-      "insufficient funds for intrinsic transaction cost",
-      "INSUFFICIENT_FUNDS",
-      {
-        transaction: { from: "0x", to: "0x" },
-        info: {
-          error: {
-            code: -32_000,
-            message: "insufficient funds for gas * price + value",
-          },
-        },
-      }
-    );
+    const rejection = makeError("intrinsic gas too low", "UNKNOWN_ERROR", {
+      info: { error: { code: -32_000, message: "intrinsic gas too low" } },
+    });
     const { rpcManager } = makeMockRpcManager({
       sendRawTransaction: vi.fn().mockRejectedValue(rejection),
       getTransactionReceipt: vi.fn().mockResolvedValue(null),
@@ -756,6 +750,85 @@ describe("submitRawSignedWithFailover", () => {
       expectedHash: EXPECTED_HASH,
       nonce: TEST_TX_REQUEST.nonce,
     });
+  });
+});
+
+describe("submitRawSignedWithFailover with a wallet that cannot pay", () => {
+  // As ethers throws a node's refusal: the signed bytes quoted, the answer under info.error.
+  const fundingShortfall = (): Error =>
+    makeError(
+      "insufficient funds for intrinsic transaction cost",
+      "INSUFFICIENT_FUNDS",
+      {
+        transaction: { data: SIGNED_HEX },
+        info: {
+          error: {
+            code: -32_000,
+            message:
+              "insufficient funds for gas * price + value: balance 1000, tx cost 2000, overshot 1000",
+          },
+        },
+      }
+    );
+
+  // A real two-endpoint manager whose raw sends fail as given; every read finds nothing.
+  async function sendThroughFailover(
+    primary: () => Error,
+    fallback: () => Error
+  ): Promise<unknown> {
+    const manager = new RpcProviderManager({
+      config: {
+        primaryRpcUrl: "http://127.0.0.1:1",
+        fallbackRpcUrl: "http://127.0.0.1:2",
+        maxRetries: 2,
+        timeoutMs: 1000,
+        chainName: "funding-shortfall-test",
+        chainId: 1,
+      },
+    });
+    const send = vi
+      .spyOn(ethers.JsonRpcProvider.prototype, "send")
+      .mockImplementation(async function (
+        this: ethers.JsonRpcProvider,
+        method: string
+      ): Promise<unknown> {
+        if (method !== "eth_sendRawTransaction") {
+          return await Promise.resolve(null);
+        }
+        throw this === manager.getFallbackProvider() ? fallback() : primary();
+      });
+    try {
+      return await submitRawSignedWithFailover(SIGNED_HEX, manager).catch(
+        (caught: unknown) => caught
+      );
+    } finally {
+      send.mockRestore();
+    }
+  }
+
+  it("ends a shortfall every endpoint answered as not sent, with no hash to hold the run on", async () => {
+    const thrown = await sendThroughFailover(
+      fundingShortfall,
+      fundingShortfall
+    );
+
+    expect(isPreBroadcastNetworkError(thrown)).toBe(true);
+    expect(isOnChainPendingError(thrown)).toBe(false);
+    expect(broadcastTransactionHash(thrown)).toBeUndefined();
+    const { message } = thrown as Error;
+    expect(message).toContain("RPC failed on both endpoints");
+    expect(message).toContain("insufficient funds for gas * price + value");
+    expect(message).not.toContain(SIGNED_HEX.slice(2));
+  });
+
+  it("keeps the hash as pending when one endpoint could not charge the wallet and the other timed out", async () => {
+    const thrown = await sendThroughFailover(fundingShortfall, () =>
+      makeError("request timeout", "TIMEOUT")
+    );
+
+    expect(isPreBroadcastNetworkError(thrown)).toBe(false);
+    expect(isOnChainPendingError(thrown)).toBe(true);
+    expect(broadcastTransactionHash(thrown)).toBe(EXPECTED_HASH);
   });
 });
 
