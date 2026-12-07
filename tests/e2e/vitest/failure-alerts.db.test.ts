@@ -561,6 +561,46 @@ async function settingsError(run: () => Promise<unknown>): Promise<{
   return { message: "" };
 }
 
+const NO_RUN_ROW =
+  "[FailureAlerts] A missed scheduled run has no run row for its slot";
+const NO_RUN_ROW_MANY =
+  "[FailureAlerts] Many missed scheduled runs have no run row for their slot";
+const SCHEDULER_DOWN =
+  "[FailureAlerts] Many scheduled workflows have not run; the scheduler may be down";
+
+/** Per-slot no-run-row errors raised for this workflow so far. */
+const noRunRowErrors = (workflowId: string) =>
+  platformErrors.logged.filter(
+    (entry) =>
+      entry.message === NO_RUN_ROW && entry.labels?.workflow_id === workflowId
+  );
+
+/** A millisecond anchor, as a schedule saved mid-second has; its first slot after a 2-hour-old start is about 116 minutes old. */
+const slotAnchor = (): Date =>
+  new Date(Math.floor(Date.now() / 1000) * 1000 - 121 * MINUTE + 123);
+
+async function addIntervalSchedule(
+  workflowId: string,
+  anchorAt: Date,
+  intervalSeconds = 5 * 60
+): Promise<string> {
+  const [row] = await db
+    .insert(workflowSchedules)
+    .values({
+      workflowId,
+      cronExpression: "*/5 * * * *",
+      intervalSeconds,
+      anchorAt,
+      createdAt: at(-120),
+      updatedAt: at(-120),
+    })
+    .returning({ id: workflowSchedules.id });
+  if (!row) {
+    throw new Error("schedule insert returned nothing");
+  }
+  return row.id;
+}
+
 const DISABLED_WORDING = /turned off/i;
 const TEST_WORDING = /test/i;
 const PAGED_WORDING = /paged/i;
@@ -1459,12 +1499,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
   describe("missed runs with no run row for their slot", {
     timeout: SUITE_TIMEOUT,
   }, () => {
-    const NO_RUN_ROW =
-      "[FailureAlerts] A missed scheduled run has no run row for its slot";
-    // A millisecond anchor, as a schedule saved mid-second has; its first slot after the start is due.
-    const anchorAt = new Date(
-      Math.floor(Date.now() / 1000) * 1000 - 121 * MINUTE + 123
-    );
+    const anchorAt = slotAnchor();
     const dueAt = new Date(anchorAt.getTime() + 5 * MINUTE);
     let rowlessOrg: Org;
     let rowOrg: Org;
@@ -1476,31 +1511,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
     let pending: string;
     let outside: string;
     let paused: string;
-
-    const noRunRowErrors = (workflowId: string) =>
-      platformErrors.logged.filter(
-        (entry) =>
-          entry.message === NO_RUN_ROW &&
-          entry.labels?.workflow_id === workflowId
-      );
-
-    async function addIntervalSchedule(workflowId: string): Promise<string> {
-      const [row] = await db
-        .insert(workflowSchedules)
-        .values({
-          workflowId,
-          cronExpression: "*/5 * * * *",
-          intervalSeconds: 5 * 60,
-          anchorAt,
-          createdAt: at(-120),
-          updatedAt: at(-120),
-        })
-        .returning({ id: workflowSchedules.id });
-      if (!row) {
-        throw new Error("schedule insert returned nothing");
-      }
-      return row.id;
-    }
+    let refused: string;
 
     /** The row the dispatcher writes for the slot, left in this status. */
     async function addDispatched(
@@ -1539,30 +1550,57 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       });
       leaveRollout(outsideOrg);
       rowless = await makeWorkflow(rowlessOrg, "No Run Row");
-      rowlessSchedule = await addIntervalSchedule(rowless);
+      rowlessSchedule = await addIntervalSchedule(rowless, anchorAt);
       phantom = await makeWorkflow(rowOrg, "Sent Never Picked Up");
       await addDispatched(
         rowOrg,
         phantom,
-        await addIntervalSchedule(phantom),
+        await addIntervalSchedule(phantom, anchorAt),
         "phantom"
       );
       pending = await makeWorkflow(rowOrg, "Sent Still Queued");
       await addDispatched(
         rowOrg,
         pending,
-        await addIntervalSchedule(pending),
+        await addIntervalSchedule(pending, anchorAt),
         "pending"
       );
       outside = await makeWorkflow(outsideOrg, "Outside Rollout No Row");
-      await addIntervalSchedule(outside);
+      await addIntervalSchedule(outside, anchorAt);
       paused = await makeWorkflow(pausedOrg, "Paused Org No Row");
-      await addIntervalSchedule(paused);
+      await addIntervalSchedule(paused, anchorAt);
+      // Every 3 hours, last due 90 minutes ago and refused then: older than the hour refusalFor looks back.
+      refused = await makeWorkflow(outsideOrg, "Refused Long Interval");
+      const refusedDue = new Date(
+        Math.floor(Date.now() / 1000) * 1000 - 90 * MINUTE
+      );
+      await addIntervalSchedule(
+        refused,
+        new Date(refusedDue.getTime() - 180 * MINUTE),
+        180 * 60
+      );
+      const refusedAt = new Date(refusedDue.getTime() + 2000);
+      await db.insert(workflowExecutions).values({
+        id: nextId("run_"),
+        workflowId: refused,
+        userId: outsideOrg.userId,
+        organizationId: outsideOrg.orgId,
+        status: "skipped",
+        billable: false,
+        error: EXECUTION_LIMIT_REFUSAL,
+        errorCategory: "billing",
+        errorType: "user",
+        triggerSource: "schedule",
+        output: { refusals: 1 },
+        dispatchKey: `refused:${refused}:execution_limit:${refusedAt.toISOString().slice(0, 13)}`,
+        startedAt: refusedAt,
+        completedAt: refusedAt,
+      });
     });
 
     // They stay late until they run; later steps should not count them.
     afterAll(async () => {
-      for (const id of [outside, paused]) {
+      for (const id of [outside, paused, refused]) {
         await setEnabled(id, false);
       }
     });
@@ -1614,6 +1652,11 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(noRunRowErrors(paused)).toHaveLength(1);
     });
 
+    it("alerts nobody when a refusal over an hour old covers the slot", async () => {
+      expect(await openIncident(refused)).toBeUndefined();
+      expect(noRunRowErrors(refused)).toEqual([]);
+    });
+
     it("does not raise it again on the next cycle", async () => {
       const opened = (await openIncident(rowless))?.id;
       await runCycle();
@@ -1630,6 +1673,61 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
     });
   });
 
+  // Steps run in order: more slots with no run row than one cycle reports one by one.
+  describe("many missed runs with no run row", {
+    timeout: SUITE_TIMEOUT,
+  }, () => {
+    const workflowIds: string[] = [];
+    let loggedBefore = 0;
+
+    const many = () =>
+      platformErrors.logged
+        .slice(loggedBefore)
+        .filter((entry) => entry.message === NO_RUN_ROW_MANY);
+
+    beforeAll(async () => {
+      const org = await makeOrg("manyrowless");
+      leaveRollout(org);
+      const anchorAt = slotAnchor();
+      for (let i = 0; i < 21; i++) {
+        const id = await makeWorkflow(org, `Many No Row ${i}`);
+        await addIntervalSchedule(id, anchorAt);
+        workflowIds.push(id);
+      }
+    });
+
+    afterAll(async () => {
+      for (const id of workflowIds) {
+        await setEnabled(id, false);
+      }
+    });
+
+    it("raises one error with a count and samples instead of one per slot", async () => {
+      loggedBefore = platformErrors.logged.length;
+      await runCycle();
+      const [aggregate, ...rest] = many();
+      expect(rest).toEqual([]);
+      expect(Number(aggregate?.labels?.slots)).toBeGreaterThanOrEqual(21);
+      const sample = aggregate?.labels?.sample?.split(" ") ?? [];
+      expect(sample).toHaveLength(5);
+      for (const key of sample) {
+        expect(key.startsWith("schedule:")).toBe(true);
+      }
+      for (const id of workflowIds) {
+        expect(noRunRowErrors(id)).toEqual([]);
+      }
+    });
+
+    it("raises nothing for them on the next cycle", async () => {
+      loggedBefore = platformErrors.logged.length;
+      await runCycle();
+      expect(many()).toEqual([]);
+      for (const id of workflowIds) {
+        expect(noRunRowErrors(id)).toEqual([]);
+      }
+    });
+  });
+
   // Late schedules in orgs outside the rollout still point at a scheduler outage.
   describe("missed runs during a scheduler outage", {
     timeout: SUITE_TIMEOUT,
@@ -1638,6 +1736,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
     let longAgo: string;
     let recent: string;
     let lastRunAt: Date;
+    let loggedBefore = 0;
     const outageWorkflows: string[] = [];
 
     beforeAll(async () => {
@@ -1664,6 +1763,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       lastRunAt = at(-60);
       await addRun(mu, longAgo, "success", { at: lastRunAt });
       await addRun(mu, recent, "success", { at: at(-20) });
+      loggedBefore = platformErrors.logged.length;
     });
 
     afterAll(async () => {
@@ -1680,6 +1780,15 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       const first = incident?.firstFailedAt.getTime() ?? 0;
       expect(first).toBeGreaterThan(lastRunAt.getTime());
       expect(first).toBeLessThanOrEqual(lastRunAt.getTime() + 6 * MINUTE);
+    });
+
+    it("reports no single slot without a run row while the scheduler looks down", () => {
+      const messages = platformErrors.logged
+        .slice(loggedBefore)
+        .map((entry) => entry.message);
+      expect(messages).toContain(SCHEDULER_DOWN);
+      expect(messages).not.toContain(NO_RUN_ROW);
+      expect(messages).not.toContain(NO_RUN_ROW_MANY);
     });
   });
 
