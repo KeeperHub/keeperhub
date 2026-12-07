@@ -4,6 +4,7 @@ import {
   TICK_INTERVAL_MS,
   capCatchUp,
   parseScheduleProgress,
+  takeoverWindowStart,
 } from "./schedule-progress.js";
 
 // How far past the minute boundary (:00) each tick fires. 2 s ensures cron
@@ -34,11 +35,12 @@ function msUntilNextTick(): number {
  * `stop()` on losing it, so a standby holds an idle ticker and never dispatches.
  */
 export class ScheduleTicker {
-  // End of the last window whose dispatch() returned; each pass covers
-  // (dispatchedThrough, now]. On start it is the progress the previous leader
-  // handed off, so the first pass replays the handover gap. Null makes
-  // dispatch() fall back to its wider lookback.
-  private dispatchedThrough: Date | null = null;
+  // Each pass covers (windowStart, now]; it moves only when dispatch()
+  // returns, so a failed pass is retried. Set on every start.
+  private windowStart = new Date(0);
+  // Progress for the next leader: what was handed to us until one of our
+  // passes finishes, then the end of that pass.
+  private handedOn: Date | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = true;
   // Bumped on every start; a tick from an earlier term is stale.
@@ -52,10 +54,12 @@ export class ScheduleTicker {
     }
     this.stopped = false;
     this.term += 1;
-    this.dispatchedThrough = parseScheduleProgress(
+    const now = new Date();
+    this.handedOn = parseScheduleProgress(
       annotations[SCHEDULE_PROGRESS_ANNOTATION],
-      new Date(),
+      now,
     );
+    this.windowStart = takeoverWindowStart(this.handedOn, now);
     console.log("[Dispatcher] Became leader, running initial dispatch...");
     void this.tick();
   }
@@ -74,11 +78,11 @@ export class ScheduleTicker {
 
   /** Lease annotations handing the finished progress to the next leader. */
   progressAnnotations(): Record<string, string> {
-    if (!this.dispatchedThrough) {
+    if (!this.handedOn) {
       return {};
     }
     return {
-      [SCHEDULE_PROGRESS_ANNOTATION]: this.dispatchedThrough.toISOString(),
+      [SCHEDULE_PROGRESS_ANNOTATION]: this.handedOn.toISOString(),
     };
   }
 
@@ -98,22 +102,21 @@ export class ScheduleTicker {
     }
     const term = this.term;
     const now = new Date();
-    const from = this.dispatchedThrough
-      ? capCatchUp(this.dispatchedThrough, now)
-      : null;
+    const from = capCatchUp(this.windowStart, now);
     const finished = await this.runOnce(from, now);
     // Leadership flapped mid-pass: the new term owns progress and the timer.
     if (term !== this.term) {
       return;
     }
     if (finished) {
-      this.dispatchedThrough = now;
+      this.windowStart = now;
+      this.handedOn = now;
     }
     this.scheduleNext();
   }
 
   /** Runs one pass; true only when dispatch() covered the whole window. */
-  private async runOnce(from: Date | null, now: Date): Promise<boolean> {
+  private async runOnce(from: Date, now: Date): Promise<boolean> {
     // Defense in depth: a timer may fire in the narrow window between losing
     // leadership and stop() landing. Never dispatch unless we still hold it.
     if (!this.isLeader()) {

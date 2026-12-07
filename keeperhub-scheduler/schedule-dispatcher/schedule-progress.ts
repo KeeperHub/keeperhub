@@ -15,17 +15,19 @@ export const SCHEDULE_PROGRESS_ANNOTATION = "keeperhub.io/schedule-progress";
 /** Dispatch passes run once per wall-clock minute. */
 export const TICK_INTERVAL_MS = 60_000;
 
-/** Furthest back a pass reaches; older occurrences are skipped, not replayed. */
-export const MAX_CATCH_UP_MS = 15 * 60_000;
-
 const FALLBACK_MARGIN_MS = 30_000;
 
 /**
- * Lookback when no finished window is known: a lapsed lease plus one missed
- * tick plus margin. Re-dispatching a slot is a no-op thanks to its dispatch key.
+ * Furthest back a new leader's first pass reaches, and its lookback when no
+ * finished window was handed off: a lapsed lease plus one missed tick plus
+ * margin. Re-dispatching a slot is a no-op thanks to its dispatch key.
  */
 export const FALLBACK_LOOKBACK_MS =
   DEFAULT_LEASE_DURATION_SECONDS * 1000 + TICK_INTERVAL_MS + FALLBACK_MARGIN_MS;
+
+// A later pass reaches one tick further, so a single failed pass is retried
+// in full while a longer outage is skipped rather than replayed.
+const MAX_CATCH_UP_MS = FALLBACK_LOOKBACK_MS + TICK_INTERVAL_MS;
 
 /**
  * Parse the handed-off progress. Returns null, so the pass uses the fallback
@@ -67,14 +69,28 @@ export function parseScheduleProgress(
   return handedOff;
 }
 
-/** Clamp a window start to the catch-up cap, logging the occurrences skipped. */
-export function capCatchUp(from: Date, now: Date): Date {
-  const earliest = new Date(now.getTime() - MAX_CATCH_UP_MS);
+function clampWindowStart(from: Date, now: Date, limitMs: number): Date {
+  const earliest = new Date(now.getTime() - limitMs);
   if (from >= earliest) {
     return from;
   }
   console.warn(
-    `[Dispatcher] Catch-up capped at ${MAX_CATCH_UP_MS / 1000}s; skipping occurrences in (${from.toISOString()}, ${earliest.toISOString()}]`,
+    `[Dispatcher] Catch-up capped at ${limitMs / 1000}s; skipping occurrences in (${from.toISOString()}, ${earliest.toISOString()}]`,
   );
   return earliest;
+}
+
+/** First window start for a new leader: the handed-off progress, clamped to the lookback. */
+export function takeoverWindowStart(handedOff: Date | null, now: Date): Date {
+  const lookbackStart = new Date(now.getTime() - FALLBACK_LOOKBACK_MS);
+  return clampWindowStart(
+    handedOff ?? lookbackStart,
+    now,
+    FALLBACK_LOOKBACK_MS,
+  );
+}
+
+/** Clamp a later pass's window start, logging the occurrences skipped. */
+export function capCatchUp(from: Date, now: Date): Date {
+  return clampWindowStart(from, now, MAX_CATCH_UP_MS);
 }

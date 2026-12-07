@@ -22,7 +22,6 @@ vi.mock("../../lib/phantom.js", () => ({
 import { sqs } from "../../lib/sqs-client.js";
 import {
   FALLBACK_LOOKBACK_MS,
-  MAX_CATCH_UP_MS,
   SCHEDULE_PROGRESS_ANNOTATION,
 } from "../../schedule-dispatcher/schedule-progress.js";
 import { ScheduleTicker } from "../../schedule-dispatcher/ticker.js";
@@ -46,6 +45,13 @@ const hourlySchedule = {
   createdAt: "2024-01-14T00:00:00.000Z",
 };
 
+// Fires every minute at :10.
+const everyMinuteAt10s = {
+  ...hourlySchedule,
+  intervalSeconds: 60,
+  anchorAt: "2024-01-15T08:00:10.000Z",
+};
+
 let warnSpy: ReturnType<typeof vi.spyOn>;
 
 function stubSchedules(schedules: unknown[]): void {
@@ -55,6 +61,27 @@ function stubSchedules(schedules: unknown[]): void {
       ok: true,
       json: async () => ({ schedules }),
     }),
+  );
+}
+
+// Schedules fetch that fails every attempt while `down` is set.
+function stubFlakySchedules(schedules: unknown[]): { down: boolean } {
+  const api = { down: false };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      if (api.down) {
+        throw new Error("connection refused");
+      }
+      return { ok: true, json: async () => ({ schedules }) };
+    }),
+  );
+  return api;
+}
+
+function capWarned(): boolean {
+  return warnSpy.mock.calls.some((call) =>
+    String(call[0]).includes("Catch-up capped"),
   );
 }
 
@@ -169,33 +196,22 @@ describe("schedule dispatcher leader handover", () => {
     expect(sentTriggerTimes()).toEqual([GAP_SLOT]);
   });
 
-  it("caps the catch-up when the handed-off progress is older than the cap", async () => {
+  it("clamps handed-off progress older than the lookback", async () => {
     stubSchedules([
-      {
-        ...hourlySchedule,
-        intervalSeconds: 300,
-        anchorAt: "2024-01-15T08:00:30.000Z",
-      },
+      { ...everyMinuteAt10s, anchorAt: "2024-01-15T08:00:30.000Z" },
     ]);
-    const stale = new Date(LAST_PASS.getTime() - 20 * 60_000);
 
     vi.setSystemTime(LAST_PASS);
     await leadOnePass({
-      [SCHEDULE_PROGRESS_ANNOTATION]: stale.toISOString(),
+      [SCHEDULE_PROGRESS_ANNOTATION]: "2024-01-15T08:57:02.000Z",
     });
 
-    // Uncapped, 08:40:30 would fire too; the cap starts the window at 08:45:02.
-    expect(MAX_CATCH_UP_MS).toBe(15 * 60_000);
+    // Unclamped, 08:57:30 would fire too; the lookback starts the window at 08:58:17.
     expect(sentTriggerTimes()).toEqual([
-      "2024-01-15T08:45:30.000Z",
-      "2024-01-15T08:50:30.000Z",
-      "2024-01-15T08:55:30.000Z",
+      "2024-01-15T08:58:30.000Z",
+      "2024-01-15T08:59:30.000Z",
     ]);
-    expect(
-      warnSpy.mock.calls.some((call) =>
-        String(call[0]).includes("Catch-up capped"),
-      ),
-    ).toBe(true);
+    expect(capWarned()).toBe(true);
   });
 
   it.each([
@@ -287,52 +303,86 @@ describe("schedule dispatcher leader handover", () => {
     });
   });
 
-  it("caps the retried window of a failed pass at the catch-up limit", async () => {
-    // 14.5 min before the first pass, 15.5 min before the retry at 09:01:02.
-    const handoff = {
-      [SCHEDULE_PROGRESS_ANNOTATION]: "2024-01-15T08:45:32.000Z",
-    };
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockRejectedValueOnce(new Error("connection refused"))
-        .mockRejectedValueOnce(new Error("connection refused"))
-        .mockRejectedValueOnce(new Error("connection refused"))
-        .mockResolvedValue({
-          ok: true,
-          json: async () => ({
-            schedules: [
-              {
-                ...hourlySchedule,
-                intervalSeconds: 300,
-                anchorAt: "2024-01-15T08:00:45.000Z",
-              },
-            ],
-          }),
-        }),
-    );
+  it("caps a window retried after repeated failed passes", async () => {
+    const api = stubFlakySchedules([everyMinuteAt10s]);
+    api.down = true;
 
+    // 62 s old at the first pass, so the takeover keeps it.
     vi.setSystemTime(LAST_PASS);
     const ticker = new ScheduleTicker(() => true);
-    ticker.start(handoff);
-    await vi.advanceTimersByTimeAsync(1_500);
-    expect(ticker.progressAnnotations()).toEqual(handoff);
-
+    ticker.start({
+      [SCHEDULE_PROGRESS_ANNOTATION]: "2024-01-15T08:59:00.000Z",
+    });
+    // Passes at 09:00:02 and 09:01:02 fail; 09:02:02 succeeds.
+    await vi.advanceTimersByTimeAsync(61_500);
+    api.down = false;
     await vi.advanceTimersByTimeAsync(60_000);
     ticker.stop();
 
-    // 08:45:45 is inside the handed-off window but before the cap at 08:46:02.
+    // 08:59:10 is inside the handed-off window but before the cap at 08:59:17.
     expect(sentTriggerTimes()).toEqual([
-      "2024-01-15T08:50:45.000Z",
-      "2024-01-15T08:55:45.000Z",
-      "2024-01-15T09:00:45.000Z",
+      "2024-01-15T09:00:10.000Z",
+      "2024-01-15T09:01:10.000Z",
     ]);
-    expect(
-      warnSpy.mock.calls.some((call) =>
-        String(call[0]).includes("Catch-up capped"),
-      ),
-    ).toBe(true);
+    expect(capWarned()).toBe(true);
+  });
+
+  it("retries the lookback window of a failed first pass when no annotation was handed off", async () => {
+    const api = stubFlakySchedules([hourlySchedule]);
+    api.down = true;
+
+    // The previous leader finished at 09:00:02 without handing off progress.
+    vi.setSystemTime(new Date("2024-01-15T09:01:17.000Z"));
+    const ticker = new ScheduleTicker(() => true);
+    ticker.start({});
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(sentTriggerTimes()).toEqual([]);
+    expect(ticker.progressAnnotations()).toEqual({});
+
+    // The 09:02:02 tick still starts at 08:59:32, the first pass's lookback.
+    api.down = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    ticker.stop();
+
+    expect(sentTriggerTimes()).toEqual([GAP_SLOT]);
+    expect(ticker.progressAnnotations()).toEqual({
+      [SCHEDULE_PROGRESS_ANNOTATION]: "2024-01-15T09:02:02.000Z",
+    });
+  });
+
+  it("does not replay every missed minute after a long fetch outage", async () => {
+    const api = stubFlakySchedules([
+      {
+        id: "sched-minute",
+        workflowId: "wf-minute",
+        cronExpression: "* * * * *",
+        timezone: "UTC",
+        createdAt: "2024-01-14T00:00:00.000Z",
+      },
+    ]);
+
+    vi.setSystemTime(LAST_PASS);
+    const ticker = new ScheduleTicker(() => true);
+    ticker.start({ [SCHEDULE_PROGRESS_ANNOTATION]: LAST_PASS.toISOString() });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sentTriggerTimes()).toEqual([]);
+
+    // Ten passes, 09:01:02 through 09:10:02, fail every attempt.
+    api.down = true;
+    await vi.advanceTimersByTimeAsync(10 * 60_000 + 2_000);
+    expect(sentTriggerTimes()).toEqual([]);
+
+    api.down = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    ticker.stop();
+
+    // The 09:11:02 pass reaches back to 09:08:17, not to 09:00:02.
+    expect(sentTriggerTimes()).toEqual([
+      "2024-01-15T09:09:00.000Z",
+      "2024-01-15T09:10:00.000Z",
+      "2024-01-15T09:11:00.000Z",
+    ]);
+    expect(capWarned()).toBe(true);
   });
 
   it("ignores a pass from an earlier leadership term that finishes after a restart", async () => {

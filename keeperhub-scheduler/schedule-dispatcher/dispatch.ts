@@ -29,7 +29,6 @@ import {
   runsTotal,
   triggeredTotal,
 } from "./metrics.js";
-import { FALLBACK_LOOKBACK_MS } from "./schedule-progress.js";
 
 export type DispatchResult = {
   evaluated: number;
@@ -275,24 +274,16 @@ export async function sendToQueue(message: ScheduleMessage): Promise<void> {
  * occurrence. Per-schedule failures are logged and counted but do not abort
  * the pass.
  *
- * `lastTickAt` is the end of the last finished window, from this leader's
- * previous pass or handed off by the previous leader. When provided, the
- * window covers every occurrence since then (catch-up). When null/undefined
- * the window falls back to (now - FALLBACK_LOOKBACK_MS, now], wide enough to
- * cover a leader handover; occurrences already sent are skipped by their
- * dispatch key.
+ * `from` is the end of the last finished window, from this leader's previous
+ * pass or handed off by the previous leader, so the window covers every
+ * occurrence since then (catch-up). Occurrences already sent are skipped by
+ * their dispatch key.
  *
- * `now` is stamped by the caller (or at the very top of this function),
- * before the DB fetch, so DB latency cannot shrink the window and cause a
- * missed trigger.
+ * `now` is stamped by the caller before the DB fetch, so DB latency cannot
+ * shrink the window and cause a missed trigger.
  */
-export async function dispatch(
-  lastTickAt?: Date | null,
-  now: Date = new Date(),
-): Promise<DispatchResult> {
+export async function dispatch(from: Date, now: Date): Promise<DispatchResult> {
   const runId = crypto.randomUUID().slice(0, 8);
-
-  const from = lastTickAt ?? new Date(now.getTime() - FALLBACK_LOOKBACK_MS);
 
   console.log(
     `[${runId}] Starting dispatch run at ${now.toISOString()}, window: (${from.toISOString()}, ${now.toISOString()}]`,
