@@ -85,14 +85,16 @@ export function takeoverWindowStart(handedOff: Date | null, now: Date): Date {
 }
 
 /**
- * Window start for a pass. Bounded relative to the term's last attempted pass,
- * not the wall clock, so a slow pass that succeeded never loses slots.
+ * Window start for a pass. Only a run of two or more failed passes is
+ * bounded, relative to the last attempt rather than the wall clock, so a
+ * single failure is retried in full however slow the pass before it was.
  */
 export function passWindowStart(
   windowStart: Date,
   attemptedThrough: Date | null,
+  consecutiveFailures: number,
 ): Date {
-  if (!attemptedThrough) {
+  if (consecutiveFailures < 2 || !attemptedThrough) {
     return windowStart;
   }
   return clampWindowStart(

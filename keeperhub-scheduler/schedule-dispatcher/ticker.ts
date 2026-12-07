@@ -39,6 +39,8 @@ export class ScheduleTicker {
   private windowStart = new Date(0);
   // `now` of this term's last pass, whether it succeeded or failed.
   private attemptedThrough: Date | null = null;
+  // Failed passes in a row this term; only a run of them is clamped.
+  private consecutiveFailures = 0;
   // Progress for the next leader: what was handed to us until one of our
   // passes finishes, then the end of that pass.
   private handedOn: Date | null = null;
@@ -62,6 +64,7 @@ export class ScheduleTicker {
     );
     this.windowStart = takeoverWindowStart(this.handedOn, now);
     this.attemptedThrough = null;
+    this.consecutiveFailures = 0;
     console.log("[Dispatcher] Became leader, running initial dispatch...");
     void this.tick();
   }
@@ -104,7 +107,11 @@ export class ScheduleTicker {
     }
     const term = this.term;
     const now = new Date();
-    const from = passWindowStart(this.windowStart, this.attemptedThrough);
+    const from = passWindowStart(
+      this.windowStart,
+      this.attemptedThrough,
+      this.consecutiveFailures,
+    );
     const finished = await this.runOnce(from, now);
     // Leadership flapped mid-pass: the new term owns progress and the timer.
     if (term !== this.term) {
@@ -114,6 +121,9 @@ export class ScheduleTicker {
     if (finished) {
       this.windowStart = now;
       this.handedOn = now;
+      this.consecutiveFailures = 0;
+    } else {
+      this.consecutiveFailures += 1;
     }
     this.scheduleNext();
   }

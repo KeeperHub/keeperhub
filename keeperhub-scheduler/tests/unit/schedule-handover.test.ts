@@ -76,6 +76,27 @@ function stubFlakySchedules(schedules: unknown[]): { down: boolean } {
   return api;
 }
 
+// Schedules fetch scripted by call number: `fail` calls reject, `slow` calls answer after 125 s.
+function stubScriptedSchedules(
+  schedules: unknown[],
+  script: { fail: number[]; slow: number[] },
+): void {
+  let calls = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      calls += 1;
+      if (script.fail.includes(calls)) {
+        throw new Error("connection refused");
+      }
+      if (script.slow.includes(calls)) {
+        await new Promise((resolve) => setTimeout(resolve, 125_000));
+      }
+      return { ok: true, json: async () => ({ schedules }) };
+    }),
+  );
+}
+
 function capWarned(): boolean {
   return warnSpy.mock.calls.some((call) =>
     String(call[0]).includes("Catch-up capped"),
@@ -296,20 +317,7 @@ describe("schedule dispatcher leader handover", () => {
   });
 
   it("keeps the full window after a slow pass that succeeded", async () => {
-    let calls = 0;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        calls += 1;
-        if (calls === 2) {
-          await new Promise((resolve) => setTimeout(resolve, 125_000));
-        }
-        return {
-          ok: true,
-          json: async () => ({ schedules: [everyMinuteAt10s] }),
-        };
-      }),
-    );
+    stubScriptedSchedules([everyMinuteAt10s], { slow: [2], fail: [] });
 
     vi.setSystemTime(LAST_PASS);
     const ticker = new ScheduleTicker(() => true);
@@ -325,6 +333,50 @@ describe("schedule dispatcher leader handover", () => {
       "2024-01-15T09:03:10.000Z",
     ]);
     expect(capWarned()).toBe(false);
+  });
+
+  it("retries one failed pass in full after a slow pass that succeeded", async () => {
+    // The 09:04:02 pass fails all three attempts.
+    stubScriptedSchedules([everyMinuteAt10s], { slow: [2], fail: [3, 4, 5] });
+
+    vi.setSystemTime(LAST_PASS);
+    const ticker = new ScheduleTicker(() => true);
+    ticker.start({ [SCHEDULE_PROGRESS_ANNOTATION]: LAST_PASS.toISOString() });
+    // Passes at 09:00:02, 09:01:02 (done at 09:03:07), 09:04:02 and 09:05:02.
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    ticker.stop();
+
+    expect(sentTriggerTimes()).toEqual([
+      "2024-01-15T09:00:10.000Z",
+      "2024-01-15T09:01:10.000Z",
+      "2024-01-15T09:02:10.000Z",
+      "2024-01-15T09:03:10.000Z",
+      "2024-01-15T09:04:10.000Z",
+    ]);
+    expect(capWarned()).toBe(false);
+  });
+
+  it("clamps after two failed passes in a row following a slow pass that succeeded", async () => {
+    // The 09:04:02 and 09:05:02 passes fail all three attempts each.
+    stubScriptedSchedules([everyMinuteAt10s], {
+      slow: [2],
+      fail: [3, 4, 5, 6, 7, 8],
+    });
+
+    vi.setSystemTime(LAST_PASS);
+    const ticker = new ScheduleTicker(() => true);
+    ticker.start({ [SCHEDULE_PROGRESS_ANNOTATION]: LAST_PASS.toISOString() });
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    ticker.stop();
+
+    // The 09:06:02 pass reaches 165 s back from the 09:05:02 attempt, to 09:02:17.
+    expect(sentTriggerTimes()).toEqual([
+      "2024-01-15T09:00:10.000Z",
+      "2024-01-15T09:03:10.000Z",
+      "2024-01-15T09:04:10.000Z",
+      "2024-01-15T09:05:10.000Z",
+    ]);
+    expect(capWarned()).toBe(true);
   });
 
   it("retries the lookback window of a failed first pass when no annotation was handed off", async () => {
