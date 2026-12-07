@@ -1456,27 +1456,31 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
   });
 
   // Steps run in order: missed runs with and without a run row for their dispatch key.
-  describe("missed runs the scheduler never sent", {
+  describe("missed runs with no run row for their slot", {
     timeout: SUITE_TIMEOUT,
   }, () => {
-    const NEVER_SENT =
+    const NO_RUN_ROW =
       "[FailureAlerts] A missed scheduled run has no run row for its slot";
     // A millisecond anchor, as a schedule saved mid-second has; its first slot after the start is due.
     const anchorAt = new Date(
       Math.floor(Date.now() / 1000) * 1000 - 121 * MINUTE + 123
     );
     const dueAt = new Date(anchorAt.getTime() + 5 * MINUTE);
-    let unsentOrg: Org;
-    let sentOrg: Org;
-    let unsent: string;
-    let unsentSchedule: string;
+    let rowlessOrg: Org;
+    let rowOrg: Org;
+    let outsideOrg: Org;
+    let pausedOrg: Org;
+    let rowless: string;
+    let rowlessSchedule: string;
     let phantom: string;
     let pending: string;
+    let outside: string;
+    let paused: string;
 
-    const neverSent = (workflowId: string) =>
+    const noRunRowErrors = (workflowId: string) =>
       platformErrors.logged.filter(
         (entry) =>
-          entry.message === NEVER_SENT &&
+          entry.message === NO_RUN_ROW &&
           entry.labels?.workflow_id === workflowId
       );
 
@@ -1518,70 +1522,111 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
     }
 
     beforeAll(async () => {
-      unsentOrg = await makeOrg("neversent");
-      sentOrg = await makeOrg("sentrow");
-      for (const org of [unsentOrg, sentOrg]) {
+      rowlessOrg = await makeOrg("rowless");
+      rowOrg = await makeOrg("keyedrow");
+      outsideOrg = await makeOrg("rowlessout");
+      pausedOrg = await makeOrg("rowlesspaused");
+      for (const org of [rowlessOrg, rowOrg, outsideOrg]) {
         await db.insert(orgFailureAlertSettings).values({
           organizationId: org.orgId,
           countingSince: at(-120),
         });
       }
-      unsent = await makeWorkflow(unsentOrg, "Never Sent");
-      unsentSchedule = await addIntervalSchedule(unsent);
-      phantom = await makeWorkflow(sentOrg, "Sent Never Picked Up");
+      await db.insert(orgFailureAlertSettings).values({
+        organizationId: pausedOrg.orgId,
+        countingSince: at(-120),
+        pausedUntil: at(60),
+      });
+      leaveRollout(outsideOrg);
+      rowless = await makeWorkflow(rowlessOrg, "No Run Row");
+      rowlessSchedule = await addIntervalSchedule(rowless);
+      phantom = await makeWorkflow(rowOrg, "Sent Never Picked Up");
       await addDispatched(
-        sentOrg,
+        rowOrg,
         phantom,
         await addIntervalSchedule(phantom),
         "phantom"
       );
-      pending = await makeWorkflow(sentOrg, "Sent Still Queued");
+      pending = await makeWorkflow(rowOrg, "Sent Still Queued");
       await addDispatched(
-        sentOrg,
+        rowOrg,
         pending,
         await addIntervalSchedule(pending),
         "pending"
       );
+      outside = await makeWorkflow(outsideOrg, "Outside Rollout No Row");
+      await addIntervalSchedule(outside);
+      paused = await makeWorkflow(pausedOrg, "Paused Org No Row");
+      await addIntervalSchedule(paused);
     });
 
-    it("alerts the customer as before and our team once when no run row was written", async () => {
+    // They stay late until they run; later steps should not count them.
+    afterAll(async () => {
+      for (const id of [outside, paused]) {
+        await setEnabled(id, false);
+      }
+    });
+
+    it("alerts the customer as before and our team once when no run row carries the slot's key", async () => {
       await runCycle();
-      const incident = await openIncident(unsent);
+      const incident = await openIncident(rowless);
       expect(incident?.openedBy).toBe("missed");
       expect(incident?.firstFailedAt.toISOString()).toBe(dueAt.toISOString());
-      expect(await sentEmails(unsentOrg, "alert")).toHaveLength(1);
-      const [mail] = mailsAbout(unsentOrg, "Never Sent");
-      expect(mail?.subject).toContain(`Missed run: ${wfName("Never Sent")}`);
-      expect(neverSent(unsent)).toEqual([
+      expect(await sentEmails(rowlessOrg, "alert")).toHaveLength(1);
+      const [mail] = mailsAbout(rowlessOrg, "No Run Row");
+      expect(mail?.subject).toContain(`Missed run: ${wfName("No Run Row")}`);
+      expect(noRunRowErrors(rowless)).toEqual([
         {
-          message: NEVER_SENT,
+          message: NO_RUN_ROW,
           labels: {
-            workflow_id: unsent,
-            schedule_id: unsentSchedule,
+            workflow_id: rowless,
+            schedule_id: rowlessSchedule,
             due_at: dueAt.toISOString(),
           },
         },
       ]);
     });
 
-    it("alerts only the customer when the run was sent but never started", async () => {
+    it("alerts only the customer when a run row carries the slot's key", async () => {
       for (const id of [phantom, pending]) {
         const incident = await openIncident(id);
         expect(incident?.openedBy).toBe("missed");
         expect(incident?.firstFailedAt.toISOString()).toBe(dueAt.toISOString());
-        expect(neverSent(id)).toEqual([]);
+        expect(noRunRowErrors(id)).toEqual([]);
       }
-      expect(await sentEmails(sentOrg, "alert")).toHaveLength(2);
-      expect(mailsAbout(sentOrg, "Sent Never Picked Up")).toHaveLength(1);
-      expect(mailsAbout(sentOrg, "Sent Still Queued")).toHaveLength(1);
+      expect(await sentEmails(rowOrg, "alert")).toHaveLength(2);
+      expect(mailsAbout(rowOrg, "Sent Never Picked Up")).toHaveLength(1);
+      expect(mailsAbout(rowOrg, "Sent Still Queued")).toHaveLength(1);
+    });
+
+    it("alerts our team, and not the customer, for an org outside the rollout", async () => {
+      expect(await openIncident(outside)).toBeUndefined();
+      expect(mailsTo(outsideOrg)).toEqual([]);
+      expect(noRunRowErrors(outside)).toHaveLength(1);
+      expect(noRunRowErrors(outside)[0]?.labels?.due_at).toBe(
+        dueAt.toISOString()
+      );
+    });
+
+    it("alerts our team, and not the customer, for an org with alerts paused", async () => {
+      expect(await openIncident(paused)).toBeUndefined();
+      expect(mailsTo(pausedOrg)).toEqual([]);
+      expect(noRunRowErrors(paused)).toHaveLength(1);
     });
 
     it("does not raise it again on the next cycle", async () => {
-      const opened = (await openIncident(unsent))?.id;
+      const opened = (await openIncident(rowless))?.id;
       await runCycle();
-      expect((await openIncident(unsent))?.id).toBe(opened);
-      expect(neverSent(unsent)).toHaveLength(1);
-      expect(await sentEmails(unsentOrg, "alert")).toHaveLength(1);
+      expect((await openIncident(rowless))?.id).toBe(opened);
+      for (const id of [rowless, outside, paused]) {
+        expect(noRunRowErrors(id)).toHaveLength(1);
+      }
+      for (const id of [phantom, pending]) {
+        expect(noRunRowErrors(id)).toEqual([]);
+      }
+      expect(await sentEmails(rowlessOrg, "alert")).toHaveLength(1);
+      expect(await openIncident(outside)).toBeUndefined();
+      expect(await openIncident(paused)).toBeUndefined();
     });
   });
 

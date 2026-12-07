@@ -2226,26 +2226,69 @@ async function refreshMissedRefusals(now: Date): Promise<void> {
   }
 }
 
-/** The dispatch keys among these with no run row at all: the scheduler never sent those runs. */
-async function unsentDispatchKeys(keys: string[]): Promise<Set<string>> {
-  if (keys.length === 0) {
-    return new Set();
+/** Missed slots older than this are not reported; also how long a reported key is remembered. */
+const NO_RUN_ROW_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+const NO_RUN_ROW_REPORTED_MAX = 10_000;
+/** Dispatch keys already reported, with their due time; per pod, so each pod reports a key at most once. */
+const reportedNoRunRow = new Map<string, number>();
+
+/** Tells our team, once per pod, of each missed slot in any org whose dispatch key no run row carries. */
+async function reportSlotsWithoutRunRow(
+  rows: { scheduleId: string; workflowId: string; dueAt: Date }[],
+  now: Date
+): Promise<void> {
+  const since = now.getTime() - NO_RUN_ROW_LOOKBACK_MS;
+  for (const [key, dueAt] of reportedNoRunRow) {
+    if (dueAt < since) {
+      reportedNoRunRow.delete(key);
+    }
   }
+  const byKey = new Map<string, (typeof rows)[number]>();
+  for (const row of rows) {
+    const key = scheduleDispatchKey(row.scheduleId, row.dueAt);
+    if (row.dueAt.getTime() >= since && !reportedNoRunRow.has(key)) {
+      byKey.set(key, row);
+    }
+  }
+  if (byKey.size === 0) {
+    return;
+  }
+  let keyed: Set<string | null>;
   try {
-    const rows = await db
+    const found = await db
       .select({ key: workflowExecutions.dispatchKey })
       .from(workflowExecutions)
-      .where(inArray(workflowExecutions.dispatchKey, keys));
-    const sent = new Set(rows.map((row) => row.key));
-    return new Set(keys.filter((key) => !sent.has(key)));
+      .where(inArray(workflowExecutions.dispatchKey, [...byKey.keys()]));
+    keyed = new Set(found.map((row) => row.key));
   } catch (error) {
-    // Only our own alert depends on it; the customer's goes out regardless.
     logSystemError(
       ErrorCategory.DATABASE,
-      "[FailureAlerts] Could not look up the dispatch of missed runs",
+      "[FailureAlerts] Could not look up run rows for missed slots",
       error
     );
-    return new Set();
+    return;
+  }
+  for (const [key, row] of byKey) {
+    if (keyed.has(key)) {
+      continue;
+    }
+    if (reportedNoRunRow.size >= NO_RUN_ROW_REPORTED_MAX) {
+      const [oldest] = reportedNoRunRow.keys();
+      if (oldest !== undefined) {
+        reportedNoRunRow.delete(oldest);
+      }
+    }
+    reportedNoRunRow.set(key, row.dueAt.getTime());
+    logSystemError(
+      ErrorCategory.WORKFLOW_ENGINE,
+      "[FailureAlerts] A missed scheduled run has no run row for its slot",
+      new Error(`no run row for ${key}`),
+      {
+        workflow_id: row.workflowId,
+        schedule_id: row.scheduleId,
+        due_at: row.dueAt.toISOString(),
+      }
+    );
   }
 }
 
@@ -2376,19 +2419,13 @@ export async function checkMissedSchedules(
     }
   }
 
-  const held = (row: (typeof late)[number]): boolean =>
-    platformWide &&
-    !row.refusal &&
-    now.getTime() - row.dueAt.getTime() < PLATFORM_HOLD_MS;
-  const keyOf = (row: (typeof late)[number]): string =>
-    scheduleDispatchKey(row.scheduleId, row.dueAt);
-  const unsent = await unsentDispatchKeys(
-    late.filter((row) => !(row.refusal || held(row))).map(keyOf)
-  );
-
   const opened: OpenedIncident[] = [];
   for (const row of late) {
-    if (held(row)) {
+    if (
+      platformWide &&
+      !row.refusal &&
+      now.getTime() - row.dueAt.getTime() < PLATFORM_HOLD_MS
+    ) {
       continue;
     }
     try {
@@ -2438,18 +2475,6 @@ export async function checkMissedSchedules(
           new Error(`due at ${row.dueAt.toISOString()}`),
           { workflow_id: row.workflowId, organization_id: row.organizationId }
         );
-        if (unsent.has(keyOf(row))) {
-          logSystemError(
-            ErrorCategory.WORKFLOW_ENGINE,
-            "[FailureAlerts] A missed scheduled run has no run row for its slot",
-            new Error(`no run for ${keyOf(row)}`),
-            {
-              workflow_id: row.workflowId,
-              schedule_id: row.scheduleId,
-              due_at: row.dueAt.toISOString(),
-            }
-          );
-        }
       }
     } catch (error) {
       logSystemError(
@@ -2462,6 +2487,16 @@ export async function checkMissedSchedules(
   }
   await queueAlerts(opened, now, stats);
   await refreshMissedRefusals(now);
+  // Every org, whatever its rollout or pause; refused runs are already out of lateAnywhere.
+  await reportSlotsWithoutRunRow(
+    lateAnywhere.filter(
+      (row) =>
+        !(
+          platformWide && now.getTime() - row.dueAt.getTime() < PLATFORM_HOLD_MS
+        )
+    ),
+    now
+  );
 }
 
 /** Records the newest trigger-fed row taken, for the watchdog; never holds up the cycle. */
