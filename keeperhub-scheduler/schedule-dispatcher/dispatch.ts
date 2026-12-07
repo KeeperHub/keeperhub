@@ -29,6 +29,7 @@ import {
   runsTotal,
   triggeredTotal,
 } from "./metrics.js";
+import { FALLBACK_LOOKBACK_MS } from "./schedule-progress.js";
 
 export type DispatchResult = {
   evaluated: number;
@@ -220,18 +221,22 @@ function scheduleOccurrencesBetween(
   from: Date,
   to: Date,
 ): Date[] {
+  // A catch-up window can reach back past the schedule's creation; never fire
+  // a slot from before it existed.
+  const createdMs = Date.parse(schedule.createdAt ?? "");
+  const since = createdMs > from.getTime() ? new Date(createdMs) : from;
   if (isIntervalMode(schedule)) {
     return intervalOccurrencesBetween(
       schedule.intervalSeconds,
       new Date(schedule.anchorAt),
-      from,
+      since,
       to,
     );
   }
   return cronOccurrencesBetween(
     schedule.cronExpression,
     schedule.timezone,
-    from,
+    since,
     to,
   );
 }
@@ -270,23 +275,24 @@ export async function sendToQueue(message: ScheduleMessage): Promise<void> {
  * occurrence. Per-schedule failures are logged and counted but do not abort
  * the pass.
  *
- * `lastTickAt` is the `now` value from the previous pass. When provided,
- * the window covers every cron occurrence since the last tick (catch-up).
- * When null/undefined the window falls back to a synthetic
- * (now - 60_000ms, now] which is equivalent to the previous single-minute
- * check and is always safe on a fresh startup.
+ * `lastTickAt` is the end of the last finished window, from this leader's
+ * previous pass or handed off by the previous leader. When provided, the
+ * window covers every occurrence since then (catch-up). When null/undefined
+ * the window falls back to (now - FALLBACK_LOOKBACK_MS, now], wide enough to
+ * cover a leader handover; occurrences already sent are skipped by their
+ * dispatch key.
  *
- * `now` is stamped at the very top of this function, before the DB fetch,
- * so DB latency cannot shrink the window and cause a missed trigger.
+ * `now` is stamped by the caller (or at the very top of this function),
+ * before the DB fetch, so DB latency cannot shrink the window and cause a
+ * missed trigger.
  */
 export async function dispatch(
   lastTickAt?: Date | null,
+  now: Date = new Date(),
 ): Promise<DispatchResult> {
   const runId = crypto.randomUUID().slice(0, 8);
 
-  // Stamp now before any I/O so DB latency cannot push it past the window.
-  const now = new Date();
-  const from = lastTickAt ?? new Date(now.getTime() - 60_000);
+  const from = lastTickAt ?? new Date(now.getTime() - FALLBACK_LOOKBACK_MS);
 
   console.log(
     `[${runId}] Starting dispatch run at ${now.toISOString()}, window: (${from.toISOString()}, ${now.toISOString()}]`,

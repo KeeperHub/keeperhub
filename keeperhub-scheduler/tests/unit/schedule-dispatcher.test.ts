@@ -898,6 +898,66 @@ describe("dispatch", () => {
     expect(bodies[1].triggerTime).toBe("2024-01-15T10:00:00.000Z");
   });
 
+  it("catch-up: does not fire a slot from before the schedule was created", async () => {
+    // Window (09:00, 09:06:30] holds the 09:05 slot of both schedules.
+    vi.setSystemTime(new Date("2024-01-15T09:06:30Z"));
+    stubFetch([
+      {
+        id: "sched-old",
+        workflowId: "wf-old",
+        cronExpression: "*/5 * * * *",
+        timezone: "UTC",
+        createdAt: "2024-01-15T09:04:00.000Z",
+      },
+      {
+        id: "sched-new",
+        workflowId: "wf-new",
+        cronExpression: "*/5 * * * *",
+        timezone: "UTC",
+        createdAt: "2024-01-15T09:05:30.000Z",
+      },
+    ]);
+    mockedSqsSend.mockResolvedValue(sqsOkResponse);
+
+    const result = await dispatch(new Date("2024-01-15T09:00:00Z"));
+
+    expect(result).toEqual({ evaluated: 2, triggered: 1, errors: 0 });
+    const body = JSON.parse(
+      (mockedSqsSend.mock.calls[0][0] as SendMessageCommand).input
+        .MessageBody ?? "",
+    );
+    expect(body).toMatchObject({
+      scheduleId: "sched-old",
+      triggerTime: "2024-01-15T09:05:00.000Z",
+    });
+  });
+
+  it("catch-up: does not fire an interval slot from before the schedule was created", async () => {
+    // Window (09:00, 09:11] holds the 09:05 and 09:10 slots; only 09:10 follows creation.
+    vi.setSystemTime(new Date("2024-01-15T09:11:00Z"));
+    stubFetch([
+      {
+        id: "sched-interval",
+        workflowId: "wf-interval",
+        cronExpression: "0 0 1 1 *",
+        timezone: "UTC",
+        intervalSeconds: 300,
+        anchorAt: "2024-01-15T08:00:00.000Z",
+        createdAt: "2024-01-15T09:05:30.000Z",
+      },
+    ]);
+    mockedSqsSend.mockResolvedValue(sqsOkResponse);
+
+    const result = await dispatch(new Date("2024-01-15T09:00:00Z"));
+
+    expect(result).toEqual({ evaluated: 1, triggered: 1, errors: 0 });
+    const body = JSON.parse(
+      (mockedSqsSend.mock.calls[0][0] as SendMessageCommand).input
+        .MessageBody ?? "",
+    );
+    expect(body.triggerTime).toBe("2024-01-15T09:10:00.000Z");
+  });
+
   it("triggerTime is the occurrence timestamp, not now", async () => {
     // now = 09:00:30, occurrence = 09:00:00 — these differ by 30s.
     vi.setSystemTime(new Date("2024-01-15T09:00:30Z"));
