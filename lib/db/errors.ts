@@ -126,10 +126,14 @@ export function isDeadlock(err: unknown): boolean {
 }
 
 /**
- * True when one link of the error chain is a unique violation on the named
- * constraint: code and constraint must come from the same link.
+ * True when one link of the error chain has the SQLSTATE and names the
+ * constraint (postgres.js in constraint_name, node-postgres in constraint).
  */
-export function isUniqueViolationOn(err: unknown, constraint: string): boolean {
+export function isConstraintViolationOn(
+  err: unknown,
+  sqlstate: string,
+  constraint: string
+): boolean {
   return (
     findInErrorChain(err, (candidate) => {
       const link = candidate as {
@@ -138,11 +142,16 @@ export function isUniqueViolationOn(err: unknown, constraint: string): boolean {
         constraint?: unknown;
       };
       return (
-        link.code === UNIQUE_VIOLATION &&
+        link.code === sqlstate &&
         (link.constraint_name === constraint || link.constraint === constraint)
       );
     }) !== undefined
   );
+}
+
+/** True when one link of the error chain is a unique violation on the constraint. */
+export function isUniqueViolationOn(err: unknown, constraint: string): boolean {
+  return isConstraintViolationOn(err, UNIQUE_VIOLATION, constraint);
 }
 
 /** Default curated response per Postgres SQLSTATE code. */

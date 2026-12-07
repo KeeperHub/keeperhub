@@ -198,7 +198,7 @@ API keys keep working after the transfer, and each acts with its creator's curre
 
 ## Every Organization Keeps an Owner
 
-An organization with other members always has an active owner, and nobody joins one whose owner's account is deactivated. The member endpoints under `/api/auth/organization/` (signed-in session only; API keys are not accepted) answer the errors below. They carry the text in `message`, not `error`, next to an uppercase `code`. Other refusals from these endpoints carry better-auth's own `code` too (for example 403 `YOU_ARE_NOT_ALLOWED_TO_UPDATE_THIS_MEMBER` when an admin changes the owner's role), except KeeperHub's role checks, such as making someone the owner outside a transfer, which carry only a `message`.
+An organization with other members always keeps an owner, and nobody can join while that owner's account is deactivated. The member endpoints under `/api/auth/organization/` (signed-in session only; API keys are not accepted) answer the errors below. They carry the text in `message`, not `error`, next to an uppercase `code`. Other refusals from these endpoints carry better-auth's own `code` too (for example 403 `YOU_ARE_NOT_ALLOWED_TO_UPDATE_THIS_MEMBER` when an admin changes the owner's role), except KeeperHub's role checks, such as making someone the owner outside a transfer, which carry only a `message`.
 
 These differ from `POST /api/organizations/{organizationId}/leave` above, which answers the owner with 409 `owner_must_transfer`.
 

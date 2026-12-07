@@ -1,22 +1,17 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { findInErrorChain } from "@/lib/errors/cause-chain";
+import { isConstraintViolationOn } from "@/lib/db/errors";
 import { ErrorCategory, logSystemWarn } from "@/lib/logging";
 
 // No "server-only" here: lib/auth imports it, and tests load lib/auth.
 const CONSTRAINT = "member_org_keeps_owner";
+const CHECK_VIOLATION = "23514";
 
 export const KEEPS_OWNER_MESSAGE =
   "The organization's Owner just changed, so this change was not made. Check the current roles and try again.";
 
 /** The member_org_keeps_owner trigger's refusal, under any wrappers. */
 export function isKeepsOwnerRefusal(error: unknown): boolean {
-  return (
-    findInErrorChain(error, (candidate) => {
-      // postgres.js names the constraint in constraint_name.
-      const link = candidate as { code?: unknown; constraint_name?: unknown };
-      return link.code === "23514" && link.constraint_name === CONSTRAINT;
-    }) !== undefined
-  );
+  return isConstraintViolationOn(error, CHECK_VIOLATION, CONSTRAINT);
 }
 
 const refusals = new AsyncLocalStorage<{ refused: boolean }>();

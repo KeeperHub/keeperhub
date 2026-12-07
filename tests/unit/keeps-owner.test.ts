@@ -44,6 +44,12 @@ describe("keeping an Owner: the reply", () => {
       }),
     });
     expect(isKeepsOwnerRefusal(otherCode)).toBe(false);
+    // node-postgres names the constraint in `constraint`.
+    const nodePg = Object.assign(new Error("check"), {
+      code: "23514",
+      constraint: "member_org_keeps_owner",
+    });
+    expect(isKeepsOwnerRefusal(nodePg)).toBe(true);
     expect(isKeepsOwnerRefusal(new Error("boom"))).toBe(false);
     expect(isKeepsOwnerRefusal(undefined)).toBe(false);
   });
