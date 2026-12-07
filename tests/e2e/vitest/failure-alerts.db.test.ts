@@ -1512,6 +1512,33 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
     let outside: string;
     let paused: string;
     let refused: string;
+    let refusedLate: string;
+    let nextRefused: string;
+    let nextRefusedSchedule: string;
+    let shortDue: Date;
+
+    /** An hourly refused row holding one refusal at `refusedAt`, as admission writes it. */
+    async function addRefusal(
+      workflowId: string,
+      refusedAt: Date
+    ): Promise<void> {
+      await db.insert(workflowExecutions).values({
+        id: nextId("run_"),
+        workflowId,
+        userId: outsideOrg.userId,
+        organizationId: outsideOrg.orgId,
+        status: "skipped",
+        billable: false,
+        error: EXECUTION_LIMIT_REFUSAL,
+        errorCategory: "billing",
+        errorType: "user",
+        triggerSource: "schedule",
+        output: { refusals: 1 },
+        dispatchKey: `refused:${workflowId}:execution_limit:${refusedAt.toISOString().slice(0, 13)}`,
+        startedAt: refusedAt,
+        completedAt: refusedAt,
+      });
+    }
 
     /** The row the dispatcher writes for the slot, left in this status. */
     async function addDispatched(
@@ -1569,38 +1596,40 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       await addIntervalSchedule(outside, anchorAt);
       paused = await makeWorkflow(pausedOrg, "Paused Org No Row");
       await addIntervalSchedule(paused, anchorAt);
-      // Every 3 hours, last due 90 minutes ago and refused then: older than the hour refusalFor looks back.
-      refused = await makeWorkflow(outsideOrg, "Refused Long Interval");
-      const refusedDue = new Date(
+      // Every 3 hours, last due 90 minutes ago: refusals older than the hour refusalFor looks back.
+      const longDue = new Date(
         Math.floor(Date.now() / 1000) * 1000 - 90 * MINUTE
       );
-      await addIntervalSchedule(
-        refused,
-        new Date(refusedDue.getTime() - 180 * MINUTE),
-        180 * 60
+      const everyThreeHours = async (name: string): Promise<string> => {
+        const id = await makeWorkflow(outsideOrg, name);
+        await addIntervalSchedule(
+          id,
+          new Date(longDue.getTime() - 180 * MINUTE),
+          180 * 60
+        );
+        return id;
+      };
+      refused = await everyThreeHours("Refused Long Interval");
+      await addRefusal(refused, new Date(longDue.getTime() + 2000));
+      refusedLate = await everyThreeHours("Refused Late Long Interval");
+      await addRefusal(refusedLate, new Date(longDue.getTime() + 3 * MINUTE));
+      // Every 2 minutes; only its next slot was refused.
+      nextRefused = await makeWorkflow(outsideOrg, "Next Slot Refused");
+      nextRefusedSchedule = await addIntervalSchedule(
+        nextRefused,
+        anchorAt,
+        2 * 60
       );
-      const refusedAt = new Date(refusedDue.getTime() + 2000);
-      await db.insert(workflowExecutions).values({
-        id: nextId("run_"),
-        workflowId: refused,
-        userId: outsideOrg.userId,
-        organizationId: outsideOrg.orgId,
-        status: "skipped",
-        billable: false,
-        error: EXECUTION_LIMIT_REFUSAL,
-        errorCategory: "billing",
-        errorType: "user",
-        triggerSource: "schedule",
-        output: { refusals: 1 },
-        dispatchKey: `refused:${refused}:execution_limit:${refusedAt.toISOString().slice(0, 13)}`,
-        startedAt: refusedAt,
-        completedAt: refusedAt,
-      });
+      shortDue = new Date(anchorAt.getTime() + 2 * MINUTE);
+      await addRefusal(
+        nextRefused,
+        new Date(shortDue.getTime() + 2 * MINUTE + 2000)
+      );
     });
 
     // They stay late until they run; later steps should not count them.
     afterAll(async () => {
-      for (const id of [outside, paused, refused]) {
+      for (const id of [outside, paused, refused, refusedLate, nextRefused]) {
         await setEnabled(id, false);
       }
     });
@@ -1655,6 +1684,24 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
     it("alerts nobody when a refusal over an hour old covers the slot", async () => {
       expect(await openIncident(refused)).toBeUndefined();
       expect(noRunRowErrors(refused)).toEqual([]);
+    });
+
+    it("counts a refusal recorded 3 minutes after the slot, as a late dispatch records it", async () => {
+      expect(await openIncident(refusedLate)).toBeUndefined();
+      expect(noRunRowErrors(refusedLate)).toEqual([]);
+    });
+
+    it("does not let a refusal of the next slot cover an earlier slot with no row", async () => {
+      expect(noRunRowErrors(nextRefused)).toEqual([
+        {
+          message: NO_RUN_ROW,
+          labels: {
+            workflow_id: nextRefused,
+            schedule_id: nextRefusedSchedule,
+            due_at: shortDue.toISOString(),
+          },
+        },
+      ]);
     });
 
     it("does not raise it again on the next cycle", async () => {

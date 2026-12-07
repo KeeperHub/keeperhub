@@ -73,6 +73,7 @@ import { heldSql } from "./held-sql";
 import {
   DISPATCH_TOLERANCE_MS,
   missedDueAt,
+  nextDueAfter,
   ranRecentlyCutoff,
 } from "./missed-runs";
 import { activePause } from "./org-pause";
@@ -2235,7 +2236,14 @@ const NO_RUN_ROW_SAMPLES = 5;
 /** Dispatch keys already reported, with their due time; per pod, so each pod reports a key at most once. */
 const reportedNoRunRow = new Map<string, number>();
 
-type MissedSlot = { scheduleId: string; workflowId: string; dueAt: Date };
+/** How long after its slot a dispatch may still record a refusal (a catch-up after a leader change). */
+const LATE_DISPATCH_ALLOWANCE_MS = 5 * 60 * 1000;
+
+type MissedSlot = Parameters<typeof nextDueAfter>[0] & {
+  scheduleId: string;
+  workflowId: string;
+  dueAt: Date;
+};
 
 /** The keys of these slots that a run row carries, or that a refused run's hourly row covers. */
 async function accountedSlots(
@@ -2244,22 +2252,28 @@ async function accountedSlots(
   const tolerance = DISPATCH_TOLERANCE_MS / 1000;
   const values = sql.join(
     [...slots].map(([key, slot]) => {
-      const from = beforeBucket(
-        new Date(slot.dueAt.getTime() - DISPATCH_TOLERANCE_MS)
+      const due = slot.dueAt.getTime();
+      const from = beforeBucket(new Date(due - DISPATCH_TOLERANCE_MS));
+      // Before the next slot, so a refusal of that one never covers this one.
+      const until = new Date(
+        Math.min(
+          due + LATE_DISPATCH_ALLOWANCE_MS,
+          nextDueAfter(slot, slot.dueAt)?.getTime() ?? Number.POSITIVE_INFINITY
+        )
       );
-      return sql`(${key}::text, ${slot.workflowId}::text, ${slot.dueAt.toISOString()}::timestamp, ${from.toISOString()}::timestamp)`;
+      return sql`(${key}::text, ${slot.workflowId}::text, ${slot.dueAt.toISOString()}::timestamp, ${from.toISOString()}::timestamp, ${until.toISOString()}::timestamp)`;
     }),
     sql`, `
   );
   // Refused rows as latestRefusals reads them; one spans its first to its newest refusal.
   const rows = await db.execute<{ key: string }>(sql`SELECT slot.key
-    FROM (VALUES ${values}) AS slot(key, workflow_id, due_at, bucket_from)
+    FROM (VALUES ${values}) AS slot(key, workflow_id, due_at, bucket_from, until)
     WHERE EXISTS (SELECT 1 FROM ${workflowExecutions}
         WHERE ${workflowExecutions.dispatchKey} = slot.key)
       OR EXISTS (SELECT 1 FROM ${workflowExecutions}
         WHERE ${workflowExecutions.workflowId} = slot.workflow_id
           AND ${workflowExecutions.startedAt} >= slot.bucket_from
-          AND ${workflowExecutions.startedAt} <= slot.due_at + make_interval(secs => ${tolerance})
+          AND ${workflowExecutions.startedAt} < slot.until
           AND coalesce(${workflowExecutions.completedAt}, ${workflowExecutions.startedAt})
             >= slot.due_at - make_interval(secs => ${tolerance})
           AND ${workflowExecutions.deletedAt} IS NULL
