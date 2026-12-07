@@ -39,7 +39,7 @@ const providers = vi.hoisted(() => {
   const DEAD = "fa-dead";
   // Tokens a provider no longer accepts, as if revoked after they worked.
   const revoked = new Set<string>();
-  // Tokens whose PagerDuty API answers 503 for now.
+  // Tokens (REST API) or routing keys (Events API) answering 503 for now.
   const down = new Set<string>();
   // Routing keys (Events API) or tokens (REST API) rate-limited for now.
   const limited = new Set<string>();
@@ -105,6 +105,9 @@ const providers = vi.hoisted(() => {
         if ([...limited].some((k) => marker.includes(k))) {
           return json(429, { status: "throttle event", message: "Too fast" });
         }
+        if ([...down].some((k) => marker.includes(k))) {
+          return json(503, { status: "unavailable", message: "Try later" });
+        }
         return json(202, { status: "success", message: "Event processed" });
       default:
         throw new TypeError(`fetch failed: ${url.hostname} is not stubbed`);
@@ -133,6 +136,41 @@ const providers = vi.hoisted(() => {
   return { calls, safeFetch, revoked, down, limited };
 });
 
+// Makes stopChannel throw for one org, and records system errors.
+const hooks = vi.hoisted(() => ({
+  failMembersFor: undefined as string | undefined,
+  systemErrors: [] as string[],
+}));
+
+vi.mock("@/lib/notifications/org-recipients", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/notifications/org-recipients")>();
+  return {
+    ...actual,
+    loadOrgMembers: (
+      ...args: Parameters<typeof actual.loadOrgMembers>
+    ): ReturnType<typeof actual.loadOrgMembers> => {
+      if (args[0] === hooks.failMembersFor) {
+        return Promise.reject(new Error("members lookup failed"));
+      }
+      return actual.loadOrgMembers(...args);
+    },
+  };
+});
+
+vi.mock("@/lib/logging", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/logging")>();
+  return {
+    ...actual,
+    logSystemError: (
+      ...args: Parameters<typeof actual.logSystemError>
+    ): ReturnType<typeof actual.logSystemError> => {
+      hooks.systemErrors.push(args[1]);
+      return actual.logSystemError(...args);
+    },
+  };
+});
+
 vi.mock("@/lib/safe-fetch", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/safe-fetch")>()),
   safeFetch: providers.safeFetch,
@@ -140,6 +178,7 @@ vi.mock("@/lib/safe-fetch", async (importOriginal) => ({
 
 type Db = typeof import("@/lib/db")["db"];
 type Cycle = typeof import("@/lib/notifications/failure-alerts/cycle");
+type Outbox = typeof import("@/lib/notifications/failure-alerts/outbox");
 type Settings = typeof import("@/lib/notifications/failure-alerts/settings");
 type WorkflowSettings =
   typeof import("@/lib/notifications/failure-alerts/workflow-settings");
@@ -170,6 +209,7 @@ let sendGrid: Server;
 
 let db: Db;
 let cycle: Cycle;
+let outbox: Outbox;
 let settings: Settings;
 let workflowSettings: WorkflowSettings;
 let testSend: TestSend;
@@ -631,6 +671,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
     ({ db } = await import("@/lib/db"));
     ({ createIntegration } = await import("@/lib/db/integrations"));
     cycle = await import("@/lib/notifications/failure-alerts/cycle");
+    outbox = await import("@/lib/notifications/failure-alerts/outbox");
     settings = await import("@/lib/notifications/failure-alerts/settings");
     workflowSettings = await import(
       "@/lib/notifications/failure-alerts/workflow-settings"
@@ -1561,6 +1602,48 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(await stoppedNotices(org)).toHaveLength(1);
     });
 
+    it("keeps a resolve delivered when stopping its broken method fails, and logs it", async () => {
+      const org = await makeOrg("pdstopthrows");
+      const method = await makeChannel(org, "pagerduty", "always", "live");
+      const wf = await makeWorkflow(org, "Unstoppable pager");
+      await addFailures(org, wf, 5);
+      await runCycle();
+      const page = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === method.id && d.kind === "alert"
+      );
+      expect(page?.state, page?.lastError ?? "").toBe("delivered");
+      await makeChannel(org, "pagerduty", "backup", "live");
+      providers.revoked.add(method.token);
+      await clearRoutingKeys();
+      const before = providers.calls.length;
+      const stats = outbox.emptyDrainStats();
+      try {
+        await addRun(org, wf, "success");
+        await runCycle();
+        await endRecoveryHold(org.orgId);
+        hooks.failMembersFor = org.orgId;
+        hooks.systemErrors.length = 0;
+        // Only the drain: the evaluator would hit the failing lookup first.
+        await outbox.drainOutbox(APP, stats, Date.now() + 30_000);
+      } finally {
+        hooks.failMembersFor = undefined;
+        providers.revoked.delete(method.token);
+      }
+      const resolveRow = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === method.id && d.kind === "recovery"
+      );
+      expect(resolveRow?.state, resolveRow?.lastError ?? "").toBe("delivered");
+      expect(resolvesSince(before)).toEqual([`kh-fa-${page?.incidentId}`]);
+      expect(hooks.systemErrors).toContain(
+        "[FailureAlerts] Could not record or stop a PagerDuty method after its resolve"
+      );
+      expect(stats.channelsStopped).toBe(0);
+      // Its failure is on record; the stop did not happen.
+      const after = await channelById(method.id);
+      expect(after?.lastError ?? "").toMatch(/HTTP 401/);
+      expect(after?.stoppedAt).toBeNull();
+    });
+
     it("moves past a connection whose PagerDuty API is down to one that resolves now", async () => {
       const org = await makeOrg("pdpastdown");
       const method = await makeChannel(org, "pagerduty", "always", "live");
@@ -1783,6 +1866,36 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       );
       expect(resolveRow?.state, resolveRow?.lastError ?? "").toBe("retrying");
       // The limit is on the service's key, so the backup's connection is not asked too.
+      expect(resolvesSince(before)).toEqual([`kh-fa-${page?.incidentId}`]);
+      expect((await channelById(method.id))?.stoppedAt).toBeNull();
+    });
+
+    it("waits out an Events API outage instead of trying every connection on the service", async () => {
+      const org = await makeOrg("pdeventsdown");
+      const method = await makeChannel(org, "pagerduty", "always", "live");
+      const wf = await makeWorkflow(org, "Outage pager");
+      await addFailures(org, wf, 5);
+      await runCycle();
+      const page = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === method.id && d.kind === "alert"
+      );
+      expect(page?.state, page?.lastError ?? "").toBe("delivered");
+      await makeChannel(org, "pagerduty", "backup", "live");
+      providers.down.add("fa-live-routing");
+      const before = providers.calls.length;
+      try {
+        await addRun(org, wf, "success");
+        await runCycle();
+        await endRecoveryHold(org.orgId);
+        await runCycle();
+      } finally {
+        providers.down.delete("fa-live-routing");
+      }
+      const resolveRow = (await deliveriesOf(org.orgId)).find(
+        (d) => d.channelId === method.id && d.kind === "recovery"
+      );
+      expect(resolveRow?.state, resolveRow?.lastError ?? "").toBe("retrying");
+      // Every connection posts to the same Events host and key: one post, not one per method.
       expect(resolvesSince(before)).toEqual([`kh-fa-${page?.incidentId}`]);
       expect((await channelById(method.id))?.stoppedAt).toBeNull();
     });

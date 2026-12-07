@@ -38,15 +38,14 @@ export type DeliveryOutcome = {
   platformFault?: boolean;
   /** Not delivered but the channel is fine (maintenance window): back up, do not stop it. */
   channelHealthy?: boolean;
-  /** PagerDuty's Events API limited the service's routing key, which every connection to it shares. */
-  serviceLimited?: boolean;
+  /** Failed at PagerDuty's Events API post: same host and routing key for every connection to the service. */
+  serviceWide?: boolean;
   message: string;
 };
 
 /** Egress attribution for the SSRF guard and its metrics. */
 const PLUGIN = "failure-alerts";
 const REQUEST_TIMEOUT_MS = 10_000;
-const RATE_LIMITED = 429;
 
 const DELIVERED: DeliveryOutcome = {
   ok: true,
@@ -308,7 +307,7 @@ async function sendPagerDuty(params: {
     status: result.failure.status,
     retryable: result.failure.retryable,
     retryAfterMs: result.failure.retryAfterMs,
-    serviceLimited: result.failure.status === RATE_LIMITED,
+    serviceWide: true,
     message: explainFailure(
       "pagerduty",
       result.failure.status,

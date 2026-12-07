@@ -814,8 +814,8 @@ async function sendResolve(
     if (asIs) {
       ownFailure = outcome;
     }
-    // The limit is on the service's key, which every connection shares: wait it out.
-    if (outcome.serviceLimited) {
+    // The post failed on the service's Events host and key, which every connection shares.
+    if (outcome.serviceWide) {
       result = counted;
       break;
     }
