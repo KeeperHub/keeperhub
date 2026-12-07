@@ -65,7 +65,7 @@ export const CHANNEL_KINDS: FailureAlertChannelKind[] = [
 ];
 
 let draftCounter = 0;
-export function nextKey(): string {
+function nextKey(): string {
   draftCounter += 1;
   return `draft-${draftCounter}`;
 }

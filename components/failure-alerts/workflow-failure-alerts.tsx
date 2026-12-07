@@ -468,6 +468,11 @@ export function WorkflowFailureAlerts({
   // False once the panel is gone, so a late Undo says it did nothing.
   const mountedRef = useRef(true);
   const saveErrorRef = useRef<SaveRefusal | null>(null);
+  // Sets the ref with the state, so code right after a save reads it without a render.
+  const showSaveError = useCallback((refusal: SaveRefusal | null): void => {
+    saveErrorRef.current = refusal;
+    setSaveError(refusal);
+  }, []);
   const pauseButtonRef = useRef<HTMLButtonElement>(null);
   // Which button opened the panel, to give focus back to when it closes.
   const openerRef = useRef<Panel>(null);
@@ -597,12 +602,12 @@ export function WorkflowFailureAlerts({
         return;
       }
       event.preventDefault();
-      setSaveError(null);
+      showSaveError(null);
       setPanel(null);
     };
     element.addEventListener("keydown", onKeyDown);
     return () => element.removeEventListener("keydown", onKeyDown);
-  }, [panel, view]);
+  }, [panel, view, showSaveError]);
 
   // Custom rules save themselves a moment after the last edit, like the rest
   // of the workflow; the toolbar's Save sends them at once.
@@ -706,7 +711,6 @@ export function WorkflowFailureAlerts({
     undoGuardRef.current.url = url;
     undoGuardRef.current.following =
       customRecipients === null && customChannels === null;
-    saveErrorRef.current = saveError;
   });
 
   // Leaving the panel (another node picked) sends a pending edit at once.
@@ -889,7 +893,7 @@ export function WorkflowFailureAlerts({
   ): Promise<boolean> => {
     inFlightRef.current += 1;
     setSaving(true);
-    setSaveError(null);
+    showSaveError(null);
     const run = async (): Promise<boolean> => {
       const latest = viewRef.current ?? view;
       options.onStart?.();
@@ -907,7 +911,7 @@ export function WorkflowFailureAlerts({
         };
         if (!res.ok) {
           const refusal = refusalFrom(res.status, data.error);
-          setSaveError(refusal);
+          showSaveError(refusal);
           options.onRefused?.(refusal);
           return false;
         }
@@ -930,7 +934,7 @@ export function WorkflowFailureAlerts({
         }
         return true;
       } catch {
-        setSaveError(NETWORK_REFUSAL);
+        showSaveError(NETWORK_REFUSAL);
         options.onRefused?.(NETWORK_REFUSAL);
         return false;
       } finally {
@@ -1331,7 +1335,7 @@ export function WorkflowFailureAlerts({
         setFollowChosen(false);
         // A refusal of the drop no longer applies; a stale version still does.
         if (!saveErrorRef.current?.stale) {
-          setSaveError(null);
+          showSaveError(null);
           toast.dismiss(SAVE_TOAST);
         }
         setCustomRecipients(people);
@@ -1364,7 +1368,7 @@ export function WorkflowFailureAlerts({
       onReload={() => {
         // An Undo still on screen was for the rules before this reload.
         undoGuardRef.current.stamp += 1;
-        setSaveError(null);
+        showSaveError(null);
         setPanel(null);
         load().catch(() => undefined);
       }}
@@ -1707,7 +1711,7 @@ export function WorkflowFailureAlerts({
                 <Button
                   className={WRAP_BUTTON}
                   onClick={() => {
-                    setSaveError(null);
+                    showSaveError(null);
                     setPanel(null);
                   }}
                   size="sm"

@@ -440,6 +440,20 @@ describe("Undo of Use the org's people and methods", () => {
     expect(button("Reload")).toBeTruthy();
   });
 
+  it("keeps a stale-version refusal that lands while the Undo waits for the save", async () => {
+    const land = heldSave(() =>
+      Response.json({ error: "Someone else saved first." }, { status: 409 })
+    );
+    await render();
+    const undo = await useOrgRules();
+    await autosave();
+    // Undo while the drop's save is in flight; its 409 lands after.
+    await undo();
+    await landSave(land);
+    expect(button("Reload")).toBeTruthy();
+    expect(puts).toHaveLength(1);
+  });
+
   it("saves a restored stopped method live once its Test passes", async () => {
     await render();
     const undo = await useOrgRules();
