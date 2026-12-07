@@ -15,6 +15,7 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
+import { scheduleDispatchKey } from "@/keeperhub-scheduler/lib/dispatch-key";
 import { db } from "@/lib/db";
 import {
   failureAlertDeliveries,
@@ -2225,6 +2226,29 @@ async function refreshMissedRefusals(now: Date): Promise<void> {
   }
 }
 
+/** The dispatch keys among these with no run row at all: the scheduler never sent those runs. */
+async function unsentDispatchKeys(keys: string[]): Promise<Set<string>> {
+  if (keys.length === 0) {
+    return new Set();
+  }
+  try {
+    const rows = await db
+      .select({ key: workflowExecutions.dispatchKey })
+      .from(workflowExecutions)
+      .where(inArray(workflowExecutions.dispatchKey, keys));
+    const sent = new Set(rows.map((row) => row.key));
+    return new Set(keys.filter((key) => !sent.has(key)));
+  } catch (error) {
+    // Only our own alert depends on it; the customer's goes out regardless.
+    logSystemError(
+      ErrorCategory.DATABASE,
+      "[FailureAlerts] Could not look up the dispatch of missed runs",
+      error
+    );
+    return new Set();
+  }
+}
+
 /** Schedules past due plus grace with no run since; many at once pages our team. */
 export async function checkMissedSchedules(
   now: Date,
@@ -2352,13 +2376,19 @@ export async function checkMissedSchedules(
     }
   }
 
+  const held = (row: (typeof late)[number]): boolean =>
+    platformWide &&
+    !row.refusal &&
+    now.getTime() - row.dueAt.getTime() < PLATFORM_HOLD_MS;
+  const keyOf = (row: (typeof late)[number]): string =>
+    scheduleDispatchKey(row.scheduleId, row.dueAt);
+  const unsent = await unsentDispatchKeys(
+    late.filter((row) => !(row.refusal || held(row))).map(keyOf)
+  );
+
   const opened: OpenedIncident[] = [];
   for (const row of late) {
-    if (
-      platformWide &&
-      !row.refusal &&
-      now.getTime() - row.dueAt.getTime() < PLATFORM_HOLD_MS
-    ) {
+    if (held(row)) {
       continue;
     }
     try {
@@ -2408,6 +2438,18 @@ export async function checkMissedSchedules(
           new Error(`due at ${row.dueAt.toISOString()}`),
           { workflow_id: row.workflowId, organization_id: row.organizationId }
         );
+        if (unsent.has(keyOf(row))) {
+          logSystemError(
+            ErrorCategory.WORKFLOW_ENGINE,
+            "[FailureAlerts] A missed scheduled run has no run row for its slot",
+            new Error(`no run for ${keyOf(row)}`),
+            {
+              workflow_id: row.workflowId,
+              schedule_id: row.scheduleId,
+              due_at: row.dueAt.toISOString(),
+            }
+          );
+        }
       }
     } catch (error) {
       logSystemError(

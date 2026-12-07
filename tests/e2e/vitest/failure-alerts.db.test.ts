@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { scheduleDispatchKey } from "../../../keeperhub-scheduler/lib/dispatch-key";
 import { EXECUTION_LIMIT_REFUSAL } from "../../../lib/billing/dispatch-refusal";
 import {
   failureAlertChannels,
@@ -121,6 +122,21 @@ vi.mock("@/lib/safe-fetch", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/safe-fetch")>()),
   safeFetch: providers.safeFetch,
 }));
+
+// Platform errors the cycle raised, so a test can tell which reached our team.
+const platformErrors = vi.hoisted(() => ({
+  logged: [] as { message: string; labels?: Record<string, string> }[],
+}));
+vi.mock("@/lib/logging", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/logging")>();
+  return {
+    ...actual,
+    logSystemError: (...args: Parameters<typeof actual.logSystemError>) => {
+      platformErrors.logged.push({ message: args[1], labels: args[3] });
+      actual.logSystemError(...args);
+    },
+  };
+});
 
 type Db = typeof import("@/lib/db")["db"];
 type Cycle = typeof import("@/lib/notifications/failure-alerts/cycle");
@@ -1436,6 +1452,136 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       await runCycle();
       expect((await incidentById(incidentId))?.resolvedReason).toBe("ran");
       expect(await sentEmails(theta, "recovery")).toHaveLength(1);
+    });
+  });
+
+  // Steps run in order: missed runs with and without a run row for their dispatch key.
+  describe("missed runs the scheduler never sent", {
+    timeout: SUITE_TIMEOUT,
+  }, () => {
+    const NEVER_SENT =
+      "[FailureAlerts] A missed scheduled run has no run row for its slot";
+    // A millisecond anchor, as a schedule saved mid-second has; its first slot after the start is due.
+    const anchorAt = new Date(
+      Math.floor(Date.now() / 1000) * 1000 - 121 * MINUTE + 123
+    );
+    const dueAt = new Date(anchorAt.getTime() + 5 * MINUTE);
+    let unsentOrg: Org;
+    let sentOrg: Org;
+    let unsent: string;
+    let unsentSchedule: string;
+    let phantom: string;
+    let pending: string;
+
+    const neverSent = (workflowId: string) =>
+      platformErrors.logged.filter(
+        (entry) =>
+          entry.message === NEVER_SENT &&
+          entry.labels?.workflow_id === workflowId
+      );
+
+    async function addIntervalSchedule(workflowId: string): Promise<string> {
+      const [row] = await db
+        .insert(workflowSchedules)
+        .values({
+          workflowId,
+          cronExpression: "*/5 * * * *",
+          intervalSeconds: 5 * 60,
+          anchorAt,
+          createdAt: at(-120),
+          updatedAt: at(-120),
+        })
+        .returning({ id: workflowSchedules.id });
+      if (!row) {
+        throw new Error("schedule insert returned nothing");
+      }
+      return row.id;
+    }
+
+    /** The row the dispatcher writes for the slot, left in this status. */
+    async function addDispatched(
+      org: Org,
+      workflowId: string,
+      scheduleId: string,
+      status: "phantom" | "pending"
+    ): Promise<void> {
+      await db.insert(workflowExecutions).values({
+        id: nextId("run_"),
+        workflowId,
+        userId: org.userId,
+        organizationId: org.orgId,
+        status,
+        triggerSource: "schedule",
+        dispatchKey: scheduleDispatchKey(scheduleId, dueAt),
+        startedAt: dueAt,
+      });
+    }
+
+    beforeAll(async () => {
+      unsentOrg = await makeOrg("neversent");
+      sentOrg = await makeOrg("sentrow");
+      for (const org of [unsentOrg, sentOrg]) {
+        await db.insert(orgFailureAlertSettings).values({
+          organizationId: org.orgId,
+          countingSince: at(-120),
+        });
+      }
+      unsent = await makeWorkflow(unsentOrg, "Never Sent");
+      unsentSchedule = await addIntervalSchedule(unsent);
+      phantom = await makeWorkflow(sentOrg, "Sent Never Picked Up");
+      await addDispatched(
+        sentOrg,
+        phantom,
+        await addIntervalSchedule(phantom),
+        "phantom"
+      );
+      pending = await makeWorkflow(sentOrg, "Sent Still Queued");
+      await addDispatched(
+        sentOrg,
+        pending,
+        await addIntervalSchedule(pending),
+        "pending"
+      );
+    });
+
+    it("alerts the customer as before and our team once when no run row was written", async () => {
+      await runCycle();
+      const incident = await openIncident(unsent);
+      expect(incident?.openedBy).toBe("missed");
+      expect(incident?.firstFailedAt.toISOString()).toBe(dueAt.toISOString());
+      expect(await sentEmails(unsentOrg, "alert")).toHaveLength(1);
+      const [mail] = mailsAbout(unsentOrg, "Never Sent");
+      expect(mail?.subject).toContain(`Missed run: ${wfName("Never Sent")}`);
+      expect(neverSent(unsent)).toEqual([
+        {
+          message: NEVER_SENT,
+          labels: {
+            workflow_id: unsent,
+            schedule_id: unsentSchedule,
+            due_at: dueAt.toISOString(),
+          },
+        },
+      ]);
+    });
+
+    it("alerts only the customer when the run was sent but never started", async () => {
+      for (const id of [phantom, pending]) {
+        const incident = await openIncident(id);
+        expect(incident?.openedBy).toBe("missed");
+        expect(incident?.firstFailedAt.toISOString()).toBe(dueAt.toISOString());
+        expect(neverSent(id)).toEqual([]);
+      }
+      expect(await sentEmails(sentOrg, "alert")).toHaveLength(2);
+      expect(mailsAbout(sentOrg, "Sent Never Picked Up")).toHaveLength(1);
+      expect(mailsAbout(sentOrg, "Sent Still Queued")).toHaveLength(1);
+    });
+
+    it("does not raise it again on the next cycle", async () => {
+      const opened = (await openIncident(unsent))?.id;
+      await runCycle();
+      expect((await openIncident(unsent))?.id).toBe(opened);
+      expect(neverSent(unsent)).toHaveLength(1);
+      expect(await sentEmails(unsentOrg, "alert")).toHaveLength(1);
     });
   });
 

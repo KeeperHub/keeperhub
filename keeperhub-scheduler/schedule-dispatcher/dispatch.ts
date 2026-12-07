@@ -14,6 +14,7 @@
 import { SendMessageCommand } from "@aws-sdk/client-sqs";
 import { CronExpressionParser } from "cron-parser";
 import { SQS_QUEUE_URL } from "../lib/config.js";
+import { scheduleDispatchKey } from "../lib/dispatch-key.js";
 import { apiRequest } from "../lib/http-client.js";
 import {
   createPhantomExecution,
@@ -325,7 +326,7 @@ export async function dispatch(
         // overlapping leader or a catch-up window that
         // recomputes this occurrence collides on the unique index and we skip
         // the duplicate enqueue below.
-        const dispatchKey = `schedule:${schedule.id}:${occurrence.toISOString()}`;
+        const dispatchKey = scheduleDispatchKey(schedule.id, occurrence);
         const { executionId, alreadyExisted, refused } =
           await createPhantomExecution(
             schedule.workflowId,
