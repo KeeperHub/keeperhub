@@ -10,7 +10,7 @@ import { includesOwner } from "@/lib/org/assignable-role";
 export type OwnedOrg = { id: string; name: string; hasAdmin: boolean };
 
 /** An invitation cancelled because its organization's Owner is leaving. */
-export type CancelledInvitation = {
+type CancelledInvitation = {
   id: string;
   organizationId: string;
   email: string;
