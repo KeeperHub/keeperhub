@@ -688,6 +688,7 @@ app:
 
   externalSecrets:
     clusterSecretStoreName: techops-staging
+    refreshInterval: 1m
 
   livenessProbe:
     initialDelaySeconds: 5
@@ -1352,6 +1353,7 @@ executor:
 
   externalSecrets:
     clusterSecretStoreName: techops-staging
+    refreshInterval: 1m
 
   livenessProbe:
     httpGet:
@@ -1495,6 +1497,7 @@ schedule:
 
   externalSecrets:
     clusterSecretStoreName: techops-staging
+    refreshInterval: 1m
 
   # HTTP health probe on port 3000
   livenessProbe:
@@ -1633,6 +1636,7 @@ block:
 
   externalSecrets:
     clusterSecretStoreName: techops-staging
+    refreshInterval: 1m
 
   # HTTP health probe on port 3000
   livenessProbe:
@@ -1774,6 +1778,7 @@ tx:
 
   externalSecrets:
     clusterSecretStoreName: techops-staging
+    refreshInterval: 1m
 
   # HTTP health probe on port 3000
   livenessProbe:
@@ -1872,6 +1877,7 @@ metricsCollector:
 
   externalSecrets:
     clusterSecretStoreName: techops-staging
+    refreshInterval: 1m
 
   livenessProbe:
     httpGet:
