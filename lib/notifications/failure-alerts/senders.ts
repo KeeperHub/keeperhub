@@ -38,6 +38,8 @@ export type DeliveryOutcome = {
   platformFault?: boolean;
   /** Not delivered but the channel is fine (maintenance window): back up, do not stop it. */
   channelHealthy?: boolean;
+  /** Failed at PagerDuty's Events API post: same host and routing key for every connection to the service. */
+  serviceWide?: boolean;
   message: string;
 };
 
@@ -305,6 +307,7 @@ async function sendPagerDuty(params: {
     status: result.failure.status,
     retryable: result.failure.retryable,
     retryAfterMs: result.failure.retryAfterMs,
+    serviceWide: true,
     message: explainFailure(
       "pagerduty",
       result.failure.status,
