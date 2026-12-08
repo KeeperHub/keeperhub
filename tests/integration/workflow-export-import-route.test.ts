@@ -89,6 +89,23 @@ const validImportActionNode = {
   },
 };
 
+const paidRequestImportNode = {
+  id: "action-2",
+  type: "action",
+  position: { x: 200, y: 0 },
+  data: {
+    label: "Paid Request",
+    type: "action",
+    config: {
+      actionType: "web3/paid-request",
+      url: "https://api.example.com/paid-endpoint",
+      maxPriceUsdc: "0.25",
+      expectedPayTo: "0x1111111111111111111111111111111111111111",
+    },
+    status: "idle",
+  },
+};
+
 const insertedRows: Record<string, unknown>[] = [];
 
 const mockDbQuery = {
@@ -345,6 +362,41 @@ describe("POST /api/workflows/import", () => {
     expect(insertedRows[0].organizationId).toBe(orgId);
 
     expect(mockIncrementCounter).toHaveBeenCalledWith("workflow.imports.total");
+  });
+
+  it("imports a workflow with a Paid Request step, its payee cleared", async () => {
+    const exportPayload = buildWorkflowExportV1({
+      name: "paid request import",
+      description: null,
+      nodes: [
+        storedWorkflow.nodes[0] as unknown as WorkflowNode,
+        paidRequestImportNode as unknown as WorkflowNode,
+      ],
+      edges: storedWorkflow.edges.slice(0, 1) as WorkflowEdge[],
+    });
+
+    const { POST } = await import("@/app/api/workflows/import/route");
+    const request = new Request("http://localhost/api/workflows/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(exportPayload),
+    });
+    const response = await POST(request);
+
+    // The payee is required, but the import itself clears it, so the
+    // import must save with the field unset rather than answer 422.
+    expect(response.status).toBe(200);
+    expect(insertedRows).toHaveLength(1);
+    const nodes = insertedRows[0].nodes as {
+      id: string;
+      data: { config: Record<string, unknown> };
+    }[];
+    const paidRequest = nodes.find((n) => n.id === "action-2");
+    expect(paidRequest?.data.config.expectedPayTo).toBeUndefined();
+    expect(paidRequest?.data.config.url).toBe(
+      "https://api.example.com/paid-endpoint"
+    );
+    expect(paidRequest?.data.config.maxPriceUsdc).toBe("0.25");
   });
 
   it("rejects invalid action configs before importing workflow", async () => {

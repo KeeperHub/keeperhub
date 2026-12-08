@@ -26,6 +26,7 @@ import {
 } from "@/lib/workflow/export-schema";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import {
+  clearedForeignCopyKeys,
   clearForeignCopyFields,
   formatActionConfigValidationResponse,
   validateWorkflowActionConfigs,
@@ -134,7 +135,11 @@ export async function POST(request: Request): Promise<NextResponse> {
     // An import is foreign content by construction: fields an action
     // marks as the author's own to type (the Paid Request payee) are
     // cleared, so the importer has to supply them before the workflow
-    // can act on them.
+    // can act on them. The cleared keys are handed to the action-config
+    // validation below: a required field this call cleared saves unset
+    // rather than failing the import, and the step refuses to run
+    // until the importer supplies it.
+    const clearedKeys = clearedForeignCopyKeys(sanitizedImport.nodes);
     const sanitized = {
       ...sanitizedImport,
       nodes: clearForeignCopyFields(sanitizedImport.nodes),
@@ -180,7 +185,8 @@ export async function POST(request: Request): Promise<NextResponse> {
     }
 
     const actionConfigValidation = validateWorkflowActionConfigs(
-      sanitized.nodes
+      sanitized.nodes,
+      { clearedFields: clearedKeys }
     );
     if (!actionConfigValidation.valid) {
       return NextResponse.json(
