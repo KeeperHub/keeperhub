@@ -5,6 +5,7 @@ import {
   getInterface,
   getInterfaceCacheMaxSize,
   getInterfaceCacheSize,
+  parseEventLog,
 } from "../../src/chains/interface-cache";
 
 const ERC20_EVENTS = [
@@ -222,5 +223,68 @@ describe("interface-cache", () => {
       expect(fromStrings).not.toBe(fromObjects);
       expect(getInterfaceCacheSize()).toBe(2);
     });
+  });
+});
+
+describe("parseEventLog", () => {
+  // Safe v1.4.1 definitions; v1.3.0 emits the same events with every field in data.
+  const SAFE_V141 = [
+    "event AddedOwner(address indexed owner)",
+    "event ExecutionSuccess(bytes32 indexed txHash, uint256 payment)",
+  ];
+  const OWNER = "0x1111111111111111111111111111111111111111";
+  const TX_HASH = `0x${"ab".repeat(32)}`;
+  const coder = ethers.AbiCoder.defaultAbiCoder();
+
+  beforeEach(() => {
+    clearInterfaceCache();
+  });
+
+  it("decodes a v1.4.1 log with its indexed field in the topics", () => {
+    const log = {
+      topics: [
+        ethers.id("AddedOwner(address)"),
+        ethers.zeroPadValue(OWNER, 32),
+      ],
+      data: "0x",
+    };
+    const parsed = parseEventLog(SAFE_V141, log);
+    expect(parsed?.name).toBe("AddedOwner");
+    expect(parsed?.args[0]).toBe(ethers.getAddress(OWNER));
+  });
+
+  it("decodes a v1.3.0 log that carries every field in the data", () => {
+    const owner = parseEventLog(SAFE_V141, {
+      topics: [ethers.id("AddedOwner(address)")],
+      data: coder.encode(["address"], [OWNER]),
+    });
+    expect(owner?.name).toBe("AddedOwner");
+    expect(owner?.args[0]).toBe(ethers.getAddress(OWNER));
+
+    const execution = parseEventLog(SAFE_V141, {
+      topics: [ethers.id("ExecutionSuccess(bytes32,uint256)")],
+      data: coder.encode(["bytes32", "uint256"], [TX_HASH, 7n]),
+    });
+    expect(execution?.name).toBe("ExecutionSuccess");
+    expect(execution?.args[0]).toBe(TX_HASH);
+    expect(execution?.args[1]).toBe(7n);
+  });
+
+  it("throws the original error when neither layout decodes", () => {
+    expect(() =>
+      parseEventLog(SAFE_V141, {
+        topics: [ethers.id("AddedOwner(address)")],
+        data: "0x1234",
+      }),
+    ).toThrow();
+  });
+
+  it("does not retry a log with indexed topics present", () => {
+    expect(() =>
+      parseEventLog(SAFE_V141, {
+        topics: [ethers.id("ExecutionSuccess(bytes32,uint256)"), TX_HASH],
+        data: "0x12",
+      }),
+    ).toThrow();
   });
 });

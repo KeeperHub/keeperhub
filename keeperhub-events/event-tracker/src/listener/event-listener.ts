@@ -12,7 +12,7 @@ import {
   buildEventPayload,
   extractEventArgs,
 } from "../chains/event-serializer";
-import { getInterface } from "../chains/interface-cache";
+import { getInterface, parseEventLog } from "../chains/interface-cache";
 import type {
   ChainProviderManager,
   Unsubscribe,
@@ -215,11 +215,7 @@ export class EventListener {
 
   private async onLog(log: ethers.Log): Promise<void> {
     try {
-      const iface = getInterface(this.opts.eventsAbiStrings);
-      const parsed = iface.parseLog({
-        topics: [...log.topics],
-        data: log.data,
-      });
+      const parsed = parseEventLog(this.opts.eventsAbiStrings, log);
       if (!parsed || parsed.name !== this.opts.eventName) {
         return;
       }
