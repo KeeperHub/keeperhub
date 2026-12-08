@@ -318,6 +318,17 @@ app:
     EXECUTE_DEFAULT_DAILY_GAS_TOP_UP_CAP_MICRO_USD:
       type: kv
       value: "200000000"
+    # Daily aggregate of an organization's Paid Request (x402) payments,
+    # in USDC raw units (6 decimals). 100 USD. The step runs on both the
+    # app and the executor, so both carry it.
+    PAID_REQUEST_DAILY_CAP_RAW:
+      type: kv
+      value: "100000000"
+    # Daily aggregate of agent-signed spend per sub-org through
+    # /api/agentic-wallet/sign, in micro-USDC (6 decimals). 200 USD.
+    AGENTIC_WALLET_DAILY_CAP_MICROS:
+      type: kv
+      value: "200000000"
     METRICS_COLLECTOR:
       type: kv
       value: "prometheus"
@@ -1202,6 +1213,17 @@ executor:
     # /api/execute/gas-top-up, in micro-USD. Sits beside the per-call figure,
     # which bounds each top-up; this bounds the day. 200 USD.
     EXECUTE_DEFAULT_DAILY_GAS_TOP_UP_CAP_MICRO_USD:
+      type: kv
+      value: "200000000"
+    # Daily aggregate of an organization's Paid Request (x402) payments,
+    # in USDC raw units (6 decimals). 100 USD. The step runs on both the
+    # app and the executor, so both carry it.
+    PAID_REQUEST_DAILY_CAP_RAW:
+      type: kv
+      value: "100000000"
+    # Daily aggregate of agent-signed spend per sub-org through
+    # /api/agentic-wallet/sign, in micro-USDC (6 decimals). 200 USD.
+    AGENTIC_WALLET_DAILY_CAP_MICROS:
       type: kv
       value: "200000000"
     JOB_TTL_SECONDS:

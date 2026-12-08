@@ -43,7 +43,7 @@ export type DailySpendCounterSpec = {
   spentColumn: Column;
 };
 
-export type DailySpendReservation =
+type DailySpendReservation =
   | { ok: true; totalAfter: bigint; dayUtc: string }
   | { ok: false; totalBefore: bigint; dayUtc: string };
 

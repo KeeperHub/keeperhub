@@ -27,9 +27,9 @@
  * upgrade. Anything faster would need the key moved to parameterStore, where a
  * value change plus a pod restart is enough.
  *
- * (`AGENTIC_WALLET_DAILY_CAP_MICROS` makes the same "tune without a deploy"
- * claim and is wired into neither environment, so it is not the precedent it
- * appears to be.)
+ * (`AGENTIC_WALLET_DAILY_CAP_MICROS` and `PAID_REQUEST_DAILY_CAP_RAW`, the
+ * two daily aggregates at the bottom of this file, are set the same way in
+ * both values.yaml files, for the app and the executor alike.)
  */
 
 // The reference ceiling these are chosen against is the 200 USD/day figure

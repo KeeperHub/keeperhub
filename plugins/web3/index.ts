@@ -2380,7 +2380,7 @@ const web3Plugin: IntegrationPlugin = {
           required: true,
           literalOnly: true,
           helpTip:
-            "The maximum USDC this step will pay for one request. Set it here, as a literal: a quote above this is refused, a 100 USDC per-payment ceiling applies regardless, and an organization-wide daily cap of 100 USDC bounds all Paid Request payments together.",
+            "The maximum USDC this step will pay for one request. Set it here, as a literal: a quote above this is refused, a 100 USDC per-payment ceiling applies regardless, and an organization-wide daily cap bounds all Paid Request payments together.",
         },
         {
           key: "expectedPayTo",

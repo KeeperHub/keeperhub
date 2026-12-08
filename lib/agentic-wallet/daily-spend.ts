@@ -31,8 +31,6 @@ import {
 import { agenticWalletDailySpend } from "@/lib/db/schema";
 import { getDefaultAgenticWalletDailyCapMicros } from "@/lib/execute/spend-cap-defaults";
 
-export const DEFAULT_DAILY_CAP_MICROS: bigint = BigInt(200_000_000);
-
 export function getDailyCapMicros(): bigint {
   return BigInt(getDefaultAgenticWalletDailyCapMicros());
 }
@@ -100,19 +98,15 @@ export async function reserveSpend(
 /**
  * Decrement the sub-org's daily spent total by `amountMicros`. Called from
  * /sign after a Turnkey failure so a transient upstream error doesn't burn
- * the caller's quota. Pass the reservation's dayUtc so a failure across
- * the UTC midnight boundary frees the bucket the reservation counted
- * against; without one, today's bucket is used.
+ * the caller's quota. The reservation's dayUtc is required: a failure
+ * across the UTC midnight boundary must free the bucket the reservation
+ * counted against (which the database clock chose), not a bucket picked
+ * by this process's clock.
  */
 export async function rollbackSpend(
   subOrgId: string,
   amountMicros: bigint,
-  dayUtc?: string
+  dayUtc: string
 ): Promise<void> {
-  await releaseDailySpend(
-    COUNTER,
-    subOrgId,
-    amountMicros,
-    dayUtc ?? new Date().toISOString().slice(0, 10)
-  );
+  await releaseDailySpend(COUNTER, subOrgId, amountMicros, dayUtc);
 }
