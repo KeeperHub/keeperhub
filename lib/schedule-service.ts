@@ -409,11 +409,12 @@ export async function getWorkflowSchedule(
  * disable/re-enable: if a "every 55 minutes" schedule is disabled at
  * elapsed=10min and re-enabled an hour later, the next fire still lands
  * on the original anchor + k*interval grid, not 55 minutes from the
- * re-enable moment. No catch-up storm either -- the dispatcher's per-
- * minute polling fires at most once per cycle, so a long-disabled
- * schedule resumes on its next natural slot rather than replaying
- * missed slots. Re-anchoring on enable would surprise users who pause
- * a workflow briefly and expect the same cadence to resume.
+ * re-enable moment. No catch-up storm either: the dispatcher only covers
+ * the time since its last finished pass (about four minutes at most after
+ * a leader change or repeated failed passes), so a long-disabled schedule
+ * resumes on its next natural slot rather than replaying missed slots.
+ * Re-anchoring on enable would surprise users who pause a workflow
+ * briefly and expect the same cadence to resume.
  */
 export async function setScheduleEnabled(
   workflowId: string,

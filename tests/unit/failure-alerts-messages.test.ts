@@ -10,6 +10,7 @@ const { pauseActorName, renderMessage, renderSample } = await import(
   "@/lib/notifications/failure-alerts/messages"
 );
 const { redactErrorSecrets } = await import("@/lib/utils/redact");
+const { MAX_SUMMARY_CHARS } = await import("@/plugins/pagerduty/event-payload");
 const { CHAT_LIMITS, fitChat } = await import("@/lib/notifications/chat-text");
 const { methodName, methodText, orgPauseEffect } = await import(
   "@/lib/notifications/failure-alerts/view-types"
@@ -591,7 +592,7 @@ describe("wording", () => {
       now
     );
     expect(message.subject).toBe(
-      "[Acme] Check: Keeper did not run when it was due"
+      "[Acme] Check: Missed run: Keeper did not run when it was due"
     );
     expect(message.text.match(/11:13 UTC/g)).toHaveLength(1);
     expect(message.text).toContain(
@@ -818,6 +819,128 @@ describe("wording", () => {
     expect(exact.text).toContain(
       "It started again 12 minutes after it was due."
     );
+  });
+});
+
+describe("missed run titles", () => {
+  const missed = {
+    failureCount: 0,
+    firstFailedAt: new Date("2026-10-28T11:50:00Z"),
+    lastError: null,
+    openedBy: "missed" as const,
+  };
+  const TITLE = "Missed run: Keeper did not run when it was due";
+
+  it("names a missed run before the workflow in every channel", () => {
+    const message = renderMessage(
+      { ...org, kind: "alert", workflow, incident: missed },
+      now
+    );
+    expect(message.summary).toBe(`[KeeperHub] Acme: ${TITLE}`);
+    expect(message.subject).toBe(`[Acme] Check: ${TITLE}`);
+    expect(message.text.startsWith(`Check: ${TITLE}.`)).toBe(true);
+    expect(message.html).toContain(TITLE);
+    for (const channel of ["slack", "discord", "telegram"] as const) {
+      expect(fitChat(message.chatVariants, channel).split("\n")[0]).toBe(
+        `[Acme] Check: ${TITLE}.`
+      );
+    }
+  });
+
+  it("keeps the prefix on a reminder", () => {
+    const message = renderMessage(
+      {
+        ...org,
+        kind: "reminder",
+        workflow,
+        incident: missed,
+        reminderNumber: 2,
+        maxReminders: 7,
+      },
+      now
+    );
+    expect(message.summary).toBe(
+      "[KeeperHub] Acme: Missed run: Keeper still has not run"
+    );
+    expect(message.chat.split("\n")[0]).toContain(
+      "Missed run: Keeper still has not run."
+    );
+  });
+
+  it("shortens a long workflow name, not the prefix or the words after it", () => {
+    const message = renderMessage(
+      {
+        ...org,
+        kind: "alert",
+        workflow: { ...workflow, name: "Low balance ".repeat(200) },
+        incident: missed,
+      },
+      now
+    );
+    expect([...message.summary]).toHaveLength(MAX_SUMMARY_CHARS);
+    expect(
+      message.summary.startsWith("[KeeperHub] Acme: Missed run: Low")
+    ).toBe(true);
+    expect(message.summary.endsWith("… did not run when it was due")).toBe(
+      true
+    );
+  });
+
+  it("names each missed run in a grouped alert", () => {
+    const message = renderMessage({
+      ...org,
+      kind: "grouped",
+      workflows: [
+        { ...workflow, failureCount: 0, lastError: null, openedBy: "missed" },
+        {
+          ...workflow,
+          id: "wf-2",
+          name: "Rebalancer",
+          failureCount: 3,
+          lastError: "RPC 429",
+        },
+      ],
+    });
+    expect(message.text).toContain(`- ${TITLE} (https://app.test/`);
+    expect(message.chat).toContain(`- ${TITLE} (https://app.test/`);
+    expect(message.html).toContain("<strong>Missed run:</strong> <a");
+    expect(message.text).toContain("- Rebalancer: 3 failed runs in a row");
+    expect(message.text.match(/Missed run:/g)).toHaveLength(1);
+  });
+
+  it("leaves other kinds of alert as they were", () => {
+    const failing = renderMessage(
+      {
+        ...org,
+        kind: "alert",
+        workflow,
+        incident: { ...missed, openedBy: "count", failureCount: 3 },
+      },
+      now
+    );
+    expect(failing.summary).toBe(
+      "[KeeperHub] Acme: Keeper failed 3 times in a row"
+    );
+    const reason = "Execution skipped: workflow is deactivated.";
+    const refused = renderMessage(
+      {
+        ...org,
+        kind: "alert",
+        workflow,
+        incident: { ...missed, lastError: reason, refused: { reason } },
+      },
+      now
+    );
+    for (const message of [failing, refused]) {
+      for (const text of [
+        message.summary,
+        message.subject,
+        message.chat,
+        message.text,
+      ]) {
+        expect(text).not.toContain("Missed run");
+      }
+    }
   });
 });
 

@@ -11,7 +11,11 @@ vi.mock("@/lib/explorer", () => ({
   getTransactionUrl: () => "",
 }));
 
+import { classifyExecutionError } from "@/lib/errors/classify";
+import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { ErrorCategory } from "@/lib/logging";
 import { EvmChainAdapter } from "@/lib/web3/chain-adapter/evm";
+import { formatContractError } from "@/lib/web3/decode-revert-error";
 import {
   broadcastTransactionHash,
   isOnChainPendingError,
@@ -413,6 +417,54 @@ describe("EvmChainAdapter send report and fixed gas limit", () => {
     );
     expect(providerOf(h).estimateGas).not.toHaveBeenCalled();
     expect(sendReport).toEqual({ route: "public", included: true });
+  });
+
+  it("ends a send the node refused for funds as a user error with nothing sent", async () => {
+    const h = createHarness(vi.fn());
+    const rpcManager = withManager(h);
+    const provider = (h.signer as { provider: Record<string, unknown> })
+      .provider;
+    // As ethers throws the node's answer: the signed bytes quoted, the reason under info.error.
+    provider.send = (method: string): Promise<unknown> =>
+      method === "eth_sendRawTransaction"
+        ? Promise.reject(
+            makeError(
+              "insufficient funds for intrinsic transaction cost",
+              "INSUFFICIENT_FUNDS",
+              {
+                transaction: { data: SIGNED_HEX },
+                info: {
+                  error: {
+                    code: -32_000,
+                    message: "insufficient funds for gas * price + value",
+                  },
+                },
+              }
+            )
+          )
+        : Promise.resolve(null);
+    provider.getTransaction = vi.fn().mockResolvedValue(null);
+    const sendReport: SendReport = {};
+
+    const error = await sendWith(h, {
+      gasOverrides: {},
+      rpcManager,
+      sendReport,
+    });
+
+    expect(isOnChainPendingError(error)).toBe(false);
+    expect(broadcastTransactionHash(error)).toBeUndefined();
+    expect(broadcastAttemptedOf(error, undefined, { kind: "unknown" })).toBe(
+      false
+    );
+    expect(sendReport).toEqual({});
+    const message = formatContractError(error);
+    expect(message).not.toContain(SIGNED_HEX.slice(2));
+    expect(classifyExecutionError(message)).toEqual({
+      errorCategory: ErrorCategory.TRANSACTION,
+      errorType: ExecutionErrorType.USER,
+      code: null,
+    });
   });
 
   // A node error ethers reports on eth_call, with the node's own words.
