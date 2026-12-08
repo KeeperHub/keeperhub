@@ -3112,7 +3112,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     if (tt === "Scheduled" || tt === "Schedule") {
       return "scheduled";
     }
-    if (tt === "Event") {
+    if (tt === "Event" || tt === "Function Call") {
       return "event";
     }
     return "manual";
@@ -4122,7 +4122,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
             );
           }
         } else if (triggerInput && Object.keys(triggerInput).length > 0) {
-          // On-chain event triggers (Event, Tempo Transfer) arrive with each arg
+          // On-chain triggers (Event, Tempo Transfer, Function Call) arrive with each arg
           // as a { value, type } wrapper; deserializeTriggerInput turns them into
           // real scalars so conditions and templates compare against the value,
           // not the wrapper object. Other trigger types pass through untouched.
@@ -4131,7 +4131,11 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
             ...deserializeTriggerInput(triggerType, triggerInput),
           };
 
-          if (triggerType === "Event" || triggerType === "Transfer") {
+          if (
+            triggerType === "Event" ||
+            triggerType === "Transfer" ||
+            triggerType === "Function Call"
+          ) {
             // Enrich event data with explorer links so the execution log UI can
             // render clickable transaction/address links. Uses a step function
             // to keep db/schema out of the workflow bundle.

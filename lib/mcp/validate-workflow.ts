@@ -19,6 +19,7 @@ import {
 import {
   type ChainWebsockets,
   eventTriggerRegistration,
+  functionCallTriggerIssues,
   type ProtocolEventAddressResolver,
 } from "@/lib/mcp/validate-workflow-trigger";
 import {
@@ -155,6 +156,13 @@ export function validateWorkflow(
     workflow.nodes,
     opts.chainWebsockets,
     opts.resolveProtocolEventAddress
+  )) {
+    errors.push(issue);
+  }
+
+  for (const issue of functionCallTriggerIssues(
+    workflow.nodes,
+    opts.chainWebsockets
   )) {
     errors.push(issue);
   }

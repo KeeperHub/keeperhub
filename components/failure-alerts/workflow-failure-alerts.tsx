@@ -1143,8 +1143,8 @@ export function WorkflowFailureAlerts({
       {!applies && (
         <p className="rounded-lg border border-dashed p-3 text-muted-foreground text-sm">
           Only runs started by hand, so alerts do not apply: you see the result
-          yourself. Add a Schedule, Event, Block, Webhook, Transfer or Pyth
-          Price trigger to get alerts.
+          yourself. Add a Schedule, Event, Block, Function Call, Webhook,
+          Transfer or Pyth Price trigger to get alerts.
         </p>
       )}
 

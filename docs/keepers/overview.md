@@ -56,6 +56,18 @@ Run your workflow every N blocks on a chosen network.
 
 **Use Cases:** Block-cadence monitoring, per-block price or state checks
 
+### Function Call Trigger
+Run your workflow when a transaction calls a specific function on a contract, even if the function emits no event.
+
+**Configuration:**
+- Network selection
+- Contract address and ABI
+- Function, with optional argument filters
+
+**Use Cases:** React to admin or parameter changes such as `setFee` or `pause`, watch calls to a contract you do not control, follow failed calls (each run reports whether the transaction succeeded or reverted)
+
+See [Function Call Trigger](/keepers/configuration#function-call-trigger) for details.
+
 ## Action Nodes
 
 Actions perform operations in your workflow. Connect multiple actions to create complex automations.

@@ -43,6 +43,10 @@ import {
   type ValidationErrorCode,
 } from "@/lib/mcp/validate-workflow-codes";
 import { isSolanaChain } from "@/lib/rpc/solana-chains";
+import {
+  type FunctionCallIssue,
+  resolveFunctionCallTrigger,
+} from "@/lib/workflow/function-call-trigger";
 import { WorkflowTriggerEnum } from "@/lib/workflow/store";
 
 type TriggerIssue = {
@@ -97,8 +101,9 @@ function readStringConfig(node: NodeLike, key: string): string | null {
   return typeof value === "string" ? value : null;
 }
 
-function findEventTrigger(
-  nodes: unknown
+function findTrigger(
+  nodes: unknown,
+  triggerType: WorkflowTriggerEnum
 ): { node: NodeLike; index: number } | null {
   if (!Array.isArray(nodes)) {
     return null;
@@ -108,11 +113,11 @@ function findEventTrigger(
     if (node?.data?.type !== "trigger") {
       continue;
     }
-    if (readStringConfig(node, "triggerType") === WorkflowTriggerEnum.EVENT) {
+    if (readStringConfig(node, "triggerType") === triggerType) {
       return { node, index };
     }
     // Only one trigger node exists per workflow, so a trigger of another type
-    // means there is no Event trigger to check.
+    // means there is no trigger of this type to check.
     return null;
   }
   return null;
@@ -133,10 +138,16 @@ function resolveChainId(node: NodeLike): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+const EVENT_WEBSOCKET_REASON =
+  "Event triggers subscribe to contract logs over WebSocket, so no Event trigger on this chain is ever registered.";
+const FUNCTION_CALL_WEBSOCKET_REASON =
+  "Function Call triggers follow new blocks over WebSocket, so no Function Call trigger on this chain ever runs.";
+
 function checkWebsocket(
   node: NodeLike,
   index: number,
-  chainWebsockets: ChainWebsockets
+  chainWebsockets: ChainWebsockets,
+  reason: string = EVENT_WEBSOCKET_REASON
 ): TriggerIssue[] {
   const chainId = resolveChainId(node);
   // A chain id this module cannot resolve is already reported by chainExists.
@@ -152,7 +163,7 @@ function checkWebsocket(
   return [
     issue(
       VALIDATION_ERROR_CODES.TRIGGER_CHAIN_HAS_NO_WEBSOCKET,
-      `Chain ${chainId} has no WebSocket endpoint configured. Event triggers subscribe to contract logs over WebSocket, so no Event trigger on this chain is ever registered.`,
+      `Chain ${chainId} has no WebSocket endpoint configured. ${reason}`,
       `nodes[${index}].config.network`
     ),
   ];
@@ -417,7 +428,7 @@ export function eventTriggerRegistration(
   chainWebsockets?: ChainWebsockets,
   resolveProtocolEventAddress?: ProtocolEventAddressResolver
 ): TriggerIssue[] {
-  const found = findEventTrigger(nodes);
+  const found = findTrigger(nodes, WorkflowTriggerEnum.EVENT);
   if (found === null) {
     return [];
   }
@@ -457,5 +468,53 @@ export function eventTriggerRegistration(
   }
 
   issues.push(...checkEventFragments(node, index, abi.events));
+  return issues;
+}
+
+const FUNCTION_CALL_MISSING_CODES: Partial<
+  Record<FunctionCallIssue["field"], ValidationErrorCode>
+> = {
+  network: VALIDATION_ERROR_CODES.TRIGGER_MISSING_NETWORK,
+  contractAddress: VALIDATION_ERROR_CODES.TRIGGER_MISSING_CONTRACT_ADDRESS,
+  contractABI: VALIDATION_ERROR_CODES.TRIGGER_MISSING_ABI,
+  functionName: VALIDATION_ERROR_CODES.TRIGGER_MISSING_FUNCTION_NAME,
+};
+
+/**
+ * Report the conditions under which a Function Call trigger never runs: the
+ * internal endpoint leaves out a trigger that does not resolve, and the
+ * transaction dispatcher needs the chain's WebSocket endpoint.
+ */
+export function functionCallTriggerIssues(
+  nodes: unknown,
+  chainWebsockets?: ChainWebsockets
+): TriggerIssue[] {
+  const found = findTrigger(nodes, WorkflowTriggerEnum.FUNCTION_CALL);
+  if (found === null) {
+    return [];
+  }
+  const { node, index } = found;
+  const issues: TriggerIssue[] = resolveFunctionCallTrigger(
+    node.data?.config ?? {}
+  ).issues.map((entry) =>
+    issue(
+      (entry.missing && FUNCTION_CALL_MISSING_CODES[entry.field]) ||
+        VALIDATION_ERROR_CODES.TRIGGER_INVALID_FUNCTION_CALL,
+      entry.missing
+        ? `${entry.message} The workflow never runs until it is set.`
+        : entry.message,
+      `nodes[${index}].config.${entry.field}`
+    )
+  );
+  if (chainWebsockets !== undefined) {
+    issues.push(
+      ...checkWebsocket(
+        node,
+        index,
+        chainWebsockets,
+        FUNCTION_CALL_WEBSOCKET_REASON
+      )
+    );
+  }
   return issues;
 }

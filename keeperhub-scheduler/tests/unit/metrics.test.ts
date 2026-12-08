@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { metrics, registry } from "../../lib/metrics.js";
+import { metrics, registry } from "../../block-dispatcher/metrics.js";
 
 describe("block dispatcher metrics", () => {
   afterEach(() => {

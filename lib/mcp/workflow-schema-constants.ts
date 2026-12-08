@@ -17,7 +17,7 @@ import { OPERATOR_METADATA } from "@/lib/workflow/nodes/condition/operator-metad
 
 // Shared by every trigger whose runs the executor dispatches; see
 // lib/workflow/execution-priority.ts.
-const EXECUTION_PRIORITY_DOC = `string - "standard" (default) or "low-latency". Low latency starts runs on a pre-warmed runner when one is available, typically in under a second instead of 10-20 seconds, for time-critical workflows. Best effort: when the environment has no pre-warmed runners, none is free, the organization has used its share of fast starts for the minute, or the plan does not include low-latency start (${PLANS[FEATURES["automation.low-latency-start"].requiredPlan].name} and above), the run starts the standard way. Applies to Schedule, Event, Block, Transfer and Pyth Price triggers; ignored for Manual and Webhook triggers and for manual or API runs.`;
+const EXECUTION_PRIORITY_DOC = `string - "standard" (default) or "low-latency". Low latency starts runs on a pre-warmed runner when one is available, typically in under a second instead of 10-20 seconds, for time-critical workflows. Best effort: when the environment has no pre-warmed runners, none is free, the organization has used its share of fast starts for the minute, or the plan does not include low-latency start (${PLANS[FEATURES["automation.low-latency-start"].requiredPlan].name} and above), the run starts the standard way. Applies to Schedule, Event, Block, Function Call, Transfer and Pyth Price triggers; ignored for Manual and Webhook triggers and for manual or API runs.`;
 
 const CONDITION_OPERATOR_DOCS = Object.entries(OPERATOR_METADATA)
   .map(
@@ -375,6 +375,51 @@ export const TRIGGERS = {
       parentSlot: "number - Solana: the parent slot",
       triggeredAt:
         "string - ISO timestamp when the block was detected (available on all trigger types)",
+    },
+  },
+  "Function Call": {
+    triggerType: "Function Call",
+    label: "Function Call",
+    description:
+      "Fires once for each mined transaction that calls a function on a contract directly (the transaction's to is the contract), with optional argument filters. Calls made by another contract are not seen. For a proxy, set the proxy address and the implementation ABI. Reverted transactions also fire; check status.",
+    requiredFields: {
+      network:
+        'string - EVM chain ID (e.g., "1" for Ethereum, "8453" for Base)',
+      contractAddress:
+        "string - Literal contract address the transaction is sent to (no template)",
+      contractABI:
+        "string - Contract ABI JSON containing the function (auto-fetched in the editor if the contract is verified)",
+      functionName:
+        'string - Function to watch: its name, or its full signature when the ABI has overloads (e.g., "transfer(address,uint256)")',
+    },
+    optionalFields: {
+      functionArgs:
+        'string - JSON array of argument filters, one per function argument in order; "" matches any value, otherwise the decoded value must equal it (case-insensitive). Same semantics as the Query Transaction History action. Example: ["0xabc...", ""]',
+      scope:
+        'string - Which calls are watched. Only "direct" (top-level calls) is supported, and is the default',
+      executionPriority: EXECUTION_PRIORITY_DOC,
+    },
+    outputFields: {
+      functionName: "string - Name of the called function",
+      functionSignature: 'string - Signature, e.g. "transfer(address,uint256)"',
+      selector: "string - 4-byte function selector",
+      args: "object - Decoded call arguments, by parameter name",
+      status: 'string - "success" or "reverted", from the transaction receipt',
+      gasUsed: "string - Gas used by the transaction",
+      logsCount: "number - Number of logs the transaction emitted",
+      from: "string - Sender of the transaction",
+      to: "string - The watched contract",
+      value: "string - Native value sent with the call, in wei",
+      transactionHash: "string - Hash of the transaction",
+      transactionIndex: "number - Index of the transaction in the block",
+      blockNumber: "number - Block the transaction was mined in",
+      blockHash: "string - Hash of that block",
+      blockTimestamp: "number - Unix timestamp of that block",
+      chainId: "number - Chain ID",
+      matches:
+        "array - Every matching call in the transaction, each with functionName, functionSignature, selector and args (one entry for a direct call)",
+      triggeredAt:
+        "string - ISO timestamp when the call was detected (available on all trigger types)",
     },
   },
   Transfer: {

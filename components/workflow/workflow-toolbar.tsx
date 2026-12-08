@@ -2052,7 +2052,8 @@ function RunButtonGroup({
     triggerType === WorkflowTriggerEnum.PYTH_PRICE ||
     triggerType === WorkflowTriggerEnum.EVENT ||
     triggerType === WorkflowTriggerEnum.BLOCK ||
-    triggerType === WorkflowTriggerEnum.TEMPO_PAYMENT;
+    triggerType === WorkflowTriggerEnum.TEMPO_PAYMENT ||
+    triggerType === WorkflowTriggerEnum.FUNCTION_CALL;
 
   const disabled =
     state.isExecuting ||

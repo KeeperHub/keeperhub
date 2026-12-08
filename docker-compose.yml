@@ -639,6 +639,38 @@ services:
       - minikube
 
   # ===========================================================================
+  # Tx Dispatcher (keeperhub-scheduler)
+  # Reads transactions of watched chains and routes Function Call triggers to SQS
+  # ===========================================================================
+  tx-dispatcher:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: tx-dispatcher
+    image: keeperhub-tx:latest
+    container_name: keeperhub-tx
+    restart: unless-stopped
+    working_dir: /app
+    environment:
+      KEEPERHUB_API_URL: http://app-dev:3000
+      INTERNAL_SERVICE_HMAC_SECRET: ${INTERNAL_SERVICE_HMAC_SECRET:-bG9jYWwtZGV2LWludGVybmFsLXNlcnZpY2UtaG1hYzA=}
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://localstack:4566
+      SQS_QUEUE_URL: http://localstack:4566/000000000000/keeperhub-workflow-queue
+      RECONCILE_INTERVAL_MS: "30000"
+      HEALTH_PORT: "3000"
+    depends_on:
+      localstack:
+        condition: service_healthy
+      app-dev:
+        condition: service_started
+    profiles:
+      - dev
+      - minikube
+
+  # ===========================================================================
   # Database Migrator (one-shot)
   # ===========================================================================
   migrator:

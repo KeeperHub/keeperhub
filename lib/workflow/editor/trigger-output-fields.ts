@@ -3,6 +3,7 @@
  * Defines output fields for different trigger types to enable template autocomplete
  */
 
+import { type AbiItem, resolveAbiFunction } from "@/lib/abi/utils";
 import { missedSlotRunsApply } from "@/lib/workflow/block-trigger-switches";
 import type { OutputField } from "@/plugins/registry";
 
@@ -123,6 +124,72 @@ export function getEventTriggerOutputFields(
     // If ABI parsing fails, return default fields
     return getEventTriggerOutputFields(undefined, undefined);
   }
+}
+
+const FUNCTION_CALL_NAME_FIELDS: OutputField[] = [
+  { field: "functionName", description: "Name of the called function" },
+  {
+    field: "functionSignature",
+    description: "Function signature, e.g. transfer(address,uint256)",
+  },
+  { field: "selector", description: "4-byte function selector" },
+];
+
+const FUNCTION_CALL_TX_FIELDS: OutputField[] = [
+  {
+    field: "status",
+    description: "success or reverted, from the transaction receipt",
+  },
+  { field: "gasUsed", description: "Gas used by the transaction" },
+  { field: "logsCount", description: "Number of logs the transaction emitted" },
+  { field: "from", description: "Sender of the transaction" },
+  { field: "to", description: "The watched contract" },
+  { field: "value", description: "Native value sent with the call, in wei" },
+  { field: "transactionHash", description: "Hash of the transaction" },
+  {
+    field: "transactionIndex",
+    description: "Index of the transaction in the block",
+  },
+  { field: "blockNumber", description: "Block the transaction was mined in" },
+  { field: "blockHash", description: "Hash of that block" },
+  { field: "blockTimestamp", description: "Unix timestamp of that block" },
+  {
+    field: "matches",
+    description:
+      "Every matching call in the transaction (one for a direct call)",
+  },
+  TRIGGERED_AT_FIELD,
+];
+
+// Function Call trigger outputs, with one args field per input of the function.
+function getFunctionCallOutputFields(
+  abi: unknown,
+  functionName: unknown
+): OutputField[] {
+  let entry: AbiItem | undefined;
+  try {
+    const parsed: unknown = typeof abi === "string" ? JSON.parse(abi) : null;
+    const resolution = Array.isArray(parsed)
+      ? resolveAbiFunction(
+          parsed as AbiItem[],
+          typeof functionName === "string" ? functionName : undefined
+        )
+      : null;
+    entry = resolution?.status === "found" ? resolution.entry : undefined;
+  } catch {
+    entry = undefined;
+  }
+  const argFields: OutputField[] = entry
+    ? (entry.inputs ?? []).map((input, index) => ({
+        field: `args.${input.name || `arg${index}`}`,
+        description: `Call argument: ${input.type}`,
+      }))
+    : [{ field: "args", description: "Decoded call arguments, by name" }];
+  return [
+    ...FUNCTION_CALL_NAME_FIELDS,
+    ...argFields,
+    ...FUNCTION_CALL_TX_FIELDS,
+  ];
 }
 
 /**
@@ -267,6 +334,10 @@ export function getTriggerOutputFields(
 
   if (triggerType === "Transfer") {
     return getTempoPaymentOutputFields();
+  }
+
+  if (triggerType === "Function Call") {
+    return getFunctionCallOutputFields(config.contractABI, config.functionName);
   }
 
   if (triggerType === "Event") {

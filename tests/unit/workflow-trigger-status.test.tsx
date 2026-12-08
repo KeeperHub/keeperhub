@@ -157,6 +157,7 @@ describe("TriggerFilters", () => {
     Schedule: 6,
     Event: 3,
     Block: 0,
+    "Function Call": 0,
     Webhook: 1,
     Transfer: 0,
     "Pyth Price": 0,

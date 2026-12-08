@@ -18,10 +18,10 @@
 import { ApiError, apiRequest, apiRequestWithAttempts } from "./http-client.js";
 
 /** Trigger sources the scheduler reports for phantom attribution. */
-export type PhantomTriggerSource = "schedule" | "block";
+export type PhantomTriggerSource = "schedule" | "block" | "event";
 
 /** Failure codes the scheduler assigns when an enqueue fails. */
-export type SchedulerErrorCode = "CS-0001" | "BS-0001" | "N-0002";
+export type SchedulerErrorCode = "CS-0001" | "BS-0001" | "ES-0001" | "N-0002";
 
 /** Why the platform refused to create the phantom (platform_paused: an operator switch). */
 export type PhantomRefusalReason =

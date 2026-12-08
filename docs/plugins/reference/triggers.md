@@ -24,7 +24,7 @@ Native Pyth Hermes price threshold crossing. Upstream signals are speculative, c
 | `threshold` | `string` | Yes | Decimal quote-currency price, up to 18 decimal places |
 | `rearmThreshold` | `string` | Yes | Price must return here before firing again; below the threshold for above, above for below |
 | `maxAgeSeconds` | `number or integer string` | No | Signal lifetime, 5 to 300 seconds; default 30. Expired updates and queued signals are discarded. |
-| `executionPriority` | `string` | No | "standard" (default) or "low-latency". Low latency starts runs on a pre-warmed runner when one is available, typically in under a second instead of 10-20 seconds, for time-critical workflows. Best effort: when the environment has no pre-warmed runners, none is free, the organization has used its share of fast starts for the minute, or the plan does not include low-latency start (Pro and above), the run starts the standard way. Applies to Schedule, Event, Block, Transfer and Pyth Price triggers; ignored for Manual and Webhook triggers and for manual or API runs. |
+| `executionPriority` | `string` | No | "standard" (default) or "low-latency". Low latency starts runs on a pre-warmed runner when one is available, typically in under a second instead of 10-20 seconds, for time-critical workflows. Best effort: when the environment has no pre-warmed runners, none is free, the organization has used its share of fast starts for the minute, or the plan does not include low-latency start (Pro and above), the run starts the standard way. Applies to Schedule, Event, Block, Function Call, Transfer and Pyth Price triggers; ignored for Manual and Webhook triggers and for manual or API runs. |
 
 ### Outputs
 
@@ -70,7 +70,7 @@ Time-based scheduled trigger using cron expressions
 | --- | --- | --- | --- |
 | `scheduleCron` | `string` | Yes | Cron expression (e.g., "\*/5 \* \* \* \*" for every 5 minutes, "0 9 \* \* \*" for daily at 9am) |
 | `scheduleTimezone` | `string` | No | Timezone (e.g., "America/New\_York", "UTC") |
-| `executionPriority` | `string` | No | "standard" (default) or "low-latency". Low latency starts runs on a pre-warmed runner when one is available, typically in under a second instead of 10-20 seconds, for time-critical workflows. Best effort: when the environment has no pre-warmed runners, none is free, the organization has used its share of fast starts for the minute, or the plan does not include low-latency start (Pro and above), the run starts the standard way. Applies to Schedule, Event, Block, Transfer and Pyth Price triggers; ignored for Manual and Webhook triggers and for manual or API runs. |
+| `executionPriority` | `string` | No | "standard" (default) or "low-latency". Low latency starts runs on a pre-warmed runner when one is available, typically in under a second instead of 10-20 seconds, for time-critical workflows. Best effort: when the environment has no pre-warmed runners, none is free, the organization has used its share of fast starts for the minute, or the plan does not include low-latency start (Pro and above), the run starts the standard way. Applies to Schedule, Event, Block, Function Call, Transfer and Pyth Price triggers; ignored for Manual and Webhook triggers and for manual or API runs. |
 
 ### Outputs
 
@@ -111,7 +111,7 @@ Blockchain event trigger - listens for smart contract events on-chain
 | `contractAddress` | `string` | Yes | Contract address to watch for events |
 | `contractABI` | `string` | Yes | Contract ABI JSON (auto-fetched if contract is verified) |
 | `eventName` | `string` | Yes | Event name to listen for (e.g., "Transfer", "Approval") |
-| `executionPriority` | `string` | No | "standard" (default) or "low-latency". Low latency starts runs on a pre-warmed runner when one is available, typically in under a second instead of 10-20 seconds, for time-critical workflows. Best effort: when the environment has no pre-warmed runners, none is free, the organization has used its share of fast starts for the minute, or the plan does not include low-latency start (Pro and above), the run starts the standard way. Applies to Schedule, Event, Block, Transfer and Pyth Price triggers; ignored for Manual and Webhook triggers and for manual or API runs. |
+| `executionPriority` | `string` | No | "standard" (default) or "low-latency". Low latency starts runs on a pre-warmed runner when one is available, typically in under a second instead of 10-20 seconds, for time-critical workflows. Best effort: when the environment has no pre-warmed runners, none is free, the organization has used its share of fast starts for the minute, or the plan does not include low-latency start (Pro and above), the run starts the standard way. Applies to Schedule, Event, Block, Function Call, Transfer and Pyth Price triggers; ignored for Manual and Webhook triggers and for manual or API runs. |
 
 ### Outputs
 
@@ -137,7 +137,7 @@ Blockchain block trigger - fires workflow at block intervals on a chain
 | --- | --- | --- | --- |
 | `network` | `string` | Yes | Chain ID (e.g., "1" for Ethereum, "8453" for Base) |
 | `blockInterval` | `string` | Yes | Fire every N blocks (e.g., "1" for every block, "10" for every 10th) |
-| `executionPriority` | `string` | No | "standard" (default) or "low-latency". Low latency starts runs on a pre-warmed runner when one is available, typically in under a second instead of 10-20 seconds, for time-critical workflows. Best effort: when the environment has no pre-warmed runners, none is free, the organization has used its share of fast starts for the minute, or the plan does not include low-latency start (Pro and above), the run starts the standard way. Applies to Schedule, Event, Block, Transfer and Pyth Price triggers; ignored for Manual and Webhook triggers and for manual or API runs. |
+| `executionPriority` | `string` | No | "standard" (default) or "low-latency". Low latency starts runs on a pre-warmed runner when one is available, typically in under a second instead of 10-20 seconds, for time-critical workflows. Best effort: when the environment has no pre-warmed runners, none is free, the organization has used its share of fast starts for the minute, or the plan does not include low-latency start (Pro and above), the run starts the standard way. Applies to Schedule, Event, Block, Function Call, Transfer and Pyth Price triggers; ignored for Manual and Webhook triggers and for manual or API runs. |
 | `skipIfRunning` | `string` | No | EVM networks only. "true": a block that fires while a run of this workflow is still pending or running does not start a run; one Skipped row per blocking run counts the skipped blocks and slots, once each (a repeat within 2 minutes is not counted again). Runs started through the listed-workflow call endpoint do not block, and a run older than the stale-run limit (30 minutes by default) with no step finished within that limit no longer blocks. true and "true" are both accepted. Default "false" |
 | `runOnMissedSlot` | `string` | No | "true": when no block arrives 4 s into a slot, the workflow runs anyway; at most one run per slot. Takes effect only on Ethereum Mainnet, Sepolia and Hoodi with blockInterval 1; saved but ignored otherwise. Best effort. true and "true" are both accepted. Default "false" |
 
@@ -161,6 +161,47 @@ Blockchain block trigger - fires workflow at block intervals on a chain
 | `parentSlot` | `number` | Solana: the parent slot |
 | `triggeredAt` | `string` | ISO timestamp when the block was detected (available on all trigger types) |
 
+## Function Call
+
+Trigger type: `Function Call`.
+
+Fires once for each mined transaction that calls a function on a contract directly (the transaction's to is the contract), with optional argument filters. Calls made by another contract are not seen. For a proxy, set the proxy address and the implementation ABI. Reverted transactions also fire; check status.
+
+### Inputs
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `network` | `string` | Yes | EVM chain ID (e.g., "1" for Ethereum, "8453" for Base) |
+| `contractAddress` | `string` | Yes | Literal contract address the transaction is sent to (no template) |
+| `contractABI` | `string` | Yes | Contract ABI JSON containing the function (auto-fetched in the editor if the contract is verified) |
+| `functionName` | `string` | Yes | Function to watch: its name, or its full signature when the ABI has overloads (e.g., "transfer(address,uint256)") |
+| `functionArgs` | `string` | No | JSON array of argument filters, one per function argument in order; "" matches any value, otherwise the decoded value must equal it (case-insensitive). Same semantics as the Query Transaction History action. Example: \["0xabc...", ""\] |
+| `scope` | `string` | No | Which calls are watched. Only "direct" (top-level calls) is supported, and is the default |
+| `executionPriority` | `string` | No | "standard" (default) or "low-latency". Low latency starts runs on a pre-warmed runner when one is available, typically in under a second instead of 10-20 seconds, for time-critical workflows. Best effort: when the environment has no pre-warmed runners, none is free, the organization has used its share of fast starts for the minute, or the plan does not include low-latency start (Pro and above), the run starts the standard way. Applies to Schedule, Event, Block, Function Call, Transfer and Pyth Price triggers; ignored for Manual and Webhook triggers and for manual or API runs. |
+
+### Outputs
+
+| Output | Type | Description |
+| --- | --- | --- |
+| `functionName` | `string` | Name of the called function |
+| `functionSignature` | `string` | Signature, e.g. "transfer(address,uint256)" |
+| `selector` | `string` | 4-byte function selector |
+| `args` | `object` | Decoded call arguments, by parameter name |
+| `status` | `string` | "success" or "reverted", from the transaction receipt |
+| `gasUsed` | `string` | Gas used by the transaction |
+| `logsCount` | `number` | Number of logs the transaction emitted |
+| `from` | `string` | Sender of the transaction |
+| `to` | `string` | The watched contract |
+| `value` | `string` | Native value sent with the call, in wei |
+| `transactionHash` | `string` | Hash of the transaction |
+| `transactionIndex` | `number` | Index of the transaction in the block |
+| `blockNumber` | `number` | Block the transaction was mined in |
+| `blockHash` | `string` | Hash of that block |
+| `blockTimestamp` | `number` | Unix timestamp of that block |
+| `chainId` | `number` | Chain ID |
+| `matches` | `array` | Every matching call in the transaction, each with functionName, functionSignature, selector and args (one entry for a direct call) |
+| `triggeredAt` | `string` | ISO timestamp when the call was detected (available on all trigger types) |
+
 ## Transfer
 
 Trigger type: `Transfer`.
@@ -175,7 +216,7 @@ Fires when a TIP-20 TransferWithMemo payment lands on a watched Tempo address, w
 | `contractAddress` | `string` | Yes | TIP-20 stablecoin token contract to watch for payments |
 | `recipientAddress` | `string` | Yes | The deposit address to match against the transfer recipient |
 | `memo` | `string` | No | Only fire when the transfer memo matches. A 0x + 64-hex value matches exactly; a shorter string matches as a prefix |
-| `executionPriority` | `string` | No | "standard" (default) or "low-latency". Low latency starts runs on a pre-warmed runner when one is available, typically in under a second instead of 10-20 seconds, for time-critical workflows. Best effort: when the environment has no pre-warmed runners, none is free, the organization has used its share of fast starts for the minute, or the plan does not include low-latency start (Pro and above), the run starts the standard way. Applies to Schedule, Event, Block, Transfer and Pyth Price triggers; ignored for Manual and Webhook triggers and for manual or API runs. |
+| `executionPriority` | `string` | No | "standard" (default) or "low-latency". Low latency starts runs on a pre-warmed runner when one is available, typically in under a second instead of 10-20 seconds, for time-critical workflows. Best effort: when the environment has no pre-warmed runners, none is free, the organization has used its share of fast starts for the minute, or the plan does not include low-latency start (Pro and above), the run starts the standard way. Applies to Schedule, Event, Block, Function Call, Transfer and Pyth Price triggers; ignored for Manual and Webhook triggers and for manual or API runs. |
 
 ### Outputs
 

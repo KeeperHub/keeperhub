@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildHealthStatus } from "../../block-dispatcher/health.js";
+import { buildHealthStatus } from "../../lib/health.js";
 
 const alive = { alive: true };
 const dead = { alive: false };

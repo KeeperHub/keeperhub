@@ -26,6 +26,7 @@ export const LOW_LATENCY_TRIGGERS: Readonly<Record<string, readonly string[]>> =
     Schedule: ["schedule"],
     Event: ["event"],
     Block: ["block"],
+    "Function Call": ["event"],
     Transfer: ["event"],
     "Pyth Price": ["event", "upstream"],
   };

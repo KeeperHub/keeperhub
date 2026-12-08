@@ -130,6 +130,7 @@ A workflow starts from one trigger node. `data.config.triggerType` selects the t
 | `Webhook` | Its webhook URL receives a request. | `webhookSchema`, `webhookMockRequest` |
 | `Event` | A contract emits the event. | `network`, `contractAddress`, `contractABI`, `eventName` |
 | `Block` | A chain reaches the block interval. | `network`, `blockInterval` |
+| `Function Call` | A mined transaction calls the function on the contract directly. | `network`, `contractAddress`, `contractABI`, `functionName`, `functionArgs` |
 | `Transfer` | A TIP-20 transfer with a memo reaches a watched Tempo address. | `network`, `contractAddress`, `recipientAddress`, `memo` |
 | `Pyth Price` | A Pyth price crosses a threshold. Offered only where the trigger is enabled. | `feedId`, `direction`, `threshold`, `rearmThreshold`, `maxAgeSeconds` |
 

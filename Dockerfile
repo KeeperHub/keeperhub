@@ -227,6 +227,18 @@ USER scheduler
 EXPOSE 3000
 CMD ["tsx", "block-dispatcher/index.ts"]
 
+# Stage 2.7e: Tx Dispatcher (Function Call triggers)
+FROM scheduler-base AS tx-dispatcher
+COPY --link --from=source /app/keeperhub-scheduler/tx-dispatcher/ ./tx-dispatcher/
+COPY --link --from=source /app/keeperhub-scheduler/lib/ ./lib/
+COPY --link --from=source /app/keeperhub-scheduler/log-facade.ts ./log-facade.ts
+COPY --link --from=source /app/keeperhub-scheduler/package.json ./package.json
+COPY --link --from=source /app/keeperhub-scheduler/tsconfig.json ./tsconfig.json
+RUN chown -R scheduler:scheduler /app
+USER scheduler
+EXPOSE 3000
+CMD ["tsx", "tx-dispatcher/index.ts"]
+
 # Stage 2.8: Workflow Runner stage (for executing workflows in K8s Jobs)
 # The K8s Job runs this image as a non-root user pinned to UID/GID 1000
 # (keeperhub-executor/k8s-job.ts -> RUNNER_UID/RUNNER_GID). node:*-alpine ships
