@@ -93,7 +93,12 @@ async function loadContext(
     .limit(1);
 
   if (!invite) {
-    return { ok: false, status: 404, error: "Invitation not found" };
+    return {
+      ok: false,
+      status: 404,
+      error: "Invitation not found",
+      code: "not_found",
+    };
   }
   if (!isWalletEmail(invite.email)) {
     return {

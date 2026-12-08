@@ -101,6 +101,14 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
     await queryClient`UPDATE member SET role = ${role} WHERE id = ${memberId(userId)}`;
   }
 
+  // In one transaction: the database refuses an organization left without an Owner.
+  async function makeOwner(userId: string): Promise<void> {
+    await queryClient.begin(async (sql) => {
+      await sql`UPDATE member SET role = 'admin' WHERE id = ${memberId(OWNER)}`;
+      await sql`UPDATE member SET role = 'owner' WHERE id = ${memberId(userId)}`;
+    });
+  }
+
   // The link of the last request sent; accept uses it unless told otherwise.
   let lastToken = "";
 
@@ -328,8 +336,7 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
       [
         "the requester is no longer the owner",
         async (): Promise<void> => {
-          await setRole(OWNER, "admin");
-          await setRole(ADMIN_2, "owner");
+          await makeOwner(ADMIN_2);
         },
       ],
     ])("is null and deletes the request when %s", async (_case, breakIt) => {
@@ -594,8 +601,7 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
     it("refuses when the requester is no longer the owner", async () => {
       await ask();
       const id = await requestId();
-      await setRole(OWNER, "admin");
-      await setRole(ADMIN_2, "owner");
+      await makeOwner(ADMIN_2);
 
       expect(await accept(id, ADMIN)).toEqual({
         success: false,

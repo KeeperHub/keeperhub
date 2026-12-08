@@ -12,6 +12,7 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import {
+  invitationCancelledEvents,
   type OwnedOrg,
   ownedOrgsBlockingDeactivation,
   ownedOrgsWithOthers,
@@ -224,15 +225,7 @@ export async function POST(request: Request): Promise<NextResponse> {
           })),
           // Open invitations of orgs this user owned: nobody joins an org
           // whose Owner is gone. Org-scoped like the keys above.
-          ...cancelled.map((invite) => ({
-            actor: { ...actor, organizationId: invite.organizationId },
-            action: "member.invitation_cancelled",
-            resourceType: "invitation",
-            resourceId: invite.id,
-            correlationId,
-            before: { email: invite.email, role: invite.role },
-            metadata: { reason: "owner_deactivated" },
-          })),
+          ...invitationCancelledEvents(cancelled, actor, correlationId),
         ];
         await recordAuditEvents(events, tx);
       });

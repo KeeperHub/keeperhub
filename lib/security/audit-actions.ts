@@ -150,6 +150,10 @@ const ACTION_MAP: Record<string, AuditActionDescription> = {
     kind: "remove",
   },
   "member.joined": { phrase: "joined the organization", kind: "add" },
+  "member.join_undone": {
+    phrase: "could not join because the owner was deactivated",
+    kind: "remove",
+  },
   "member.left": { phrase: "left the organization", kind: "remove" },
   "member.removed": { phrase: "removed a member", kind: "remove" },
   "org.ownership_transfer_requested": {

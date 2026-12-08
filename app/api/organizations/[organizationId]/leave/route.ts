@@ -4,9 +4,13 @@ import { auth } from "@/lib/auth";
 import { hashSessionToken } from "@/lib/auth-session-token-hash";
 import { db } from "@/lib/db";
 import { mcpOauthRefreshTokens, member, sessions } from "@/lib/db/schema";
-import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { ErrorCategory, logSystemError, logSystemWarn } from "@/lib/logging";
 import { getActiveOrgId } from "@/lib/middleware/org-context";
 import { includesOwner } from "@/lib/org/assignable-role";
+import {
+  isKeepsOwnerRefusal,
+  KEEPS_OWNER_MESSAGE,
+} from "@/lib/org/keeps-owner";
 import { OWNER_CANNOT_LEAVE } from "@/lib/org/leave-copy";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
@@ -129,6 +133,18 @@ export async function POST(
 
     return NextResponse.json({ success: true }, { status: 200 });
   } catch (err) {
+    // Backstop: the role is read under lock above, so this should not happen.
+    if (isKeepsOwnerRefusal(err)) {
+      logSystemWarn(
+        ErrorCategory.DATABASE,
+        "[Org] Refused a leave that would leave no Owner",
+        err
+      );
+      return NextResponse.json(
+        { error: KEEPS_OWNER_MESSAGE, code: "ORGANIZATION_MUST_KEEP_OWNER" },
+        { status: 409 }
+      );
+    }
     logSystemError(ErrorCategory.DATABASE, "Leave organization failed", err, {
       endpoint: "/api/organizations/[organizationId]/leave",
       operation: "leave",

@@ -20,6 +20,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession } } }));
 vi.mock("@/lib/org/active-owner", () => ({
   hasActiveOwner,
+  lockOwnerRows: vi.fn(),
   NO_ACTIVE_OWNER_MESSAGE: "no active owner",
 }));
 vi.mock("@/lib/org/wallet-invite-challenge", () => ({
@@ -133,6 +134,15 @@ describe("wallet invitation accept: role", () => {
       expect(getInviteChallengeMessage).not.toHaveBeenCalled();
     }
   );
+
+  it("names an unknown invitation not_found, so the page can close", async () => {
+    state.invite = undefined as unknown as Record<string, unknown>;
+
+    const response = await get();
+
+    expect(response.status).toBe(404);
+    expect((await response.json()).code).toBe("not_found");
+  });
 
   it("refuses when the organization's Owner was deactivated", async () => {
     hasActiveOwner.mockResolvedValue(false);
