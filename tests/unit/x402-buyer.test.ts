@@ -259,7 +259,11 @@ describe("checkQuote", () => {
     );
     expect(overCap.ok).toBe(false);
     if (!overCap.ok) {
-      expect(overCap.code).toBe("NO_ACCEPTABLE_REQUIREMENT");
+      // The refusal names the window, not the supported shape: the entry
+      // was otherwise payable.
+      expect(overCap.code).toBe("VALIDITY_EXCEEDS_MAX");
+      expect(overCap.error).toContain("3600");
+      expect(overCap.error).toContain("600");
     }
     const atCap = checkQuote(
       v2Body([exactRequirement({ maxTimeoutSeconds: 600 })]),

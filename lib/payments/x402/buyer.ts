@@ -78,6 +78,7 @@ export type QuoteCheckFailure = {
     | "INVALID_MAX_PRICE"
     | "AMOUNT_EXCEEDS_MAX_PRICE"
     | "AMOUNT_EXCEEDS_CEILING"
+    | "VALIDITY_EXCEEDS_MAX"
     | "PAYEE_MISMATCH";
   error: string;
 };
@@ -140,26 +141,36 @@ type RawRequirement = {
 };
 
 /**
- * Check one 402 `accepts` entry against the only shape this step pays:
- * x402 v2 `exact` for USDC on the Base rail. Returns the checked fields or
- * null when the entry is not acceptable (wrong scheme/network/asset, or a
- * malformed field).
+ * The outcome of checking one `accepts` entry. "unsupported" covers every
+ * refusal the author cannot act on (wrong scheme/network/asset, malformed
+ * fields); "validity" is kept distinct because the entry is otherwise
+ * payable and the author can ask the seller for a shorter window.
  */
-function checkRequirement(entry: unknown): {
-  amountRaw: bigint;
-  payTo: string;
-  validitySeconds: number;
-  requirement: PaymentRequirements;
-} | null {
+type RequirementCheck =
+  | {
+      status: "ok";
+      amountRaw: bigint;
+      payTo: string;
+      validitySeconds: number;
+      requirement: PaymentRequirements;
+    }
+  | { status: "unsupported" }
+  | { status: "validity"; validitySeconds: number };
+
+/**
+ * Check one 402 `accepts` entry against the only shape this step pays:
+ * x402 v2 `exact` for USDC on the Base rail.
+ */
+function checkRequirement(entry: unknown): RequirementCheck {
   if (!isRecord(entry)) {
-    return null;
+    return { status: "unsupported" };
   }
   const req = entry as RawRequirement;
   if (req.scheme !== "exact") {
-    return null;
+    return { status: "unsupported" };
   }
   if (req.network !== BASE_RAIL.network) {
-    return null;
+    return { status: "unsupported" };
   }
   // The asset must name the rail's USDC contract, but the value is only ever
   // USED for comparison: the signature's verifyingContract comes from the
@@ -168,17 +179,17 @@ function checkRequirement(entry: unknown): {
     typeof req.asset !== "string" ||
     req.asset.toLowerCase() !== BASE_RAIL.asset.toLowerCase()
   ) {
-    return null;
+    return { status: "unsupported" };
   }
   if (typeof req.amount !== "string" || !RAW_AMOUNT_RE.test(req.amount)) {
-    return null;
+    return { status: "unsupported" };
   }
   const amountRaw = BigInt(req.amount);
   if (amountRaw <= BigInt(0)) {
-    return null;
+    return { status: "unsupported" };
   }
   if (!isHexAddress(req.payTo)) {
-    return null;
+    return { status: "unsupported" };
   }
   const maxTimeoutSeconds = req.maxTimeoutSeconds;
   if (
@@ -186,7 +197,7 @@ function checkRequirement(entry: unknown): {
     !Number.isFinite(maxTimeoutSeconds) ||
     maxTimeoutSeconds <= 0
   ) {
-    return null;
+    return { status: "unsupported" };
   }
   // A validity window over the cap is refused, not shortened: the entry
   // is echoed back as the payload's `accepted`, and the seller matches
@@ -194,9 +205,13 @@ function checkRequirement(entry: unknown): {
   // requirement and the seller would answer 402 after the authorization
   // was sent.
   if (maxTimeoutSeconds > MAX_VALIDITY_SECONDS) {
-    return null;
+    return {
+      status: "validity",
+      validitySeconds: Math.floor(maxTimeoutSeconds),
+    };
   }
   return {
+    status: "ok",
     amountRaw,
     payTo: req.payTo,
     validitySeconds: Math.floor(maxTimeoutSeconds),
@@ -249,12 +264,23 @@ export function checkQuote(
   // Take the first acceptable entry that also passes the price checks: a
   // seller may offer several entries, and an over-priced first entry must
   // not refuse a later one the step would happily pay. When no entry
-  // passes, the first price failure is the refusal worth surfacing.
-  let candidate: ReturnType<typeof checkRequirement> | null = null;
+  // passes, the first price failure is the refusal worth surfacing; an
+  // entry refused only for its validity window is tracked the same way,
+  // so that refusal names the window rather than the supported shape.
+  let candidate: Extract<RequirementCheck, { status: "ok" }> | null = null;
   let priceFailure: QuoteCheckFailure | null = null;
+  let validityFailure: QuoteCheckFailure | null = null;
   for (const entry of accepts) {
     const checked = checkRequirement(entry);
-    if (!checked) {
+    if (checked.status === "validity") {
+      validityFailure ??= {
+        ok: false,
+        code: "VALIDITY_EXCEEDS_MAX",
+        error: `Quoted validity window of ${checked.validitySeconds} seconds exceeds the ${MAX_VALIDITY_SECONDS} second maximum this step will sign for`,
+      };
+      continue;
+    }
+    if (checked.status !== "ok") {
       continue;
     }
     if (checked.amountRaw > maxPriceRaw) {
@@ -279,6 +305,9 @@ export function checkQuote(
   if (!candidate) {
     if (priceFailure) {
       return priceFailure;
+    }
+    if (validityFailure) {
+      return validityFailure;
     }
     return {
       ok: false,
