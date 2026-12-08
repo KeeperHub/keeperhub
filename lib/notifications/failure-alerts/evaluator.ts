@@ -15,6 +15,7 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
+import { scheduleDispatchKey } from "@/keeperhub-scheduler/lib/dispatch-key";
 import { db } from "@/lib/db";
 import {
   failureAlertDeliveries,
@@ -72,6 +73,7 @@ import { heldSql } from "./held-sql";
 import {
   DISPATCH_TOLERANCE_MS,
   missedDueAt,
+  nextDueAfter,
   ranRecentlyCutoff,
 } from "./missed-runs";
 import { activePause } from "./org-pause";
@@ -2225,6 +2227,132 @@ async function refreshMissedRefusals(now: Date): Promise<void> {
   }
 }
 
+/** Missed slots older than this are not reported; also how long a reported key is remembered. */
+const NO_RUN_ROW_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+const NO_RUN_ROW_REPORTED_MAX = 10_000;
+/** Above this many slots in one cycle, one error with samples instead of one per slot. */
+const NO_RUN_ROW_EACH_MAX = 20;
+const NO_RUN_ROW_SAMPLES = 5;
+/** Dispatch keys already reported, with their due time; per pod, so each pod reports a key at most once. */
+const reportedNoRunRow = new Map<string, number>();
+
+/** How long after its slot a dispatch may still record a refusal (a catch-up after a leader change). */
+const LATE_DISPATCH_ALLOWANCE_MS = 5 * 60 * 1000;
+
+type MissedSlot = Parameters<typeof nextDueAfter>[0] & {
+  scheduleId: string;
+  workflowId: string;
+  dueAt: Date;
+};
+
+/** The keys of these slots that a run row carries, or that a refused run's hourly row covers. */
+async function accountedSlots(
+  slots: Map<string, MissedSlot>
+): Promise<Set<string>> {
+  const tolerance = DISPATCH_TOLERANCE_MS / 1000;
+  const values = sql.join(
+    [...slots].map(([key, slot]) => {
+      const due = slot.dueAt.getTime();
+      const from = beforeBucket(new Date(due - DISPATCH_TOLERANCE_MS));
+      // Before the next slot, so a refusal of that one never covers this one.
+      const until = new Date(
+        Math.min(
+          due + LATE_DISPATCH_ALLOWANCE_MS,
+          nextDueAfter(slot, slot.dueAt)?.getTime() ?? Number.POSITIVE_INFINITY
+        )
+      );
+      return sql`(${key}::text, ${slot.workflowId}::text, ${slot.dueAt.toISOString()}::timestamp, ${from.toISOString()}::timestamp, ${until.toISOString()}::timestamp)`;
+    }),
+    sql`, `
+  );
+  // Refused rows as latestRefusals reads them; one spans its first to its newest refusal.
+  const rows = await db.execute<{ key: string }>(sql`SELECT slot.key
+    FROM (VALUES ${values}) AS slot(key, workflow_id, due_at, bucket_from, until)
+    WHERE EXISTS (SELECT 1 FROM ${workflowExecutions}
+        WHERE ${workflowExecutions.dispatchKey} = slot.key)
+      OR EXISTS (SELECT 1 FROM ${workflowExecutions}
+        WHERE ${workflowExecutions.workflowId} = slot.workflow_id
+          AND ${workflowExecutions.startedAt} >= slot.bucket_from
+          AND ${workflowExecutions.startedAt} < slot.until
+          AND coalesce(${workflowExecutions.completedAt}, ${workflowExecutions.startedAt})
+            >= slot.due_at - make_interval(secs => ${tolerance})
+          AND ${workflowExecutions.deletedAt} IS NULL
+          AND ${REFUSED_RUN_SQL}
+          AND ${workflowExecutions.errorCategory} IS NOT NULL)`);
+  return new Set([...rows].map((row) => row.key));
+}
+
+/** Tells our team, once per pod, of each missed slot in any org whose dispatch key no run row carries. */
+async function reportSlotsWithoutRunRow(
+  rows: MissedSlot[],
+  now: Date
+): Promise<void> {
+  const since = now.getTime() - NO_RUN_ROW_LOOKBACK_MS;
+  for (const [key, dueAt] of reportedNoRunRow) {
+    if (dueAt < since) {
+      reportedNoRunRow.delete(key);
+    }
+  }
+  const slots = new Map<string, MissedSlot>();
+  for (const row of rows) {
+    const key = scheduleDispatchKey(row.scheduleId, row.dueAt);
+    if (row.dueAt.getTime() >= since && !reportedNoRunRow.has(key)) {
+      slots.set(key, row);
+    }
+  }
+  if (slots.size === 0) {
+    return;
+  }
+  let accounted: Set<string>;
+  try {
+    accounted = await accountedSlots(slots);
+  } catch (error) {
+    logSystemError(
+      ErrorCategory.DATABASE,
+      "[FailureAlerts] Could not look up run rows for missed slots",
+      error
+    );
+    return;
+  }
+  const missing = [...slots].filter(([key]) => !accounted.has(key));
+  for (const [key, slot] of missing) {
+    if (reportedNoRunRow.size >= NO_RUN_ROW_REPORTED_MAX) {
+      const [oldest] = reportedNoRunRow.keys();
+      if (oldest !== undefined) {
+        reportedNoRunRow.delete(oldest);
+      }
+    }
+    reportedNoRunRow.set(key, slot.dueAt.getTime());
+  }
+  if (missing.length > NO_RUN_ROW_EACH_MAX) {
+    logSystemError(
+      ErrorCategory.WORKFLOW_ENGINE,
+      "[FailureAlerts] Many missed scheduled runs have no run row for their slot",
+      new Error(`${missing.length} slots with no run row`),
+      {
+        slots: String(missing.length),
+        sample: missing
+          .slice(0, NO_RUN_ROW_SAMPLES)
+          .map(([key]) => key)
+          .join(" "),
+      }
+    );
+    return;
+  }
+  for (const [key, slot] of missing) {
+    logSystemError(
+      ErrorCategory.WORKFLOW_ENGINE,
+      "[FailureAlerts] A missed scheduled run has no run row for its slot",
+      new Error(`no run row for ${key}`),
+      {
+        workflow_id: slot.workflowId,
+        schedule_id: slot.scheduleId,
+        due_at: slot.dueAt.toISOString(),
+      }
+    );
+  }
+}
+
 /** Schedules past due plus grace with no run since; many at once pages our team. */
 export async function checkMissedSchedules(
   now: Date,
@@ -2420,6 +2548,10 @@ export async function checkMissedSchedules(
   }
   await queueAlerts(opened, now, stats);
   await refreshMissedRefusals(now);
+  // Every org, whatever its rollout or pause; an outage is already reported above.
+  if (!platformWide) {
+    await reportSlotsWithoutRunRow(lateAnywhere, now);
+  }
 }
 
 /** Records the newest trigger-fed row taken, for the watchdog; never holds up the cycle. */

@@ -11,6 +11,7 @@ import {
   unlistWorkflow,
   updateWorkflowListing,
 } from "@/lib/mcp/listing";
+import { INVALID_PRICE_MESSAGE } from "@/lib/mcp/listing-validators";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { checkIpRateLimit, getClientIp } from "@/lib/mcp/rate-limit";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
@@ -75,6 +76,12 @@ function mapListingError(
         message: "Unlist the workflow before changing the price.",
       },
       { status: HttpStatus.CONFLICT }
+    );
+  }
+  if (error === "INVALID_PRICE") {
+    return NextResponse.json(
+      { error: "INVALID_PRICE", message: INVALID_PRICE_MESSAGE },
+      { status: HttpStatus.UNPROCESSABLE_ENTITY }
     );
   }
   if (error === "SLUG_REQUIRED") {

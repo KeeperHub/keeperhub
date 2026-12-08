@@ -34,6 +34,11 @@ describe("escapeText", () => {
     expect(escapeText("`a|b` and x_y")).toBe("`a\\|b` and x\\_y");
   });
 
+  it("keeps a code span cell whole when a backslash precedes a pipe", () => {
+    expect(escapeText("`a\\|b`")).toBe("`a\\\\\\|b`");
+    expect(escapeText("`a\\b`")).toBe("`a\\b`");
+  });
+
   it("replaces em dashes and spaced double hyphens", () => {
     expect(escapeText("true \u2014 on a topic")).toBe("true, on a topic");
     expect(escapeText("unknown -- test for null")).toBe(
@@ -53,6 +58,13 @@ describe("escapeText", () => {
 describe("code", () => {
   it("replaces a backtick that would end the span", () => {
     expect(code("a`b")).toBe("`a'b`");
+  });
+
+  it("escapes backslashes only where they precede a pipe", () => {
+    expect(code("a|b")).toBe("`a\\|b`");
+    expect(code("a\\|b")).toBe("`a\\\\\\|b`");
+    expect(code("a\\\\|b")).toBe("`a\\\\\\\\\\|b`");
+    expect(code("^\\d+$")).toBe("`^\\d+$`");
   });
 });
 

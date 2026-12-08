@@ -28,8 +28,8 @@ import {
   type LeaderElectionHandle,
   runWithLeaderElection,
 } from "../lib/leader-election.js";
-import { dispatch } from "./dispatch.js";
 import { registry } from "./metrics.js";
+import { ScheduleTicker, TICK_OFFSET_MS } from "./ticker.js";
 
 // Log and swallow detached promise rejections so transient failures do not
 // crash the dispatcher (Node v15+ exits on unhandled rejection by default).
@@ -48,101 +48,6 @@ process.on("uncaughtException", (error: Error) => {
   );
   process.exit(1);
 });
-
-// How far past the minute boundary (:00) each tick fires. 2 s ensures cron
-// occurrences (which land at :00) are always comfortably in the past without
-// pushing the trigger time close to the 5-second SLA ceiling.
-const TICK_OFFSET_MS = Number(process.env.TICK_OFFSET_MS ?? 2_000);
-
-/**
- * Returns the number of milliseconds until the next tick target:
- * the start of the next wall-clock minute plus TICK_OFFSET_MS.
- *
- * Example: if now is 09:00:42.500 and TICK_OFFSET_MS=2000 the next target
- * is 09:01:02.000, so this returns ~19_500 ms.
- */
-function msUntilNextTick(): number {
-  const msIntoMinute = Date.now() % 60_000;
-  if (msIntoMinute < TICK_OFFSET_MS) {
-    // Still early in the current minute — fire at TICK_OFFSET_MS of this minute.
-    return TICK_OFFSET_MS - msIntoMinute;
-  }
-  // Past the target for this minute — wait to the same offset in the next minute.
-  return 60_000 - msIntoMinute + TICK_OFFSET_MS;
-}
-
-/**
- * Drives the aligned minute-boundary dispatch loop, but only while this
- * instance is the leader. `start()` is called on acquiring leadership and
- * `stop()` on losing it, so a standby holds an idle ticker and never dispatches.
- */
-class ScheduleTicker {
-  // lastTickAt tracks the `now` of the previous pass so each tick's window
-  // covers exactly (lastTickAt, now] — no gaps, no double-fires. It resets to
-  // null when leadership (re)starts, so the first pass uses a synthetic
-  // (now - 60s, now] window and recovers any occurrence missed during handover.
-  private lastTickAt: Date | null = null;
-  private timer: ReturnType<typeof setTimeout> | null = null;
-  private stopped = true;
-
-  constructor(private readonly isLeader: () => boolean) {}
-
-  start(): void {
-    if (!this.stopped) {
-      return;
-    }
-    this.stopped = false;
-    this.lastTickAt = null;
-    console.log("[Dispatcher] Became leader — running initial dispatch...");
-    void this.runOnce(null).then(() => this.scheduleNext());
-  }
-
-  stop(): void {
-    if (this.stopped) {
-      return;
-    }
-    this.stopped = true;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-    console.log("[Dispatcher] Stopped dispatching (no longer leader)");
-  }
-
-  private scheduleNext(): void {
-    if (this.stopped) {
-      return;
-    }
-    const delay = msUntilNextTick();
-    this.timer = setTimeout(() => {
-      void this.tick();
-    }, delay);
-  }
-
-  private async tick(): Promise<void> {
-    if (this.stopped) {
-      return;
-    }
-    const prevTick = this.lastTickAt;
-    this.lastTickAt = new Date();
-    await this.runOnce(prevTick);
-    this.scheduleNext();
-  }
-
-  private async runOnce(prevTick: Date | null): Promise<void> {
-    // Defense in depth: a timer may fire in the narrow window between losing
-    // leadership and stop() landing. Never dispatch unless we still hold it.
-    if (!this.isLeader()) {
-      console.warn("[Dispatcher] Skipping dispatch: not leader");
-      return;
-    }
-    try {
-      await dispatch(prevTick);
-    } catch (error) {
-      console.error("[Dispatcher] Dispatch failed:", error);
-    }
-  }
-}
 
 async function main(): Promise<void> {
   if (!process.env.INTERNAL_SERVICE_HMAC_SECRET) {
@@ -163,14 +68,17 @@ async function main(): Promise<void> {
 
   const election: LeaderElectionHandle = runWithLeaderElection({
     leaseName: process.env.LEASE_NAME ?? "schedule-dispatcher-leader",
-    onStartedLeading: () => {
+    onStartedLeading: ({ annotations }) => {
       leading = true;
-      ticker.start();
+      ticker.start(annotations);
     },
     onStoppedLeading: () => {
       leading = false;
       ticker.stop();
     },
+    // The end of the last finished window rides the Lease renew so the next
+    // leader resumes there.
+    getAnnotations: () => ticker.progressAnnotations(),
   });
 
   const healthApp = express();

@@ -16,6 +16,10 @@ import { nanoid } from "nanoid";
 import { generateSiweNonce } from "viem/siwe";
 import { recordWalletInAddressBook } from "@/lib/address-book/record-wallet";
 import { rateLimitBypassRule, testEndpointsEnabled } from "@/lib/admin-auth";
+import {
+  signInCodeRefusal,
+  signupEmailRefusal,
+} from "@/lib/auth/signup-email-policy";
 import { verifySiweSignature } from "@/lib/auth/siwe-verify";
 import {
   isWalletEmail,
@@ -289,6 +293,14 @@ const plugins = [
   // end keeperhub code //
   emailOTP({
     async sendVerificationOTP({ email, otp, type }) {
+      const refusal = await signInCodeRefusal(email, type);
+      if (refusal) {
+        logUserError(
+          ErrorCategory.VALIDATION,
+          `[Auth] Refused sign-in code for blocked email: ${email}`
+        );
+        throw new APIError("BAD_REQUEST", { message: refusal });
+      }
       console.log(`[Auth] Sending OTP to ${email} for ${type}`);
       const success = await sendVerificationOTP({
         email,
@@ -788,7 +800,6 @@ export const auth = betterAuth({
           // message to the client verbatim so the dialog can render a
           // specific UX instead of better-auth's generic "Failed to create
           // user" string.
-          await Promise.resolve();
           const email = typeof user.email === "string" ? user.email : null;
 
           // Wallet (SIWE) signups arrive with `name` set to the raw 0x
@@ -807,14 +818,13 @@ export const auth = betterAuth({
             return { data: { name: generateHandle() } };
           }
 
-          if (email && isDisposableEmailDomain(email)) {
+          const refusal = email ? await signupEmailRefusal(email) : null;
+          if (refusal) {
             logUserError(
               ErrorCategory.VALIDATION,
-              `[Auth] Rejected signup for disposable email domain: ${email}`
+              `[Auth] Rejected signup for blocked email: ${email}`
             );
-            throw new APIError("BAD_REQUEST", {
-              message: DISPOSABLE_EMAIL_REJECTION_MESSAGE,
-            });
+            throw new APIError("BAD_REQUEST", { message: refusal });
           }
         },
         after: async (user) => {

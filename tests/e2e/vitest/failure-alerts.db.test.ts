@@ -5,6 +5,7 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ChannelPayload } from "../../../components/failure-alerts/method-drafts";
+import { scheduleDispatchKey } from "../../../keeperhub-scheduler/lib/dispatch-key";
 import { EXECUTION_LIMIT_REFUSAL } from "../../../lib/billing/dispatch-refusal";
 import {
   failureAlertChannels,
@@ -123,6 +124,21 @@ vi.mock("@/lib/safe-fetch", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/safe-fetch")>()),
   safeFetch: providers.safeFetch,
 }));
+
+// Platform errors the cycle raised, so a test can tell which reached our team.
+const platformErrors = vi.hoisted(() => ({
+  logged: [] as { message: string; labels?: Record<string, string> }[],
+}));
+vi.mock("@/lib/logging", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/logging")>();
+  return {
+    ...actual,
+    logSystemError: (...args: Parameters<typeof actual.logSystemError>) => {
+      platformErrors.logged.push({ message: args[1], labels: args[3] });
+      actual.logSystemError(...args);
+    },
+  };
+});
 
 type Db = typeof import("@/lib/db")["db"];
 type Cycle = typeof import("@/lib/notifications/failure-alerts/cycle");
@@ -545,6 +561,46 @@ async function settingsError(run: () => Promise<unknown>): Promise<{
     };
   }
   return { message: "" };
+}
+
+const NO_RUN_ROW =
+  "[FailureAlerts] A missed scheduled run has no run row for its slot";
+const NO_RUN_ROW_MANY =
+  "[FailureAlerts] Many missed scheduled runs have no run row for their slot";
+const SCHEDULER_DOWN =
+  "[FailureAlerts] Many scheduled workflows have not run; the scheduler may be down";
+
+/** Per-slot no-run-row errors raised for this workflow so far. */
+const noRunRowErrors = (workflowId: string) =>
+  platformErrors.logged.filter(
+    (entry) =>
+      entry.message === NO_RUN_ROW && entry.labels?.workflow_id === workflowId
+  );
+
+/** A millisecond anchor, as a schedule saved mid-second has; its first slot after a 2-hour-old start is about 116 minutes old. */
+const slotAnchor = (): Date =>
+  new Date(Math.floor(Date.now() / 1000) * 1000 - 121 * MINUTE + 123);
+
+async function addIntervalSchedule(
+  workflowId: string,
+  anchorAt: Date,
+  intervalSeconds = 5 * 60
+): Promise<string> {
+  const [row] = await db
+    .insert(workflowSchedules)
+    .values({
+      workflowId,
+      cronExpression: "*/5 * * * *",
+      intervalSeconds,
+      anchorAt,
+      createdAt: at(-120),
+      updatedAt: at(-120),
+    })
+    .returning({ id: workflowSchedules.id });
+  if (!row) {
+    throw new Error("schedule insert returned nothing");
+  }
+  return row.id;
 }
 
 const DISABLED_WORDING = /turned off/i;
@@ -1441,6 +1497,286 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
     });
   });
 
+  // Steps run in order: missed runs with and without a run row for their dispatch key.
+  describe("missed runs with no run row for their slot", {
+    timeout: SUITE_TIMEOUT,
+  }, () => {
+    const anchorAt = slotAnchor();
+    const dueAt = new Date(anchorAt.getTime() + 5 * MINUTE);
+    let rowlessOrg: Org;
+    let rowOrg: Org;
+    let outsideOrg: Org;
+    let pausedOrg: Org;
+    let rowless: string;
+    let rowlessSchedule: string;
+    let phantom: string;
+    let pending: string;
+    let outside: string;
+    let paused: string;
+    let refused: string;
+    let refusedLate: string;
+    let nextRefused: string;
+    let nextRefusedSchedule: string;
+    let shortDue: Date;
+
+    /** An hourly refused row holding one refusal at `refusedAt`, as admission writes it. */
+    async function addRefusal(
+      workflowId: string,
+      refusedAt: Date
+    ): Promise<void> {
+      await db.insert(workflowExecutions).values({
+        id: nextId("run_"),
+        workflowId,
+        userId: outsideOrg.userId,
+        organizationId: outsideOrg.orgId,
+        status: "skipped",
+        billable: false,
+        error: EXECUTION_LIMIT_REFUSAL,
+        errorCategory: "billing",
+        errorType: "user",
+        triggerSource: "schedule",
+        output: { refusals: 1 },
+        dispatchKey: `refused:${workflowId}:execution_limit:${refusedAt.toISOString().slice(0, 13)}`,
+        startedAt: refusedAt,
+        completedAt: refusedAt,
+      });
+    }
+
+    /** The row the dispatcher writes for the slot, left in this status. */
+    async function addDispatched(
+      org: Org,
+      workflowId: string,
+      scheduleId: string,
+      status: "phantom" | "pending"
+    ): Promise<void> {
+      await db.insert(workflowExecutions).values({
+        id: nextId("run_"),
+        workflowId,
+        userId: org.userId,
+        organizationId: org.orgId,
+        status,
+        triggerSource: "schedule",
+        dispatchKey: scheduleDispatchKey(scheduleId, dueAt),
+        startedAt: dueAt,
+      });
+    }
+
+    beforeAll(async () => {
+      rowlessOrg = await makeOrg("rowless");
+      rowOrg = await makeOrg("keyedrow");
+      outsideOrg = await makeOrg("rowlessout");
+      pausedOrg = await makeOrg("rowlesspaused");
+      for (const org of [rowlessOrg, rowOrg, outsideOrg]) {
+        await db.insert(orgFailureAlertSettings).values({
+          organizationId: org.orgId,
+          countingSince: at(-120),
+        });
+      }
+      await db.insert(orgFailureAlertSettings).values({
+        organizationId: pausedOrg.orgId,
+        countingSince: at(-120),
+        pausedUntil: at(60),
+      });
+      leaveRollout(outsideOrg);
+      rowless = await makeWorkflow(rowlessOrg, "No Run Row");
+      rowlessSchedule = await addIntervalSchedule(rowless, anchorAt);
+      phantom = await makeWorkflow(rowOrg, "Sent Never Picked Up");
+      await addDispatched(
+        rowOrg,
+        phantom,
+        await addIntervalSchedule(phantom, anchorAt),
+        "phantom"
+      );
+      pending = await makeWorkflow(rowOrg, "Sent Still Queued");
+      await addDispatched(
+        rowOrg,
+        pending,
+        await addIntervalSchedule(pending, anchorAt),
+        "pending"
+      );
+      outside = await makeWorkflow(outsideOrg, "Outside Rollout No Row");
+      await addIntervalSchedule(outside, anchorAt);
+      paused = await makeWorkflow(pausedOrg, "Paused Org No Row");
+      await addIntervalSchedule(paused, anchorAt);
+      // Every 3 hours, last due 90 minutes ago: refusals older than the hour refusalFor looks back.
+      const longDue = new Date(
+        Math.floor(Date.now() / 1000) * 1000 - 90 * MINUTE
+      );
+      const everyThreeHours = async (name: string): Promise<string> => {
+        const id = await makeWorkflow(outsideOrg, name);
+        await addIntervalSchedule(
+          id,
+          new Date(longDue.getTime() - 180 * MINUTE),
+          180 * 60
+        );
+        return id;
+      };
+      refused = await everyThreeHours("Refused Long Interval");
+      await addRefusal(refused, new Date(longDue.getTime() + 2000));
+      refusedLate = await everyThreeHours("Refused Late Long Interval");
+      await addRefusal(refusedLate, new Date(longDue.getTime() + 3 * MINUTE));
+      // Every 2 minutes; only its next slot was refused.
+      nextRefused = await makeWorkflow(outsideOrg, "Next Slot Refused");
+      nextRefusedSchedule = await addIntervalSchedule(
+        nextRefused,
+        anchorAt,
+        2 * 60
+      );
+      shortDue = new Date(anchorAt.getTime() + 2 * MINUTE);
+      await addRefusal(
+        nextRefused,
+        new Date(shortDue.getTime() + 2 * MINUTE + 2000)
+      );
+    });
+
+    // They stay late until they run; later steps should not count them.
+    afterAll(async () => {
+      for (const id of [outside, paused, refused, refusedLate, nextRefused]) {
+        await setEnabled(id, false);
+      }
+    });
+
+    it("alerts the customer as before and our team once when no run row carries the slot's key", async () => {
+      await runCycle();
+      const incident = await openIncident(rowless);
+      expect(incident?.openedBy).toBe("missed");
+      expect(incident?.firstFailedAt.toISOString()).toBe(dueAt.toISOString());
+      expect(await sentEmails(rowlessOrg, "alert")).toHaveLength(1);
+      const [mail] = mailsAbout(rowlessOrg, "No Run Row");
+      expect(mail?.subject).toContain(`Missed run: ${wfName("No Run Row")}`);
+      expect(noRunRowErrors(rowless)).toEqual([
+        {
+          message: NO_RUN_ROW,
+          labels: {
+            workflow_id: rowless,
+            schedule_id: rowlessSchedule,
+            due_at: dueAt.toISOString(),
+          },
+        },
+      ]);
+    });
+
+    it("alerts only the customer when a run row carries the slot's key", async () => {
+      for (const id of [phantom, pending]) {
+        const incident = await openIncident(id);
+        expect(incident?.openedBy).toBe("missed");
+        expect(incident?.firstFailedAt.toISOString()).toBe(dueAt.toISOString());
+        expect(noRunRowErrors(id)).toEqual([]);
+      }
+      expect(await sentEmails(rowOrg, "alert")).toHaveLength(2);
+      expect(mailsAbout(rowOrg, "Sent Never Picked Up")).toHaveLength(1);
+      expect(mailsAbout(rowOrg, "Sent Still Queued")).toHaveLength(1);
+    });
+
+    it("alerts our team, and not the customer, for an org outside the rollout", async () => {
+      expect(await openIncident(outside)).toBeUndefined();
+      expect(mailsTo(outsideOrg)).toEqual([]);
+      expect(noRunRowErrors(outside)).toHaveLength(1);
+      expect(noRunRowErrors(outside)[0]?.labels?.due_at).toBe(
+        dueAt.toISOString()
+      );
+    });
+
+    it("alerts our team, and not the customer, for an org with alerts paused", async () => {
+      expect(await openIncident(paused)).toBeUndefined();
+      expect(mailsTo(pausedOrg)).toEqual([]);
+      expect(noRunRowErrors(paused)).toHaveLength(1);
+    });
+
+    it("alerts nobody when a refusal over an hour old covers the slot", async () => {
+      expect(await openIncident(refused)).toBeUndefined();
+      expect(noRunRowErrors(refused)).toEqual([]);
+    });
+
+    it("counts a refusal recorded 3 minutes after the slot, as a late dispatch records it", async () => {
+      expect(await openIncident(refusedLate)).toBeUndefined();
+      expect(noRunRowErrors(refusedLate)).toEqual([]);
+    });
+
+    it("does not let a refusal of the next slot cover an earlier slot with no row", async () => {
+      expect(noRunRowErrors(nextRefused)).toEqual([
+        {
+          message: NO_RUN_ROW,
+          labels: {
+            workflow_id: nextRefused,
+            schedule_id: nextRefusedSchedule,
+            due_at: shortDue.toISOString(),
+          },
+        },
+      ]);
+    });
+
+    it("does not raise it again on the next cycle", async () => {
+      const opened = (await openIncident(rowless))?.id;
+      await runCycle();
+      expect((await openIncident(rowless))?.id).toBe(opened);
+      for (const id of [rowless, outside, paused]) {
+        expect(noRunRowErrors(id)).toHaveLength(1);
+      }
+      for (const id of [phantom, pending]) {
+        expect(noRunRowErrors(id)).toEqual([]);
+      }
+      expect(await sentEmails(rowlessOrg, "alert")).toHaveLength(1);
+      expect(await openIncident(outside)).toBeUndefined();
+      expect(await openIncident(paused)).toBeUndefined();
+    });
+  });
+
+  // Steps run in order: more slots with no run row than one cycle reports one by one.
+  describe("many missed runs with no run row", {
+    timeout: SUITE_TIMEOUT,
+  }, () => {
+    const workflowIds: string[] = [];
+    let loggedBefore = 0;
+
+    const many = () =>
+      platformErrors.logged
+        .slice(loggedBefore)
+        .filter((entry) => entry.message === NO_RUN_ROW_MANY);
+
+    beforeAll(async () => {
+      const org = await makeOrg("manyrowless");
+      leaveRollout(org);
+      const anchorAt = slotAnchor();
+      for (let i = 0; i < 21; i++) {
+        const id = await makeWorkflow(org, `Many No Row ${i}`);
+        await addIntervalSchedule(id, anchorAt);
+        workflowIds.push(id);
+      }
+    });
+
+    afterAll(async () => {
+      for (const id of workflowIds) {
+        await setEnabled(id, false);
+      }
+    });
+
+    it("raises one error with a count and samples instead of one per slot", async () => {
+      loggedBefore = platformErrors.logged.length;
+      await runCycle();
+      const [aggregate, ...rest] = many();
+      expect(rest).toEqual([]);
+      expect(Number(aggregate?.labels?.slots)).toBeGreaterThanOrEqual(21);
+      const sample = aggregate?.labels?.sample?.split(" ") ?? [];
+      expect(sample).toHaveLength(5);
+      for (const key of sample) {
+        expect(key.startsWith("schedule:")).toBe(true);
+      }
+      for (const id of workflowIds) {
+        expect(noRunRowErrors(id)).toEqual([]);
+      }
+    });
+
+    it("raises nothing for them on the next cycle", async () => {
+      loggedBefore = platformErrors.logged.length;
+      await runCycle();
+      expect(many()).toEqual([]);
+      for (const id of workflowIds) {
+        expect(noRunRowErrors(id)).toEqual([]);
+      }
+    });
+  });
+
   // Late schedules in orgs outside the rollout still point at a scheduler outage.
   describe("missed runs during a scheduler outage", {
     timeout: SUITE_TIMEOUT,
@@ -1449,6 +1785,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
     let longAgo: string;
     let recent: string;
     let lastRunAt: Date;
+    let loggedBefore = 0;
     const outageWorkflows: string[] = [];
 
     beforeAll(async () => {
@@ -1475,6 +1812,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       lastRunAt = at(-60);
       await addRun(mu, longAgo, "success", { at: lastRunAt });
       await addRun(mu, recent, "success", { at: at(-20) });
+      loggedBefore = platformErrors.logged.length;
     });
 
     afterAll(async () => {
@@ -1491,6 +1829,15 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       const first = incident?.firstFailedAt.getTime() ?? 0;
       expect(first).toBeGreaterThan(lastRunAt.getTime());
       expect(first).toBeLessThanOrEqual(lastRunAt.getTime() + 6 * MINUTE);
+    });
+
+    it("reports no single slot without a run row while the scheduler looks down", () => {
+      const messages = platformErrors.logged
+        .slice(loggedBefore)
+        .map((entry) => entry.message);
+      expect(messages).toContain(SCHEDULER_DOWN);
+      expect(messages).not.toContain(NO_RUN_ROW);
+      expect(messages).not.toContain(NO_RUN_ROW_MANY);
     });
   });
 

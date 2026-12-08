@@ -73,7 +73,7 @@ export interface LeaderElectionHandle {
   stop(): Promise<void>;
 }
 
-const DEFAULT_LEASE_DURATION_SECONDS = 15;
+export const DEFAULT_LEASE_DURATION_SECONDS = 15;
 const DEFAULT_RENEW_DEADLINE_SECONDS = 10;
 const DEFAULT_RETRY_PERIOD_SECONDS = 2;
 

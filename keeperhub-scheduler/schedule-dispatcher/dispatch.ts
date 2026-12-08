@@ -14,6 +14,7 @@
 import { SendMessageCommand } from "@aws-sdk/client-sqs";
 import { CronExpressionParser } from "cron-parser";
 import { SQS_QUEUE_URL } from "../lib/config.js";
+import { scheduleDispatchKey } from "../lib/dispatch-key.js";
 import { apiRequest } from "../lib/http-client.js";
 import {
   createPhantomExecution,
@@ -220,18 +221,22 @@ function scheduleOccurrencesBetween(
   from: Date,
   to: Date,
 ): Date[] {
+  // A catch-up window can reach back past the schedule's creation; never fire
+  // a slot from before it existed.
+  const createdMs = Date.parse(schedule.createdAt ?? "");
+  const since = createdMs > from.getTime() ? new Date(createdMs) : from;
   if (isIntervalMode(schedule)) {
     return intervalOccurrencesBetween(
       schedule.intervalSeconds,
       new Date(schedule.anchorAt),
-      from,
+      since,
       to,
     );
   }
   return cronOccurrencesBetween(
     schedule.cronExpression,
     schedule.timezone,
-    from,
+    since,
     to,
   );
 }
@@ -270,23 +275,16 @@ export async function sendToQueue(message: ScheduleMessage): Promise<void> {
  * occurrence. Per-schedule failures are logged and counted but do not abort
  * the pass.
  *
- * `lastTickAt` is the `now` value from the previous pass. When provided,
- * the window covers every cron occurrence since the last tick (catch-up).
- * When null/undefined the window falls back to a synthetic
- * (now - 60_000ms, now] which is equivalent to the previous single-minute
- * check and is always safe on a fresh startup.
+ * `from` is the end of the last finished window, from this leader's previous
+ * pass or handed off by the previous leader, so the window covers every
+ * occurrence since then (catch-up). Occurrences already sent are skipped by
+ * their dispatch key.
  *
- * `now` is stamped at the very top of this function, before the DB fetch,
- * so DB latency cannot shrink the window and cause a missed trigger.
+ * `now` is stamped by the caller before the DB fetch, so DB latency cannot
+ * shrink the window and cause a missed trigger.
  */
-export async function dispatch(
-  lastTickAt?: Date | null,
-): Promise<DispatchResult> {
+export async function dispatch(from: Date, now: Date): Promise<DispatchResult> {
   const runId = crypto.randomUUID().slice(0, 8);
-
-  // Stamp now before any I/O so DB latency cannot push it past the window.
-  const now = new Date();
-  const from = lastTickAt ?? new Date(now.getTime() - 60_000);
 
   console.log(
     `[${runId}] Starting dispatch run at ${now.toISOString()}, window: (${from.toISOString()}, ${now.toISOString()}]`,
@@ -325,7 +323,7 @@ export async function dispatch(
         // overlapping leader or a catch-up window that
         // recomputes this occurrence collides on the unique index and we skip
         // the duplicate enqueue below.
-        const dispatchKey = `schedule:${schedule.id}:${occurrence.toISOString()}`;
+        const dispatchKey = scheduleDispatchKey(schedule.id, occurrence);
         const { executionId, alreadyExisted, refused } =
           await createPhantomExecution(
             schedule.workflowId,

@@ -1,11 +1,13 @@
 import "server-only";
 import { ethers, isError } from "ethers";
+import { isFundingShortfall } from "@/lib/errors/funding-shortfall";
 import { logWarn } from "@/lib/logging";
 import { isConnectionRefusal } from "@/lib/rpc/connection-refusal";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import type { BuilderRpcUrls } from "@/lib/rpc/rpc-config";
 import { RPC_ENDPOINT, type RpcEndpoint } from "@/lib/rpc/rpc-endpoint";
 import { redactAllUrls } from "@/lib/rpc/scrub-rpc-urls";
+import { scrubSignedTransactions } from "@/lib/rpc/scrub-signed-transactions";
 import { sleep } from "@/lib/sleep";
 import {
   type BuilderBroadcastResult,
@@ -96,7 +98,9 @@ export class NonceConflictError extends Error {
 /**
  * A broadcast attempt refused before the request could have reached the
  * node: the tagged, provenance-carrying form of a pre-broadcast network
- * failure.
+ * failure. Also thrown when every attempt was answered with a funding
+ * shortfall: each node read the balance and refused the bytes, so nothing
+ * was sent either.
  *
  * The disposition layer (lib/idempotency-disposition.ts) releases an
  * idempotency key on `broadcastAttempted: false`, so the signal that
@@ -114,7 +118,8 @@ export class PreBroadcastNetworkError extends Error {
   override readonly cause: unknown;
 
   constructor(message: string, cause: unknown) {
-    super(message);
+    // A node's refusal quotes the signed bytes.
+    super(scrubSignedTransactions(message));
     this.cause = cause;
   }
 }
@@ -157,9 +162,9 @@ export function isPreBroadcastNetworkError(
  *      with a builder that may hold the bytes, only on proof that another
  *      hash used the nonce (else OnChainPendingError with the hash).
  *   5. Neither found AND other error      -> reconcile by certainty: a
- *      definite pre-broadcast refusal is tagged PreBroadcastNetworkError,
- *      anything else carries the hash as OnChainPendingError, because the
- *      send may have landed.
+ *      definite pre-broadcast refusal, or a funding shortfall on every
+ *      attempt, is tagged PreBroadcastNetworkError; anything else carries
+ *      the hash as OnChainPendingError, because the send may have landed.
  *
  * Caller invariants:
  * - txRequest must be fully populated (nonce, chainId, gas, fees). The helper
@@ -626,8 +631,13 @@ async function reconcile(
   // mechanically-known case, tagging it at the point of provenance rather
   // than rethrowing a bare error whose text a downstream catch would have to
   // re-interpret. Timeouts/dropped replies are deliberately NOT in this list
-  // because the node may have accepted the signed bytes first.
-  if (!mayHaveSent && isDefinitelyPreBroadcastNetworkError(originalError)) {
+  // because the node may have accepted the signed bytes first. A funding
+  // shortfall on every attempt is as final: no node pooled bytes it cannot charge.
+  if (
+    !mayHaveSent &&
+    (isDefinitelyPreBroadcastNetworkError(originalError) ||
+      isFundingShortfall(errorMessage(originalError)))
+  ) {
     throw new PreBroadcastNetworkError(
       errorMessage(originalError),
       originalError

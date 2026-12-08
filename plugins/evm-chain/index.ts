@@ -17,6 +17,7 @@ const evmChainPlugin: IntegrationPlugin = {
       id: "rpcUrl",
       label: "JSON-RPC URL",
       type: "url",
+      secret: true,
       placeholder: "https://sepolia.base.org",
       configKey: "EVM_CHAIN_RPC_URL",
       envVar: "EVM_CHAIN_RPC_URL",
