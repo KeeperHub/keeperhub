@@ -58,8 +58,8 @@ import { getOrganizationWallet } from "@/lib/web3/wallet-helpers";
 import { resolveOrganizationContext } from "@/lib/web3/resolve-org-context";
 import { MAX_STORED_OUTPUT_BYTES } from "@/lib/workflow/output-limits";
 import { valueContainsTemplate } from "@/lib/workflow/template-ref";
+import { readBoundedBody } from "@/lib/workflow/bounded-body";
 import {
-  readBoundedBody,
   resolveHttpMethod,
   resolveTimeoutMs,
 } from "@/lib/workflow/nodes/http-request/perform";

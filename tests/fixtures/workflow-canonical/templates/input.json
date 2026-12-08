@@ -1,0 +1,37 @@
+{
+  "nodes": [
+    {
+      "id": "t1",
+      "type": "trigger",
+      "data": {
+        "label": "Manual",
+        "type": "trigger",
+        "config": {
+          "triggerType": "Manual"
+        }
+      }
+    },
+    {
+      "id": "a1",
+      "type": "action",
+      "data": {
+        "label": "Send",
+        "type": "action",
+        "config": {
+          "actionType": "discord/send-message",
+          "message": "Balance {{@a0:Check Balance.balance}} for {{@t1:Manual.user}}",
+          "nested": {
+            "list": ["{{@t1:Manual.x}}", "plain"]
+          }
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "t1",
+      "target": "a1"
+    }
+  ]
+}

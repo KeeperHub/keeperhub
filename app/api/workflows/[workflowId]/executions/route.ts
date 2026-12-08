@@ -6,10 +6,21 @@ import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { authFailureResponse, getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { db } from "@/lib/db";
-import { workflowExecutions, workflowHistory, workflows } from "@/lib/db/schema";
+import { workflowExecutions, workflows } from "@/lib/db/schema";
 import { parsePageLimit } from "@/lib/pagination";
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import { boundedJsonb } from "@/lib/workflow/bounded-jsonb";
+import { buildRanVersionResolver } from "@/lib/workflow/ran-version";
+import { stepCountExtra } from "@/lib/workflow/execution-step-count";
+import {
+  type SkipReason,
+  skipReasonOf,
+} from "@/lib/workflow/executor/run-outcome-keys";
+import {
+  loadRunGasCost,
+  loadWaitingRunInfo,
+} from "@/lib/workflow/executor/waiting-runs";
+import { skippedRefusalsSql } from "@/lib/workflow/refused-runs";
 import {
   decodeExecutionsCursor,
   encodeExecutionsCursor,
@@ -36,53 +47,6 @@ function parseIntOrNull(value: string | null): number | null {
 }
 
 /**
- * Resolve the workflow version each run executed: the run carries the
- * content hash of the definition it ran (executed_workflow_hash), which
- * joins to workflow_history.content_hash. Looked up in one batched query.
- */
-async function buildRanVersionResolver(
-  workflowId: string,
-  executions: Array<{ executedWorkflowHash: string | null }>
-): Promise<(hash: string | null, startedAt: Date | null) => number | null> {
-  const ranHashes = [
-    ...new Set(executions.map((e) => e.executedWorkflowHash).filter(Boolean)),
-  ] as string[];
-  const historyRows =
-    ranHashes.length > 0
-      ? await db
-          .select({
-            version: workflowHistory.version,
-            contentHash: workflowHistory.contentHash,
-            createdAt: workflowHistory.createdAt,
-          })
-          .from(workflowHistory)
-          .where(
-            and(
-              eq(workflowHistory.workflowId, workflowId),
-              inArray(workflowHistory.contentHash, ranHashes)
-            )
-          )
-      : [];
-  // A content hash usually maps to exactly one version; a revert can make two
-  // versions share it. In that case pick the version that was in effect when
-  // the run started (the highest version created at or before startedAt).
-  return (hash: string | null, startedAt: Date | null): number | null => {
-    if (!hash) {
-      return null;
-    }
-    const candidates = historyRows.filter((h) => h.contentHash === hash);
-    if (candidates.length <= 1) {
-      return candidates[0]?.version ?? null;
-    }
-    const at = startedAt ?? new Date(0);
-    const eligible = candidates.filter((c) => c.createdAt <= at);
-    const pool = eligible.length > 0 ? eligible : candidates;
-    return pool.reduce((best, c) => (c.version > best.version ? c : best))
-      .version;
-  };
-}
-
-/**
  * Weak entity-tag comparison (RFC 9110 section 8.8.3.2): `W/` prefixes are
  * ignored on both sides, the header may list several tags, and `*` matches
  * any current representation.
@@ -98,6 +62,15 @@ function ifNoneMatchMatches(header: string | null, etag: string): boolean {
     const trimmed = candidate.trim();
     return trimmed === "*" || normalize(trimmed) === wanted;
   });
+}
+
+/** Each run with its skip reason key (null unless a bundle step skipped it). */
+function withSkipReasons<
+  T extends { status: string; error: string | null; errorCode: string | null },
+>(
+  runs: T[]
+): (T & { skipReason: SkipReason | null })[] {
+  return runs.map((run) => ({ ...run, skipReason: skipReasonOf(run) }));
 }
 
 type SummaryQuery = { limit: number; cursor: ExecutionsCursor | null };
@@ -141,9 +114,10 @@ function parseSummaryQuery(
  */
 async function summaryResponse(
   request: Request,
-  workflowId: string,
+  workflow: { id: string; organizationId: string },
   { limit, cursor }: SummaryQuery
 ): Promise<NextResponse> {
+  const workflowId = workflow.id;
   const scope = and(
     eq(workflowExecutions.workflowId, workflowId),
     isNull(workflowExecutions.deletedAt)
@@ -179,11 +153,8 @@ async function summaryResponse(
           sql<string>`to_char(${workflowExecutions.startedAt}, 'YYYY-MM-DD HH24:MI:SS.US')`.as(
             "started_at_key"
           ),
-        // Only skipped rows are read, so no large step output is detoasted.
-        refusals:
-          sql<number | null>`CASE WHEN ${workflowExecutions.status} = 'skipped' THEN (${workflowExecutions.output}->>'refusals')::int END`.as(
-            "refusals"
-          ),
+        refusals: skippedRefusalsSql().as("refusals"),
+        stepCount: stepCountExtra(),
       },
       orderBy: [desc(workflowExecutions.startedAt), desc(workflowExecutions.id)],
       limit: limit + 1,
@@ -201,10 +172,18 @@ async function summaryResponse(
       : null;
 
   const resolveVersion = await buildRanVersionResolver(workflowId, pageRows);
-  const executions = pageRows.map(
+  const withReasons = withSkipReasons(pageRows);
+  const [waiting, gasCost] = await Promise.all([
+    loadWaitingRunInfo(withReasons),
+    loadRunGasCost(workflow.organizationId, withReasons),
+  ]);
+  const executions = withReasons.map(
     // biome-ignore lint/correctness/noUnusedVariables: destructure-to-omit pattern
     ({ startedAtKey: _startedAtKey, ...execution }) => ({
       ...execution,
+      waiting: waiting.get(execution.id) ?? null,
+      // Sponsored gas from the gas ledger; null when it has none.
+      gasCostWei: gasCost.get(execution.id) ?? null,
       totalSteps: parseIntOrNull(execution.totalSteps),
       completedSteps: parseIntOrNull(execution.completedSteps),
       ranVersion: resolveVersion(
@@ -279,7 +258,7 @@ export async function GET(
     }
 
     if (summaryQuery !== null) {
-      return await summaryResponse(request, workflowId, summaryQuery);
+      return await summaryResponse(request, workflow, summaryQuery);
     }
 
     // Fetch executions, excluding runs whose history was purged. A run's
@@ -294,6 +273,7 @@ export async function GET(
       extras: {
         input: boundedJsonb(workflowExecutions.input).as("input"),
         output: boundedJsonb(workflowExecutions.output).as("output"),
+        stepCount: stepCountExtra(),
       },
       orderBy: [desc(workflowExecutions.startedAt)],
       limit: 50,
@@ -310,8 +290,11 @@ export async function GET(
     // Coerce to `number | null` before serializing so the response matches the
     // numeric shape clients expect; non-numeric strings (shouldn't happen) fall
     // through as null rather than NaN.
-    const serialized = executions.map((execution) => ({
+    const withReasons = withSkipReasons(executions);
+    const waiting = await loadWaitingRunInfo(withReasons);
+    const serialized = withReasons.map((execution) => ({
       ...execution,
+      waiting: waiting.get(execution.id) ?? null,
       totalSteps: parseIntOrNull(execution.totalSteps),
       completedSteps: parseIntOrNull(execution.completedSteps),
       ranVersion: resolveVersion(

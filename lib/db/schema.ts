@@ -23,6 +23,7 @@ import type { ErrorCategory } from "../logging";
 import type { PythSignal } from "../pyth/price-trigger";
 import type { IntegrationType } from "../types/integration";
 import { generateId } from "../utils/id";
+import type { RunOutcomeCode } from "../workflow/executor/run-outcome-keys";
 import { countedRunSql } from "./counted-runs";
 
 // These enums are created by @workflow/world-postgres migrations in the public
@@ -560,8 +561,13 @@ export const workflows = pgTable(
     // deactivated workflow cannot be enabled or triggered manually. Cleared
     // manually on reactivation.
     deactivatedAt: timestamp("deactivated_at"),
+    // Optional stable name, unique per org among live rows.
+    key: text("key"),
   },
   (table) => [
+    uniqueIndex("idx_workflows_org_key")
+      .on(table.organizationId, table.key)
+      .where(sql`${table.key} IS NOT NULL AND ${table.deletedAt} IS NULL`),
     // INFRA-02: globally unique listed slug so external callers can invoke by slug alone
     uniqueIndex("idx_workflows_listed_slug")
       .on(table.listedSlug)
@@ -677,6 +683,13 @@ export type TransactionHashEntry = {
   chainId?: number;
   network?: string;
   iterationIndex?: number;
+  // A late landing of a step that missed on several loop-back passes: the pass that sent it.
+  // Its step's log rows do not record their pass, so no step row is matched to it.
+  loopPass?: number;
+  // A late landing pinned to its step's one missed pass: with several log rows, only the missed row shows it.
+  missedPass?: true;
+  // The hash this entry was signed and listed as, when a reconcile swapped in a sibling hash that was mined.
+  signedAs?: string;
   // KEEP-966: independent on-chain verification result for this hash,
   // populated by logWorkflowCompleteDb/selfHealWorkflowAfterLateStepCommit at
   // finalize time. Named receiptStatus (not `status`) to avoid colliding with
@@ -734,7 +747,8 @@ export const workflowExecutions = pgTable(
     // to be remembered whenever a category is added.
     errorCategory: text("error_category").$type<ErrorCategory>(),
     errorType: text("error_type").$type<ExecutionErrorType>(),
-    errorCode: text("error_code").$type<ErrorCode>(),
+    // A system error's code, or a waiting run's stable key (RunOutcomeCode).
+    errorCode: text("error_code").$type<ErrorCode | RunOutcomeCode>(),
     startedAt: timestamp("started_at").notNull().defaultNow(),
     completedAt: timestamp("completed_at"),
     duration: numeric("duration"), // Duration in milliseconds
@@ -828,7 +842,9 @@ export const workflowExecutions = pgTable(
      * run two replicas with leader election; this key makes a duplicate
      * dispatch a no-op instead of a second SQS message and a second run. The
      * dispatcher sets a stable per-occurrence value
-     * (`schedule:<scheduleId>:<occurrenceIso>` / `block:<workflowId>:<chainId>:<blockNumber>`)
+     * (`schedule:<scheduleId>:<occurrenceIso>` / `block:<workflowId>:<chainId>:<blockNumber>`,
+     * or `slot:<workflowId>:<chainId>:<slot>` for a Block trigger with missed-slot runs on;
+     * a skip-if-running Skipped row uses `skipped-behind:<blocking run id>`)
      * and the create-phantom insert is `ON CONFLICT DO NOTHING` on the unique
      * index below, so an overlapping leader or a catch-up window that re-runs an
      * occurrence collides and skips its enqueue. Null for rows with no dedup key
@@ -836,6 +852,8 @@ export const workflowExecutions = pgTable(
      * never collide.
      */
     dispatchKey: text("dispatch_key"),
+    // True when the skip_if_running switch was off as this run of a workflow that asked to skip was dispatched.
+    skipSwitchOff: boolean("skip_switch_off"),
     /**
      * Soft-delete marker for execution history. Purging a workflow's runs sets
      * this instead of hard-deleting the row; billing usage counters count all
@@ -866,11 +884,25 @@ export const workflowExecutions = pgTable(
         sql`(CASE WHEN ${table.status} <> 'skipped' THEN ${table.startedAt} END) DESC`
       )
       .where(countedRunSql(table)),
+    // The failure streak (loadStreakRuns without notLanded): same key, not landed runs left out.
+    index("idx_workflow_executions_workflow_started_landed")
+      .on(
+        table.workflowId,
+        sql`(CASE WHEN ${table.status} <> 'skipped' THEN ${table.startedAt} END) DESC`
+      )
+      .where(sql`${countedRunSql(table)} AND ${table.status} <> 'not_landed'`),
     index("idx_workflow_executions_status").on(table.status),
     index("idx_workflow_executions_user_id").on(table.userId),
     // Backs the FK to organization: without it the RI check on an organization
     // delete or key change scans this table, the largest one, under lock.
     index("idx_workflow_executions_organization_id").on(table.organizationId),
+    // Back the ON DELETE SET NULL api-key FKs so deleting a key does not scan this table.
+    index("idx_workflow_executions_triggered_by_user_api_key_id")
+      .on(table.triggeredByUserApiKeyId)
+      .where(sql`${table.triggeredByUserApiKeyId} IS NOT NULL`),
+    index("idx_workflow_executions_triggered_by_org_api_key_id")
+      .on(table.triggeredByOrgApiKeyId)
+      .where(sql`${table.triggeredByOrgApiKeyId} IS NOT NULL`),
     // Resolve "which runs executed this snapshot" / join to workflow_history.
     index("idx_workflow_executions_executed_hash").on(
       table.executedWorkflowHash
@@ -878,6 +910,16 @@ export const workflowExecutions = pgTable(
     // Idempotency guard for dispatch dedup; NULL keys are distinct so only real
     // per-occurrence keys are constrained.
     uniqueIndex("idx_workflow_executions_dispatch_key").on(table.dispatchKey),
+    // Skip-if-running blocker lookup (findBlockingRun): live rows only; predicate must match its literals.
+    index("idx_workflow_executions_live_started")
+      .on(table.workflowId, table.startedAt.desc())
+      .where(sql`${table.status} IN ('phantom', 'pending', 'running')`),
+    // Skip-if-running repeat lookup (findSkippedKey); predicate must match its literals.
+    index("idx_workflow_executions_skipped_behind")
+      .on(table.workflowId, table.completedAt)
+      .where(
+        sql`${table.status} = 'skipped' AND ${table.dispatchKey} LIKE 'skipped-behind:%'`
+      ),
   ]
 );
 
@@ -1090,6 +1132,7 @@ export {
   type WalletApprovalRequest,
   walletApprovalRequests,
 } from "./schema-agentic-wallets";
+export { builderCoverage } from "./schema-builder-coverage";
 // KeeperHub: Organization Wallets, Organization API Keys, and Organization Tokens (imported from KeeperHub schema extensions)
 // Note: Using relative path instead of @/ alias for drizzle-kit compatibility
 export {
@@ -1218,6 +1261,7 @@ export {
   type WorkflowPayment,
   workflowPayments,
 } from "./schema-payments";
+export { platformSwitches } from "./schema-platform-switches";
 export {
   type NewTempoHeldPayment,
   type TempoHeldPayment,
@@ -1378,9 +1422,22 @@ export const chains = pgTable(
     // write transactions for this chain can be routed through defaultPrivateRpcUrl
     // instead of the public mempool.
     usePrivateMempoolRpc: boolean("use_private_mempool_rpc").default(false),
+    // The Send as copy (private, no gas on revert) assumes the default Protect
+    // URL: no useMempool, canRevert, hint=calldata or /fast.
     defaultPrivateRpcUrl: text("default_private_rpc_url"),
-    // Block builder endpoints for next-block sends, seeded from chain-config.
-    builderRpcUrls: jsonb("builder_rpc_urls").$type<Record<string, string>>(),
+    // Extra public RPCs every signed write is also sent to, at the same time.
+    // Set from CHAIN_RPC_CONFIG (broadcastRpcUrls) by the chain seed.
+    broadcastRpcUrls: jsonb("broadcast_rpc_urls")
+      .notNull()
+      .default([])
+      .$type<string[]>(),
+    // Block builders, seeded from chain-config: an ordered array of
+    // { label, url, methods }. Bundles use the "bundle" ones, next-block sends
+    // the "raw" ones. The older { label: url } form reads as raw only.
+    builderRpcUrls: jsonb("builder_rpc_urls").$type<
+      | { label: string; url: string; methods: ("bundle" | "raw")[] }[]
+      | Record<string, unknown>
+    >(),
     isTestnet: boolean("is_testnet").default(false),
     isEnabled: boolean("is_enabled").default(true), // Can disable chains
     // Support maturity signal surfaced to agents via list_action_schemas:

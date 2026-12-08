@@ -1,11 +1,26 @@
 import { NextResponse } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SENDER_NOT_CHOSEN } from "@/lib/safe/sender-not-chosen";
 
+// The nested-loop check loads the executor's loop reader, which is server-only.
+vi.mock("server-only", () => ({}));
+
+import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import {
   buildWorkflowExportV1,
   WORKFLOW_EXPORT_VERSION,
 } from "@/lib/workflow/export-schema";
 import type { WorkflowEdge, WorkflowNode } from "@/lib/workflow/store";
+import {
+  formatActionConfigValidationResponse,
+  type WorkflowNodeForValidation,
+} from "@/lib/workflow/validation/action-config";
+import {
+  bundleStep,
+  NESTED_LOOP,
+  NOT_TURNED_ON,
+  nestedBundleWorkflow,
+} from "@/tests/utils/bundle-save-fixtures";
 
 const UNSUPPORTED_VERSION_REGEX = /Unsupported workflow export version/;
 const SIGN_IN_TO_IMPORT_REGEX = /Sign in to import/;
@@ -116,17 +131,34 @@ const mockDbQuery = {
 
 const mockMemberLimit = vi.fn();
 const mockIncrementCounter = vi.fn();
+// The importing organization's Safes among those the steps name.
+const mockOwnedSafes = vi.fn();
+const isSafeWallets = (table: unknown): boolean =>
+  (table as Record<symbol, unknown> | undefined)?.[
+    Symbol.for("drizzle:Name")
+  ] === "safe_wallets";
+
+// The copy's first version; the real writer pulls in server-only modules.
+const { mockRecordSnapshot } = vi.hoisted(() => ({
+  mockRecordSnapshot: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/workflow/history", () => ({
+  recordWorkflowSnapshot: mockRecordSnapshot,
+}));
 
 vi.mock("@/lib/db", () => ({
   db: {
     query: mockDbQuery,
     select: vi.fn(() => ({
-      from: vi.fn(() => ({
-        innerJoin: vi.fn(() => ({
-          where: vi.fn(() => ({ limit: mockMemberLimit })),
-        })),
+      from: vi.fn((table: unknown) => ({
+        innerJoin: vi.fn(() => {
+          const joined = {
+            where: vi.fn(() => ({ limit: mockMemberLimit })),
+          };
+          return { ...joined, innerJoin: vi.fn(() => joined) };
+        }),
         where: vi.fn(() => ({
-          limit: mockMemberLimit,
+          limit: isSafeWallets(table) ? mockOwnedSafes : mockMemberLimit,
         })),
       })),
     })),
@@ -153,6 +185,13 @@ vi.mock("@/lib/db", () => ({
 
 vi.mock("@/lib/db/integrations", () => ({
   validateWorkflowIntegrations: vi.fn().mockResolvedValue({ valid: true }),
+}));
+
+const { mockUsableIds } = vi.hoisted(() => ({
+  mockUsableIds: vi.fn(),
+}));
+vi.mock("@/lib/integrations/authorization", () => ({
+  filterUsableIntegrationIds: mockUsableIds,
 }));
 
 vi.mock("@/lib/features/route-guard", () => ({
@@ -329,6 +368,126 @@ describe("POST /api/workflows/import", () => {
     insertedRows.length = 0;
     mockDbQuery.workflows.findFirst.mockResolvedValue(storedWorkflow);
     mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
+    mockOwnedSafes.mockResolvedValue([]);
+  });
+
+  it("leaves a step on a Safe not in this organization's wallets with no sender", async () => {
+    const transferOn = (id: string, web3Connection: string) => ({
+      id,
+      type: "action",
+      position: { x: 200, y: 0 },
+      data: {
+        label: `Pay from ${id}`,
+        type: "action",
+        config: {
+          actionType: "web3/transfer-funds",
+          network: "1",
+          amount: "0.1",
+          recipientAddress: "0x1111111111111111111111111111111111111111",
+          web3Connection,
+        },
+        status: "idle",
+      },
+    });
+    mockOwnedSafes.mockResolvedValue([{ id: "own-safe" }]);
+    const exportPayload = buildWorkflowExportV1({
+      name: "imported wf",
+      description: null,
+      nodes: [
+        storedWorkflow.nodes[0] as unknown as WorkflowNode,
+        transferOn("foreign", "safe:foreign-safe") as unknown as WorkflowNode,
+        transferOn("own", "safe:own-safe") as unknown as WorkflowNode,
+      ],
+      edges: [],
+    });
+
+    const { POST } = await import("@/app/api/workflows/import/route");
+    const response = await POST(
+      new Request("http://localhost/api/workflows/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(exportPayload),
+      })
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      stepsNeedingSender: Array<{ nodeId: string; label: string }>;
+    };
+    expect(body.stepsNeedingSender).toEqual([
+      { nodeId: "foreign", label: "Pay from foreign" },
+    ]);
+    const stored = insertedRows[0].nodes as Array<{
+      id: string;
+      data: { config?: Record<string, unknown> };
+    }>;
+    const connection = (id: string): unknown =>
+      stored.find((node) => node.id === id)?.data.config?.web3Connection;
+    expect(connection("foreign")).toBe(SENDER_NOT_CHOSEN);
+    expect(connection("own")).toBe("safe:own-safe");
+    // Checked even when the export may come from this same organization.
+    expect(mockOwnedSafes).toHaveBeenCalledWith(2);
+    // Recorded as the import's first version, mark included.
+    expect(mockRecordSnapshot).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workflowId: insertedRows[0].id,
+        before: null,
+        source: "create",
+        after: expect.objectContaining({ nodes: stored }),
+      })
+    );
+  });
+
+  it("drops a protocol step's foreign Safe instead of marking it", async () => {
+    const target = "0x6B175474E89094C44Da98b954EedeAC495271d0F";
+    const exportPayload = buildWorkflowExportV1({
+      name: "imported wf",
+      description: null,
+      nodes: [
+        storedWorkflow.nodes[0] as unknown as WorkflowNode,
+        {
+          id: "supply",
+          type: "action",
+          position: { x: 200, y: 0 },
+          data: {
+            label: "Supply USDC",
+            type: "action",
+            config: {
+              actionType: "aave-v3/supply",
+              network: "1",
+              asset: target,
+              amount: "1",
+              onBehalfOf: target,
+              web3Connection: "safe:foreign-safe",
+            },
+            status: "idle",
+          },
+        } as unknown as WorkflowNode,
+      ],
+      edges: [],
+    });
+
+    const { POST } = await import("@/app/api/workflows/import/route");
+    const response = await POST(
+      new Request("http://localhost/api/workflows/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(exportPayload),
+      })
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      stepsNeedingSender: Array<{ nodeId: string; label: string }>;
+    };
+    expect(body.stepsNeedingSender).toEqual([]);
+    const stored = insertedRows[0].nodes as Array<{
+      id: string;
+      data: { config?: Record<string, unknown> };
+    }>;
+    const supply = stored.find((node) => node.id === "supply");
+    expect(supply?.data.config).not.toHaveProperty("web3Connection");
+    expect(mockOwnedSafes).not.toHaveBeenCalled();
   });
 
   it("creates a new workflow row owned by the caller", async () => {
@@ -397,6 +556,93 @@ describe("POST /api/workflows/import", () => {
       "https://api.example.com/paid-endpoint"
     );
     expect(paidRequest?.data.config.maxPriceUsdc).toBe("0.25");
+  });
+
+  it("marks a Safe not in the importer's wallets and drops eoa, so no step falls back to another sender", async () => {
+    const target = "0x6B175474E89094C44Da98b954EedeAC495271d0F";
+    const writeNode = {
+      id: "action-2",
+      type: "action",
+      position: { x: 400, y: 0 },
+      data: {
+        label: "Write",
+        type: "action",
+        config: {
+          actionType: "web3/write-contract",
+          network: "1",
+          contractAddress: target,
+          abi: JSON.stringify([
+            {
+              inputs: [],
+              name: "run",
+              outputs: [],
+              stateMutability: "nonpayable",
+              type: "function",
+            },
+          ]),
+          abiFunction: "run",
+          web3Connection: "safe:safe-1",
+        },
+        status: "idle",
+      },
+    };
+    const exportPayload = buildWorkflowExportV1({
+      name: "sender import",
+      description: null,
+      nodes: [
+        storedWorkflow.nodes[0],
+        writeNode,
+        {
+          ...writeNode,
+          id: "action-3",
+          data: {
+            ...writeNode.data,
+            config: {
+              actionType: "aave-v3/supply",
+              network: "1",
+              asset: target,
+              amount: "1",
+              onBehalfOf: target,
+              web3Connection: "eoa",
+            },
+          },
+        },
+        {
+          ...writeNode,
+          id: "action-4",
+          data: {
+            ...writeNode.data,
+            config: { ...writeNode.data.config, web3Connection: "eoa" },
+          },
+        },
+      ] as WorkflowNode[],
+      edges: [],
+    });
+    // The export file itself keeps every value; the import decides what each becomes.
+    expect(exportPayload.nodes[1].data.config).toHaveProperty(
+      "web3Connection",
+      "safe:safe-1"
+    );
+
+    const { POST } = await import("@/app/api/workflows/import/route");
+    const response = await POST(
+      new Request("http://localhost/api/workflows/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(exportPayload),
+      })
+    );
+
+    expect(response.status).toBe(200);
+    const nodes = insertedRows[0].nodes as {
+      data: { config: Record<string, unknown> };
+    }[];
+    expect(nodes[1].data.config.actionType).toBe("web3/write-contract");
+    expect(nodes[1].data.config.web3Connection).toBe(SENDER_NOT_CHOSEN);
+    // Aave never reads it, so it is dropped as on save.
+    expect(nodes[2].data.config).not.toHaveProperty("web3Connection");
+    expect(nodes[3].data.config.actionType).toBe("web3/write-contract");
+    expect(nodes[3].data.config).not.toHaveProperty("web3Connection");
   });
 
   it("rejects invalid action configs before importing workflow", async () => {
@@ -590,5 +836,281 @@ describe("POST /api/workflows/import", () => {
 
     expect(response.status).toBe(401);
     expect(insertedRows).toHaveLength(0);
+  });
+});
+
+describe("import: connection ids", () => {
+  const connectedNode = (id: string, integrationId: string): WorkflowNode =>
+    ({
+      id,
+      type: "action",
+      position: { x: 200, y: 0 },
+      data: {
+        label: id,
+        type: "action",
+        config: {
+          actionType: "webhook/send-webhook",
+          webhookUrl: "https://example.com/webhook",
+          webhookMethod: "POST",
+          integrationId,
+        },
+      },
+    }) as unknown as WorkflowNode;
+
+  const triggerNode = storedWorkflow.nodes[0] as unknown as WorkflowNode;
+
+  const importFile = async (
+    payload: unknown
+  ): Promise<{ status: number; body: Record<string, unknown> }> => {
+    const { POST } = await import("@/app/api/workflows/import/route");
+    const response = await POST(
+      new Request("http://localhost/api/workflows/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+    );
+    return { status: response.status, body: await response.json() };
+  };
+
+  const insertedConfig = (id: string): Record<string, unknown> => {
+    const nodes = insertedRows[0].nodes as {
+      id: string;
+      data: { config: Record<string, unknown> };
+    }[];
+    return nodes.find((n) => n.id === id)?.data.config ?? {};
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    insertedRows.length = 0;
+    mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
+    mockOwnedSafes.mockResolvedValue([]);
+  });
+
+  it("keeps an own-organization id from a file that kept its ids", async () => {
+    mockUsableIds.mockResolvedValue(new Set(["int-own"]));
+    const file = buildWorkflowExportV1(
+      {
+        name: "kept",
+        description: null,
+        nodes: [triggerNode, connectedNode("send", "int-own")],
+        edges: [],
+      },
+      { keepConnectionIds: true }
+    );
+
+    const { status, body } = await importFile(file);
+
+    expect(status).toBe(200);
+    expect(mockUsableIds).toHaveBeenCalledWith(["int-own"], {
+      organizationId: orgId,
+    });
+    expect(insertedConfig("send").integrationId).toBe("int-own");
+    expect(body.stepsNeedingConnection).toBe(0);
+  });
+
+  it("drops a foreign id and reports the step", async () => {
+    mockUsableIds.mockResolvedValue(new Set(["int-own"]));
+    const file = buildWorkflowExportV1(
+      {
+        name: "kept",
+        description: null,
+        nodes: [
+          triggerNode,
+          connectedNode("mine", "int-own"),
+          connectedNode("theirs", "int-foreign"),
+        ],
+        edges: [],
+      },
+      { keepConnectionIds: true }
+    );
+
+    const { status, body } = await importFile(file);
+
+    expect(status).toBe(200);
+    expect(insertedConfig("mine").integrationId).toBe("int-own");
+    expect(insertedConfig("theirs").integrationId).toBeUndefined();
+    expect(body.stepsNeedingConnection).toBe(1);
+  });
+
+  it("imports a file with an unknown marker as stripped", async () => {
+    for (const marker of ["future-mode", null]) {
+      insertedRows.length = 0;
+      mockUsableIds.mockClear();
+      const file = {
+        ...buildWorkflowExportV1({
+          name: "unknown marker",
+          description: null,
+          nodes: [triggerNode, connectedNode("send", "int-own")],
+          edges: [],
+        }),
+        connectionIds: marker,
+      };
+      (file.nodes[1].data.config as Record<string, unknown>).integrationId =
+        "int-own";
+
+      const { status, body } = await importFile(file);
+
+      expect(status).toBe(200);
+      expect(mockUsableIds).not.toHaveBeenCalled();
+      expect(insertedConfig("send").integrationId).toBeUndefined();
+      expect("stepsNeedingConnection" in body).toBe(false);
+    }
+  });
+
+  it("treats a stripped file as today and never checks connections", async () => {
+    const file = buildWorkflowExportV1({
+      name: "stripped",
+      description: null,
+      nodes: [triggerNode, connectedNode("send", "int-own")],
+      edges: [],
+    });
+    // A hand-edited id in a file without the marker is not trusted.
+    (file.nodes[1].data.config as Record<string, unknown>).integrationId =
+      "int-own";
+
+    const { status, body } = await importFile(file);
+
+    expect(status).toBe(200);
+    expect(mockUsableIds).not.toHaveBeenCalled();
+    expect(insertedConfig("send").integrationId).toBeUndefined();
+    expect("stepsNeedingConnection" in body).toBe(false);
+  });
+});
+
+describe("download: connection ids", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockDbQuery.workflows.findFirst.mockResolvedValue(storedWorkflow);
+    mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
+  });
+
+  const download = async (query: string): Promise<Record<string, unknown>> => {
+    const { GET } = await import(
+      "@/app/api/workflows/[workflowId]/download/route"
+    );
+    const response = await GET(
+      new Request(
+        `http://localhost/api/workflows/wf-export-1/download${query}`
+      ),
+      { params: Promise.resolve({ workflowId: "wf-export-1" }) }
+    );
+    return response.json();
+  };
+
+  it("keeps ids and marks the file with keepConnectionIds=true", async () => {
+    const body = (await download("?keepConnectionIds=true")) as {
+      connectionIds?: string;
+      nodes: { id: string; data: { config: Record<string, unknown> } }[];
+    };
+    expect(body.connectionIds).toBe("kept");
+    expect(
+      body.nodes.find((n) => n.id === "action-1")?.data.config.integrationId
+    ).toBe("secret-integration-uuid");
+  });
+
+  it("strips ids and adds no marker by default or for any other value", async () => {
+    for (const query of [
+      "",
+      "?keepConnectionIds=false",
+      "?keepConnectionIds=1",
+    ]) {
+      const body = await download(query);
+      expect("connectionIds" in body).toBe(false);
+      expect(JSON.stringify(body)).not.toContain("secret-integration-uuid");
+    }
+  });
+});
+
+describe("import: Send as Bundle checks and run states", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    // Bundles are offered only with a usable searcher key.
+    vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", `0x${"33".repeat(32)}`);
+    insertedRows.length = 0;
+    mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
+  });
+
+  async function importPayload(payload: unknown): Promise<Response> {
+    const { POST } = await import("@/app/api/workflows/import/route");
+    return POST(
+      new Request("http://localhost/api/workflows/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+    );
+  }
+
+  const exportOf = (
+    nodes: Record<string, unknown>[],
+    edges: Record<string, unknown>[] = []
+  ) =>
+    buildWorkflowExportV1({
+      name: "bundle wf",
+      description: null,
+      nodes: nodes as unknown as WorkflowNode[],
+      edges: edges as unknown as WorkflowEdge[],
+    });
+
+  it("checks the rollout for the importing organization, and the edges", async () => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", `orgs:${orgId}`);
+    expect((await importPayload(exportOf([bundleStep()]))).status).toBe(200);
+
+    const { nodes, edges } = nestedBundleWorkflow();
+    const nested = await importPayload(exportOf(nodes, edges));
+    expect(nested.status).toBe(422);
+    expect(JSON.stringify(await nested.json())).toContain(NESTED_LOOP);
+
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", "orgs:someone-else");
+    const outside = await importPayload(exportOf([bundleStep()]));
+    expect(outside.status).toBe(422);
+    expect(JSON.stringify(await outside.json())).toContain(NOT_TURNED_ON);
+  });
+
+  it("answers a refused bundle import with the validator's own body", async () => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", `orgs:${orgId}`);
+    const { nodes, edges } = nestedBundleWorkflow();
+    const sanitized = sanitizeWorkflowData(nodes, edges);
+    const { validateWorkflowNodesForSave } = await import(
+      "@/lib/workflow/validation/save"
+    );
+    const expected = formatActionConfigValidationResponse(
+      await validateWorkflowNodesForSave(
+        sanitized.nodes as WorkflowNodeForValidation[],
+        {
+          keepLegacy: true,
+          organizationId: orgId,
+          edges: sanitized.edges,
+          fromImport: true,
+        }
+      )
+    );
+    const response = await importPayload(exportOf(nodes, edges));
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual(expected);
+  });
+
+  it("exports no run state, and imports a file that still carries one", async () => {
+    const shown = {
+      ...validImportActionNode,
+      data: { ...validImportActionNode.data, status: "not-included" },
+    };
+    const exported = exportOf([shown]);
+    expect("status" in exported.nodes[0].data).toBe(false);
+    expect((await importPayload(exported)).status).toBe(200);
+
+    // A file exported before run states were stripped.
+    const older = {
+      ...exported,
+      nodes: [{ ...exported.nodes[0], data: shown.data }],
+    };
+    expect((await importPayload(older)).status).toBe(200);
+    const saved = insertedRows.at(-1)?.nodes as {
+      data: { status?: string };
+    }[];
+    expect(saved[0].data.status).toBe("idle");
   });
 });

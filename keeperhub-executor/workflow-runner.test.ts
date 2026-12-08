@@ -241,3 +241,51 @@ describe("handleGracefulShutdown", () => {
     expect(process.exit).toHaveBeenCalledWith(1);
   });
 });
+
+describe("fatal run error", () => {
+  const SIGNED_TX = `0xf85f800182520894${"11".repeat(20)}80801ba0${"22".repeat(32)}a0${"33".repeat(32)}`;
+  const KEY = "FAKE_TEST_KEY_DO_NOT_USE_AAAAAAAAAAAAAAAAAAAA";
+
+  beforeEach(() => {
+    for (const fn of Object.values(mocks)) {
+      fn.mockReset();
+    }
+    mocks.updateExecutionStatus.mockResolvedValue(undefined);
+    mocks.updateScheduleStatus.mockResolvedValue(undefined);
+    mocks.initializeExecutionProgress.mockResolvedValue(undefined);
+    mocks.shipMetricsToExecutor.mockResolvedValue(undefined);
+    mocks.queryClientEnd.mockResolvedValue(undefined);
+    process.env.DATABASE_URL =
+      "postgresql://runner:runner@localhost:5432/runner";
+    process.env.WORKFLOW_ID = "wf-1";
+    process.env.EXECUTION_ID = "exec-1";
+    process.env.SCHEDULE_ID = "sched-1";
+    vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("stores the error without signed transactions or provider keys", async () => {
+    mocks.executeWorkflow.mockRejectedValue(
+      new Error(
+        `refused (transaction="${SIGNED_TX}") at https://lb.drpc.live/ethereum/${KEY}`
+      )
+    );
+    vi.resetModules();
+    await import("./workflow-runner");
+
+    const errorWrite = () =>
+      mocks.updateExecutionStatus.mock.calls.find(
+        (call) => call[2] === "error"
+      );
+    await vi.waitFor(() => expect(errorWrite()).toBeDefined());
+    const stored = errorWrite()?.[3] as { error: string };
+    expect(stored.error).toContain("[REDACTED-SIGNED-TX]");
+    expect(stored.error).not.toContain(SIGNED_TX.slice(2));
+    expect(stored.error).not.toContain(KEY);
+    const schedule = mocks.updateScheduleStatus.mock.calls[0][3] as string;
+    expect(schedule).not.toContain(SIGNED_TX.slice(2));
+  });
+});

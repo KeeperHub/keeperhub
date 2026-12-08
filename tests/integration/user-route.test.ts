@@ -126,6 +126,7 @@ describe("GET /api/user", () => {
     expect(json.id).toBe(USER_ID);
     expect(json.providerId).toBe("credential");
     expect(json.walletAddress).toBe("0xabc");
+    expect(json.organizationId).toBe(ORG_ID);
   });
 
   it("returns key-creator profile for API-key caller", async () => {
@@ -149,5 +150,29 @@ describe("GET /api/user", () => {
     const json = await response.json();
     expect(json.id).toBe(USER_ID);
     expect(json.walletAddress).toBeNull();
+    expect(json.organizationId).toBe(ORG_ID);
+  });
+
+  it("returns a null organizationId for a session without an active organization", async () => {
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: USER_ID,
+      organizationId: undefined,
+      authMethod: "session",
+    });
+    mockUsersFindFirst.mockResolvedValue({
+      id: USER_ID,
+      name: "Jane",
+      email: "jane@test.com",
+      image: null,
+      isAnonymous: false,
+    });
+    mockAccountsFindFirst.mockResolvedValue({ providerId: "credential" });
+
+    const response = await GET(buildRequest());
+    expect(response.status).toBe(200);
+    const json = await response.json();
+    expect(json.organizationId).toBeNull();
+    expect(json.walletAddress).toBeNull();
+    expect(mockGetOrganizationWallet).not.toHaveBeenCalled();
   });
 });

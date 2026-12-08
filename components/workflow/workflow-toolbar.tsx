@@ -41,12 +41,15 @@ import { GoLiveOverlay } from "@/components/overlays/go-live-overlay";
 import { ListingOverlay } from "@/components/overlays/listing-overlay";
 import { ManualRunInputOverlay } from "@/components/overlays/manual-run-input-overlay";
 import { WalletToolbarButton } from "@/components/workflow/wallet-toolbar-button";
+import { toastStepsNeedingSender } from "@/lib/client/needs-sender-toast";
+import { stepNeedsSender } from "@/lib/workflow/web3-connection";
 import { BUILTIN_NODE_ID } from "@/lib/workflow/editor/builtin-variables";
 import { useAuthPrompt } from "@/components/auth/provider";
 import { isAnonymousUser } from "@/lib/is-anonymous";
 import {
   ApiError,
   api,
+  DUPLICATE_ERROR_TOAST,
   type Project,
   type Tag,
   WORKFLOW_SAVE_ERROR_TOAST,
@@ -88,6 +91,7 @@ import {
   canRedoAtom,
   canUndoAtom,
   cancelPendingAutosave,
+  canvasNodeStatus,
   clearWorkflowAtom,
   currentExecutionIdAtom,
   currentWorkflowIdAtom,
@@ -111,6 +115,7 @@ import {
   isWorkflowEnabled,
   isWorkflowOwnerAtom,
   isWorkflowViewerAtom,
+  type NodeRunStatus,
   nodesAtom,
   previewVersionAtom,
   propertiesPanelActiveTabAtom,
@@ -167,9 +172,9 @@ function updateNodesStatus(
   nodes: WorkflowNode[],
   updateNodeData: (update: {
     id: string;
-    data: { status?: "idle" | "running" | "success" | "error" };
+    data: { status?: NodeRunStatus };
   }) => void,
-  status: "idle" | "running" | "success" | "error"
+  status: NodeRunStatus
 ) {
   for (const node of nodes) {
     updateNodeData({ id: node.id, data: { status } });
@@ -399,7 +404,16 @@ function getNodeMissingFields(
       )
     );
 
-  const allMissingFields = [...missingFields, ...missingEntryFields];
+  // A copy off a Safe not in the organization's wallets has no sender yet.
+  const missingSender = stepNeedsSender(config)
+    ? [{ fieldKey: "web3Connection", fieldLabel: "Sender (Web3 Connection)" }]
+    : [];
+
+  const allMissingFields = [
+    ...missingFields,
+    ...missingEntryFields,
+    ...missingSender,
+  ];
 
   if (allMissingFields.length === 0) {
     return null;
@@ -502,7 +516,7 @@ type ExecuteTestWorkflowParams = {
   nodes: WorkflowNode[];
   updateNodeData: (update: {
     id: string;
-    data: { status?: "idle" | "running" | "success" | "error" };
+    data: { status?: NodeRunStatus };
   }) => void;
   pollingIntervalRef: React.MutableRefObject<NodeJS.Timeout | null>;
   setIsExecuting: (value: boolean) => void;
@@ -593,13 +607,7 @@ async function executeTestWorkflow({
         for (const nodeStatus of statusData.nodeStatuses) {
           updateNodeData({
             id: nodeStatus.nodeId,
-            data: {
-              status: nodeStatus.status as
-                | "idle"
-                | "running"
-                | "success"
-                | "error",
-            },
+            data: { status: canvasNodeStatus(nodeStatus) },
           });
         }
 
@@ -644,7 +652,7 @@ type WorkflowHandlerParams = {
   edges: WorkflowEdge[];
   updateNodeData: (update: {
     id: string;
-    data: { status?: "idle" | "running" | "success" | "error" };
+    data: { status?: NodeRunStatus };
   }) => void;
   isExecuting: boolean;
   setIsExecuting: (value: boolean) => void;
@@ -1301,7 +1309,7 @@ function useWorkflowActions(state: ReturnType<typeof useWorkflowState>) {
     });
   };
 
-  const handleDownload = async () => {
+  const handleDownload = async (keepConnectionIds = false) => {
     if (!currentWorkflowId) {
       toast.error("Please save the workflow before exporting");
       return;
@@ -1310,7 +1318,9 @@ function useWorkflowActions(state: ReturnType<typeof useWorkflowState>) {
     setIsDownloading(true);
 
     try {
-      const exportPayload = await api.workflow.download(currentWorkflowId);
+      const exportPayload = await api.workflow.download(currentWorkflowId, {
+        keepConnectionIds,
+      });
 
       const blob = new Blob([JSON.stringify(exportPayload, null, 2)], {
         type: "application/json",
@@ -1515,10 +1525,17 @@ function useWorkflowActions(state: ReturnType<typeof useWorkflowState>) {
       const newWorkflow = await api.workflow.duplicate(currentWorkflowId);
       refetchSidebar({ workflowCreated: true });
       toast.success("Template ready in your workflows");
+      toastStepsNeedingSender(newWorkflow);
       router.push(`/workflows/${newWorkflow.id}`);
     } catch (error) {
       console.error("Failed to duplicate workflow:", error);
-      toast.error("Failed to duplicate workflow. Please try again.");
+      toast.error(
+        workflowSaveErrorMessage(
+          error,
+          "Failed to duplicate workflow. Please try again."
+        ),
+        DUPLICATE_ERROR_TOAST
+      );
     } finally {
       setIsDuplicating(false);
     }
@@ -1899,7 +1916,9 @@ function DownloadButton({
       </Button>
       <WorkflowIOOverlay
         isDownloading={state.isDownloading}
-        onExport={actions.handleDownload}
+        onExport={(options) =>
+          actions.handleDownload(options.keepConnectionIds)
+        }
         onOpenChange={setIoOpen}
         open={ioOpen}
       />

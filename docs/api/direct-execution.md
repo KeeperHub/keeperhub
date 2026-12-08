@@ -34,7 +34,9 @@ Two independent daily caps bound the native token **value** an organization move
 
 **Every organization is capped, including one that has never configured anything.** An organization that has set no cap of its own, or that clears one, gets the platform default for that chain family rather than unlimited spending. There is no uncapped state: raising the ceiling means setting a higher number, not leaving the field empty. The defaults are `0.02 ETH` per day for EVM chains and `0.5 SOL` per day for Solana; self-hosted deployments can change them with the `EXECUTE_DEFAULT_DAILY_VALUE_CAP_WEI` and `EXECUTE_DEFAULT_DAILY_SOLANA_VALUE_CAP_LAMPORTS` environment variables.
 
-Both caps count value moved by workflow runs as well as by this API, so the two cannot be used to double-spend the same daily budget. Exceeding one returns `403` with `Daily spending cap exceeded` (or `Daily Solana spending cap exceeded`).
+Both caps count value moved by workflow runs as well as by this API, so the two cannot be used to double-spend the same daily budget. Exceeding one returns `403` with a reason that starts with `Daily spending cap exceeded` (or is `Daily Solana spending cap exceeded`); match the start, not the whole text, since the EVM reason can go on to say how much value is held by Send as Bundle steps.
+
+The EVM cap also counts value held by [Send as Bundle](/plugins/web3#bundle-outputs) steps whose signed transactions have not been mined: they can still be mined, so that value counts until another transaction from the same wallet on that network uses their nonce, or the UTC day ends, whichever comes first. It is part of `dailyUsedWei` in `GET /api/analytics/spend-cap` and of the usage the MCP `get_spending_limits` tool reports, so the used figure can be above what actually moved. A refusal while value is held names the amount, the wallet and the network; a caller outside your organization running your listed workflow gets only `Daily spending cap exceeded`.
 
 Call `GET /api/analytics/spend-cap` before planning a large transfer. Read `effectiveDailyCapWei` and `effectiveDailySolanaCapLamports` — those are the figures enforcement uses. A null `dailyCapWei` means the organization configured nothing, not that spending is unbounded.
 
@@ -44,7 +46,7 @@ An ERC-20 transfer carries no native value, so the daily caps above cannot see i
 
 On the three endpoints that accept `simulate` a dry run reports the same refusal: simulating an over-limit transfer returns a failed simulation carrying the limit, rather than a clean estimate for a transfer that would fail at broadcast. Protocol actions and `/api/execute/node` have no dry run at all, so the limit is only reported there at broadcast.
 
-`approve` is bounded by the same figure, with one exception. Approving more than the limit is allowed when the spender is a contract belonging to a protocol integration, which is what makes the usual approve-then-swap pattern work. Approving more than the limit to any other address is refused, because an unbounded allowance to an address outside that set is a standing right to move the balance that no later check can see. An approval at or under the limit is always allowed.
+`approve`, `increaseAllowance` and `increaseApproval` are bounded by the same figure, with one exception. Approving or increasing an allowance by more than the limit is allowed when the spender is a contract belonging to a protocol integration, which is what makes the usual approve-then-swap pattern work. Approving more than the limit to any other address is refused, because an unbounded allowance to an address outside that set is a standing right to move the balance that no later check can see. An approval at or under the limit is always allowed.
 
 Two things this does **not** do: it does not price non-stablecoin ERC-20s, which are not bounded at all, and it does not cover Solana. SPL token transfers are outside the ceiling, and the daily Solana cap counts native SOL only.
 
@@ -488,6 +490,8 @@ POST /api/execute/contract-call
 ```
 
 Call any smart contract function. Automatically detects read vs write operations.
+
+A write waits while a workflow's bundle step holds the same wallet on that network (up to about three minutes for each bundle step ahead of it; see [Bundle outputs](/plugins/web3#bundle-outputs)), and the response comes only after that. Waiting writes are served in the order they started waiting; while a bundle step holds the wallet and 3 runs or writes already wait for it on that network (at most 1 run per workflow; API writes never count as a workflow's run), the write fails at once with "Wallet is busy: ..." and nothing is sent. Behind a normal send there is no such limit: the write waits its turn, up to 120 seconds. Set your client timeout above three minutes for writes from a wallet that also sends bundles, and always send an `Idempotency-Key`: a retry after a client timeout then cannot send a second transaction.
 
 ### Request Body
 

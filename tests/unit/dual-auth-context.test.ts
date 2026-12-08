@@ -73,6 +73,7 @@ vi.mock("@/lib/db/schema", () => ({
 
 import {
   getDualAuthContext,
+  getDualCreatorContext,
   resolveCreatorContext,
   resolveOrganizationId,
 } from "@/lib/middleware/auth-helpers";
@@ -889,6 +890,65 @@ describe("viewer API keys and MCP tokens in the auth helpers", () => {
       authMethod: "api-key",
       organizationId: "org_key",
       scope: "mcp:read",
+    });
+  });
+});
+
+describe("getDualCreatorContext", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuthenticateOAuthToken.mockResolvedValue({ authenticated: false });
+    mockAuthenticateApiKey.mockResolvedValue({ authenticated: false });
+  });
+
+  it("returns the user and organization of an API key", async () => {
+    mockAuthenticateApiKey.mockResolvedValue({
+      authenticated: true,
+      userId: "user_key",
+      organizationId: "org_key",
+      apiKeyId: "key_1",
+      scope: "mcp:write",
+    });
+    expect(await getDualCreatorContext(makeRequest())).toEqual({
+      organizationId: "org_key",
+      userId: "user_key",
+      authMethod: "api-key",
+      apiKeyId: "key_1",
+      scope: "mcp:write",
+    });
+  });
+
+  it("fails an API key with no organization", async () => {
+    mockAuthenticateApiKey.mockResolvedValue({
+      authenticated: true,
+      userId: "user_key",
+      apiKeyId: "key_1",
+    });
+    expect(await getDualCreatorContext(makeRequest())).toEqual({
+      error: "No active organization",
+      code: "invalid_input",
+      status: 400,
+    });
+  });
+
+  it("fails an API key with no user", async () => {
+    mockAuthenticateApiKey.mockResolvedValue({
+      authenticated: true,
+      organizationId: "org_key",
+      apiKeyId: "key_1",
+    });
+    expect(await getDualCreatorContext(makeRequest())).toMatchObject({
+      code: "unauthorized",
+      status: 400,
+    });
+  });
+
+  it("passes an authentication failure through", async () => {
+    mockGetSession.mockResolvedValue(null);
+    expect(await getDualCreatorContext(makeRequest())).toEqual({
+      error: "Unauthorized",
+      code: "unauthorized",
+      status: 401,
     });
   });
 });

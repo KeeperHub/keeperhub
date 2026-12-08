@@ -4,6 +4,7 @@
  */
 
 import type { PlanName } from "@/lib/billing/plans";
+import type { TransactionHashEntry } from "@/lib/db/schema";
 import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import type {
   NodeExecutionStatus,
@@ -13,7 +14,14 @@ import type { Page } from "@/lib/pagination";
 import { refetchSidebarIfTriggerChanged } from "@/lib/refetch-sidebar";
 import type { ActorCredential } from "@/lib/security/credential-label";
 import type { HeldPaymentView } from "@/lib/tempo/held-payment-view";
+import type { StepNeedingSender } from "@/lib/workflow/copy-safe-connections";
+import { stripRunStatus } from "@/lib/workflow/editor/strip-run-status";
 import type { VoteDirection } from "@/lib/workflow/editor/votes";
+import type {
+  NodeOutcome,
+  SkipReason,
+} from "@/lib/workflow/executor/run-outcome-keys";
+import type { WaitingRunInfo } from "@/lib/workflow/executor/waiting-runs";
 import type { WorkflowExportV1 } from "@/lib/workflow/export-schema";
 import type { WorkflowEdge, WorkflowNode } from "@/lib/workflow/store";
 import type { IntegrationConfig, IntegrationType } from "./types/integration";
@@ -31,6 +39,8 @@ export type WorkflowData = {
   enabled?: boolean;
   projectId?: string | null;
   tagId?: string | null;
+  // Org-unique handle other tools address the workflow by; null clears it.
+  key?: string | null;
   isListed?: boolean;
   listedSlug?: string | null;
   inputSchema?: Record<string, unknown> | null;
@@ -139,6 +149,17 @@ export type ExecutionSummary = {
   ranVersion: number | null;
   /** Refusals folded into a skipped run's hourly row; null otherwise. */
   refusals: number | null;
+  /** Why a bundle step skipped the run (in flight or waiting); null otherwise. */
+  skipReason?: SkipReason | null;
+  /** A waiting run's Not before and its first allowed block; null otherwise. */
+  waiting?: WaitingRunInfo | null;
+  /** What the run's steps sent, so a waiting row can say other steps did work. */
+  transactionHashes?: TransactionHashEntry[];
+  gasUsedWei?: string | null;
+  /** A waiting run's sponsored gas (the gas ledger); null otherwise. */
+  gasCostWei?: string | null;
+  /** Distinct steps the run has logged so far (a loop's passes count once). */
+  stepCount: number;
 };
 
 export type ExecutionSummaryPage = {
@@ -147,6 +168,11 @@ export type ExecutionSummaryPage = {
   nextCursor: string | null;
   /** Live runs for the workflow, across all pages. */
   total: number;
+};
+
+// A copy's steps left with no sender: they used a Safe that isn't in the new organization's wallets.
+type DuplicatedWorkflow = SavedWorkflow & {
+  stepsNeedingSender: StepNeedingSender[];
 };
 
 export type VoteResponse = {
@@ -186,6 +212,22 @@ export function workflowSaveErrorMessage(
     error.detail
     ? error.detail
     : fallback;
+}
+
+// Every copy failure toast: held as long as a save failure's, to read the steps and reasons.
+export const DUPLICATE_ERROR_TOAST = {
+  duration: WORKFLOW_SAVE_ERROR_TOAST.duration,
+} as const;
+
+// A refused copy names the step and why; any other failure keeps its own text.
+export function duplicateErrorMessage(
+  error: unknown,
+  fallback: string
+): string {
+  return workflowSaveErrorMessage(
+    error,
+    error instanceof Error ? error.message : fallback
+  );
 }
 
 // Helper function to make API calls
@@ -701,6 +743,7 @@ export const userApi = {
     email?: string;
     code?: string;
     emailOtp?: string;
+    newEmailOtp?: string;
   }) =>
     apiCall<{ success: boolean }>("/api/user", {
       method: "PATCH",
@@ -783,7 +826,7 @@ export const workflowApi = {
   create: (workflow: Omit<WorkflowData, "id">) =>
     apiCall<SavedWorkflow>("/api/workflows/create", {
       method: "POST",
-      body: JSON.stringify(workflow),
+      body: JSON.stringify(stripRunStatus(workflow)),
     }),
 
   // Update a workflow. The editor's saves of the nodes (autosave, Save, AI
@@ -795,7 +838,7 @@ export const workflowApi = {
   ): Promise<SavedWorkflow> => {
     const saved = await apiCall<SavedWorkflow>(`/api/workflows/${id}`, {
       method: "PATCH",
-      body: JSON.stringify(workflow),
+      body: JSON.stringify(stripRunStatus(workflow)),
     });
     if (workflow.nodes) {
       refetchSidebarIfTriggerChanged(id, workflow.nodes);
@@ -812,7 +855,7 @@ export const workflowApi = {
 
   // Duplicate a workflow
   duplicate: (id: string) =>
-    apiCall<SavedWorkflow>(`/api/workflows/${id}/duplicate`, {
+    apiCall<DuplicatedWorkflow>(`/api/workflows/${id}/duplicate`, {
       method: "POST",
     }),
 
@@ -842,7 +885,7 @@ export const workflowApi = {
   saveCurrent: (nodes: WorkflowNode[], edges: WorkflowEdge[]) =>
     apiCall<WorkflowData>("/api/workflows/current", {
       method: "POST",
-      body: JSON.stringify({ nodes, edges }),
+      body: JSON.stringify(stripRunStatus({ nodes, edges })),
     }),
 
   // Execute workflow
@@ -918,6 +961,17 @@ export const workflowApi = {
         startedAt: Date;
         completedAt: Date | null;
         duration: string | null;
+        // Hashes a late landing adds name the step they landed for (and, unmatched, its loop-back pass).
+        transactionHashes?: Array<{
+          hash?: string;
+          signedAs?: string;
+          nodeId?: string;
+          nodeName?: string;
+          iterationIndex?: number;
+          loopPass?: number;
+          missedPass?: true;
+          receiptStatus?: string;
+        }> | null;
         workflow: {
           id: string;
           name: string;
@@ -956,6 +1010,8 @@ export const workflowApi = {
       nodeStatuses: Array<{
         nodeId: string;
         status: NodeExecutionStatus;
+        // A successful bundle step that missed, sent nothing, landed late, or waited for Not before.
+        outcome?: NodeOutcome;
       }>;
       progress?: {
         totalSteps: number;
@@ -971,22 +1027,29 @@ export const workflowApi = {
         nodeName: string;
         chainId?: number;
         network?: string;
+        loopPass?: number;
       }>;
     }>(`/api/workflows/executions/${executionId}/status`),
 
   // Export workflow as a versioned JSON document
-  download: (id: string) =>
-    apiCall<WorkflowExportV1>(`/api/workflows/${id}/download`),
+  download: (id: string, options: { keepConnectionIds?: boolean } = {}) =>
+    apiCall<WorkflowExportV1>(
+      `/api/workflows/${id}/download${
+        options.keepConnectionIds ? "?keepConnectionIds=true" : ""
+      }`
+    ),
 
   // Import a workflow from a v1 JSON export
   import: (payload: WorkflowExportV1) =>
-    apiCall<SavedWorkflow & { integrationBindings?: unknown[] }>(
-      "/api/workflows/import",
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
+    apiCall<
+      DuplicatedWorkflow & {
+        integrationBindings?: unknown[];
+        stepsNeedingConnection?: number;
       }
-    ),
+    >("/api/workflows/import", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   // Auto-save with debouncing (kept for backwards compatibility)
   autoSaveCurrent: (() => {

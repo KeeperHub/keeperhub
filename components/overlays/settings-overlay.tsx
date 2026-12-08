@@ -84,6 +84,14 @@ export function SettingsOverlay({
       toast.error("Enter the 6-digit code we emailed you");
       return;
     }
+    if (
+      showMfaCode &&
+      dual.awaitingEmailOtp &&
+      dual.newEmailOtp.trim().length !== 6
+    ) {
+      toast.error("Enter the 6-digit code sent to your new email");
+      return;
+    }
     try {
       setSaving(true);
       const response = await fetch("/api/user", {
@@ -96,6 +104,10 @@ export function SettingsOverlay({
           emailOtp:
             showMfaCode && dual.emailOtp.trim()
               ? dual.emailOtp.trim()
+              : undefined,
+          newEmailOtp:
+            showMfaCode && dual.newEmailOtp.trim()
+              ? dual.newEmailOtp.trim()
               : undefined,
         }),
       });
@@ -160,7 +172,9 @@ export function SettingsOverlay({
               emailOtp={dual.emailOtp}
               onEmailChange={setAccountEmail}
               onEmailOtpChange={dual.setEmailOtp}
+              newEmailOtp={dual.newEmailOtp}
               onNameChange={setAccountName}
+              onNewEmailOtpChange={dual.setNewEmailOtp}
               onTotpChange={dual.setTotpCode}
               showMfaCode={showMfaCode}
               totpCode={dual.totpCode}

@@ -21,6 +21,7 @@ vi.mock("@/lib/db", () => ({
     select: (cols: Record<string, unknown>) => {
       const chain = {
         from: () => chain,
+        innerJoin: () => chain,
         where: () => chain,
         limit: () => Promise.resolve(rowsFor(cols)),
       };

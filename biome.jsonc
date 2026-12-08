@@ -25,6 +25,8 @@
       "!docs-site",
       "!components/overlays",
       "!scripts",
+      // Canonical JSON bytes are pinned by the server regression test; formatting would change them.
+      "!tests/fixtures/workflow-canonical/**/*.json",
       "!app/api/workflow",
       "!app/api/workflows",
       "!lib/workflow-executor.workflow.ts",
@@ -149,6 +151,11 @@
       // these files.
       "includes": ["public/**"],
       "linter": { "rules": { "a11y": { "noSvgWithoutTitle": "off" } } }
+    },
+    {
+      // A recorded fixture kept one block per line, so a re-recording diffs line by line.
+      "includes": ["tests/fixtures/builder-coverage-mainnet.json"],
+      "formatter": { "lineWidth": 120 }
     }
   ]
 }

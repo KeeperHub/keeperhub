@@ -3,8 +3,11 @@ import {
   applyErrorClassHint,
   classifyExecutionError,
   isDefaultClassification,
+  userOrSystemErrorClass,
 } from "@/lib/errors/classify";
 import { DEFAULT_SYSTEM_ERROR_CODE } from "@/lib/errors/error-codes";
+import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { statusForErrorType } from "@/lib/errors/execution-status";
 import { ErrorCategory } from "@/lib/logging";
 
 describe("isDefaultClassification", () => {
@@ -90,6 +93,28 @@ describe("classifyExecutionError", () => {
       const r = classifyExecutionError("Invalid contract address: ");
       expect(r.errorCategory).toBe(ErrorCategory.VALIDATION);
       expect(r.errorType).toBe("user");
+    });
+
+    it.each([
+      "Failed to resolve Web3 Connection: web3Connection refers to unknown Safe 's1'",
+      "Failed to resolve Web3 Connection: web3Connection Safe 's1' is on chain 8453, but this node runs on chain 1",
+      "Failed to resolve Web3 Connection: web3Connection Safe 's1' is not deployed yet (status=pending)",
+      "Failed to resolve Web3 Connection: web3Connection Safe 's1' has its Sender toggle off in Wallet settings. Turn it on, or pick another Web3 Connection.",
+      "Failed to resolve Web3 Connection: Invalid web3Connection value 'x'",
+    ])(
+      "a picked sender the run cannot use: configuration + user: %s",
+      (msg) => {
+        const r = classifyExecutionError(msg);
+        expect(r.errorCategory).toBe(ErrorCategory.CONFIGURATION);
+        expect(r.errorType).toBe("user");
+      }
+    );
+
+    it("a resolver fault stays system", () => {
+      const r = classifyExecutionError(
+        "Failed to resolve Web3 Connection: connection terminated"
+      );
+      expect(r.errorType).toBe("system");
     });
 
     it("Invalid function arguments: validation + user", () => {
@@ -365,6 +390,23 @@ describe("classifyExecutionError", () => {
     );
 
     it.each([
+      'Contract call failed: RPC failed on both endpoints. Primary: insufficient funds for intrinsic transaction cost (transaction="[REDACTED-SIGNED-TX]", info={ "error": { "code": -32000, "message": "insufficient funds for gas * price + value: balance 1000, tx cost 2000, overshot 1000" } }, code=INSUFFICIENT_FUNDS). Fallback: insufficient funds for intrinsic transaction cost (transaction="[REDACTED-SIGNED-TX]", info={ "error": { "code": -32000, "message": "Insufficient funds for gas * price + value: have 1000 want 2000" } }, code=INSUFFICIENT_FUNDS)',
+      'Contract call failed: Transaction send outcome could not be determined (RPC failed on both endpoints. Primary: insufficient funds for intrinsic transaction cost (transaction="[REDACTED-SIGNED-TX]", code=INSUFFICIENT_FUNDS). Fallback: insufficient funds for intrinsic transaction cost (transaction="[REDACTED-SIGNED-TX]", code=INSUFFICIENT_FUNDS))',
+    ])(
+      "settles a write the wallet could not pay for as a plain user error when the step declares no class: %s",
+      (input) => {
+        const r = applyErrorClassHint(classifyExecutionError(input), undefined);
+        expect(r).toEqual({
+          errorCategory: ErrorCategory.TRANSACTION,
+          errorType: ExecutionErrorType.USER,
+          code: null,
+        });
+        expect(isDefaultClassification(r)).toBe(false);
+        expect(statusForErrorType(r.errorType)).toBe("error");
+      }
+    );
+
+    it.each([
       '[SolanaChainAdapter] Simulation failed: {"InsufficientFundsForRent":{"account_index":1}}',
       "Solana RPC failed on both endpoints. Primary: Attempt to debit an account but found no record of a prior credit",
     ])(
@@ -420,6 +462,70 @@ describe("classifyExecutionError", () => {
     it("leaves an unwrapped chain rejection where it already landed", () => {
       const r = classifyExecutionError("nonce too low");
       expect(r).toEqual(classifyExecutionError("some unmatched failure"));
+    });
+  });
+
+  describe("user: the user's own RPC preference redirected", () => {
+    const redirect =
+      "Your RPC preference for Ethereum answered with a redirect, which is not followed; set it to the final https:// address";
+
+    it("the bare error: configuration + user", () => {
+      const r = classifyExecutionError(redirect);
+      expect(r.errorCategory).toBe(ErrorCategory.CONFIGURATION);
+      expect(r.errorType).toBe("user");
+    });
+
+    // A step that wraps it passes the error's class; the text alone does not decide.
+    it.each([
+      "Failed to check balance:",
+      "Failed to read nonce:",
+      "Failed to read token metadata:",
+      "Failed to read token metadata or balance:",
+    ])("%s with the step's errorClass: configuration + user", (prefix) => {
+      const r = applyErrorClassHint(
+        classifyExecutionError(`${prefix} ${redirect}`),
+        ExecutionErrorType.USER
+      );
+      expect(r).toEqual({
+        errorCategory: ErrorCategory.CONFIGURATION,
+        errorType: "user",
+        code: null,
+      });
+    });
+
+    // Paths that classify by text alone (no errorClass) still read the step wrappers.
+    it.each([
+      "Failed to check balance:",
+      "Failed to check token balance:",
+      "Failed to check allowance:",
+      "Failed to fetch transaction:",
+      "Failed to read nonce:",
+      "Failed to read token metadata:",
+      "Failed to read token metadata or balance:",
+      "Event query failed:",
+      "Multicall batch 2/3 failed:",
+    ])("%s without a class: configuration + user", (prefix) => {
+      expect(classifyExecutionError(`${prefix} ${redirect}`)).toEqual({
+        errorCategory: ErrorCategory.CONFIGURATION,
+        errorType: "user",
+        code: null,
+      });
+    });
+
+    it("does not match the phrase quoted inside another error", () => {
+      const r = classifyExecutionError(
+        "RPC failed on both endpoints. Primary: execution reverted: Your RPC preference for X answered with a redirect"
+      );
+      expect(r.errorType).toBe("system");
+      expect(r.code).toBe("N-0001");
+    });
+
+    it.each([
+      "Failed to read nonce: execution reverted: Your RPC preference for X answered with a redirect",
+      "Contract failed: Event query failed: Your RPC preference for X answered with a redirect",
+      "Some step failed to check balance: Your RPC preference for X answered with a redirect",
+    ])("does not match it quoted behind a wrapper: %s", (message) => {
+      expect(classifyExecutionError(message).errorType).not.toBe("user");
     });
   });
 
@@ -521,6 +627,17 @@ describe("classifyExecutionError", () => {
     it("wallet saturated: configuration + user, no code", () => {
       const r = classifyExecutionError(
         "Wallet is saturated: could not acquire the nonce lock for 0xae36bc35098e24bbaed3dee86ec4653eb88a71a9:1 after 120s. Transactions from one wallet are sent one at a time, so reduce this workflow's trigger rate or spread writes across additional wallets."
+      );
+      expect(r.errorCategory).toBe(ErrorCategory.CONFIGURATION);
+      expect(r.errorType).toBe("user");
+      expect(r.code).toBeNull();
+    });
+
+    it("wallet busy (waiter limit): configuration + user, no code", async () => {
+      const { WalletBusyError } = await import("@/lib/web3/nonce-manager");
+      const r = classifyExecutionError(
+        new WalletBusyError("0xae36bc35098e24bbaed3dee86ec4653eb88a71a9", 1, 3)
+          .message
       );
       expect(r.errorCategory).toBe(ErrorCategory.CONFIGURATION);
       expect(r.errorType).toBe("user");
@@ -657,5 +774,21 @@ describe("applyErrorClassHint", () => {
     );
     expect(uncoded.errorType).toBe("system");
     expect(uncoded.code).toBe(DEFAULT_SYSTEM_ERROR_CODE);
+  });
+});
+
+describe("userOrSystemErrorClass", () => {
+  it("is user for an author's mistake and system otherwise, never external", () => {
+    expect(
+      userOrSystemErrorClass(
+        "Failed to resolve Web3 Connection: web3Connection refers to unknown Safe 's1'"
+      )
+    ).toBe("user");
+    expect(
+      userOrSystemErrorClass(
+        "Failed to resolve Web3 Connection: connection terminated"
+      )
+    ).toBe("system");
+    expect(userOrSystemErrorClass("request timed out")).not.toBe("external");
   });
 });

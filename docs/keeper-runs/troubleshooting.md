@@ -41,7 +41,7 @@ endpoint configured, which no Event trigger can fire on. The codes are prefixed
 1. Expand the failed run in the Runs panel
 2. Locate the node with the error indicator
 3. Expand the INPUT section to verify correct data was received
-4. Review the error message in the OUTPUT section
+4. Review the error message in the OUTPUT section. It shows `[REDACTED-URL]` in place of private RPC URLs and `[REDACTED-SIGNED-TX]` in place of signed transaction bytes; the RPC node's reason (balance, nonce, revert) is kept.
 
 **Common Causes**:
 - Invalid input data from previous node

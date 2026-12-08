@@ -1,0 +1,50 @@
+{
+  "nodes": [
+    {
+      "id": "t1",
+      "type": "trigger",
+      "data": {
+        "label": "Manual",
+        "type": "trigger",
+        "config": {
+          "triggerType": "Manual"
+        }
+      }
+    },
+    {
+      "id": "a1",
+      "type": "action",
+      "data": {
+        "label": "Act",
+        "type": "action",
+        "config": {
+          "actionType": "web3/check-balance",
+          "a": 0.1,
+          "b": 5e-07,
+          "c": 1e21,
+          "d": -3,
+          "e": -1.5,
+          "f": -0,
+          "big": "12345678901234567890123456789",
+          "n": null,
+          "emptyObj": {},
+          "emptyArr": [],
+          "nested": {
+            "x": [
+              null,
+              {},
+              []
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "t1",
+      "target": "a1"
+    }
+  ]
+}

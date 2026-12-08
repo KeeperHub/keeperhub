@@ -1,0 +1,1 @@
+{"edges":[{"id":"e1","source":"t1","target":"a1"}],"nodes":[{"data":{"config":{"triggerType":"Manual"},"label":"Manual","type":"trigger"},"id":"t1","type":"trigger"},{"data":{"config":{"__proto__":{"x":1},"actionType":"discord/send-message","message":"hi"},"label":"Act","type":"action"},"id":"a1","type":"action"}]}

@@ -531,6 +531,20 @@ app:
       type: parameterStore
       name: failure-alerts-rollout
       parameter_name: /eks/techops-staging/keeperhub/failure-alerts-rollout
+    # Bundle sends rollout: off | all | orgs:<id>,<id> (a percent turns it off).
+    # Read by lib/web3/bundles/rollout.ts. The searcher key is the master key
+    # (0x-prefixed 32-byte hex, holds no funds); missing or invalid offers
+    # bundles to no one. Create both params before deploy (a missing SSM param
+    # blocks the pod): /eks/techops-staging/keeperhub/bundle-send-rollout and
+    # /eks/techops-staging/keeperhub/bundle-searcher-private-key
+    BUNDLE_SEND_ROLLOUT:
+      type: parameterStore
+      name: bundle-send-rollout
+      parameter_name: /eks/techops-staging/keeperhub/bundle-send-rollout
+    BUNDLE_SEARCHER_PRIVATE_KEY:
+      type: parameterStore
+      name: bundle-searcher-private-key
+      parameter_name: /eks/techops-staging/keeperhub/bundle-searcher-private-key
     # Free trials (server-side runtime flags). TRIALS_ENABLED gates the trial
     # offer + in-app nudge; the rest tune length and repeat behavior.
     # TRIALS_ENABLED and TRIAL_TIER come from Parameter Store so we can flip the
@@ -753,6 +767,33 @@ app:
         args:
           - "/app/deploy/scripts/digest-cron.sh"
           - "http://keeperhub-common:3000/api/internal/execution-digest"
+        env:
+          INTERNAL_SERVICE_HMAC_SECRET:
+            type: parameterStore
+            name: internal-service-hmac-secret
+            parameter_name: /eks/techops-staging/keeperhub/internal-service-hmac-secret
+        resources:
+          requests:
+            memory: "32Mi"
+            cpu: "10m"
+          limits:
+            memory: "32Mi"
+            cpu: "10m"
+        concurrencyPolicy: Forbid
+        successfulJobsHistoryLimit: 3
+        failedJobsHistoryLimit: 3
+        restartPolicy: OnFailure
+        backoffLimit: 2
+      - name: builder-coverage
+        image:
+          repository: ${ECR_REGISTRY}/keeperhub-staging
+          tag: app-${IMAGE_TAG}
+          imagePullPolicy: Always
+        schedule: "17 3 * * *" # daily 03:17 UTC; the route skips a chain measured ok under 20 h ago and answers 502 on a failed chain, so a retry measures it again
+        command: ["/bin/sh"]
+        args:
+          - "/app/deploy/scripts/reaper.sh"
+          - "http://keeperhub-common:3000/api/cron/builder-coverage"
         env:
           INTERNAL_SERVICE_HMAC_SECRET:
             type: parameterStore
@@ -1231,6 +1272,16 @@ executor:
       type: parameterStore
       name: turnkey-organization-id
       parameter_name: /eks/techops-staging/keeperhub/turnkey-organization-id
+    # Bundle sends: same params as the app. The rollout is forwarded to runner
+    # pods as a value, the searcher key as a Secret ref (keeperhub-executor/k8s-job.ts).
+    BUNDLE_SEND_ROLLOUT:
+      type: parameterStore
+      name: bundle-send-rollout
+      parameter_name: /eks/techops-staging/keeperhub/bundle-send-rollout
+    BUNDLE_SEARCHER_PRIVATE_KEY:
+      type: parameterStore
+      name: bundle-searcher-private-key
+      parameter_name: /eks/techops-staging/keeperhub/bundle-searcher-private-key
     CHAIN_RPC_CONFIG:
       type: parameterStore
       name: chain-rpc-config

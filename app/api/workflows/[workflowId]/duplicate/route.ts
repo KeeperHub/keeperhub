@@ -14,11 +14,17 @@ import { generateId } from "@/lib/utils/id";
 import { remapNodeReferencesInConfig } from "@/lib/utils/template";
 import { findActionById, flattenConfigFields } from "@/plugins/registry";
 import { getWorkflowAccess } from "@/lib/workflow/access";
+import { recordWorkflowSnapshot } from "@/lib/workflow/history";
+import { listStepsNeedingSender } from "@/lib/workflow/copy-safe-connections";
+import { releaseUnownedSafes } from "@/lib/workflow/release-unowned-safes";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import {
   clearForeignCopyFields,
   clearStrayToggles,
+  formatActionConfigValidationResponse,
+  type WorkflowNodeForValidation,
 } from "@/lib/workflow/validation/action-config";
+import { validateSendModeForSave } from "@/lib/workflow/validation/send-mode";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
 import {
   isWorkflowRetired,
@@ -205,13 +211,21 @@ export async function POST(
       duplicatedNodes as Record<string, unknown>[],
       duplicatedEdges as Record<string, unknown>[]
     );
-    // A copy into another organization starts with no stray toggle values,
-    // and no field an action marks as the author's own to type (the Paid
-    // Request payee): the copying author has to supply those themselves.
-    const newNodes =
+    // Cross-org: no stray toggles or EOA pick, no field an action marks
+    // as the author's own to type (the Paid Request payee), and a
+    // foreign Safe leaves no sender: the copying author has to supply
+    // those themselves. Same-org keeps every value but still names
+    // steps with no sender.
+    const { nodes: newNodes, needingSender: stepsNeedingSender } =
       sourceWorkflow.organizationId === organizationId
-        ? sanitized.nodes
-        : clearForeignCopyFields(clearStrayToggles(sanitized.nodes));
+        ? {
+            nodes: sanitized.nodes,
+            needingSender: listStepsNeedingSender(sanitized.nodes),
+          }
+        : await releaseUnownedSafes(
+            clearForeignCopyFields(clearStrayToggles(sanitized.nodes)),
+            organizationId
+          );
     const newEdges = sanitized.edges;
 
     const featureGuard = await enforceWorkflowFeatures(
@@ -220,6 +234,28 @@ export async function POST(
     );
     if (featureGuard.blocked) {
       return featureGuard.response;
+    }
+
+    // A copied bundle step is checked for the copy's organization, so a copy
+    // it cannot run is refused whole; other steps pass as saved.
+    const sendModes = await validateSendModeForSave(
+      newNodes as WorkflowNodeForValidation[],
+      {
+        savedNodes: newNodes as WorkflowNodeForValidation[],
+        recheckBundles: true,
+        copy: true,
+        organizationId,
+        edges: newEdges,
+      }
+    );
+    if (!sendModes.valid) {
+      return NextResponse.json(
+        formatActionConfigValidationResponse(sendModes, {
+          lead: "This workflow cannot be copied into your organization.",
+          end: "Nothing was copied.",
+        }),
+        { status: 422 }
+      );
     }
 
     // Count workflows in the owning org to generate a unique name.
@@ -269,11 +305,27 @@ export async function POST(
       "/api/workflows/[workflowId]/duplicate"
     );
 
+    // The copy's first version: History can restore it, and a needs-sender
+    // mark it leaves is one a later save may bring back.
+    await recordWorkflowSnapshot({
+      workflowId: newWorkflow.id,
+      before: null,
+      after: newWorkflow,
+      actor: {
+        userId: userId ?? null,
+        organizationId,
+        authMethod: authContext.authMethod,
+        apiKeyId: authContext.apiKeyId,
+      },
+      source: "create",
+    });
+
     return NextResponse.json({
       ...newWorkflow,
       createdAt: newWorkflow.createdAt.toISOString(),
       updatedAt: newWorkflow.updatedAt.toISOString(),
       isOwner: true,
+      stepsNeedingSender,
     });
   } catch (error) {
     logSystemError(

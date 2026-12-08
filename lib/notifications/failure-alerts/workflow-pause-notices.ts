@@ -176,7 +176,14 @@ async function latestRunFailed(workflowId: string): Promise<boolean> {
       refused: sql<boolean>`${REFUSED_RUN_SQL}`,
     })
     .from(workflowExecutions)
-    .where(attemptConditions(workflowId, null))
+    .where(
+      and(
+        attemptConditions(workflowId, null),
+        // Neither a failure nor a success: stepped over, as the failure streak does. Refused (skipped) rows count
+        // here, so 0176's index (no skipped rows) cannot serve it: a not_landed tail is read from the heap (pause notices only).
+        sql`${workflowExecutions.status} <> 'not_landed'`
+      )
+    )
     .orderBy(desc(workflowExecutions.startedAt))
     .limit(1);
   return run?.status === "error" || run?.refused === true;

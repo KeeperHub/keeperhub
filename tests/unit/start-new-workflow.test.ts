@@ -13,6 +13,7 @@ vi.mock("@/lib/auth-client", () => ({
   signInAnonymously: signInAnonymous,
 }));
 
+import { CURRENT_WORKFLOW_NAME } from "@/lib/workflow/current-workflow";
 import { startNewWorkflow } from "@/lib/workflow/start-new-workflow";
 
 beforeEach(() => {
@@ -51,7 +52,11 @@ describe("startNewWorkflow", () => {
     getAll.mockResolvedValue([
       { id: "old", name: "A", updatedAt: "2026-10-01T00:00:00Z" },
       { id: "latest", name: "B", updatedAt: "2026-10-02T00:00:00Z" },
-      { id: "scratch", name: "__current__", updatedAt: "2026-10-03T00:00:00Z" },
+      {
+        id: "scratch",
+        name: CURRENT_WORKFLOW_NAME,
+        updatedAt: "2026-10-03T00:00:00Z",
+      },
     ]);
     const started = await startNewWorkflow({
       isAnonymous: true,

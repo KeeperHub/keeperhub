@@ -25,9 +25,15 @@ GET /api/user
   "image": "https://...",
   "isAnonymous": false,
   "providerId": "google",
-  "walletAddress": "0x..."
+  "walletAddress": "0x...",
+  "organizationId": "org_123"
 }
 ```
+
+`organizationId` is the organization the caller is acting in: the organization an
+API key belongs to, or the active organization of a session. It is `null` when
+there is none. Use it to call organization-scoped routes such as
+`/api/organizations/{organizationId}/failure-alerts`.
 
 `walletAddress` is the **active organization's** wallet, the address that signs
 and funds executions. It is not the address a wallet (`providerId: "siwe"`) user
@@ -49,6 +55,24 @@ Note: OAuth users cannot update email or name.
   "name": "New Name"
 }
 ```
+
+### Changing the Email Address
+
+A new email address takes effect only after its owner confirms it. The change takes two requests:
+
+1. Send `{ "email": "new@example.com" }`. KeeperHub emails a 6-digit code to the new address and a second code to the current address, then responds with `401` and `code: "factors_required"`. Responses use `400` for an invalid or reserved address, `429` when too many codes were requested (up to 5 per hour per user and 3 per hour per address), and `503` when an email cannot be sent.
+2. Send the same request again with `code` (authenticator code), `emailOtp` (code sent to the current address) and `newEmailOtp` (code sent to the new address).
+
+```json
+{
+  "email": "new@example.com",
+  "code": "123456",
+  "emailOtp": "654321",
+  "newEmailOtp": "112233"
+}
+```
+
+A wrong or expired `newEmailOtp` returns `401` with `code: "new_email_code_invalid"`. If the address already belongs to another account, the second request returns `409` after all codes are verified. Codes expire after 10 minutes for the new address and 5 minutes for the current address. After the change succeeds, the new address is marked verified.
 
 ## Get Wallet
 
@@ -86,6 +110,8 @@ Balances are not included here. Fetch them from `GET /api/user/wallet/balances`.
 ## RPC Preferences
 
 Manage custom RPC endpoints per chain.
+
+Redirects are not followed; use the final https:// URL. On an EVM chain, every call to a URL that answers with a redirect (for example an http:// URL that redirects to https://) fails; when every URL in your RPC preference redirects, the step fails with an error that names it.
 
 ### List RPC Preferences
 

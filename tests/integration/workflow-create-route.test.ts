@@ -84,6 +84,23 @@ vi.mock("@/lib/security/audit-log", () => ({
 import { NextResponse } from "next/server";
 import { POST } from "@/app/api/workflows/create/route";
 import { enforceWorkflowFeatures } from "@/lib/features/route-guard";
+import { recordIdempotentResponse } from "@/lib/idempotency";
+import { recordAuditEvent } from "@/lib/security/audit-log";
+import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
+import {
+  formatActionConfigValidationResponse,
+  type WorkflowNodeForValidation,
+} from "@/lib/workflow/validation/action-config";
+import { validateWorkflowNodesForSave } from "@/lib/workflow/validation/save";
+import {
+  bundleStep,
+  NESTED_LOOP,
+  NOT_TURNED_ON,
+  nestedBundleWorkflow,
+} from "@/tests/utils/bundle-save-fixtures";
+
+const EOA_NEEDS_EDITOR_MESSAGE =
+  "Only someone in the editor can set or change a step that sends from the EOA; API and MCP callers can send a stored EOA step back exactly as stored, or use default or a Safe.";
 
 function request(body: Record<string, unknown>): Request {
   return new Request("http://localhost:3000/api/workflows/create", {
@@ -279,6 +296,208 @@ describe("POST /api/workflows/create action config validation", () => {
   });
 });
 
+describe("POST /api/workflows/create Web3 Connection", () => {
+  const TARGET = "0x6B175474E89094C44Da98b954EedeAC495271d0F";
+  const mockValues = vi.fn();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: "user-123",
+      organizationId: "org-123",
+      authMethod: "session",
+    });
+    mockValidateWorkflowIntegrations.mockResolvedValue({ valid: true });
+    mockValues.mockReturnValue({
+      returning: vi.fn().mockResolvedValue([
+        {
+          id: "wf-1",
+          name: "wf",
+          enabled: false,
+          createdAt: new Date("2024-01-01"),
+          updatedAt: new Date("2024-01-01"),
+        },
+      ]),
+    });
+    mockInsert.mockReturnValue({ values: mockValues });
+  });
+
+  function storedConfig(): Record<string, unknown> {
+    const { nodes } = mockValues.mock.calls[0][0] as {
+      nodes: { data: { config: Record<string, unknown> } }[];
+    };
+    return nodes[0].data.config;
+  }
+
+  it("saves a Safe picked on a Write Contract step", async () => {
+    const response = await POST(
+      request(
+        workflowBody([
+          baseActionNode({
+            actionType: "web3/write-contract",
+            network: "1",
+            contractAddress: TARGET,
+            abi: JSON.stringify([
+              {
+                inputs: [],
+                name: "run",
+                outputs: [],
+                stateMutability: "nonpayable",
+                type: "function",
+              },
+            ]),
+            abiFunction: "run",
+            web3Connection: "safe:safe-1",
+          }),
+        ])
+      )
+    );
+    expect(response.status).toBe(200);
+    expect(storedConfig().web3Connection).toBe("safe:safe-1");
+  });
+
+  const AAVE = {
+    actionType: "aave-v3/supply",
+    network: "1",
+    asset: TARGET,
+    amount: "1",
+    onBehalfOf: TARGET,
+  };
+  const WRITE = {
+    actionType: "web3/write-contract",
+    network: "1",
+    contractAddress: TARGET,
+    abi: JSON.stringify([
+      {
+        inputs: [],
+        name: "run",
+        outputs: [],
+        stateMutability: "nonpayable",
+        type: "function",
+      },
+    ]),
+    abiFunction: "run",
+  };
+
+  it("refuses one on an Aave step from an API key, and drops it from the editor", async () => {
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: "user-123",
+      organizationId: "org-123",
+      authMethod: "api-key",
+      apiKeyId: "key-1",
+    });
+    const response = await POST(
+      request(
+        workflowBody([
+          baseActionNode({ ...AAVE, web3Connection: "safe:safe-1" }),
+        ])
+      )
+    );
+    expect(response.status).toBe(422);
+    const body = (await response.json()) as { invalidFields: unknown[] };
+    expect(body.invalidFields).toEqual([
+      expect.objectContaining({
+        code: "INVALID_FIELD_VALUE",
+        field: "web3Connection",
+      }),
+    ]);
+    expect(mockValues).not.toHaveBeenCalled();
+
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: "user-123",
+      organizationId: "org-123",
+      authMethod: "session",
+    });
+    const saved = await POST(
+      request(
+        workflowBody([
+          baseActionNode({ ...AAVE, web3Connection: "safe:safe-1" }),
+        ])
+      )
+    );
+    expect(saved.status).toBe(200);
+    expect(storedConfig()).not.toHaveProperty("web3Connection");
+  });
+
+  it("saves an Aave step with default, without the key", async () => {
+    const response = await POST(
+      request(
+        workflowBody([baseActionNode({ ...AAVE, web3Connection: "default" })])
+      )
+    );
+    expect(response.status).toBe(200);
+    expect(storedConfig()).not.toHaveProperty("web3Connection");
+  });
+
+  it("refuses needs-sender, which only a copy or an import writes, from every caller", async () => {
+    for (const caller of [
+      { authMethod: "session" },
+      { authMethod: "api-key", apiKeyId: "key-1" },
+      { authMethod: "oauth", scope: "mcp:write" },
+    ]) {
+      mockGetDualAuthContext.mockResolvedValue({
+        userId: "user-123",
+        organizationId: "org-123",
+        ...caller,
+      });
+      const response = await POST(
+        request(
+          workflowBody([
+            baseActionNode({ ...WRITE, web3Connection: "needs-sender" }),
+          ])
+        )
+      );
+      expect(response.status).toBe(422);
+      const body = (await response.json()) as { invalidFields: unknown[] };
+      expect(body.invalidFields).toEqual([
+        expect.objectContaining({
+          code: "INVALID_FIELD_VALUE",
+          field: "web3Connection",
+          received: "needs-sender",
+        }),
+      ]);
+    }
+    expect(mockValues).not.toHaveBeenCalled();
+  });
+
+  it("refuses eoa from an API key, and saves it from the editor", async () => {
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: "user-123",
+      organizationId: "org-123",
+      authMethod: "api-key",
+      apiKeyId: "key-1",
+    });
+    const refused = await POST(
+      request(
+        workflowBody([baseActionNode({ ...WRITE, web3Connection: "eoa" })])
+      )
+    );
+    expect(refused.status).toBe(422);
+    const body = (await refused.json()) as { invalidFields: unknown[] };
+    expect(body.invalidFields).toEqual([
+      expect.objectContaining({
+        code: "INVALID_FIELD_VALUE",
+        field: "web3Connection",
+        message: EOA_NEEDS_EDITOR_MESSAGE,
+      }),
+    ]);
+    expect(mockValues).not.toHaveBeenCalled();
+
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: "user-123",
+      organizationId: "org-123",
+      authMethod: "session",
+    });
+    const saved = await POST(
+      request(
+        workflowBody([baseActionNode({ ...WRITE, web3Connection: "eoa" })])
+      )
+    );
+    expect(saved.status).toBe(200);
+    expect(storedConfig().web3Connection).toBe("eoa");
+  });
+});
+
 describe("POST /api/workflows/create plan-gating precedence", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -295,24 +514,23 @@ describe("POST /api/workflows/create plan-gating precedence", () => {
     // `code` missing; `timeout` present so it is not a skipped draft). Action-
     // config validation would reject it with INVALID_ACTION_CONFIG/422, so a
     // 402 here proves the plan-gate now runs first.
+    const blockedBody = {
+      error: "This workflow uses features that require a paid plan.",
+      code: "upgrade_required" as const,
+      violations: [
+        {
+          featureId: "action.code",
+          featureName: "Code action",
+          requiredPlan: "pro",
+          actionType: "code/run-code",
+          nodeIds: ["node-1"],
+        },
+      ],
+    };
     vi.mocked(enforceWorkflowFeatures).mockResolvedValueOnce({
       blocked: true,
-      response: NextResponse.json(
-        {
-          error: "This workflow uses features that require a paid plan.",
-          code: "upgrade_required",
-          violations: [
-            {
-              featureId: "action.code",
-              featureName: "Code action",
-              requiredPlan: "pro",
-              actionType: "code/run-code",
-              nodeIds: ["node-1"],
-            },
-          ],
-        },
-        { status: 402 }
-      ),
+      response: NextResponse.json(blockedBody, { status: 402 }),
+      body: blockedBody,
       violations: [],
     });
 
@@ -461,6 +679,57 @@ describe("POST /api/workflows/create schedule registration", () => {
     expect(mockInsert).not.toHaveBeenCalled();
     expect(mockSyncPersistedSchedule).not.toHaveBeenCalled();
   });
+
+  it("audits the creation", async () => {
+    const response = await POST(
+      request({
+        name: "Audited",
+        nodes: [scheduleTrigger({ scheduleCron: "0 * * * *" })],
+        edges: [],
+      })
+    );
+    const created = await response.json();
+
+    expect(recordAuditEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "workflow.created",
+        resourceType: "workflow",
+        resourceId: created.id,
+        after: { name: "Audited", enabled: created.enabled },
+      })
+    );
+  });
+
+  it("reports the integration error before the schedule interval error", async () => {
+    mockValidateWorkflowIntegrations.mockResolvedValue({ valid: false });
+    const response = await POST(
+      request({
+        name: "Both bad",
+        nodes: [scheduleTrigger({ scheduleIntervalSeconds: 30 })],
+        edges: [],
+      })
+    );
+
+    expect(response.status).toBe(403);
+  });
+
+  it("checks project ownership only after the action configs pass", async () => {
+    const response = await POST(
+      request({
+        name: "Bad config with project",
+        nodes: [
+          baseActionNode({
+            actionType: "discord/send-message",
+            Message: "hello",
+          }),
+        ],
+        edges: [],
+        projectId: "project-1",
+      })
+    );
+
+    expect(response.status).toBe(422);
+  });
 });
 
 describe("POST /api/workflows/create Pyth availability", () => {
@@ -580,5 +849,168 @@ describe("POST /api/workflows/create Pyth availability", () => {
         process.env.PYTH_API_KEY = originalPythApiKey;
       }
     }
+  });
+});
+
+describe("POST /api/workflows/create key failures and idempotency", () => {
+  const idem = { kind: "proceed" };
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    const idempotency = await import("@/lib/idempotency");
+    vi.mocked(idempotency.beginIdempotentFromRequest).mockResolvedValue(
+      idem as never
+    );
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: "user-123",
+      organizationId: "org-123",
+      authMethod: "session",
+    });
+    mockValidateWorkflowIntegrations.mockResolvedValue({ valid: true });
+    mockSyncPersistedSchedule.mockResolvedValue(undefined);
+  });
+
+  it("settles the reservation when the key is invalid", async () => {
+    const response = await POST(
+      request({ name: "Keyed", nodes: [], edges: [], key: "Bad Key" })
+    );
+
+    expect(response.status).toBe(400);
+    expect(recordIdempotentResponse).toHaveBeenCalledWith(idem, response);
+  });
+
+  it("settles the reservation when the key conflicts", async () => {
+    mockInsert.mockReturnValue({
+      values: vi.fn(() => ({
+        returning: vi.fn().mockRejectedValue({
+          code: "23505",
+          constraint_name: "idx_workflows_org_key",
+        }),
+      })),
+    });
+    const response = await POST(
+      request({ name: "Keyed", nodes: [], edges: [], key: "acme/sweep" })
+    );
+
+    expect(response.status).toBe(409);
+    expect((await response.clone().json()).error).toBe("KEY_CONFLICT");
+    expect(recordIdempotentResponse).toHaveBeenCalledWith(idem, response);
+  });
+
+  it("leaves other gate failures to the existing behaviour", async () => {
+    const response = await POST(
+      request({
+        name: "Bad config",
+        nodes: [
+          baseActionNode({
+            actionType: "discord/send-message",
+            Message: "hello",
+          }),
+        ],
+        edges: [],
+      })
+    );
+
+    expect(response.status).toBe(422);
+    expect(recordIdempotentResponse).not.toHaveBeenCalled();
+  });
+
+  it("puts the stored ETag on a replayed create", async () => {
+    const idempotency = await import("@/lib/idempotency");
+    vi.mocked(idempotency.idempotencyEarlyResponse).mockReturnValueOnce({
+      status: 200,
+      body: { id: "wf-1", idempotentReplay: true, meta: { etag: '"abc-1"' } },
+    });
+    const response = await POST(
+      request({ name: "Again", nodes: [], edges: [] })
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("ETag")).toBe('"abc-1"');
+    expect((await response.json()).meta.etag).toBe('"abc-1"');
+  });
+
+  it("sends no ETag on a replayed failure", async () => {
+    const idempotency = await import("@/lib/idempotency");
+    vi.mocked(idempotency.idempotencyEarlyResponse).mockReturnValueOnce({
+      status: 409,
+      body: {
+        error: "Idempotency-Key was reused",
+        code: "idempotency_conflict",
+      },
+    });
+    const response = await POST(
+      request({ name: "Again", nodes: [], edges: [] })
+    );
+
+    expect(response.status).toBe(409);
+    expect(response.headers.get("ETag")).toBeNull();
+  });
+});
+
+describe("POST /api/workflows/create Send as Bundle checks", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    // Bundles are offered only with a usable searcher key.
+    vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", `0x${"33".repeat(32)}`);
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: "user-123",
+      organizationId: "org-123",
+      authMethod: "session",
+    });
+    mockValidateWorkflowIntegrations.mockResolvedValue({ valid: true });
+    mockInsert.mockReturnValue({
+      values: vi.fn((row: Record<string, unknown>) => ({
+        returning: vi
+          .fn()
+          .mockResolvedValue([
+            { ...row, createdAt: new Date(), updatedAt: new Date() },
+          ]),
+      })),
+    });
+  });
+
+  it("checks the rollout for the saving organization", async () => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", "orgs:org-123");
+    const inRollout = await POST(request(workflowBody([bundleStep()])));
+    expect(inRollout.status).not.toBe(422);
+
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", "orgs:someone-else");
+    const outside = await POST(request(workflowBody([bundleStep()])));
+    expect(outside.status).toBe(422);
+    expect(JSON.stringify(await outside.json())).toContain(NOT_TURNED_ON);
+  });
+
+  it("checks the edges for a bundle step in a nested For Each", async () => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", "orgs:org-123");
+    const response = await POST(
+      request({ name: "Nested", ...nestedBundleWorkflow() })
+    );
+    expect(response.status).toBe(422);
+    expect(JSON.stringify(await response.json())).toContain(NESTED_LOOP);
+    expect(mockInsert).not.toHaveBeenCalled();
+  });
+
+  it("answers a refused bundle save with the validator's own body", async () => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", "orgs:org-123");
+    const sent = nestedBundleWorkflow();
+    const sanitized = sanitizeWorkflowData(sent.nodes, sent.edges);
+    const expected = formatActionConfigValidationResponse(
+      await validateWorkflowNodesForSave(
+        sanitized.nodes as WorkflowNodeForValidation[],
+        {
+          organizationId: "org-123",
+          edges: sanitized.edges,
+          web3Connections: {
+            incomingNodes: sent.nodes,
+            editorSession: true,
+          },
+        }
+      )
+    );
+    const response = await POST(request({ name: "Nested", ...sent }));
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual(expected);
   });
 });

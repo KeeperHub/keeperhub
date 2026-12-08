@@ -1,5 +1,5 @@
 {
-  "id": "b0187302-5df3-4210-bb07-4c7fe193166a",
+  "id": "34455bb2-650a-43f3-8354-fe7f41aabcbc",
   "prevId": "c0c8cd3d-a851-447d-9818-0e60657c6905",
   "version": "7",
   "dialect": "postgresql",
@@ -979,6 +979,13 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
+        },
+        "broadcast_rpc_urls": {
+          "name": "broadcast_rpc_urls",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "is_testnet": {
           "name": "is_testnet",
@@ -5087,76 +5094,6 @@
           ]
         }
       },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.paid_request_daily_spend": {
-      "name": "paid_request_daily_spend",
-      "schema": "",
-      "columns": {
-        "organization_id": {
-          "name": "organization_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "day_utc": {
-          "name": "day_utc",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "spent_raw": {
-          "name": "spent_raw",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "0"
-        }
-      },
-      "indexes": {
-        "idx_paid_request_daily_spend_day": {
-          "name": "idx_paid_request_daily_spend_day",
-          "columns": [
-            {
-              "expression": "day_utc",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "paid_request_daily_spend_organization_id_organization_id_fk": {
-          "name": "paid_request_daily_spend_organization_id_organization_id_fk",
-          "tableFrom": "paid_request_daily_spend",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "paid_request_daily_spend_organization_id_day_utc_pk": {
-          "name": "paid_request_daily_spend_organization_id_day_utc_pk",
-          "columns": [
-            "organization_id",
-            "day_utc"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
