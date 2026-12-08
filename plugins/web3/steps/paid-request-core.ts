@@ -272,11 +272,13 @@ export async function paidRequestCore(
     };
   }
   // The payee and the max price are literal-only fields: the author of
-  // the workflow has to type them, so neither may arrive as a template
-  // (which an earlier step's output would then control) or still carry
-  // unrendered template text. The save validator refuses templates for
-  // these fields; this is the run-time half for values that reach the
-  // step by any other path (direct execution, MCP, older saves).
+  // the workflow has to type them, so neither may arrive still carrying
+  // template text. The save validator refuses templates for these
+  // fields. This run-time check covers the paths that hand the step raw
+  // input (direct execution, MCP): in a workflow run the executor
+  // renders the config with processTemplates before the step runs, so a
+  // stored template arrives here already rendered and passes, and this
+  // check does not see it.
   if (valueContainsTemplate(input.expectedPayTo)) {
     return {
       success: false,

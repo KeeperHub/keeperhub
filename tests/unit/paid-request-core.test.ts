@@ -266,9 +266,11 @@ describe("paidRequestCore", () => {
     expect(safeFetch).not.toHaveBeenCalled();
   });
 
-  it("refuses a templated payee or max price before any fetch", async () => {
-    // Both fields are literal-only: a template would let an earlier
-    // step's output name the payee or set the cap.
+  it("refuses raw template text in the payee or max price on direct input", async () => {
+    // Both fields are literal-only. This exercises the raw-input paths
+    // (direct execution, MCP), where the step is handed config text
+    // as-is: a workflow run renders stored templates before the step
+    // runs, so template text never reaches the core from one.
     for (const input of [
       { ...baseInput, expectedPayTo: "{{@a:A.payee}}" },
       { ...baseInput, maxPriceUsdc: "{{@a:A.price}}" },
