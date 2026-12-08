@@ -7,7 +7,7 @@
 **Key Principles:**
 - Wallets are **organization-scoped**, not user-scoped
 - All workflow executions use the **organization's wallet** (not the individual user's wallet)
-- Only **admins/owners** can create/delete wallets
+- Only **admins/owners** can create wallets; no endpoint deletes one (it goes with its organization, or with a hard delete of its creator, which only the staging k6 cleanup does)
 - All **members** can execute workflows that use the org wallet
 
 This enables true team collaboration: any member can run workflows, but wallet management is restricted to admins.
@@ -185,7 +185,7 @@ For each step file that uses wallet:
 - Sign in as org member (not admin)
 - Execute existing workflow with web3 step
 - **Expect**: Workflow runs successfully (uses org wallet)
-- Try to create/delete wallet from UI
+- Try to create a wallet from UI
 - **Expect**: UI shows "only admins can manage wallets"
 
 ### 4. Multi-Org Test
