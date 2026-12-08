@@ -8,12 +8,16 @@ const {
   mockGetSession,
   mockUsersFindFirst,
   mockAuthorizeAction,
+  mockOwnedOrgs,
+  mockBlocking,
   txUpdateCalls,
   txDeleteCalls,
 } = vi.hoisted(() => ({
   mockGetSession: vi.fn(),
   mockUsersFindFirst: vi.fn(),
   mockAuthorizeAction: vi.fn(),
+  mockOwnedOrgs: vi.fn(),
+  mockBlocking: vi.fn(),
   txUpdateCalls: [] as Array<{ table: unknown; value: unknown }>,
   txDeleteCalls: [] as Array<{ table: unknown }>,
 }));
@@ -24,6 +28,12 @@ vi.mock("@/lib/auth", () => ({
 
 vi.mock("@/lib/middleware/authorize-action", () => ({
   authorizeAction: mockAuthorizeAction,
+}));
+
+vi.mock("@/lib/org/owned-orgs", async (importActual) => ({
+  ...(await importActual<typeof import("@/lib/org/owned-orgs")>()),
+  ownedOrgsWithOthers: mockOwnedOrgs,
+  ownedOrgsBlockingDeactivation: mockBlocking,
 }));
 
 // A `.where()` result that is awaitable (for the users update, which awaits it
@@ -92,6 +102,7 @@ vi.mock("@/lib/security/audit-log", async (importActual) => {
 });
 
 import { POST } from "@/app/api/user/delete/route";
+import { recordAuditEvents } from "@/lib/security/audit-log";
 
 function buildRequest(body: unknown): Request {
   return new Request("http://localhost/api/user/delete", {
@@ -106,6 +117,65 @@ beforeEach(() => {
   txUpdateCalls.length = 0;
   txDeleteCalls.length = 0;
   mockAuthorizeAction.mockResolvedValue({ ok: true });
+  mockOwnedOrgs.mockResolvedValue([]);
+  mockBlocking.mockResolvedValue({ blocking: [], cancelled: [] });
+});
+
+const ACME = [{ id: "org-1", name: "Acme Ops", hasAdmin: true }];
+const REFUSED = {
+  error:
+    "You are the Owner of Acme Ops. Transfer ownership to an Admin (they accept by email), or delete the organization (withdraw its funds first), then deactivate your account.",
+  code: "owner_must_transfer",
+  organizations: ACME,
+};
+
+describe("POST /api/user/delete -- an Owner with others in the organization", () => {
+  beforeEach(() => {
+    mockGetSession.mockResolvedValue({ user: { id: USER_ID } });
+    mockUsersFindFirst.mockResolvedValue({
+      id: USER_ID,
+      isAnonymous: false,
+      deactivatedAt: null,
+    });
+  });
+
+  it("refuses before the step-up, so no code is emailed and nothing is written", async () => {
+    mockOwnedOrgs.mockResolvedValue(ACME);
+
+    const response = await POST(buildRequest({ confirmation: "DEACTIVATE" }));
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual(REFUSED);
+    expect(mockAuthorizeAction).not.toHaveBeenCalled();
+    expect(txUpdateCalls).toHaveLength(0);
+    expect(txDeleteCalls).toHaveLength(0);
+  });
+
+  it("refuses when an accept made them Owner after the first check", async () => {
+    mockBlocking.mockResolvedValue({ blocking: ACME, cancelled: [] });
+
+    const response = await POST(buildRequest({ confirmation: "DEACTIVATE" }));
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual(REFUSED);
+    // Checked again under lock, inside the transaction, before any write.
+    expect(mockBlocking).toHaveBeenCalledWith(txStub, USER_ID);
+    expect(txUpdateCalls).toHaveLength(0);
+    expect(txDeleteCalls).toHaveLength(0);
+    // Its invitation cancels roll back with it: no events for them.
+    expect(recordAuditEvents).not.toHaveBeenCalled();
+  });
+
+  it("deactivates a sole Owner or a non-owner as before", async () => {
+    const response = await POST(buildRequest({ confirmation: "DEACTIVATE" }));
+
+    expect(response.status).toBe(200);
+    // The locked check runs inside the transaction (order: DB race test).
+    expect(mockBlocking).toHaveBeenCalledWith(txStub, USER_ID);
+    expect(mockOwnedOrgs).toHaveBeenCalledWith(expect.anything(), USER_ID);
+    expect(mockAuthorizeAction).toHaveBeenCalledTimes(1);
+    expect(txUpdateCalls).toHaveLength(2);
+  });
 });
 
 describe("POST /api/user/delete", () => {

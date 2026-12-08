@@ -4,10 +4,12 @@ import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { WARNING_TEXT } from "@/components/ui/notice";
 import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -20,6 +22,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import type { PendingOwnershipTransfer } from "@/lib/api-client";
 import type { loginIdentifier } from "@/lib/auth/login-identifier";
 import { roleLabel } from "@/lib/organization/role-label";
 import { cn } from "@/lib/utils";
@@ -32,6 +35,7 @@ import {
   SETTINGS_HEAD_ROW,
   SETTINGS_ROW,
 } from "../section";
+import { TransferOwnershipDialog } from "./transfer-ownership-dialog";
 
 const SKELETON_ROWS = ["a", "b"] as const;
 
@@ -52,6 +56,7 @@ export function MembersTable({
   updatingId,
   onRoleChange,
   onRemove,
+  transfer,
 }: {
   members: OrgMember[];
   /** Draws the same rows blanked, so the card keeps its height. */
@@ -63,8 +68,21 @@ export function MembersTable({
   updatingId: string | null;
   onRoleChange: (member: OrgMember, role: string) => Promise<void>;
   onRemove: (member: OrgMember) => Promise<void>;
+  /** Set only for the owner: admins' pickers then offer Owner. */
+  transfer?: {
+    organizationId: string;
+    organizationName: string;
+    onRequested: (member: OrgMember, sent: boolean) => Promise<void>;
+    /** The open request, while the asked admin has not answered. */
+    pending: PendingOwnershipTransfer | null;
+  };
 }): React.ReactElement {
   const [pending, setPending] = useState<OrgMember | null>(null);
+  const [transferTo, setTransferTo] = useState<OrgMember | null>(null);
+  // No longer the owner: forget the pick, so the dialog cannot reopen later.
+  if (!transfer && transferTo) {
+    setTransferTo(null);
+  }
 
   return (
     <>
@@ -132,10 +150,12 @@ export function MembersTable({
           {!loading &&
             members.map((member) => {
               const isSelf = member.id === currentMemberId;
-              // One owner per org (DB-enforced); transferring ownership happens in
-              // the leave flow, so the picker only offers the two editable roles.
+              // The owner is changed only by a transfer and never removed here.
               const roleEditable =
                 canManage && !isSelf && member.role !== "owner";
+              // Shown to the owner on every row; only an Admin can be asked.
+              const showsOwner = transfer !== undefined;
+              const offersOwner = showsOwner && member.role === "admin";
               const identifier = identifiers.get(member.id) ?? {
                 shown: member.user.email,
                 full: member.user.email,
@@ -170,6 +190,13 @@ export function MembersTable({
                           >
                             {identifier.shown}
                           </span>
+                          {transfer?.pending?.memberId === member.id && (
+                            <span
+                              className={cn(BADGE, WARNING_TEXT, "shrink-0")}
+                            >
+                              Ownership request pending
+                            </span>
+                          )}
                           {/* In a narrow column a fixed role sits on the
                               identifier's line, or just under it when the
                               identifier needs the whole line. An editable one
@@ -198,7 +225,14 @@ export function MembersTable({
                     {roleEditable ? (
                       <Select
                         disabled={updatingId === member.id}
-                        onValueChange={(role) => onRoleChange(member, role)}
+                        onValueChange={(role) => {
+                          // The row keeps its role until the transfer is confirmed.
+                          if (role === "owner") {
+                            setTransferTo(member);
+                          } else {
+                            onRoleChange(member, role);
+                          }
+                        }}
                         value={member.role}
                       >
                         <SelectTrigger
@@ -207,10 +241,26 @@ export function MembersTable({
                         >
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent>
+                        <SelectContent className={cn(showsOwner && "w-60")}>
                           <SelectItem value="viewer">Viewer</SelectItem>
                           <SelectItem value="member">Member</SelectItem>
                           <SelectItem value="admin">Admin</SelectItem>
+                          {showsOwner && (
+                            <>
+                              <SelectSeparator />
+                              <SelectItem
+                                description={
+                                  offersOwner
+                                    ? "Ask them to take over. You become an Admin when they accept."
+                                    : "Make them an Admin first."
+                                }
+                                disabled={!offersOwner}
+                                value="owner"
+                              >
+                                Owner
+                              </SelectItem>
+                            </>
+                          )}
                         </SelectContent>
                       </Select>
                     ) : (
@@ -225,7 +275,7 @@ export function MembersTable({
                     {new Date(member.createdAt).toLocaleDateString()}
                   </TableCell>
                   <TableCell className="text-right" role="cell">
-                    {canManage && !isSelf && (
+                    {roleEditable && (
                       <Button
                         aria-label={`Remove ${member.user.name}`}
                         onClick={() => setPending(member)}
@@ -243,7 +293,7 @@ export function MembersTable({
       </Table>
 
       <ConfirmDeleteDialog
-        description={`${pending?.user.name ?? "This member"} loses access to this organization straight away. Their workflows stay.`}
+        description={`${pending?.user.name ?? "This member"} loses access to this organization straight away. Their workflows stay.${pending && transfer?.pending?.memberId === pending.id ? " Your request for them to become the Owner is cancelled too." : ""}`}
         onConfirm={async () => {
           if (pending) {
             await onRemove(pending);
@@ -253,6 +303,17 @@ export function MembersTable({
         open={pending !== null}
         title="Remove member"
       />
+
+      {transfer && (
+        <TransferOwnershipDialog
+          member={transferTo}
+          onOpenChange={(next) => !next && setTransferTo(null)}
+          onRequested={transfer.onRequested}
+          openRequest={transfer.pending}
+          organizationId={transfer.organizationId}
+          organizationName={transfer.organizationName}
+        />
+      )}
     </>
   );
 }

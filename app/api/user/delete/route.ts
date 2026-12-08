@@ -12,6 +12,12 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import {
+  type OwnedOrg,
+  ownedOrgsBlockingDeactivation,
+  ownedOrgsWithOthers,
+  ownerMustTransferMessage,
+} from "@/lib/org/owned-orgs";
+import {
   buildActor,
   buildAuditMetadata,
   newCorrelationId,
@@ -20,9 +26,30 @@ import {
   recordAuditEvents,
 } from "@/lib/security/audit-log";
 
+/** Thrown inside the transaction when the user became an Owner meanwhile. */
+class OwnerMustTransfer extends Error {
+  readonly organizations: OwnedOrg[];
+  constructor(organizations: OwnedOrg[]) {
+    super(ownerMustTransferMessage(organizations));
+    this.organizations = organizations;
+  }
+}
+
+// Names the organizations so the page can point to their Users settings.
+const ownerRefusal = (organizations: OwnedOrg[]): NextResponse =>
+  NextResponse.json(
+    {
+      error: ownerMustTransferMessage(organizations),
+      code: "owner_must_transfer",
+      organizations,
+    },
+    { status: 409 }
+  );
+
 /**
  * POST /api/user/delete
- * Deactivates the user account (soft delete)
+ * Deactivates the user account (soft delete). An Owner whose organization has
+ * other members is refused: nobody could act as its Owner afterwards.
  */
 export async function POST(request: Request): Promise<NextResponse> {
   try {
@@ -73,6 +100,12 @@ export async function POST(request: Request): Promise<NextResponse> {
       );
     }
 
+    // Before the step-up, so no code is emailed for a refused deactivation.
+    const owned = await ownedOrgsWithOthers(db, userId);
+    if (owned.length > 0) {
+      return ownerRefusal(owned);
+    }
+
     const authorized = await authorizeAction({
       session,
       action: STEP_UP_ACTIONS.accountDeactivate,
@@ -104,6 +137,13 @@ export async function POST(request: Request): Promise<NextResponse> {
     const now = new Date();
     try {
       await db.transaction(async (tx) => {
+        const { blocking, cancelled } = await ownedOrgsBlockingDeactivation(
+          tx,
+          userId
+        );
+        if (blocking.length > 0) {
+          throw new OwnerMustTransfer(blocking);
+        }
         await tx
           .update(users)
           .set({ deactivatedAt: now, updatedAt: now })
@@ -161,6 +201,7 @@ export async function POST(request: Request): Promise<NextResponse> {
               sessionsRevoked: revokedSessions.length,
               apiKeysRevoked: revokedKeys.length,
               walletAddressesRetained: walletCount?.count ?? 0,
+              invitationsCancelled: cancelled.length,
             },
           },
           {
@@ -181,10 +222,24 @@ export async function POST(request: Request): Promise<NextResponse> {
             resourceId: key.id,
             correlationId,
           })),
+          // Open invitations of orgs this user owned: nobody joins an org
+          // whose Owner is gone. Org-scoped like the keys above.
+          ...cancelled.map((invite) => ({
+            actor: { ...actor, organizationId: invite.organizationId },
+            action: "member.invitation_cancelled",
+            resourceType: "invitation",
+            resourceId: invite.id,
+            correlationId,
+            before: { email: invite.email, role: invite.role },
+            metadata: { reason: "owner_deactivated" },
+          })),
         ];
         await recordAuditEvents(events, tx);
       });
     } catch (cascadeError) {
+      if (cascadeError instanceof OwnerMustTransfer) {
+        return ownerRefusal(cascadeError.organizations);
+      }
       // The cascade rolled back. Record a durable failure marker out-of-band
       // (default global db, best-effort) so the attempt still leaves a trace,
       // then rethrow to the handler below for the 500 response.
