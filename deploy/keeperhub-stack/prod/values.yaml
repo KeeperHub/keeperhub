@@ -1790,7 +1790,7 @@ tx:
     - "-c"
     - |
       echo "$(date) - [TxDispatcher] Starting..."
-      tsx tx-dispatcher/index.ts
+      exec tsx tx-dispatcher/index.ts
 
   env:
     # KeeperHub API connection
