@@ -1,5 +1,6 @@
 import type { SQSClient } from "@aws-sdk/client-sqs";
 import { logger } from "../../lib/utils/logger";
+import type { Confirmations } from "../chains/confirmation-gate";
 import type { ChainProviderManager } from "../chains/provider-manager";
 import type { AbiEvent } from "../chains/validation";
 import type { ArmStateStore } from "./arm-state";
@@ -51,6 +52,8 @@ export interface WorkflowRegistration {
    */
   recipientFilter?: string;
   memoFilter?: string;
+  /** Depth the matched log's block must reach before the run starts. */
+  confirmations: Confirmations;
   /**
    * Stable hash over the listener-affecting fields of this registration.
    * Produced by `workflow-mapper.hashRegistration` and used by the Phase 4

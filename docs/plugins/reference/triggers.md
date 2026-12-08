@@ -111,6 +111,7 @@ Blockchain event trigger - listens for smart contract events on-chain
 | `contractAddress` | `string` | Yes | Contract address to watch for events |
 | `contractABI` | `string` | Yes | Contract ABI JSON (auto-fetched if contract is verified) |
 | `eventName` | `string` | Yes | Event name to listen for (e.g., "Transfer", "Approval") |
+| `confirmations` | `string` | No | EVM networks only. Blocks the event's block must be buried under before the run starts, "0" to "64", or "finalized" to wait for the network's finalized block. A run never starts for an event whose block is replaced by a reorg while it waits. Adds about one block time per block; "finalized" takes about 13 minutes on Ethereum and longer on rollups. Default "0" (run at the chain head) |
 | `executionPriority` | `string` | No | "standard" (default) or "low-latency". Low latency starts runs on a pre-warmed runner when one is available, typically in under a second instead of 10-20 seconds, for time-critical workflows. Best effort: when the environment has no pre-warmed runners, none is free, the organization has used its share of fast starts for the minute, or the plan does not include low-latency start (Pro and above), the run starts the standard way. Applies to Schedule, Event, Block, Transfer and Pyth Price triggers; ignored for Manual and Webhook triggers and for manual or API runs. |
 
 ### Outputs
@@ -123,6 +124,7 @@ Blockchain event trigger - listens for smart contract events on-chain
 | `transactionHash` | `string` | Transaction hash that emitted the event |
 | `address` | `string` | Contract address that emitted the event |
 | `logIndex` | `number` | Index of the log in the block |
+| `confirmations` | `number or string` | Confirmations the trigger waited for: a block count (0 = none) or "finalized" |
 | `triggeredAt` | `string` | ISO timestamp when the event was detected (available on all trigger types) |
 
 ## Block

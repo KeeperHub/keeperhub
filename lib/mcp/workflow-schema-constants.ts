@@ -317,6 +317,8 @@ export const TRIGGERS = {
         'string - Event name to listen for (e.g., "Transfer", "Approval")',
     },
     optionalFields: {
+      confirmations:
+        'string - EVM networks only. Blocks the event\'s block must be buried under before the run starts, "0" to "64", or "finalized" to wait for the network\'s finalized block. A run never starts for an event whose block is replaced by a reorg while it waits. Adds about one block time per block; "finalized" takes about 13 minutes on Ethereum and longer on rollups. Default "0" (run at the chain head)',
       executionPriority: EXECUTION_PRIORITY_DOC,
     },
     outputFields: {
@@ -326,6 +328,8 @@ export const TRIGGERS = {
       transactionHash: "string - Transaction hash that emitted the event",
       address: "string - Contract address that emitted the event",
       logIndex: "number - Index of the log in the block",
+      confirmations:
+        'number or string - Confirmations the trigger waited for: a block count (0 = none) or "finalized"',
       triggeredAt:
         "string - ISO timestamp when the event was detected (available on all trigger types)",
     },

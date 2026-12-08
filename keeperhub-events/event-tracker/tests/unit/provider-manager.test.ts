@@ -1,6 +1,13 @@
 import type { ethers } from "ethers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  FINALIZED_FAILURES_BEFORE_FALLBACK,
+  FINALIZED_FALLBACK_DEPTH,
+  FINALIZED_POLL_INTERVAL_MS,
+  MemoryParkedLogStore,
+  PARKED_ORPHAN_TTL_MS,
+} from "../../src/chains/confirmation-gate";
+import {
   BLOCK_INTERVAL_MIN_SAMPLES,
   BLOCK_INTERVAL_MIN_SPAN_MS,
   BLOCK_STALENESS_BLOCK_MULTIPLIER,
@@ -45,6 +52,10 @@ class MockProvider {
   // unhealthy upstream, as opposed to the one-shot queued Errors in
   // sendResponses. Same convention as subscribeFailure.
   public getLogsFailure: Error | null = null;
+  // Canonical block hash per height, served to eth_getBlockByNumber.
+  public blockHashes = new Map<number, string>();
+  // Height served for the "finalized" tag; an Error rejects the read.
+  public finalized: number | Error | null = null;
   private blockHandler: BlockHandler | null = null;
   private errorHandler: ErrorHandler | null = null;
 
@@ -88,6 +99,9 @@ class MockProvider {
       }
       return true;
     }
+    if (method === "eth_getBlockByNumber") {
+      return this.blockByNumber(params[0]);
+    }
     if (method === "eth_getLogs" && this.getLogsFailure) {
       throw this.getLogsFailure;
     }
@@ -115,6 +129,19 @@ class MockProvider {
 
   async destroy(): Promise<void> {
     this.destroyed = true;
+  }
+
+  private blockByNumber(tag: unknown): unknown {
+    if (tag === "finalized") {
+      if (this.finalized instanceof Error) {
+        throw this.finalized;
+      }
+      return this.finalized === null
+        ? null
+        : { number: `0x${this.finalized.toString(16)}` };
+    }
+    const hash = this.blockHashes.get(Number.parseInt(String(tag), 16));
+    return hash ? { hash } : null;
   }
 
   hasBlockHandler(): boolean {
@@ -2025,6 +2052,201 @@ describe("ChainProviderManager", () => {
         }
 
         expect(reasons).toContain("getlogs_timeout");
+      });
+    });
+
+    describe("confirmations", () => {
+      const HASH_A = `0x${"a".repeat(64)}`;
+      const HASH_B = `0x${"b".repeat(64)}`;
+
+      function rawLog(blockNumber: number, blockHash: string, logIndex = 0) {
+        return {
+          address: ADDR_A.toLowerCase(),
+          topics: [TOPIC_EMITTED],
+          data: "0x",
+          blockNumber: `0x${blockNumber.toString(16)}`,
+          blockHash,
+          transactionHash: `0x${"c".repeat(64)}`,
+          logIndex: `0x${logIndex.toString(16)}`,
+        };
+      }
+
+      async function subscribeGated(
+        confirmations: number | "finalized",
+        handler: ReturnType<typeof vi.fn>,
+        mgr: ChainProviderManager = manager,
+      ): Promise<MockProvider> {
+        const before = factoryBundle.created.length;
+        await mgr.subscribeToLogs({
+          chainId: CHAIN_A,
+          wssUrl: "ws://a",
+          address: ADDR_A,
+          topic0: TOPIC_EMITTED,
+          handler,
+          subscriberId: "wf-1",
+          confirmations,
+        });
+        return factoryBundle.created[before];
+      }
+
+      it("holds a log until the head is N blocks past it, then delivers it once", async () => {
+        const handler = vi.fn();
+        const provider = await subscribeGated(3, handler);
+        provider.blockHashes.set(100, HASH_A);
+        provider.sendResponses = [[rawLog(100, HASH_A)]];
+
+        await emitBlocks(provider, 100, 3, GETLOGS_MIN_INTERVAL_MS * 2);
+        expect(handler).not.toHaveBeenCalled();
+
+        await emitBlocks(provider, 103, 2, GETLOGS_MIN_INTERVAL_MS * 2);
+        expect(handler).toHaveBeenCalledTimes(1);
+        expect(handler.mock.calls[0][0]).toMatchObject({ blockHash: HASH_A });
+      });
+
+      it("drops a held log whose block was reorganised away and delivers the replacement", async () => {
+        const handler = vi.fn();
+        const provider = await subscribeGated(3, handler);
+        provider.sendResponses = [[rawLog(100, HASH_A)], [], []];
+        await emitBlocks(provider, 100, 3, GETLOGS_MIN_INTERVAL_MS * 2);
+
+        // 100 is replaced, re-announced, and the re-fetch carries the log under the new hash.
+        provider.blockHashes.set(100, HASH_B);
+        provider.sendResponses = [[rawLog(100, HASH_B)]];
+        await provider.emitBlock(100);
+        await vi.advanceTimersByTimeAsync(GETLOGS_MIN_INTERVAL_MS * 2);
+        await emitBlocks(provider, 103, 2, GETLOGS_MIN_INTERVAL_MS * 2);
+
+        expect(handler).toHaveBeenCalledTimes(1);
+        expect(handler.mock.calls[0][0]).toMatchObject({ blockHash: HASH_B });
+      });
+
+      it("delivers no log when the block is gone and nothing replaced it", async () => {
+        const handler = vi.fn();
+        const provider = await subscribeGated(2, handler);
+        provider.blockHashes.set(100, HASH_B);
+        provider.sendResponses = [[rawLog(100, HASH_A)]];
+
+        await emitBlocks(provider, 100, 4, GETLOGS_MIN_INTERVAL_MS * 2);
+
+        expect(handler).not.toHaveBeenCalled();
+      });
+
+      it("waits for the finalized height for a finalized subscriber", async () => {
+        const handler = vi.fn();
+        const provider = await subscribeGated("finalized", handler);
+        provider.blockHashes.set(100, HASH_A);
+        provider.finalized = 99;
+        provider.sendResponses = [[rawLog(100, HASH_A)]];
+
+        await emitBlocks(provider, 100, 3, GETLOGS_MIN_INTERVAL_MS * 2);
+        expect(handler).not.toHaveBeenCalled();
+
+        provider.finalized = 100;
+        await vi.advanceTimersByTimeAsync(FINALIZED_POLL_INTERVAL_MS);
+        await emitBlocks(provider, 103, 1, GETLOGS_MIN_INTERVAL_MS * 2);
+        expect(handler).toHaveBeenCalledTimes(1);
+      });
+
+      it("falls back to a fixed depth when the node never reports a finalized block", async () => {
+        const warnSpy = vi
+          .spyOn(console, "warn")
+          .mockImplementation(() => undefined);
+        try {
+          const handler = vi.fn();
+          const provider = await subscribeGated("finalized", handler);
+          provider.blockHashes.set(100, HASH_A);
+          provider.finalized = new Error("unknown block tag");
+          provider.sendResponses = [[rawLog(100, HASH_A)]];
+
+          await emitBlocks(
+            provider,
+            100,
+            FINALIZED_FAILURES_BEFORE_FALLBACK,
+            FINALIZED_POLL_INTERVAL_MS,
+          );
+          expect(handler).not.toHaveBeenCalled();
+
+          await provider.emitBlock(100 + FINALIZED_FALLBACK_DEPTH);
+          await vi.advanceTimersByTimeAsync(FINALIZED_POLL_INTERVAL_MS);
+          expect(handler).toHaveBeenCalledTimes(1);
+        } finally {
+          warnSpy.mockRestore();
+        }
+      });
+
+      it("delivers a log held before a restart to the subscriber with the same id", async () => {
+        const store = new MemoryParkedLogStore();
+        const first = new ChainProviderManager({
+          factory: factoryBundle.factory,
+          onPermanentFailure,
+          parkedLogStore: store,
+        });
+        const firstHandler = vi.fn();
+        const firstProvider = await subscribeGated(3, firstHandler, first);
+        firstProvider.sendResponses = [[rawLog(100, HASH_A)]];
+        await emitBlocks(firstProvider, 100, 2, GETLOGS_MIN_INTERVAL_MS * 2);
+        await first.destroy();
+
+        const second = new ChainProviderManager({
+          factory: factoryBundle.factory,
+          onPermanentFailure,
+          parkedLogStore: store,
+        });
+        const secondHandler = vi.fn();
+        const secondProvider = await subscribeGated(3, secondHandler, second);
+        secondProvider.blockHashes.set(100, HASH_A);
+        await emitBlocks(secondProvider, 103, 1, GETLOGS_MIN_INTERVAL_MS * 2);
+        await second.destroy();
+
+        expect(firstHandler).not.toHaveBeenCalled();
+        expect(secondHandler).toHaveBeenCalledTimes(1);
+      });
+
+      it("keeps a held log with no subscriber until the orphan limit, then drops it", async () => {
+        const store = new MemoryParkedLogStore();
+        await store.add(CHAIN_A, {
+          key: "gone:1",
+          subscriberId: "gone",
+          blockNumber: 100,
+          blockHash: HASH_A,
+          log: rawLog(100, HASH_A) as unknown as ethers.Log,
+          parkedAt: Date.now(),
+        });
+        const mgr = new ChainProviderManager({
+          factory: factoryBundle.factory,
+          onPermanentFailure,
+          parkedLogStore: store,
+        });
+        const provider = await subscribeGated(1, vi.fn(), mgr);
+        provider.blockHashes.set(100, HASH_A);
+
+        await emitBlocks(provider, 101, 1, GETLOGS_MIN_INTERVAL_MS * 2);
+        expect(await store.due(CHAIN_A, 200, 10)).toHaveLength(1);
+
+        // Moved rather than run, so the staleness watchdog does not replace the provider.
+        vi.setSystemTime(Date.now() + PARKED_ORPHAN_TTL_MS + 1);
+        await emitBlocks(provider, 102, 1, GETLOGS_MIN_INTERVAL_MS * 2);
+        expect(await store.due(CHAIN_A, 200, 10)).toHaveLength(0);
+        await mgr.destroy();
+      });
+
+      it("still delivers ungated subscribers on the same log at the head", async () => {
+        const gated = vi.fn();
+        const immediate = vi.fn();
+        const provider = await subscribeGated(3, gated);
+        await manager.subscribeToLogs({
+          chainId: CHAIN_A,
+          wssUrl: "ws://a",
+          address: ADDR_A,
+          topic0: TOPIC_EMITTED,
+          handler: immediate,
+        });
+        provider.sendResponses = [[rawLog(100, HASH_A)]];
+
+        await emitBlocks(provider, 100, 1, GETLOGS_MIN_INTERVAL_MS * 2);
+
+        expect(immediate).toHaveBeenCalledTimes(1);
+        expect(gated).not.toHaveBeenCalled();
       });
     });
 
