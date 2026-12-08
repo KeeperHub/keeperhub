@@ -7,9 +7,17 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import {
+  applyErrorClassHint,
+  classifyExecutionError,
+} from "@/lib/errors/classify";
+import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { ErrorCategory } from "@/lib/logging";
+import {
   countIterationFailures,
   findFirstIterationFailure,
+  forEachNodeResult,
   isForEachBodyFailureResult,
+  iterationFailureFromBody,
   markCollectSkippedOnForEachFailure,
   resolveBodyFailureNodeId,
   settleForEachPostLoop,
@@ -410,5 +418,104 @@ describe("settleForEachPostLoop", () => {
       data: skipData,
     });
     expect(Object.values(results).at(-1)?.data).toEqual(skipData);
+  });
+});
+
+describe("For Each failure keeps the step's errorClass", () => {
+  const summaryFor = (failures: unknown[]) => {
+    const first = findFirstIterationFailure(failures);
+    return {
+      arrayLength: failures.length,
+      maxIterations: failures.length,
+      iterationsRan: failures.length,
+      failedIterations: countIterationFailures(failures),
+      firstFailureError: first?.error,
+      firstFailureNodeId: first?.nodeId,
+      firstFailureErrorClass: first?.errorClass,
+    };
+  };
+
+  it("tags the iteration failure with the body step's errorClass", () => {
+    const failure = iterationFailureFromBody([
+      "send",
+      {
+        success: false,
+        error: "boom",
+        errorClass: ExecutionErrorType.EXTERNAL,
+      },
+    ]);
+    expect(isForEachBodyFailureResult(failure)).toBe(true);
+    expect(failure).toMatchObject({
+      error: "boom",
+      nodeId: "send",
+      errorClass: ExecutionErrorType.EXTERNAL,
+    });
+  });
+
+  it("leaves errorClass unset when the body step declared none", () => {
+    const failure = iterationFailureFromBody([
+      "send",
+      { success: false, error: "boom" },
+    ]);
+    expect(failure.errorClass).toBeUndefined();
+  });
+
+  it("fails the For Each node with the first failure's errorClass", () => {
+    const result = forEachNodeResult(
+      summaryFor([
+        { ok: true },
+        iterationFailureFromBody([
+          "send",
+          {
+            success: false,
+            error: "first",
+            errorClass: ExecutionErrorType.USER,
+          },
+        ]),
+        iterationFailureFromBody([
+          "send",
+          {
+            success: false,
+            error: "second",
+            errorClass: ExecutionErrorType.EXTERNAL,
+          },
+        ]),
+      ])
+    );
+    expect(result).toMatchObject({
+      success: false,
+      error: "first",
+      errorClass: ExecutionErrorType.USER,
+    });
+  });
+
+  it("succeeds when no iteration failed", () => {
+    const summary = summaryFor([{ ok: true }]);
+    expect(forEachNodeResult(summary)).toEqual({
+      success: true,
+      data: summary,
+    });
+  });
+
+  it("classifies an external body failure as external at finalization", () => {
+    const error = "Failed to send Telegram message: fetch failed";
+    const result = forEachNodeResult(
+      summaryFor([
+        iterationFailureFromBody([
+          "send",
+          { success: false, error, errorClass: ExecutionErrorType.EXTERNAL },
+        ]),
+      ])
+    );
+    expect(
+      applyErrorClassHint(
+        classifyExecutionError(result.error),
+        result.errorClass
+      )
+    ).toEqual({
+      errorCategory: ErrorCategory.EXTERNAL_SERVICE,
+      errorType: ExecutionErrorType.EXTERNAL,
+      code: null,
+    });
   });
 });
