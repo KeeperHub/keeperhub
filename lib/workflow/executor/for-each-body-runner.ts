@@ -25,11 +25,14 @@
  *    a downstream edge must dispatch to that edge, regardless of how many
  *    actions or conditions came before it in the iteration body.
  */
+import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import type { EdgesBySourceHandle } from "@/lib/workflow/editor/edge-handle-utils";
 import {
   type ForEachIterationSummary,
+  forEachNodeResult,
   resolveBodyConditionTargets,
 } from "@/lib/workflow/executor/executor.workflow";
+import type { ExecutionResult } from "@/lib/workflow/executor/final-success";
 import {
   EXCEEDED_MAX_RETRIES_REGEX,
   FAILED_AFTER_RETRIES_REGEX,
@@ -41,11 +44,7 @@ import type { WorkflowNode } from "@/lib/workflow/store";
 import { sanitizeNodeId } from "@/lib/workflow/template-ref";
 
 /** Result captured for each step run inside a body iteration. */
-export type BodyExecutionResult = {
-  success: boolean;
-  data?: unknown;
-  error?: string;
-};
+export type BodyExecutionResult = ExecutionResult;
 
 export type BodyNodeOutputs = Record<string, { label: string; data: unknown }>;
 
@@ -206,11 +205,7 @@ async function routeAfterSuccess(params: {
         bodyVisited: ctx.bodyVisited,
       });
       if (summary.failedIterations > 0) {
-        ctx.bodyResults[nodeId] = {
-          success: false,
-          error: summary.firstFailureError ?? "For Each iteration body failed",
-          data: summary,
-        };
+        ctx.bodyResults[nodeId] = forEachNodeResult(summary);
         return;
       }
     }
@@ -407,6 +402,8 @@ export async function runBodyNode(
           error:
             (stepResult as { error?: string }).error ||
             `Step "${actionType}" failed.`,
+          errorClass: (stepResult as { errorClass?: ExecutionErrorType })
+            .errorClass,
         }
       : { success: true, data: stepResult };
 

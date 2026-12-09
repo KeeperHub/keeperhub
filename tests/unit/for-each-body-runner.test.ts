@@ -26,6 +26,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
+import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { buildEdgesBySourceHandle } from "@/lib/workflow/editor/edge-handle-utils";
 import { buildEdgesBySource } from "@/lib/workflow/executor/convergence-barrier";
 import { identifyLoopBody } from "@/lib/workflow/executor/executor.workflow";
@@ -463,6 +464,30 @@ describe("runBodyNode: pure action chains", () => {
     expect(bodyResults.b?.success).toBe(false);
     expect(bodyResults.b?.error).toBe("explosion");
     expect(bodyResults.c).toBeUndefined();
+  });
+  it("keeps the errorClass a failing step declares", async () => {
+    const nodes = [
+      makeForEach("for-each"),
+      makeAction("send", "telegram/send-message"),
+    ];
+    const edges = [edge("for-each", "send", "loop")];
+
+    const { bodyResults } = await runIteration({
+      nodes,
+      edges,
+      forEachNodeId: "for-each",
+      stepResultFor: () => ({
+        success: false,
+        error: "fetch failed",
+        errorClass: ExecutionErrorType.EXTERNAL,
+      }),
+    });
+
+    expect(bodyResults.send).toEqual({
+      success: false,
+      error: "fetch failed",
+      errorClass: ExecutionErrorType.EXTERNAL,
+    });
   });
 });
 
@@ -1124,5 +1149,38 @@ describe("runBodyNode: nested For Each failure stops inner continuation", () => 
     expect(bodyResults["inner-post"]).toBeUndefined();
     expect(visitOrder).toContain("fail-step");
     expect(visitOrder).not.toContain("inner-post");
+  });
+  it("carries the inner failure's errorClass onto the nested For Each", async () => {
+    const nodes = [
+      makeForEach("outer-fe", "Outer loop"),
+      makeForEach("inner-fe", "Inner loop"),
+      makeAction("fail-step", "telegram/send-message", "Failing step"),
+    ];
+    const edges = [
+      edge("outer-fe", "inner-fe", "loop"),
+      edge("inner-fe", "fail-step", "loop"),
+    ];
+
+    const { bodyResults } = await runIteration({
+      nodes,
+      edges,
+      forEachNodeId: "outer-fe",
+      stepResultFor: () => ({ success: true }),
+      nestedForEachHandler: () => async () => ({
+        arrayLength: 1,
+        maxIterations: 1,
+        iterationsRan: 1,
+        failedIterations: 1,
+        firstFailureError: "fetch failed",
+        firstFailureNodeId: "fail-step",
+        firstFailureErrorClass: ExecutionErrorType.EXTERNAL,
+      }),
+    });
+
+    expect(bodyResults["inner-fe"]).toMatchObject({
+      success: false,
+      error: "fetch failed",
+      errorClass: ExecutionErrorType.EXTERNAL,
+    });
   });
 });
