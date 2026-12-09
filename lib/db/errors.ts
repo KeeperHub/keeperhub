@@ -9,7 +9,7 @@
  * only a value that actually is a SQLSTATE -- see `isSqlState`.
  */
 
-import { MAX_CAUSE_DEPTH } from "@/lib/errors/cause-chain";
+import { findInErrorChain, MAX_CAUSE_DEPTH } from "@/lib/errors/cause-chain";
 
 export type CuratedDbError = { message: string; status: number };
 
@@ -115,6 +115,43 @@ export function isStatementTimeout(err: unknown): boolean {
  */
 export function isUniqueViolation(err: unknown): boolean {
   return pgErrorCode(err) === UNIQUE_VIOLATION;
+}
+
+/** Postgres `deadlock_detected`: Postgres aborted this side of a lock cycle. */
+const DEADLOCK_DETECTED = "40P01";
+
+/** True when a caught DB error is a deadlock Postgres broke by aborting this side. */
+export function isDeadlock(err: unknown): boolean {
+  return pgErrorCode(err) === DEADLOCK_DETECTED;
+}
+
+/**
+ * True when one link of the error chain has the SQLSTATE and names the
+ * constraint (postgres.js in constraint_name, node-postgres in constraint).
+ */
+export function isConstraintViolationOn(
+  err: unknown,
+  sqlstate: string,
+  constraint: string
+): boolean {
+  return (
+    findInErrorChain(err, (candidate) => {
+      const link = candidate as {
+        code?: unknown;
+        constraint_name?: unknown;
+        constraint?: unknown;
+      };
+      return (
+        link.code === sqlstate &&
+        (link.constraint_name === constraint || link.constraint === constraint)
+      );
+    }) !== undefined
+  );
+}
+
+/** True when one link of the error chain is a unique violation on the constraint. */
+export function isUniqueViolationOn(err: unknown, constraint: string): boolean {
+  return isConstraintViolationOn(err, UNIQUE_VIOLATION, constraint);
 }
 
 /** Default curated response per Postgres SQLSTATE code. */

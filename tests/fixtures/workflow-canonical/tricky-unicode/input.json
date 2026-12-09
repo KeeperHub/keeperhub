@@ -1,0 +1,38 @@
+{
+  "nodes": [
+    {
+      "id": "t1",
+      "type": "trigger",
+      "data": {
+        "label": "Manual",
+        "type": "trigger",
+        "config": {
+          "triggerType": "Manual"
+        }
+      }
+    },
+    {
+      "id": "a1",
+      "type": "action",
+      "data": {
+        "label": "über 𝄞",
+        "type": "action",
+        "config": {
+          "actionType": "discord/send-message",
+          "message": "café 日本語 😀 line sep para",
+          "😀key": "v",
+          "é": "1",
+          "￿": "2",
+          "z": "3"
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "t1",
+      "target": "a1"
+    }
+  ]
+}

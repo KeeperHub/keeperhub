@@ -22,6 +22,8 @@ Returns every workflow unless `limit` is supplied.
 |-----------|------|-------------|
 | `projectId` | string | Optional. Filter workflows by project ID |
 | `tagId` | string | Optional. Filter workflows by tag ID |
+| `key` | string | Optional. Return only the workflow whose key equals this value |
+| `keyPrefix` | string | Optional. Return only workflows whose key starts with this value. `%` and `_` match themselves |
 | `limit` | number | Optional. Page size, 1 to 200. Omit for the complete list |
 | `offset` | number | Optional. Rows to skip, from 0. Requires `limit` |
 
@@ -51,6 +53,7 @@ GET /api/workflows?projectId=proj_123&tagId=tag_456
     "id": "wm3k8nq7xcz2jv4hpbtd5",
     "name": "My Workflow",
     "description": "Monitors ETH balance",
+    "key": "acme/eth-balance-monitor",
     "visibility": "private",
     "nodes": [],
     "edges": [],
@@ -105,6 +108,7 @@ POST /api/workflows/create
 {
   "name": "New Workflow",
   "description": "Optional description",
+  "key": "acme/new-workflow",
   "projectId": "proj_123",
   "nodes": [
     {
@@ -214,6 +218,7 @@ PATCH /api/workflows/{workflowId}
 {
   "name": "Updated Name",
   "description": "Updated description",
+  "key": "acme/updated-name",
   "projectId": "proj_123",
   "tagId": "tag_456",
   "nodes": [...],
@@ -223,6 +228,51 @@ PATCH /api/workflows/{workflowId}
 ```
 
 The `tagId` field assigns the workflow to an organization tag for categorization.
+
+The `key` field is covered under [Workflow Key](#workflow-key).
+
+### Send as checks on save
+
+Create, update, import and the editor's autosave run the same Send as checks; a copy runs them with its own rule (below). A refused save answers `422` with `error: "INVALID_ACTION_CONFIG"`; each entry of `invalidFields` names the node, the `field` and a `message` that gives both the editor label and the API value. For a Write Contract step with `sendMode: "bundle"` or `"bundle-and-public"` (see [Send as Bundle](/plugins/web3#send-as-bundle)) the save is refused when (each message names the step's own mode):
+
+- the step is not Write Contract (`Bundle (sendMode: "bundle") is only available on Write Contract steps`);
+- bundles are not turned on for your organization (`bundleSendEnabled` in [Get Organization Features](#get-organization-features)); a step already saved as a bundle keeps saving, even when its settings or network change (its runs are refused);
+- `web3Connection` is a Safe (`"safe:..."`);
+- `bundleBlocks` is not a whole number from 1 to 5, or `bundleTipIncreasePercent` not one from 0 to 100;
+- `notBefore` is neither unix seconds (1000000000 to 9999999999) nor an ISO 8601 date with a time zone, or looks like milliseconds (13 digits; the message gives the seconds to use); a template passes and is read when the run starts;
+- `sendAheadBlocks` is not a whole number from 0 to 3, or, with `notBefore` set, `sendAheadBlocks` + `bundleBlocks` is above 5 (the message names both);
+- `bundleFallback` is not `"stop"` or `"public"` (no templates); with `"bundle-and-public"` a valid value is accepted and ignored;
+- the network has no block builders that take bundles, or `bundleBuilders` names one the network does not list (see `bundleBuilders` in the [Chains API](/api/chains)), or a name that is not lowercase letters, digits and hyphens of up to 32 characters, starting with a letter or digit;
+- the step sits inside a For Each that is itself inside another For Each.
+
+`notBefore`, `sendAheadBlocks` or `bundleFallback` on a step whose `sendMode` is neither `"bundle"` nor `"bundle-and-public"` is refused too.
+
+A step whose action, network, Send as keys and bundle settings (`notBefore`, `sendAheadBlocks` and `bundleFallback` included) are unchanged since it was saved passes, except for the nested For Each rule, which is checked on every save. A step saved as a bundle whose settings or network changed is checked again except for the rollout: the Safe connection, the settings and the network's builders.
+
+A copy (duplicate, and so Use template and the MCP `deploy_template` tool) checks every bundle step as new, unchanged or not: the rollout, the Safe connection, the settings and the builders (for `bundleBuilders`, only when the network lists none of the step's builders, since a run sends to the ones still listed). One refused step refuses the whole copy (see [Duplicate Workflow](#duplicate-workflow)).
+
+The MCP `validate_workflow` tool reports the same problems as `invalid-send-mode` errors; it checks bundle steps even when unchanged since they were saved, as a run checks them (for `bundleBuilders`, only when the network lists none of the step's builders, since a run sends to the ones still listed), while other steps saved before pass as they do on save.
+
+## Workflow Key
+
+A workflow can carry an optional `key`, a stable name that external tools use to find it without storing its generated ID. Every workflow response includes `key`, which is `null` when none is set.
+
+- Format: 1 to 128 characters, starting with a lowercase letter or digit, followed by lowercase letters, digits, `.`, `_`, `/` or `-`. Each `/`-separated segment must be non-empty and not `.` or `..`, so `a//b`, `a/./b`, `a/../b` and a trailing `/` are rejected.
+- Unique within your organization. Two organizations can use the same key.
+- Set it on create or update. On update, omit `key` to leave it unchanged, send a new value to change it, or send `null` to clear it.
+- A deleted workflow releases its key for reuse.
+- Duplicating, importing or deploying a template never copies a key; the new workflow starts with `key: null`.
+
+A malformed key returns `400` with `INVALID_KEY`. A key already used by another workflow in the organization returns `409`:
+
+```json
+{
+  "error": "KEY_CONFLICT",
+  "message": "Another workflow in this organization already uses this key."
+}
+```
+
+Use `GET /api/workflows?key=acme/new-workflow` to look a workflow up by its key.
 
 ## Delete Workflow
 
@@ -303,7 +353,9 @@ Trigger a workflow via webhook. Requires API key authentication.
 POST /api/workflows/{workflowId}/duplicate
 ```
 
-Creates a copy of an existing workflow.
+Creates a copy of an existing workflow. Use template in the app and the MCP `deploy_template` tool call this too.
+
+The copy's steps are checked for your organization with the [Send as checks on save](#send-as-checks-on-save), bundle steps as new ones even when unchanged. A Write Contract step sent as a bundle that your organization cannot use (bundles are not turned on for it, the network has no block builders that take bundles or lists none of the step's builders, a Safe connection, or settings out of range) refuses the whole copy: the answer is `422` with `error: "INVALID_ACTION_CONFIG"`, a `message` that starts "This workflow cannot be copied into your organization.", names each refused step and why, and ends "Nothing was copied.", and the steps in `invalidFields`. No workflow is created. To copy it, set Send as to Normal transaction on that step in the original first (or ask its author to), or ask KeeperHub to turn bundles on for your organization (if that is the reason).
 
 A copy into your organization of another organization's workflow cannot send through that organization's Safe. Each step whose Web3 Connection names a Safe that isn't in your organization's wallets is left with no sender (`web3Connection` is `"needs-sender"`), and the response lists those steps:
 
@@ -325,7 +377,9 @@ Importing a workflow export applies the same rule to every step, whichever organ
 GET /api/workflows/{workflowId}/download
 ```
 
-Download workflow definition as JSON.
+Download workflow definition as JSON. Connection ids are removed by default so the file can be shared across organizations. Add `?keepConnectionIds=true` to keep them for use inside the same organization; the file then carries a top-level `"connectionIds": "kept"` field.
+
+Importing such a file keeps an id only when it is a connection of the importing organization. Any other id is dropped, and the import response adds `stepsNeedingConnection`, the number of steps that need a connection picked.
 
 ## Generate Code
 
@@ -513,8 +567,11 @@ Returns the calling organization's feature snapshot so a client can render per-p
       "actionTypes": ["Database Query"]
     }
   ],
-  "billingEnabled": true
+  "billingEnabled": true,
+  "bundleSendEnabled": false
 }
 ```
 
 `billingEnabled` is `false` on self-hosted installs where billing is disabled, in which case `plan` is `"enterprise"` and every feature is enabled.
+
+`bundleSendEnabled` is `true` when your organization may save and run Write Contract steps with Send as Bundle (`sendMode: "bundle"`). Bundles are being turned on for organizations gradually, and it is also `false` while the server is not set up to sign bundle requests; while it is `false`, saving a new bundle step (or setting Send as to Bundle on a step) is refused, a step already saved as a bundle keeps saving even when changed, its runs are refused, and a copy of a workflow with a bundle step is refused.

@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { isAddress } from "viem";
 import { auth } from "@/lib/auth";
@@ -7,14 +7,26 @@ import {
   walletAddressFromEmail,
 } from "@/lib/auth/wallet-constants";
 import { db } from "@/lib/db";
-import { invitation, member } from "@/lib/db/schema";
+import { invitation } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import {
+  hasActiveOwner,
+  NO_ACTIVE_OWNER_MESSAGE,
+} from "@/lib/org/active-owner";
+import {
+  INVITATION_ROLE_MESSAGE,
+  isAssignableRole,
+} from "@/lib/org/assignable-role";
+import {
+  type ClosedReason,
+  InvitationClosed,
+  joinByInvitation,
+} from "@/lib/org/claim-invitation";
 import {
   getInviteChallengeMessage,
   verifyInviteChallenge,
 } from "@/lib/org/wallet-invite-challenge";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
-import { generateId } from "@/lib/utils/id";
 
 type InvitationRow = {
   id: string;
@@ -28,6 +40,27 @@ type InvitationRow = {
 type Loaded =
   | { ok: true; userId: string; invite: InvitationRow; address: string }
   | { ok: false; status: number; error: string; code?: string };
+
+type Refusal = Extract<Loaded, { ok: false }>;
+
+const NO_OWNER: Refusal = {
+  ok: false,
+  status: 409,
+  error: NO_ACTIVE_OWNER_MESSAGE,
+  code: "no_active_owner",
+};
+
+const NOT_PENDING: Refusal = {
+  ok: false,
+  status: 409,
+  error: "This invitation is no longer pending.",
+  code: "not_pending",
+};
+
+const CLOSED_REPLY: Record<ClosedReason, Refusal> = {
+  not_pending: NOT_PENDING,
+  no_active_owner: NO_OWNER,
+};
 
 // Shared guard for both GET (fetch challenge) and POST (accept): the caller must
 // hold a SIWE session that IS the invited wallet account, and the invitation
@@ -60,7 +93,12 @@ async function loadContext(
     .limit(1);
 
   if (!invite) {
-    return { ok: false, status: 404, error: "Invitation not found" };
+    return {
+      ok: false,
+      status: 404,
+      error: "Invitation not found",
+      code: "not_found",
+    };
   }
   if (!isWalletEmail(invite.email)) {
     return {
@@ -71,12 +109,7 @@ async function loadContext(
     };
   }
   if (invite.status !== "pending") {
-    return {
-      ok: false,
-      status: 409,
-      error: "This invitation is no longer pending.",
-      code: "not_pending",
-    };
+    return NOT_PENDING;
   }
   if (invite.expiresAt.getTime() < Date.now()) {
     return {
@@ -94,6 +127,20 @@ async function loadContext(
       error: "Sign in with the invited wallet to accept.",
       code: "wrong_account",
     };
+  }
+
+  // Inserted here without better-auth's hooks, so the same role rule applies.
+  if (!isAssignableRole(invite.role ?? "member")) {
+    return {
+      ok: false,
+      status: 400,
+      error: INVITATION_ROLE_MESSAGE,
+      code: "invalid_role",
+    };
+  }
+
+  if (!(await hasActiveOwner(db, invite.organizationId))) {
+    return NO_OWNER;
   }
 
   const address = walletAddressFromEmail(invite.email);
@@ -181,36 +228,26 @@ export async function POST(
       );
     }
 
-    // Verified the invited wallet signed the live challenge while signed in as
-    // that account; complete the join. Wrapped in a transaction so the existence
-    // check, member insert, and invitation update are atomic — concurrent POSTs
-    // that both pass signature verification cannot both insert a member row.
-    await db.transaction(async (tx) => {
-      const [existing] = await tx
-        .select({ id: member.id })
-        .from(member)
-        .where(
-          and(
-            eq(member.organizationId, loaded.invite.organizationId),
-            eq(member.userId, loaded.userId)
-          )
-        )
-        .limit(1);
-
-      if (!existing) {
-        await tx.insert(member).values({
-          id: generateId(),
+    // The signature matched; join in one transaction (see joinByInvitation).
+    try {
+      await db.transaction((tx) =>
+        joinByInvitation(tx, {
+          invitationId,
           organizationId: loaded.invite.organizationId,
           userId: loaded.userId,
           role: loaded.invite.role ?? "member",
-          createdAt: new Date(),
-        });
+        })
+      );
+    } catch (error) {
+      if (!(error instanceof InvitationClosed)) {
+        throw error;
       }
-      await tx
-        .update(invitation)
-        .set({ status: "accepted" })
-        .where(eq(invitation.id, invitationId));
-    });
+      const refusal = CLOSED_REPLY[error.reason];
+      return NextResponse.json(
+        { error: refusal.error, code: refusal.code },
+        { status: refusal.status }
+      );
+    }
 
     await recordAuditEvent({
       actor: {

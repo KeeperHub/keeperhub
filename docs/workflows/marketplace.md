@@ -189,6 +189,8 @@ Requires a Coinbase Developer Platform account. Supports x402. Includes general-
 
 On Base, the agent signs an EIP-3009 `TransferWithAuthorization`. A facilitator submits the transaction and pays the gas; the agent only debits the USDC amount. No ETH required.
 
+On both networks, the payment settles before the workflow runs. A call whose payment does not settle never runs, and repeating a payment signature returns a result only when that payment settled.
+
 On Tempo, the agent signs an MPP payment proof and the MPP facilitator pays network fees. The agent only debits USDC.e. When both networks are on offer, agents using the KeeperHub wallet auto-select MPP because it settles faster and cheaper.
 
 ## Changing your listing
@@ -212,6 +214,8 @@ Your node graph stays private. Callers only ever see the input schema, the outpu
 Your slug, on the other hand, is public. x402scan.com and mppscan.com index it under KeeperHub's registration, so pick something you're happy seeing on a registry page.
 
 Reliability is on you. Callers are only charged on successful execution, but repeat failures cost you trust (and revenue, since agents stop calling you). Watch the Earnings page after any workflow change.
+
+A call that waits for the run answers `{"executionId", "status": "success", "output"}`, `{"executionId", "status": "running"}` when the run is still going (poll the execution status), or `{"executionId", "status": "error", "error"}`. An error answer for a run that ended without failing also carries `code`: `skipped` (refused, skipped behind a run still going, or a bundle step skipped behind an earlier bundle) or `not_landed` (a bundle in it was not seen in its target blocks; a bundle that could not be checked can still land within about a day, then the run changes to `success`, or to `error` if the call reverted, so re-read the execution if that matters).
 
 Calls run inside your KeeperHub organization. Connected wallets and integrations the workflow uses are billed to your org, not the caller's. Executions of listings priced at $0.05 USDC or higher are exempt from your monthly execution quota; see [Execution quota](#execution-quota) above.
 

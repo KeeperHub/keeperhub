@@ -28,8 +28,8 @@ import {
   redactSecretUrls,
   scrubErrorText,
   scrubRpcUrls,
-  scrubSentryEvent,
 } from "@/lib/rpc/scrub-rpc-urls";
+import { scrubSentryEvent } from "@/lib/rpc/scrub-sentry-event";
 import {
   scrubLogLine,
   scrubSignedTransactions,

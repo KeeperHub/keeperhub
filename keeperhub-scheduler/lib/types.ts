@@ -15,6 +15,8 @@ export type Schedule = {
   // Optional so legacy cron-only payloads stay valid.
   intervalSeconds?: number | null;
   anchorAt?: string | null;
+  // No occurrence at or before this instant fires. Optional for older payloads.
+  createdAt?: string | null;
 };
 
 export type ScheduleMessage = {
@@ -35,6 +37,9 @@ export type BlockWorkflow = {
   organizationId: string | null;
   network: string;
   blockInterval: number;
+  // Block Trigger switches; both off when absent.
+  skipIfRunning?: boolean;
+  runOnMissedSlot?: boolean;
 };
 
 export type ChainConfig = {
@@ -56,6 +61,11 @@ export type BlockMessage = {
     blockHash: string;
     blockTimestamp: number;
     parentHash: string;
+    // Slot fields: only with runOnMissedSlot. On a missed-slot run the block fields are the latest block.
+    missedSlot?: boolean;
+    slotTimestamp?: number;
+    targetSlot?: number;
+    targetSlotTimestamp?: number;
   };
 };
 
@@ -72,6 +82,8 @@ export type FetchBlockWorkflowsResponse = {
           triggerType?: string;
           network?: string;
           blockInterval?: string;
+          skipIfRunning?: string | boolean;
+          runOnMissedSlot?: string | boolean;
         };
       };
     }>;

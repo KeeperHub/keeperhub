@@ -54,6 +54,7 @@ export type ActionConfigFieldBase = {
     | "gas-sponsorship-switch" // "Sponsor gas" toggle on a write action; default-on, skips the sponsored route entirely when off
     | "datetime" // Native date + time picker (stores an ISO 8601 string)
     | "select" // Dropdown select
+    | "multi-select" // A list of names (JSON array of strings); its editorRenderer draws it
     | "chain-select" // Dynamic chain selector that fetches from /api/chains
     | "schema-builder" // Schema builder for structured output
     | "abi-function-select" // Dynamic dropdown that parses ABI and shows functions
@@ -97,10 +98,9 @@ export type ActionConfigFieldBase = {
   // Default value
   defaultValue?: string;
 
-  // For chain-select on write actions: also render private mempool variants
-  // (e.g., "Ethereum Mainnet (Flashbots)") for chains with usePrivateMempoolRpc=true.
-  // On selection, sets both the network field AND config.usePrivateMempool.
-  showPrivateVariants?: boolean;
+  // Draw the field with this registered editor renderer instead of its
+  // type's own; the type still decides validation and schemas.
+  editorRenderer?: "send-mode" | "bundle-setting" | "unix-time";
 
   // Example value for AI prompt generation
   example?: string;
@@ -170,7 +170,7 @@ export type ActionConfigFieldBase = {
   // the step runs, so resolved data cannot change the meaning of the author's
   // own markup. `when` gates the rule on a sibling field using showWhen syntax.
   escapeSubstitutions?: {
-    as: "html";
+    as: "html" | "json-string";
     when?:
       | { field: string; equals: string }
       | { field: string; oneOf: string[] };
@@ -422,6 +422,8 @@ export type IntegrationPlugin = {
     exclusiveGroup?: string;
     /** Shown on the divider that opens the group, on its first field. */
     exclusiveGroupLabel?: string;
+    /** Treat this non-password field as a credential: never returned to clients. */
+    secret?: boolean;
   }>;
 
   // Testing configuration (lazy-loaded to avoid bundling Node.js packages in client)
@@ -720,9 +722,12 @@ export function isToggleField(type: string | undefined): boolean {
 /** A field's JSON type; the action schema and the pin schema both use it. */
 export function fieldJsonType(
   type: string | undefined
-): "string" | "number" | "boolean" {
+): "string" | "number" | "boolean" | "array" {
   if (type === "number") {
     return "number";
+  }
+  if (type === "multi-select") {
+    return "array";
   }
   if (isToggleField(type) || type === "protocol-bool") {
     return "boolean";

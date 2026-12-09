@@ -21,19 +21,16 @@
  * to log `code` + `shortMessage` instead of full messages (ethers v6 today
  * does not inline `requestUrl` into `shortMessage`).
  *
- * `scrubSentryEvent` below applies this to outbound Sentry events, which is
- * the only path that carries a raw provider error without going through
- * `buildErrPayload` first.
+ * Outbound Sentry events (scrub-sentry-event.ts, the only path that carries
+ * a raw provider error without going through `buildErrPayload` first) use
+ * `maskProviderKeys` through lib/utils/secret-text.ts.
  *
  * Every exported scrubber here also removes signed raw transactions (see
  * scrub-signed-transactions.ts): the same error text that carries a provider
  * URL can carry the signed bytes of a refused send.
  */
 
-import {
-  scrubSignedTransactions,
-  scrubSignedTransactionsInPlace,
-} from "./scrub-signed-transactions";
+import { scrubSignedTransactions } from "./scrub-signed-transactions";
 
 const URL_RE = /\bhttps?:\/\/[^\s)'"<>]+|wss?:\/\/[^\s)'"<>]+/gi;
 // Userinfo after any "scheme://", masked up to its "@" (the last one before
@@ -206,15 +203,9 @@ const PROVIDER_KEY_PATTERNS: readonly RegExp[] = [
   /\/(?!0x[0-9a-fA-F]{40}(?:\/|$))(?!0x[0-9a-fA-F]{64}(?:\/|$)(?<=\/(?:tx|txs|transaction|transactions|block|blocks)(?:\/[^/]{1,64}){0,2}\/0x[0-9a-fA-F]{64}\/?))[A-Za-z0-9_-]{32,}(?=\/|$)/g,
 ];
 
-// A query or a fragment ("#access_token=...") can carry a secret: both are
-// masked from the first "?" or "#".
-const QUERY_OR_FRAGMENT_RE = /[?#]/;
-
-function maskUrl(url: string): string {
-  const queryIdx = url.search(QUERY_OR_FRAGMENT_RE);
-  const base = queryIdx === -1 ? url : url.slice(0, queryIdx);
-
-  let masked = base;
+/** Provider key segments masked in a URL or path; a query is not touched. */
+export function maskProviderKeys(path: string): string {
+  let masked = path;
   for (const pattern of PROVIDER_KEY_PATTERNS) {
     masked = masked.replace(pattern, (match) => {
       const slash = match.lastIndexOf("/");
@@ -223,7 +214,17 @@ function maskUrl(url: string): string {
         : "[REDACTED]";
     });
   }
+  return masked;
+}
 
+// A query or a fragment ("#access_token=...") can carry a secret: both are
+// masked from the first "?" or "#".
+const QUERY_OR_FRAGMENT_RE = /[?#]/;
+
+function maskUrl(url: string): string {
+  const queryIdx = url.search(QUERY_OR_FRAGMENT_RE);
+  const base = queryIdx === -1 ? url : url.slice(0, queryIdx);
+  const masked = maskProviderKeys(base);
   return queryIdx === -1 ? masked : `${masked}${url[queryIdx]}[REDACTED-QUERY]`;
 }
 
@@ -232,61 +233,6 @@ function maskRpcUrls(text: string): string {
     return text;
   }
   return maskUserinfo(text).replace(URL_RE, maskUrl);
-}
-
-/**
- * The parts of a Sentry event that carry free text an SDK error can have
- * inlined a provider URL into. Structural rather than imported from
- * `@sentry/*` so this module stays dependency-free; the real `ErrorEvent` is
- * assignable to it at the `beforeSend` call site.
- */
-type ScrubbableSentryEvent = {
-  message?: string;
-  logentry?: { message?: string };
-  exception?: { values?: { value?: string }[] };
-  breadcrumbs?: { message?: string }[];
-  extra?: unknown;
-  contexts?: unknown;
-};
-
-/**
- * Scrub provider secrets out of an outbound Sentry event, in place.
- *
- * `logSystemError`/`logSystemWarn` scrub the Loki payload via `buildErrPayload`
- * but hand `captureException` the original Error, so a viem/ethers error whose
- * message inlines a keyed RPC URL reaches Sentry verbatim. The `exception`
- * sweep covers the `cause` chain too: the LinkedErrors integration flattens it
- * into additional `exception.values` entries, each of which is scrubbed here.
- */
-export function scrubSentryEvent(event: ScrubbableSentryEvent): void {
-  if (event.message !== undefined) {
-    event.message = scrubRpcUrls(event.message);
-  }
-  if (event.logentry?.message !== undefined) {
-    event.logentry.message = scrubRpcUrls(event.logentry.message);
-  }
-  for (const value of event.exception?.values ?? []) {
-    if (value.value !== undefined) {
-      value.value = scrubRpcUrls(value.value);
-    }
-  }
-  for (const breadcrumb of event.breadcrumbs ?? []) {
-    if (breadcrumb.message !== undefined) {
-      breadcrumb.message = scrubRpcUrls(breadcrumb.message);
-    }
-  }
-  // Signed transactions can also sit in structured parts (breadcrumb data,
-  // extra, contexts), so sweep the event. sdkProcessingMetadata is never
-  // sent and can hold SDK internals.
-  try {
-    for (const [key, value] of Object.entries(event)) {
-      if (key !== "sdkProcessingMetadata") {
-        scrubSignedTransactionsInPlace(value);
-      }
-    }
-  } catch {
-    // Never drop the event over the sweep.
-  }
 }
 
 const URL_PLACEHOLDER = "[REDACTED-URL]";

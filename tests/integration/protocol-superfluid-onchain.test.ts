@@ -36,7 +36,7 @@ import {
   PUBLIC_RPCS,
   parseRpcConfig,
 } from "@/lib/rpc/rpc-config";
-import { safeEthersGetUrl } from "@/lib/rpc/safe-ethers-fetch";
+import { safeEthersGetUrlWithin } from "@/lib/rpc/safe-ethers-fetch";
 import superfluidDef, {
   CFA_FORWARDER_ADDRESS,
   GDA_FORWARDER_ADDRESS,
@@ -271,7 +271,7 @@ describe("Superfluid on-chain integration", () => {
           : SEPOLIA_FALLBACK_URL;
         const fetchRequest = new ethers.FetchRequest(corroborationUrl);
         fetchRequest.timeout = 5000;
-        fetchRequest.getUrlFunc = safeEthersGetUrl;
+        fetchRequest.getUrlFunc = safeEthersGetUrlWithin(30_000);
         return new ethers.JsonRpcProvider(
           fetchRequest,
           ethers.Network.from(SEPOLIA_CHAIN_ID),

@@ -11,6 +11,7 @@ import {
   buildPendingOauthMfaSetCookie,
   encodePendingOauthMfaCookie,
 } from "@/lib/oauth-mfa-cookie";
+import { withKeepsOwnerReply } from "@/lib/org/keeps-owner";
 import { isViewerRole } from "@/lib/organization/role-label";
 import { issueCliDeviceApiKey } from "@/lib/organization-api-key";
 import {
@@ -426,6 +427,33 @@ async function issueApiKeyForDeviceGrant(
   }
 }
 
+/** Refuse /device/approve while the session still needs MFA step-up. */
+async function blockDeviceApprovalPendingMfa(
+  req: Request
+): Promise<NextResponse | null> {
+  if (!new URL(req.url).pathname.endsWith("/device/approve")) {
+    return null;
+  }
+  const session = await auth.api.getSession({ headers: req.headers });
+  const sessionRow = session?.session as
+    | { requiresMfa?: boolean | null }
+    | undefined;
+  if (sessionRow?.requiresMfa !== true) {
+    return null;
+  }
+  return NextResponse.json(
+    {
+      error: "access_denied",
+      error_description:
+        "Complete two-factor verification in the browser before approving CLI login.",
+    },
+    {
+      status: HttpStatus.FORBIDDEN,
+      headers: { "Cache-Control": "no-store" },
+    }
+  );
+}
+
 /**
  * Block Better Auth's standalone /sign-in/email-otp endpoint for any
  * user whose two_factor_enabled flag is true. That endpoint mints a
@@ -487,7 +515,11 @@ export async function POST(req: Request) {
     if (blocked) {
       return blocked;
     }
-    const res = await handlers.POST(req);
+    const mfaPending = await blockDeviceApprovalPendingMfa(req);
+    if (mfaPending) {
+      return mfaPending;
+    }
+    const res = await withKeepsOwnerReply(() => handlers.POST(req));
     return normalizeRateLimitRetryAfter(
       await issueApiKeyForDeviceGrant(req, res)
     );

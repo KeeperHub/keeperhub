@@ -1,6 +1,7 @@
 export default {
   index: "Overview",
   overview: "Overview",
+  reference: "Action Reference",
   web3: "Web3",
   tempo: "Tempo",
   code: "Code",

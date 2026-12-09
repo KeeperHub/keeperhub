@@ -14,6 +14,7 @@ dashboard, and every step after that is reachable over HTTP with the `kh_` key.
 |---|---|
 | Create an account and a key | Once, in the dashboard: Settings > Developer > API keys > Organisation keys |
 | Find the wallet to fund | `GET /api/user` -> `walletAddress` |
+| Find the key's organization id | `GET /api/user` -> `organizationId` |
 | Execute | `POST /api/execute/transfer` with `simulate: true`, then without |
 
 Send the key as `Authorization: Bearer kh_...` on every call. A client that
@@ -112,8 +113,8 @@ Details that otherwise cost debugging time:
 a headless client has to answer the challenge to clean up after itself too. The
 same challenge-and-retry protocol guards the other step-up actions, including
 wallet withdrawal, private-key export, session revocation, account
-deactivation, email and password changes, agentic-wallet approvals, TOTP removal
-and audit-log export.
+deactivation, email and password changes, agentic-wallet approvals, TOTP removal,
+audit-log export and organization ownership transfer.
 
 Key creation and revocation additionally require an organization role of admin
 or owner. The role is checked before the step-up, so a member gets `403` with

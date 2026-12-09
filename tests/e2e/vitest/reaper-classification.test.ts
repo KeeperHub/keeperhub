@@ -81,9 +81,12 @@ describe.skipIf(SKIP)(
     const LAPSED_LOCK_WALLET = `0x${"1".repeat(40)}`;
     const LIVE_LOCK_WALLET = `0x${"2".repeat(40)}`;
     const LOCK_CHAIN_ID = 987_654;
+    // Wallet queue rows: one whose waiter died (lease lapsed), one still renewed.
+    const LAPSED_WAITER = `${LAPSED_LOCK_WALLET}#wait#${PREFIX}dead#1`;
+    const LIVE_WAITER = `${LIVE_LOCK_WALLET}#wait#${PREFIX}live#1`;
 
     async function cleanup(): Promise<void> {
-      await queryClient`DELETE FROM wallet_locks WHERE wallet_address IN (${LAPSED_LOCK_WALLET}, ${LIVE_LOCK_WALLET})`;
+      await queryClient`DELETE FROM wallet_locks WHERE wallet_address IN (${LAPSED_LOCK_WALLET}, ${LIVE_LOCK_WALLET}, ${LAPSED_WAITER}, ${LIVE_WAITER})`;
       await queryClient`DELETE FROM workflow_execution_logs WHERE execution_id LIKE ${`${PREFIX}%`}`;
       await queryClient`DELETE FROM workflow_executions WHERE id LIKE ${`${PREFIX}%`}`;
       await queryClient`DELETE FROM workflows WHERE id LIKE ${`${PREFIX}%`}`;
@@ -222,6 +225,20 @@ describe.skipIf(SKIP)(
           lockedAt: minutesAgo(40),
           expiresAt: new Date(Date.now() + 5 * 60 * 1000),
         },
+        {
+          walletAddress: LAPSED_WAITER,
+          chainId: LOCK_CHAIN_ID,
+          lockedBy: `${PREFIX}dead`,
+          lockedAt: minutesAgo(3),
+          expiresAt: minutesAgo(2),
+        },
+        {
+          walletAddress: LIVE_WAITER,
+          chainId: LOCK_CHAIN_ID,
+          lockedBy: `${PREFIX}live`,
+          lockedAt: minutesAgo(1),
+          expiresAt: new Date(Date.now() + 30 * 1000),
+        },
       ]);
 
       // NOTE: reapStaleExecutions is GLOBAL - it reaps every stale row in the DB,
@@ -315,6 +332,17 @@ describe.skipIf(SKIP)(
         .where(eq(walletLocks.walletAddress, LIVE_LOCK_WALLET));
       expect(row.lockedBy).toBe(ID.runningWithLogStale);
       expect(row.expiresAt.getTime()).toBeGreaterThan(Date.now());
+    });
+
+    it("deletes wallet queue rows whose waiter lapsed, and keeps live ones", async () => {
+      const keys = (
+        await db
+          .select({ key: walletLocks.walletAddress })
+          .from(walletLocks)
+          .where(eq(walletLocks.chainId, LOCK_CHAIN_ID))
+      ).map((row) => row.key);
+      expect(keys).not.toContain(LAPSED_WAITER);
+      expect(keys).toContain(LIVE_WAITER);
     });
   }
 );

@@ -83,6 +83,14 @@ export function useAccount(): AccountState {
       toast.error("Enter the 6-digit code we emailed you");
       return;
     }
+    if (
+      showMfaCode &&
+      dual.awaitingEmailOtp &&
+      dual.newEmailOtp.trim().length !== 6
+    ) {
+      toast.error("Enter the 6-digit code sent to your new email");
+      return;
+    }
     setSaving(true);
     try {
       const response = await fetch("/api/user", {
@@ -95,6 +103,10 @@ export function useAccount(): AccountState {
           emailOtp:
             showMfaCode && dual.emailOtp.trim()
               ? dual.emailOtp.trim()
+              : undefined,
+          newEmailOtp:
+            showMfaCode && dual.newEmailOtp.trim()
+              ? dual.newEmailOtp.trim()
               : undefined,
         }),
       });

@@ -68,19 +68,19 @@ Workflows created within an organization are automatically shared with everyone 
 
 ## Leaving an Organization
 
-Members can leave an organization at any time:
+Admins, members, and viewers can leave an organization at any time:
 
 1. Go to Settings > Organization > General
-2. Under Leave or delete, click **Leave**
+2. Under Leave, click **Leave**
 3. Confirm
 
-An organization has exactly one owner. If that is you, leaving means handing
-it over, so the confirmation asks which accepted member takes it. Pending
-invitations do not count: only someone who has already joined can become the
-owner.
+The owner cannot leave. An organization has exactly one owner, so hand it to
+an admin first (see [Organization Ownership](#organization-ownership)): once
+they accept, you are an admin and can leave like anyone else. On the owner's
+General page, **Transfer ownership** under Leave or delete opens Settings >
+Organization > Users, where the transfer starts.
 
-If you are the owner and the only member, there is nobody to hand it to. Leave
-is unavailable and deleting the organization is the way out.
+If nobody else should own the organization, delete it instead, after withdrawing the funds in its wallet.
 
 ## Deleting an Organization
 
@@ -95,11 +95,28 @@ Organizations have four roles: owner, admin, member, and viewer. See [Access Con
 - **Viewers** can see workflows, run history, and settings, and change nothing. They cannot run workflows or move funds.
 - **Members** collaborate on the organization's workflows: create, edit, delete, enable, disable, and view run history.
 - **Admins** can additionally create and revoke organization API keys and view the security audit trail.
-- **Owners** control the most sensitive actions: withdrawing funds from the organization wallet, exporting the wallet key, and exporting the audit trail.
+- **Owners** control the most sensitive actions: withdrawing funds from the organization wallet, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting the organization.
 
 ### Organization Ownership
 
-The user who creates an organization becomes its owner. Ownership can be transferred to another accepted member, which is required when the sole owner leaves the organization.
+The user who creates an organization becomes its owner. The owner can hand the organization to one of its admins and stay in it as an admin. It takes two steps: you send the request, and the admin accepts it, so nothing changes if you pick the wrong person. You need two-factor authentication turned on under Settings > Account security first (wallet accounts sign with their wallet instead).
+
+1. Go to Settings > Organization > Users
+2. In an admin's role picker, choose **Owner**
+3. Type the organization's name to confirm and click **Continue**
+4. Enter the code we email you and your authenticator code, then click **Send request**. Wallet accounts enter any codes they turned on, then sign with their wallet.
+
+We email the admin a link, so they need a verified email address (wallet accounts add one under Account security). Until they accept, nothing changes: the Users page shows the request as pending, and you can resend the email or cancel the request. The admin has 7 days to accept, counted to the minute from when you sent it (the time shown is in UTC); resending sends a new link (the old one stops working) and keeps that time. An expired request just disappears from the Users page and nothing changes; send a new one to try again. The request is dropped if, before then, you are no longer the owner or they are no longer an admin.
+
+The admin opens the link, signs in with their own account, and clicks **Accept**. They confirm it is them with an emailed code and their authenticator code (wallet accounts enter the emailed code, and their authenticator code if turned on, then sign with their wallet). They can also decline, and you get an email saying so.
+
+When they accept, they become the owner and you become an admin. Only the new owner can make you the owner again; if the owner can no longer be reached, contact human@keeperhub.com. Withdrawing funds, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting the organization move to the new owner; you can still manage workflows, members and every other setting. As an admin you can also still run workflows and use API keys that send from the organization wallet, and change its spending limits and Safe policies. Only an admin can become the owner, so make a member or viewer an admin first. Both of you get an email about the change, and every step is recorded in the audit trail.
+
+To leave the organization, transfer ownership first and wait for the admin to accept: you are then an admin and can leave it (see [Leaving an Organization](#leaving-an-organization)).
+
+Transferring ownership does not change the email the organization wallet, if there is one, is linked to: it stays the one the wallet was created with. KeeperHub does not use that email to sign in or to approve key exports; those use the owner's own codes. If the wallet's private key was exported before the transfer, whoever has that copy can still use it. Billing receipts keep going to the billing email already on file. Failure alerts go to the owner unless people are picked under Settings > Organization > Alerts > Who gets alerts, so they go to the new owner from then on.
+
+API keys keep working after the transfer, and each acts with its creator's current role: keys the previous owner created now have admin access, so owner-only calls such as held payments fail with them, and keys the new owner created gain those calls. A key stops working when its creator leaves the organization, is removed from it or is deactivated, so create the keys your integrations need under another account before that happens.
 
 ## Best Practices
 

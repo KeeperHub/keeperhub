@@ -10,11 +10,9 @@ import { HttpStatus } from "@/lib/http-status";
 import { createAccessToken } from "@/lib/mcp/oauth-auth";
 import { roleScopeCeiling, scopeExceeds } from "@/lib/mcp/oauth-scopes";
 import {
-  deleteAuthCode,
-  deleteRefreshToken,
-  getAuthCode,
+  consumeAuthCode,
+  consumeRefreshToken,
   getOAuthClient,
-  getRefreshToken,
   type OAuthClient,
   REFRESH_TOKEN_TTL_MS,
   storeRefreshToken,
@@ -221,7 +219,7 @@ async function handleAuthorizationCode(
     return clientAuthError;
   }
 
-  const authCode = await getAuthCode(code);
+  const authCode = await consumeAuthCode(code);
   if (!authCode) {
     return routeError(
       request,
@@ -266,9 +264,6 @@ async function handleAuthorizationCode(
       "invalid_grant"
     );
   }
-
-  // Consume the code immediately (single use)
-  await deleteAuthCode(code);
 
   // Refuse to mint tokens if the user was deactivated between consenting
   // to the auth code and exchanging it. Without this, an auth code held
@@ -355,7 +350,7 @@ async function handleRefreshToken(
     return clientAuthError;
   }
 
-  const entry = await getRefreshToken(refreshTokenValue);
+  const entry = await consumeRefreshToken(refreshTokenValue);
   if (!entry) {
     return routeError(
       request,
@@ -373,9 +368,6 @@ async function handleRefreshToken(
       "invalid_grant"
     );
   }
-
-  // Rotate the refresh token
-  await deleteRefreshToken(refreshTokenValue);
 
   // Refuse to mint tokens for a deactivated user. authenticateOAuthToken
   // already rejects existing access tokens on use; this closes the same

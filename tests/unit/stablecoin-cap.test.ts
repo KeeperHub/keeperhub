@@ -117,6 +117,8 @@ const erc20 = new ethers.Interface([
   "function transfer(address to, uint256 amount)",
   "function transferFrom(address from, address to, uint256 amount)",
   "function approve(address spender, uint256 amount)",
+  "function increaseAllowance(address spender, uint256 addedValue)",
+  "function increaseApproval(address spender, uint256 addedValue)",
   "function transferWithMemo(address to, uint256 amount, bytes32 memo)",
   "function deposit(uint256 amount)",
 ]);
@@ -812,3 +814,88 @@ describe("checkStablecoinCalldata", () => {
     expect(state.selectCalls).toBe(0);
   });
 });
+
+describe.each(["increaseAllowance", "increaseApproval"])(
+  "%s is capped like approve",
+  (fnName) => {
+    const types = ["address", "uint256"];
+    const callParams = {
+      organizationId: "org_1",
+      chainId: 1,
+      contractAddress: USDC_ADDRESS,
+      context: "test",
+    };
+    const batchParams = {
+      organizationId: "org_1",
+      chainId: 1,
+      context: "tempo",
+    };
+
+    it("refuses an over-cap grant to an unknown spender", async () => {
+      state.tokenRows = [USDC];
+      const result = await checkStablecoinContractCall({
+        ...callParams,
+        functionName: fnName,
+        inputTypes: types,
+        args: [UNKNOWN_SPENDER, ethers.MaxUint256.toString()],
+      });
+      expect(result.kind).toBe("denied");
+    });
+
+    it("allows an under-cap grant to any spender", async () => {
+      state.tokenRows = [USDC];
+      const result = await checkStablecoinContractCall({
+        ...callParams,
+        functionName: fnName,
+        inputTypes: types,
+        args: [UNKNOWN_SPENDER, units(BigInt(1), 6)],
+      });
+      expect(result).toEqual({ kind: "allowed" });
+    });
+
+    it("allows an over-cap grant to a known protocol spender", async () => {
+      state.tokenRows = [USDC];
+      const result = await checkStablecoinContractCall({
+        ...callParams,
+        functionName: fnName,
+        inputTypes: types,
+        args: [KNOWN_ROUTER, ethers.MaxUint256.toString()],
+      });
+      expect(result).toEqual({ kind: "allowed" });
+    });
+
+    it("refuses an over-cap grant in batch calldata to an unknown spender", async () => {
+      state.tokenRows = [USDC];
+      const result = await checkStablecoinCalldataBatch({
+        ...batchParams,
+        calls: [
+          {
+            to: USDC_ADDRESS,
+            data: erc20.encodeFunctionData(fnName, [
+              UNKNOWN_SPENDER,
+              ethers.MaxUint256.toString(),
+            ]),
+          },
+        ],
+      });
+      expect(result.kind).toBe("denied");
+    });
+
+    it("allows an over-cap grant in batch calldata to a known protocol spender", async () => {
+      state.tokenRows = [USDC];
+      const result = await checkStablecoinCalldataBatch({
+        ...batchParams,
+        calls: [
+          {
+            to: USDC_ADDRESS,
+            data: erc20.encodeFunctionData(fnName, [
+              KNOWN_ROUTER,
+              ethers.MaxUint256.toString(),
+            ]),
+          },
+        ],
+      });
+      expect(result).toEqual({ kind: "allowed" });
+    });
+  }
+);

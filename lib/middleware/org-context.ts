@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
+import { isOrgActive } from "@/lib/security/org-role";
 
 type AuthSession = NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
 
@@ -64,9 +65,8 @@ export async function getOrgContext(): Promise<OrgContext> {
 
   const activeOrgId = getActiveOrgId(session);
 
-  if (!activeOrgId) {
-    // Authenticated user without active organization
-    // This should not happen as afterSignUp hook creates org automatically
+  if (!(activeOrgId && (await isOrgActive(activeOrgId)))) {
+    // No active organization, or it is deactivated and treated as absent
     return {
       user: session.user,
       organization: null,

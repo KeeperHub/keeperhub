@@ -17,6 +17,7 @@
 
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   foreignKey,
   index,
@@ -521,12 +522,70 @@ export const walletLocks = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (table) => [primaryKey({ columns: [table.walletAddress, table.chainId] })]
+  (table) => [
+    primaryKey({ columns: [table.walletAddress, table.chainId] }),
+    // Waiter rows (lib/web3/wallet-lock-queue.ts, whose queries repeat this predicate so the index is used).
+    index("idx_wallet_locks_waiters")
+      .on(table.chainId, table.walletAddress.op("text_pattern_ops"))
+      .where(sql`${table.walletAddress} LIKE '%#wait#%'`),
+  ]
 );
 
 // Type exports for Wallet Locks table
 export type WalletLock = typeof walletLocks.$inferSelect;
 export type NewWalletLock = typeof walletLocks.$inferInsert;
+
+/** One bundle signed at a nonce: its hashes, the run and step that signed it, and when. */
+export type BundleRun = {
+  executionId: string;
+  hashes: string[];
+  // Epoch ms; entries older than the late-landing window are pruned on reuse.
+  signedAt: number;
+  // Lets a late landing name its hash on the run; loopPass (above 0 only) is the loop-back pass.
+  // The run's hash entry can carry loopPass 0 (the pass before the first loop back); this stores it only above 0.
+  node?: {
+    id: string;
+    name: string;
+    iterationIndex?: number;
+    loopPass?: number;
+  };
+  // Set when the step decided the miss and dropped the row, so a replay returns it.
+  missed?: BundleMiss;
+  // The step's value reservation, for audit; the reservation carries this row's key.
+  valueReservationId?: string;
+  // A copy of one of `hashes` sent to the public mempool, recorded before it went out.
+  public?: BundlePublicCopy;
+  // On the row's newest entry: when the late-landing sweep last examined the row (ms), for its round robin.
+  sweptAt?: number;
+};
+
+/** A bundle's public copy: accepted false when it never went out, true once seen out; misses and unclear count checks in a row. */
+export type BundlePublicCopy = {
+  hash: string;
+  kind: "with-bundle" | "fallback";
+  at: number;
+  // Sent through the user's own RPC (miss-counted only by sessions reading that RPC) or the platform's.
+  via?: "user" | "platform";
+  accepted?: boolean;
+  misses?: number;
+  unclear?: number;
+  // When the sweep last examined it (ms): the oldest checked go first, so rows that never drop cannot hold the slots.
+  checkedAt?: number;
+  // A user-RPC copy: when a session last counted a miss (ms), so misses are spaced out.
+  missedAt?: number;
+  // The latest block when it was sent, and its signed max fee per gas (wei, decimal).
+  block?: number;
+  maxFee?: string;
+  // A platform endpoint saw it: a user-RPC copy then holds its nonce like any public copy.
+  platformSeen?: true;
+};
+
+/** A bundle miss its step decided: no builder picked it, it now reverts, none accepted it, or no public RPC took its fallback. */
+export type BundleMiss =
+  | "not-picked"
+  | "no-longer-needed"
+  | "no-builder-accepted"
+  | "fallback-refused";
 
 /**
  * Pending Transactions table
@@ -556,6 +615,15 @@ export const pendingTransactions = pgTable(
     submittedAt: timestamp("submitted_at", { withTimezone: true }).defaultNow(),
     confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
     status: text("status").default("pending"), // pending, confirmed, dropped, replaced
+    // Set only while the row's current send is a bundle: reconcile leaves it
+    // pending until the latest block passes this.
+    lastTargetBlock: bigint("last_target_block", { mode: "number" }),
+    // Bundles signed at this nonce (newest last, capped), kept across reuse of
+    // a dropped nonce so a late landing re-settles the right run.
+    bundleRuns: jsonb("bundle_runs")
+      .$type<BundleRun[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
   },
   (table) => [
     primaryKey({ columns: [table.walletAddress, table.chainId, table.nonce] }),
@@ -831,7 +899,10 @@ export type NewOrganizationSpendCap = typeof organizationSpendCaps.$inferInsert;
  * a row before broadcast and settles or releases it afterward.
  *
  * status: `reserved` (in-flight) -> `settled` (broadcast succeeded) | `released`
- * (denied or failed; excluded from the cap SUM). Wei stored as text for BigInt.
+ * (denied or failed; excluded from the cap SUM) | `held` (a bundle not included
+ * that can still land). A reservation whose bundle was recorded carries that
+ * bundle's (chain, wallet, nonce), and the cap counts it by that row's status
+ * instead (see value-ledger). Wei stored as text for BigInt.
  */
 export const orgValueReservations = pgTable(
   "org_value_reservations",
@@ -849,11 +920,17 @@ export const orgValueReservations = pgTable(
     // and predates this) plus the real figure here, so the wei SUM is unaffected
     // by Solana activity and vice versa.
     valueLamports: text("value_lamports"),
-    status: text("status").notNull().default("reserved"), // reserved | settled | released
+    status: text("status").notNull().default("reserved"), // reserved | settled | released | held
     // Origin of the value-moving execution, for audit only.
     source: text("source"), // direct | workflow | protocol
-    // Correlation id (executionId when available), for audit only.
+    // Correlation id (executionId when available). A bundle step's is its run, For Each
+    // iteration, node and loop-back pass (bundleStepRef), which its landing is matched by.
     ref: text("ref"),
+    // Where the step's bundle was recorded (pending_transactions' key), set
+    // with the record; null for every other reservation.
+    bundleChainId: integer("bundle_chain_id"),
+    bundleWalletAddress: text("bundle_wallet_address"),
+    bundleNonce: integer("bundle_nonce"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
@@ -1516,9 +1593,17 @@ export const paygPayments = pgTable(
     payerAddress: text("payer_address").notNull(),
     treasuryAddress: text("treasury_address").notNull(),
     status: text("status").notNull().default("settled"),
+    // Set on a charge paid by an owed one of the same org (a free run's) instead of a transfer: that row's id.
+    creditedFromId: text("credited_from_id"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => [
+    // The reconciler's repair sweep (recent settled charges) and the hourly stranded credit report (owed rows).
+    index("idx_payg_payments_status_created").on(table.status, table.createdAt),
+    // One owed charge pays at most one later charge.
+    uniqueIndex("uq_payg_payments_credited_from")
+      .on(table.creditedFromId)
+      .where(sql`${table.creditedFromId} IS NOT NULL`),
     unique("payg_payments_org_execution").on(
       table.organizationId,
       table.executionId

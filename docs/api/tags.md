@@ -36,6 +36,42 @@ Returns all tags for the current organization, including workflow counts.
 ]
 ```
 
+### Get Organization Tag
+
+```http
+GET /api/tags/{tagId}
+```
+
+Returns a single tag in the current organization, including its workflow count. Authenticate with a session or an organization API key (`Authorization: Bearer kh_...`).
+
+#### Response
+
+```json
+{
+  "id": "tag_123",
+  "name": "Production",
+  "color": "#4A90D9",
+  "organizationId": "org_456",
+  "userId": "user_789",
+  "workflowCount": 12,
+  "createdByName": "Ada Lovelace",
+  "createdByEmail": "ada@example.com",
+  "createdByRole": "admin",
+  "createdAt": "2024-01-01T00:00:00Z",
+  "updatedAt": "2024-01-01T00:00:00Z"
+}
+```
+
+Returns `404` if the tag does not exist or belongs to another organization:
+
+```json
+{
+  "error": "not_found",
+  "detail": "Tag not found",
+  "request_id": "6f1c1f0e-3a52-4c1b-9d57-2b0e6d8a9c11"
+}
+```
+
 ### Create Organization Tag
 
 ```http
@@ -51,7 +87,7 @@ POST /api/tags
 }
 ```
 
-Both fields are required.
+The `name` field is required. The `color` field is optional. If omitted, a color is automatically assigned from a default palette.
 
 ### Update Organization Tag
 

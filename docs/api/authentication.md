@@ -100,7 +100,7 @@ Endpoints that act on a user account, hold credential material, or sit on a huma
 
 - **User-account operations**: profile mutation (`PATCH /api/user`), password change, account deactivation, forgot-password
 - **Per-user preferences**: RPC preferences
-- **Wallet write operations**: provisioning, deletion, withdrawal, fee estimation, switching the active signing wallet, retrieving or refreshing the user share, and private-key export
+- **Wallet write operations**: provisioning, withdrawal, fee estimation, and private-key export
 - **Authentication primitives**: creating organization API keys (`POST /api/keys`), creating/listing/deleting personal webhook keys (`/api/api-keys/*`), AI Gateway OAuth flows
 - **Human-in-the-loop wallet approvals**: agentic-wallet linking and approve/reject endpoints
 - **Per-user state**: workflow drafts, workflow ratings, leaving an organization
@@ -120,6 +120,16 @@ Deactivating a user account from the dashboard immediately revokes the credentia
 - **MCP OAuth tokens** for the user are rejected at the next request, even if their TTL has not yet elapsed.
 
 There is currently no reactivation flow. If a deactivated user wants to come back, they sign up again and provision new credentials.
+
+## Deactivated organizations
+
+While an organization is deactivated, every credential scoped to it stops working:
+
+- **Sessions** can no longer reach the organization and receive `404`.
+- **Organization API keys** (`kh_`) return `401`.
+- **MCP OAuth tokens** (agent connections) return `401`.
+
+The credentials themselves are kept, and they work again if an administrator reactivates the organization.
 
 ## Webhook Authentication
 
