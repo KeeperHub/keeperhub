@@ -52,6 +52,28 @@ Copy the webhook URL and configure your external service to POST to it.
 | Network * | Blockchain network to monitor |
 | Contract Address * | Smart contract to watch for events |
 | Event | Specific event to listen for (populated from ABI) |
+| Confirmations | None by default. EVM networks only. How deep the event's block must be before the workflow runs: a number of blocks, or Finalized. |
+
+#### Confirmations
+
+By default a workflow runs as soon as KeeperHub sees the event in the newest block. A chain can replace its newest blocks (a reorg), and an event in a replaced block may never happen on the final chain. Set Confirmations when a run must only start for events that stay on chain, for example when it moves funds or pages someone.
+
+- With a number of blocks, the run starts once that many blocks have been built on top of the event's block.
+- With Finalized, the run starts once the network reports the event's block as finalized. On a network that does not report finalized blocks, KeeperHub waits 64 blocks instead.
+- Before the run starts, KeeperHub checks that the event's block is still part of the chain. If a reorg replaced it, no run starts for that event. If the replacing block contains the same event, that one runs once it is deep enough.
+- The run's trigger output carries `confirmations`, the setting it waited for.
+- Events that are waiting are kept across KeeperHub restarts.
+
+Waiting adds delay. Approximate extra delay per network type:
+
+| Network | 2 blocks | 12 blocks | Finalized |
+|---------|----------|-----------|-----------|
+| Ethereum (12 s blocks) | about 24 s | about 2.4 min | about 13 to 15 min |
+| Gnosis (5 s blocks) | about 10 s | about 1 min | a few minutes |
+| OP Stack rollups, such as Base (1 to 2 s blocks) | 2 to 4 s | 12 to 24 s | about 15 to 30 min |
+| Arbitrum (0.25 s blocks) | under 1 s | about 3 s | about 15 to 30 min |
+
+On Ethereum, 2 or 3 blocks avoids nearly all reorgs. On rollups a small number of blocks is usually enough, since Finalized waits for Ethereum. Use Finalized for workflows that move funds and can tolerate the wait.
 
 ### Manual Trigger
 

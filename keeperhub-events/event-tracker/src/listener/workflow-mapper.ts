@@ -6,6 +6,7 @@ import type {
   RawWorkflowNodeConfig,
 } from "../../lib/types";
 import { logger } from "../../lib/utils/logger";
+import { parseConfirmations } from "../chains/confirmation-gate";
 import { buildEventAbi } from "../chains/event-serializer";
 import { redactRpcUrl } from "../chains/provider-manager";
 import type { AbiEvent } from "../chains/validation";
@@ -190,6 +191,14 @@ export function buildRegistration(
       ? config.memo
       : undefined;
 
+  const confirmations = parseConfirmations(config.confirmations);
+  if (confirmations === null) {
+    logger.warn(
+      `[workflow-mapper] workflow ${workflowId} has invalid confirmations "${String(config.confirmations)}"; skipping`,
+    );
+    return null;
+  }
+
   const registration: Omit<WorkflowRegistration, "configHash"> = {
     workflowId,
     userId,
@@ -203,6 +212,7 @@ export function buildRegistration(
     rawEventsAbi,
     recipientFilter,
     memoFilter,
+    confirmations,
   };
   return {
     ...registration,
@@ -232,6 +242,7 @@ export function hashRegistration(
     userId: reg.userId,
     recipientFilter: reg.recipientFilter ?? null,
     memoFilter: reg.memoFilter ?? null,
+    confirmations: reg.confirmations,
   });
   return createHash("sha256").update(canonical).digest("hex");
 }

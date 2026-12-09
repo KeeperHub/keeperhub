@@ -1,6 +1,19 @@
+import { randomUUID } from "node:crypto";
 import { ethers } from "ethers";
 import { WebSocket } from "ws";
 import { logger } from "../../lib/utils/logger";
+import {
+  type Confirmations,
+  FINALIZED_POLL_INTERVAL_MS,
+  MemoryParkedLogStore,
+  PARKED_ORPHAN_TTL_MS,
+  type ParkedLog,
+  type ParkedLogStore,
+  RELEASE_BATCH_LIMIT,
+  finalizedThreshold,
+  isDue,
+  toParkedLog,
+} from "./confirmation-gate";
 import {
   type Aggregate3Result,
   MULTICALL3_ADDRESS,
@@ -396,6 +409,10 @@ export interface SubscribeOptions {
   address: string;
   topic0: string;
   handler: LogHandler;
+  /** Stable id, so a log parked before a restart reaches the same subscriber. */
+  subscriberId?: string;
+  /** Depth a matched log's block must reach before `handler` runs. Default 0. */
+  confirmations?: Confirmations;
 }
 
 export interface SubscribeStateOptions {
@@ -418,12 +435,16 @@ export interface ChainProviderManagerOptions {
    * watchdog without advancing timers past the production threshold.
    */
   blockStalenessTimeoutMs?: number;
+  /** Where logs waiting for confirmations are held. Defaults to memory. */
+  parkedLogStore?: ParkedLogStore;
 }
 
 interface Subscriber {
   address: string; // normalized to lowercase
   topic0: string; // 0x-prefixed, lowercase
   handler: LogHandler;
+  subscriberId: string | null;
+  confirmations: Confirmations;
 }
 
 interface StateSubscriber {
@@ -554,6 +575,14 @@ interface ChainEntry {
   lastCreateError: string | null;
   disconnectHandlers: Set<DisconnectHandler>;
   stats: ChainStats;
+  /** True until a release pass finds the store empty, and again on every park. */
+  parkedMayExist: boolean;
+  /** A release pass is running; at most one per chain. */
+  releasing: boolean;
+  finalizedHeight: number | null;
+  finalizedReadAt: number | null;
+  /** Failed finalized reads since the entry was created, while none has succeeded. */
+  finalizedFailures: number;
 }
 
 /**
@@ -594,6 +623,12 @@ interface ChainStats {
    * per subscription on a chain with no Multicall3. */
   stateCalls: number;
   stateCallErrors: number;
+  /** Matched logs held for confirmations. */
+  logsParked: number;
+  /** Held logs whose block reached its depth with its hash still canonical. */
+  logsReleased: number;
+  /** Held logs dropped because their block was replaced by a reorg. */
+  logsReorgedOut: number;
 }
 
 function newChainStats(): ChainStats {
@@ -609,6 +644,9 @@ function newChainStats(): ChainStats {
     getLogsCallsTotal: 0,
     stateCalls: 0,
     stateCallErrors: 0,
+    logsParked: 0,
+    logsReleased: 0,
+    logsReorgedOut: 0,
   };
 }
 
@@ -682,6 +720,7 @@ export class ChainProviderManager {
    * per chain; tests set a small value to exercise the watchdog.
    */
   private readonly blockStalenessTimeoutOverrideMs: number | null;
+  private parkedLogs: ParkedLogStore;
   /**
    * Manager-wide timer for the periodic per-chain counter line. Started with
    * the first block listener and cleared by `destroy`, which the shutdown
@@ -704,11 +743,17 @@ export class ChainProviderManager {
     this.onPermanentFailure =
       opts.onPermanentFailure ?? defaultOnPermanentFailure;
     this.blockStalenessTimeoutOverrideMs = opts.blockStalenessTimeoutMs ?? null;
+    this.parkedLogs = opts.parkedLogStore ?? new MemoryParkedLogStore();
     let resolve!: () => void;
     const promise = new Promise<void>((r) => {
       resolve = r;
     });
     this.destroyed = { promise, resolve };
+  }
+
+  /** Replace the parked-log store; call before the first subscription. */
+  setParkedLogStore(store: ParkedLogStore): void {
+    this.parkedLogs = store;
   }
 
   async getOrCreateProvider(
@@ -770,6 +815,11 @@ export class ChainProviderManager {
       address: opts.address.toLowerCase(),
       topic0: opts.topic0.toLowerCase(),
       handler: opts.handler,
+      // A gated subscriber needs an id to be found again at release time.
+      subscriberId:
+        opts.subscriberId ??
+        ((opts.confirmations ?? 0) === 0 ? null : randomUUID()),
+      confirmations: opts.confirmations ?? 0,
     };
     entry.subscribers.add(subscriber);
 
@@ -1044,6 +1094,11 @@ export class ChainProviderManager {
       lastCreateError: null,
       disconnectHandlers: new Set(),
       stats: newChainStats(),
+      parkedMayExist: true,
+      releasing: false,
+      finalizedHeight: null,
+      finalizedReadAt: null,
+      finalizedFailures: 0,
     };
     this.chains.set(chainId, entry);
     return entry;
@@ -1445,6 +1500,7 @@ export class ChainProviderManager {
       if (entry.stateSubscribers.size > 0 && entry.headBlock !== null) {
         await this.sampleState(entry, entry.headBlock);
       }
+      this.scheduleRelease(entry);
     } finally {
       entry.draining = false;
       entry.drainingTo = null;
@@ -2258,7 +2314,10 @@ export class ChainProviderManager {
         stats.blocksSkipped === 0 &&
         stats.reorgRewindsRefused === 0 &&
         stats.stateCalls === 0 &&
-        stats.stateCallErrors === 0
+        stats.stateCallErrors === 0 &&
+        stats.logsParked === 0 &&
+        stats.logsReleased === 0 &&
+        stats.logsReorgedOut === 0
       ) {
         continue;
       }
@@ -2271,7 +2330,7 @@ export class ChainProviderManager {
           ? Math.max(0, entry.headBlock - entry.lastProcessedBlock)
           : 0;
       logger.log(
-        `[ChainProviderManager] getlogs-stats chain=${entry.chainId} blockIntervalMs=${interval} minRequestIntervalMs=${GETLOGS_MIN_INTERVAL_MS} statsIntervalMs=${STATS_LOG_INTERVAL_MS} getLogsCalls=${stats.getLogsCalls} getLogsErrors=${stats.getLogsErrors} blocksCovered=${stats.blocksCovered} ranges=${stats.ranges} blocksSkipped=${stats.blocksSkipped} reorgRewinds=${stats.reorgRewinds} reorgRewindsRefused=${stats.reorgRewindsRefused} blocksBehindHead=${behind} logsDispatched=${stats.logsDispatched} getLogsCallsTotal=${stats.getLogsCallsTotal} stateCalls=${stats.stateCalls} stateCallErrors=${stats.stateCallErrors}`,
+        `[ChainProviderManager] getlogs-stats chain=${entry.chainId} blockIntervalMs=${interval} minRequestIntervalMs=${GETLOGS_MIN_INTERVAL_MS} statsIntervalMs=${STATS_LOG_INTERVAL_MS} getLogsCalls=${stats.getLogsCalls} getLogsErrors=${stats.getLogsErrors} blocksCovered=${stats.blocksCovered} ranges=${stats.ranges} blocksSkipped=${stats.blocksSkipped} reorgRewinds=${stats.reorgRewinds} reorgRewindsRefused=${stats.reorgRewindsRefused} blocksBehindHead=${behind} logsDispatched=${stats.logsDispatched} getLogsCallsTotal=${stats.getLogsCallsTotal} stateCalls=${stats.stateCalls} stateCallErrors=${stats.stateCallErrors} logsParked=${stats.logsParked} logsReleased=${stats.logsReleased} logsReorgedOut=${stats.logsReorgedOut}`,
       );
       stats.getLogsCalls = 0;
       stats.getLogsErrors = 0;
@@ -2283,6 +2342,9 @@ export class ChainProviderManager {
       stats.reorgRewindsRefused = 0;
       stats.stateCalls = 0;
       stats.stateCallErrors = 0;
+      stats.logsParked = 0;
+      stats.logsReleased = 0;
+      stats.logsReorgedOut = 0;
     }
   }
 
@@ -2302,6 +2364,190 @@ export class ChainProviderManager {
     };
   }
 
+  /**
+   * Hold a matched log until its block is deep enough. A store failure
+   * propagates, so the range stays owed and is fetched again.
+   */
+  private async parkLog(
+    entry: ChainEntry,
+    sub: Subscriber,
+    log: ethers.Log,
+  ): Promise<void> {
+    const parked = sub.subscriberId
+      ? toParkedLog(sub.subscriberId, log, Date.now())
+      : null;
+    if (!parked) {
+      logger.warn(
+        `[ChainProviderManager] chain=${entry.chainId} log without block hash, number or index cannot be held for confirmations; dropping`,
+      );
+      return;
+    }
+    await this.parkedLogs.add(entry.chainId, parked);
+    entry.parkedMayExist = true;
+    entry.stats.logsParked += 1;
+  }
+
+  /**
+   * Start a release pass without holding the drain, so hash and finalized
+   * reads never delay log fetching for the chain's other subscribers.
+   */
+  private scheduleRelease(entry: ChainEntry): void {
+    if (entry.releasing) {
+      return;
+    }
+    entry.releasing = true;
+    this.releaseParked(entry).finally(() => {
+      entry.releasing = false;
+    });
+  }
+
+  /**
+   * Deliver held logs whose block reached its subscriber's depth, after
+   * checking the block hash at that height is still the one the log came
+   * from. A different hash means the block was reorganised away: the log is
+   * dropped, and the rewind has already re-fetched the replacement block, so
+   * a log that survived the reorg was held again under the new hash.
+   */
+  private async releaseParked(entry: ChainEntry): Promise<void> {
+    const provider = entry.provider;
+    const head = entry.headBlock;
+    if (!provider || head === null) {
+      return;
+    }
+    const gated = [...entry.subscribers].filter(
+      (sub) => sub.confirmations !== 0,
+    );
+    if (gated.length === 0 && !entry.parkedMayExist) {
+      return;
+    }
+    try {
+      const parked = await this.parkedLogs.due(
+        entry.chainId,
+        head,
+        RELEASE_BATCH_LIMIT,
+      );
+      if (parked.length === 0) {
+        entry.parkedMayExist = false;
+        return;
+      }
+      const finalized = gated.some((sub) => sub.confirmations === "finalized")
+        ? await this.readFinalizedThreshold(entry, provider, head)
+        : null;
+      const hashes = new Map<number, string | null>();
+      const settled: string[] = [];
+      const deliveries: Array<{ subs: Subscriber[]; item: ParkedLog }> = [];
+      const now = Date.now();
+      for (const item of parked) {
+        const subs = [...entry.subscribers].filter(
+          (sub) => sub.subscriberId === item.subscriberId,
+        );
+        if (subs.length === 0) {
+          if (now - item.parkedAt > PARKED_ORPHAN_TTL_MS) {
+            settled.push(item.key);
+          }
+          continue;
+        }
+        if (!isDue(item.blockNumber, subs[0].confirmations, head, finalized)) {
+          continue;
+        }
+        if (!hashes.has(item.blockNumber)) {
+          hashes.set(
+            item.blockNumber,
+            await this.canonicalHash(provider, item.blockNumber),
+          );
+        }
+        const canonical = hashes.get(item.blockNumber) ?? null;
+        if (canonical === null) {
+          continue;
+        }
+        settled.push(item.key);
+        if (canonical !== item.blockHash) {
+          entry.stats.logsReorgedOut += 1;
+          continue;
+        }
+        deliveries.push({ subs, item });
+      }
+      await Promise.all(
+        deliveries.flatMap(({ subs, item }) =>
+          subs.map(async (sub) => {
+            try {
+              await sub.handler(item.log);
+            } catch (err) {
+              logger.warn(
+                `[ChainProviderManager] chain=${entry.chainId} subscriber handler threw: ${String(err)}`,
+              );
+            }
+          }),
+        ),
+      );
+      entry.stats.logsReleased += deliveries.length;
+      await this.parkedLogs.remove(entry.chainId, settled);
+    } catch (err) {
+      logger.warn(
+        `[ChainProviderManager] chain=${entry.chainId} releasing held logs failed, will retry: ${String(err)}`,
+      );
+    }
+  }
+
+  /** Hash of the canonical block at `blockNumber`, or null when it cannot be read. */
+  private async canonicalHash(
+    provider: ethers.WebSocketProvider,
+    blockNumber: number,
+  ): Promise<string | null> {
+    try {
+      const block = (await this.sendWithTimeout(
+        provider,
+        "eth_getBlockByNumber",
+        [`0x${blockNumber.toString(16)}`, false],
+        STATE_CALL_TIMEOUT_MS,
+      )) as { hash?: unknown } | null;
+      return typeof block?.hash === "string" ? block.hash.toLowerCase() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Read over the socket, never the HTTP edge cache, at most once per poll interval. */
+  private async readFinalizedThreshold(
+    entry: ChainEntry,
+    provider: ethers.WebSocketProvider,
+    head: number,
+  ): Promise<number | null> {
+    const now = Date.now();
+    if (
+      entry.finalizedReadAt === null ||
+      now - entry.finalizedReadAt >= FINALIZED_POLL_INTERVAL_MS
+    ) {
+      entry.finalizedReadAt = now;
+      try {
+        const block = (await this.sendWithTimeout(
+          provider,
+          "eth_getBlockByNumber",
+          ["finalized", false],
+          STATE_CALL_TIMEOUT_MS,
+        )) as { number?: unknown } | null;
+        const height =
+          typeof block?.number === "string" ? Number(block.number) : Number.NaN;
+        if (!Number.isInteger(height)) {
+          throw new Error("no finalized block returned");
+        }
+        entry.finalizedHeight = height;
+      } catch (err) {
+        if (entry.finalizedHeight === null) {
+          entry.finalizedFailures += 1;
+          logger.warn(
+            `[ChainProviderManager] chain=${entry.chainId} finalized block read failed (${entry.finalizedFailures}): ${String(err)}`,
+          );
+        }
+      }
+    }
+    return finalizedThreshold(
+      entry.finalizedHeight,
+      entry.finalizedFailures,
+      head,
+    );
+  }
+
   private async dispatchLog(entry: ChainEntry, log: ethers.Log): Promise<void> {
     const logAddr = log.address?.toLowerCase();
     const logTopic0 = log.topics?.[0]?.toLowerCase();
@@ -2315,8 +2561,13 @@ export class ChainProviderManager {
     // isolated so one rejection does not abort the others.
     const matching: Subscriber[] = [];
     for (const sub of entry.subscribers) {
-      if (sub.address === logAddr && sub.topic0 === logTopic0) {
+      if (sub.address !== logAddr || sub.topic0 !== logTopic0) {
+        continue;
+      }
+      if (sub.confirmations === 0) {
         matching.push(sub);
+      } else {
+        await this.parkLog(entry, sub, log);
       }
     }
     await Promise.all(

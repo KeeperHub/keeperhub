@@ -222,6 +222,22 @@ const FIXTURES: Fixture[] = [
     wss: "https://mainnet.example",
   },
   {
+    label: "confirmations as a block count",
+    config: { ...VALID_CONFIG, confirmations: "12" },
+  },
+  {
+    label: "confirmations finalized",
+    config: { ...VALID_CONFIG, confirmations: "finalized" },
+  },
+  {
+    label: "confirmations above the maximum",
+    config: { ...VALID_CONFIG, confirmations: "65" },
+  },
+  {
+    label: "confirmations not a whole number",
+    config: { ...VALID_CONFIG, confirmations: "2.5" },
+  },
+  {
     label: "no contract address",
     config: { ...VALID_CONFIG, contractAddress: undefined },
   },

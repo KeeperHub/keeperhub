@@ -35,6 +35,8 @@ export interface RawWorkflowNodeConfig {
   // memo filter, applied as post-decode predicates in the listener.
   recipientAddress?: string;
   memo?: string;
+  // Block depth before an Event or Transfer trigger fires: a count or "finalized".
+  confirmations?: string | number;
   // State-threshold trigger (issue #2240). Present only when
   // `triggerType === "stateThreshold"`; the field names mirror the existing
   // `web3/read-contract` node config so the builder does not have to invent a
