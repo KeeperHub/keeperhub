@@ -71,6 +71,45 @@ export function getInterface(abi: ethers.InterfaceAbi): ethers.Interface {
   return created;
 }
 
+/**
+ * Decode a log against `abi`. A contract can emit an event with every field
+ * in the data while the ABI marks some of them indexed (Safe v1.3.0 does this
+ * for events that v1.4.1 indexes); such a log carries only the signature
+ * topic, so it is decoded again with every field read from the data. Logs
+ * that decode against `abi` never reach that second attempt.
+ */
+export function parseEventLog(
+  abi: ethers.InterfaceAbi,
+  log: { topics: readonly string[]; data: string },
+): ethers.LogDescription | null {
+  const iface = getInterface(abi);
+  try {
+    return iface.parseLog({ topics: [...log.topics], data: log.data });
+  } catch (err) {
+    if (log.topics.length !== 1) {
+      throw err;
+    }
+    const fragment = iface.getEvent(log.topics[0]);
+    if (!fragment?.inputs.some((input) => input.indexed)) {
+      throw err;
+    }
+    const unindexed = JSON.parse(fragment.format("json")) as {
+      inputs: { indexed?: boolean }[];
+    };
+    for (const input of unindexed.inputs) {
+      input.indexed = false;
+    }
+    try {
+      return getInterface([unindexed]).parseLog({
+        topics: [...log.topics],
+        data: log.data,
+      });
+    } catch {
+      throw err;
+    }
+  }
+}
+
 export function clearInterfaceCache(): void {
   cache.clear();
 }
