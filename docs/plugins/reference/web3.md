@@ -54,6 +54,7 @@ Get native token balance (ETH, MATIC, etc.) of any address
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `address` | `string` | Yes |  |  | Address. |
 | `failOnError` | `boolean` | No | `true` |  | Fail workflow on error. When off, a failed read passes a soft error to the next node instead of failing the run, so one bad item in a For Each loop does not abort it. This covers the call itself and the ABI, function and arguments you send. Only problems that leave the step with nowhere to call - an invalid address, an unknown network, or unresolved RPC config - still fail the run, matching HTTP Request, which softens every response but refuses to soften an unusable URL. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -79,6 +80,7 @@ Get ERC20 token balance of any address
 | `address` | `string` | Yes |  |  | Address. |
 | `tokenConfig` | `string` | Yes |  |  | Token. |
 | `failOnError` | `boolean` | No | `true` |  | Fail workflow on error. When off, a failed read passes a soft error to the next node instead of failing the run, so one bad item in a For Each loop does not abort it. This covers the call itself and the ABI, function and arguments you send. Only problems that leave the step with nowhere to call - an invalid address, an unknown network, or unresolved RPC config - still fail the run, matching HTTP Request, which softens every response but refuses to soften an unusable URL. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -110,6 +112,7 @@ Get SPL token balance of any Solana address
 | `address` | `string` | Yes |  |  | Address. |
 | `tokenConfig` | `string` | Yes |  |  | Token. |
 | `failOnError` | `boolean` | No | `true` |  | Fail workflow on error. When off, a failed read passes a soft error to the next node instead of failing the run, so one bad item in a For Each loop does not abort it. This covers the call itself and the ABI, function and arguments you send. Only problems that leave the step with nowhere to call - an invalid address, an unknown network, or unresolved RPC config - still fail the run, matching HTTP Request, which softens every response but refuses to soften an unusable URL. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -143,6 +146,7 @@ Transfer native tokens (ETH, MATIC, etc.) from your wallet to a recipient addres
 | `recipientAddress` | `string` | Yes |  |  | Recipient Address. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -172,6 +176,7 @@ Transfer ERC20 tokens on your desired EVM chain
 | `recipientAddress` | `string` | Yes |  |  | Recipient Address. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -208,6 +213,7 @@ Transfer SPL tokens on Solana from your wallet to a recipient address
 | `mint` | `string` | Yes |  |  | Token Mint. The SPL token's mint address (base58). Decimals are read from the mint account at execution time. |
 | `amount` | `string` | Yes |  |  | Amount. |
 | `recipientAddress` | `string` | Yes |  |  | Recipient Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -237,6 +243,7 @@ Build and submit an arbitrary Solana transaction from raw instructions (programI
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `instructions` | `string` | Yes |  |  | Instructions. A JSON array of Solana instructions. Each entry has a base58 programId, an ordered accounts array (pubkey plus isSigner/isWritable flags), and instruction data as standard base64 or 0x-hex. Only the organization wallet may be marked isSigner, and it is always the fee payer. Any instruction here executes with the wallet's full authority, including moving its SOL or tokens, so use with caution. |
 | `maxSol` | `string` | Yes |  |  | Max SOL to Move. The maximum SOL this transaction is permitted to move out of the organization wallet. Charged against the organization's daily value cap before the transaction is built, and enforced against the simulated balance change before it is submitted: if the simulation shows a larger outflow, the transaction is rejected rather than sent. Required, because the value an arbitrary instruction moves cannot be determined from the instruction data alone. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -267,6 +274,7 @@ Call an Anchor program instruction on Solana using its IDL for typed encoding. S
 | `args` | `string` | No |  |  | Arguments. A JSON object of the instruction's arguments keyed by name. Integers wider than 32 bits may be passed as strings, pubkeys as base58 strings, and bytes as 0x-hex, base64, or a byte array. |
 | `accounts` | `string` | No |  |  | Accounts. A JSON object mapping each account name in the IDL instruction to its base58 pubkey. Accounts with a fixed address in the IDL (e.g. system program) are filled automatically, and a signer slot left empty defaults to the organization wallet. Only the organization wallet may sign. |
 | `maxSol` | `string` | Yes |  |  | Max SOL to Move. The maximum SOL this instruction is permitted to move out of the organization wallet. Charged against the organization's daily value cap before the transaction is built, and enforced against the simulated balance change before it is submitted: if the simulation shows a larger outflow, the transaction is rejected rather than sent. Required, because an Anchor instruction can move lamports through a CPI that does not appear in its encoded arguments. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -293,6 +301,7 @@ Read the raw account info (owner, lamports, data) for a Solana address. Read-onl
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `accountAddress` | `string` | Yes |  |  | Account Address. |
 | `failOnError` | `boolean` | No | `true` |  | Fail workflow on error. When off, a failed read passes a soft error to the next node instead of failing the run, so one bad item in a For Each loop does not abort it. This covers the call itself and the ABI, function and arguments you send. Only problems that leave the step with nowhere to call - an invalid address, an unknown network, or unresolved RPC config - still fail the run, matching HTTP Request, which softens every response but refuses to soften an unusable URL. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -325,6 +334,7 @@ Read a Solana account and decode it against an Anchor program's IDL. Read-only -
 | `idl` | `string` | Yes |  |  | Anchor IDL. The program's Anchor IDL as JSON (Anchor 0.30 or newer, with per-account discriminators). Paste the published IDL. Used to decode the account's raw data. |
 | `accountType` | `string` | Yes |  |  | Account Type. The name of the account type to decode as, exactly as it appears in the IDL's accounts array. |
 | `failOnError` | `boolean` | No | `true` |  | Fail workflow on error. When off, a failed read passes a soft error to the next node instead of failing the run, so one bad item in a For Each loop does not abort it. This covers the call itself and the ABI, function and arguments you send. Only problems that leave the step with nowhere to call - an invalid address, an unknown network, or unresolved RPC config - still fail the run, matching HTTP Request, which softens every response but refuses to soften an unusable URL. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -355,6 +365,7 @@ Query historical Solana program events for backfill/reconciliation, paging backw
 | `beforeSignature` | `string` | No |  |  | Before Signature. Start scanning just older than this signature. Pass a previous call's nextBeforeSignature here to continue a backfill. Defaults to the newest signature. |
 | `untilSignature` | `string` | No |  |  | Until Signature. Stop scanning just before this signature - it is not itself included in the results. Leave empty to stop only at the Signature Lookback cap. |
 | `failOnError` | `boolean` | No | `true` |  | Fail workflow on error. When off, a failed read passes a soft error to the next node instead of failing the run, so one bad item in a For Each loop does not abort it. This covers the call itself and the ABI, function and arguments you send. Only problems that leave the step with nowhere to call - an invalid address, an unknown network, or unresolved RPC config - still fail the run, matching HTTP Request, which softens every response but refuses to soften an unusable URL. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -392,6 +403,7 @@ Read data from a smart contract (view/pure functions)
 | `simulateAt` | `string` | No | `latest` | `latest`, `next-block`, `time` | Simulate at. Latest block checks the call against the latest block. Next block checks it as if the next block had already arrived. At a time checks it as if a block at the time you give had arrived, for example to ask whether a call will work once a cooldown ends. Next block and At a time need an RPC that can simulate a future block. |
 | `simulateTimestampOffsetSec` | `number` | No |  | min 1, max 60 | Next block timestamp offset (seconds). Block time in seconds, from 1 to 60. Leave empty to use this network's block time. The next block is assumed one block time after the latest one. On Ethereum, Ethereum Sepolia and Ethereum Hoodi it is the earliest 12-second slot the transaction can still land in, and this value only matters above 12. A value above the real block time makes the check pass early. Shown when the simulation runs at the next block and `sendMode` is not `bundle` and `sendMode` is not `bundle-and-public`. |
 | `simulateTime` | `string` | No |  |  | Time. Unix seconds, such as 1796126400, or a date with a time zone, such as 2026-12-01T12:00:00Z. Can be a template. The check runs on the latest state with this time as the block time, and the first block number that cannot be earlier. Transactions sent before then are not seen. A time in the past checks the next block. Shown when `simulateAt` is `time`. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -415,6 +427,7 @@ Fetch full transaction details by hash, including sender, recipient, value, and 
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `transactionHash` | `string` | Yes |  |  | Transaction Hash. |
 | `failOnError` | `boolean` | No | `true` |  | Fail workflow on error. When off, a failed read passes a soft error to the next node instead of failing the run, so one bad item in a For Each loop does not abort it. This covers the call itself and the ABI, function and arguments you send. Only problems that leave the step with nowhere to call - an invalid address, an unknown network, or unresolved RPC config - still fail the run, matching HTTP Request, which softens every response but refuses to soften an unusable URL. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -449,6 +462,7 @@ Get the transaction count (nonce) of any address, with both the mined and pendin
 | `address` | `string` | Yes |  |  | Address. |
 | `blockTag` | `string` | No | `latest` | `latest`, `pending` | Block Tag. Which count the nonce output reports. Both counts are always returned as latestNonce and pendingNonce. |
 | `failOnError` | `boolean` | No | `true` |  | Fail workflow on error. When off, a failed read passes a soft error to the next node instead of failing the run, so one bad item in a For Each loop does not abort it. This covers the call itself and the ABI, function and arguments you send. Only problems that leave the step with nowhere to call - an invalid address, an unknown network, or unresolved RPC config - still fail the run, matching HTTP Request, which softens every response but refuses to soften an unusable URL. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -477,6 +491,7 @@ Decode raw transaction calldata into human-readable function calls with paramete
 | `contractAddress` | `string` | No |  |  | Contract Address. |
 | `network` | `string` | No |  | a chain id | Network. |
 | `abi` | `string` | No |  |  | ABI Override. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -542,6 +557,7 @@ Query historical smart contract events across a block range with automatic batch
 | `fromBlock` | `string` | No |  |  | From Block. Explicit start block. If set, Block Lookback is ignored. |
 | `toBlock` | `string` | No |  |  | To Block. End block for the query. Defaults to the latest block if left empty. |
 | `failOnError` | `boolean` | No | `true` |  | Fail workflow on error. When off, a failed read passes a soft error to the next node instead of failing the run, so one bad item in a For Each loop does not abort it. This covers the call itself and the ABI, function and arguments you send. Only problems that leave the step with nowhere to call - an invalid address, an unknown network, or unresolved RPC config - still fail the run, matching HTTP Request, which softens every response but refuses to soften an unusable URL. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -573,6 +589,7 @@ Query historical transactions to a contract filtered by function calls and optio
 | `fromBlock` | `string` | No |  |  | From Block. Explicit start block. If set, Block Lookback is ignored. |
 | `toBlock` | `string` | No |  |  | To Block. End block for the query. Defaults to the latest block if left empty. |
 | `failOnError` | `boolean` | No | `true` |  | Fail workflow on error. When off, a failed read passes a soft error to the next node instead of failing the run, so one bad item in a For Each loop does not abort it. This covers the call itself and the ABI, function and arguments you send. Only problems that leave the step with nowhere to call - an invalid address, an unknown network, or unresolved RPC config - still fail the run, matching HTTP Request, which softens every response but refuses to soften an unusable URL. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -610,6 +627,7 @@ Call one contract function with many argument sets, or on a list of contracts, i
 | `functionArgs` | `string` | No |  |  | Function Arguments. These arguments go to every contract in the list. Fill in each one; only a string may be left blank. Shown when `inputMode` is not `mixed` and `callsFrom` is `address-list`. |
 | `calls` | `string` | Yes, when shown |  |  | Calls. Add contract calls to batch. Each call has its own network, contract address, ABI, function, and arguments. Shown when `inputMode` is `mixed`. |
 | `batchSize` | `number` | No | `100` | min 1, max 500 | Batch Size. Maximum calls per Multicall3 request. Lower values reduce RPC payload size. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 | `failOnError` | `boolean` | No | `true` |  | Fail workflow on error. When off, a failed read passes a soft error to the next node instead of failing the run: a failed batch, a problem with the ABI, function or arguments, a bad Argument Sets entry, an empty list (\[\]) or one over the size limits. Only problems that leave the step with nowhere to call still fail the run: a missing or unknown network, unresolved RPC config, a missing or invalid Contract Address, or a Contract Addresses that is blank, not a list or has a bad entry. In Different contracts/functions mode, so does a call that is not an object or has no valid network or address. |
 
 ### Outputs
@@ -641,6 +659,7 @@ Send multiple write calls as a single on-chain transaction via Multicall3. Each 
 | `maxFeeGwei` | `string` | No |  |  | Max Fee (gwei). Highest total fee per gas you will pay, in gwei (base fee plus tip). Higher fees are lowered to this cap. If it is below the next block's base fee, the step fails without sending, since the transaction could not be included. Leave empty for no cap. Sponsored sends cannot carry a custom fee, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it. A value saved while locked is not used, and the form warns about it. |
 | `simulateAt` | `string` | No | `latest` | `latest`, `next-block` | Simulate at. Next block checks the call as if the next block had already arrived, so a call that unlocks in the next block is treated as unlocked one block sooner. Needs an RPC that can simulate a future block. On a write, gas sponsorship is off, so the paying wallet needs native gas. See the docs before using it on a write. Shown when `sendMode` is not `bundle` and `sendMode` is not `bundle-and-public`. |
 | `simulateTimestampOffsetSec` | `number` | No |  | min 1, max 60 | Next block timestamp offset (seconds). Block time in seconds, from 1 to 60. Leave empty to use this network's block time. The next block is assumed one block time after the latest one. On Ethereum, Ethereum Sepolia and Ethereum Hoodi it is the earliest 12-second slot the transaction can still land in, and this value only matters above 12. A value above the real block time makes the check pass early. Shown when the simulation runs at the next block and `sendMode` is not `bundle` and `sendMode` is not `bundle-and-public`. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -680,6 +699,7 @@ Approve a spender contract to spend ERC20 tokens on behalf of your wallet (requi
 | `amount` | `string` | Yes |  |  | Amount. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -718,6 +738,7 @@ Check the current ERC20 token spending allowance granted by an owner to a spende
 | `ownerAddress` | `string` | Yes |  |  | Owner Address. |
 | `spenderAddress` | `string` | Yes |  |  | Spender Address. |
 | `failOnError` | `boolean` | No | `true` |  | Fail workflow on error. When off, a failed read passes a soft error to the next node instead of failing the run, so one bad item in a For Each loop does not abort it. This covers the call itself and the ABI, function and arguments you send. Only problems that leave the step with nowhere to call - an invalid address, an unknown network, or unresolved RPC config - still fail the run, matching HTTP Request, which softens every response but refuses to soften an unusable URL. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -742,6 +763,7 @@ Match supplied token and spender pairs against Revoke.cash's public known approv
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `approvalPairs` | `string` | Yes |  |  | Token and Spender Pairs. JSON array with 1 to 100 tokenAddress and spenderAddress pairs. Template references may be used inside the JSON string. Token addresses keep results tied to the approval being checked; exploit matching uses spender address plus the selected chain. |
 | `failOnError` | `boolean` | No | `true` |  | Fail workflow on error. When off, a failed read passes a soft error to the next node instead of failing the run, so one bad item in a For Each loop does not abort it. This covers the call itself and the ABI, function and arguments you send. Only problems that leave the step with nowhere to call - an invalid address, an unknown network, or unresolved RPC config - still fail the run, matching HTTP Request, which softens every response but refuses to soften an unusable URL. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -786,6 +808,7 @@ Write data to a smart contract (state-changing functions)
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
 | `simulateAt` | `string` | No | `latest` | `latest`, `next-block` | Simulate at. Next block checks the call as if the next block had already arrived, so a call that unlocks in the next block is treated as unlocked one block sooner. Needs an RPC that can simulate a future block. On a write, gas sponsorship is off, so the paying wallet needs native gas. See the docs before using it on a write. Shown when `sendMode` is not `bundle` and `sendMode` is not `bundle-and-public`. |
 | `simulateTimestampOffsetSec` | `number` | No |  | min 1, max 60 | Next block timestamp offset (seconds). Block time in seconds, from 1 to 60. Leave empty to use this network's block time. The next block is assumed one block time after the latest one. On Ethereum, Ethereum Sepolia and Ethereum Hoodi it is the earliest 12-second slot the transaction can still land in, and this value only matters above 12. A value above the real block time makes the check pass early. Shown when the simulation runs at the next block and `sendMode` is not `bundle` and `sendMode` is not `bundle-and-public`. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 

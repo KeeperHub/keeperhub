@@ -53,6 +53,7 @@ Get the current reserves for an Aerodrome pool by token pair
 | `tokenB` | `address` | Yes |  |  | Token B Address (address). |
 | `stable` | `bool` | Yes |  |  | Stable Pool (true/false) (bool). |
 | `factory` | `address` | No | `0x420DD381b31aEf6683db6B902084cB0FFECe40Da` |  | Pool Factory Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -79,6 +80,7 @@ Resolve the pool address for a token pair and pool type (stable/volatile)
 | `tokenB` | `address` | Yes |  |  | Token B Address (address). |
 | `stable` | `bool` | Yes |  |  | Stable Pool (true/false) (bool). |
 | `factory` | `address` | No | `0x420DD381b31aEf6683db6B902084cB0FFECe40Da` |  | Pool Factory Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -108,6 +110,7 @@ Swap an exact amount of input tokens for as many output tokens as possible via A
 | `deadline` | `uint256` | Yes |  |  | Deadline (unix timestamp) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -143,6 +146,7 @@ Add liquidity to an Aerodrome pool and receive LP tokens
 | `deadline` | `uint256` | Yes |  |  | Deadline (unix timestamp) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -177,6 +181,7 @@ Remove liquidity from an Aerodrome pool by burning LP tokens
 | `deadline` | `uint256` | Yes |  |  | Deadline (unix timestamp) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -200,6 +205,7 @@ Get the total voting weight across all gauges
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -221,6 +227,7 @@ Check whether a gauge is active and receiving emissions
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `_gauge` | `address` | Yes |  |  | Gauge Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -242,6 +249,7 @@ Look up the gauge address for a pool to check its status
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `_pool` | `address` | Yes |  |  | Pool Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -266,6 +274,7 @@ Reset all gauge votes for a veNFT, required before a voted veNFT can be withdraw
 | `_tokenId` | `uint256` | Yes |  |  | veNFT Token ID (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -293,6 +302,7 @@ Claim accumulated AERO rewards from gauges
 | `_gauges` | `address[]` | Yes |  |  | Gauge Addresses (address\[\]). Add one gauge address per array item. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -316,6 +326,7 @@ Get the total number of pools created by the Aerodrome factory
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -337,6 +348,7 @@ Get the current voting power of a veAERO NFT position
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `_tokenId` | `uint256` | Yes |  |  | veNFT Token ID (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -358,6 +370,7 @@ Get the locked AERO amount and unlock timestamp for a veNFT position
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `_tokenId` | `uint256` | Yes |  |  | veNFT Token ID (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -385,6 +398,7 @@ Lock AERO tokens to create a veAERO NFT position with voting power
 | `_lockDuration` | `uint256` | Yes |  |  | Lock Duration (seconds) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -413,6 +427,7 @@ Add more AERO tokens to an existing veNFT lock position
 | `_value` | `uint256` | Yes |  |  | Additional AERO Amount (wei) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -441,6 +456,7 @@ Extend the lock duration of an existing veNFT position
 | `_lockDuration` | `uint256` | Yes |  |  | New Lock Duration (seconds) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -468,6 +484,7 @@ Withdraw AERO tokens from an expired veNFT lock position
 | `_tokenId` | `uint256` | Yes |  |  | veNFT Token ID (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -494,6 +511,7 @@ Get the expected output amount for a swap from a specific Aerodrome pool
 | `contractAddress` | `string` | Yes |  |  | Aerodrome Pool Address. |
 | `amountIn` | `uint256` | Yes |  |  | Input Amount (wei) (uint256). |
 | `tokenIn` | `address` | Yes |  |  | Input Token Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -515,6 +533,7 @@ Check AERO token balance of an address
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `account` | `address` | Yes |  |  | Wallet Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -540,6 +559,7 @@ Approve an address to spend AERO tokens
 | `amount` | `uint256` | Yes |  |  | Amount (wei) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 

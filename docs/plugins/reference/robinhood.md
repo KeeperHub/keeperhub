@@ -34,6 +34,7 @@ Quote a stock token by ticker, resolved through the issuer's asset registry rath
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `4663` | Network. |
 | `symbol` | `string` | Yes |  |  | Ticker. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -72,6 +73,7 @@ Read a holder's position in share terms and in raw on-chain units side by side. 
 | `network` | `string` | Yes |  | chain ids `4663` | Network. |
 | `symbol` | `string` | Yes |  |  | Ticker. |
 | `address` | `string` | Yes |  |  | Holder Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -108,6 +110,7 @@ Swap USDG into a tokenised equity or back out, through Uniswap v4. Takes an expl
 | `poolTickSpacing` | `string` | Yes |  |  | Pool Tick Spacing. |
 | `poolHooks` | `string` | No |  |  | Pool Hooks. |
 | `deadlineSeconds` | `string` | No |  |  | Deadline (seconds). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -136,6 +139,7 @@ Guard for price-reactive workflows. Reports whether acting on this token's price
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `4663` | Network. |
 | `symbol` | `string` | Yes |  |  | Ticker. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
