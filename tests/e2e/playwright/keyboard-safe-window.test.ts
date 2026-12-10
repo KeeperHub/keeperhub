@@ -220,6 +220,13 @@ async function checkSettingsCodeEntry(
   const context = await newScreenContext(browser, storageState, PHONE);
   const page = await context.newPage();
   await dismissPhoneOverlays(page);
+  // Continue waits for the emailed code; this checks placement, not delivery.
+  await page.route("**/api/user/delete", async (route) => {
+    await route.fulfill({
+      status: 401,
+      json: { code: "factors_required", error: "Codes required" },
+    });
+  });
   await page.goto("/settings/account", { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Deactivate Account" }).tap();
   const dialog = page.getByRole("alertdialog", {
