@@ -1,3 +1,4 @@
+import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
 import { relayUseOf } from "@/lib/web3/send-mode";
 import { WorkflowTriggerEnum } from "@/lib/workflow/store";
 import { resolveRoute } from "../resolve-route";
@@ -72,12 +73,20 @@ type NodeShape = {
   };
 };
 
+/**
+ * The chain a stored network names, read as the run reads it: a chain id or
+ * a legacy name such as "base". A template or unknown name is checked at run
+ * time only.
+ */
 function literalChainId(value: unknown): number | null {
   if (typeof value !== "string" && typeof value !== "number") {
     return null;
   }
-  const chainId = Number(value);
-  return Number.isInteger(chainId) ? chainId : null;
+  try {
+    return getChainIdFromNetwork(value);
+  } catch {
+    return null;
+  }
 }
 
 type NodeRpcUse = { purpose: RpcPurpose; networkKey: string };

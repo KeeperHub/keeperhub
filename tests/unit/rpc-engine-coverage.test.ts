@@ -106,6 +106,15 @@ describe("chainUsagesOf", () => {
     expect(usages).toEqual([]);
   });
 
+  it("reads a legacy network name the way the run does", () => {
+    const usages = chainUsagesOf({
+      id: "wf_1",
+      name: "Flow",
+      nodes: [action("a1", { network: "base" })],
+    });
+    expect(usages.map((usage) => usage.chainId)).toEqual([BASE]);
+  });
+
   it("marks private relay writes and reads the node selection", () => {
     const [usage] = chainUsagesOf({
       id: "wf_1",
