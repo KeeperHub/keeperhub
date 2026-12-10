@@ -164,10 +164,15 @@ export async function POST(request: Request) {
       }
     );
 
+    // Through the manager, so a failing fee read fails over and its error
+    // carries no endpoint URL.
     const gasConfig = await getGasStrategy().getGasConfig(
       rpcManager.getProvider(),
       estimatedGas,
-      chainId
+      chainId,
+      undefined,
+      undefined,
+      rpcManager
     );
 
     // Match what the withdraw route will actually prepay on-chain. EIP-1559

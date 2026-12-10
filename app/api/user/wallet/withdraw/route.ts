@@ -411,7 +411,10 @@ export async function POST(request: Request) {
         const baseGasConfig = await gasStrategy.getGasConfig(
           provider,
           estimatedGas,
-          chainId
+          chainId,
+          undefined,
+          undefined,
+          rpcManager
         );
 
         // For native fromMax, resolve the actual value now that gasConfig is
