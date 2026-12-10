@@ -2317,6 +2317,20 @@ describe("bundle step vs the run's time limit", () => {
     expect(h.send.mock.calls[1][0].verdictRpc).toBeUndefined();
   });
 
+  it("under own RPC only, reads the verdicts on the organization's endpoints, never KeeperHub's", async () => {
+    h.send.mockResolvedValue(landed("0xab"));
+    const ownOnly = {
+      executeWithFailover: async (
+        operation: (provider: unknown) => Promise<unknown>
+      ) => await operation({ getBlockNumber: async () => 10 }),
+      usesUserRpc: () => true,
+      ownRpcOnly: () => true,
+    } as never;
+    await write({ rpcManager: ownOnly });
+    expect(h.platformAsks).toEqual([]);
+    expect(h.send.mock.calls[0][0].verdictRpc).toBeUndefined();
+  });
+
   it("a wallet with its queue full refuses at once with the wallet-busy text, nothing sent", async () => {
     h.sessionError = new WalletBusyError("0xabc", 1, 3);
     const result = await write();

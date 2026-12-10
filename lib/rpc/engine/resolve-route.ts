@@ -350,12 +350,14 @@ function broadcastFor(
 function routeKey(
   chainId: number,
   organizationId: string | null,
+  ownRpcOnly: boolean,
   parts: RouteParts,
   broadcast: readonly SecretUrl[]
 ): string {
   const identity = JSON.stringify([
     chainId,
     organizationId,
+    ownRpcOnly,
     endpointIdentity(parts.primary),
     endpointIdentity(parts.fallback),
     broadcast.map((url) => url.reveal()),
@@ -415,7 +417,7 @@ export function resolveRoute(input: ResolveRouteInput): ResolveRouteResult {
   return {
     ok: true,
     route: {
-      key: routeKey(chainId, organizationId, parts, broadcast),
+      key: routeKey(chainId, organizationId, ownRpcOnly, parts, broadcast),
       chain,
       transport: parts.primary.transport,
       primary: parts.primary,

@@ -61,6 +61,9 @@ By default, KeeperHub's endpoints are the backup: a config without a fallback of
 - **KeeperHub endpoints** is not available on steps for that network
 - the private mempool option is available only where your config has a private transaction URL
 - a write with **Next block** set is not also sent to the block builder endpoints KeeperHub configures for the network
+- the checks a step runs on its own transactions, such as which nonce to use and whether a bundle landed, read your endpoints
+
+Two checks that KeeperHub runs for itself still read KeeperHub's providers, using only the transaction hash: the receipt of a sponsored transaction, to bill the gas KeeperHub paid, and a background check, for up to a day after a run ends, of whether a bundle it gave up on was mined later.
 
 You can turn it on for a chain once every workflow step and trigger on that chain has a config that can serve it. Event and block triggers also need a WSS endpoint. If something is missing, the settings page lists the workflows and steps that need a config first. While it is on, saving a workflow step on that chain without a config, or removing a config that a workflow depends on, is refused with the affected steps listed.
 

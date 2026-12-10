@@ -1503,7 +1503,7 @@ async function sendInSession(
   );
 }
 
-/** KeeperHub's endpoints when the step reads through the organization's own, else none (its own are KeeperHub's). */
+/** KeeperHub's endpoints when the step reads through the organization's own, else none (its own are KeeperHub's, or it keeps to its own). */
 async function platformVerdictRpc(
   write: BundleWrite
 ): Promise<RpcProviderManager | undefined> {
@@ -1511,6 +1511,9 @@ async function platformVerdictRpc(
   if (
     !(typeof rpcManager.usesUserRpc === "function" && rpcManager.usesUserRpc())
   ) {
+    return;
+  }
+  if (typeof rpcManager.ownRpcOnly === "function" && rpcManager.ownRpcOnly()) {
     return;
   }
   const client = await rpc.evm(

@@ -225,6 +225,8 @@ export type RpcProviderConfig = {
    * organization endpoint raises OrgRpcError, which platform logging drops.
    */
   failureOwner?: RpcOrigin;
+  // The organization keeps this chain on its own endpoints: no read goes to KeeperHub's.
+  ownRpcOnly?: boolean;
   // Extra public RPCs a signed write is also sent to (chains.broadcast_rpc_urls).
   broadcastRpcUrls?: readonly string[];
 };
@@ -343,6 +345,7 @@ export class RpcProviderManager {
       chainId: config.chainId ?? 1,
       primaryIsPrivateRelay: config.primaryIsPrivateRelay ?? false,
       failureOwner: config.failureOwner ?? RpcOrigin.PLATFORM,
+      ownRpcOnly: config.ownRpcOnly ?? false,
       broadcastRpcUrls: config.broadcastRpcUrls ?? [],
     };
 
@@ -427,6 +430,11 @@ export class RpcProviderManager {
   /** True when the route reaches the organization's own endpoints, not only KeeperHub's. */
   usesUserRpc(): boolean {
     return this.config.failureOwner === RpcOrigin.ORG;
+  }
+
+  /** True when the organization keeps the chain on its own endpoints, so no check may read KeeperHub's. */
+  ownRpcOnly(): boolean {
+    return this.config.ownRpcOnly;
   }
 
   // Relay URL and chain pairs seen to match, and mismatches already alerted on.
@@ -996,6 +1004,7 @@ export type CreateRpcProviderManagerOptions = {
   chainId?: number;
   primaryIsPrivateRelay?: boolean;
   failureOwner?: RpcOrigin;
+  ownRpcOnly?: boolean;
   broadcastRpcUrls?: readonly string[];
   metricsCollector?: RpcMetricsCollector;
   telemetry?: RpcTelemetrySink;
@@ -1027,6 +1036,7 @@ export function createRpcProviderManager(
         chainId: options.chainId,
         primaryIsPrivateRelay: options.primaryIsPrivateRelay,
         failureOwner: options.failureOwner,
+        ownRpcOnly: options.ownRpcOnly,
         broadcastRpcUrls: options.broadcastRpcUrls,
       },
       metricsCollector: options.metricsCollector,

@@ -364,6 +364,15 @@ function readsUserRpc(rpc: RpcProviderManager | ethers.Provider): boolean {
   );
 }
 
+/** Whether the organization keeps the chain on its own endpoints, so verdicts must not read KeeperHub's. */
+function keepsOwnRpcOnly(rpc: RpcProviderManager | ethers.Provider): boolean {
+  return (
+    "ownRpcOnly" in rpc &&
+    typeof rpc.ownRpcOnly === "function" &&
+    rpc.ownRpcOnly()
+  );
+}
+
 /** KeeperHub's endpoints for a chain (never the organization's own); loaded on use, as it pulls in the RPC engine. */
 async function platformRpc(chainId: number): Promise<RpcProviderManager> {
   const { PlatformRpcPurpose, platformScope, rpc } = await import(
@@ -512,12 +521,13 @@ export class NonceManager {
         nonceEndpoint,
         {
           userRpc,
-          ...(userRpc && {
-            verdictReader: lazyChainReader(
-              () => platformRpc(chainId),
-              readDeadline
-            ),
-          }),
+          ...(userRpc &&
+            !keepsOwnRpcOnly(rpc) && {
+              verdictReader: lazyChainReader(
+                () => platformRpc(chainId),
+                readDeadline
+              ),
+            }),
         }
       );
 
