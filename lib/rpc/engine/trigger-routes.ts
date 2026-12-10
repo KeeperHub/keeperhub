@@ -3,7 +3,7 @@ import "server-only";
 import { logWarn } from "@/lib/logging";
 import { resolveEndpointAddresses } from "./public-endpoint";
 import { ORG_SETTING_ROUTE_ERRORS, RpcRouteError } from "./route-error";
-import { getRpcEngine } from "./runtime";
+import { getRpcEngine, orgRpcSource } from "./runtime";
 import {
   parseRpcSelection,
   RPC_SELECTION_CONFIG_KEY,
@@ -80,7 +80,9 @@ async function toEndpoint(
     return sent;
   }
   try {
-    return { ...sent, addresses: await resolveEndpointAddresses(url) };
+    // Sorted: DNS answers in any order, and services compare the list.
+    const addresses = await resolveEndpointAddresses(url);
+    return { ...sent, addresses: [...addresses].sort() };
   } catch {
     return null;
   }
@@ -129,6 +131,15 @@ async function toTriggerRoute(
 
 type RoutedWorkflow<T> = T & { rpcRoute?: TriggerRpcRoute };
 
+/** A chain the organization serves only with its own endpoints never falls back to KeeperHub's sockets. */
+async function ownRpcOnlyOn(
+  organizationId: string,
+  chainId: number
+): Promise<boolean> {
+  const state = await orgRpcSource.load(organizationId, chainId);
+  return state.policy.ownRpcOnly;
+}
+
 async function routeOne<T extends TriggerWorkflow>(
   workflow: T
 ): Promise<RoutedWorkflow<T> | null> {
@@ -150,7 +161,12 @@ async function routeOne<T extends TriggerWorkflow>(
     if (!(error instanceof RpcRouteError)) {
       throw error;
     }
-    if (!ORG_SETTING_ROUTE_ERRORS.has(error.code)) {
+    if (
+      !(
+        ORG_SETTING_ROUTE_ERRORS.has(error.code) ||
+        (await ownRpcOnlyOn(workflow.organizationId, chainId))
+      )
+    ) {
       return workflow;
     }
     logWarn("[Trigger Routes] Trigger has no RPC route; not listening", {

@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 const engine = vi.hoisted(() => ({ route: vi.fn() }));
+const orgSource = vi.hoisted(() => ({ load: vi.fn() }));
 vi.mock("@/lib/rpc/engine/runtime", () => ({
   getRpcEngine: () => engine,
+  orgRpcSource: orgSource,
 }));
 const resolver = vi.hoisted(() => ({ resolve: vi.fn() }));
 vi.mock("@/lib/rpc/engine/public-endpoint", () => ({
@@ -94,6 +96,11 @@ describe("attachTriggerRoutes", () => {
     engine.route.mockReset();
     resolver.resolve.mockReset();
     resolver.resolve.mockResolvedValue([PUBLIC_ADDRESS]);
+    orgSource.load.mockReset();
+    orgSource.load.mockResolvedValue({
+      policy: { ownRpcOnly: false },
+      configs: [],
+    });
   });
 
   it("leaves KeeperHub routes alone so the shared per-chain socket serves them", async () => {
@@ -198,6 +205,32 @@ describe("attachTriggerRoutes", () => {
       workflow("wf_1", { network: String(CHAIN_ID) }),
     ]);
     expect(result.map((entry) => entry.rpcRoute)).toEqual([undefined]);
+  });
+
+  it("drops a trigger on a chain the organization serves only itself, whatever stopped the route", async () => {
+    engine.route.mockRejectedValue(
+      new RpcRouteError(RpcRouteErrorCode.CHAIN_UNAVAILABLE, CHAIN_ID)
+    );
+    orgSource.load.mockResolvedValue({
+      policy: { ownRpcOnly: true },
+      configs: [],
+    });
+    const result = await attachTriggerRoutes([
+      workflow("wf_1", { network: String(CHAIN_ID) }),
+    ]);
+    expect(result).toEqual([]);
+  });
+
+  it("sends an endpoint's addresses in a stable order", async () => {
+    engine.route.mockResolvedValue(route(endpoint(RpcOrigin.ORG, ORG_WSS)));
+    resolver.resolve.mockResolvedValue(["203.0.113.9", "198.51.100.4"]);
+    const [result] = await attachTriggerRoutes([
+      workflow("wf_1", { network: String(CHAIN_ID) }),
+    ]);
+    expect(result.rpcRoute?.primary.addresses).toEqual([
+      "198.51.100.4",
+      "203.0.113.9",
+    ]);
   });
 
   it("rethrows anything that is not a route refusal", async () => {
