@@ -3,11 +3,12 @@
   "name": "keeperhub-scheduler",
   "version": "1.0.0",
   "private": true,
-  "description": "KeeperHub scheduler components - schedule dispatcher and block dispatcher",
+  "description": "KeeperHub scheduler components - schedule, block and transaction dispatchers",
   "type": "module",
   "scripts": {
     "dispatcher": "tsx schedule-dispatcher/index.ts",
     "block-dispatcher": "tsx block-dispatcher/index.ts",
+    "tx-dispatcher": "tsx tx-dispatcher/index.ts",
     "typecheck": "tsc --noEmit",
     "build": "tsc",
     "lint": "biome check .",

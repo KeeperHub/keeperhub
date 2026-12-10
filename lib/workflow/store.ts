@@ -25,6 +25,7 @@ export enum WorkflowTriggerEnum {
   BLOCK = "Block", // keeperhub custom field //
   TEMPO_PAYMENT = "Transfer", // keeperhub custom field //
   PYTH_PRICE = "Pyth Price",
+  FUNCTION_CALL = "Function Call", // keeperhub custom field //
 }
 
 export type WorkflowTriggerType = `${WorkflowTriggerEnum}`;
@@ -42,7 +43,8 @@ export function shouldShowEnableSwitch(
     triggerType === WorkflowTriggerEnum.SCHEDULE ||
     triggerType === WorkflowTriggerEnum.BLOCK ||
     triggerType === WorkflowTriggerEnum.WEBHOOK ||
-    triggerType === WorkflowTriggerEnum.TEMPO_PAYMENT
+    triggerType === WorkflowTriggerEnum.TEMPO_PAYMENT ||
+    triggerType === WorkflowTriggerEnum.FUNCTION_CALL
   );
 }
 

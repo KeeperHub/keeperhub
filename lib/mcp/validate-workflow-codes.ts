@@ -29,6 +29,10 @@ export const VALIDATION_ERROR_CODES = {
   TRIGGER_ABI_EVENT_MISSING_INPUTS: "trigger-abi-event-missing-inputs",
   TRIGGER_EVENT_NOT_IN_ABI: "trigger-event-not-in-abi",
   TRIGGER_EVENT_NAME_AMBIGUOUS: "trigger-event-name-ambiguous",
+  // Function Call trigger: the function is missing, or a value the
+  // transaction dispatcher could never match on.
+  TRIGGER_MISSING_FUNCTION_NAME: "trigger-missing-function-name",
+  TRIGGER_INVALID_FUNCTION_CALL: "trigger-invalid-function-call",
   // A Send as setting a save would refuse (sendMode, bundle settings).
   INVALID_SEND_MODE: "invalid-send-mode",
   // A copied step whose Safe isn't in the organization's wallets has no sender yet.

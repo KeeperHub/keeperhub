@@ -101,11 +101,12 @@ function buildLargeWorkflowFixture(nodeCount: number): ValidatorWorkflow {
 // ---------------------------------------------------------------------------
 
 describe("TRIGGERS exports", () => {
-  it("has exactly the 7 expected trigger keys", () => {
+  it("has exactly the 8 expected trigger keys", () => {
     const keys = Object.keys(TRIGGERS).sort();
     expect(keys).toEqual([
       "Block",
       "Event",
+      "Function Call",
       "Manual",
       "Pyth Price",
       "Schedule",

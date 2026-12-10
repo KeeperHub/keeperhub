@@ -319,6 +319,7 @@ The dashboard and alert rules for these metrics are defined in `techops-infrastr
 |-------------|-------------|--------|
 | `keeperhub_block_dispatcher_blocks_received_total` | Blocks processed after dedup (height-advance) per chain. `rate()` gives block delivery rate; flatline means subscription silent. | `chain` |
 | `keeperhub_block_dispatcher_blocks_matched_total` | Blocks that matched at least one workflow's `blockInterval`. `workflow_id` intentionally omitted to keep cardinality bounded. | `chain` |
+| `keeperhub_block_dispatcher_blocks_skipped_total` | Blocks never processed: a gap over the backfill bound, or a block that could not be fetched within its hold attempts. Any increase means runs may be missing. | `chain`, `reason` (`gap_too_large`, `fetch_failed`) |
 | `keeperhub_block_dispatcher_ws_closes_total` | WebSocket closures per chain by trigger reason. | `chain`, `reason` (`upstream_close`, `pong_timeout`, `block_advance_timeout`, `socket_age_recycle`, `silent_failover`, `ping_send_failure`, `primary_probe_recovered`) |
 | `keeperhub_block_dispatcher_reconnects_total` | Reconnect-with-backoff completions. | `chain`, `outcome` (`success`, `exhausted`) |
 | `keeperhub_block_dispatcher_url_flips_total` | Auto-failover URL flips (KEEP-557). | `chain`, `direction` (`to_fallback`, `to_primary`) |
@@ -332,6 +333,17 @@ The dashboard and alert rules for these metrics are defined in `techops-infrastr
 |-------------|-------------|--------|--------------|
 | `keeperhub_block_dispatcher_reconnect_duration_ms` | Time from `handleDisconnect()` to next `Block subscription active`. | `chain` | 100, 500, 1000, 2000, 5000, 10000, 30000, 60000, 120000 |
 | `keeperhub_block_dispatcher_block_lag_seconds` | `wall_clock - block.timestamp` when the block was received. p95 > 30s on a fast chain indicates upstream lag. | `chain` | 1, 2, 5, 10, 30, 60, 120, 300 |
+
+### Tx dispatcher (Function Call triggers)
+
+The tx-dispatcher pod (`keeperhub-scheduler/tx-dispatcher`) runs the same chain loop (`keeperhub-scheduler/lib/chain-loop.ts`) and exports every metric above under the `keeperhub_tx_dispatcher_` prefix, from its own registry at `:3000/metrics` (`tx.serviceMonitors` in `deploy/keeperhub-stack/<env>/values.yaml`). It reads every block of a watched chain, so `blocks_received_total` is the per-chain block rate and `blocks_matched_total` counts blocks with at least one matching call. Two counters are its own:
+
+| Metric Name | Description | Labels |
+|-------------|-------------|--------|
+| `keeperhub_tx_dispatcher_calls_matched_total` | Transactions that matched a Function Call workflow (contract, function and argument filters), once per workflow and transaction. | `chain` |
+| `keeperhub_tx_dispatcher_fetch_errors_total` | Node requests that failed after their retry. The block is held and retried; sustained growth ends in `blocks_skipped_total`. | `chain`, `method` (`eth_getBlockByHash`, `eth_getTransactionReceipt`) |
+
+Alerts to define with the dashboards: `keeperhub_tx_dispatcher_seconds_since_last_block > 120` (lag, page), `increase(keeperhub_tx_dispatcher_blocks_skipped_total[10m]) > 0` (skipped blocks, page), and p95 of `keeperhub_tx_dispatcher_block_lag_seconds` above 60s for 10 minutes (head lag, warn).
 
 ---
 

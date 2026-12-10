@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   parseBlockProgress,
   serializeBlockProgress,
-} from "../../block-dispatcher/block-progress.js";
+} from "../../lib/block-progress.js";
 
 describe("block progress annotation", () => {
   it("round-trips progress per chain", () => {
