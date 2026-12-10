@@ -30,6 +30,7 @@
  * URL can carry the signed bytes of a refused send.
  */
 
+import { redactOrganizationEndpoints } from "./engine/organization-hosts";
 import { scrubSignedTransactions } from "./scrub-signed-transactions";
 
 const URL_RE = /\bhttps?:\/\/[^\s)'"<>]+|wss?:\/\/[^\s)'"<>]+/gi;
@@ -302,7 +303,9 @@ export function scrubRpcUrls(text: string): string {
   if (!text) {
     return text;
   }
-  return scrubSignedTransactions(maskRpcUrls(text));
+  return scrubSignedTransactions(
+    maskRpcUrls(redactOrganizationEndpoints(text))
+  );
 }
 
 /**
@@ -320,7 +323,9 @@ export function redactAllUrls(text: string): string {
   if (!text) {
     return text;
   }
-  return scrubSignedTransactions(replaceAllUrls(text));
+  return scrubSignedTransactions(
+    replaceAllUrls(redactOrganizationEndpoints(text))
+  );
 }
 
 /** `replaceSecretUrls` (secret-looking URLs only), and signed raw txs removed. */
@@ -328,5 +333,7 @@ export function redactSecretUrls(text: string): string {
   if (!text) {
     return text;
   }
-  return scrubSignedTransactions(replaceSecretUrls(text));
+  return scrubSignedTransactions(
+    replaceSecretUrls(redactOrganizationEndpoints(text))
+  );
 }

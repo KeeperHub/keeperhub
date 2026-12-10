@@ -34,3 +34,32 @@ export function redactOrganizationHosts(text: string): string {
     savedHosts.has(normalized(host)) ? ORGANIZATION_HOST_PLACEHOLDER : host
   );
 }
+
+const URL_RE = /\b(?:https?|wss?):\/\/[^\s"'<>()]+/gi;
+export const ORGANIZATION_URL_PLACEHOLDER = "[organization RPC endpoint]";
+
+function hostOf(url: string): string | null {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Replace every URL on a saved organization host whole, path and query
+ * included, since a provider key can sit anywhere in it, then any host named
+ * on its own.
+ */
+export function redactOrganizationEndpoints(text: string): string {
+  if (savedHosts.size === 0 || !text) {
+    return text;
+  }
+  const withoutUrls = text.replace(URL_RE, (url) => {
+    const host = hostOf(url);
+    return host && savedHosts.has(normalized(host))
+      ? ORGANIZATION_URL_PLACEHOLDER
+      : url;
+  });
+  return redactOrganizationHosts(withoutUrls);
+}
