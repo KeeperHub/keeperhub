@@ -192,7 +192,7 @@ export type WriteContractCoreInput = {
   simulateAt?: SimulateAt;
   // Block time (slot length) in seconds; unset = the chain's measured one.
   simulateTimestampOffsetSec?: string | number;
-  [RPC_SELECTION_CONFIG_KEY]?: string;
+  [RPC_SELECTION_CONFIG_KEY]?: unknown;
   _context?: {
     executionId?: string;
     organizationId?: string;

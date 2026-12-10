@@ -22,6 +22,7 @@ import { checkProtocolOnchainGuards } from "@/lib/protocol-input-guards-onchain"
 import { getProtocol, resolveContractAddress } from "@/lib/protocol-registry";
 import { applyRateLimitHeaders } from "@/lib/rate-limit-headers";
 import { rpcScopeFromStep } from "@/lib/rpc/engine";
+import { RPC_SELECTION_CONFIG_KEY } from "@/lib/rpc/engine/scope";
 import { runWithRpcAttribution } from "@/lib/rpc/engine/step-attribution";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
 import { scrubErrorText } from "@/lib/rpc/scrub-rpc-urls";
@@ -221,6 +222,7 @@ async function executeProtocolAction(
       abi: resolvedAbi,
       abiFunction: meta.functionName,
       functionArgs,
+      [RPC_SELECTION_CONFIG_KEY]: body[RPC_SELECTION_CONFIG_KEY],
       _context: { organizationId },
     };
     const result = await readContractCore(coreInput);
@@ -339,6 +341,7 @@ async function executeProtocolAction(
     functionArgs,
     ethValue,
     payerParam,
+    [RPC_SELECTION_CONFIG_KEY]: body[RPC_SELECTION_CONFIG_KEY],
     _context: { organizationId },
   };
   const result = await withIdempotencyHeartbeat(idem, () =>

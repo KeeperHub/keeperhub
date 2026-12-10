@@ -28,6 +28,7 @@ import { SCOPE_MCP_READ, SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { applyRateLimitHeaders } from "@/lib/rate-limit-headers";
 import { type RpcScope, rpcScopeFromStep } from "@/lib/rpc/engine";
+import { RPC_SELECTION_CONFIG_KEY } from "@/lib/rpc/engine/scope";
 import { runWithRpcAttribution } from "@/lib/rpc/engine/step-attribution";
 import { getErrorMessage } from "@/lib/utils";
 import { normalizeErrorAbiDocuments } from "@/lib/web3/extra-error-abis";
@@ -119,6 +120,7 @@ async function handleReadCall(
     // #2430: decode-only. The read is encoded from `abi` exactly as before;
     // these only join the interface a revert is decoded against.
     errorAbis,
+    [RPC_SELECTION_CONFIG_KEY]: body[RPC_SELECTION_CONFIG_KEY],
     _context: { organizationId },
   });
 
@@ -287,6 +289,7 @@ async function handleWriteCall(
       ethValue: body.value as string | undefined,
       gasLimitMultiplier: readGasLimitMultiplier(body.gasLimitMultiplier),
       priorityFeeGwei: body.priorityFeeGwei as string | undefined,
+      [RPC_SELECTION_CONFIG_KEY]: body[RPC_SELECTION_CONFIG_KEY],
       _context: { organizationId },
     })
   );
