@@ -48,6 +48,7 @@ vi.mock("@/lib/logging", () => ({
     TRANSACTION: "transaction",
     CONFIGURATION: "configuration",
   },
+  logInfo: vi.fn(),
   logUserError: vi.fn(),
   logSystemWarn: vi.fn(),
   logSecurityEvent: vi.fn(),
@@ -1827,6 +1828,63 @@ describe("writeContractCore Sponsor gas toggle", () => {
     expect(mockExecuteSponsoredContractTransaction).not.toHaveBeenCalled();
     expect(mockExecuteContractCall).toHaveBeenCalled();
   });
+
+  it("sponsors a workflow node whose fees the editor locks", async () => {
+    const result = await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      priorityFeeGwei: "3",
+      maxFeeGwei: "50",
+      ignoreLockedFees: true,
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(result.success && result.sponsored).toBe(true);
+    expect(mockMaxFeeBelowBaseFeeError).not.toHaveBeenCalled();
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
+  it("pays at the network default when a locked-fee node falls back", async () => {
+    mockExecuteSponsoredContractTransaction.mockResolvedValue(null);
+
+    await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      priorityFeeGwei: "3",
+      ignoreLockedFees: true,
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(mockExecuteSponsoredContractTransaction).toHaveBeenCalled();
+    const optionsArg = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      gasOverrides: { priorityFeeOverride?: bigint; maxFeeOverride?: bigint };
+    };
+    expect(optionsArg.gasOverrides.priorityFeeOverride).toBeUndefined();
+    expect(optionsArg.gasOverrides.maxFeeOverride).toBeUndefined();
+  });
+
+  it("keeps a workflow node's fee when Sponsor gas is off", async () => {
+    await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      priorityFeeGwei: "3",
+      sponsorGas: false,
+      ignoreLockedFees: true,
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(mockExecuteSponsoredContractTransaction).not.toHaveBeenCalled();
+    const optionsArg = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      gasOverrides: { priorityFeeOverride?: bigint };
+    };
+    expect(optionsArg.gasOverrides.priorityFeeOverride).toBe(BigInt(3e9));
+  });
 });
 
 describe("writeContractCore functionArgs shape (#2359)", () => {
@@ -2084,6 +2142,29 @@ describe("writeContractCore broadcastAttempted evidence", () => {
     expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.broadcastAttempted).toBe(false);
+      expect(result.transactionHash).toBeUndefined();
+    }
+  });
+
+  it("keeps a wallet every endpoint refused for funds a user failure with nothing sent", async () => {
+    mockExecuteContractCall.mockRejectedValueOnce(
+      new PreBroadcastNetworkError(
+        "RPC failed on both endpoints. Primary: insufficient funds for intrinsic transaction cost (code=INSUFFICIENT_FUNDS). Fallback: insufficient funds for intrinsic transaction cost (code=INSUFFICIENT_FUNDS)",
+        new Error("insufficient funds")
+      )
+    );
+
+    const result = await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(result).toMatchObject({ success: false, broadcastAttempted: false });
+    if (!result.success) {
+      expect(result.errorClass).toBeUndefined();
       expect(result.transactionHash).toBeUndefined();
     }
   });

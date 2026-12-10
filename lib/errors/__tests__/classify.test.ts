@@ -7,6 +7,7 @@ import {
 } from "@/lib/errors/classify";
 import { DEFAULT_SYSTEM_ERROR_CODE } from "@/lib/errors/error-codes";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { statusForErrorType } from "@/lib/errors/execution-status";
 import { ErrorCategory } from "@/lib/logging";
 
 describe("isDefaultClassification", () => {
@@ -385,6 +386,23 @@ describe("classifyExecutionError", () => {
         expect(r.errorCategory).toBe(ErrorCategory.TRANSACTION);
         expect(r.errorType).toBe("user");
         expect(r.code).toBeNull();
+      }
+    );
+
+    it.each([
+      'Contract call failed: RPC failed on both endpoints. Primary: insufficient funds for intrinsic transaction cost (transaction="[REDACTED-SIGNED-TX]", info={ "error": { "code": -32000, "message": "insufficient funds for gas * price + value: balance 1000, tx cost 2000, overshot 1000" } }, code=INSUFFICIENT_FUNDS). Fallback: insufficient funds for intrinsic transaction cost (transaction="[REDACTED-SIGNED-TX]", info={ "error": { "code": -32000, "message": "Insufficient funds for gas * price + value: have 1000 want 2000" } }, code=INSUFFICIENT_FUNDS)',
+      'Contract call failed: Transaction send outcome could not be determined (RPC failed on both endpoints. Primary: insufficient funds for intrinsic transaction cost (transaction="[REDACTED-SIGNED-TX]", code=INSUFFICIENT_FUNDS). Fallback: insufficient funds for intrinsic transaction cost (transaction="[REDACTED-SIGNED-TX]", code=INSUFFICIENT_FUNDS))',
+    ])(
+      "settles a write the wallet could not pay for as a plain user error when the step declares no class: %s",
+      (input) => {
+        const r = applyErrorClassHint(classifyExecutionError(input), undefined);
+        expect(r).toEqual({
+          errorCategory: ErrorCategory.TRANSACTION,
+          errorType: ExecutionErrorType.USER,
+          code: null,
+        });
+        expect(isDefaultClassification(r)).toBe(false);
+        expect(statusForErrorType(r.errorType)).toBe("error");
       }
     );
 

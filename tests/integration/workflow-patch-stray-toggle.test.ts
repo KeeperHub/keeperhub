@@ -8,8 +8,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // step-registry, which `import "server-only"`. Stub the guard for vitest.
 vi.mock("server-only", () => ({}));
 // The RPC coverage refusal has its own tests; these cover the other save rules.
-vi.mock("@/lib/rpc/engine/org/http", () => ({
-  workflowCoverageResponse: () => Promise.resolve(null),
+vi.mock("@/lib/rpc/engine/org/service", () => ({
+  workflowCoverageRefusal: () => Promise.resolve(null),
 }));
 
 const {
@@ -70,12 +70,15 @@ vi.mock("@/lib/db", () => {
       })),
       select: vi.fn(() => ({
         from: vi.fn(() => ({
-          innerJoin: vi.fn(() => ({
-            where: vi.fn((...args) => {
-              const p = mockSelectFrom(...args);
-              return Object.assign(p, { limit: mockMemberLimit });
-            }),
-          })),
+          innerJoin: vi.fn(() => {
+            const joined = {
+              where: vi.fn((...args) => {
+                const p = mockSelectFrom(...args);
+                return Object.assign(p, { limit: mockMemberLimit });
+              }),
+            };
+            return { ...joined, innerJoin: vi.fn(() => joined) };
+          }),
           where: vi.fn(() => ({
             limit: mockMemberLimit,
           })),
@@ -86,6 +89,7 @@ vi.mock("@/lib/db", () => {
 });
 
 vi.mock("@/lib/db/schema", () => ({
+  organization: { id: "id", deactivatedAt: "deactivated_at" },
   workflows: { id: "id" },
   workflowPublicTags: {
     workflowId: "workflow_id",

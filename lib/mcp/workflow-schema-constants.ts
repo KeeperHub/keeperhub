@@ -293,17 +293,13 @@ export const TRIGGERS = {
     triggerType: "Webhook",
     label: "Webhook",
     description:
-      "HTTP webhook trigger - workflow executes when webhook URL receives a request",
+      "HTTP webhook trigger - workflow executes when webhook URL receives a request. Each top-level key of the JSON request body is an output of the trigger, referenced as {{@triggerNodeId:Label.<key>}}; there is no body, headers, method or query wrapper.",
     requiredFields: {},
     optionalFields: {
       webhookSchema: "string - JSON schema for expected payload validation",
       webhookMockRequest: "string - Sample JSON payload for testing",
     },
     outputFields: {
-      body: "object - Webhook request body",
-      headers: "object - Webhook request headers",
-      method: "string - HTTP method (GET, POST, etc.)",
-      query: "object - Query parameters",
       triggeredAt:
         "string - ISO timestamp when the webhook was received (available on all trigger types)",
     },

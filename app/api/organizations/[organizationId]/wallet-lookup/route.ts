@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { member, users, walletAddress } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
+import { isCrossOrgTokenCaller } from "@/lib/middleware/org-binding";
 
 type ManagerOk = { ok: true; userId: string };
 type ManagerErr = { ok: false; status: number; error: string };
@@ -24,7 +25,7 @@ async function requireOrgManager(
   if (!userId) {
     return { ok: false, status: 400, error: "Auth context missing user" };
   }
-  if (authMethod === "api-key" && callerOrgId !== organizationId) {
+  if (isCrossOrgTokenCaller(authMethod, callerOrgId, organizationId)) {
     return { ok: false, status: 403, error: "Forbidden" };
   }
   const [membership] = await db

@@ -5,6 +5,7 @@ import {
   type AuthMethod,
   getDualAuthContext,
 } from "@/lib/middleware/auth-helpers";
+import { isCrossOrgTokenCaller } from "@/lib/middleware/org-binding";
 import { type OrgRole, OrgRoles } from "@/lib/organization/role-label";
 
 export type OrgRoleAccess = {
@@ -29,8 +30,6 @@ export const ORG_ANY_MEMBER: ReadonlySet<OrgRole> = new Set(
   Object.values(OrgRoles)
 );
 
-const SESSION_AUTH: AuthMethod = "session";
-
 /**
  * Resolve the caller and require one of `allowedRoles` in the organization
  * named by the route. An API key or OAuth token only reaches the organization
@@ -49,7 +48,7 @@ export async function requireOrgRole(
   if (!userId) {
     return { ok: false, status: 400, error: "Auth context missing user" };
   }
-  if (authMethod !== SESSION_AUTH && callerOrgId !== organizationId) {
+  if (isCrossOrgTokenCaller(authMethod, callerOrgId, organizationId)) {
     return { ok: false, status: 403, error: FORBIDDEN };
   }
 

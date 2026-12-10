@@ -9,6 +9,7 @@ import {
   type DualAuthContext,
   getDualAuthContext,
 } from "@/lib/middleware/auth-helpers";
+import { isCrossOrgTokenCaller } from "@/lib/middleware/org-binding";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
@@ -47,13 +48,8 @@ export async function PATCH(
       );
     }
 
-    // Hard-scope only API-key callers to their own org. Session users may
-    // legitimately PATCH an org other than their currently-active session
-    // org (a user can own multiple orgs without switching first); the
-    // owner-membership query below gates that path on member.role = 'owner'
-    // so cross-org owners are still authorized when authenticating via
-    // session. API keys are by design org-scoped to the key's home org.
-    if (authMethod === "api-key" && callerOrgId !== organizationId) {
+    // API keys and OAuth tokens stay bound to their own org.
+    if (isCrossOrgTokenCaller(authMethod, callerOrgId, organizationId)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

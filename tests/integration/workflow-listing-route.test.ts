@@ -57,15 +57,18 @@ vi.mock("@/lib/db", () => ({
     })),
     select: vi.fn(() => ({
       from: vi.fn(() => ({
-        innerJoin: vi.fn(() => ({
-          // where() must support two call patterns:
-          // - .innerJoin().where() awaited directly (public tag queries)
-          // - .innerJoin().where().limit() (membership check in isUserMemberOfOrganization)
-          where: vi.fn((...args) => {
-            const p = mockSelectFrom(...args);
-            return Object.assign(p, { limit: mockMemberLimit });
-          }),
-        })),
+        innerJoin: vi.fn(() => {
+          const joined = {
+            // where() must support two call patterns:
+            // - .innerJoin().where() awaited directly (public tag queries)
+            // - .innerJoin().where().limit() (membership check in isUserMemberOfOrganization)
+            where: vi.fn((...args) => {
+              const p = mockSelectFrom(...args);
+              return Object.assign(p, { limit: mockMemberLimit });
+            }),
+          };
+          return { ...joined, innerJoin: vi.fn(() => joined) };
+        }),
         where: vi.fn(() => ({
           limit: mockMemberLimit,
         })),
@@ -75,6 +78,7 @@ vi.mock("@/lib/db", () => ({
 }));
 
 vi.mock("@/lib/db/schema", () => ({
+  organization: { id: "id", deactivatedAt: "deactivated_at" },
   workflows: { id: "id" },
   workflowPublicTags: {
     workflowId: "workflow_id",

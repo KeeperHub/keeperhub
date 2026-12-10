@@ -17,6 +17,8 @@ export type Schedule = {
   // Optional so legacy cron-only payloads stay valid.
   intervalSeconds?: number | null;
   anchorAt?: string | null;
+  // No occurrence at or before this instant fires. Optional for older payloads.
+  createdAt?: string | null;
 };
 
 export type ScheduleMessage = {

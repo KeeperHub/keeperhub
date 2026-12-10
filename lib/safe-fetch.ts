@@ -323,12 +323,20 @@ type BlockContext = {
 type SafeFetchStore = {
   plugin?: string;
   initialBlockRecorded?: boolean;
+  caller?: SafeFetchCaller;
 };
+
+/** Ids of the request that triggered an outbound connection, for logs only. */
+export type SafeFetchCaller = Record<string, string>;
 
 const pluginContext = new AsyncLocalStorage<SafeFetchStore>();
 
 function currentPlugin(): string | undefined {
   return pluginContext.getStore()?.plugin;
+}
+
+export function currentSafeFetchCaller(): SafeFetchCaller | undefined {
+  return pluginContext.getStore()?.caller;
 }
 
 function initialBlockAlreadyRecorded(): boolean {
@@ -364,7 +372,8 @@ function recordBlock(ctx: BlockContext, shadow: boolean): void {
   // initial labelset rejects hostname/resolved_ip and turns shadow mode into
   // a synchronous throw.
   logWarn(
-    `[safe-fetch] Blocked outbound request${modeSuffix}: ${target}${resolvedSuffix} (reason=${ctx.reason})${pluginSuffix}`
+    `[safe-fetch] Blocked outbound request${modeSuffix}: ${target}${resolvedSuffix} (reason=${ctx.reason})${pluginSuffix}`,
+    currentSafeFetchCaller()
   );
 
   captureException(new Error(`safe-fetch block: ${ctx.reason}`), {
@@ -522,7 +531,15 @@ export function checkConnectTarget(
  * directly instead of through `safeFetch`.
  */
 export function runWithSafeFetchPlugin<T>(plugin: string, fn: () => T): T {
-  return pluginContext.run({ plugin }, fn);
+  return pluginContext.run({ plugin, caller: currentSafeFetchCaller() }, fn);
+}
+
+/** Run `fn` with `caller` ids attached to every block recorded inside it. */
+export function runWithSafeFetchCaller<T>(
+  caller: SafeFetchCaller,
+  fn: () => T
+): T {
+  return pluginContext.run({ ...pluginContext.getStore(), caller }, fn);
 }
 
 /**
@@ -651,7 +668,7 @@ export async function safeFetch(
   // synchronous checks above have already counted this request.
   try {
     const response = await pluginContext.run(
-      { plugin, initialBlockRecorded },
+      { plugin, initialBlockRecorded, caller: currentSafeFetchCaller() },
       () => undiciFetch(rawUrl, initWithDispatcher)
     );
     return response as unknown as Response;

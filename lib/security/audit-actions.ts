@@ -145,9 +145,37 @@ const ACTION_MAP: Record<string, AuditActionDescription> = {
   },
   "account.reactivated": { phrase: "reactivated the account", kind: "add" },
   "member.invited": { phrase: "invited a member", kind: "add" },
+  "member.invitation_cancelled": {
+    phrase: "cancelled an invitation",
+    kind: "remove",
+  },
   "member.joined": { phrase: "joined the organization", kind: "add" },
+  "member.join_undone": {
+    phrase: "could not join because the owner was deactivated",
+    kind: "remove",
+  },
   "member.left": { phrase: "left the organization", kind: "remove" },
   "member.removed": { phrase: "removed a member", kind: "remove" },
+  "org.ownership_transfer_requested": {
+    phrase: "asked an admin to become the owner",
+    kind: "change",
+  },
+  "org.ownership_transfer_resent": {
+    phrase: "resent an ownership request",
+    kind: "change",
+  },
+  "org.ownership_transfer_cancelled": {
+    phrase: "cancelled an ownership transfer",
+    kind: "change",
+  },
+  "org.ownership_transfer_declined": {
+    phrase: "declined to become the owner",
+    kind: "change",
+  },
+  "org.ownership_transferred": {
+    phrase: "accepted ownership of the organization",
+    kind: "change",
+  },
   "member.role_changed": {
     phrase: "changed a member's role",
     kind: "change",

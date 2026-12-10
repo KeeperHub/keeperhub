@@ -1,6 +1,13 @@
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import {
+  checkNewEmailCode,
+  checkNewEmailSendLimit,
+  consumeNewEmailCode,
+  sendNewEmailCode,
+  validateNewEmail,
+} from "@/lib/auth/email-change";
 import { db } from "@/lib/db";
 import { accounts, users } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
@@ -71,6 +78,7 @@ export async function GET(request: Request): Promise<NextResponse> {
       ...userData,
       providerId: userAccount?.providerId ?? null,
       walletAddress,
+      organizationId: organizationId ?? null,
     });
   } catch (error) {
     logSystemError(ErrorCategory.DATABASE, "Failed to get user", error, {
@@ -123,6 +131,15 @@ export async function PATCH(request: Request) {
     if (body.email !== undefined) {
       updates.email = body.email;
     }
+    const isEmailChange =
+      updates.email !== undefined && updates.email !== session.user.email;
+    if (isEmailChange) {
+      const validation = validateNewEmail(updates.email);
+      if (!validation.ok) {
+        return NextResponse.json({ error: validation.error }, { status: 400 });
+      }
+      updates.email = validation.email;
+    }
 
     // Email change is account-takeover surface — if an attacker can
     // swap the email to one they control, every subsequent password-
@@ -131,8 +148,63 @@ export async function PATCH(request: Request) {
     // the email OTP is sent to the CURRENT email so the attacker
     // cannot satisfy the inbox factor unless they already control it.
     // Name-only updates skip the gate (low risk, frequent).
-    const isEmailChange =
-      updates.email !== undefined && updates.email !== session.user.email;
+    let newEmailRowId: string | null = null;
+    if (isEmailChange && updates.email !== undefined) {
+      const newEmailOtp =
+        typeof body.newEmailOtp === "string" ? body.newEmailOtp.trim() : "";
+      if (newEmailOtp.length !== 6) {
+        // Mail the new-address code, then prompt for the existing factors.
+        const limit = checkNewEmailSendLimit(session.user.id, updates.email);
+        if (!limit.allowed) {
+          return NextResponse.json(
+            {
+              error: "Too many attempts. Wait and try again.",
+              code: "rate_limited",
+            },
+            {
+              status: 429,
+              headers: { "Retry-After": String(limit.retryAfter) },
+            }
+          );
+        }
+        const sent = await sendNewEmailCode(session.user.id, updates.email);
+        if (!sent) {
+          return NextResponse.json(
+            {
+              error: "Failed to send confirmation email",
+              code: "email_send_failed",
+            },
+            { status: 503 }
+          );
+        }
+        const prompt = await requireDualFactor({
+          userId: session.user.id,
+          email: session.user.email,
+          action: "email_change",
+          headers: request.headers,
+        });
+        if (!prompt.ok) {
+          return dualFactorErrorResponse(prompt);
+        }
+      }
+      const check = await checkNewEmailCode(
+        session.user.id,
+        updates.email,
+        newEmailOtp
+      );
+      if (!check.ok) {
+        return NextResponse.json(
+          {
+            error: check.rateLimited
+              ? "Too many attempts. Wait and try again."
+              : "Invalid or expired code for the new email address",
+            code: "new_email_code_invalid",
+          },
+          { status: check.rateLimited ? 429 : 401 }
+        );
+      }
+      newEmailRowId = check.rowId;
+    }
     if (isEmailChange) {
       const dual = await requireDualFactor({
         userId: session.user.id,
@@ -147,7 +219,26 @@ export async function PATCH(request: Request) {
       }
     }
 
-    await db.update(users).set(updates).where(eq(users.id, session.user.id));
+    if (isEmailChange && updates.email !== undefined) {
+      const existing = await db.query.users.findFirst({
+        where: eq(users.email, updates.email),
+        columns: { id: true },
+      });
+      if (existing) {
+        return NextResponse.json(
+          { error: "Email is already in use" },
+          { status: 409 }
+        );
+      }
+    }
+
+    await db
+      .update(users)
+      .set(isEmailChange ? { ...updates, emailVerified: true } : updates)
+      .where(eq(users.id, session.user.id));
+    if (newEmailRowId) {
+      await consumeNewEmailCode(session.user.id, newEmailRowId);
+    }
 
     if (isEmailChange) {
       await recordAuditEvent({

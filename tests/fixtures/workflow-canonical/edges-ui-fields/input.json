@@ -1,0 +1,80 @@
+{
+  "nodes": [
+    {
+      "id": "t1",
+      "type": "trigger",
+      "data": {
+        "label": "Manual",
+        "type": "trigger",
+        "config": {
+          "triggerType": "Manual"
+        }
+      }
+    },
+    {
+      "id": "c1",
+      "type": "action",
+      "data": {
+        "label": "Check",
+        "type": "action",
+        "config": {
+          "actionType": "Condition",
+          "condition": "",
+          "conditionConfig": {
+            "group": {
+              "logic": "AND",
+              "rules": [
+                {
+                  "leftOperand": "x",
+                  "operator": "===",
+                  "rightOperand": "1"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "a1",
+      "type": "action",
+      "data": {
+        "label": "Notify",
+        "type": "action",
+        "config": {
+          "actionType": "discord/send-message",
+          "message": "hi"
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "t1",
+      "target": "c1",
+      "selected": true,
+      "animated": true,
+      "style": {
+        "stroke": "#fff"
+      },
+      "markerEnd": {
+        "type": "arrowclosed"
+      },
+      "zIndex": 3
+    },
+    {
+      "id": "e2",
+      "source": "c1",
+      "target": "a1",
+      "type": "default",
+      "sourceHandle": "true",
+      "targetHandle": null,
+      "label": "yes",
+      "data": {
+        "note": "keep"
+      },
+      "selected": false
+    }
+  ]
+}

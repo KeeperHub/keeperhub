@@ -1777,6 +1777,7 @@ async function fetchWorkflowRuns(
       duration: workflowExecutions.duration,
       workflowId: workflowExecutions.workflowId,
       workflowName: workflows.name,
+      workflowDeletedAt: workflows.deletedAt,
       totalSteps: workflowExecutions.totalSteps,
       completedSteps: workflowExecutions.completedSteps,
       gasUsedWei: logSummary.gasUsedWei,
@@ -1819,6 +1820,8 @@ async function fetchWorkflowRuns(
     durationMs: row.duration ? Number(row.duration) : null,
     workflowId: row.workflowId,
     workflowName: row.workflowName ?? "(Deleted)",
+    workflowDeleted:
+      row.workflowName === null || row.workflowDeletedAt !== null,
     directType: null,
     network: row.network ?? row.ledgerNetworks?.[0] ?? null,
     networks: unionNetworks(

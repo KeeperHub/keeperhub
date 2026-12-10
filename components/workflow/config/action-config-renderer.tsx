@@ -31,7 +31,10 @@ import {
   TALL_FIELD_MAX_ROWS,
 } from "@/components/workflow/config/beautifiable-field";
 import { SaveAddressBookmark } from "@/components/address-book/save-address-bookmark";
-import { SponsorshipConflictNotice } from "@/components/workflow/config/sponsorship-conflict-notice";
+import {
+  IgnoredFeeNotice,
+  SponsorshipConflictNotice,
+} from "@/components/workflow/config/sponsorship-conflict-notice";
 import type { AbiComponent } from "@/components/workflow/config/abi-types";
 import { ArrayInputField } from "@/components/workflow/config/array-input-field";
 import { MalformedAbiArgsNotice } from "@/components/workflow/config/malformed-abi-notice";
@@ -53,6 +56,7 @@ import { toChecksumAddress } from "@/lib/address-utils";
 import { isToggleValue } from "@/lib/utils";
 import { parseSchemaFields } from "@/lib/schema-fields";
 import { getCustomFieldRenderer } from "@/lib/workflow/editor/extension-registry";
+import { isIgnoredFee } from "@/lib/workflow/editor/sponsorship-conflict";
 import {
   groupedSelectLabel,
   groupSelectOptions,
@@ -923,7 +927,14 @@ function renderField(
   }
   const locked = !isFieldEnabled(field, config);
   const inputDisabled = disabled || locked;
-  const lockHint = locked && field.enabledWhen && (
+  const lockHint = isIgnoredFee(field, config) ? (
+    <IgnoredFeeNotice
+      fieldKey={field.key}
+      onClear={disabled ? undefined : () => onUpdateConfig(field.key, "")}
+    />
+  ) : (
+    locked &&
+    field.enabledWhen && (
     <p
       className="text-muted-foreground text-xs"
       data-testid={`field-locked-${field.key}`}
@@ -943,6 +954,7 @@ function renderField(
         </>
       )}
     </p>
+    )
   );
 
   const raw = config[field.key];
@@ -1046,8 +1058,8 @@ function renderField(
   );
 }
 
-// The shown toggles holding neither on nor off, as one comparable string.
-// Each needs a fix, so its group opens to show it.
+// The shown toggles holding neither on nor off, and the ignored fees, as one
+// comparable string. Each needs a fix, so its group opens to show it.
 function strayToggles(
   fields: ActionConfigFieldBase[],
   config: Record<string, unknown>
@@ -1056,9 +1068,9 @@ function strayToggles(
     fields
       .filter(
         (field) =>
-          isToggleField(field.type) &&
-          !isToggleValue(config[field.key]) &&
-          isFieldShown(field, config)
+          isFieldShown(field, config) &&
+          ((isToggleField(field.type) && !isToggleValue(config[field.key])) ||
+            isIgnoredFee(field, config))
       )
       .map((field) => [field.key, config[field.key]])
   );

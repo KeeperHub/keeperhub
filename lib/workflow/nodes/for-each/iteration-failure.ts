@@ -7,6 +7,8 @@
  * false-positive the post-loop gate).
  */
 
+import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+
 export const FOR_EACH_BODY_FAILURE_MARKER = "__forEachBodyFailure" as const;
 
 export type ForEachIterationFailure = {
@@ -14,6 +16,7 @@ export type ForEachIterationFailure = {
   success: false;
   error: string;
   nodeId?: string;
+  errorClass?: ExecutionErrorType;
 };
 
 export function isForEachBodyFailureResult(

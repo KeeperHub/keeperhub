@@ -275,30 +275,7 @@ export function getTriggerOutputFields(
     return getEventTriggerOutputFields(abi, eventName);
   }
 
-  if (triggerType === "Webhook") {
-    // Webhook outputs are dynamic based on webhookSchema
-    // For now, return common webhook fields
-    return [
-      {
-        field: "body",
-        description: "Webhook request body",
-      },
-      {
-        field: "headers",
-        description: "Webhook request headers",
-      },
-      {
-        field: "method",
-        description: "HTTP method (GET, POST, etc.)",
-      },
-      {
-        field: "query",
-        description: "Query parameters",
-      },
-      TRIGGERED_AT_FIELD,
-    ];
-  }
-
-  // Schedule, Manual, and any other trigger type
+  // Schedule, Manual, Webhook and any other trigger type. A webhook's payload
+  // keys are listed from its webhookSchema where one is set.
   return [TRIGGERED_AT_FIELD];
 }

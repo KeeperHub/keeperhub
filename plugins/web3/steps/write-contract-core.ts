@@ -48,7 +48,12 @@ import { explorerConfigs, workflowExecutions } from "@/lib/db/schema";
 import { checkStablecoinContractCall } from "@/lib/execute/stablecoin-cap";
 import type { ValueLease } from "@/lib/execute/value-ledger";
 import { getTransactionUrl } from "@/lib/explorer";
-import { ErrorCategory, logSystemWarn, logUserError } from "@/lib/logging";
+import {
+  ErrorCategory,
+  logInfo,
+  logSystemWarn,
+  logUserError,
+} from "@/lib/logging";
 import { redactAllUrls } from "@/lib/rpc/scrub-rpc-urls";
 import {
   getOrganizationWalletAddress,
@@ -120,7 +125,10 @@ import {
   isOnChainPendingError,
 } from "@/lib/web3/onchain-revert";
 import { resolveSponsoredSendError } from "@/lib/web3/sponsored-send-error";
-import { shouldTrySponsorship } from "@/lib/web3/sponsorship-eligibility";
+import {
+  feesLockedBySponsorship,
+  shouldTrySponsorship,
+} from "@/lib/web3/sponsorship-eligibility";
 import { isSponsoredTxRevertError } from "@/lib/web3/turnkey-revert";
 import {
   type TransactionContext,
@@ -163,6 +171,9 @@ export type WriteContractCoreInput = {
   strict?: boolean;
   // Set only by the Write Contract step: every other caller refuses a bundle.
   allowBundle?: boolean;
+  // Set only by the Write Contract step: a fee the editor locks while Sponsor
+  // gas is on is ignored. API callers keep theirs and pay their own gas.
+  ignoreLockedFees?: boolean;
   // Per-node Web3 Connection field. See ParsedWeb3Connection / parseWeb3Connection
   // in lib/safe/signer-resolver.ts. Missing -> "default" -> org-policy resolver.
   web3Connection?: string;
@@ -413,7 +424,7 @@ async function writeContractCoreImpl(
       errorClass: ExecutionErrorType.USER,
     };
   }
-  const { priorityFeeOverride, maxFeeOverride } = fees;
+  let { priorityFeeOverride, maxFeeOverride } = fees;
 
   // Simulate at is hidden and ignored with Bundle: a stale stored value cannot fail the step.
   const simulationSettings =
@@ -644,6 +655,26 @@ async function writeContractCoreImpl(
       return prepared.failure;
     }
     bundleRoute = prepared.route;
+  }
+
+  if (
+    input.ignoreLockedFees &&
+    (priorityFeeOverride !== undefined || maxFeeOverride !== undefined) &&
+    feesLockedBySponsorship({
+      chainId,
+      sponsorGas,
+      usePrivateMempool,
+      sendsAsBundle: resolved.rpc.bundleRequested,
+      simulatesNextBlock: simulation !== undefined,
+      web3Connection,
+    })
+  ) {
+    logInfo(
+      "[Write Contract] Priority Fee and Max Fee ignored: Sponsor gas is on",
+      { chain_id: String(chainId) }
+    );
+    priorityFeeOverride = undefined;
+    maxFeeOverride = undefined;
   }
 
   // A bundle checks the cap in writeAsBundle, after its replay, in-flight and waiting checks.

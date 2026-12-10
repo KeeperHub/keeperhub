@@ -65,7 +65,7 @@ export const CHANNEL_KINDS: FailureAlertChannelKind[] = [
 ];
 
 let draftCounter = 0;
-export function nextKey(): string {
+function nextKey(): string {
   draftCounter += 1;
   return `draft-${draftCounter}`;
 }
@@ -200,6 +200,10 @@ export function channelStatus(
     if (missing) {
       return "missing";
     }
+    // Put back stopped: it is saved stopped.
+    if (draft.stoppedReason) {
+      return "stopped";
+    }
     return draft.testedOk === false ? "failed" : "unsaved";
   }
   if (missing || saved.connectionMissing) {
@@ -227,4 +231,97 @@ export function channelStatus(
     return "working";
   }
   return "untested";
+}
+
+/** Marks a saved stopped method so its copy or restore is saved stopped too. */
+export function restoredStop(view: ChannelView): string | undefined {
+  return view.stoppedAt
+    ? (view.stoppedReason ?? "It stopped working.")
+    : undefined;
+}
+
+/** The org's methods as a workflow's own drafts; a stopped one is copied stopped. */
+export function orgMethodDrafts(channels: ChannelView[]): DraftChannel[] {
+  return channels.map((c) => ({
+    ...draftFromView(c),
+    stoppedReason: restoredStop(c),
+  }));
+}
+
+function restoredReason(
+  draft: DraftChannel,
+  saved: ChannelView | undefined
+): string | undefined {
+  if (!saved) {
+    return draft.stoppedReason;
+  }
+  return sameTarget(draft, saved)
+    ? (restoredStop(saved) ?? draft.stoppedReason)
+    : undefined;
+}
+
+/** A removed method put back as a new row; stopped if its saved row was, unless it now sends elsewhere. */
+export function asRestored(
+  draft: DraftChannel,
+  saved: ChannelView | undefined
+): DraftChannel {
+  return {
+    ...draft,
+    id: undefined,
+    key: nextKey(),
+    stoppedReason: restoredReason(draft, saved),
+  };
+}
+
+/**
+ * Methods put back by Undo. One whose own saved row is gone since (`before` held it,
+ * `stored` does not) comes back new, and stopped if it was.
+ */
+export function restoredMethods(
+  methods: DraftChannel[],
+  before: ChannelView[],
+  stored: ChannelView[]
+): DraftChannel[] {
+  return methods.map((method) => {
+    const was = before.find((v) => v.id === method.id);
+    return !was || stored.some((v) => v.id === method.id)
+      ? method
+      : asRestored(method, was);
+  });
+}
+
+/** Where the methods send, as one comparable value. */
+function methodKeys(channels: DraftChannel[]): string {
+  return JSON.stringify(
+    channels
+      .map((c) =>
+        JSON.stringify([c.integrationId, c.destination.trim(), c.role])
+      )
+      .sort()
+  );
+}
+
+/** An edit of people that still follow the org: back to null (follow) when it matches the org's again. */
+export function peopleDraft(
+  next: string[],
+  orgPeople: string[],
+  storedFollows: boolean
+): string[] | null {
+  return storedFollows && sameIds(next, orgPeople) ? null : next;
+}
+
+/** Like peopleDraft, for methods; a saved own list stays its own until "Use the org's" is pressed. */
+export function methodsDraft(
+  next: DraftChannel[],
+  orgChannels: ChannelView[],
+  storedFollows: boolean
+): DraftChannel[] | null {
+  return storedFollows &&
+    methodKeys(next) === methodKeys(orgMethodDrafts(orgChannels))
+    ? null
+    : next;
+}
+
+function sameIds(a: string[], b: string[]): boolean {
+  return a.length === b.length && b.every((id) => a.includes(id));
 }

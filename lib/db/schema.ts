@@ -409,6 +409,28 @@ export const invitation = pgTable("invitation", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+// A pending ownership transfer: the owner asked, the admin has not accepted.
+// One per organization; the token is stored hashed.
+export const ownershipTransferRequest = pgTable("ownership_transfer_request", {
+  id: text("id")
+    .primaryKey()
+    .$defaultFn(() => generateId()),
+  organizationId: text("organization_id")
+    .notNull()
+    .unique()
+    .references(() => organization.id, { onDelete: "cascade" }),
+  fromUserId: text("from_user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  toMemberId: text("to_member_id")
+    .notNull()
+    .references(() => member.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  expiresAt: timestamp("expires_at").notNull(),
+  sentAt: timestamp("sent_at").notNull().defaultNow(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 export const addressBookEntry = pgTable(
   "address_book_entry",
   {
@@ -562,8 +584,13 @@ export const workflows = pgTable(
     // deactivated workflow cannot be enabled or triggered manually. Cleared
     // manually on reactivation.
     deactivatedAt: timestamp("deactivated_at"),
+    // Optional stable name, unique per org among live rows.
+    key: text("key"),
   },
   (table) => [
+    uniqueIndex("idx_workflows_org_key")
+      .on(table.organizationId, table.key)
+      .where(sql`${table.key} IS NOT NULL AND ${table.deletedAt} IS NULL`),
     // INFRA-02: globally unique listed slug so external callers can invoke by slug alone
     uniqueIndex("idx_workflows_listed_slug")
       .on(table.listedSlug)
@@ -892,6 +919,13 @@ export const workflowExecutions = pgTable(
     // Backs the FK to organization: without it the RI check on an organization
     // delete or key change scans this table, the largest one, under lock.
     index("idx_workflow_executions_organization_id").on(table.organizationId),
+    // Back the ON DELETE SET NULL api-key FKs so deleting a key does not scan this table.
+    index("idx_workflow_executions_triggered_by_user_api_key_id")
+      .on(table.triggeredByUserApiKeyId)
+      .where(sql`${table.triggeredByUserApiKeyId} IS NOT NULL`),
+    index("idx_workflow_executions_triggered_by_org_api_key_id")
+      .on(table.triggeredByOrgApiKeyId)
+      .where(sql`${table.triggeredByOrgApiKeyId} IS NOT NULL`),
     // Resolve "which runs executed this snapshot" / join to workflow_history.
     index("idx_workflow_executions_executed_hash").on(
       table.executedWorkflowHash

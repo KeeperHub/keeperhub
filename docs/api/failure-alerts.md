@@ -27,7 +27,9 @@ Routes accept a session cookie or an organization API key (`Authorization: Beare
 GET /api/workflows/{workflowId}/failure-alerts
 ```
 
-Returns the organization's rules, the workflow's own settings (`override`), the settings in effect, its current failing state, and `version`, which a change must send back.
+Returns the organization's rules, the workflow's own settings (`override`), the settings in effect (`effective`), its current failing state, and `version`, which a change can send back so it is refused if someone else saved first.
+
+`effective.source` is `"custom"` when the workflow has any rule of its own: a threshold, a time limit, its own people or methods, or turning the workflow off at the limit. A pause alone does not count. Its people and methods can still follow the organization: `override.recipientUserIds` is `null` while its email follows the organization's people, and `override.customChannels` is `false` while its methods follow the organization's. `effective.unreachable` is `true` when nobody the workflow's alerts go to can get them: no email can be sent (nobody on the list can receive it and no owner or admin can either, or the monthly email limit is reached) and every method is stopped or has lost its connection.
 
 While the workflow's alerts are paused, `override` carries `pausedUntil`, `pauseUntilSuccess`, `pauseReason`, `pausedBy` and `pausedByAccount`; otherwise they are `null` (`pauseUntilSuccess` is `false`).
 
@@ -43,15 +45,20 @@ PUT /api/workflows/{workflowId}/failure-alerts
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `version` | number | The `version` from the last read. A stale one is refused with `409` |
+| `version` | number | Optional. The `version` from the last read. A stale one is refused with `409` |
 | `threshold` | number \| null | Failed runs in a row before an alert, 1 to 20. `null` follows the organization |
 | `timeLimitMinutes` | number \| `"off"` \| null | Also alert after this long failing. `null` follows the organization |
 | `recipientUserIds` | string[] \| null | Members to email. `null` follows the organization. The list must keep at least one owner or admin who can receive email |
-| `customChannels` | boolean | Use the workflow's own `channels` instead of the organization's |
+| `customChannels` | boolean | `true` uses the workflow's own `channels`; `false` follows the organization's methods and deletes the workflow's own |
+| `channels` | object[] | With `customChannels: true`, the workflow's full list of chat and PagerDuty methods, up to 20; leave it out to keep its own list as it is |
 | `disableWorkflow` | boolean | Disable the workflow when it reaches the limit |
 | `pausedUntil` | string \| null | Pause alerts until this ISO time, at most 7 days ahead |
 | `pauseUntilSuccess` | boolean | Pause until the workflow works again, at most 7 days |
 | `pauseReason` | string | Required to pause, extend or change a pause: 3 to 200 characters |
+
+A save replaces the workflow's settings: send every field, including ones you are not changing. A rule left out follows the organization (`disableWorkflow` becomes `false`). Leaving out `recipientUserIds` sends email to the organization's people. Leaving out `customChannels` sends to the organization's methods and deletes the workflow's own. Only `channels` left out stays as it is, while `customChannels` is `true`. If nothing is left of the workflow's own, it goes back to the organization's rules. A `409` means someone saved first: read the settings again and send the change with the new `version`.
+
+Each item in `channels` has the same shape as in the organization's settings: `integrationId`, `destination`, `role`, `id` to keep a method, and `stoppedReason`. New and changed methods are checked the same way: one that cannot receive alerts is refused with `400`, too many checks in a minute are refused with `429`, and a new method sent with a non-empty `stoppedReason` is saved stopped without a check. Sending the `id` of one of the organization's methods, with its target unchanged, copies it with its health and does not check it again; a stopped one is copied stopped. An item whose target matches one of the workflow's own methods keeps that method, with its own health; sent without its `id`, it is checked again like a new method, so send the `id` to skip the check. A copy or a kept method takes its health from the saved method, whatever `stoppedReason` says. An `id` that is not one of the organization's or this workflow's methods is ignored: the item counts as a new method. With `customChannels: true` on a workflow that follows the organization, leaving `channels` out gives it an empty list of its own.
 
 Sending the pause fields unchanged keeps the pause as it is. Sending neither `pausedUntil` nor `pauseUntilSuccess` resumes. The response is the same as the `GET`, plus `pauseChange`: `paused`, `changed`, `resumed`, or `null` when the pause did not change.
 
@@ -85,7 +92,7 @@ Needs an owner or admin.
 | `recipientUserIds` | string[] | Members to email. Must include at least one owner or admin who can receive email |
 | `channels` | object[] | Optional. The full list of chat and PagerDuty methods, up to 20; leave it out to keep them as they are |
 
-Each item in `channels` has `integrationId` (a connection shared with the organization), `destination` (chat ID, channel or PagerDuty service, depending on the connection) and `role` (`"always"` or `"backup"`); send `id` to keep an existing method. Each new or changed method is checked before it is saved; one that cannot receive alerts is refused with `400`.
+Each item in `channels` has `integrationId` (a connection shared with the organization), `destination` (chat ID, channel or PagerDuty service, depending on the connection) and `role` (`"always"` or `"backup"`); send `id` to keep an existing method. Each new or changed method is checked before it is saved; one that cannot receive alerts is refused with `400`. A new method sent with a non-empty `stoppedReason` (a stopped method put back) is not checked: it is saved stopped and sends nothing until a test passes, or, except for Slack, the next health check passes.
 
 ## Pause Organization Alerts
 

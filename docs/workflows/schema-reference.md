@@ -1,7 +1,12 @@
+---
+title: "Schema Reference"
+description: "Config fields that are JSON-encoded strings, how functionArgs maps onto ABI inputs, and the node and edge shapes the validator accepts."
+---
+
 # Workflow Schema Reference
 
 Details of the workflow JSON schema that the rest of the docs do not
-spell out: which `config` fields are JSON-encoded strings rather than
+spell out (the overall shape is on the [workflow definition](/workflows/definition) page): which `config` fields are JSON-encoded strings rather than
 raw arrays, how `functionArgs` maps onto ABI inputs, and the exact
 shapes the strict validator accepts.
 
@@ -9,7 +14,7 @@ shapes the strict validator accepts.
 
 ## The critical fields
 
-### `abi` — must be a JSON string, not an array
+### `abi`: must be a JSON string, not an array
 
 **Wrong (causes 422 error):**
 ```json
@@ -29,7 +34,7 @@ Always `JSON.stringify()` your ABI before putting it in the config.
 
 ---
 
-### `functionArgs` — a JSON-stringified positional array
+### `functionArgs`: a JSON-stringified positional array
 
 `functionArgs` is a JSON-stringified positional array whose elements
 map to the ABI inputs by index.
@@ -73,7 +78,7 @@ Note: `symbol` is fetched on-chain; you don't need to provide it.
 
 ---
 
-### Deadlines — keep template substitution result valid JSON
+### Deadlines: keep template substitution result valid JSON
 
 Template expressions inside `functionArgs` are supported and
 resolve before `JSON.parse`. The rule is: ensure the substituted
@@ -90,7 +95,7 @@ Avoid arithmetic expressions after substitution
 
 ---
 
-### `network` — recommended as a string chain ID
+### `network`: recommended as a string chain ID
 
 A string chain ID is the recommended form:
 
@@ -105,7 +110,7 @@ are the safest and most explicit.
 
 ---
 
-### `gasLimitMultiplier` — pass as a string
+### `gasLimitMultiplier`: pass as a string
 
 ```json
 { "gasLimitMultiplier": "1.5" }
@@ -137,10 +142,10 @@ Both routes work identically.
 GET /api/workflows/executions/{executionId}/status
 ```
 
-Returns a `transactionHashes` array in the success payload —
+Returns a `transactionHashes` array in the success payload,
 you can read tx hashes directly from the status response
 without fetching logs separately. Each entry is a receipt object
-(`hash`, `nodeId`, `verified`, ...), not a bare hash string — see
+(`hash`, `nodeId`, `verified`, ...), not a bare hash string; see
 [Transaction Hashes](/api/executions#transaction-hashes).
 
 ### Get execution logs
@@ -152,20 +157,24 @@ GET /api/workflows/executions/{executionId}/logs
 
 ## Node structure
 
-Every node follows this shape (`status` and `description` are optional):
+Every node follows this shape. `position`, `status`, `description` and `enabled` are optional when you save through the API; an export file requires `position` and `data.type`:
 
 ```typescript
 {
   id: "unique-id",
   type: "trigger" | "action",
+  position: { x: 0, y: 0 },
   data: {
     label: "Human readable name",
     type: "trigger" | "action",
     config: { ... },
-    // status and description are optional
+    description: "Optional notes",
+    enabled: true,
   }
 }
 ```
+
+An action node names its action in `config.actionType`, for example `"web3/read-contract"` or `"Condition"`. A credentialed action also carries `config.integrationId`. See the [workflow definition](/workflows/definition) page for each key, and the [action reference](/plugins/reference) for the keys of each action.
 
 ---
 
@@ -184,7 +193,9 @@ Every node follows this shape (`status` and `description` are optional):
 ```
 
 Use the capitalized canonical value: `"Manual"`, `"Schedule"`,
-`"Webhook"`, `"Event"`, `"Block"`, `"Transfer"`.
+`"Webhook"`, `"Event"`, `"Block"`, `"Transfer"`, `"Pyth Price"`.
+The keys each trigger takes are on the
+[triggers reference](/plugins/reference/triggers).
 
 ---
 
@@ -194,9 +205,14 @@ Use the capitalized canonical value: `"Manual"`, `"Schedule"`,
 {
   id: "e1",
   source: "trigger",
-  target: "step-1"
+  target: "step-1",
+  sourceHandle: "true", // only on edges that leave a Condition or For Each
 }
 ```
+
+`sourceHandle` is `"true"` or `"false"` on a Condition and `"loop"` or `"done"`
+on a For Each. Leave it out on every other edge. `targetHandle` is accepted and
+stored, and is normally omitted.
 
 ---
 
@@ -223,13 +239,3 @@ as the hash:
 const status = await getExecutionStatus(executionId);
 const txHashes = status.transactionHashes.map((entry) => entry.hash);
 ```
-
----
-
-## What we found genuinely undocumented
-
-1. `abi` must be `JSON.stringify()`'d — causes a silent 422 if not
-2. `gasLimitMultiplier` must be a string, not a number
-3. The edge shape (`id`, `source`, `target`) is not in the quickstart
-4. The create/status/logs endpoint paths are not in one place in the docs
-

@@ -16,7 +16,9 @@ import { refetchSidebarIfTriggerChanged } from "@/lib/refetch-sidebar";
 import type { RpcOrigin } from "@/lib/rpc/engine/types";
 import type { ActorCredential } from "@/lib/security/credential-label";
 import type { HeldPaymentView } from "@/lib/tempo/held-payment-view";
+import type { StepUpExtra } from "@/lib/wallet/step-up-client";
 import type { StepNeedingSender } from "@/lib/workflow/copy-safe-connections";
+import { stripRunStatus } from "@/lib/workflow/editor/strip-run-status";
 import type { VoteDirection } from "@/lib/workflow/editor/votes";
 import type {
   NodeOutcome,
@@ -40,6 +42,8 @@ export type WorkflowData = {
   enabled?: boolean;
   projectId?: string | null;
   tagId?: string | null;
+  // Org-unique handle other tools address the workflow by; null clears it.
+  key?: string | null;
   isListed?: boolean;
   listedSlug?: string | null;
   inputSchema?: Record<string, unknown> | null;
@@ -675,11 +679,10 @@ export const organizationApi = {
       }
     ),
 
-  /** Leave organization. When sole owner, pass newOwnerMemberId for atomic transfer + leave. */
-  leave: (organizationId: string, body: { newOwnerMemberId?: string }) =>
+  /** Leave organization. The owner is refused (409 owner_must_transfer). */
+  leave: (organizationId: string) =>
     apiCall<{ success: true }>(`/api/organizations/${organizationId}/leave`, {
       method: "POST",
-      body: JSON.stringify(body),
     }),
 
   /** 2FA enrollment status per member, keyed by user id. Owner/admin only. */
@@ -761,6 +764,71 @@ export function postHeldPaymentBroadcast(
   });
 }
 
+const transferPath = (organizationId: string): string =>
+  `/api/organizations/${encodeURIComponent(organizationId)}/transfer-ownership`;
+
+/** Transfer returns the raw Response for the same step-up branching. */
+export function postTransferOwnership(
+  organizationId: string,
+  newOwnerMemberId: string,
+  factors: StepUpExtra
+): Promise<Response> {
+  return fetch(transferPath(organizationId), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ newOwnerMemberId, ...factors }),
+  });
+}
+
+export type PendingOwnershipTransfer = {
+  memberId: string;
+  name: string;
+  expiresAt: string;
+};
+
+/** The open ownership request, if any; the raw Response for its status. */
+export function getOwnershipTransfer(
+  organizationId: string
+): Promise<Response> {
+  return fetch(transferPath(organizationId));
+}
+
+export function cancelOwnershipTransfer(
+  organizationId: string
+): Promise<Response> {
+  return fetch(transferPath(organizationId), { method: "DELETE" });
+}
+
+export function resendOwnershipTransfer(
+  organizationId: string
+): Promise<Response> {
+  return fetch(`${transferPath(organizationId)}/resend`, { method: "POST" });
+}
+
+const linkPath = (token: string): string =>
+  `/api/ownership-transfers/${encodeURIComponent(token)}`;
+
+/** What an emailed ownership link asks, for its signed-in admin. */
+export function getOwnershipLink(token: string): Promise<Response> {
+  return fetch(linkPath(token));
+}
+
+/** Accept returns the raw Response for the same step-up branching. */
+export function acceptOwnershipLink(
+  token: string,
+  factors: StepUpExtra
+): Promise<Response> {
+  return fetch(`${linkPath(token)}/accept`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(factors),
+  });
+}
+
+export function declineOwnershipLink(token: string): Promise<Response> {
+  return fetch(`${linkPath(token)}/decline`, { method: "POST" });
+}
+
 // User API
 export const userApi = {
   get: () =>
@@ -779,6 +847,7 @@ export const userApi = {
     email?: string;
     code?: string;
     emailOtp?: string;
+    newEmailOtp?: string;
   }) =>
     apiCall<{ success: boolean }>("/api/user", {
       method: "PATCH",
@@ -861,7 +930,7 @@ export const workflowApi = {
   create: (workflow: Omit<WorkflowData, "id">) =>
     apiCall<SavedWorkflow>("/api/workflows/create", {
       method: "POST",
-      body: JSON.stringify(workflow),
+      body: JSON.stringify(stripRunStatus(workflow)),
     }),
 
   // Update a workflow. The editor's saves of the nodes (autosave, Save, AI
@@ -873,7 +942,7 @@ export const workflowApi = {
   ): Promise<SavedWorkflow> => {
     const saved = await apiCall<SavedWorkflow>(`/api/workflows/${id}`, {
       method: "PATCH",
-      body: JSON.stringify(workflow),
+      body: JSON.stringify(stripRunStatus(workflow)),
     });
     if (workflow.nodes) {
       refetchSidebarIfTriggerChanged(id, workflow.nodes);
@@ -920,7 +989,7 @@ export const workflowApi = {
   saveCurrent: (nodes: WorkflowNode[], edges: WorkflowEdge[]) =>
     apiCall<WorkflowData>("/api/workflows/current", {
       method: "POST",
-      body: JSON.stringify({ nodes, edges }),
+      body: JSON.stringify(stripRunStatus({ nodes, edges })),
     }),
 
   // Execute workflow
@@ -1072,18 +1141,24 @@ export const workflowApi = {
     }>(`/api/workflows/executions/${executionId}/status`),
 
   // Export workflow as a versioned JSON document
-  download: (id: string) =>
-    apiCall<WorkflowExportV1>(`/api/workflows/${id}/download`),
+  download: (id: string, options: { keepConnectionIds?: boolean } = {}) =>
+    apiCall<WorkflowExportV1>(
+      `/api/workflows/${id}/download${
+        options.keepConnectionIds ? "?keepConnectionIds=true" : ""
+      }`
+    ),
 
   // Import a workflow from a v1 JSON export
   import: (payload: WorkflowExportV1) =>
-    apiCall<DuplicatedWorkflow & { integrationBindings?: unknown[] }>(
-      "/api/workflows/import",
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
+    apiCall<
+      DuplicatedWorkflow & {
+        integrationBindings?: unknown[];
+        stepsNeedingConnection?: number;
       }
-    ),
+    >("/api/workflows/import", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   // Auto-save with debouncing (kept for backwards compatibility)
   autoSaveCurrent: (() => {

@@ -97,6 +97,7 @@ export async function writeContractStep(
             coreResult = await writeContractCore({
               ...coreInput,
               allowBundle: true,
+              ignoreLockedFees: true,
               // A bundle records it, so a held miss counts while it may land.
               ...(valueLease && {
                 _context: { ...coreInput._context, valueLease },

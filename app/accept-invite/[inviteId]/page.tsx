@@ -1,6 +1,7 @@
 "use client";
 
 import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -19,7 +20,10 @@ import {
 } from "@/lib/auth-client";
 import { refetchOrganizations } from "@/lib/refetch-organizations";
 import { refetchSidebar } from "@/lib/refetch-sidebar";
-import { acceptWalletInvite } from "@/lib/wallet/invite-accept-client";
+import {
+  acceptWalletInvite,
+  WalletInviteRefused,
+} from "@/lib/wallet/invite-accept-client";
 
 type InvitationData = {
   id: string;
@@ -36,6 +40,8 @@ type InvitationError = {
   expired?: boolean;
   alreadyAccepted?: boolean;
   rejected?: boolean;
+  canceled?: boolean;
+  unavailable?: boolean;
   invitation?: {
     email: string;
     organizationName: string;
@@ -59,6 +65,12 @@ function getErrorTitle(inviteError: InvitationError): string {
   }
   if (inviteError.rejected) {
     return "Invitation Rejected";
+  }
+  if (inviteError.canceled) {
+    return "Invitation Cancelled";
+  }
+  if (inviteError.unavailable) {
+    return "Invitation Unavailable";
   }
   return "Invalid Invitation";
 }
@@ -98,6 +110,10 @@ function ErrorState({ inviteError }: { inviteError: InvitationError }) {
             Organization: {inviteError.invitation.organizationName}
           </p>
         )}
+
+        <Button asChild variant="outline">
+          <Link href="/">Go to KeeperHub</Link>
+        </Button>
       </div>
     </div>
   );
@@ -180,15 +196,49 @@ async function trySignIn(email: string, password: string) {
   };
 }
 
-async function acceptInvitation(invitationId: string) {
+const NO_LONGER_OPEN =
+  "This invitation is no longer open. Ask the organization for a new one if you still need access.";
+// Email accept refusals a retry cannot get past.
+const CLOSED_CODES = new Set(["NO_ACTIVE_OWNER", "INVALID_INVITATION_ROLE"]);
+// Signed out, or in as another account, since the page loaded.
+const RELOAD_CODES = new Set(["wrong_account", "wallet_signin_required"]);
+// Wallet refusals a retry cannot get past; true when their own text says
+// what to do, otherwise they read as no longer open.
+const WALLET_CLOSED_CODES = new Map([
+  ["no_active_owner", true],
+  ["expired", true],
+  ["invalid_role", true],
+  ["not_wallet_invite", true],
+  ["not_pending", false],
+  ["invalid_address", false],
+  ["not_found", false],
+]);
+
+type AcceptResult =
+  | { success: true }
+  | { success: false; reloading: true }
+  | { success: false; error: string; closed: boolean };
+
+async function acceptInvitation(invitationId: string): Promise<AcceptResult> {
   const response = await authClient.organization.acceptInvitation({
     invitationId,
   });
 
   if (response.error) {
+    // Signed in as another account since the page loaded: show that card.
+    if (response.error.code === "YOU_ARE_NOT_THE_RECIPIENT_OF_THE_INVITATION") {
+      window.location.reload();
+      return { success: false, reloading: true };
+    }
+    // Cancelled or no longer pending: a retry cannot succeed.
+    if (response.error.code === "INVITATION_NOT_FOUND") {
+      return { success: false, error: NO_LONGER_OPEN, closed: true };
+    }
     return {
       success: false,
       error: response.error.message || "Failed to accept invitation",
+      // No active Owner, or a role nobody can join with.
+      closed: CLOSED_CODES.has(response.error.code ?? ""),
     };
   }
 
@@ -199,9 +249,11 @@ async function acceptInvitation(invitationId: string) {
 function AcceptDirectState({
   invitation,
   onSuccess,
+  onClosed,
 }: {
   invitation: InvitationData;
   onSuccess: () => void;
+  onClosed: (message: string, expired?: boolean) => void;
 }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -221,12 +273,38 @@ function AcceptDirectState({
       }
       const result = await acceptInvitation(invitation.id);
       if (!result.success) {
+        if ("reloading" in result) {
+          return;
+        }
+        if (result.closed) {
+          onClosed(result.error);
+          return;
+        }
         setError(result.error || "Failed to accept invitation");
         setSubmitting(false);
         return;
       }
       onSuccess();
     } catch (err) {
+      // The session changed since the page loaded: show the card that fits it.
+      if (
+        err instanceof WalletInviteRefused &&
+        RELOAD_CODES.has(err.code ?? "")
+      ) {
+        window.location.reload();
+        return;
+      }
+      const ownText =
+        err instanceof WalletInviteRefused
+          ? WALLET_CLOSED_CODES.get(err.code ?? "")
+          : undefined;
+      if (err instanceof WalletInviteRefused && ownText !== undefined) {
+        onClosed(
+          ownText ? err.message : NO_LONGER_OPEN,
+          err.code === "expired"
+        );
+        return;
+      }
       console.error("Failed to accept invitation:", err);
       setError(err instanceof Error ? err.message : "Something went wrong");
       setSubmitting(false);
@@ -254,7 +332,9 @@ function AcceptDirectState({
               ? "Sign the challenge with your wallet to join."
               : "You're signed in as "}
             {!isWallet && (
-              <span className="font-medium">{invitation.email}</span>
+              <span className="break-words font-medium">
+                {invitation.email}
+              </span>
             )}
           </div>
 
@@ -335,13 +415,15 @@ function EmailMismatchState({
           <h1 className="font-semibold text-xl">Wrong Account</h1>
           <p className="text-muted-foreground text-sm">
             This invitation is for{" "}
-            <span className="font-medium text-foreground">
+            <span className="break-words font-medium text-foreground">
               {invitation.email}
             </span>
           </p>
           <p className="text-muted-foreground text-sm">
             You&apos;re currently signed in as{" "}
-            <span className="font-medium text-foreground">{currentEmail}</span>
+            <span className="break-words font-medium text-foreground">
+              {currentEmail}
+            </span>
           </p>
         </div>
 
@@ -374,11 +456,13 @@ function VerificationFormState({
   storedPassword,
   onSuccess,
   onBack,
+  onClosed,
 }: {
   invitation: InvitationData;
   storedPassword: string;
   onSuccess: () => void;
   onBack: () => void;
+  onClosed: (message: string) => void;
 }) {
   const [otp, setOtp] = useState("");
   const [formError, setFormError] = useState("");
@@ -414,6 +498,13 @@ function VerificationFormState({
 
       const acceptResult = await acceptInvitation(invitation.id);
       if (!acceptResult.success) {
+        if ("reloading" in acceptResult) {
+          return;
+        }
+        if (acceptResult.closed) {
+          onClosed(acceptResult.error);
+          return;
+        }
         setFormError(acceptResult.error || "Failed to accept invitation");
         setSubmitting(false);
         return;
@@ -462,7 +553,7 @@ function VerificationFormState({
           <h1 className="font-semibold text-2xl">Verify Your Email</h1>
           <p className="text-muted-foreground text-sm">
             Enter the 6-digit code sent to{" "}
-            <span className="font-medium text-foreground">
+            <span className="break-words font-medium text-foreground">
               {invitation.email}
             </span>
           </p>
@@ -855,6 +946,22 @@ export default function AcceptInvitePage() {
     router.push("/");
   };
 
+  // Refused for good: show why, with no Accept button to press again.
+  const handleClosed = (message: string, expired = false) => {
+    setVerificationData({ showVerification: false, storedPassword: "" });
+    setInviteError({
+      error: message,
+      expired,
+      unavailable: !expired,
+      invitation: invitation
+        ? {
+            email: invitation.email,
+            organizationName: invitation.organizationName,
+          }
+        : undefined,
+    });
+  };
+
   // Show verification form before any other state checks so that session
   // transitions (e.g. sessionPending flickering to true after signIn) do not
   // unmount the form and reset its local state (OTP field, submitting flag).
@@ -866,6 +973,7 @@ export default function AcceptInvitePage() {
           onBack={() =>
             setVerificationData({ showVerification: false, storedPassword: "" })
           }
+          onClosed={handleClosed}
           onSuccess={handleSuccess}
           storedPassword={verificationData.storedPassword}
         />
@@ -900,7 +1008,11 @@ export default function AcceptInvitePage() {
   if (pageState === "logged-in-match") {
     return (
       <div data-page-state={pageState}>
-        <AcceptDirectState invitation={invitation} onSuccess={handleSuccess} />
+        <AcceptDirectState
+          invitation={invitation}
+          onClosed={handleClosed}
+          onSuccess={handleSuccess}
+        />
       </div>
     );
   }

@@ -56,6 +56,10 @@ vi.mock("@/lib/features/route-guard", () => ({
 vi.mock("@/lib/rpc/engine/org/http", () => ({
   workflowCoverageResponse: mockCoverageResponse,
 }));
+// The draft keeps its own coverage check above; the save gates load the service.
+vi.mock("@/lib/rpc/engine/org/service", () => ({
+  workflowCoverageRefusal: () => Promise.resolve(null),
+}));
 
 vi.mock("@/lib/middleware/org-context", () => ({
   getOrgContext: mockGetOrgContext,
