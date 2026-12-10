@@ -35,6 +35,7 @@ Get the current ETH value of 1 rETH (exchange rate from rETH to ETH)
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -59,6 +60,7 @@ Check the rETH balance of an address
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1` | Network. |
 | `account` | `address` | Yes |  |  | Wallet Address (address). Address whose rETH balance will be read from the contract. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -82,6 +84,7 @@ Get the total supply of rETH tokens in circulation
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -105,6 +108,7 @@ Get the total amount of ETH collateral held by the rETH contract
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -132,6 +136,7 @@ Burn rETH tokens to receive the underlying ETH back at the current exchange rate
 | `amount` | `uint256` | Yes |  |  | rETH Amount (wei) (uint256). Amount of rETH to burn, in wei. The contract returns ETH at the current exchange rate (see Get rETH Exchange Rate). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -161,6 +166,7 @@ Deposit ETH into Rocket Pool to receive rETH liquid staking tokens
 | `ethValue` | `string` | Yes |  |  | ETH Value. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 

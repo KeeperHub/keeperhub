@@ -305,6 +305,7 @@ async function createNew(ctx: PutContext): Promise<NextResponse | typeof RACED> 
         tagId: definition.tagId,
         key,
         editorSession: principal.authMethod === "session",
+        name: definition.name,
       }),
       // A replace by key rejects a template token that does not parse; so does a create.
       { gate: "templateSyntax", nodes: definition.nodes },

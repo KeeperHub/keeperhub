@@ -293,6 +293,11 @@ export async function prepareUpdate(
       updateSaveGates({
         nodes: incomingNodes,
         organizationId: existingWorkflow.organizationId,
+        workflow: {
+          id: existingWorkflow.id,
+          name: existingWorkflow.name,
+          storedNodes,
+        },
         actionConfigOptions: async () => {
           const savedNodes = sanitizeWorkflowData(storedNodes, []).nodes;
           const unkeptMarks = unkeptSenderMarkIds(incomingNodes, savedNodes);

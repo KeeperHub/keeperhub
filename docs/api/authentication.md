@@ -99,7 +99,6 @@ Endpoints whose semantics are organization-scoped accept `kh_` keys:
 Endpoints that act on a user account, hold credential material, or sit on a human approval boundary require session authentication. API keys are rejected with `401`:
 
 - **User-account operations**: profile mutation (`PATCH /api/user`), password change, account deactivation, forgot-password
-- **Per-user preferences**: RPC preferences
 - **Wallet write operations**: provisioning, withdrawal, fee estimation, and private-key export
 - **Authentication primitives**: creating organization API keys (`POST /api/keys`), creating/listing/deleting personal webhook keys (`/api/api-keys/*`), AI Gateway OAuth flows
 - **Human-in-the-loop wallet approvals**: agentic-wallet linking and approve/reject endpoints

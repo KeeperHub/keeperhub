@@ -140,6 +140,7 @@ export async function POST(request: Request): Promise<NextResponse> {
           projectId: body.projectId,
           tagId: body.tagId,
           editorSession: authContext.authMethod === "session",
+          name: body.name,
         }),
         // A PUT by key also rejects a template token that does not parse
         { gate: "templateSyntax", nodes: toSanitize.nodes },

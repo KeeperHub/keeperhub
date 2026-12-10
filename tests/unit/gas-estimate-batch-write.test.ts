@@ -59,9 +59,21 @@ vi.mock("@/plugins/web3/steps/batch-write-contract-core", () => ({
   buildCallsWithMeta: (...args: unknown[]) => mockBuildCallsWithMeta(...args),
 }));
 
-const mockGetRpcProvider = vi.fn();
-vi.mock("@/lib/rpc/provider-factory", () => ({
-  getRpcProvider: (...args: unknown[]) => mockGetRpcProvider(...args),
+const mockRpcManager = vi.fn();
+vi.mock("@/lib/rpc/engine", async () => ({
+  ...(await vi.importActual("@/lib/rpc/engine/types")),
+  ...(await vi.importActual("@/lib/rpc/engine/scope")),
+  ...(await vi.importActual("@/lib/rpc/engine/route-error")),
+  rpc: {
+    evm: async (...args: unknown[]) => ({
+      manager: await mockRpcManager(...args),
+      route: {
+        chain: { chainId: 1, name: "Ethereum" },
+        primary: { role: "primary" },
+        ownRpcOnly: false,
+      },
+    }),
+  },
 }));
 
 vi.mock("@/lib/logging", async (importOriginal) => ({
@@ -78,6 +90,9 @@ vi.mock("@/lib/safe/signer-resolver", () => ({
 
 import { POST } from "@/app/api/gas/estimate/route";
 import { logSystemError } from "@/lib/logging";
+import { RpcRouteError, RpcRouteErrorCode } from "@/lib/rpc/engine/route-error";
+import { orgScope } from "@/lib/rpc/engine/scope";
+import { RpcPurpose } from "@/lib/rpc/engine/types";
 import {
   SENDER_NOT_CHOSEN,
   SenderNotChosenError,
@@ -143,7 +158,7 @@ function callFailureFlags(): boolean[] {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockGetRpcProvider.mockResolvedValue({
+  mockRpcManager.mockResolvedValue({
     executeWithFailover: (fn: (provider: unknown) => unknown) => fn({}),
   });
   mockBuildCallsWithMeta.mockImplementation(defaultBuildCallsWithMeta);
@@ -178,6 +193,40 @@ describe("POST /api/gas/estimate - batch-write-contract", () => {
       [{ target: JOB_1, allowFailure: true, callData: "0xdeadbeef" }],
       { from: "0xwalletaddress1234567890123456789012345678" }
     );
+  });
+
+  it("estimates on the authenticated organization's RPC route", async () => {
+    await POST(
+      makeRequest({
+        chainId: 1,
+        actionSlug: "batch-write-contract",
+        config: { calls: JSON.stringify(SAMPLE_CALLS) },
+      })
+    );
+
+    // The send's own route, as the step's write would take.
+    expect(mockRpcManager).toHaveBeenCalledWith(
+      orgScope("org-1"),
+      1,
+      expect.objectContaining({ purpose: RpcPurpose.WRITE })
+    );
+  });
+
+  it("answers 400 with the route error when the organization cannot reach the chain", async () => {
+    const routeError = new RpcRouteError(RpcRouteErrorCode.NOT_COVERED, 1);
+    mockRpcManager.mockRejectedValueOnce(routeError);
+
+    const response = await POST(
+      makeRequest({
+        chainId: 1,
+        actionSlug: "batch-write-contract",
+        config: { calls: JSON.stringify(SAMPLE_CALLS) },
+      })
+    );
+
+    expect(response.status).toBe(400);
+    const data = (await response.json()) as { error: string };
+    expect(data.error).toBe(routeError.message);
   });
 
   it("derives allowFailure=true when isolateCallFailures is absent, matching the step's default", async () => {
@@ -316,7 +365,7 @@ describe("POST /api/gas/estimate - batch-write-contract", () => {
     expect(response.status).toBe(400);
     const data = (await response.json()) as { error: string };
     expect(data.error).toBe(new SenderNotChosenError().message);
-    expect(mockGetRpcProvider).not.toHaveBeenCalled();
+    expect(mockRpcManager).not.toHaveBeenCalled();
     expect(mockResolveSignerForNode).not.toHaveBeenCalled();
   });
 
@@ -341,7 +390,7 @@ describe("POST /api/gas/estimate - batch-write-contract", () => {
     expect(data.error).toBe(
       "Failed to resolve Web3 Connection: web3Connection names a Safe that is not deployed"
     );
-    expect(mockGetRpcProvider).not.toHaveBeenCalled();
+    expect(mockRpcManager).not.toHaveBeenCalled();
     expect(logSystemError).not.toHaveBeenCalled();
   });
 
@@ -362,7 +411,7 @@ describe("POST /api/gas/estimate - batch-write-contract", () => {
     );
 
     expect(response.status).toBe(500);
-    expect(mockGetRpcProvider).not.toHaveBeenCalled();
+    expect(mockRpcManager).not.toHaveBeenCalled();
     expect(logSystemError).toHaveBeenCalled();
   });
 

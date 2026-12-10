@@ -674,6 +674,7 @@ describe("gate builders", () => {
       "actionConfigs",
       "projectTag",
       "key",
+      "rpcCoverage",
     ]);
     for (const gate of gates) {
       if ("nodes" in gate) {
@@ -725,6 +726,7 @@ describe("gate builders", () => {
       "scheduleInterval",
       "planGate",
       "actionConfigs",
+      "rpcCoverage",
     ]);
     expect(gates[3]).toMatchObject({
       options: {
@@ -804,6 +806,7 @@ describe("gate builders", () => {
       "integrations",
       "planGate",
       "actionConfigs",
+      "rpcCoverage",
     ]);
     expect((saveGates[0] as { nodes: unknown }).nodes).toBe(sanitized);
     expect((saveGates[2] as { options: unknown }).options).toBe(options);

@@ -37,6 +37,7 @@ Deposit native ETH and mint frxETH 1:1 to the sending address. Send ETH value wi
 | `ethValue` | `string` | Yes |  |  | ETH Value. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -67,6 +68,7 @@ Deposit native ETH and mint frxETH 1:1 to a different recipient address. Send ET
 | `recipient` | `address` | Yes |  |  | Recipient Address (address). Address that will receive the minted frxETH. The sender of the transaction pays the ETH and gas; only frxETH goes to this address. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -97,6 +99,7 @@ Mint frxETH and immediately deposit it into the sfrxETH ERC4626 vault in one tra
 | `recipient` | `address` | Yes |  |  | Recipient Address (address). Address that will receive the minted sfrxETH shares. The sender pays the ETH and gas; only sfrxETH shares go to this address. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -122,6 +125,7 @@ Read whether minting is currently paused on the Frax Ether Minter V2. Useful as 
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 

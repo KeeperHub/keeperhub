@@ -25,6 +25,7 @@ import {
   recordWorkflowComplete,
 } from "@/lib/metrics/instrumentation/workflow";
 import { LabelKeys, MetricNames } from "@/lib/metrics/types";
+import { RPC_SELECTION_CONFIG_KEY } from "@/lib/rpc/engine/scope";
 import { scanAndReport } from "@/lib/security/content-scanner";
 import {
   getActionLabel,
@@ -4169,7 +4170,18 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
                   triggerGasUsed =
                     (await fetchTriggerTransactionGas(
                       triggerData.transactionHash,
-                      config.network as string | number
+                      config.network as string | number,
+                      {
+                        _context: {
+                          executionId,
+                          nodeId: node.id,
+                          organizationId,
+                          workflowId,
+                        },
+                        // The trigger's own RPC selection, as its listener uses.
+                        [RPC_SELECTION_CONFIG_KEY]:
+                          config[RPC_SELECTION_CONFIG_KEY],
+                      }
                     )) ?? undefined;
                 } catch {
                   // Non-critical: the trigger simply reports no gas.

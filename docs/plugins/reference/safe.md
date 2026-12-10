@@ -37,6 +37,7 @@ Get the list of owner addresses for a Safe multisig
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Safe Multisig Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -58,6 +59,7 @@ Get the number of required confirmations for a Safe transaction
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Safe Multisig Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -80,6 +82,7 @@ Check if an address is an owner of the Safe multisig
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Safe Multisig Address. |
 | `owner` | `address` | Yes |  |  | Address to Check (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -101,6 +104,7 @@ Get the current transaction nonce of the Safe multisig
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Safe Multisig Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -123,6 +127,7 @@ Check if a module is enabled on the Safe multisig
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Safe Multisig Address. |
 | `module` | `address` | Yes |  |  | Module Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -146,6 +151,7 @@ Get a paginated list of enabled modules on the Safe multisig
 | `contractAddress` | `string` | Yes |  |  | Safe Multisig Address. |
 | `start` | `address` | No | `0x0000000000000000000000000000000000000001` |  | Start Address (address). |
 | `pageSize` | `uint256` | No | `10` |  | Page Size (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -170,6 +176,7 @@ Fetch pending multisig transactions from a Safe that have not been executed yet.
 | `safeAddress` | `string` | Yes |  |  | Safe Address. |
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `signerAddress` | `string` | No |  |  | Signer Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 

@@ -50,6 +50,7 @@ Split Standardized Yield tokens into Principal Tokens and Yield Tokens
 | `minPyOut` | `uint256` | Yes |  |  | Minimum PT/YT Out (wei) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -80,6 +81,7 @@ Merge Principal Tokens and Yield Tokens back into Standardized Yield tokens
 | `minSyOut` | `uint256` | Yes |  |  | Minimum SY Out (wei) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -104,6 +106,7 @@ Check the vePENDLE voting power balance of an address
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1` | Network. |
 | `user` | `address` | Yes |  |  | Wallet Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -124,6 +127,7 @@ Get the stored total vePENDLE supply across all lockers
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -145,6 +149,7 @@ Get the lock position data for an address (amount and expiry)
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1` | Network. |
 | `user` | `address` | Yes |  |  | Wallet Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -168,6 +173,7 @@ Get the expiry timestamp of a Pendle market
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Pendle Market Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -189,6 +195,7 @@ Check whether a Pendle market has passed its expiry date
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Pendle Market Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -211,6 +218,7 @@ Check the LP token balance for a Pendle market position
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Pendle Market Address. |
 | `account` | `address` | Yes |  |  | Wallet Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -233,6 +241,7 @@ Check the active (non-expired) LP balance earning rewards in a Pendle market
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Pendle Market Address. |
 | `user` | `address` | Yes |  |  | Wallet Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -255,6 +264,7 @@ Check the Principal Token balance of an address
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Principal Token (PT) Address. |
 | `account` | `address` | Yes |  |  | Wallet Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -276,6 +286,7 @@ Check whether a Principal Token has passed its maturity date
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Principal Token (PT) Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -298,6 +309,7 @@ Check the Yield Token balance of an address
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Yield Token (YT) Address. |
 | `account` | `address` | Yes |  |  | Wallet Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -320,6 +332,7 @@ Check the Standardized Yield token balance of an address
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Standardized Yield (SY) Address. |
 | `account` | `address` | Yes |  |  | Wallet Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -341,6 +354,7 @@ Get the current exchange rate between SY and its underlying asset
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Standardized Yield (SY) Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 

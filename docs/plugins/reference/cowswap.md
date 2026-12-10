@@ -39,6 +39,7 @@ Returns the EIP-712 domain separator used to compute order digests for this depl
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -59,6 +60,7 @@ Returns the GPv2VaultRelayer address that users must approve sell tokens to
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -80,6 +82,7 @@ Returns how much of an order has been filled so far in sell token units
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
 | `orderUid` | `bytes` | Yes |  |  | Order UID (56 bytes) (bytes). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -101,6 +104,7 @@ Returns the pre-signature status for an order. Non-zero means the order is pre-s
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
 | `orderUid` | `bytes` | Yes |  |  | Order UID (56 bytes) (bytes). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -126,6 +130,7 @@ Pre-sign an order on-chain for smart contract wallets that cannot sign off-chain
 | `signed` | `bool` | Yes |  |  | Signed (true to enable, false to cancel) (bool). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -153,6 +158,7 @@ Permanently cancel an order on-chain by marking it as fully filled
 | `orderUid` | `bytes` | Yes |  |  | Order UID (56 bytes) (bytes). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -178,6 +184,7 @@ Returns whether a specific conditional order has been registered by an owner
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
 | `owner` | `address` | Yes |  |  | Owner Address (address). |
 | `orderHash` | `bytes32` | Yes |  |  | Order Hash (bytes32). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -200,6 +207,7 @@ Read conditional order state stored by the order handler in the cabinet key-valu
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
 | `owner` | `address` | Yes |  |  | Owner Address (address). |
 | `key` | `bytes32` | Yes |  |  | Storage Key (bytes32). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -224,6 +232,7 @@ Remove a previously created conditional order to prevent future execution
 | `singleOrderHash` | `bytes32` | Yes |  |  | Order Hash (bytes32). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -252,6 +261,7 @@ Create a programmatic conditional order (TWAP, stop-loss) on ComposableCoW that 
 | `dispatch` | `bool` | Yes |  |  | Dispatch (true to emit event for watchtower to pick up) (bool). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 

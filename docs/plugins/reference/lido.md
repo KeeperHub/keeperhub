@@ -54,6 +54,7 @@ Lock one or more stETH amounts in Lido's queue and mint the withdrawal NFT to th
 | `owner` | `address` | Yes |  |  | Withdrawal NFT Owner (address). Use the executing wallet if this workflow will also claim the withdrawal later. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -82,6 +83,7 @@ Lock one or more wstETH amounts in Lido's queue and mint the withdrawal NFT to t
 | `owner` | `address` | Yes |  |  | Withdrawal NFT Owner (address). Use the executing wallet if this workflow will also claim the withdrawal later. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -106,6 +108,7 @@ List withdrawal request IDs owned by an address.
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1` | Network. |
 | `owner` | `address` | Yes |  |  | Withdrawal NFT Owner (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -128,6 +131,7 @@ Read the owner, locked amount, and finalization state for withdrawal request IDs
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1` | Network. |
 | `requestIds` | `uint256[]` | Yes |  |  | Request IDs (uint256\[\]). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -149,6 +153,7 @@ Read the final checkpoint index used to calculate claim hints.
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -173,6 +178,7 @@ Calculate claim hints for withdrawal request IDs.
 | `requestIds` | `uint256[]` | Yes |  |  | Request IDs (uint256\[\]). |
 | `firstIndex` | `uint256` | Yes |  |  | First Checkpoint Index (uint256). |
 | `lastIndex` | `uint256` | Yes |  |  | Last Checkpoint Index (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -196,6 +202,7 @@ Read the ETH currently claimable for finalized withdrawal requests.
 | `network` | `string` | Yes |  | chain ids `1` | Network. |
 | `requestIds` | `uint256[]` | Yes |  |  | Request IDs (uint256\[\]). |
 | `hints` | `uint256[]` | Yes |  |  | Checkpoint Hints (uint256\[\]). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -222,6 +229,7 @@ Claim finalized requests to the request owner. This action has no arbitrary reci
 | `hints` | `uint256[]` | Yes |  |  | Checkpoint Hints (uint256\[\]). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -249,6 +257,7 @@ Wrap stETH tokens into non-rebasing wstETH (requires stETH approval first)
 | `_stETHAmount` | `uint256` | Yes |  |  | stETH Amount (wei) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -276,6 +285,7 @@ Unwrap wstETH back to rebasing stETH at the current exchange rate
 | `_wstETHAmount` | `uint256` | Yes |  |  | wstETH Amount (wei) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -300,6 +310,7 @@ Convert a wstETH amount to its equivalent stETH value at the current rate
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `11155111` | Network. |
 | `_wstETHAmount` | `uint256` | Yes |  |  | wstETH Amount (wei) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -321,6 +332,7 @@ Convert a stETH amount to its equivalent wstETH value at the current rate
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `11155111` | Network. |
 | `_stETHAmount` | `uint256` | Yes |  |  | stETH Amount (wei) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -341,6 +353,7 @@ Get the current stETH value of 1 wstETH (exchange rate from wstETH to stETH)
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `11155111` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -361,6 +374,7 @@ Get the current wstETH value of 1 stETH (inverse exchange rate)
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `11155111` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -382,6 +396,7 @@ Check the wstETH balance of an address
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `11155111`, `8453` | Network. |
 | `account` | `address` | Yes |  |  | Wallet Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -402,6 +417,7 @@ Get the total supply of wstETH tokens
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `11155111`, `8453` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -423,6 +439,7 @@ Check the wstETH balance of an address on L2
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `account` | `address` | Yes |  |  | Wallet Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -443,6 +460,7 @@ Get the total supply of wstETH tokens on L2
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -464,6 +482,7 @@ Check the stETH balance of an address
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `11155111` | Network. |
 | `account` | `address` | Yes |  |  | Wallet Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -489,6 +508,7 @@ Approve the wstETH contract (or another spender) to transfer stETH on your behal
 | `amount` | `uint256` | Yes |  |  | Approval Amount (wei) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 

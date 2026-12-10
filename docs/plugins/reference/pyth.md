@@ -40,6 +40,7 @@ Read the last pushed on-chain price of any age (check publishTime for freshness)
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `56`, `137`, `999`, `8453`, `42161`, `43114`, `11155111` | Network. |
 | `id` | `bytes32` | Yes |  |  | Price Feed ID (bytes32 hex) (bytes32). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -65,6 +66,7 @@ Read the current price tuple for a Pyth price feed. Reverts with StalePrice() if
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `56`, `137`, `999`, `8453`, `42161`, `43114`, `11155111` | Network. |
 | `id` | `bytes32` | Yes |  |  | Price Feed ID (bytes32 hex) (bytes32). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -91,6 +93,7 @@ Read the current price tuple for a Pyth price feed, reverting if older than spec
 | `network` | `string` | Yes |  | chain ids `1`, `56`, `137`, `999`, `8453`, `42161`, `43114`, `11155111` | Network. |
 | `id` | `bytes32` | Yes |  |  | Price Feed ID (bytes32 hex) (bytes32). |
 | `age` | `uint256` | Yes |  |  | Max Age (seconds) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -116,6 +119,7 @@ Read the last pushed on-chain EMA price of any age (check publishTime for freshn
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `56`, `137`, `999`, `8453`, `42161`, `43114`, `11155111` | Network. |
 | `id` | `bytes32` | Yes |  |  | Price Feed ID (bytes32 hex) (bytes32). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -141,6 +145,7 @@ Read the current exponential moving average (EMA) price tuple from the on-chain 
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `56`, `137`, `999`, `8453`, `42161`, `43114`, `11155111` | Network. |
 | `id` | `bytes32` | Yes |  |  | Price Feed ID (bytes32 hex) (bytes32). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -167,6 +172,7 @@ Read the current EMA price tuple from the Pyth contract, reverting if older than
 | `network` | `string` | Yes |  | chain ids `1`, `56`, `137`, `999`, `8453`, `42161`, `43114`, `11155111` | Network. |
 | `id` | `bytes32` | Yes |  |  | Price Feed ID (bytes32 hex) (bytes32). |
 | `age` | `uint256` | Yes |  |  | Max Age (seconds) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -193,6 +199,7 @@ Read the last pushed on-chain price of any age from a custom Pyth oracle address
 | `network` | `string` | Yes |  | chain ids `1`, `56`, `137`, `999`, `8453`, `42161`, `43114`, `11155111` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Custom Pyth Oracle Address. |
 | `id` | `bytes32` | Yes |  |  | Price Feed ID (bytes32 hex) (bytes32). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -219,6 +226,7 @@ Read current price tuple from a custom Pyth oracle contract address.
 | `network` | `string` | Yes |  | chain ids `1`, `56`, `137`, `999`, `8453`, `42161`, `43114`, `11155111` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Custom Pyth Oracle Address. |
 | `id` | `bytes32` | Yes |  |  | Price Feed ID (bytes32 hex) (bytes32). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -246,6 +254,7 @@ Read price tuple from a custom Pyth oracle address with max age assertion.
 | `contractAddress` | `string` | Yes |  |  | Custom Pyth Oracle Address. |
 | `id` | `bytes32` | Yes |  |  | Price Feed ID (bytes32 hex) (bytes32). |
 | `age` | `uint256` | Yes |  |  | Max Age (seconds) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -272,6 +281,7 @@ Read the last pushed on-chain EMA price of any age from a custom Pyth oracle add
 | `network` | `string` | Yes |  | chain ids `1`, `56`, `137`, `999`, `8453`, `42161`, `43114`, `11155111` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Custom Pyth Oracle Address. |
 | `id` | `bytes32` | Yes |  |  | Price Feed ID (bytes32 hex) (bytes32). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -298,6 +308,7 @@ Read EMA price tuple from a custom Pyth oracle contract address.
 | `network` | `string` | Yes |  | chain ids `1`, `56`, `137`, `999`, `8453`, `42161`, `43114`, `11155111` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Custom Pyth Oracle Address. |
 | `id` | `bytes32` | Yes |  |  | Price Feed ID (bytes32 hex) (bytes32). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -325,6 +336,7 @@ Read EMA price tuple from a custom Pyth oracle address with max age assertion.
 | `contractAddress` | `string` | Yes |  |  | Custom Pyth Oracle Address. |
 | `id` | `bytes32` | Yes |  |  | Price Feed ID (bytes32 hex) (bytes32). |
 | `age` | `uint256` | Yes |  |  | Max Age (seconds) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 

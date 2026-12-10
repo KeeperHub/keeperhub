@@ -98,6 +98,7 @@ const DATABASE_URL = process.env.DATABASE_URL ?? "";
 const PREFIX = `bwt_${Date.now().toString(36)}_`;
 const USER_ID = `${PREFIX}user`;
 const ORG_ID = `${PREFIX}org`;
+const OWN_RPC_CONFIG_ID = `${PREFIX}own_rpc`;
 const WORKFLOW_ID = `${PREFIX}wf`;
 
 type Db = typeof import("@/lib/db").db;
@@ -793,19 +794,21 @@ describe.skipIf(SKIP)("runs that waited for Not before", () => {
       await pausedWith([...reads, ["notify-1", "discord/send-message"]])
     ).toBe(true);
     expect(await pausedWith([["new-1", "someplugin/new-action"]])).toBe(true);
-    // A user with an RPC URL of their own: a read may have gone to their server, so it bills; logic does not.
-    await db.insert(schema.userRpcPreferences).values({
-      userId: USER_ID,
+    // An organization with an RPC endpoint of its own: a read may have gone to its server, so it bills; logic does not.
+    await db.insert(schema.organizationRpcConfigs).values({
+      id: OWN_RPC_CONFIG_ID,
+      organizationId: ORG_ID,
       chainId: 8453,
-      primaryRpcUrl: "https://rpc.example.com",
+      name: "Own node",
+      encryptedUrls: "unused",
     });
     try {
       expect(await pausedWith(reads)).toBe(true);
       expect(await pausedWith([["cond-1", "Condition"]])).toBe(false);
     } finally {
       await db
-        .delete(schema.userRpcPreferences)
-        .where(eq(schema.userRpcPreferences.userId, USER_ID));
+        .delete(schema.organizationRpcConfigs)
+        .where(eq(schema.organizationRpcConfigs.id, OWN_RPC_CONFIG_ID));
     }
     expect(await pausedWith(reads)).toBe(false);
   });

@@ -84,8 +84,8 @@ const LOGIC_STEPS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Whether a step of this type that ran acted or cost something. With `ownRpc` (the run's user set an RPC URL of
- * their own), a read may have gone to their server, so only logic and data steps stay neutral.
+ * Whether a step of this type that ran acted or cost something. With `ownRpc` (the run's organization has an RPC
+ * endpoint of its own), a read may have gone to its server, so only logic and data steps stay neutral.
  */
 export function stepActsOrCosts(nodeType: string, ownRpc: boolean): boolean {
   const type = LEGACY_ACTION_MAPPINGS[nodeType] ?? nodeType;

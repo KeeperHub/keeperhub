@@ -21,6 +21,7 @@ import type {
 } from "../errors/execution-status";
 import type { ErrorCategory } from "../logging";
 import type { PythSignal } from "../pyth/price-trigger";
+import type { RpcEndpointUsage, RpcOrigin } from "../rpc/engine/types";
 import type { IntegrationType } from "../types/integration";
 import { generateId } from "../utils/id";
 import type { RunOutcomeCode } from "../workflow/executor/run-outcome-keys";
@@ -1020,6 +1021,16 @@ export const workflowExecutionLogs = pgTable(
      * user their own steps filter on it.
      */
     deletedAt: timestamp("deleted_at"),
+    /**
+     * Which endpoint served the step's RPC calls: the organization's own
+     * (`rpcConfigId` names the config) or KeeperHub's. Null for steps that
+     * made no RPC call and for rows written before attribution existed.
+     */
+    rpcOrigin: text("rpc_origin").$type<RpcOrigin>(),
+    rpcConfigId: text("rpc_config_id"),
+    rpcFailedOver: boolean("rpc_failed_over"),
+    /** Every endpoint the RPC calls reached, with their counts. */
+    rpcEndpoints: jsonb("rpc_endpoints").$type<RpcEndpointUsage[]>(),
   },
   (table) => [
     index("idx_exec_logs_started_at").on(table.startedAt),
@@ -1281,6 +1292,13 @@ export {
   workflowPayments,
 } from "./schema-payments";
 export { platformSwitches } from "./schema-platform-switches";
+export {
+  type OrganizationRpcConfigRow,
+  organizationRpcChainPolicy,
+  organizationRpcConfigs,
+  organizationRpcUsageHourly,
+  organizationRpcUsageReports,
+} from "./schema-rpc";
 export {
   type NewTempoHeldPayment,
   type TempoHeldPayment,

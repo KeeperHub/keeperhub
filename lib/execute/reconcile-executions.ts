@@ -23,6 +23,8 @@ import {
 } from "@/lib/metrics/collectors/prometheus";
 import { NA_ERROR_TYPE } from "@/lib/metrics/metric-constants";
 import { resolveOrgSlugForCounter } from "@/lib/metrics/org-slug.server";
+import { rpcScopeForOrganization } from "@/lib/rpc/engine";
+import type { RpcScope } from "@/lib/rpc/engine/types";
 import { DAY_MS } from "@/lib/utils/duration";
 import {
   type CopyHashes,
@@ -40,6 +42,7 @@ import {
   hasUnreadableReceipt,
   verifyExecutionReceipts,
 } from "@/lib/web3/verify-receipt";
+import { findOrganizationIdForExecution } from "@/lib/workflow/executor/helpers";
 import { mergeReceiptResults } from "@/lib/workflow/executor/logging";
 import {
   type RunOutcome,
@@ -115,12 +118,18 @@ type SettledStatus = "success" | RunOutcome | ErrorStatus;
 
 type UnconfirmedDirectExecution = Pick<
   DirectExecution,
-  "id" | "transactionHash" | "network" | "receipts" | "createdAt"
+  | "id"
+  | "organizationId"
+  | "transactionHash"
+  | "network"
+  | "receipts"
+  | "createdAt"
 >;
 
 type UnconfirmedWorkflowExecution = {
   id: string;
   workflowId: string;
+  organizationId: string | null;
   transactionHashes: TransactionHashEntry[] | null;
   startedAt: Date;
   // KEEP-1281: which way this row entered `unconfirmed`.
@@ -235,9 +244,10 @@ async function reconcileOne(
     return settledOutcome(settled, "failed");
   }
 
-  const { allVerified, results } = await verifyExecutionReceipts([
-    { hash, chainId },
-  ]);
+  const { allVerified, results } = await verifyExecutionReceipts(
+    [{ hash, chainId }],
+    rpcScopeForOrganization(execution.organizationId)
+  );
   const receipts = toReceiptEntries(results);
 
   if (allVerified) {
@@ -480,15 +490,20 @@ async function reconcileWorkflow(
     return "failed";
   }
 
+  const organizationId =
+    execution.organizationId ??
+    (await findOrganizationIdForExecution(execution.id));
+  const scope = rpcScopeForOrganization(organizationId);
   const verified = await verifyExecutionReceipts(
-    verifiable.map((entry) => ({ hash: entry.hash, chainId: entry.chainId }))
+    verifiable.map((entry) => ({ hash: entry.hash, chainId: entry.chainId })),
+    scope
   );
   // Only a run whose logs carry a bundle route has bundle rows to read.
   const bundleSent = needsBundleCheck(verified.results)
     ? await runSentBundle(execution.id, logged, failureOrigin)
     : false;
   const swapped = bundleSent
-    ? await swapMinedBundleHashes(execution.id, entries, verified)
+    ? await swapMinedBundleHashes(execution.id, entries, verified, scope)
     : undefined;
   const { allVerified, results } = swapped?.verified ?? verified;
   const settledHashes = swapped?.entries ?? logged?.hashes;
@@ -640,7 +655,8 @@ function verificationFailure(
 async function swapMinedBundleHashes(
   executionId: string,
   entries: readonly TransactionHashEntry[],
-  verified: Verified
+  verified: Verified,
+  scope: RpcScope
 ): Promise<
   { entries: TransactionHashEntry[]; verified: Verified } | undefined
 > {
@@ -685,7 +701,8 @@ async function swapMinedBundleHashes(
         entry.chainId === undefined
           ? []
           : [{ hash: entry.hash, chainId: entry.chainId }]
-      )
+      ),
+      scope
     ),
   };
 }
@@ -758,6 +775,7 @@ export async function reconcileUnconfirmedExecutions(
 
   const directColumns = {
     id: directExecutions.id,
+    organizationId: directExecutions.organizationId,
     transactionHash: directExecutions.transactionHash,
     network: directExecutions.network,
     receipts: directExecutions.receipts,
@@ -793,6 +811,7 @@ export async function reconcileUnconfirmedExecutions(
   const workflowColumns = {
     id: workflowExecutions.id,
     workflowId: workflowExecutions.workflowId,
+    organizationId: workflowExecutions.organizationId,
     transactionHashes: workflowExecutions.transactionHashes,
     startedAt: workflowExecutions.startedAt,
     errorType: workflowExecutions.errorType,

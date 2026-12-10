@@ -44,6 +44,7 @@ import {
   ProtocolBoolField,
   protocolBoolFieldValue,
 } from "@/components/workflow/config/protocol-fields/protocol-bool-field";
+import { RpcConfigSelectField } from "@/components/workflow/config/rpc-config-select-field";
 import {
   EditorChangeNotice,
   SendModeField,
@@ -66,6 +67,7 @@ import {
 } from "@/lib/workflow/editor/extension-registry";
 import { chooseNetwork } from "@/lib/workflow/editor/send-mode-editor";
 import { evaluateShowWhen } from "@/lib/workflow/editor/show-when";
+import { RPC_SELECTION_FIELD_TYPE } from "@/lib/workflow/rpc-selection-field";
 import { nodesAtom } from "@/lib/workflow/store";
 
 // ============================================================================
@@ -168,6 +170,26 @@ function NetworkSelectField({
 registerFieldRenderer("chain-select", (context) => (
   <NetworkSelectField key={context.field.key} {...context} />
 ));
+
+/**
+ * RPC Config Select Field
+ * Which RPC endpoints a node uses: auto, KeeperHub, or one of the
+ * organization's configs for the node's network
+ */
+registerFieldRenderer(
+  RPC_SELECTION_FIELD_TYPE,
+  ({ field, config, onUpdateConfig, disabled }) => (
+    <div className="space-y-2" key={field.key}>
+      <ProtocolFieldLabel field={field} />
+      <RpcConfigSelectField
+        config={config}
+        disabled={disabled}
+        field={field}
+        onUpdateConfig={onUpdateConfig}
+      />
+    </div>
+  )
+);
 
 /**
  * Token Select Field

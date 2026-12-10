@@ -63,6 +63,7 @@ Check a user's supply shares, borrow shares, and collateral in a Morpho market
 | `network` | `string` | Yes |  | chain ids `1`, `8453`, `11155111` | Network. |
 | `id` | `bytes32` | Yes |  |  | Market ID (bytes32). |
 | `user` | `address` | Yes |  |  | User Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -87,6 +88,7 @@ Check total supply, borrows, last update time, and fee for a Morpho market
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453`, `11155111` | Network. |
 | `id` | `bytes32` | Yes |  |  | Market ID (bytes32). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -114,6 +116,7 @@ Resolve a market ID to its parameters: loan token, collateral token, oracle, IRM
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453`, `11155111` | Network. |
 | `id` | `bytes32` | Yes |  |  | Market ID (bytes32). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -141,6 +144,7 @@ Check if an address is authorized to act on behalf of another in Morpho
 | `network` | `string` | Yes |  | chain ids `1`, `8453`, `11155111` | Network. |
 | `authorizer` | `address` | Yes |  |  | Authorizer Address (address). |
 | `authorized` | `address` | Yes |  |  | Authorized Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -167,6 +171,7 @@ Grant or revoke authorization for another address to act on your behalf in Morph
 | `newIsAuthorized` | `bool` | Yes |  |  | Authorize (bool). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -196,6 +201,7 @@ Borrow tokens and repay within the same transaction via Morpho flash loan
 | `data` | `bytes` | No | `0x` |  | Callback Data (bytes). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -231,6 +237,7 @@ Supply loan tokens to a Morpho market. Specify amount in assets or shares (set t
 | `data` | `bytes` | No | `0x` |  | Callback Data (bytes). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -266,6 +273,7 @@ Withdraw supplied loan tokens from a Morpho market. Specify amount in assets or 
 | `receiver` | `address` | Yes |  |  | Receiver Address (address). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -300,6 +308,7 @@ Deposit collateral tokens into a Morpho market for borrowing
 | `data` | `bytes` | No | `0x` |  | Callback Data (bytes). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -335,6 +344,7 @@ Borrow loan tokens from a Morpho market against deposited collateral
 | `receiver` | `address` | Yes |  |  | Receiver Address (address). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -370,6 +380,7 @@ Repay borrowed loan tokens to a Morpho market. Specify amount in assets or share
 | `data` | `bytes` | No | `0x` |  | Callback Data (bytes). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -404,6 +415,7 @@ Remove collateral tokens from a Morpho market position
 | `receiver` | `address` | Yes |  |  | Receiver Address (address). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -439,6 +451,7 @@ Liquidate an undercollateralized position in a Morpho market
 | `data` | `bytes` | No | `0x` |  | Callback Data (bytes). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -470,6 +483,7 @@ Trigger interest accrual for a Morpho market to update supply and borrow indices
 | `lltv` | `uint256` | Yes |  |  | Liquidation LTV (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -499,6 +513,7 @@ Deposit assets into the ERC-4626 vault and receive shares
 | `receiver` | `address` | Yes |  |  | Receiver Address (address). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -528,6 +543,7 @@ Mint exact vault shares by depositing the required amount of assets
 | `receiver` | `address` | Yes |  |  | Receiver Address (address). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -558,6 +574,7 @@ Withdraw assets from the ERC-4626 vault by specifying asset amount
 | `owner` | `address` | Yes |  |  | Share Owner Address (address). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -588,6 +605,7 @@ Redeem shares from the ERC-4626 vault for underlying assets
 | `owner` | `address` | Yes |  |  | Share Owner Address (address). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -612,6 +630,7 @@ Get the address of the underlying asset token for this vault
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `contractAddress` | `string` | Yes |  |  | MetaMorpho Vault Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -634,6 +653,7 @@ Get the total amount of underlying assets held by the vault
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `contractAddress` | `string` | Yes |  |  | MetaMorpho Vault Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -656,6 +676,7 @@ Get the total supply of vault shares
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `contractAddress` | `string` | Yes |  |  | MetaMorpho Vault Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -679,6 +700,7 @@ Get the vault share balance of an address
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `contractAddress` | `string` | Yes |  |  | MetaMorpho Vault Address. |
 | `account` | `address` | Yes |  |  | Wallet Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -702,6 +724,7 @@ Convert a vault share amount to its underlying asset value at the current rate
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `contractAddress` | `string` | Yes |  |  | MetaMorpho Vault Address. |
 | `shares` | `uint256` | Yes |  |  | Shares Amount (wei) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -725,6 +748,7 @@ Convert an asset amount to the equivalent vault shares at the current rate
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `contractAddress` | `string` | Yes |  |  | MetaMorpho Vault Address. |
 | `assets` | `uint256` | Yes |  |  | Asset Amount (wei) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -748,6 +772,7 @@ Preview how many shares a given asset deposit would yield
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `contractAddress` | `string` | Yes |  |  | MetaMorpho Vault Address. |
 | `assets` | `uint256` | Yes |  |  | Asset Amount (wei) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -771,6 +796,7 @@ Preview how many assets are needed to mint a given number of shares
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `contractAddress` | `string` | Yes |  |  | MetaMorpho Vault Address. |
 | `shares` | `uint256` | Yes |  |  | Shares Amount (wei) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -794,6 +820,7 @@ Preview how many shares must be burned to withdraw a given asset amount
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `contractAddress` | `string` | Yes |  |  | MetaMorpho Vault Address. |
 | `assets` | `uint256` | Yes |  |  | Asset Amount (wei) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -817,6 +844,7 @@ Preview how many assets a given share redemption would yield
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `contractAddress` | `string` | Yes |  |  | MetaMorpho Vault Address. |
 | `shares` | `uint256` | Yes |  |  | Shares Amount (wei) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -840,6 +868,7 @@ Get the maximum amount of assets that can be deposited for a receiver
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `contractAddress` | `string` | Yes |  |  | MetaMorpho Vault Address. |
 | `receiver` | `address` | Yes |  |  | Receiver Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -863,6 +892,7 @@ Get the maximum number of shares that can be minted for a receiver
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `contractAddress` | `string` | Yes |  |  | MetaMorpho Vault Address. |
 | `receiver` | `address` | Yes |  |  | Receiver Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -886,6 +916,7 @@ Get the maximum amount of assets that can be withdrawn by an owner
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `contractAddress` | `string` | Yes |  |  | MetaMorpho Vault Address. |
 | `owner` | `address` | Yes |  |  | Owner Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -909,6 +940,7 @@ Get the maximum number of shares that can be redeemed by an owner
 | `network` | `string` | Yes |  | a chain id | Network. |
 | `contractAddress` | `string` | Yes |  |  | MetaMorpho Vault Address. |
 | `owner` | `address` | Yes |  |  | Owner Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 

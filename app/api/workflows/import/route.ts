@@ -25,6 +25,7 @@ import {
 } from "@/lib/workflow/export-schema";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import { releaseUnownedSafes } from "@/lib/workflow/release-unowned-safes";
+import { stripOrgRpcSelection } from "@/lib/workflow/strip-org-rpc-selection";
 import {
   attachWorkflowMeta,
   jsonWithEtag,
@@ -160,9 +161,13 @@ export async function POST(request: Request): Promise<NextResponse> {
       return nonCanonical;
     }
     // An export can come from any organization: a step on a Safe this one does
-    // not own has no sender until one is picked.
+    // not own has no sender until one is picked, and its pinned RPC configs
+    // belong to the source organization.
     const { nodes: importedNodes, needingSender: stepsNeedingSender } =
-      await releaseUnownedSafes(sanitizedImport.nodes, organizationId);
+      await releaseUnownedSafes(
+        stripOrgRpcSelection(sanitizedImport.nodes),
+        organizationId
+      );
     const sanitized = { ...sanitizedImport, nodes: importedNodes };
 
     const result = await applyWorkflowDefinition({
@@ -170,6 +175,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         nodes: sanitized.nodes,
         edges: sanitized.edges,
         organizationId,
+        name: exportPayload.workflow.name,
       }),
       persist: async () => {
         const [inserted] = await db

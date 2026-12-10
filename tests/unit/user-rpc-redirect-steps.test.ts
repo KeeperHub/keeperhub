@@ -39,25 +39,33 @@ vi.mock("@/lib/safe-fetch", async () => {
     },
   };
 });
-const { rpc } = vi.hoisted(() => ({ rpc: { userRpc: true, url: "" } }));
-vi.mock("@/lib/rpc/provider-factory", async () => {
+const { endpoint } = vi.hoisted(() => ({
+  endpoint: { orgOwned: true, url: "" },
+}));
+// Every step's route is the redirecting server; orgOwned stands for an organization endpoint.
+vi.mock("@/lib/rpc/engine", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/rpc/engine")>();
   const { RpcProviderManager } = await import("@/lib/rpc/providers");
-  return {
-    getRpcProvider: () =>
-      Promise.resolve(
-        new RpcProviderManager({
-          config: {
-            primaryRpcUrl: rpc.url,
-            fallbackRpcUrl: `${rpc.url}/other`,
-            maxRetries: 1,
-            chainName: "Ethereum",
-            chainId: 1,
-            userRpc: rpc.userRpc,
-          },
-        })
-      ),
-    isSolanaChain: () => false,
-  };
+  const { RpcOrigin } = await import("@/lib/rpc/engine/types");
+  const evm = () =>
+    Promise.resolve({
+      manager: new RpcProviderManager({
+        config: {
+          primaryRpcUrl: endpoint.url,
+          fallbackRpcUrl: `${endpoint.url}/other`,
+          maxRetries: 1,
+          chainName: "Ethereum",
+          chainId: 1,
+          failureOwner: endpoint.orgOwned ? RpcOrigin.ORG : RpcOrigin.PLATFORM,
+        },
+      }),
+      route: {
+        chain: { chainId: 1, name: "Ethereum" },
+        primary: { role: "primary" },
+        ownRpcOnly: false,
+      },
+    });
+  return { ...actual, rpc: { ...actual.rpc, evm } };
 });
 
 // Send as Bundle: only the bundle's own pre-send read goes out, on the step's RPC.
@@ -95,7 +103,7 @@ import {
 } from "@/lib/errors/classify";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { ErrorCategory } from "@/lib/logging";
-import { getRpcProvider } from "@/lib/rpc/provider-factory";
+import { rpc } from "@/lib/rpc/engine";
 import { batchReadContractStep } from "@/plugins/web3/steps/batch-read-contract";
 import { checkAllowanceStep } from "@/plugins/web3/steps/check-allowance";
 import { checkBalanceStep } from "@/plugins/web3/steps/check-balance";
@@ -219,8 +227,8 @@ async function bundleBeforeSending(): Promise<unknown> {
     chainId: 1,
     organizationId: "org-1",
     walletAddress: `0x${"aa".repeat(20)}`,
-    rpcUrl: rpc.url,
-    rpcManager: await getRpcProvider({ chainId: 1 } as never),
+    rpcUrl: endpoint.url,
+    rpcManager: (await rpc.evm({} as never, 1)).manager,
     traceExecuted: () => Promise.resolve(undefined),
     txContext: {} as never,
     contractAddress: TOKEN,
@@ -263,7 +271,7 @@ beforeAll(async () => {
   await new Promise<void>((resolve) =>
     server.listen(0, "127.0.0.1", () => resolve())
   );
-  rpc.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  endpoint.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 
 afterAll(async () => {
@@ -279,13 +287,13 @@ function classified(result: StepResult) {
 }
 
 describe("a redirecting RPC keeps its fault domain through each step's wrapper", () => {
-  it.each(STEPS)("%s: the user's own RPC preference", async (_name, run) => {
-    rpc.userRpc = true;
+  it.each(STEPS)("%s: the organization's own endpoint", async (_name, run) => {
+    endpoint.orgOwned = true;
     const result = (await run()) as StepResult;
 
     expect(result.success).toBe(false);
     expect(result.error).toContain(
-      "Your RPC preference for Ethereum answered with a redirect, which is not followed; set it to the final https:// address"
+      "Your RPC endpoint for Ethereum answered with a redirect, which is not followed; set it to the final https:// address"
     );
     expect(result.errorClass).toBe(ExecutionErrorType.USER);
     expect(classified(result)).toEqual({
@@ -298,7 +306,7 @@ describe("a redirecting RPC keeps its fault domain through each step's wrapper",
   it.each(STEPS)(
     "%s: a platform URL stays a platform fault",
     async (_name, run) => {
-      rpc.userRpc = false;
+      endpoint.orgOwned = false;
       const result = (await run()) as StepResult;
 
       expect(result.success).toBe(false);
@@ -315,27 +323,30 @@ describe("a redirecting RPC keeps its fault domain through each step's wrapper",
 describe("Query Events keeps the class of its latest-block read", () => {
   const queries = STEPS.filter(([name]) => name.startsWith("Query Events"));
 
-  it.each(queries)("%s: the user's own RPC preference", async (_name, run) => {
-    rpc.userRpc = true;
-    redirected.add("eth_blockNumber");
-    try {
-      const result = (await run()) as StepResult;
+  it.each(queries)(
+    "%s: the organization's own endpoint",
+    async (_name, run) => {
+      endpoint.orgOwned = true;
+      redirected.add("eth_blockNumber");
+      try {
+        const result = (await run()) as StepResult;
 
-      expect(result.success).toBe(false);
-      expect(result.error).toMatch(/^Could not read the latest block: /);
-      expect(result.error).toContain(
-        "Your RPC preference for Ethereum answered with a redirect"
-      );
-      expect(result.errorClass).toBe(ExecutionErrorType.USER);
-    } finally {
-      redirected.clear();
+        expect(result.success).toBe(false);
+        expect(result.error).toMatch(/^Could not read the latest block: /);
+        expect(result.error).toContain(
+          "Your RPC endpoint for Ethereum answered with a redirect"
+        );
+        expect(result.errorClass).toBe(ExecutionErrorType.USER);
+      } finally {
+        redirected.clear();
+      }
     }
-  });
+  );
 
   it.each(queries)(
     "%s: a platform URL declares no class",
     async (_name, run) => {
-      rpc.userRpc = false;
+      endpoint.orgOwned = false;
       redirected.add("eth_blockNumber");
       try {
         const result = (await run()) as StepResult;
@@ -352,8 +363,8 @@ describe("Query Events keeps the class of its latest-block read", () => {
 });
 
 describe("Send as Bundle keeps the class of a read before sending", () => {
-  it("the user's own RPC preference: their fault, with the fix", async () => {
-    rpc.userRpc = true;
+  it("the organization's own endpoint: its fault, with the fix", async () => {
+    endpoint.orgOwned = true;
     const result = (await bundleBeforeSending()) as StepResult & {
       broadcastAttempted?: boolean;
     };
@@ -361,14 +372,14 @@ describe("Send as Bundle keeps the class of a read before sending", () => {
     expect(result.success).toBe(false);
     expect(result.broadcastAttempted).toBe(false);
     expect(result.error).toContain(
-      "Your RPC preference for Ethereum answered with a redirect, which is not followed; set it to the final https:// address"
+      "Your RPC endpoint for Ethereum answered with a redirect, which is not followed; set it to the final https:// address"
     );
     expect(result.errorClass).toBe(ExecutionErrorType.USER);
     expect(classified(result).errorType).toBe(ExecutionErrorType.USER);
   });
 
   it("a platform URL declares no class", async () => {
-    rpc.userRpc = false;
+    endpoint.orgOwned = false;
     const result = (await bundleBeforeSending()) as StepResult;
 
     expect(result.success).toBe(false);

@@ -66,6 +66,7 @@ Quote the LINK (or native) fee for a CCIP cross-chain message before sending
 | `feeToken` | `address` | Yes |  |  | Fee Token Address (address). Token used to pay CCIP fees. Use the LINK token address to pay in LINK, or 0x0000000000000000000000000000000000000000 to pay in native gas (sent as msg.value). |
 | `data` | `bytes` | No | `0x` |  | Data Payload (bytes). Arbitrary bytes payload sent alongside tokens. Use 0x (empty) for token-only transfers. Only needed when sending instructions to a contract that implements ccipReceive on the destination chain. |
 | `extraArgs` | `bytes` | No | `0x97a657c90000000000000000000000000000000000000000000000000000000000000000` |  | Extra Args (bytes). Encoded execution options for the destination chain. Default sets gasLimit=0, which is correct for EOA token transfers. Increase gasLimit when the receiver is a contract that runs logic in ccipReceive. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -97,6 +98,7 @@ Send a cross-chain message (token transfer and/or arbitrary data) via Chainlink 
 | `extraArgs` | `bytes` | No | `0x97a657c90000000000000000000000000000000000000000000000000000000000000000` |  | Extra Args (bytes). Encoded execution options for the destination chain. Default sets gasLimit=0, which is correct for EOA token transfers. Increase gasLimit when the receiver is a contract that runs logic in ccipReceive. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -125,6 +127,7 @@ Mint 1 CCIP-BnM test token to an address. Testnet only - this token is used for 
 | `to` | `address` | Yes |  |  | Recipient Address (address). Address to receive the minted CCIP-BnM test tokens. Typically your own wallet for testing. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -154,6 +157,7 @@ Approve the CCIP Router to spend the token you are bridging. Required before cci
 | `amount` | `uint256` | Yes |  |  | Amount (wei) (uint256). Amount to approve in the token's smallest unit. Must be \>= the amount you intend to bridge. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -179,6 +183,7 @@ Check the balance of the token being bridged. Use before ccipSend to catch insuf
 | `network` | `string` | Yes |  | chain ids `1`, `56`, `97`, `137`, `8453`, `42161`, `43113`, `43114`, `80002`, `84532`, `421614`, `11155111` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Bridge Token (ERC-20 for CCIP) Address. |
 | `account` | `address` | Yes |  |  | Account Address (address). The address whose bridge token balance to check. Typically the wallet that will call ccipSend. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -202,6 +207,7 @@ Check how much of the bridge token the CCIP Router is approved to spend. Use to 
 | `contractAddress` | `string` | Yes |  |  | Bridge Token (ERC-20 for CCIP) Address. |
 | `owner` | `address` | Yes |  |  | Token Owner (address). The address that granted the approval. Typically your wallet address. |
 | `spender` | `address` | Yes |  |  | Spender (CCIP Router) (address). The CCIP Router address to check allowance for. Must match the router on your source chain. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -228,6 +234,7 @@ Approve the CCIP Router to spend LINK (or another fee token) for bridge fees. Re
 | `amount` | `uint256` | Yes |  |  | Amount (wei) (uint256). Fee ceiling to approve in the fee token's smallest unit. Set higher than the expected fee to avoid reverts (e.g. 1 LINK = 1000000000000000000). Unused allowance is not spent. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -253,6 +260,7 @@ Check the balance of the fee token (LINK or native wrapper). Use before ccipSend
 | `network` | `string` | Yes |  | chain ids `1`, `56`, `97`, `137`, `8453`, `42161`, `43113`, `43114`, `80002`, `84532`, `421614`, `11155111` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Fee Token (ERC-20 for CCIP) Address. |
 | `account` | `address` | Yes |  |  | Account Address (address). The address whose fee token balance to check. Typically the wallet that will call ccipSend. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -276,6 +284,7 @@ Check how much of the fee token (LINK) the CCIP Router is approved to spend. Use
 | `contractAddress` | `string` | Yes |  |  | Fee Token (ERC-20 for CCIP) Address. |
 | `owner` | `address` | Yes |  |  | Token Owner (address). The address that granted the approval. Typically your wallet address. |
 | `spender` | `address` | Yes |  |  | Spender (CCIP Router) (address). The CCIP Router address to check allowance for. Must match the router on your source chain. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -296,6 +305,7 @@ Get the latest price, round ID, and timestamps from the Chainlink ETH/USD feed
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161`, `11155111` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -321,6 +331,7 @@ Get the number of decimals used by the Chainlink ETH/USD feed
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161`, `11155111` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -341,6 +352,7 @@ Get the latest price, round ID, and timestamps from the Chainlink BTC/USD feed
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161`, `11155111` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -366,6 +378,7 @@ Get the number of decimals used by the Chainlink BTC/USD feed
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161`, `11155111` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -386,6 +399,7 @@ Get the latest price, round ID, and timestamps from the Chainlink LINK/USD feed
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -411,6 +425,7 @@ Get the number of decimals used by the Chainlink LINK/USD feed
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -431,6 +446,7 @@ Get the latest price, round ID, and timestamps from the Chainlink USDC/USD feed
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -456,6 +472,7 @@ Get the number of decimals used by the Chainlink USDC/USD feed
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -476,6 +493,7 @@ Get the latest price, round ID, and timestamps from the Chainlink DAI/USD feed
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -501,6 +519,7 @@ Get the number of decimals used by the Chainlink DAI/USD feed
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -521,6 +540,7 @@ Get the latest price, round ID, and timestamps from the Chainlink USDT/USD feed
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -546,6 +566,7 @@ Get the number of decimals used by the Chainlink USDT/USD feed
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -566,6 +587,7 @@ Get the latest price, round ID, and timestamps from the Chainlink LINK/ETH feed
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -591,6 +613,7 @@ Get the number of decimals used by the Chainlink LINK/ETH feed
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -611,6 +634,7 @@ Get the latest price, round ID, and timestamps from the Chainlink BTC/ETH feed
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `42161` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -636,6 +660,7 @@ Get the number of decimals used by the Chainlink BTC/ETH feed
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `42161` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -657,6 +682,7 @@ Get the latest price, round ID, and timestamps from any Chainlink price feed
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161`, `11155111` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Custom Price Feed (AggregatorV3Interface) Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -684,6 +710,7 @@ Get the price and timestamps for a specific historical round from any Chainlink 
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161`, `11155111` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Custom Price Feed (AggregatorV3Interface) Address. |
 | `_roundId` | `uint80` | Yes |  |  | Round ID (uint80). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -710,6 +737,7 @@ Get the latest price answer from any Chainlink price feed (raw integer, divide b
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161`, `11155111` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Custom Price Feed (AggregatorV3Interface) Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -731,6 +759,7 @@ Get the number of decimals used by a Chainlink price feed (typically 8 for USD p
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161`, `11155111` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Custom Price Feed (AggregatorV3Interface) Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -752,6 +781,7 @@ Get the human-readable description of any Chainlink price feed (e.g. ETH / USD)
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161`, `11155111` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Custom Price Feed (AggregatorV3Interface) Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -773,6 +803,7 @@ Get the version number of any Chainlink price feed aggregator contract
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `8453`, `42161`, `11155111` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Custom Price Feed (AggregatorV3Interface) Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 

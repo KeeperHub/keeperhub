@@ -7,6 +7,7 @@ import { workflows } from "@/lib/db/schema";
 import { getOrgContext } from "@/lib/middleware/org-context";
 import { isViewerRole } from "@/lib/organization/role-label";
 import { viewerReadOnlyResponse } from "@/lib/security/viewer-policy";
+import { workflowCoverageResponse } from "@/lib/rpc/engine/org/http";
 import { generateId } from "@/lib/utils/id";
 import { CURRENT_WORKFLOW_NAME } from "@/lib/workflow/current-workflow";
 import {
@@ -156,6 +157,19 @@ export async function POST(request: Request) {
     }
     const existingWorkflow = lookup.draft;
 
+    const workflowId = existingWorkflow?.id ?? generateId();
+
+    // Same rule as every other save: a step the organization's RPC settings
+    // would leave without a route is refused, not found at run time.
+    const rpcRefusal = await workflowCoverageResponse(
+      organizationId,
+      { id: workflowId, name: CURRENT_WORKFLOW_NAME, nodes },
+      existingWorkflow?.nodes
+    );
+    if (rpcRefusal) {
+      return rpcRefusal;
+    }
+
     if (existingWorkflow) {
       // Update existing current workflow
       const [updatedWorkflow] = await db
@@ -174,8 +188,6 @@ export async function POST(request: Request) {
         edges: updatedWorkflow.edges,
       });
     }
-
-    const workflowId = generateId();
 
     const [savedWorkflow] = await db
       .insert(workflows)

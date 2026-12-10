@@ -9,11 +9,13 @@
 
 import { PLANS } from "@/lib/billing/plans";
 import { FEATURES } from "@/lib/features/registry";
+import { RPC_SELECTION_CONFIG_KEY } from "@/lib/rpc/engine/scope";
 import {
   BUILTIN_NODE_ID,
   BUILTIN_NODE_LABEL,
 } from "@/lib/workflow/editor/builtin-variables";
 import { OPERATOR_METADATA } from "@/lib/workflow/nodes/condition/operator-metadata";
+import { RPC_SELECTION_TYPE_TEXT } from "@/lib/workflow/rpc-selection-field";
 
 // Shared by every trigger whose runs the executor dispatches; see
 // lib/workflow/execution-priority.ts.
@@ -318,6 +320,7 @@ export const TRIGGERS = {
     },
     optionalFields: {
       executionPriority: EXECUTION_PRIORITY_DOC,
+      [RPC_SELECTION_CONFIG_KEY]: RPC_SELECTION_TYPE_TEXT,
     },
     outputFields: {
       eventName: "string - Name of the event that was emitted",
@@ -342,6 +345,7 @@ export const TRIGGERS = {
     },
     optionalFields: {
       executionPriority: EXECUTION_PRIORITY_DOC,
+      [RPC_SELECTION_CONFIG_KEY]: RPC_SELECTION_TYPE_TEXT,
       skipIfRunning:
         'string - EVM networks only. "true": a block that fires while a run of this workflow is still pending or running does not start a run; one Skipped row per blocking run counts the skipped blocks and slots, once each (a repeat within 2 minutes is not counted again). Runs started through the listed-workflow call endpoint do not block, and a run older than the stale-run limit (30 minutes by default) with no step finished within that limit no longer blocks. true and "true" are both accepted. Default "false"',
       runOnMissedSlot:
