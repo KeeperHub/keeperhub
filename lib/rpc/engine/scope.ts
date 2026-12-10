@@ -91,6 +91,8 @@ export type RpcStepInput = {
       "organizationId" | "workflowId" | "executionId" | "nodeId"
     >
   >;
+  /** The node's RPC selection, read under `RPC_SELECTION_CONFIG_KEY`. */
+  [RPC_SELECTION_CONFIG_KEY]?: unknown;
 };
 
 /**
