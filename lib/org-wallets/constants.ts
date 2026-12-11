@@ -12,3 +12,15 @@ export const WALLET_INDEX = {
 export const WALLET_CHECK = {
   LABEL_LENGTH: "organization_wallets_label_length",
 } as const;
+
+/** Why a pre-sign check refused a send. */
+export const SPEND_REFUSAL = {
+  INSUFFICIENT_BALANCE: "INSUFFICIENT_BALANCE",
+  SIMULATION_REVERTED: "SIMULATION_REVERTED",
+} as const;
+
+/** Which balance a send is short of. */
+export const SPEND_ASSET = {
+  NATIVE: "native",
+  TOKEN: "token",
+} as const;

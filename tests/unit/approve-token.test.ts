@@ -191,8 +191,22 @@ vi.mock("@/lib/web3/transaction-manager", () => ({
 }));
 
 // Mock sponsorship (disabled by default so tests exercise the direct signing path)
+const sponsorship = vi.hoisted(() => ({ on: false }));
 vi.mock("@/lib/web3/turnkey-sponsorship-config", () => ({
-  isSponsorshipSupported: () => false,
+  isSponsorshipSupported: () => sponsorship.on,
+}));
+vi.mock("@/lib/web3/sponsorship-feature-flag", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/lib/web3/sponsorship-feature-flag")
+  >()),
+  isGasSponsorshipEnabled: () => sponsorship.on,
+}));
+
+const mockRefuseSponsoredSpend = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/org-wallets/preflight", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/org-wallets/preflight")>()),
+  refuseSponsoredSpend: (...args: unknown[]) =>
+    mockRefuseSponsoredSpend(...args),
 }));
 
 vi.mock("@/lib/safe/signer-resolver", () => ({
@@ -248,15 +262,26 @@ vi.mock("ethers", async () => {
 
 vi.mock("@/lib/contracts/abis/erc20.json", () => ({
   default: [
-    { name: "approve", type: "function", inputs: [], outputs: [] },
+    {
+      name: "approve",
+      type: "function",
+      inputs: [
+        { name: "spender", type: "address" },
+        { name: "amount", type: "uint256" },
+      ],
+      outputs: [],
+    },
     { name: "decimals", type: "function", inputs: [], outputs: [] },
     { name: "symbol", type: "function", inputs: [], outputs: [] },
   ],
 }));
 
+import { ethers } from "ethers";
+import ERC20_ABI from "@/lib/contracts/abis/erc20.json";
 // Must import AFTER all mocks
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { RpcUserEndpointError } from "@/lib/rpc/providers";
+import { executeSponsoredContractTransaction } from "@/lib/web3/sponsored-transaction-manager";
 import type { ApproveTokenCoreInput } from "@/plugins/web3/steps/approve-token-core";
 import { approveTokenCore } from "@/plugins/web3/steps/approve-token-core";
 
@@ -694,5 +719,64 @@ describe("approve-token stablecoin ceiling", () => {
     );
 
     expect(result.success).toBe(true);
+  });
+});
+
+describe("approveTokenCore pre-sign check on the sponsored route", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setupMocks();
+    sponsorship.on = true;
+  });
+
+  afterEach(() => {
+    sponsorship.on = false;
+  });
+
+  it("ends the step on a refusal: nothing sponsored, nothing signed", async () => {
+    mockRefuseSponsoredSpend.mockResolvedValueOnce({
+      success: false,
+      error: "Token approval failed: Error(paused)",
+      rejection: { kind: "string-revert", reason: "paused" },
+      broadcastAttempted: false,
+    });
+
+    const result = await approveTokenCore(makeInput({}));
+
+    expect(result).toEqual({
+      success: false,
+      error: "Token approval failed: Error(paused)",
+      rejection: { kind: "string-revert", reason: "paused" },
+      broadcastAttempted: false,
+    });
+    expect(executeSponsoredContractTransaction).not.toHaveBeenCalled();
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+    const [, spend, context] = mockRefuseSponsoredSpend.mock.calls[0] ?? [];
+    expect(spend.data).toBe(
+      new ethers.Interface(ERC20_ABI).encodeFunctionData("approve", [
+        VALID_SPENDER,
+        BigInt("100000000000000000000"),
+      ])
+    );
+    expect(spend).toMatchObject({
+      from: "0xWalletAddress",
+      to: VALID_TOKEN,
+      valueWei: BigInt(0),
+      token: null,
+    });
+    expect(context).toMatchObject({
+      actionName: "approve-token",
+      revertPrefix: "Token approval failed",
+      token: null,
+    });
+    expect(context.contractInterface.getFunction("approve")).not.toBeNull();
+    const [manager] = mockRefuseSponsoredSpend.mock.calls[0] ?? [];
+    expect(manager).toBe(await mockGetRpcProvider.mock.results.at(-1)?.value);
+  });
+
+  it("goes on to the sponsored send when the check passes", async () => {
+    mockRefuseSponsoredSpend.mockResolvedValueOnce(null);
+    await approveTokenCore(makeInput({}));
+    expect(executeSponsoredContractTransaction).toHaveBeenCalledTimes(1);
   });
 });

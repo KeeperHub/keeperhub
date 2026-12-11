@@ -14,9 +14,16 @@ vi.mock("@/keeperhub-executor/lib/broadcast-marker", () => ({
 }));
 
 const mockSubmit = vi.fn();
-vi.mock("@/lib/web3/submit-signed", () => ({
+vi.mock("@/lib/web3/submit-signed", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/web3/submit-signed")>()),
   submitSignedTransactionWithFailover: (...args: unknown[]) =>
     mockSubmit(...args),
+}));
+
+// The gas-cover check before signing is tested in evm-chain-adapter-gas-cover.
+const mockCheckGasCover = vi.fn();
+vi.mock("@/lib/web3/gas-preflight", () => ({
+  checkGasCover: (...args: unknown[]) => mockCheckGasCover(...args),
 }));
 
 const mockSimulate = vi.fn();
@@ -90,6 +97,7 @@ describe("EvmChainAdapter.executeContractCall at the next block", () => {
       simulation: SIMULATION,
     });
     mockSubmit.mockResolvedValue({ hash: "0xtxhash", response: {} });
+    mockCheckGasCover.mockResolvedValue({ ok: true });
   });
 
   it("simulates against the next block, sends with that estimate and reports it", async () => {
@@ -250,6 +258,22 @@ describe("EvmChainAdapter.executeContractCall at the next block", () => {
       message: "nonce too low",
       nextBlockSimulation: SIMULATION,
     });
+  });
+
+  it("leaves a next-block send's gas to the chain: it cannot wait to confirm", async () => {
+    const { adapter, signer, rpcManager } = setup();
+
+    await adapter
+      .executeContractCall(
+        signer,
+        { contractAddress: TARGET, abi: ABI, functionKey: "run", args: [5] },
+        {} as never,
+        { gasOverrides: {}, rpcManager, simulation: {} }
+      )
+      .catch(() => undefined);
+
+    expect(mockCheckGasCover).not.toHaveBeenCalled();
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
   });
 
   it("sends nothing when the next-block simulation reverts", async () => {

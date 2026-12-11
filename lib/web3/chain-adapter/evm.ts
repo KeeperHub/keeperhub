@@ -11,6 +11,7 @@ import {
   hasOutOfGasEvidence,
   nodeMessageOf,
 } from "@/lib/web3/gas-limit-error";
+import { checkGasCover } from "@/lib/web3/gas-preflight";
 import {
   isOnChainPendingError,
   minedRevertError,
@@ -20,6 +21,7 @@ import {
 import { pollReceipt, RECEIPT_WAIT_TIMEOUT_MS } from "@/lib/web3/receipt-wait";
 import {
   type BroadcastInfo,
+  PreBroadcastNetworkError,
   type SendReport,
   submitSignedTransactionWithFailover,
 } from "@/lib/web3/submit-signed";
@@ -34,6 +36,7 @@ import { buildChainAddressUrl, buildChainTransactionUrl } from "./explorer";
 import type {
   ChainAdapter,
   ContractCallRequest,
+  GasOverrides,
   ReadContractRequest,
   SendTransactionRequest,
   TransactionOptions,
@@ -204,8 +207,6 @@ export class EvmChainAdapter implements ChainAdapter {
       }
     );
 
-    const nonce = this.nonceManager.getNextNonce(session);
-
     // A fixed Gas Limit is used as is, so no estimate is needed.
     let estimatedGas: bigint | undefined;
     if (fixed === undefined) {
@@ -222,6 +223,17 @@ export class EvmChainAdapter implements ChainAdapter {
       options.gasOverrides.priorityFeeOverride,
       options.gasOverrides.maxFeeOverride
     );
+    if (options.rpcManager) {
+      await this.refuseUncoveredGas(
+        options.rpcManager,
+        walletAddress,
+        gasConfig,
+        request.value,
+        options.gasOverrides
+      );
+    }
+    // Taken only once the send can go, so a refusal leaves no nonce gap.
+    const nonce = this.nonceManager.getNextNonce(session);
 
     // KEEP-565: when an rpcManager is wired, broadcast through the
     // sign-once-and-failover helper so the actual broadcast survives a
@@ -386,8 +398,6 @@ export class EvmChainAdapter implements ChainAdapter {
     // A failure after a passed next-block check (broadcast, confirm, on-chain
     // revert) still reports the block it was predicted for.
     try {
-      const nonce = this.nonceManager.getNextNonce(session);
-
       const gasConfig = await this.gasStrategy.getGasConfig(
         provider,
         estimatedGas,
@@ -398,6 +408,18 @@ export class EvmChainAdapter implements ChainAdapter {
         options.gasOverrides.priorityFeeOverride,
         options.gasOverrides.maxFeeOverride
       );
+      // A next-block send cannot wait to confirm a shortfall: the chain decides.
+      if (options.rpcManager && !simulation) {
+        await this.refuseUncoveredGas(
+          options.rpcManager,
+          signerAddress,
+          gasConfig,
+          request.value,
+          options.gasOverrides
+        );
+      }
+      // Taken only once the send can go, so a refusal leaves no nonce gap.
+      const nonce = this.nonceManager.getNextNonce(session);
 
       // KEEP-565: route the broadcast through submitSignedTransactionWithFailover
       // when a manager is available. We encode the calldata via the contract's
@@ -460,6 +482,44 @@ export class EvmChainAdapter implements ChainAdapter {
       };
     } catch (error) {
       throw simulation ? tagNextBlockSimulation(error, simulation) : error;
+    }
+  }
+
+  /** Refuses, unsigned, a send the chain would refuse for its gas cost. */
+  private async refuseUncoveredGas(
+    rpcManager: RpcProviderManager,
+    holder: string,
+    gasConfig: GasConfig,
+    valueWei: bigint | undefined,
+    overrides: GasOverrides
+  ): Promise<void> {
+    // Tempo pays fees in a token, not the native balance.
+    if (TEMPO_CHAIN_IDS.has(this.chainId)) {
+      return;
+    }
+    // Only a cap that set the fee is worth lowering; else the tip may be.
+    const capSetFee =
+      overrides.maxFeeOverride !== undefined &&
+      gasConfig.maxFeePerGas === overrides.maxFeeOverride;
+    const check = await checkGasCover(rpcManager, {
+      chainId: this.chainId,
+      holder,
+      gasLimit: gasConfig.gasLimit,
+      maxFeePerGas: gasConfig.maxFeePerGas,
+      valueWei: valueWei ?? BigInt(0),
+      authorSet: {
+        gasLimit:
+          fixedGasLimit(overrides.gasLimitOverride) !== undefined ||
+          (overrides.multiplierOverride ?? 1) > 1,
+        maxFee: capSetFee,
+        priorityFee:
+          !capSetFee &&
+          (overrides.priorityFeeOverride ?? BigInt(0)) > BigInt(0),
+      },
+    });
+    if (!check.ok) {
+      // Read as "not sent" only; nothing retries on it.
+      throw new PreBroadcastNetworkError(check.message, undefined);
     }
   }
 
