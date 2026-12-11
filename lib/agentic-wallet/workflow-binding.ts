@@ -73,7 +73,8 @@
  */
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { chains, organizationWallets, workflows } from "@/lib/db/schema";
+import { chains, workflows } from "@/lib/db/schema";
+import { findPrimaryWalletAddress } from "@/lib/org-wallets/repository";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
 import {
   BASE_CHAIN_ID,
@@ -414,17 +415,7 @@ export async function verifyWorkflowBinding(
     };
   }
 
-  const walletRows = await db
-    .select({ walletAddress: organizationWallets.walletAddress })
-    .from(organizationWallets)
-    .where(
-      and(
-        eq(organizationWallets.organizationId, orgId),
-        eq(organizationWallets.isActive, true)
-      )
-    )
-    .limit(1);
-  const expectedPayTo = walletRows[0]?.walletAddress;
+  const expectedPayTo = await findPrimaryWalletAddress(orgId);
 
   const expectedMicro = priceToMicro(wf.priceUsdcPerCall);
   if (!expectedPayTo || expectedMicro === null) {

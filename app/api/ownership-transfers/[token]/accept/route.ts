@@ -73,15 +73,17 @@ export async function POST(
               resourceId: organizationId,
               before: {
                 ownerMemberId: outcome.previousOwnerMemberId,
-                walletCreatorIds: outcome.previousWalletCreatorIds,
+                // walletCreatorIds (audit key kept) holds the export-key holders;
+                // a deleted one is left out, so hadWallets says a wallet existed.
+                hadWallets: outcome.walletsReassigned,
+                walletCreatorIds: outcome.previousWalletKeyHolderIds,
               },
               after: {
                 ownerMemberId: outcome.newOwnerMemberId,
                 requestedBy: found.fromUserId,
-                walletCreatorIds:
-                  outcome.previousWalletCreatorIds.length > 0
-                    ? [outcome.newOwnerUserId]
-                    : [],
+                walletCreatorIds: outcome.walletsReassigned
+                  ? [outcome.newOwnerUserId]
+                  : [],
               },
             },
             {

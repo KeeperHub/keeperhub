@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import type { RouteConfig } from "@x402/core/server";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   type NewWorkflowPayment,
-  organizationWallets,
   type WorkflowPayment,
   workflowPayments,
 } from "@/lib/db/schema";
+import { findPrimaryWalletAddress } from "@/lib/org-wallets/repository";
 import { railForProtocol, X402_SETTLE_FIRST_EXTRA } from "@/lib/payments/rails";
 import type { CallRouteWorkflow } from "./types";
 
@@ -141,15 +141,5 @@ export async function resolveCreatorWallet(
   if (organizationId === null) {
     return null;
   }
-  const rows = await db
-    .select({ walletAddress: organizationWallets.walletAddress })
-    .from(organizationWallets)
-    .where(
-      and(
-        eq(organizationWallets.organizationId, organizationId),
-        eq(organizationWallets.isActive, true)
-      )
-    )
-    .limit(1);
-  return rows[0]?.walletAddress ?? null;
+  return await findPrimaryWalletAddress(organizationId);
 }

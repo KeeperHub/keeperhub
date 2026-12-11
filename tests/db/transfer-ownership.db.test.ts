@@ -184,7 +184,8 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
       previousOwnerMemberId: memberId(OWNER),
       newOwnerMemberId: memberId(ADMIN),
       newOwnerUserId: ADMIN,
-      previousWalletCreatorIds: [],
+      previousWalletKeyHolderIds: [],
+      walletsReassigned: false,
     });
     expect(await rolesOf(ORG)).toMatchObject({
       [OWNER]: "admin",
@@ -194,7 +195,22 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
     });
   });
 
-  it("moves the wallet's creator link, which gates key export, to the new owner", async () => {
+  it("gives the new owner export rights when the old key holder was deleted", async () => {
+    await addWallet("d4", OWNER, true);
+    // What ON DELETE SET NULL leaves when the key holder's user is deleted.
+    await queryClient`UPDATE organization_wallets SET user_id = NULL WHERE organization_id = ${ORG}`;
+
+    const result = await transfer(OWNER, memberId(ADMIN));
+
+    expect(result).toMatchObject({
+      success: true,
+      previousWalletKeyHolderIds: [],
+      walletsReassigned: true,
+    });
+    expect(await walletCreators(ORG)).toEqual([ADMIN]);
+  });
+
+  it("moves the wallet's key holder, which gates key export, to the new owner", async () => {
     // An old inactive wallet made by someone else, and the active one.
     await addWallet("a1", ADMIN_2, false);
     await addWallet("b2", OWNER, true);
@@ -208,7 +224,7 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
 
     expect(result.success).toBe(true);
     expect(
-      result.success && [...result.previousWalletCreatorIds].sort()
+      result.success && [...result.previousWalletKeyHolderIds].sort()
     ).toEqual([ADMIN_2, OWNER].sort());
     expect(await walletCreators(ORG)).toEqual([ADMIN, ADMIN]);
     expect(await walletCreators(OTHER_ORG)).toEqual([OUTSIDER]);

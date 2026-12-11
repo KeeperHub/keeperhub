@@ -10,6 +10,10 @@ import {
 } from "@/lib/integrations/secret-fields";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import {
+  findPrimaryWalletAddress,
+  primaryWalletAddressFor,
+} from "@/lib/org-wallets/repository";
+import {
   getOrganizationWallet,
   organizationHasWallet,
 } from "@/lib/web3/wallet-helpers";
@@ -20,7 +24,6 @@ import {
 import type { IntegrationConfig, IntegrationType } from "../types/integration";
 import { db } from "./index";
 import { integrations, type NewIntegration } from "./schema";
-import { organizationWallets } from "./schema-extensions";
 
 // Encryption configuration
 const ALGORITHM = "aes-256-gcm";
@@ -126,8 +129,8 @@ export type DecryptedIntegration = {
   updatedAt: Date;
   /**
    * Canonical wallet address for web3 integrations (EIP-55 checksummed).
-   * Always null for non-web3 integration types. Derived from
-   * `organization_wallets.wallet_address` (active wallet) via LEFT JOIN.
+   * Always null for non-web3 integration types. The org's primary wallet
+   * address (lib/org-wallets/repository.ts).
    *
    * KEEP-484: `name` was historically a UI-truncated display string for
    * web3 rows (`0x5623...960C`), which callers passed verbatim as
@@ -186,16 +189,9 @@ export async function getIntegrations(
       isManaged: integrations.isManaged,
       createdAt: integrations.createdAt,
       updatedAt: integrations.updatedAt,
-      walletAddress: organizationWallets.walletAddress,
+      walletAddress: primaryWalletAddressFor(integrations.organizationId),
     })
     .from(integrations)
-    .leftJoin(
-      organizationWallets,
-      and(
-        eq(organizationWallets.organizationId, integrations.organizationId),
-        eq(organizationWallets.isActive, true)
-      )
-    )
     .where(and(...conditions))
     // Deterministic order so list consumers (e.g. the connection picker) see a
     // stable "first" row instead of unordered, insertion-dependent results.
@@ -224,8 +220,8 @@ const integrationWithWalletSelect = {
   isManaged: integrations.isManaged,
   createdAt: integrations.createdAt,
   updatedAt: integrations.updatedAt,
-  walletAddress: organizationWallets.walletAddress,
-} as const;
+  walletAddress: primaryWalletAddressFor(integrations.organizationId),
+};
 
 /**
  * Get a single integration by ID
@@ -254,13 +250,6 @@ export async function getIntegration(
   const result = await db
     .select(integrationWithWalletSelect)
     .from(integrations)
-    .leftJoin(
-      organizationWallets,
-      and(
-        eq(organizationWallets.organizationId, integrations.organizationId),
-        eq(organizationWallets.isActive, true)
-      )
-    )
     .where(and(...conditions))
     .limit(1);
 
@@ -291,13 +280,6 @@ export async function getIntegrationById(
   const result = await db
     .select(integrationWithWalletSelect)
     .from(integrations)
-    .leftJoin(
-      organizationWallets,
-      and(
-        eq(organizationWallets.organizationId, integrations.organizationId),
-        eq(organizationWallets.isActive, true)
-      )
-    )
     .where(eq(integrations.id, integrationId))
     .limit(1);
 
@@ -337,17 +319,7 @@ async function lookupWalletAddress(
   if (!organizationId) {
     return null;
   }
-  const [wallet] = await db
-    .select({ walletAddress: organizationWallets.walletAddress })
-    .from(organizationWallets)
-    .where(
-      and(
-        eq(organizationWallets.organizationId, organizationId),
-        eq(organizationWallets.isActive, true)
-      )
-    )
-    .limit(1);
-  return wallet?.walletAddress ?? null;
+  return await findPrimaryWalletAddress(organizationId);
 }
 
 export async function createIntegration(

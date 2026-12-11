@@ -1,8 +1,9 @@
 import "server-only";
 
-import { and, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, gt, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { organizationWallets, pendingTransactions } from "@/lib/db/schema";
+import { pendingTransactions } from "@/lib/db/schema";
+import { listWalletAddressesEverHeld } from "@/lib/org-wallets/repository";
 import { HOUR_MS } from "@/lib/utils/duration";
 import { MAX_BUNDLE_RUNS } from "./bundle-history";
 
@@ -57,12 +58,9 @@ export async function orgBundleSendsInHour(
   organizationId: string,
   nowMs: number = Date.now()
 ): Promise<HourlySends> {
-  const wallets = await db
-    .select({ address: organizationWallets.walletAddress })
-    .from(organizationWallets)
-    .where(eq(organizationWallets.organizationId, organizationId));
+  const wallets = await listWalletAddressesEverHeld(organizationId);
   // pending_transactions keys rows by the lowercase address.
-  const addresses = [...new Set(wallets.map((w) => w.address.toLowerCase()))];
+  const addresses = [...new Set(wallets.map((a) => a.toLowerCase()))];
   if (addresses.length === 0) {
     return { sends: 0, estimated: false };
   }

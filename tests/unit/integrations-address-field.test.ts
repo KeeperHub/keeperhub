@@ -30,12 +30,9 @@ vi.mock("@/lib/db/schema", () => ({
   },
 }));
 
-vi.mock("@/lib/db/schema-extensions", () => ({
-  organizationWallets: {
-    organizationId: "organization_id",
-    walletAddress: "wallet_address",
-    isActive: "is_active",
-  },
+vi.mock("@/lib/org-wallets/repository", () => ({
+  findPrimaryWalletAddress: vi.fn(),
+  primaryWalletAddressFor: () => "primary_wallet_address",
 }));
 
 vi.mock("drizzle-orm", () => ({
@@ -50,11 +47,9 @@ vi.mock("@/lib/db", () => ({
   db: {
     select: vi.fn(() => ({
       from: vi.fn(() => ({
-        leftJoin: vi.fn(() => ({
-          where: (...args: unknown[]) => ({
-            orderBy: () => mockJoinWhere(...args),
-          }),
-        })),
+        where: (...args: unknown[]) => ({
+          orderBy: () => mockJoinWhere(...args),
+        }),
       })),
     })),
   },
