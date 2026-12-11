@@ -2351,11 +2351,16 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
           }))
         );
       };
+      const { newestCountedAttemptFailed } = await import(
+        "@/lib/notifications/failure-alerts/streak-runs"
+      );
       const noExternal = { external: false, system: true, newKindsSince: null };
       await addExternal(STREAK_SCAN_ROWS - 3, 0);
       expect(await loadStreakRuns(wf, 10, noExternal)).toHaveLength(3);
+      expect(await newestCountedAttemptFailed(wf, noExternal)).toBe(true);
       await addExternal(3, STREAK_SCAN_ROWS - 3);
       expect(await loadStreakRuns(wf, 10, noExternal)).toHaveLength(0);
+      expect(await newestCountedAttemptFailed(wf, noExternal)).toBe(false);
     });
 
     it("unrecognised errors alert but never turn a workflow off", async () => {
@@ -5346,16 +5351,35 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(await sentEmails(org, "reminder")).toHaveLength(0);
     });
 
-    it("a not-running incident ends with any run that started; the recovery says it failed only when that failure counts", async () => {
+    it("a not-running incident ends with any run that started; the recovery says it failed, whatever kinds are counted, unless KeeperHub's side", async () => {
       const cases = [
-        // An unrecognised error counts as User: it ran, but failed.
-        { tag: "missedunknown", status: "error", patch: {}, failed: true },
-        { tag: "missedsys", status: "system_error", patch: {}, failed: true },
-        // KeeperHub's error with System unchecked: it started again, nothing more.
         {
-          tag: "missedsysoff",
+          tag: "missedusr",
+          status: "error",
+          type: "user",
+          patch: {},
+          failed: true,
+        },
+        {
+          tag: "missedextoff",
+          status: "error",
+          type: "external",
+          patch: { countExternal: false },
+          failed: true,
+        },
+        // KeeperHub's side (System or unrecognised): it started again, nothing more.
+        {
+          tag: "missedunknown",
+          status: "error",
+          type: "system",
+          patch: {},
+          failed: false,
+        },
+        {
+          tag: "missedsys",
           status: "system_error",
-          patch: { countSystem: false },
+          type: "system",
+          patch: {},
           failed: false,
         },
       ] as const;
@@ -5369,7 +5393,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         await runCycle();
         const incident = await openIncident(wf);
         expect(incident?.openedBy).toBe("missed");
-        await addRun(org, wf, c.status, { at: at(-1), errorType: "system" });
+        await addRun(org, wf, c.status, { at: at(-1), errorType: c.type });
         await runCycle();
         expect((await incidentById(incident?.id))?.resolvedReason).toBe("ran");
         const recovery = (await deliveriesOf(org.orgId)).find(

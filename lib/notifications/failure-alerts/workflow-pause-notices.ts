@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import {
   and,
   count,
-  desc,
   eq,
   gt,
   inArray,
@@ -40,7 +39,10 @@ import {
 } from "./policy";
 import { buildMessageRows, insertDeliveries } from "./queue-rows";
 import { isFailureAlertsEnabledForOrg } from "./rollout";
-import { countedAttemptConditions, REFUSED_RUN_SQL } from "./streak-runs";
+import {
+  countedAttemptConditions,
+  newestCountedAttemptFailed,
+} from "./streak-runs";
 import type { OrgSettingsView } from "./view-types";
 
 type Actor = {
@@ -181,34 +183,6 @@ async function failedRunsSince(
   return Number(row?.n ?? 0);
 }
 
-/** Whether the newest attempt the streak counts failed or was refused (not running is not working). */
-async function latestRunFailed(
-  workflowId: string,
-  counted: CountedFailures
-): Promise<boolean> {
-  const [run] = await db
-    .select({
-      status: workflowExecutions.status,
-      refused: sql<boolean>`${REFUSED_RUN_SQL}`,
-    })
-    .from(workflowExecutions)
-    .where(
-      and(
-        countedAttemptConditions(workflowId, null, counted),
-        // Neither a failure nor a success: stepped over, as the failure streak does. Refused (skipped) rows count
-        // here, so 0176's index (no skipped rows) cannot serve it: a not_landed tail is read from the heap (pause notices only).
-        sql`${workflowExecutions.status} <> 'not_landed'`
-      )
-    )
-    .orderBy(desc(workflowExecutions.startedAt))
-    .limit(1);
-  return (
-    run?.status === "error" ||
-    run?.status === "system_error" ||
-    run?.refused === true
-  );
-}
-
 /** Every workflow whose alerts are paused now, failing ones first, for Needs attention. */
 export async function loadAlertsPausedWorkflows(
   organizationId: string,
@@ -253,7 +227,7 @@ export async function loadAlertsPausedWorkflows(
       const counted = mergeCounted(org.counted, r);
       const [failedRuns, failing] = await Promise.all([
         failedRunsSince(r.id, since, counted),
-        latestRunFailed(r.id, counted),
+        newestCountedAttemptFailed(r.id, counted),
       ]);
       return {
         id: r.id,
@@ -369,7 +343,7 @@ async function tellPauseEnded(
     failedRunsSince(pause.workflowId, since, policy.counted),
     ended === "worked"
       ? false
-      : latestRunFailed(pause.workflowId, policy.counted),
+      : newestCountedAttemptFailed(pause.workflowId, policy.counted),
   ]);
   if (isFailureAlertsEnabledForOrg(pause.organizationId)) {
     await queueWorkflowNotice({

@@ -247,7 +247,7 @@ export function WhenToNotify({
               <li>
                 User: the workflow's own, such as a revert, too little funds, a
                 nonce problem, bad input, or an error KeeperHub does not
-                recognise (counted, but never disables). Always counted.
+                recognise. Always counted.
               </li>
               <li>
                 External: a service the workflow calls, such as a webhook or API
@@ -262,9 +262,9 @@ export function WhenToNotify({
             <p className="mt-1">
               A checked kind counts toward "Alert after" and the time limit; an
               unchecked one neither counts nor ends a streak, so it never
-              alerts. System errors and errors KeeperHub does not recognise
-              never disable a workflow: they are skipped when counting toward
-              it. Late-schedule and refused-run alerts are not affected.
+              alerts. System errors and errors KeeperHub does not recognise are
+              skipped when counting toward turning a workflow off. Late-schedule
+              and refused-run alerts are not affected.
             </p>
           </li>
           <li>

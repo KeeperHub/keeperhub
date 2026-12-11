@@ -44,7 +44,6 @@ import type { TriggerNodeLike } from "@/lib/workflow/trigger-display-key";
 import {
   ALERT_REQUEUE_AFTER_MS,
   BACKUP_AFTER_MS,
-  type CountedFailures,
   DEFAULT_THRESHOLD,
   DIGEST_PULL_IN_MS,
   EVALUATE_BUDGET_MS,
@@ -99,7 +98,7 @@ import { lockOrgSettings } from "./settings";
 import { SKIP_REASON } from "./stored-reasons";
 import {
   decide,
-  isCountedFailure,
+  isPlatformSide,
   landedSince,
   type StreakRun,
   summarizeNotLanding,
@@ -761,25 +760,23 @@ function cycleState(stats: EvaluationStats): {
 }
 
 /** What a recovery says about the run that ended an incident: a failure the rules count is told as one. */
-function ranContext(
-  run: {
-    startedAt: Date;
-    completedAt: Date | null;
-    status: string;
-    errorType: string | null;
-  },
-  counted: CountedFailures
-): Record<string, unknown> {
+function ranContext(run: {
+  startedAt: Date;
+  status: string;
+  errorType: string | null;
+}): Record<string, unknown> {
   return {
     ranAt: run.startedAt.toISOString(),
-    ...(isCountedFailure(run, counted) ? { ranButFailed: true } : {}),
+    // As before the kinds: a platform-side error is ours, the customer hears it started again.
+    ...(run.status === "error" && !isPlatformSide(run)
+      ? { ranButFailed: true }
+      : {}),
   };
 }
 
 /** An open refused incident takes the newest refusal, then ends with a run accepted after it (true: evaluate again). */
 async function followRefused(
   incident: IncidentRow,
-  counted: CountedFailures,
   notifyRecovery: boolean,
   now: Date,
   stats: EvaluationStats
@@ -818,7 +815,7 @@ async function followRefused(
     notifyRecovery,
     now,
     stats,
-    recoveryContext: ranContext(accepted, counted),
+    recoveryContext: ranContext(accepted),
   });
   return true;
 }
@@ -956,7 +953,7 @@ async function followNotLanding(
   if (landed) {
     let recoveryContext: Record<string, unknown> | undefined;
     if (landed.status !== "success") {
-      recoveryContext = ranContext(landed, policy.counted);
+      recoveryContext = ranContext(landed);
     } else if (await bundleLandedIn(landed)) {
       // "Landing again" only when this run's own bundle was mined.
       recoveryContext = { bundleLanded: true };
@@ -1257,7 +1254,7 @@ async function evaluateWorkflow(
         notifyRecovery: policy.notifyRecovery,
         now,
         stats,
-        recoveryContext: ranContext(ranAgain, policy.counted),
+        recoveryContext: ranContext(ranAgain),
       });
       // Now closed: the run that ended it may itself start a failing streak.
       return await evaluateWorkflow(workflowId, now, opened, stats);
@@ -1267,13 +1264,7 @@ async function evaluateWorkflow(
 
   if (open?.openedBy === "refused") {
     if (
-      await followRefused(
-        open,
-        policy.counted,
-        policy.notifyRecovery && !orgPause,
-        now,
-        stats
-      )
+      await followRefused(open, policy.notifyRecovery && !orgPause, now, stats)
     ) {
       return await evaluateWorkflow(workflowId, now, opened, stats);
     }

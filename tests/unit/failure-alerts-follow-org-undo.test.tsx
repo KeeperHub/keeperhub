@@ -1168,21 +1168,24 @@ describe("which failed runs count: the workflow's own choice or the org's", () =
 });
 
 describe("an own choice that matches the org's", () => {
-  it("does not say the same as the org's when only System differs", async () => {
-    getView = () => {
-      const own = ownView();
-      return {
-        ...own,
-        override: { ...own.override, countExternal: true, countSystem: false },
+  it.each([
+    ["System", { countExternal: true, countSystem: false }],
+    ["External", { countExternal: false, countSystem: true }],
+  ])(
+    "does not say the same as the org's when only %s differs",
+    async (_, kinds) => {
+      getView = () => {
+        const own = ownView();
+        return { ...own, override: { ...own.override, ...kinds } };
       };
-    };
-    await render();
-    const follow =
-      container.querySelector('[data-testid="wf-kinds-follow"]')?.textContent ??
-      "";
-    expect(follow).toContain("This workflow's own choice.");
-    expect(follow).not.toContain("the same as the org's");
-  });
+      await render();
+      const follow =
+        container.querySelector('[data-testid="wf-kinds-follow"]')
+          ?.textContent ?? "";
+      expect(follow).toContain("This workflow's own choice.");
+      expect(follow).not.toContain("the same as the org's");
+    }
+  );
 
   it("says it is the same as the org's today, and Use the org's choice keeps focus on the boxes", async () => {
     getView = () => {

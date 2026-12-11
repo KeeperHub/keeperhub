@@ -101,11 +101,11 @@ export function FailureKindsField({
                 aria-hidden="true"
                 className={cn("size-2 shrink-0 rounded-full", kind.dot)}
               />
-              <span className="flex-1 shrink-0" id={`${id}-name`}>
+              <span className="flex-1 whitespace-nowrap" id={`${id}-name`}>
                 {kind.label}
               </span>
               <span
-                className="text-right text-muted-foreground"
+                className="min-w-0 text-right text-muted-foreground"
                 id={`${id}-hint`}
               >
                 {kind.hint}

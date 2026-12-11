@@ -8,6 +8,7 @@ import {
   isNotNull,
   isNull,
   type SQL,
+  type SQLWrapper,
   sql,
 } from "drizzle-orm";
 import { db } from "@/lib/db";
@@ -64,9 +65,14 @@ const STORED_REFUSALS_SQL = sql`CASE WHEN jsonb_typeof(${workflowExecutions.outp
 const REFUSALS_SQL = sql<number>`CASE WHEN ${SPANS_ACCEPTED_SQL} THEN 1
   ELSE greatest(coalesce(${STORED_REFUSALS_SQL}, 1), 1) END`;
 
+type KindColumns = Record<"status" | "errorType", SQLWrapper>;
+
 /** A System or unrecognised failure (streak.ts isPlatformSide). */
-const PLATFORM_SIDE_SQL = sql`(${workflowExecutions.status} = 'system_error'
-  OR (${workflowExecutions.status} = 'error' AND ${workflowExecutions.errorType} IS NOT DISTINCT FROM ${ExecutionErrorType.SYSTEM}))`;
+function platformSideSql(runs: KindColumns): SQL {
+  return sql`(${runs.status} = 'system_error'
+  OR (${runs.status} = 'error' AND ${runs.errorType} IS NOT DISTINCT FROM ${ExecutionErrorType.SYSTEM}))`;
+}
+const PLATFORM_SIDE_SQL = platformSideSql(workflowExecutions);
 
 /** Finished automated attempts, expired signals left out; failures as `kinds` keeps them. */
 function attemptRows(
@@ -227,7 +233,7 @@ const COUNTED_STARTED_AT_SQL = sql`(CASE WHEN ${workflowExecutions.status} <> 's
 /** Failures of a kind the rules leave out (summarizeStreak steps over them), so they take no window slot. */
 function uncountedFailuresSql(
   counted: CountedFailures,
-  runs: { status: unknown; errorType: unknown } = workflowExecutions
+  runs: KindColumns = workflowExecutions
 ): SQL | undefined {
   return and(
     counted.external
@@ -242,12 +248,60 @@ function uncountedFailuresSql(
  * System and unrecognised failures from before this release (streak.ts countedFromRelease).
  * Not in loadStreakRuns: its index cannot hold a parameter, and the streak steps over them anyway.
  */
-function releaseCutoffSql(counted: CountedFailures): SQL | undefined {
+function releaseCutoffSql(
+  counted: CountedFailures,
+  runs: KindColumns & { completedAt: SQLWrapper } = workflowExecutions
+): SQL | undefined {
   const since = counted.newKindsSince;
   return since
-    ? sql`NOT (${PLATFORM_SIDE_SQL}
-        AND ${workflowExecutions.completedAt} < ${sql.param(since, workflowExecutions.completedAt)})`
+    ? sql`NOT (${platformSideSql(runs)}
+        AND ${runs.completedAt} < ${sql.param(since, workflowExecutions.completedAt)})`
     : undefined;
+}
+
+/**
+ * Whether the newest attempt the streak counts failed or was refused (pause notices).
+ * Kinds are filtered over the newest STREAK_SCAN_ROWS attempts only, as in loadStreakRuns.
+ */
+export async function newestCountedAttemptFailed(
+  workflowId: string,
+  counted: CountedFailures
+): Promise<boolean> {
+  const recent = db
+    .select({
+      status: workflowExecutions.status,
+      errorType: workflowExecutions.errorType,
+      completedAt: workflowExecutions.completedAt,
+      startedAt: workflowExecutions.startedAt,
+      refused: sql<boolean>`${REFUSED_RUN_SQL}`.as("refused"),
+    })
+    .from(workflowExecutions)
+    .where(
+      and(
+        attemptRows(workflowId, null, undefined),
+        // Neither a failure nor a success: stepped over, as the failure streak does.
+        sql`${workflowExecutions.status} <> 'not_landed'`
+      )
+    )
+    .orderBy(desc(workflowExecutions.startedAt))
+    .limit(STREAK_SCAN_ROWS)
+    .as("recent");
+  const [run] = await db
+    .select({ status: recent.status, refused: recent.refused })
+    .from(recent)
+    .where(
+      and(
+        uncountedFailuresSql(counted, recent),
+        releaseCutoffSql(counted, recent)
+      )
+    )
+    .orderBy(desc(recent.startedAt))
+    .limit(1);
+  return (
+    run?.status === "error" ||
+    run?.status === "system_error" ||
+    run?.refused === true
+  );
 }
 
 /** Most rows read to fill a streak window when a kind is unchecked. */
