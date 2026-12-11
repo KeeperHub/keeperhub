@@ -14,6 +14,10 @@ import {
   workflowExecutions,
   workflows,
 } from "../../lib/db/schema";
+import {
+  COUNT_ALL_FAILURES,
+  type CountedFailures,
+} from "../../lib/notifications/failure-alerts/constants";
 import type { RefusedRun } from "../../lib/notifications/failure-alerts/streak-runs";
 
 // vitest runs in Node, not an SSR context.
@@ -66,11 +70,13 @@ describe.skipIf(SKIP)("non-numeric refusal counts in a streak", () => {
   let loadRefusalStreak: (
     workflowId: string,
     events: number,
-    since: Date | null
+    since: Date | null,
+    counted: CountedFailures
   ) => Promise<RefusedRun[] | null>;
   let loadNewestRefusal: (
     workflowId: string,
-    since: Date
+    since: Date,
+    counted: CountedFailures
   ) => Promise<RefusedRun | null>;
 
   const now = new Date();
@@ -215,23 +221,41 @@ describe.skipIf(SKIP)("non-numeric refusal counts in a streak", () => {
 
   it("reads a refusal streak past runs whose output holds a non-numeric refusals", async () => {
     const events = BAD_VALUES.length + 1;
-    const streak = await loadRefusalStreak(ATTEMPTS_WF, events, null);
+    const streak = await loadRefusalStreak(
+      ATTEMPTS_WF,
+      events,
+      null,
+      COUNT_ALL_FAILURES
+    );
     expect(streak?.map((r) => r.refusals)).toEqual([events]);
   });
 
   it("counts a refused row holding a bad refusals as one refusal", async () => {
     const events = 2 + BAD_VALUES.length;
-    const streak = await loadRefusalStreak(REFUSED_WF, events, null);
+    const streak = await loadRefusalStreak(
+      REFUSED_WF,
+      events,
+      null,
+      COUNT_ALL_FAILURES
+    );
     expect(streak?.map((r) => r.refusals)).toEqual([
       2,
       ...Array.from({ length: BAD_VALUES.length }, () => 1),
     ]);
-    const newest = await loadNewestRefusal(REFUSED_WF, minutesAgo(60));
+    const newest = await loadNewestRefusal(
+      REFUSED_WF,
+      minutesAgo(60),
+      COUNT_ALL_FAILURES
+    );
     expect(newest?.refusals).toBe(2);
   });
 
   it("reads a 9-digit refusal count exactly", async () => {
-    const newest = await loadNewestRefusal(NINE_DIGITS_WF, minutesAgo(60));
+    const newest = await loadNewestRefusal(
+      NINE_DIGITS_WF,
+      minutesAgo(60),
+      COUNT_ALL_FAILURES
+    );
     expect(newest?.refusals).toBe(999_999_999);
   });
 });

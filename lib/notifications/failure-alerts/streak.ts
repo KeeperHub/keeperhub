@@ -47,23 +47,35 @@ export function failureKind(
   return run.errorType === ExecutionErrorType.EXTERNAL ? "external" : "user";
 }
 
-type RunKindFields = Pick<StreakRun, "status" | "errorType" | "startedAt"> & {
-  completedAt?: Date | null;
-};
+type RunKindFields = Pick<
+  StreakRun,
+  "status" | "errorType" | "startedAt" | "completedAt"
+>;
 
-/** A failure only counted since this release (System, unrecognised): older ones are stepped over. */
+/**
+ * KeeperHub's side or unknown: a System failure, or a message KeeperHub does
+ * not recognise (status error, type system; counted as User, as Analytics
+ * shows it). Never proof about the wallet or the bundles, never a reason to
+ * turn a workflow off, and quoted as the run page words it.
+ */
+export function isPlatformSide(
+  run: Pick<StreakRun, "status" | "errorType">
+): boolean {
+  return (
+    run.status === "system_error" ||
+    (run.status === "error" && run.errorType === ExecutionErrorType.SYSTEM)
+  );
+}
+
+/** Counted from this release on (System, unrecognised): older ones are stepped over. JS only, see loadStreakRuns. */
 function countedFromRelease(
   run: RunKindFields,
   counted: CountedFailures
 ): boolean {
   const since = counted.newKindsSince;
-  if (!since) {
-    return false;
-  }
-  const newKind =
-    run.status === "system_error" ||
-    (run.status === "error" && run.errorType === ExecutionErrorType.SYSTEM);
-  return newKind && (run.completedAt ?? run.startedAt) < since;
+  return Boolean(
+    since && run.completedAt && isPlatformSide(run) && run.completedAt < since
+  );
 }
 
 /** A failure of a kind the rules leave out, or from before its kind counted: as if it never ran. */
@@ -87,9 +99,9 @@ export function isCountedFailure(
   return failureKind(run) !== null && !isUncountedFailure(run, counted);
 }
 
-/** What alerts quote: a System failure as the run page words it, never KeeperHub internals. */
+/** What alerts quote: the run page's words for a platform-side failure, never KeeperHub internals. */
 function customerError(run: StreakRun): string | null {
-  if (run.status !== "system_error") {
+  if (!isPlatformSide(run)) {
     return run.error;
   }
   return getCustomerRunErrorMessage({
@@ -122,8 +134,13 @@ function isSwitchOffBusyRun(
 }
 
 /** Runs every streak steps over: a person's, uncounted failures, refusals and switch-off busy runs. */
-function steppedOver(run: StreakRun, counted: CountedFailures): boolean {
+function steppedOver(
+  run: StreakRun,
+  counted: CountedFailures,
+  skipPlatformSide = false
+): boolean {
   return (
+    (skipPlatformSide && isPlatformSide(run)) ||
     !isAutomatedRun(run) ||
     isUncountedFailure(run, counted) ||
     isRefusedRun(run) ||
@@ -170,7 +187,9 @@ export function summarizeStreak(
   runsNewestFirst: readonly StreakRun[],
   countingSince: Date | null,
   windowSize: number,
-  counted: CountedFailures
+  counted: CountedFailures,
+  /** For turning a workflow off: platform-side failures are stepped over. */
+  options: { skipPlatformSide?: boolean } = {}
 ): StreakSummary {
   const summary: StreakSummary = {
     failures: 0,
@@ -191,7 +210,7 @@ export function summarizeStreak(
       ended = true;
       break;
     }
-    if (steppedOver(run, counted)) {
+    if (steppedOver(run, counted, options.skipPlatformSide)) {
       continue;
     }
     if (run.status === "success") {
@@ -205,8 +224,8 @@ export function summarizeStreak(
       continue;
     }
     summary.failures += 1;
-    // KeeperHub's own failure says nothing about the wallet: it neither adds to nor breaks an out-of-funds run.
-    if (failureKind(run) !== "system") {
+    // A platform-side failure says nothing about the wallet: it neither adds to nor breaks an out-of-funds run.
+    if (!isPlatformSide(run)) {
       fundingRun = fundingRun && isOutOfFunds(run.error);
       if (fundingRun) {
         summary.outOfFunds += 1;
@@ -234,9 +253,12 @@ type NotLandingStreak = {
   lastError: string | null;
 };
 
-/** A finished run that landed what it sent, or failed: either way not a miss. */
+/** A finished run that landed what it sent, or failed on its own side: either way not a miss. */
 function endsNotLanding(run: StreakRun): boolean {
-  return run.status === "success" || failureKind(run) !== null;
+  return (
+    run.status === "success" ||
+    (failureKind(run) !== null && !isPlatformSide(run))
+  );
 }
 
 /**

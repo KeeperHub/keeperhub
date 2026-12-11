@@ -34,6 +34,8 @@ import {
   type EffectivePolicy,
   fallbackManagers,
   loadEffectivePolicy,
+  loadOrgPolicy,
+  mergeCounted,
   resolveRecipientEmails,
 } from "./policy";
 import { buildMessageRows, insertDeliveries } from "./queue-rows";
@@ -223,6 +225,8 @@ export async function loadAlertsPausedWorkflows(
       pausedByUserId: workflowFailureAlertOverrides.pausedByUserId,
       pausedAt: workflowFailureAlertOverrides.pausedAt,
       updatedAt: workflowFailureAlertOverrides.updatedAt,
+      countExternal: workflowFailureAlertOverrides.countExternal,
+      countSystem: workflowFailureAlertOverrides.countSystem,
     })
     .from(workflowFailureAlertOverrides)
     .innerJoin(
@@ -239,13 +243,14 @@ export async function loadAlertsPausedWorkflows(
   if (rows.length === 0) {
     return [];
   }
+  const org = await loadOrgPolicy(organizationId);
   const accounts = await signInAccounts(
     rows.flatMap((r) => (r.pausedByUserId ? [r.pausedByUserId] : []))
   );
   const paused = await Promise.all(
     rows.map(async (r) => {
       const since = r.pausedAt ?? r.updatedAt;
-      const { counted } = await loadEffectivePolicy(organizationId, r.id);
+      const counted = mergeCounted(org.counted, r);
       const [failedRuns, failing] = await Promise.all([
         failedRunsSince(r.id, since, counted),
         latestRunFailed(r.id, counted),

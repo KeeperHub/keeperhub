@@ -1166,3 +1166,30 @@ describe("which failed runs count: the workflow's own choice or the org's", () =
     expect(hint?.textContent).toBe("on KeeperHub's side");
   });
 });
+
+describe("an own choice that matches the org's", () => {
+  it("says it is the same as the org's today, and Use the org's choice keeps focus on the boxes", async () => {
+    getView = () => {
+      const own = ownView();
+      return {
+        ...own,
+        override: { ...own.override, countExternal: true, countSystem: true },
+      };
+    };
+    await render();
+    const follow =
+      container.querySelector('[data-testid="wf-kinds-follow"]')?.textContent ??
+      "";
+    expect(follow).toContain(
+      "This workflow's own choice, the same as the org's today."
+    );
+    const reset = button("Use the org's choice");
+    reset.focus();
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 0;
+    });
+    act(() => reset.click());
+    expect(document.activeElement?.id).toBe("wf-failure-alerts-count-external");
+  });
+});

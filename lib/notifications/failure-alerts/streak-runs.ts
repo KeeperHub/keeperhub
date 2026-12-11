@@ -1,6 +1,15 @@
 import "server-only";
 
-import { and, desc, eq, gte, isNotNull, isNull, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  isNotNull,
+  isNull,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { db } from "@/lib/db";
 import { countedRunSql } from "@/lib/db/counted-runs";
 import { workflowExecutions } from "@/lib/db/schema";
@@ -55,25 +64,17 @@ const STORED_REFUSALS_SQL = sql`CASE WHEN jsonb_typeof(${workflowExecutions.outp
 const REFUSALS_SQL = sql<number>`CASE WHEN ${SPANS_ACCEPTED_SQL} THEN 1
   ELSE greatest(coalesce(${STORED_REFUSALS_SQL}, 1), 1) END`;
 
-/**
- * Finished automated attempts, platform errors and expired signals left out.
- * With `counted`, failures are those the alert rules count (pause notices).
- */
+/** Finished automated attempts; failures of a kind the rules leave out, and expired signals, left out. */
 export function attemptConditions(
   workflowId: string,
   since: Date | null,
-  counted?: CountedFailures
-) {
-  const platformErrors = counted
-    ? and(
-        sql`${workflowExecutions.status} <> 'phantom'`,
-        uncountedFailuresSql(counted)
-      )
-    : and(
-        sql`${workflowExecutions.status} NOT IN ('phantom', 'system_error')`,
-        sql`(${workflowExecutions.status} <> 'error'
-      OR ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.SYSTEM})`
-      );
+  counted: CountedFailures
+): SQL | undefined {
+  const uncounted = and(
+    sql`${workflowExecutions.status} <> 'phantom'`,
+    uncountedFailuresSql(counted),
+    releaseCutoffSql(counted)
+  );
   return and(
     eq(workflowExecutions.workflowId, workflowId),
     isNotNull(workflowExecutions.completedAt),
@@ -81,7 +82,7 @@ export function attemptConditions(
     AUTOMATED_RUN_SQL,
     // A not landed run is accepted (as acceptedRunSql), so it ends a refusal streak;
     // the failure streak steps over it (loadStreakRuns).
-    platformErrors,
+    uncounted,
     // A skip with no category (an expired Pyth signal) was never an attempt.
     sql`(${workflowExecutions.status} <> 'skipped' OR ${workflowExecutions.errorCategory} IS NOT NULL)`,
     // Refused for a state the evaluator already holds or closes (halt, turned off): stale once it is over.
@@ -105,12 +106,13 @@ export function beforeBucket(at: Date): Date {
 async function attemptWindowStart(
   workflowId: string,
   count: number,
-  since: Date | null
+  since: Date | null,
+  counted: CountedFailures
 ): Promise<Date | null> {
   const rows = await db
     .select({ startedAt: workflowExecutions.startedAt })
     .from(workflowExecutions)
-    .where(attemptConditions(workflowId, since))
+    .where(attemptConditions(workflowId, since, counted))
     .orderBy(desc(workflowExecutions.startedAt))
     .limit(count);
   const oldest = rows.at(-1);
@@ -126,10 +128,16 @@ async function attemptWindowStart(
 export async function loadRefusalStreak(
   workflowId: string,
   events: number,
-  since: Date | null
+  since: Date | null,
+  counted: CountedFailures
 ): Promise<RefusedRun[] | null> {
   // Each row holds at least one refusal, so `events` rows always suffice.
-  const windowStart = await attemptWindowStart(workflowId, events, since);
+  const windowStart = await attemptWindowStart(
+    workflowId,
+    events,
+    since,
+    counted
+  );
   const rows = await db
     .select({
       id: workflowExecutions.id,
@@ -144,7 +152,7 @@ export async function loadRefusalStreak(
     .from(workflowExecutions)
     .where(
       and(
-        attemptConditions(workflowId, since),
+        attemptConditions(workflowId, since, counted),
         windowStart ? gte(workflowExecutions.startedAt, windowStart) : undefined
       )
     )
@@ -175,7 +183,8 @@ export async function loadRefusalStreak(
 /** Its newest refused attempt from `since` on, whatever came after it. */
 export async function loadNewestRefusal(
   workflowId: string,
-  since: Date
+  since: Date,
+  counted: CountedFailures
 ): Promise<RefusedRun | null> {
   const [row] = await db
     .select({
@@ -187,7 +196,7 @@ export async function loadNewestRefusal(
       refusals: REFUSALS_SQL.mapWith(Number),
     })
     .from(workflowExecutions)
-    .where(and(attemptConditions(workflowId, since), REFUSED_RUN_SQL))
+    .where(and(attemptConditions(workflowId, since, counted), REFUSED_RUN_SQL))
     .orderBy(desc(ATTEMPT_AT_SQL), desc(workflowExecutions.id))
     .limit(1);
   return row ?? null;
@@ -200,8 +209,7 @@ const WALLET_BUSY_SQL = WALLET_BUSY_PATTERN.source;
 const COUNTED_STARTED_AT_SQL = sql`(CASE WHEN ${workflowExecutions.status} <> 'skipped' THEN ${workflowExecutions.startedAt} END)`;
 
 /** Failures of a kind the rules leave out (summarizeStreak steps over them), so they take no window slot. */
-function uncountedFailuresSql(counted: CountedFailures) {
-  const since = counted.newKindsSince;
+function uncountedFailuresSql(counted: CountedFailures): SQL | undefined {
   return and(
     counted.external
       ? undefined
@@ -209,14 +217,28 @@ function uncountedFailuresSql(counted: CountedFailures) {
           OR ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.EXTERNAL})`,
     counted.system
       ? undefined
-      : sql`${workflowExecutions.status} <> 'system_error'`,
-    // System and unrecognised failures count from this release on (streak.ts countedFromRelease).
-    since
-      ? sql`NOT ((${workflowExecutions.status} = 'system_error'
-          OR (${workflowExecutions.status} = 'error' AND ${workflowExecutions.errorType} IS NOT DISTINCT FROM ${ExecutionErrorType.SYSTEM}))
-          AND ${workflowExecutions.completedAt} < ${sql.param(since, workflowExecutions.completedAt)})`
-      : undefined
+      : sql`${workflowExecutions.status} <> 'system_error'`
   );
+}
+
+/** A System or unrecognised failure the rules count (streak.ts isPlatformSide + isCountedFailure). */
+export function countedPlatformFailureSql(counted: CountedFailures): SQL {
+  return sql`((${workflowExecutions.status} = 'system_error'
+      OR (${workflowExecutions.status} = 'error' AND ${workflowExecutions.errorType} IS NOT DISTINCT FROM ${ExecutionErrorType.SYSTEM}))
+    AND ${and(sql`TRUE`, uncountedFailuresSql(counted), releaseCutoffSql(counted))})`;
+}
+
+/**
+ * System and unrecognised failures from before this release (streak.ts countedFromRelease).
+ * Not in loadStreakRuns: its index cannot hold a parameter, and the streak steps over them anyway.
+ */
+function releaseCutoffSql(counted: CountedFailures): SQL | undefined {
+  const since = counted.newKindsSince;
+  return since
+    ? sql`NOT ((${workflowExecutions.status} = 'system_error'
+        OR (${workflowExecutions.status} = 'error' AND ${workflowExecutions.errorType} IS NOT DISTINCT FROM ${ExecutionErrorType.SYSTEM}))
+        AND ${workflowExecutions.completedAt} < ${sql.param(since, workflowExecutions.completedAt)})`
+    : undefined;
 }
 
 /**

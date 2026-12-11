@@ -108,6 +108,7 @@ import {
 import {
   AUTOMATED_RUN_SQL,
   beforeBucket,
+  countedPlatformFailureSql,
   loadNewestRefusal,
   loadRefusalStreak,
   loadStreakRuns,
@@ -581,16 +582,20 @@ async function reviveWithdrawn(
   }
 }
 
-/** The newest run since `since`: "started" skips unclaimed rows, "accepted" also platform failures. */
+/**
+ * The newest run since `since`: "started" skips unclaimed rows; "accepted" also
+ * refusals and platform failures, unless the rules count them (a run that failed).
+ */
 async function latestRunSince(
   workflowId: string,
   since: Date,
-  kind: "started" | "accepted"
+  kind: "started" | { accepted: CountedFailures }
 ): Promise<{
   id: string;
   status: string;
   errorType: string | null;
   startedAt: Date;
+  completedAt: Date | null;
 } | null> {
   const [run] = await db
     .select({
@@ -598,15 +603,17 @@ async function latestRunSince(
       status: workflowExecutions.status,
       errorType: workflowExecutions.errorType,
       startedAt: workflowExecutions.startedAt,
+      completedAt: workflowExecutions.completedAt,
     })
     .from(workflowExecutions)
     .where(
       and(
         eq(workflowExecutions.workflowId, workflowId),
         gt(workflowExecutions.startedAt, since),
-        kind === "accepted"
-          ? acceptedRunSql(workflowExecutions)
-          : STARTED_RUN_SQL
+        kind === "started"
+          ? STARTED_RUN_SQL
+          : sql`(${acceptedRunSql(workflowExecutions)} OR (${STARTED_RUN_SQL}
+              AND ${countedPlatformFailureSql(kind.accepted)}))`
       )
     )
     .orderBy(desc(workflowExecutions.startedAt))
@@ -762,6 +769,7 @@ function cycleState(stats: EvaluationStats): {
 function ranContext(
   run: {
     startedAt: Date;
+    completedAt: Date | null;
     status: string;
     errorType: string | null;
   },
@@ -784,7 +792,8 @@ async function followRefused(
   // An hourly row moves its refusal time forward: read it before trusting a later run.
   const newest = await loadNewestRefusal(
     incident.workflowId,
-    incident.lastFailedAt
+    incident.lastFailedAt,
+    counted
   );
   let current = incident;
   if (newest && newest.refusedAt > incident.lastFailedAt) {
@@ -803,7 +812,7 @@ async function followRefused(
   const accepted = await latestRunSince(
     incident.workflowId,
     current.lastFailedAt,
-    "accepted"
+    { accepted: counted }
   );
   if (!accepted) {
     return false;
@@ -842,7 +851,12 @@ async function openIfRefused(
   stats: EvaluationStats
 ): Promise<Date | null> {
   const [newest] =
-    (await loadRefusalStreak(workflow.id, 1, policy.countingSince)) ?? [];
+    (await loadRefusalStreak(
+      workflow.id,
+      1,
+      policy.countingSince,
+      policy.counted
+    )) ?? [];
   if (!newest) {
     return null;
   }
@@ -871,7 +885,8 @@ async function openIfRefused(
     await loadRefusalStreak(
       workflow.id,
       REFUSED_RUNS_THRESHOLD,
-      policy.countingSince
+      policy.countingSince,
+      policy.counted
     )
   )?.at(-1);
   if (!first) {
@@ -1226,11 +1241,15 @@ async function evaluateWorkflow(
     window,
     policy.counted
   );
-  // KeeperHub's own errors may alert, but never turn a workflow off. The window
-  // also holds System rows, so this streak can only undercount, never over.
+  // Platform-side failures may alert, but never turn a workflow off.
+  const turnOff = summarizeStreak(
+    runs,
+    policy.countingSince,
+    window,
+    policy.counted,
+    { skipPlatformSide: true }
+  );
   type Streak = ReturnType<typeof summarizeStreak>;
-  const disableStreak = (since: Date | null): Streak =>
-    summarizeStreak(runs, since, window, { ...policy.counted, system: false });
   const reachesDisable = (streak: Streak): boolean =>
     streak.failures >= policy.threshold ||
     streak.outOfFunds >= OUT_OF_FUNDS_THRESHOLD;
@@ -1297,7 +1316,7 @@ async function evaluateWorkflow(
     const failing = failureTakesOver(
       policy,
       summary,
-      reachesDisable(disableStreak(policy.countingSince)),
+      reachesDisable(turnOff),
       now,
       orgPause
     );
@@ -1345,7 +1364,12 @@ async function evaluateWorkflow(
   // funds after a time-rule alert (runs since it was last turned off count).
   if (open && policy.disableWorkflow) {
     const since = open.workflowDisabledAt;
-    const streak = disableStreak(since ?? policy.countingSince);
+    // Runs since it was last turned off; the window also holds platform-side rows, so it can only undercount.
+    const streak = since
+      ? summarizeStreak(runs, since, window, policy.counted, {
+          skipPlatformSide: true,
+        })
+      : turnOff;
     const outOfFunds = streak.outOfFunds >= OUT_OF_FUNDS_THRESHOLD;
     if (reachesDisable(streak)) {
       stats.messagesQueued += await disableForOpenIncident({
@@ -1412,7 +1436,6 @@ async function evaluateWorkflow(
     return earliest(refusedRecheck, landingRecheck);
   }
   // Only the count and out-of-funds rules turn a workflow off; the time rule only tells.
-  const turnOff = disableStreak(policy.countingSince);
   const disables =
     policy.disableWorkflow && decision.by !== "time" && reachesDisable(turnOff);
   // An org pause holds alerts but still turns the workflow off (it may spend gas).
@@ -1459,7 +1482,7 @@ async function evaluateWorkflow(
     stats.incidentsOpened += 1;
     await withdrawFailedInsteadRecoveries(workflowId, now);
     if (result.disabled) {
-      // The failures that turned it off: System ones never do.
+      // The failures that turned it off: platform-side ones never do.
       await recordDisable(workflow, result.id, turnOff.failures);
     }
     opened.push({

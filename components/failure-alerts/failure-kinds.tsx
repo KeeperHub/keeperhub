@@ -68,7 +68,8 @@ export function FailureKindsField({
   return (
     <fieldset className="space-y-1" data-testid={`${idPrefix}-kinds`}>
       <legend className="mb-1 text-sm">Count these failed runs</legend>
-      <div className="flex flex-col sm:max-w-xs">
+      {/* -mx-2: boxes line up with the checkboxes around it; the hover fill still overhangs, as in Analytics. */}
+      <div className="-mx-2 flex flex-col sm:max-w-xs">
         {KINDS.map((kind) => {
           const id = `${idPrefix}-count-${kind.key}`;
           const { field } = kind;
@@ -100,7 +101,7 @@ export function FailureKindsField({
                 aria-hidden="true"
                 className={cn("size-2 shrink-0 rounded-full", kind.dot)}
               />
-              <span className="flex-1 font-medium" id={`${id}-name`}>
+              <span className="flex-1" id={`${id}-name`}>
                 {kind.label}
               </span>
               <span

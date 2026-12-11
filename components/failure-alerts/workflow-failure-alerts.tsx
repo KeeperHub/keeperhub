@@ -2016,13 +2016,25 @@ export function WorkflowFailureAlerts({
                           <p>The org's choice. Org changes reach it.</p>
                         ) : (
                           <p>
-                            This workflow's own choice. Org changes do not reach
-                            it.{" "}
+                            This workflow's own choice
+                            {countExternal === view.org.countExternal &&
+                            countSystem === view.org.countSystem
+                              ? ", the same as the org's today"
+                              : ""}
+                            . Org changes do not reach it.{" "}
                             <button
                               className={`underline underline-offset-4 ${TOUCH_TARGET}`}
                               onClick={() => {
                                 setCountExternal(null);
                                 setCountSystem(null);
+                                // The button goes away: keep focus on the boxes it reset.
+                                requestAnimationFrame(() =>
+                                  focusInPlace(
+                                    document.getElementById(
+                                      "wf-failure-alerts-count-external"
+                                    )
+                                  )
+                                );
                               }}
                               type="button"
                             >
@@ -2055,9 +2067,10 @@ export function WorkflowFailureAlerts({
                       >
                         Disables it when it fails that many runs in a row or the
                         wallet runs out of funds; the time limit never disables
-                        a workflow, and System errors (KeeperHub's side) never
-                        do, even when they count toward the alert. To start it
-                        again, fix the cause, then press Enable workflow.
+                        a workflow, and neither do System errors (KeeperHub's
+                        side) or errors KeeperHub does not recognise, even when
+                        they count toward the alert. To start it again, fix the
+                        cause, then press Enable workflow.
                       </p>
                     </div>
                     <OrgToggles

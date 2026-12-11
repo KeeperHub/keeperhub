@@ -100,10 +100,13 @@ export async function loadOrgPolicy(
     .where(eq(orgFailureAlertSettings.organizationId, organizationId))
     .limit(1);
   if (!row) {
-    // No row yet: the evaluator stamps one now, so nothing older counts for the new kinds.
+    // No row yet: the evaluator stamps one as ensureOrgSettings does, so nothing older counts for the new kinds.
     return {
       ...DEFAULT_ORG_POLICY,
-      counted: { ...DEFAULT_ORG_POLICY.counted, newKindsSince: new Date() },
+      counted: {
+        ...DEFAULT_ORG_POLICY.counted,
+        newKindsSince: new Date(Date.now() - COUNTING_SLACK_MS),
+      },
     };
   }
   return {
@@ -193,6 +196,18 @@ export async function loadOverride(
 }
 
 /** Lay a workflow override over the org rule. Pure, so it is testable. */
+/** A workflow's kinds over the org's: null follows the org. */
+export function mergeCounted(
+  org: CountedFailures,
+  override: Pick<WorkflowOverride, "countExternal" | "countSystem"> | null
+): CountedFailures {
+  return {
+    external: override?.countExternal ?? org.external,
+    system: override?.countSystem ?? org.system,
+    newKindsSince: org.newKindsSince,
+  };
+}
+
 export function mergePolicy(
   org: OrgPolicy,
   orgChannels: ChannelConfig[],
@@ -226,11 +241,7 @@ export function mergePolicy(
   return {
     threshold: override?.threshold ?? org.threshold,
     timeLimitMinutes,
-    counted: {
-      external: override?.countExternal ?? org.counted.external,
-      system: override?.countSystem ?? org.counted.system,
-      newKindsSince: org.counted.newKindsSince,
-    },
+    counted: mergeCounted(org.counted, override),
     remindDaily: org.remindDaily,
     notifyRecovery: org.notifyRecovery,
     recipientUserIds: override?.recipientUserIds ?? org.recipientUserIds,

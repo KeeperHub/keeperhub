@@ -1,7 +1,18 @@
 -- @requires-db-prep
--- An operator creates the trigger and both indexes before merge (PR body); the catalog checks then skip them
--- and take no lock on workflow_executions. Dev and PR-environment databases run them here.
--- Alerts now count System errors (new trigger) and unrecognised errors (the _v2 indexes no longer leave them out).
+-- drizzle-kit runs every pending file in one transaction, so a lock taken here is held until the last
+-- file commits. On staging and prod an operator runs the prep statements below before merge; the catalog
+-- checks then skip the DDL and take no lock on workflow_executions. Dev and PR-environment databases run it here.
+-- Failure alerts count System errors now (the trigger queues their check) and unrecognised errors (status
+-- error, type system), which 0169/0176's predicate leaves out: the _v2 indexes replace those two.
+-- Prep, one statement at a time, outside a transaction. The trigger with a short lock timeout (retry if it
+-- times out), then the indexes with no lock or statement timeout:
+--   SET lock_timeout = '3s'; CREATE TRIGGER queue_alert_check_system_error AFTER INSERT OR UPDATE OF status ON workflow_executions FOR EACH ROW WHEN (NEW.status = 'system_error') EXECUTE FUNCTION public.queue_alert_check(); SET lock_timeout = 0;
+--   SET statement_timeout = 0;
+--   CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_workflow_executions_workflow_started_counted_v2 ON workflow_executions USING btree (workflow_id, (CASE WHEN status <> 'skipped' THEN started_at END) DESC) WHERE (status <> 'skipped' AND completed_at IS NOT NULL AND deleted_at IS NULL AND (status <> 'error' OR error_category IS DISTINCT FROM 'billing' OR billable));
+--   CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_workflow_executions_workflow_started_landed_v2 ON workflow_executions USING btree (workflow_id, (CASE WHEN status <> 'skipped' THEN started_at END) DESC) WHERE (status <> 'skipped' AND completed_at IS NOT NULL AND deleted_at IS NULL AND (status <> 'error' OR error_category IS DISTINCT FROM 'billing' OR billable)) AND status <> 'not_landed';
+--   RESET lock_timeout; RESET statement_timeout;
+-- Then confirm both are valid before setting the db-prepped label:
+--   SELECT indexrelid::regclass::text, indisvalid FROM pg_index WHERE indexrelid::regclass::text LIKE 'idx_workflow_executions_workflow_started_%_v2';
 SET LOCAL lock_timeout = '3s';
 --> statement-breakpoint
 DO $$

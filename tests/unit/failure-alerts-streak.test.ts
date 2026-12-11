@@ -270,16 +270,29 @@ describe("summarizeStreak", () => {
     expect(summary.firstFailedAt?.getTime()).toBe(BASE - 4 * 15 * 60 * 1000);
   });
 
-  it("a System failure neither adds to nor breaks an out-of-funds run", () => {
+  it("a platform-side failure (System or unrecognised) neither adds to nor breaks an out-of-funds run", () => {
     const funds = "insufficient funds for gas * price + value";
-    const list = runs(["error", "system_error", "error"]);
-    for (const run of list) {
-      if (run.status === "error") {
-        run.error = funds;
-      }
+    for (const platform of ["system_error", "error:system"]) {
+      const list = runs(["error", platform, "error"]);
+      list[0].error = funds;
+      list[2].error = funds;
+      const summary = summarizeStreak(list, null, 10, ALL);
+      expect(summary).toMatchObject({ failures: 3, outOfFunds: 2 });
     }
-    const summary = summarizeStreak(list, null, 10, ALL);
-    expect(summary).toMatchObject({ failures: 3, outOfFunds: 2 });
+  });
+
+  it("for turning a workflow off, steps over platform-side failures but keeps the workflow's own", () => {
+    const list = runs([
+      "error",
+      "system_error",
+      "error:system",
+      "error:external",
+      "success",
+    ]);
+    expect(summarizeStreak(list, null, 10, ALL).failures).toBe(4);
+    expect(
+      summarizeStreak(list, null, 10, ALL, { skipPlatformSide: true })
+    ).toMatchObject({ failures: 2, lastFailedRunId: "run-0" });
   });
 
   it("quotes a System failure as the run page words it, never its internal text", () => {
@@ -289,6 +302,13 @@ describe("summarizeStreak", () => {
     const summary = summarizeStreak(list, null, 10, ALL);
     expect(summary.lastError).not.toContain("Failed query");
     expect(summary.lastError).toBeTruthy();
+    // An unrecognised error (C-0001) is worded as the run page words it too.
+    const unknown = runs(["error:system"]);
+    unknown[0].error = "TypeError: cannot read properties of undefined";
+    unknown[0].errorCode = "C-0001";
+    expect(summarizeStreak(unknown, null, 10, ALL).lastError).not.toContain(
+      "TypeError"
+    );
     // A User error keeps its own text.
     expect(summarizeStreak(runs(["error"]), null, 10, ALL).lastError).toBe(
       "boom 0"
@@ -612,15 +632,21 @@ describe("bundles not landing", () => {
     ).toBe(3);
   });
 
-  it("a counted failure of any kind ends it; an uncounted one is stepped over", () => {
-    const list = ["not_landed", "system_error", "not_landed", "not_landed"];
-    expect(summarizeNotLanding(runs(list), null, 1, ALL)?.count).toBe(1);
-    expect(summarizeNotLanding(runs(list), null, 1, NO_SYSTEM)?.count).toBe(3);
+  it("a counted failure of the workflow's own ends it; a platform-side or uncounted one is stepped over", () => {
+    for (const platform of ["system_error", "error:system"]) {
+      const list = ["not_landed", platform, "not_landed", "not_landed"];
+      expect(summarizeNotLanding(runs(list), null, 1, ALL)?.count).toBe(3);
+    }
+    const user = ["not_landed", "error", "not_landed", "not_landed"];
+    expect(summarizeNotLanding(runs(user), null, 1, ALL)?.count).toBe(1);
     const external = ["not_landed", "error:external", "not_landed"];
     expect(summarizeNotLanding(runs(external), null, 1, ALL)?.count).toBe(1);
     expect(
       summarizeNotLanding(runs(external), null, 1, NO_EXTERNAL)?.count
     ).toBe(2);
+    // landedSince agrees: a platform failure does not end the misses.
+    const misses = runs(["system_error", "not_landed", "not_landed"]);
+    expect(landedSince(misses, misses[2].startedAt, ALL)).toBeNull();
   });
 
   it("counts only from countingSince", () => {
@@ -657,11 +683,11 @@ describe("bundles not landing", () => {
         NO_SYSTEM
       )?.id
     ).toBe("run-2");
-    // A counted KeeperHub error is a failure: it ends the miss streak.
+    // A KeeperHub error, counted or not, says nothing about the bundles: stepped over.
     expect(
       landedSince(runs(["system_error", "success:manual", "error"]), since, ALL)
         ?.id
-    ).toBe("run-0");
+    ).toBe("run-2");
     expect(
       landedSince(runs(["error:external", "error"]), since, NO_EXTERNAL)?.id
     ).toBe("run-1");
