@@ -176,6 +176,22 @@ describe("authorizeAction decision matrix", () => {
     expect(mockRequireStepUp).toHaveBeenCalledTimes(1);
   });
 
+  it("passes the detail lines on to the step-up", async () => {
+    state.role = "owner";
+    state.twoFactorEnabled = true;
+    const details = ["Organization: Acme", "New wallet: Ops"];
+    await authorizeAction({
+      ...base,
+      session: makeSession({ email: EMAIL }),
+      roleFloor: "owner",
+      organizationId: "org_1",
+      details,
+    });
+    expect(mockRequireStepUp).toHaveBeenCalledWith(
+      expect.objectContaining({ details })
+    );
+  });
+
   it("surfaces the step-up challenge response unchanged", async () => {
     state.role = "owner";
     state.twoFactorEnabled = true;

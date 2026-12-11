@@ -55,8 +55,20 @@ export async function verifyUserTotp(
   providedCode: string,
   serverSecret: string
 ): Promise<boolean> {
+  return (
+    (await matchUserTotpStep(encryptedSecret, providedCode, serverSecret)) !==
+    null
+  );
+}
+
+/** As verifyUserTotp, but returns the matched time step (null on no match). */
+export async function matchUserTotpStep(
+  encryptedSecret: string,
+  providedCode: string,
+  serverSecret: string
+): Promise<number | null> {
   if (providedCode.length !== DIGITS || !DIGITS_ONLY_RE.test(providedCode)) {
-    return false;
+    return null;
   }
   let decrypted: string;
   try {
@@ -65,7 +77,7 @@ export async function verifyUserTotp(
       data: encryptedSecret,
     });
   } catch {
-    return false;
+    return null;
   }
   const providedBuf = Buffer.from(providedCode, "utf8");
   const nowStep = Math.floor(Date.now() / 1000 / PERIOD_SECONDS);
@@ -76,8 +88,8 @@ export async function verifyUserTotp(
       expectedBuf.length === providedBuf.length &&
       timingSafeEqual(expectedBuf, providedBuf)
     ) {
-      return true;
+      return nowStep + i;
     }
   }
-  return false;
+  return null;
 }

@@ -1,5 +1,6 @@
 import { captureMessage } from "@sentry/nextjs";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { WALLET_AUDIT_ACTION } from "@/lib/org-wallets/constants";
 
 /**
  * Audit actions that are irreversible or move funds/permissions and so warrant
@@ -20,6 +21,8 @@ const HIGH_RISK_ACTIONS = new Set<string>([
   "org.deactivated",
   "org.ownership_transferred",
   "account.deactivated",
+  // An extra signing wallet: the owners' only signal of a taken-over session.
+  WALLET_AUDIT_ACTION.ADDED,
 ]);
 
 export function isHighRiskAuditAction(action: string): boolean {

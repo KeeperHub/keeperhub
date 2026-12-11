@@ -8,8 +8,11 @@ import "server-only";
  * callers like the deploy-time provisioning script can reuse the same logic.
  */
 export {
+  createOrFindEvmSubOrg,
   createTurnkeyWallet,
   exportTurnkeyPrivateKey,
   getTurnkeySignerConfig,
+  TurnkeyCreateUnansweredError,
   type TurnkeyWalletResult,
+  turnkeySubOrgName,
 } from "./turnkey-operations";

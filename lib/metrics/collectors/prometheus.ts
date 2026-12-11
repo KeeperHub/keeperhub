@@ -594,7 +594,7 @@ const walletTotal = getOrCreateGauge(
   dbRegistry,
   "keeperhub_wallet_total",
   "Total active org wallets",
-  []
+  ["is_primary"]
 );
 
 const sessionActive = getOrCreateGauge(
@@ -2457,7 +2457,8 @@ async function refreshDbMetricsNow(): Promise<void> {
     apiKeyTotal.set(infraStats.apiKeysTotal);
     chainTotal.set(infraStats.chainsTotal);
     chainEnabled.set(infraStats.chainsEnabled);
-    walletTotal.set(infraStats.walletsTotal);
+    walletTotal.set({ is_primary: "true" }, infraStats.walletsTotal.primary);
+    walletTotal.set({ is_primary: "false" }, infraStats.walletsTotal.added);
     sessionActive.set(infraStats.sessionsActive);
 
     updateHubVoteMetrics(voteStats);

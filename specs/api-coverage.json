@@ -5,7 +5,7 @@
       "path": "/api/address-book/{entryId}",
       "route_file": "app/api/address-book/[entryId]/route.ts",
       "source": "docs/api/user.md",
-      "line": 316
+      "line": 330
     },
     {
       "method": "DELETE",
@@ -61,7 +61,7 @@
       "path": "/api/user/rpc-preferences/{chainId}",
       "route_file": "app/api/user/rpc-preferences/[chainId]/route.ts",
       "source": "docs/api/user.md",
-      "line": 178
+      "line": 192
     },
     {
       "method": "DELETE",
@@ -82,7 +82,7 @@
       "path": "/api/address-book",
       "route_file": "app/api/address-book/route.ts",
       "source": "docs/api/user.md",
-      "line": 283
+      "line": 297
     },
     {
       "method": "GET",
@@ -234,6 +234,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/organizations/{organizationId}/wallets",
+      "route_file": "app/api/organizations/[organizationId]/wallets/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 227
+    },
+    {
+      "method": "GET",
       "path": "/api/ownership-transfers/{token}",
       "route_file": "app/api/ownership-transfers/[token]/route.ts",
       "source": "docs/api/organizations.md",
@@ -293,14 +300,14 @@
       "path": "/api/user/rpc-preferences",
       "route_file": "app/api/user/rpc-preferences/route.ts",
       "source": "docs/api/user.md",
-      "line": 119
+      "line": 133
     },
     {
       "method": "GET",
       "path": "/api/user/rpc-preferences/{chainId}",
       "route_file": "app/api/user/rpc-preferences/[chainId]/route.ts",
       "source": "docs/api/user.md",
-      "line": 155
+      "line": 169
     },
     {
       "method": "GET",
@@ -314,7 +321,7 @@
       "path": "/api/user/wallet/balances",
       "route_file": "app/api/user/wallet/balances/route.ts",
       "source": "docs/api/user.md",
-      "line": 108
+      "line": 122
     },
     {
       "method": "GET",
@@ -398,7 +405,14 @@
       "path": "/api/address-book/{entryId}",
       "route_file": "app/api/address-book/[entryId]/route.ts",
       "source": "docs/api/user.md",
-      "line": 308
+      "line": 322
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/organizations/{organizationId}/wallets/{walletId}",
+      "route_file": "app/api/organizations/[organizationId]/wallets/[walletId]/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 371
     },
     {
       "method": "PATCH",
@@ -433,7 +447,7 @@
       "path": "/api/address-book",
       "route_file": "app/api/address-book/route.ts",
       "source": "docs/api/user.md",
-      "line": 291
+      "line": 305
     },
     {
       "method": "POST",
@@ -542,6 +556,27 @@
     },
     {
       "method": "POST",
+      "path": "/api/organizations/{organizationId}/wallets/requests",
+      "route_file": "app/api/organizations/[organizationId]/wallets/requests/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 269
+    },
+    {
+      "method": "POST",
+      "path": "/api/organizations/{organizationId}/wallets/requests/{requestId}/confirm",
+      "route_file": "app/api/organizations/[organizationId]/wallets/requests/[requestId]/confirm/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 321
+    },
+    {
+      "method": "POST",
+      "path": "/api/organizations/{organizationId}/wallets/requests/{requestId}/resend",
+      "route_file": "app/api/organizations/[organizationId]/wallets/requests/[requestId]/resend/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 306
+    },
+    {
+      "method": "POST",
       "path": "/api/ownership-transfers/{token}/accept",
       "route_file": "app/api/ownership-transfers/[token]/accept/route.ts",
       "source": "docs/api/organizations.md",
@@ -580,21 +615,21 @@
       "path": "/api/user/delete",
       "route_file": "app/api/user/delete/route.ts",
       "source": "docs/api/user.md",
-      "line": 232
+      "line": 246
     },
     {
       "method": "POST",
       "path": "/api/user/forgot-password",
       "route_file": "app/api/user/forgot-password/route.ts",
       "source": "docs/api/user.md",
-      "line": 203
+      "line": 217
     },
     {
       "method": "POST",
       "path": "/api/user/password",
       "route_file": "app/api/user/password/route.ts",
       "source": "docs/api/user.md",
-      "line": 186
+      "line": 200
     },
     {
       "method": "POST",
@@ -685,7 +720,7 @@
       "path": "/api/user/rpc-preferences/{chainId}",
       "route_file": "app/api/user/rpc-preferences/[chainId]/route.ts",
       "source": "docs/api/user.md",
-      "line": 161
+      "line": 175
     },
     {
       "method": "PUT",

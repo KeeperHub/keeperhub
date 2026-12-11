@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   acceptInvitation: vi.fn(),
   listUserInvitations: vi.fn(),
   onOpenChange: vi.fn(),
+  fetchOrgWallets: vi.fn(),
   role: "owner" as "owner" | "admin" | "member",
 }));
 
@@ -103,6 +104,9 @@ const { acceptWalletInvite } = vi.hoisted(() => ({
   acceptWalletInvite: vi.fn(),
 }));
 vi.mock("@/lib/wallet/invite-accept-client", () => ({ acceptWalletInvite }));
+vi.mock("@/lib/wallet/wallet-api", () => ({
+  fetchOrgWallets: mocks.fetchOrgWallets,
+}));
 vi.mock("@/lib/refetch-organizations", () => ({
   refetchOrganizations: vi.fn(),
 }));
@@ -262,6 +266,43 @@ describe("ManageOrgsModal leave", () => {
     expect(mocks.leave).toHaveBeenCalledWith("org-1");
     expect(mocks.listMembers.mock.calls.length).toBeGreaterThan(loads);
     expect(refetchOrganizations).toHaveBeenCalled();
+  });
+});
+
+describe("ManageOrgsModal delete", () => {
+  it("names the added wallets, holding Delete until the check is done", async () => {
+    mocks.role = "owner";
+    let answer: (value: unknown) => void = () => undefined;
+    mocks.fetchOrgWallets.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+    );
+    await openManagedOrg();
+    act(() => buttonNamed("Delete Organization")?.click());
+    const dialog = document.body.querySelector('[role="alertdialog"]');
+    const confirm = [...(dialog?.querySelectorAll("button") ?? [])].find(
+      (b) => b.textContent?.trim() === "Delete Organization"
+    );
+    expect(mocks.fetchOrgWallets).toHaveBeenCalledWith("org-1");
+    expect(confirm?.disabled).toBe(true);
+    await act(async () => {
+      answer({
+        ok: true,
+        data: {
+          wallets: [
+            { id: "w_p", label: "Primary", isPrimary: true },
+            { id: "w_t", label: "Treasury", isPrimary: false },
+          ],
+          addWallet: null,
+        },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(confirm?.disabled).toBe(false);
+    expect(dialog?.querySelector('[role="status"]')?.textContent).toContain(
+      "Added wallets (Treasury) are removed from KeeperHub"
+    );
   });
 });
 

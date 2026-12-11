@@ -1,16 +1,17 @@
-import { randomInt, timingSafeEqual } from "node:crypto";
 import { symmetricDecrypt, symmetricEncrypt } from "better-auth/crypto";
 import { and, eq, gt } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { twoFactor as twoFactorTable, verifications } from "@/lib/db/schema";
+import { verifications } from "@/lib/db/schema";
 import { sendVerificationOTP } from "@/lib/email";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import {
   checkDualFactorRateLimit,
   resetDualFactor,
 } from "@/lib/mfa/dual-factor-rate-limit";
-import { verifyUserTotp } from "@/lib/security/totp-verify";
+import { constantTimeEquals, newSixDigitCode } from "@/lib/mfa/six-digit-code";
+import { STEP_UP_CODE } from "@/lib/mfa/step-up-policy";
+import { checkStepUpTotp } from "@/lib/mfa/step-up-totp";
 import { generateId } from "@/lib/utils/id";
 
 /**
@@ -18,13 +19,6 @@ import { generateId } from "@/lib/utils/id";
  * Buffer-encoded under the same charset; length check up front
  * because timingSafeEqual throws on mismatched lengths.
  */
-function constantTimeEquals(a: string, b: string): boolean {
-  if (a.length !== b.length) {
-    return false;
-  }
-  return timingSafeEqual(Buffer.from(a), Buffer.from(b));
-}
-
 /**
  * Dual-factor gate for the highest-risk actions. Both factors must
  * succeed in the same request before the action runs:
@@ -59,12 +53,12 @@ export type DualFactorError = {
   status: 401 | 429 | 500 | 503;
   error: string;
   code:
-    | "factors_required"
-    | "mfa_code_invalid"
+    | typeof STEP_UP_CODE.FACTORS_REQUIRED
+    | typeof STEP_UP_CODE.MFA_CODE_INVALID
     | "email_code_invalid"
     | "email_send_failed"
     | "server_misconfigured"
-    | "rate_limited";
+    | typeof STEP_UP_CODE.RATE_LIMITED;
   retryAfter?: number;
 };
 export type DualFactorResult = DualFactorOk | DualFactorError;
@@ -93,18 +87,17 @@ type DualFactorArgs = {
   headers: Headers;
 };
 
-function generateEmailOtp(): string {
-  return randomInt(100_000, 999_999).toString();
-}
-
 function identifierFor(userId: string, action: string): string {
   return `mfa:${action}:${userId}`;
 }
 
-export async function requireDualFactor(
-  args: DualFactorArgs
-): Promise<DualFactorResult> {
-  const { userId, email, action, code, emailOtp } = args;
+type PreflightPassed = { ok: true; serverSecret: string };
+
+/** The server secret, then the rate limit; every call counts, a success resets it. */
+export function stepUpPreflight(
+  userId: string,
+  action: string
+): PreflightPassed | DualFactorError {
   const serverSecret = process.env.BETTER_AUTH_SECRET;
   if (!serverSecret) {
     logSystemError(
@@ -120,23 +113,28 @@ export async function requireDualFactor(
       code: "server_misconfigured",
     };
   }
-
-  // Sliding-window guard covers both attack surfaces:
-  //   - empty-body floods that mint email OTPs at the victim's inbox
-  //   - brute-force guesses against a live verifications row
-  // Every entry into requireDualFactor counts toward the window; the
-  // counter is wiped on a successful both-factor verify so a typo
-  // burst doesn't lock out the legitimate user.
   const rateLimit = checkDualFactorRateLimit(userId, action);
   if (!rateLimit.allowed) {
     return {
       ok: false,
       status: 429,
       error: "Too many attempts. Wait and try again.",
-      code: "rate_limited",
+      code: STEP_UP_CODE.RATE_LIMITED,
       retryAfter: rateLimit.retryAfter,
     };
   }
+  return { ok: true, serverSecret };
+}
+
+export async function requireDualFactor(
+  args: DualFactorArgs
+): Promise<DualFactorResult> {
+  const { userId, email, action, code, emailOtp } = args;
+  const ready = stepUpPreflight(userId, action);
+  if (!ready.ok) {
+    return ready;
+  }
+  const { serverSecret } = ready;
 
   const totpCode = typeof code === "string" ? code.trim() : "";
   const inboxCode = typeof emailOtp === "string" ? emailOtp.trim() : "";
@@ -150,7 +148,7 @@ export async function requireDualFactor(
   // narrow "you forgot the other field" error, since fewer client
   // states to model, and the user always sees the same prompt.
   if (!bothPresent) {
-    const otp = generateEmailOtp();
+    const otp = newSixDigitCode();
     const encrypted = await symmetricEncrypt({
       key: serverSecret,
       data: otp,
@@ -190,7 +188,7 @@ export async function requireDualFactor(
       status: 401,
       error:
         "Enter the 6-digit code from your authenticator app and the code emailed to you.",
-      code: "factors_required",
+      code: STEP_UP_CODE.FACTORS_REQUIRED,
     };
   }
 
@@ -200,27 +198,14 @@ export async function requireDualFactor(
   // only the pending_oauth_mfa cookie — verifyTOTP requires either an
   // active session or the TWO_FACTOR_COOKIE_NAME cookie, neither of
   // which exists here. Same approach as the strict-signin route.
-  const [tfRow] = await db
-    .select({ secret: twoFactorTable.secret })
-    .from(twoFactorTable)
-    .where(eq(twoFactorTable.userId, userId))
-    .limit(1);
-  if (!tfRow) {
-    return {
-      ok: false,
-      status: 401,
-      error: "Invalid authenticator code",
-      code: "mfa_code_invalid",
-    };
-  }
-  const totpOk = await verifyUserTotp(tfRow.secret, totpCode, serverSecret);
-  if (!totpOk) {
-    return {
-      ok: false,
-      status: 401,
-      error: "Invalid authenticator code",
-      code: "mfa_code_invalid",
-    };
+  const totpRefused = await checkStepUpTotp({
+    userId,
+    action,
+    code: totpCode,
+    serverSecret,
+  });
+  if (totpRefused !== null) {
+    return totpRefused;
   }
 
   const identifier = identifierFor(userId, action);
@@ -271,6 +256,46 @@ export async function requireDualFactor(
   // Single-use: consume the row once both factors match. Subsequent
   // calls for the same (user, action) must mint a new code.
   await db.delete(verifications).where(eq(verifications.id, row.id));
+  resetDualFactor(userId, action);
+  return { ok: true };
+}
+
+type AuthenticatorCodeArgs = {
+  userId: string;
+  action: string;
+  code?: string;
+};
+
+/**
+ * Authenticator-only step-up for email and OAuth accounts: no emailed code.
+ * A call without a 6-digit code asks for it and sends nothing.
+ */
+export async function requireAuthenticatorCode(
+  args: AuthenticatorCodeArgs
+): Promise<DualFactorResult> {
+  const { userId, action } = args;
+  const ready = stepUpPreflight(userId, action);
+  if (!ready.ok) {
+    return ready;
+  }
+  const totpCode = typeof args.code === "string" ? args.code.trim() : "";
+  if (totpCode.length !== 6) {
+    return {
+      ok: false,
+      status: 401,
+      error: "Enter the 6-digit code from your authenticator app.",
+      code: STEP_UP_CODE.FACTORS_REQUIRED,
+    };
+  }
+  const totpRefused = await checkStepUpTotp({
+    userId,
+    action,
+    code: totpCode,
+    serverSecret: ready.serverSecret,
+  });
+  if (totpRefused !== null) {
+    return totpRefused;
+  }
   resetDualFactor(userId, action);
   return { ok: true };
 }

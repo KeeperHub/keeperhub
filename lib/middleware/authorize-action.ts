@@ -4,6 +4,7 @@ import { type AccountKind, classifyAccountKind } from "@/lib/auth/account-kind";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { checkWalletOrgMfaCompliance } from "@/lib/mfa/org-mfa-enforcement";
+import { STEP_UP_CODE } from "@/lib/mfa/step-up-policy";
 import { requireStepUp, stepUpErrorResponse } from "@/lib/mfa/wallet-step-up";
 import { getOrgRole } from "@/lib/security/org-role";
 
@@ -41,6 +42,8 @@ type AuthorizeArgs = {
   organizationId?: string | null;
   body: { code?: string; emailOtp?: string; signature?: string };
   headers: Headers;
+  /** Lines the wallet signature also covers (wallet accounts). */
+  details?: readonly string[];
 };
 
 export type AuthorizeResult =
@@ -60,7 +63,7 @@ function deny(
   };
 }
 
-async function hasTwoFactor(userId: string): Promise<boolean> {
+export async function hasTwoFactor(userId: string): Promise<boolean> {
   const [row] = await db
     .select({ twoFactorEnabled: users.twoFactorEnabled })
     .from(users)
@@ -145,7 +148,7 @@ export async function authorizeAction(
     if (!(await hasTwoFactor(user.id))) {
       return deny(
         403,
-        "mfa_not_enrolled",
+        STEP_UP_CODE.MFA_NOT_ENROLLED,
         "Enable two-factor authentication on your account before this action"
       );
     }
@@ -175,6 +178,7 @@ export async function authorizeAction(
     emailOtp: body.emailOtp,
     signature: body.signature,
     headers,
+    details: args.details,
   });
   if (!stepUp.ok) {
     return { ok: false, response: stepUpErrorResponse(stepUp) };
