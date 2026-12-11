@@ -759,7 +759,7 @@ function cycleState(stats: EvaluationStats): {
   return state;
 }
 
-/** What a recovery says about the run that ended an incident: a failure the rules count is told as one. */
+/** What a recovery says about the run that ended an incident: any failure but KeeperHub's side is told as one, as before the kinds. */
 function ranContext(run: {
   startedAt: Date;
   status: string;
@@ -767,7 +767,6 @@ function ranContext(run: {
 }): Record<string, unknown> {
   return {
     ranAt: run.startedAt.toISOString(),
-    // As before the kinds: a platform-side error is ours, the customer hears it started again.
     ...(run.status === "error" && !isPlatformSide(run)
       ? { ranButFailed: true }
       : {}),

@@ -91,14 +91,6 @@ function isUncountedFailure(
   );
 }
 
-/** A failure of a kind the rules count. */
-export function isCountedFailure(
-  run: RunKindFields,
-  counted: CountedFailures
-): boolean {
-  return failureKind(run) !== null && !isUncountedFailure(run, counted);
-}
-
 /** What alerts quote: the run page's words for a platform-side failure, never KeeperHub internals. */
 function customerError(run: StreakRun): string | null {
   if (!isPlatformSide(run)) {
