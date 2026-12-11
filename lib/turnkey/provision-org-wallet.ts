@@ -1,15 +1,25 @@
 import "server-only";
-import { and, eq } from "drizzle-orm";
 import { recordWalletInAddressBook } from "@/lib/address-book/record-wallet";
 import { normalizeAddressForStorage } from "@/lib/address-utils";
-import { db } from "@/lib/db";
 import {
   buildWalletIntegrationPayload,
   createIntegration,
 } from "@/lib/db/integrations";
-import { type OrganizationWallet, organizationWallets } from "@/lib/db/schema";
-import { ErrorCategory, logSystemError } from "@/lib/logging";
+import type { OrganizationWallet } from "@/lib/db/schema";
+import { ErrorCategory, logSystemWarn } from "@/lib/logging";
+import {
+  findPrimaryWallet,
+  insertPrimaryWallet,
+} from "@/lib/org-wallets/repository";
 import { createTurnkeyWallet } from "@/lib/turnkey/turnkey-client";
+
+/** A concurrent provision won the insert, but its wallet could not be read back. */
+export class PrimaryWalletRaceError extends Error {
+  constructor() {
+    super("Another caller created the primary wallet");
+    this.name = "PrimaryWalletRaceError";
+  }
+}
 
 export type ProvisionWalletInput = {
   userId: string;
@@ -27,36 +37,6 @@ export type ProvisionWalletResult = {
   subOrgId: string | null;
 };
 
-function isUniqueViolation(error: unknown): boolean {
-  if (!(error instanceof Error)) {
-    return false;
-  }
-  const cause = error.cause;
-  return (
-    typeof cause === "object" &&
-    cause !== null &&
-    "code" in cause &&
-    (cause as { code?: unknown }).code === "23505"
-  );
-}
-
-async function getActiveWallet(
-  organizationId: string
-): Promise<OrganizationWallet | null> {
-  const rows = await db
-    .select()
-    .from(organizationWallets)
-    .where(
-      and(
-        eq(organizationWallets.organizationId, organizationId),
-        eq(organizationWallets.isActive, true)
-      )
-    )
-    .limit(1);
-
-  return rows[0] ?? null;
-}
-
 function toResult(
   wallet: OrganizationWallet,
   created: boolean
@@ -73,11 +53,11 @@ function toResult(
 /**
  * Idempotently provision an organization's non-custodial Turnkey wallet.
  *
- * Returns the existing wallet untouched if one is already active for the org
+ * Returns the existing wallet untouched if the org already has a primary wallet
  * (so it is safe to call from multiple places - the signup hook, the session
  * backstop, and the manual POST /api/user/wallet route). A concurrent caller
- * that loses the partial-unique-index race (organization_wallets_org_active_unique)
- * is also treated as a no-op rather than an error.
+ * that loses the insert race (any unique clash once a primary exists) is also
+ * treated as a no-op rather than an error.
  *
  * Note: the Turnkey sub-org creation is not transactional with the DB insert,
  * so the race loser can leave an orphaned (unused) Turnkey sub-org. This
@@ -88,7 +68,7 @@ export async function provisionOrganizationWallet(
 ): Promise<ProvisionWalletResult> {
   const { userId, organizationId, email } = input;
 
-  const existing = await getActiveWallet(organizationId);
+  const existing = await findPrimaryWallet(organizationId);
   if (existing) {
     return toResult(existing, false);
   }
@@ -99,37 +79,34 @@ export async function provisionOrganizationWallet(
     turnkeyResult.walletAddress
   );
 
-  try {
-    await db.insert(organizationWallets).values({
-      userId,
-      organizationId,
-      email,
-      walletAddress: normalizedWalletAddress,
-      solanaAddress: turnkeyResult.solanaAddress ?? null, // NEW — raw base58
-      turnkeySubOrgId: turnkeyResult.subOrgId,
-      turnkeyWalletId: turnkeyResult.walletId,
-      turnkeyPrivateKeyId: turnkeyResult.privateKeyId,
-    });
-  } catch (error) {
-    // A concurrent caller won the race and inserted first. The Turnkey
-    // sub-org we just created is orphaned; return the wallet that won.
-    if (isUniqueViolation(error)) {
-      logSystemError(
-        ErrorCategory.EXTERNAL_SERVICE,
-        "[Wallet] Provisioning race: another caller created the wallet first; orphaned Turnkey sub-org",
-        error,
-        {
-          organizationId,
-          orphanedSubOrgId: turnkeyResult.subOrgId,
-          orphanedSolanaAddress: turnkeyResult.solanaAddress ?? "none",
-        }
-      );
-      const winner = await getActiveWallet(organizationId);
-      if (winner) {
-        return toResult(winner, false);
+  const insert = await insertPrimaryWallet({
+    createdByUserId: userId,
+    organizationId,
+    email,
+    walletAddress: normalizedWalletAddress,
+    solanaAddress: turnkeyResult.solanaAddress ?? null, // NEW — raw base58
+    turnkeySubOrgId: turnkeyResult.subOrgId,
+    turnkeyWalletId: turnkeyResult.walletId,
+    turnkeyPrivateKeyId: turnkeyResult.privateKeyId,
+  });
+  if (!insert.inserted) {
+    // A concurrent caller won the race. The Turnkey sub-org we just created
+    // is orphaned; return the wallet that won.
+    logSystemWarn(
+      ErrorCategory.EXTERNAL_SERVICE,
+      "[Wallet] Provisioning race: another caller created the wallet first; orphaned Turnkey sub-org",
+      undefined,
+      {
+        organizationId,
+        orphanedSubOrgId: turnkeyResult.subOrgId,
+        orphanedSolanaAddress: turnkeyResult.solanaAddress ?? "none",
       }
+    );
+    const winner = await findPrimaryWallet(organizationId);
+    if (!winner) {
+      throw new PrimaryWalletRaceError();
     }
-    throw error;
+    return toResult(winner, false);
   }
 
   await createIntegration(

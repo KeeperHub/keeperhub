@@ -12,7 +12,7 @@
  * on the matching logic and does not require a live Postgres. The mock
  * pulls from a single FIFO queue in call order: workflow lookup, then
  * (only when wf.chain is truthy) the chains-table lookup classifyChainTag
- * now runs, then the organizationWallets lookup. The chains query is
+ * now runs, then the primary wallet lookup. The chains query is
  * awaited directly (no .limit()), so the mock's query-result object
  * supports both `.limit()` and being awaited on its own.
  *
@@ -44,9 +44,13 @@ type ChainRow = {
   isPaymentRail: boolean;
 };
 
-const { mockSelectQueue } = vi.hoisted(
-  (): { mockSelectQueue: { rows: unknown[][] } } => ({
+const { mockSelectQueue, walletLookupOrgIds } = vi.hoisted(
+  (): {
+    mockSelectQueue: { rows: unknown[][] };
+    walletLookupOrgIds: string[];
+  } => ({
     mockSelectQueue: { rows: [] },
+    walletLookupOrgIds: [],
   })
 );
 
@@ -90,8 +94,18 @@ vi.mock("@/lib/db", () => {
 
 vi.mock("@/lib/db/schema", () => ({
   workflows: { _table: "workflows" },
-  organizationWallets: { _table: "organization_wallets" },
   chains: { _table: "chains" },
+}));
+
+// The wallet lookup takes its turn in the same FIFO queue.
+vi.mock("@/lib/org-wallets/repository", () => ({
+  findPrimaryWalletAddress: (
+    organizationId: string
+  ): Promise<string | null> => {
+    walletLookupOrgIds.push(organizationId);
+    const [row] = (mockSelectQueue.rows.shift() ?? []) as WalletRow[];
+    return Promise.resolve(row?.walletAddress ?? null);
+  },
 }));
 
 const {
@@ -227,6 +241,7 @@ function queueWallet(row: Partial<WalletRow> | null): void {
 describe("verifyWorkflowBinding", () => {
   beforeEach(() => {
     mockSelectQueue.rows = [];
+    walletLookupOrgIds.length = 0;
     _resetChainLookupCacheForTesting();
   });
 
@@ -240,6 +255,8 @@ describe("verifyWorkflowBinding", () => {
       expect(r.expectedAmountMicro).toBe("50000");
       expect(r.workflowId).toBe("wf_test");
     }
+    // payTo must be the listing org's wallet, never another org's.
+    expect(walletLookupOrgIds).toEqual(["org_test"]);
   });
 
   it("returns 403 PAYTO_MISMATCH when payTo differs from registry", async () => {

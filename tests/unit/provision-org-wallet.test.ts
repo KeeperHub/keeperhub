@@ -7,28 +7,13 @@ vi.mock("@/lib/turnkey/turnkey-client", () => ({
   createTurnkeyWallet: (...args: unknown[]) => mockCreateTurnkeyWallet(...args),
 }));
 
-const mockSelectLimit = vi.fn();
-const mockInsertValues = vi.fn();
-vi.mock("@/lib/db", () => ({
-  db: {
-    select: vi.fn(() => ({
-      from: vi.fn(() => ({
-        where: vi.fn(() => ({
-          limit: (...args: unknown[]) => mockSelectLimit(...args),
-        })),
-      })),
-    })),
-    insert: vi.fn(() => ({
-      values: (...args: unknown[]) => mockInsertValues(...args),
-    })),
-  },
-}));
-
-vi.mock("@/lib/db/schema", () => ({
-  organizationWallets: {
-    organizationId: "organization_id",
-    isActive: "is_active",
-  },
+// The one-primary-index check behind insertPrimaryWallet is covered by
+// tests/db/org-wallets-repository.db.test.ts.
+const mockFindPrimaryWallet = vi.fn();
+const mockInsertPrimaryWallet = vi.fn();
+vi.mock("@/lib/org-wallets/repository", () => ({
+  findPrimaryWallet: (...args: unknown[]) => mockFindPrimaryWallet(...args),
+  insertPrimaryWallet: (...args: unknown[]) => mockInsertPrimaryWallet(...args),
 }));
 
 vi.mock("@/lib/address-utils", () => ({
@@ -53,10 +38,13 @@ vi.mock("@/lib/address-book/record-wallet", () => ({
 
 vi.mock("@/lib/logging", () => ({
   ErrorCategory: { EXTERNAL_SERVICE: "EXTERNAL_SERVICE" },
-  logSystemError: vi.fn(),
+  logSystemWarn: vi.fn(),
 }));
 
-import { provisionOrganizationWallet } from "@/lib/turnkey/provision-org-wallet";
+import {
+  PrimaryWalletRaceError,
+  provisionOrganizationWallet,
+} from "@/lib/turnkey/provision-org-wallet";
 
 const INPUT = {
   userId: "user-1",
@@ -83,34 +71,29 @@ function existingRow(): Record<string, unknown> {
   };
 }
 
-function uniqueViolation(): Error {
-  const err = new Error("duplicate key value violates unique constraint");
-  (err as Error & { cause: unknown }).cause = { code: "23505" };
-  return err;
-}
-
 describe("provisionOrganizationWallet", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockSelectLimit.mockReset();
-    mockInsertValues.mockReset();
+    mockFindPrimaryWallet.mockReset();
+    mockInsertPrimaryWallet.mockReset();
   });
 
-  it("is a no-op when an active wallet already exists", async () => {
-    mockSelectLimit.mockResolvedValueOnce([existingRow()]);
+  it("is a no-op when the org already has its primary wallet", async () => {
+    mockFindPrimaryWallet.mockResolvedValueOnce(existingRow());
 
     const result = await provisionOrganizationWallet(INPUT);
 
     expect(result.created).toBe(false);
     expect(result.walletAddress).toBe(existingRow().walletAddress);
+    expect(mockFindPrimaryWallet).toHaveBeenCalledWith(INPUT.organizationId);
     expect(mockCreateTurnkeyWallet).not.toHaveBeenCalled();
-    expect(mockInsertValues).not.toHaveBeenCalled();
+    expect(mockInsertPrimaryWallet).not.toHaveBeenCalled();
   });
 
   it("creates the wallet, integration, and address-book entry on the happy path", async () => {
-    mockSelectLimit.mockResolvedValueOnce([]);
+    mockFindPrimaryWallet.mockResolvedValueOnce(null);
     mockCreateTurnkeyWallet.mockResolvedValueOnce(TURNKEY_RESULT);
-    mockInsertValues.mockResolvedValueOnce(undefined);
+    mockInsertPrimaryWallet.mockResolvedValueOnce({ inserted: true });
 
     const result = await provisionOrganizationWallet(INPUT);
 
@@ -125,30 +108,57 @@ describe("provisionOrganizationWallet", () => {
       INPUT.email,
       `org-${INPUT.organizationId.slice(0, 8)}`
     );
+    expect(mockInsertPrimaryWallet).toHaveBeenCalledWith({
+      createdByUserId: INPUT.userId,
+      organizationId: INPUT.organizationId,
+      email: INPUT.email,
+      walletAddress: TURNKEY_RESULT.walletAddress,
+      solanaAddress: TURNKEY_RESULT.solanaAddress,
+      turnkeySubOrgId: TURNKEY_RESULT.subOrgId,
+      turnkeyWalletId: TURNKEY_RESULT.walletId,
+      turnkeyPrivateKeyId: TURNKEY_RESULT.privateKeyId,
+    });
     expect(mockCreateIntegration).toHaveBeenCalledTimes(1);
     expect(mockRecordWalletInAddressBook).toHaveBeenCalledTimes(1);
   });
 
-  it("treats a unique-constraint race as already provisioned", async () => {
-    mockSelectLimit
-      .mockResolvedValueOnce([]) // initial check: no wallet
-      .mockResolvedValueOnce([existingRow()]); // re-read after the race
+  it("returns the winner when a concurrent provision inserted first", async () => {
+    mockFindPrimaryWallet
+      .mockResolvedValueOnce(null) // initial check: no wallet
+      .mockResolvedValueOnce(existingRow()); // re-read after the race
     mockCreateTurnkeyWallet.mockResolvedValueOnce(TURNKEY_RESULT);
-    mockInsertValues.mockRejectedValueOnce(uniqueViolation());
+    mockInsertPrimaryWallet.mockResolvedValueOnce({ inserted: false });
 
     const result = await provisionOrganizationWallet(INPUT);
 
     expect(result.created).toBe(false);
     expect(result.walletAddress).toBe(existingRow().walletAddress);
+    expect(mockFindPrimaryWallet).toHaveBeenNthCalledWith(
+      2,
+      INPUT.organizationId
+    );
     // We lost the race, so we must not write the integration/address book.
     expect(mockCreateIntegration).not.toHaveBeenCalled();
     expect(mockRecordWalletInAddressBook).not.toHaveBeenCalled();
   });
 
-  it("rethrows a non-unique insert error", async () => {
-    mockSelectLimit.mockResolvedValueOnce([]);
+  it("throws when the race winner cannot be read back", async () => {
+    mockFindPrimaryWallet.mockResolvedValue(null);
     mockCreateTurnkeyWallet.mockResolvedValueOnce(TURNKEY_RESULT);
-    mockInsertValues.mockRejectedValueOnce(new Error("connection reset"));
+    mockInsertPrimaryWallet.mockResolvedValueOnce({ inserted: false });
+
+    await expect(provisionOrganizationWallet(INPUT)).rejects.toBeInstanceOf(
+      PrimaryWalletRaceError
+    );
+    expect(mockCreateIntegration).not.toHaveBeenCalled();
+  });
+
+  it("rethrows any other insert error", async () => {
+    mockFindPrimaryWallet.mockResolvedValueOnce(null);
+    mockCreateTurnkeyWallet.mockResolvedValueOnce(TURNKEY_RESULT);
+    mockInsertPrimaryWallet.mockRejectedValueOnce(
+      new Error("connection reset")
+    );
 
     await expect(provisionOrganizationWallet(INPUT)).rejects.toThrow(
       "connection reset"

@@ -3,16 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 const {
-  ORG_WALLETS,
   CHAINS,
-  mockWalletRows,
+  mockFindPrimaryWallet,
   mockChainRows,
   mockGetDualAuthContext,
   mockGetChainAdapter,
 } = vi.hoisted(() => ({
-  ORG_WALLETS: { __table: "organization_wallets" },
   CHAINS: { __table: "chains" },
-  mockWalletRows: vi.fn(),
+  mockFindPrimaryWallet: vi.fn(),
   mockChainRows: vi.fn(),
   mockGetDualAuthContext: vi.fn(),
   mockGetChainAdapter: vi.fn(),
@@ -33,21 +31,19 @@ vi.mock("ethers", () => ({
 vi.mock("@/lib/db", () => ({
   db: {
     select: () => ({
-      from: (table: unknown) => ({
-        where: () => {
-          if (table === ORG_WALLETS) {
-            return { limit: () => Promise.resolve(mockWalletRows()) };
-          }
-          return Promise.resolve(mockChainRows());
-        },
+      from: () => ({
+        where: () => Promise.resolve(mockChainRows()),
       }),
     }),
   },
 }));
 
 vi.mock("@/lib/db/schema", () => ({
-  organizationWallets: ORG_WALLETS,
   chains: CHAINS,
+}));
+
+vi.mock("@/lib/org-wallets/repository", () => ({
+  findPrimaryWallet: (...args: unknown[]) => mockFindPrimaryWallet(...args),
 }));
 
 vi.mock("@/lib/logging", () => ({
@@ -84,7 +80,7 @@ describe("GET /api/user/wallet/solana-balance", () => {
   });
 
   it("returns live per-network balances for the org Solana address", async () => {
-    mockWalletRows.mockResolvedValue([{ solanaAddress: SOL_ADDRESS }]);
+    mockFindPrimaryWallet.mockResolvedValue({ solanaAddress: SOL_ADDRESS });
     mockChainRows.mockResolvedValue(SOLANA_CHAINS);
     // 2.5 SOL on mainnet, 1 SOL on devnet
     mockGetChainAdapter.mockImplementation((chainId: number) => ({
@@ -100,6 +96,7 @@ describe("GET /api/user/wallet/solana-balance", () => {
     expect(res.status).toBe(200);
     expect(body.hasSolanaWallet).toBe(true);
     expect(body.address).toBe(SOL_ADDRESS);
+    expect(mockFindPrimaryWallet).toHaveBeenCalledWith(ORG_ID);
     expect(body.balances).toHaveLength(2);
     expect(body.balances[0]).toMatchObject({
       chainId: 101,
@@ -117,7 +114,7 @@ describe("GET /api/user/wallet/solana-balance", () => {
   });
 
   it("returns hasSolanaWallet:false when the wallet has no Solana address", async () => {
-    mockWalletRows.mockResolvedValue([{ solanaAddress: null }]);
+    mockFindPrimaryWallet.mockResolvedValue({ solanaAddress: null });
 
     const res = await GET(request());
     const body = await res.json();
@@ -129,7 +126,7 @@ describe("GET /api/user/wallet/solana-balance", () => {
   });
 
   it("marks a chain as error when its balance fetch throws, without failing the request", async () => {
-    mockWalletRows.mockResolvedValue([{ solanaAddress: SOL_ADDRESS }]);
+    mockFindPrimaryWallet.mockResolvedValue({ solanaAddress: SOL_ADDRESS });
     mockChainRows.mockResolvedValue(SOLANA_CHAINS);
     mockGetChainAdapter.mockImplementation((chainId: number) => ({
       getBalance: () => {
