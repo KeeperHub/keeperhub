@@ -55,8 +55,25 @@ const STORED_REFUSALS_SQL = sql`CASE WHEN jsonb_typeof(${workflowExecutions.outp
 const REFUSALS_SQL = sql<number>`CASE WHEN ${SPANS_ACCEPTED_SQL} THEN 1
   ELSE greatest(coalesce(${STORED_REFUSALS_SQL}, 1), 1) END`;
 
-/** Finished automated attempts, platform errors and expired signals left out. */
-export function attemptConditions(workflowId: string, since: Date | null) {
+/**
+ * Finished automated attempts, platform errors and expired signals left out.
+ * With `counted`, failures are those the alert rules count (pause notices).
+ */
+export function attemptConditions(
+  workflowId: string,
+  since: Date | null,
+  counted?: CountedFailures
+) {
+  const platformErrors = counted
+    ? and(
+        sql`${workflowExecutions.status} <> 'phantom'`,
+        uncountedFailuresSql(counted)
+      )
+    : and(
+        sql`${workflowExecutions.status} NOT IN ('phantom', 'system_error')`,
+        sql`(${workflowExecutions.status} <> 'error'
+      OR ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.SYSTEM})`
+      );
   return and(
     eq(workflowExecutions.workflowId, workflowId),
     isNotNull(workflowExecutions.completedAt),
@@ -64,9 +81,7 @@ export function attemptConditions(workflowId: string, since: Date | null) {
     AUTOMATED_RUN_SQL,
     // A not landed run is accepted (as acceptedRunSql), so it ends a refusal streak;
     // the failure streak steps over it (loadStreakRuns).
-    sql`${workflowExecutions.status} NOT IN ('phantom', 'system_error')`,
-    sql`(${workflowExecutions.status} <> 'error'
-      OR ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.SYSTEM})`,
+    platformErrors,
     // A skip with no category (an expired Pyth signal) was never an attempt.
     sql`(${workflowExecutions.status} <> 'skipped' OR ${workflowExecutions.errorCategory} IS NOT NULL)`,
     // Refused for a state the evaluator already holds or closes (halt, turned off): stale once it is over.
@@ -181,11 +196,12 @@ export async function loadNewestRefusal(
 // classify.ts's Wallet is busy rule, for Postgres (~* matches without case, as the i flag does).
 const WALLET_BUSY_SQL = WALLET_BUSY_PATTERN.source;
 
-/** The key of idx_workflow_executions_workflow_started_counted (0169); written the same so the planner matches it. */
+/** The key of idx_workflow_executions_workflow_started_counted_v2 (0186); written the same so the planner matches it. */
 const COUNTED_STARTED_AT_SQL = sql`(CASE WHEN ${workflowExecutions.status} <> 'skipped' THEN ${workflowExecutions.startedAt} END)`;
 
 /** Failures of a kind the rules leave out (summarizeStreak steps over them), so they take no window slot. */
 function uncountedFailuresSql(counted: CountedFailures) {
+  const since = counted.newKindsSince;
   return and(
     counted.external
       ? undefined
@@ -193,7 +209,13 @@ function uncountedFailuresSql(counted: CountedFailures) {
           OR ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.EXTERNAL})`,
     counted.system
       ? undefined
-      : sql`${workflowExecutions.status} <> 'system_error'`
+      : sql`${workflowExecutions.status} <> 'system_error'`,
+    // System and unrecognised failures count from this release on (streak.ts countedFromRelease).
+    since
+      ? sql`NOT ((${workflowExecutions.status} = 'system_error'
+          OR (${workflowExecutions.status} = 'error' AND ${workflowExecutions.errorType} IS NOT DISTINCT FROM ${ExecutionErrorType.SYSTEM}))
+          AND ${workflowExecutions.completedAt} < ${sql.param(since, workflowExecutions.completedAt)})`
+      : undefined
   );
 }
 
@@ -218,6 +240,7 @@ export async function loadStreakRuns(
       error: workflowExecutions.error,
       errorType: workflowExecutions.errorType,
       errorCategory: workflowExecutions.errorCategory,
+      errorCode: workflowExecutions.errorCode,
       billable: workflowExecutions.billable,
       skipSwitchOff: workflowExecutions.skipSwitchOff,
     })
@@ -227,12 +250,10 @@ export async function loadStreakRuns(
         eq(workflowExecutions.workflowId, workflowId),
         isNotNull(workflowExecutions.completedAt),
         isNull(workflowExecutions.deletedAt),
-        sql`(${workflowExecutions.status} <> 'error'
-          OR ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.SYSTEM})`,
         sql`NOT ${REFUSED_RUN_SQL}`,
         uncountedFailuresSql(counted),
         // Stepped over by summarizeStreak; filtered here so it takes no window slot.
-        // A literal, in the predicate of idx_..._started_landed (0176): no heap filter.
+        // A literal, in the predicate of idx_..._started_landed_v2 (0186): no heap filter.
         options.notLanded
           ? undefined
           : sql`${workflowExecutions.status} <> 'not_landed'`,

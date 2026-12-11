@@ -1,5 +1,5 @@
 {
-  "id": "cb99d988-dc45-47ac-8ebc-a2c5cdbe766b",
+  "id": "669fd5bf-8d54-49a6-9aeb-79d4f279490f",
   "prevId": "5bc21414-53b8-47ef-b30e-e0b63f43d467",
   "version": "7",
   "dialect": "postgresql",
@@ -4227,6 +4227,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": true
+        },
+        "kinds_counted_since": {
+          "name": "kinds_counted_since",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         },
         "recipient_user_ids": {
           "name": "recipient_user_ids",
@@ -9348,6 +9355,50 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_workflow_executions_workflow_started_counted_v2": {
+          "name": "idx_workflow_executions_workflow_started_counted_v2",
+          "columns": [
+            {
+              "expression": "workflow_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "(CASE WHEN \"status\" <> 'skipped' THEN \"started_at\" END) DESC",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "(\"workflow_executions\".\"status\" <> 'skipped' AND \"workflow_executions\".\"completed_at\" IS NOT NULL AND \"workflow_executions\".\"deleted_at\" IS NULL\n    AND (\"workflow_executions\".\"status\" <> 'error' OR \"workflow_executions\".\"error_category\" IS DISTINCT FROM 'billing' OR \"workflow_executions\".\"billable\"))",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_workflow_executions_workflow_started_landed_v2": {
+          "name": "idx_workflow_executions_workflow_started_landed_v2",
+          "columns": [
+            {
+              "expression": "workflow_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "(CASE WHEN \"status\" <> 'skipped' THEN \"started_at\" END) DESC",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "(\"workflow_executions\".\"status\" <> 'skipped' AND \"workflow_executions\".\"completed_at\" IS NOT NULL AND \"workflow_executions\".\"deleted_at\" IS NULL\n    AND (\"workflow_executions\".\"status\" <> 'error' OR \"workflow_executions\".\"error_category\" IS DISTINCT FROM 'billing' OR \"workflow_executions\".\"billable\")) AND \"workflow_executions\".\"status\" <> 'not_landed'",
           "concurrently": false,
           "method": "btree",
           "with": {}

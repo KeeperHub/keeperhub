@@ -19,7 +19,12 @@ export function requiredManagers<T extends { role: string }>(
 export const DEFAULT_THRESHOLD = 3;
 
 /** Which failed runs count toward a streak; User errors always do. */
-export type CountedFailures = { external: boolean; system: boolean };
+export type CountedFailures = {
+  external: boolean;
+  system: boolean;
+  /** System and unrecognised failures that finished before this are stepped over (they count from this release on). */
+  newKindsSince?: Date | null;
+};
 export const COUNT_ALL_FAILURES: CountedFailures = {
   external: true,
   system: true,

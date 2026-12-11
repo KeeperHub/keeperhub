@@ -39,6 +39,8 @@ export const orgFailureAlertSettings = pgTable(
     // Which failed runs count; User errors always do.
     countExternal: boolean("count_external").notNull().default(true),
     countSystem: boolean("count_system").notNull().default(true),
+    // System and unrecognised failures count from here on (the release that started counting them).
+    kindsCountedSince: timestamp("kinds_counted_since").notNull().defaultNow(),
     // Null: the owners. Otherwise these members, re-filtered at send time.
     recipientUserIds: jsonb("recipient_user_ids").$type<string[] | null>(),
     countingSince: timestamp("counting_since"),

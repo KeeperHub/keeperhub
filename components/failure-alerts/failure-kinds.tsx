@@ -1,7 +1,8 @@
 "use client";
 
+import { FILTER_ROW_CLASS } from "@/components/analytics/filter-popover";
 import { Checkbox } from "@/components/ui/checkbox";
-import { STATUS_DISPLAY } from "@/lib/analytics/status-display";
+import { ERROR_KINDS, STATUS_DISPLAY } from "@/lib/analytics/status-display";
 import { cn } from "@/lib/utils";
 
 /** Which failed runs count toward an alert; User errors always do. */
@@ -10,36 +11,44 @@ export type FailureKindsValue = {
   countSystem: boolean;
 };
 
-type KindKey = "user" | "external" | "system";
+type Kind = {
+  key: "user" | "external" | "system";
+  /** Its setting; none for User, which always counts. */
+  field: keyof FailureKindsValue | null;
+  label: string;
+  dot: string;
+  hint: string;
+};
 
-// Named and coloured as the Analytics status filter names them.
-const KINDS: { key: KindKey; label: string; dot: string; hint: string }[] = [
+const [userKind, externalKind, systemKind] = ERROR_KINDS;
+
+// Named and coloured as the Analytics status filter shows them.
+const KINDS: Kind[] = [
   {
     key: "user",
-    label: "User",
-    dot: STATUS_DISPLAY.error.dot,
+    field: null,
+    label: userKind.label,
+    dot: STATUS_DISPLAY[userKind.value].dot,
     hint: "always counted",
   },
   {
     key: "external",
-    label: "External",
-    dot: STATUS_DISPLAY.external_error.dot,
-    hint: "a service it calls failed",
+    field: "countExternal",
+    label: externalKind.label,
+    dot: STATUS_DISPLAY[externalKind.value].dot,
+    hint: "a service the workflow calls",
   },
   {
     key: "system",
-    label: "System",
-    dot: STATUS_DISPLAY.system_error.dot,
-    hint: "KeeperHub's side",
+    field: "countSystem",
+    label: systemKind.label,
+    dot: STATUS_DISPLAY[systemKind.value].dot,
+    hint: "on KeeperHub's side",
   },
 ];
 
-function isOn(key: KindKey, value: FailureKindsValue): boolean {
-  if (key === "external") {
-    return value.countExternal;
-  }
-  return key === "system" ? value.countSystem : true;
-}
+const isOn = (kind: Kind, value: FailureKindsValue): boolean =>
+  kind.field ? value[kind.field] : true;
 
 /** Three checkboxes in the Analytics filter style; User is always on. */
 export function FailureKindsField({
@@ -56,28 +65,20 @@ export function FailureKindsField({
   /** Shown under the list, e.g. whether it follows the org. */
   children?: React.ReactNode;
 }): React.ReactElement {
-  const toggle = (key: KindKey, on: boolean): void => {
-    if (key === "external") {
-      onChange({ ...value, countExternal: on });
-    } else if (key === "system") {
-      onChange({ ...value, countSystem: on });
-    }
-  };
-
   return (
     <fieldset className="space-y-1" data-testid={`${idPrefix}-kinds`}>
       <legend className="mb-1 text-sm">Count these failed runs</legend>
       <div className="flex flex-col sm:max-w-xs">
         {KINDS.map((kind) => {
           const id = `${idPrefix}-count-${kind.key}`;
-          const locked = kind.key === "user";
+          const { field } = kind;
+          const locked = field === null || disabled;
           return (
             <label
               className={cn(
-                "flex min-h-11 items-center gap-2 rounded-sm px-2 py-1.5 text-xs sm:min-h-0",
-                locked || disabled
-                  ? "cursor-not-allowed"
-                  : "cursor-pointer hover:bg-accent"
+                FILTER_ROW_CLASS,
+                "min-h-11 sm:min-h-0",
+                locked ? "cursor-not-allowed" : "cursor-pointer hover:bg-accent"
               )}
               data-testid={id}
               htmlFor={id}
@@ -85,18 +86,23 @@ export function FailureKindsField({
             >
               <Checkbox
                 aria-describedby={`${id}-hint`}
-                checked={isOn(kind.key, value)}
-                disabled={locked || disabled}
+                aria-labelledby={`${id}-name`}
+                checked={isOn(kind, value)}
+                disabled={locked}
                 id={id}
-                onCheckedChange={(checked) =>
-                  toggle(kind.key, checked === true)
-                }
+                onCheckedChange={(checked) => {
+                  if (field) {
+                    onChange({ ...value, [field]: checked === true });
+                  }
+                }}
               />
               <span
                 aria-hidden="true"
                 className={cn("size-2 shrink-0 rounded-full", kind.dot)}
               />
-              <span className="flex-1 font-medium">{kind.label}</span>
+              <span className="flex-1 font-medium" id={`${id}-name`}>
+                {kind.label}
+              </span>
               <span
                 className="text-right text-muted-foreground"
                 id={`${id}-hint`}
@@ -114,7 +120,7 @@ export function FailureKindsField({
 
 /** "User, External and System", for read-only summaries. */
 export function failureKindsText(value: FailureKindsValue): string {
-  const names = KINDS.filter((k) => isOn(k.key, value)).map((k) => k.label);
+  const names = KINDS.filter((k) => isOn(k, value)).map((k) => k.label);
   return names.length === 1
     ? names[0]
     : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;

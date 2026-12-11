@@ -100,12 +100,20 @@ export async function loadOrgPolicy(
     .where(eq(orgFailureAlertSettings.organizationId, organizationId))
     .limit(1);
   if (!row) {
-    return DEFAULT_ORG_POLICY;
+    // No row yet: the evaluator stamps one now, so nothing older counts for the new kinds.
+    return {
+      ...DEFAULT_ORG_POLICY,
+      counted: { ...DEFAULT_ORG_POLICY.counted, newKindsSince: new Date() },
+    };
   }
   return {
     threshold: row.threshold,
     timeLimitMinutes: row.timeLimitMinutes,
-    counted: { external: row.countExternal, system: row.countSystem },
+    counted: {
+      external: row.countExternal,
+      system: row.countSystem,
+      newKindsSince: row.kindsCountedSince,
+    },
     remindDaily: row.remindDaily,
     notifyRecovery: row.notifyRecovery,
     recipientUserIds: row.recipientUserIds ?? null,
@@ -130,7 +138,7 @@ export async function ensureOrgSettings(
   const countingSince = new Date(now.getTime() - COUNTING_SLACK_MS);
   const inserted = await db
     .insert(orgFailureAlertSettings)
-    .values({ organizationId, countingSince })
+    .values({ organizationId, countingSince, kindsCountedSince: countingSince })
     .onConflictDoNothing()
     .returning({ organizationId: orgFailureAlertSettings.organizationId });
   if (inserted.length > 0) {
@@ -221,6 +229,7 @@ export function mergePolicy(
     counted: {
       external: override?.countExternal ?? org.counted.external,
       system: override?.countSystem ?? org.counted.system,
+      newKindsSince: org.counted.newKindsSince,
     },
     remindDaily: org.remindDaily,
     notifyRecovery: org.notifyRecovery,

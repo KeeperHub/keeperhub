@@ -1072,3 +1072,97 @@ describe("the nobody-reachable banner", () => {
     expect(container.textContent).not.toContain("Custom rules,");
   });
 });
+
+describe("which failed runs count: the workflow's own choice or the org's", () => {
+  const box = (kind: "external" | "system"): HTMLButtonElement => {
+    const found = container.querySelector<HTMLButtonElement>(
+      `#wf-failure-alerts-count-${kind}`
+    );
+    if (!found) {
+      throw new Error(`no ${kind} checkbox`);
+    }
+    return found;
+  };
+  const followText = (): string =>
+    container.querySelector('[data-testid="wf-kinds-follow"]')?.textContent ??
+    "";
+  /** The saved answer echoes the kinds it was sent. */
+  const echoKinds = (): void => {
+    putReplies.push(async () => {
+      const sent = puts.at(-1) as unknown as {
+        countExternal: boolean | null;
+        countSystem: boolean | null;
+      };
+      const own = ownView();
+      return {
+        ...own,
+        version: own.version + puts.length,
+        override: {
+          ...own.override,
+          countExternal: sent.countExternal,
+          countSystem: sent.countSystem,
+        },
+      };
+    });
+  };
+  const lastKinds = (): unknown => {
+    const body = puts.at(-1) as unknown as Record<string, unknown>;
+    return { countExternal: body.countExternal, countSystem: body.countSystem };
+  };
+
+  it("unchecking a kind saves the workflow's own choice; checking it back before the save follows the org again", async () => {
+    await render();
+    expect(followText()).toContain("The org's choice");
+    act(() => box("system").click());
+    expect(box("system").getAttribute("aria-checked")).toBe("false");
+    expect(followText()).toContain("This workflow's own choice");
+    act(() => box("system").click());
+    expect(followText()).toContain("The org's choice");
+    await autosave();
+    // Back where it started: nothing to save.
+    expect(puts).toHaveLength(0);
+  });
+
+  it("an own choice saves both kinds; once saved, matching the org keeps it its own until Use the org's choice", async () => {
+    await render();
+    echoKinds();
+    act(() => box("system").click());
+    await autosave();
+    expect(lastKinds()).toEqual({ countExternal: true, countSystem: false });
+    // Saved as its own: checking System again matches the org but stays its own.
+    echoKinds();
+    act(() => box("system").click());
+    await autosave();
+    expect(lastKinds()).toEqual({ countExternal: true, countSystem: true });
+    expect(followText()).toContain("This workflow's own choice");
+    echoKinds();
+    act(() => button("Use the org's choice").click());
+    await autosave();
+    expect(lastKinds()).toEqual({ countExternal: null, countSystem: null });
+    expect(followText()).toContain("The org's choice");
+  });
+
+  it("while it follows the org, the boxes show the org's choice", async () => {
+    getView = () => {
+      const own = ownView();
+      return { ...own, org: { ...own.org, countSystem: false } };
+    };
+    await render();
+    expect(box("system").getAttribute("aria-checked")).toBe("false");
+    expect(box("external").getAttribute("aria-checked")).toBe("true");
+    expect(followText()).toContain("The org's choice");
+  });
+
+  it("names each box by its kind alone, with the hint as its description", async () => {
+    await render();
+    const system = box("system");
+    const name = document.getElementById(
+      system.getAttribute("aria-labelledby") ?? ""
+    );
+    expect(name?.textContent).toBe("System");
+    const hint = document.getElementById(
+      system.getAttribute("aria-describedby") ?? ""
+    );
+    expect(hint?.textContent).toBe("on KeeperHub's side");
+  });
+});

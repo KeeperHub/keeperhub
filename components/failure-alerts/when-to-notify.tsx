@@ -240,13 +240,16 @@ export function WhenToNotify({
           </li>
           <li>
             <span className="font-medium text-foreground">
-              Kinds of failed runs:
+              Kinds of failed runs
             </span>{" "}
-            as Analytics shows them. User errors come from the workflow's own
-            setup or input and always count. External errors come from a service
-            the workflow calls, and System errors from KeeperHub's side; each
-            counts while it is ticked. A failed run of a kind that is not ticked
-            neither counts nor ends a streak. System errors never disable a
+            (named as in Analytics): User errors are the workflow's own, such as
+            a revert, too little funds, a nonce problem, bad input, or an error
+            KeeperHub does not recognise; they always count. External errors
+            come from a service the workflow calls, such as a webhook or API
+            that is down. System errors are on KeeperHub's side, such as a
+            timeout or its RPC endpoints failing. A checked kind counts toward
+            the limit and the time limit; an unchecked one neither counts nor
+            ends a streak, so it never alerts. System errors never disable a
             workflow.
           </li>
           <li>

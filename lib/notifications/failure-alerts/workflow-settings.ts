@@ -48,6 +48,7 @@ import {
   lockOrgSettings,
   MANAGER_REQUIRED,
   parseChannels,
+  parseKind,
   parseThreshold,
   parseTimeLimit,
   parseVersion,
@@ -479,10 +480,8 @@ export async function saveWorkflowOverride(params: {
     timeLimitMinutes = parseTimeLimit(body.timeLimitMinutes);
   }
   // Null (or left out) follows the org.
-  const countExternal =
-    typeof body.countExternal === "boolean" ? body.countExternal : null;
-  const countSystem =
-    typeof body.countSystem === "boolean" ? body.countSystem : null;
+  const countExternal = parseKind(body.countExternal, "countExternal");
+  const countSystem = parseKind(body.countSystem, "countSystem");
 
   let recipientUserIds: string[] | null = null;
   if (Array.isArray(body.recipientUserIds)) {

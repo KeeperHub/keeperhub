@@ -312,15 +312,18 @@ test.describe("Failure alerts", () => {
     );
   });
 
-  test("When to alert counts User, External and System; only External and System can be unticked", async ({
+  test("When to alert counts User, External and System; only External and System can be unchecked", async ({
     page,
   }) => {
     await openAlerts(page);
     const kinds = page.getByTestId("failure-alerts-kinds");
     await expect(kinds).toContainText("Count these failed runs");
-    const user = kinds.getByRole("checkbox", { name: "User" });
-    const external = kinds.getByRole("checkbox", { name: "External" });
-    const system = kinds.getByRole("checkbox", { name: "System" });
+    const user = kinds.getByRole("checkbox", { name: "User", exact: true });
+    const external = kinds.getByRole("checkbox", {
+      name: "External",
+      exact: true,
+    });
+    const system = kinds.getByRole("checkbox", { name: "System", exact: true });
     for (const box of [user, external, system]) {
       await expect(box).toBeChecked();
     }
@@ -358,19 +361,21 @@ test.describe("Failure alerts", () => {
     await expect(custom).toBeVisible(SAVE_TIMEOUT);
     const follow = custom.getByTestId("wf-kinds-follow");
     await expect(follow).toHaveText("The org's choice. Org changes reach it.");
-    await expect(custom.getByRole("checkbox", { name: "User" })).toBeDisabled();
-    await custom.getByRole("checkbox", { name: "System" }).click();
+    await expect(
+      custom.getByRole("checkbox", { name: "User", exact: true })
+    ).toBeDisabled();
+    await custom.getByRole("checkbox", { name: "System", exact: true }).click();
     await expect
       .poll(() => readOverride(fixture.failingId), SAVE_TIMEOUT)
       .toMatchObject({ countExternal: true, countSystem: false });
     await expect(follow).toContainText("This workflow's own choice.");
 
-    await follow.getByRole("button", { name: "Use the org's" }).click();
+    await follow.getByRole("button", { name: "Use the org's choice" }).click();
     await expect
       .poll(() => readOverride(fixture.failingId), SAVE_TIMEOUT)
       .toMatchObject({ countExternal: null, countSystem: null });
     await expect(
-      custom.getByRole("checkbox", { name: "System" })
+      custom.getByRole("checkbox", { name: "System", exact: true })
     ).toBeChecked();
 
     // Back to the org rules for the tests after this one.

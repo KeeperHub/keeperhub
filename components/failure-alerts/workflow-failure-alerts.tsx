@@ -2026,7 +2026,7 @@ export function WorkflowFailureAlerts({
                               }}
                               type="button"
                             >
-                              Use the org's
+                              Use the org's choice
                             </button>
                           </p>
                         )}
@@ -2055,9 +2055,9 @@ export function WorkflowFailureAlerts({
                       >
                         Disables it when it fails that many runs in a row or the
                         wallet runs out of funds; the time limit never disables
-                        a workflow. Errors on KeeperHub's side do not count. To
-                        start it again, fix the cause, then press Enable
-                        workflow.
+                        a workflow, and System errors (KeeperHub's side) never
+                        do, even when they count toward the alert. To start it
+                        again, fix the cause, then press Enable workflow.
                       </p>
                     </div>
                     <OrgToggles

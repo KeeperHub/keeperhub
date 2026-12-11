@@ -476,6 +476,17 @@ const SLACK_CHANNEL = /^#?[^\s#<>@&|,]{1,80}$/u;
 const RESTORED_STOPPED_REASON = "It had stopped working before it was put back";
 const TRAILING_PERIOD = /\.+$/;
 
+/** A failed-run kind: true, false, or null / left out (no change on the org, follow the org on a workflow). */
+export function parseKind(raw: unknown, field: string): boolean | null {
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  if (typeof raw !== "boolean") {
+    throw new SettingsError(`${field} must be true, false or null.`);
+  }
+  return raw;
+}
+
 export function parseThreshold(raw: unknown): number {
   const value = typeof raw === "number" ? raw : Number(raw);
   if (
@@ -898,10 +909,8 @@ export async function parseOrgSettings(
   return {
     threshold: parseThreshold(body.threshold),
     timeLimitMinutes: parseTimeLimit(body.timeLimitMinutes),
-    countExternal:
-      typeof body.countExternal === "boolean" ? body.countExternal : null,
-    countSystem:
-      typeof body.countSystem === "boolean" ? body.countSystem : null,
+    countExternal: parseKind(body.countExternal, "countExternal"),
+    countSystem: parseKind(body.countSystem, "countSystem"),
     remindDaily:
       typeof body.remindDaily === "boolean" ? body.remindDaily : null,
     notifyRecovery:

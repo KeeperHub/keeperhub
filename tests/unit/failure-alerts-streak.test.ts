@@ -5,6 +5,7 @@ import {
 } from "@/lib/notifications/failure-alerts/constants";
 import {
   decide,
+  failureKind,
   isAutomatedRun,
   isOutOfFunds,
   isRefusedRun,
@@ -159,7 +160,7 @@ describe("summarizeStreak", () => {
   });
 
   it("with System off, steps over KeeperHub's errors: they neither count nor end the streak", () => {
-    for (const system of ["error:system", "system_error"]) {
+    for (const system of ["system_error"]) {
       const summary = summarizeStreak(
         runs(["error", system, "error", system, "error"]),
         null,
@@ -235,6 +236,63 @@ describe("summarizeStreak", () => {
       { external: false, system: false }
     );
     expect(summary.failures).toBe(2);
+  });
+
+  it("counts an error KeeperHub does not recognise (status error, type system) as User, as Analytics shows it", () => {
+    expect(failureKind({ status: "error", errorType: "system" })).toBe("user");
+    const summary = summarizeStreak(
+      runs(["error:system", "error:system", "error:system"]),
+      null,
+      10,
+      { external: false, system: false }
+    );
+    expect(summary.failures).toBe(3);
+  });
+
+  it("steps over System and unrecognised failures from before the release that counts them", () => {
+    // Runs 0-1 finished after the release; 2-4 before it.
+    const newKindsSince = new Date(BASE - 20 * 60 * 1000);
+    const counted: CountedFailures = { ...ALL, newKindsSince };
+    const summary = summarizeStreak(
+      runs([
+        "system_error",
+        "error:system",
+        "system_error",
+        "error:system",
+        "error",
+      ]),
+      null,
+      10,
+      counted
+    );
+    // The old System and unrecognised runs neither count nor end it; the old User error counts.
+    expect(summary).toMatchObject({ failures: 3, lastFailedRunId: "run-0" });
+    expect(summary.firstFailedAt?.getTime()).toBe(BASE - 4 * 15 * 60 * 1000);
+  });
+
+  it("a System failure neither adds to nor breaks an out-of-funds run", () => {
+    const funds = "insufficient funds for gas * price + value";
+    const list = runs(["error", "system_error", "error"]);
+    for (const run of list) {
+      if (run.status === "error") {
+        run.error = funds;
+      }
+    }
+    const summary = summarizeStreak(list, null, 10, ALL);
+    expect(summary).toMatchObject({ failures: 3, outOfFunds: 2 });
+  });
+
+  it("quotes a System failure as the run page words it, never its internal text", () => {
+    const list = runs(["system_error", "error"]);
+    list[0].error = "Failed query: select secret from internal_table";
+    list[0].errorCode = "C-0002";
+    const summary = summarizeStreak(list, null, 10, ALL);
+    expect(summary.lastError).not.toContain("Failed query");
+    expect(summary.lastError).toBeTruthy();
+    // A User error keeps its own text.
+    expect(summarizeStreak(runs(["error"]), null, 10, ALL).lastError).toBe(
+      "boom 0"
+    );
   });
 
   it("flags a window full of failures as possibly longer", () => {
@@ -542,7 +600,7 @@ describe("bundles not landing", () => {
         runs([
           "not_landed",
           "success:manual",
-          "error:system",
+          "system_error",
           "skipped",
           "not_landed",
           "not_landed",
@@ -594,7 +652,7 @@ describe("bundles not landing", () => {
     // Manual runs and uncounted failures are stepped over, as for the streak.
     expect(
       landedSince(
-        runs(["error:system", "success:manual", "error"]),
+        runs(["system_error", "success:manual", "error"]),
         since,
         NO_SYSTEM
       )?.id

@@ -7,7 +7,7 @@ description: "KeeperHub Failure Alerts API - read and change a workflow's alert 
 
 Failure alerts tell your team when a workflow that runs on its own keeps failing. These routes are available to organizations with failure alerts turned on; for any other organization they answer `404`.
 
-A failed run is one of three kinds, as Analytics shows them: User (the workflow's own setup or input), External (a service the workflow calls) and System (KeeperHub's side, status `system_error`). User failures always count. External and System failures count unless `countExternal` or `countSystem` is `false`; all three count by default. A failed run of a kind that does not count is stepped over: it neither adds to a streak nor ends one. A System failure never turns a workflow off, even when it counts toward the alert.
+A failed run is one of three kinds, named as in Analytics. User: the workflow's own, such as a revert, too little funds, a nonce problem, bad input, or an error KeeperHub does not recognise. External: a service the workflow calls, such as a webhook or API that is down. System: KeeperHub's side (status `system_error`), such as a timeout or its RPC endpoints failing. User failures always count. External and System failures count unless `countExternal` or `countSystem` is `false`; all three count by default. A failed run of a kind that does not count is stepped over by every rule, the time limit included: it neither adds to a streak nor ends one, so it never alerts. It still shows in Analytics. Any counted failure, External included, can turn a workflow off at its limit; a System failure never does, even when it counts toward the alert. System failures, and errors KeeperHub does not recognise, count only from the release that started counting them; earlier ones are stepped over. Alerts quote a System failure's message as the run page shows it, not KeeperHub's internal error.
 
 A run that ends `not_landed` is neither a failure nor a success, so it does not count toward a failure streak and does not end one. A bundle that could not be checked can still land within about a day; then the run changes to `success` (or, if one of its steps missed on more than one loop-back pass, stays `not_landed` and lists the transaction and its fee), or to `error` if the call reverted. A run that changes keeps its original place in the run history: a late error counts as a failure there (it extends a streak only when no success came after it), and a late success ends the count there but resolves nothing; an alert resolves only when the newest run succeeds.
 
@@ -50,8 +50,8 @@ PUT /api/workflows/{workflowId}/failure-alerts
 | `version` | number | Optional. The `version` from the last read. A stale one is refused with `409` |
 | `threshold` | number \| null | Failed runs in a row before an alert, 1 to 20. `null` follows the organization |
 | `timeLimitMinutes` | number \| `"off"` \| null | Also alert after this long failing. `null` follows the organization |
-| `countExternal` | boolean \| null | Whether External failures count. `null` follows the organization |
-| `countSystem` | boolean \| null | Whether System failures count. `null` follows the organization |
+| `countExternal` | boolean \| null | Whether External failures count. `null` or left out follows the organization; any other value is refused with `400`. `effective.countExternal` is the value that applies |
+| `countSystem` | boolean \| null | Whether System failures count. `null` or left out follows the organization; any other value is refused with `400`. `effective.countSystem` is the value that applies |
 | `recipientUserIds` | string[] \| null | Members to email. `null` follows the organization. The list must keep at least one owner or admin who can receive email |
 | `customChannels` | boolean | `true` uses the workflow's own `channels`; `false` follows the organization's methods and deletes the workflow's own |
 | `channels` | object[] | With `customChannels: true`, the workflow's full list of chat and PagerDuty methods, up to 20; leave it out to keep its own list as it is |
@@ -91,8 +91,8 @@ Needs an owner or admin.
 | `version` | number | Optional. The `version` from the last read; a stale one is refused with `409` |
 | `threshold` | number | Failed runs in a row before an alert, 1 to 20 |
 | `timeLimitMinutes` | number \| null | Also alert after this long failing: `60`, `360` or `1440`; `null` or `0` for no time limit |
-| `countExternal` | boolean | Whether External failures count. Leave it out to keep it as it is (on by default) |
-| `countSystem` | boolean | Whether System failures count. Leave it out to keep it as it is (on by default) |
+| `countExternal` | boolean | Whether External failures count. Leave it out (or send `null`) to keep it as it is (on by default); any other value is refused with `400`. Unlike the workflow's settings, where leaving it out follows the organization |
+| `countSystem` | boolean | Whether System failures count. Leave it out (or send `null`) to keep it as it is (on by default); any other value is refused with `400` |
 | `remindDaily` | boolean | Remind once a day while a workflow keeps failing. Leave it out to keep it as it is (on by default) |
 | `notifyRecovery` | boolean | Tell people when a workflow works again. Leave it out to keep it as it is (on by default) |
 | `recipientUserIds` | string[] | Members to email. Must include at least one owner or admin who can receive email |

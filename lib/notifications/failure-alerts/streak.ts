@@ -2,6 +2,7 @@ import {
   INSUFFICIENT_BALANCE_PATTERN,
   isWalletBusyFailure,
 } from "@/lib/errors/classify";
+import { getCustomerRunErrorMessage } from "@/lib/errors/customer-message";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { isFundingShortfall } from "@/lib/errors/funding-shortfall";
 import { ErrorCategory } from "@/lib/logging";
@@ -24,6 +25,7 @@ export type StreakRun = {
   error: string | null;
   errorType: string | null;
   errorCategory: string | null;
+  errorCode?: string | null;
   billable: boolean | null;
   // Dispatched while the skip_if_running switch was off (workflow_executions.skip_switch_off).
   skipSwitchOff: boolean | null;
@@ -41,22 +43,59 @@ export function failureKind(
   if (run.status !== "error") {
     return null;
   }
-  if (run.errorType === ExecutionErrorType.SYSTEM) {
-    return "system";
-  }
+  // An unrecognised message keeps status error (errorType system): Analytics shows it as User.
   return run.errorType === ExecutionErrorType.EXTERNAL ? "external" : "user";
 }
 
-/** A failure of a kind the rules leave out: as if it never ran. */
+type RunKindFields = Pick<StreakRun, "status" | "errorType" | "startedAt"> & {
+  completedAt?: Date | null;
+};
+
+/** A failure only counted since this release (System, unrecognised): older ones are stepped over. */
+function countedFromRelease(
+  run: RunKindFields,
+  counted: CountedFailures
+): boolean {
+  const since = counted.newKindsSince;
+  if (!since) {
+    return false;
+  }
+  const newKind =
+    run.status === "system_error" ||
+    (run.status === "error" && run.errorType === ExecutionErrorType.SYSTEM);
+  return newKind && (run.completedAt ?? run.startedAt) < since;
+}
+
+/** A failure of a kind the rules leave out, or from before its kind counted: as if it never ran. */
 function isUncountedFailure(
-  run: Pick<StreakRun, "status" | "errorType">,
+  run: RunKindFields,
   counted: CountedFailures
 ): boolean {
   const kind = failureKind(run);
   return (
     (kind === "external" && !counted.external) ||
-    (kind === "system" && !counted.system)
+    (kind === "system" && !counted.system) ||
+    countedFromRelease(run, counted)
   );
+}
+
+/** A failure of a kind the rules count. */
+export function isCountedFailure(
+  run: RunKindFields,
+  counted: CountedFailures
+): boolean {
+  return failureKind(run) !== null && !isUncountedFailure(run, counted);
+}
+
+/** What alerts quote: a System failure as the run page words it, never KeeperHub internals. */
+function customerError(run: StreakRun): string | null {
+  if (run.status !== "system_error") {
+    return run.error;
+  }
+  return getCustomerRunErrorMessage({
+    ...run,
+    errorType: run.errorType as ExecutionErrorType | null,
+  });
 }
 
 /** Refused before it started (REFUSED_RUN_SQL): not a run, so not a failure either. */
@@ -166,14 +205,17 @@ export function summarizeStreak(
       continue;
     }
     summary.failures += 1;
-    fundingRun = fundingRun && isOutOfFunds(run.error);
-    if (fundingRun) {
-      summary.outOfFunds += 1;
+    // KeeperHub's own failure says nothing about the wallet: it neither adds to nor breaks an out-of-funds run.
+    if (failureKind(run) !== "system") {
+      fundingRun = fundingRun && isOutOfFunds(run.error);
+      if (fundingRun) {
+        summary.outOfFunds += 1;
+      }
     }
     if (summary.lastFailedAt === null) {
       summary.lastFailedAt = finishedAt;
       summary.lastFailedRunId = run.id;
-      summary.lastError = run.error;
+      summary.lastError = customerError(run);
     }
     summary.firstFailedAt = run.startedAt;
   }

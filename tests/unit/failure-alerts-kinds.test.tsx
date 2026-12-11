@@ -54,7 +54,7 @@ afterEach(() => {
 });
 
 describe("FailureKindsField", () => {
-  it("shows User, External and System, with User always ticked and locked", () => {
+  it("shows User, External and System, with User always checked and locked", () => {
     render({ countExternal: false, countSystem: true });
     expect(box("user").getAttribute("aria-checked")).toBe("true");
     expect(box("user").disabled).toBe(true);
@@ -65,7 +65,7 @@ describe("FailureKindsField", () => {
     expect(container.textContent).toContain("System");
   });
 
-  it("unticks and ticks External and System, keeping the other as it is", () => {
+  it("unchecks and checks External and System, keeping the other as it is", () => {
     render({ countExternal: true, countSystem: true });
     act(() => box("external").click());
     act(() => box("system").click());
