@@ -25,6 +25,7 @@ import {
   workflowSchedules,
   workflows,
 } from "../../../lib/db/schema";
+import { ExecutionErrorType } from "../../../lib/errors/execution-error-type";
 import { parseHistoryCursor } from "../../../lib/notifications/failure-alerts/history-entry";
 import { SKIP_REASON } from "../../../lib/notifications/failure-alerts/stored-reasons";
 import type { WorkflowAlertView } from "../../../lib/notifications/failure-alerts/view-types";
@@ -2326,6 +2327,37 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(recovery?.context).toMatchObject({ ranButFailed: true });
     });
 
+    it("with a kind unchecked, reads only the newest rows to fill the window", async () => {
+      const org = await makeOrg("kindsscancap");
+      const wf = await makeWorkflow(org, "Long External outage");
+      for (const minutes of [-600, -599, -598]) {
+        await addRun(org, wf, "error", { at: at(minutes), errorType: "user" });
+      }
+      const { loadStreakRuns, STREAK_SCAN_ROWS } = await import(
+        "@/lib/notifications/failure-alerts/streak-runs"
+      );
+      const addExternal = async (n: number, from: number): Promise<void> => {
+        await db.insert(workflowExecutions).values(
+          Array.from({ length: n }, (_, i) => ({
+            id: `${wf}-ext-${from + i}`,
+            workflowId: wf,
+            userId: org.userId,
+            status: "error" as const,
+            errorType: ExecutionErrorType.EXTERNAL,
+            error: "webhook down",
+            triggerSource: "schedule",
+            startedAt: at(-500 + (from + i) * 0.1),
+            completedAt: at(-500 + (from + i) * 0.1),
+          }))
+        );
+      };
+      const noExternal = { external: false, system: true, newKindsSince: null };
+      await addExternal(STREAK_SCAN_ROWS - 3, 0);
+      expect(await loadStreakRuns(wf, 10, noExternal)).toHaveLength(3);
+      await addExternal(3, STREAK_SCAN_ROWS - 3);
+      expect(await loadStreakRuns(wf, 10, noExternal)).toHaveLength(0);
+    });
+
     it("unrecognised errors alert but never turn a workflow off", async () => {
       const org = await makeOrg("kindsunknownoff");
       await settle(org, {});
@@ -2939,6 +2971,17 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
     it("keeps the incident open while the workflow is off", async () => {
       await runCycle();
       expect((await openIncident(wf))?.id).toBe(disabledIncidentId);
+    });
+
+    it("after turning it back on, System and unrecognised failures never pause it again", async () => {
+      await setEnabled(wf, true);
+      await addRun(eta, wf, "system_error", {
+        at: at(0.05),
+        errorType: "system",
+      });
+      await addRun(eta, wf, "error", { at: at(0.07), errorType: "system" });
+      await runCycle();
+      expect(await isEnabled(wf)).toBe(true);
     });
 
     it("one failure after turning it back on does not pause it again", async () => {
@@ -5679,19 +5722,31 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         triggerSource: "webhook",
       });
 
-    it("a refused incident ends with a run that failed with an unrecognised error, and says it failed", async () => {
+    it("a refused incident steps over System and unrecognised failures, and ends with the workflow's own failure", async () => {
       const org = await countingOrg("refusedunknown", {
         kindsCountedSince: at(-24 * 60),
       });
       const wf = await makeWorkflow(org, "Refused then unknown", "Webhook");
+      await unpaid(org, wf, -6);
       await unpaid(org, wf, -5);
-      await unpaid(org, wf, -4);
       await runCycle();
       const incident = await openIncident(wf);
       expect(incident?.openedBy).toBe("refused");
       await addRun(org, wf, "error", {
-        at: at(-1),
+        at: at(-3),
         errorType: "system",
+        source: "webhook",
+      });
+      await addRun(org, wf, "system_error", {
+        at: at(-2),
+        errorType: "system",
+        source: "webhook",
+      });
+      await runCycle();
+      expect((await incidentById(incident?.id))?.resolvedAt).toBeNull();
+      await addRun(org, wf, "error", {
+        at: at(-1),
+        errorType: "user",
         source: "webhook",
       });
       await runCycle();
@@ -5700,6 +5755,41 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         (d) => d.kind === "recovery"
       );
       expect(recovery?.context).toMatchObject({ ranButFailed: true });
+    });
+
+    it("a System or unrecognised failure between refusals does not break the refused streak", async () => {
+      const org = await countingOrg("refusedsysmid", {
+        kindsCountedSince: at(-24 * 60),
+      });
+      const wf = await makeWorkflow(org, "Refused around System", "Webhook");
+      await unpaid(org, wf, -5);
+      await addRun(org, wf, "system_error", {
+        at: at(-4),
+        errorType: "system",
+        source: "webhook",
+      });
+      await addRun(org, wf, "error", {
+        at: at(-3),
+        errorType: "system",
+        source: "webhook",
+      });
+      await unpaid(org, wf, -2);
+      await runCycle();
+      expect((await openIncident(wf))?.openedBy).toBe("refused");
+    });
+
+    it("with External unchecked, an External failure between refusals still breaks the refused streak", async () => {
+      const org = await countingOrg("refusedextoff", { countExternal: false });
+      const wf = await makeWorkflow(org, "Refused around External", "Webhook");
+      await unpaid(org, wf, -4);
+      await addRun(org, wf, "error", {
+        at: at(-3),
+        errorType: "external",
+        source: "webhook",
+      });
+      await unpaid(org, wf, -2);
+      await runCycle();
+      expect(await openIncident(wf)).toBeUndefined();
     });
 
     it("two refused webhook runs in a row open a refused incident with the newest reason", async () => {

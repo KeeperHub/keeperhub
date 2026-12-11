@@ -29,7 +29,7 @@ const KINDS: Kind[] = [
     field: null,
     label: userKind.label,
     dot: STATUS_DISPLAY[userKind.value].dot,
-    hint: "always counted",
+    hint: "the workflow's own",
   },
   {
     key: "external",
@@ -43,7 +43,7 @@ const KINDS: Kind[] = [
     field: "countSystem",
     label: systemKind.label,
     dot: STATUS_DISPLAY[systemKind.value].dot,
-    hint: "on KeeperHub's side",
+    hint: "KeeperHub's side",
   },
 ];
 
@@ -101,7 +101,7 @@ export function FailureKindsField({
                 aria-hidden="true"
                 className={cn("size-2 shrink-0 rounded-full", kind.dot)}
               />
-              <span className="flex-1" id={`${id}-name`}>
+              <span className="flex-1 shrink-0" id={`${id}-name`}>
                 {kind.label}
               </span>
               <span

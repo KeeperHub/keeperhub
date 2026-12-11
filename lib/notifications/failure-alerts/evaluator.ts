@@ -108,7 +108,6 @@ import {
 import {
   AUTOMATED_RUN_SQL,
   beforeBucket,
-  countedPlatformFailureSql,
   loadNewestRefusal,
   loadRefusalStreak,
   loadStreakRuns,
@@ -582,14 +581,11 @@ async function reviveWithdrawn(
   }
 }
 
-/**
- * The newest run since `since`: "started" skips unclaimed rows; "accepted" also
- * refusals and platform failures, unless the rules count them (a run that failed).
- */
+/** The newest run since `since`: "started" skips unclaimed rows; "accepted" also refusals and platform failures. */
 async function latestRunSince(
   workflowId: string,
   since: Date,
-  kind: "started" | { accepted: CountedFailures }
+  kind: "started" | "accepted"
 ): Promise<{
   id: string;
   status: string;
@@ -610,10 +606,9 @@ async function latestRunSince(
       and(
         eq(workflowExecutions.workflowId, workflowId),
         gt(workflowExecutions.startedAt, since),
-        kind === "started"
-          ? STARTED_RUN_SQL
-          : sql`(${acceptedRunSql(workflowExecutions)} OR (${STARTED_RUN_SQL}
-              AND ${countedPlatformFailureSql(kind.accepted)}))`
+        kind === "accepted"
+          ? acceptedRunSql(workflowExecutions)
+          : STARTED_RUN_SQL
       )
     )
     .orderBy(desc(workflowExecutions.startedAt))
@@ -792,8 +787,7 @@ async function followRefused(
   // An hourly row moves its refusal time forward: read it before trusting a later run.
   const newest = await loadNewestRefusal(
     incident.workflowId,
-    incident.lastFailedAt,
-    counted
+    incident.lastFailedAt
   );
   let current = incident;
   if (newest && newest.refusedAt > incident.lastFailedAt) {
@@ -812,7 +806,7 @@ async function followRefused(
   const accepted = await latestRunSince(
     incident.workflowId,
     current.lastFailedAt,
-    { accepted: counted }
+    "accepted"
   );
   if (!accepted) {
     return false;
@@ -851,12 +845,7 @@ async function openIfRefused(
   stats: EvaluationStats
 ): Promise<Date | null> {
   const [newest] =
-    (await loadRefusalStreak(
-      workflow.id,
-      1,
-      policy.countingSince,
-      policy.counted
-    )) ?? [];
+    (await loadRefusalStreak(workflow.id, 1, policy.countingSince)) ?? [];
   if (!newest) {
     return null;
   }
@@ -885,8 +874,7 @@ async function openIfRefused(
     await loadRefusalStreak(
       workflow.id,
       REFUSED_RUNS_THRESHOLD,
-      policy.countingSince,
-      policy.counted
+      policy.countingSince
     )
   )?.at(-1);
   if (!first) {

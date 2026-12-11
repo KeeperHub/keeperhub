@@ -2069,8 +2069,9 @@ export function WorkflowFailureAlerts({
                         wallet runs out of funds; the time limit never disables
                         a workflow, and neither do System errors (KeeperHub's
                         side) or errors KeeperHub does not recognise, even when
-                        they count toward the alert. To start it again, fix the
-                        cause, then press Enable workflow.
+                        they count toward the alert: they are skipped when
+                        counting toward it. To start it again, fix the cause,
+                        then press Enable workflow.
                       </p>
                     </div>
                     <OrgToggles

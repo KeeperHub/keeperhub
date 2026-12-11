@@ -195,7 +195,6 @@ export async function loadOverride(
   return row ?? null;
 }
 
-/** Lay a workflow override over the org rule. Pure, so it is testable. */
 /** A workflow's kinds over the org's: null follows the org. */
 export function mergeCounted(
   org: CountedFailures,
@@ -208,6 +207,7 @@ export function mergeCounted(
   };
 }
 
+/** Lay a workflow override over the org rule. Pure, so it is testable. */
 export function mergePolicy(
   org: OrgPolicy,
   orgChannels: ChannelConfig[],

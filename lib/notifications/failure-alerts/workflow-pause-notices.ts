@@ -40,7 +40,7 @@ import {
 } from "./policy";
 import { buildMessageRows, insertDeliveries } from "./queue-rows";
 import { isFailureAlertsEnabledForOrg } from "./rollout";
-import { attemptConditions, REFUSED_RUN_SQL } from "./streak-runs";
+import { countedAttemptConditions, REFUSED_RUN_SQL } from "./streak-runs";
 import type { OrgSettingsView } from "./view-types";
 
 type Actor = {
@@ -174,7 +174,7 @@ async function failedRunsSince(
     .from(workflowExecutions)
     .where(
       and(
-        attemptConditions(workflowId, since, counted),
+        countedAttemptConditions(workflowId, since, counted),
         inArray(workflowExecutions.status, ["error", "system_error"])
       )
     );
@@ -194,7 +194,7 @@ async function latestRunFailed(
     .from(workflowExecutions)
     .where(
       and(
-        attemptConditions(workflowId, null, counted),
+        countedAttemptConditions(workflowId, null, counted),
         // Neither a failure nor a success: stepped over, as the failure streak does. Refused (skipped) rows count
         // here, so 0176's index (no skipped rows) cannot serve it: a not_landed tail is read from the heap (pause notices only).
         sql`${workflowExecutions.status} <> 'not_landed'`
