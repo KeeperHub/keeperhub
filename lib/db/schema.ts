@@ -913,7 +913,7 @@ export const workflowExecutions = pgTable(
         sql`(CASE WHEN ${table.status} <> 'skipped' THEN ${table.startedAt} END) DESC`
       )
       .where(sql`${countedRunSql(table)} AND ${table.status} <> 'not_landed'`),
-    // Replaced by the _v2 pair (0186); dropped once that release is out everywhere.
+    // Replaced by the _v2 pair (0186); dropped once that release is out everywhere (#3002).
     index("idx_workflow_executions_workflow_started_counted")
       .on(
         table.workflowId,
