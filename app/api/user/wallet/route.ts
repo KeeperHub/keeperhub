@@ -11,8 +11,13 @@ import {
 } from "@/lib/middleware/auth-helpers";
 import { getActiveOrgId } from "@/lib/middleware/org-context";
 import {
+  WALLET_AUDIT_ACTION,
+  WALLET_AUDIT_RESOURCE,
+} from "@/lib/org-wallets/constants";
+import {
   findPrimaryWallet,
   hasPrimaryWallet,
+  listOrgWallets,
 } from "@/lib/org-wallets/repository";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import {
@@ -197,6 +202,8 @@ export async function GET(request: Request): Promise<NextResponse> {
       createdAt: wallet.createdAt,
       organizationId: wallet.organizationId,
       isActive: wallet.isActive,
+      // Every active EVM wallet, primary first; the fields above stay the primary's.
+      wallets: await listOrgWallets(activeOrgId),
     });
   } catch (error) {
     logSystemError(ErrorCategory.DATABASE, "Failed to get wallet", error, {
@@ -262,8 +269,8 @@ export async function POST(request: Request) {
 
     await recordAuditEvent({
       actor: { userId: user.id, organizationId, authMethod: "session" },
-      action: "org_wallet.created",
-      resourceType: "org_wallet",
+      action: WALLET_AUDIT_ACTION.CREATED,
+      resourceType: WALLET_AUDIT_RESOURCE,
       resourceId: result.subOrgId ?? organizationId,
       after: { walletAddress: result.walletAddress },
       metadata: buildAuditMetadata(request),

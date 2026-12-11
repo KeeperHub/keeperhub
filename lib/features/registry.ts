@@ -100,6 +100,19 @@ export const FEATURES: Record<FeatureId, FeatureDefinition> = {
     upgradeCta:
       "Upgrade to start time-critical workflows on a pre-warmed runner when one is available, typically in under a second instead of 10-20 seconds.",
   },
+  // Not an action gate: lib/org-wallets/policy.ts reads it, and keeps it off
+  // when billing is off, unlike the other entries.
+  "wallets.multi-wallet": {
+    id: "wallets.multi-wallet",
+    name: "More EVM wallets",
+    description:
+      "Add signing wallets beyond the primary, each with its own key and recovery email.",
+    category: "wallets",
+    enabled: true,
+    requiredPlan: "enterprise",
+    upgradeCta:
+      "Upgrade to Enterprise to add EVM wallets, each with its own key and recovery email.",
+  },
 } as const;
 
 // Pre-computed reverse index: actionType -> FeatureId. Built once at module

@@ -1,7 +1,9 @@
 import { and, eq } from "drizzle-orm";
+import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { db } from "@/lib/db";
 import { member, users } from "@/lib/db/schema";
 import { sendSecurityAlertEmail } from "@/lib/email";
+import { logWarn } from "@/lib/logging";
 import { describeAuditAction } from "@/lib/security/audit-actions";
 import { isHighRiskAuditAction } from "@/lib/security/audit-alerts";
 
@@ -11,18 +13,23 @@ export type OwnerAlertInput = {
   actorUserId: string | null;
   actorLabel: string | null;
   resourceType?: string | null;
+  /** Lines naming what changed, e.g. the added wallet. */
+  details?: string[];
   when: Date;
 };
 
+/** Wallet accounts have no inbox at users.email; their step-up email is used. */
 async function resolveOwnerEmails(organizationId: string): Promise<string[]> {
   const rows = await db
-    .select({ email: users.email })
+    .select({ email: users.email, stepUpEmail: users.stepUpEmail })
     .from(member)
     .innerJoin(users, eq(users.id, member.userId))
     .where(
       and(eq(member.organizationId, organizationId), eq(member.role, "owner"))
     );
-  return rows.map((r) => r.email).filter((e): e is string => Boolean(e));
+  return rows
+    .map((r) => (isWalletEmail(r.email ?? "") ? r.stepUpEmail : r.email))
+    .filter((e): e is string => Boolean(e));
 }
 
 async function resolveActorLabel(
@@ -52,6 +59,14 @@ async function emailOwners(
     resolveActorLabel(input.actorUserId, input.actorLabel),
   ]);
   const { phrase } = describeAuditAction(input.action);
+  if (emails.length === 0) {
+    // e.g. a sole wallet-account owner with no step-up email.
+    logWarn("[Audit] High-risk action has no owner inbox to alert", {
+      organization_id: orgId,
+      action: input.action,
+    });
+    return;
+  }
   await Promise.all(
     emails.map((email) =>
       sendSecurityAlertEmail({
@@ -60,6 +75,7 @@ async function emailOwners(
         actorLabel,
         when: input.when,
         resourceType: input.resourceType ?? null,
+        details: input.details ?? [],
       })
     )
   );

@@ -4,6 +4,7 @@ import type {
   PlanName,
   TierKey,
 } from "@/lib/billing/plans";
+import type { EvmWalletAllowance } from "@/lib/billing/wallet-copy";
 
 export type GasCreditCapsMap = Record<PlanName, number>;
 
@@ -22,6 +23,8 @@ export type PricingTableProps = {
   currentTier?: TierKey | null;
   currentInterval?: BillingInterval | null;
   gasCreditCaps?: GasCreditCapsMap;
+  /** Hidden from the table unless the cap is above 1. */
+  evmWallets?: EvmWalletAllowance;
   trial?: TrialInfo;
   onPlanUpdated?: () => Promise<void>;
 } & (

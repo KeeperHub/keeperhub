@@ -18,6 +18,8 @@ import {
   checkDualFactorRateLimit,
   resetDualFactor,
 } from "@/lib/mfa/dual-factor-rate-limit";
+import { STEP_UP_CODE } from "@/lib/mfa/step-up-policy";
+import { acceptSignInTotp, recordAcceptedTotp } from "@/lib/mfa/step-up-totp";
 import { buildPendingSignupClearCookie } from "@/lib/pending-signup-cookie";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { resolveSigninDevice } from "@/lib/security/device-trust";
@@ -25,7 +27,8 @@ import {
   recordTrustedCountryFromRequest,
   resolveClientIpFromHeaders,
 } from "@/lib/security/login-risk";
-import { verifyUserTotp } from "@/lib/security/totp-verify";
+
+const RATE_ACTION = "totp_enroll";
 
 type RequestBody = {
   code?: string;
@@ -154,6 +157,23 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   const userId = caller.userId;
 
+  // Both paths: the code checks below skip Better Auth's rate limiter and
+  // lockout, so a stolen session or pending cookie cannot brute the code.
+  const rate = checkDualFactorRateLimit(userId, RATE_ACTION);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      {
+        error: "Too many attempts. Wait and try again.",
+        code: STEP_UP_CODE.RATE_LIMITED,
+        retryAfter: rate.retryAfter,
+      },
+      {
+        status: HttpStatus.TOO_MANY_REQUESTS,
+        headers: { "Retry-After": String(rate.retryAfter) },
+      }
+    );
+  }
+
   // Sessioned path: route through Better Auth so its rotation +
   // two_factor_enabled flip stay atomic with the plugin's state.
   if (caller.kind === "session") {
@@ -171,6 +191,8 @@ export async function POST(request: Request): Promise<NextResponse> {
         { status: HttpStatus.UNAUTHORIZED }
       );
     }
+    await recordAcceptedTotp(userId, code, secret);
+    resetDualFactor(userId, RATE_ACTION);
 
     try {
       const backupCodes = generatePlainBackupCodes();
@@ -264,29 +286,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     }
   }
 
-  // Pending-signup path: no session yet. Sliding-window rate limit
-  // on the TOTP verify because the caller is unauthenticated by
-  // session and Better Auth's per-route plugin rate limiter does not
-  // wrap this code path. Without this, an attacker holding a stolen
-  // pending_signup_mfa cookie could brute the 6-digit code for the
-  // entire 30-min cookie TTL. Same sliding-window primitive used by
-  // requireDualFactor; the counter is wiped on a successful verify
-  // so a typo burst does not lock out a legitimate user.
-  const rate = checkDualFactorRateLimit(userId, "totp_enroll");
-  if (!rate.allowed) {
-    return NextResponse.json(
-      {
-        error: "Too many attempts. Wait and try again.",
-        code: "rate_limited",
-        retryAfter: rate.retryAfter,
-      },
-      {
-        status: HttpStatus.TOO_MANY_REQUESTS,
-        headers: { "Retry-After": String(rate.retryAfter) },
-      }
-    );
-  }
-
+  // Pending-signup path: no session yet.
   const [enrollment] = await db
     .select({ secret: twoFactorTable.secret })
     .from(twoFactorTable)
@@ -298,7 +298,12 @@ export async function POST(request: Request): Promise<NextResponse> {
       { status: HttpStatus.BAD_REQUEST }
     );
   }
-  const codeOk = await verifyUserTotp(enrollment.secret, code, secret);
+  const codeOk = await acceptSignInTotp({
+    userId,
+    secret: enrollment.secret,
+    code,
+    serverSecret: secret,
+  });
   if (!codeOk) {
     return NextResponse.json(
       { error: "Invalid verification code" },
@@ -306,7 +311,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     );
   }
 
-  resetDualFactor(userId, "totp_enroll");
+  resetDualFactor(userId, RATE_ACTION);
 
   try {
     const backupCodes = generatePlainBackupCodes();
@@ -330,7 +335,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     // authenticate, while the absence of the pending cookie (which
     // we are about to clear) means they could not retry enrollment.
     await db.transaction(async (tx) => {
-      // This path verifies with the custom verifyUserTotp above, not Better
+      // This path verifies with acceptSignInTotp above, not Better
       // Auth, so it must mark the row verified itself. /setup writes it pending
       // (verified=false); leaving it false would make Better Auth's sign-in
       // verify reject the factor with TOTP_NOT_ENABLED on the user's next login.

@@ -15,7 +15,8 @@ export type FeatureId =
   | "action.external-request"
   | "action.predge-read-signal"
   | "notifications.execution-digest"
-  | "automation.low-latency-start";
+  | "automation.low-latency-start"
+  | "wallets.multi-wallet";
 
 // High-level grouping used for UI ("Workflow actions", "API access", etc.)
 // and analytics. Extend freely as new categories are needed.
@@ -24,7 +25,8 @@ export type FeatureCategory =
   | "automation"
   | "api"
   | "team"
-  | "observability";
+  | "observability"
+  | "wallets";
 
 export type FeatureDefinition = {
   id: FeatureId;

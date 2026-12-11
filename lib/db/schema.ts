@@ -270,6 +270,9 @@ export const twoFactor = pgTable(
     // Defaults to true so rows enrolled through our own routes are treated
     // as verified and the plugin skips the write entirely.
     verified: boolean("verified").notNull().default(true),
+    // Time step of the last authenticator code a step-up accepted; actions
+    // that rest on the authenticator alone refuse a step already used.
+    lastStepUpStep: bigint("last_step_up_step", { mode: "number" }),
     // The same contract as `verified` above, for the plugin's account-lockout
     // feature. It is enabled by default - resolveAccountLockoutConfig reads
     // `enabled: lockout?.enabled ?? true` and we pass no accountLockout option -
@@ -1238,9 +1241,11 @@ export {
   safeWallets,
   securityAuditLog,
   supportedTokens,
+  type WalletCreationRequest,
   type WalletLock,
   type WorkflowHistory,
   type WorkflowPublicTag,
+  walletCreationRequests,
   walletLocks,
   workflowHistory,
   workflowPublicTags,

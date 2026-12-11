@@ -96,9 +96,23 @@ Returns the Turnkey wallet for the authenticated user's active organization. The
   "email": "wallet@example.com",
   "createdAt": "2026-01-01T00:00:00.000Z",
   "organizationId": "org_...",
-  "isActive": true
+  "isActive": true,
+  "wallets": [
+    {
+      "id": "wallet_...",
+      "label": "Primary",
+      "address": "0x...",
+      "isPrimary": true,
+      "emailMasked": "wa***@example.com",
+      "email": null,
+      "canSend": true,
+      "createdAt": "2026-01-01T00:00:00.000Z"
+    }
+  ]
 }
 ```
+
+The top-level fields describe the organization's primary wallet; its `email` is shown to every member and API key, as before. `wallets` lists every active EVM wallet, primary first, with `email` always `null` (owners get full emails from the organization wallets list) and `canSend` `true` only for the primary, since KeeperHub cannot move funds out of an added wallet yet, and is left out when `hasWallet` is `false`; Enterprise organizations can add more (see [Organization Wallets](/api/organizations#organization-wallets)).
 
 `walletAddress` is the EVM address; `solanaAddress` is present when the wallet has a Solana
 address and `null` otherwise.

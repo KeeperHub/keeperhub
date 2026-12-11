@@ -5,6 +5,8 @@
  * used across the application (workflow config, wallet dialog, etc.)
  */
 
+import type { OrgWalletSummary } from "@/lib/org-wallets/types";
+
 // ============================================================================
 // Chain Types
 // ============================================================================
@@ -119,6 +121,13 @@ export type SupportedTokenBalance = {
 // Wallet Types
 // ============================================================================
 
+type CreatedAtIso = {
+  createdAt: string;
+};
+
+/** An org wallet as the API sends it. */
+export type OrgWalletRow = Omit<OrgWalletSummary, "createdAt"> & CreatedAtIso;
+
 export type WalletData = {
   hasWallet: boolean;
   walletAddress?: string;
@@ -128,6 +137,8 @@ export type WalletData = {
   createdAt?: string;
   canExportKey?: boolean;
   isOwner?: boolean;
+  /** Every active EVM wallet of the org, primary first; set when hasWallet. */
+  wallets?: OrgWalletRow[];
 };
 
 // ============================================================================

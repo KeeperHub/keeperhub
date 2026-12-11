@@ -83,6 +83,8 @@ export type RecordAuditEventArgs = {
   correlationId?: string | null;
   /** Operation outcome; defaults to "succeeded". */
   outcome?: AuditOutcome;
+  /** Extra lines for the owners' email on a high-risk action; not stored. */
+  alertDetails?: string[];
   /**
    * Connection the write runs on. Pass a `tx` to compose the audit row into
    * the action's own transaction (atomic). When an executor is passed, a
@@ -203,6 +205,7 @@ export async function recordAuditEvent(
         actorUserId: args.actor.userId,
         actorLabel: args.actor.actorLabel ?? null,
         resourceType: args.resourceType ?? null,
+        details: args.alertDetails ?? [],
         when: new Date(),
       });
     }

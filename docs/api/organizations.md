@@ -212,3 +212,209 @@ These differ from `POST /api/organizations/{organizationId}/leave` above, which 
 | `/api/auth/organization/accept-invitation` | 400 | `INVITATION_NOT_FOUND` | The invitation was cancelled, replaced, declined, expired or already used | Ask the organization for a new invitation |
 
 When an owner's account is deactivated, the open invitations of the organizations they own are cancelled, unless another active owner remains.
+
+## Organization Wallets
+
+Every organization has one managed EVM wallet, its primary. Enterprise organizations can add more EVM wallets, up to a limit set for the installation (the primary included), each with its own key and its own recovery email. The recovery email is the address Turnkey, which holds the wallet's key, keeps on file for that wallet; KeeperHub does not use it to sign in or to approve key exports. Only an owner can add or rename wallets. Adding a wallet takes two checks: a code sent to the new wallet's email, and the owner's authenticator code (plus a wallet signature for wallet accounts). Every owner of the organization is emailed when a wallet is added, on a best-effort basis.
+
+Workflows, withdrawals, balances and key export use the primary wallet. KeeperHub cannot move funds out of an added wallet yet, so do not send funds to one. Added wallets are not put in the address book.
+
+The endpoints that add or rename a wallet take a signed-in session only (API keys are not accepted).
+
+### List Wallets
+
+```http
+GET /api/organizations/{organizationId}/wallets
+```
+
+Any member, with a session, an API key or an MCP OAuth token of the organization. Returns every active EVM wallet, primary first, and whether the organization can add one. Owners signed in with a session also get each wallet's full recovery `email`; for everyone else, keys and tokens included, it is `null` in this list.
+
+```json
+{
+  "wallets": [
+    {
+      "id": "wallet_...",
+      "label": "Primary",
+      "address": "0x...",
+      "isPrimary": true,
+      "emailMasked": "wa***@example.com",
+      "email": "wallet@example.com",
+      "canSend": true,
+      "createdAt": "2026-01-01T00:00:00.000Z"
+    }
+  ],
+  "addWallet": { "state": "available", "cap": 5, "count": 1, "reason": null }
+}
+```
+
+`canSend` is `true` only for the primary: KeeperHub cannot move funds out of an added wallet yet.
+
+`addWallet.state` is one of:
+
+| State | Meaning |
+|-------|---------|
+| `hidden` | Adding wallets is not offered on this installation (the same case as the `feature_off` error) |
+| `available` | An owner can add a wallet |
+| `not_enterprise` | Adding wallets needs the Enterprise plan |
+| `at_cap` | The organization has the most wallets allowed (`cap`, the primary included) |
+| `unavailable` | Adding is blocked for now (for example, the organization is halted) |
+
+For every state but `hidden` and `available`, `reason` is a message to show.
+
+Without a session, key or token the call returns `401` with `code: "unauthorized"`; a caller who is not a member, or a key or token of another organization, gets `403` with `code: "forbidden"`.
+
+### Start Adding a Wallet
+
+```http
+POST /api/organizations/{organizationId}/wallets/requests
+```
+
+**Owner only.** The owner must have an authenticator app set up. Checks the label and email, then emails a 6-digit code to the new address. An organization has one open request at a time: a new request, from any owner, replaces the open one. Only the owner who started a request can resend its code or confirm it. While any request in the organization is still being finished (`create_pending`), a new one is refused with that code for about 3 minutes; a new request after that cancels the one being finished.
+
+#### Request Body
+
+```json
+{
+  "label": "Treasury",
+  "email": "treasury@example.com"
+}
+```
+
+- `label`: 1 to 40 characters, no hidden or control characters, not `Primary` (kept for the primary wallet), and different from the other wallets' labels without regard to case (`Treasury` and `treasury` clash).
+- `email`: a real inbox. Disposable addresses are refused, and so are the placeholder addresses that wallet sign-in accounts get, and an inbox another wallet of the organization uses (`name+tag@example.com` counts as `name@example.com`).
+
+An organization can start at most five requests in any 24 hours. A request stays open for 24 hours; each code in it works for 10 minutes, and you can ask for a new one.
+
+#### Response
+
+```json
+{
+  "requestId": "req_...",
+  "codeExpiresAt": "2026-01-01T00:10:00.000Z",
+  "resendsLeft": 2,
+  "ownerFactors": ["totp"]
+}
+```
+
+`ownerFactors` is `["totp"]` for email and social sign-in accounts, and `["wallet", "totp"]` for wallet accounts.
+
+If the code email cannot be sent, the request is still saved: the `503` `email_send_failed` answer carries its `requestId` and `ownerFactors`, so you can ask for a new code with the next endpoint instead of starting again. Keep the `requestId`: there is no call that lists open requests, and starting again counts toward the five a day.
+
+### Send a New Code
+
+```http
+POST /api/organizations/{organizationId}/wallets/requests/{requestId}/resend
+```
+
+**Owner only.** Refused, like the other calls, once the organization can no longer add wallets (for example after leaving Enterprise). Emails a new code; once it is sent, the earlier one stops working and the five tries start again. At most two per request. If this email cannot be sent, nothing changes: the earlier code, if it arrived and has not expired, still works, and the resend is not counted.
+
+```json
+{
+  "codeExpiresAt": "2026-01-01T00:20:00.000Z",
+  "resendsLeft": 1
+}
+```
+
+### Confirm and Create the Wallet
+
+```http
+POST /api/organizations/{organizationId}/wallets/requests/{requestId}/confirm
+```
+
+**Owner only.** Creates the wallet once both checks pass. The request, its email code and the plan are checked first: a request or code that has expired, a code with no tries left, an organization that can no longer add wallets, or a wallet still being made (`create_pending`) is refused before your authenticator code is used. When the body carries every factor you need (a 6-digit `code`, and `signature` on wallet accounts), the email code is checked next, so a wrong one uses neither your authenticator code nor your signature: fix it and send the same body again. Then the owner check runs.
+
+#### Request Body
+
+```json
+{
+  "walletEmailCode": "123456",
+  "code": "654321",
+  "signature": "0x..."
+}
+```
+
+- `walletEmailCode`: the code sent to the new wallet's email. Each code works for 10 minutes and allows five wrong tries. The right code costs no try, so a retry after a wrong authenticator code or `create_failed` can send it again.
+- `code`: the owner's authenticator code. Each authenticator code is accepted once, including one you just used to sign in, set up your authenticator, make new backup codes or confirm another action. Once the owner check has run, the code is used up even if creation then fails: the next attempt needs the next code from your app.
+- `signature`: wallet accounts only. Send the request first without it: the answer is `401` with `code: "signature_required"` and a `challenge`, the message to sign. Sign the `challenge` exactly as returned with `personal_sign` (EIP-191), from the wallet you sign in with, then send the same body with `signature` added. Only the latest challenge is accepted, for 5 minutes, and it is used up once the owner check passes: a retry after that (for example after `create_failed`) starts again without `signature` to get a new challenge. Refusals that come before the owner check (an email-code error with every factor sent, or a closed request) leave the challenge usable.
+
+```json
+{
+  "error": "Confirm this action to continue.",
+  "code": "signature_required",
+  "challenge": "KeeperHub action confirmation\n\nAction: wallet_create\nConfirms: adding an EVM wallet\nOrganization: Acme\nOrganization ID: org_...\nNew wallet: Treasury\nRecovery email: treasury@example.com\nNonce: ...",
+  "required": ["wallet", "totp"]
+}
+```
+
+#### Response
+
+```json
+{
+  "wallet": {
+    "id": "wallet_...",
+    "label": "Treasury",
+    "address": "0x...",
+    "isPrimary": false,
+    "emailMasked": "tr***@example.com",
+    "email": "treasury@example.com",
+    "canSend": false,
+    "createdAt": "2026-01-01T00:05:00.000Z"
+  }
+}
+```
+
+If creation fails part way (`503` `create_failed`, or `500`), retry while the email code is valid, with the same `walletEmailCode`, a new authenticator code and, on wallet accounts, a new signature. A right email code costs no try, and the retry reuses what the first attempt set up, so it never creates a second wallet. If the wallet was in fact created (for example, the answer was lost), the retry gets `409` `request_used` with the new wallet's `walletId`: list the wallets to see it. If the key service gave no clear answer (it timed out, the connection dropped, or the wallet was still being made when the answer came), the answer is `409` `create_pending`: the wallet may still be finishing. For about 3 minutes, confirm and new requests are refused with that code, before any factor is used; then confirm again with a new authenticator code (the same email code, while it is valid) so the late result is found instead of a second one made.
+
+### Rename a Wallet
+
+```http
+PATCH /api/organizations/{organizationId}/wallets/{walletId}
+```
+
+**Owner only.** Body: `{ "label": "Payouts" }`. Returns `{ "id": "wallet_...", "label": "Payouts" }`. Any wallet can be renamed, the primary included, on any plan. The same label rules apply as when adding; only the primary may be labelled `Primary`.
+
+### Errors
+
+Refusals carry `error` (a message to show) and `code`. An unexpected `500` carries `error` only.
+
+Calls made with a session pass the app's own checks first. A `POST` or `PATCH` without the app's `Origin` (or `Referer`) header, or with another site's, gets `403` `{"error":"Invalid origin"}`, with no `code`. A session from a country the account has not verified gets `403` `ip_verification_required`: verify the sign-in in a browser, then try again.
+
+| Status | `code` | When |
+|--------|--------|------|
+| 400 | `label_invalid` | The label is empty, too long, has hidden characters, or is `Primary` on an added wallet |
+| 400 | `email_invalid` | Not a valid or accepted email address |
+| 400 | `wallet_email_code_invalid` | Wrong email code |
+| 401 | `session_required` | Add, resend, confirm, rename: not signed in |
+| 401 | `unauthorized` | List: no session, or no valid API key or MCP OAuth token. Other sign-in refusals keep their own code, such as `403` `mfa_pending` |
+| 401 | `signature_required` | Confirm, wallet accounts: sign the returned `challenge` |
+| 401 | `factors_required` | Confirm: the authenticator `code` is missing or not 6 digits |
+| 401 | `mfa_code_invalid` | Confirm: wrong authenticator code, or one already used; wait for the next code |
+| 401 | `wallet_signature_invalid` | Confirm: the signature does not match the latest challenge or the wallet you sign in with |
+| 401 | `wallet_not_linked` | Confirm: your wallet account has no wallet linked to sign with |
+| 403 | `not_owner` | You are not an owner of the organization (a viewer gets `viewer_read_only`) |
+| 403 | `forbidden` | List: you are not a member, or the key or token belongs to another organization |
+| 403 | `mfa_not_enrolled` | Set up an authenticator app first |
+| 403 | `mfa_pending`, `mfa_enrollment_required`, `org_mfa_enrollment_required` | Any call from a session that has not finished two-factor sign-in, or whose account or organization requires two-factor authentication it does not have |
+| 403 | `feature_off` | Adding wallets is not offered on this installation |
+| 403 | `not_enterprise` | The organization is not on the Enterprise plan |
+| 404 | `not_found` | List, from a session: the `X-Organization-Id` header or your active organization names one you cannot use |
+| 404 | `request_not_found` | The request does not exist or is not yours, or was replaced by a newer request; start again |
+| 404 | `wallet_not_found` | Rename: no such wallet in this organization |
+| 409 | `org_halted` | The organization is halted |
+| 409 | `at_cap` | The organization has the most wallets allowed |
+| 409 | `no_primary` | The organization has no wallet yet |
+| 409 | `label_taken` | Another wallet has that label (case is ignored) |
+| 409 | `email_taken` | Another wallet uses that inbox (`name+tag@` counts as `name@`) |
+| 409 | `request_used` | The request already added its wallet; the answer carries `walletId` |
+| 409 | `create_pending` | Confirm: still being finished; wait about 3 minutes, then confirm with a new authenticator code. Start: a request is still being finished; try again in about 3 minutes (that cancels it) |
+| 409 | `request_conflict` | Rare: another request was started at the same moment; try again |
+| 410 | `request_expired` | The request is older than 24 hours; start again |
+| 410 | `wallet_email_code_expired` | The email code expired; send a new one, or start again when no resends are left |
+| 429 | `request_limit` | Five requests in the last 24 hours; try again later |
+| 429 | `wallet_email_code_tries_used` | Five wrong email codes; send a new one, or start again when no resends are left |
+| 429 | `resend_limit` | No more codes for this request; start again |
+| 429 | `rate_limited` | Confirm: too many attempts; wait the number of seconds in the `Retry-After` header |
+| 500 | `server_misconfigured` | Confirm: the owner check could not run; nothing changed |
+| 503 | `plan_unknown` | The plan could not be checked; try again |
+| 503 | `email_send_failed` | The code email could not be sent (see above) |
+| 503 | `create_failed` | The wallet could not be created; retry as described above |
