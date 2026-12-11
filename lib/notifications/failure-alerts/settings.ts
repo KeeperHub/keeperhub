@@ -307,6 +307,8 @@ export async function loadOrgSettingsView(
         pauseUntilSuccess: workflowFailureAlertOverrides.pauseUntilSuccess,
         threshold: workflowFailureAlertOverrides.threshold,
         timeLimitMinutes: workflowFailureAlertOverrides.timeLimitMinutes,
+        countExternal: workflowFailureAlertOverrides.countExternal,
+        countSystem: workflowFailureAlertOverrides.countSystem,
         recipientUserIds: workflowFailureAlertOverrides.recipientUserIds,
         customChannels: workflowFailureAlertOverrides.customChannels,
         disableWorkflow: workflowFailureAlertOverrides.disableWorkflow,
@@ -323,6 +325,8 @@ export async function loadOrgSettingsView(
           or(
             isNotNull(workflowFailureAlertOverrides.threshold),
             isNotNull(workflowFailureAlertOverrides.timeLimitMinutes),
+            isNotNull(workflowFailureAlertOverrides.countExternal),
+            isNotNull(workflowFailureAlertOverrides.countSystem),
             isNotNull(workflowFailureAlertOverrides.recipientUserIds),
             eq(workflowFailureAlertOverrides.customChannels, true),
             isNotNull(workflowFailureAlertOverrides.pausedUntil),
@@ -374,6 +378,8 @@ export async function loadOrgSettingsView(
     isDefault: policy.isDefault,
     threshold: policy.threshold,
     timeLimitMinutes: policy.timeLimitMinutes,
+    countExternal: policy.counted.external,
+    countSystem: policy.counted.system,
     remindDaily: policy.remindDaily,
     notifyRecovery: policy.notifyRecovery,
     recipientUserIds,
@@ -393,6 +399,8 @@ export async function loadOrgSettingsView(
       pauseUntilSuccess: row.pauseUntilSuccess,
       threshold: row.threshold,
       timeLimitMinutes: row.timeLimitMinutes,
+      countExternal: row.countExternal,
+      countSystem: row.countSystem,
       customRecipients: row.recipientUserIds !== null,
       customChannels: row.customChannels,
       disableWorkflow: row.disableWorkflow,
@@ -830,6 +838,9 @@ export async function replaceChannels(
 type OrgSettingsInput = {
   threshold: number;
   timeLimitMinutes: number | null;
+  /** Null when the body left it out: it stays as it is. User errors always count. */
+  countExternal: boolean | null;
+  countSystem: boolean | null;
   /** Null when the body left it out: it stays as it is, like channels. */
   remindDaily: boolean | null;
   notifyRecovery: boolean | null;
@@ -887,6 +898,10 @@ export async function parseOrgSettings(
   return {
     threshold: parseThreshold(body.threshold),
     timeLimitMinutes: parseTimeLimit(body.timeLimitMinutes),
+    countExternal:
+      typeof body.countExternal === "boolean" ? body.countExternal : null,
+    countSystem:
+      typeof body.countSystem === "boolean" ? body.countSystem : null,
     remindDaily:
       typeof body.remindDaily === "boolean" ? body.remindDaily : null,
     notifyRecovery:
@@ -922,6 +937,10 @@ export async function saveOrgSettings(
   const values = {
     threshold: input.threshold,
     timeLimitMinutes: input.timeLimitMinutes,
+    ...(input.countExternal === null
+      ? {}
+      : { countExternal: input.countExternal }),
+    ...(input.countSystem === null ? {} : { countSystem: input.countSystem }),
     ...(input.remindDaily === null ? {} : { remindDaily: input.remindDaily }),
     ...(input.notifyRecovery === null
       ? {}
@@ -937,6 +956,8 @@ export async function saveOrgSettings(
         version: orgFailureAlertSettings.version,
         threshold: orgFailureAlertSettings.threshold,
         timeLimitMinutes: orgFailureAlertSettings.timeLimitMinutes,
+        countExternal: orgFailureAlertSettings.countExternal,
+        countSystem: orgFailureAlertSettings.countSystem,
         recipientUserIds: orgFailureAlertSettings.recipientUserIds,
       })
       .from(orgFailureAlertSettings)
@@ -976,7 +997,10 @@ export async function saveOrgSettings(
       rulesChanged:
         !current ||
         current.threshold !== input.threshold ||
-        current.timeLimitMinutes !== input.timeLimitMinutes,
+        current.timeLimitMinutes !== input.timeLimitMinutes ||
+        current.countExternal !==
+          (input.countExternal ?? current.countExternal) ||
+        current.countSystem !== (input.countSystem ?? current.countSystem),
     };
   });
 }

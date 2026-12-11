@@ -33,7 +33,7 @@
       "path": "/api/organizations/{organizationId}/failure-alerts/pause",
       "route_file": "app/api/organizations/[organizationId]/failure-alerts/pause/route.ts",
       "source": "docs/api/failure-alerts.md",
-      "line": 101
+      "line": 107
     },
     {
       "method": "DELETE",
@@ -209,21 +209,21 @@
       "path": "/api/organizations/{organizationId}/failure-alerts",
       "route_file": "app/api/organizations/[organizationId]/failure-alerts/route.ts",
       "source": "docs/api/failure-alerts.md",
-      "line": 70
+      "line": 74
     },
     {
       "method": "GET",
       "path": "/api/organizations/{organizationId}/failure-alerts/history",
       "route_file": "app/api/organizations/[organizationId]/failure-alerts/history/route.ts",
       "source": "docs/api/failure-alerts.md",
-      "line": 139
+      "line": 145
     },
     {
       "method": "GET",
       "path": "/api/organizations/{organizationId}/failure-alerts/preview",
       "route_file": "app/api/organizations/[organizationId]/failure-alerts/preview/route.ts",
       "source": "docs/api/failure-alerts.md",
-      "line": 129
+      "line": 135
     },
     {
       "method": "GET",
@@ -384,7 +384,7 @@
       "path": "/api/workflows/{workflowId}/failure-alerts",
       "route_file": "app/api/workflows/[workflowId]/failure-alerts/route.ts",
       "source": "docs/api/failure-alerts.md",
-      "line": 27
+      "line": 29
     },
     {
       "method": "GET",
@@ -517,7 +517,7 @@
       "path": "/api/organizations/{organizationId}/failure-alerts/test",
       "route_file": "app/api/organizations/[organizationId]/failure-alerts/test/route.ts",
       "source": "docs/api/failure-alerts.md",
-      "line": 109
+      "line": 115
     },
     {
       "method": "POST",
@@ -671,14 +671,14 @@
       "path": "/api/organizations/{organizationId}/failure-alerts",
       "route_file": "app/api/organizations/[organizationId]/failure-alerts/route.ts",
       "source": "docs/api/failure-alerts.md",
-      "line": 78
+      "line": 82
     },
     {
       "method": "PUT",
       "path": "/api/organizations/{organizationId}/failure-alerts/pause",
       "route_file": "app/api/organizations/[organizationId]/failure-alerts/pause/route.ts",
       "source": "docs/api/failure-alerts.md",
-      "line": 100
+      "line": 106
     },
     {
       "method": "PUT",
@@ -692,7 +692,7 @@
       "path": "/api/workflows/{workflowId}/failure-alerts",
       "route_file": "app/api/workflows/[workflowId]/failure-alerts/route.ts",
       "source": "docs/api/failure-alerts.md",
-      "line": 41
+      "line": 43
     },
     {
       "method": "PUT",

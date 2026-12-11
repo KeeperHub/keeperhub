@@ -82,6 +82,8 @@ function ownView(extra: Partial<Loaded> = {}): Loaded {
     org: {
       threshold: 3,
       timeLimitMinutes: null,
+      countExternal: true,
+      countSystem: true,
       remindDaily: false,
       notifyRecovery: true,
       recipientUserIds: ["u1", "u2"],
@@ -93,6 +95,8 @@ function ownView(extra: Partial<Loaded> = {}): Loaded {
     override: {
       threshold: 3,
       timeLimitMinutes: null,
+      countExternal: null,
+      countSystem: null,
       recipientUserIds: ["u1"],
       customChannels: true,
       channels: OWN,
@@ -106,6 +110,8 @@ function ownView(extra: Partial<Loaded> = {}): Loaded {
     effective: {
       threshold: 3,
       timeLimitMinutes: null,
+      countExternal: true,
+      countSystem: true,
       emails: ["ann@example.com"],
       channels: OWN,
       source: "custom",

@@ -110,8 +110,13 @@ export async function loadWorkflowAlertView(
       loadChannelViews(workflow.organizationId, workflow.id),
     ]);
 
-  const runs = await loadStreakRuns(workflow.id, STATUS_WINDOW);
-  const summary = summarizeStreak(runs, policy.countingSince, STATUS_WINDOW);
+  const runs = await loadStreakRuns(workflow.id, STATUS_WINDOW, policy.counted);
+  const summary = summarizeStreak(
+    runs,
+    policy.countingSince,
+    STATUS_WINDOW,
+    policy.counted
+  );
 
   const [incident] = await db
     .select()
@@ -182,6 +187,8 @@ export async function loadWorkflowAlertView(
     org: {
       threshold: org.threshold,
       timeLimitMinutes: org.timeLimitMinutes,
+      countExternal: org.countExternal,
+      countSystem: org.countSystem,
       remindDaily: org.remindDaily,
       notifyRecovery: org.notifyRecovery,
       recipientUserIds: org.recipientUserIds,
@@ -194,6 +201,8 @@ export async function loadWorkflowAlertView(
     override: {
       threshold: override?.threshold ?? null,
       timeLimitMinutes: override?.timeLimitMinutes ?? null,
+      countExternal: override?.countExternal ?? null,
+      countSystem: override?.countSystem ?? null,
       recipientUserIds: effectiveRecipientIds(
         override?.recipientUserIds ?? null,
         members
@@ -213,6 +222,8 @@ export async function loadWorkflowAlertView(
     effective: {
       threshold: policy.threshold,
       timeLimitMinutes: policy.timeLimitMinutes,
+      countExternal: policy.counted.external,
+      countSystem: policy.counted.system,
       emails: effectiveEmails.map(mask),
       channels: channelViews,
       source: policy.source,
@@ -467,6 +478,11 @@ export async function saveWorkflowOverride(params: {
   ) {
     timeLimitMinutes = parseTimeLimit(body.timeLimitMinutes);
   }
+  // Null (or left out) follows the org.
+  const countExternal =
+    typeof body.countExternal === "boolean" ? body.countExternal : null;
+  const countSystem =
+    typeof body.countSystem === "boolean" ? body.countSystem : null;
 
   let recipientUserIds: string[] | null = null;
   if (Array.isArray(body.recipientUserIds)) {
@@ -527,6 +543,8 @@ export async function saveWorkflowOverride(params: {
   const empty =
     threshold === null &&
     timeLimitMinutes === null &&
+    countExternal === null &&
+    countSystem === null &&
     recipientUserIds === null &&
     !customChannels &&
     !pause.pausedUntil &&
@@ -554,6 +572,8 @@ export async function saveWorkflowOverride(params: {
       .select({
         threshold: workflowFailureAlertOverrides.threshold,
         timeLimitMinutes: workflowFailureAlertOverrides.timeLimitMinutes,
+        countExternal: workflowFailureAlertOverrides.countExternal,
+        countSystem: workflowFailureAlertOverrides.countSystem,
         recipientUserIds: workflowFailureAlertOverrides.recipientUserIds,
         pausedUntil: workflowFailureAlertOverrides.pausedUntil,
         pauseUntilSuccess: workflowFailureAlertOverrides.pauseUntilSuccess,
@@ -581,6 +601,8 @@ export async function saveWorkflowOverride(params: {
         .set({
           threshold: null,
           timeLimitMinutes: null,
+          countExternal: null,
+          countSystem: null,
           recipientUserIds: null,
           customChannels: false,
           ...decided.fields,
@@ -597,6 +619,8 @@ export async function saveWorkflowOverride(params: {
       const values = {
         threshold,
         timeLimitMinutes,
+        countExternal,
+        countSystem,
         recipientUserIds,
         customChannels,
         ...decided.fields,
@@ -608,6 +632,8 @@ export async function saveWorkflowOverride(params: {
         !stored ||
         stored.threshold !== values.threshold ||
         stored.timeLimitMinutes !== values.timeLimitMinutes ||
+        stored.countExternal !== values.countExternal ||
+        stored.countSystem !== values.countSystem ||
         stored.pausedUntil?.getTime() !== values.pausedUntil?.getTime() ||
         stored.pauseUntilSuccess !== values.pauseUntilSuccess ||
         stored.disableWorkflow !== values.disableWorkflow;
@@ -684,6 +710,8 @@ export async function saveWorkflowOverride(params: {
   return {
     threshold,
     timeLimitMinutes,
+    countExternal,
+    countSystem,
     recipientUserIds,
     customChannels,
     channels: channels?.map((c) => ({

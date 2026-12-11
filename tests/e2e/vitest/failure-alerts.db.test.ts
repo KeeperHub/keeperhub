@@ -348,7 +348,7 @@ async function addRun(
     at?: Date;
     source?: string;
     credential?: string;
-    errorType?: "system" | "user";
+    errorType?: "system" | "user" | "external";
   } = {}
 ): Promise<void> {
   const startedAt = options.at ?? new Date();
@@ -362,7 +362,10 @@ async function addRun(
     triggeredByCredentialType: options.credential ?? null,
     startedAt,
     completedAt: new Date(startedAt.getTime() + 1000),
-    error: status === "error" ? "execution reverted (RPC 429)" : null,
+    error:
+      status === "error" || status === "system_error"
+        ? "execution reverted (RPC 429)"
+        : null,
     errorType: options.errorType ?? null,
   });
 }
@@ -684,7 +687,11 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(row?.countingSince).toBeTruthy();
     });
 
-    it("does not open an incident at 2 automated failures (manual, skipped, not landed and system errors do not count)", async () => {
+    it("does not open an incident at 2 automated failures (manual, skipped, not landed and System errors turned off do not count)", async () => {
+      await db
+        .update(orgFailureAlertSettings)
+        .set({ countSystem: false })
+        .where(eq(orgFailureAlertSettings.organizationId, acme.orgId));
       for (let i = 0; i < 2; i++) {
         await addRun(acme, wf, "error", { at: at(-5 + i * 0.5) });
       }
@@ -2125,23 +2132,39 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         organizationId: org.orgId,
         threshold: 3,
         timeLimitMinutes: 60,
+        countSystem: false,
         countingSince: at(-24 * 60),
       });
     });
 
-    it("steps over our own platform errors: they neither count nor break the streak", async () => {
+    it("with System off, steps over our own platform errors: they neither count nor break the streak", async () => {
       const ours = await makeWorkflow(org, "Platform failures");
-      await addRun(org, ours, "error", { at: at(-4), errorType: "system" });
-      await addRun(org, ours, "error", { at: at(-3), errorType: "system" });
-      await addRun(org, ours, "error", { at: at(-2), errorType: "system" });
+      await addRun(org, ours, "system_error", {
+        at: at(-4),
+        errorType: "system",
+      });
+      await addRun(org, ours, "system_error", {
+        at: at(-3),
+        errorType: "system",
+      });
+      await addRun(org, ours, "system_error", {
+        at: at(-2),
+        errorType: "system",
+      });
       await runCycle();
       expect(await openIncident(ours)).toBeUndefined();
 
       const mixed = await makeWorkflow(org, "Mixed failures");
       await addRun(org, mixed, "error", { at: at(-5), errorType: "user" });
-      await addRun(org, mixed, "error", { at: at(-4), errorType: "system" });
+      await addRun(org, mixed, "system_error", {
+        at: at(-4),
+        errorType: "system",
+      });
       await addRun(org, mixed, "error", { at: at(-3) });
-      await addRun(org, mixed, "error", { at: at(-2), errorType: "system" });
+      await addRun(org, mixed, "system_error", {
+        at: at(-2),
+        errorType: "system",
+      });
       await addRun(org, mixed, "error", { at: at(-1) });
       await runCycle();
       const incident = await openIncident(mixed);
@@ -2168,6 +2191,295 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(incident?.openedBy).toBe("time");
       expect(incident?.workflowDisabledAt).toBeNull();
       expect(await isEnabled(twice)).toBe(true);
+    });
+  });
+
+  describe("which failed runs count", { timeout: SUITE_TIMEOUT }, () => {
+    const settle = async (org: Org, counted: Record<string, boolean>) => {
+      await db.insert(orgFailureAlertSettings).values({
+        organizationId: org.orgId,
+        threshold: 3,
+        timeLimitMinutes: null,
+        countingSince: at(-24 * 60),
+        ...counted,
+      });
+    };
+
+    it("counts User, External and System failures by default", async () => {
+      const org = await makeOrg("kindsdefault");
+      await settle(org, {});
+      const external = await makeWorkflow(org, "External failures");
+      for (const minutes of [-4, -3, -2]) {
+        await addRun(org, external, "error", {
+          at: at(minutes),
+          errorType: "external",
+        });
+      }
+      const system = await makeWorkflow(org, "KeeperHub failures");
+      for (const minutes of [-4, -3, -2]) {
+        await addRun(org, system, "system_error", {
+          at: at(minutes),
+          errorType: "system",
+        });
+      }
+      const mixed = await makeWorkflow(org, "All kinds");
+      await addRun(org, mixed, "error", { at: at(-3), errorType: "user" });
+      await addRun(org, mixed, "error", { at: at(-2), errorType: "external" });
+      await addRun(org, mixed, "system_error", {
+        at: at(-1),
+        errorType: "system",
+      });
+      await runCycle();
+      for (const wf of [external, system, mixed]) {
+        const incident = await openIncident(wf);
+        expect(incident?.openedBy).toBe("count");
+        expect(incident?.failureCount).toBe(3);
+      }
+      expect(mailsAbout(org, "External failures").length).toBeGreaterThan(0);
+      expect(mailsAbout(org, "KeeperHub failures").length).toBeGreaterThan(0);
+    });
+
+    it("steps over External failures when the org turns them off", async () => {
+      const org = await makeOrg("kindsnoext");
+      await settle(org, { countExternal: false });
+      const external = await makeWorkflow(org, "Only external");
+      for (const minutes of [-4, -3, -2]) {
+        await addRun(org, external, "error", {
+          at: at(minutes),
+          errorType: "external",
+        });
+      }
+      // External failures between User ones neither count nor end the streak.
+      const mixed = await makeWorkflow(org, "User around external");
+      await addRun(org, mixed, "error", { at: at(-5) });
+      await addRun(org, mixed, "error", { at: at(-4), errorType: "external" });
+      await addRun(org, mixed, "error", { at: at(-3) });
+      await addRun(org, mixed, "error", { at: at(-2), errorType: "external" });
+      await addRun(org, mixed, "error", { at: at(-1), errorType: "user" });
+      await runCycle();
+      expect(await openIncident(external)).toBeUndefined();
+      const incident = await openIncident(mixed);
+      expect(incident?.failureCount).toBe(3);
+      expect(mailsAbout(org, "Only external")).toEqual([]);
+    });
+
+    it("steps over System failures when the org turns them off", async () => {
+      const org = await makeOrg("kindsnosys");
+      await settle(org, { countSystem: false });
+      const system = await makeWorkflow(org, "Only system");
+      for (const minutes of [-4, -3, -2]) {
+        await addRun(org, system, "system_error", {
+          at: at(minutes),
+          errorType: "system",
+        });
+      }
+      await runCycle();
+      expect(await openIncident(system)).toBeUndefined();
+    });
+
+    it("follows the workflow's own choice over the org's, field by field", async () => {
+      const org = await makeOrg("kindsown");
+      await settle(org, { countExternal: false });
+      const own = await makeWorkflow(org, "Counts external itself");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: own,
+        organizationId: org.orgId,
+        countExternal: true,
+      });
+      const noSystem = await makeWorkflow(org, "Ignores system itself");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: noSystem,
+        organizationId: org.orgId,
+        countSystem: false,
+      });
+      for (const minutes of [-4, -3, -2]) {
+        await addRun(org, own, "error", {
+          at: at(minutes),
+          errorType: "external",
+        });
+        await addRun(org, noSystem, "system_error", {
+          at: at(minutes),
+          errorType: "system",
+        });
+      }
+      await runCycle();
+      expect((await openIncident(own))?.failureCount).toBe(3);
+      expect(await openIncident(noSystem)).toBeUndefined();
+    });
+
+    it("alerts on System failures but never turns the workflow off for them", async () => {
+      const org = await makeOrg("kindsdisable");
+      await settle(org, {});
+      const wf = await makeWorkflow(org, "Off at the limit");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: wf,
+        organizationId: org.orgId,
+        disableWorkflow: true,
+      });
+      await addRun(org, wf, "error", { at: at(-30) });
+      await addRun(org, wf, "system_error", {
+        at: at(-29),
+        errorType: "system",
+      });
+      await addRun(org, wf, "system_error", {
+        at: at(-28),
+        errorType: "system",
+      });
+      await runCycle();
+      const incident = await openIncident(wf);
+      expect(incident?.failureCount).toBe(3);
+      expect(incident?.workflowDisabledAt).toBeNull();
+      expect(await isEnabled(wf)).toBe(true);
+
+      // Three of its own failures, System ones stepped over: now it is turned off.
+      await addRun(org, wf, "error", { at: at(-20), errorType: "external" });
+      await addRun(org, wf, "system_error", {
+        at: at(-19),
+        errorType: "system",
+      });
+      await addRun(org, wf, "error", { at: at(-18) });
+      await runCycle();
+      expect((await openIncident(wf))?.workflowDisabledAt).not.toBeNull();
+      expect(await isEnabled(wf)).toBe(false);
+    });
+
+    it("turns a workflow off at once when the User and External failures alone reach the limit", async () => {
+      const org = await makeOrg("kindsdisablenow");
+      await settle(org, {});
+      const wf = await makeWorkflow(org, "Off with system between");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: wf,
+        organizationId: org.orgId,
+        disableWorkflow: true,
+      });
+      await addRun(org, wf, "error", { at: at(-5) });
+      await addRun(org, wf, "system_error", {
+        at: at(-4),
+        errorType: "system",
+      });
+      await addRun(org, wf, "error", { at: at(-3), errorType: "external" });
+      await addRun(org, wf, "error", { at: at(-2) });
+      await runCycle();
+      const incident = await openIncident(wf);
+      expect(incident?.failureCount).toBe(4);
+      expect(incident?.workflowDisabledAt).not.toBeNull();
+      expect(await isEnabled(wf)).toBe(false);
+    });
+
+    it("queues an alert check when a run ends system_error", async () => {
+      const org = await makeOrg("kindstrigger");
+      const wf = await makeWorkflow(org, "Queued by system error");
+      await db
+        .delete(workflowFailureAlertQueue)
+        .where(eq(workflowFailureAlertQueue.workflowId, wf));
+      await addRun(org, wf, "system_error", { errorType: "system" });
+      const [row] = await db
+        .select({ fedAt: workflowFailureAlertQueue.fedAt })
+        .from(workflowFailureAlertQueue)
+        .where(eq(workflowFailureAlertQueue.workflowId, wf));
+      expect(row?.fedAt).not.toBeNull();
+    });
+
+    it("saves the org's choice, keeps it when left out, and says the rules changed", async () => {
+      const org = await makeOrg("kindsorgsave");
+      const body = { threshold: 3, recipientUserIds: [org.userId] };
+      const first = await settings.saveOrgSettings(
+        org.orgId,
+        await settings.parseOrgSettings(
+          { ...body, countExternal: false, countSystem: true },
+          org.orgId
+        ),
+        org.userId
+      );
+      expect(first.rulesChanged).toBe(true);
+      let view = await settings.loadOrgSettingsView(org.orgId, org.userId);
+      expect(view).toMatchObject({ countExternal: false, countSystem: true });
+
+      // Left out: stays as it is, and nothing the evaluator reads changed.
+      const same = await settings.saveOrgSettings(
+        org.orgId,
+        await settings.parseOrgSettings(body, org.orgId),
+        org.userId
+      );
+      expect(same.rulesChanged).toBe(false);
+      view = await settings.loadOrgSettingsView(org.orgId, org.userId);
+      expect(view).toMatchObject({ countExternal: false, countSystem: true });
+
+      const changed = await settings.saveOrgSettings(
+        org.orgId,
+        await settings.parseOrgSettings(
+          { ...body, countSystem: false },
+          org.orgId
+        ),
+        org.userId
+      );
+      expect(changed.rulesChanged).toBe(true);
+      view = await settings.loadOrgSettingsView(org.orgId, org.userId);
+      expect(view).toMatchObject({ countExternal: false, countSystem: false });
+    });
+
+    it("saves a workflow's own choice, shows it in effect, and follows the org again when cleared", async () => {
+      const org = await makeOrg("kindswfsave");
+      await settle(org, { countExternal: false });
+      const wf = await makeWorkflow(org, "Own kinds");
+      const view = async (): Promise<WorkflowAlertView> => {
+        const loaded = await workflowSettings.loadWorkflowForAlerts(wf);
+        if (!loaded) {
+          throw new Error("workflow not found");
+        }
+        return workflowSettings.loadWorkflowAlertView(loaded, org.userId);
+      };
+      const onOrg = await view();
+      expect(onOrg.org).toMatchObject({
+        countExternal: false,
+        countSystem: true,
+      });
+      expect(onOrg.override).toMatchObject({
+        countExternal: null,
+        countSystem: null,
+      });
+      expect(onOrg.effective).toMatchObject({
+        countExternal: false,
+        countSystem: true,
+        source: "org",
+      });
+
+      const saved = await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: { countExternal: true, countSystem: false, version: 0 },
+      });
+      expect(saved.rulesChanged).toBe(true);
+      const own = await view();
+      expect(own.override).toMatchObject({
+        countExternal: true,
+        countSystem: false,
+      });
+      expect(own.effective).toMatchObject({
+        countExternal: true,
+        countSystem: false,
+        source: "custom",
+      });
+      const listed = await settings.loadOrgSettingsView(org.orgId, org.userId);
+      expect(listed.customWorkflows.find((w) => w.id === wf)).toMatchObject({
+        countExternal: true,
+        countSystem: false,
+      });
+
+      // Nothing of its own left: back on the org's rules.
+      const cleared = await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: { countExternal: null, countSystem: null, version: own.version },
+      });
+      expect(cleared.reset).toBe(true);
+      expect((await view()).effective).toMatchObject({
+        countExternal: false,
+        countSystem: true,
+        source: "org",
+      });
     });
   });
 
@@ -4385,14 +4697,19 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         ...(await db.execute<{ name: string; def: string }>(
           sql`SELECT tgname AS name, pg_get_triggerdef(oid) AS def FROM pg_trigger
             WHERE tgrelid = 'public.workflow_executions'::regclass
-              AND tgname IN ('queue_alert_check', 'queue_alert_check_not_landed')
+              AND tgname IN ('queue_alert_check', 'queue_alert_check_not_landed',
+                'queue_alert_check_system_error')
             ORDER BY tgname`
         )),
       ];
       expect(defs.map((d) => d.name)).toEqual([
         "queue_alert_check",
         "queue_alert_check_not_landed",
+        "queue_alert_check_system_error",
       ]);
+      expect(defs[2]?.def).toContain(
+        "WHEN ((new.status = 'system_error'::text))"
+      );
       expect(defs[0]?.def).toContain(
         "WHEN ((new.status = ANY (ARRAY['success'::text, 'error'::text, 'skipped'::text])))"
       );
@@ -4484,7 +4801,10 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       const { loadStreakRuns } = await import(
         "@/lib/notifications/failure-alerts/streak-runs"
       );
-      const runs = await loadStreakRuns(workflowId, 10);
+      const { COUNT_ALL_FAILURES } = await import(
+        "@/lib/notifications/failure-alerts/constants"
+      );
+      const runs = await loadStreakRuns(workflowId, 10, COUNT_ALL_FAILURES);
       expect(runs.map((run) => run.status)).toEqual([
         "error",
         "error",

@@ -7,6 +7,7 @@ import {
   cleanupFailureAlerts,
   clearOrgPause,
   countMethods,
+  readOrgKinds,
   readOrgPause,
   readOrgThreshold,
   readOverride,
@@ -309,6 +310,75 @@ test.describe("Failure alerts", () => {
     await expect(rows.filter({ hasText: fixture.failingName })).not.toHaveCount(
       0
     );
+  });
+
+  test("When to alert counts User, External and System; only External and System can be unticked", async ({
+    page,
+  }) => {
+    await openAlerts(page);
+    const kinds = page.getByTestId("failure-alerts-kinds");
+    await expect(kinds).toContainText("Count these failed runs");
+    const user = kinds.getByRole("checkbox", { name: "User" });
+    const external = kinds.getByRole("checkbox", { name: "External" });
+    const system = kinds.getByRole("checkbox", { name: "System" });
+    for (const box of [user, external, system]) {
+      await expect(box).toBeChecked();
+    }
+    await expect(user).toBeDisabled();
+
+    await external.click();
+    await expect(external).not.toBeChecked();
+    await expect(page.getByTestId("failure-alerts-rules-autosave")).toHaveText(
+      "Saved",
+      SAVE_TIMEOUT
+    );
+    await expect
+      .poll(() => readOrgKinds(fixture.orgId), SAVE_TIMEOUT)
+      .toEqual({ countExternal: false, countSystem: true });
+
+    // Kept across a reload, then put back.
+    await openAlerts(page);
+    await expect(external).not.toBeChecked();
+    await external.click();
+    await expect
+      .poll(() => readOrgKinds(fixture.orgId), SAVE_TIMEOUT)
+      .toEqual({ countExternal: true, countSystem: true });
+  });
+
+  test("workflow Properties: Custom rules choose their own failed runs, then follow the org again", async ({
+    page,
+  }) => {
+    const section = await openProperties(page, fixture.failingId);
+    await expect(section.getByTestId("failure-alerts-kinds-view")).toHaveText(
+      "Counts User, External and System failed runs"
+    );
+    await section.getByTestId("failure-alerts-tab-custom").click();
+    await section.getByTestId("failure-alerts-use-custom").click();
+    const custom = section.getByTestId("failure-alerts-custom");
+    await expect(custom).toBeVisible(SAVE_TIMEOUT);
+    const follow = custom.getByTestId("wf-kinds-follow");
+    await expect(follow).toHaveText("The org's choice. Org changes reach it.");
+    await expect(custom.getByRole("checkbox", { name: "User" })).toBeDisabled();
+    await custom.getByRole("checkbox", { name: "System" }).click();
+    await expect
+      .poll(() => readOverride(fixture.failingId), SAVE_TIMEOUT)
+      .toMatchObject({ countExternal: true, countSystem: false });
+    await expect(follow).toContainText("This workflow's own choice.");
+
+    await follow.getByRole("button", { name: "Use the org's" }).click();
+    await expect
+      .poll(() => readOverride(fixture.failingId), SAVE_TIMEOUT)
+      .toMatchObject({ countExternal: null, countSystem: null });
+    await expect(
+      custom.getByRole("checkbox", { name: "System" })
+    ).toBeChecked();
+
+    // Back to the org rules for the tests after this one.
+    await section.getByTestId("failure-alerts-tab-org").click();
+    await section.getByTestId("failure-alerts-reset").click();
+    await expect
+      .poll(() => readOverride(fixture.failingId), SAVE_TIMEOUT)
+      .toBeNull();
   });
 
   test("workflow Properties: pause, resume, custom rules tab with pause, back to org rules", async ({

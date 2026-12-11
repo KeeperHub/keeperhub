@@ -21,6 +21,7 @@ import { isFailureAlertsRolloutActive } from "./rollout";
 const ALERT_TRIGGERS = [
   { table: "workflow_executions", name: "queue_alert_check" },
   { table: "workflow_executions", name: "queue_alert_check_not_landed" },
+  { table: "workflow_executions", name: "queue_alert_check_system_error" },
   { table: "workflows", name: "mark_alert_incident_reenabled" },
 ] as const;
 

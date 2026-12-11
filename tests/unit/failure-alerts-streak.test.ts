@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  COUNT_ALL_FAILURES,
+  type CountedFailures,
+} from "@/lib/notifications/failure-alerts/constants";
+import {
   decide,
   isAutomatedRun,
   isOutOfFunds,
@@ -13,6 +17,10 @@ import {
   RUN_OUTCOME_REASON,
   SKIPPED_WHILE_RUNNING_REASON,
 } from "@/lib/workflow/executor/run-outcome-keys";
+
+const ALL = COUNT_ALL_FAILURES;
+const NO_SYSTEM: CountedFailures = { external: true, system: false };
+const NO_EXTERNAL: CountedFailures = { external: false, system: true };
 
 const BASE = new Date("2026-10-28T12:00:00Z").getTime();
 
@@ -29,7 +37,8 @@ function runs(spec: string[], source = "schedule"): StreakRun[] {
       startedAt,
       completedAt: new Date(startedAt.getTime() + 1000),
       error: plainStatus === "error" ? `boom ${index}` : null,
-      errorType: override === "system" ? "system" : null,
+      errorType:
+        override === "system" || override === "external" ? override : null,
       errorCategory: null,
       billable: null,
       skipSwitchOff: null,
@@ -62,7 +71,8 @@ describe("summarizeStreak", () => {
     const summary = summarizeStreak(
       runs(["error", "error", "error", "success", "error"]),
       null,
-      10
+      10,
+      ALL
     );
     expect(summary.failures).toBe(3);
     expect(summary.lastFailedRunId).toBe("run-0");
@@ -71,7 +81,7 @@ describe("summarizeStreak", () => {
     expect(summary.latestSuccessRunId).toBeNull();
   });
 
-  it("steps over refused, cancelled, unsettled and platform-error runs", () => {
+  it("steps over refused, cancelled, unsettled and uncounted System runs", () => {
     const summary = summarizeStreak(
       runs([
         "error",
@@ -84,7 +94,8 @@ describe("summarizeStreak", () => {
         "success",
       ]),
       null,
-      10
+      10,
+      NO_SYSTEM
     );
     expect(summary.failures).toBe(3);
   });
@@ -93,7 +104,8 @@ describe("summarizeStreak", () => {
     const summary = summarizeStreak(
       runs(["error", "not_landed", "error", "not_landed", "error", "success"]),
       null,
-      10
+      10,
+      ALL
     );
     expect(summary.failures).toBe(3);
   });
@@ -103,7 +115,8 @@ describe("summarizeStreak", () => {
     const summary = summarizeStreak(
       runs(["error", "error", "success", "error"]),
       null,
-      10
+      10,
+      ALL
     );
     expect(summary).toMatchObject({ failures: 2, latestSuccessRunId: null });
     expect(
@@ -121,14 +134,15 @@ describe("summarizeStreak", () => {
     const summary = summarizeStreak(
       runs(["success:manual", "error", "error:manual", "error"]),
       null,
-      10
+      10,
+      ALL
     );
     expect(summary.failures).toBe(2);
     expect(summary.latestSuccessRunId).toBeNull();
   });
 
   it("reports the success that ended a streak", () => {
-    const summary = summarizeStreak(runs(["success", "error"]), null, 10);
+    const summary = summarizeStreak(runs(["success", "error"]), null, 10, ALL);
     expect(summary.failures).toBe(0);
     expect(summary.latestSuccessRunId).toBe("run-0");
   });
@@ -138,30 +152,98 @@ describe("summarizeStreak", () => {
     const summary = summarizeStreak(
       runs(["error", "error", "error", "error", "error"]),
       countingSince,
-      10
+      10,
+      ALL
     );
     expect(summary.failures).toBe(2);
   });
 
-  it("steps over our own platform errors: they neither count nor end the streak", () => {
+  it("with System off, steps over KeeperHub's errors: they neither count nor end the streak", () => {
+    for (const system of ["error:system", "system_error"]) {
+      const summary = summarizeStreak(
+        runs(["error", system, "error", system, "error"]),
+        null,
+        10,
+        NO_SYSTEM
+      );
+      expect(summary.failures).toBe(3);
+      expect(summary.lastFailedRunId).toBe("run-0");
+      const onlyPlatform = summarizeStreak(
+        runs([system, system, "success"]),
+        null,
+        10,
+        NO_SYSTEM
+      );
+      expect(onlyPlatform.failures).toBe(0);
+      expect(onlyPlatform.latestSuccessRunId).toBe("run-2");
+    }
+  });
+
+  it("counts every kind by default: User, External and System", () => {
     const summary = summarizeStreak(
-      runs(["error", "error:system", "error", "error:system", "error"]),
+      runs([
+        "system_error",
+        "error:external",
+        "error:system",
+        "error",
+        "success",
+      ]),
       null,
-      10
+      10,
+      ALL
     );
-    expect(summary.failures).toBe(3);
-    expect(summary.lastFailedRunId).toBe("run-0");
-    const onlyPlatform = summarizeStreak(
-      runs(["error:system", "error:system", "success"]),
+    expect(summary).toMatchObject({
+      failures: 4,
+      lastFailedRunId: "run-0",
+      latestSuccessRunId: null,
+    });
+    expect(summary.firstFailedAt?.getTime()).toBe(BASE - 3 * 15 * 60 * 1000);
+  });
+
+  it("with External off, steps over External errors and keeps counting the rest", () => {
+    const summary = summarizeStreak(
+      runs([
+        "error:external",
+        "error",
+        "error:external",
+        "system_error",
+        "success",
+      ]),
       null,
-      10
+      10,
+      NO_EXTERNAL
     );
-    expect(onlyPlatform.failures).toBe(0);
-    expect(onlyPlatform.latestSuccessRunId).toBe("run-2");
+    expect(summary).toMatchObject({ failures: 2, lastFailedRunId: "run-1" });
+    // Only External errors since the last success: nothing to count, nothing resolved.
+    const onlyExternal = summarizeStreak(
+      runs(["error:external", "error:external", "success"]),
+      null,
+      10,
+      NO_EXTERNAL
+    );
+    expect(onlyExternal).toMatchObject({
+      failures: 0,
+      latestSuccessRunId: "run-2",
+    });
+  });
+
+  it("never steps over User errors, whatever is turned off", () => {
+    const summary = summarizeStreak(
+      runs(["error", "error:external", "system_error", "error"]),
+      null,
+      10,
+      { external: false, system: false }
+    );
+    expect(summary.failures).toBe(2);
   });
 
   it("flags a window full of failures as possibly longer", () => {
-    const summary = summarizeStreak(runs(["error", "error", "error"]), null, 3);
+    const summary = summarizeStreak(
+      runs(["error", "error", "error"]),
+      null,
+      3,
+      ALL
+    );
     expect(summary.truncated).toBe(true);
   });
 });
@@ -305,7 +387,8 @@ describe("wallet out of funds", () => {
     const summary = summarizeStreak(
       [failed(1, shortfall), failed(2, shortfall)],
       null,
-      20
+      20,
+      ALL
     );
     expect(summary.outOfFunds).toBe(2);
     expect(
@@ -327,7 +410,8 @@ describe("wallet out of funds", () => {
         failed(3, shortfall),
       ],
       null,
-      20
+      20,
+      ALL
     );
     expect(summary.outOfFunds).toBe(0);
     expect(
@@ -352,7 +436,7 @@ describe("refused runs", () => {
       { ...list[2], ...unpaid, status: "error" },
       list[3],
     ];
-    const summary = summarizeStreak(withRefusals, null, 10);
+    const summary = summarizeStreak(withRefusals, null, 10, ALL);
     expect(summary.failures).toBe(0);
     expect(
       isRefusedRun({
@@ -387,14 +471,15 @@ describe("waiting runs (Not before)", () => {
       list[3],
       list[4],
     ];
-    const summary = summarizeStreak(withWaiting, null, 20);
+    const summary = summarizeStreak(withWaiting, null, 20, ALL);
     expect(summary.failures).toBe(4);
     expect(summary.latestSuccessRunId).toBeNull();
     // A waiting run newest: still the same streak, nothing resolved.
     const newest = summarizeStreak(
       [waiting(list[0]), ...withWaiting.slice(1)],
       null,
-      20
+      20,
+      ALL
     );
     expect(newest.failures).toBe(3);
     expect(newest.latestSuccessRunId).toBeNull();
@@ -413,7 +498,8 @@ describe("waiting runs (Not before)", () => {
         list[3],
       ],
       null,
-      3
+      3,
+      ALL
     );
     expect(streak).toMatchObject({ count: 3, lastRunId: "run-0" });
   });
@@ -424,7 +510,8 @@ describe("bundles not landing", () => {
     const streak = summarizeNotLanding(
       runs(["not_landed", "not_landed", "not_landed", "success"]),
       null,
-      3
+      3,
+      ALL
     );
     expect(streak).toMatchObject({ count: 3, lastRunId: "run-0" });
     expect(streak?.firstFailedAt).toEqual(new Date(BASE - 2 * 15 * 60 * 1000));
@@ -435,14 +522,16 @@ describe("bundles not landing", () => {
       summarizeNotLanding(
         runs(["not_landed", "not_landed", "success"]),
         null,
-        3
+        3,
+        ALL
       )
     ).toBeNull();
     expect(
       summarizeNotLanding(
         runs(["error", "not_landed", "not_landed", "not_landed"]),
         null,
-        3
+        3,
+        ALL
       )
     ).toBeNull();
   });
@@ -459,9 +548,21 @@ describe("bundles not landing", () => {
           "not_landed",
         ]),
         null,
-        3
+        3,
+        NO_SYSTEM
       )?.count
     ).toBe(3);
+  });
+
+  it("a counted failure of any kind ends it; an uncounted one is stepped over", () => {
+    const list = ["not_landed", "system_error", "not_landed", "not_landed"];
+    expect(summarizeNotLanding(runs(list), null, 1, ALL)?.count).toBe(1);
+    expect(summarizeNotLanding(runs(list), null, 1, NO_SYSTEM)?.count).toBe(3);
+    const external = ["not_landed", "error:external", "not_landed"];
+    expect(summarizeNotLanding(runs(external), null, 1, ALL)?.count).toBe(1);
+    expect(
+      summarizeNotLanding(runs(external), null, 1, NO_EXTERNAL)?.count
+    ).toBe(2);
   });
 
   it("counts only from countingSince", () => {
@@ -470,7 +571,8 @@ describe("bundles not landing", () => {
       summarizeNotLanding(
         runs(["not_landed", "not_landed", "not_landed"]),
         since,
-        3
+        3,
+        ALL
       )
     ).toBeNull();
   });
@@ -479,7 +581,8 @@ describe("bundles not landing", () => {
     const summary = summarizeStreak(
       runs(["not_landed", "error", "not_landed", "error", "success"]),
       null,
-      10
+      10,
+      ALL
     );
     expect(summary.failures).toBe(2);
   });
@@ -487,22 +590,37 @@ describe("bundles not landing", () => {
   it("ends only when the newest counted run since the streak began landed or failed", () => {
     const list = runs(["success", "not_landed", "not_landed", "not_landed"]);
     const since = list[3].startedAt;
-    expect(landedSince(list, since)?.id).toBe("run-0");
-    // Manual runs and platform errors are stepped over, as for the streak.
+    expect(landedSince(list, since, ALL)?.id).toBe("run-0");
+    // Manual runs and uncounted failures are stepped over, as for the streak.
     expect(
-      landedSince(runs(["error:system", "success:manual", "error"]), since)?.id
+      landedSince(
+        runs(["error:system", "success:manual", "error"]),
+        since,
+        NO_SYSTEM
+      )?.id
     ).toBe("run-2");
-    expect(landedSince(runs(["not_landed", "not_landed"]), since)).toBeNull();
+    // A counted KeeperHub error is a failure: it ends the miss streak.
+    expect(
+      landedSince(runs(["system_error", "success:manual", "error"]), since, ALL)
+        ?.id
+    ).toBe("run-0");
+    expect(
+      landedSince(runs(["error:external", "error"]), since, NO_EXTERNAL)?.id
+    ).toBe("run-1");
+    expect(
+      landedSince(runs(["not_landed", "not_landed"]), since, ALL)
+    ).toBeNull();
     // An older run re-settled late, with newer misses after it: still open.
     expect(
       landedSince(
         runs(["not_landed", "success", "not_landed", "not_landed"]),
-        since
+        since,
+        ALL
       )
     ).toBeNull();
     // A run older than the streak never ends it.
     expect(
-      landedSince(runs(["not_landed", "success"]), list[0].startedAt)
+      landedSince(runs(["not_landed", "success"]), list[0].startedAt, ALL)
     ).toBeNull();
   });
 });
@@ -530,7 +648,7 @@ describe("busy runs the skip_if_running switch let through", () => {
       run(1, { error: BUSY, skipSwitchOff: true, billable: true }),
       run(2, { error: BUSY, skipSwitchOff: true, billable: false }),
     ];
-    expect(summarizeStreak(steppedOver, null, 10).failures).toBe(0);
+    expect(summarizeStreak(steppedOver, null, 10, ALL).failures).toBe(0);
     const counted = [
       run(1, { error: BUSY, skipSwitchOff: null, billable: true }),
       run(2, {
@@ -539,6 +657,6 @@ describe("busy runs the skip_if_running switch let through", () => {
         billable: true,
       }),
     ];
-    expect(summarizeStreak(counted, null, 10).failures).toBe(2);
+    expect(summarizeStreak(counted, null, 10, ALL).failures).toBe(2);
   });
 });

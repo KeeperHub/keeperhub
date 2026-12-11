@@ -947,7 +947,7 @@ async function followNotLanding(
   now: Date,
   stats: EvaluationStats
 ): Promise<boolean> {
-  const landed = landedSince(runs, incident.firstFailedAt);
+  const landed = landedSince(runs, incident.firstFailedAt, policy.counted);
   if (landed) {
     let recoveryContext: Record<string, unknown> | undefined;
     if (landed.status !== "success") {
@@ -967,7 +967,12 @@ async function followNotLanding(
     });
     return true;
   }
-  const streak = summarizeNotLanding(runs, policy.countingSince, 1);
+  const streak = summarizeNotLanding(
+    runs,
+    policy.countingSince,
+    1,
+    policy.counted
+  );
   if (streak) {
     await db
       .update(workflowFailureIncidents)
@@ -1000,7 +1005,12 @@ async function openIfNotLanding(
   opened: OpenedIncident[],
   stats: EvaluationStats
 ): Promise<Date | null> {
-  const missing = summarizeNotLanding(runs, policy.countingSince, 1);
+  const missing = summarizeNotLanding(
+    runs,
+    policy.countingSince,
+    1,
+    policy.counted
+  );
   if (!missing) {
     return null;
   }
@@ -1069,6 +1079,7 @@ async function openIfNotLanding(
 function failureTakesOver(
   policy: EffectivePolicy,
   summary: ReturnType<typeof summarizeStreak>,
+  disableReached: boolean,
   now: Date,
   orgPause: Date | null
 ): "take-over" | Date | null {
@@ -1086,7 +1097,8 @@ function failureTakesOver(
     return null;
   }
   // A pause that holds the failure alert holds the miss's too: keep it until the pause ends.
-  const disables = policy.disableWorkflow && decision.by !== "time";
+  const disables =
+    policy.disableWorkflow && decision.by !== "time" && disableReached;
   if (orgPause && !disables) {
     return orgPause;
   }
@@ -1205,8 +1217,19 @@ async function evaluateWorkflow(
     MIN_STREAK_WINDOW,
     policy.threshold * STREAK_WINDOW_MULTIPLIER
   );
-  const runs = await loadStreakRuns(workflowId, window);
-  const summary = summarizeStreak(runs, policy.countingSince, window);
+  const runs = await loadStreakRuns(workflowId, window, policy.counted);
+  const summary = summarizeStreak(
+    runs,
+    policy.countingSince,
+    window,
+    policy.counted
+  );
+  // KeeperHub's own errors may alert, but never turn a workflow off.
+  const disableStreak = (since: Date | null) =>
+    summarizeStreak(runs, since, window, { ...policy.counted, system: false });
+  const reachesDisable = (streak: ReturnType<typeof summarizeStreak>) =>
+    streak.failures >= policy.threshold ||
+    streak.outOfFunds >= OUT_OF_FUNDS_THRESHOLD;
 
   // A late schedule's incident ends with any run that started; failures then count as usual.
   if (open?.openedBy === "missed") {
@@ -1241,9 +1264,12 @@ async function evaluateWorkflow(
   }
 
   if (open?.openedBy === "not_landing") {
-    const landingRuns = await loadStreakRuns(workflowId, window, {
-      notLanded: true,
-    });
+    const landingRuns = await loadStreakRuns(
+      workflowId,
+      window,
+      policy.counted,
+      { notLanded: true }
+    );
     if (
       await followNotLanding(
         open,
@@ -1258,7 +1284,13 @@ async function evaluateWorkflow(
       return await evaluateWorkflow(workflowId, now, opened, stats);
     }
     // Failed runs under a newer miss still count: a failure streak that would alert takes over.
-    const failing = failureTakesOver(policy, summary, now, orgPause);
+    const failing = failureTakesOver(
+      policy,
+      summary,
+      reachesDisable(disableStreak(policy.countingSince)),
+      now,
+      orgPause
+    );
     if (failing === "take-over") {
       await closeIncident({
         incident: open,
@@ -1303,9 +1335,9 @@ async function evaluateWorkflow(
   // funds after a time-rule alert (runs since it was last turned off count).
   if (open && policy.disableWorkflow) {
     const since = open.workflowDisabledAt;
-    const streak = since ? summarizeStreak(runs, since, window) : summary;
+    const streak = disableStreak(since ?? policy.countingSince);
     const outOfFunds = streak.outOfFunds >= OUT_OF_FUNDS_THRESHOLD;
-    if (streak.failures >= policy.threshold || outOfFunds) {
+    if (reachesDisable(streak)) {
       stats.messagesQueued += await disableForOpenIncident({
         workflow,
         incident: open,
@@ -1345,7 +1377,9 @@ async function evaluateWorkflow(
       : await openIfNotLanding(
           workflow,
           policy,
-          await loadStreakRuns(workflowId, window, { notLanded: true }),
+          await loadStreakRuns(workflowId, window, policy.counted, {
+            notLanded: true,
+          }),
           now,
           opened,
           stats
@@ -1368,7 +1402,10 @@ async function evaluateWorkflow(
     return earliest(refusedRecheck, landingRecheck);
   }
   // Only the count and out-of-funds rules turn a workflow off; the time rule only tells.
-  const disables = policy.disableWorkflow && decision.by !== "time";
+  const disables =
+    policy.disableWorkflow &&
+    decision.by !== "time" &&
+    reachesDisable(disableStreak(policy.countingSince));
   // An org pause holds alerts but still turns the workflow off (it may spend gas).
   if (orgPause && !disables) {
     return orgPause;
@@ -2090,6 +2127,7 @@ async function findFailingWorkflows(organizationId: string): Promise<
     )
     .limit(LAUNCH_SCAN_LIMIT);
 
+  const { counted } = await loadOrgPolicy(organizationId);
   const failing: {
     id: string;
     name: string;
@@ -2103,9 +2141,10 @@ async function findFailingWorkflows(organizationId: string): Promise<
     }
     const runs = await loadStreakRuns(
       candidate.id,
-      DEFAULT_THRESHOLD * STREAK_WINDOW_MULTIPLIER
+      DEFAULT_THRESHOLD * STREAK_WINDOW_MULTIPLIER,
+      counted
     );
-    const summary = summarizeStreak(runs, null, runs.length + 1);
+    const summary = summarizeStreak(runs, null, runs.length + 1, counted);
     if (summary.failures >= DEFAULT_THRESHOLD) {
       failing.push({
         id: candidate.id,

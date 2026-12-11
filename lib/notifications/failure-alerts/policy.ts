@@ -16,6 +16,8 @@ import {
   reachableEmails,
 } from "@/lib/notifications/org-recipients";
 import {
+  COUNT_ALL_FAILURES,
+  type CountedFailures,
   DEFAULT_THRESHOLD,
   DEFAULT_TIME_LIMIT_MINUTES,
   isManagerRole,
@@ -26,6 +28,7 @@ import {
 type OrgPolicy = {
   threshold: number;
   timeLimitMinutes: number | null;
+  counted: CountedFailures;
   remindDaily: boolean;
   notifyRecovery: boolean;
   /** Null: the organization's owners. */
@@ -43,6 +46,7 @@ type OrgPolicy = {
 export const DEFAULT_ORG_POLICY: OrgPolicy = {
   threshold: DEFAULT_THRESHOLD,
   timeLimitMinutes: DEFAULT_TIME_LIMIT_MINUTES,
+  counted: COUNT_ALL_FAILURES,
   remindDaily: true,
   notifyRecovery: true,
   recipientUserIds: null,
@@ -70,6 +74,7 @@ type WorkflowOverride = typeof workflowFailureAlertOverrides.$inferSelect;
 export type EffectivePolicy = {
   threshold: number;
   timeLimitMinutes: number | null;
+  counted: CountedFailures;
   remindDaily: boolean;
   notifyRecovery: boolean;
   recipientUserIds: string[] | null;
@@ -100,6 +105,7 @@ export async function loadOrgPolicy(
   return {
     threshold: row.threshold,
     timeLimitMinutes: row.timeLimitMinutes,
+    counted: { external: row.countExternal, system: row.countSystem },
     remindDaily: row.remindDaily,
     notifyRecovery: row.notifyRecovery,
     recipientUserIds: row.recipientUserIds ?? null,
@@ -189,6 +195,8 @@ export function mergePolicy(
     override !== null &&
     (override.threshold !== null ||
       override.timeLimitMinutes !== null ||
+      override.countExternal !== null ||
+      override.countSystem !== null ||
       override.recipientUserIds !== null ||
       override.customChannels ||
       override.disableWorkflow);
@@ -210,6 +218,10 @@ export function mergePolicy(
   return {
     threshold: override?.threshold ?? org.threshold,
     timeLimitMinutes,
+    counted: {
+      external: override?.countExternal ?? org.counted.external,
+      system: override?.countSystem ?? org.counted.system,
+    },
     remindDaily: org.remindDaily,
     notifyRecovery: org.notifyRecovery,
     recipientUserIds: override?.recipientUserIds ?? org.recipientUserIds,

@@ -13,6 +13,7 @@ import {
   outerRun,
   refusedSql,
 } from "@/lib/workflow/refused-runs";
+import type { CountedFailures } from "./constants";
 import { isRefusedRun, type StreakRun } from "./streak";
 
 /** Refused before it started (plan limit, unpaid, not runnable): neither a run nor a failure. */
@@ -183,13 +184,27 @@ const WALLET_BUSY_SQL = WALLET_BUSY_PATTERN.source;
 /** The key of idx_workflow_executions_workflow_started_counted (0169); written the same so the planner matches it. */
 const COUNTED_STARTED_AT_SQL = sql`(CASE WHEN ${workflowExecutions.status} <> 'skipped' THEN ${workflowExecutions.startedAt} END)`;
 
+/** Failures of a kind the rules leave out (summarizeStreak steps over them), so they take no window slot. */
+function uncountedFailuresSql(counted: CountedFailures) {
+  return and(
+    counted.external
+      ? undefined
+      : sql`(${workflowExecutions.status} <> 'error'
+          OR ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.EXTERNAL})`,
+    counted.system
+      ? undefined
+      : sql`${workflowExecutions.status} <> 'system_error'`
+  );
+}
+
 /**
- * Newest finished runs, without platform errors or refusals (summarizeStreak
- * steps over them too). Not landed runs only for the not-landing streak.
+ * Newest finished runs, without refusals or failures of a kind not counted
+ * (summarizeStreak steps over them too). Not landed runs only for the not-landing streak.
  */
 export async function loadStreakRuns(
   workflowId: string,
   limit: number,
+  counted: CountedFailures,
   options: { notLanded?: boolean } = {}
 ): Promise<StreakRun[]> {
   return await db
@@ -215,6 +230,7 @@ export async function loadStreakRuns(
         sql`(${workflowExecutions.status} <> 'error'
           OR ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.SYSTEM})`,
         sql`NOT ${REFUSED_RUN_SQL}`,
+        uncountedFailuresSql(counted),
         // Stepped over by summarizeStreak; filtered here so it takes no window slot.
         // A literal, in the predicate of idx_..._started_landed (0176): no heap filter.
         options.notLanded

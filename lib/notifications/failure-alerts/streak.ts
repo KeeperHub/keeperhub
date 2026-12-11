@@ -5,10 +5,14 @@ import {
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { isFundingShortfall } from "@/lib/errors/funding-shortfall";
 import { ErrorCategory } from "@/lib/logging";
-import { MIN_TIME_RULE_FAILURES, OUT_OF_FUNDS_THRESHOLD } from "./constants";
+import {
+  type CountedFailures,
+  MIN_TIME_RULE_FAILURES,
+  OUT_OF_FUNDS_THRESHOLD,
+} from "./constants";
 
-// Streaks: error counts, success ends it; other statuses, unfinished runs,
-// our own platform errors and runs started by a person are stepped over.
+// Streaks: a counted failure adds, success ends it; other statuses, unfinished
+// runs, failures of a kind not counted and runs started by a person are stepped over.
 
 export type StreakRun = {
   id: string;
@@ -25,11 +29,34 @@ export type StreakRun = {
   skipSwitchOff: boolean | null;
 };
 
-/** Our own platform failed the run: not the workflow's fault, so it is as if it never ran. */
-function isPlatformError(
+export type FailureKind = "user" | "external" | "system";
+
+/** The kind of failure a finished run is, as Analytics shows it; null when it did not fail. */
+export function failureKind(
   run: Pick<StreakRun, "status" | "errorType">
+): FailureKind | null {
+  if (run.status === "system_error") {
+    return "system";
+  }
+  if (run.status !== "error") {
+    return null;
+  }
+  if (run.errorType === ExecutionErrorType.SYSTEM) {
+    return "system";
+  }
+  return run.errorType === ExecutionErrorType.EXTERNAL ? "external" : "user";
+}
+
+/** A failure of a kind the rules leave out: as if it never ran. */
+function isUncountedFailure(
+  run: Pick<StreakRun, "status" | "errorType">,
+  counted: CountedFailures
 ): boolean {
-  return run.status === "error" && run.errorType === ExecutionErrorType.SYSTEM;
+  const kind = failureKind(run);
+  return (
+    (kind === "external" && !counted.external) ||
+    (kind === "system" && !counted.system)
+  );
 }
 
 /** Refused before it started (REFUSED_RUN_SQL): not a run, so not a failure either. */
@@ -55,11 +82,11 @@ function isSwitchOffBusyRun(
   );
 }
 
-/** Runs every streak steps over: a person's, our platform's errors, refusals and switch-off busy runs. */
-function steppedOver(run: StreakRun): boolean {
+/** Runs every streak steps over: a person's, uncounted failures, refusals and switch-off busy runs. */
+function steppedOver(run: StreakRun, counted: CountedFailures): boolean {
   return (
     !isAutomatedRun(run) ||
-    isPlatformError(run) ||
+    isUncountedFailure(run, counted) ||
     isRefusedRun(run) ||
     isSwitchOffBusyRun(run)
   );
@@ -103,7 +130,8 @@ export function isOutOfFunds(error: string | null): boolean {
 export function summarizeStreak(
   runsNewestFirst: readonly StreakRun[],
   countingSince: Date | null,
-  windowSize: number
+  windowSize: number,
+  counted: CountedFailures
 ): StreakSummary {
   const summary: StreakSummary = {
     failures: 0,
@@ -124,7 +152,7 @@ export function summarizeStreak(
       ended = true;
       break;
     }
-    if (steppedOver(run)) {
+    if (steppedOver(run, counted)) {
       continue;
     }
     if (run.status === "success") {
@@ -134,7 +162,7 @@ export function summarizeStreak(
       ended = true;
       break;
     }
-    if (run.status !== "error") {
+    if (failureKind(run) === null) {
       continue;
     }
     summary.failures += 1;
@@ -164,8 +192,10 @@ type NotLandingStreak = {
   lastError: string | null;
 };
 
-// A finished run that landed what it sent, or failed: either way not a miss.
-const ENDS_NOT_LANDING: ReadonlySet<string> = new Set(["success", "error"]);
+/** A finished run that landed what it sent, or failed: either way not a miss. */
+function endsNotLanding(run: StreakRun): boolean {
+  return run.status === "success" || failureKind(run) !== null;
+}
 
 /**
  * Not landed runs in a row, newest first, when there are at least `threshold`;
@@ -175,7 +205,8 @@ const ENDS_NOT_LANDING: ReadonlySet<string> = new Set(["success", "error"]);
 export function summarizeNotLanding(
   runsNewestFirst: readonly StreakRun[],
   countingSince: Date | null,
-  threshold: number
+  threshold: number,
+  counted: CountedFailures
 ): NotLandingStreak | null {
   let newest: { run: StreakRun; finishedAt: Date } | undefined;
   let first: StreakRun | undefined;
@@ -185,10 +216,10 @@ export function summarizeNotLanding(
     if (countingSince && finishedAt < countingSince) {
       break;
     }
-    if (steppedOver(run)) {
+    if (steppedOver(run, counted)) {
       continue;
     }
-    if (ENDS_NOT_LANDING.has(run.status)) {
+    if (endsNotLanding(run)) {
       break;
     }
     if (run.status !== "not_landed") {
@@ -217,19 +248,20 @@ export function summarizeNotLanding(
  */
 export function landedSince(
   runsNewestFirst: readonly StreakRun[],
-  since: Date
+  since: Date,
+  counted: CountedFailures
 ): StreakRun | null {
   for (const run of runsNewestFirst) {
     if (run.startedAt < since) {
       return null;
     }
-    if (steppedOver(run)) {
+    if (steppedOver(run, counted)) {
       continue;
     }
     if (run.status === "not_landed") {
       return null;
     }
-    if (ENDS_NOT_LANDING.has(run.status)) {
+    if (endsNotLanding(run)) {
       return run;
     }
   }
