@@ -22,6 +22,7 @@ import { db } from "@/lib/db";
 import { explorerConfigs, workflowExecutions } from "@/lib/db/schema";
 import { getTransactionUrl } from "@/lib/explorer";
 import { ErrorCategory, logUserError } from "@/lib/logging";
+import { refuseSponsoredSpend } from "@/lib/org-wallets/preflight";
 import {
   getOrganizationWalletAddress,
   initializeWalletSigner,
@@ -374,6 +375,31 @@ async function approveTokenCoreImpl(
           error: stablecoinCap.error,
           errorClass: ExecutionErrorType.USER,
         };
+      }
+
+      const erc20 = new ethers.Interface(ERC20_ABI);
+      const refused = await refuseSponsoredSpend(
+        rpcManager,
+        {
+          chainId,
+          from: walletAddress,
+          to: tokenAddress,
+          data: erc20.encodeFunctionData(APPROVE_FUNCTION, [
+            spenderAddress,
+            amountRaw,
+          ]),
+          valueWei: BigInt(0),
+          token: null,
+        },
+        {
+          actionName: "approve-token",
+          revertPrefix: "Token approval failed",
+          contractInterface: erc20,
+          token: null,
+        }
+      );
+      if (refused) {
+        return refused;
       }
 
       const sponsoredResult = await executeSponsoredContractTransaction({

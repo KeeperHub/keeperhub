@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
@@ -133,15 +133,31 @@ vi.mock("@/lib/web3/decode-revert-error", () => ({
   formatContractError: vi.fn().mockReturnValue("contract error"),
 }));
 
+const sponsorship = vi.hoisted(() => ({ on: false }));
 vi.mock("@/lib/web3/turnkey-sponsorship-config", () => ({
-  isSponsorshipSupported: () => false,
+  isSponsorshipSupported: () => sponsorship.on,
+}));
+
+const mockResolveForWrite = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/web3/ui-multiplier", async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import("@/lib/web3/ui-multiplier")>();
+  mockResolveForWrite.mockImplementation(real.resolveForWrite);
+  return { ...real, resolveForWrite: mockResolveForWrite };
+});
+
+const mockRefuseSponsoredSpend = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/org-wallets/preflight", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/org-wallets/preflight")>()),
+  refuseSponsoredSpend: (...args: unknown[]) =>
+    mockRefuseSponsoredSpend(...args),
 }));
 
 vi.mock("@/lib/web3/sponsorship-feature-flag", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("@/lib/web3/sponsorship-feature-flag")
   >()),
-  isGasSponsorshipEnabled: vi.fn().mockReturnValue(false),
+  isGasSponsorshipEnabled: () => sponsorship.on,
 }));
 
 vi.mock("@/lib/web3/turnkey-revert", () => ({
@@ -212,14 +228,25 @@ vi.mock("ethers", async () => {
 
 vi.mock("@/lib/contracts/abis/erc20.json", () => ({
   default: [
-    { name: "transfer", type: "function", inputs: [], outputs: [] },
+    {
+      name: "transfer",
+      type: "function",
+      inputs: [
+        { name: "to", type: "address" },
+        { name: "amount", type: "uint256" },
+      ],
+      outputs: [],
+    },
     { name: "decimals", type: "function", inputs: [], outputs: [] },
     { name: "symbol", type: "function", inputs: [], outputs: [] },
   ],
 }));
 
+import { ethers } from "ethers";
+import ERC20_ABI from "@/lib/contracts/abis/erc20.json";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { RpcUserEndpointError } from "@/lib/rpc/providers";
+import { executeSponsoredContractTransaction } from "@/lib/web3/sponsored-transaction-manager";
 import type { TransferTokenCoreInput } from "@/plugins/web3/steps/transfer-token-core";
 import { transferTokenCore } from "@/plugins/web3/steps/transfer-token-core";
 
@@ -462,5 +489,83 @@ describe("transfer-token-core - validation", () => {
   it("fails when amount is empty", async () => {
     const result = await transferTokenCore(makeInput({ amount: "" }));
     expect(result.success).toBe(false);
+  });
+});
+
+describe("transferTokenCore pre-sign check on the sponsored route", () => {
+  beforeEach(() => {
+    setupMocks();
+    sponsorship.on = true;
+  });
+
+  afterEach(() => {
+    sponsorship.on = false;
+  });
+
+  it("ends the step on a refusal, with the token amount checked", async () => {
+    mockRefuseSponsoredSpend.mockResolvedValueOnce({
+      success: false,
+      error: "Insufficient USDC balance. Have: 1.0, Need: 10.0",
+      broadcastAttempted: false,
+    });
+
+    const result = await transferTokenCore(makeInput());
+
+    expect(result).toEqual({
+      success: false,
+      error: "Insufficient USDC balance. Have: 1.0, Need: 10.0",
+      broadcastAttempted: false,
+    });
+    expect(executeSponsoredContractTransaction).not.toHaveBeenCalled();
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+    const amount = BigInt("10000000000000000000");
+    const [, spend, context] = mockRefuseSponsoredSpend.mock.calls[0] ?? [];
+    expect(spend).toMatchObject({
+      from: "0xWalletAddress",
+      to: VALID_TOKEN,
+      valueWei: BigInt(0),
+      token: { address: VALID_TOKEN, amount },
+    });
+    expect(spend.data).toBe(
+      new ethers.Interface(ERC20_ABI).encodeFunctionData("transfer", [
+        VALID_RECIPIENT,
+        amount,
+      ])
+    );
+    expect(context).toMatchObject({
+      actionName: "transfer-token",
+      revertPrefix: "Token transfer failed",
+      token: { symbol: "USDC", typedAmount: "10" },
+    });
+    expect(context.contractInterface.getFunction("transfer")).not.toBeNull();
+    expect(context.token.format(amount)).toBe("10.0");
+    const { getRpcProvider } = await import("@/lib/rpc/provider-factory");
+    const [manager] = mockRefuseSponsoredSpend.mock.calls[0] ?? [];
+    expect(manager).toBe(
+      await vi.mocked(getRpcProvider).mock.results.at(-1)?.value
+    );
+  });
+
+  it("checks raw units but words UI units on a scaled (ERC-8056) token", async () => {
+    const unit = BigInt("1000000000000000000");
+    mockResolveForWrite.mockResolvedValueOnce({
+      ok: true,
+      multiplier: unit * BigInt(2),
+    });
+    mockRefuseSponsoredSpend.mockResolvedValueOnce(null);
+
+    await transferTokenCore(makeInput());
+
+    // 10 typed UI units are 5 raw at a 2x multiplier.
+    const raw = BigInt("5000000000000000000");
+    const [, spend, context] = mockRefuseSponsoredSpend.mock.calls[0] ?? [];
+    expect(spend.token.amount).toBe(raw);
+    expect(context.token.format(raw)).toBe("10.0");
+  });
+
+  it("goes on to the sponsored send when the check passes", async () => {
+    mockRefuseSponsoredSpend.mockResolvedValueOnce(null);
+    await transferTokenCore(makeInput());
+    expect(executeSponsoredContractTransaction).toHaveBeenCalledTimes(1);
   });
 });

@@ -108,9 +108,10 @@ export class NonceConflictError extends Error {
  * that wraps the whole send-and-confirm try. An ECONNREFUSED surfaced by
  * the post-broadcast receipt poll, or by the nonce bookkeeping insert,
  * reads identically to a refused send while meaning the transaction may
- * already sit in the mempool. The tag is applied here, at the one point
- * where the refusal is known to come from the broadcast call itself; cores
- * test the marker with `isPreBroadcastNetworkError`, never the message.
+ * already sit in the mempool. The tag is applied here, where the refusal is
+ * known to come from the broadcast call itself, and by the adapter's gas
+ * check, which refuses before signing; cores test the marker with
+ * `isPreBroadcastNetworkError`, never the message.
  */
 export class PreBroadcastNetworkError extends Error {
   override readonly name = "PreBroadcastNetworkError" as const;
