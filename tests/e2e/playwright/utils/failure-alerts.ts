@@ -231,6 +231,8 @@ export type OverrideRow = {
   disableWorkflow: boolean;
   pausedUntil: Date | null;
   customChannels: boolean;
+  countExternal: boolean | null;
+  countSystem: boolean | null;
 };
 
 // The workflow's saved override, or null when it follows the org (a reset keeps an empty row).
@@ -240,9 +242,11 @@ export async function readOverride(
   const sql = getDbConnection();
   try {
     const [row] = await sql`
-      SELECT threshold, disable_workflow, paused_until, custom_channels FROM alert_overrides
+      SELECT threshold, disable_workflow, paused_until, custom_channels, count_external, count_system
+      FROM alert_overrides
       WHERE workflow_id = ${workflowId}
         AND (threshold IS NOT NULL OR time_limit_minutes IS NOT NULL
+          OR count_external IS NOT NULL OR count_system IS NOT NULL
           OR recipient_user_ids IS NOT NULL OR custom_channels
           OR paused_until IS NOT NULL OR pause_until_success OR disable_workflow)
     `;
@@ -252,6 +256,8 @@ export async function readOverride(
           disableWorkflow: row.disable_workflow as boolean,
           pausedUntil: row.paused_until as Date | null,
           customChannels: row.custom_channels as boolean,
+          countExternal: row.count_external as boolean | null,
+          countSystem: row.count_system as boolean | null,
         }
       : null;
   } finally {
@@ -311,6 +317,26 @@ export async function readOrgThreshold(orgId: string): Promise<number | null> {
       SELECT threshold FROM alert_settings WHERE organization_id = ${orgId}
     `;
     return (row?.threshold as number | null) ?? null;
+  } finally {
+    await sql.end();
+  }
+}
+
+// Which failed runs the org counts, or null before its settings row exists.
+export async function readOrgKinds(
+  orgId: string
+): Promise<{ countExternal: boolean; countSystem: boolean } | null> {
+  const sql = getDbConnection();
+  try {
+    const [row] = await sql`
+      SELECT count_external, count_system FROM alert_settings WHERE organization_id = ${orgId}
+    `;
+    return row
+      ? {
+          countExternal: row.count_external as boolean,
+          countSystem: row.count_system as boolean,
+        }
+      : null;
   } finally {
     await sql.end();
   }

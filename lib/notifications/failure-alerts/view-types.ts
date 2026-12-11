@@ -55,6 +55,9 @@ export type OrgSettingsView = {
   isDefault: boolean;
   threshold: number;
   timeLimitMinutes: number | null;
+  /** Which failed runs count; User errors always do. */
+  countExternal: boolean;
+  countSystem: boolean;
   remindDaily: boolean;
   notifyRecovery: boolean;
   /** Explicit list, or the owners when nobody chose. */
@@ -73,6 +76,9 @@ export type OrgSettingsView = {
     threshold: number | null;
     /** Null follows the org; 0 means off for this workflow. */
     timeLimitMinutes: number | null;
+    /** Null follows the org. */
+    countExternal: boolean | null;
+    countSystem: boolean | null;
     customRecipients: boolean;
     customChannels: boolean;
     disableWorkflow: boolean;
@@ -162,6 +168,8 @@ export type WorkflowAlertView = {
     OrgSettingsView,
     | "threshold"
     | "timeLimitMinutes"
+    | "countExternal"
+    | "countSystem"
     | "remindDaily"
     | "notifyRecovery"
     | "recipientUserIds"
@@ -175,6 +183,9 @@ export type WorkflowAlertView = {
   override: {
     threshold: number | null;
     timeLimitMinutes: number | null;
+    /** Null follows the org. */
+    countExternal: boolean | null;
+    countSystem: boolean | null;
     recipientUserIds: string[] | null;
     customChannels: boolean;
     channels: ChannelView[];
@@ -191,6 +202,8 @@ export type WorkflowAlertView = {
   effective: {
     threshold: number;
     timeLimitMinutes: number | null;
+    countExternal: boolean;
+    countSystem: boolean;
     emails: string[];
     channels: ChannelView[];
     source: "default" | "org" | "custom";

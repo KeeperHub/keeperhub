@@ -1,7 +1,16 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { and, count, desc, eq, gt, isNull, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  count,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   organization,
@@ -18,17 +27,22 @@ import {
   reachableEmails,
 } from "@/lib/notifications/org-recipients";
 import { signInAccounts } from "./accounts";
-import { REMINDER_INTERVAL_MS } from "./constants";
+import { type CountedFailures, REMINDER_INTERVAL_MS } from "./constants";
 import { nameOf, pauseActorName } from "./messages";
 import {
   type EffectivePolicy,
   fallbackManagers,
   loadEffectivePolicy,
+  loadOrgPolicy,
+  mergeCounted,
   resolveRecipientEmails,
 } from "./policy";
 import { buildMessageRows, insertDeliveries } from "./queue-rows";
 import { isFailureAlertsEnabledForOrg } from "./rollout";
-import { attemptConditions, REFUSED_RUN_SQL } from "./streak-runs";
+import {
+  countedAttemptConditions,
+  newestCountedAttemptFailed,
+} from "./streak-runs";
 import type { OrgSettingsView } from "./view-types";
 
 type Actor = {
@@ -154,39 +168,19 @@ export async function queueRemovedNotice(params: {
 /** Runs that failed since `since`, counted as the streak counts them. */
 async function failedRunsSince(
   workflowId: string,
-  since: Date
+  since: Date,
+  counted: CountedFailures
 ): Promise<number> {
   const [row] = await db
     .select({ n: count() })
     .from(workflowExecutions)
     .where(
       and(
-        attemptConditions(workflowId, since),
-        eq(workflowExecutions.status, "error")
+        countedAttemptConditions(workflowId, since, counted),
+        inArray(workflowExecutions.status, ["error", "system_error"])
       )
     );
   return Number(row?.n ?? 0);
-}
-
-/** Whether the newest attempt the streak counts failed or was refused (not running is not working). */
-async function latestRunFailed(workflowId: string): Promise<boolean> {
-  const [run] = await db
-    .select({
-      status: workflowExecutions.status,
-      refused: sql<boolean>`${REFUSED_RUN_SQL}`,
-    })
-    .from(workflowExecutions)
-    .where(
-      and(
-        attemptConditions(workflowId, null),
-        // Neither a failure nor a success: stepped over, as the failure streak does. Refused (skipped) rows count
-        // here, so 0176's index (no skipped rows) cannot serve it: a not_landed tail is read from the heap (pause notices only).
-        sql`${workflowExecutions.status} <> 'not_landed'`
-      )
-    )
-    .orderBy(desc(workflowExecutions.startedAt))
-    .limit(1);
-  return run?.status === "error" || run?.refused === true;
 }
 
 /** Every workflow whose alerts are paused now, failing ones first, for Needs attention. */
@@ -205,6 +199,8 @@ export async function loadAlertsPausedWorkflows(
       pausedByUserId: workflowFailureAlertOverrides.pausedByUserId,
       pausedAt: workflowFailureAlertOverrides.pausedAt,
       updatedAt: workflowFailureAlertOverrides.updatedAt,
+      countExternal: workflowFailureAlertOverrides.countExternal,
+      countSystem: workflowFailureAlertOverrides.countSystem,
     })
     .from(workflowFailureAlertOverrides)
     .innerJoin(
@@ -221,15 +217,17 @@ export async function loadAlertsPausedWorkflows(
   if (rows.length === 0) {
     return [];
   }
+  const org = await loadOrgPolicy(organizationId);
   const accounts = await signInAccounts(
     rows.flatMap((r) => (r.pausedByUserId ? [r.pausedByUserId] : []))
   );
   const paused = await Promise.all(
     rows.map(async (r) => {
       const since = r.pausedAt ?? r.updatedAt;
+      const counted = mergeCounted(org.counted, r);
       const [failedRuns, failing] = await Promise.all([
-        failedRunsSince(r.id, since),
-        latestRunFailed(r.id),
+        failedRunsSince(r.id, since, counted),
+        newestCountedAttemptFailed(r.id, counted),
       ]);
       return {
         id: r.id,
@@ -342,8 +340,10 @@ async function tellPauseEnded(
   ]);
   const since = pause.pausedAt ?? pause.updatedAt;
   const [failedRuns, failingNow] = await Promise.all([
-    failedRunsSince(pause.workflowId, since),
-    ended === "worked" ? false : latestRunFailed(pause.workflowId),
+    failedRunsSince(pause.workflowId, since, policy.counted),
+    ended === "worked"
+      ? false
+      : newestCountedAttemptFailed(pause.workflowId, policy.counted),
   ]);
   if (isFailureAlertsEnabledForOrg(pause.organizationId)) {
     await queueWorkflowNotice({

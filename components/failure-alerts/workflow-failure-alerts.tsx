@@ -70,6 +70,7 @@ import {
 import { fetchView } from "./api";
 import { ChannelListEditor } from "./channel-list-editor";
 import { EmailText, TextWithEmails } from "./email-text";
+import { FailureKindsField, failureKindsText } from "./failure-kinds";
 import { focusInPlace } from "./focus-in-place";
 import {
   FUNDS_RULE,
@@ -229,6 +230,8 @@ function OrgToggles({
 function RulesView({
   threshold,
   timeLimitMinutes,
+  countExternal,
+  countSystem,
   disableWorkflow,
   remindDaily,
   notifyRecovery,
@@ -240,6 +243,8 @@ function RulesView({
   hasBundleStep: boolean;
   threshold: number;
   timeLimitMinutes: number | null;
+  countExternal: boolean;
+  countSystem: boolean;
   disableWorkflow: boolean;
   remindDaily: boolean;
   notifyRecovery: boolean;
@@ -317,6 +322,13 @@ function RulesView({
           ) : (
             <span className="text-muted-foreground">No time limit</span>
           )}
+        </p>
+        <p className="text-xs" data-testid="failure-alerts-kinds-view">
+          Counts{" "}
+          <span className="font-semibold">
+            {failureKindsText({ countExternal, countSystem })}
+          </span>{" "}
+          failed runs
         </p>
         {disableWorkflow && (
           <p className="text-xs">
@@ -458,6 +470,9 @@ export function WorkflowFailureAlerts({
   const [pauseChoice, setPauseChoice] = useState<string | null>(null);
   const [pauseReason, setPauseReason] = useState("");
   const [disableWorkflow, setDisableWorkflow] = useState(false);
+  // Null follows the org's choice.
+  const [countExternal, setCountExternal] = useState<boolean | null>(null);
+  const [countSystem, setCountSystem] = useState<boolean | null>(null);
   // The tab on screen; the rules in use are marked on their tab.
   const [tab, setTab] = useState<"org" | "custom">("org");
   const panelRef = useRef<HTMLDivElement>(null);
@@ -537,6 +552,8 @@ export function WorkflowFailureAlerts({
         limit = String(next.override.timeLimitMinutes);
       }
       setTimeLimit(limit);
+      setCountExternal(next.override.countExternal);
+      setCountSystem(next.override.countSystem);
       setCustomRecipients(next.override.recipientUserIds);
       setFollowChosen(false);
       setDisableWorkflow(next.override.disableWorkflow);
@@ -643,7 +660,15 @@ export function WorkflowFailureAlerts({
         timerRef.current = null;
       }
     };
-  }, [threshold, timeLimit, customRecipients, customChannels, disableWorkflow]);
+  }, [
+    threshold,
+    timeLimit,
+    countExternal,
+    countSystem,
+    customRecipients,
+    customChannels,
+    disableWorkflow,
+  ]);
 
   // Resolves true once the custom rules are saved; an unfinished draft stays
   // unsaved here, and a failed save says so wherever the user is.
@@ -849,6 +874,8 @@ export function WorkflowFailureAlerts({
   const storedOverride = (latest: Loaded): Record<string, unknown> => ({
     threshold: latest.override.threshold,
     timeLimitMinutes: latest.override.timeLimitMinutes,
+    countExternal: latest.override.countExternal,
+    countSystem: latest.override.countSystem,
     recipientUserIds: latest.override.recipientUserIds,
     customChannels: latest.override.customChannels,
     channels: channelsPayload(draftsFromViews(latest.override.channels)),
@@ -1000,6 +1027,8 @@ export function WorkflowFailureAlerts({
   const draftRules = {
     threshold: threshold.trim() ? Number(threshold) : null,
     timeLimitMinutes: timeLimitValue(),
+    countExternal,
+    countSystem,
     recipientUserIds: customRecipients,
     customChannels: customChannels !== null,
     channels: customChannels ? channelsPayload(customChannels) : [],
@@ -1008,6 +1037,8 @@ export function WorkflowFailureAlerts({
   const savedRules = {
     threshold: view.override.threshold,
     timeLimitMinutes: view.override.timeLimitMinutes,
+    countExternal: view.override.countExternal,
+    countSystem: view.override.countSystem,
     recipientUserIds: view.override.recipientUserIds,
     customChannels: view.override.customChannels,
     channels: view.override.customChannels
@@ -1016,6 +1047,21 @@ export function WorkflowFailureAlerts({
     disableWorkflow: view.override.disableWorkflow,
   };
   const draftKey = JSON.stringify(draftRules);
+  const kindsFollow = countExternal === null && countSystem === null;
+  /** A change back to the org's choice keeps following it, while the saved rules follow it too. */
+  const changeKinds = (next: {
+    countExternal: boolean;
+    countSystem: boolean;
+  }): void => {
+    const storedFollows =
+      view.override.countExternal === null &&
+      view.override.countSystem === null;
+    const sameAsOrg =
+      next.countExternal === view.org.countExternal &&
+      next.countSystem === view.org.countSystem;
+    setCountExternal(storedFollows && sameAsOrg ? null : next.countExternal);
+    setCountSystem(storedFollows && sameAsOrg ? null : next.countSystem);
+  };
   // Edits that match the org's go back to following it, unless an own list is saved and kept.
   const peopleFollow = followChosen || view.override.recipientUserIds === null;
   const methodsFollow = followChosen || !view.override.customChannels;
@@ -1119,6 +1165,8 @@ export function WorkflowFailureAlerts({
       (latest) => ({
         threshold: latest.org.threshold,
         timeLimitMinutes: latest.org.timeLimitMinutes ?? 0,
+        countExternal: null,
+        countSystem: null,
         recipientUserIds: null,
         customChannels: false,
         channels: [],
@@ -1307,6 +1355,8 @@ export function WorkflowFailureAlerts({
     if (
       draftRules.threshold === null &&
       draftRules.timeLimitMinutes === null &&
+      countExternal === null &&
+      countSystem === null &&
       !disableWorkflow
     ) {
       followOrgSetting({ people, methods, ownBefore }).catch(() => undefined);
@@ -1766,6 +1816,8 @@ export function WorkflowFailureAlerts({
             <TabsContent className="space-y-4 pt-1" value="org">
               <RulesView
                 channels={view.org.channels}
+                countExternal={view.org.countExternal}
+                countSystem={view.org.countSystem}
                 disableWorkflow={false}
                 emails={orgEmails(view)}
                 hasBundleStep={hasBundleStep}
@@ -1947,6 +1999,51 @@ export function WorkflowFailureAlerts({
                         </SelectContent>
                       </Select>
                     </div>
+                    <FailureKindsField
+                      idPrefix="wf-failure-alerts"
+                      onChange={changeKinds}
+                      value={{
+                        countExternal: countExternal ?? view.org.countExternal,
+                        countSystem: countSystem ?? view.org.countSystem,
+                      }}
+                    >
+                      <div
+                        aria-live="polite"
+                        className="text-muted-foreground text-xs"
+                        data-testid="wf-kinds-follow"
+                      >
+                        {kindsFollow ? (
+                          <p>The org's choice. Org changes reach it.</p>
+                        ) : (
+                          <p>
+                            This workflow's own choice
+                            {countExternal === view.org.countExternal &&
+                            countSystem === view.org.countSystem
+                              ? ", the same as the org's today"
+                              : ""}
+                            . Org changes do not reach it.{" "}
+                            <button
+                              className={`underline underline-offset-4 ${TOUCH_TARGET}`}
+                              onClick={() => {
+                                setCountExternal(null);
+                                setCountSystem(null);
+                                // The button goes away: keep focus on the boxes it reset.
+                                requestAnimationFrame(() =>
+                                  focusInPlace(
+                                    document.getElementById(
+                                      "wf-failure-alerts-count-external"
+                                    )
+                                  )
+                                );
+                              }}
+                              type="button"
+                            >
+                              Use the org's choice
+                            </button>
+                          </p>
+                        )}
+                      </div>
+                    </FailureKindsField>
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
                         <Checkbox
@@ -1970,9 +2067,10 @@ export function WorkflowFailureAlerts({
                       >
                         Disables it when it fails that many runs in a row or the
                         wallet runs out of funds; the time limit never disables
-                        a workflow. Errors on KeeperHub's side do not count. To
-                        start it again, fix the cause, then press Enable
-                        workflow.
+                        a workflow, and neither do System errors (KeeperHub's
+                        side) or errors KeeperHub does not recognise, even when
+                        they count toward the alert. To start it again, fix the
+                        cause, then press Enable workflow.
                       </p>
                     </div>
                     <OrgToggles
@@ -1988,6 +2086,14 @@ export function WorkflowFailureAlerts({
                 <RulesView
                   channels={
                     custom ? view.effective.channels : view.org.channels
+                  }
+                  countExternal={
+                    custom
+                      ? view.effective.countExternal
+                      : view.org.countExternal
+                  }
+                  countSystem={
+                    custom ? view.effective.countSystem : view.org.countSystem
                   }
                   disableWorkflow={custom && view.override.disableWorkflow}
                   emails={custom ? view.effective.emails : orgEmails(view)}

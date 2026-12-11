@@ -307,6 +307,8 @@ export async function loadOrgSettingsView(
         pauseUntilSuccess: workflowFailureAlertOverrides.pauseUntilSuccess,
         threshold: workflowFailureAlertOverrides.threshold,
         timeLimitMinutes: workflowFailureAlertOverrides.timeLimitMinutes,
+        countExternal: workflowFailureAlertOverrides.countExternal,
+        countSystem: workflowFailureAlertOverrides.countSystem,
         recipientUserIds: workflowFailureAlertOverrides.recipientUserIds,
         customChannels: workflowFailureAlertOverrides.customChannels,
         disableWorkflow: workflowFailureAlertOverrides.disableWorkflow,
@@ -323,6 +325,8 @@ export async function loadOrgSettingsView(
           or(
             isNotNull(workflowFailureAlertOverrides.threshold),
             isNotNull(workflowFailureAlertOverrides.timeLimitMinutes),
+            isNotNull(workflowFailureAlertOverrides.countExternal),
+            isNotNull(workflowFailureAlertOverrides.countSystem),
             isNotNull(workflowFailureAlertOverrides.recipientUserIds),
             eq(workflowFailureAlertOverrides.customChannels, true),
             isNotNull(workflowFailureAlertOverrides.pausedUntil),
@@ -374,6 +378,8 @@ export async function loadOrgSettingsView(
     isDefault: policy.isDefault,
     threshold: policy.threshold,
     timeLimitMinutes: policy.timeLimitMinutes,
+    countExternal: policy.counted.external,
+    countSystem: policy.counted.system,
     remindDaily: policy.remindDaily,
     notifyRecovery: policy.notifyRecovery,
     recipientUserIds,
@@ -393,6 +399,8 @@ export async function loadOrgSettingsView(
       pauseUntilSuccess: row.pauseUntilSuccess,
       threshold: row.threshold,
       timeLimitMinutes: row.timeLimitMinutes,
+      countExternal: row.countExternal,
+      countSystem: row.countSystem,
       customRecipients: row.recipientUserIds !== null,
       customChannels: row.customChannels,
       disableWorkflow: row.disableWorkflow,
@@ -467,6 +475,17 @@ const SLACK_CHANNEL = /^#?[^\s#<>@&|,]{1,80}$/u;
 // Undo brings a stopped method back stopped; the browser's reason text is not kept.
 const RESTORED_STOPPED_REASON = "It had stopped working before it was put back";
 const TRAILING_PERIOD = /\.+$/;
+
+/** A failed-run kind: true, false, or null / left out (no change on the org, follow the org on a workflow). */
+export function parseKind(raw: unknown, field: string): boolean | null {
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  if (typeof raw !== "boolean") {
+    throw new SettingsError(`${field} must be true, false or null.`);
+  }
+  return raw;
+}
 
 export function parseThreshold(raw: unknown): number {
   const value = typeof raw === "number" ? raw : Number(raw);
@@ -830,6 +849,9 @@ export async function replaceChannels(
 type OrgSettingsInput = {
   threshold: number;
   timeLimitMinutes: number | null;
+  /** Null when the body left it out: it stays as it is. User errors always count. */
+  countExternal: boolean | null;
+  countSystem: boolean | null;
   /** Null when the body left it out: it stays as it is, like channels. */
   remindDaily: boolean | null;
   notifyRecovery: boolean | null;
@@ -887,6 +909,8 @@ export async function parseOrgSettings(
   return {
     threshold: parseThreshold(body.threshold),
     timeLimitMinutes: parseTimeLimit(body.timeLimitMinutes),
+    countExternal: parseKind(body.countExternal, "countExternal"),
+    countSystem: parseKind(body.countSystem, "countSystem"),
     remindDaily:
       typeof body.remindDaily === "boolean" ? body.remindDaily : null,
     notifyRecovery:
@@ -922,6 +946,10 @@ export async function saveOrgSettings(
   const values = {
     threshold: input.threshold,
     timeLimitMinutes: input.timeLimitMinutes,
+    ...(input.countExternal === null
+      ? {}
+      : { countExternal: input.countExternal }),
+    ...(input.countSystem === null ? {} : { countSystem: input.countSystem }),
     ...(input.remindDaily === null ? {} : { remindDaily: input.remindDaily }),
     ...(input.notifyRecovery === null
       ? {}
@@ -937,6 +965,8 @@ export async function saveOrgSettings(
         version: orgFailureAlertSettings.version,
         threshold: orgFailureAlertSettings.threshold,
         timeLimitMinutes: orgFailureAlertSettings.timeLimitMinutes,
+        countExternal: orgFailureAlertSettings.countExternal,
+        countSystem: orgFailureAlertSettings.countSystem,
         recipientUserIds: orgFailureAlertSettings.recipientUserIds,
       })
       .from(orgFailureAlertSettings)
@@ -976,7 +1006,10 @@ export async function saveOrgSettings(
       rulesChanged:
         !current ||
         current.threshold !== input.threshold ||
-        current.timeLimitMinutes !== input.timeLimitMinutes,
+        current.timeLimitMinutes !== input.timeLimitMinutes ||
+        current.countExternal !==
+          (input.countExternal ?? current.countExternal) ||
+        current.countSystem !== (input.countSystem ?? current.countSystem),
     };
   });
 }

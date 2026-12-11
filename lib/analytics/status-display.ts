@@ -81,3 +81,10 @@ export const STATUS_DISPLAY: Record<NormalizedStatus, StatusDisplay> = {
     chartColor: "var(--color-gray-500)",
   },
 };
+
+/** The error statuses as the status filter names them; failure alerts use the same names. */
+export const ERROR_KINDS = [
+  { value: "error", label: "User" },
+  { value: "external_error", label: "External" },
+  { value: "system_error", label: "System" },
+] as const satisfies readonly { value: NormalizedStatus; label: string }[];
