@@ -13,6 +13,12 @@ const mocks = vi.hoisted(() => ({
   checkMultiWalletPlan: vi.fn(),
   resolveSignerForNode: vi.fn(),
   runWorkflowId: vi.fn((): { workflowId: string }[] => [{ workflowId: "wf" }]),
+  logSystemWarn: vi.fn(),
+}));
+
+vi.mock("@/lib/logging", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/logging")>()),
+  logSystemWarn: mocks.logSystemWarn,
 }));
 
 vi.mock("@/lib/org-wallets/repository", () => ({
@@ -22,7 +28,6 @@ vi.mock("@/lib/org-wallets/repository", () => ({
   findWorkflowWalletSetting: mocks.findWorkflowWalletSetting,
   findRunWallets: mocks.findRunWallets,
   fixRunWallets: mocks.fixRunWallets,
-  listOrgWallets: vi.fn(),
   hasSenderSafe: mocks.hasSenderSafe,
 }));
 
@@ -50,8 +55,16 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 
+import { toChecksumAddress } from "@/lib/address-utils";
 import { WALLET_ERROR, WALLET_SOURCE } from "@/lib/org-wallets/constants";
-import { resolveStepSigner } from "@/lib/org-wallets/run-wallet";
+import {
+  noteReplayedWallet,
+  resolveStepSigner,
+  stepOwnSigningWallet,
+  stepSigningWallet,
+  workflowSigningWallets,
+} from "@/lib/org-wallets/run-wallet";
+import { takeStepWallet } from "@/lib/org-wallets/step-wallet-record";
 import { checkWorkflowWalletChange } from "@/lib/org-wallets/workflow-wallet";
 import { SIGNER_MODE } from "@/lib/safe/signer-resolver";
 
@@ -235,6 +248,25 @@ describe("resolveStepSigner", () => {
     expect(mocks.resolveSignerForNode).not.toHaveBeenCalled();
   });
 
+  it("notes the wallet on the step, for the step's log", async () => {
+    const context = { executionId: "run-1", workflowId: "wf", nodeId: "n1" };
+    mocks.findWorkflowWalletSetting.mockResolvedValue({
+      walletId: "b2",
+      fallbackWalletId: null,
+    });
+    await resolveStepSigner({
+      context,
+      organizationId: ORG,
+      chainId: 1,
+      web3Connection: null,
+    });
+    expect(takeStepWallet(context)).toEqual({
+      walletId: "b2",
+      address: SECOND.walletAddress,
+      source: "workflow",
+    });
+  });
+
   it("keeps the fallback for the rest of the run on a chain it moved on", async () => {
     mocks.findRunWallets.mockResolvedValue({
       walletId: "b2",
@@ -324,5 +356,116 @@ describe("resolveStepSigner", () => {
       web3Connection: "eoa",
     });
     expect(found).toMatchObject({ wallet: { id: "a1" } });
+  });
+});
+
+describe("workflowSigningWallets", () => {
+  it("is the workflow's own wallet and its fallback, marked when the wallet is the primary", async () => {
+    expect(await workflowSigningWallets(ORG, "wf")).toEqual({
+      ok: true,
+      address: toChecksumAddress(PRIMARY.walletAddress),
+      isPrimary: true,
+      fallbackAddress: null,
+    });
+    mocks.findWorkflowWalletSetting.mockResolvedValue({
+      walletId: "b2",
+      fallbackWalletId: "c3",
+    });
+    expect(await workflowSigningWallets(ORG, "wf")).toEqual({
+      ok: true,
+      address: toChecksumAddress(SECOND.walletAddress),
+      isPrimary: false,
+      fallbackAddress: toChecksumAddress(THIRD.walletAddress),
+    });
+  });
+
+  it("leaves out a fallback that is no longer active, as a run does", async () => {
+    mocks.findWorkflowWalletSetting.mockResolvedValue({
+      walletId: "b2",
+      fallbackWalletId: "gone",
+    });
+    expect(await workflowSigningWallets(ORG, "wf")).toMatchObject({
+      ok: true,
+      fallbackAddress: null,
+    });
+    // Only a run logs the fallback it goes without, not the editor's preflight.
+    expect(mocks.logSystemWarn).not.toHaveBeenCalled();
+    await resolveStepSigner({
+      context: { executionId: "run-1", workflowId: "wf" },
+      organizationId: ORG,
+      chainId: 1,
+      web3Connection: "eoa",
+    });
+    expect(mocks.logSystemWarn).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses when the workflow's wallet is gone, and is null with no wallet yet", async () => {
+    mocks.findWorkflowWalletSetting.mockResolvedValue({
+      walletId: "gone",
+      fallbackWalletId: null,
+    });
+    expect(await workflowSigningWallets(ORG, "wf")).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("no longer active"),
+    });
+    mocks.findPrimaryWallet.mockResolvedValue(null);
+    expect(await workflowSigningWallets(ORG, "wf")).toBeNull();
+  });
+});
+
+describe("stepSigningWallet and stepOwnSigningWallet", () => {
+  const context = () => ({ executionId: "run-1", workflowId: "wf" });
+
+  it("a replayed send records the run wallet that sent it, and nothing for an unknown sender", async () => {
+    mocks.findRunWallets.mockResolvedValue({
+      walletId: "b2",
+      walletAddress: SECOND.walletAddress,
+      fallbackWalletId: "c3",
+      fallbackWalletAddress: THIRD.walletAddress,
+      fallbackChainIds: [],
+    });
+    const fromFallback = context();
+    await noteReplayedWallet(
+      fromFallback,
+      toChecksumAddress(THIRD.walletAddress)
+    );
+    expect(takeStepWallet(fromFallback)).toEqual({
+      walletId: "c3",
+      address: THIRD.walletAddress,
+      source: "fallback",
+    });
+    const fromOwn = context();
+    await noteReplayedWallet(fromOwn, SECOND.walletAddress);
+    expect(takeStepWallet(fromOwn)).toMatchObject({
+      walletId: "b2",
+      source: "workflow",
+    });
+    const unknown = context();
+    await noteReplayedWallet(unknown, PRIMARY.walletAddress);
+    expect(takeStepWallet(unknown)).toBeNull();
+  });
+
+  it("note the wallet a Tempo or typed-data step signs with", async () => {
+    mocks.findRunWallets.mockResolvedValue({
+      walletId: "b2",
+      walletAddress: SECOND.walletAddress,
+      fallbackWalletId: "c3",
+      fallbackWalletAddress: THIRD.walletAddress,
+      fallbackChainIds: [4217],
+    });
+    const tempo = context();
+    await stepSigningWallet(tempo, ORG, 4217);
+    expect(takeStepWallet(tempo)).toEqual({
+      walletId: "c3",
+      address: THIRD.walletAddress,
+      source: "fallback",
+    });
+    const typed = context();
+    await stepOwnSigningWallet(typed, ORG);
+    expect(takeStepWallet(typed)).toEqual({
+      walletId: "b2",
+      address: SECOND.walletAddress,
+      source: "workflow",
+    });
   });
 });

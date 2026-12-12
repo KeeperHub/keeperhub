@@ -1013,6 +1013,19 @@ describe("writeContractCore: a resumed bundle step that already sent its bundle"
     expect(mockTraceExecutedCall).toHaveBeenCalledTimes(1);
   });
 
+  it("hands the replay a recorder for the wallet whose send it replays", async () => {
+    const replay = vi.fn(async () => LANDED);
+    bundleStub.replay = replay;
+    await writeContractCore(bundleInput);
+    const [write] = replay.mock.calls[0] as unknown as [
+      { noteWallet?: (address: string) => Promise<void> },
+    ];
+    expect(write.noteWallet).toBeTypeOf("function");
+    await expect(
+      write.noteWallet?.(`0x${"bb".repeat(20)}`)
+    ).resolves.toBeUndefined();
+  });
+
   it("returns it even when the network's RPC cannot be set up", async () => {
     vi.mocked(getRpcProvider).mockRejectedValueOnce(
       new Error("chain disabled")

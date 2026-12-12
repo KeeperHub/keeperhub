@@ -16,6 +16,21 @@ vi.mock("@/lib/db", () => ({
   db: { select: (...args: unknown[]) => mockSelect(...args) },
 }));
 
+// Each workflow's wallet: "a" has its own, the rest the primary.
+vi.mock("@/lib/org-wallets/repository", () => ({
+  workflowWalletsOf: (_org: string, ids: string[]) =>
+    Promise.resolve(
+      new Map(
+        ids.map((id) => [
+          id,
+          id === "a"
+            ? { walletId: "w-2", fallbackWalletId: "w-3" }
+            : { walletId: "w-1", fallbackWalletId: null },
+        ])
+      )
+    ),
+}));
+
 vi.mock("@/lib/logging", () => ({
   ErrorCategory: { DATABASE: "database" },
   logSystemError: vi.fn(),
@@ -75,7 +90,10 @@ describe("GET /api/workflows paging", () => {
     const res = await call("https://x.test/api/workflows");
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toHaveLength(2);
+    expect(await res.json()).toMatchObject([
+      { id: "a", walletId: "w-2", fallbackWalletId: "w-3" },
+      { id: "b", walletId: "w-1", fallbackWalletId: null },
+    ]);
     expect(calls.limit).toBeUndefined();
   });
 

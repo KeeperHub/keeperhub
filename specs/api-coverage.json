@@ -19,7 +19,7 @@
       "path": "/api/integrations/{integrationId}",
       "route_file": "app/api/integrations/[integrationId]/route.ts",
       "source": "docs/api/integrations.md",
-      "line": 111
+      "line": 118
     },
     {
       "method": "DELETE",
@@ -68,14 +68,14 @@
       "path": "/api/workflows/{workflowId}",
       "route_file": "app/api/workflows/[workflowId]/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 368
+      "line": 374
     },
     {
       "method": "DELETE",
       "path": "/api/workflows/{workflowId}/executions",
       "route_file": "app/api/workflows/[workflowId]/executions/route.ts",
       "source": "docs/api/executions.md",
-      "line": 374
+      "line": 391
     },
     {
       "method": "GET",
@@ -103,14 +103,14 @@
       "path": "/api/analytics/runs/{executionId}/steps",
       "route_file": "app/api/analytics/runs/[id]/steps/route.ts",
       "source": "docs/api/analytics.md",
-      "line": 290
+      "line": 306
     },
     {
       "method": "GET",
       "path": "/api/analytics/spend-cap",
       "route_file": "app/api/analytics/spend-cap/route.ts",
       "source": "docs/api/analytics.md",
-      "line": 339
+      "line": 363
     },
     {
       "method": "GET",
@@ -118,7 +118,7 @@
       "route_file": "app/api/analytics/stream/route.ts",
       "streaming": true,
       "source": "docs/api/analytics.md",
-      "line": 366
+      "line": 390
     },
     {
       "method": "GET",
@@ -174,7 +174,7 @@
       "path": "/api/features",
       "route_file": "app/api/features/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 636
+      "line": 642
     },
     {
       "method": "GET",
@@ -202,7 +202,7 @@
       "path": "/api/mcp/schemas",
       "route_file": "app/api/mcp/schemas/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 557
+      "line": 563
     },
     {
       "method": "GET",
@@ -342,7 +342,7 @@
       "path": "/api/workflows/executions/{executionId}/logs",
       "route_file": "app/api/workflows/executions/[executionId]/logs/route.ts",
       "source": "docs/api/executions.md",
-      "line": 227
+      "line": 236
     },
     {
       "method": "GET",
@@ -356,35 +356,35 @@
       "path": "/api/workflows/executions/{executionId}/wait",
       "route_file": "app/api/workflows/executions/[executionId]/wait/route.ts",
       "source": "docs/api/executions.md",
-      "line": 184
+      "line": 193
     },
     {
       "method": "GET",
       "path": "/api/workflows/public",
       "route_file": "app/api/workflows/public/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 510
+      "line": 516
     },
     {
       "method": "GET",
       "path": "/api/workflows/{workflowId}",
       "route_file": "app/api/workflows/[workflowId]/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 69
+      "line": 73
     },
     {
       "method": "GET",
       "path": "/api/workflows/{workflowId}/code",
       "route_file": "app/api/workflows/[workflowId]/code/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 475
+      "line": 481
     },
     {
       "method": "GET",
       "path": "/api/workflows/{workflowId}/download",
       "route_file": "app/api/workflows/[workflowId]/download/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 465
+      "line": 471
     },
     {
       "method": "GET",
@@ -412,7 +412,7 @@
       "path": "/api/workflows/{workflowId}/wallet",
       "route_file": "app/api/workflows/[workflowId]/wallet/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 292
+      "line": 298
     },
     {
       "method": "PATCH",
@@ -454,7 +454,7 @@
       "path": "/api/workflows/{workflowId}",
       "route_file": "app/api/workflows/[workflowId]/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 212
+      "line": 218
     },
     {
       "method": "POST",
@@ -510,28 +510,28 @@
       "path": "/api/hub/featured",
       "route_file": "app/api/hub/featured/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 549
+      "line": 555
     },
     {
       "method": "POST",
       "path": "/api/integrations",
       "route_file": "app/api/integrations/route.ts",
       "source": "docs/api/integrations.md",
-      "line": 73
+      "line": 80
     },
     {
       "method": "POST",
       "path": "/api/integrations/test",
       "route_file": "app/api/integrations/test/route.ts",
       "source": "docs/api/integrations.md",
-      "line": 145
+      "line": 152
     },
     {
       "method": "POST",
       "path": "/api/integrations/{integrationId}/test",
       "route_file": "app/api/integrations/[integrationId]/test/route.ts",
       "source": "docs/api/integrations.md",
-      "line": 117
+      "line": 124
     },
     {
       "method": "POST",
@@ -671,49 +671,49 @@
       "path": "/api/workflow/{workflowId}/execute",
       "route_file": "app/api/workflow/[workflowId]/execute/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 383
+      "line": 389
     },
     {
       "method": "POST",
       "path": "/api/workflows/create",
       "route_file": "app/api/workflows/create/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 102
+      "line": 108
     },
     {
       "method": "POST",
       "path": "/api/workflows/{id}/execute",
       "route_file": "app/api/workflows/[workflowId]/execute/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 198
+      "line": 204
     },
     {
       "method": "POST",
       "path": "/api/workflows/{id}/webhook",
       "route_file": "app/api/workflows/[workflowId]/webhook/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 203
+      "line": 209
     },
     {
       "method": "POST",
       "path": "/api/workflows/{workflowId}/claim",
       "route_file": "app/api/workflows/[workflowId]/claim/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 483
+      "line": 489
     },
     {
       "method": "POST",
       "path": "/api/workflows/{workflowId}/duplicate",
       "route_file": "app/api/workflows/[workflowId]/duplicate/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 441
+      "line": 447
     },
     {
       "method": "POST",
       "path": "/api/workflows/{workflowId}/execute",
       "route_file": "app/api/workflows/[workflowId]/execute/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 380
+      "line": 386
     },
     {
       "method": "POST",
@@ -727,14 +727,14 @@
       "path": "/api/workflows/{workflowId}/webhook",
       "route_file": "app/api/workflows/[workflowId]/webhook/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 433
+      "line": 439
     },
     {
       "method": "PUT",
       "path": "/api/integrations/{integrationId}",
       "route_file": "app/api/integrations/[integrationId]/route.ts",
       "source": "docs/api/integrations.md",
-      "line": 91
+      "line": 98
     },
     {
       "method": "PUT",
@@ -769,14 +769,14 @@
       "path": "/api/workflows/{workflowId}/go-live",
       "route_file": "app/api/workflows/[workflowId]/go-live/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 491
+      "line": 497
     },
     {
       "method": "PUT",
       "path": "/api/workflows/{workflowId}/wallet",
       "route_file": "app/api/workflows/[workflowId]/wallet/route.ts",
       "source": "docs/api/workflows.md",
-      "line": 325
+      "line": 331
     }
   ]
 }

@@ -617,6 +617,44 @@ export async function findWorkflowWalletSetting(
   return rows[0] ?? null;
 }
 
+/** Each workflow's wallet and fallback, an unset one read as the primary and
+ * no fallback. Empty when the org has no primary yet. */
+export async function workflowWalletsOf(
+  organizationId: string,
+  workflowIds: string[]
+): Promise<Map<string, WorkflowWalletSetting>> {
+  const found = new Map<string, WorkflowWalletSetting>();
+  if (workflowIds.length === 0) {
+    return found;
+  }
+  const [primary, rows] = await Promise.all([
+    findPrimaryWallet(organizationId),
+    db
+      .select({
+        workflowId: workflowWallets.workflowId,
+        walletId: workflowWallets.walletId,
+        fallbackWalletId: workflowWallets.fallbackWalletId,
+      })
+      .from(workflowWallets)
+      .where(
+        and(
+          eq(workflowWallets.organizationId, organizationId),
+          inArray(workflowWallets.workflowId, workflowIds)
+        )
+      ),
+  ]);
+  if (!primary) {
+    return found;
+  }
+  for (const workflowId of workflowIds) {
+    found.set(workflowId, { walletId: primary.id, fallbackWalletId: null });
+  }
+  for (const { workflowId, ...setting } of rows) {
+    found.set(workflowId, setting);
+  }
+  return found;
+}
+
 /** The primary with no fallback is stored as no row, like a new workflow. */
 export async function saveWorkflowWalletSetting(
   input: WorkflowWalletSave

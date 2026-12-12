@@ -65,6 +65,7 @@ import {
   spendCover,
   walletForSpend,
 } from "@/lib/org-wallets/fallback";
+import { takeStepWallet } from "@/lib/org-wallets/step-wallet-record";
 import type { SigningWallet, SpendNeed } from "@/lib/org-wallets/types";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { maxFeeForTips } from "@/lib/web3/bundles/plan";
@@ -344,6 +345,24 @@ describe("walletForSpend", () => {
         decimals: 18,
       })
     );
+  });
+
+  it("notes the wallet it chose on the step, for the step's log", async () => {
+    const context = {
+      executionId: "run-1",
+      organizationId: "org-1",
+      workflowId: "wf-1",
+    };
+    await decide(
+      { [OWN]: { native: BigInt(1) }, [BACKUP]: { native: BigInt(1_000_000) } },
+      nativeNeed(BigInt(100)),
+      { context }
+    );
+    expect(takeStepWallet(context)).toEqual({
+      walletId: "w-backup",
+      address: BACKUP,
+      source: "fallback",
+    });
   });
 
   it("refuses when both are short, naming both wallets and what each holds", async () => {

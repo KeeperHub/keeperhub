@@ -5,11 +5,13 @@
  */
 import "server-only";
 
+import type { StepSigningWallet } from "@/lib/db/schema";
 import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { checkActionPlanGate } from "@/lib/features/plan-gate";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { withPluginMetrics } from "@/lib/metrics/instrumentation/plugin";
 import { recordStepMetrics } from "@/lib/metrics/instrumentation/workflow";
+import { takeStepWallet } from "@/lib/org-wallets/step-wallet-record";
 import { redactAllUrls, redactSecretUrls } from "@/lib/rpc/scrub-rpc-urls";
 import {
   scrubSignedTransactions,
@@ -293,7 +295,8 @@ async function logStepComplete(
   status: "success" | "error",
   output?: unknown,
   error?: string,
-  executionId?: string
+  executionId?: string,
+  signingWallet?: StepSigningWallet | null
 ): Promise<void> {
   if (!logInfo.logId) {
     return;
@@ -310,6 +313,7 @@ async function logStepComplete(
       outputRaw: output,
       error,
       executionId,
+      signingWallet,
     });
   } catch (err) {
     logSystemError(
@@ -497,6 +501,8 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
   }
 
   const logInfo = await logStepStart(context, loggedInput);
+  // Kept outside the try, so an error thrown after the step ran still records it.
+  let signingWallet: StepSigningWallet | null = null;
 
   try {
     // A step that reads its sender and has none never runs.
@@ -514,6 +520,8 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
     const produced: TOutput = planBlock
       ? (planBlock as unknown as TOutput)
       : await stepLogic();
+    // The wallet the step signed with, when it signs.
+    signingWallet = takeStepWallet(context);
 
     // A result larger than the stored-output limit fails here, before it is
     // persisted, handed back to the executor or read by a later step. Storing
@@ -564,7 +572,8 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
         "error",
         result,
         storedError || "Step execution failed",
-        context?.executionId
+        context?.executionId,
+        signingWallet
       );
 
       // Hand the step back so a later attempt can run it. Keeping the claim
@@ -589,7 +598,8 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
         "success",
         result,
         undefined,
-        context?.executionId
+        context?.executionId,
+        signingWallet
       );
 
       if (context?.executionId && context.nodeId) {
@@ -658,7 +668,8 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
       "error",
       undefined,
       errorMessage,
-      context?.executionId
+      context?.executionId,
+      signingWallet ?? takeStepWallet(context)
     );
 
     if (ownedClaim) {

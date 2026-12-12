@@ -75,7 +75,7 @@ const RUN_WALLET = {
 };
 const mockRunSigningWallet = vi.fn();
 vi.mock("@/lib/org-wallets/run-wallet", () => ({
-  runSigningWallet: (...args: unknown[]) => mockRunSigningWallet(...args),
+  stepSigningWallet: (...args: unknown[]) => mockRunSigningWallet(...args),
 }));
 
 const mockCreateHeldPayment = vi.fn();
@@ -157,7 +157,8 @@ afterEach(() => {
 
 describe("holdPaymentStep - manual mode", () => {
   it("signs and holds with a 24h default window and no broadcast target", async () => {
-    const res = await holdPaymentStep(baseInput());
+    const input = baseInput();
+    const res = await holdPaymentStep(input);
 
     expect(res.success).toBe(true);
     if (res.success) {
@@ -177,6 +178,8 @@ describe("holdPaymentStep - manual mode", () => {
       "org1",
       expect.any(Number)
     );
+    // The step's own context, so its log records the wallet.
+    expect(mockRunSigningWallet.mock.calls[0][0]).toBe(input._context);
     expect(signArgs.validBefore).toBe(NOW_SEC + DAY);
     expect(signArgs.maxFeePerGasMultiplier).toBe(4);
     expect(signArgs.maxFeePerGasFloor).toBe(BigInt(50_000_000_000));

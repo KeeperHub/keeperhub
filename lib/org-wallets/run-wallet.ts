@@ -1,7 +1,10 @@
 import "server-only";
 
 import { eq } from "drizzle-orm";
-import { normalizeAddressForStorage } from "@/lib/address-utils";
+import {
+  normalizeAddressForStorage,
+  toChecksumAddress,
+} from "@/lib/address-utils";
 import { db } from "@/lib/db";
 import { workflowExecutions } from "@/lib/db/schema";
 import { ErrorCategory, logSystemWarn } from "@/lib/logging";
@@ -21,6 +24,7 @@ import {
   findWorkflowWalletSetting,
   fixRunWallets,
 } from "./repository";
+import { noteStepWallet } from "./step-wallet-record";
 import type {
   RunWallets,
   RunWalletsResult,
@@ -38,6 +42,9 @@ export type StepWalletContext = {
   workflowId?: string;
 };
 
+const WORKFLOW_WALLET_GONE_MESSAGE =
+  "This workflow's wallet is no longer active in the organization, so steps that sign with it are refused.";
+
 const RUN_WALLET_GONE_MESSAGE =
   "This run's wallet is no longer active in the organization, so the step was not signed.";
 
@@ -48,10 +55,16 @@ function primaryRefused(): WalletRefused {
   );
 }
 
+type ChosenWallets =
+  | WalletRefused
+  | { ok: true; wallets: RunWallets; primaryId: string };
+
+// A preflight passes quiet: only a run logs a fallback it goes without.
 async function chooseRunWallets(
   organizationId: string,
-  workflowId: string
-): Promise<RunWalletsResult> {
+  workflowId: string,
+  quiet = false
+): Promise<ChosenWallets> {
   const primary = await findPrimaryWallet(organizationId);
   if (!primary) {
     return primaryRefused();
@@ -60,6 +73,7 @@ async function chooseRunWallets(
   if (!setting) {
     return {
       ok: true,
+      primaryId: primary.id,
       wallets: {
         walletId: primary.id,
         walletAddress: primary.walletAddress,
@@ -80,7 +94,7 @@ async function chooseRunWallets(
     setting.fallbackWalletId === null
       ? null
       : await findActiveWalletRow(organizationId, setting.fallbackWalletId);
-  if (setting.fallbackWalletId !== null && !fallback) {
+  if (setting.fallbackWalletId !== null && !fallback && !quiet) {
     logSystemWarn(
       ErrorCategory.WORKFLOW_ENGINE,
       "[OrgWallets] A workflow's fallback wallet is not active; running without it",
@@ -90,6 +104,7 @@ async function chooseRunWallets(
   }
   return {
     ok: true,
+    primaryId: primary.id,
     wallets: {
       walletId: wallet.id,
       walletAddress: wallet.walletAddress,
@@ -97,6 +112,37 @@ async function chooseRunWallets(
       fallbackWalletAddress: fallback?.walletAddress ?? null,
       fallbackChainIds: [],
     },
+  };
+}
+
+export type WorkflowSigningWallet =
+  | {
+      ok: true;
+      address: string;
+      isPrimary: boolean;
+      fallbackAddress: string | null;
+    }
+  | { ok: false; message: string };
+
+/** The wallets a new run of the workflow would sign with, chosen as a run chooses them; null with no wallet yet. */
+export async function workflowSigningWallets(
+  organizationId: string,
+  workflowId: string
+): Promise<WorkflowSigningWallet | null> {
+  const chosen = await chooseRunWallets(organizationId, workflowId, true);
+  if (!chosen.ok) {
+    return chosen.code === WALLET_ERROR.NO_PRIMARY
+      ? null
+      : { ok: false, message: WORKFLOW_WALLET_GONE_MESSAGE };
+  }
+  return {
+    ok: true,
+    address: toChecksumAddress(chosen.wallets.walletAddress),
+    isPrimary: chosen.wallets.walletId === chosen.primaryId,
+    fallbackAddress:
+      chosen.wallets.fallbackWalletAddress === null
+        ? null
+        : toChecksumAddress(chosen.wallets.fallbackWalletAddress),
   };
 }
 
@@ -236,6 +282,59 @@ export async function runOwnSigningWallet(
   );
 }
 
+/** runSigningWallet for a step that signs with it: its log records the wallet. */
+export async function stepSigningWallet(
+  context: StepWalletContext,
+  organizationId: string,
+  chainId: number
+): Promise<SigningWalletResult> {
+  const found = await runSigningWallet(context, organizationId, chainId);
+  if (found.ok) {
+    noteStepWallet(context, found.wallet);
+  }
+  return found;
+}
+
+/** A resumed step that replays a send: its log records the run wallet that sent it. */
+export async function noteReplayedWallet(
+  context: StepWalletContext,
+  address: string
+): Promise<void> {
+  if (!isWorkflowRun(context)) {
+    return;
+  }
+  const wallets = await findRunWallets(context.executionId);
+  const sender = address.toLowerCase();
+  if (wallets?.walletAddress.toLowerCase() === sender) {
+    noteStepWallet(context, {
+      id: wallets.walletId,
+      address: wallets.walletAddress,
+      source: WALLET_SOURCE.WORKFLOW,
+    });
+  } else if (
+    wallets?.fallbackWalletId &&
+    wallets.fallbackWalletAddress?.toLowerCase() === sender
+  ) {
+    noteStepWallet(context, {
+      id: wallets.fallbackWalletId,
+      address: wallets.fallbackWalletAddress,
+      source: WALLET_SOURCE.FALLBACK,
+    });
+  }
+}
+
+/** runOwnSigningWallet for a step that signs with it: its log records the wallet. */
+export async function stepOwnSigningWallet(
+  context: StepWalletContext,
+  organizationId: string
+): Promise<SigningWalletResult> {
+  const found = await runOwnSigningWallet(context, organizationId);
+  if (found.ok) {
+    noteStepWallet(context, found.wallet);
+  }
+  return found;
+}
+
 function walletOnChain(
   wallets: RunWallets,
   chainId: number
@@ -309,6 +408,14 @@ async function ownWalletIsPrimary(
 export async function resolveStepSigner(
   input: StepSignerInput
 ): Promise<StepSignerResult> {
+  const found = await stepSigner(input);
+  if (found.ok) {
+    noteStepWallet(input.context, found.wallet);
+  }
+  return found;
+}
+
+async function stepSigner(input: StepSignerInput): Promise<StepSignerResult> {
   const { organizationId, chainId, web3Connection } = input;
   const parsed = parseWeb3Connection(web3Connection);
   if (parsed.kind === SIGNER_MODE.SAFE) {

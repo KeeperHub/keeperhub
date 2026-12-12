@@ -106,4 +106,28 @@ describe("GET /api/workflows/executions/[executionId]/logs bounded payloads", ()
     };
     expect(body.logs[0]?.output).toEqual(MARKER);
   });
+
+  it("gives each step's signing wallet with a checksummed address", async () => {
+    mockFindMany.mockResolvedValue([
+      {
+        id: "log_1",
+        nodeId: "n1",
+        input: null,
+        output: null,
+        outputRaw: null,
+        error: null,
+        signingWallet: {
+          walletId: "w-2",
+          address: "0xabcdef0123456789abcdef0123456789abcdef01",
+          source: "fallback",
+        },
+      },
+    ]);
+    const body = await (await call()).json();
+    expect(body.logs[0].signingWallet).toEqual({
+      walletId: "w-2",
+      address: "0xabCDeF0123456789AbcdEf0123456789aBCDEF01",
+      source: "fallback",
+    });
+  });
 });

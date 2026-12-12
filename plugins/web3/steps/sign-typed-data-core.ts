@@ -30,7 +30,7 @@ import {
 } from "@/lib/agentic-wallet/sign-typed-data";
 import { toChecksumAddress } from "@/lib/address-utils";
 import { SUPPORTED_CHAIN_IDS } from "@/lib/rpc/types";
-import { runOwnSigningWallet } from "@/lib/org-wallets/run-wallet";
+import { stepOwnSigningWallet } from "@/lib/org-wallets/run-wallet";
 import { resolveOrganizationContext } from "@/lib/web3/resolve-org-context";
 
 // Cap the typed-data payload. Turnkey rejects oversized payloads anyway;
@@ -335,14 +335,8 @@ export async function signTypedDataCore(
   // The workflow's own wallet: a signature never moves to the fallback.
   let wallet: { walletAddress: string; turnkeySubOrgId: string | null };
   try {
-    const own = await runOwnSigningWallet(
-      {
-        executionId: input._context?.executionId,
-        organizationId: input._context?.organizationId,
-        workflowId: input._context?.workflowId,
-      },
-      organizationId
-    );
+    // The step's own context, so its log records the wallet.
+    const own = await stepOwnSigningWallet(input._context ?? {}, organizationId);
     if (!own.ok) {
       return { success: false, code: "NO_WALLET", error: own.message };
     }

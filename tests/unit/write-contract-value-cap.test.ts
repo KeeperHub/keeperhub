@@ -318,4 +318,42 @@ describe("writeContractStep value cap for bundles", () => {
     ];
     expect(coreInput._context).not.toHaveProperty("valueReservationId");
   });
+
+  it("links the leased copy of the context, so the step's log still records its wallet", async () => {
+    const { noteStepWallet, takeStepWallet } = await import(
+      "@/lib/org-wallets/step-wallet-record"
+    );
+    mockWriteContractCore.mockImplementation((input: { _context: object }) => {
+      noteStepWallet(input._context, {
+        id: "w-2",
+        address: "0x2222",
+        source: "fallback",
+      });
+      return { success: true };
+    });
+    mockWithStepValueCap.mockImplementation(
+      async (_args: unknown, run: (lease?: unknown) => Promise<unknown>) =>
+        await run(LEASE)
+    );
+    const context = {
+      nodeId: "node-1",
+      nodeName: "Write",
+      nodeType: "web3/write-contract",
+      organizationId: "org-1",
+      executionId: "exec-1",
+    };
+    await writeContractStep({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: "[]",
+      abiFunction: "deposit",
+      ethValue: "0.01",
+      _context: context,
+    } as WriteContractInput);
+    expect(takeStepWallet(context)).toEqual({
+      walletId: "w-2",
+      address: "0x2222",
+      source: "fallback",
+    });
+  });
 });

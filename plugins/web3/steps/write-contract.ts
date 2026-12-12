@@ -1,7 +1,8 @@
 import "server-only";
 
 import { withPluginMetrics } from "@/lib/metrics/instrumentation/plugin";
-import { withStepValueCap } from "@/lib/execute/value-ledger";
+import { type ValueLease, withStepValueCap } from "@/lib/execute/value-ledger";
+import { linkStepContext } from "@/lib/org-wallets/step-wallet-record";
 import { resolveExplorerLink } from "@/lib/web3/explorer-link";
 import {
   type BundleStepPosition,
@@ -39,6 +40,18 @@ function bundleStepOf(
   return {
     bundleStep: { nodeId, ...bundleStepPosition(input._context ?? {}) },
   };
+}
+
+// The context with its value lease, linked so the step's log still records its wallet.
+function leasedContext(
+  context: WriteContractCoreInput["_context"],
+  valueLease: ValueLease
+): NonNullable<WriteContractCoreInput["_context"]> {
+  const copy = { ...context, valueLease };
+  if (context) {
+    linkStepContext(copy, context);
+  }
+  return copy;
 }
 
 /**
@@ -100,7 +113,7 @@ export async function writeContractStep(
               ignoreLockedFees: true,
               // A bundle records it, so a held miss counts while it may land.
               ...(valueLease && {
-                _context: { ...coreInput._context, valueLease },
+                _context: leasedContext(coreInput._context, valueLease),
               }),
             });
             return coreResult;

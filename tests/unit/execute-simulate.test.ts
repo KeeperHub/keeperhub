@@ -777,6 +777,56 @@ describe("simulateNativeTransfer", () => {
     );
   });
 
+  it("simulates from the address it is given, without reading the primary", async () => {
+    resetSpies();
+    executeWithFailover.mockResolvedValueOnce([BigInt(21_000), "0x"]);
+    const workflowWallet = "0xcc0000000000000000000000000000000000cc00";
+
+    const result = await simulateNativeTransfer({
+      organizationId: "org_test",
+      fromAddress: workflowWallet,
+      network: "1",
+      recipientAddress: RECIPIENT_ADDRESS,
+      amount: "0.5",
+    });
+
+    expect(result.success && result.from).toBe(workflowWallet);
+    expect(getOrganizationWalletAddress).not.toHaveBeenCalled();
+  });
+
+  it("simulates a contract call and a token transfer from the address it is given", async () => {
+    const workflowWallet = "0xcc0000000000000000000000000000000000cc00";
+    resetSpies();
+    executeWithFailover.mockResolvedValueOnce([BigInt(45_000), "0x"]);
+    const call = await simulateContractCall({
+      organizationId: "org_test",
+      fromAddress: workflowWallet,
+      network: "1",
+      contractAddress: CONTRACT_ADDRESS,
+      abi: WRITE_ABI,
+      functionName: "setValue",
+      functionArgs: "[1]",
+    });
+    expect(call.success && call.from).toBe(workflowWallet);
+
+    parseTokenAddress.mockResolvedValueOnce(CONTRACT_ADDRESS);
+    executeWithFailover.mockResolvedValueOnce(BigInt(6));
+    executeWithFailover.mockResolvedValueOnce([
+      BigInt(65_000),
+      "0x0000000000000000000000000000000000000000000000000000000000000001",
+    ]);
+    const token = await simulateTokenTransfer({
+      organizationId: "org_test",
+      fromAddress: workflowWallet,
+      network: "1",
+      tokenConfig: JSON.stringify({ supportedTokenId: "usdc-mainnet" }),
+      recipientAddress: RECIPIENT_ADDRESS,
+      amount: "12.5",
+    });
+    expect(token.success && token.from).toBe(workflowWallet);
+    expect(getOrganizationWalletAddress).not.toHaveBeenCalled();
+  });
+
   it("surfaces return data when the recipient is a contract or precompile", async () => {
     resetSpies();
     // 32 bytes of zeros — what a SHA-256 precompile of empty input

@@ -1065,6 +1065,8 @@ function checkInFlight(
 /** The early replay check reads the wallet only when no row of this run names it. */
 type EarlyReplayWrite = Omit<ReplayWrite, "walletAddress"> & {
   readWallet: () => Promise<string>;
+  /** Records the wallet whose send is replayed; a failure here must not stop the replay. */
+  noteWallet?: (address: string) => Promise<void>;
 };
 
 /** One read on idx_pending_tx_execution: the wallets of rows this run recorded with a bundle entry of it.
@@ -1143,6 +1145,7 @@ export async function sentBundleResult(
     if (!(replay && walletAddress)) {
       return;
     }
+    await write.noteWallet?.(walletAddress).catch(() => undefined);
     const replayWrite: ReplayWrite = { ...write, walletAddress };
     const result = await inFlightResult(
       replay,

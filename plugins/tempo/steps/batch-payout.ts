@@ -1,5 +1,5 @@
 import "server-only";
-import { runSigningWallet } from "@/lib/org-wallets/run-wallet";
+import { stepSigningWallet } from "@/lib/org-wallets/run-wallet";
 import { broadcastTransactionHash } from "@/lib/web3/onchain-revert";
 
 import { ethers } from "ethers";
@@ -177,7 +177,7 @@ async function stepHandlerImpl(input: BatchPayoutInput): Promise<BatchPayoutResu
     const entries = parsePayouts(payouts);
     const { calls, total } = buildPayoutCalls(entries, token, memo);
 
-    const runWallet = await runSigningWallet(
+    const runWallet = await stepSigningWallet(
       _context ?? {},
       orgCtx.organizationId,
       chainId

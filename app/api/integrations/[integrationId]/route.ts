@@ -17,7 +17,7 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_READ, SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
-import { findPrimaryWalletAddress } from "@/lib/org-wallets/repository";
+import { listOrgWallets } from "@/lib/org-wallets/repository";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import type { IntegrationConfig } from "@/lib/types/integration";
 
@@ -39,6 +39,13 @@ export type GetIntegrationResponse = {
   createdAt: string;
   updatedAt: string;
   walletAddress?: string;
+  /** web3 only: every EVM wallet of the org; the primary first. */
+  wallets?: {
+    id: string;
+    label: string;
+    address: string;
+    isPrimary: boolean;
+  }[];
 };
 
 export type UpdateIntegrationRequest = {
@@ -111,10 +118,17 @@ export async function GET(
     };
 
     if (integration.type === "web3" && organizationId) {
-      const walletAddress = await findPrimaryWalletAddress(organizationId);
-      if (walletAddress) {
-        response.walletAddress = toChecksumAddress(walletAddress);
+      const wallets = await listOrgWallets(organizationId);
+      const primary = wallets.find((wallet) => wallet.isPrimary);
+      if (primary) {
+        response.walletAddress = toChecksumAddress(primary.address);
       }
+      response.wallets = wallets.map((wallet) => ({
+        id: wallet.id,
+        label: wallet.label,
+        address: toChecksumAddress(wallet.address),
+        isPrimary: wallet.isPrimary,
+      }));
     }
 
     return NextResponse.json(response);

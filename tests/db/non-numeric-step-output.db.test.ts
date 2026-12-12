@@ -291,6 +291,28 @@ describe.skipIf(SKIP)("non-numeric step output in run queries", () => {
     await queryClient.end();
   });
 
+  it("lists a run's wallets once it signed, and none before", async () => {
+    await queryClient`UPDATE workflow_executions SET
+      wallet_id = 'w-own', wallet_address = '0xabcdef0123456789abcdef0123456789abcdef01',
+      fallback_wallet_id = 'w-back', fallback_wallet_address = '0x2222222222222222222222222222222222222222',
+      wallet_fallback_chain_ids = '{8453}' WHERE id = ${VALID_RUN}`;
+    try {
+      const { runs } = await getUnifiedRuns(ORG_ID, "7d", { limit: 100 });
+      expect(runs.find((r) => r.id === VALID_RUN)?.wallet).toEqual({
+        walletId: "w-own",
+        address: "0xabCDeF0123456789AbcdEf0123456789aBCDEF01",
+        fallbackWalletId: "w-back",
+        fallbackAddress: "0x2222222222222222222222222222222222222222",
+        fallbackChainIds: [8453],
+      });
+      expect(runs.find((r) => r.id === BIG_RUN)?.wallet).toBeNull();
+    } finally {
+      await queryClient`UPDATE workflow_executions SET wallet_id = NULL, wallet_address = NULL,
+        fallback_wallet_id = NULL, fallback_wallet_address = NULL, wallet_fallback_chain_ids = NULL
+        WHERE id = ${VALID_RUN}`;
+    }
+  });
+
   it("lists the org's runs, valid gas intact and a bad gasUsed read as no gas", async () => {
     const { runs } = await getUnifiedRuns(ORG_ID, "7d", { limit: 100 });
     const gasOf = (id: string): string | null | undefined =>
@@ -392,6 +414,37 @@ describe.skipIf(SKIP)("non-numeric step output in run queries", () => {
       status: "success",
       gas: "21000",
     });
+  });
+
+  it("saves a signing step's wallet, and keeps it when a later write has none", async () => {
+    const { logStepCompleteDb } = await import(
+      "@/lib/workflow/executor/logging"
+    );
+    const signingWallet = {
+      walletId: "w-back",
+      address: "0x2222222222222222222222222222222222222222",
+      source: "fallback" as const,
+    };
+    for (const wallet of [signingWallet, null]) {
+      await logStepCompleteDb({
+        logId: STEP_VALID_LOG,
+        startTime: now.getTime(),
+        status: "success",
+        output: { gasUsed: "21000" },
+        outputRaw: { gasUsed: "21000" },
+        executionId: STEP_RUN,
+        signingWallet: wallet,
+      });
+    }
+    const [row] = await db
+      .select({ signingWallet: workflowExecutionLogs.signingWallet })
+      .from(workflowExecutionLogs)
+      .where(eq(workflowExecutionLogs.id, STEP_VALID_LOG));
+    expect(row?.signingWallet).toEqual(signingWallet);
+    const steps = await getStepLogs(STEP_RUN, ORG_ID);
+    expect(
+      steps.find((step) => step.id === STEP_VALID_LOG)?.signingWallet
+    ).toEqual(signingWallet);
   });
 
   it("backfills a batch holding a bad gasUsed: the bad row's gas stays empty, the valid one fills", async () => {

@@ -480,11 +480,25 @@ describe("sentBundleResult: a resumed step that already sent its bundle", () => 
           : { kind: "none" }
       )
     );
-    expect(await sentBundleResult(early())).toMatchObject({
+    const noteWallet = vi.fn(async () => undefined);
+    expect(await sentBundleResult({ ...early(), noteWallet })).toMatchObject({
       included: false,
       notIncludedReason: "not-picked",
     });
     expect(h.inFlight).toHaveBeenCalledTimes(2);
+    // The step's log records the wallet whose send it replays.
+    expect(noteWallet).toHaveBeenCalledWith(fallback);
+  });
+
+  it("a wallet record that fails does not hide the replay", async () => {
+    recorded(true);
+    h.inFlight.mockResolvedValue({ kind: "replay", nonce: 7 });
+    const noteWallet = vi.fn(async () => {
+      throw new Error("db down");
+    });
+    expect(await sentBundleResult({ ...early(), noteWallet })).toMatchObject({
+      notIncludedReason: "not-checked",
+    });
   });
 
   it("a row another run took over names that run: an earlier attempt of this step still finds the replay", async () => {

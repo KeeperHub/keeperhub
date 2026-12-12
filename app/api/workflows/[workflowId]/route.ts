@@ -1,4 +1,5 @@
 import { and, eq, isNull } from "drizzle-orm";
+import { workflowWalletsOf } from "@/lib/org-wallets/repository";
 import { NextResponse } from "next/server";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
@@ -206,9 +207,11 @@ export async function GET(
       responseData.description = sanitizeDescription(responseData.description);
     }
 
-    const withMeta = await attachWorkflowMeta(workflow, responseData, {
-      redactPrivate: !hasFullAccess,
-    });
+    const withMeta = await attachWorkflowMeta(
+      workflow,
+      { ...responseData, ...(await walletFields(workflow, hasFullAccess)) },
+      { redactPrivate: !hasFullAccess }
+    );
     // The ETag hashes the stored definition; a redacted `meta` has none.
     return jsonWithEtag(withMeta);
   } catch (error) {
@@ -223,6 +226,23 @@ export async function GET(
       { status: 500 }
     );
   }
+}
+
+/** The workflow's wallet and fallback, for its own org's readers only. */
+async function walletFields(
+  workflow: { id: string; organizationId: string | null },
+  hasFullAccess: boolean
+): Promise<{ walletId?: string | null; fallbackWalletId?: string | null }> {
+  if (!(hasFullAccess && workflow.organizationId)) {
+    return {};
+  }
+  const setting = (
+    await workflowWalletsOf(workflow.organizationId, [workflow.id])
+  ).get(workflow.id);
+  return {
+    walletId: setting?.walletId ?? null,
+    fallbackWalletId: setting?.fallbackWalletId ?? null,
+  };
 }
 
 // Helper to validate workflow access for PATCH/DELETE operations

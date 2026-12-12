@@ -23,6 +23,7 @@ import {
   extractLogNetwork,
 } from "@/lib/db/execution-log-fields";
 import {
+  type StepSigningWallet,
   type TransactionHashEntry,
   workflowExecutionLogs,
   workflowExecutions,
@@ -793,6 +794,8 @@ export type LogStepCompleteParams = {
   outputRaw?: unknown;
   error?: string;
   executionId?: string;
+  /** The wallet a signing step signed with; left as is when unset. */
+  signingWallet?: StepSigningWallet | null;
 };
 
 /**
@@ -854,6 +857,7 @@ export async function logStepCompleteDb(
       output: output.value,
       outputRaw: outputRaw.oversize === null ? outputRaw.value : null,
       gasUsedWei: extractLogGasUsedWei(params.output),
+      signingWallet: params.signingWallet ?? undefined,
       error: errorValue,
       completedAt: new Date(),
       duration: duration.toString(),

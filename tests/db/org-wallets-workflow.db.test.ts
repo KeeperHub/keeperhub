@@ -35,6 +35,7 @@ import {
   fixRunWallets,
   listWorkflowWalletAssignments,
   saveWorkflowWalletSetting,
+  workflowWalletsOf,
 } from "@/lib/org-wallets/repository";
 import type { ShortfallFound } from "@/lib/org-wallets/types";
 
@@ -193,6 +194,23 @@ describe.skipIf(SKIP)("workflow wallets (db-backed)", () => {
     });
     await save(PRIMARY, null);
     expect(await findWorkflowWalletSetting(WORKFLOW, ORG)).toBeNull();
+  });
+
+  it("reads each workflow's wallets for a list, unset ones as the primary", async () => {
+    await save(SECOND, THIRD);
+    const found = await workflowWalletsOf(ORG, [WORKFLOW, OTHER_WORKFLOW]);
+    expect(found.get(WORKFLOW)).toEqual({
+      walletId: SECOND,
+      fallbackWalletId: THIRD,
+    });
+    expect(found.get(OTHER_WORKFLOW)).toEqual({
+      walletId: PRIMARY,
+      fallbackWalletId: null,
+    });
+    // Another org's lookup sees no setting and no primary.
+    expect((await workflowWalletsOf(`${PREFIX}other`, [WORKFLOW])).size).toBe(
+      0
+    );
   });
 
   it("reads a setting saved under another org as unset", async () => {

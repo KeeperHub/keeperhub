@@ -539,6 +539,13 @@ describe("redactExecutionStatusForPublicView", () => {
           receiptStatus: "success" as const,
         },
       ],
+      wallet: {
+        walletId: "w-own",
+        address: "0x1111111111111111111111111111111111111111",
+        fallbackWalletId: "w-back",
+        fallbackAddress: "0x2222222222222222222222222222222222222222",
+        fallbackChainIds: [1],
+      },
     };
 
     const redacted = redactExecutionStatusForPublicView(payload);
@@ -561,6 +568,43 @@ describe("redactExecutionStatusForPublicView", () => {
       nodeId: "",
       nodeName: "",
     });
+    // The addresses it sent from are public on chain; the wallet ids are not.
+    expect(redacted.wallet).toEqual({
+      walletId: null,
+      address: "0x1111111111111111111111111111111111111111",
+      fallbackWalletId: null,
+      fallbackAddress: "0x2222222222222222222222222222222222222222",
+      fallbackChainIds: [1],
+    });
+  });
+
+  it("shows a public viewer no fallback the run never moved to", () => {
+    const redacted = redactExecutionStatusForPublicView({
+      status: "success",
+      pollIntervalHint: 0,
+      nodeStatuses: [],
+      progress: {
+        totalSteps: 1,
+        completedSteps: 1,
+        runningSteps: 0,
+        currentNodeId: null,
+        currentNodeName: null,
+        percentage: 100,
+      },
+      errorContext: null,
+      transactionHashes: [],
+      wallet: {
+        walletId: "w-own",
+        address: "0x1111111111111111111111111111111111111111",
+        fallbackWalletId: "w-back",
+        fallbackAddress: "0x2222222222222222222222222222222222222222",
+        fallbackChainIds: [],
+      },
+    });
+    expect(redacted.wallet).toMatchObject({
+      fallbackAddress: null,
+      fallbackChainIds: [],
+    });
   });
 
   it("preserves pollIntervalHint for polling ongoing public executions", () => {
@@ -578,6 +622,7 @@ describe("redactExecutionStatusForPublicView", () => {
       },
       errorContext: null,
       transactionHashes: [],
+      wallet: null,
     };
 
     const redacted = redactExecutionStatusForPublicView(payload);

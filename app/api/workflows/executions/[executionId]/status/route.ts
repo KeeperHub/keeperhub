@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { runWalletOf } from "@/lib/org-wallets/run-wallet-view";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { workflowExecutionLogs } from "@/lib/db/schema";
@@ -79,6 +80,7 @@ function buildStatusPayload(
         }
       : null,
     transactionHashes: execution.transactionHashes,
+    wallet: runWalletOf(execution),
   };
 }
 
