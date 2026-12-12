@@ -126,6 +126,7 @@ export async function GET(
  * (null for none), code, signature? }. Owners and admins of the workflow's
  * org, browser session only, with an authenticator code (wallet accounts also
  * sign). A run that has already signed keeps the wallets it signed with.
+ * With check: true it saves nothing and asks for no code.
  */
 export async function PUT(
   request: Request,
@@ -193,6 +194,16 @@ export async function PUT(
     }
     if (!(await hasTwoFactor(session.user.id))) {
       return authenticatorMissing();
+    }
+    // A check asks only whether the change would be accepted, before any code.
+    if (fields.check === true) {
+      return NextResponse.json({
+        workflowId,
+        ...next,
+        changed: true,
+        checked: true,
+        ...(checked.notice && { notice: checked.notice }),
+      });
     }
     const [wallets, organizationName] = await Promise.all([
       listOrgWallets(organizationId),

@@ -87,6 +87,8 @@ import {
   actionTakesSafeSender,
   actionTakesWeb3Connection,
   fixedSenderNote,
+  signsWithWorkflowWallet,
+  workflowWalletUse,
 } from "@/lib/workflow/web3-connection";
 import {
   findActionById,
@@ -97,6 +99,7 @@ import {
 import { ActionConfigRenderer } from "./action-config-renderer";
 import { SchemaBuilder } from "./schema-builder";
 import { Web3ConnectionSelect } from "./web3-connection-select";
+import { WorkflowWalletField } from "./workflow-wallet-field";
 
 const DIGITS_ONLY = /[^0-9]/g;
 
@@ -1265,7 +1268,7 @@ export function ActionConfig({
   if (connectionType === "web3") {
     connectionLabel = "Web3 Connection";
     connectionHelp =
-      "Which wallet is the sender (msg.sender) for this transaction. Your EOA always signs the outer tx and pays gas.";
+      "Which wallet is the sender (msg.sender) for this transaction. The workflow's wallet sends as itself; a Safe sends through the primary wallet, which signs and pays its gas.";
   } else if (optionalConnection) {
     connectionLabel = "Connection (optional)";
     connectionHelp =
@@ -1381,6 +1384,19 @@ export function ActionConfig({
           </Select>
         </div>
       </div>
+
+      {connectionType === "web3" &&
+        requiresCredentials &&
+        !isAnonymous &&
+        signsWithWorkflowWallet(actionType, config?.network) && (
+          <WorkflowWalletField
+            use={workflowWalletUse(
+              actionType,
+              config?.web3Connection,
+              config?.network
+            )}
+          />
+        )}
 
       {connectionType &&
         isOwner &&

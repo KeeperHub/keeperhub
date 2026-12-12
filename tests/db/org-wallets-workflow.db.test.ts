@@ -154,7 +154,17 @@ describe.skipIf(SKIP)("workflow wallets (db-backed)", () => {
         name: id,
         userId: USER,
         organizationId: ORG,
-        nodes: [],
+        nodes:
+          id === WORKFLOW
+            ? [
+                { id: "t", type: "action", data: { config: {} } },
+                {
+                  id: "trigger",
+                  type: "trigger",
+                  data: { config: { triggerType: "Schedule" } },
+                },
+              ]
+            : [],
         edges: [],
         createdAt: now,
         updatedAt: now,
@@ -315,14 +325,18 @@ describe.skipIf(SKIP)("workflow wallets (db-backed)", () => {
     expect(mine).toMatchObject({
       walletId: SECOND,
       fallbackWalletId: THIRD,
+      triggerType: "Schedule",
       lastRunWalletId: SECOND,
       lastRunUsedFallback: true,
+      lastRunFallbackChainIds: [CHAIN],
     });
     expect(other).toMatchObject({
       walletId: PRIMARY,
       fallbackWalletId: null,
+      triggerType: null,
       lastRunWalletId: null,
       lastRunUsedFallback: false,
+      lastRunFallbackChainIds: [],
     });
 
     // A deleted run is not the last run.

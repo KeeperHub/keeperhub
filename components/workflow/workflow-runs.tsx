@@ -117,10 +117,17 @@ import {
   runsRefreshTriggerAtom,
   selectedExecutionIdAtom,
 } from "@/lib/workflow/store";
+import {
+  useOrgWalletLabels,
+  WalletLabelsContext,
+} from "@/components/org-wallets/use-wallet-labels";
+import type { StepSigningWallet } from "@/lib/db/schema";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { RunCardHeader, runCardStepCount } from "./run-card-header";
+import { FallbackChip } from "./fallback-chip";
+import { RunWalletLine } from "./run-wallet-line";
 
 type ExecutionLog = {
   id: string;
@@ -146,6 +153,8 @@ type ExecutionLog = {
   loopPassPaid?: true;
   // That landing's step name: the row's own, else the run's entry's.
   loopPassStep?: string;
+  // The wallet a signing step chose; null for other steps and older runs.
+  signingWallet?: StepSigningWallet | null;
 };
 
 type WorkflowExecution = ExecutionSummary;
@@ -1110,6 +1119,9 @@ function ExecutionLogEntry({
                     {shown.chip.label}
                   </span>
                 )}
+                {log.signingWallet?.source === "fallback" && (
+                  <FallbackChip wallet={log.signingWallet} />
+                )}
                 {isSponsoredOutput(log.output) && (
                   <span className="shrink-0 rounded-full border border-primary/20 bg-primary/10 px-2 py-0.5 font-medium text-primary text-xs">
                     Gas sponsored
@@ -1210,6 +1222,7 @@ export function WorkflowRuns({
 }: WorkflowRunsProps) {
   const [currentWorkflowId] = useAtom(currentWorkflowIdAtom);
   const organizationId = authClient.useActiveOrganization().data?.id ?? null;
+  const walletLabels = useOrgWalletLabels();
   const [selectedExecutionId, setSelectedExecutionId] = useAtom(
     selectedExecutionIdAtom
   );
@@ -1377,6 +1390,7 @@ export function WorkflowRuns({
         duration: string | null;
         iterationIndex?: number | null;
         forEachNodeId?: string | null;
+        signingWallet?: StepSigningWallet | null;
       }>,
       run:
         | (NonNullable<Parameters<typeof nodeOutcomeOf>[1]> & {
@@ -1426,6 +1440,7 @@ export function WorkflowRuns({
           error: log.error,
           iterationIndex: log.iterationIndex ?? null,
           forEachNodeId: log.forEachNodeId ?? null,
+          signingWallet: log.signingWallet ?? null,
         };
       });
     },
@@ -1892,6 +1907,7 @@ export function WorkflowRuns({
   }
 
   return (
+    <WalletLabelsContext value={walletLabels}>
     <div data-ready={String(isReady)} data-testid="workflow-runs" className="space-y-3">
       {runEntries.map((entry) => {
         if (entry.kind === "waiting") {
@@ -1999,6 +2015,9 @@ export function WorkflowRuns({
                     </Fragment>
                   ))}
                 </p>
+                {execution.wallet && (
+                  <RunWalletLine wallet={execution.wallet} />
+                )}
                 {showRunErrorBox && (
                   <div className={cn("p-4", executionLogs.length > 0 && "pb-0")}>
                     <Alert
@@ -2101,5 +2120,6 @@ export function WorkflowRuns({
         </Button>
       )}
     </div>
+    </WalletLabelsContext>
   );
 }

@@ -179,7 +179,7 @@ export function fixedSenderNote(
 ): string | null {
   const id = canonicalActionType(actionType);
   if (id === SIGN_TYPED_DATA) {
-    return "Signed by your organization's EOA";
+    return "Signed by this workflow's wallet";
   }
   if (
     (id !== undefined && SOLANA_WRITE_ACTION_TYPES.has(id)) ||
@@ -191,6 +191,50 @@ export function fixedSenderNote(
     return null;
   }
   return "Sent from your Default Sender (organization policy)";
+}
+
+/** Whether a signing step signs with the workflow's wallet: every EVM one, so not Solana. */
+export function signsWithWorkflowWallet(
+  actionType: unknown,
+  network: unknown
+): boolean {
+  const id = canonicalActionType(actionType);
+  return !(
+    (id !== undefined && SOLANA_WRITE_ACTION_TYPES.has(id)) ||
+    (id === TRANSFER_FUNDS && isSolanaNetwork(network))
+  );
+}
+
+/**
+ * How a step uses the workflow's wallets, for the note beside them. A "policy"
+ * step sends from the org's Default Sender, which may be a Safe.
+ */
+export type WorkflowWalletUse =
+  | "falls-back"
+  | "policy"
+  | "no-fallback"
+  | "safe";
+
+export function workflowWalletUse(
+  actionType: unknown,
+  web3Connection: unknown,
+  network?: unknown
+): WorkflowWalletUse {
+  const id = canonicalActionType(actionType);
+  if (id === SIGN_TYPED_DATA) {
+    return "no-fallback";
+  }
+  if (!stepTakesWeb3Connection(id, network)) {
+    return "policy";
+  }
+  // Batch Write Contract never sends from a Safe, whatever the connection says.
+  if (!actionTakesSafeSender(id) || web3Connection === "eoa") {
+    return "falls-back";
+  }
+  return typeof web3Connection === "string" &&
+    SAFE_CONNECTION.test(web3Connection)
+    ? "safe"
+    : "policy";
 }
 
 const ANY_SENDER = 'empty, "default", "eoa" or "safe:<safeWalletId>"';

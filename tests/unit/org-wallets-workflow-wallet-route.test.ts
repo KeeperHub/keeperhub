@@ -213,6 +213,54 @@ describe("PUT /api/workflows/:workflowId/wallet", () => {
   });
 });
 
+describe("PUT /api/workflows/:workflowId/wallet with check", () => {
+  const CHECK = { walletId: "b2", fallbackWalletId: "c3", check: true };
+
+  it("answers the notice and saves nothing, with no code asked", async () => {
+    m.checkWorkflowWalletChange.mockResolvedValue({
+      ok: true,
+      primaryWalletId: "a1",
+      current: { walletId: "a1", fallbackWalletId: null },
+      changed: true,
+      notice:
+        "Steps on the default Web3 Connection will send from this wallet.",
+    });
+    const response = await PUT(put(CHECK), context);
+    expect(await response.json()).toEqual({
+      workflowId: "wf1",
+      walletId: "b2",
+      fallbackWalletId: "c3",
+      changed: true,
+      checked: true,
+      notice:
+        "Steps on the default Web3 Connection will send from this wallet.",
+    });
+    expect(m.authorizeAction).not.toHaveBeenCalled();
+    expect(m.saveWorkflowWalletSetting).not.toHaveBeenCalled();
+    expect(m.recordAuditEvent).not.toHaveBeenCalled();
+  });
+
+  it("still says a missing authenticator and a refused change", async () => {
+    m.twoFactor = false;
+    const missing = await PUT(put(CHECK), context);
+    expect(await missing.json()).toMatchObject({ code: "mfa_not_enrolled" });
+    m.twoFactor = true;
+    m.checkWorkflowWalletChange.mockResolvedValue({
+      ok: false,
+      code: "safe_sender",
+      message: "A step sends from a Safe.",
+    });
+    const refused = await PUT(put(CHECK), context);
+    expect(await refused.json()).toMatchObject({ code: "safe_sender" });
+    expect(m.saveWorkflowWalletSetting).not.toHaveBeenCalled();
+  });
+
+  it("saves only for check: true exactly", async () => {
+    await PUT(put({ ...VALID, check: "true" }), context);
+    expect(m.saveWorkflowWalletSetting).toHaveBeenCalled();
+  });
+});
+
 describe("GET /api/workflows/:workflowId/wallet", () => {
   const get = () => GET(new Request("http://localhost/x"), context);
 

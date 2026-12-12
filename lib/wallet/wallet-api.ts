@@ -1,4 +1,5 @@
 import type { AddWalletStatus } from "@/lib/org-wallets/types";
+import type { WalletPlanState } from "@/lib/org-wallets/workflow-wallet-shared";
 import { runWalletStepUp, type StepUpExtra } from "@/lib/wallet/step-up-client";
 import type {
   ChainData,
@@ -250,6 +251,29 @@ async function sendWalletCall<T>(
   }
 }
 
+/** Wallet accounts sign the returned challenge, then the call is retried once. Never throws. */
+async function sendSteppedUpCall<T>(
+  path: string,
+  method: string,
+  body: Record<string, unknown>
+): Promise<WalletCallResult<T>> {
+  let response: Response;
+  try {
+    response = await runWalletStepUp((extra: StepUpExtra) =>
+      fetch(path, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...body, ...extra }),
+      }).catch(() => {
+        throw new NoAnswerError();
+      })
+    );
+  } catch (error) {
+    return error instanceof NoAnswerError ? NO_ANSWER : signerFailure(error);
+  }
+  return await readWalletResponse<T>(response);
+}
+
 const walletsPath = (organizationId: string): string =>
   `/api/organizations/${encodeURIComponent(organizationId)}/wallets`;
 
@@ -285,26 +309,16 @@ export function resendWalletRequestCode(
 }
 
 /** Wallet accounts sign the returned challenge, then the call is retried once. Never throws. */
-export async function confirmWalletRequest(
+export function confirmWalletRequest(
   organizationId: string,
   requestId: string,
   factors: ConfirmFactors
 ): Promise<WalletCallResult<WalletAdded>> {
-  let response: Response;
-  try {
-    response = await runWalletStepUp((extra: StepUpExtra) =>
-      fetch(`${requestPath(organizationId, requestId)}/confirm`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...factors, ...extra }),
-      }).catch(() => {
-        throw new NoAnswerError();
-      })
-    );
-  } catch (error) {
-    return error instanceof NoAnswerError ? NO_ANSWER : signerFailure(error);
-  }
-  return await readWalletResponse<WalletAdded>(response);
+  return sendSteppedUpCall(
+    `${requestPath(organizationId, requestId)}/confirm`,
+    "POST",
+    { ...factors }
+  );
 }
 
 export function renameOrgWallet(
@@ -317,4 +331,110 @@ export function renameOrgWallet(
     "PATCH",
     { label }
   );
+}
+
+// Workflow wallets: which wallet each workflow signs with, and its fallback.
+
+/** A wallet as the workflow wallet screens show it. */
+export type WalletChoice = {
+  id: string;
+  label: string;
+  address: string;
+  isPrimary: boolean;
+};
+
+export type WalletAssignment = {
+  workflowId: string;
+  name: string;
+  projectId: string | null;
+  enabled: boolean;
+  triggerType: string | null;
+  walletId: string;
+  fallbackWalletId: string | null;
+  lastRunWalletId: string | null;
+  lastRunUsedFallback: boolean;
+  lastRunFallbackChainIds: number[];
+};
+
+export type WalletAssignments = {
+  assignments: WalletAssignment[];
+  wallets: WalletChoice[];
+  canChange: boolean;
+  /** False off the plan: a workflow keeps its wallets or moves to the primary. */
+  choicesOpen: boolean;
+  planState: WalletPlanState;
+  safeSender: boolean;
+};
+
+export type WorkflowWallet = {
+  workflowId: string;
+  walletId: string;
+  fallbackWalletId: string | null;
+  canChange: boolean;
+  walletChoices: string[];
+  fallbackChoices: string[];
+  wallets: WalletChoice[];
+  planState: WalletPlanState;
+  safeSender: boolean;
+};
+
+/** A check answers like a save, with `checked`, or `changed: false` when nothing would change. */
+export type WorkflowWalletChecked = WorkflowWalletSaved & { checked?: boolean };
+
+export type WorkflowWalletSaved = {
+  workflowId: string;
+  walletId: string;
+  fallbackWalletId: string | null;
+  changed: boolean;
+  /** What the change means for default steps when the org sends from a Safe. */
+  notice?: string;
+};
+
+/** The tab of Settings > Wallets that lists every workflow's wallets. */
+export const ASSIGNMENTS_TAB = "assignments";
+
+export function workflowAssignmentsHref(organizationId: string): string {
+  return `/settings/${encodeURIComponent(organizationId)}/wallets?tab=${ASSIGNMENTS_TAB}`;
+}
+
+/** A wallet's label, or "Removed wallet" for one no longer listed. */
+export function walletName(wallets: WalletChoice[], id: string | null): string {
+  if (id === null) {
+    return "None";
+  }
+  return wallets.find((wallet) => wallet.id === id)?.label ?? "Removed wallet";
+}
+
+export function fetchWalletAssignments(
+  organizationId: string
+): Promise<WalletCallResult<WalletAssignments>> {
+  return sendWalletCall(`${walletsPath(organizationId)}/assignments`, "GET");
+}
+
+const workflowWalletPath = (workflowId: string): string =>
+  `/api/workflows/${encodeURIComponent(workflowId)}/wallet`;
+
+export function fetchWorkflowWallet(
+  workflowId: string
+): Promise<WalletCallResult<WorkflowWallet>> {
+  return sendWalletCall(workflowWalletPath(workflowId), "GET");
+}
+
+/** Wallet accounts sign the returned challenge, then the call is retried once. Never throws. */
+export function saveWorkflowWallet(
+  workflowId: string,
+  next: { walletId: string; fallbackWalletId: string | null; code: string }
+): Promise<WalletCallResult<WorkflowWalletSaved>> {
+  return sendSteppedUpCall(workflowWalletPath(workflowId), "PUT", next);
+}
+
+/** Whether a save would be accepted, and its notice; saves nothing and asks no code. */
+export function checkWorkflowWallet(
+  workflowId: string,
+  next: { walletId: string; fallbackWalletId: string | null }
+): Promise<WalletCallResult<WorkflowWalletChecked>> {
+  return sendWalletCall(workflowWalletPath(workflowId), "PUT", {
+    ...next,
+    check: true,
+  });
 }

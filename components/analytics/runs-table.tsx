@@ -14,6 +14,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import type { MouseEvent, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import {
+  useOrgWalletLabels,
+  WalletLabelsContext,
+} from "@/components/org-wallets/use-wallet-labels";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -77,6 +81,7 @@ import {
   waitingRowTitle,
 } from "@/lib/workflow/waiting-run-groups";
 import { ProjectDrawer } from "./project-drawer";
+import { RunWalletCell, StepWalletCell } from "./run-wallet-cell";
 
 const LEADING_ZEROS_RE = /^0+(?=\d)/;
 const TRAILING_ZEROS_RE = /0+$/;
@@ -449,6 +454,7 @@ function StepLogRow({ step }: StepLogRowProps): ReactNode {
       <td className="whitespace-nowrap py-1.5 pr-3 text-xs text-muted-foreground">
         {step.network ? chains.name(step.network) : NO_VALUE}
       </td>
+      <StepWalletCell step={step} />
       <td className="whitespace-nowrap py-1.5 pr-3 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           {formatGasNativeExact(step.gasCostWei, step.network, chains)}
@@ -516,6 +522,7 @@ function ExpandedStepRows({
               <td className="py-2 pr-3">
                 <div className="h-3 w-16 animate-pulse rounded bg-muted" />
               </td>
+              <td />
               <td className="py-2 pr-3">
                 <div className="h-3 w-14 animate-pulse rounded bg-muted" />
               </td>
@@ -539,7 +546,7 @@ function ExpandedStepRows({
           <tr>
             <td
               className="py-2 pl-10 pr-3 text-xs text-muted-foreground"
-              colSpan={8}
+              colSpan={9}
             >
               <span className="wrap-anywhere" data-testid="run-outcome-note">
                 {outcomeNote}
@@ -557,7 +564,7 @@ function ExpandedStepRows({
   const errorMessage = getCustomerRunErrorMessage(run) ?? outcomeNote;
   return (
     <tr>
-      <td className="py-2 pl-10 pr-3 text-xs text-muted-foreground" colSpan={8}>
+      <td className="py-2 pl-10 pr-3 text-xs text-muted-foreground" colSpan={9}>
         <div className="flex items-start gap-2">
           {errorMessage ? (
             <Tooltip>
@@ -692,6 +699,7 @@ function ExpandableRunRow({
         >
           {networkExpired ? "—" : formatNetworks(run.networks, chains)}
         </td>
+        <RunWalletCell run={run} />
         <td
           className="whitespace-nowrap py-3 pr-3 text-sm text-muted-foreground"
           title={gasExpired ? STEP_LOGS_EXPIRED_MESSAGE : undefined}
@@ -820,6 +828,7 @@ function WaitingGroupRow({
         >
           {formatNetworks(latest.networks, chains)}
         </td>
+        <td className="py-3 pr-3 text-muted-foreground text-sm">{NO_VALUE}</td>
         <td
           className="whitespace-nowrap py-3 pr-3 text-muted-foreground text-sm"
           data-testid="analytics-waiting-gas"
@@ -834,7 +843,7 @@ function WaitingGroupRow({
       {expanded ? (
         <>
           <tr>
-            <td className="p-0" colSpan={8}>
+            <td className="p-0" colSpan={9}>
               {/* Pinned to the visible width of the scrolling table, so it wraps on a phone. */}
               <div
                 className="sticky left-0 flex w-[100cqw] flex-col gap-1 py-2 pr-3 pl-10 text-muted-foreground text-xs"
@@ -851,7 +860,7 @@ function WaitingGroupRow({
           {/* Only over steps (or while they load), as in the Runs panel. */}
           {steps.length > 0 || loadingSteps ? (
             <tr>
-              <td className="p-0" colSpan={8}>
+              <td className="p-0" colSpan={9}>
                 <div
                   className="sticky left-0 w-[100cqw] pt-2 pr-3 pl-10 font-mono text-muted-foreground text-xs"
                   data-testid="analytics-waiting-steps-heading"
@@ -1034,6 +1043,7 @@ export function RunsTableContent({
     });
   }, []);
   const entries = useMemo(() => groupWaitingRuns(runs, runs.length), [runs]);
+  const walletLabels = useOrgWalletLabels();
 
   if (loading && isEmpty) {
     return <TableSkeleton />;
@@ -1051,7 +1061,7 @@ export function RunsTableContent({
     <div
       className={cn("@container overflow-x-auto", pageLoading && "opacity-50")}
     >
-      <table className="min-w-[700px] w-full text-left">
+      <table className="min-w-200 w-full text-left">
         <thead>
           <tr className="border-b text-xs text-muted-foreground">
             <th className="w-8 pb-2 pl-3" />
@@ -1060,29 +1070,32 @@ export function RunsTableContent({
             <th className="pb-2 pr-3 font-medium">Source</th>
             <th className="pb-2 pr-3 font-medium">Duration</th>
             <th className="pb-2 pr-3 font-medium">Network</th>
+            <th className="pb-2 pr-3 font-medium">Wallet</th>
             <th className="pb-2 pr-3 font-medium">Gas</th>
             <th className="pb-2 pr-3 text-right font-medium">Time</th>
           </tr>
         </thead>
-        <tbody>
-          {entries.map((entry) =>
-            entry.kind === "waiting" ? (
-              <WaitingGroupRow
-                expanded={openGroups.has(entry.stateKey)}
-                group={entry}
-                key={`waiting-${entry.stateKey}`}
-                onToggle={() => toggleGroup(entry.stateKey)}
-                retentionCutoff={retentionCutoff}
-              />
-            ) : (
-              <ExpandableRunRow
-                key={entry.run.id}
-                retentionCutoff={retentionCutoff}
-                run={entry.run}
-              />
-            )
-          )}
-        </tbody>
+        <WalletLabelsContext value={walletLabels}>
+          <tbody>
+            {entries.map((entry) =>
+              entry.kind === "waiting" ? (
+                <WaitingGroupRow
+                  expanded={openGroups.has(entry.stateKey)}
+                  group={entry}
+                  key={`waiting-${entry.stateKey}`}
+                  onToggle={() => toggleGroup(entry.stateKey)}
+                  retentionCutoff={retentionCutoff}
+                />
+              ) : (
+                <ExpandableRunRow
+                  key={entry.run.id}
+                  retentionCutoff={retentionCutoff}
+                  run={entry.run}
+                />
+              )
+            )}
+          </tbody>
+        </WalletLabelsContext>
       </table>
     </div>
   );

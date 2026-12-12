@@ -12,11 +12,13 @@ import {
   actionTakesWeb3Connection,
   fixedSenderNote,
   isUnsetWeb3Connection,
+  signsWithWorkflowWallet,
   stepNeedsSender,
   stepTakesWeb3Connection,
   web3ConnectionProblem,
   withOnlySafeWeb3Connections,
   withoutIgnoredWeb3Connection,
+  workflowWalletUse,
 } from "@/lib/workflow/web3-connection";
 import { getAllActions } from "@/plugins/registry";
 
@@ -171,7 +173,7 @@ describe("fixedSenderNote", () => {
       "Sent from your Default Sender (organization policy)"
     );
     expect(fixedSenderNote("web3/sign-typed-data", "1")).toBe(
-      "Signed by your organization's EOA"
+      "Signed by this workflow's wallet"
     );
     expect(fixedSenderNote("web3/transfer-spl-token", "101")).toBe(
       "Sent from your organization's Solana wallet"
@@ -456,5 +458,42 @@ describe("the no-sender mark on a step that ignores the field", () => {
         withoutIgnoredWeb3Connection({ ...config, web3Connection: "eoa" })
       ).not.toHaveProperty("web3Connection");
     }
+  });
+});
+
+describe("the workflow wallet on a signing step", () => {
+  it("is every EVM signing step, and never a Solana one", () => {
+    expect(signsWithWorkflowWallet("web3/write-contract", "1")).toBe(true);
+    expect(signsWithWorkflowWallet("web3/sign-typed-data", "1")).toBe(true);
+    expect(signsWithWorkflowWallet("aave/supply", "1")).toBe(true);
+    expect(signsWithWorkflowWallet("web3/transfer-funds", "8453")).toBe(true);
+    expect(
+      signsWithWorkflowWallet("web3/transfer-funds", "solana-mainnet")
+    ).toBe(false);
+    expect(signsWithWorkflowWallet("web3/transfer-spl-token", "1")).toBe(false);
+  });
+
+  it("tells fixed EOA, Default Sender, Safe and typed-data steps apart", () => {
+    expect(workflowWalletUse("web3/write-contract", "default", "1")).toBe(
+      "policy"
+    );
+    expect(workflowWalletUse("web3/write-contract", undefined, "1")).toBe(
+      "policy"
+    );
+    expect(workflowWalletUse("aave-v3/supply", "eoa", "1")).toBe("policy");
+    // A stale Safe on an action that ignores the connection is not read.
+    expect(workflowWalletUse("aave-v3/supply", "safe:abc", "1")).toBe("policy");
+    expect(workflowWalletUse("web3/batch-write-contract", "default", "1")).toBe(
+      "falls-back"
+    );
+    expect(workflowWalletUse("web3/write-contract", "eoa", "1")).toBe(
+      "falls-back"
+    );
+    expect(workflowWalletUse("web3/write-contract", "safe:abc", "1")).toBe(
+      "safe"
+    );
+    expect(workflowWalletUse("web3/sign-typed-data", undefined)).toBe(
+      "no-fallback"
+    );
   });
 });

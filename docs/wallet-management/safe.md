@@ -78,7 +78,7 @@ The "compromised EOA" row is intentional: at threshold 1, the role is policy, no
 
 Write Contract, Batch Write Contract, Approve ERC20 Token, Transfer Native Token (on EVM networks), Transfer ERC20 Token and Robinhood Trade Stock Token nodes have a **Web3 Connection** picker in their config. Batch Write Contract sends from the EOA only: its picker offers no Safe, and it fails if the org's Default Sender is a Safe.
 
-Other actions that send or sign have no picker and show who sends instead. Protocol actions that write on chain (Aave, Lido, Morpho, Uniswap and the rest) always send from the Default Sender under organization policy. Sign Typed Data always signs with the organization's EOA. The Solana writes use the organization's Solana wallet.
+Other actions that send or sign have no picker and show who sends instead. Protocol actions that write on chain (Aave, Lido, Morpho, Uniswap and the rest) always send from the Default Sender under organization policy. Sign Typed Data always signs with the workflow's wallet, which is the primary unless the workflow has another. The Solana writes use the organization's Solana wallet.
 
 | Option | What it does | Stored value | Use when |
 |---|---|---|---|
