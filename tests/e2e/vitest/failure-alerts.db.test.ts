@@ -2385,7 +2385,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(await isEnabled(wf)).toBe(true);
     });
 
-    it("with no settings row (an org newer than the release), steps over none of the new kinds, read after read", async () => {
+    it("with no settings row (an org newer than the release), steps over none of the new kinds", async () => {
       const org = await makeOrg("kindsnorow");
       const { loadOrgPolicy } = await import(
         "@/lib/notifications/failure-alerts/policy"
@@ -2757,11 +2757,23 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         countExternal: null,
         countSystem: false,
       });
+      // Only a version, as an API client resuming may send: the kept kind is still its own, so no reset.
+      const kept = await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: { version: 2 },
+      });
+      expect(kept.reset).toBeUndefined();
+      expect(await override()).toMatchObject({
+        threshold: null,
+        countSystem: false,
+      });
       await workflowSettings.saveWorkflowOverride({
         workflowId: wf,
         organizationId: org.orgId,
         userId: org.userId,
-        body: { threshold: 5, countSystem: null, version: 2 },
+        body: { threshold: 5, countSystem: null, version: 3 },
       });
       expect(await override()).toMatchObject({
         threshold: 5,

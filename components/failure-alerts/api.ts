@@ -89,7 +89,7 @@ export async function resumeWorkflowAlerts(
       body: JSON.stringify({
         threshold: o.threshold,
         timeLimitMinutes: o.timeLimitMinutes,
-        // Left out would mean "follow the org": send its own choice back.
+        // Its own choice sent back as stored (null follows the org).
         countExternal: o.countExternal,
         countSystem: o.countSystem,
         recipientUserIds: o.recipientUserIds,

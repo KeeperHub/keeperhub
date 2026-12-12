@@ -476,7 +476,7 @@ const SLACK_CHANNEL = /^#?[^\s#<>@&|,]{1,80}$/u;
 const RESTORED_STOPPED_REASON = "It had stopped working before it was put back";
 const TRAILING_PERIOD = /\.+$/;
 
-/** A failed-run kind: true, false, or null / left out (no change on the org, follow the org on a workflow). */
+/** A failed-run kind: true, false, or null (no change on the org, follow the org on a workflow). */
 export function parseKind(raw: unknown, field: string): boolean | null {
   if (raw === undefined || raw === null) {
     return null;

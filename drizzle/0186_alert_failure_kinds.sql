@@ -57,5 +57,6 @@ ALTER TABLE "alert_settings" ALTER COLUMN "count_system" SET DEFAULT true;--> st
 ALTER TABLE "alert_settings" ADD COLUMN "kinds_counted_since" timestamp DEFAULT now() NOT NULL;--> statement-breakpoint
 ALTER TABLE "alert_overrides" ADD COLUMN "count_external" boolean;--> statement-breakpoint
 ALTER TABLE "alert_overrides" ADD COLUMN "count_system" boolean;--> statement-breakpoint
-INSERT INTO "alert_settings" ("organization_id", "count_system") SELECT "id", false FROM "organization" ON CONFLICT ("organization_id") DO NOTHING;--> statement-breakpoint
-SET LOCAL lock_timeout = DEFAULT;
+SET LOCAL lock_timeout = DEFAULT;--> statement-breakpoint
+-- After the reset: its foreign key check waits for a busy organization row rather than failing the deploy.
+INSERT INTO "alert_settings" ("organization_id", "count_system") SELECT "id", false FROM "organization" ON CONFLICT ("organization_id") DO NOTHING;

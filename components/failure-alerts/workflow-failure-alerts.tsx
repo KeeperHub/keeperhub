@@ -1938,8 +1938,9 @@ export function WorkflowFailureAlerts({
                     <p className="text-muted-foreground text-xs">
                       Copied from the org's rules. To follow the org's changes
                       instead, leave "Alert after" empty, pick "(same as org)"
-                      for the time limit, and choose "Use the org's choice" for
-                      which failed runs count.
+                      for the time limit, and, if this workflow has its own
+                      choice of failed runs to count, press "Use the org's
+                      choice".
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
                       <Label
