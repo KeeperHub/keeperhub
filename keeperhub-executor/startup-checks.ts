@@ -1,6 +1,5 @@
-import { eq } from "drizzle-orm";
 import type { drizzle } from "drizzle-orm/postgres-js";
-import { organizationWallets } from "../lib/db/schema";
+import { anyActiveWalletExists } from "../lib/org-wallets/repository";
 
 export function assertHmacSecretSet(): void {
   if (!process.env.INTERNAL_SERVICE_HMAC_SECRET) {
@@ -67,14 +66,10 @@ function withTimeout<T>(
 export async function assertTurnkeyEnvForActiveWallets(db: Db): Promise<void> {
   const ephemeral = isEphemeralEnv();
 
-  let rows: { id: string }[];
+  let hasActiveWallet: boolean;
   try {
-    rows = await withTimeout(
-      db
-        .select({ id: organizationWallets.id })
-        .from(organizationWallets)
-        .where(eq(organizationWallets.isActive, true))
-        .limit(1),
+    hasActiveWallet = await withTimeout(
+      anyActiveWalletExists(db),
       STARTUP_QUERY_TIMEOUT_MS
     );
   } catch (error) {
@@ -88,7 +83,7 @@ export async function assertTurnkeyEnvForActiveWallets(db: Db): Promise<void> {
     throw error;
   }
 
-  if (rows.length === 0) {
+  if (!hasActiveWallet) {
     return;
   }
 

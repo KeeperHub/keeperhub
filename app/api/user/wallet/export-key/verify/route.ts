@@ -1,14 +1,12 @@
-import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { toChecksumAddress } from "@/lib/address-utils";
 import { apiError } from "@/lib/api-error";
 import { auth } from "@/lib/auth";
-import { db } from "@/lib/db";
-import { organizationWallets } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import { getActiveOrgId } from "@/lib/middleware/org-context";
+import { findPrimaryWallet } from "@/lib/org-wallets/repository";
 import { exportKeyVerifySchema } from "@/lib/schemas/wallet";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { exportTurnkeyPrivateKey } from "@/lib/turnkey/turnkey-client";
@@ -80,20 +78,13 @@ export async function POST(request: Request): Promise<NextResponse> {
       return authorized.response;
     }
 
-    const wallets = await db
-      .select()
-      .from(organizationWallets)
-      .where(eq(organizationWallets.organizationId, activeOrgId))
-      .limit(1);
-
-    if (wallets.length === 0) {
+    const wallet = await findPrimaryWallet(activeOrgId);
+    if (!wallet) {
       return NextResponse.json(
         { error: "No Turnkey wallet found" },
         { status: 404 }
       );
     }
-
-    const wallet = wallets[0];
 
     if (wallet.userId !== session.user.id) {
       return NextResponse.json(

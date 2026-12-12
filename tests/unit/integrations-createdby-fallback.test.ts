@@ -30,12 +30,9 @@ vi.mock("@/lib/db/schema", () => ({
   },
 }));
 
-vi.mock("@/lib/db/schema-extensions", () => ({
-  organizationWallets: {
-    organizationId: "organization_id",
-    walletAddress: "wallet_address",
-    isActive: "is_active",
-  },
+vi.mock("@/lib/org-wallets/repository", () => ({
+  findPrimaryWalletAddress: vi.fn(),
+  primaryWalletAddressFor: () => "primary_wallet_address",
 }));
 
 // Condition builders return inspectable tags so each query's WHERE can be
@@ -56,15 +53,13 @@ vi.mock("@/lib/db", () => ({
   db: {
     select: vi.fn(() => ({
       from: vi.fn(() => ({
-        leftJoin: vi.fn(() => ({
-          where: (arg: unknown) => {
-            mockSelectWhere(arg);
-            return {
-              limit: () => Promise.resolve([]),
-              orderBy: () => Promise.resolve([]),
-            };
-          },
-        })),
+        where: (arg: unknown) => {
+          mockSelectWhere(arg);
+          return {
+            limit: () => Promise.resolve([]),
+            orderBy: () => Promise.resolve([]),
+          };
+        },
       })),
     })),
     update: vi.fn(() => ({

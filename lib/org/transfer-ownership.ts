@@ -2,13 +2,9 @@ import "server-only";
 
 import { and, asc, eq, or } from "drizzle-orm";
 import type { db } from "@/lib/db";
-import {
-  integrations,
-  member,
-  organizationWallets,
-  users,
-} from "@/lib/db/schema";
+import { integrations, member, users } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
+import { reassignWalletKeyHolder } from "@/lib/org-wallets/repository";
 
 export type TransferOwnershipError =
   | "NOT_MEMBER"
@@ -24,8 +20,10 @@ export type TransferOwnershipResult =
       previousOwnerMemberId: string;
       newOwnerMemberId: string;
       newOwnerUserId: string;
-      /** Every org wallet row's creator before the move; empty without a wallet. */
-      previousWalletCreatorIds: string[];
+      /** Every org wallet row's key holder before the move; a deleted one is left out. */
+      previousWalletKeyHolderIds: string[];
+      /** The org had wallet rows, so the new owner now holds their export rights. */
+      walletsReassigned: boolean;
     }
   | { success: false; error: TransferOwnershipError };
 
@@ -112,7 +110,7 @@ export async function precheckTransfer(
 
 /**
  * Hand an organization from its owner to one of its admins: the owner becomes
- * an admin and the admin the owner. The org wallet's creator link (which gates
+ * an admin and the admin the owner. The org wallet's key holder (which gates
  * key export) and its web3 connection move with it. Member and user rows are
  * locked first, so a member removed, re-roled or deactivated meanwhile is
  * seen. The owner is demoted before the admin is promoted: one owner row per
@@ -141,17 +139,13 @@ export async function transferOwnership(
     .set({ role: "owner" })
     .where(eq(member.id, target.id));
 
-  const wallets = await tx
-    .select({ userId: organizationWallets.userId })
-    .from(organizationWallets)
-    .where(eq(organizationWallets.organizationId, params.organizationId))
-    .for("update");
-  if (wallets.length > 0) {
-    await tx
-      .update(organizationWallets)
-      .set({ userId: target.userId })
-      .where(eq(organizationWallets.organizationId, params.organizationId));
-    // The wallet's web3 connection too: a deactivated creator freezes it.
+  const reassigned = await reassignWalletKeyHolder(
+    tx,
+    params.organizationId,
+    target.userId
+  );
+  if (reassigned.hadWallets) {
+    // The wallet's web3 connection too: a deactivated key holder freezes it.
     await tx
       .update(integrations)
       .set({ createdBy: target.userId })
@@ -168,6 +162,7 @@ export async function transferOwnership(
     previousOwnerMemberId: caller.id,
     newOwnerMemberId: target.id,
     newOwnerUserId: target.userId,
-    previousWalletCreatorIds: [...new Set(wallets.map((row) => row.userId))],
+    previousWalletKeyHolderIds: reassigned.previousKeyHolderIds,
+    walletsReassigned: reassigned.hadWallets,
   };
 }

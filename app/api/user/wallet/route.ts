@@ -1,10 +1,8 @@
-import { and, eq } from "drizzle-orm";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { auth } from "@/lib/auth";
-import { db } from "@/lib/db";
-import { organizationWallets } from "@/lib/db/schema";
+import { isUniqueViolation } from "@/lib/db/errors";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import {
   auditFromAuth,
@@ -12,8 +10,15 @@ import {
   getDualAuthContext,
 } from "@/lib/middleware/auth-helpers";
 import { getActiveOrgId } from "@/lib/middleware/org-context";
+import {
+  findPrimaryWallet,
+  hasPrimaryWallet,
+} from "@/lib/org-wallets/repository";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
-import { provisionOrganizationWallet } from "@/lib/turnkey/provision-org-wallet";
+import {
+  PrimaryWalletRaceError,
+  provisionOrganizationWallet,
+} from "@/lib/turnkey/provision-org-wallet";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -80,17 +85,14 @@ async function validateUserAndOrganization(request: Request) {
   return { user, organizationId: activeOrgId, member: activeMember };
 }
 
-// Helper: Check if a wallet already exists for this organization.
+type WalletCheckFailed = { error: string; status: number };
+type WalletCheckPassed = { valid: true };
+
+// Helper: Check if the organization already has its primary wallet.
 async function checkExistingWallet(
   organizationId: string
-): Promise<{ error: string; status: number } | { valid: true }> {
-  const existing = await db
-    .select({ id: organizationWallets.id })
-    .from(organizationWallets)
-    .where(eq(organizationWallets.organizationId, organizationId))
-    .limit(1);
-
-  if (existing.length > 0) {
+): Promise<WalletCheckFailed | WalletCheckPassed> {
+  if (await hasPrimaryWallet(organizationId)) {
     return {
       error: "A wallet already exists for this organization",
       status: 400,
@@ -102,26 +104,25 @@ async function checkExistingWallet(
 
 // Helper: Get user-friendly error response for wallet creation failures
 function getErrorResponse(error: unknown): NextResponse {
-  // Catch DB unique constraint violation (race condition: wallet already exists)
-  if (error instanceof Error) {
-    const cause = error.cause;
-    if (
-      cause &&
-      typeof cause === "object" &&
-      "code" in cause &&
-      cause.code === "23505"
-    ) {
-      logSystemError(
-        ErrorCategory.EXTERNAL_SERVICE,
-        "[Wallet] Race condition: external wallet created but DB insert hit unique constraint",
-        error,
-        { endpoint: "/api/user/wallet", operation: "post" }
-      );
-      return NextResponse.json(
-        { error: "A wallet already exists for this organization" },
-        { status: 409 }
-      );
-    }
+  if (error instanceof PrimaryWalletRaceError) {
+    return NextResponse.json(
+      { error: "A wallet already exists for this organization" },
+      { status: 409 }
+    );
+  }
+
+  // A unique clash with no active primary (a lost race returns the winner instead).
+  if (isUniqueViolation(error)) {
+    logSystemError(
+      ErrorCategory.DATABASE,
+      "[Wallet] Insert hit a unique constraint with no active primary wallet",
+      error,
+      { endpoint: "/api/user/wallet", operation: "post" }
+    );
+    return NextResponse.json(
+      { error: "A wallet already exists for this organization" },
+      { status: 409 }
+    );
   }
 
   logSystemError(
@@ -173,25 +174,13 @@ export async function GET(request: Request): Promise<NextResponse> {
       );
     }
 
-    const active = await db
-      .select()
-      .from(organizationWallets)
-      .where(
-        and(
-          eq(organizationWallets.organizationId, activeOrgId),
-          eq(organizationWallets.isActive, true)
-        )
-      )
-      .limit(1);
-
-    if (active.length === 0) {
+    const wallet = await findPrimaryWallet(activeOrgId);
+    if (!wallet) {
       return NextResponse.json({
         hasWallet: false,
         message: "No wallet found for this organization",
       });
     }
-
-    const wallet = active[0];
 
     return NextResponse.json({
       hasWallet: true,

@@ -1,7 +1,5 @@
-import { eq } from "drizzle-orm";
-import { db } from "@/lib/db";
 import type { OrganizationWallet } from "@/lib/db/schema";
-import { organizationWallets } from "@/lib/db/schema";
+import { setWalletSolanaAddress } from "@/lib/org-wallets/repository";
 import { isSolanaWalletProvisioningEnabled } from "@/lib/turnkey/solana-provisioning-flag";
 import {
   fetchOrCreateSolanaWalletAddress,
@@ -42,10 +40,7 @@ export async function ensureOrganizationSolanaAddress(
     walletId
   );
 
-  await db
-    .update(organizationWallets)
-    .set({ solanaAddress })
-    .where(eq(organizationWallets.id, wallet.id));
+  await setWalletSolanaAddress(wallet.id, solanaAddress);
 
   return solanaAddress;
 }
