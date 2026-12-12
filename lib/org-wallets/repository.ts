@@ -7,6 +7,7 @@ import {
   eq,
   getTableName,
   gte,
+  inArray,
   isNull,
   type SQL,
   sql,
@@ -18,8 +19,12 @@ import { isUniqueViolation } from "@/lib/db/errors";
 import {
   type OrganizationWallet,
   organizationWallets,
+  safeWallets,
   type WalletCreationRequest,
   walletCreationRequests,
+  workflowExecutions,
+  workflows,
+  workflowWallets,
 } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
 import {
@@ -35,9 +40,13 @@ import type {
   PrimaryWalletInsertResult,
   RenamedWalletRow,
   RequestStartResult,
+  RunWallets,
   SecondaryWalletInsert,
   WalletDb,
   WalletKeyHolderReassignment,
+  WorkflowWalletAssignment,
+  WorkflowWalletSave,
+  WorkflowWalletSetting,
 } from "./types";
 
 // The only app module that reads or writes organization_wallets (fixtures and
@@ -570,4 +579,250 @@ export async function markCreationRequestUsed(
     .update(walletCreationRequests)
     .set({ consumedAt: new Date(), walletId })
     .where(eq(walletCreationRequests.id, requestId));
+}
+
+/** An active wallet row of the org, keys included, for signing. */
+export async function findActiveWalletRow(
+  organizationId: string,
+  walletId: string
+): Promise<OrganizationWallet | null> {
+  const rows = await db
+    .select()
+    .from(organizationWallets)
+    .where(and(activeOf(organizationId), eq(organizationWallets.id, walletId)))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/** The setting saved under this org; null means the primary and no fallback.
+ * One saved before the workflow moved org reads as unset. */
+export async function findWorkflowWalletSetting(
+  workflowId: string,
+  organizationId: string,
+  client: WalletDb = db
+): Promise<WorkflowWalletSetting | null> {
+  const rows = await client
+    .select({
+      walletId: workflowWallets.walletId,
+      fallbackWalletId: workflowWallets.fallbackWalletId,
+    })
+    .from(workflowWallets)
+    .where(
+      and(
+        eq(workflowWallets.workflowId, workflowId),
+        eq(workflowWallets.organizationId, organizationId)
+      )
+    )
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/** The primary with no fallback is stored as no row, like a new workflow. */
+export async function saveWorkflowWalletSetting(
+  input: WorkflowWalletSave
+): Promise<void> {
+  const isDefault =
+    input.walletId === input.primaryWalletId && input.fallbackWalletId === null;
+  if (isDefault) {
+    await db
+      .delete(workflowWallets)
+      .where(eq(workflowWallets.workflowId, input.workflowId));
+    return;
+  }
+  // The org is set on update too, replacing a row left from another org.
+  const values = {
+    organizationId: input.organizationId,
+    walletId: input.walletId,
+    fallbackWalletId: input.fallbackWalletId,
+    setByUserId: input.setByUserId,
+    setAt: new Date(),
+  };
+  await db
+    .insert(workflowWallets)
+    .values({ workflowId: input.workflowId, ...values })
+    .onConflictDoUpdate({ target: workflowWallets.workflowId, set: values });
+}
+
+/** Active wallets of the org by id, for checking a setting's two wallets. */
+export async function findActiveWalletsById(
+  organizationId: string,
+  walletIds: string[]
+): Promise<OrganizationWallet[]> {
+  if (walletIds.length === 0) {
+    return [];
+  }
+  return await db
+    .select()
+    .from(organizationWallets)
+    .where(
+      and(activeOf(organizationId), inArray(organizationWallets.id, walletIds))
+    );
+}
+
+function toRunWallets(row: {
+  walletId: string | null;
+  walletAddress: string | null;
+  fallbackWalletId: string | null;
+  fallbackWalletAddress: string | null;
+  walletFallbackChainIds: number[] | null;
+}): RunWallets | null {
+  if (row.walletId === null || row.walletAddress === null) {
+    return null;
+  }
+  return {
+    walletId: row.walletId,
+    walletAddress: row.walletAddress,
+    fallbackWalletId: row.fallbackWalletId,
+    fallbackWalletAddress: row.fallbackWalletAddress,
+    fallbackChainIds: row.walletFallbackChainIds ?? [],
+  };
+}
+
+// Built on use, not at load: tests that mock the schema load this module too.
+function runWalletColumns() {
+  return {
+    walletId: workflowExecutions.walletId,
+    walletAddress: workflowExecutions.walletAddress,
+    fallbackWalletId: workflowExecutions.fallbackWalletId,
+    fallbackWalletAddress: workflowExecutions.fallbackWalletAddress,
+    walletFallbackChainIds: workflowExecutions.walletFallbackChainIds,
+  };
+}
+
+/** The run's wallets as already fixed; null before its first signing step. */
+export async function findRunWallets(
+  executionId: string
+): Promise<RunWallets | null> {
+  const rows = await db
+    .select(runWalletColumns())
+    .from(workflowExecutions)
+    .where(eq(workflowExecutions.id, executionId))
+    .limit(1);
+  return rows[0] ? toRunWallets(rows[0]) : null;
+}
+
+/**
+ * Fixes the run's wallets once. Two steps racing both write the same choice
+ * or lose to the first; the stored row is read back either way.
+ */
+export async function fixRunWallets(
+  executionId: string,
+  chosen: RunWallets
+): Promise<RunWallets | null> {
+  await db
+    .update(workflowExecutions)
+    .set({
+      walletId: chosen.walletId,
+      walletAddress: chosen.walletAddress,
+      fallbackWalletId: chosen.fallbackWalletId,
+      fallbackWalletAddress: chosen.fallbackWalletAddress,
+    })
+    .where(
+      and(
+        eq(workflowExecutions.id, executionId),
+        isNull(workflowExecutions.walletId)
+      )
+    );
+  return await findRunWallets(executionId);
+}
+
+/** Records that the run moved to its fallback on this chain. */
+export async function addRunFallbackChain(
+  executionId: string,
+  chainId: number
+): Promise<void> {
+  const chains = sql`coalesce(${workflowExecutions.walletFallbackChainIds}, '{}'::integer[])`;
+  await db
+    .update(workflowExecutions)
+    .set({
+      walletFallbackChainIds: sql`array_append(${chains}, ${chainId}::integer)`,
+    })
+    .where(
+      and(
+        eq(workflowExecutions.id, executionId),
+        sql`not (${chainId}::integer = any(${chains}))`
+      )
+    );
+}
+
+type LastRunJson = {
+  walletId: string | null;
+  fallbackChainIds: number[] | null;
+};
+
+// Only the latest runs are looked at, so a workflow that never signs costs a
+// short index scan instead of its whole history.
+const LAST_RUN_LOOKBACK = 20;
+
+/** Every live workflow of the org with its wallet, fallback and last signing run. */
+export async function listWorkflowWalletAssignments(
+  organizationId: string,
+  primaryWalletId: string
+): Promise<WorkflowWalletAssignment[]> {
+  const lastRun = sql<LastRunJson | null>`(
+    select json_build_object('walletId', r.wallet_id, 'fallbackChainIds', r.wallet_fallback_chain_ids)
+    from (
+      select e.wallet_id, e.wallet_fallback_chain_ids, e.started_at
+      from ${workflowExecutions} e
+      where e.workflow_id = ${qualified(workflows.id)}
+        and e.deleted_at is null
+      order by e.started_at desc
+      limit ${LAST_RUN_LOOKBACK}
+    ) r
+    where r.wallet_id is not null
+    order by r.started_at desc
+    limit 1
+  )`;
+  const rows = await db
+    .select({
+      workflowId: workflows.id,
+      name: workflows.name,
+      projectId: workflows.projectId,
+      enabled: workflows.enabled,
+      walletId: workflowWallets.walletId,
+      fallbackWalletId: workflowWallets.fallbackWalletId,
+      lastRun,
+    })
+    .from(workflows)
+    // A setting saved under another org (a moved workflow) reads as unset.
+    .leftJoin(
+      workflowWallets,
+      and(
+        eq(workflowWallets.workflowId, workflows.id),
+        eq(workflowWallets.organizationId, organizationId)
+      )
+    )
+    .where(
+      and(
+        eq(workflows.organizationId, organizationId),
+        isNull(workflows.deletedAt)
+      )
+    )
+    .orderBy(asc(workflows.name));
+  return rows.map((row) => ({
+    workflowId: row.workflowId,
+    name: row.name,
+    projectId: row.projectId,
+    enabled: row.enabled,
+    walletId: row.walletId ?? primaryWalletId,
+    fallbackWalletId: row.fallbackWalletId ?? null,
+    lastRunWalletId: row.lastRun?.walletId ?? null,
+    lastRunUsedFallback: (row.lastRun?.fallbackChainIds ?? []).length > 0,
+  }));
+}
+
+/** Whether the org sends default writes from a Safe on some chain (Sender on). */
+export async function hasSenderSafe(organizationId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: safeWallets.id })
+    .from(safeWallets)
+    .where(
+      and(
+        eq(safeWallets.organizationId, organizationId),
+        eq(safeWallets.status, "deployed"),
+        eq(safeWallets.isSigningActive, true)
+      )
+    )
+    .limit(1);
+  return row !== undefined;
 }

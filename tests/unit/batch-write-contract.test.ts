@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/org-wallets/run-wallet", async () =>
+  (await import("../mocks/step-mocks")).primaryRunWallet()
+);
+vi.mock("@/lib/org-wallets/fallback", async () =>
+  (await import("../mocks/step-mocks")).noWalletFallback()
+);
 
 vi.mock("@/lib/workflow/executor/step-handler", async () =>
   (await import("../mocks/step-mocks")).stepHandlerPassthrough()
@@ -173,12 +179,19 @@ vi.mock("@/lib/web3/gas-preflight", () => ({
     walletAddress,
 }));
 
+// [txContext, walletAddress] of each nonce session opened.
+const { nonceSessions } = vi.hoisted(() => ({
+  nonceSessions: [] as [unknown, unknown][],
+}));
 vi.mock("@/lib/web3/transaction-manager", () => ({
   withNonceSession: (
-    _txContext: unknown,
-    _walletAddress: unknown,
+    txContext: unknown,
+    walletAddress: unknown,
     fn: (session: unknown) => unknown
-  ) => fn({ walletAddress: "0xwalletaddress", chainId: 1 }),
+  ) => {
+    nonceSessions.push([txContext, walletAddress]);
+    return fn({ walletAddress: "0xwalletaddress", chainId: 1 });
+  },
 }));
 
 const mockStaticCall = vi.fn();
@@ -199,16 +212,19 @@ vi.mock("ethers", async () => {
 import { ethers } from "ethers";
 import { MULTICALL3_ABI } from "@/lib/contracts/multicall3";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { WALLET_SOURCE } from "@/lib/org-wallets/constants";
 import {
   OnChainPendingError,
   OnChainRevertError,
 } from "@/lib/web3/onchain-revert";
+import { initializeWalletSigner } from "@/lib/web3/wallet-helpers";
 import {
   applyBatchFailOnError,
   type BatchWriteContractCoreInput,
   batchWriteContractCore,
   buildCallsWithMeta,
 } from "@/plugins/web3/steps/batch-write-contract-core";
+import { walletForSpendSpy } from "../mocks/step-mocks";
 
 const WORK_ABI = JSON.stringify([
   {
@@ -1591,5 +1607,72 @@ describe("batch-write-contract - simulateAt next-block", () => {
       errorClass: ExecutionErrorType.USER,
     });
     expect(mockSimulateAtNextBlock).not.toHaveBeenCalled();
+  });
+});
+
+describe("batch-write-contract - fallback wallet", () => {
+  const BACKUP = "0x4444444444444444444444444444444444444444";
+  const BACKUP_WALLET = {
+    id: "wallet-backup",
+    address: BACKUP,
+    turnkeySubOrgId: "sub-backup",
+    isPrimary: false,
+    source: WALLET_SOURCE.FALLBACK,
+  };
+
+  beforeEach(() => {
+    nonceSessions.length = 0;
+  });
+
+  it("simulates, checks gas, signs and sends with the fallback wallet the check picks", async () => {
+    walletForSpendSpy.mockImplementationOnce(() =>
+      Promise.resolve({ ok: true as const, wallet: BACKUP_WALLET })
+    );
+    mockStaticCall.mockResolvedValueOnce([SUCCESS_RETURN, SUCCESS_RETURN]);
+
+    const result = await batchWriteContractCore(baseInput({}));
+
+    expect(result.success).toBe(true);
+    expect(mockStaticCall.mock.calls[0]?.[1]).toMatchObject({ from: BACKUP });
+    expect(mockPreflightGasBalance.mock.calls[0]?.[0]).toMatchObject({
+      holderAddress: BACKUP,
+    });
+    expect(nonceSessions).toEqual([
+      [expect.objectContaining({ wallet: BACKUP_WALLET }), BACKUP],
+    ]);
+    expect(vi.mocked(initializeWalletSigner).mock.calls[0]?.[3]).toEqual(
+      BACKUP_WALLET
+    );
+    expect(mockExecuteContractCall).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives the fallback check the step's own gas settings", async () => {
+    mockResolveGasLimitOverrides.mockReturnValue({
+      multiplierOverride: 1.5,
+      gasLimitOverride: undefined,
+    });
+    let need: { gas?: Record<string, unknown> } | null = null;
+    walletForSpendSpy.mockImplementationOnce(async (input) => {
+      need = (await input.need()) as typeof need;
+      return { ok: true as const, wallet: input.chosen };
+    });
+    mockStaticCall.mockResolvedValueOnce([SUCCESS_RETURN, SUCCESS_RETURN]);
+
+    await batchWriteContractCore(
+      baseInput({
+        gasLimitMultiplier: "1.5",
+        priorityFeeGwei: "2",
+        maxFeeGwei: "40",
+      })
+    );
+
+    expect(mockResolveGasLimitOverrides).toHaveBeenCalledWith("1.5");
+    expect(need).toMatchObject({
+      gas: {
+        multiplierOverride: 1.5,
+        priorityFeeOverride: BigInt(2e9),
+        maxFeeOverride: BigInt(40e9),
+      },
+    });
   });
 });

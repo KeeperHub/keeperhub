@@ -12,6 +12,26 @@ import {
 const DIRECT_ID_PREFIX_REGEX = /^direct-/;
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/org-wallets/run-wallet", async () =>
+  (await import("../mocks/step-mocks")).primaryRunWallet()
+);
+const fallbackSpy = vi.hoisted(() => ({
+  walletForSpend: vi.fn(
+    (input: {
+      chosen: unknown;
+    }): Promise<
+      | { ok: boolean; wallet: unknown }
+      | { ok: false; code: string; message: string }
+    > => Promise.resolve({ ok: true, wallet: input.chosen })
+  ),
+}));
+vi.mock("@/lib/org-wallets/fallback", () => fallbackSpy);
+// The ceiling's org payers: the wallet the getOrganizationWalletAddress mock gives.
+vi.mock("@/lib/org-wallets/repository", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  listWalletAddressesEverHeld: () =>
+    Promise.resolve(["0xwalletaddress1234567890123456789012345678"]),
+}));
 
 // supported_tokens rows the stablecoin ceiling reads, set per test.
 const registry = vi.hoisted(() => ({
@@ -409,6 +429,7 @@ import {
   SenderNotChosenError,
 } from "@/lib/safe/sender-not-chosen";
 import { resolveSignerForNode } from "@/lib/safe/signer-resolver";
+import { resolveGasLimitOverrides } from "@/lib/web3/gas-defaults";
 import { GasLimitTooLowError } from "@/lib/web3/gas-limit-error";
 import {
   NextBlockSimulationUnsupportedError,
@@ -712,7 +733,8 @@ describe("writeContractCore signer chain ID", () => {
     expect(initializeWalletSigner).toHaveBeenCalledWith(
       "org-1",
       "https://rpc.example.com",
-      11_155_111
+      11_155_111,
+      expect.objectContaining({ id: "wallet-primary" })
     );
   });
 
@@ -730,7 +752,8 @@ describe("writeContractCore signer chain ID", () => {
     expect(initializeWalletSigner).toHaveBeenCalledWith(
       "org-1",
       "https://rpc.example.com",
-      1
+      1,
+      expect.objectContaining({ id: "wallet-primary" })
     );
   });
 });
@@ -2446,6 +2469,80 @@ describe("writeContractCore payerParam (#2470)", () => {
     };
     expect(sent.args).toEqual(["1", SAFE_ADDRESS]);
     expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
+  it("moves the payer argument to the fallback wallet and checks the ceiling again", async () => {
+    const BACKUP = "0x4444444444444444444444444444444444444444";
+    fallbackSpy.walletForSpend.mockImplementationOnce(() =>
+      Promise.resolve({
+        ok: true,
+        wallet: {
+          id: "wallet-backup",
+          address: BACKUP,
+          turnkeySubOrgId: "sub-backup",
+          isPrimary: false,
+          source: "fallback",
+        },
+      })
+    );
+
+    const result = await writeContractCore({
+      ...baseInput,
+      payerParam: "refundAddress",
+    });
+
+    expect(result.success).toBe(true);
+    const sent = mockExecuteContractCall.mock.calls[0]?.[1] as {
+      args: unknown[];
+    };
+    expect(sent.args).toEqual(["1", BACKUP]);
+    expect(stablecoinCeilingArgsAtCall).toEqual(["1", BACKUP]);
+  });
+
+  it("fails as the user's, before anything is signed, when both wallets are short", async () => {
+    fallbackSpy.walletForSpend.mockImplementationOnce(() =>
+      Promise.resolve({
+        ok: false,
+        code: "INSUFFICIENT_BALANCE",
+        message: "Insufficient wallet balance: neither wallet can pay.",
+      })
+    );
+
+    const result = await writeContractCore({
+      ...baseInput,
+      functionArgs: JSON.stringify(["1", RECIPIENT]),
+    });
+
+    expect(result).toMatchObject({
+      success: false,
+      error: "Insufficient wallet balance: neither wallet can pay.",
+      errorClass: ExecutionErrorType.USER,
+    });
+    expect(initializeWalletSigner).not.toHaveBeenCalled();
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
+  it("gives the fallback check the step's own gas settings", async () => {
+    vi.mocked(resolveGasLimitOverrides).mockReturnValueOnce({
+      multiplierOverride: 3,
+      gasLimitOverride: undefined,
+    });
+    await writeContractCore({
+      ...baseInput,
+      functionArgs: JSON.stringify(["1", RECIPIENT]),
+      priorityFeeGwei: "2",
+      maxFeeGwei: "40",
+    });
+
+    const input = fallbackSpy.walletForSpend.mock.calls[0]?.[0] as unknown as {
+      need: () => Promise<{ gas?: Record<string, unknown> } | null>;
+    };
+    const need = await input.need();
+    expect(need?.gas).toMatchObject({
+      multiplierOverride: 3,
+      priorityFeeOverride: BigInt(2e9),
+      maxFeeOverride: BigInt(40e9),
+    });
   });
 
   it("fails without broadcasting when payerParam is not an address argument", async () => {

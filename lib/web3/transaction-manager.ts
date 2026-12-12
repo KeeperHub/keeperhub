@@ -21,6 +21,7 @@ import { db } from "@/lib/db";
 import { explorerConfigs } from "@/lib/db/schema";
 import { getTransactionUrl } from "@/lib/explorer";
 import { ErrorCategory, logUserError, logWarn } from "@/lib/logging";
+import type { SigningWallet } from "@/lib/org-wallets/types";
 import { getRpcProviderFromUrls } from "@/lib/rpc/provider-factory";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { initializeWalletSigner } from "@/lib/web3/wallet-helpers";
@@ -43,6 +44,8 @@ export type TransactionContext = {
   chainId: number;
   rpcUrl: string;
   rpcManager: RpcProviderManager;
+  /** The run's wallet; the primary when absent. */
+  wallet?: SigningWallet;
 };
 
 export type TransactionResult = {
@@ -202,7 +205,8 @@ export async function executeTransaction(
     const signer = await initializeWalletSigner(
       context.organizationId,
       context.rpcUrl,
-      context.chainId
+      context.chainId,
+      context.wallet
     );
     const provider = signer.provider;
 

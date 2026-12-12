@@ -377,9 +377,11 @@ export async function protocolWriteStep(
       sendMode: input.sendMode,
       usePrivateMempool: input.usePrivateMempool,
       strict: input.strict,
+      // workflowId marks a workflow run, which signs with the workflow's wallet.
       _context: input._context
         ? {
             executionId: input._context.executionId,
+            workflowId: input._context.workflowId,
           }
         : undefined,
     };

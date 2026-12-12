@@ -886,6 +886,18 @@ export const workflowExecutions = pgTable(
      * filter deleted_at IS NULL.
      */
     deletedAt: timestamp("deleted_at"),
+    /**
+     * The run's wallet and fallback, fixed the first time one of its steps
+     * signs (lib/org-wallets/run-wallet.ts), so a later change applies from
+     * the next run. Null on runs that never signed and on older runs. No
+     * foreign key: wallet rows go only with their org, and so do its runs.
+     */
+    walletId: text("wallet_id"),
+    walletAddress: text("wallet_address"),
+    fallbackWalletId: text("fallback_wallet_id"),
+    fallbackWalletAddress: text("fallback_wallet_address"),
+    // Chains on which this run moved to its fallback; later steps there stay on it.
+    walletFallbackChainIds: integer("wallet_fallback_chain_ids").array(),
   },
   (table) => [
     /**
@@ -1233,6 +1245,7 @@ export {
   type SafeRoleProtocol,
   type SafeWallet,
   type SecurityAuditLog,
+  type ShortfallWorkflowEntry,
   type SupportedToken,
   safeRoleAllowances,
   safeRoleDirectRules,
@@ -1243,13 +1256,17 @@ export {
   supportedTokens,
   type WalletCreationRequest,
   type WalletLock,
+  type WalletShortfall,
   type WorkflowHistory,
   type WorkflowPublicTag,
+  type WorkflowWallet,
   walletCreationRequests,
   walletLocks,
+  walletShortfalls,
   workflowHistory,
   workflowPublicTags,
   workflowRatings,
+  workflowWallets,
 } from "./schema-extensions";
 export {
   failureAlertChannels,

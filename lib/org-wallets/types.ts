@@ -11,7 +11,9 @@ import type {
   REQUEST_START,
   SPEND_ASSET,
   SPEND_REFUSAL,
+  WALLET_ALERT_KIND,
   WALLET_ERROR,
+  WALLET_SOURCE,
 } from "./constants";
 
 type SpendAsset = (typeof SPEND_ASSET)[keyof typeof SPEND_ASSET];
@@ -275,3 +277,140 @@ export type OwnerContext = {
   ownerUserId: string;
   ownerLabel: string;
 };
+
+export type WalletSource = (typeof WALLET_SOURCE)[keyof typeof WALLET_SOURCE];
+
+/** A workflow's wallet choice; no stored row reads as the primary, no fallback. */
+export type WorkflowWalletSetting = {
+  walletId: string;
+  fallbackWalletId: string | null;
+};
+
+export type WorkflowWalletSave = WorkflowWalletSetting & {
+  workflowId: string;
+  organizationId: string;
+  primaryWalletId: string;
+  setByUserId: string;
+};
+
+/** The wallets a run signs with, fixed the first time one of its steps signs. */
+export type RunWallets = {
+  walletId: string;
+  walletAddress: string;
+  fallbackWalletId: string | null;
+  fallbackWalletAddress: string | null;
+  /** Chains on which the run moved to its fallback. */
+  fallbackChainIds: number[];
+};
+
+type RunWalletsFound = {
+  ok: true;
+  wallets: RunWallets;
+};
+
+export type RunWalletsResult = RunWalletsFound | WalletRefused;
+
+/** The wallet a step signs with, and why it was chosen. */
+export type SigningWallet = {
+  id: string;
+  address: string;
+  turnkeySubOrgId: string | null;
+  isPrimary: boolean;
+  source: WalletSource;
+  /** The run's fallback, set on the workflow's own wallet only. */
+  fallbackWalletId?: string | null;
+};
+
+type SigningWalletFound = {
+  ok: true;
+  wallet: SigningWallet;
+};
+
+export type SigningWalletResult = SigningWalletFound | WalletRefused;
+
+/** One workflow on the assignments overview. */
+export type WorkflowWalletAssignment = {
+  workflowId: string;
+  name: string;
+  projectId: string | null;
+  enabled: boolean;
+  walletId: string;
+  fallbackWalletId: string | null;
+  /** The wallet its latest signing run started on, if any. */
+  lastRunWalletId: string | null;
+  /** Whether that run moved to its fallback on any chain. */
+  lastRunUsedFallback: boolean;
+};
+
+/** The gas settings a step sends with, so the check asks what the send will. */
+export type SpendGasSettings = {
+  multiplierOverride?: number;
+  gasLimitOverride?: bigint;
+  priorityFeeOverride?: bigint;
+  maxFeeOverride?: bigint;
+  /** Send as Bundle: tips rise over these blocks, raising the fee cap; Send
+   * ahead can put them up to `aheadBlocks` further out. */
+  bundle?: { blocks: number; tipIncreasePercent: number; aheadBlocks?: number };
+};
+
+/** What one send needs from the wallet that signs it. */
+export type SpendNeed = {
+  to: string;
+  data: string;
+  /** Call data as sent from `holder`, when an argument names the sender. */
+  dataFor?: (holder: string) => string;
+  valueWei: bigint;
+  /** Also paid from the native balance, but not sent as value (Arc's USDC). */
+  mirroredWei?: bigint;
+  /** The token the step sends; `shown` turns raw units into the step's units. */
+  token:
+    | (TokenSpend & {
+        symbol: string;
+        decimals: number;
+        shown?: (raw: bigint) => bigint;
+      })
+    | null;
+  /** False when a sponsor pays gas, so only the value counts. */
+  gasPaidByWallet: boolean;
+  gas?: SpendGasSettings;
+};
+
+/** An amount of one asset the wallet was seen to hold. */
+export type CoveredAmount = {
+  assetKey: string;
+  amount: bigint;
+};
+
+type CoverKnown = {
+  state: "covered";
+  covered: CoveredAmount[];
+};
+
+type CoverUnknown = {
+  state: "unknown";
+};
+
+export type ShortfallFound = {
+  state: "short";
+  asset: SpendAsset;
+  assetKey: string;
+  neededWei: bigint;
+  balanceWei: bigint;
+};
+
+export type SpendCover = CoverKnown | CoverUnknown | ShortfallFound;
+
+/** A move to the fallback, for the shortfall record and its alert. */
+export type ShortfallRecord = {
+  organizationId: string;
+  walletId: string;
+  fallbackWalletId: string;
+  chainId: number;
+  workflowId: string | null;
+  shortfall: ShortfallFound;
+  symbol: string;
+  decimals: number;
+};
+
+export type WalletAlertKind =
+  (typeof WALLET_ALERT_KIND)[keyof typeof WALLET_ALERT_KIND];

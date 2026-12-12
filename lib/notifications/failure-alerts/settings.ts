@@ -1032,6 +1032,8 @@ export const HISTORY_ALERT_KINDS = [
   "workflow_alerts_resumed",
   "workflow_alerts_pause_ended",
   "recipients_removed",
+  "wallet_fallback",
+  "wallet_funded",
 ] as const;
 
 /** "Who caused it" as KeeperHub shows it: the person's name or role, else KeeperHub. */

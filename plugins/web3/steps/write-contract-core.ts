@@ -59,7 +59,6 @@ import { refuseSponsoredSpend } from "@/lib/org-wallets/preflight";
 import { getChainBuilderRpcUrls } from "@/lib/rpc/config-service";
 import { redactAllUrls } from "@/lib/rpc/scrub-rpc-urls";
 import {
-  getOrganizationWalletAddress,
   initializeWalletSigner,
 } from "@/lib/web3/wallet-helpers";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
@@ -78,7 +77,13 @@ import {
   executeContractCallAsSafe,
 } from "@/lib/safe/execute-as-safe";
 import { web3ConnectionFailure } from "@/lib/safe/sender-not-chosen";
-import { resolveSignerForNode, SIGNER_MODE } from "@/lib/safe/signer-resolver";
+import { SIGNER_MODE } from "@/lib/safe/signer-resolver";
+import { walletForSpend } from "@/lib/org-wallets/fallback";
+import {
+  resolveStepSigner,
+  runSigningWallet,
+  type StepSignerResult,
+} from "@/lib/org-wallets/run-wallet";
 import {
   preflightGasBalance,
   resolveFundingHolder,
@@ -605,7 +610,17 @@ async function writeContractCoreImpl(
       route: bundleStep,
       chainId,
       organizationId,
-      readWallet: () => getOrganizationWalletAddress(organizationId),
+      readWallet: async () => {
+        const wallet = await runSigningWallet(
+          _context ?? {},
+          organizationId,
+          chainId
+        );
+        if (!wallet.ok) {
+          throw new Error(wallet.message);
+        }
+        return wallet.wallet.address;
+      },
       // Without an RPC the replay still returns its decided miss, or not-checked for a later check to settle.
       rpcManager: resolved.ok ? resolved.rpc.rpcManager : NO_RPC,
       traceExecuted,
@@ -634,7 +649,7 @@ async function writeContractCoreImpl(
     const prepared = await prepareBundleRoute({
       organizationId,
       chainId,
-      context: _context,
+      context: _context ?? {},
       config: input,
     });
     if (!prepared.ok) {
@@ -711,24 +726,14 @@ async function writeContractCoreImpl(
     }
   }
 
-  // Get wallet address for nonce management
-  let walletAddress: string;
-  try {
-    walletAddress = await getOrganizationWalletAddress(organizationId);
-  } catch (error) {
-    return {
-      success: false,
-      error: `Failed to get wallet address: ${getErrorMessage(error)}`,
-      errorClass: ExecutionErrorType.SYSTEM,
-    };
-  }
-
   // Decide whether to route this write through the org's Safe on this chain.
   // In "safe" mode msg.sender at the target contract becomes the Safe address;
   // the Turnkey EOA still signs the outer tx and pays gas.
-  let signerMode: Awaited<ReturnType<typeof resolveSignerForNode>>;
+  // The run's wallet signs, unless the step sends from a Safe (the primary's).
+  let stepSigner: StepSignerResult;
   try {
-    signerMode = await resolveSignerForNode({
+    stepSigner = await resolveStepSigner({
+      context: _context ?? {},
       organizationId,
       chainId,
       web3Connection,
@@ -737,6 +742,15 @@ async function writeContractCoreImpl(
     // A class keeps failOnError=false from softening it; USER or SYSTEM by message.
     return web3ConnectionFailure(error, userOrSystemErrorClass);
   }
+  if (!stepSigner.ok) {
+    return {
+      success: false,
+      error: stepSigner.message,
+      errorClass: ExecutionErrorType.SYSTEM,
+    };
+  }
+  const { wallet: stepWallet, signerMode } = stepSigner;
+  let payerArgIndex: number | undefined;
 
   const signerRefusal = bundleRoute && bundleSignerRefusal(signerMode, bundleRoute.mode);
   if (signerRefusal) {
@@ -759,7 +773,8 @@ async function writeContractCoreImpl(
         errorClass: ExecutionErrorType.SYSTEM,
       };
     }
-    args[payerIndex] = resolveFundingHolder(signerMode, walletAddress);
+    args[payerIndex] = resolveFundingHolder(signerMode, stepWallet.address);
+    payerArgIndex = payerIndex;
     const refusal = await enforceStablecoinCeiling();
     if (refusal) {
       return refusal;
@@ -821,6 +836,81 @@ async function writeContractCoreImpl(
     }
   }
 
+  const callData = sponsoredCallData(parsedAbi, abiFunction, args);
+  const spend = await walletForSpend({
+    context: _context ?? {},
+    organizationId,
+    chainId,
+    rpcManager,
+    chosen: stepWallet,
+    need: () =>
+      Promise.resolve(
+        callData === null
+          ? null
+          : {
+              to: contractAddress,
+              data: callData,
+              dataFor: (holder: string) =>
+                payerArgIndex === undefined
+                  ? callData
+                  : (sponsoredCallData(
+                      parsedAbi,
+                      abiFunction,
+                      args.map((arg, index) =>
+                        index === payerArgIndex
+                          ? resolveFundingHolder(signerMode, holder)
+                          : arg
+                      )
+                    ) ?? callData),
+              valueWei: parsedEthValue ?? BigInt(0),
+              token: null,
+              gas: {
+                multiplierOverride,
+                gasLimitOverride,
+                priorityFeeOverride,
+                maxFeeOverride,
+                bundle: bundleRoute && {
+                  blocks: bundleRoute.settings.blocks,
+                  tipIncreasePercent: bundleRoute.settings.tipIncreasePercent,
+                  aheadBlocks: bundleRoute.settings.sendAhead?.blocks,
+                },
+              },
+              gasPaidByWallet:
+                bundleRoute !== undefined ||
+                !shouldTrySponsorship({
+                  chainId,
+                  signerMode,
+                  sponsorGas,
+                  usePrivateMempool,
+                  simulatesNextBlock: simulation !== undefined,
+                  customFees:
+                    priorityFeeOverride !== undefined ||
+                    maxFeeOverride !== undefined,
+                }),
+            }
+      ),
+  });
+  if (!spend.ok) {
+    return {
+      success: false,
+      error: spend.message,
+      errorClass: ExecutionErrorType.USER,
+    };
+  }
+  const signingWallet = spend.wallet;
+  // The paying address follows the wallet that signs, and is checked again.
+  if (signingWallet !== stepWallet && payerArgIndex !== undefined) {
+    args[payerArgIndex] = resolveFundingHolder(
+      signerMode,
+      signingWallet.address
+    );
+    const refusal = await enforceStablecoinCeiling();
+    if (refusal) {
+      return refusal;
+    }
+  }
+  const walletAddress = signingWallet.address;
+
   // Build transaction context
   const txContext: TransactionContext = {
     organizationId,
@@ -829,6 +919,7 @@ async function writeContractCoreImpl(
     chainId,
     rpcUrl,
     rpcManager,
+    wallet: signingWallet,
   };
 
   // A bundle never takes the sponsored route or the public mempool.
@@ -902,6 +993,7 @@ async function writeContractCoreImpl(
 
       const sponsoredResult = await executeSponsoredContractTransaction({
         organizationId,
+        wallet: signingWallet,
         executionId: _context?.executionId ?? "direct-execution",
         chainId,
         rpcUrl,
@@ -1026,7 +1118,12 @@ async function writeContractCoreImpl(
     // Initialize wallet signer
     let signer: Awaited<ReturnType<typeof initializeWalletSigner>>;
     try {
-      signer = await initializeWalletSigner(organizationId, rpcUrl, chainId);
+      signer = await initializeWalletSigner(
+        organizationId,
+        rpcUrl,
+        chainId,
+        signingWallet
+      );
     } catch (error) {
       return {
         success: false,

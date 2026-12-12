@@ -44,6 +44,9 @@ type AuthorizeArgs = {
   headers: Headers;
   /** Lines the wallet signature also covers (wallet accounts). */
   details?: readonly string[];
+  /** A refusal the route already knows (wrong id, not allowed for this
+   * wallet): answered after the role and MFA checks, before the challenge. */
+  refusal?: NextResponse;
 };
 
 export type AuthorizeResult =
@@ -97,6 +100,19 @@ function roleFloorDenial(roleFloor: RoleFloor): {
   );
 }
 
+/** A session still waiting on its second factor: refused before a route's
+ * own change checks. Null once fully signed in. */
+export function secondFactorPending(
+  session: AuthorizeSession
+): NextResponse | null {
+  const sess = session.session as { requiresMfa?: boolean | null };
+  return sess.requiresMfa === true
+    ? deny(403, "mfa_pending", MFA_PENDING_MESSAGE).response
+    : null;
+}
+
+const MFA_PENDING_MESSAGE = "Complete step-up verification before this action";
+
 export async function authorizeAction(
   args: AuthorizeArgs
 ): Promise<AuthorizeResult> {
@@ -134,16 +150,11 @@ export async function authorizeAction(
       return roleFloorDenial(roleFloor);
     }
   }
-
   // Stage 3: non-wallet enrollment + session step-up. Wallet accounts are
   // exempt -- their signature is the factor, enforced in stage 5.
   if (accountKind !== "wallet") {
     if (sess.requiresMfa === true) {
-      return deny(
-        403,
-        "mfa_pending",
-        "Complete step-up verification before this action"
-      );
+      return deny(403, "mfa_pending", MFA_PENDING_MESSAGE);
     }
     if (!(await hasTwoFactor(user.id))) {
       return deny(
@@ -167,6 +178,12 @@ export async function authorizeAction(
         "Your organization requires two-factor authentication. Add a second factor to continue."
       );
     }
+  }
+
+  // The session is fully signed in: the route's known refusal, before any
+  // code or signature is used up.
+  if (args.refusal) {
+    return { ok: false, response: args.refusal };
   }
 
   // Stage 5: the action step-up challenge, surfaced unchanged.

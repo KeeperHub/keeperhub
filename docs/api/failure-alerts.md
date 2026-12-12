@@ -150,8 +150,8 @@ Every alert, reminder, recovery and notice sent to the organization, newest firs
 | `limit` | number | Rows per page, at most 500 |
 | `workflow` | string | A workflow's exact id, or part of its current name, so alerts sent before a rename still match. At most 200 characters |
 | `workflowId` | string | One workflow's exact id |
-| `kind` | string | One message kind, such as `alert`, `reminder`, `recovery`, `workflow_alerts_paused`, `workflow_alerts_resumed`, `workflow_alerts_pause_ended` or `recipients_removed` |
-| `scope` | string | `alerts`: alerts, reminders, recoveries and notices about silencing, without the organization-wide pause notices or tests. `people`: what people did: pauses and resumes (of one workflow or the whole organization), removals from alerts and tests |
+| `kind` | string | One message kind, such as `alert`, `reminder`, `recovery`, `workflow_alerts_paused`, `workflow_alerts_resumed`, `workflow_alerts_pause_ended`, `recipients_removed`, `wallet_fallback` (a workflow's wallet ran short, so it sent from its fallback) or `wallet_funded` (that wallet covers its sends again) |
+| `scope` | string | `alerts`: alerts, reminders, recoveries, wallet shortfall and funded messages, and notices about silencing, without the organization-wide pause notices or tests. `people`: what people did: pauses and resumes (of one workflow or the whole organization), removals from alerts and tests |
 | `result` | string | `delivered`, `failed`, `waiting` or `withdrawn` |
 | `channel` | string | `email`, `slack`, `discord`, `telegram` or `pagerduty` |
 | `by` | string | Who caused it: a person's name, or `KeeperHub` |

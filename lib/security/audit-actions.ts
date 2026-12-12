@@ -95,6 +95,10 @@ const ACTION_MAP: Record<string, AuditActionDescription> = {
     phrase: "renamed an org wallet",
     kind: "change",
   },
+  [WALLET_AUDIT_ACTION.WORKFLOW_WALLET_CHANGED]: {
+    phrase: "changed a workflow's wallet",
+    kind: "change",
+  },
   "agentic_wallet.hmac_rotated": {
     phrase: "rotated a wallet signing key",
     kind: "change",
