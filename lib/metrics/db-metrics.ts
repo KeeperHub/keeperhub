@@ -44,7 +44,6 @@ import {
   member,
   organization,
   organizationSubscriptions,
-  organizationWallets,
   pendingTransactions,
   platformSwitches,
   sessions,
@@ -61,6 +60,7 @@ import {
   ANONYMOUS_ORG_SLUG,
   NA_ERROR_TYPE,
 } from "@/lib/metrics/metric-constants";
+import { countActiveWallets } from "@/lib/org-wallets/repository";
 import { PLATFORM_SWITCHES } from "@/lib/platform-switches";
 import { DAY_MS } from "@/lib/utils/duration";
 import type { BillingStatus } from "./types";
@@ -1317,10 +1317,7 @@ export async function getInfraStatsFromDb(): Promise<InfraStats> {
         .select({ count: count() })
         .from(chains)
         .where(eq(chains.isEnabled, true)),
-      db
-        .select({ count: count() })
-        .from(organizationWallets)
-        .where(eq(organizationWallets.isActive, true)),
+      countActiveWallets(db),
       db
         .select({ count: count() })
         .from(sessions)
@@ -1331,7 +1328,7 @@ export async function getInfraStatsFromDb(): Promise<InfraStats> {
       apiKeysTotal: Number(apiKeysResult[0]?.count) || 0,
       chainsTotal: Number(chainsResult[0]?.count) || 0,
       chainsEnabled: Number(chainsEnabledResult[0]?.count) || 0,
-      walletsTotal: Number(walletsResult[0]?.count) || 0,
+      walletsTotal: walletsResult,
       sessionsActive: Number(sessionsResult[0]?.count) || 0,
     };
   } catch (error) {
