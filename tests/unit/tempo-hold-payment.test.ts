@@ -66,6 +66,18 @@ vi.mock("@/plugins/tempo/steps/tempo-tx-core", () => ({
   normalizeMemo: (...args: unknown[]) => mockNormalizeMemo(...args),
 }));
 
+const RUN_WALLET = {
+  id: "wallet-b",
+  address: "0x00000000000000000000000000000000000000b2",
+  turnkeySubOrgId: "sub-b",
+  isPrimary: false,
+  source: "workflow",
+};
+const mockRunSigningWallet = vi.fn();
+vi.mock("@/lib/org-wallets/run-wallet", () => ({
+  runSigningWallet: (...args: unknown[]) => mockRunSigningWallet(...args),
+}));
+
 const mockCreateHeldPayment = vi.fn();
 vi.mock("@/lib/tempo/held-payments", () => ({
   createHeldPayment: (...args: unknown[]) => mockCreateHeldPayment(...args),
@@ -102,6 +114,7 @@ function baseInput(
 }
 
 beforeEach(() => {
+  mockRunSigningWallet.mockResolvedValue({ ok: true, wallet: RUN_WALLET });
   vi.clearAllMocks();
   vi.useFakeTimers();
   vi.setSystemTime(NOW_SEC * 1000);
@@ -157,6 +170,13 @@ describe("holdPaymentStep - manual mode", () => {
     }
 
     const signArgs = mockSignTempoTx.mock.calls[0][0];
+    // Signed with the run's wallet, looked up with the run's workflow.
+    expect(signArgs.wallet).toBe(RUN_WALLET);
+    expect(mockRunSigningWallet).toHaveBeenCalledWith(
+      expect.objectContaining({ workflowId: "wf1" }),
+      "org1",
+      expect.any(Number)
+    );
     expect(signArgs.validBefore).toBe(NOW_SEC + DAY);
     expect(signArgs.maxFeePerGasMultiplier).toBe(4);
     expect(signArgs.maxFeePerGasFloor).toBe(BigInt(50_000_000_000));

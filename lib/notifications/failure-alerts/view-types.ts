@@ -338,6 +338,8 @@ export const FAILURE_ALERT_KIND_LABEL: Record<FailureAlertMessageKind, string> =
     cap_warning: "Email limit warning",
     test: "Test",
     recipients_removed: "Removed from alerts",
+    wallet_fallback: "Wallet ran short",
+    wallet_funded: "Wallet funded again",
   };
 
 /** Kinds a person causes, so the By column names them. */

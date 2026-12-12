@@ -21,6 +21,10 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { isAddress } from "viem";
+import {
+  AddedWalletsWarning,
+  useAddedWalletsCheck,
+} from "@/components/organization/added-wallets-warning";
 import { createOrganization } from "@/components/organization/create-organization";
 import { ExecutionDigestSection } from "@/components/organization/execution-digest-section";
 import { MemberSessionsDialog } from "@/components/organization/member-sessions-dialog";
@@ -592,6 +596,10 @@ export function ManageOrgsModal({
     ? organizations.find((org) => org.id === managedOrgId)
     : null;
   const managedOrgName = managedOrg?.name ?? "";
+  const walletCheck = useAddedWalletsCheck(
+    managedOrg?.id ?? null,
+    showDeleteDialog
+  );
 
   // Determine if the managed org is the active session org
   const isManagedOrgActive = managedOrgId === organization?.id;
@@ -1817,12 +1825,19 @@ export function ManageOrgsModal({
               Are you sure you want to delete {managedOrg?.name}? This action
               cannot be undone. All workflows, credentials, and data will be
               permanently deleted.
+              {showDeleteDialog && managedOrg && (
+                <AddedWalletsWarning
+                  check={walletCheck}
+                  isActiveOrg={managedOrg.id === organization?.id}
+                />
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              disabled={walletCheck.status === "checking"}
               onClick={handleDeleteOrg}
             >
               Delete Organization

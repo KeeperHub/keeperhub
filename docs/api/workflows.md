@@ -274,6 +274,94 @@ A malformed key returns `400` with `INVALID_KEY`. A key already used by another 
 
 Use `GET /api/workflows?key=acme/new-workflow` to look a workflow up by its key.
 
+## Workflow Wallet
+
+Every workflow signs with one of the organization's EVM wallets: the primary, unless an owner or admin picks another. A workflow can also have a fallback wallet.
+
+When a workflow has a fallback, Transfer Native Token, Transfer ERC20 Token, Approve ERC20 Token, Write Contract, Batch Write Contract and the protocol actions (which run as Write Contract) check the balance before they send. Transfer ERC20 Token checks the token it sends; the others check only the native value they send and gas, not tokens a contract pulls. Gas counts when the wallet pays it: a send left to gas sponsorship counts it only once the organization's gas credits are used up, and a Send as Bundle step counts the higher fee its rising tips may reach.
+
+When the workflow's wallet is short for a send, the step sends from the fallback instead if the fallback can cover it, and the rest of that run signs with the fallback on that chain. When both wallets are short, nothing is signed and the step fails with an error that starts `Insufficient wallet balance:` and names both wallets and what each holds. If a balance cannot be read, the step signs with the workflow's own wallet. Tempo and Robinhood steps do not check for themselves: they sign with the fallback only once an earlier step of the run moved to it on that chain. Sign Typed Data always signs with the workflow's own wallet. The fallback needs the same onchain permissions as the workflow's wallet (roles, allowances, allowlists): a step that moves to it signs as the fallback. A send whose simulation reverts for a reason other than balance fails as usual and does not try the fallback.
+
+A run uses the wallets set when its first signing step runs, and keeps them for the rest of the run; a later change applies to runs that have not signed yet. Steps that send from a Safe, including default-connection steps the organization's Safe sends for, always sign with the primary wallet, which owns the Safe, and never move to the fallback. On a workflow that signs with another wallet, a step whose Web3 Connection is the default sends from that wallet, not from the organization's default Safe. Direct execution through the API always signs with the primary wallet.
+
+The first time a workflow moves to its fallback because a wallet ran short of an asset on a chain, the people and chat methods on the organization's Alerts settings (not PagerDuty) are told, with every workflow that moved and the fallback each one used. While the wallet stays short they are reminded at most once a day, when another send moves, with the latest amounts. They are told again once the wallet covers a checked send of that asset on that chain at least as large as the one it could not cover (only steps of workflows with a fallback are checked). Nothing is sent while the organization's alerts are paused; the first message goes out with the next move after the pause ends. A shortfall with no move for a week is closed without a message, and the next move starts a new one.
+
+### Get the Workflow's Wallet
+
+```http
+GET /api/workflows/{workflowId}/wallet
+```
+
+Any member of the workflow's organization, with a session, an API key or an MCP OAuth token of that organization. With a session, the workflow must belong to your active organization; otherwise the answer is `404 workflow_not_found`. An organization with no wallet yet answers `409 no_primary`.
+
+```json
+{
+  "workflowId": "wf_...",
+  "walletId": "wallet_...",
+  "fallbackWalletId": null,
+  "canChange": true,
+  "walletChoices": ["wallet_...", "wallet_..."],
+  "fallbackChoices": ["wallet_...", "wallet_..."],
+  "wallets": [
+    {
+      "id": "wallet_...",
+      "label": "Primary",
+      "address": "0x...",
+      "isPrimary": true,
+      "emailMasked": "wa***@example.com",
+      "email": null,
+      "canSend": true,
+      "createdAt": "2026-01-01T00:00:00.000Z"
+    }
+  ]
+}
+```
+
+`canChange` is `true` for owners and admins signed in with a session. Each wallet's `canSend` says whether the app's withdraw dialog offers it; it does not limit which wallet a workflow signs with. `walletChoices` and `fallbackChoices` are the wallet ids each setting may take now; a change can still be refused with `safe_sender`, or with `plan_unknown` while the plan cannot be checked. Off the Enterprise plan, or while the plan cannot be checked, they are only the primary and the wallet already set. The fallback must differ from the chosen wallet, so leave that one out of the fallback list when showing it.
+
+### Set the Workflow's Wallet
+
+```http
+PUT /api/workflows/{workflowId}/wallet
+```
+
+**Owners and admins, signed-in session only.** The workflow must belong to your active organization. Needs an authenticator app; wallet accounts also sign a challenge, as when [adding a wallet](/api/organizations#confirm-and-create-the-wallet).
+
+```json
+{
+  "walletId": "wallet_...",
+  "fallbackWalletId": "wallet_...",
+  "code": "123456",
+  "signature": "0x..."
+}
+```
+
+- `walletId`: an active wallet of the organization.
+- `fallbackWalletId`: another active wallet, or `null` for none.
+- `code`, `signature`: as for adding a wallet. A request that changes nothing answers at once with `"changed": false`, without checking them.
+
+Returns `{ "workflowId": "wf_...", "walletId": "wallet_...", "fallbackWalletId": "wallet_...", "changed": true }`. When the organization sends from a Safe, the answer also has a `notice` saying what that means for steps on the default Web3 Connection: off the primary they send from the workflow's wallet, not the Safe; on the primary with a fallback they keep sending from the Safe and never use the fallback.
+
+Off the Enterprise plan, a workflow can keep the wallets it has, move to the primary, or drop its fallback, but not take another added wallet.
+
+| Status | `code` | When |
+|--------|--------|------|
+| 400 | `invalid_body` | `walletId` is missing, or `fallbackWalletId` is neither a wallet id nor `null` |
+| 400 | `fallback_same_wallet` | The fallback is the workflow's own wallet |
+| 401 | `unauthorized` | Not signed in |
+| 403 | `not_manager` | You are not an owner or admin of the organization |
+| 403 | `viewer_read_only` | You are a viewer, who cannot change anything |
+| 403 | `mfa_pending` | Your session has not finished two-factor sign-in; this comes before any other check of the change |
+| 403 | `mfa_not_enrolled` | Set up an authenticator app first |
+| 403 | `wallet_locked` | Off the Enterprise plan, or where this installation allows only one wallet, the workflow cannot take that wallet |
+| 404 | `workflow_not_found` | No such workflow in your active organization |
+| 404 | `wallet_not_found` | A wallet is not an active wallet of the organization |
+| 409 | `safe_sender` | A step sends from a Safe, which only the primary wallet signs for; change that step's Web3 Connection first |
+| 409 | `no_primary` | The organization has no wallet yet |
+| 503 | `plan_unknown` | The plan could not be checked; try again |
+
+The authenticator and signature refusals are the same as for [adding a wallet](/api/organizations#wallet-errors).
+
 ## Delete Workflow
 
 ```http

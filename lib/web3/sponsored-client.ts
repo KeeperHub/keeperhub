@@ -1,19 +1,18 @@
 import "server-only";
-import { and, eq } from "drizzle-orm";
 import type { Address } from "viem";
-import { db } from "@/lib/db";
-import { organizationWallets } from "@/lib/db/schema-extensions";
+import { findPrimaryWallet } from "@/lib/org-wallets/repository";
+import type { SigningWallet } from "@/lib/org-wallets/types";
 import { isSponsorshipSupported } from "@/lib/web3/turnkey-sponsorship-config";
 
 /**
- * Sponsorship preflight: resolves the organization's active wallet and
+ * Sponsorship preflight: resolves the run's wallet (the primary when none) and
  * returns the Turnkey identifiers needed by the sponsored transaction
  * manager.
  *
  * Returns null when sponsorship cannot be set up so callers fall back
  * to direct signing. Reasons for null:
  *   - chain is not in the Turnkey Gas Station allowlist
- *   - the org has no active wallet
+ *   - the org has no primary wallet
  *   - the wallet row is missing its Turnkey sub-organization id
  *
  * This file intentionally does NOT call Turnkey itself -- it only assembles
@@ -29,27 +28,19 @@ export type SponsoredClientResult = {
 
 export async function createSponsoredClient(
   organizationId: string,
-  chainId: number
+  chainId: number,
+  runWallet?: SigningWallet
 ): Promise<SponsoredClientResult | null> {
   if (!isSponsorshipSupported(chainId)) {
     return null;
   }
 
-  const rows = await db
-    .select({
-      walletAddress: organizationWallets.walletAddress,
-      turnkeySubOrgId: organizationWallets.turnkeySubOrgId,
-    })
-    .from(organizationWallets)
-    .where(
-      and(
-        eq(organizationWallets.organizationId, organizationId),
-        eq(organizationWallets.isActive, true)
-      )
-    )
-    .limit(1);
-
-  const wallet = rows[0];
+  const wallet = runWallet
+    ? {
+        turnkeySubOrgId: runWallet.turnkeySubOrgId,
+        walletAddress: runWallet.address,
+      }
+    : await findPrimaryWallet(organizationId);
   if (!wallet) {
     return null;
   }

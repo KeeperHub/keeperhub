@@ -58,11 +58,13 @@ async function main(): Promise<void> {
     .where(
       and(
         isNull(schema.organizationWallets.solanaAddress),
-        eq(schema.organizationWallets.isActive, true)
+        eq(schema.organizationWallets.isActive, true),
+        // Added wallets are EVM-only by design.
+        eq(schema.organizationWallets.isPrimary, true)
       )
     );
 
-  console.log(`Found ${wallets.length} active wallet(s) missing Solana address.\n`);
+  console.log(`Found ${wallets.length} active primary wallet(s) missing Solana address.\n`);
 
   if (wallets.length === 0) {
     await client.end();

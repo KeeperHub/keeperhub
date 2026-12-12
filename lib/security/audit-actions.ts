@@ -5,6 +5,8 @@
  * amber). Any action not listed falls back to a humanized dotted name.
  */
 
+import { WALLET_AUDIT_ACTION } from "@/lib/org-wallets/constants";
+
 export type AuditActionKind = "add" | "remove" | "change";
 
 export type AuditActionDescription = {
@@ -80,7 +82,23 @@ const ACTION_MAP: Record<string, AuditActionDescription> = {
     phrase: "revoked a spending allowance",
     kind: "remove",
   },
-  "org_wallet.created": { phrase: "created an org wallet", kind: "add" },
+  [WALLET_AUDIT_ACTION.CREATED]: {
+    phrase: "created an org wallet",
+    kind: "add",
+  },
+  [WALLET_AUDIT_ACTION.REQUESTED]: {
+    phrase: "started adding an org wallet",
+    kind: "add",
+  },
+  [WALLET_AUDIT_ACTION.ADDED]: { phrase: "added an org wallet", kind: "add" },
+  [WALLET_AUDIT_ACTION.RENAMED]: {
+    phrase: "renamed an org wallet",
+    kind: "change",
+  },
+  [WALLET_AUDIT_ACTION.WORKFLOW_WALLET_CHANGED]: {
+    phrase: "changed a workflow's wallet",
+    kind: "change",
+  },
   "agentic_wallet.hmac_rotated": {
     phrase: "rotated a wallet signing key",
     kind: "change",

@@ -39,11 +39,15 @@ import { redactAllUrls } from "@/lib/rpc/scrub-rpc-urls";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
 import { getChainBuilderRpcUrls } from "@/lib/rpc/config-service";
 import {
-  getOrganizationWalletAddress,
   initializeWalletSigner,
 } from "@/lib/web3/wallet-helpers";
 import { web3ConnectionFailure } from "@/lib/safe/sender-not-chosen";
-import { resolveSignerForNode, SIGNER_MODE } from "@/lib/safe/signer-resolver";
+import { SIGNER_MODE } from "@/lib/safe/signer-resolver";
+import { walletForSpend } from "@/lib/org-wallets/fallback";
+import {
+  resolveStepSigner,
+  type StepSignerResult,
+} from "@/lib/org-wallets/run-wallet";
 import { signerWeb3Connection } from "@/lib/workflow/web3-connection";
 import { type RpcProviderManager, rpcRelayErrorClass } from "@/lib/rpc/providers";
 import { resolveWriteRpc } from "@/lib/rpc/send-provider";
@@ -679,21 +683,13 @@ async function batchWriteContractCoreImpl(
     }
   }
 
-  let walletAddress: string;
-  try {
-    walletAddress = await getOrganizationWalletAddress(organizationId);
-  } catch (error) {
-    return {
-      success: false,
-      error: `Failed to get wallet address: ${getErrorMessage(error)}`,
-      errorClass: ExecutionErrorType.SYSTEM,
-    };
-  }
-
-  let signerMode: Awaited<ReturnType<typeof resolveSignerForNode>>;
+  // Decide whether to route this write through the org's Safe on this chain.
+  // The run's wallet signs, unless the step sends from a Safe (the primary's).
+  let stepSigner: StepSignerResult;
   try {
     // A no-sender mark is inert on Batch: resolved as unset.
-    signerMode = await resolveSignerForNode({
+    stepSigner = await resolveStepSigner({
+      context: _context ?? {},
       organizationId,
       chainId,
       web3Connection: signerWeb3Connection(
@@ -705,6 +701,14 @@ async function batchWriteContractCoreImpl(
     // A class keeps failOnError=false from softening it; USER or SYSTEM by message.
     return web3ConnectionFailure(error, userOrSystemErrorClass);
   }
+  if (!stepSigner.ok) {
+    return {
+      success: false,
+      error: stepSigner.message,
+      errorClass: ExecutionErrorType.SYSTEM,
+    };
+  }
+  const { wallet: stepWallet, signerMode } = stepSigner;
   if (signerMode.kind !== SIGNER_MODE.EOA) {
     return {
       success: false,
@@ -713,6 +717,42 @@ async function batchWriteContractCoreImpl(
       errorClass: ExecutionErrorType.USER,
     };
   }
+  // Batches are never sponsored, so the wallet pays the gas.
+  const spend = await walletForSpend({
+    context: _context ?? {},
+    organizationId,
+    chainId,
+    rpcManager,
+    chosen: stepWallet,
+    need: () =>
+      Promise.resolve()
+        .then(() => ({
+          to: MULTICALL3_ADDRESS,
+          data: new ethers.Interface(MULTICALL3_ABI).encodeFunctionData(
+            "aggregate3",
+            [call3Array]
+          ),
+          valueWei: BigInt(0),
+          token: null,
+          gas: {
+            multiplierOverride,
+            gasLimitOverride,
+            priorityFeeOverride,
+            maxFeeOverride,
+          },
+          gasPaidByWallet: true,
+        }))
+        .catch(() => null),
+  });
+  if (!spend.ok) {
+    return {
+      success: false,
+      error: spend.message,
+      errorClass: ExecutionErrorType.USER,
+    };
+  }
+  const signingWallet = spend.wallet;
+  const walletAddress = signingWallet.address;
 
   // Pre-broadcast simulation: aggregate3 has no equivalent to a transaction
   // receipt's decoded return data, so this is the only way to get per-call
@@ -792,6 +832,7 @@ async function batchWriteContractCoreImpl(
     chainId,
     rpcUrl,
     rpcManager,
+    wallet: signingWallet,
   };
 
   const adapter = getChainAdapter(chainId);
@@ -820,7 +861,12 @@ async function batchWriteContractCoreImpl(
   return withNonceSession(txContext, walletAddress, async (session) => {
     let signer: Awaited<ReturnType<typeof initializeWalletSigner>>;
     try {
-      signer = await initializeWalletSigner(organizationId, rpcUrl, chainId);
+      signer = await initializeWalletSigner(
+        organizationId,
+        rpcUrl,
+        chainId,
+        signingWallet
+      );
     } catch (error) {
       return {
         success: false,

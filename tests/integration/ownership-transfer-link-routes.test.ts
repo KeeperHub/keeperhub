@@ -105,7 +105,8 @@ const ACCEPTED = {
   previousOwnerMemberId: "m_owner",
   newOwnerMemberId: "m_admin",
   newOwnerUserId: ADMIN_ID,
-  previousWalletCreatorIds: [OWNER_ID, "u_old"],
+  previousWalletKeyHolderIds: [OWNER_ID, "u_old"],
+  walletsReassigned: true,
 };
 const BASE = `http://localhost/api/ownership-transfers/${TOKEN}`;
 const CONTEXT = { params: Promise.resolve({ token: TOKEN }) };
@@ -361,6 +362,7 @@ describe("POST /api/ownership-transfers/:token/accept", () => {
         resourceId: ORG,
         before: {
           ownerMemberId: "m_owner",
+          hadWallets: true,
           walletCreatorIds: [OWNER_ID, "u_old"],
         },
         after: {
@@ -412,16 +414,35 @@ describe("POST /api/ownership-transfers/:token/accept", () => {
     });
   });
 
-  it("records no wallet creator when the organization has no wallet", async () => {
+  it("records no wallet key holder when the organization has no wallet", async () => {
     acceptRequest.mockResolvedValue({
       ...ACCEPTED,
-      previousWalletCreatorIds: [],
+      previousWalletKeyHolderIds: [],
+      walletsReassigned: false,
     });
 
     await accept();
 
     const [[first]] = recordAuditEvents.mock.calls[0];
+    expect(first.before.hadWallets).toBe(false);
     expect(first.after.walletCreatorIds).toEqual([]);
+  });
+
+  it("records the new owner as key holder when the old one was deleted", async () => {
+    acceptRequest.mockResolvedValue({
+      ...ACCEPTED,
+      previousWalletKeyHolderIds: [],
+      walletsReassigned: true,
+    });
+
+    await accept();
+
+    const [[first]] = recordAuditEvents.mock.calls[0];
+    expect(first.before).toMatchObject({
+      hadWallets: true,
+      walletCreatorIds: [],
+    });
+    expect(first.after.walletCreatorIds).toEqual([ADMIN_ID]);
   });
 
   it("answers before the emails are sent, and still 200 when they fail", async () => {

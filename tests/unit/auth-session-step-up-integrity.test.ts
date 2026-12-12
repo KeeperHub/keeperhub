@@ -40,6 +40,17 @@ describe("session step-up integrity", () => {
     expect(options.disabledPaths).toContain("/update-session");
   });
 
+  // A session plus the password must not reveal or replace the TOTP secret.
+  it.each([
+    "/two-factor/get-totp-uri",
+    "/two-factor/enable",
+    "/two-factor/disable",
+    "/two-factor/generate-backup-codes",
+  ])("disables the stock %s endpoint", async (path) => {
+    const options = await loadOptions();
+    expect(options.disabledPaths).toContain(path);
+  });
+
   it("disables id token sign-in for google", async () => {
     const options = await loadOptions();
     const google = options.socialProviders?.google as

@@ -6,6 +6,7 @@ import {
   logSystemWarn,
   logUserError,
 } from "@/lib/logging";
+import { listOrgWallets } from "@/lib/org-wallets/repository";
 import type { ProtocolInputGuardResult } from "@/lib/protocol-input-guards";
 import { getProtocol, resolveContractAddress } from "@/lib/protocol-registry";
 import { listOrgSafes } from "@/lib/safe/deployment";
@@ -114,7 +115,8 @@ function senderOf(signerMode: SignerMode): string {
 
 /**
  * Every address the organization itself controls on this chain: the owner EOA
- * behind the signer (returned in all three modes) and the org's Safes.
+ * behind the signer (returned in all three modes), its other active wallets
+ * and its Safes.
  *
  * This is deliberately not an approval check. `approve` and `setApprovalForAll`
  * are called by a position's owner naming whatever address they like, so a
@@ -131,6 +133,10 @@ async function orgControlledAddresses(
   signerMode: SignerMode
 ): Promise<Set<string>> {
   const addresses = new Set<string>([signerMode.ownerAddress.toLowerCase()]);
+  // A workflow may sign with any of the org's wallets, so each one counts.
+  for (const wallet of await listOrgWallets(organizationId)) {
+    addresses.add(wallet.address.toLowerCase());
+  }
   for (const safe of await listOrgSafes(organizationId)) {
     if (safe.chainId === chainId) {
       addresses.add(safe.safeAddress.toLowerCase());

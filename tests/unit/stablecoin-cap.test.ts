@@ -9,12 +9,17 @@ const ORG_WALLET = "0x4444444444444444444444444444444444444444";
 const COUNTERPARTY = "0x5555555555555555555555555555555555555555";
 const SAFE_WALLET = "0x6666666666666666666666666666666666666666";
 
-const { mockGetOrgWallet } = vi.hoisted(() => ({
+const { mockGetOrgWallet, addedWallets } = vi.hoisted(() => ({
   mockGetOrgWallet: vi.fn(),
+  addedWallets: [] as string[],
 }));
 
-vi.mock("@/lib/web3/wallet-helpers", () => ({
-  getOrganizationWalletAddress: mockGetOrgWallet,
+// Every wallet the org has held; the tests set the primary's address.
+vi.mock("@/lib/org-wallets/repository", () => ({
+  listWalletAddressesEverHeld: async (organizationId: string) => [
+    await mockGetOrgWallet(organizationId),
+    ...addedWallets,
+  ],
 }));
 
 vi.mock("@/lib/protocol-registry", () => ({
@@ -371,6 +376,38 @@ describe("checkStablecoinContractCall", () => {
       functionName: "transferFrom",
       inputTypes: ["address", "address", "uint256"],
       args: [SAFE_WALLET, RECIPIENT, units(CAP_USD + BigInt(1), 6)],
+    });
+
+    expect(result.kind).toBe("denied");
+  });
+
+  it("applies the ceiling when the payer is another wallet of the org", async () => {
+    const ADDED_WALLET = "0x7777777777777777777777777777777777777777";
+    state.tokenRows = [USDC];
+    addedWallets.push(ADDED_WALLET);
+    try {
+      const result = await checkStablecoinContractCall({
+        ...callParams,
+        functionName: "transferFrom",
+        inputTypes: ["address", "address", "uint256"],
+        args: [ADDED_WALLET, RECIPIENT, units(CAP_USD + BigInt(1), 6)],
+      });
+      expect(result.kind).toBe("denied");
+    } finally {
+      addedWallets.length = 0;
+    }
+  });
+
+  it("applies the ceiling when the wallet list cannot be read, even with Safes", async () => {
+    state.tokenRows = [USDC];
+    state.safeRows = [{ safeAddress: SAFE_WALLET }];
+    mockGetOrgWallet.mockRejectedValueOnce(new Error("db down"));
+
+    const result = await checkStablecoinContractCall({
+      ...callParams,
+      functionName: "transferFrom",
+      inputTypes: ["address", "address", "uint256"],
+      args: [ORG_WALLET, RECIPIENT, units(CAP_USD + BigInt(1), 6)],
     });
 
     expect(result.kind).toBe("denied");

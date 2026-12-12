@@ -89,7 +89,7 @@ function buildSubOrgRequest(
 ) {
   return {
     organizationId,
-    subOrganizationName: `keeperhub-${organizationName}`,
+    subOrganizationName: turnkeySubOrgName(organizationName),
     rootQuorumThreshold: 1,
     rootUsers: [
       {
@@ -120,6 +120,167 @@ export type TurnkeyWalletResult = {
   walletAddress: string; // EVM
   solanaAddress: string | null; // NEW
 };
+
+type TurnkeyApiClient = ReturnType<Turnkey["apiClient"]>;
+
+/** The name Turnkey stores for a sub-org; lookups by name use it. */
+export function turnkeySubOrgName(name: string): string {
+  return `keeperhub-${name}`;
+}
+
+/** The sub-org with this stored name and its first wallet, if any. */
+async function findSubOrgByName(
+  client: TurnkeyApiClient,
+  storedName: string
+): Promise<{ subOrgId: string; walletId: string | undefined } | null> {
+  const found = await client.getSubOrgIds({
+    organizationId: process.env.TURNKEY_ORGANIZATION_ID ?? "",
+    filterType: "NAME",
+    filterValue: storedName,
+  });
+  const subOrgId = found.organizationIds?.[0];
+  if (!subOrgId) {
+    return null;
+  }
+  const wallets = await client.getWallets({ organizationId: subOrgId });
+  return { subOrgId, walletId: wallets.wallets?.[0]?.walletId };
+}
+
+async function evmWalletOf(
+  client: TurnkeyApiClient,
+  subOrgId: string,
+  walletId: string
+): Promise<TurnkeyWalletResult> {
+  const accounts = await client.getWalletAccounts({
+    organizationId: subOrgId,
+    walletId,
+  });
+  const walletAddress = accounts.accounts?.find(
+    (a) => a.addressFormat === "ADDRESS_FORMAT_ETHEREUM"
+  )?.address;
+  if (!walletAddress) {
+    throw new Error("EVM wallet address not found in Turnkey sub-org");
+  }
+  return {
+    subOrgId,
+    walletId,
+    privateKeyId: "",
+    walletAddress,
+    solanaAddress: null,
+  };
+}
+
+/** The create call ended in a way that may still have made the sub-org. */
+export class TurnkeyCreateUnansweredError extends Error {}
+
+// Invalid argument, already exists, permission denied, failed precondition, unauthenticated.
+// Accepted risk: a status poll refused mid-create skips the wait, so a retry could make a second sub-org.
+const TURNKEY_REFUSED_CODES = new Set([3, 6, 7, 9, 16]);
+// Activity states that will never make the sub-org; CONSENSUS_NEEDED may still.
+const TURNKEY_ENDED_STATUSES = new Set([
+  "ACTIVITY_STATUS_FAILED",
+  "ACTIVITY_STATUS_REJECTED",
+]);
+
+// Matched by name: the SDK throws its own copy of TurnkeyRequestError, not the exported one.
+function turnkeyRefusalCode(error: unknown): number | null {
+  if (!(error instanceof Error) || error.name !== "TurnkeyRequestError") {
+    return null;
+  }
+  const { code } = error as Error & { code?: unknown };
+  return typeof code === "number" && TURNKEY_REFUSED_CODES.has(code)
+    ? code
+    : null;
+}
+
+// Upper-case codes and bare HTTP statuses cannot echo request fields such as the email.
+const SAFE_CODE = /^[A-Z][A-Z0-9_]*$/;
+const STATUS_PREFIX = /^(\d{3})\b/;
+const SAFE_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
+
+// Names the error by name, safe codes and HTTP status only; its message may echo the email.
+function errorKind(error: unknown): string {
+  if (!(error instanceof Error)) {
+    return "unknown";
+  }
+  const parts = [SAFE_NAME.test(error.name) ? error.name : "Error"];
+  const { code, cause } = error as Error & { code?: unknown; cause?: unknown };
+  const causeCode = (cause as { code?: unknown } | undefined)?.code;
+  for (const value of [code, causeCode]) {
+    if (
+      typeof value === "number" ||
+      (typeof value === "string" && SAFE_CODE.test(value))
+    ) {
+      parts.push(String(value));
+    }
+  }
+  const status = STATUS_PREFIX.exec(error.message)?.[1];
+  if (status) {
+    parts.push(status);
+  }
+  return parts.join(" ");
+}
+
+/** EVM-only sub-org for an added wallet; reuses one found by name, and a failed lookup throws. */
+export async function createOrFindEvmSubOrg(
+  email: string,
+  /** The name without the keeperhub- prefix every sub-org name gets. */
+  subOrgName: string
+): Promise<TurnkeyWalletResult> {
+  const client = getTurnkeyClient().apiClient();
+  const parentOrgId = process.env.TURNKEY_ORGANIZATION_ID ?? "";
+  const existing = await findSubOrgByName(
+    client,
+    turnkeySubOrgName(subOrgName)
+  );
+  if (existing) {
+    if (!existing.walletId) {
+      throw new Error("Turnkey sub-org found by name has no wallet");
+    }
+    return await evmWalletOf(client, existing.subOrgId, existing.walletId);
+  }
+  let subOrg: Awaited<ReturnType<typeof client.createSubOrganization>>;
+  try {
+    subOrg = await client.createSubOrganization(
+      buildSubOrgRequest(
+        parentOrgId,
+        subOrgName,
+        email,
+        process.env.TURNKEY_API_PUBLIC_KEY ?? "",
+        EVM_ONLY_ACCOUNTS
+      )
+    );
+  } catch (error) {
+    const refusedCode = turnkeyRefusalCode(error);
+    // Neither error keeps Turnkey's details, which may echo the recovery email.
+    if (refusedCode !== null) {
+      throw new Error(
+        `Turnkey refused the sub-org create (code ${refusedCode})`
+      );
+    }
+    throw new TurnkeyCreateUnansweredError(
+      `Turnkey sub-org create call failed without a clear answer (${errorKind(error)})`
+    );
+  }
+  const subOrgId = subOrg.subOrganizationId;
+  const walletId = subOrg.wallet?.walletId;
+  if (!(subOrgId && walletId)) {
+    // The SDK returns, without throwing, an activity it stopped polling.
+    const status = subOrg.activity?.status ?? "";
+    if (
+      status !== "ACTIVITY_STATUS_COMPLETED" &&
+      !TURNKEY_ENDED_STATUSES.has(status)
+    ) {
+      throw new TurnkeyCreateUnansweredError(
+        `Turnkey sub-org create still ${status || "unknown"} when polling stopped`
+      );
+    }
+    throw new Error(
+      `Turnkey sub-organization creation returned incomplete data (${status})`
+    );
+  }
+  return await evmWalletOf(client, subOrgId, walletId);
+}
 
 export async function createTurnkeyWallet(
   email: string,
@@ -221,22 +382,14 @@ export async function createTurnkeyWallet(
 
     // B5: Before creating a new sub-org on the fallback path, check if the primary path
     // partially succeeded server-side (leaving a sub-org with our name but no locally captured subOrgId).
-    const orgName = `keeperhub-${organizationName}`;
+    const orgName = turnkeySubOrgName(organizationName);
     let existingSubOrgId: string | undefined;
     let existingWalletId: string | undefined;
 
     try {
-      const subOrgs = await client.getSubOrgIds({
-        organizationId: process.env.TURNKEY_ORGANIZATION_ID ?? "",
-        filterType: "NAME",
-        filterValue: orgName,
-      });
-      const match = subOrgs.organizationIds?.[0];
-      if (match) {
-        existingSubOrgId = match;
-        const wallets = await client.getWallets({ organizationId: match });
-        existingWalletId = wallets.wallets?.[0]?.walletId;
-      }
+      const match = await findSubOrgByName(client, orgName);
+      existingSubOrgId = match?.subOrgId;
+      existingWalletId = match?.walletId;
     } catch (reconcileError) {
       logSystemError(
         ErrorCategory.EXTERNAL_SERVICE,

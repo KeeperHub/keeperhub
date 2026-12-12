@@ -1053,10 +1053,10 @@ function checkInFlight(
       bounded(
         rpcManager.executeWithFailover((provider) => provider.getBlockNumber())
       ),
-    readMinedCount: () =>
+    readMinedCount: (walletAddress) =>
       bounded(
         rpcManager.executeWithFailover((provider) =>
-          provider.getTransactionCount(write.walletAddress, "latest")
+          provider.getTransactionCount(walletAddress, "latest")
         )
       ),
   });
@@ -1067,12 +1067,13 @@ type EarlyReplayWrite = Omit<ReplayWrite, "walletAddress"> & {
   readWallet: () => Promise<string>;
 };
 
-/** One read on idx_pending_tx_execution: the wallet of a row this run recorded with a bundle entry of it. */
-async function walletOfRecordedBundle(
+/** One read on idx_pending_tx_execution: the wallets of rows this run recorded with a bundle entry of it.
+ * A run can send from its wallet and its fallback, so there may be two. */
+async function walletsOfRecordedBundles(
   executionId: string,
   chainId: number
-): Promise<string | undefined> {
-  const [row] = await db
+): Promise<string[]> {
+  const rows = await db
     .select({ walletAddress: pendingTransactions.walletAddress })
     .from(pendingTransactions)
     .where(
@@ -1081,9 +1082,8 @@ async function walletOfRecordedBundle(
         eq(pendingTransactions.chainId, chainId),
         sql`${pendingTransactions.bundleRuns} @> ${JSON.stringify([{ executionId }])}::jsonb`
       )
-    )
-    .limit(1);
-  return row?.walletAddress;
+    );
+  return [...new Set(rows.map((row) => row.walletAddress))];
 }
 
 /** Whether this step (node and iteration) logged an earlier attempt in this run (idx_exec_logs_execution_id). */
@@ -1112,26 +1112,35 @@ export async function sentBundleResult(
   const { route } = write;
   try {
     // A row another run took over no longer names this run: an earlier attempt in the logs still sends us on.
-    let walletAddress = await walletOfRecordedBundle(
+    const wallets = await walletsOfRecordedBundles(
       route.executionId,
       write.chainId
     );
-    if (walletAddress === undefined) {
+    if (wallets.length === 0) {
       if (!(await stepTriedBefore(route))) {
         return;
       }
-      walletAddress = await write.readWallet();
+      wallets.push(await write.readWallet());
     }
-    const replay = await replayOf({
-      walletAddress: walletAddress.toLowerCase(),
-      chainId: write.chainId,
-      step: {
-        executionId: route.executionId,
-        nodeId: route.node.id,
-        ...bundleStepPosition(route.node),
-      },
-    });
-    if (!replay) {
+    const step = {
+      executionId: route.executionId,
+      nodeId: route.node.id,
+      ...bundleStepPosition(route.node),
+    };
+    let replay: InFlight | undefined;
+    let walletAddress = wallets[0];
+    for (const wallet of wallets) {
+      replay = await replayOf({
+        walletAddress: wallet.toLowerCase(),
+        chainId: write.chainId,
+        step,
+      });
+      if (replay) {
+        walletAddress = wallet;
+        break;
+      }
+    }
+    if (!(replay && walletAddress)) {
       return;
     }
     const replayWrite: ReplayWrite = { ...write, walletAddress };
@@ -1410,7 +1419,8 @@ async function sendInSession(
           initializeWalletSigner(
             write.organizationId,
             write.rpcUrl,
-            write.chainId
+            write.chainId,
+            write.txContext.wallet
           ),
           preRecordEnd
         );

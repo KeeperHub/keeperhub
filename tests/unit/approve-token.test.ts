@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/org-wallets/run-wallet", async () =>
+  (await import("../mocks/step-mocks")).primaryRunWallet()
+);
+vi.mock("@/lib/org-wallets/fallback", async () =>
+  (await import("../mocks/step-mocks")).noWalletFallback()
+);
 
 vi.mock("@/lib/workflow/executor/step-handler", async () =>
   (await import("../mocks/step-mocks")).stepHandlerPassthrough()
@@ -116,17 +122,10 @@ vi.mock("@/lib/web3/resolve-org-context", () => ({
 const mockGetWalletAddress = vi.fn();
 const mockInitializeSigner = vi.fn();
 vi.mock("@/lib/web3/wallet-helpers", () => ({
-  getOrganizationWalletAddress: (...args: unknown[]) =>
-    mockGetWalletAddress(...args),
+  getOrganizationWalletAddress: vi.fn((...args: unknown[]) =>
+    mockGetWalletAddress(...args)
+  ),
   initializeWalletSigner: (...args: unknown[]) => mockInitializeSigner(...args),
-}));
-
-// Mock gas helpers
-vi.mock("@/lib/web3/gas-defaults", () => ({
-  resolveGasLimitOverrides: () => ({
-    multiplierOverride: undefined,
-    gasLimitOverride: undefined,
-  }),
 }));
 
 const mockGetGasConfig = vi.fn();
@@ -147,13 +146,18 @@ vi.mock("@/lib/web3/nonce-manager", () => ({
   }),
 }));
 
-const walletLock = vi.hoisted(() => ({ held: false }));
+const walletLock = vi.hoisted(() => ({
+  held: false,
+  // [txContext, walletAddress] of each nonce session opened.
+  opened: [] as [unknown, unknown][],
+}));
 vi.mock("@/lib/web3/transaction-manager", () => ({
   withNonceSession: async (
-    _ctx: unknown,
-    _wallet: unknown,
+    ctx: unknown,
+    wallet: unknown,
     fn: (session: unknown) => unknown
   ) => {
+    walletLock.opened.push([ctx, wallet]);
     walletLock.held = true;
     try {
       return await fn({ id: "mock-session" });
@@ -191,8 +195,22 @@ vi.mock("@/lib/web3/transaction-manager", () => ({
 }));
 
 // Mock sponsorship (disabled by default so tests exercise the direct signing path)
+const sponsorship = vi.hoisted(() => ({ on: false }));
 vi.mock("@/lib/web3/turnkey-sponsorship-config", () => ({
-  isSponsorshipSupported: () => false,
+  isSponsorshipSupported: () => sponsorship.on,
+}));
+vi.mock("@/lib/web3/sponsorship-feature-flag", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/lib/web3/sponsorship-feature-flag")
+  >()),
+  isGasSponsorshipEnabled: () => sponsorship.on,
+}));
+
+const mockRefuseSponsoredSpend = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/org-wallets/preflight", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/org-wallets/preflight")>()),
+  refuseSponsoredSpend: (...args: unknown[]) =>
+    mockRefuseSponsoredSpend(...args),
 }));
 
 vi.mock("@/lib/safe/signer-resolver", () => ({
@@ -248,17 +266,30 @@ vi.mock("ethers", async () => {
 
 vi.mock("@/lib/contracts/abis/erc20.json", () => ({
   default: [
-    { name: "approve", type: "function", inputs: [], outputs: [] },
+    {
+      name: "approve",
+      type: "function",
+      inputs: [
+        { name: "spender", type: "address" },
+        { name: "amount", type: "uint256" },
+      ],
+      outputs: [],
+    },
     { name: "decimals", type: "function", inputs: [], outputs: [] },
     { name: "symbol", type: "function", inputs: [], outputs: [] },
   ],
 }));
 
+import { ethers } from "ethers";
+import ERC20_ABI from "@/lib/contracts/abis/erc20.json";
 // Must import AFTER all mocks
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { WALLET_SOURCE } from "@/lib/org-wallets/constants";
 import { RpcUserEndpointError } from "@/lib/rpc/providers";
+import { executeSponsoredContractTransaction } from "@/lib/web3/sponsored-transaction-manager";
 import type { ApproveTokenCoreInput } from "@/plugins/web3/steps/approve-token-core";
 import { approveTokenCore } from "@/plugins/web3/steps/approve-token-core";
+import { walletForSpendSpy } from "../mocks/step-mocks";
 
 const VALID_TOKEN = "0x6B175474E89094C44Da98b954EedeAC495271d0F";
 const USER_REDIRECT =
@@ -694,5 +725,121 @@ describe("approve-token stablecoin ceiling", () => {
     );
 
     expect(result.success).toBe(true);
+  });
+});
+
+describe("approveTokenCore pre-sign check on the sponsored route", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setupMocks();
+    sponsorship.on = true;
+  });
+
+  afterEach(() => {
+    sponsorship.on = false;
+  });
+
+  it("ends the step on a refusal: nothing sponsored, nothing signed", async () => {
+    mockRefuseSponsoredSpend.mockResolvedValueOnce({
+      success: false,
+      error: "Token approval failed: Error(paused)",
+      rejection: { kind: "string-revert", reason: "paused" },
+      broadcastAttempted: false,
+    });
+
+    const result = await approveTokenCore(makeInput({}));
+
+    expect(result).toEqual({
+      success: false,
+      error: "Token approval failed: Error(paused)",
+      rejection: { kind: "string-revert", reason: "paused" },
+      broadcastAttempted: false,
+    });
+    expect(executeSponsoredContractTransaction).not.toHaveBeenCalled();
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+    const [, spend, context] = mockRefuseSponsoredSpend.mock.calls[0] ?? [];
+    expect(spend.data).toBe(
+      new ethers.Interface(ERC20_ABI).encodeFunctionData("approve", [
+        VALID_SPENDER,
+        BigInt("100000000000000000000"),
+      ])
+    );
+    expect(spend).toMatchObject({
+      from: "0xWalletAddress",
+      to: VALID_TOKEN,
+      valueWei: BigInt(0),
+      token: null,
+    });
+    expect(context).toMatchObject({
+      actionName: "approve-token",
+      revertPrefix: "Token approval failed",
+      token: null,
+    });
+    expect(context.contractInterface.getFunction("approve")).not.toBeNull();
+    const [manager] = mockRefuseSponsoredSpend.mock.calls[0] ?? [];
+    expect(manager).toBe(await mockGetRpcProvider.mock.results.at(-1)?.value);
+  });
+
+  it("goes on to the sponsored send when the check passes", async () => {
+    mockRefuseSponsoredSpend.mockResolvedValueOnce(null);
+    await approveTokenCore(makeInput({}));
+    expect(executeSponsoredContractTransaction).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("approveTokenCore - fallback wallet", () => {
+  const BACKUP = "0x4444444444444444444444444444444444444444";
+  const BACKUP_WALLET = {
+    id: "wallet-backup",
+    address: BACKUP,
+    turnkeySubOrgId: "sub-backup",
+    isPrimary: false,
+    source: WALLET_SOURCE.FALLBACK,
+  };
+
+  beforeEach(() => {
+    setupMocks();
+    sponsorship.on = true;
+    walletLock.opened = [];
+  });
+
+  afterEach(() => {
+    sponsorship.on = false;
+  });
+
+  it("checks, sponsors, signs and sends with the fallback wallet the check picks", async () => {
+    walletForSpendSpy.mockImplementationOnce(() =>
+      Promise.resolve({ ok: true as const, wallet: BACKUP_WALLET })
+    );
+    mockRefuseSponsoredSpend.mockResolvedValueOnce(null);
+
+    // The sponsored send declines (null), so the step goes on to sign directly.
+    const result = await approveTokenCore(makeInput({}));
+
+    expect(result.success).toBe(true);
+    expect(mockRefuseSponsoredSpend.mock.calls[0]?.[1]).toMatchObject({
+      from: BACKUP,
+    });
+    expect(
+      vi.mocked(executeSponsoredContractTransaction).mock.calls[0]?.[0]
+    ).toMatchObject({ wallet: BACKUP_WALLET, walletAddress: BACKUP });
+    expect(walletLock.opened).toEqual([
+      [expect.objectContaining({ wallet: BACKUP_WALLET }), BACKUP],
+    ]);
+    expect(mockInitializeSigner.mock.calls[0]?.[3]).toEqual(BACKUP_WALLET);
+    expect(mockExecuteContractCall).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives the fallback check the step's own gas settings", async () => {
+    let need: { gas?: Record<string, unknown> } | null = null;
+    walletForSpendSpy.mockImplementationOnce(async (input) => {
+      need = (await input.need()) as typeof need;
+      return { ok: true as const, wallet: input.chosen };
+    });
+    mockRefuseSponsoredSpend.mockResolvedValueOnce(null);
+
+    await approveTokenCore(makeInput({ gasLimitMultiplier: "1.5" }));
+
+    expect(need).toMatchObject({ gas: { multiplierOverride: 1.5 } });
   });
 });

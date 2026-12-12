@@ -1,8 +1,37 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { encodeFunctionData } from "viem";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 const DIRECT_ID_PREFIX_REGEX = /^direct-/;
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/org-wallets/run-wallet", async () =>
+  (await import("../mocks/step-mocks")).primaryRunWallet()
+);
+const fallbackSpy = vi.hoisted(() => ({
+  walletForSpend: vi.fn(
+    (input: {
+      chosen: unknown;
+    }): Promise<
+      | { ok: boolean; wallet: unknown }
+      | { ok: false; code: string; message: string }
+    > => Promise.resolve({ ok: true, wallet: input.chosen })
+  ),
+}));
+vi.mock("@/lib/org-wallets/fallback", () => fallbackSpy);
+// The ceiling's org payers: the wallet the getOrganizationWalletAddress mock gives.
+vi.mock("@/lib/org-wallets/repository", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  listWalletAddressesEverHeld: () =>
+    Promise.resolve(["0xwalletaddress1234567890123456789012345678"]),
+}));
 
 // supported_tokens rows the stablecoin ceiling reads, set per test.
 const registry = vi.hoisted(() => ({
@@ -17,12 +46,16 @@ const registry = vi.hoisted(() => ({
 }));
 
 const {
+  mockBuildErrorDecodeInterface,
+  mockRefuseSponsoredSpend,
   mockIsGasSponsorshipEnabled,
   mockExecuteSponsoredContractTransaction,
   mockResolveSponsoredSendError,
   mockFindExplorerConfig,
   mockExplorerGetTransactionUrl,
 } = vi.hoisted(() => ({
+  mockBuildErrorDecodeInterface: vi.fn(),
+  mockRefuseSponsoredSpend: vi.fn().mockResolvedValue(null),
   mockIsGasSponsorshipEnabled: vi.fn().mockReturnValue(false),
   mockExecuteSponsoredContractTransaction: vi.fn().mockResolvedValue(null),
   mockResolveSponsoredSendError: vi.fn().mockReturnValue({ fallback: true }),
@@ -271,6 +304,26 @@ vi.mock("@/lib/web3/sponsored-transaction-manager", () => ({
     mockExecuteSponsoredContractTransaction(...args),
 }));
 
+vi.mock("@/lib/web3/extra-error-abis", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/web3/extra-error-abis")>();
+  mockBuildErrorDecodeInterface.mockImplementation(
+    actual.buildErrorDecodeInterface
+  );
+  return {
+    ...actual,
+    buildErrorDecodeInterface: (
+      ...args: Parameters<typeof actual.buildErrorDecodeInterface>
+    ) => mockBuildErrorDecodeInterface(...args),
+  };
+});
+
+vi.mock("@/lib/org-wallets/preflight", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/org-wallets/preflight")>()),
+  refuseSponsoredSpend: (...args: unknown[]) =>
+    mockRefuseSponsoredSpend(...args),
+}));
+
 vi.mock("@/lib/web3/sponsored-send-error", () => ({
   resolveSponsoredSendError: (...args: unknown[]) =>
     mockResolveSponsoredSendError(...args),
@@ -376,6 +429,7 @@ import {
   SenderNotChosenError,
 } from "@/lib/safe/sender-not-chosen";
 import { resolveSignerForNode } from "@/lib/safe/signer-resolver";
+import { resolveGasLimitOverrides } from "@/lib/web3/gas-defaults";
 import { GasLimitTooLowError } from "@/lib/web3/gas-limit-error";
 import {
   NextBlockSimulationUnsupportedError,
@@ -679,7 +733,8 @@ describe("writeContractCore signer chain ID", () => {
     expect(initializeWalletSigner).toHaveBeenCalledWith(
       "org-1",
       "https://rpc.example.com",
-      11_155_111
+      11_155_111,
+      expect.objectContaining({ id: "wallet-primary" })
     );
   });
 
@@ -697,7 +752,8 @@ describe("writeContractCore signer chain ID", () => {
     expect(initializeWalletSigner).toHaveBeenCalledWith(
       "org-1",
       "https://rpc.example.com",
-      1
+      1,
+      expect.objectContaining({ id: "wallet-primary" })
     );
   });
 });
@@ -1651,6 +1707,144 @@ describe("writeContractCore Sponsor gas toggle", () => {
     mockExecuteSponsoredContractTransaction.mockResolvedValue(null);
   });
 
+  it("ends the step on a pre-sign refusal: nothing sponsored, nothing signed", async () => {
+    // ethers is mocked here; this Interface can be constructed.
+    const { ethers } = await import("ethers");
+    class DeclaredInterface {
+      fragments = [];
+    }
+    const original = vi.mocked(ethers.Interface).getMockImplementation();
+    vi.mocked(ethers.Interface).mockImplementation(DeclaredInterface as never);
+    onTestFinished(() => {
+      vi.mocked(ethers.Interface).mockImplementation(original as never);
+    });
+    // The getOrganizationWalletAddress mock's answer.
+    const WALLET = "0xwalletaddress1234567890123456789012345678";
+    mockRefuseSponsoredSpend.mockResolvedValueOnce({
+      success: false,
+      error: "Contract call failed: Error(nope)",
+      rejection: { kind: "string-revert", reason: "nope" },
+      broadcastAttempted: false,
+    });
+    const recipient = "0x1111111111111111111111111111111111111111";
+
+    const result = await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      functionArgs: JSON.stringify([recipient, "5"]),
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(result).toEqual({
+      success: false,
+      error: "Contract call failed: Error(nope)",
+      rejection: { kind: "string-revert", reason: "nope" },
+      broadcastAttempted: false,
+    });
+    expect(mockExecuteSponsoredContractTransaction).not.toHaveBeenCalled();
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+    const [, spend, context] = mockRefuseSponsoredSpend.mock.calls[0] ?? [];
+    expect(spend).toEqual({
+      chainId: 1,
+      from: WALLET,
+      to: "0x1234567890123456789012345678901234567890",
+      data: encodeFunctionData({
+        abi: JSON.parse(VALID_ABI),
+        functionName: "transfer",
+        args: [recipient, "5"],
+      }),
+      valueWei: BigInt(0),
+      token: null,
+    });
+    expect(context).toMatchObject({
+      actionName: "write-contract",
+      revertPrefix: "Contract call failed",
+    });
+    // The contract's own interface types the revert; with no extra error
+    // ABIs the wording uses the same one.
+    expect(context.contractInterface).toMatchObject({ fragments: [] });
+    expect(context.wordingInterface).toBe(context.contractInterface);
+    const [manager] = mockRefuseSponsoredSpend.mock.calls[0] ?? [];
+    expect(manager).toBe(
+      await vi.mocked(getRpcProvider).mock.results.at(-1)?.value
+    );
+  });
+
+  it("adds the caller's error ABIs to the wording only, not to the typing", async () => {
+    const merged = { merged: true };
+    mockBuildErrorDecodeInterface.mockReturnValueOnce(merged);
+
+    await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      functionArgs: JSON.stringify([
+        "0x1111111111111111111111111111111111111111",
+        "5",
+      ]),
+      errorAbis: ["error Paused()"],
+      _context: { organizationId: "org-1" },
+    });
+
+    const [, , context] = mockRefuseSponsoredSpend.mock.calls[0] ?? [];
+    expect(mockBuildErrorDecodeInterface).toHaveBeenCalledWith(
+      context.contractInterface,
+      ["error Paused()"]
+    );
+    expect(context.wordingInterface).toBe(merged);
+    expect(context.contractInterface).not.toBe(merged);
+  });
+
+  it("skips the check, and lets the sponsored send report, when the call cannot be encoded", async () => {
+    await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      functionArgs: JSON.stringify(["not-an-address", "5"]),
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(mockRefuseSponsoredSpend).not.toHaveBeenCalled();
+    expect(mockExecuteSponsoredContractTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks a payable call with the value it sends", async () => {
+    const { ethers } = await import("ethers");
+    vi.mocked(ethers.parseEther).mockReturnValueOnce(
+      BigInt("500000000000000000")
+    );
+    mockRefuseSponsoredSpend.mockResolvedValueOnce({
+      success: false,
+      error: "Insufficient ETH balance",
+      broadcastAttempted: false,
+    });
+
+    await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: JSON.stringify([
+        {
+          type: "function",
+          name: "deposit",
+          inputs: [],
+          outputs: [],
+          stateMutability: "payable",
+        },
+      ]),
+      abiFunction: "deposit",
+      ethValue: "0.5",
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(mockRefuseSponsoredSpend.mock.calls[0]?.[1]).toMatchObject({
+      valueWei: BigInt("500000000000000000"),
+    });
+  });
+
   it("takes the sponsored route when the toggle is unset", async () => {
     const result = await writeContractCore({
       contractAddress: "0x1234567890123456789012345678901234567890",
@@ -2275,6 +2469,80 @@ describe("writeContractCore payerParam (#2470)", () => {
     };
     expect(sent.args).toEqual(["1", SAFE_ADDRESS]);
     expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
+  it("moves the payer argument to the fallback wallet and checks the ceiling again", async () => {
+    const BACKUP = "0x4444444444444444444444444444444444444444";
+    fallbackSpy.walletForSpend.mockImplementationOnce(() =>
+      Promise.resolve({
+        ok: true,
+        wallet: {
+          id: "wallet-backup",
+          address: BACKUP,
+          turnkeySubOrgId: "sub-backup",
+          isPrimary: false,
+          source: "fallback",
+        },
+      })
+    );
+
+    const result = await writeContractCore({
+      ...baseInput,
+      payerParam: "refundAddress",
+    });
+
+    expect(result.success).toBe(true);
+    const sent = mockExecuteContractCall.mock.calls[0]?.[1] as {
+      args: unknown[];
+    };
+    expect(sent.args).toEqual(["1", BACKUP]);
+    expect(stablecoinCeilingArgsAtCall).toEqual(["1", BACKUP]);
+  });
+
+  it("fails as the user's, before anything is signed, when both wallets are short", async () => {
+    fallbackSpy.walletForSpend.mockImplementationOnce(() =>
+      Promise.resolve({
+        ok: false,
+        code: "INSUFFICIENT_BALANCE",
+        message: "Insufficient wallet balance: neither wallet can pay.",
+      })
+    );
+
+    const result = await writeContractCore({
+      ...baseInput,
+      functionArgs: JSON.stringify(["1", RECIPIENT]),
+    });
+
+    expect(result).toMatchObject({
+      success: false,
+      error: "Insufficient wallet balance: neither wallet can pay.",
+      errorClass: ExecutionErrorType.USER,
+    });
+    expect(initializeWalletSigner).not.toHaveBeenCalled();
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
+  it("gives the fallback check the step's own gas settings", async () => {
+    vi.mocked(resolveGasLimitOverrides).mockReturnValueOnce({
+      multiplierOverride: 3,
+      gasLimitOverride: undefined,
+    });
+    await writeContractCore({
+      ...baseInput,
+      functionArgs: JSON.stringify(["1", RECIPIENT]),
+      priorityFeeGwei: "2",
+      maxFeeGwei: "40",
+    });
+
+    const input = fallbackSpy.walletForSpend.mock.calls[0]?.[0] as unknown as {
+      need: () => Promise<{ gas?: Record<string, unknown> } | null>;
+    };
+    const need = await input.need();
+    expect(need?.gas).toMatchObject({
+      multiplierOverride: 3,
+      priorityFeeOverride: BigInt(2e9),
+      maxFeeOverride: BigInt(40e9),
+    });
   });
 
   it("fails without broadcasting when payerParam is not an address argument", async () => {

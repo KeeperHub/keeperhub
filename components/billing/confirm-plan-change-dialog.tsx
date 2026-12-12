@@ -29,6 +29,10 @@ import {
   formatLogRetention,
   retentionDowngradeWarning,
 } from "@/lib/billing/retention-copy";
+import {
+  type EvmWalletAllowance,
+  evmWalletDowngradeWarning,
+} from "@/lib/billing/wallet-copy";
 import { cn } from "@/lib/utils";
 import { isGasSponsorshipEnabled } from "@/lib/web3/sponsorship-feature-flag";
 import type { GasCreditCapsMap } from "./pricing-table/types";
@@ -69,6 +73,7 @@ type ConfirmPlanChangeDialogProps = {
   newTier: TierKey | null;
   newExecutions: number;
   gasCreditCaps?: GasCreditCapsMap;
+  evmWallets?: EvmWalletAllowance;
   onConfirm: () => Promise<void>;
 };
 
@@ -469,6 +474,7 @@ export function ConfirmPlanChangeDialog({
   newTier,
   newExecutions,
   gasCreditCaps,
+  evmWallets,
   onConfirm,
 }: ConfirmPlanChangeDialogProps): React.ReactElement {
   const [loading, setLoading] = useState(false);
@@ -531,6 +537,11 @@ export function ConfirmPlanChangeDialog({
   const retentionWarning = retentionDowngradeWarning(
     currentFeatures.logRetentionDays,
     newFeatures.logRetentionDays
+  );
+  const walletWarning = evmWalletDowngradeWarning(
+    currentPlanName,
+    newPlanName,
+    evmWallets
   );
 
   return (
@@ -608,6 +619,9 @@ export function ConfirmPlanChangeDialog({
 
               {retentionWarning && (
                 <p className="text-xs text-destructive">{retentionWarning}</p>
+              )}
+              {walletWarning && (
+                <p className="text-xs text-destructive">{walletWarning}</p>
               )}
             </div>
           </AlertDialogDescription>

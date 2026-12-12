@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   leave: vi.fn(),
   remove: vi.fn(),
+  fetchOrgWallets: vi.fn(),
+}));
+
+vi.mock("@/lib/wallet/wallet-api", () => ({
+  fetchOrgWallets: mocks.fetchOrgWallets,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -120,5 +125,110 @@ describe("LeaveOrgCard", () => {
     });
     expect(mocks.leave).toHaveBeenCalledOnce();
     expect(mocks.leave).toHaveBeenCalledWith();
+  });
+
+  describe("deleting an organization with added wallets", () => {
+    const walletList = (labels: string[]) => ({
+      ok: true,
+      data: {
+        wallets: [
+          { id: "w_p", label: "Primary", isPrimary: true },
+          ...labels.map((label) => ({
+            id: `w_${label}`,
+            label,
+            isPrimary: false,
+          })),
+        ],
+        addWallet: null,
+      },
+    });
+
+    function deleteDialog(): Element | null {
+      return document.body.querySelector('[role="alertdialog"]');
+    }
+
+    // Mounted from the start, so the result is announced when it lands.
+    function warningStatus(): Element | null | undefined {
+      return deleteDialog()?.querySelector('[role="status"]');
+    }
+
+    function confirmDeleteButton(): HTMLButtonElement | undefined {
+      return buttonNamed("Delete", deleteDialog() as ParentNode);
+    }
+
+    async function openDelete(): Promise<void> {
+      render(true);
+      await act(async () => {
+        buttonNamed("Delete")?.click();
+        await Promise.resolve();
+      });
+    }
+
+    it("keeps Delete off until the check is done, then names the added wallets", async () => {
+      let answer: (value: unknown) => void = () => undefined;
+      mocks.fetchOrgWallets.mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+      );
+      await openDelete();
+      expect(mocks.fetchOrgWallets).toHaveBeenCalledWith("org-1");
+      expect(confirmDeleteButton()?.disabled).toBe(true);
+      const status = warningStatus();
+      expect(status?.getAttribute("aria-live")).toBe("polite");
+      await act(async () => {
+        answer(walletList(["Ops", "Treasury"]));
+        await Promise.resolve();
+      });
+      expect(confirmDeleteButton()?.disabled).toBe(false);
+      // The same live region now holds the warning.
+      expect(warningStatus()).toBe(status);
+      expect(status?.textContent).toContain(
+        "Added wallets (Ops, Treasury) are removed from KeeperHub"
+      );
+    });
+
+    it("says nothing about added wallets when there are none", async () => {
+      mocks.fetchOrgWallets.mockResolvedValue(walletList([]));
+      await openDelete();
+      expect(deleteDialog()?.textContent).not.toContain("Added wallets");
+      expect(deleteDialog()?.textContent).not.toContain("added wallets");
+      expect(confirmDeleteButton()?.disabled).toBe(false);
+    });
+
+    it("says the check failed and what is at stake when the wallets cannot be loaded", async () => {
+      mocks.fetchOrgWallets.mockResolvedValue({
+        ok: false,
+        error: { status: 500, code: null, message: "down" },
+      });
+      await openDelete();
+      expect(warningStatus()?.textContent).toContain(
+        "Could not check for added wallets. Any added wallet is removed with the organization"
+      );
+      // Settings already shows this organization.
+      expect(warningStatus()?.textContent).toContain(
+        "Open Settings > Wallets to check."
+      );
+      expect(confirmDeleteButton()?.disabled).toBe(false);
+    });
+
+    it("gives up on a check that hangs, so Delete is not held off", async () => {
+      vi.useFakeTimers();
+      try {
+        mocks.fetchOrgWallets.mockReturnValue(new Promise(() => undefined));
+        await openDelete();
+        expect(confirmDeleteButton()?.disabled).toBe(true);
+        await act(async () => {
+          vi.advanceTimersByTime(10_000);
+          await Promise.resolve();
+        });
+        expect(confirmDeleteButton()?.disabled).toBe(false);
+        expect(warningStatus()?.textContent).toContain(
+          "Could not check for added wallets."
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

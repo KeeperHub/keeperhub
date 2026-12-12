@@ -270,6 +270,9 @@ export const twoFactor = pgTable(
     // Defaults to true so rows enrolled through our own routes are treated
     // as verified and the plugin skips the write entirely.
     verified: boolean("verified").notNull().default(true),
+    // Time step of the last authenticator code a step-up accepted; actions
+    // that rest on the authenticator alone refuse a step already used.
+    lastStepUpStep: bigint("last_step_up_step", { mode: "number" }),
     // The same contract as `verified` above, for the plugin's account-lockout
     // feature. It is enabled by default - resolveAccountLockoutConfig reads
     // `enabled: lockout?.enabled ?? true` and we pass no accountLockout option -
@@ -883,6 +886,18 @@ export const workflowExecutions = pgTable(
      * filter deleted_at IS NULL.
      */
     deletedAt: timestamp("deleted_at"),
+    /**
+     * The run's wallet and fallback, fixed the first time one of its steps
+     * signs (lib/org-wallets/run-wallet.ts), so a later change applies from
+     * the next run. Null on runs that never signed and on older runs. No
+     * foreign key: wallet rows go only with their org, and so do its runs.
+     */
+    walletId: text("wallet_id"),
+    walletAddress: text("wallet_address"),
+    fallbackWalletId: text("fallback_wallet_id"),
+    fallbackWalletAddress: text("fallback_wallet_address"),
+    // Chains on which this run moved to its fallback; later steps there stay on it.
+    walletFallbackChainIds: integer("wallet_fallback_chain_ids").array(),
   },
   (table) => [
     /**
@@ -1230,6 +1245,7 @@ export {
   type SafeRoleProtocol,
   type SafeWallet,
   type SecurityAuditLog,
+  type ShortfallWorkflowEntry,
   type SupportedToken,
   safeRoleAllowances,
   safeRoleDirectRules,
@@ -1238,13 +1254,19 @@ export {
   safeWallets,
   securityAuditLog,
   supportedTokens,
+  type WalletCreationRequest,
   type WalletLock,
+  type WalletShortfall,
   type WorkflowHistory,
   type WorkflowPublicTag,
+  type WorkflowWallet,
+  walletCreationRequests,
   walletLocks,
+  walletShortfalls,
   workflowHistory,
   workflowPublicTags,
   workflowRatings,
+  workflowWallets,
 } from "./schema-extensions";
 export {
   failureAlertChannels,

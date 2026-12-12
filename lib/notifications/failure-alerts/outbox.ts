@@ -33,6 +33,7 @@ import {
   loadOrgMembers,
   reachableEmails,
 } from "@/lib/notifications/org-recipients";
+import { loadShortfallAlert } from "@/lib/org-wallets/alert-view";
 import { redactErrorSecrets } from "@/lib/utils/redact";
 import {
   BACKUP_AFTER_MS,
@@ -428,7 +429,21 @@ async function renderRow(
     typeof context.backupReason === "string" ? context.backupReason : undefined;
   let input: MessageInput;
 
-  if (row.kind === "channel_stopped") {
+  if (row.kind === "wallet_fallback" || row.kind === "wallet_funded") {
+    const shortfall =
+      typeof context.shortfallId === "string"
+        ? await loadShortfallAlert(context.shortfallId)
+        : null;
+    if (!shortfall) {
+      return null;
+    }
+    input = {
+      ...org,
+      kind: row.kind,
+      shortfall,
+      reminder: context.reminder === true,
+    };
+  } else if (row.kind === "channel_stopped") {
     input = {
       ...org,
       kind: "channel_stopped",

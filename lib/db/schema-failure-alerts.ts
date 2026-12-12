@@ -12,6 +12,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { organization, workflows } from "@/lib/db/schema";
+import type { WalletAlertKind } from "@/lib/org-wallets/types";
 import { generateId } from "@/lib/utils/id";
 
 // Failure alerts. A DB trigger queues workflows (runs end in ~10 code paths);
@@ -266,7 +267,9 @@ export type FailureAlertMessageKind =
   | "workflow_alerts_resumed"
   | "workflow_alerts_pause_ended"
   // People taken off a recipient list are told once.
-  | "recipients_removed";
+  | "recipients_removed"
+  // A wallet ran short and workflows moved to their fallback; it was funded again.
+  | WalletAlertKind;
 
 export type FailureAlertDeliveryChannel = "email" | FailureAlertChannelKind;
 

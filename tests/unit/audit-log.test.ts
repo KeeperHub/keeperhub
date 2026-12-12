@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { WALLET_AUDIT_ACTION } from "@/lib/org-wallets/constants";
 
 const { mockValues, mockInsert, mockIncrementCounter } = vi.hoisted(() => {
   const values = vi.fn();
@@ -19,6 +20,10 @@ vi.mock("@/lib/logging", () => ({
 }));
 vi.mock("@/lib/metrics", () => ({
   getMetricsCollector: () => ({ incrementCounter: mockIncrementCounter }),
+}));
+const mockNotifyOwners = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/security/audit-owner-alert", () => ({
+  notifyOwnersOfHighRiskAction: mockNotifyOwners,
 }));
 
 import {
@@ -44,6 +49,22 @@ beforeEach(() => {
 });
 
 describe("recordAuditEvent", () => {
+  it("hands the alert's detail lines to the owner email", async () => {
+    await recordAuditEvent({
+      actor: { ...actor, organizationId: "org-1" },
+      action: WALLET_AUDIT_ACTION.ADDED,
+      resourceType: "org_wallet",
+      alertDetails: ["Wallet: Ops (0xabc)"],
+    });
+    expect(mockNotifyOwners).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: WALLET_AUDIT_ACTION.ADDED,
+        organizationId: "org-1",
+        details: ["Wallet: Ops (0xabc)"],
+      })
+    );
+  });
+
   it("inserts an event with a null diff for a pure create (no before state)", async () => {
     await recordAuditEvent({
       actor,

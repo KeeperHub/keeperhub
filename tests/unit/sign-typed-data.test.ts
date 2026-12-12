@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/org-wallets/run-wallet", async () =>
+  (await import("../mocks/step-mocks")).primaryRunWallet()
+);
+vi.mock("@/lib/org-wallets/fallback", async () =>
+  (await import("../mocks/step-mocks")).noWalletFallback()
+);
 
 const mockSign = vi.fn();
 const mockGetOrgWallet = vi.fn();
@@ -20,7 +26,9 @@ vi.mock("@/lib/agentic-wallet/sign-typed-data", () => {
 });
 
 vi.mock("@/lib/web3/wallet-helpers", () => ({
-  getOrganizationWallet: (...args: unknown[]) => mockGetOrgWallet(...args),
+  getOrganizationWallet: vi.fn((...args: unknown[]) =>
+    mockGetOrgWallet(...args)
+  ),
 }));
 
 vi.mock("@/lib/web3/resolve-org-context", () => ({

@@ -4,15 +4,24 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // resolveActorLabel ends on `.limit()`. The terminal method returns the
 // resolved rows so the builder never needs a `then` property. The query shape
 // is picked by the selection: resolveActorLabel selects `{ name, email }`,
-// resolveOwnerEmails selects `{ email }`.
-const OWNER_ROWS = [{ email: "owner@example.com" }];
+// resolveOwnerEmails selects `{ email, stepUpEmail }`. Wallet accounts are
+// reached at their step-up email, or not at all without one.
+const OWNER_ROWS = [
+  { email: "owner@example.com", stepUpEmail: null },
+  {
+    email: "0xabc@wallet.keeperhub.com",
+    stepUpEmail: "wallet-owner@example.com",
+  },
+  { email: "0xdef@wallet.keeperhub.com", stepUpEmail: null },
+];
 const ACTOR_ROWS = [{ name: "Ada Lovelace", email: "actor@example.com" }];
+const owners = { rows: OWNER_ROWS };
 
 function ownerBuilder() {
   const builder = {
     from: () => builder,
     innerJoin: () => builder,
-    where: () => Promise.resolve(OWNER_ROWS),
+    where: () => Promise.resolve(owners.rows),
   };
   return builder;
 }
@@ -38,9 +47,11 @@ vi.mock("@/lib/db", () => ({
 }));
 vi.mock("@/lib/db/schema", () => ({
   member: { organizationId: {}, role: {}, userId: {} },
-  users: { id: {}, email: {}, name: {} },
+  users: { id: {}, email: {}, name: {}, stepUpEmail: {} },
 }));
 vi.mock("@/lib/email", () => ({ sendSecurityAlertEmail }));
+const { logWarn } = vi.hoisted(() => ({ logWarn: vi.fn() }));
+vi.mock("@/lib/logging", () => ({ logWarn }));
 
 import { notifyOwnersOfHighRiskAction } from "@/lib/security/audit-owner-alert";
 
@@ -60,6 +71,8 @@ const baseInput = {
 
 beforeEach(() => {
   sendSecurityAlertEmail.mockClear();
+  logWarn.mockClear();
+  owners.rows = OWNER_ROWS;
 });
 
 describe("notifyOwnersOfHighRiskAction", () => {
@@ -67,14 +80,44 @@ describe("notifyOwnersOfHighRiskAction", () => {
     notifyOwnersOfHighRiskAction(baseInput);
     await flush();
 
-    expect(sendSecurityAlertEmail).toHaveBeenCalledTimes(1);
+    expect(sendSecurityAlertEmail).toHaveBeenCalledTimes(2);
     expect(sendSecurityAlertEmail).toHaveBeenCalledWith({
       email: "owner@example.com",
       actionPhrase: "exported a wallet private key",
       actorLabel: "Ada Lovelace",
       when: baseInput.when,
       resourceType: "wallet",
+      details: [],
     });
+    expect(sendSecurityAlertEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ email: "wallet-owner@example.com" })
+    );
+  });
+
+  it("warns when no owner has an inbox to alert", async () => {
+    owners.rows = [{ email: "0xdef@wallet.keeperhub.com", stepUpEmail: null }];
+    notifyOwnersOfHighRiskAction(baseInput);
+    await flush();
+    expect(sendSecurityAlertEmail).not.toHaveBeenCalled();
+    expect(logWarn).toHaveBeenCalledWith(
+      expect.stringContaining("no owner inbox"),
+      { organization_id: "org-1", action: baseInput.action }
+    );
+  });
+
+  it("passes the detail lines, e.g. the added wallet", async () => {
+    notifyOwnersOfHighRiskAction({
+      ...baseInput,
+      action: "org_wallet.added",
+      details: ["Wallet: Treasury (0x1)"],
+    });
+    await flush();
+    expect(sendSecurityAlertEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actionPhrase: "added an org wallet",
+        details: ["Wallet: Treasury (0x1)"],
+      })
+    );
   });
 
   it("prefers a denormalized actorLabel over a user lookup", async () => {

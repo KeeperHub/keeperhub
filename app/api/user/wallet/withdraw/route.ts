@@ -11,6 +11,11 @@ import { recordSafeWithdraw } from "@/lib/metrics/instrumentation/safe";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import { getActiveOrgId } from "@/lib/middleware/org-context";
+import { walletNamed } from "@/lib/org-wallets/detail-line";
+import { findOrgWallet } from "@/lib/org-wallets/repository";
+import { walletNotFoundResponse } from "@/lib/org-wallets/responses";
+import { chosenSigningWallet } from "@/lib/org-wallets/run-wallet";
+import type { SigningWallet } from "@/lib/org-wallets/types";
 import { getRpcProvider } from "@/lib/rpc/provider-factory";
 import {
   executeContractCallAsSafe,
@@ -136,6 +141,10 @@ export async function POST(request: Request) {
       );
     }
 
+    // Read to name the wallet in the signed lines; checked again below.
+    const named = body.walletId
+      ? await findOrgWallet(activeOrgId, body.walletId)
+      : null;
     const authorized = await authorizeAction({
       session,
       action: STEP_UP_ACTIONS.walletWithdraw,
@@ -143,6 +152,10 @@ export async function POST(request: Request) {
       organizationId: activeOrgId,
       body,
       headers: request.headers,
+      details: named
+        ? [`Sending wallet: ${walletNamed(named.label, named.address)}`]
+        : undefined,
+      refusal: body.walletId && !named ? walletNotFoundResponse() : undefined,
     });
     if (!authorized.ok) {
       return authorized.response;
@@ -186,8 +199,21 @@ export async function POST(request: Request) {
 
     const chain = chainResult[0];
 
-    // 4. Get wallet address for nonce management
-    const walletAddress = await getOrganizationWalletAddress(organizationId);
+    // 4. The wallet that sends: the one named, else the primary (a Safe's owner).
+    let sendingWallet: SigningWallet | undefined;
+    if (body.walletId) {
+      const chosen = await chosenSigningWallet(organizationId, body.walletId);
+      if (!chosen.ok) {
+        return NextResponse.json(
+          { error: chosen.message, code: chosen.code },
+          { status: 404 }
+        );
+      }
+      sendingWallet = chosen.wallet;
+    }
+    const walletAddress =
+      sendingWallet?.address ??
+      (await getOrganizationWalletAddress(organizationId));
 
     // Generate a unique execution ID for this API call
     const executionId = `withdraw-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
@@ -207,6 +233,7 @@ export async function POST(request: Request) {
       chainId,
       rpcUrl,
       rpcManager,
+      wallet: sendingWallet,
     };
 
     // Execute transaction with nonce management
@@ -224,7 +251,8 @@ export async function POST(request: Request) {
         const signer = await initializeWalletSigner(
           organizationId,
           rpcUrl,
-          chainId
+          chainId,
+          sendingWallet
         );
         const provider = signer.provider;
 
@@ -516,6 +544,8 @@ export async function POST(request: Request) {
         amount,
         recipient: recipientAddr,
         safeId: safeId ?? null,
+        walletId: sendingWallet?.id ?? null,
+        walletAddress,
         txHash: result.txHash,
       },
       metadata: buildAuditMetadata(request),
