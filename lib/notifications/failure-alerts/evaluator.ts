@@ -590,7 +590,6 @@ async function latestRunSince(
   status: string;
   errorType: string | null;
   startedAt: Date;
-  completedAt: Date | null;
 } | null> {
   const [run] = await db
     .select({
@@ -598,7 +597,6 @@ async function latestRunSince(
       status: workflowExecutions.status,
       errorType: workflowExecutions.errorType,
       startedAt: workflowExecutions.startedAt,
-      completedAt: workflowExecutions.completedAt,
     })
     .from(workflowExecutions)
     .where(

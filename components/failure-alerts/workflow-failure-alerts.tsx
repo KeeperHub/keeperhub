@@ -1229,6 +1229,9 @@ export function WorkflowFailureAlerts({
       (latest) => ({
         threshold: null,
         timeLimitMinutes: null,
+        // Left out would keep the workflow's own kinds.
+        countExternal: null,
+        countSystem: null,
         recipientUserIds: own.people,
         customChannels: methods !== null,
         channels: methods
@@ -1302,6 +1305,8 @@ export function WorkflowFailureAlerts({
     droppedKeyRef.current = dropped;
     const ok = await put(
       (latest) => ({
+        countExternal: null,
+        countSystem: null,
         ...keptPause(latest),
       }),
       own ? null : "Back on the org rules",
@@ -1932,8 +1937,9 @@ export function WorkflowFailureAlerts({
                     <h3 className="font-semibold text-sm">When to alert</h3>
                     <p className="text-muted-foreground text-xs">
                       Copied from the org's rules. To follow the org's changes
-                      instead, leave "Alert after" empty and pick "(same as
-                      org)" for the time limit.
+                      instead, leave "Alert after" empty, pick "(same as org)"
+                      for the time limit, and choose "Use the org's choice" for
+                      which failed runs count.
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
                       <Label

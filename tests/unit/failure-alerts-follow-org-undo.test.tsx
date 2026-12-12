@@ -657,6 +657,7 @@ describe("Undo of the switch to the org rules", () => {
     const undo = await switchToOrgRules();
     expect(puts).toHaveLength(1);
     expect(puts[0]).not.toHaveProperty("customChannels");
+    expect(puts[0]).toMatchObject({ countExternal: null, countSystem: null });
     expect(document.activeElement?.getAttribute("data-testid")).toBe(
       "failure-alerts-tab-org"
     );
@@ -666,6 +667,7 @@ describe("Undo of the switch to the org rules", () => {
     expect(puts[1]?.recipientUserIds).toEqual(["u1"]);
     expect(puts[1]?.customChannels).toBe(true);
     expect(puts[1]?.channels).toEqual(RESTORED);
+    expect(puts[1]).toMatchObject({ countExternal: null, countSystem: null });
     expect(messages().slice(-2)).toEqual([
       "Putting them back...",
       "This workflow's own people and methods are back",
@@ -917,6 +919,8 @@ describe("the Use org rules button", () => {
     act(() => button("Use org rules").click());
     await flush();
     expect(puts).toHaveLength(1);
+    // Left out, the server would keep the workflow's own kinds.
+    expect(puts[0]).toMatchObject({ countExternal: null, countSystem: null });
     const shown = toasts.find((t) => t.message === "Back on the org rules");
     expect(shown).toBeDefined();
     expect(

@@ -25,6 +25,14 @@ export type CountedFailures = {
   /** System and unrecognised failures that finished before this are stepped over (they count from this release on). */
   newKindsSince?: Date | null;
 };
+/** A workflow's kind as saved: left out (undefined) keeps the stored one, null follows the org. */
+export function keptKind(
+  sent: boolean | null | undefined,
+  stored: boolean | null | undefined
+): boolean | null {
+  return sent === undefined ? (stored ?? null) : sent;
+}
+
 export const COUNT_ALL_FAILURES: CountedFailures = {
   external: true,
   system: true,

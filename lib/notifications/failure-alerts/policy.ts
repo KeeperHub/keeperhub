@@ -100,14 +100,8 @@ export async function loadOrgPolicy(
     .where(eq(orgFailureAlertSettings.organizationId, organizationId))
     .limit(1);
   if (!row) {
-    // No row yet: the evaluator stamps one as ensureOrgSettings does, so nothing older counts for the new kinds.
-    return {
-      ...DEFAULT_ORG_POLICY,
-      counted: {
-        ...DEFAULT_ORG_POLICY.counted,
-        newKindsSince: new Date(Date.now() - COUNTING_SLACK_MS),
-      },
-    };
+    // Migration 0186 gave every older org a row, so this org is newer: none of its failures predate the kinds.
+    return DEFAULT_ORG_POLICY;
   }
   return {
     threshold: row.threshold,

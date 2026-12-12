@@ -245,7 +245,7 @@ function uncountedFailuresSql(
 }
 
 /**
- * System and unrecognised failures from before this release (streak.ts countedFromRelease).
+ * System and unrecognised failures from before this release (streak.ts predatesKindsCounting).
  * Not in loadStreakRuns: its index cannot hold a parameter, and the streak steps over them anyway.
  */
 function releaseCutoffSql(

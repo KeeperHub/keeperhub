@@ -21,6 +21,7 @@ import type { TriggerNodeLike } from "@/lib/workflow/trigger-display-key";
 import { signInAccounts } from "./accounts";
 import {
   CLOCK_SKEW_MS,
+  keptKind,
   MAX_PAUSE_DAYS,
   MAX_PAUSE_REASON,
   MIN_PAUSE_REASON,
@@ -479,9 +480,17 @@ export async function saveWorkflowOverride(params: {
   ) {
     timeLimitMinutes = parseTimeLimit(body.timeLimitMinutes);
   }
-  // Null (or left out) follows the org.
-  const countExternal = parseKind(body.countExternal, "countExternal");
-  const countSystem = parseKind(body.countSystem, "countSystem");
+  // Null follows the org; left out keeps the stored choice (resolved below), so older clients never erase it.
+  const sentExternal =
+    body.countExternal === undefined
+      ? undefined
+      : parseKind(body.countExternal, "countExternal");
+  const sentSystem =
+    body.countSystem === undefined
+      ? undefined
+      : parseKind(body.countSystem, "countSystem");
+  let countExternal = null as boolean | null;
+  let countSystem = null as boolean | null;
 
   let recipientUserIds: string[] | null = null;
   if (Array.isArray(body.recipientUserIds)) {
@@ -539,16 +548,8 @@ export async function saveWorkflowOverride(params: {
   const pause = parsePause(body, now);
   const disableWorkflow = body.disableWorkflow === true;
 
-  const empty =
-    threshold === null &&
-    timeLimitMinutes === null &&
-    countExternal === null &&
-    countSystem === null &&
-    recipientUserIds === null &&
-    !customChannels &&
-    !pause.pausedUntil &&
-    !pause.pauseUntilSuccess &&
-    !disableWorkflow;
+  // Set once the stored kinds are read: a left-out kind keeps the row's.
+  let empty = false as boolean;
   const actor = await actorOf(userId, members);
   const orgList = orgPolicy.recipientUserIds;
 
@@ -585,6 +586,18 @@ export async function saveWorkflowOverride(params: {
       .where(eq(workflowFailureAlertOverrides.workflowId, workflowId))
       // Waits for an ending pause, so a save never writes it back.
       .for("update");
+    countExternal = keptKind(sentExternal, stored?.countExternal);
+    countSystem = keptKind(sentSystem, stored?.countSystem);
+    empty =
+      threshold === null &&
+      timeLimitMinutes === null &&
+      countExternal === null &&
+      countSystem === null &&
+      recipientUserIds === null &&
+      !customChannels &&
+      !pause.pausedUntil &&
+      !pause.pauseUntilSuccess &&
+      !disableWorkflow;
     const decided = nextPause(stored, pause, userId, now);
     if (decided.change) {
       await refuseTooManyPauseChanges(tx, organizationId, workflowId, now);

@@ -67,8 +67,8 @@ export function isPlatformSide(
   );
 }
 
-/** Counted from this release on (System, unrecognised): older ones are stepped over. JS only, see loadStreakRuns. */
-function countedFromRelease(
+/** A System or unrecognised failure from before its kinds counted, so stepped over. JS only, see loadStreakRuns. */
+function predatesKindsCounting(
   run: RunKindFields,
   counted: CountedFailures
 ): boolean {
@@ -87,7 +87,7 @@ function isUncountedFailure(
   return (
     (kind === "external" && !counted.external) ||
     (kind === "system" && !counted.system) ||
-    countedFromRelease(run, counted)
+    predatesKindsCounting(run, counted)
   );
 }
 

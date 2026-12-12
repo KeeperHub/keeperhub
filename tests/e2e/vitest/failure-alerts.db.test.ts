@@ -2385,15 +2385,14 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(await isEnabled(wf)).toBe(true);
     });
 
-    it("with no settings row yet, counts the new kinds from ten minutes ago, as the row the evaluator writes", async () => {
+    it("with no settings row (an org newer than the release), steps over none of the new kinds, read after read", async () => {
       const org = await makeOrg("kindsnorow");
       const { loadOrgPolicy } = await import(
         "@/lib/notifications/failure-alerts/policy"
       );
-      const since = (await loadOrgPolicy(org.orgId)).counted.newKindsSince;
-      expect(
-        Math.abs((since?.getTime() ?? 0) - at(-10).getTime())
-      ).toBeLessThan(60_000);
+      const policy = await loadOrgPolicy(org.orgId);
+      expect(policy.counted.newKindsSince ?? null).toBeNull();
+      expect(policy.counted.system).toBe(true);
     });
 
     it("counts a System failure on the first evaluation of an org with no settings yet", async () => {
@@ -2724,6 +2723,49 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         countExternal: false,
         countSystem: true,
         source: "org",
+      });
+    });
+
+    it("keeps a workflow's own kinds when a save leaves them out, and follows the org on null", async () => {
+      const org = await makeOrg("kindswfkept");
+      await settle(org, {});
+      const wf = await makeWorkflow(org, "Kept kinds");
+      const override = async () => {
+        const loaded = await workflowSettings.loadWorkflowForAlerts(wf);
+        if (!loaded) {
+          throw new Error("workflow not found");
+        }
+        return (
+          await workflowSettings.loadWorkflowAlertView(loaded, org.userId)
+        ).override;
+      };
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: { countSystem: false, version: 0 },
+      });
+      // An older client saves a threshold and knows nothing of the kinds.
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: { threshold: 5, version: 1 },
+      });
+      expect(await override()).toMatchObject({
+        threshold: 5,
+        countExternal: null,
+        countSystem: false,
+      });
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: { threshold: 5, countSystem: null, version: 2 },
+      });
+      expect(await override()).toMatchObject({
+        threshold: 5,
+        countSystem: null,
       });
     });
   });
@@ -7073,6 +7115,12 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
 
     it("counts runs as the streak does when a pause ends, and ends a deleted workflow's pause without a notice", async () => {
       const org = await makeOrg("wfpausecount");
+      // Counting the new kinds from 10 minutes ago, as a row the release stamped.
+      await db.insert(orgFailureAlertSettings).values({
+        organizationId: org.orgId,
+        countingSince: at(-60),
+        kindsCountedSince: at(-10),
+      });
       const wf = await makeWorkflow(org, "Platform error last");
       await save(org, wf, { pausedUntil: inHours(1), pauseReason: "Upgrade" });
       await db
@@ -7080,7 +7128,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         .set({ pausedAt: at(-30) })
         .where(eq(workflowFailureAlertOverrides.workflowId, wf));
       await addFailures(org, wf, 3, -28);
-      // From before the release that counts them (no settings row: 10 minutes ago): stepped over, as the streak does.
+      // From before the release that counts them: stepped over, as the streak does.
       await addRun(org, wf, "system_error", { at: at(-20) });
       await addRun(org, wf, "error", { at: at(-15), errorType: "system" });
       await db

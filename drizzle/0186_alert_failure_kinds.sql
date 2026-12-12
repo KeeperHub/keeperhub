@@ -50,8 +50,12 @@ BEGIN
 END $$;
 --> statement-breakpoint
 ALTER TABLE "alert_settings" ADD COLUMN "count_external" boolean DEFAULT true NOT NULL;--> statement-breakpoint
-ALTER TABLE "alert_settings" ADD COLUMN "count_system" boolean DEFAULT true NOT NULL;--> statement-breakpoint
+-- System counting is opt-in for orgs that exist now: their rows (and a new row for each org without one) start
+-- with it off; orgs created later get the true default. A row with no counting_since acts as no row until stamped.
+ALTER TABLE "alert_settings" ADD COLUMN "count_system" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "alert_settings" ALTER COLUMN "count_system" SET DEFAULT true;--> statement-breakpoint
 ALTER TABLE "alert_settings" ADD COLUMN "kinds_counted_since" timestamp DEFAULT now() NOT NULL;--> statement-breakpoint
 ALTER TABLE "alert_overrides" ADD COLUMN "count_external" boolean;--> statement-breakpoint
 ALTER TABLE "alert_overrides" ADD COLUMN "count_system" boolean;--> statement-breakpoint
+INSERT INTO "alert_settings" ("organization_id", "count_system") SELECT "id", false FROM "organization" ON CONFLICT ("organization_id") DO NOTHING;--> statement-breakpoint
 SET LOCAL lock_timeout = DEFAULT;
