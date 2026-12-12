@@ -46,7 +46,10 @@ vi.mock("@/lib/mfa/wallet-step-up", async () => {
   return { ...actual, requireStepUp: mockRequireStepUp };
 });
 
-import { authorizeAction } from "@/lib/middleware/authorize-action";
+import {
+  authorizeAction,
+  secondFactorPending,
+} from "@/lib/middleware/authorize-action";
 
 function makeSession(opts: {
   email: string;
@@ -192,6 +195,41 @@ describe("authorizeAction decision matrix", () => {
     );
   });
 
+  it("answers the route's refusal after the role and MFA checks, before any step-up", async () => {
+    state.role = "owner";
+    state.twoFactorEnabled = true;
+    const refusal = new Response(null, { status: 404 }) as never;
+    const res = await authorizeAction({
+      ...base,
+      session: makeSession({ email: EMAIL }),
+      roleFloor: "owner",
+      organizationId: "org_1",
+      refusal,
+    });
+    expect(res).toEqual({ ok: false, response: refusal });
+    expect(mockRequireStepUp).not.toHaveBeenCalled();
+    // A member still gets the role refusal, not the route's answer.
+    state.role = "member";
+    const member = await authorizeAction({
+      ...base,
+      session: makeSession({ email: EMAIL }),
+      roleFloor: "owner",
+      organizationId: "org_1",
+      refusal,
+    });
+    expect(member.ok || (await codeOf(member.response))).toBe("not_owner");
+    // A session still waiting on its second factor learns nothing from it.
+    state.role = "owner";
+    const pending = await authorizeAction({
+      ...base,
+      session: makeSession({ email: EMAIL, requiresMfa: true }),
+      roleFloor: "owner",
+      organizationId: "org_1",
+      refusal,
+    });
+    expect(pending.ok || (await codeOf(pending.response))).toBe("mfa_pending");
+  });
+
   it("surfaces the step-up challenge response unchanged", async () => {
     state.role = "owner";
     state.twoFactorEnabled = true;
@@ -268,5 +306,16 @@ describe("authorizeAction decision matrix", () => {
     });
     expect(res.ok).toBe(true);
     expect(mockRequireStepUp).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("secondFactorPending", () => {
+  it("refuses only a session still waiting on its second factor", async () => {
+    const pending = secondFactorPending(
+      makeSession({ email: EMAIL, requiresMfa: true })
+    );
+    expect(pending?.status).toBe(403);
+    expect(await pending?.json()).toMatchObject({ code: "mfa_pending" });
+    expect(secondFactorPending(makeSession({ email: EMAIL }))).toBeNull();
   });
 });

@@ -24,6 +24,12 @@ vi.mock("@/lib/safe/signer-resolver", async (importOriginal) => ({
 vi.mock("@/lib/safe/deployment", () => ({
   listOrgSafes: mockListOrgSafes,
 }));
+const orgWallets = vi.hoisted(() => ({
+  list: vi.fn(async (): Promise<{ address: string }[]> => []),
+}));
+vi.mock("@/lib/org-wallets/repository", () => ({
+  listOrgWallets: orgWallets.list,
+}));
 
 import { checkProtocolOnchainGuards } from "@/lib/protocol-input-guards-onchain";
 import { registerProtocol } from "@/lib/protocol-registry";
@@ -274,6 +280,14 @@ describe("uniswap increase-liquidity ownership guard", () => {
     const OTHER_SAFE = "0x2222222222222222222222222222222222222222";
     orgSafesOnChain1(SAFE, OTHER_SAFE);
     ownerIs(OTHER_SAFE);
+
+    expect((await increase({ tokenId: "180205" })).ok).toBe(true);
+  });
+
+  it("allows a position held by another wallet of the same org", async () => {
+    const ADDED = "0x3333333333333333333333333333333333333333";
+    orgWallets.list.mockResolvedValueOnce([{ address: ADDED }]);
+    ownerIs(ADDED);
 
     expect((await increase({ tokenId: "180205" })).ok).toBe(true);
   });

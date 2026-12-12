@@ -20,6 +20,20 @@ export const WALLET_REQUEST_INDEX = {
   ORG_CREATED: "wallet_creation_requests_org_created_idx",
 } as const;
 
+export const WORKFLOW_WALLET_INDEX = {
+  WALLET: "workflow_wallets_wallet_idx",
+  FALLBACK: "workflow_wallets_fallback_idx",
+} as const;
+
+export const WORKFLOW_WALLET_CHECK = {
+  FALLBACK_DIFFERS: "workflow_wallets_fallback_differs",
+} as const;
+
+export const WALLET_SHORTFALL_INDEX = {
+  OPEN: "wallet_shortfalls_open_unique",
+  ORG: "wallet_shortfalls_org_idx",
+} as const;
+
 /** The multi-wallet feature in lib/features/registry.ts. */
 export const MULTI_WALLET_FEATURE = "wallets.multi-wallet" satisfies FeatureId;
 
@@ -64,6 +78,32 @@ export const WALLET_ERROR = {
   CREATE_PENDING: "create_pending",
   NOT_OWNER: "not_owner",
   FORBIDDEN: "forbidden",
+  /** Setting a workflow's wallet: owners and admins only. */
+  NOT_MANAGER: "not_manager",
+  WORKFLOW_NOT_FOUND: "workflow_not_found",
+  FALLBACK_SAME: "fallback_same_wallet",
+  /** A step sends from a Safe, which only the primary wallet signs for. */
+  SAFE_SENDER: "safe_sender",
+  /** Off the Enterprise plan: only a move to the primary, or no fallback. */
+  WALLET_LOCKED: "wallet_locked",
+  /** The run's wallet is no longer active; the step does not switch wallets. */
+  RUN_WALLET_GONE: "run_wallet_gone",
+} as const;
+
+/** Alert messages about wallets, sent through the failure-alert outbox. */
+export const WALLET_ALERT_KIND = {
+  FALLBACK_USED: "wallet_fallback",
+  FUNDED_AGAIN: "wallet_funded",
+} as const;
+
+/** Which of a workflow's wallets signed a step. */
+export const WALLET_SOURCE = {
+  WORKFLOW: "workflow",
+  FALLBACK: "fallback",
+  /** Sends that always use the primary: Safe owner, direct execution, Solana. */
+  PRIMARY: "primary",
+  /** A wallet an owner picked in Settings: withdraw. */
+  MANUAL: "manual",
 } as const;
 
 /** Audit log actions for org wallets (lib/security/audit-actions.ts). */
@@ -73,6 +113,7 @@ export const WALLET_AUDIT_ACTION = {
   REQUESTED: "org_wallet.add_requested",
   ADDED: "org_wallet.added",
   RENAMED: "org_wallet.renamed",
+  WORKFLOW_WALLET_CHANGED: "org_wallet.workflow_wallet_changed",
 } as const;
 
 export const WALLET_AUDIT_RESOURCE = "org_wallet";

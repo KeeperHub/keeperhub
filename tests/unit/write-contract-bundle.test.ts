@@ -373,24 +373,29 @@ describe("sentBundleResult: a resumed step that already sent its bundle", () => 
   });
   // Whether a pending_transactions row this run recorded holds a bundle entry of it, and how many log rows
   // this step has in the run (this attempt's own included).
-  function recorded(found: boolean, attempts = 1): void {
+  function recorded(
+    found: boolean,
+    attempts = 1,
+    wallets = [`0x${"bb".repeat(20)}`]
+  ): void {
     vi.mocked(db.select).mockImplementation(
       (fields?: Record<string, unknown>) =>
         ({
           from: () => ({
             where: () =>
-              Object.assign(Promise.resolve([]), {
-                limit: () =>
-                  fields && "walletAddress" in fields
-                    ? Promise.resolve(
-                        found ? [{ walletAddress: `0x${"bb".repeat(20)}` }] : []
-                      )
-                    : // The earlier-attempt read: a second log row of this step.
-                      {
-                        offset: async () =>
-                          attempts > 1 ? [{ id: "log-2" }] : [],
-                      },
-              }),
+              Object.assign(
+                Promise.resolve(
+                  found && fields && "walletAddress" in fields
+                    ? wallets.map((walletAddress) => ({ walletAddress }))
+                    : []
+                ),
+                {
+                  // The earlier-attempt read: a second log row of this step.
+                  limit: () => ({
+                    offset: async () => (attempts > 1 ? [{ id: "log-2" }] : []),
+                  }),
+                }
+              ),
           }),
         }) as never
     );
@@ -463,6 +468,23 @@ describe("sentBundleResult: a resumed step that already sent its bundle", () => 
     });
     // Only the replay part ran: no other-runs scan, no chain reads.
     expect(h.fullChecks).toBe(0);
+  });
+
+  it("finds the step's bundle under the run's second wallet (its fallback)", async () => {
+    const fallback = `0x${"dd".repeat(20)}`;
+    recorded(true, 1, [`0x${"bb".repeat(20)}`, fallback, fallback]);
+    h.inFlight.mockImplementation(({ walletAddress }) =>
+      Promise.resolve(
+        walletAddress === fallback
+          ? { kind: "replay", nonce: 7, missed: "not-picked" }
+          : { kind: "none" }
+      )
+    );
+    expect(await sentBundleResult(early())).toMatchObject({
+      included: false,
+      notIncludedReason: "not-picked",
+    });
+    expect(h.inFlight).toHaveBeenCalledTimes(2);
   });
 
   it("a row another run took over names that run: an earlier attempt of this step still finds the replay", async () => {
@@ -1934,7 +1956,7 @@ describe("Bundle and public and the public fallback in Write Contract", () => {
     h.inFlight.mockResolvedValue({ kind: "other", publicHash: PUBLIC_HASH });
     await write();
     const [options] = h.inFlight.mock.calls[0] as [
-      { readMinedCount: () => Promise<number> },
+      { readMinedCount: (wallet: string) => Promise<number> },
     ];
     expect(typeof options.readMinedCount).toBe("function");
   });

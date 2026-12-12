@@ -403,6 +403,26 @@ describe("protocolWriteStep", () => {
       });
     });
 
+    it("forwards the run's workflow id, so a workflow run signs with the workflow's wallet", async () => {
+      mockResolveProtocolMeta.mockReturnValue(COMPOUND_SUPPLY_META);
+      mockGetProtocol.mockReturnValue(COMPOUND_PROTOCOL);
+      mockResolveAbi.mockResolvedValue({
+        abi: COMPOUND_PROTOCOL.contracts.comet.abi,
+      });
+      mockWriteContractCore.mockResolvedValue({ success: true });
+
+      await protocolWriteStep(
+        makeInput({
+          _context: { ...makeInput()._context, workflowId: "wf-1" },
+        })
+      );
+
+      expect(mockWriteContractCore.mock.calls[0]?.[0]._context).toEqual({
+        executionId: "exec-456",
+        workflowId: "wf-1",
+      });
+    });
+
     // The ownership guard's ownerOf read resolves its RPC provider from the
     // execution, the same way writeContractCore does. Dropping executionId
     // here would silently put the read on the chain default while the write

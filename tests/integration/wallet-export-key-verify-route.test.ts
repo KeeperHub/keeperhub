@@ -13,8 +13,9 @@ vi.mock("@/lib/middleware/org-context", () => ({
   getActiveOrgId: () => ORG_ID,
 }));
 
+const mockAuthorize = vi.fn();
 vi.mock("@/lib/middleware/authorize-action", () => ({
-  authorizeAction: () => Promise.resolve({ ok: true }),
+  authorizeAction: (args: unknown) => mockAuthorize(args),
 }));
 
 vi.mock("@/app/api/user/wallet/export-key/_lib/rate-limit", () => ({
@@ -22,8 +23,10 @@ vi.mock("@/app/api/user/wallet/export-key/_lib/rate-limit", () => ({
 }));
 
 const mockFindPrimaryWallet = vi.fn();
+const mockFindWalletRow = vi.fn();
 vi.mock("@/lib/org-wallets/repository", () => ({
   findPrimaryWallet: (...args: unknown[]) => mockFindPrimaryWallet(...args),
+  findActiveWalletRow: (...args: unknown[]) => mockFindWalletRow(...args),
 }));
 
 const mockExport = vi.fn();
@@ -58,11 +61,11 @@ function wallet(userId: string | null): Record<string, unknown> {
   };
 }
 
-function verify(): Promise<Response> {
+function verify(extra: Record<string, unknown> = {}): Promise<Response> {
   return POST(
     new Request("http://localhost/api/user/wallet/export-key/verify", {
       method: "POST",
-      body: JSON.stringify({ code: "123456" }),
+      body: JSON.stringify({ code: "123456", ...extra }),
     })
   );
 }
@@ -72,6 +75,31 @@ describe("POST /api/user/wallet/export-key/verify", () => {
     vi.clearAllMocks();
     mockGetSession.mockResolvedValue({ user: { id: CALLER_ID } });
     mockExport.mockResolvedValue("0xkey");
+    // Like the real check for an owner: the route's refusal, else allowed.
+    mockAuthorize.mockImplementation((args: { refusal?: Response }) =>
+      Promise.resolve(
+        args.refusal ? { ok: false, response: args.refusal } : { ok: true }
+      )
+    );
+  });
+
+  it("refuses another owner through the check, before any code is used", async () => {
+    mockFindPrimaryWallet.mockResolvedValue(wallet("user-other"));
+
+    expect((await verify()).status).toBe(403);
+    expect(mockAuthorize.mock.calls[0]?.[0].refusal).toBeDefined();
+    expect(mockExport).not.toHaveBeenCalled();
+  });
+
+  it("answers a wrong walletId through the check, before any code is used", async () => {
+    mockFindWalletRow.mockResolvedValue(null);
+
+    const res = await verify({ walletId: "gone" });
+
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ code: "wallet_not_found" });
+    expect(mockAuthorize.mock.calls[0]?.[0].refusal).toBeDefined();
+    expect(mockExport).not.toHaveBeenCalled();
   });
 
   it("exports the key of the org's primary wallet for its creator", async () => {
