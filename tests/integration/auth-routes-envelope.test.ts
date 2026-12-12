@@ -90,8 +90,8 @@ vi.mock("@/lib/mfa/dual-factor-rate-limit", () => ({
   resetDualFactor: vi.fn(),
 }));
 
-vi.mock("@/lib/security/totp-verify", () => ({
-  verifyUserTotp: vi.fn(),
+vi.mock("@/lib/mfa/step-up-totp", () => ({
+  acceptSignInTotp: vi.fn(),
 }));
 
 vi.mock("@/lib/security/login-risk", () => ({
@@ -329,8 +329,8 @@ describe("auth route error envelopes (FRICTION-08)", () => {
   });
 
   it("POST /api/auth/strict-signin returns invalid_totp envelope when TOTP fails", async () => {
-    const { verifyUserTotp } = await import("@/lib/security/totp-verify");
-    vi.mocked(verifyUserTotp).mockResolvedValueOnce(false);
+    const { acceptSignInTotp } = await import("@/lib/mfa/step-up-totp");
+    vi.mocked(acceptSignInTotp).mockResolvedValueOnce(false);
 
     mockDbSelectLimit
       .mockResolvedValueOnce([{ id: "user-1", email: "user@example.com" }])
@@ -355,6 +355,14 @@ describe("auth route error envelopes (FRICTION-08)", () => {
           emailOtp: "123456",
           totpCode: "654321",
         }),
+      })
+    );
+    // The code is checked, and recorded when it matches, for this user.
+    expect(acceptSignInTotp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "user-1",
+        secret: "totp-secret",
+        code: "654321",
       })
     );
     expect(response.status).toBe(401);

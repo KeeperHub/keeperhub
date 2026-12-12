@@ -4,6 +4,10 @@ import { ArrowRightLeft, LogOut, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import {
+  AddedWalletsWarning,
+  useAddedWalletsCheck,
+} from "@/components/organization/added-wallets-warning";
+import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -31,6 +35,7 @@ export function LeaveOrgCard({
   const state = useLeaveOrg(organizationId, organizationName);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const walletCheck = useAddedWalletsCheck(organizationId, confirmDelete);
 
   // The organization drops out of the list the moment it is gone, taking its
   // name with it, so the dialogs fall back rather than reading "Delete ?".
@@ -128,13 +133,16 @@ export function LeaveOrgCard({
             <AlertDialogDescription>
               Every workflow, member and wallet in this organization is removed
               permanently. This cannot be undone.
+              {confirmDelete && (
+                <AddedWalletsWarning check={walletCheck} isActiveOrg />
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              disabled={state.working}
+              disabled={state.working || walletCheck.status === "checking"}
               onClick={doDelete}
             >
               Delete

@@ -38,11 +38,11 @@ Understanding the user/org/wallet model helps interpret metrics correctly:
 |--------|-------------|------------------------|
 | **User** | Registered or anonymous account | Each registered user auto-gets a personal org |
 | **Organization** | Multi-tenant container for workflows/credentials | Each org auto-gets a Turnkey wallet |
-| **Wallet** | Turnkey-backed signer for blockchain operations | 1:1 with organizations |
+| **Wallet** | Turnkey-backed signer for blockchain operations | One primary per organization; Enterprise organizations can add more EVM wallets |
 | **Anonymous User** | Trial user without org | Can run workflows, but no chain operations |
 
 **Key metric relationships:**
-- `org.total` ≈ `wallet.total` (1:1 org-to-wallet)
+- `org.total` ≈ `wallet.total{is_primary="true"}` (`is_primary="false"` counts added wallets)
 - `user.total` ≥ `org.total` (users can share orgs via invites)
 - `user.anonymous` = users without orgs (trial mode)
 - Web3 steps (`transfer-funds`, `write-contract`) require org + wallet
@@ -287,7 +287,7 @@ sum(max by (plan, tier, billing_status) (keeperhub_mrr_usd_cents{cluster=~"$clus
 | `apikey.total` | Total API keys | - | DB |
 | `chain.total` | Total blockchain networks configured | - | DB |
 | `chain.enabled` | Enabled blockchain networks | - | DB |
-| `wallet.total` | Total active org wallets | - | DB |
+| `wallet.total` | Total active org wallets | `is_primary` (`true` for each org's primary, `false` for added wallets) | DB |
 | `session.active` | Active (non-expired) sessions | - | DB |
 
 ---

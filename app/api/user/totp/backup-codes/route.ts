@@ -6,6 +6,12 @@ import { isAnonymousUserShape } from "@/lib/auth-anonymous-guard";
 import { db } from "@/lib/db";
 import { twoFactor as twoFactorTable, users } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import {
+  checkDualFactorRateLimit,
+  resetDualFactor,
+} from "@/lib/mfa/dual-factor-rate-limit";
+import { STEP_UP_CODE } from "@/lib/mfa/step-up-policy";
+import { recordAcceptedTotp } from "@/lib/mfa/step-up-totp";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 type RequestBody = {
@@ -17,6 +23,7 @@ type Response = {
 };
 
 const BACKUP_CODE_COUNT = 10;
+const RATE_ACTION = "totp_backup_codes";
 const BACKUP_CODE_LENGTH = 10;
 
 /**
@@ -80,11 +87,28 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json({ error: "Code is required" }, { status: 400 });
   }
 
+  // auth.api skips Better Auth's rate limiter and lockout for this check.
+  const rate = checkDualFactorRateLimit(userId, RATE_ACTION);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      {
+        error: "Too many attempts. Wait and try again.",
+        code: STEP_UP_CODE.RATE_LIMITED,
+        retryAfter: rate.retryAfter,
+      },
+      {
+        status: 429,
+        headers: { "Retry-After": String(rate.retryAfter) },
+      }
+    );
+  }
+
   try {
     await auth.api.verifyTOTP({
       body: { code },
       headers: request.headers,
     });
+    resetDualFactor(userId, RATE_ACTION);
   } catch {
     return NextResponse.json(
       { error: "Invalid verification code" },
@@ -105,6 +129,8 @@ export async function POST(request: Request): Promise<NextResponse> {
       { status: 500 }
     );
   }
+  // The same code must not then pass an authenticator-only step-up.
+  await recordAcceptedTotp(userId, code, secret);
 
   try {
     const backupCodes = generatePlainBackupCodes();

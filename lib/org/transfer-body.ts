@@ -1,13 +1,8 @@
 import "server-only";
+import type { StepUpFactors } from "@/lib/mfa/step-up-policy";
 
 export const asString = (value: unknown): string | undefined =>
   typeof value === "string" ? value : undefined;
-
-type StepUpFactors = {
-  code?: string;
-  emailOtp?: string;
-  signature?: string;
-};
 
 /** The JSON body's fields, and the step-up factors in it. */
 export async function readFields(

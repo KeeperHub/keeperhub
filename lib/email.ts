@@ -18,6 +18,7 @@ import {
 } from "@/lib/logging";
 import { requestExpiry } from "@/lib/org/request-expiry";
 import { SUPPORT_EMAIL } from "@/lib/social-links";
+import { stripControlChars } from "@/lib/utils/control-chars";
 
 const isTestEnv = !!process.env.CI || process.env.NODE_ENV === "test";
 
@@ -374,9 +375,7 @@ KeeperHub - Blockchain Workflow Automation
 
     <p>${actionPrompt}</p>
 
-    <div style="text-align: center; margin: 30px 0;">
-      <div style="display: inline-block; background: #f5f5f5; padding: 20px 40px; border-radius: 8px; font-size: 32px; font-weight: bold; letter-spacing: 8px; font-family: monospace; color: #1a1a2e;">${otp}</div>
-    </div>
+    ${codeBlockHtml(otp)}
 
     <hr style="border: none; border-top: 1px solid #e5e5e5; margin: 30px 0;">
 
@@ -609,6 +608,11 @@ KeeperHub - Blockchain Workflow Automation
 
 // Line breaks would let a crafted name add lines to the subject.
 const SUBJECT_LINE_BREAKS = /[\r\n]+/g;
+
+/** The large one-time code; the value must already be escaped. */
+function codeBlockHtml(code: string): string {
+  return `<div style="text-align: center; margin: 30px 0;"><div style="display: inline-block; background: #f5f5f5; padding: 20px 40px; border-radius: 8px; font-size: 32px; font-weight: bold; letter-spacing: 8px; font-family: monospace; color: #1a1a2e;">${code}</div></div>`;
+}
 
 type OwnershipEmail = {
   email: string;
@@ -1410,6 +1414,8 @@ type SecurityAlertData = {
   actorLabel: string;
   when: Date;
   resourceType?: string | null;
+  /** Plain-text lines naming what changed; escaped for the HTML part. */
+  details?: string[];
 };
 
 /**
@@ -1423,9 +1429,14 @@ export async function sendSecurityAlertEmail(
   data: SecurityAlertData
 ): Promise<boolean> {
   const { email, actionPhrase, actorLabel, when, resourceType } = data;
+  const details = (data.details ?? []).map((line) =>
+    stripControlChars(line, { replacement: " " })
+  );
   const logoUrl = EMAIL_LOGO_URL;
   const whenFormatted = when.toUTCString();
-  const summary = `${actorLabel} ${actionPhrase}`;
+  const summary = stripControlChars(`${actorLabel} ${actionPhrase}`, {
+    replacement: " ",
+  });
   const subject = "Security alert: a high-risk action on your organization";
 
   const text = `
@@ -1434,7 +1445,7 @@ Hi,
 A high-risk security action was just performed on your KeeperHub organization.
 
 What: ${summary}
-${resourceType ? `Resource: ${resourceType}\n` : ""}When: ${whenFormatted}
+${resourceType && details.length === 0 ? `Resource: ${resourceType}\n` : ""}${details.map((line) => `${line}\n`).join("")}When: ${whenFormatted}
 
 If this was expected, no action is needed. If it was not, revoke the actor's access, rotate affected credentials, and contact support immediately.
 
@@ -1460,8 +1471,9 @@ KeeperHub - Blockchain Workflow Automation
     <p>A high-risk security action was just performed on your KeeperHub organization.</p>
 
     <div style="background: #f5f5f5; border-radius: 8px; padding: 20px; margin: 20px 0; font-size: 14px;">
-      <div><strong>What:</strong> ${summary}</div>
-      ${resourceType ? `<div><strong>Resource:</strong> ${resourceType}</div>` : ""}
+      <div><strong>What:</strong> ${escapeHtml(summary)}</div>
+      ${resourceType && details.length === 0 ? `<div><strong>Resource:</strong> ${escapeHtml(resourceType)}</div>` : ""}
+      ${details.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}
       <div><strong>When:</strong> ${whenFormatted}</div>
     </div>
 
@@ -2135,5 +2147,56 @@ ${socialText}
     );
   }
 
+  return success;
+}
+
+type WalletEmailCodeData = {
+  email: string;
+  code: string;
+  organizationName: string;
+  walletLabel: string;
+  requestedBy: string;
+  expiresInMinutes: number;
+};
+
+/** The code that proves a new org wallet's recovery email. */
+export async function sendWalletEmailCode(
+  data: WalletEmailCodeData
+): Promise<boolean> {
+  const plain = (value: string): string =>
+    stripControlChars(value, { replacement: " " });
+  const organizationName = plain(data.organizationName);
+  const subject = `Confirm the wallet email for ${organizationName} - KeeperHub`;
+  const intro = `${plain(data.requestedBy)} is adding a wallet named "${plain(data.walletLabel)}" to the organization ${organizationName} on KeeperHub, with this address as its recovery email: the email Turnkey, which holds the wallet's key, keeps on file for it. KeeperHub does not use this address to sign in or to approve key exports.`;
+  const prompt = `Only share this code with the person adding the wallet, and only if you expect it. KeeperHub never asks for it by phone or chat. It expires in ${data.expiresInMinutes} minutes.`;
+  const footer =
+    "If you did not expect this, ignore this email: no wallet is created without this code.";
+  const text = [
+    "Hi,",
+    intro,
+    `Your code is: ${data.code}`,
+    prompt,
+    footer,
+    "---\nKeeperHub - Blockchain Workflow Automation",
+  ].join("\n\n");
+  const body = [
+    `<p>${escapeHtml(intro)}</p>`,
+    codeBlockHtml(escapeHtml(data.code)),
+    `<p>${escapeHtml(prompt)}</p>`,
+  ].join("\n");
+  const html = emailLayout(
+    "Confirm the wallet email",
+    body,
+    escapeHtml(footer)
+  );
+  const success = await sendEmail({ to: data.email, subject, text, html });
+  if (!(success || isTestEnv)) {
+    logUserError(
+      ErrorCategory.EXTERNAL_SERVICE,
+      "[Email] Failed to send wallet email code",
+      new Error("Failed to send wallet email code"),
+      { service: "sendgrid" }
+    );
+  }
   return success;
 }

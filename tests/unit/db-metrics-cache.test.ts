@@ -74,7 +74,7 @@ const DEFAULT_DB_RETURNS: Record<string, unknown> = {
     apiKeysTotal: 0,
     chainsTotal: 0,
     chainsEnabled: 0,
-    walletsTotal: 0,
+    walletsTotal: { primary: 0, added: 0 },
     sessionsActive: 0,
   },
   getUserListFromDb: [],

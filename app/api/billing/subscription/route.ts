@@ -24,6 +24,8 @@ import {
   type OrganizationAuthContext,
   resolveOrganizationId,
 } from "@/lib/middleware/auth-helpers";
+import { maxOrgEvmWallets } from "@/lib/org-wallets/config";
+import { countOrgActiveWallets } from "@/lib/org-wallets/repository";
 
 export async function GET(request: Request): Promise<NextResponse> {
   if (!isBillingEnabled()) {
@@ -91,6 +93,10 @@ export async function GET(request: Request): Promise<NextResponse> {
 
     const gasBalance = await getGasCreditBalance(activeOrgId);
     const gasCreditCaps = getGasCreditCaps();
+    const evmWallets = {
+      cap: maxOrgEvmWallets(),
+      count: await countOrgActiveWallets(activeOrgId),
+    };
 
     return NextResponse.json({
       usage: {
@@ -103,6 +109,7 @@ export async function GET(request: Request): Promise<NextResponse> {
         remainingCents: gasBalance.remainingCents,
       },
       gasCreditCaps,
+      evmWallets,
       overageCharges: recentOverage,
       subscription: sub
         ? {

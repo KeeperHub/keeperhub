@@ -1,4 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { encodeFunctionData } from "viem";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 const DIRECT_ID_PREFIX_REGEX = /^direct-/;
 
@@ -17,12 +26,16 @@ const registry = vi.hoisted(() => ({
 }));
 
 const {
+  mockBuildErrorDecodeInterface,
+  mockRefuseSponsoredSpend,
   mockIsGasSponsorshipEnabled,
   mockExecuteSponsoredContractTransaction,
   mockResolveSponsoredSendError,
   mockFindExplorerConfig,
   mockExplorerGetTransactionUrl,
 } = vi.hoisted(() => ({
+  mockBuildErrorDecodeInterface: vi.fn(),
+  mockRefuseSponsoredSpend: vi.fn().mockResolvedValue(null),
   mockIsGasSponsorshipEnabled: vi.fn().mockReturnValue(false),
   mockExecuteSponsoredContractTransaction: vi.fn().mockResolvedValue(null),
   mockResolveSponsoredSendError: vi.fn().mockReturnValue({ fallback: true }),
@@ -269,6 +282,26 @@ vi.mock("@/lib/safe/signer-resolver", () => ({
 vi.mock("@/lib/web3/sponsored-transaction-manager", () => ({
   executeSponsoredContractTransaction: (...args: unknown[]) =>
     mockExecuteSponsoredContractTransaction(...args),
+}));
+
+vi.mock("@/lib/web3/extra-error-abis", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/web3/extra-error-abis")>();
+  mockBuildErrorDecodeInterface.mockImplementation(
+    actual.buildErrorDecodeInterface
+  );
+  return {
+    ...actual,
+    buildErrorDecodeInterface: (
+      ...args: Parameters<typeof actual.buildErrorDecodeInterface>
+    ) => mockBuildErrorDecodeInterface(...args),
+  };
+});
+
+vi.mock("@/lib/org-wallets/preflight", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/org-wallets/preflight")>()),
+  refuseSponsoredSpend: (...args: unknown[]) =>
+    mockRefuseSponsoredSpend(...args),
 }));
 
 vi.mock("@/lib/web3/sponsored-send-error", () => ({
@@ -1649,6 +1682,144 @@ describe("writeContractCore Sponsor gas toggle", () => {
   afterEach(() => {
     mockIsGasSponsorshipEnabled.mockReturnValue(false);
     mockExecuteSponsoredContractTransaction.mockResolvedValue(null);
+  });
+
+  it("ends the step on a pre-sign refusal: nothing sponsored, nothing signed", async () => {
+    // ethers is mocked here; this Interface can be constructed.
+    const { ethers } = await import("ethers");
+    class DeclaredInterface {
+      fragments = [];
+    }
+    const original = vi.mocked(ethers.Interface).getMockImplementation();
+    vi.mocked(ethers.Interface).mockImplementation(DeclaredInterface as never);
+    onTestFinished(() => {
+      vi.mocked(ethers.Interface).mockImplementation(original as never);
+    });
+    // The getOrganizationWalletAddress mock's answer.
+    const WALLET = "0xwalletaddress1234567890123456789012345678";
+    mockRefuseSponsoredSpend.mockResolvedValueOnce({
+      success: false,
+      error: "Contract call failed: Error(nope)",
+      rejection: { kind: "string-revert", reason: "nope" },
+      broadcastAttempted: false,
+    });
+    const recipient = "0x1111111111111111111111111111111111111111";
+
+    const result = await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      functionArgs: JSON.stringify([recipient, "5"]),
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(result).toEqual({
+      success: false,
+      error: "Contract call failed: Error(nope)",
+      rejection: { kind: "string-revert", reason: "nope" },
+      broadcastAttempted: false,
+    });
+    expect(mockExecuteSponsoredContractTransaction).not.toHaveBeenCalled();
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+    const [, spend, context] = mockRefuseSponsoredSpend.mock.calls[0] ?? [];
+    expect(spend).toEqual({
+      chainId: 1,
+      from: WALLET,
+      to: "0x1234567890123456789012345678901234567890",
+      data: encodeFunctionData({
+        abi: JSON.parse(VALID_ABI),
+        functionName: "transfer",
+        args: [recipient, "5"],
+      }),
+      valueWei: BigInt(0),
+      token: null,
+    });
+    expect(context).toMatchObject({
+      actionName: "write-contract",
+      revertPrefix: "Contract call failed",
+    });
+    // The contract's own interface types the revert; with no extra error
+    // ABIs the wording uses the same one.
+    expect(context.contractInterface).toMatchObject({ fragments: [] });
+    expect(context.wordingInterface).toBe(context.contractInterface);
+    const [manager] = mockRefuseSponsoredSpend.mock.calls[0] ?? [];
+    expect(manager).toBe(
+      await vi.mocked(getRpcProvider).mock.results.at(-1)?.value
+    );
+  });
+
+  it("adds the caller's error ABIs to the wording only, not to the typing", async () => {
+    const merged = { merged: true };
+    mockBuildErrorDecodeInterface.mockReturnValueOnce(merged);
+
+    await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      functionArgs: JSON.stringify([
+        "0x1111111111111111111111111111111111111111",
+        "5",
+      ]),
+      errorAbis: ["error Paused()"],
+      _context: { organizationId: "org-1" },
+    });
+
+    const [, , context] = mockRefuseSponsoredSpend.mock.calls[0] ?? [];
+    expect(mockBuildErrorDecodeInterface).toHaveBeenCalledWith(
+      context.contractInterface,
+      ["error Paused()"]
+    );
+    expect(context.wordingInterface).toBe(merged);
+    expect(context.contractInterface).not.toBe(merged);
+  });
+
+  it("skips the check, and lets the sponsored send report, when the call cannot be encoded", async () => {
+    await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      functionArgs: JSON.stringify(["not-an-address", "5"]),
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(mockRefuseSponsoredSpend).not.toHaveBeenCalled();
+    expect(mockExecuteSponsoredContractTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks a payable call with the value it sends", async () => {
+    const { ethers } = await import("ethers");
+    vi.mocked(ethers.parseEther).mockReturnValueOnce(
+      BigInt("500000000000000000")
+    );
+    mockRefuseSponsoredSpend.mockResolvedValueOnce({
+      success: false,
+      error: "Insufficient ETH balance",
+      broadcastAttempted: false,
+    });
+
+    await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: JSON.stringify([
+        {
+          type: "function",
+          name: "deposit",
+          inputs: [],
+          outputs: [],
+          stateMutability: "payable",
+        },
+      ]),
+      abiFunction: "deposit",
+      ethValue: "0.5",
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(mockRefuseSponsoredSpend.mock.calls[0]?.[1]).toMatchObject({
+      valueWei: BigInt("500000000000000000"),
+    });
   });
 
   it("takes the sponsored route when the toggle is unset", async () => {

@@ -21,6 +21,13 @@ import {
   type TierKey,
 } from "@/lib/billing/plans";
 import {
+  EVM_WALLETS_HINT,
+  EVM_WALLETS_LABEL,
+  type EvmWalletAllowance,
+  evmWalletsValue,
+  offersMoreEvmWallets,
+} from "@/lib/billing/wallet-copy";
+import {
   SPONSORSHIP_MAINNET_NAMES,
   SPONSORSHIP_TESTNET_NAMES,
 } from "@/lib/web3/sponsorship-chains-meta";
@@ -332,6 +339,7 @@ function buildTieredFootnote(
 }
 
 function buildEnterpriseCard(params: {
+  evmWallets: EvmWalletAllowance | undefined;
   currentPlan: PlanName;
   currentTier: TierKey | null | undefined;
   currentInterval: BillingInterval | null | undefined;
@@ -348,6 +356,7 @@ function buildEnterpriseCard(params: {
     hasSubscription,
     loading,
     onSelect,
+    evmWallets,
   } = params;
   const plan = PLANS.enterprise;
   const isCurrent = isCurrentPlan(
@@ -371,6 +380,14 @@ function buildEnterpriseCard(params: {
     fixedMetrics: [
       { label: "Executions", value: "Custom" },
       { label: "Gas credits", value: "Custom" },
+      ...(offersMoreEvmWallets(evmWallets)
+        ? [
+            {
+              label: EVM_WALLETS_LABEL,
+              value: evmWalletsValue("enterprise", evmWallets.cap),
+            },
+          ]
+        : []),
     ],
     cta: {
       label: getButtonLabel("enterprise", isCurrent, loading, hasSubscription),
@@ -389,6 +406,7 @@ function buildCards(params: {
   interval: BillingInterval;
   selectedTierByCard: Record<TieredPlanName, TierKey | null>;
   gasCreditCaps: GasCreditCapsMap | undefined;
+  evmWallets: EvmWalletAllowance | undefined;
   hasSubscription: boolean;
   loadingCardId: PlanName | null;
   freePriceDisplay: string;
@@ -402,6 +420,7 @@ function buildCards(params: {
     interval,
     selectedTierByCard,
     gasCreditCaps,
+    evmWallets,
     hasSubscription,
     loadingCardId,
     freePriceDisplay,
@@ -446,6 +465,7 @@ function buildCards(params: {
       onSelect: (context) => onSelect("business", context),
     }),
     buildEnterpriseCard({
+      evmWallets,
       currentPlan,
       currentTier,
       currentInterval,
@@ -655,16 +675,33 @@ function buildSponsoredGasRow(
   };
 }
 
+function buildEvmWalletsRow(cap: number): PkgComparisonRow {
+  return {
+    label: EVM_WALLETS_LABEL,
+    hint: EVM_WALLETS_HINT,
+    cells: {
+      free: evmWalletsValue("free", cap),
+      pro: evmWalletsValue("pro", cap),
+      business: evmWalletsValue("business", cap),
+      enterprise: evmWalletsValue("enterprise", cap),
+    },
+  };
+}
+
 function buildComparisonRows(
   currentPlan: PlanName,
   gasCreditCaps: GasCreditCapsMap | undefined,
-  paygPriceUsdc: string | null
+  paygPriceUsdc: string | null,
+  evmWallets: EvmWalletAllowance | undefined
 ): PkgComparisonRow[] {
   return [
     buildExecutionsRow(currentPlan),
     buildPerExecutionRow(paygPriceUsdc),
     ...STATIC_COMPARISON_ROWS.slice(0, 2),
     buildSponsoredGasRow(currentPlan, gasCreditCaps),
+    ...(offersMoreEvmWallets(evmWallets)
+      ? [buildEvmWalletsRow(evmWallets.cap)]
+      : []),
     ...STATIC_COMPARISON_ROWS.slice(2),
   ];
 }
@@ -820,6 +857,7 @@ export function PricingTable({
   currentTier,
   currentInterval,
   gasCreditCaps,
+  evmWallets,
   trial,
   onPlanUpdated,
   canManage = true,
@@ -912,6 +950,7 @@ export function PricingTable({
     interval,
     selectedTierByCard,
     gasCreditCaps,
+    evmWallets,
     hasSubscription,
     loadingCardId,
     freePriceDisplay,
@@ -924,7 +963,8 @@ export function PricingTable({
   const comparisonRows = buildComparisonRows(
     currentPlan,
     gasCreditCaps,
-    paygPriceUsdc
+    paygPriceUsdc,
+    evmWallets
   );
   const dialogData = buildDialogData(confirmTarget, currentPlan, currentTier);
 
@@ -957,6 +997,7 @@ export function PricingTable({
       <ConfirmPlanChangeDialog
         currentExecutions={dialogData.currentExecutions}
         currentPlanName={currentPlan}
+        evmWallets={evmWallets}
         gasCreditCaps={gasCreditCaps}
         interval={dialogData.appInterval}
         newExecutions={dialogData.newExecutions}

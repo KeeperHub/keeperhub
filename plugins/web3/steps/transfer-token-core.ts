@@ -26,6 +26,7 @@ import {
 import { checkStablecoinTransferAmount } from "@/lib/execute/stablecoin-cap";
 import { getTransactionUrl } from "@/lib/explorer";
 import { ErrorCategory, logUserError } from "@/lib/logging";
+import { refuseSponsoredSpend } from "@/lib/org-wallets/preflight";
 import {
   getOrganizationWalletAddress,
   initializeWalletSigner,
@@ -470,6 +471,39 @@ async function transferTokenCoreImpl(
         return { success: false, error: converted.error };
       }
       const amountRaw = converted.raw;
+
+      const erc20 = new ethers.Interface(ERC20_ABI);
+      const refused = await refuseSponsoredSpend(
+        rpcManager,
+        {
+          chainId,
+          from: walletAddress,
+          to: tokenAddress,
+          data: erc20.encodeFunctionData(TRANSFER_FUNCTION, [
+            recipientAddress,
+            amountRaw,
+          ]),
+          valueWei: BigInt(0),
+          token: { address: tokenAddress, amount: amountRaw },
+        },
+        {
+          actionName: "transfer-token",
+          revertPrefix: "Token transfer failed",
+          contractInterface: erc20,
+          token: {
+            symbol,
+            format: (raw) =>
+              ethers.formatUnits(
+                rawToUi(raw, multiplier.multiplier),
+                Number(decimals)
+              ),
+            typedAmount: amount,
+          },
+        }
+      );
+      if (refused) {
+        return refused;
+      }
 
       const sponsoredResult = await executeSponsoredContractTransaction({
         organizationId,

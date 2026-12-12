@@ -24,6 +24,7 @@ import {
 } from "@/lib/execute/native-balance";
 import { getTransactionUrl } from "@/lib/explorer";
 import { ErrorCategory, logUserError } from "@/lib/logging";
+import { refuseSponsoredSpend } from "@/lib/org-wallets/preflight";
 import {
   getOrganizationWalletAddress,
   initializeSolanaWallet,
@@ -329,6 +330,27 @@ async function transferFundsCoreImpl(
     })
   ) {
     try {
+      const refused = await refuseSponsoredSpend(
+        rpcManager,
+        {
+          chainId,
+          from: walletAddress,
+          to: recipientAddress,
+          data: "0x",
+          valueWei: amountInWei,
+          token: null,
+        },
+        {
+          actionName: "transfer-funds",
+          revertPrefix: "Transaction failed",
+          contractInterface: undefined,
+          token: null,
+        }
+      );
+      if (refused) {
+        return refused;
+      }
+
       const sponsoredResult = await executeSponsoredTransaction({
         organizationId,
         executionId: _context.executionId ?? "direct-execution",

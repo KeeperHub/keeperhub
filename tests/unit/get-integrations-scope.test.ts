@@ -14,13 +14,12 @@ vi.mock("server-only", () => ({}));
 const h = vi.hoisted(() => {
   const orderBy = vi.fn(() => Promise.resolve([]));
   const where = vi.fn(() => ({ orderBy }));
-  const leftJoin = vi.fn(() => ({ where }));
-  const from = vi.fn(() => ({ leftJoin }));
+  const from = vi.fn(() => ({ where }));
   const select = vi.fn(() => ({ from }));
   const eq = vi.fn((col: unknown, val: unknown) => ({ op: "eq", col, val }));
   const isNull = vi.fn((col: unknown) => ({ op: "isNull", col }));
   const and = vi.fn((...conditions: unknown[]) => ({ op: "and", conditions }));
-  return { orderBy, where, leftJoin, from, select, eq, isNull, and };
+  return { orderBy, where, from, select, eq, isNull, and };
 });
 
 vi.mock("drizzle-orm", () => ({ eq: h.eq, and: h.and, isNull: h.isNull }));
@@ -41,14 +40,9 @@ vi.mock("@/lib/db/schema", () => ({
   },
 }));
 
-vi.mock("@/lib/db/schema-extensions", () => ({
-  // Distinct token from integrations.organizationId so the leftJoin's
-  // eq(walletOrgId, integrationOrgId) cannot be confused with the WHERE clause.
-  organizationWallets: {
-    organizationId: "wallet_organization_id",
-    walletAddress: "wallet_address",
-    isActive: "is_active",
-  },
+vi.mock("@/lib/org-wallets/repository", () => ({
+  findPrimaryWalletAddress: vi.fn(),
+  primaryWalletAddressFor: () => "primary_wallet_address",
 }));
 
 // Module-load-time imports unrelated to getIntegrations.
@@ -83,8 +77,7 @@ describe("getIntegrations scope", () => {
     // Personal fallback: createdBy = user AND organizationId IS NULL.
     expect(h.eq).toHaveBeenCalledWith("created_by", "user_1");
     expect(h.isNull).toHaveBeenCalledWith("organization_id");
-    // Must NOT scope by an org equality in the no-org path (the join uses the
-    // distinct wallet_organization_id token, so this only matches a WHERE eq).
+    // Must NOT scope by an org equality in the no-org path.
     expect(h.eq).not.toHaveBeenCalledWith("organization_id", expect.anything());
     expect(h.orderBy).toHaveBeenCalled();
   });

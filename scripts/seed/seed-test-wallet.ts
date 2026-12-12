@@ -214,7 +214,11 @@ async function ensureTurnkeyWallet(
     .select()
     .from(organizationWallets)
     .where(
-      and(eq(organizationWallets.organizationId, orgId), eq(organizationWallets.isActive, true))
+      and(
+        eq(organizationWallets.organizationId, orgId),
+        eq(organizationWallets.isActive, true),
+        eq(organizationWallets.isPrimary, true)
+      )
     )
     .limit(1);
 
@@ -309,7 +313,13 @@ async function seedTestWallet(): Promise<void> {
     const wallet = await db
       .select()
       .from(organizationWallets)
-      .where(eq(organizationWallets.organizationId, orgId))
+      .where(
+        and(
+          eq(organizationWallets.organizationId, orgId),
+          eq(organizationWallets.isActive, true),
+          eq(organizationWallets.isPrimary, true)
+        )
+      )
       .limit(1);
 
     console.log("\nE2E test account ready:");

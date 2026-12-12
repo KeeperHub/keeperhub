@@ -10,6 +10,7 @@ const {
   mockVerifyTOTP,
   mockGetSession,
   mockHashSessionToken,
+  mockRecordTotp,
   updateCalls,
   selectRows,
 } = vi.hoisted(() => ({
@@ -17,6 +18,7 @@ const {
   mockVerifyTOTP: vi.fn(),
   mockGetSession: vi.fn(),
   mockHashSessionToken: vi.fn((token: string) => `hashed:${token}`),
+  mockRecordTotp: vi.fn(),
   updateCalls: [] as Array<{
     table: unknown;
     value: unknown;
@@ -95,8 +97,9 @@ vi.mock("@/lib/security/login-risk", () => ({
   recordTrustedCountryFromRequest: vi.fn(async () => undefined),
   resolveClientIpFromHeaders: vi.fn(() => null),
 }));
-vi.mock("@/lib/security/totp-verify", () => ({
-  verifyUserTotp: vi.fn(async () => true),
+vi.mock("@/lib/mfa/step-up-totp", () => ({
+  acceptSignInTotp: vi.fn(async () => true),
+  recordAcceptedTotp: mockRecordTotp,
 }));
 vi.mock("@/lib/mfa/dual-factor-rate-limit", () => ({
   checkDualFactorRateLimit: vi.fn(() => ({ allowed: true })),
@@ -104,6 +107,7 @@ vi.mock("@/lib/mfa/dual-factor-rate-limit", () => ({
 }));
 
 import { POST } from "@/app/api/user/totp/enroll/route";
+import { checkDualFactorRateLimit } from "@/lib/mfa/dual-factor-rate-limit";
 
 function buildRequest(): Request {
   return new Request("http://localhost/api/user/totp/enroll", {
@@ -164,6 +168,27 @@ describe("POST /api/user/totp/enroll (session path requires_mfa scope)", () => {
     );
     expect(broadClears).toHaveLength(0);
     expect(mockGetSession).not.toHaveBeenCalled();
+  });
+
+  it("rate-limits the session path before checking the code", async () => {
+    vi.mocked(checkDualFactorRateLimit).mockReturnValueOnce({
+      allowed: false,
+      retryAfter: 60,
+    });
+    const response = await POST(buildRequest());
+    expect(response.status).toBe(429);
+    expect(mockVerifyTOTP).not.toHaveBeenCalled();
+  });
+
+  it("records the accepted code so it cannot pass a later step-up", async () => {
+    mockVerifyTOTP.mockResolvedValue({ headers: new Headers() });
+    mockGetSession.mockResolvedValue({ session: { id: "sess-xyz" } });
+    await POST(buildRequest());
+    expect(mockRecordTotp).toHaveBeenCalledWith(
+      USER_ID,
+      "123456",
+      "test-better-auth-secret-1234567890"
+    );
   });
 
   it("falls back to the caller's current session id when no rotated cookie is present", async () => {
