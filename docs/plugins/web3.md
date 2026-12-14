@@ -17,6 +17,7 @@ Interact with EVM-compatible blockchain networks and Solana. Read-only actions w
 | Read Contract | Web3 | No | Call view/pure functions on smart contracts |
 | Batch Read Contract | Web3 | No | Batch multiple contract reads into one RPC call via Multicall3, including one function on a list of contracts |
 | Get Transaction | Web3 | No | Fetch full transaction details by hash |
+| Get Transaction Receipt | Web3 | No | Read a transaction's status, gas, fee and every log it emitted, decoded |
 | Get Address Nonce | Web3 | No | Read an address's mined and pending transaction counts |
 | Write Contract | Web3 | Wallet | Execute state-changing contract functions |
 | Transfer Native Token | Web3 | Wallet | Send native tokens (ETH/MATIC on EVM, SOL on Solana) to a recipient |
@@ -424,6 +425,59 @@ Event (new transaction on monitored contract)
   -> Condition: riskScore >= 51
   -> Discord: "HIGH RISK TX from {{GetTransaction.from}}: {{AssessRisk.reasoning}}"
 ```
+
+---
+
+## Get Transaction Receipt
+
+Read a transaction's receipt on an EVM network via `eth_getTransactionReceipt`: whether it succeeded or reverted, the gas it used, the fee it paid, and every log it emitted, decoded where the event is known.
+
+**Inputs:**
+- Network, Transaction Hash (required). Both accept references, e.g. `{{Trigger.transactionHash}}`
+- Contract ABIs (optional): a JSON array like `[{"address": "0x...", "abi": [...]}]` for contracts whose events you want decoded with your own ABI
+- Look up unknown events (default on): decode the remaining logs with the block explorer ABI of the emitting contract, then with public event signatures. Turn it off to decode only with your ABIs and the built-in events
+- Emitting Addresses (optional): keep only logs from these contracts
+- Events (optional): keep only logs whose event name (e.g. `Transfer`) or topic0 hash is listed
+- Max Logs (default 500, at most 2000)
+- Fail workflow on error (default on)
+
+**Outputs:** `success`, `status` (`success` or `reverted`), `hash`, `blockNumber`, `blockHash`, `transactionIndex`, `from`, `to`, `contractAddress` (for a deployment), `gasUsed`, `effectiveGasPrice` (wei), `fee` (wei), `logCount`, `truncated`, `logs`, `eventsByName`, `error`
+
+Each entry in `logs` has `logIndex`, `address`, `topics`, `data` and `removed` exactly as the chain returned them, plus `decoded` (`eventName`, `signature`, `args`, or null when no source could decode it) and `decodingSource`.
+
+**How logs are decoded.** Each log is tried against these sources in order, and `decodingSource` says which one matched:
+
+| Source | `decodingSource` | Covers |
+| ------ | ---------------- | ------ |
+| Your ABI for the emitting contract | `user` | Anything you supply in Contract ABIs |
+| Built-in events | `known` | ERC-20 and ERC-721 `Transfer` and `Approval`, `ApprovalForAll`, ERC-4626 `Deposit` and `Withdraw`, and Safe events such as `ExecutionSuccess`, `ExecutionFailure`, `AddedOwner` and `ChangedThreshold` |
+| Block explorer ABI | `explorer` | Verified contracts, including proxies, on networks with an explorer. Up to 20 contracts per run |
+| Public event signatures | `4byte` | Events registered on 4byte.directory. Parameter names are unknown, so args are named `arg0`, `arg1`, ... |
+
+A log that no source decodes is still returned with its raw `topics` and `data`. An indexed `string`, `bytes` or array parameter is stored on chain only as a hash, so its arg holds that hash.
+
+Decoded args use the same format as the Event trigger's `args`: whole numbers as decimal strings, booleans as booleans, addresses as checksummed strings, and structs as objects keyed by field name. A value reads the same whether it came from the trigger or from this step.
+
+**Reverted transactions** do not fail the step. They return `status: "reverted"`, an empty `logs` list and `logCount` of 0, so a Condition can branch on `status`.
+
+**Filters and the cap.** The filters are applied to every log in the receipt; `logCount` is how many matched. When more match than Max Logs, the first ones by log index are returned and `truncated` is true. A transaction with thousands of logs (a batch liquidation or an airdrop) is the usual reason to set a filter.
+
+`eventsByName` maps each decoded event name to the log indexes it appears at, e.g. `{ "Transfer": [3, 5] }`, which makes conditions such as "this transaction emitted a Transfer" a simple lookup.
+
+If the receipt is not available yet (some providers serve a log a moment before its receipt), the step retries briefly before reporting that it was not found.
+
+### Read every log of the triggering transaction
+
+An Event trigger hands the workflow the one log that matched. To check what else the same transaction did, add Get Transaction Receipt right after the trigger with Transaction Hash set to `{{Trigger.transactionHash}}` on the trigger's network.
+
+```
+Event (ExecutionSuccess on a Safe)
+  -> Get Transaction Receipt: transactionHash={{Trigger.transactionHash}}, events=Transfer
+  -> Condition: {{GetTransactionReceipt.logCount}} > 0
+  -> Discord: "Safe transaction {{Trigger.transactionHash}} moved tokens in {{GetTransactionReceipt.logCount}} transfer(s)"
+```
+
+The same pattern answers questions such as which markets a vault reallocation touched (filter on the vault's event names), or whether an expected event is missing (check `eventsByName` for its name).
 
 ---
 

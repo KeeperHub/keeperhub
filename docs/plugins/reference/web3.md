@@ -28,6 +28,7 @@ Set `actionType` in a node's config to the action type shown under each heading.
 | Query Solana Program Events | `web3/query-solana-program-events` |
 | Read Contract | `web3/read-contract` |
 | Get Transaction | `web3/get-transaction` |
+| Get Transaction Receipt | `web3/get-transaction-receipt` |
 | Get Address Nonce | `web3/get-nonce` |
 | Decode Calldata | `web3/decode-calldata` |
 | Assess Transaction Risk | `web3/assess-risk` |
@@ -434,6 +435,47 @@ Fetch full transaction details by hash, including sender, recipient, value, and 
 | `fromLink` | Explorer link to the sender address |
 | `toLink` | Explorer link to the recipient address |
 | `error` | Error message if the lookup failed. Also set when failOnError is off and a failed lookup was softened into success=true. |
+
+## Get Transaction Receipt
+
+Action type: `web3/get-transaction-receipt`. Connection: not required.
+
+Read a transaction's receipt: status, gas used, fee and every log it emitted, decoded where the event is known
+
+### Inputs
+
+| Field | Type | Required | Default | Allowed values | Description |
+| --- | --- | --- | --- | --- | --- |
+| `network` | `string` | Yes |  | a chain id | Network. |
+| `transactionHash` | `string` | Yes |  |  | Transaction Hash. Under an Event trigger, reference the trigger's transactionHash to read every log of the transaction that fired it. |
+| `abis` | `string` | No |  |  | Contract ABIs. Optional ABIs to decode the logs of specific contracts. They are tried first; common token, vault and Safe events are decoded without one. |
+| `autoFetchAbis` | `boolean` | No | `true` |  | Look up unknown events. Decode remaining logs with the block explorer ABI of the emitting contract (up to 20 contracts), then with public event signatures. |
+| `filterAddresses` | `string` | No |  |  | Emitting Addresses. Keep only logs emitted by these contracts. Separate entries with commas or reference a JSON array. |
+| `filterEvents` | `string` | No |  |  | Events. Keep only logs whose decoded event name or topic0 is listed. Separate entries with commas. |
+| `maxLogs` | `number` | No | `500` | min 1, max 2000 | Max Logs. Most logs returned, up to 2000. When more match, the first ones are kept and truncated is true. |
+| `failOnError` | `boolean` | No | `true` |  | Fail workflow on error. When off, a failed read passes a soft error to the next node instead of failing the run, so one bad item in a For Each loop does not abort it. This covers the call itself and the ABI, function and arguments you send. Only problems that leave the step with nowhere to call - an invalid address, an unknown network, or unresolved RPC config - still fail the run, matching HTTP Request, which softens every response but refuses to soften an unusable URL. |
+
+### Outputs
+
+| Output | Description |
+| --- | --- |
+| `success` | Whether the receipt was read. A reverted transaction is still a success with status reverted. Also true when failOnError is off and a failed read was softened; every detail field is null, logs is empty and `error` is set. |
+| `status` | success or reverted |
+| `hash` | The transaction hash |
+| `blockNumber` | Block the transaction is in |
+| `blockHash` | Hash of that block |
+| `transactionIndex` | Position of the transaction in its block |
+| `from` | Sender address |
+| `to` | Recipient address (null for a contract deployment) |
+| `contractAddress` | Address of the deployed contract, or null |
+| `gasUsed` | Gas used, as a decimal string |
+| `effectiveGasPrice` | Price paid per gas in wei, as a decimal string |
+| `fee` | gasUsed times effectiveGasPrice, in wei |
+| `logCount` | Logs that matched the filters, before the Max logs cap. 0 for a reverted transaction. |
+| `truncated` | True when more logs matched than Max logs allows |
+| `logs` | Each log: logIndex, address, topics, data, removed, decoded (\{ eventName, signature, args \}, or null) and decodingSource (user, known, explorer, 4byte, or null). Empty for a reverted transaction. |
+| `eventsByName` | Log indexes per decoded event name, e.g. \{ Transfer: \[3, 5\] \} |
+| `error` | Error message if the check failed. Also set when failOnError is off and a failed read was softened into success=true. |
 
 ## Get Address Nonce
 
