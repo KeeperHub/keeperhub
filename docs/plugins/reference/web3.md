@@ -28,6 +28,7 @@ Set `actionType` in a node's config to the action type shown under each heading.
 | Query Solana Program Events | `web3/query-solana-program-events` |
 | Read Contract | `web3/read-contract` |
 | Get Transaction | `web3/get-transaction` |
+| Get Transaction Receipt | `web3/get-transaction-receipt` |
 | Get Address Nonce | `web3/get-nonce` |
 | Decode Calldata | `web3/decode-calldata` |
 | Assess Transaction Risk | `web3/assess-risk` |
@@ -435,6 +436,47 @@ Fetch full transaction details by hash, including sender, recipient, value, and 
 | `toLink` | Explorer link to the recipient address |
 | `error` | Error message if the lookup failed. Also set when failOnError is off and a failed lookup was softened into success=true. |
 
+## Get Transaction Receipt
+
+Action type: `web3/get-transaction-receipt`. Connection: not required.
+
+Read a transaction's receipt: status, gas used, fee and every log it emitted, decoded where the event is known
+
+### Inputs
+
+| Field | Type | Required | Default | Allowed values | Description |
+| --- | --- | --- | --- | --- | --- |
+| `network` | `string` | Yes |  | a chain id | Network. |
+| `transactionHash` | `string` | Yes |  |  | Transaction Hash. Under an Event trigger, reference the trigger's transactionHash to read every log of the transaction that fired it. |
+| `abis` | `string` | No |  |  | Contract ABIs. Optional ABIs to decode the logs of specific contracts. They are tried first; common token, vault and Safe events are decoded without one. |
+| `autoFetchAbis` | `boolean` | No | `true` |  | Look up unknown events. Decode remaining logs with the block explorer ABI of the emitting contract (up to 20 contracts), then with public event signatures. |
+| `filterAddresses` | `string` | No |  |  | Emitting Addresses. Keep only logs emitted by these contracts. Separate entries with commas or reference a JSON array. |
+| `filterEvents` | `string` | No |  |  | Events. Keep only logs whose decoded event name or topic0 is listed. Separate entries with commas. |
+| `maxLogs` | `number` | No | `500` | min 1, max 2000 | Max Logs. Most logs returned, up to 2000. When more match, the first ones are kept and truncated is true. |
+| `failOnError` | `boolean` | No | `true` |  | Fail workflow on error. When off, a failed read passes a soft error to the next node instead of failing the run, so one bad item in a For Each loop does not abort it. This covers the call itself and the ABI, function and arguments you send. Only problems that leave the step with nowhere to call - an invalid address, an unknown network, or unresolved RPC config - still fail the run, matching HTTP Request, which softens every response but refuses to soften an unusable URL. |
+
+### Outputs
+
+| Output | Description |
+| --- | --- |
+| `success` | Whether the receipt was read. A reverted transaction is still a success with status reverted. Also true when failOnError is off and a failed read was softened; every detail field is null, logs is empty and `error` is set. |
+| `status` | success or reverted |
+| `hash` | The transaction hash |
+| `blockNumber` | Block the transaction is in |
+| `blockHash` | Hash of that block |
+| `transactionIndex` | Position of the transaction in its block |
+| `from` | Sender address |
+| `to` | Recipient address (null for a contract deployment) |
+| `contractAddress` | Address of the deployed contract, or null |
+| `gasUsed` | Gas used, as a decimal string |
+| `effectiveGasPrice` | Price paid per gas in wei, as a decimal string |
+| `fee` | gasUsed times effectiveGasPrice, in wei |
+| `logCount` | Logs that matched the filters, before the Max logs cap. 0 for a reverted transaction. |
+| `truncated` | True when more logs matched than Max logs allows |
+| `logs` | Each log: logIndex, address, topics, data, removed, decoded (\{ eventName, signature, args \}, or null) and decodingSource (user, known, explorer, 4byte, or null). Empty for a reverted transaction. |
+| `eventsByName` | Log indexes per decoded event name, e.g. \{ Transfer: \[3, 5\] \} |
+| `error` | Error message if the check failed. Also set when failOnError is off and a failed read was softened into success=true. |
+
 ## Get Address Nonce
 
 Action type: `web3/get-nonce`. Connection: not required.
@@ -637,8 +679,8 @@ Send multiple write calls as a single on-chain transaction via Multicall3. Each 
 | `isolateCallFailures` | `string` | No | `true` | `true`, `false` | Isolate Call Failures. When on, one call reverting does not block the others: the transaction still succeeds and the failed call is reported in `results`. When off, any single call reverting reverts the entire batch, and since this transaction races the state read that produced `calls`, a job already worked by someone else can revert the whole batch. |
 | `failOnError` | `boolean` | No | `true` |  | Fail workflow on error. When off, a failed batch send (signer/RPC error, or the whole tx reverting) passes a soft error to the next node instead of failing the run. Config/validation problems (bad ABI, missing function, malformed calls JSON) always fail the run regardless of this setting. With Simulate at set to Next block, an RPC that cannot simulate the next block also always fails the run. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
-| `priorityFeeGwei` | `string` | No |  |  | Priority Fee (gwei). Tip paid to the block builder, in gwei. Transactions in the same block are ordered by tip, so raise it when racing other senders for the same call. Leave empty to use the network default. Sponsored sends cannot carry a custom tip, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it. |
-| `maxFeeGwei` | `string` | No |  |  | Max Fee (gwei). Highest total fee per gas you will pay, in gwei (base fee plus tip). Higher fees are lowered to this cap. If it is below the next block's base fee, the step fails without sending, since the transaction could not be included. Leave empty for no cap. Sponsored sends cannot carry a custom fee, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it. |
+| `priorityFeeGwei` | `string` | No |  |  | Priority Fee (gwei). Tip paid to the block builder, in gwei. Transactions in the same block are ordered by tip, so raise it when racing other senders for the same call. Leave empty to use the network default. Sponsored sends cannot carry a custom tip, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it. A value saved while locked is not used, and the form warns about it. |
+| `maxFeeGwei` | `string` | No |  |  | Max Fee (gwei). Highest total fee per gas you will pay, in gwei (base fee plus tip). Higher fees are lowered to this cap. If it is below the next block's base fee, the step fails without sending, since the transaction could not be included. Leave empty for no cap. Sponsored sends cannot carry a custom fee, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it. A value saved while locked is not used, and the form warns about it. |
 | `simulateAt` | `string` | No | `latest` | `latest`, `next-block` | Simulate at. Next block checks the call as if the next block had already arrived, so a call that unlocks in the next block is treated as unlocked one block sooner. Needs an RPC that can simulate a future block. On a write, gas sponsorship is off, so the paying wallet needs native gas. See the docs before using it on a write. Shown when `sendMode` is not `bundle` and `sendMode` is not `bundle-and-public`. |
 | `simulateTimestampOffsetSec` | `number` | No |  | min 1, max 60 | Next block timestamp offset (seconds). Block time in seconds, from 1 to 60. Leave empty to use this network's block time. The next block is assumed one block time after the latest one. On Ethereum, Ethereum Sepolia and Ethereum Hoodi it is the earliest 12-second slot the transaction can still land in, and this value only matters above 12. A value above the real block time makes the check pass early. Shown when the simulation runs at the next block and `sendMode` is not `bundle` and `sendMode` is not `bundle-and-public`. |
 
@@ -781,8 +823,8 @@ Write data to a smart contract (state-changing functions)
 | `functionArgs` | `string` | No |  |  | Function Arguments. |
 | `failOnError` | `boolean` | No | `true` |  | Fail workflow on error. When off, a failed send (signer/RPC error or an on-chain revert) passes a soft error to the next node instead of failing the run. Config/validation problems (bad ABI, missing function, unresolved RPC) always fail the run regardless of this setting. With Simulate at set to Next block, an RPC that cannot simulate the next block also always fails the run. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
-| `priorityFeeGwei` | `string` | No |  |  | Priority Fee (gwei). Tip paid to the block builder, in gwei. Transactions in the same block are ordered by tip, so raise it when racing other senders for the same call. Leave empty to use the network default. Sponsored sends cannot carry a custom tip, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it. |
-| `maxFeeGwei` | `string` | No |  |  | Max Fee (gwei). Highest total fee per gas you will pay, in gwei (base fee plus tip). Higher fees are lowered to this cap. If it is below the next block's base fee, the step fails without sending, since the transaction could not be included. Leave empty for no cap. Sponsored sends cannot carry a custom fee, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it. |
+| `priorityFeeGwei` | `string` | No |  |  | Priority Fee (gwei). Tip paid to the block builder, in gwei. Transactions in the same block are ordered by tip, so raise it when racing other senders for the same call. Leave empty to use the network default. Sponsored sends cannot carry a custom tip, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it. A value saved while locked is not used, and the form warns about it. |
+| `maxFeeGwei` | `string` | No |  |  | Max Fee (gwei). Highest total fee per gas you will pay, in gwei (base fee plus tip). Higher fees are lowered to this cap. If it is below the next block's base fee, the step fails without sending, since the transaction could not be included. Leave empty for no cap. Sponsored sends cannot carry a custom fee, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it. A value saved while locked is not used, and the form warns about it. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
 | `simulateAt` | `string` | No | `latest` | `latest`, `next-block` | Simulate at. Next block checks the call as if the next block had already arrived, so a call that unlocks in the next block is treated as unlocked one block sooner. Needs an RPC that can simulate a future block. On a write, gas sponsorship is off, so the paying wallet needs native gas. See the docs before using it on a write. Shown when `sendMode` is not `bundle` and `sendMode` is not `bundle-and-public`. |
 | `simulateTimestampOffsetSec` | `number` | No |  | min 1, max 60 | Next block timestamp offset (seconds). Block time in seconds, from 1 to 60. Leave empty to use this network's block time. The next block is assumed one block time after the latest one. On Ethereum, Ethereum Sepolia and Ethereum Hoodi it is the earliest 12-second slot the transaction can still land in, and this value only matters above 12. A value above the real block time makes the check pass early. Shown when the simulation runs at the next block and `sendMode` is not `bundle` and `sendMode` is not `bundle-and-public`. |

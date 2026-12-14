@@ -24,6 +24,7 @@ import {
   toggleDefault,
 } from "@/plugins/registry";
 import { readThreadFields } from "@/plugins/slack/thread-fields";
+import { readReceiptSettings } from "@/plugins/web3/steps/get-transaction-receipt-settings";
 
 type FieldCase = {
   actionType: string;
@@ -46,6 +47,10 @@ const PLAIN_SWITCH_STEP_READERS: Record<string, () => boolean> = {
   "slack/send-message.slackReplyBroadcast": () => {
     const thread = readThreadFields({ slackThreadTs: "1733097600.123456" });
     return thread.ok && thread.fields.reply_broadcast === true;
+  },
+  "web3/get-transaction-receipt.autoFetchAbis": () => {
+    const settings = readReceiptSettings({});
+    return settings.success && settings.value.lookUpUnknown;
   },
 };
 

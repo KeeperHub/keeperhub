@@ -63,7 +63,6 @@ vi.mock("@/lib/db/schema", () => ({
     createdAt: "created_at",
     isActive: "is_active",
   },
-  integrations: {},
 }));
 
 vi.mock("@/lib/logging", () => ({
@@ -166,5 +165,25 @@ describe("GET /api/user/wallet", () => {
     const data = await res.json();
     expect(data.hasWallet).toBe(true);
     expect(data.isOwner).toBe(false);
+  });
+});
+
+describe("DELETE /api/user/wallet", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  // Deleting the row would cut KeeperHub off from the wallet and its funds.
+  it("is refused with 410 and reads nothing", async () => {
+    const { DELETE } = await import("@/app/api/user/wallet/route");
+
+    const res = DELETE();
+
+    expect(res.status).toBe(410);
+    const body = await res.json();
+    expect(body.code).toBe("wallet_delete_unsupported");
+    expect(body.error).toContain("not supported");
+    expect(mockGetSession).not.toHaveBeenCalled();
+    expect(mockWalletSelectWhere).not.toHaveBeenCalled();
   });
 });

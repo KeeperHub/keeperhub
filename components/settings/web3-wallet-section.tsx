@@ -13,13 +13,11 @@ import { integrationsVersionAtom } from "@/lib/integrations-store";
 type Web3WalletSectionProps = {
   onSuccess?: (integrationId: string) => void;
   closeAll?: () => void;
-  showDelete?: boolean;
 };
 
 export function Web3WalletSection({
   onSuccess,
   closeAll,
-  showDelete = true,
 }: Web3WalletSectionProps) {
   const setIntegrationsVersion = useSetAtom(integrationsVersionAtom);
   const { data: session } = useSession();
@@ -121,31 +119,6 @@ export function Web3WalletSection({
     }
   }
 
-  async function handleDeleteWallet() {
-    // biome-ignore lint/suspicious/noAlert: Simple confirmation for destructive action
-    if (!confirm("Are you sure? This cannot be undone.")) {
-      return;
-    }
-
-    try {
-      const response = await fetch("/api/user/wallet", {
-        method: "DELETE",
-      });
-
-      if (!response.ok) {
-        throw new Error("Failed to delete wallet");
-      }
-
-      setHasWallet(false);
-      setWalletAddress(null);
-      toast.success("Wallet deleted");
-      // Trigger re-fetch of integrations so UI syncs
-      setIntegrationsVersion((v) => v + 1);
-    } catch {
-      toast.error("Failed to delete wallet");
-    }
-  }
-
   if (loading) {
     return (
       <div className="flex justify-center py-4">
@@ -210,16 +183,6 @@ export function Web3WalletSection({
                   {checksummedAddress}
                 </code>
               </div>
-              {showDelete && (
-                <Button
-                  className="w-full"
-                  onClick={handleDeleteWallet}
-                  size="sm"
-                  variant="destructive"
-                >
-                  Delete Wallet
-                </Button>
-              )}
             </div>
           );
         }

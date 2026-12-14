@@ -53,6 +53,7 @@ const EXPECTED_JSON_FIELDS = [
   "pagerduty/send-change-event.customDetails",
   "pagerduty/trigger-incident.customDetails",
   "web3/decode-calldata.abi",
+  "web3/get-transaction-receipt.abis",
   "webhook/send-webhook.webhookHeaders",
   "webhook/send-webhook.webhookPayload",
 ];

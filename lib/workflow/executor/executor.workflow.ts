@@ -2605,6 +2605,7 @@ export type ForEachIterationSummary = {
   failedIterations: number;
   firstFailureError?: string;
   firstFailureNodeId?: string;
+  firstFailureErrorClass?: ExecutionErrorType;
 };
 
 /**
@@ -2628,6 +2629,34 @@ export function resolveBodyFailureNodeId(
     );
   }
   return bodyFailure[0];
+}
+
+/** Tag an iteration's failed body node, keeping the class its step declared. */
+export function iterationFailureFromBody(
+  bodyFailure: [string, ExecutionResult]
+): ForEachIterationFailure {
+  return {
+    [FOR_EACH_BODY_FAILURE_MARKER]: true,
+    success: false,
+    error: bodyFailure[1].error ?? "Body node failed",
+    nodeId: resolveBodyFailureNodeId(bodyFailure),
+    errorClass: bodyFailure[1].errorClass,
+  };
+}
+
+/** A For Each node fails with its first failed iteration's error and class. */
+export function forEachNodeResult(
+  summary: ForEachIterationSummary
+): ExecutionResult {
+  if (summary.failedIterations === 0) {
+    return { success: true, data: summary };
+  }
+  return {
+    success: false,
+    error: summary.firstFailureError ?? "For Each iteration body failed",
+    errorClass: summary.firstFailureErrorClass,
+    data: summary,
+  };
 }
 
 /**
@@ -3587,16 +3616,12 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
         ([, r]) => !r.success
       );
       if (bodyFailure) {
-        const failureNodeId = resolveBodyFailureNodeId(bodyFailure);
+        const failure = iterationFailureFromBody(bodyFailure);
+        const failureNodeId = failure.nodeId ?? bodyFailure[0];
         console.log(
           `[Workflow Executor] For Each "${getNodeName(forEachNode)}" iteration ${index} failed at node "${getNodeName(nodeMap.get(failureNodeId) ?? forEachNode)}" (${failureNodeId}): ${bodyFailure[1].error}`
         );
-        return {
-          [FOR_EACH_BODY_FAILURE_MARKER]: true,
-          success: false,
-          error: bodyFailure[1].error ?? "Body node failed",
-          nodeId: failureNodeId,
-        } satisfies ForEachIterationFailure;
+        return failure;
       }
 
       // Capture output from the last body node(s) that produced data.
@@ -3771,6 +3796,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       failedIterations: countIterationFailures(iterationResults),
       firstFailureError: firstIterationFailure?.error,
       firstFailureNodeId: firstIterationFailure?.nodeId,
+      firstFailureErrorClass: firstIterationFailure?.errorClass,
     };
   }
 
@@ -4023,20 +4049,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     // KEEP-586: A failed iteration body must fail the For Each node so
     // computeFinalSuccess marks the run as error instead of silently
     // reporting success while the loop dropped work mid-iteration.
-    const feFailed =
-      typeof iterationSummary === "object" &&
-      iterationSummary !== null &&
-      "failedIterations" in iterationSummary &&
-      (iterationSummary as { failedIterations: number }).failedIterations > 0;
-    results[nodeId] = feFailed
-      ? {
-          success: false,
-          error:
-            (iterationSummary as { firstFailureError?: string })
-              .firstFailureError ?? "For Each iteration body failed",
-          data: iterationSummary,
-        }
-      : { success: true, data: iterationSummary };
+    results[nodeId] = forEachNodeResult(iterationSummary);
   }
 
   async function executeNode(nodeId: string, visited: Set<string> = new Set()) {

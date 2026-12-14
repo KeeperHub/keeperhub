@@ -17,7 +17,10 @@ import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
 import { serializeArg } from "@/lib/web3/serialize-arg";
 
 const ETHERSCAN_API_KEY = process.env.ETHERSCAN_API_KEY ?? "";
-const FOURBYTE_API_URL = "https://www.4byte.directory/api/v1/signatures/";
+const FOURBYTE_API_URLS = {
+  function: "https://www.4byte.directory/api/v1/signatures/",
+  event: "https://www.4byte.directory/api/v1/event-signatures/",
+} as const;
 const HEX_PATTERN = /^0x[\da-fA-F]*$/;
 
 export type DecodedParameter = {
@@ -100,12 +103,16 @@ type FourByteResponse = {
 };
 
 /**
- * Fetch known function signatures from 4byte.directory by selector
+ * Fetch known function (by selector) or event (by topic0) signatures from
+ * 4byte.directory. Returns an empty list on any failure.
  */
-async function fetch4byteSignatures(selector: string): Promise<string[]> {
+export async function fetch4byteSignatures(
+  hexSignature: string,
+  kind: keyof typeof FOURBYTE_API_URLS = "function"
+): Promise<string[]> {
   try {
     const response = await safeFetch(
-      `${FOURBYTE_API_URL}?hex_signature=${selector}&ordering=created_at`,
+      `${FOURBYTE_API_URLS[kind]}?hex_signature=${hexSignature}&ordering=created_at`,
       { plugin: "web3" }
     );
     if (!response.ok) {

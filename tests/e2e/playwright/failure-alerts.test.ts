@@ -546,12 +546,12 @@ test.describe("Failure alerts", () => {
     const custom = section.getByTestId("failure-alerts-custom");
     await expect(custom).toBeVisible(SAVE_TIMEOUT);
 
-    // Email: the Settings card, open, with the owner locked in as the last recipient.
-    await custom.locator("#wf-own-recipients").click();
+    // Email: the Settings card with the org's people, the owner locked in as the last recipient.
     const email = custom
       .getByTestId("wf-email-card")
       .getByTestId("failure-alert-method");
     await expect(email).toHaveAttribute("data-kind", "email");
+    await email.getByRole("button", { name: "Edit" }).click();
     await expect(
       email.getByRole("button", { name: "Test Email" })
     ).toBeVisible();
@@ -562,14 +562,19 @@ test.describe("Failure alerts", () => {
       email.getByTestId("failure-alerts-last-recipient")
     ).toBeVisible();
 
-    // Methods: the owner's unshared connection is listed greyed out, as in Settings.
-    await custom.locator("#wf-own-channels").click();
+    // Methods: the org's are shown and still followed; the owner's unshared connection is greyed out.
+    await expect(custom.getByTestId("wf-follows-org")).toContainText(
+      "Email: the org's people."
+    );
+    await expect(custom.getByTestId("wf-follows-org")).toContainText(
+      "Methods: the org's."
+    );
     await expect
       .poll(
         async () => (await readOverride(fixture.alertedId))?.customChannels,
         SAVE_TIMEOUT
       )
-      .toBe(true);
+      .toBe(false);
     const telegram = custom
       .getByTestId("failure-alert-method")
       .and(page.locator('[data-kind="telegram"]'));

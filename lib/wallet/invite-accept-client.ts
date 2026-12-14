@@ -2,6 +2,27 @@
 
 import { signStepUpChallenge } from "@/lib/wallet/step-up-client";
 
+/** A refusal from the server, with its code (e.g. "no_active_owner"). */
+export class WalletInviteRefused extends Error {
+  readonly code: string | undefined;
+
+  constructor(message: string, code: string | undefined) {
+    super(message);
+    this.code = code;
+  }
+}
+
+async function refusal(
+  response: Response,
+  fallback: string
+): Promise<WalletInviteRefused> {
+  const data = (await response.json().catch(() => ({}))) as {
+    error?: string;
+    code?: string;
+  };
+  return new WalletInviteRefused(data.error ?? fallback, data.code);
+}
+
 /**
  * Accept a wallet (SIWE) org invitation: fetch the sign-to-join challenge,
  * sign it with the connected wallet, and post the signature. The caller must
@@ -13,10 +34,7 @@ export async function acceptWalletInvite(invitationId: string): Promise<void> {
 
   const challengeRes = await fetch(base, { cache: "no-store" });
   if (!challengeRes.ok) {
-    const data = (await challengeRes.json().catch(() => ({}))) as {
-      error?: string;
-    };
-    throw new Error(data.error ?? "Couldn't start acceptance.");
+    throw await refusal(challengeRes, "Couldn't start acceptance.");
   }
   const { message } = (await challengeRes.json()) as { message: string };
 
@@ -28,9 +46,6 @@ export async function acceptWalletInvite(invitationId: string): Promise<void> {
     body: JSON.stringify({ signature }),
   });
   if (!acceptRes.ok) {
-    const data = (await acceptRes.json().catch(() => ({}))) as {
-      error?: string;
-    };
-    throw new Error(data.error ?? "Couldn't accept the invitation.");
+    throw await refusal(acceptRes, "Couldn't accept the invitation.");
   }
 }

@@ -7,7 +7,7 @@ description: "Every integration action, system action and trigger with its confi
 
 > This page is generated from the plugin registry. Do not edit it by hand.
 
-This reference lists 552 actions across 47 integrations, with the exact action type, configuration keys, defaults, allowed values and output paths each one uses. Use it when you write a workflow definition by hand or through the API. For the surrounding JSON see the [workflow definition](/workflows/definition) page.
+This reference lists 553 actions across 47 integrations, with the exact action type, configuration keys, defaults, allowed values and output paths each one uses. Use it when you write a workflow definition by hand or through the API. For the surrounding JSON see the [workflow definition](/workflows/definition) page.
 
 Outputs are referenced from later nodes as `{{@nodeId:Label.output}}`; see the [templating reference](/workflows/templating).
 
@@ -63,7 +63,7 @@ Outputs are referenced from later nodes as `{{@nodeId:Label.output}}`; see the [
 | [Telegram](/plugins/reference/telegram) | 1 | Required |
 | [Tempo](/plugins/reference/tempo) | 4 | Not required |
 | [Uniswap V3](/plugins/reference/uniswap) | 14 | Not required |
-| [Web3](/plugins/reference/web3) | 25 | Not required |
+| [Web3](/plugins/reference/web3) | 26 | Not required |
 | [Webhook](/plugins/reference/webhook) | 1 | Not required |
 | [Wrapped](/plugins/reference/wrapped) | 3 | Not required |
 | [Yearn V3](/plugins/reference/yearn) | 31 | Not required |

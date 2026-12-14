@@ -194,6 +194,8 @@ export type WorkflowAlertView = {
     emails: string[];
     channels: ChannelView[];
     source: "default" | "org" | "custom";
+    /** Nobody this workflow's alerts go to can be reached: no uncapped email, no working method. */
+    unreachable: boolean;
   };
   status: {
     failures: number;
