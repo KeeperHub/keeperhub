@@ -12,6 +12,12 @@ const TRIGGERED_AT_FIELD: OutputField = {
   description: "ISO timestamp when the workflow was triggered",
 };
 
+const CONFIRMATIONS_FIELD: OutputField = {
+  field: "confirmations",
+  description:
+    'Confirmations the trigger waited for: a block count (0 = none) or "finalized"',
+};
+
 /**
  * Get output fields for Event trigger based on ABI and selected event
  */
@@ -42,6 +48,7 @@ export function getEventTriggerOutputFields(
         field: "address",
         description: "Contract address that emitted the event",
       },
+      CONFIRMATIONS_FIELD,
       TRIGGERED_AT_FIELD,
     ];
   }
@@ -115,6 +122,7 @@ export function getEventTriggerOutputFields(
         field: "transactionIndex",
         description: "Index of the transaction in the block",
       },
+      CONFIRMATIONS_FIELD,
       TRIGGERED_AT_FIELD
     );
 

@@ -8,6 +8,7 @@ import {
 } from "../../lib/phantom";
 import { logger } from "../../lib/utils/logger";
 import { enqueueWorkflowEventTrigger } from "../../lib/workflow-sqs";
+import type { Confirmations } from "../chains/confirmation-gate";
 import {
   buildEventPayload,
   extractEventArgs,
@@ -94,6 +95,9 @@ export interface EventListenerOptions {
   recipientFilter?: string;
   memoFilter?: string;
 
+  /** Depth the matched log's block must reach before dispatch. Default 0. */
+  confirmations?: Confirmations;
+
   sqs: SQSClient;
   sqsQueueUrl: string;
   dedup: DedupStore;
@@ -175,6 +179,8 @@ export class EventListener {
       fallbackWssUrl: this.opts.fallbackWssUrl,
       address: this.opts.contractAddress,
       topic0: eventFragment.topicHash,
+      subscriberId: this.opts.workflowId,
+      confirmations: this.opts.confirmations ?? 0,
       // Registered with the tracker so shutdown can wait for it. `onLog`
       // swallows its own errors, so the tracked promise never rejects.
       handler: (log) => {
@@ -286,7 +292,10 @@ export class EventListener {
       }
 
       const args = extractEventArgs(parsed, this.opts.rawEventsAbi);
-      const payload = buildEventPayload(log, parsed, args);
+      const payload = {
+        ...buildEventPayload(log, parsed, args),
+        confirmations: this.opts.confirmations ?? 0,
+      };
       // One key per (workflow, chain, transaction, log): two matching logs in
       // one transaction are two distinct runs. This is the guard that holds
       // across a reconnect replay, a reorg re-emit and a crash between the

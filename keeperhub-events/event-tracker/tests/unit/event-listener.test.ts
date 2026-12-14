@@ -671,6 +671,34 @@ describe("EventListener", () => {
       expect(body.triggerData.transactionHash).toBe(txHash);
     });
 
+    it("passes its confirmations and workflow id to the subscription and the payload", async () => {
+      const providerMock = makeProviderManagerMock();
+      const sqs = makeSqsMock();
+      const listener = new EventListener(
+        buildOptions({
+          providerManager: providerMock.manager,
+          sqs,
+          confirmations: "finalized",
+        }),
+      );
+      await listener.start();
+      const call = providerMock.subscribeToLogs.mock
+        .calls[0][0] as SubscribeOptions;
+      expect(call.confirmations).toBe("finalized");
+      expect(call.subscriberId).toBe(WORKFLOW_ID);
+
+      await providerMock.capturedHandler!(
+        makeLog({ txHash: `0x${"e".repeat(64)}`, sender: SENDER, value: 1n }),
+      );
+      const command = sqs.send.mock.calls[0][0] as {
+        input: { MessageBody: string };
+      };
+      const body = JSON.parse(command.input.MessageBody) as {
+        triggerData: { confirmations: unknown };
+      };
+      expect(body.triggerData.confirmations).toBe("finalized");
+    });
+
     it("ignores logs whose parsed name does not match eventName", async () => {
       // Build a second listener configured for a different event name; feed
       // it a log for "Emitted" and assert nothing is forwarded. Parsing the

@@ -168,6 +168,15 @@ describe("buildRegistration", () => {
       expect(a?.configHash).not.toBe(b?.configHash);
     });
 
+    it("changes when confirmations change", () => {
+      const a = buildRegistration(makeWorkflow(), NETWORKS);
+      const b = buildRegistration(
+        makeWorkflow({}, { confirmations: "3" }),
+        NETWORKS,
+      );
+      expect(a?.configHash).not.toBe(b?.configHash);
+    });
+
     it("hashRegistration matches the hash in the built registration", () => {
       const reg = buildRegistration(makeWorkflow(), NETWORKS);
       expect(reg).not.toBeNull();
@@ -177,6 +186,36 @@ describe("buildRegistration", () => {
       // Re-compute the hash from the registration fields; it should match
       // the embedded hash. Locks in the contract.
       expect(hashRegistration(reg)).toBe(reg.configHash);
+    });
+  });
+
+  describe("confirmations", () => {
+    it("defaults to 0 when unset", () => {
+      expect(buildRegistration(makeWorkflow(), NETWORKS)).toMatchObject({
+        confirmations: 0,
+      });
+    });
+
+    it("reads a block count stored as a string", () => {
+      const reg = buildRegistration(
+        makeWorkflow({}, { confirmations: "12" }),
+        NETWORKS,
+      );
+      expect(reg).toMatchObject({ confirmations: 12 });
+    });
+
+    it("reads finalized", () => {
+      const reg = buildRegistration(
+        makeWorkflow({}, { confirmations: "finalized" }),
+        NETWORKS,
+      );
+      expect(reg).toMatchObject({ confirmations: "finalized" });
+    });
+
+    it("skips the workflow when the value is out of range", () => {
+      expect(
+        buildRegistration(makeWorkflow({}, { confirmations: "65" }), NETWORKS),
+      ).toBeNull();
     });
   });
 

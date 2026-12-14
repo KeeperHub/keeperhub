@@ -22,6 +22,7 @@ import { getTriggerIcon } from "@/components/workflow-trigger-icons";
 import { useFeature, useFeatures } from "@/hooks/use-features";
 import { parseIntervalSeconds } from "@/lib/cron-utils";
 import { PLANS } from "@/lib/billing/plans";
+import { CONFIRMATION_OPTIONS } from "@/lib/workflow/trigger-confirmations";
 import { parseSchemaFields } from "@/lib/schema-fields";
 import {
   EXECUTION_PRIORITY_FIELD,
@@ -731,6 +732,15 @@ function EventTriggerFields({
       abiField: "contractABI",
       placeholder: "Select an event",
       required: true,
+    },
+    {
+      key: "confirmations",
+      label: "Confirmations",
+      type: "select",
+      options: [...CONFIRMATION_OPTIONS],
+      defaultValue: "0",
+      helpTip:
+        "Wait until the event's block is this many blocks deep, or finalized, before the workflow runs. A run is never started for an event whose block is replaced by a reorg while it waits. Each block adds about one block time of delay; finalized can take several minutes on Ethereum and longer on rollups.",
     },
   ];
 

@@ -44,6 +44,10 @@ import {
 } from "@/lib/mcp/validate-workflow-codes";
 import { isSolanaChain } from "@/lib/rpc/solana-chains";
 import { WorkflowTriggerEnum } from "@/lib/workflow/store";
+import {
+  isValidConfirmations,
+  MAX_TRIGGER_CONFIRMATIONS,
+} from "@/lib/workflow/trigger-confirmations";
 
 type TriggerIssue = {
   code: ValidationErrorCode;
@@ -210,6 +214,25 @@ function checkContractAddress(
       VALIDATION_ERROR_CODES.TRIGGER_MISSING_CONTRACT_ADDRESS,
       "Event trigger has no contractAddress, so the event tracker skips this workflow and it never runs.",
       `nodes[${index}].config.contractAddress`
+    ),
+  ];
+}
+
+/**
+ * The tracker accepts a block count from 0 to `MAX_TRIGGER_CONFIRMATIONS`,
+ * as a number or an integer string, or "finalized". Anything else skips the
+ * workflow.
+ */
+function checkConfirmations(node: NodeLike, index: number): TriggerIssue[] {
+  const raw = node?.data?.config?.confirmations;
+  if (isValidConfirmations(raw)) {
+    return [];
+  }
+  return [
+    issue(
+      VALIDATION_ERROR_CODES.TRIGGER_INVALID_CONFIRMATIONS,
+      `Event trigger confirmations must be a whole number from 0 to ${MAX_TRIGGER_CONFIRMATIONS} or "finalized", so the event tracker skips this workflow and it never runs.`,
+      `nodes[${index}].config.confirmations`
     ),
   ];
 }
@@ -449,6 +472,7 @@ export function eventTriggerRegistration(
   issues.push(
     ...checkContractAddress(node, index, resolveProtocolEventAddress)
   );
+  issues.push(...checkConfirmations(node, index));
 
   const abi = parseAbi(node, index);
   if ("issues" in abi) {
