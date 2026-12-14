@@ -168,7 +168,7 @@
     "zodiac-roles-sdk": "3.4.8"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10",
+    "@biomejs/biome": "2.5.15",
     "@inquirer/prompts": "^8.8.2",
     "@noble/hashes": "^2.5.0",
     "@playwright/test": "^1.66.0",
