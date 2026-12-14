@@ -1,11 +1,12 @@
 import "server-only";
 
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { executionDebt, organizationSubscriptions } from "@/lib/db/schema";
 import { ErrorCategory, logSystemWarn } from "@/lib/logging";
 import {
   countMonthlyExecutionsForDisplay,
+  resolveUsageWindow,
   startOfCurrentMonthUtc,
 } from "./execution-limit-core";
 import {
@@ -54,9 +55,9 @@ export async function getOrgQuotaStatus(
     return null;
   }
 
-  const periodStart = startOfCurrentMonthUtc(now);
+  const window = resolveUsageWindow(resolved, now);
   const [used, debtExecutions] = await Promise.all([
-    countMonthlyExecutionsForDisplay(db, organizationId, periodStart),
+    countMonthlyExecutionsForDisplay(db, organizationId, window.start),
     getActiveDebtForOrg(organizationId),
   ]);
 
@@ -67,7 +68,7 @@ export async function getOrgQuotaStatus(
     planOverrides: resolved.planOverrides,
     used,
     debtExecutions,
-    now,
+    window,
   });
 }
 
@@ -112,9 +113,8 @@ export async function confirmQuotaStatus(
   }
   const { plan } = resolved;
 
-  // startOfCurrentMonthUtc(periodStart) is periodStart, so rebuilding against
-  // it keeps the confirmed status in the quota month the original was counted
-  // in even if the month turned over in between.
+  // Rebuilt against the window it was counted in, so the confirmed status
+  // stays in that period even if the period turned over in between.
   const confirmed = buildQuotaStatus({
     organizationId: status.organizationId,
     plan,
@@ -122,7 +122,7 @@ export async function confirmQuotaStatus(
     planOverrides: resolved.planOverrides,
     used: status.used,
     debtExecutions: status.debtExecutions,
-    now: status.periodStart,
+    window: { start: status.periodStart, end: status.periodEnd },
   });
 
   if (plan !== status.plan) {
@@ -205,7 +205,17 @@ type SubscriptionRow = {
   plan: PlanName;
   tier: TierKey | null;
   planOverrides: Partial<PlanLimits> | null;
+  currentPeriodStart: Date | null;
+  currentPeriodEnd: Date | null;
 };
+
+async function getOrgIdsWithProviderPeriod(): Promise<string[]> {
+  const rows = await db
+    .select({ organizationId: organizationSubscriptions.organizationId })
+    .from(organizationSubscriptions)
+    .where(isNotNull(organizationSubscriptions.currentPeriodEnd));
+  return rows.map((row) => row.organizationId);
+}
 
 async function getSubscriptionsByOrg(
   organizationIds: string[]
@@ -219,6 +229,8 @@ async function getSubscriptionsByOrg(
       plan: organizationSubscriptions.plan,
       tier: organizationSubscriptions.tier,
       planOverrides: organizationSubscriptions.planOverrides,
+      currentPeriodStart: organizationSubscriptions.currentPeriodStart,
+      currentPeriodEnd: organizationSubscriptions.currentPeriodEnd,
     })
     .from(organizationSubscriptions)
     .where(inArray(organizationSubscriptions.organizationId, organizationIds));
@@ -230,44 +242,64 @@ async function getSubscriptionsByOrg(
         plan: parsePlanName(row.plan),
         tier: parseTierKey(row.tier),
         planOverrides: row.planOverrides ?? null,
+        currentPeriodStart: row.currentPeriodStart,
+        currentPeriodEnd: row.currentPeriodEnd,
       },
     ])
   );
 }
 
 /**
- * Every org that has reached at least the lowest threshold this month.
+ * Every org that has reached at least the lowest threshold in its usage window.
  *
- * Three queries regardless of org count: one usage aggregate, one subscription
- * fetch, one debt fetch. An org with no subscription row is on the free plan
+ * One calendar-month aggregate covers most orgs. An org whose window starts on
+ * another day, a paid org mid-period or one that left a paid plan this month,
+ * is recounted on its own window, which keeps the extra queries to orgs with a
+ * provider period. An org with no subscription row is on the free plan
  * defaults, which is how a never-subscribed org still gets warned.
  */
 export async function findOrgsAtQuotaThreshold(
   now: Date = new Date()
 ): Promise<QuotaStatus[]> {
-  const periodStart = startOfCurrentMonthUtc(now);
-  const usage = await countMonthlyExecutionsByOrg(periodStart);
-  if (usage.length === 0) {
+  const monthStart = startOfCurrentMonthUtc(now);
+  const [usage, periodOrgIds] = await Promise.all([
+    countMonthlyExecutionsByOrg(monthStart),
+    getOrgIdsWithProviderPeriod(),
+  ]);
+  const usedByOrg = new Map(usage.map((row) => [row.organizationId, row.used]));
+  const organizationIds = [...new Set([...usedByOrg.keys(), ...periodOrgIds])];
+  if (organizationIds.length === 0) {
     return [];
   }
 
-  const organizationIds = usage.map((row) => row.organizationId);
   const [subscriptions, debt] = await Promise.all([
     getSubscriptionsByOrg(organizationIds),
     getActiveDebtByOrg(organizationIds),
   ]);
 
   const statuses: QuotaStatus[] = [];
-  for (const row of usage) {
-    const sub = subscriptions.get(row.organizationId);
+  for (const organizationId of organizationIds) {
+    const sub = subscriptions.get(organizationId);
+    const window = resolveUsageWindow(sub, now);
+    const used =
+      window.start.getTime() === monthStart.getTime()
+        ? (usedByOrg.get(organizationId) ?? 0)
+        : await countMonthlyExecutionsForDisplay(
+            db,
+            organizationId,
+            window.start
+          );
+    if (used === 0) {
+      continue;
+    }
     const status = buildQuotaStatus({
-      organizationId: row.organizationId,
+      organizationId,
       plan: sub?.plan ?? "free",
       tier: sub?.tier ?? null,
       planOverrides: sub?.planOverrides,
-      used: row.used,
-      debtExecutions: debt.get(row.organizationId) ?? 0,
-      now,
+      used,
+      debtExecutions: debt.get(organizationId) ?? 0,
+      window,
     });
     if (status && status.threshold !== null) {
       statuses.push(status);

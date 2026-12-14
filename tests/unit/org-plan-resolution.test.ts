@@ -46,6 +46,8 @@ describe("resolveOrgPlan", () => {
       tier: null,
       planOverrides: null,
       status: null,
+      currentPeriodStart: null,
+      currentPeriodEnd: null,
     });
     expect(mocks.logSystemWarn).not.toHaveBeenCalled();
   });
@@ -56,6 +58,8 @@ describe("resolveOrgPlan", () => {
       tier: "1m",
       status: "active",
       planOverrides: null,
+      currentPeriodStart: new Date("2026-12-06T11:19:44.000Z"),
+      currentPeriodEnd: new Date("2027-01-06T11:19:44.000Z"),
     });
 
     await expect(resolveOrgPlan("org_1")).resolves.toEqual({
@@ -63,6 +67,8 @@ describe("resolveOrgPlan", () => {
       tier: "1m",
       planOverrides: null,
       status: "active",
+      currentPeriodStart: new Date("2026-12-06T11:19:44.000Z"),
+      currentPeriodEnd: new Date("2027-01-06T11:19:44.000Z"),
     });
   });
 
