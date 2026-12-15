@@ -114,6 +114,7 @@ import {
   isSavingAtom,
   isWorkflowEnabled,
   isWorkflowOwnerAtom,
+  workflowGitHubAtom,
   isWorkflowViewerAtom,
   type NodeRunStatus,
   nodesAtom,
@@ -699,6 +700,7 @@ function useWorkflowHandlers({
   const [isAwaitingManualInput, setIsAwaitingManualInput] = useState(false);
   const setRunsRefreshTrigger = useSetAtom(runsRefreshTriggerAtom);
   const previewVersion = useAtomValue(previewVersionAtom);
+  const workflowGitHub = useAtomValue(workflowGitHubAtom);
   const inputSchema = useAtomValue(currentWorkflowInputSchemaAtom);
 
   // Cleanup polling interval on unmount
@@ -713,6 +715,12 @@ function useWorkflowHandlers({
 
   const saveWorkflow = async (): Promise<boolean> => {
     if (!currentWorkflowId) {
+      return false;
+    }
+    if (workflowGitHub) {
+      toast.info(
+        `This workflow is managed in GitHub at ${workflowGitHub.repository}/${workflowGitHub.path}. Change it with a pull request.`
+      );
       return false;
     }
 

@@ -1731,3 +1731,10 @@ export type UserRpcPreference = typeof userRpcPreferences.$inferSelect;
 export type NewUserRpcPreference = typeof userRpcPreferences.$inferInsert;
 
 export type AgentRegistration = typeof agentRegistrations.$inferSelect;
+export {
+  type GitHubConnection,
+  type GitHubSyncStatus,
+  type GitHubSyncSummary,
+  githubConnections,
+  githubManagedWorkflows,
+} from "./schema-github";

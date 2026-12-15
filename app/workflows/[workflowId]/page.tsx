@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { ViewOnlyTooltip } from "@/components/organization/view-only-tooltip";
 import { Button } from "@/components/ui/button";
 import { DeletedWorkflowBanner } from "@/components/workflow/deleted-workflow-banner";
+import { GitHubManagedBanner } from "@/components/workflow/github-managed-banner";
 import { NodeConfigPanel } from "@/components/workflow/node-config-panel";
 import { useGatedWorkflowWarning } from "@/hooks/use-features";
 import {
@@ -100,6 +101,7 @@ import {
   type WorkflowNode,
   type WorkflowVisibility,
   workflowDeletedAtAtom,
+  workflowGitHubAtom,
   workflowNotFoundAtom,
 } from "@/lib/workflow/store";
 import {
@@ -251,6 +253,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
   const [workflowDeletedAt, setWorkflowDeletedAt] = useAtom(
     workflowDeletedAtAtom
   );
+  const [workflowGitHub, setWorkflowGitHub] = useAtom(workflowGitHubAtom);
   const { isViewer } = useOrgAccess();
   const setIsWorkflowEnabled = useSetAtom(isWorkflowEnabled); // keeperhub custom field //
   const setCurrentWorkflowPublicTags = useSetAtom(
@@ -702,6 +705,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
       // and alerts all refuse it server-side.
       const isDeleted = Boolean(workflow.deletedAt);
       setWorkflowDeletedAt(workflow.deletedAt ?? null);
+      setWorkflowGitHub(workflow.github ?? null);
       setIsWorkflowOwner(!isDeleted && workflow.isOwner !== false); // Default to true if not set
       setIsWorkflowViewer(
         !isDeleted && workflow.isOwner === false && workflow.canRead === true
@@ -745,6 +749,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     setIsWorkflowOwner,
     setIsWorkflowViewer,
     setWorkflowDeletedAt,
+    setWorkflowGitHub,
     setIsWorkflowEnabled, // keeperhub custom field //
     setCurrentWorkflowProjectId,
     setCurrentWorkflowPublicTags,
@@ -784,6 +789,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
       setIsWorkflowOwner(true);
       setIsWorkflowViewer(false);
       setWorkflowDeletedAt(null);
+      setWorkflowGitHub(null);
       setNodes([]);
       setEdges([]);
       setSelectedNode(null);
@@ -798,6 +804,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
       setIsWorkflowOwner(true);
       setIsWorkflowViewer(false);
       setWorkflowDeletedAt(null);
+      setWorkflowGitHub(null);
       setNodes([]);
       setEdges([]);
       setSelectedNode(null);
@@ -813,6 +820,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     setIsWorkflowOwner,
     setIsWorkflowViewer,
     setWorkflowDeletedAt,
+    setWorkflowGitHub,
     setNodes,
     setEdges,
     setSelectedNode,
@@ -1025,7 +1033,8 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     }
 
     // Skip for non-owners (they can't modify the workflow and may not be authenticated)
-    if (!isOwner) {
+    // and for workflows managed in GitHub, which change only through the repository.
+    if (!isOwner || workflowGitHub) {
       return;
     }
 
@@ -1083,6 +1092,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     currentWorkflowId,
     integrationsVersion,
     isOwner,
+    workflowGitHub,
     updateNodeData,
     setGlobalIntegrations,
     setIntegrationsLoaded,
@@ -1288,6 +1298,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden">
       <DeletedWorkflowBanner />
+      <GitHubManagedBanner />
 
       {/* Workflow not found overlay */}
       {workflowNotFound && !claimPending && (

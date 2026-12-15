@@ -111,6 +111,96 @@ Terraform can take over a workflow you built in the editor, keeping its ID and r
 If the plan shows changes, adjust the files until it does not. The provider documentation's
 importing guide lists the usual differences and how to resolve each one.
 
+## Review Changes in GitHub
+
+Keeping workflows as code is most useful when every change is reviewed in a pull request before
+it reaches KeeperHub. There are two ways to do that with a GitHub repository.
+
+### Connect the repository to KeeperHub
+
+No Terraform, API keys, CI jobs or state files. An owner or admin connects the repository in
+**Settings**, **GitHub**. Workflow files live in a folder of the repository, every pull request
+gets a **KeeperHub plan** check listing what will change, and merging applies it. See
+[Review Workflow Changes in GitHub](/guides/github).
+
+Choose this when workflows are the only thing you manage this way, or when the team reviewing them
+does not use Terraform.
+
+### Run Terraform in GitHub Actions
+
+Choose this when KeeperHub workflows sit next to other infrastructure you already manage with
+Terraform or OpenTofu. A pull request runs `terraform plan`, and the merge runs `terraform apply`.
+
+You need:
+
+- **Remote state.** CI runners keep nothing between runs, so store the state in a
+  [remote backend](https://developer.hashicorp.com/terraform/language/backend) both jobs can
+  reach, and give the jobs that backend's credentials.
+- **Two API keys**, created under **Settings**, **API keys**: one with only the read permission
+  for plans on pull requests, and one with the read and write permissions for applies. Keep the
+  read and write key away from jobs that run code from pull requests.
+- **Repository secrets** holding both keys. In GitHub they go under the repository's **Settings**,
+  **Secrets and variables**, **Actions**. Putting the apply key in a
+  [deployment environment](https://docs.github.com/actions/deployment/targeting-different-environments/using-environments-for-deployment)
+  lets you require an approval before each apply.
+
+With the Terraform files in a `keeperhub/` folder, this workflow plans on pull requests and
+applies on merge to `main`:
+
+```yaml
+name: KeeperHub workflows
+
+on:
+  pull_request:
+    paths: ["keeperhub/**"]
+  push:
+    branches: [main]
+    paths: ["keeperhub/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: keeperhub
+    env:
+      TF_IN_AUTOMATION: "1"
+      KEEPERHUB_API_KEY: ${{ secrets.KEEPERHUB_API_KEY_READ }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform init -input=false
+      - run: terraform plan -input=false -lock=false
+
+  apply:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: keeperhub
+    concurrency: keeperhub-apply
+    defaults:
+      run:
+        working-directory: keeperhub
+    env:
+      TF_IN_AUTOMATION: "1"
+      KEEPERHUB_API_KEY: ${{ secrets.KEEPERHUB_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform init -input=false
+      - run: terraform apply -input=false -auto-approve
+```
+
+Add your backend's credentials to both jobs' `env`. The provider documentation's
+[running in CI guide](https://registry.terraform.io/providers/keeperhub/keeperhub/latest/docs/guides/running-in-ci)
+explains each step, and the same steps work in any CI system.
+
+Use one of the two ways for a given workflow, not both: a workflow connected through GitHub
+refuses saves from the API, so Terraform cannot change it.
+
 ## Drift and Conflicts
 
 - **Layout and run status are not changes.** Moving steps on the canvas, a step's last run status

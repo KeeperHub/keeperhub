@@ -48,7 +48,9 @@ import {
   edgesAtom,
   getTriggerTypeFromConfig,
   isGeneratingAtom,
+  canEditWorkflowDefinitionAtom,
   isWorkflowOwnerAtom,
+  workflowGitHubAtom,
   isWorkflowViewerAtom,
   newlyCreatedNodeIdAtom,
   nodesAtom,
@@ -182,13 +184,16 @@ export const PanelInner = () => {
   const [currentWorkflowKey, setCurrentWorkflowKey] = useAtom(
     currentWorkflowKeyAtom
   );
-  const isOwner = useAtomValue(isWorkflowOwnerAtom);
+  const isWorkflowOwner = useAtomValue(isWorkflowOwnerAtom);
+  // Edits to the definition; a workflow from GitHub changes only through its repository.
+  const isOwner = useAtomValue(canEditWorkflowDefinitionAtom);
+  const workflowGitHub = useAtomValue(workflowGitHubAtom);
   const noteConfigWrite = useActionSwitchNotice();
   // Viewers of the workflow's org cannot edit but may read its run and
   // version history.
   const isViewer = useAtomValue(isWorkflowViewerAtom);
   const workflowDeletedAt = useAtomValue(workflowDeletedAtAtom);
-  const canReadHistory = isOwner || isViewer;
+  const canReadHistory = isWorkflowOwner || isViewer;
   const workflowNotFound = useAtomValue(workflowNotFoundAtom);
   const updateNodeData = useSetAtom(updateNodeDataAtom);
   const deleteNode = useSetAtom(deleteNodeAtom);
@@ -971,7 +976,7 @@ export const PanelInner = () => {
                 value={currentWorkflowTagId}
               />
             </div>
-            {isOwner && currentWorkflowId && !workflowNotFound && (
+            {isWorkflowOwner && currentWorkflowId && !workflowNotFound && (
               <WorkflowFailureAlerts
                 triggerType={getTriggerTypeFromConfig(
                   nodes.find((node) => node.data.type === "trigger")?.data
@@ -996,6 +1001,7 @@ export const PanelInner = () => {
                   {getReadOnlyNotice({
                     isViewer,
                     deletedAt: workflowDeletedAt,
+                    github: workflowGitHub,
                   })}
                 </p>
               </div>
