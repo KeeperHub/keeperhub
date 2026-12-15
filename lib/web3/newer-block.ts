@@ -2,10 +2,11 @@ import "server-only";
 
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { sleep } from "@/lib/sleep";
+import { beforeDeadline } from "@/lib/web3/deadline";
 
-// Confirming a pre-sign refusal: an RPC a block behind may not yet see a
-// previous step's send, so a refusal is read again on a block made after
-// the check began. Every wait here is bounded and ends in going ahead.
+// Confirming a sponsored-send refusal (before the nonce lock): an RPC a block
+// behind may not yet see a previous step's send, so a refusal is read again on
+// a block made after the check began. Every wait is bounded and goes ahead.
 
 /** How long a refusal waits for a block made after the check began. */
 const NEWER_BLOCK_WAIT_MS = 20_000;
@@ -26,30 +27,15 @@ export function checkDeadline(): number {
   return Date.now() + CHECK_BUDGET_MS;
 }
 
-/**
- * `work`'s answer, or null when it fails, takes over 10 s or is still out at
- * `deadline`. Unlike the bundles' beforeDeadline, late is not an error.
- */
+/** `work`'s answer, or null when it fails, takes over 10 s or is still out at `deadline`. */
 export async function readWithin<T>(
   work: Promise<T>,
   deadline: number
 ): Promise<T | null> {
-  // A read still out at the bound runs on, uncancelled; its rejection is dropped.
-  work.catch(() => undefined);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<null>((resolve) => {
-    timer = setTimeout(
-      () => resolve(null),
-      Math.max(0, Math.min(READ_MS, deadline - Date.now()))
-    );
-  });
-  try {
-    return await Promise.race([work, late]);
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+  return await beforeDeadline(
+    work,
+    Math.min(deadline, Date.now() + READ_MS)
+  ).catch(() => null);
 }
 
 /** A bigint read, or null when it fails or answers something else. */

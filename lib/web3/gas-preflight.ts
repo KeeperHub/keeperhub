@@ -9,12 +9,7 @@ import { cachedRead } from "@/lib/redis-cache";
 import { gasPriceKey, nativeBalanceKey } from "@/lib/redis-keys";
 import type { getRpcProvider } from "@/lib/rpc/provider-factory";
 import { SIGNER_MODE, type SignerMode } from "@/lib/safe/signer-resolver";
-import {
-  blockMadeAfter,
-  checkDeadline,
-  readWei,
-  readWithin,
-} from "@/lib/web3/newer-block";
+import { checkDeadline, readWei, readWithin } from "@/lib/web3/newer-block";
 
 /**
  * Affordability preflight for the direct-signing write paths, run *before* the
@@ -189,19 +184,15 @@ function gasCoverMessage(
   );
 }
 
-/** The holder's balance at `blockTag`, uncached, or null when unread. */
+/** The holder's balance, uncached, or null when unread. */
 function liveBalance(
   rpcManager: RpcManager,
   holder: string,
-  deadline: number,
-  blockTag?: number
+  deadline: number
 ): Promise<bigint | null> {
   return readWithin(
     readWei(() =>
-      rpcManager.executeWithFailover(
-        (p) => p.getBalance(holder, blockTag),
-        "preflight"
-      )
+      rpcManager.executeWithFailover((p) => p.getBalance(holder), "preflight")
     ),
     deadline
   );
@@ -209,15 +200,15 @@ function liveBalance(
 
 /**
  * Before a self-paid send is signed: the chain refuses a wallet holding less
- * than gas limit x max fee + value. A short balance is read live, then again
- * on a block made after the check began, as the RPC may not yet see a
- * previous step's send. Within 30 s; any failure or timeout passes.
+ * than gas limit x max fee + value. A short cached balance is read live once.
+ * It runs inside the nonce lock, so it never waits for a newer block. Known
+ * limit: an RPC a block behind can miss funds that just arrived and refuse;
+ * the next run reads again. Any failure or timeout passes.
  */
 export async function checkGasCover(
   rpcManager: RpcManager,
   cover: GasCover
 ): Promise<GasCoverCheck> {
-  const startedAt = Date.now();
   const deadline = checkDeadline();
   try {
     const { chainId, holder } = cover;
@@ -229,15 +220,7 @@ export async function checkGasCover(
     if (cached === null || cached >= required) {
       return COVERED;
     }
-    const live = await liveBalance(rpcManager, holder, deadline);
-    if (live === null || live >= required) {
-      return COVERED;
-    }
-    const block = await blockMadeAfter(rpcManager, startedAt, deadline);
-    if (block === null) {
-      return COVERED;
-    }
-    const balance = await liveBalance(rpcManager, holder, deadline, block);
+    const balance = await liveBalance(rpcManager, holder, deadline);
     if (balance === null || balance >= required) {
       return COVERED;
     }

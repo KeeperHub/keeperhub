@@ -207,64 +207,6 @@ describe("checkGasCover", () => {
     expect(getBlock).not.toHaveBeenCalled();
   });
 
-  it("ends a refusal within the 30 s budget, however its reads are spread", async () => {
-    mockGetNativeSymbol.mockImplementationOnce(
-      () => new Promise<string>(() => undefined)
-    );
-    // A newer block only at 29 s, a 5 s pinned read, then a hung symbol read.
-    const getBlock = () => {
-      const late = Date.now() >= 29_000;
-      return Promise.resolve({
-        number: late ? 9 : 7,
-        timestamp: late ? 29 : 10,
-      });
-    };
-    const getBalance = (_holder: string, block?: number): Promise<bigint> =>
-      block === undefined
-        ? Promise.resolve(BigInt(0))
-        : new Promise((resolve) => {
-            setTimeout(() => resolve(BigInt(0)), 5000);
-          });
-    const check = await settle(
-      checkGasCover(managerWith(getBalance, getBlock), COVER)
-    );
-    expect(check.ok).toBe(false);
-    expect(settledAt).toBe(40_000);
-  });
-
-  it("keeps time to read on the block, going ahead when none comes before it", async () => {
-    const stuck = { number: 7, timestamp: 10 };
-    // Each balance read answers short after 9 s, so the wait starts at 28 s.
-    const getBalance = (): Promise<bigint> =>
-      new Promise((resolve) => {
-        setTimeout(() => resolve(BigInt(0)), 9000);
-      });
-    const check = await settle(
-      checkGasCover(
-        managerWith(getBalance, () => Promise.resolve(stuck)),
-        COVER
-      )
-    );
-    expect(check).toEqual({ ok: true });
-    expect(settledAt).toBe(37_000);
-  });
-
-  it("goes ahead on a chain stamping blocks in milliseconds", async () => {
-    vi.setSystemTime(1_800_000_000_000);
-    let number = 100;
-    const getBlock = () => {
-      number += 1;
-      return Promise.resolve({ number, timestamp: Date.now() });
-    };
-    const check = await settle(
-      checkGasCover(
-        managerWith(() => Promise.resolve(BigInt(0)), getBlock),
-        COVER
-      )
-    );
-    expect(check).toEqual({ ok: true });
-  });
-
   it("leaves no read bound running once the reads answer", async () => {
     await checkGasCover(
       managerWith(() => Promise.resolve(REQUIRED)),
@@ -273,7 +215,18 @@ describe("checkGasCover", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("reads a short cached balance live before waiting for a block", async () => {
+  it("refuses on a short live read at once, never waiting for a block inside the nonce lock", async () => {
+    const getBlock = vi.fn(liveHead());
+    const getBalance = vi.fn(() => Promise.resolve(BigInt(0)));
+    const check = await settle(
+      checkGasCover(managerWith(getBalance, getBlock), COVER)
+    );
+    expect(check.ok).toBe(false);
+    expect(settledAt).toBe(10_000);
+    expect(getBlock).not.toHaveBeenCalled();
+  });
+
+  it("reads a short cached balance live once", async () => {
     mockGetRedis.mockReturnValue(cacheHolding(BigInt(0)) as never);
     const getBlock = vi.fn(liveHead());
     const getBalance = vi.fn((_holder: string, _block?: number) =>
@@ -283,7 +236,8 @@ describe("checkGasCover", () => {
       checkGasCover(managerWith(getBalance, getBlock), COVER)
     );
     expect(check).toEqual({ ok: true });
-    expect(getBalance).toHaveBeenCalledWith(HOLDER, undefined);
+    expect(getBalance).toHaveBeenCalledTimes(1);
+    expect(getBalance).toHaveBeenCalledWith(HOLDER);
     expect(getBlock).not.toHaveBeenCalled();
   });
 
@@ -298,7 +252,7 @@ describe("checkGasCover", () => {
       )
     );
     expect(check.ok ? "" : check.message).toContain(" native");
-    expect(settledAt).toBe(22_000);
+    expect(settledAt).toBe(20_000);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -370,37 +324,6 @@ describe("checkGasCover", () => {
     );
   });
 
-  it("re-reads a short balance on the first block made after the check began", async () => {
-    const getBalance = vi.fn((_holder: string, _block?: number) =>
-      Promise.resolve(BigInt(0))
-    );
-    const blocks = [
-      { number: 7, timestamp: 10 },
-      { number: 8, timestamp: 11 },
-      { number: 9, timestamp: 12 },
-    ];
-    await settle(
-      checkGasCover(
-        managerWith(getBalance, () =>
-          Promise.resolve(blocks.shift() ?? { number: 9, timestamp: 12 })
-        ),
-        COVER
-      )
-    );
-    expect(getBalance).toHaveBeenLastCalledWith(HOLDER, 9);
-  });
-
-  it("passes when the later block covers it, as after a lagging RPC", async () => {
-    const getBalance = vi
-      .fn((_holder: string, _block?: number) => Promise.resolve(REQUIRED))
-      .mockResolvedValueOnce(BigInt(0))
-      .mockResolvedValueOnce(BigInt(0));
-    const check = await settle(checkGasCover(managerWith(getBalance), COVER));
-    expect(check).toEqual({ ok: true });
-    expect(getBalance).toHaveBeenCalledTimes(3);
-    expect(getBalance.mock.lastCall?.[1]).toBeGreaterThan(100);
-  });
-
   it("passes when a balance read answers something other than a number", async () => {
     const check = await settle(
       checkGasCover(
@@ -409,35 +332,6 @@ describe("checkGasCover", () => {
       )
     );
     expect(check).toEqual({ ok: true });
-  });
-
-  it("goes ahead at once when the head cannot be read", async () => {
-    const check = await settle(
-      checkGasCover(
-        managerWith(
-          () => Promise.resolve(BigInt(0)),
-          () => Promise.reject(new Error("rpc down"))
-        ),
-        COVER
-      )
-    );
-    expect(check).toEqual({ ok: true });
-    expect(settledAt).toBe(10_000);
-  });
-
-  it("passes when no later block comes within 20 s", async () => {
-    const stuck = { number: 7, timestamp: 10 };
-    const check = await settle(
-      checkGasCover(
-        managerWith(
-          () => Promise.resolve(BigInt(0)),
-          () => Promise.resolve(stuck)
-        ),
-        COVER
-      )
-    );
-    expect(check).toEqual({ ok: true });
-    expect(settledAt).toBe(30_000);
   });
 
   it("passes when the later read fails, or a read hangs past its bound", async () => {
