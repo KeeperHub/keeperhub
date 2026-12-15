@@ -117,6 +117,10 @@ A run that ends `not_landed` (a Send as Bundle step whose bundle was not seen in
 
 Both `status.transactionHashes` and `logs.execution.transactionHashes` are arrays of receipt objects (`hash`, `nodeId`, `nodeName`, `verified`, `receiptStatus`, ...), not plain strings. See [Transaction Hashes](/api/executions#transaction-hashes) for the full field table. On the cross-organization path most of those fields are stripped; see below.
 
+### The run's wallets come checksummed in `status`, lowercase in `logs.execution`
+
+`status.wallet` is the [workflow wallet](/api/workflows#workflow-wallet) the run signed with and its fallback, with checksummed addresses, or `null` before its first signing step runs and on a run whose signing steps all name a Safe as their Web3 Connection or run on Solana. `logs.execution` carries the same as stored columns (`walletId`, `walletAddress`, `fallbackWalletId`, `fallbackWalletAddress`, `walletFallbackChainIds`) with lowercase addresses, and `walletFallbackChainIds` is `null` until the run moves to its fallback. Each entry in `logs.logs` has `signingWallet`, the wallet that step chose: `{ walletId, address, source }`, with a checksummed address and `source` `workflow`, `fallback` or `primary` (a Safe send). It is set even when the step then failed before signing, so it does not prove a send; it is `null` on other steps and on Solana steps. Compare addresses without regard to case.
+
 ### What `includeData: false` does not shrink
 
 `includeData: false` omits `input`, `output` and `outputRaw` from each entry in `logs.logs`. It does not reduce the response to status alone:
@@ -151,6 +155,7 @@ The `note`'s "node identifiers omitted" understates what is removed. The redacti
 | `progress.*Steps` / `percentage` | unchanged |
 | `errorContext` | rebuilt as `{ failedNodeId: null, lastSuccessfulNodeId: null, lastSuccessfulNodeName: null }` — `executionTrace` and `error` are absent entirely |
 | `transactionHashes[]` | rebuilt from `hash` and `chainId` only, plus `nodeId: ""` and `nodeName: ""`. `verified`, `receiptStatus`, `network`, `blockNumber`, `gasUsed`, `verifiedAt` and `iterationIndex` are absent |
+| `wallet` | addresses only: `walletId` and `fallbackWalletId` are `null`; `fallbackAddress` is `null` and `fallbackChainIds` empty unless the run moved to its fallback |
 
 The two removals that bite hardest: `transactionHashes[].verified` is `undefined` here, so a client gating on `verified === true` reads a successfully verified run as unverified; and `errorContext.executionTrace` is gone, so the trace is unavailable from either object on this path.
 

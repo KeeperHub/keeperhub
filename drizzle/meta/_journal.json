@@ -1331,6 +1331,13 @@
       "when": 1797062072206,
       "tag": "0189_org_wallets_workflow",
       "breakpoints": true
+    },
+    {
+      "idx": 190,
+      "version": "7",
+      "when": 1797096238731,
+      "tag": "0190_signing_wallet",
+      "breakpoints": true
     }
   ]
 }

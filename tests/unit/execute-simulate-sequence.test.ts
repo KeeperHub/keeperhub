@@ -192,6 +192,29 @@ describe("simulateCallSequence over eth_simulateV1", () => {
     });
   });
 
+  it("sends every call from the address it is given, without reading the primary", async () => {
+    const workflowWallet = "0xcc0000000000000000000000000000000000cc00";
+    spies.send.mockResolvedValueOnce([
+      {
+        calls: [
+          { status: "0x1", gasUsed: "0xd881", returnData: TRUE },
+          { status: "0x1", gasUsed: "0x7aeb", returnData: uint256(BigInt(7)) },
+        ],
+      },
+    ]);
+    await simulateCallSequence({
+      organizationId: "org_test",
+      fromAddress: workflowWallet,
+      network: "84532",
+      calls: APPROVE_THEN_DEPOSIT,
+    });
+    const [, params] = spies.send.mock.calls[0];
+    for (const call of params[0].blockStateCalls[0].calls) {
+      expect(call.from).toBe(workflowWallet);
+    }
+    expect(spies.getOrganizationWalletAddress).not.toHaveBeenCalled();
+  });
+
   it("says the sequence is not atomic", async () => {
     spies.send.mockResolvedValueOnce([
       { calls: [{ status: "0x1", gasUsed: "0x1", returnData: "0x" }] },

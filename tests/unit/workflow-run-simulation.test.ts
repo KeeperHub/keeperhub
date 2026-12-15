@@ -16,6 +16,7 @@ vi.mock("@/lib/execute/simulate", () => ({
   simulateContractCall: spies.simulateContractCall,
   simulateNativeTransfer: spies.simulateNativeTransfer,
   simulateTokenTransfer: spies.simulateTokenTransfer,
+  INSUFFICIENT_TOKEN_BALANCE_CODE: "insufficient_token_balance",
 }));
 
 vi.mock("@/lib/execute/simulate-sequence", () => ({
@@ -593,6 +594,300 @@ describe("runWorkflowSimulation", () => {
     });
     expect(result.warnings[0]?.code).toBe("SIMULATION_SAFE_SIGNER_UNSUPPORTED");
     expect(spies.simulateNativeTransfer).not.toHaveBeenCalled();
+  });
+
+  it("simulates from the workflow's own wallet, where the org's default Safe does not apply", async () => {
+    spies.simulateNativeTransfer.mockResolvedValueOnce(SUCCESS_RESULT);
+    const result = await runWorkflowSimulation({
+      organizationId: "org_test",
+      wallet: {
+        address: "0xcc0000000000000000000000000000000000cc00",
+        isPrimary: false,
+      },
+      nodes: [
+        actionNode("transfer-1", "web3/transfer-funds", {
+          web3Connection: "default",
+          amount: "1",
+          recipientAddress: "0xbb0000000000000000000000000000000000bb00",
+        }),
+      ],
+    });
+
+    // Off the primary, a default step sends from the workflow's wallet itself.
+    expect(spies.resolveSignerForNode).not.toHaveBeenCalled();
+    expect(spies.simulateNativeTransfer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fromAddress: "0xcc0000000000000000000000000000000000cc00",
+      })
+    );
+    expect(result.simulatedNodeCount).toBe(1);
+  });
+
+  it("warns on each signing step, without simulating, when the workflow's wallet is gone", async () => {
+    const result = await runWorkflowSimulation({
+      organizationId: "org_test",
+      walletRefusal: "This workflow's wallet is no longer active.",
+      nodes: [
+        actionNode("transfer-1", "web3/transfer-funds", {
+          amount: "1",
+          recipientAddress: "0xbb0000000000000000000000000000000000bb00",
+        }),
+      ],
+    });
+    expect(result.warnings).toEqual([
+      expect.objectContaining({
+        code: "SIMULATION_WALLET_INACTIVE",
+        nodeId: "transfer-1",
+        message: expect.stringContaining("no longer active"),
+      }),
+    ]);
+    expect(result.skippedNodeCount).toBe(1);
+    expect(spies.simulateNativeTransfer).not.toHaveBeenCalled();
+  });
+
+  it("says the fallback sends instead on a shortfall, only when the workflow has one", async () => {
+    const short = {
+      success: false,
+      status: "simulated",
+      from: "0xcc0000000000000000000000000000000000cc00",
+      to: "0xbb0000000000000000000000000000000000bb00",
+      value: "1",
+      failureKind: "validation",
+      wouldRevert: true,
+      revertReason: "Insufficient ETH balance.",
+      error: "Insufficient ETH balance.",
+      code: "insufficient_balance",
+    } as const;
+    const node = actionNode("transfer-1", "web3/transfer-funds", {
+      web3Connection: "eoa",
+      amount: "1",
+      recipientAddress: "0xbb0000000000000000000000000000000000bb00",
+    });
+    const wallet = {
+      address: "0xcc0000000000000000000000000000000000cc00",
+      isPrimary: false,
+    };
+    spies.simulateNativeTransfer.mockResolvedValueOnce(short);
+    const withFallback = await runWorkflowSimulation({
+      organizationId: "org_test",
+      wallet: {
+        ...wallet,
+        fallbackAddress: "0xdd0000000000000000000000000000000000dd00",
+      },
+      nodes: [node],
+    });
+    expect(withFallback.warnings[0]?.message).toContain(
+      "its fallback wallet sends instead"
+    );
+    // A plain transfer needs no approvals or roles.
+    expect(withFallback.warnings[0]?.message).not.toContain("approvals");
+    spies.simulateNativeTransfer.mockResolvedValueOnce(short);
+    const without = await runWorkflowSimulation({
+      organizationId: "org_test",
+      wallet,
+      nodes: [node],
+    });
+    expect(without.warnings[0]?.message).not.toContain("fallback");
+  });
+
+  it("says the fallback sends instead on a token shortfall the simulator decodes as a revert", async () => {
+    spies.simulateTokenTransfer.mockResolvedValueOnce({
+      success: false,
+      status: "simulated",
+      from: "0xcc0000000000000000000000000000000000cc00",
+      to: "0xee0000000000000000000000000000000000ee00",
+      value: "0",
+      failureKind: "revert",
+      wouldRevert: true,
+      revertReason: "ERC20: transfer amount exceeds balance",
+      error: "ERC20: transfer amount exceeds balance",
+      code: "insufficient_token_balance",
+    });
+    const result = await runWorkflowSimulation({
+      organizationId: "org_test",
+      wallet: {
+        address: "0xcc0000000000000000000000000000000000cc00",
+        isPrimary: false,
+        fallbackAddress: "0xdd0000000000000000000000000000000000dd00",
+      },
+      nodes: [
+        actionNode("token-1", "web3/transfer-token", {
+          web3Connection: "eoa",
+          tokenAddress: "0xee0000000000000000000000000000000000ee00",
+          amount: "100",
+          recipientAddress: "0xbb0000000000000000000000000000000000bb00",
+        }),
+      ],
+    });
+    expect(result.warnings[0]).toMatchObject({
+      code: "SIMULATION_WOULD_REVERT",
+      message: expect.stringContaining("its fallback wallet sends instead"),
+    });
+    expect(result.warnings[0]?.message).not.toContain("approvals");
+  });
+
+  it("notes the fallback on a Write Contract native shortfall, with the permissions it needs", async () => {
+    spies.simulateContractCall.mockResolvedValueOnce({
+      success: false,
+      status: "simulated",
+      from: "0xcc0000000000000000000000000000000000cc00",
+      to: "0xbb0000000000000000000000000000000000bb00",
+      value: "5",
+      failureKind: "validation",
+      wouldRevert: true,
+      revertReason: "Insufficient ETH balance.",
+      error: "Insufficient ETH balance.",
+      code: "insufficient_balance",
+    });
+    const result = await runWorkflowSimulation({
+      organizationId: "org_test",
+      wallet: {
+        address: "0xcc0000000000000000000000000000000000cc00",
+        isPrimary: false,
+        fallbackAddress: "0xdd0000000000000000000000000000000000dd00",
+      },
+      nodes: [
+        actionNode("write-1", "web3/write-contract", {
+          web3Connection: "eoa",
+          contractAddress: "0xbb0000000000000000000000000000000000bb00",
+          abi: [
+            {
+              type: "function",
+              name: "deposit",
+              stateMutability: "payable",
+              inputs: [],
+              outputs: [],
+            },
+          ],
+          abiFunction: "deposit",
+          functionArgs: [],
+          ethValue: "5",
+        }),
+      ],
+    });
+    expect(result.warnings[0]?.message).toContain(
+      "its fallback wallet sends instead"
+    );
+    expect(result.warnings[0]?.message).toContain("same approvals and roles");
+  });
+
+  it("leaves the note off a Write Contract token revert, which a run never moves to the fallback for", async () => {
+    spies.simulateContractCall.mockResolvedValueOnce({
+      success: false,
+      status: "simulated",
+      from: "0xcc0000000000000000000000000000000000cc00",
+      to: "0xbb0000000000000000000000000000000000bb00",
+      value: "0",
+      failureKind: "revert",
+      wouldRevert: true,
+      revertReason: "ERC20: transfer amount exceeds balance",
+      error: "ERC20: transfer amount exceeds balance",
+      code: "insufficient_token_balance",
+    });
+    const result = await runWorkflowSimulation({
+      organizationId: "org_test",
+      wallet: {
+        address: "0xcc0000000000000000000000000000000000cc00",
+        isPrimary: false,
+        fallbackAddress: "0xdd0000000000000000000000000000000000dd00",
+      },
+      nodes: [
+        actionNode("write-1", "web3/write-contract", {
+          web3Connection: "eoa",
+          contractAddress: "0xbb0000000000000000000000000000000000bb00",
+          abi: [
+            {
+              type: "function",
+              name: "deposit",
+              stateMutability: "nonpayable",
+              inputs: [{ name: "amount", type: "uint256" }],
+              outputs: [],
+            },
+          ],
+          abiFunction: "deposit",
+          functionArgs: ["1000"],
+          ethValue: "0",
+        }),
+      ],
+    });
+    expect(result.warnings[0]).toMatchObject({
+      code: "SIMULATION_WOULD_REVERT",
+    });
+    expect(result.warnings[0]?.message).not.toContain("fallback");
+  });
+
+  it("refuses a step with a runtime template too, and leaves Solana steps alone, when the workflow's wallet is gone", async () => {
+    spies.getChainIdFromNetwork.mockImplementation((network: string) =>
+      network === "101" ? 101 : 1
+    );
+    spies.isSolanaChain.mockImplementation(
+      (chainId: number) => chainId === 101
+    );
+    const result = await runWorkflowSimulation({
+      organizationId: "org_test",
+      walletRefusal: "This workflow's wallet is no longer active.",
+      nodes: [
+        actionNode("transfer-1", "web3/transfer-funds", {
+          amount: "{{@trigger:Trigger.amount}}",
+          recipientAddress: "0xbb0000000000000000000000000000000000bb00",
+        }),
+        actionNode("transfer-sol", "web3/transfer-funds", {
+          network: "101",
+          amount: "1",
+          recipientAddress: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin",
+        }),
+      ],
+    });
+    expect(result.warnings.map((w) => [w.nodeId, w.code])).toEqual([
+      ["transfer-1", "SIMULATION_WALLET_INACTIVE"],
+    ]);
+  });
+
+  it("does not refuse a Safe step when the workflow's wallet is gone, since the primary signs it", async () => {
+    const result = await runWorkflowSimulation({
+      organizationId: "org_test",
+      walletRefusal: "This workflow's wallet is no longer active.",
+      nodes: [
+        actionNode("transfer-1", "web3/transfer-funds", {
+          web3Connection: "safe:abc",
+          amount: "1",
+          recipientAddress: "0xbb0000000000000000000000000000000000bb00",
+        }),
+        actionNode("transfer-2", "web3/transfer-funds", {
+          web3Connection: "not a connection",
+          amount: "1",
+          recipientAddress: "0xbb0000000000000000000000000000000000bb00",
+        }),
+      ],
+    });
+    expect(result.warnings.map((w) => [w.nodeId, w.code])).toEqual([
+      ["transfer-1", "SIMULATION_SAFE_SIGNER_UNSUPPORTED"],
+      ["transfer-2", "SIMULATION_INVALID_WEB3_CONNECTION"],
+    ]);
+  });
+
+  it("still checks the org's default Safe when the workflow signs with the primary", async () => {
+    spies.resolveSignerForNode.mockResolvedValueOnce({
+      kind: "safe",
+      ownerAddress: "0xaa0000000000000000000000000000000000aa00",
+      safeAddress: "0xdd0000000000000000000000000000000000dd00",
+      safeWalletId: "safe-1",
+    });
+    const result = await runWorkflowSimulation({
+      organizationId: "org_test",
+      wallet: {
+        address: "0xaa0000000000000000000000000000000000aa00",
+        isPrimary: true,
+      },
+      nodes: [
+        actionNode("transfer-1", "web3/transfer-funds", {
+          web3Connection: "default",
+          amount: "1",
+          recipientAddress: "0xbb0000000000000000000000000000000000bb00",
+        }),
+      ],
+    });
+    expect(result.warnings[0]?.code).toBe("SIMULATION_SAFE_SIGNER_UNSUPPORTED");
   });
 
   it("warns when the default signer cannot be resolved", async () => {

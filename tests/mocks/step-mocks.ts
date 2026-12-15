@@ -111,6 +111,11 @@ export async function primaryRunWallet() {
       primary(organizationId),
     runOwnSigningWallet: (_context: unknown, organizationId: string) =>
       primary(organizationId),
+    stepSigningWallet: (_context: unknown, organizationId: string) =>
+      primary(organizationId),
+    stepOwnSigningWallet: (_context: unknown, organizationId: string) =>
+      primary(organizationId),
+    noteReplayedWallet: async (): Promise<void> => undefined,
     chosenSigningWallet: (organizationId: string) => primary(organizationId),
     resolveStepSigner: async (input: {
       organizationId: string;

@@ -67,6 +67,13 @@ Credential values, such as an API key, a bot token or a database password, are
 never returned by any endpoint. Reference an integration by its id and the
 platform supplies the credential when a workflow runs.
 
+For a `web3` integration the response also carries `walletAddress`, the
+organization's primary wallet, and `wallets`: every active EVM wallet of the
+organization as `{ id, label, address, isPrimary }`, the primary first. Both
+give checksummed addresses. With no wallet yet, `walletAddress` is left out and
+`wallets` is empty. Which one a workflow signs with is its
+[workflow wallet](/api/workflows#workflow-wallet).
+
 ## Create Integration
 
 ```http

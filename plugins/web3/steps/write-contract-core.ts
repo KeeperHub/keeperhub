@@ -81,7 +81,8 @@ import { SIGNER_MODE } from "@/lib/safe/signer-resolver";
 import { walletForSpend } from "@/lib/org-wallets/fallback";
 import {
   resolveStepSigner,
-  runSigningWallet,
+  noteReplayedWallet,
+  stepSigningWallet,
   type StepSignerResult,
 } from "@/lib/org-wallets/run-wallet";
 import {
@@ -611,7 +612,7 @@ async function writeContractCoreImpl(
       chainId,
       organizationId,
       readWallet: async () => {
-        const wallet = await runSigningWallet(
+        const wallet = await stepSigningWallet(
           _context ?? {},
           organizationId,
           chainId
@@ -621,6 +622,7 @@ async function writeContractCoreImpl(
         }
         return wallet.wallet.address;
       },
+      noteWallet: (address) => noteReplayedWallet(_context ?? {}, address),
       // Without an RPC the replay still returns its decided miss, or not-checked for a later check to settle.
       rpcManager: resolved.ok ? resolved.rpc.rpcManager : NO_RPC,
       traceExecuted,

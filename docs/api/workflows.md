@@ -58,10 +58,14 @@ GET /api/workflows?projectId=proj_123&tagId=tag_456
     "nodes": [],
     "edges": [],
     "createdAt": "2024-01-01T00:00:00Z",
-    "updatedAt": "2024-01-01T00:00:00Z"
+    "updatedAt": "2024-01-01T00:00:00Z",
+    "walletId": "wallet_...",
+    "fallbackWalletId": null
   }
 ]
 ```
+
+`walletId` and `fallbackWalletId` are the [wallet the workflow signs with](#workflow-wallet) and its fallback: the primary and `null` until an owner or admin picks others, and both `null` while the organization has no wallet.
 
 ## Get Workflow
 
@@ -90,11 +94,13 @@ Returns a single workflow by ID.
   ],
   "createdAt": "2024-01-01T00:00:00Z",
   "updatedAt": "2024-01-01T00:00:00Z",
-  "isOwner": true
+  "isOwner": true,
+  "walletId": "wallet_...",
+  "fallbackWalletId": null
 }
 ```
 
-Public workflows include a `publicTags` array showing all assigned tags.
+Public workflows include a `publicTags` array showing all assigned tags. `walletId` and `fallbackWalletId` are given as in [List Workflows](#list-workflows) to members of the workflow's organization, and left out for other viewers.
 
 ## Create Workflow
 
@@ -282,7 +288,7 @@ When a workflow has a fallback, Transfer Native Token, Transfer ERC20 Token, App
 
 When the workflow's wallet is short for a send, the step sends from the fallback instead if the fallback can cover it, and the rest of that run signs with the fallback on that chain. When both wallets are short, nothing is signed and the step fails with an error that starts `Insufficient wallet balance:` and names both wallets and what each holds. If a balance cannot be read, the step signs with the workflow's own wallet. Tempo and Robinhood steps do not check for themselves: they sign with the fallback only once an earlier step of the run moved to it on that chain. Sign Typed Data always signs with the workflow's own wallet. The fallback needs the same onchain permissions as the workflow's wallet (roles, allowances, allowlists): a step that moves to it signs as the fallback. A send whose simulation reverts for a reason other than balance fails as usual and does not try the fallback.
 
-A run uses the wallets set when its first signing step runs, and keeps them for the rest of the run; a later change applies to runs that have not signed yet. Steps that send from a Safe, including default-connection steps the organization's Safe sends for, always sign with the primary wallet, which owns the Safe, and never move to the fallback. On a workflow that signs with another wallet, a step whose Web3 Connection is the default sends from that wallet, not from the organization's default Safe. Direct execution through the API always signs with the primary wallet.
+A run uses the wallets set when its first signing step runs, and keeps them for the rest of the run; a later change applies to runs that have not signed yet. Steps that send from a Safe, including default-connection steps the organization's Safe sends for, always sign with the primary wallet, which owns the Safe, and never move to the fallback. On a workflow that signs with another wallet, a step whose Web3 Connection is the default sends from that wallet, not from the organization's default Safe. Direct execution through the API always signs with the primary wallet. The editor's [preflight simulation](/api/direct-execution#workflow-run-preflight-simulation) sends from the wallet a new run would sign with; on a workflow that signs with another wallet, default-connection steps are simulated from that wallet rather than skipped as Safe sends. Each step's log records the wallet it chose (`signingWallet`, see [Get Execution Logs](/api/executions#get-execution-logs)).
 
 The first time a workflow moves to its fallback because a wallet ran short of an asset on a chain, the people and chat methods on the organization's Alerts settings (not PagerDuty) are told, with every workflow that moved and the fallback each one used. While the wallet stays short they are reminded at most once a day, when another send moves, with the latest amounts. They are told again once the wallet covers a checked send of that asset on that chain at least as large as the one it could not cover (only steps of workflows with a fallback are checked). Nothing is sent while the organization's alerts are paused; the first message goes out with the next move after the pause ends. A shortfall with no move for a week is closed without a message, and the next move starts a new one.
 

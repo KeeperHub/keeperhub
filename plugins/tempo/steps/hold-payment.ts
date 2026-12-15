@@ -109,6 +109,7 @@ async function stepHandler(
     validBefore: input.validBefore,
     workflowId: _context?.workflowId,
     executionId: _context?.executionId,
+    stepContext: _context,
   });
 }
 

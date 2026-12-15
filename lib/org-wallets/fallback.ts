@@ -21,6 +21,7 @@ import { SPEND_ASSET, SPEND_REFUSAL, WALLET_SOURCE } from "./constants";
 import { walletNamed } from "./detail-line";
 import { addRunFallbackChain, findActiveWalletRow } from "./repository";
 import { isWorkflowRun, type StepWalletContext } from "./run-wallet";
+import { noteStepWallet } from "./step-wallet-record";
 import type {
   CoveredAmount,
   ShortfallFound,
@@ -499,6 +500,14 @@ export type SpendChoice =
 export async function walletForSpend(
   input: FallbackInput
 ): Promise<SpendChoice> {
+  const choice = await spendChoice(input);
+  if (choice.ok) {
+    noteStepWallet(input.context, choice.wallet);
+  }
+  return choice;
+}
+
+async function spendChoice(input: FallbackInput): Promise<SpendChoice> {
   const { chosen, context, organizationId, chainId } = input;
   const stay: SpendChoice = { ok: true, wallet: chosen };
   const fallbackWalletId = chosen.fallbackWalletId;

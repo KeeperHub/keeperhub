@@ -5,12 +5,14 @@
  * workflow_executions and direct_executions into a single view.
  */
 
-import type { TransactionHashEntry } from "@/lib/db/schema";
+import type { StepSigningWallet, TransactionHashEntry } from "@/lib/db/schema";
 import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import type { RunWallet } from "@/lib/org-wallets/run-wallet-view";
 import type { SkipReason } from "@/lib/workflow/executor/run-outcome-keys";
 import type { WaitingRunInfo } from "@/lib/workflow/executor/waiting-runs";
 
 export type { TransactionHashEntry } from "@/lib/db/schema";
+export type { RunWallet } from "@/lib/org-wallets/run-wallet-view";
 
 export type TimeRange = "1h" | "24h" | "7d" | "30d" | "custom";
 
@@ -104,6 +106,8 @@ export type UnifiedRun = {
   waiting?: WaitingRunInfo | null;
   /** A skipped-while-running row's folded dispatches. */
   refusals?: number | null;
+  /** The wallets a workflow run signed with; null before it signed, and on direct runs. */
+  wallet?: RunWallet | null;
 };
 
 /** The failure alert a run set off: when, on which methods, and how it went. */
@@ -275,6 +279,8 @@ export type StepLog = {
   gasCostWei: string | null;
   /** True when KeeperHub sponsored the gas for this step's transaction. */
   sponsored: boolean;
+  /** The wallet a signing step signed with; null on other steps. */
+  signingWallet: StepSigningWallet | null;
 };
 
 export type AnalyticsStreamEvent = {

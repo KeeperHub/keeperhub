@@ -997,6 +997,13 @@ export const pythTriggerCheckpoints = pgTable("pyth_trigger_checkpoints", {
 });
 
 // Workflow execution logs to track individual node executions
+/** A signing step's wallet, as recorded on its log row. */
+export type StepSigningWallet = {
+  walletId: string;
+  address: string;
+  source: "workflow" | "fallback" | "primary";
+};
+
 export const workflowExecutionLogs = pgTable(
   "workflow_execution_logs",
   {
@@ -1038,6 +1045,9 @@ export const workflowExecutionLogs = pgTable(
      */
     network: text("network"),
     gasUsedWei: numeric("gas_used_wei"),
+    /** The wallet a signing step signed with, and why: the workflow's own
+     * wallet, its fallback, or the primary (Safe sends). Null on other steps. */
+    signingWallet: jsonb("signing_wallet").$type<StepSigningWallet>(),
     /**
      * Set when a user purges run history or force-deletes a workflow. These
      * rows carry the per-step network and gas that the analytics gas
