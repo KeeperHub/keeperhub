@@ -9,6 +9,7 @@ import {
 } from "@/lib/middleware/authorize-action";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { isCrossOrgTokenCaller } from "@/lib/middleware/org-binding";
+import { isManagerRole } from "@/lib/notifications/failure-alerts/constants";
 import { readFields } from "@/lib/org/transfer-body";
 import {
   WALLET_AUDIT_ACTION,
@@ -47,10 +48,6 @@ function notFound(): NextResponse {
 
 function failed(message: string): NextResponse {
   return NextResponse.json({ error: message }, { status: 500 });
-}
-
-function isManager(role: string | null): boolean {
-  return role === "owner" || role === "admin";
 }
 
 // A wallet id, or null for no fallback; anything else is refused.
@@ -99,7 +96,7 @@ export async function GET(
     }
     const view = await workflowWalletView(
       workflow,
-      authMethod === "session" && isManager(role)
+      authMethod === "session" && role !== null && isManagerRole(role)
     );
     if (!view) {
       return NextResponse.json(
@@ -155,7 +152,7 @@ export async function PUT(
     if (role === null) {
       return notFound();
     }
-    if (!isManager(role)) {
+    if (!isManagerRole(role)) {
       return walletRefusal({
         ok: false,
         code: WALLET_ERROR.NOT_MANAGER,
