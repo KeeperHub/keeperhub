@@ -1,3 +1,4 @@
+import { beforeDeadline } from "@/lib/web3/deadline";
 import {
   BUNDLE_BLOCK_MS,
   BUNDLE_WINDOW_MARGIN_BLOCKS,
@@ -5,6 +6,9 @@ import {
   type MinedHash,
   type ReceiptView,
 } from "./bundle-history";
+
+// Moved to a module without imports; kept here for existing callers.
+export { beforeDeadline, DeadlinePassedError } from "@/lib/web3/deadline";
 
 const POLL_MS = 1000;
 
@@ -54,35 +58,6 @@ export type SettledInclusion = Exclude<
   InclusionResult,
   { kind: "miss-pending" }
 >;
-
-/** A read was still out at its deadline: its answer is ignored. */
-export class DeadlinePassedError extends Error {
-  override readonly name = "DeadlinePassedError" as const;
-}
-
-/**
- * `work`, or a DeadlinePassedError once `deadline` (epoch ms) passes first.
- * Past the deadline, only an answer already settled gets through.
- */
-export async function beforeDeadline<T>(
-  work: Promise<T>,
-  deadline: number
-): Promise<T> {
-  // A read still out at the deadline must not surface as an unhandled rejection.
-  work.catch(() => undefined);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new DeadlinePassedError("Deadline passed")),
-      Math.max(0, deadline - Date.now())
-    );
-  });
-  try {
-    return await Promise.race([work, late]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 // Blocks a receipt index may lag the nonce before the nonce counts as used elsewhere.
 const RECEIPT_LAG_BLOCKS = 2;

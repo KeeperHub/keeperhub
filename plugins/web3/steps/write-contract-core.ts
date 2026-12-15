@@ -37,6 +37,7 @@ import { userOrSystemErrorClass } from "@/lib/errors/classify";
 
 import { eq } from "drizzle-orm";
 import { ethers } from "ethers";
+import { encodeFunctionData, type Hex } from "viem";
 import {
   asRawFunctionArgs,
   coerceArgsForAbi,
@@ -54,6 +55,7 @@ import {
   logSystemWarn,
   logUserError,
 } from "@/lib/logging";
+import { refuseSponsoredSpend } from "@/lib/org-wallets/preflight";
 import { getChainBuilderRpcUrls } from "@/lib/rpc/config-service";
 import { redactAllUrls } from "@/lib/rpc/scrub-rpc-urls";
 import {
@@ -871,6 +873,33 @@ async function writeContractCoreImpl(
     })
   ) {
     try {
+      const sponsoredData = sponsoredCallData(parsedAbi, abiFunction, args);
+      const declared = declaredInterface(parsedAbi);
+      const refused =
+        sponsoredData === null
+          ? null
+          : await refuseSponsoredSpend(
+              rpcManager,
+              {
+                chainId,
+                from: walletAddress,
+                to: contractAddress,
+                data: sponsoredData,
+                valueWei: parsedEthValue ?? BigInt(0),
+                token: null,
+              },
+              {
+                actionName: "write-contract",
+                revertPrefix: "Contract call failed",
+                contractInterface: declared,
+                wordingInterface: buildErrorDecodeInterface(declared, errorAbis),
+                token: null,
+              }
+            );
+      if (refused) {
+        return refused;
+      }
+
       const sponsoredResult = await executeSponsoredContractTransaction({
         organizationId,
         executionId: _context?.executionId ?? "direct-execution",
@@ -1006,12 +1035,8 @@ async function writeContractCoreImpl(
     }
 
     // Create a contract interface for error formatting on failure
-    let contractInterface: ethers.Interface | undefined;
-    try {
-      contractInterface = new ethers.Interface(parsedAbi as ethers.InterfaceAbi);
-    } catch {
-      // Non-critical -- error formatting will fall back to generic messages
-    }
+    // Undefined when the ABI does not parse: errors then use generic wording.
+    const contractInterface = declaredInterface(parsedAbi);
 
     let receivedTransactionHash: string | undefined;
     const sendReport: SendReport = {};
@@ -1187,6 +1212,32 @@ const NO_RPC = {
   executeWithFailover: (): Promise<never> =>
     Promise.reject(new Error("No RPC could be set up for this network")),
 };
+
+/** The contract's own ABI as an interface; undefined when it does not parse. */
+function declaredInterface(abi: unknown): ethers.Interface | undefined {
+  try {
+    return new ethers.Interface(abi as ethers.InterfaceAbi);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The call data the sponsored send encodes, so the pre-sign check runs what is
+ * sent; null when it cannot be encoded, which the sponsored send then reports.
+ */
+function sponsoredCallData(
+  abi: unknown,
+  functionName: string,
+  args: unknown[]
+): Hex | null {
+  try {
+    // biome-ignore lint/suspicious/noExplicitAny: ABI parsed from user-provided JSON string, type is unknown[]
+    return encodeFunctionData({ abi: abi as any, functionName, args });
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Explicitly marks every hashless early return as pre-broadcast evidence. This
