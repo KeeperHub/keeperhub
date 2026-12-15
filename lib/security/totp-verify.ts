@@ -35,33 +35,12 @@ function generateTotp(secret: string, counter: number): string {
 }
 
 /**
- * Validates a 6-digit TOTP code against an encrypted secret pulled
- * from the two_factor table. Used by flows that cannot call
- * auth.api.verifyTOTP because the caller isn't yet authenticated —
- * notably the password-reset path where the email-OTP step is the
- * only thing identifying the user.
- *
- * Allows ±WINDOW steps (one 30s step in either direction) for clock
- * skew, matching the better-auth plugin's default. Comparison is
- * timing-safe.
- *
- * Returns true if the code matches any window. Returns false on:
- *   - secret decryption failure (corrupted row, key mismatch)
- *   - malformed input (wrong length, non-numeric)
- *   - no window match
+ * The time step a 6-digit TOTP code matches against an encrypted secret
+ * from the two_factor table, or null. Allows one 30 s step either way for
+ * clock skew; the compare is timing-safe. Null on a secret that will not
+ * decrypt, malformed input or no match. The step is returned so callers can
+ * record it against replay.
  */
-export async function verifyUserTotp(
-  encryptedSecret: string,
-  providedCode: string,
-  serverSecret: string
-): Promise<boolean> {
-  return (
-    (await matchUserTotpStep(encryptedSecret, providedCode, serverSecret)) !==
-    null
-  );
-}
-
-/** As verifyUserTotp, but returns the matched time step (null on no match). */
 export async function matchUserTotpStep(
   encryptedSecret: string,
   providedCode: string,
