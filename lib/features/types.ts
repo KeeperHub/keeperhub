@@ -14,6 +14,7 @@ export type FeatureId =
   | "action.webhook"
   | "action.external-request"
   | "action.predge-read-signal"
+  | "action.paid-request"
   | "notifications.execution-digest"
   | "automation.low-latency-start";
 

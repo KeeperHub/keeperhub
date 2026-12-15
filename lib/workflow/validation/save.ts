@@ -22,7 +22,10 @@ export async function validateWorkflowNodesForSave(
   options: SendModeSaveOptions &
     Pick<
       ActionConfigValidationOptions,
-      "web3Connections" | "fromImport" | "senderMarksInHistory"
+      | "web3Connections"
+      | "fromImport"
+      | "senderMarksInHistory"
+      | "clearedFields"
     > = {}
 ): Promise<ActionConfigValidationResult> {
   if (options.savedNodes) {
@@ -33,6 +36,7 @@ export async function validateWorkflowNodesForSave(
     web3Connections: options.web3Connections,
     fromImport: options.fromImport,
     senderMarksInHistory: options.senderMarksInHistory,
+    clearedFields: options.clearedFields,
   });
   const sendModes = await validateSendModeForSave(nodes, options);
   const issues = [...actionConfigs.issues, ...sendModes.issues];

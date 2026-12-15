@@ -2,7 +2,7 @@
  * Integration tests for GET /api/cron/agentic-wallet-sweeper (Phase 37 fix B2/B3
  * Task 15).
  *
- * The sweeper runs every 5 minutes and has three jobs:
+ * The sweeper runs every 5 minutes and has five jobs:
  *   1. UPDATE wallet_approval_requests SET status='expired', resolved_at=now()
  *      WHERE status='pending' AND expires_at < now().  The status='pending'
  *      guard mirrors the Task 13 race fix: a row already resolved to approved
@@ -12,6 +12,8 @@
  *      older than 7 days.
  *   3. DELETE agentic_wallet_rate_limits rows whose bucket_start is older
  *      than 24h.
+ *   4. DELETE agentic_wallet_daily_spend rows older than 2 days.
+ *   5. DELETE paid_request_daily_spend rows older than 2 days.
  *
  * Auth: the internal-service HMAC scheme (X-KH-Caller/Timestamp/Signature,
  * signed with INTERNAL_SERVICE_HMAC_SECRET) via authenticateInternalService,
@@ -51,28 +53,45 @@ type DailySpendRow = {
   dayUtc: string;
 };
 
+// The Paid Request counter is pruned by a fifth delete chain on the same
+// 2-day retention, keyed by organization instead of sub-org.
+type PaidRequestDailySpendRow = {
+  organizationId: string;
+  dayUtc: string;
+};
+
 type DbStore = {
   approvals: ApprovalRow[];
   rateLimits: RateLimitRow[];
   dailySpend: DailySpendRow[];
+  paidRequestDailySpend: PaidRequestDailySpendRow[];
 };
 
-const { store, schemaTables } = vi.hoisted(() => {
+const { store, schemaTables, captured } = vi.hoisted(() => {
   const backing: DbStore = {
     approvals: [],
     rateLimits: [],
     dailySpend: [],
+    paidRequestDailySpend: [],
   };
+  // The WHERE conditions the route hands the two daily-spend delete
+  // chains, recorded so the prune tests can assert the predicate the
+  // route actually built (column and cutoff), not one the mock invents.
+  const capturedConditions: {
+    dailySpendWhere: unknown;
+    paidRequestWhere: unknown;
+  } = { dailySpendWhere: null, paidRequestWhere: null };
   // Sentinel table refs. The sweeper calls `db.update(walletApprovalRequests)`
   // and `db.delete(walletApprovalRequests | agenticWalletRateLimits |
-  // agenticWalletDailySpend)`; the mock branches on identity so each chain
-  // operates on the right slice of the in-memory store.
+  // agenticWalletDailySpend | paidRequestDailySpend)`; the mock branches on
+  // identity so each chain operates on the right slice of the in-memory store.
   const tables = {
     walletApprovalRequests: { __table: "walletApprovalRequests" as const },
     agenticWalletRateLimits: { __table: "agenticWalletRateLimits" as const },
     agenticWalletDailySpend: { __table: "agenticWalletDailySpend" as const },
+    paidRequestDailySpend: { __table: "paidRequestDailySpend" as const },
   };
-  return { store: backing, schemaTables: tables };
+  return { store: backing, schemaTables: tables, captured: capturedConditions };
 });
 
 vi.mock("@/lib/db/schema", () => ({
@@ -91,6 +110,11 @@ vi.mock("@/lib/db/schema", () => ({
   agenticWalletDailySpend: {
     ...schemaTables.agenticWalletDailySpend,
     subOrgId: "sub_org_id",
+    dayUtc: "day_utc",
+  },
+  paidRequestDailySpend: {
+    ...schemaTables.paidRequestDailySpend,
+    organizationId: "organization_id",
     dayUtc: "day_utc",
   },
 }));
@@ -162,7 +186,15 @@ type DeleteRateLimitsChain = {
 };
 
 type DeleteDailySpendChain = {
-  where: () => { returning: () => Promise<Array<{ subOrgId: string }>> };
+  where: (condition: unknown) => {
+    returning: () => Promise<Array<{ subOrgId: string }>>;
+  };
+};
+
+type DeletePaidRequestDailySpendChain = {
+  where: (condition: unknown) => {
+    returning: () => Promise<Array<{ organizationId: string }>>;
+  };
 };
 
 function buildUpdateChain(now: Date): UpdateChain {
@@ -236,28 +268,67 @@ function buildDeleteRateLimitsChain(now: Date): DeleteRateLimitsChain {
 }
 
 // Fix-pack-2 R1: the sweeper prunes daily-spend rows whose `day_utc` is
-// more than 2 calendar days before today. Cutoff is a YYYY-MM-DD string
-// that matches the route's JS-side computation.
-function buildDeleteDailySpendChain(now: Date): DeleteDailySpendChain {
-  const cutoffDate = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000)
-    .toISOString()
-    .slice(0, 10);
+// more than 2 calendar days before today. The chain prunes by the cutoff
+// in the WHERE the route built (the mocked lt marker's second argument),
+// never by a cutoff of its own: a wrong predicate in the route (say
+// lt(dayUtc, today)) must fail these tests, not be masked by the mock.
+function cutoffOf(condition: unknown): string {
+  const marker = condition as { __op?: string; b?: unknown };
+  if (marker.__op !== "lt" || typeof marker.b !== "string") {
+    throw new Error(
+      `Expected an lt(dayUtc, cutoff) condition, got: ${JSON.stringify(condition)}`
+    );
+  }
+  return marker.b;
+}
+
+function buildDeleteDailySpendChain(): DeleteDailySpendChain {
   return {
-    where: () => ({
-      returning: (): Promise<Array<{ subOrgId: string }>> => {
-        const pruned: Array<{ subOrgId: string }> = [];
-        const kept: DailySpendRow[] = [];
-        for (const row of store.dailySpend) {
-          if (row.dayUtc < cutoffDate) {
-            pruned.push({ subOrgId: row.subOrgId });
-          } else {
-            kept.push(row);
+    where: (condition) => {
+      captured.dailySpendWhere = condition;
+      const cutoffDate = cutoffOf(condition);
+      return {
+        returning: (): Promise<Array<{ subOrgId: string }>> => {
+          const pruned: Array<{ subOrgId: string }> = [];
+          const kept: DailySpendRow[] = [];
+          for (const row of store.dailySpend) {
+            if (row.dayUtc < cutoffDate) {
+              pruned.push({ subOrgId: row.subOrgId });
+            } else {
+              kept.push(row);
+            }
           }
-        }
-        store.dailySpend = kept;
-        return Promise.resolve(pruned);
-      },
-    }),
+          store.dailySpend = kept;
+          return Promise.resolve(pruned);
+        },
+      };
+    },
+  };
+}
+
+// The Paid Request counter prune: same cutoff rule as the daily-spend
+// chain, over the paidRequestDailySpend slice.
+function buildDeletePaidRequestDailySpendChain(): DeletePaidRequestDailySpendChain {
+  return {
+    where: (condition) => {
+      captured.paidRequestWhere = condition;
+      const cutoffDate = cutoffOf(condition);
+      return {
+        returning: (): Promise<Array<{ organizationId: string }>> => {
+          const pruned: Array<{ organizationId: string }> = [];
+          const kept: PaidRequestDailySpendRow[] = [];
+          for (const row of store.paidRequestDailySpend) {
+            if (row.dayUtc < cutoffDate) {
+              pruned.push({ organizationId: row.organizationId });
+            } else {
+              kept.push(row);
+            }
+          }
+          store.paidRequestDailySpend = kept;
+          return Promise.resolve(pruned);
+        },
+      };
+    },
   };
 }
 
@@ -276,7 +347,8 @@ vi.mock("@/lib/db", () => ({
     }):
       | DeleteApprovalsChain
       | DeleteRateLimitsChain
-      | DeleteDailySpendChain => {
+      | DeleteDailySpendChain
+      | DeletePaidRequestDailySpendChain => {
       const now = new Date();
       if (table.__table === "walletApprovalRequests") {
         return buildDeleteApprovalsChain(now);
@@ -285,7 +357,10 @@ vi.mock("@/lib/db", () => ({
         return buildDeleteRateLimitsChain(now);
       }
       if (table.__table === "agenticWalletDailySpend") {
-        return buildDeleteDailySpendChain(now);
+        return buildDeleteDailySpendChain();
+      }
+      if (table.__table === "paidRequestDailySpend") {
+        return buildDeletePaidRequestDailySpendChain();
       }
       throw new Error(
         `Unexpected delete() target in sweeper test: ${table.__table}`
@@ -304,6 +379,9 @@ function resetStore(): void {
   store.approvals = [];
   store.rateLimits = [];
   store.dailySpend = [];
+  store.paidRequestDailySpend = [];
+  captured.dailySpendWhere = null;
+  captured.paidRequestWhere = null;
 }
 
 function makeGetRequest(headers: Record<string, string> = {}): Request {
@@ -340,12 +418,14 @@ describe("agentic-wallet-sweeper", () => {
       pruned: number;
       prunedBuckets: number;
       prunedDailySpend: number;
+      prunedPaidRequestDailySpend: number;
     };
     expect(body).toEqual({
       expired: 1,
       pruned: 0,
       prunedBuckets: 0,
       prunedDailySpend: 0,
+      prunedPaidRequestDailySpend: 0,
     });
 
     const row = store.approvals.find((r) => r.id === "ar_stale_pending");
@@ -449,9 +529,15 @@ describe("agentic-wallet-sweeper", () => {
 
   // Fix-pack-2 R1: daily-spend rows whose `day_utc` is more than 2 calendar
   // days behind today are pruned; today's + yesterday's rows are retained.
+  // The row exactly on the cutoff is retained too (the predicate is a
+  // strict lt), and the mock prunes by the route's own predicate, so a
+  // wrong cutoff in the route fails here.
   it("deletes daily-spend rows older than 2 days", async () => {
     const today = new Date().toISOString().slice(0, 10);
     const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000)
       .toISOString()
       .slice(0, 10);
     const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000)
@@ -460,6 +546,7 @@ describe("agentic-wallet-sweeper", () => {
     store.dailySpend.push(
       { subOrgId: "sub-today", dayUtc: today },
       { subOrgId: "sub-yesterday", dayUtc: yesterday },
+      { subOrgId: "sub-cutoff", dayUtc: twoDaysAgo },
       { subOrgId: "sub-old", dayUtc: threeDaysAgo }
     );
 
@@ -468,9 +555,54 @@ describe("agentic-wallet-sweeper", () => {
     const body = (await res.json()) as { prunedDailySpend: number };
     expect(body.prunedDailySpend).toBe(1);
     expect(store.dailySpend.map((r) => r.subOrgId).sort()).toEqual([
+      "sub-cutoff",
       "sub-today",
       "sub-yesterday",
     ]);
+    // The predicate the route built: lt on the day column against the
+    // date 2 days before today.
+    expect(captured.dailySpendWhere).toEqual({
+      __op: "lt",
+      a: "day_utc",
+      b: twoDaysAgo,
+    });
+  });
+
+  // The Paid Request counter prune runs on the same 2-day retention.
+  it("deletes paid-request daily-spend rows older than 2 days", async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    store.paidRequestDailySpend.push(
+      { organizationId: "org-today", dayUtc: today },
+      { organizationId: "org-yesterday", dayUtc: yesterday },
+      { organizationId: "org-cutoff", dayUtc: twoDaysAgo },
+      { organizationId: "org-old", dayUtc: threeDaysAgo }
+    );
+
+    const res = await GET(makeGetRequest());
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      prunedPaidRequestDailySpend: number;
+    };
+    expect(body.prunedPaidRequestDailySpend).toBe(1);
+    expect(
+      store.paidRequestDailySpend.map((r) => r.organizationId).sort()
+    ).toEqual(["org-cutoff", "org-today", "org-yesterday"]);
+    // The predicate the route built: lt on the day column against the
+    // date 2 days before today.
+    expect(captured.paidRequestWhere).toEqual({
+      __op: "lt",
+      a: "day_utc",
+      b: twoDaysAgo,
+    });
   });
 
   it("returns 401 when the internal-service auth rejects", async () => {

@@ -275,6 +275,7 @@ beforeEach(() => {
     ok: true,
     totalAfterMicros: BigInt(0),
     capMicros: BigInt(200_000_000),
+    dayUtc: "2026-12-01",
   });
   mockRollbackSpend.mockResolvedValue(undefined);
 });
@@ -483,7 +484,13 @@ describe("POST /api/agentic-wallet/sign -- EIP-3009 ecrecover round-trip", () =>
     );
     expect(res.status).toBe(502);
     expect(mockReserveSpend).toHaveBeenCalledOnce();
-    expect(mockRollbackSpend).toHaveBeenCalledOnce();
+    // The rollback must name the day the reservation returned, so a
+    // failure across the UTC boundary frees the reserved bucket.
+    expect(mockRollbackSpend).toHaveBeenCalledWith(
+      "subOrg_test",
+      BigInt(0),
+      "2026-12-01"
+    );
   });
 
   // Fix-pack-3 N-2: a rollback DB hiccup must not leak past the instanceof

@@ -408,6 +408,10 @@ export function importGates(ctx: {
   nodes: Nodes;
   edges: readonly unknown[];
   organizationId: string;
+  // Required fields the import itself cleared from these nodes
+  // (clearForeignCopyFields): they save unset rather than failing the
+  // required check.
+  clearedFields?: ReadonlyMap<number, ReadonlySet<string>>;
 }): DefinitionGate[] {
   const { nodes, organizationId } = ctx;
   return [
@@ -422,6 +426,7 @@ export function importGates(ctx: {
         organizationId,
         edges: ctx.edges,
         fromImport: true,
+        clearedFields: ctx.clearedFields,
       },
     },
   ];

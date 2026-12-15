@@ -8,10 +8,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 // Pure function — import directly with no mocks.
-import {
-  DEFAULT_DAILY_CAP_MICROS,
-  getDailyCapMicros,
-} from "@/lib/agentic-wallet/daily-spend";
+import { getDailyCapMicros } from "@/lib/agentic-wallet/daily-spend";
+import { getDefaultAgenticWalletDailyCapMicros } from "@/lib/execute/spend-cap-defaults";
+
+const DEFAULT_DAILY_CAP_MICROS = BigInt(
+  getDefaultAgenticWalletDailyCapMicros()
+);
 
 const ENV_VAR = "AGENTIC_WALLET_DAILY_CAP_MICROS";
 

@@ -19,6 +19,7 @@ import { listStepsNeedingSender } from "@/lib/workflow/copy-safe-connections";
 import { releaseUnownedSafes } from "@/lib/workflow/release-unowned-safes";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import {
+  clearForeignCopyFields,
   clearStrayToggles,
   formatActionConfigValidationResponse,
   type WorkflowNodeForValidation,
@@ -210,8 +211,11 @@ export async function POST(
       duplicatedNodes as Record<string, unknown>[],
       duplicatedEdges as Record<string, unknown>[]
     );
-    // Cross-org: no stray toggles or EOA pick, and a foreign Safe leaves no
-    // sender. Same-org keeps every value but still names steps with no sender.
+    // Cross-org: no stray toggles or EOA pick, no field an action marks
+    // as the author's own to type (the Paid Request payee), and a
+    // foreign Safe leaves no sender: the copying author has to supply
+    // those themselves. Same-org keeps every value but still names
+    // steps with no sender.
     const { nodes: newNodes, needingSender: stepsNeedingSender } =
       sourceWorkflow.organizationId === organizationId
         ? {
@@ -219,7 +223,7 @@ export async function POST(
             needingSender: listStepsNeedingSender(sanitized.nodes),
           }
         : await releaseUnownedSafes(
-            clearStrayToggles(sanitized.nodes),
+            clearForeignCopyFields(clearStrayToggles(sanitized.nodes)),
             organizationId
           );
     const newEdges = sanitized.edges;

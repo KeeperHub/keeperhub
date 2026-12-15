@@ -35,6 +35,10 @@ import {
   guardTooDeep,
   tooDeepResponse,
 } from "@/lib/workflow/strict-mode";
+import {
+  clearedForeignCopyKeys,
+  clearForeignCopyFields,
+} from "@/lib/workflow/validation/action-config";
 
 const versionedBodySchema = z
   .object({ version: z.unknown() })
@@ -163,13 +167,25 @@ export async function POST(request: Request): Promise<NextResponse> {
     // not own has no sender until one is picked.
     const { nodes: importedNodes, needingSender: stepsNeedingSender } =
       await releaseUnownedSafes(sanitizedImport.nodes, organizationId);
-    const sanitized = { ...sanitizedImport, nodes: importedNodes };
+    // An import is foreign content by construction: fields an action
+    // marks as the author's own to type (the Paid Request payee) are
+    // cleared, so the importer has to supply them before the workflow
+    // can act on them. The cleared keys go to the action-config gate
+    // below: a required field this call cleared saves unset rather
+    // than failing the import, and the step refuses to run until the
+    // importer supplies it.
+    const clearedKeys = clearedForeignCopyKeys(importedNodes);
+    const sanitized = {
+      ...sanitizedImport,
+      nodes: clearForeignCopyFields(importedNodes),
+    };
 
     const result = await applyWorkflowDefinition({
       gates: importGates({
         nodes: sanitized.nodes,
         edges: sanitized.edges,
         organizationId,
+        clearedFields: clearedKeys,
       }),
       persist: async () => {
         const [inserted] = await db

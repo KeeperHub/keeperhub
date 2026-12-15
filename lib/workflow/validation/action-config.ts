@@ -806,6 +806,20 @@ function validateFieldValue(
     return { valid: true };
   }
 
+  // A literal-only field takes the author's own typed value, never a
+  // template: a template would let an earlier step's output (or whoever
+  // supplied the workflow this was copied from) set the value at run
+  // time. Checked before the per-type rules because several of them
+  // accept templates as uncheckable-at-save.
+  if (field.literalOnly && valueContainsTemplate(value)) {
+    return {
+      valid: false,
+      expected: "a literal value",
+      received: value,
+      reason: `${field.label} must be typed as a literal value, not a template: it bounds or directs a payment, so the author of this workflow has to set it themselves.`,
+    };
+  }
+
   switch (field.type) {
     case "number":
       return typeof value === "number" || DECIMAL_PATTERN.test(String(value))
@@ -1041,9 +1055,102 @@ export function clearStrayToggles(
   });
 }
 
+/** The config keys an action marks as not to be carried into another
+ * organization (field.clearOnForeignCopy). */
+function foreignCopyKeysOf(actionType: string): string[] {
+  if (isSystemActionType(actionType)) {
+    return [];
+  }
+  const action = findActionById(actionType);
+  return action
+    ? flattenConfigFields(action.configFields)
+        .filter((field) => field.clearOnForeignCopy)
+        .map((field) => field.key)
+    : [];
+}
+
+/**
+ * Unsets every field marked clearOnForeignCopy, for a duplicate into
+ * another organization or an import: the value was typed under a
+ * different organization's authority (the Paid Request payee is the
+ * case in point), so the copying author has to type it themselves
+ * before the copy can act on it. Same-org duplicates keep the values;
+ * this is only applied where the content crosses organizations.
+ */
+export function clearForeignCopyFields(
+  nodes: Record<string, unknown>[]
+): Record<string, unknown>[] {
+  return nodes.map((node) => {
+    const data = node.data;
+    if (!(isRecord(data) && isRecord(data.config))) {
+      return node;
+    }
+    const config = data.config;
+    const actionType = config.actionType;
+    if (typeof actionType !== "string") {
+      return node;
+    }
+    const keys = foreignCopyKeysOf(actionType).filter((key) =>
+      Object.hasOwn(config, key)
+    );
+    if (keys.length === 0) {
+      return node;
+    }
+    const cleared = { ...config };
+    for (const key of keys) {
+      delete cleared[key];
+    }
+    return { ...node, data: { ...data, config: cleared } };
+  });
+}
+
+/**
+ * The keys clearForeignCopyFields unsets, per node index. A caller that
+ * validates the cleared nodes passes this to validateWorkflowActionConfigs
+ * as `clearedFields`, so a required field it cleared itself is not
+ * reported missing on the very nodes it cleared it from.
+ */
+export function clearedForeignCopyKeys(
+  nodes: readonly unknown[]
+): Map<number, Set<string>> {
+  const cleared = new Map<number, Set<string>>();
+  for (const [index, node] of nodes.entries()) {
+    if (!isRecord(node)) {
+      continue;
+    }
+    const data = node.data;
+    if (!isRecord(data)) {
+      continue;
+    }
+    const config: unknown = data.config;
+    if (!isRecord(config)) {
+      continue;
+    }
+    const actionType = config.actionType;
+    if (typeof actionType !== "string") {
+      continue;
+    }
+    const keys = foreignCopyKeysOf(actionType).filter((key) =>
+      Object.hasOwn(config, key)
+    );
+    if (keys.length > 0) {
+      cleared.set(index, new Set(keys));
+    }
+  }
+  return cleared;
+}
+
 export type ActionConfigValidationOptions = {
   // The workflow's nodes as stored, when an existing workflow is saved.
   savedNodes?: readonly unknown[];
+  // Required fields the caller itself unset on these nodes before
+  // validating, keyed by node index: the fields clearForeignCopyFields
+  // cleared on an import. A required field the caller cleared is not
+  // reported missing: the import has to save with it unset, because any
+  // value in the file was cleared again on the way in, and the step
+  // refuses to run until the author supplies it. Only the required check
+  // is skipped; a value the author does supply is still checked.
+  clearedFields?: ReadonlyMap<number, ReadonlySet<string>>;
   // Checks a Web3 Connection from an API key or OAuth caller.
   web3Connections?: NewWeb3ConnectionCheck;
   // An import, which keeps its file's needs-sender marks and leaves its own.
@@ -1573,7 +1680,11 @@ export function validateWorkflowActionConfigs(
           ? canonicalValue
           : config[legacyKey];
 
-      if (field.required && isMissingRequiredValue(value)) {
+      if (
+        field.required &&
+        isMissingRequiredValue(value) &&
+        !options.clearedFields?.get(nodeIndex)?.has(field.key)
+      ) {
         issues.push({
           code: "MISSING_REQUIRED_FIELD",
           path: `nodes[${nodeIndex}].data.config.${field.key}`,
