@@ -1,5 +1,5 @@
 import type { SQSClient } from "@aws-sdk/client-sqs";
-import type { ethers } from "ethers";
+import { ethers } from "ethers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearInterfaceCache,
@@ -669,6 +669,48 @@ describe("EventListener", () => {
       expect(body.triggerData.args.value.value).toBe("42");
       expect(body.triggerData.args.value.type).toBe("uint256");
       expect(body.triggerData.transactionHash).toBe(txHash);
+    });
+
+    it("forwards a log whose indexed field was emitted in the data, with the same arg names", async () => {
+      const providerMock = makeProviderManagerMock();
+      const sqs = makeSqsMock();
+      const listener = new EventListener(
+        buildOptions({ providerManager: providerMock.manager, sqs }),
+      );
+      await listener.start();
+
+      const iface = getInterface(EVENTS_ABI_STRINGS);
+      const log = {
+        topics: [iface.getEvent("Emitted")?.topicHash],
+        data: ethers.AbiCoder.defaultAbiCoder().encode(
+          ["address", "uint256"],
+          [SENDER, 5n],
+        ),
+        address: CONTRACT_ADDRESS,
+        blockNumber: 100,
+        blockHash: `0x${"3".repeat(64)}`,
+        transactionHash: `0x${"f".repeat(64)}`,
+        transactionIndex: 0,
+        index: 0,
+      } as unknown as ethers.Log;
+      await providerMock.capturedHandler!(log);
+
+      expect(sqs.send).toHaveBeenCalledTimes(1);
+      const command = sqs.send.mock.calls[0][0] as {
+        input: { MessageBody: string };
+      };
+      const body = JSON.parse(command.input.MessageBody) as {
+        triggerData: {
+          args: {
+            sender: { value: string };
+            value: { value: string };
+          };
+        };
+      };
+      expect(body.triggerData.args.sender.value.toLowerCase()).toBe(
+        SENDER.toLowerCase(),
+      );
+      expect(body.triggerData.args.value.value).toBe("5");
     });
 
     it("ignores logs whose parsed name does not match eventName", async () => {

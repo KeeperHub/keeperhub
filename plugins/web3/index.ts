@@ -1113,6 +1113,146 @@ const web3Plugin: IntegrationPlugin = {
       ],
     },
     {
+      slug: "get-transaction-receipt",
+      label: "Get Transaction Receipt",
+      description:
+        "Read a transaction's receipt: status, gas used, fee and every log it emitted, decoded where the event is known",
+      category: "Web3",
+      stepFunction: "getTransactionReceiptStep",
+      stepImportPath: "get-transaction-receipt",
+      outputFields: [
+        {
+          field: "success",
+          description:
+            "Whether the receipt was read. A reverted transaction is still a success with status reverted. Also true when failOnError is off and a failed read was softened; every detail field is null, logs is empty and `error` is set.",
+        },
+        {
+          field: "status",
+          description: "success or reverted",
+        },
+        { field: "hash", description: "The transaction hash" },
+        { field: "blockNumber", description: "Block the transaction is in" },
+        { field: "blockHash", description: "Hash of that block" },
+        {
+          field: "transactionIndex",
+          description: "Position of the transaction in its block",
+        },
+        { field: "from", description: "Sender address" },
+        {
+          field: "to",
+          description: "Recipient address (null for a contract deployment)",
+        },
+        {
+          field: "contractAddress",
+          description: "Address of the deployed contract, or null",
+        },
+        { field: "gasUsed", description: "Gas used, as a decimal string" },
+        {
+          field: "effectiveGasPrice",
+          description: "Price paid per gas in wei, as a decimal string",
+        },
+        {
+          field: "fee",
+          description: "gasUsed times effectiveGasPrice, in wei",
+        },
+        {
+          field: "logCount",
+          description:
+            "Logs that matched the filters, before the Max logs cap. 0 for a reverted transaction.",
+        },
+        {
+          field: "truncated",
+          description: "True when more logs matched than Max logs allows",
+        },
+        {
+          field: "logs",
+          description:
+            "Each log: logIndex, address, topics, data, removed, decoded ({ eventName, signature, args }, or null) and decodingSource (user, known, explorer, 4byte, or null). Empty for a reverted transaction.",
+        },
+        {
+          field: "eventsByName",
+          description:
+            "Log indexes per decoded event name, e.g. { Transfer: [3, 5] }",
+        },
+        checkErrorOutput(),
+      ],
+      configFields: [
+        evmNetworkField(),
+        {
+          key: "transactionHash",
+          label: "Transaction Hash",
+          type: "template-input",
+          placeholder: "0x... or {{Trigger.transactionHash}}",
+          example:
+            "0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060",
+          helpTip:
+            "Under an Event trigger, reference the trigger's transactionHash to read every log of the transaction that fired it.",
+          required: true,
+        },
+        {
+          type: "group",
+          label: "Decoding",
+          defaultExpanded: false,
+          fields: [
+            {
+              key: "abis",
+              label: "Contract ABIs",
+              type: "template-textarea",
+              valueFormat: "json",
+              acceptsJsonArray: true,
+              rows: 4,
+              placeholder: '[{"address": "0x...", "abi": [...]}]',
+              helpTip:
+                "Optional ABIs to decode the logs of specific contracts. They are tried first; common token, vault and Safe events are decoded without one.",
+            },
+            {
+              key: "autoFetchAbis",
+              label: "Look up unknown events",
+              type: "switch",
+              defaultValue: "true",
+              helpText:
+                "Decode remaining logs with the block explorer ABI of the emitting contract (up to 20 contracts), then with public event signatures.",
+            },
+          ],
+        },
+        {
+          type: "group",
+          label: "Filters",
+          defaultExpanded: false,
+          fields: [
+            {
+              key: "filterAddresses",
+              label: "Emitting Addresses",
+              type: "template-input",
+              placeholder: "0x..., 0x... (empty keeps every address)",
+              helpTip:
+                "Keep only logs emitted by these contracts. Separate entries with commas or reference a JSON array.",
+            },
+            {
+              key: "filterEvents",
+              label: "Events",
+              type: "template-input",
+              placeholder: "Transfer, ExecutionSuccess or topic0 hashes",
+              helpTip:
+                "Keep only logs whose decoded event name or topic0 is listed. Separate entries with commas.",
+            },
+            {
+              key: "maxLogs",
+              label: "Max Logs",
+              type: "number",
+              min: 1,
+              max: 2000,
+              step: 1,
+              defaultValue: "500",
+              helpTip:
+                "Most logs returned, up to 2000. When more match, the first ones are kept and truncated is true.",
+            },
+          ],
+        },
+        readFailOnErrorField(),
+      ],
+    },
+    {
       slug: "get-nonce",
       label: "Get Address Nonce",
       description:

@@ -89,6 +89,8 @@ export async function PUT(
         threshold: input.threshold,
         timeLimitMinutes: input.timeLimitMinutes,
         // Left out means kept, so it is left out of the audit too.
+        countExternal: input.countExternal ?? undefined,
+        countSystem: input.countSystem ?? undefined,
         remindDaily: input.remindDaily ?? undefined,
         notifyRecovery: input.notifyRecovery ?? undefined,
         recipientUserIds: input.recipientUserIds,

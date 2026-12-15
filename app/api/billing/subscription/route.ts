@@ -1,5 +1,6 @@
 import { desc, eq, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import { resolveUsageWindow } from "@/lib/billing/execution-limit-core";
 import { isBillingEnabled } from "@/lib/billing/feature-flag";
 import {
   getGasCreditBalance,
@@ -50,10 +51,7 @@ export async function GET(request: Request): Promise<NextResponse> {
       : undefined;
     const interval = resolved?.interval ?? null;
 
-    const now = new Date();
-    const startOfMonth = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)
-    );
+    const usageWindow = resolveUsageWindow(sub);
     const usageResult = await db.execute<{ count: number }>(
       sql`SELECT
             (
@@ -61,7 +59,7 @@ export async function GET(request: Request): Promise<NextResponse> {
                 FROM workflow_executions we
                 JOIN workflows w ON we.workflow_id = w.id
                WHERE w.organization_id = ${activeOrgId}
-                 AND we.started_at >= ${startOfMonth.toISOString()}
+                 AND we.started_at >= ${usageWindow.start.toISOString()}
                  AND we.billable = TRUE
             )
             +
@@ -69,7 +67,7 @@ export async function GET(request: Request): Promise<NextResponse> {
               SELECT COUNT(*)
                 FROM direct_executions de
                WHERE de.organization_id = ${activeOrgId}
-                 AND de.created_at >= ${startOfMonth.toISOString()}
+                 AND de.created_at >= ${usageWindow.start.toISOString()}
             ) AS count`
     );
     const executionsUsed = usageResult[0]?.count ?? 0;
@@ -96,6 +94,8 @@ export async function GET(request: Request): Promise<NextResponse> {
       usage: {
         executionsUsed,
         executionLimit: limits.maxExecutionsPerMonth,
+        periodStart: usageWindow.start,
+        periodEnd: usageWindow.end,
       },
       gasCredits: {
         totalCents: gasBalance.totalCents,

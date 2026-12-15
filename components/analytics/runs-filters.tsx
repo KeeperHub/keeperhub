@@ -14,7 +14,7 @@ import {
   KEEPERHUB_ENDPOINT_LABEL,
   REMOVED_CONFIG_LABEL,
 } from "@/lib/analytics/rpc-usage-shape";
-import { STATUS_DISPLAY } from "@/lib/analytics/status-display";
+import { ERROR_KINDS, STATUS_DISPLAY } from "@/lib/analytics/status-display";
 import type {
   GasSpend,
   NormalizedStatus,
@@ -65,11 +65,7 @@ const STATUS_GROUPS: StatusGroup[] = [
   {
     key: "errors",
     label: "Errors",
-    members: [
-      { value: "error", label: "User" },
-      { value: "external_error", label: "External" },
-      { value: "system_error", label: "System" },
-    ],
+    members: [...ERROR_KINDS],
   },
   {
     key: "cancelled",

@@ -7,6 +7,7 @@ import {
   countMonthlyExecutionsForAdmission,
   decideExecutionLimit,
   effectiveExecutionLimit,
+  resolveUsageWindow,
   statusAllowsOverage,
 } from "./execution-limit-core";
 import { isBillingEnabled } from "./feature-flag";
@@ -281,10 +282,16 @@ export async function checkExecutionLimit(
   );
 
   const planDef = PLANS[plan];
-  const used = await countMonthlyExecutionsForAdmission(db, organizationId, {
-    maxExecutionsPerMonth: limits.maxExecutionsPerMonth,
-    overageEnabled: planDef.overage.enabled,
-  });
+  const window = resolveUsageWindow(resolved);
+  const used = await countMonthlyExecutionsForAdmission(
+    db,
+    organizationId,
+    {
+      maxExecutionsPerMonth: limits.maxExecutionsPerMonth,
+      overageEnabled: planDef.overage.enabled,
+    },
+    window.start
+  );
 
   // Warn on the execution that crosses 80% or 100% rather than making the org
   // wait for the next scheduled scan. Everything it needs was just counted, so
@@ -298,6 +305,7 @@ export async function checkExecutionLimit(
     planOverrides: resolved.planOverrides,
     used,
     debtExecutions,
+    window,
   });
 
   const outcome = decideExecutionLimit({
