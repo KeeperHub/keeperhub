@@ -29,6 +29,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { COUNT_ALL_FAILURES } from "@/lib/notifications/failure-alerts/constants";
 import {
   anvilRpc,
   type FakeBuilder,
@@ -515,9 +516,10 @@ describe.skipIf(SKIP)("Send as Bundle (anvil, fake builders)", () => {
       startTime: Date.now() - 1000,
     });
     const summary = alerts.summarizeStreak(
-      await alertRuns.loadStreakRuns(WORKFLOW_ID, 10),
+      await alertRuns.loadStreakRuns(WORKFLOW_ID, 10, COUNT_ALL_FAILURES),
       null,
-      10
+      10,
+      COUNT_ALL_FAILURES
     );
     expect(summary.lastFailedRunId).toBe(executionId);
     expect(summary.failures).toBeGreaterThanOrEqual(1);
@@ -941,15 +943,24 @@ describe.skipIf(SKIP)("Send as Bundle (anvil, fake builders)", () => {
       expect((await finalize(executionId))?.status).toBe("not_landed");
       ids.push(executionId);
     }
-    const runs = await alertRuns.loadStreakRuns(STREAK_WORKFLOW_ID, 10, {
-      notLanded: true,
-    });
-    expect(alerts.summarizeNotLanding(runs, null, 3)).toMatchObject({
+    const runs = await alertRuns.loadStreakRuns(
+      STREAK_WORKFLOW_ID,
+      10,
+      COUNT_ALL_FAILURES,
+      { notLanded: true }
+    );
+    expect(
+      alerts.summarizeNotLanding(runs, null, 3, COUNT_ALL_FAILURES)
+    ).toMatchObject({
       count: 3,
       lastRunId: ids[2],
     });
     // The failure streak never sees them.
-    const failures = await alertRuns.loadStreakRuns(STREAK_WORKFLOW_ID, 10);
+    const failures = await alertRuns.loadStreakRuns(
+      STREAK_WORKFLOW_ID,
+      10,
+      COUNT_ALL_FAILURES
+    );
     expect(failures.map((run) => run.id)).not.toContain(ids[0]);
   }, 120_000);
 

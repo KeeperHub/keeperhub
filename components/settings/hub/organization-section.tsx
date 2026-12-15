@@ -5,7 +5,6 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useOrganizations } from "@/lib/hooks/use-organization";
 import { CreateOrgForm } from "./create-org-form";
-import { useOrgMembers } from "./hooks/use-org-members";
 import { useOrganizationList } from "./hooks/use-organization-list";
 import { LeaveOrgCard } from "./organization/leave-org-card";
 import { OrgDetailsCard } from "./organization/org-details-card";
@@ -16,7 +15,6 @@ export function OrganizationSection(): React.ReactElement {
   const { organizationId, isOwner, role } = useSettingsContext();
   const { organizations } = useOrganizations();
   const { rename, create } = useOrganizationList();
-  const { members } = useOrgMembers();
   const [creating, setCreating] = useState(false);
 
   const org = organizations.find((o) => o.id === organizationId);
@@ -50,7 +48,6 @@ export function OrganizationSection(): React.ReactElement {
 
       <LeaveOrgCard
         isOwner={isOwner}
-        members={members}
         organizationId={organizationId}
         organizationName={org?.name ?? ""}
       />

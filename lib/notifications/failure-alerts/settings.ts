@@ -271,7 +271,9 @@ export function isReachable(
   );
 }
 
-function capReached(usage: { used: number; limit: number } | null): boolean {
+export function capReached(
+  usage: { used: number; limit: number } | null
+): boolean {
   return usage !== null && usage.used >= usage.limit;
 }
 
@@ -305,6 +307,8 @@ export async function loadOrgSettingsView(
         pauseUntilSuccess: workflowFailureAlertOverrides.pauseUntilSuccess,
         threshold: workflowFailureAlertOverrides.threshold,
         timeLimitMinutes: workflowFailureAlertOverrides.timeLimitMinutes,
+        countExternal: workflowFailureAlertOverrides.countExternal,
+        countSystem: workflowFailureAlertOverrides.countSystem,
         recipientUserIds: workflowFailureAlertOverrides.recipientUserIds,
         customChannels: workflowFailureAlertOverrides.customChannels,
         disableWorkflow: workflowFailureAlertOverrides.disableWorkflow,
@@ -321,6 +325,8 @@ export async function loadOrgSettingsView(
           or(
             isNotNull(workflowFailureAlertOverrides.threshold),
             isNotNull(workflowFailureAlertOverrides.timeLimitMinutes),
+            isNotNull(workflowFailureAlertOverrides.countExternal),
+            isNotNull(workflowFailureAlertOverrides.countSystem),
             isNotNull(workflowFailureAlertOverrides.recipientUserIds),
             eq(workflowFailureAlertOverrides.customChannels, true),
             isNotNull(workflowFailureAlertOverrides.pausedUntil),
@@ -372,6 +378,8 @@ export async function loadOrgSettingsView(
     isDefault: policy.isDefault,
     threshold: policy.threshold,
     timeLimitMinutes: policy.timeLimitMinutes,
+    countExternal: policy.counted.external,
+    countSystem: policy.counted.system,
     remindDaily: policy.remindDaily,
     notifyRecovery: policy.notifyRecovery,
     recipientUserIds,
@@ -391,6 +399,8 @@ export async function loadOrgSettingsView(
       pauseUntilSuccess: row.pauseUntilSuccess,
       threshold: row.threshold,
       timeLimitMinutes: row.timeLimitMinutes,
+      countExternal: row.countExternal,
+      countSystem: row.countSystem,
       customRecipients: row.recipientUserIds !== null,
       customChannels: row.customChannels,
       disableWorkflow: row.disableWorkflow,
@@ -443,14 +453,39 @@ type ChannelInput = {
   role: FailureAlertChannelRole;
   /** Undo of a deleted channel restores it stopped; can stop, never restart. */
   stoppedReason?: string;
+  /** The saved row it names, so a copy keeps that row's health. */
+  source?: ChannelHealth;
 };
+
+type ChannelHealth = Pick<
+  typeof failureAlertChannels.$inferSelect,
+  | "stoppedAt"
+  | "stoppedReason"
+  | "lastDeliveredAt"
+  | "lastFailedAt"
+  | "lastError"
+  | "lastTestOk"
+  | "lastTestedAt"
+  | "lastHealthCheckAt"
+>;
 
 const TELEGRAM_CHAT_ID = /^(-?\d{5,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$/;
 // A Slack channel name (up to 80 characters, no spaces) or ID, with an optional #.
 const SLACK_CHANNEL = /^#?[^\s#<>@&|,]{1,80}$/u;
 // Undo brings a stopped method back stopped; the browser's reason text is not kept.
-const RESTORED_STOPPED_REASON = "It had stopped working when it was removed";
+const RESTORED_STOPPED_REASON = "It had stopped working before it was put back";
 const TRAILING_PERIOD = /\.+$/;
+
+/** A failed-run kind: true, false, or null (no change on the org, follow the org on a workflow). */
+export function parseKind(raw: unknown, field: string): boolean | null {
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  if (typeof raw !== "boolean") {
+    throw new SettingsError(`${field} must be true, false or null.`);
+  }
+  return raw;
+}
 
 export function parseThreshold(raw: unknown): number {
   const value = typeof raw === "number" ? raw : Number(raw);
@@ -481,7 +516,8 @@ export function parseTimeLimit(raw: unknown): number | null {
 export async function parseChannels(
   raw: unknown,
   organizationId: string,
-  options: { verify?: boolean } = {}
+  /** workflowId: the list being saved (null for the org's); rows elsewhere count as new. */
+  options: { verify?: boolean; workflowId?: string | null } = {}
 ): Promise<ChannelInput[]> {
   if (!Array.isArray(raw)) {
     throw new SettingsError("channels must be a list.");
@@ -506,12 +542,26 @@ export async function parseChannels(
             kind: failureAlertChannels.kind,
             integrationId: failureAlertChannels.integrationId,
             destination: failureAlertChannels.destination,
+            stoppedAt: failureAlertChannels.stoppedAt,
+            stoppedReason: failureAlertChannels.stoppedReason,
+            lastDeliveredAt: failureAlertChannels.lastDeliveredAt,
+            lastFailedAt: failureAlertChannels.lastFailedAt,
+            lastError: failureAlertChannels.lastError,
+            lastTestOk: failureAlertChannels.lastTestOk,
+            lastTestedAt: failureAlertChannels.lastTestedAt,
+            lastHealthCheckAt: failureAlertChannels.lastHealthCheckAt,
           })
           .from(failureAlertChannels)
           .where(
             and(
               eq(failureAlertChannels.organizationId, organizationId),
-              inArray(failureAlertChannels.id, savedIds)
+              inArray(failureAlertChannels.id, savedIds),
+              typeof options.workflowId === "string"
+                ? or(
+                    isNull(failureAlertChannels.workflowId),
+                    eq(failureAlertChannels.workflowId, options.workflowId)
+                  )
+                : isNull(failureAlertChannels.workflowId)
             )
           )
       : [];
@@ -536,6 +586,7 @@ export async function parseChannels(
         integrationId,
         destination: unchanged.destination,
         role: item?.role === "backup" ? "backup" : "always",
+        source: unchanged,
       });
       continue;
     }
@@ -574,16 +625,27 @@ export async function parseChannels(
         `${connection.name} is already in the list${target ? ` for ${target}` : ""}.`
       );
     }
+    // An id that is not a saved method of this org or workflow counts as none.
+    const sameId = saved.find((row) => row.id === item?.id);
+    const source =
+      sameId?.integrationId === integrationId && sameId.destination === target
+        ? sameId
+        : undefined;
+    const retargeted = sameId !== undefined && source === undefined;
     parsed.push({
-      id: typeof item?.id === "string" ? item.id : undefined,
+      id: sameId?.id,
       kind: connection.kind,
       integrationId,
       destination: target,
       role: item?.role === "backup" ? "backup" : "always",
+      // A saved method sent somewhere else is checked as new, so it starts live.
       stoppedReason:
-        typeof item?.stoppedReason === "string" && item.stoppedReason.trim()
+        typeof item?.stoppedReason === "string" &&
+        item.stoppedReason.trim() &&
+        !retargeted
           ? RESTORED_STOPPED_REASON
           : undefined,
+      source,
     });
   }
   if (options.verify) {
@@ -656,6 +718,34 @@ async function verifyNewTargets(
       ? `${label} could not be checked right now (${reason}). Try saving again in a minute.`
       : `${label} cannot receive notifications: ${reason}. Fix it, then save.`
   );
+}
+
+/** A workflow's copy of an org method keeps its health, stopped included; a new one was just checked. */
+function newChannelHealth(channel: ChannelInput): Partial<ChannelHealth> {
+  const source = channel.source;
+  if (!source) {
+    return channel.stoppedReason
+      ? { stoppedAt: new Date(), stoppedReason: channel.stoppedReason }
+      : { lastHealthCheckAt: new Date() };
+  }
+  // The saved row says whether it is stopped, not the browser's copy of it.
+  const stopped = source.stoppedAt !== null;
+  const stop = {
+    stoppedAt: stopped ? source.stoppedAt : null,
+    stoppedReason: stopped
+      ? (source.stoppedReason ?? RESTORED_STOPPED_REASON)
+      : null,
+  };
+  // Fields named one by one: the saved row also carries its id.
+  return {
+    ...stop,
+    lastDeliveredAt: source.lastDeliveredAt,
+    lastFailedAt: source.lastFailedAt,
+    lastError: source.lastError,
+    lastTestOk: source.lastTestOk,
+    lastTestedAt: source.lastTestedAt,
+    lastHealthCheckAt: source.lastHealthCheckAt,
+  };
 }
 
 /** Replace a channel list; kept rows keep their id, health and history. */
@@ -751,10 +841,7 @@ export async function replaceChannels(
       destination: channel.destination,
       role: channel.role,
       createdBy: userId,
-      // Saving ran the silent check, so a new method starts checked.
-      ...(channel.stoppedReason
-        ? { stoppedAt: new Date(), stoppedReason: channel.stoppedReason }
-        : { lastHealthCheckAt: new Date() }),
+      ...newChannelHealth(channel),
     });
   }
 }
@@ -762,6 +849,9 @@ export async function replaceChannels(
 type OrgSettingsInput = {
   threshold: number;
   timeLimitMinutes: number | null;
+  /** Null when the body left it out: it stays as it is. User errors always count. */
+  countExternal: boolean | null;
+  countSystem: boolean | null;
   /** Null when the body left it out: it stays as it is, like channels. */
   remindDaily: boolean | null;
   notifyRecovery: boolean | null;
@@ -819,6 +909,8 @@ export async function parseOrgSettings(
   return {
     threshold: parseThreshold(body.threshold),
     timeLimitMinutes: parseTimeLimit(body.timeLimitMinutes),
+    countExternal: parseKind(body.countExternal, "countExternal"),
+    countSystem: parseKind(body.countSystem, "countSystem"),
     remindDaily:
       typeof body.remindDaily === "boolean" ? body.remindDaily : null,
     notifyRecovery:
@@ -854,6 +946,10 @@ export async function saveOrgSettings(
   const values = {
     threshold: input.threshold,
     timeLimitMinutes: input.timeLimitMinutes,
+    ...(input.countExternal === null
+      ? {}
+      : { countExternal: input.countExternal }),
+    ...(input.countSystem === null ? {} : { countSystem: input.countSystem }),
     ...(input.remindDaily === null ? {} : { remindDaily: input.remindDaily }),
     ...(input.notifyRecovery === null
       ? {}
@@ -869,6 +965,8 @@ export async function saveOrgSettings(
         version: orgFailureAlertSettings.version,
         threshold: orgFailureAlertSettings.threshold,
         timeLimitMinutes: orgFailureAlertSettings.timeLimitMinutes,
+        countExternal: orgFailureAlertSettings.countExternal,
+        countSystem: orgFailureAlertSettings.countSystem,
         recipientUserIds: orgFailureAlertSettings.recipientUserIds,
       })
       .from(orgFailureAlertSettings)
@@ -908,7 +1006,10 @@ export async function saveOrgSettings(
       rulesChanged:
         !current ||
         current.threshold !== input.threshold ||
-        current.timeLimitMinutes !== input.timeLimitMinutes,
+        current.timeLimitMinutes !== input.timeLimitMinutes ||
+        current.countExternal !==
+          (input.countExternal ?? current.countExternal) ||
+        current.countSystem !== (input.countSystem ?? current.countSystem),
     };
   });
 }

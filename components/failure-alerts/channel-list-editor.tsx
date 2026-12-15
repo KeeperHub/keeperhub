@@ -11,10 +11,10 @@ import type {
 } from "@/lib/notifications/failure-alerts/view-types";
 import { ChannelMethodCard, focusMethodAt } from "./method-card";
 import {
+  asRestored,
   type DraftChannel,
   METHODS_FULL,
   newMethodDraft,
-  nextKey,
   restoreMethod,
 } from "./method-drafts";
 
@@ -96,14 +96,7 @@ export function ChannelListEditor({
           // It comes back as a new row, and a stopped one comes back stopped.
           const next = restoreMethod(
             latest.current.channels,
-            {
-              ...channel,
-              id: undefined,
-              key: nextKey(),
-              stoppedReason: view?.stoppedAt
-                ? (view.stoppedReason ?? "It stopped working.")
-                : channel.stoppedReason,
-            },
+            asRestored(channel, view),
             index
           );
           if (next === "full") {

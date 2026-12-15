@@ -34,6 +34,16 @@ describe("isIgnoredWhileSponsored", () => {
     ).toBe(true);
   });
 
+  it("warns even with a locked fee saved, which does not stop sponsorship", () => {
+    expect(
+      isIgnoredWhileSponsored(GAS_LIMIT_FIELD, {
+        network: SPONSORED_NETWORK,
+        gasLimitMultiplier: GAS_LIMIT,
+        maxFeeGwei: "50",
+      })
+    ).toBe(true);
+  });
+
   it("warns for a set gas limit while Sponsor gas is on by default", () => {
     expect(
       isIgnoredWhileSponsored(GAS_LIMIT_FIELD, {
@@ -83,14 +93,6 @@ describe("isIgnoredWhileSponsored", () => {
         network: SPONSORED_NETWORK,
         gasLimitMultiplier: GAS_LIMIT,
         web3Connection: "safe:abc",
-      },
-    ],
-    [
-      "a custom fee already sends the node unsponsored",
-      {
-        network: SPONSORED_NETWORK,
-        gasLimitMultiplier: GAS_LIMIT,
-        maxFeeGwei: "50",
       },
     ],
   ])("stays quiet when %s", (_label, config) => {

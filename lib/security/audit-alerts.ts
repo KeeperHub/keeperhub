@@ -18,6 +18,7 @@ const HIGH_RISK_ACTIONS = new Set<string>([
   "safe_role_allowance.created",
   "safe_role_allowance.revoked",
   "org.deactivated",
+  "org.ownership_transferred",
   "account.deactivated",
 ]);
 

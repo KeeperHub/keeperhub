@@ -6,7 +6,8 @@ export const SPONSORSHIP_GAS_SETTINGS_DOC_URL =
 
 // Write settings a sponsored send cannot carry. Write Contract locks them
 // while the node would be sponsored, and clears them once a change locks
-// them, so a locked value never changes how the node sends.
+// them. A locked value saved some other way is ignored at run time and the
+// form warns about it, so a locked value never changes how the node sends.
 export const UNSPONSORED_ONLY_FIELD_KEYS: readonly string[] = [
   "priorityFeeGwei",
   "maxFeeGwei",
@@ -43,6 +44,14 @@ function isNotSponsoredRule(rule: ShowWhen | undefined): boolean {
   );
 }
 
+/** A field the form locks while the node would be sponsored (the fees). */
+export function isUnsponsoredOnlyField(field: ActionConfigFieldBase): boolean {
+  return (
+    isNotSponsoredRule(field.showWhen) ||
+    isNotSponsoredRule(field.enabledWhen?.when)
+  );
+}
+
 function editableIn(
   node: NodeFields,
   key: string,
@@ -65,11 +74,11 @@ export function clearUnsponsoredOnlyFields(
 ): Record<string, unknown> {
   let cleared = after.config;
   for (const field of after.fields) {
-    const appliesWhenNotSponsored =
-      isNotSponsoredRule(field.showWhen) ||
-      isNotSponsoredRule(field.enabledWhen?.when);
     if (
-      !(appliesWhenNotSponsored && isConfigValueSet(after.config[field.key])) ||
+      !(
+        isUnsponsoredOnlyField(field) &&
+        isConfigValueSet(after.config[field.key])
+      ) ||
       isEditable(field, after.config) ||
       !editableIn(before, field.key, isEditable)
     ) {

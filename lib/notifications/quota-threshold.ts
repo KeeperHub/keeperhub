@@ -2,6 +2,7 @@ import "server-only";
 
 import { eq } from "drizzle-orm";
 import { USDC_BASE_ADDRESS } from "@/lib/agentic-wallet/constants";
+import type { UsageWindow } from "@/lib/billing/execution-limit-core";
 import { getPaygSettings } from "@/lib/billing/payg/config-store";
 import { getPaygExecutionPriceRaw } from "@/lib/billing/payg/pricing";
 import { getPaygTreasuryOrNull } from "@/lib/billing/payg/treasury";
@@ -296,9 +297,10 @@ export function maybeNotifyQuotaThreshold(params: {
   planOverrides: Partial<PlanLimits> | null | undefined;
   used: number;
   debtExecutions: number;
+  window: UsageWindow;
 }): void {
   const now = new Date();
-  const status = buildQuotaStatus({ ...params, now });
+  const status = buildQuotaStatus(params);
   if (!(status && status.threshold !== null)) {
     return;
   }

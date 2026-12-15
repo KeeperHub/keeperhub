@@ -114,6 +114,10 @@ type FilterCheckboxProps = {
   onToggle: () => void;
 };
 
+/** One filter row's look; failure alerts' kinds list shares it. */
+export const FILTER_ROW_CLASS =
+  "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs";
+
 export function FilterCheckbox({
   label,
   dot,
@@ -125,10 +129,7 @@ export function FilterCheckbox({
 }: FilterCheckboxProps): ReactNode {
   return (
     <button
-      className={cn(
-        "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-accent",
-        indented && "pl-7"
-      )}
+      className={cn(FILTER_ROW_CLASS, "hover:bg-accent", indented && "pl-7")}
       onClick={onToggle}
       type="button"
     >

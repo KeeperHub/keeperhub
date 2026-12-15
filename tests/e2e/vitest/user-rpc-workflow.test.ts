@@ -592,7 +592,11 @@ describe.skipIf(SKIP_INFRA_TESTS)(
           chainId: sepoliaChainId,
           primaryRpcUrl: CUSTOM_PRIMARY_RPC,
         });
-        await queryClient`UPDATE member SET role = 'viewer' WHERE id = ${TEST_MEMBER_ID}`;
+        // Triggers off: the database keeps an Owner in an org with members.
+        await queryClient.begin(async (sql) => {
+          await sql`SET LOCAL session_replication_role = 'replica'`;
+          await sql`UPDATE member SET role = 'viewer' WHERE id = ${TEST_MEMBER_ID}`;
+        });
 
         try {
           await createExecution(executionId, workflowId);

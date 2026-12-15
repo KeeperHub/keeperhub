@@ -27,6 +27,9 @@ describe("describeAuditAction", () => {
     expect(describeAuditAction("member.joined").kind).toBe("add");
     expect(describeAuditAction("member.left").kind).toBe("remove");
     expect(describeAuditAction("member.removed").kind).toBe("remove");
+    expect(describeAuditAction("member.invitation_cancelled").kind).toBe(
+      "remove"
+    );
     expect(describeAuditAction("member.role_changed").kind).toBe("change");
   });
 

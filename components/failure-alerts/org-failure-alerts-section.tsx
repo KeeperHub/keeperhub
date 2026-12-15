@@ -40,6 +40,7 @@ import {
   isChannelDirty,
   METHODS_FULL,
   newMethodDraft,
+  restoredStop,
   restoreMethod,
   sameTarget,
 } from "./method-drafts";
@@ -113,6 +114,8 @@ function basePayload(saved: Loaded): Record<string, unknown> {
     version: saved.version,
     threshold: saved.threshold,
     timeLimitMinutes: saved.timeLimitMinutes,
+    countExternal: saved.countExternal,
+    countSystem: saved.countSystem,
     remindDaily: saved.remindDaily,
     notifyRecovery: saved.notifyRecovery,
     recipientUserIds: saved.recipientUserIds,
@@ -613,6 +616,8 @@ export function OrgFailureAlertsSection({
       ...basePayload(saved),
       threshold: Number(draft.threshold),
       timeLimitMinutes: draft.timeLimitMinutes,
+      countExternal: draft.countExternal,
+      countSystem: draft.countSystem,
       remindDaily: draft.remindDaily,
       notifyRecovery: draft.notifyRecovery,
     }));
@@ -725,9 +730,7 @@ export function OrgFailureAlertsSection({
         integrationId: view.integrationId,
         destination: view.destination,
         role: view.role,
-        stoppedReason: view.stoppedAt
-          ? (view.stoppedReason ?? "It stopped working.")
-          : undefined,
+        stoppedReason: restoredStop(view),
       };
       const channels = savedChannelsPayload(saved.channels);
       // Unsaved cards count too, so the page never shows more than the cap.

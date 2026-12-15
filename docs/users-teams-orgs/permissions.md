@@ -56,7 +56,7 @@ The owner has full control, including the most sensitive wallet and security act
 - Export the security audit trail
 - Everything admins and members can do
 
-The user who creates an organization becomes its owner. Ownership can be transferred to another accepted member, for example when the sole owner leaves the organization.
+The user who creates an organization becomes its owner. The owner can ask an admin to become the owner from Settings > Organization > Users and stays on as an admin once they accept. The owner cannot leave until then; see [Organization Ownership](/users-teams-orgs/organizations#organization-ownership).
 
 ## Audit Trail
 

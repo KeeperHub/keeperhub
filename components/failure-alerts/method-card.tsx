@@ -453,6 +453,25 @@ function ChannelHealth({
       </span>
     );
   }
+  if (!saved && draft.stoppedReason && draft.id) {
+    // A copy of a stopped org method takes the org method's health when saved.
+    return (
+      <span>
+        {draft.kind === "slack"
+          ? "Copied stopped from the org's methods. Test it after it is saved to turn it back on."
+          : "Copied stopped from the org's methods. Test it after it is saved to turn it back on, or the daily check will."}
+      </span>
+    );
+  }
+  if (!saved && draft.stoppedReason) {
+    return (
+      <span>
+        {draft.kind === "slack"
+          ? "Put back as stopped. Test it to turn it back on."
+          : "Put back as stopped. Test it to turn it back on, or the daily check will once it is saved."}
+      </span>
+    );
+  }
   if (!saved) {
     return (
       <span className="text-muted-foreground">
@@ -764,9 +783,10 @@ export function ChannelMethodCard({
   const edit = (patch: Partial<DraftChannel>): void => {
     save.reset();
     const next = { ...draft, ...patch };
-    // A test only vouches for the target it was run against.
+    // A test only vouches for the target it was run against; a new target is checked, not restored stopped.
     if (!sameTarget(next, draft)) {
       next.testedOk = undefined;
+      next.stoppedReason = undefined;
       setResult(null);
     }
     onChange(next);
@@ -816,7 +836,13 @@ export function ChannelMethodCard({
     const current = latestDraft.current;
     if (sameTarget(current, draft)) {
       setResult(outcome);
-      onChange({ ...current, testedOk: outcome.delivered });
+      // A pass turns on a method put back stopped; the save checks it again.
+      onChange({
+        ...current,
+        testedOk: outcome.delivered,
+        stoppedReason:
+          outcome.delivered && !current.id ? undefined : current.stoppedReason,
+      });
     }
   };
 

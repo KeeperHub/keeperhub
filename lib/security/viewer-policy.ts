@@ -54,6 +54,9 @@ const VIEWER_EXEMPT_PATTERNS: readonly RegExp[] = [
   /^\/api\/mcp\/connections\/[^/]+$/,
   /^\/api\/workflows\/[^/]+\/webhook(?:\/|$)/,
   /^\/api\/mcp\/workflows\/[^/]+\/call(?:\/|$)/,
+  // The link names its own organization, not the active one; the routes
+  // check the caller is the asked admin.
+  /^\/api\/ownership-transfers\/[^/]+\/(?:accept|decline)$/,
 ];
 
 const ORG_PATH_PATTERN = /^\/api\/organizations\/([^/]+)(?:\/|$)/;

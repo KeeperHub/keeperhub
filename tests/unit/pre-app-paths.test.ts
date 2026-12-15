@@ -43,6 +43,7 @@ describe("pre-app paths", () => {
     expect(isSignInGatePath("/verify-ip")).toBe(true);
     expect(isSignInGatePath("/accept-invite/inv_123")).toBe(false);
     expect(isLinkedSignInPath("/accept-invite/inv_123")).toBe(true);
+    expect(isLinkedSignInPath("/ownership-transfer/tok_1")).toBe(true);
     expect(isLinkedSignInPath("/verify-mfa")).toBe(false);
   });
 });
