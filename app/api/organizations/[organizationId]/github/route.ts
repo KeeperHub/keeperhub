@@ -13,6 +13,10 @@ import {
   releaseManagedWorkflows,
 } from "@/lib/github/connection";
 import { requireGitHubAdmin } from "@/lib/github/org-admin";
+import {
+  clearSetupResultCookie,
+  readSetupResult,
+} from "@/lib/github/signatures";
 import { isSyncRunning } from "@/lib/github/sync";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
@@ -38,10 +42,21 @@ export async function GET(
   }
   try {
     const connection = await connectionForOrg(organizationId);
-    return NextResponse.json({
+    // The install outcome comes from the signed cookie the callback set, never the URL.
+    const setupResult = readSetupResult(
+      request.headers,
+      organizationId,
+      guard.userId
+    );
+    const response = NextResponse.json({
       available: getGitHubAppConfig() !== null,
       connection: connection ? publicConnection(connection) : null,
+      setupResult,
     });
+    if (setupResult) {
+      response.headers.append("Set-Cookie", clearSetupResultCookie());
+    }
+    return response;
   } catch (error) {
     logSystemError(
       ErrorCategory.DATABASE,

@@ -14,7 +14,11 @@ import {
   connectionForOrg,
   releaseManagedWorkflows,
 } from "@/lib/github/connection";
-import { decodeInstallState } from "@/lib/github/signatures";
+import {
+  decodeInstallState,
+  type SetupResult,
+  setupResultCookie,
+} from "@/lib/github/signatures";
 import { isSyncRunning } from "@/lib/github/sync";
 import { ErrorCategory, logSystemError, logUserError } from "@/lib/logging";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
@@ -24,15 +28,20 @@ const ENDPOINT = "/api/github/setup";
 
 function back(
   request: Request,
-  organizationId: string | null,
-  result: string
+  state: { organizationId: string; userId: string } | null,
+  result: SetupResult
 ): NextResponse {
-  const path = organizationId
-    ? `/settings/${organizationId}/github`
-    : "/settings";
-  const url = new URL(path, request.url);
-  url.searchParams.set("github", result);
-  return NextResponse.redirect(url);
+  const path = state ? `/settings/${state.organizationId}/github` : "/settings";
+  const response = NextResponse.redirect(new URL(path, request.url));
+  response.headers.append(
+    "Set-Cookie",
+    setupResultCookie(
+      state?.organizationId ?? null,
+      state?.userId ?? null,
+      result
+    )
+  );
+  return response;
 }
 
 /**
@@ -43,7 +52,6 @@ function back(
 export async function GET(request: Request): Promise<NextResponse> {
   const params = new URL(request.url).searchParams;
   const state = decodeInstallState(params.get("state") ?? "");
-  const organizationId = state?.organizationId ?? null;
   const config = getGitHubAppConfig();
   const installationId = Number(params.get("installation_id"));
   const code = params.get("code");
@@ -64,7 +72,7 @@ export async function GET(request: Request): Promise<NextResponse> {
         endpoint: ENDPOINT,
       }
     );
-    return back(request, organizationId, "invalid");
+    return back(request, state, "invalid");
   }
 
   const session = await auth.api.getSession({ headers: request.headers });
@@ -72,7 +80,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     session?.user.id !== state.userId ||
     !(await isOrgAdmin(state.userId, state.organizationId))
   ) {
-    return back(request, organizationId, "forbidden");
+    return back(request, state, "forbidden");
   }
 
   try {
@@ -86,7 +94,7 @@ export async function GET(request: Request): Promise<NextResponse> {
           endpoint: ENDPOINT,
         }
       );
-      return back(request, organizationId, "forbidden");
+      return back(request, state, "forbidden");
     }
     const installation = await getInstallation(config, installationId);
     if (!(await userControlsAccount(userToken, installation.account))) {
@@ -98,11 +106,11 @@ export async function GET(request: Request): Promise<NextResponse> {
           endpoint: ENDPOINT,
         }
       );
-      return back(request, organizationId, "forbidden");
+      return back(request, state, "forbidden");
     }
     const existing = await connectionForOrg(state.organizationId);
     if (existing && isSyncRunning(existing)) {
-      return back(request, organizationId, "busy");
+      return back(request, state, "busy");
     }
     if (existing) {
       if (existing.installationId !== installationId) {
@@ -146,7 +154,7 @@ export async function GET(request: Request): Promise<NextResponse> {
       after: { account: installation.account.login },
       metadata: buildAuditMetadata(request),
     });
-    return back(request, organizationId, "connected");
+    return back(request, state, "connected");
   } catch (error) {
     logSystemError(
       ErrorCategory.EXTERNAL_SERVICE,
@@ -156,6 +164,6 @@ export async function GET(request: Request): Promise<NextResponse> {
         endpoint: ENDPOINT,
       }
     );
-    return back(request, organizationId, "error");
+    return back(request, state, "error");
   }
 }

@@ -4,6 +4,8 @@ import {
   decodeInstallState,
   encodeInstallState,
   isValidWebhookSignature,
+  readSetupResult,
+  setupResultCookie,
 } from "@/lib/github/signatures";
 
 const SECRET = "webhook-secret";
@@ -64,5 +66,43 @@ describe("install state", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("install result cookie", () => {
+  beforeAll(() => {
+    vi.stubEnv("BETTER_AUTH_SECRET", "state-secret");
+  });
+
+  function headersFor(setCookie: string): Headers {
+    return new Headers({ cookie: setCookie.split(";")[0] });
+  }
+
+  it("is read back for the organization and user it was written for", () => {
+    const cookie = setupResultCookie("org_a", "alice", "connected");
+    expect(readSetupResult(headersFor(cookie), "org_a", "alice")).toBe(
+      "connected"
+    );
+  });
+
+  it("says nothing on another organization or to another user", () => {
+    const cookie = setupResultCookie("org_a", "alice", "connected");
+    expect(readSetupResult(headersFor(cookie), "org_b", "alice")).toBeNull();
+    expect(readSetupResult(headersFor(cookie), "org_a", "bob")).toBeNull();
+  });
+
+  it("ignores a cookie that was not signed by the server", () => {
+    const payload = Buffer.from(
+      JSON.stringify({
+        organizationId: "org_a",
+        userId: "alice",
+        result: "connected",
+        expiresAt: Date.now() + 60_000,
+      })
+    ).toString("base64url");
+    const headers = new Headers({
+      cookie: `github_setup_result=${payload}.bogus`,
+    });
+    expect(readSetupResult(headers, "org_a", "alice")).toBeNull();
   });
 });

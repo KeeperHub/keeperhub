@@ -1,6 +1,5 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { GitHubIcon } from "@/components/icons/github-icon";
@@ -65,23 +64,16 @@ const RESULT_MESSAGES: Record<string, { ok: boolean; text: string }> = {
   },
 };
 
-function useGitHubResultToast(): void {
-  const params = useSearchParams();
-  const result = params.get("github");
-  useEffect(() => {
-    const message = result ? RESULT_MESSAGES[result] : undefined;
-    if (!message) {
-      return;
-    }
-    if (message.ok) {
-      toast.success(message.text);
-    } else {
-      toast.error(message.text);
-    }
-    const url = new URL(window.location.href);
-    url.searchParams.delete("github");
-    window.history.replaceState(null, "", url.toString());
-  }, [result]);
+function showSetupResult(result: string | null | undefined): void {
+  const message = result ? RESULT_MESSAGES[result] : undefined;
+  if (!message) {
+    return;
+  }
+  if (message.ok) {
+    toast.success(message.text);
+  } else {
+    toast.error(message.text);
+  }
 }
 
 function SyncStatus({
@@ -284,7 +276,6 @@ export function GitHubSection(): React.ReactElement {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  useGitHubResultToast();
 
   const load = useCallback(async (): Promise<void> => {
     if (!organizationId) {
@@ -294,7 +285,9 @@ export function GitHubSection(): React.ReactElement {
     const data = (await res.json().catch(() => ({}))) as {
       available?: boolean;
       connection?: Connection | null;
+      setupResult?: string | null;
     };
+    showSetupResult(data.setupResult);
     setAvailable(data.available === true);
     setConnection(data.connection ?? null);
     setLoading(false);

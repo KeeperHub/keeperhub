@@ -46,7 +46,7 @@ vi.mock("@/lib/db", () => ({
 }));
 
 import { GET } from "@/app/api/github/setup/route";
-import { encodeInstallState } from "@/lib/github/signatures";
+import { encodeInstallState, readSetupResult } from "@/lib/github/signatures";
 
 function callback(state: string): Request {
   const url = new URL("http://app.test/api/github/setup");
@@ -56,10 +56,12 @@ function callback(state: string): Request {
   return new Request(url);
 }
 
+// The outcome travels in the signed cookie; the redirect URL carries none.
 function result(response: Response): string | null {
-  return new URL(response.headers.get("location") ?? "").searchParams.get(
-    "github"
-  );
+  const location = new URL(response.headers.get("location") ?? "");
+  expect(location.search).toBe("");
+  const cookie = (response.headers.get("set-cookie") ?? "").split(";")[0];
+  return readSetupResult(new Headers({ cookie }), "org_a", "alice");
 }
 
 describe("GitHub setup callback", () => {
