@@ -61,6 +61,7 @@ import {
   NA_ERROR_TYPE,
 } from "@/lib/metrics/metric-constants";
 import { countActiveWallets } from "@/lib/org-wallets/repository";
+import type { ActiveWalletCounts } from "@/lib/org-wallets/types";
 import { PLATFORM_SWITCHES } from "@/lib/platform-switches";
 import { DAY_MS } from "@/lib/utils/duration";
 import type { BillingStatus } from "./types";
@@ -1291,7 +1292,7 @@ export type InfraStats = {
   apiKeysTotal: number;
   chainsTotal: number;
   chainsEnabled: number;
-  walletsTotal: number;
+  walletsTotal: ActiveWalletCounts;
   sessionsActive: number;
 };
 
@@ -1341,7 +1342,7 @@ export async function getInfraStatsFromDb(): Promise<InfraStats> {
       apiKeysTotal: 0,
       chainsTotal: 0,
       chainsEnabled: 0,
-      walletsTotal: 0,
+      walletsTotal: { primary: 0, added: 0 },
       sessionsActive: 0,
     };
   }

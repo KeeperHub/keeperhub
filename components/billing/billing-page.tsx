@@ -15,6 +15,7 @@ import {
   parseTierKey,
   type TierKey,
 } from "@/lib/billing/plans";
+import type { EvmWalletAllowance } from "@/lib/billing/wallet-copy";
 import { useOrganization } from "@/lib/hooks/use-organization";
 import { BillingDetails } from "./billing-details";
 import { BillingHistory } from "./billing-history";
@@ -29,6 +30,7 @@ type SubscriptionResponse = {
     interval: string | null;
   };
   gasCreditCaps?: GasCreditCapsMap;
+  evmWallets?: EvmWalletAllowance;
   trial?: TrialInfo;
 };
 
@@ -90,6 +92,9 @@ export function BillingPage(): React.ReactElement {
     GasCreditCapsMap | undefined
   >(undefined);
   const [trial, setTrial] = useState<TrialInfo | undefined>(undefined);
+  const [evmWallets, setEvmWallets] = useState<EvmWalletAllowance | undefined>(
+    undefined
+  );
   const [refreshKey, setRefreshKey] = useState(0);
   const [planLoaded, setPlanLoaded] = useState(false);
   const isAnonymous = !session?.user || session.user.isAnonymous;
@@ -128,6 +133,7 @@ export function BillingPage(): React.ReactElement {
             : null
         );
         setGasCreditCaps(data.gasCreditCaps);
+        setEvmWallets(data.evmWallets);
         setTrial(data.trial);
       }
     } catch (error) {
@@ -204,6 +210,7 @@ export function BillingPage(): React.ReactElement {
               currentInterval={currentInterval}
               currentPlan={currentPlan}
               currentTier={currentTier}
+              evmWallets={evmWallets}
               gasCreditCaps={gasCreditCaps}
               key={`${currentPlan}-${currentTier ?? "none"}-${currentInterval ?? "none"}-${trial?.eligible === true ? trial.tier : "no-trial"}-${String(refreshKey)}`}
               onPlanUpdated={handlePlanUpdated}

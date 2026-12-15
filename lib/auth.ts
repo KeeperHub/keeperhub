@@ -1358,8 +1358,15 @@ export const auth = betterAuth({
       riskFlagsJson: { type: "string", required: false, input: false },
     },
   },
-  // Session fields are only written by server code, never by clients.
-  disabledPaths: ["/update-session"],
+  // Session fields are only written by server code, never by clients. The
+  // stock TOTP and backup-code paths take a password alone; /api/user/totp/* replace them.
+  disabledPaths: [
+    "/update-session",
+    "/two-factor/get-totp-uri",
+    "/two-factor/enable",
+    "/two-factor/disable",
+    "/two-factor/generate-backup-codes",
+  ],
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: true,

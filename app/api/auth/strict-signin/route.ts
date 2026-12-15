@@ -23,6 +23,7 @@ import {
   checkDualFactorRateLimit,
   resetDualFactor,
 } from "@/lib/mfa/dual-factor-rate-limit";
+import { acceptSignInTotp } from "@/lib/mfa/step-up-totp";
 import { verifyPassword } from "@/lib/password";
 import {
   buildPendingIpSetCookie,
@@ -30,7 +31,6 @@ import {
 } from "@/lib/pending-ip-cookie";
 import { resolveSigninDevice } from "@/lib/security/device-trust";
 import { assessCountryTrust } from "@/lib/security/login-risk";
-import { verifyUserTotp } from "@/lib/security/totp-verify";
 
 function constantTimeEquals(a: string, b: string): boolean {
   if (a.length !== b.length) {
@@ -287,7 +287,13 @@ export async function POST(request: Request): Promise<NextResponse> {
       "totp_not_configured"
     );
   }
-  const totpOk = await verifyUserTotp(totpRow.secret, totpCode, serverSecret);
+  // Recorded, so the same code cannot later confirm an authenticator-only action.
+  const totpOk = await acceptSignInTotp({
+    userId: user.id,
+    secret: totpRow.secret,
+    code: totpCode,
+    serverSecret,
+  });
   if (!totpOk) {
     return unauthorized(request, "Invalid authenticator code", "invalid_totp");
   }

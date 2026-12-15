@@ -35,6 +35,7 @@ export function PlansSection(): React.ReactElement {
         currentInterval={billing.interval}
         currentPlan={billing.plan}
         currentTier={billing.tier}
+        evmWallets={billing.evmWallets}
         gasCreditCaps={billing.gasCreditCaps}
         interval={interval}
         // The trial tier decides the Pro card's default selection, which is

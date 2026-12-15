@@ -1,4 +1,4 @@
-import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { symmetricDecrypt, symmetricEncrypt } from "better-auth/crypto";
 import { and, desc, eq, gt } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -13,16 +13,21 @@ import {
 } from "@/lib/db/schema";
 import { sendVerificationOTP } from "@/lib/email";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
-import { requireDualFactor } from "@/lib/mfa/dual-factor";
 import {
-  checkDualFactorRateLimit,
-  resetDualFactor,
-} from "@/lib/mfa/dual-factor-rate-limit";
+  requireAuthenticatorCode,
+  requireDualFactor,
+  stepUpPreflight,
+} from "@/lib/mfa/dual-factor";
+import { resetDualFactor } from "@/lib/mfa/dual-factor-rate-limit";
+import { constantTimeEquals, newSixDigitCode } from "@/lib/mfa/six-digit-code";
 import {
+  isAuthenticatorOnlyAction,
   resolveRequiredFactors,
+  STEP_UP_CODE,
   type StepUpFactor,
 } from "@/lib/mfa/step-up-policy";
-import { verifyUserTotp } from "@/lib/security/totp-verify";
+import { checkStepUpTotp } from "@/lib/mfa/step-up-totp";
+import { stripControlChars } from "@/lib/utils/control-chars";
 import { generateId } from "@/lib/utils/id";
 
 /**
@@ -42,18 +47,19 @@ const EMAIL_OTP_TTL_MINUTES = 5;
 
 export type StepUpError = {
   ok: false;
-  status: 401 | 429 | 500 | 503;
+  status: 401 | 403 | 429 | 500 | 503;
   error: string;
   code:
-    | "factors_required"
-    | "mfa_code_invalid"
+    | typeof STEP_UP_CODE.FACTORS_REQUIRED
+    | typeof STEP_UP_CODE.MFA_CODE_INVALID
     | "email_code_invalid"
     | "email_send_failed"
     | "server_misconfigured"
-    | "rate_limited"
-    | "signature_required"
-    | "wallet_signature_invalid"
-    | "wallet_not_linked";
+    | typeof STEP_UP_CODE.RATE_LIMITED
+    | typeof STEP_UP_CODE.SIGNATURE_REQUIRED
+    | typeof STEP_UP_CODE.WALLET_SIGNATURE_INVALID
+    | "wallet_not_linked"
+    | typeof STEP_UP_CODE.MFA_NOT_ENROLLED;
   retryAfter?: number;
   /** The message the wallet must sign (present when a signature is needed). */
   challenge?: string;
@@ -61,6 +67,13 @@ export type StepUpError = {
   required?: StepUpFactor[];
 };
 export type StepUpResult = { ok: true } | StepUpError;
+
+export const AUTHENTICATOR_REQUIRED: StepUpError = {
+  ok: false,
+  status: 403,
+  error: "Set up an authenticator app in your security settings first.",
+  code: STEP_UP_CODE.MFA_NOT_ENROLLED,
+};
 
 // Render a step-up failure as JSON. Mirrors dualFactorErrorResponse, but also
 // surfaces the wallet `challenge` and the full `required` factor set.
@@ -93,23 +106,24 @@ function emailIdentifier(userId: string, action: string): string {
 }
 
 /**
- * The exact message the wallet signs. Deterministic from (action, nonce) so
- * the server can rebuild and verify it, and scoped by action so a signature
- * for one action can't be replayed against another.
+ * The exact message the wallet signs, rebuilt by the server to verify it.
+ * Scoped by action; detail lines name what is confirmed (e.g. a new wallet).
  */
-export function buildStepUpMessage(action: string, nonce: string): string {
-  return `KeeperHub action confirmation\n\nAction: ${action}\nNonce: ${nonce}`;
-}
-
-function constantTimeEquals(a: string, b: string): boolean {
-  if (a.length !== b.length) {
-    return false;
-  }
-  return timingSafeEqual(Buffer.from(a), Buffer.from(b));
-}
-
-function generateEmailOtp(): string {
-  return randomInt(100_000, 999_999).toString();
+export function buildStepUpMessage(
+  action: string,
+  nonce: string,
+  details: readonly string[] = []
+): string {
+  const lines = details.map((line) =>
+    stripControlChars(line, { replacement: " " })
+  );
+  return [
+    "KeeperHub action confirmation",
+    "",
+    `Action: ${action}`,
+    ...lines,
+    `Nonce: ${nonce}`,
+  ].join("\n");
 }
 
 type WalletContext = {
@@ -154,7 +168,7 @@ async function mintEmailOtp(
   email: string,
   serverSecret: string
 ): Promise<boolean> {
-  const otp = generateEmailOtp();
+  const otp = newSixDigitCode();
   const encrypted = await symmetricEncrypt({ key: serverSecret, data: otp });
   const identifier = emailIdentifier(userId, action);
   await db.transaction(async (tx) => {
@@ -176,7 +190,8 @@ async function mintEmailOtp(
 async function mintNonce(
   userId: string,
   action: string,
-  serverSecret: string
+  serverSecret: string,
+  details: readonly string[]
 ): Promise<string> {
   const nonce = randomBytes(16).toString("hex");
   const encrypted = await symmetricEncrypt({ key: serverSecret, data: nonce });
@@ -194,7 +209,7 @@ async function mintNonce(
       updatedAt: new Date(),
     });
   });
-  return buildStepUpMessage(action, nonce);
+  return buildStepUpMessage(action, nonce, details);
 }
 
 async function verifyWalletSignature(
@@ -202,7 +217,8 @@ async function verifyWalletSignature(
   action: string,
   signature: string,
   walletAddressValue: string,
-  serverSecret: string
+  serverSecret: string,
+  details: readonly string[]
 ): Promise<boolean> {
   const identifier = nonceIdentifier(userId, action);
   const [row] = await db
@@ -233,7 +249,7 @@ async function verifyWalletSignature(
   if (!(signature.startsWith("0x") && walletAddressValue.startsWith("0x"))) {
     return false;
   }
-  const message = buildStepUpMessage(action, nonce);
+  const message = buildStepUpMessage(action, nonce, details);
   let recovered: `0x${string}`;
   try {
     recovered = await recoverMessageAddress({
@@ -307,28 +323,14 @@ async function requireWalletStepUp(args: {
   signature?: string;
   code?: string;
   emailOtp?: string;
+  details: readonly string[];
 }): Promise<StepUpResult> {
   const { userId, action } = args;
-  const serverSecret = process.env.BETTER_AUTH_SECRET;
-  if (!serverSecret) {
-    return {
-      ok: false,
-      status: 500,
-      error: "Server misconfigured",
-      code: "server_misconfigured",
-    };
+  const ready = stepUpPreflight(userId, action);
+  if (!ready.ok) {
+    return ready;
   }
-
-  const rateLimit = checkDualFactorRateLimit(userId, action);
-  if (!rateLimit.allowed) {
-    return {
-      ok: false,
-      status: 429,
-      error: "Too many attempts. Wait and try again.",
-      code: "rate_limited",
-      retryAfter: rateLimit.retryAfter,
-    };
-  }
+  const { serverSecret } = ready;
 
   const ctx = await loadWalletContext(userId);
   if (!ctx.walletAddressValue) {
@@ -347,7 +349,11 @@ async function requireWalletStepUp(args: {
       totp: ctx.hasTotp,
       email: Boolean(ctx.stepUpEmail),
     },
+    action,
   });
+  if (required.includes("totp") && !ctx.hasTotp) {
+    return AUTHENTICATOR_REQUIRED;
+  }
 
   const signature =
     typeof args.signature === "string" ? args.signature.trim() : "";
@@ -368,7 +374,7 @@ async function requireWalletStepUp(args: {
   if (missingWallet || missingTotp || missingEmail) {
     let challenge: string | undefined;
     if (missingWallet) {
-      challenge = await mintNonce(userId, action, serverSecret);
+      challenge = await mintNonce(userId, action, serverSecret, args.details);
     }
     if (missingEmail && ctx.stepUpEmail) {
       const sent = await mintEmailOtp(
@@ -390,7 +396,9 @@ async function requireWalletStepUp(args: {
       ok: false,
       status: 401,
       error: "Confirm this action to continue.",
-      code: missingWallet ? "signature_required" : "factors_required",
+      code: missingWallet
+        ? STEP_UP_CODE.SIGNATURE_REQUIRED
+        : STEP_UP_CODE.FACTORS_REQUIRED,
       challenge,
       required,
     };
@@ -403,28 +411,28 @@ async function requireWalletStepUp(args: {
       action,
       signature,
       ctx.walletAddressValue,
-      serverSecret
+      serverSecret,
+      args.details
     );
     if (!ok) {
       return {
         ok: false,
         status: 401,
         error: "Invalid wallet signature.",
-        code: "wallet_signature_invalid",
+        code: STEP_UP_CODE.WALLET_SIGNATURE_INVALID,
       };
     }
   }
   if (needTotp) {
-    const ok = ctx.totpSecret
-      ? await verifyUserTotp(ctx.totpSecret, totpCode, serverSecret)
-      : false;
-    if (!ok) {
-      return {
-        ok: false,
-        status: 401,
-        error: "Invalid authenticator code",
-        code: "mfa_code_invalid",
-      };
+    const refused = await checkStepUpTotp({
+      userId,
+      action,
+      code: totpCode,
+      serverSecret,
+      secret: ctx.totpSecret,
+    });
+    if (refused) {
+      return refused;
     }
   }
   if (needEmail) {
@@ -448,7 +456,7 @@ async function requireWalletStepUp(args: {
         ok: false,
         status: 401,
         error: "Invalid wallet signature.",
-        code: "wallet_signature_invalid",
+        code: STEP_UP_CODE.WALLET_SIGNATURE_INVALID,
       };
     }
   }
@@ -468,6 +476,8 @@ type StepUpArgs = {
   emailOtp?: string;
   /** Wallet signature over the step-up challenge (wallet users). */
   signature?: string;
+  /** Lines the wallet signature also covers, naming what is confirmed. */
+  details?: readonly string[];
 };
 
 /**
@@ -483,6 +493,14 @@ export function requireStepUp(args: StepUpArgs): Promise<StepUpResult> {
       signature: args.signature,
       code: args.code,
       emailOtp: args.emailOtp,
+      details: args.details ?? [],
+    });
+  }
+  if (isAuthenticatorOnlyAction(args.action)) {
+    return requireAuthenticatorCode({
+      userId: args.userId,
+      action: args.action,
+      code: args.code,
     });
   }
   return requireDualFactor({

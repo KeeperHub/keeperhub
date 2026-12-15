@@ -71,6 +71,10 @@ vi.mock("@/lib/db/schema", () => ({
   overageBillingRecords: "overageBillingRecords",
 }));
 
+vi.mock("@/lib/org-wallets/repository", () => ({
+  countOrgActiveWallets: async () => 1,
+}));
+
 vi.mock("@/lib/billing/execution-debt", () => ({
   getActiveDebtExecutions: vi.fn().mockResolvedValue(0),
 }));
@@ -139,6 +143,8 @@ describe("GET /api/billing/subscription", () => {
     expect(json.subscription.tier).toBe("25k");
     expect(json.subscription.interval).toBe("monthly");
     expect(json.subscription.status).toBe("active");
+    // Unset MAX_ORG_EVM_WALLETS: one wallet, so the pricing row stays hidden.
+    expect(json.evmWallets).toEqual({ cap: 1, count: 1 });
     expect(json.limits).toBeDefined();
     expect(json.limits.maxExecutionsPerMonth).toBe(25_000);
   });

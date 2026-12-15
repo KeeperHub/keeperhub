@@ -2,10 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
+import { createRequire } from "node:module";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import {
+  createOrFindEvmSubOrg,
   createTurnkeyWallet,
   fetchOrCreateSolanaWalletAddress,
+  TurnkeyCreateUnansweredError,
 } from "@/lib/turnkey/turnkey-operations";
 
 const mockApiClientInstance = {
@@ -26,6 +29,14 @@ vi.mock("@turnkey/sdk-server", () => {
     Turnkey: MockTurnkey,
   };
 });
+
+// The class the SDK's API client throws: its own copy, not the exported one.
+const sdkRequire = createRequire(require.resolve("@turnkey/sdk-server"));
+const { TurnkeyRequestError: SdkThrownRequestError } = sdkRequire(
+  "./__types__/base.js"
+) as {
+  TurnkeyRequestError: new (input: { code: number; message: string }) => Error;
+};
 
 vi.mock("@/lib/logging", () => ({
   ErrorCategory: {
@@ -369,5 +380,182 @@ describe("turnkey-operations - fetchOrCreateSolanaWalletAddress", () => {
         "wallet"
       )
     ).rejects.toThrow("No Solana address available");
+  });
+});
+
+describe("turnkey-operations - createOrFindEvmSubOrg", () => {
+  const EVM = { addressFormat: "ADDRESS_FORMAT_ETHEREUM", address: "0xevm" };
+  beforeEach(() => {
+    for (const fn of Object.values(mockApiClientInstance)) {
+      fn.mockReset();
+    }
+    process.env.TURNKEY_ORGANIZATION_ID = "mock-org-id";
+    process.env.TURNKEY_API_PUBLIC_KEY = "mock-public-key";
+    process.env.TURNKEY_API_PRIVATE_KEY = "mock-private-key";
+    mockApiClientInstance.getWalletAccounts.mockResolvedValue({
+      accounts: [EVM],
+    });
+  });
+
+  it("tells a create call with no clear answer from one Turnkey refused", async () => {
+    mockApiClientInstance.getSubOrgIds.mockResolvedValue({
+      organizationIds: [],
+    });
+    mockApiClientInstance.createSubOrganization.mockRejectedValueOnce(
+      new Error("socket hang up for a@x.test")
+    );
+    const unanswered = (await createOrFindEvmSubOrg(
+      "a@x.test",
+      "org-1-wallet-r1"
+    ).catch((e: unknown) => e)) as Error;
+    expect(unanswered).toBeInstanceOf(TurnkeyCreateUnansweredError);
+    // Turnkey's text may echo the recovery email: none of it is kept.
+    expect(unanswered.message).not.toContain("a@x.test");
+    expect(unanswered.cause).toBeUndefined();
+    // Safe network detail is kept: a code, or a bare HTTP status line.
+    mockApiClientInstance.createSubOrganization.mockRejectedValueOnce(
+      new TypeError("fetch failed", {
+        cause: Object.assign(new Error("reset by a@x.test"), {
+          code: "ECONNRESET",
+        }),
+      })
+    );
+    await expect(
+      createOrFindEvmSubOrg("a@x.test", "org-1-wallet-r1")
+    ).rejects.toThrow("(TypeError ECONNRESET)");
+    mockApiClientInstance.createSubOrganization.mockRejectedValueOnce(
+      new Error("502 Bad Gateway")
+    );
+    await expect(
+      createOrFindEvmSubOrg("a@x.test", "org-1-wallet-r1")
+    ).rejects.toThrow("(Error 502)");
+    // Unsafe parts are dropped: an email in a code, or text after the status.
+    mockApiClientInstance.createSubOrganization.mockRejectedValueOnce(
+      Object.assign(new Error("x"), { code: "a@x.test" })
+    );
+    const oddCode = (await createOrFindEvmSubOrg(
+      "a@x.test",
+      "org-1-wallet-r1"
+    ).catch((e: unknown) => e)) as Error;
+    expect(oddCode.message).not.toContain("a@x.test");
+    mockApiClientInstance.createSubOrganization.mockRejectedValueOnce(
+      Object.assign(new Error("x"), { name: "a@x.test" })
+    );
+    const oddName = (await createOrFindEvmSubOrg(
+      "a@x.test",
+      "org-1-wallet-r1"
+    ).catch((e: unknown) => e)) as Error;
+    expect(oddName.message).not.toContain("a@x.test");
+    mockApiClientInstance.createSubOrganization.mockRejectedValueOnce(
+      new Error("502 for Jane a@x.test")
+    );
+    const statusText = (await createOrFindEvmSubOrg(
+      "a@x.test",
+      "org-1-wallet-r1"
+    ).catch((e: unknown) => e)) as Error;
+    expect(statusText.message).toContain("(Error 502)");
+    expect(statusText.message).not.toContain("Jane");
+    mockApiClientInstance.createSubOrganization.mockRejectedValueOnce(
+      new SdkThrownRequestError({ code: 7, message: "denied for a@x.test" })
+    );
+    const refused = (await createOrFindEvmSubOrg(
+      "a@x.test",
+      "org-1-wallet-r1"
+    ).catch((e: unknown) => e)) as Error;
+    expect(refused.message).toBe("Turnkey refused the sub-org create (code 7)");
+    expect(refused.cause).toBeUndefined();
+    // A refusal that repeats (a sub-org quota) is not waited on either.
+    const quota = new SdkThrownRequestError({ code: 9, message: "quota" });
+    mockApiClientInstance.createSubOrganization.mockRejectedValueOnce(quota);
+    await expect(
+      createOrFindEvmSubOrg("a@x.test", "org-1-wallet-r1")
+    ).rejects.toThrow("(code 9)");
+    // A server error after the create was accepted is not a refusal.
+    mockApiClientInstance.createSubOrganization.mockRejectedValueOnce(
+      new SdkThrownRequestError({ code: 13, message: "internal" })
+    );
+    await expect(
+      createOrFindEvmSubOrg("a@x.test", "org-1-wallet-r1")
+    ).rejects.toBeInstanceOf(TurnkeyCreateUnansweredError);
+  });
+
+  it("treats an activity the SDK stopped polling as unanswered", async () => {
+    mockApiClientInstance.getSubOrgIds.mockResolvedValue({
+      organizationIds: [],
+    });
+    mockApiClientInstance.createSubOrganization.mockResolvedValueOnce({
+      activity: { status: "ACTIVITY_STATUS_PENDING" },
+    });
+    await expect(
+      createOrFindEvmSubOrg("a@x.test", "org-1-wallet-r1")
+    ).rejects.toBeInstanceOf(TurnkeyCreateUnansweredError);
+    // Waiting on approvals: the sub-org may still be made.
+    mockApiClientInstance.createSubOrganization.mockResolvedValueOnce({
+      activity: { status: "ACTIVITY_STATUS_CONSENSUS_NEEDED" },
+    });
+    await expect(
+      createOrFindEvmSubOrg("a@x.test", "org-1-wallet-r1")
+    ).rejects.toBeInstanceOf(TurnkeyCreateUnansweredError);
+    mockApiClientInstance.createSubOrganization.mockResolvedValueOnce({
+      activity: { status: "ACTIVITY_STATUS_FAILED" },
+    });
+    const failed = await createOrFindEvmSubOrg(
+      "a@x.test",
+      "org-1-wallet-r1"
+    ).catch((e: unknown) => e);
+    expect(failed).toBeInstanceOf(Error);
+    expect(failed).not.toBeInstanceOf(TurnkeyCreateUnansweredError);
+  });
+
+  it("reuses the sub-org an earlier attempt made under the same name", async () => {
+    mockApiClientInstance.getSubOrgIds.mockResolvedValue({
+      organizationIds: ["existing-sub"],
+    });
+    mockApiClientInstance.getWallets.mockResolvedValue({
+      wallets: [{ walletId: "existing-wallet" }],
+    });
+    const result = await createOrFindEvmSubOrg("a@x.test", "org-1-wallet-r1");
+    expect(mockApiClientInstance.getSubOrgIds).toHaveBeenCalledWith({
+      organizationId: "mock-org-id",
+      filterType: "NAME",
+      filterValue: "keeperhub-org-1-wallet-r1",
+    });
+    expect(mockApiClientInstance.createSubOrganization).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      subOrgId: "existing-sub",
+      walletId: "existing-wallet",
+      privateKeyId: "",
+      walletAddress: "0xevm",
+      solanaAddress: null,
+    });
+  });
+
+  it("creates an EVM-only sub-org when none has the name", async () => {
+    mockApiClientInstance.getSubOrgIds.mockResolvedValue({
+      organizationIds: [],
+    });
+    mockApiClientInstance.createSubOrganization.mockResolvedValue({
+      subOrganizationId: "new-sub",
+      wallet: { walletId: "new-wallet" },
+    });
+    const result = await createOrFindEvmSubOrg("a@x.test", "org-1-wallet-r2");
+    const request =
+      mockApiClientInstance.createSubOrganization.mock.calls[0][0];
+    expect(request.subOrganizationName).toBe("keeperhub-org-1-wallet-r2");
+    expect(request.rootUsers[0].userEmail).toBe("a@x.test");
+    expect(
+      request.wallet.accounts.map(
+        (a: { addressFormat: string }) => a.addressFormat
+      )
+    ).toEqual(["ADDRESS_FORMAT_ETHEREUM"]);
+    expect(result.subOrgId).toBe("new-sub");
+  });
+
+  it("throws, creating nothing, when the name lookup fails", async () => {
+    mockApiClientInstance.getSubOrgIds.mockRejectedValue(new Error("down"));
+    await expect(
+      createOrFindEvmSubOrg("a@x.test", "org-1-wallet-r3")
+    ).rejects.toThrow("down");
+    expect(mockApiClientInstance.createSubOrganization).not.toHaveBeenCalled();
   });
 });

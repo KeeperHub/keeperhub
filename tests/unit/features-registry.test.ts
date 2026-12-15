@@ -91,7 +91,7 @@ describe("getEnabledFeatureIdsForPlan", () => {
     expect(getEnabledFeatureIdsForPlan("free")).toEqual([]);
   });
 
-  it("returns all pro+ features for pro+", () => {
+  it("returns the Pro features for Pro and Business", () => {
     const expected: FeatureId[] = [
       "action.database-query",
       "action.http-request",
@@ -102,10 +102,18 @@ describe("getEnabledFeatureIdsForPlan", () => {
       "notifications.execution-digest",
       "automation.low-latency-start",
     ];
-    for (const plan of ["pro", "business", "enterprise"] as const) {
+    for (const plan of ["pro", "business"] as const) {
       const ids = getEnabledFeatureIdsForPlan(plan);
       expect(ids.sort()).toEqual([...expected].sort());
     }
+  });
+
+  it("adds the Enterprise-only features for Enterprise", () => {
+    const ids = getEnabledFeatureIdsForPlan("enterprise");
+    expect(ids).toContain("wallets.multi-wallet");
+    expect(getEnabledFeatureIdsForPlan("business")).not.toContain(
+      "wallets.multi-wallet"
+    );
   });
 });
 

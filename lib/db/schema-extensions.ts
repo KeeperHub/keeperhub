@@ -39,6 +39,7 @@ import {
   WALLET_CHECK,
   WALLET_INDEX,
   WALLET_LABEL_MAX_LENGTH,
+  WALLET_REQUEST_INDEX,
 } from "@/lib/org-wallets/constants";
 import { generateId } from "@/lib/utils/id";
 
@@ -117,6 +118,51 @@ export const organizationWallets = pgTable(
 // Type exports
 export type OrganizationWallet = typeof organizationWallets.$inferSelect;
 export type NewOrganizationWallet = typeof organizationWallets.$inferInsert;
+
+/**
+ * An owner's pending request to add an org wallet: the new email's code
+ * (an HMAC, never the code) and its limits. One pending request per org.
+ */
+export const walletCreationRequests = pgTable(
+  "wallet_creation_requests",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => generateId()),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    ownerUserId: text("owner_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    email: text("email").notNull(),
+    emailCodeHash: text("email_code_hash").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    resends: integer("resends").notNull().default(0),
+    codeExpiresAt: timestamp("code_expires_at").notNull(),
+    expiresAt: timestamp("expires_at").notNull(),
+    consumedAt: timestamp("consumed_at"),
+    cancelledAt: timestamp("cancelled_at"),
+    walletId: text("wallet_id").references(() => organizationWallets.id, {
+      onDelete: "set null",
+    }),
+    // Set when Turnkey gave no clear answer; it may still make the sub-org.
+    turnkeyUnansweredAt: timestamp("turnkey_unanswered_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex(WALLET_REQUEST_INDEX.ORG_PENDING)
+      .on(table.organizationId)
+      .where(sql`${table.consumedAt} is null and ${table.cancelledAt} is null`),
+    index(WALLET_REQUEST_INDEX.ORG_CREATED).on(
+      table.organizationId,
+      table.createdAt
+    ),
+  ]
+);
+
+export type WalletCreationRequest = typeof walletCreationRequests.$inferSelect;
 
 /**
  * Safe Wallets table

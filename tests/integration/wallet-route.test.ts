@@ -45,6 +45,7 @@ const mockHasPrimaryWallet = vi.fn();
 vi.mock("@/lib/org-wallets/repository", () => ({
   findPrimaryWallet: (...args: unknown[]) => mockFindPrimaryWallet(...args),
   hasPrimaryWallet: (...args: unknown[]) => mockHasPrimaryWallet(...args),
+  listOrgWallets: async () => [],
 }));
 
 const mockProvision = vi.fn();
@@ -129,6 +130,7 @@ describe("GET /api/user/wallet", () => {
     const data = await res.json();
     expect(data.hasWallet).toBe(true);
     expect(data.isOwner).toBe(true);
+    expect(data.wallets).toEqual([]);
   });
 
   it("returns isOwner: false for members who did not create the wallet", async () => {

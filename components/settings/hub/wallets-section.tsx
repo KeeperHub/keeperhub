@@ -10,10 +10,12 @@ import { useWalletAccounts } from "@/lib/wallet/use-wallet-accounts";
 import { SectionHeader, SettingsCard, StatTile } from "./section";
 import { useSettingsContext } from "./settings-context";
 import { AccountsTable } from "./wallets/accounts-table";
+import { OrgWalletsCard } from "./wallets/org-wallets-card";
 
 export function WalletsSection(): React.ReactElement {
   const { data: session } = useSession();
-  const { isAdmin, isOwner } = useSettingsContext();
+  const { isAdmin, isOwner, organizationId, organizationName, revision } =
+    useSettingsContext();
   const [deploying, setDeploying] = useState(false);
   const state = useOrgWallet();
   const accounts = useWalletAccounts({
@@ -88,6 +90,15 @@ export function WalletsSection(): React.ReactElement {
           />
         )}
       </SettingsCard>
+
+      {organizationId && state.walletData?.hasWallet && (
+        <OrgWalletsCard
+          isOwner={isOwner}
+          key={`${organizationId}-${revision}`}
+          organizationId={organizationId}
+          organizationName={organizationName ?? "your organization"}
+        />
+      )}
 
       {deploying && (
         <SettingsCard
