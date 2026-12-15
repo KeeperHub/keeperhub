@@ -1205,6 +1205,13 @@ Check the status of a direct execution.
   "pollIntervalHint": 0,
   "type": "transfer",
   "network": "11155111",
+  "requestedCall": {
+    "chainId": 11155111,
+    "network": null,
+    "recipientAddress": "0x...",
+    "tokenAddress": null,
+    "amount": "0.01"
+  },
   "transactionHash": "0x...",
   "transactionLink": "https://etherscan.io/tx/0x...",
   "sponsored": false,
@@ -1247,6 +1254,20 @@ Check the status of a direct execution.
   When a body sends both, the routes disagree about which wins: `contract-call`
   takes `network`, while `transfer` and `check-and-execute` take `chainId`.
   Send one.
+- `requestedCall`: the call this execution was asked to make, so a caller can
+  compare what executed against what it requested without keeping its own copy.
+  It is built from a fixed list of request fields, never the stored request as
+  a whole. For `contract-call` the keys are `chainId`, `network`,
+  `contractAddress`, `functionName`, `functionArgs` and `value`; for
+  `transfer` they are `chainId`, `network`, `recipientAddress`, `tokenAddress`
+  and `amount`. Every key is always present and is `null` when the request did
+  not carry it, so a native transfer, or a token transfer that named its token
+  through `tokenConfig`, has `tokenAddress: null`. `chainId` and `network` are
+  as sent, except that a `contract-call` sending only `chainId` also shows it
+  as `network`, because that route copies it across before the request is
+  recorded. `abi` is not included. Every other execution type returns
+  `requestedCall: null`, `/api/execute/node` executions included, because their
+  stored config can carry credentials such as request headers.
 - `retryCount`: internal re-executions of a node execution, which is
   `/api/execute/node` and is not covered by this page. It is always `0` for the
   transfer, contract-call and check-and-execute endpoints documented here,
