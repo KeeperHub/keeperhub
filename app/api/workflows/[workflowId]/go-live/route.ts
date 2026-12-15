@@ -13,6 +13,10 @@ import {
   buildAuditMetadata,
   recordAuditEvent,
 } from "@/lib/security/audit-log";
+import {
+  gitHubManagedInfo,
+  managedInGitHubResponse,
+} from "@/lib/github/managed";
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import { formatActionConfigValidationResponse } from "@/lib/workflow/validation/action-config";
 import { validateEoaExposureLock } from "@/lib/workflow/validation/eoa-workflow-lock";
@@ -76,6 +80,11 @@ export async function PUT(
     }
     if (!access.canEdit) {
       return viewerReadOnlyResponse();
+    }
+    // Going live renames the workflow, which only the repository may do.
+    const managed = await gitHubManagedInfo(workflowId);
+    if (managed) {
+      return managedInGitHubResponse(managed);
     }
 
     // Listing a workflow with an EOA step widens who can trigger it.

@@ -53,6 +53,7 @@ import {
   isPanelAnimatingAtom,
   isSidebarCollapsedAtom,
   isTransitioningFromHomepageAtom,
+  canEditWorkflowDefinitionAtom,
   isWorkflowOwnerAtom,
   nodesAtom,
   onEdgesChangeAtom,
@@ -152,7 +153,7 @@ export function WorkflowCanvas() {
   const applyEdgesChange = useSetAtom(onEdgesChangeAtom);
   // Anyone who cannot edit this workflow (viewers included) can select nodes
   // to read their config but cannot move, connect, delete or add anything.
-  const canEditWorkflow = useAtomValue(isWorkflowOwnerAtom);
+  const canEditWorkflow = useAtomValue(canEditWorkflowDefinitionAtom);
   const isReadOnly = isWorkflowRoute && !canEditWorkflow;
   // Right-click menus only in the editor: the scan preview on / is a modal
   // sheet, and the menu (on document.body) would sit outside it, unclickable.

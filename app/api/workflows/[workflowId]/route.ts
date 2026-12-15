@@ -7,6 +7,11 @@ import { requireScope } from "@/lib/middleware/require-scope";
 import { db } from "@/lib/db";
 import { publicTags, workflowExecutions, workflowHistory, workflowPublicTags, workflows } from "@/lib/db/schema";
 import { sanitizeDescription } from "@/lib/sanitize-description";
+import {
+  gitHubManagedInfo,
+  isEnabledOnlyChange,
+  managedInGitHubResponse,
+} from "@/lib/github/managed";
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import {
   attachWorkflowMeta,
@@ -199,6 +204,7 @@ export async function GET(
       // avoids refactoring the frontend atom naming (isWorkflowOwnerAtom).
       isOwner: access.canEdit,
       canRead: hasFullAccess,
+      github: hasFullAccess ? await gitHubManagedInfo(workflowId) : null,
     };
 
     // INFRA-05: Sanitize description for non-owner reads of listed workflows
@@ -308,6 +314,11 @@ export async function PATCH(
 
     const body = await request.json();
 
+    const managed = await gitHubManagedInfo(workflowId);
+    if (managed && !isEnabledOnlyChange(body)) {
+      return managedInGitHubResponse(managed);
+    }
+
     const result = await patchWorkflow({
       workflowId,
       existing: existingWorkflow,
@@ -379,6 +390,11 @@ export async function DELETE(
     }
     if (!canEdit) {
       return viewerReadOnlyResponse();
+    }
+
+    const managed = await gitHubManagedInfo(workflowId);
+    if (managed) {
+      return managedInGitHubResponse(managed);
     }
 
     // Check for existing executions before deleting

@@ -5,6 +5,7 @@ import {
   CreditCard,
   FolderTree,
   Gauge,
+  GitBranch,
   Key,
   Layers,
   type LucideIcon,
@@ -552,6 +553,33 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
           },
         ],
         tags: ["token", "api token", "programmatic access", "cli"],
+      },
+      {
+        segment: "github",
+        scope: "org",
+        label: "GitHub",
+        icon: GitBranch,
+        description:
+          "Manage workflows from a GitHub repository with pull requests.",
+        panels: [
+          {
+            title: "Repository",
+            tags: [
+              "connect github",
+              "github app",
+              "git",
+              "pull requests",
+              "review changes",
+              "branch",
+              "folder",
+              "disconnect github",
+            ],
+          },
+          { title: "Last sync", tags: ["sync now", "sync status", "commit"] },
+          { title: "How it works", tags: ["file format", "workflow files"] },
+        ],
+        tags: ["git", "version control", "gitops", "infrastructure as code"],
+        adminOnly: true,
       },
       {
         segment: "agents",

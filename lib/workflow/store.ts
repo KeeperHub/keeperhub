@@ -173,6 +173,15 @@ export const isWorkflowViewerAtom = atom<boolean>(false);
 // When the workflow was deleted (ISO string), or null for a live workflow. A
 // deleted workflow opens read-only for its organization.
 export const workflowDeletedAtAtom = atom<string | null>(null);
+// The repository file a workflow is managed from; the editor does not save it.
+export const workflowGitHubAtom = atom<{
+  repository: string;
+  path: string;
+} | null>(null);
+// The definition is editable here: the caller can edit, and no repository owns it.
+export const canEditWorkflowDefinitionAtom = atom<boolean>(
+  (get) => get(isWorkflowOwnerAtom) && get(workflowGitHubAtom) === null
+);
 export const isWorkflowEnabled = atom<boolean>(false);
 // The toolbar's Enable switch handler (validation, sign-in prompt, API call),
 // published for the Configuration sheet's switch so it always acts on the
@@ -308,8 +317,9 @@ export const autosaveAtom = atom(
       return;
     }
 
-    // A caller who cannot edit this workflow has nothing to save.
-    if (!get(isWorkflowOwnerAtom)) {
+    // A caller who cannot edit this workflow has nothing to save, and a
+    // workflow from GitHub changes only through its repository.
+    if (!get(canEditWorkflowDefinitionAtom)) {
       return;
     }
 
@@ -746,6 +756,7 @@ export const resetWorkflowStateForOrgSwitchAtom = atom(null, (_get, set) => {
   set(isWorkflowOwnerAtom, true);
   set(isWorkflowViewerAtom, false);
   set(workflowDeletedAtAtom, null);
+  set(workflowGitHubAtom, null);
   set(isWorkflowEnabled, false);
   set(workflowNotFoundAtom, false);
   set(currentExecutionIdAtom, null);

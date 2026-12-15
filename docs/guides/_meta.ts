@@ -4,4 +4,5 @@ export default {
   "defender-migration": "Migrate from OpenZeppelin Defender",
   "gelato-migration": "Migrate from Gelato Functions",
   terraform: "Manage Workflows with Terraform",
+  github: "Review Workflow Changes in GitHub",
 };

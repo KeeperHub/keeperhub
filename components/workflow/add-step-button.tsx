@@ -17,6 +17,7 @@ import {
   autosaveAtom,
   edgesAtom,
   hasUnsavedChangesAtom,
+  canEditWorkflowDefinitionAtom,
   isWorkflowOwnerAtom,
   nodesAtom,
   propertiesPanelActiveTabAtom,
@@ -58,7 +59,7 @@ export function AddStepButton({
   const setNodes = useSetAtom(nodesAtom);
   const setActiveTab = useSetAtom(propertiesPanelActiveTabAtom);
   const setHasUnsavedChanges = useSetAtom(hasUnsavedChangesAtom);
-  const canEditWorkflow = useAtomValue(isWorkflowOwnerAtom);
+  const canEditWorkflow = useAtomValue(canEditWorkflowDefinitionAtom);
   const triggerAutosave = useSetAtom(autosaveAtom);
   const showStepSettings = useShowStepSettings();
 

@@ -84,6 +84,8 @@ export type SavedWorkflow = WorkflowData & {
   // Set by ops via admin API when a workflow is deactivated. Distinct from
   // `enabled` (user toggle) — the user cannot clear this themselves.
   deactivatedAt?: string | null;
+  // The repository file the workflow is managed from, when GitHub is linked.
+  github?: { repository: string; path: string } | null;
   inputSchema?: Record<string, unknown> | null;
   outputMapping?: Record<string, unknown> | null;
   priceUsdcPerCall?: string | null;
