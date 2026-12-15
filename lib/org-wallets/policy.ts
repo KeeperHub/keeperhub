@@ -77,15 +77,14 @@ export async function addWalletStatus(
       };
 }
 
-/** Plan, halt and cap. The confirm step counts again under the org lock. */
-export async function checkWalletCreationAllowed(
+/** Billing on, a cap above 1 and the Enterprise plan. */
+export async function checkMultiWalletPlan(
   organizationId: string
 ): Promise<WalletPolicyCheck> {
-  const cap = maxOrgEvmWallets();
-  if (!featureSwitchedOn(cap)) {
+  if (!featureSwitchedOn(maxOrgEvmWallets())) {
     return refuse(
       WALLET_ERROR.FEATURE_OFF,
-      "Adding wallets is not available on this installation."
+      "More than one wallet is not available on this installation."
     );
   }
   const resolved = await resolveOrgPlan(organizationId);
@@ -98,8 +97,27 @@ export async function checkWalletCreationAllowed(
   if (!isFeatureEnabled(MULTI_WALLET_FEATURE, resolved.plan)) {
     return refuse(
       WALLET_ERROR.NOT_ENTERPRISE,
-      "Adding wallets is available on the Enterprise plan."
+      "More than one wallet is available on the Enterprise plan."
     );
+  }
+  return { ok: true };
+}
+
+const ADDING_REFUSAL: Partial<Record<WalletErrorCode, string>> = {
+  [WALLET_ERROR.FEATURE_OFF]:
+    "Adding wallets is not available on this installation.",
+  [WALLET_ERROR.NOT_ENTERPRISE]:
+    "Adding wallets is available on the Enterprise plan.",
+};
+
+/** Plan, halt and cap. The confirm step counts again under the org lock. */
+export async function checkWalletCreationAllowed(
+  organizationId: string
+): Promise<WalletPolicyCheck> {
+  const cap = maxOrgEvmWallets();
+  const plan = await checkMultiWalletPlan(organizationId);
+  if (!plan.ok) {
+    return refuse(plan.code, ADDING_REFUSAL[plan.code] ?? plan.message);
   }
   if (await isOrgHalted(db, organizationId)) {
     return refuse(

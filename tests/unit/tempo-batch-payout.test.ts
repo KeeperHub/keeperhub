@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/org-wallets/run-wallet", async () =>
+  (await import("../mocks/step-mocks")).primaryRunWallet()
+);
+vi.mock("@/lib/org-wallets/fallback", async () =>
+  (await import("../mocks/step-mocks")).noWalletFallback()
+);
 vi.mock("@/lib/workflow/executor/step-handler", async () =>
   (await import("../mocks/step-mocks")).stepHandlerPassthrough()
 );

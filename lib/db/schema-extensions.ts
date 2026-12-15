@@ -24,6 +24,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgTable,
   primaryKey,
   text,
@@ -40,6 +41,9 @@ import {
   WALLET_INDEX,
   WALLET_LABEL_MAX_LENGTH,
   WALLET_REQUEST_INDEX,
+  WALLET_SHORTFALL_INDEX,
+  WORKFLOW_WALLET_CHECK,
+  WORKFLOW_WALLET_INDEX,
 } from "@/lib/org-wallets/constants";
 import { generateId } from "@/lib/utils/id";
 
@@ -163,6 +167,97 @@ export const walletCreationRequests = pgTable(
 );
 
 export type WalletCreationRequest = typeof walletCreationRequests.$inferSelect;
+
+/**
+ * A workflow's wallet and optional fallback. No row means the primary wallet
+ * and no fallback. Kept out of workflows.nodes so editing steps cannot change
+ * which wallet signs; written only by PUT /api/workflows/:id/wallet.
+ */
+export const workflowWallets = pgTable(
+  "workflow_wallets",
+  {
+    workflowId: text("workflow_id")
+      .primaryKey()
+      .references(() => workflows.id, { onDelete: "cascade" }),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    walletId: text("wallet_id")
+      .notNull()
+      .references(() => organizationWallets.id, { onDelete: "no action" }),
+    fallbackWalletId: text("fallback_wallet_id").references(
+      () => organizationWallets.id,
+      { onDelete: "no action" }
+    ),
+    setByUserId: text("set_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    setAt: timestamp("set_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index(WORKFLOW_WALLET_INDEX.WALLET).on(table.walletId),
+    index(WORKFLOW_WALLET_INDEX.FALLBACK).on(table.fallbackWalletId),
+    check(
+      WORKFLOW_WALLET_CHECK.FALLBACK_DIFFERS,
+      sql`${table.fallbackWalletId} is null or ${table.fallbackWalletId} <> ${table.walletId}`
+    ),
+  ]
+);
+
+export type WorkflowWallet = typeof workflowWallets.$inferSelect;
+
+/**
+ * A wallet found short of one asset on a chain, so workflows moved to their
+ * fallback. One open row per (wallet, chain, asset): its alert lists every
+ * workflow that fell back, and closes once the wallet covers that much again.
+ */
+export const walletShortfalls = pgTable(
+  "wallet_shortfalls",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => generateId()),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    walletId: text("wallet_id")
+      .notNull()
+      .references(() => organizationWallets.id, { onDelete: "cascade" }),
+    chainId: integer("chain_id").notNull(),
+    // "native", or the token's lower-cased address.
+    assetKey: text("asset_key").notNull(),
+    asset: text("asset").notNull(),
+    assetSymbol: text("asset_symbol").notNull(),
+    assetDecimals: integer("asset_decimals").notNull(),
+    // In the units the step was given (UI units for multiplier tokens).
+    neededWei: numeric("needed_wei").notNull(),
+    balanceWei: numeric("balance_wei").notNull(),
+    workflows: jsonb("workflows")
+      .$type<ShortfallWorkflowEntry[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    shortSince: timestamp("short_since").notNull().defaultNow(),
+    // Last move to a fallback for it; a week without one closes the row.
+    lastMovedAt: timestamp("last_moved_at").notNull().defaultNow(),
+    // Last "ran short" message; null until one is sent (alerts off or paused).
+    alertedAt: timestamp("alerted_at"),
+    fundedAt: timestamp("funded_at"),
+  },
+  (table) => [
+    uniqueIndex(WALLET_SHORTFALL_INDEX.OPEN)
+      .on(table.walletId, table.chainId, table.assetKey)
+      .where(sql`${table.fundedAt} is null`),
+    index(WALLET_SHORTFALL_INDEX.ORG).on(table.organizationId),
+  ]
+);
+
+/** A workflow that moved, with the fallback it moved to. */
+export type ShortfallWorkflowEntry = {
+  workflowId: string;
+  fallbackWalletId: string;
+};
+
+export type WalletShortfall = typeof walletShortfalls.$inferSelect;
 
 /**
  * Safe Wallets table

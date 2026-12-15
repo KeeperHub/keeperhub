@@ -4,6 +4,7 @@ import { ethers } from "ethers";
 import type { Hex } from "viem";
 import { createHeldPayment } from "@/lib/tempo/held-payments";
 import { ErrorCategory, logUserError } from "@/lib/logging";
+import { runSigningWallet } from "@/lib/org-wallets/run-wallet";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
 import { getRpcProvider } from "@/lib/rpc/provider-factory";
 import { getErrorMessage } from "@/lib/utils";
@@ -195,7 +196,19 @@ export async function executeHoldPayment(
   }
 
   try {
-
+    // A workflow run signs with its own wallet; direct calls use the primary.
+    const runWallet = await runSigningWallet(
+      {
+        executionId: input.executionId,
+        organizationId: input.organizationId,
+        workflowId: input.workflowId,
+      },
+      input.organizationId,
+      chainId
+    );
+    if (!runWallet.ok) {
+      return validationFailure(runWallet.message);
+    }
     const call = buildTransferWithMemoCall(
       token.address,
       recipient,
@@ -203,6 +216,7 @@ export async function executeHoldPayment(
       memoBytes
     );
     const signed = await signTempoTx({
+      wallet: runWallet.wallet,
       organizationId: input.organizationId,
       userId: input.userId,
       chainId,

@@ -217,7 +217,7 @@ When an owner's account is deactivated, the open invitations of the organization
 
 Every organization has one managed EVM wallet, its primary. Enterprise organizations can add more EVM wallets, up to a limit set for the installation (the primary included), each with its own key and its own recovery email. The recovery email is the address Turnkey, which holds the wallet's key, keeps on file for that wallet; KeeperHub does not use it to sign in or to approve key exports. Only an owner can add or rename wallets. Adding a wallet takes two checks: a code sent to the new wallet's email, and the owner's authenticator code (plus a wallet signature for wallet accounts). Every owner of the organization is emailed when a wallet is added, on a best-effort basis.
 
-Workflows, withdrawals, balances and key export use the primary wallet. KeeperHub cannot move funds out of an added wallet yet, so do not send funds to one. Added wallets are not put in the address book.
+A workflow signs with the primary wallet unless an owner or admin gives it another wallet, and optionally a fallback wallet (see [Workflow Wallet](/api/workflows#workflow-wallet)). Steps that send from a Safe, Solana steps and direct execution always use the primary. Added wallets are not put in the address book.
 
 The endpoints that add or rename a wallet take a signed-in session only (API keys are not accepted).
 
@@ -247,7 +247,7 @@ Any member, with a session, an API key or an MCP OAuth token of the organization
 }
 ```
 
-`canSend` is `true` only for the primary: KeeperHub cannot move funds out of an added wallet yet.
+`canSend` is `true` only for the primary: the app's withdraw dialog sends from the primary only for now. Through the API, a withdrawal (`POST /api/user/wallet/withdraw`), gas estimate (`POST /api/user/wallet/estimate-gas`) or key export (`POST /api/user/wallet/export-key/verify`) takes a `walletId` in the body, and a balance read (`GET /api/user/wallet/balances`) takes `?walletId=`, to use an added wallet. A `walletId` cannot be sent with a `safeId`. A `walletId` that is not an active wallet of the organization answers `404 wallet_not_found` before any authenticator code or signature is checked, so a retry can use the same code.
 
 `addWallet.state` is one of:
 
@@ -262,6 +262,33 @@ Any member, with a session, an API key or an MCP OAuth token of the organization
 For every state but `hidden` and `available`, `reason` is a message to show.
 
 Without a session, key or token the call returns `401` with `code: "unauthorized"`; a caller who is not a member, or a key or token of another organization, gets `403` with `code: "forbidden"`.
+
+### Wallets of Each Workflow
+
+```http
+GET /api/organizations/{organizationId}/wallets/assignments
+```
+
+Who can call it is the same as for List Wallets. Lists every workflow of the organization with the wallet it signs with, its fallback, and what its latest signing run did.
+
+```json
+{
+  "assignments": [
+    {
+      "workflowId": "wf_...",
+      "name": "Payroll",
+      "projectId": null,
+      "enabled": true,
+      "walletId": "wallet_...",
+      "fallbackWalletId": "wallet_...",
+      "lastRunWalletId": "wallet_...",
+      "lastRunUsedFallback": false
+    }
+  ]
+}
+```
+
+`fallbackWalletId` is `null` when the workflow has none. `lastRunWalletId` is the wallet its latest signing run started with (among its last 20 runs), or `null` when none of those signed. `lastRunUsedFallback` is `true` when that run moved to its fallback on any chain.
 
 ### Start Adding a Wallet
 
@@ -373,7 +400,7 @@ PATCH /api/organizations/{organizationId}/wallets/{walletId}
 
 **Owner only.** Body: `{ "label": "Payouts" }`. Returns `{ "id": "wallet_...", "label": "Payouts" }`. Any wallet can be renamed, the primary included, on any plan. The same label rules apply as when adding; only the primary may be labelled `Primary`.
 
-### Errors
+### Wallet Errors
 
 Refusals carry `error` (a message to show) and `code`. An unexpected `500` carries `error` only.
 

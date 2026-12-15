@@ -13,6 +13,8 @@ import {
 import { safeWallets } from "@/lib/db/schema-extensions";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { resolveOrganizationId } from "@/lib/middleware/auth-helpers";
+import { findOrgWallet } from "@/lib/org-wallets/repository";
+import { walletNotFoundResponse } from "@/lib/org-wallets/responses";
 import { getRpcProvider } from "@/lib/rpc/provider-factory";
 import { formatWeiToBalance } from "@/lib/wallet/fetch-balances";
 import { getOrganizationWallet } from "@/lib/web3/wallet-helpers";
@@ -69,7 +71,7 @@ function buildTokenExplorerUrl(
  * GET /api/user/wallet/balances
  *
  * Fetches native token and ERC20 token balances across all enabled chains
- * for the organization's wallet.
+ * for the organization's primary wallet, or ?walletId= / ?safeId=.
  */
 export async function GET(request: Request) {
   try {
@@ -87,7 +89,15 @@ export async function GET(request: Request) {
     // org; we validate before reading anything off-chain.
     const url = new URL(request.url);
     const safeIdParam = url.searchParams.get("safeId");
+    // Optional ?walletId=X reads one of the org's EVM wallets instead of the primary.
+    const walletIdParam = url.searchParams.get("walletId");
 
+    if (safeIdParam && walletIdParam) {
+      return NextResponse.json(
+        { error: "Send walletId or safeId, not both." },
+        { status: 400 }
+      );
+    }
     let walletAddress: string;
     let safeChainId: number | null = null;
     if (safeIdParam) {
@@ -116,6 +126,12 @@ export async function GET(request: Request) {
       }
       walletAddress = safe.safeAddress;
       safeChainId = safe.chainId;
+    } else if (walletIdParam) {
+      const wallet = await findOrgWallet(activeOrgId, walletIdParam);
+      if (!wallet) {
+        return walletNotFoundResponse();
+      }
+      walletAddress = wallet.address;
     } else {
       const wallet = await getOrganizationWallet(activeOrgId).catch(() => null);
       if (!wallet) {

@@ -61,9 +61,14 @@ function stepFiles(): string[] {
 
 describe("actions that take a Web3 Connection", () => {
   it("are exactly the steps that resolve their signer from it", () => {
-    const resolving = stepFiles().filter((file) =>
-      readFileSync(join(ROOT, file), "utf8").includes("resolveSignerForNode(")
-    );
+    // Workflow steps resolve through resolveStepSigner, which reads the connection.
+    const resolving = stepFiles().filter((file) => {
+      const source = readFileSync(join(ROOT, file), "utf8");
+      return (
+        source.includes("resolveSignerForNode(") ||
+        source.includes("resolveStepSigner(")
+      );
+    });
     expect(resolving.sort()).toEqual(Object.keys(CORE_ACTIONS).sort());
 
     const taking = getAllActions()

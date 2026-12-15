@@ -7,6 +7,7 @@ import {
   findPrimaryWallet,
   hasPrimaryWallet,
 } from "@/lib/org-wallets/repository";
+import type { SigningWallet } from "@/lib/org-wallets/types";
 import { getRpcProviderFromUrls } from "@/lib/rpc/provider-factory";
 import { ensureOrganizationSolanaAddress } from "@/lib/turnkey/ensure-solana-address";
 import { isSolanaWalletProvisioningEnabled } from "@/lib/turnkey/solana-provisioning-flag";
@@ -27,12 +28,19 @@ export async function getOrganizationWallet(
   return wallet;
 }
 
+/** Signs as the run's wallet when given, else the org's primary wallet. */
 export async function initializeWalletSigner(
   organizationId: string,
   rpcUrl: string,
-  chainId: number
+  chainId: number,
+  runWallet?: SigningWallet
 ): Promise<ethers.Signer> {
-  const wallet = await getOrganizationWallet(organizationId);
+  const wallet = runWallet
+    ? {
+        turnkeySubOrgId: runWallet.turnkeySubOrgId,
+        walletAddress: runWallet.address,
+      }
+    : await getOrganizationWallet(organizationId);
   const rpcManager = await getRpcProviderFromUrls(rpcUrl, undefined, chainId);
   const provider = rpcManager.getProvider();
 

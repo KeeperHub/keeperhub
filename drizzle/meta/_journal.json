@@ -1324,6 +1324,13 @@
       "when": 1797015823476,
       "tag": "0188_wallet_creation_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 189,
+      "version": "7",
+      "when": 1797062072206,
+      "tag": "0189_org_wallets_workflow",
+      "breakpoints": true
     }
   ]
 }

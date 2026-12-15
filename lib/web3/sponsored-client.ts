@@ -1,10 +1,11 @@
 import "server-only";
 import type { Address } from "viem";
 import { findPrimaryWallet } from "@/lib/org-wallets/repository";
+import type { SigningWallet } from "@/lib/org-wallets/types";
 import { isSponsorshipSupported } from "@/lib/web3/turnkey-sponsorship-config";
 
 /**
- * Sponsorship preflight: resolves the organization's primary wallet and
+ * Sponsorship preflight: resolves the run's wallet (the primary when none) and
  * returns the Turnkey identifiers needed by the sponsored transaction
  * manager.
  *
@@ -27,13 +28,19 @@ export type SponsoredClientResult = {
 
 export async function createSponsoredClient(
   organizationId: string,
-  chainId: number
+  chainId: number,
+  runWallet?: SigningWallet
 ): Promise<SponsoredClientResult | null> {
   if (!isSponsorshipSupported(chainId)) {
     return null;
   }
 
-  const wallet = await findPrimaryWallet(organizationId);
+  const wallet = runWallet
+    ? {
+        turnkeySubOrgId: runWallet.turnkeySubOrgId,
+        walletAddress: runWallet.address,
+      }
+    : await findPrimaryWallet(organizationId);
   if (!wallet) {
     return null;
   }

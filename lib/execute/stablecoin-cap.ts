@@ -9,8 +9,8 @@ import {
   getDefaultStablecoinTransferCapMicroUsd,
 } from "@/lib/execute/spend-cap-defaults";
 import { logSecurityEvent } from "@/lib/logging";
+import { listWalletAddressesEverHeld } from "@/lib/org-wallets/repository";
 import { getRegisteredProtocols } from "@/lib/protocol-registry";
-import { getOrganizationWalletAddress } from "@/lib/web3/wallet-helpers";
 // Registration is an import side effect: a protocol module calls
 // registerProtocol at load. Without this import the registry is whatever the
 // entry point happened to pull in, and of the execute routes only
@@ -132,8 +132,8 @@ const PAYER_IS_FIRST_ARG: ReadonlySet<OutflowFn> = new Set([
 ]);
 
 /**
- * Every address the organization can move funds FROM on this chain: its EOA
- * wallet plus any Safe it controls there.
+ * Every address the organization can move funds FROM on this chain: each EOA
+ * wallet it has held plus any Safe it controls there.
  *
  * The EOA alone is not enough. A `transferFrom` naming a Safe as payer would
  * compare unequal, read as an inbound collection and skip the ceiling. That is
@@ -143,15 +143,16 @@ const PAYER_IS_FIRST_ARG: ReadonlySet<OutflowFn> = new Set([
  * otherwise rests on a fact about allowances rather than on anything this
  * module checks. Cheaper to include the Safes than to depend on that.
  *
- * Returns an empty set if neither lookup succeeds, which callers treat as
+ * Returns an empty set if the wallet lookup fails, which callers treat as
  * fail-closed: an unattributable payer stays subject to the ceiling.
  */
 async function resolveOrgPayers(
   organizationId: string,
   chainId: number
 ): Promise<Set<string>> {
-  const [wallet, safes] = await Promise.all([
-    getOrganizationWalletAddress(organizationId).catch(() => null),
+  const [wallets, safes] = await Promise.all([
+    // Every wallet the org has held: any of them can be a run's signer.
+    listWalletAddressesEverHeld(organizationId).catch(() => null),
     db
       .select({ safeAddress: safeWallets.safeAddress })
       .from(safeWallets)
@@ -165,7 +166,11 @@ async function resolveOrgPayers(
   ]);
 
   const payers = new Set<string>();
-  if (wallet) {
+  // Without the wallets, a Safe-only set would read an org wallet as outside.
+  if (wallets === null) {
+    return payers;
+  }
+  for (const wallet of wallets) {
     payers.add(wallet.toLowerCase());
   }
   for (const safe of safes) {
