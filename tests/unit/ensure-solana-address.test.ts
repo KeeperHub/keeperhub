@@ -11,12 +11,10 @@ vi.mock("@/lib/turnkey/turnkey-operations", () => ({
   getTurnkeyApiClient: () => mockGetApiClient(),
 }));
 
-const mockUpdate = vi.fn();
-const mockSet = vi.fn(() => ({ where: mockUpdate }));
-vi.mock("@/lib/db", () => ({
-  db: {
-    update: vi.fn(() => ({ set: mockSet })),
-  },
+const mockSetWalletSolanaAddress = vi.fn();
+vi.mock("@/lib/org-wallets/repository", () => ({
+  setWalletSolanaAddress: (...args: unknown[]) =>
+    mockSetWalletSolanaAddress(...args),
 }));
 
 import type { OrganizationWallet } from "@/lib/db/schema";
@@ -26,7 +24,11 @@ const baseWallet: OrganizationWallet = {
   id: "wallet_1",
   organizationId: "org_1",
   userId: "user_1",
+  createdByUserId: "user_1",
   email: "test@example.com",
+  emailNormalized: "test@example.com",
+  label: "Primary",
+  isPrimary: true,
   walletAddress: "0xabc",
   solanaAddress: null,
   turnkeySubOrgId: "sub_org_1",
@@ -41,7 +43,7 @@ describe("ensureOrganizationSolanaAddress", () => {
     vi.clearAllMocks();
     process.env.SOLANA_WALLET_PROVISIONING_ENABLED = "true";
     mockGetApiClient.mockReturnValue({ mocked: true });
-    mockUpdate.mockResolvedValue(undefined);
+    mockSetWalletSolanaAddress.mockResolvedValue(undefined);
   });
 
   it("returns an existing address without calling Turnkey", async () => {
@@ -54,7 +56,7 @@ describe("ensureOrganizationSolanaAddress", () => {
 
     expect(result).toBe("ExistingSolAddress1111111111111111111111111");
     expect(mockFetchOrCreate).not.toHaveBeenCalled();
-    expect(mockSet).not.toHaveBeenCalled();
+    expect(mockSetWalletSolanaAddress).not.toHaveBeenCalled();
   });
 
   it("creates, persists, and returns a Solana address when missing", async () => {
@@ -70,10 +72,10 @@ describe("ensureOrganizationSolanaAddress", () => {
       "sub_org_1",
       "wallet_turnkey_1"
     );
-    expect(mockSet).toHaveBeenCalledWith({
-      solanaAddress: "NewSolAddress1111111111111111111111111111",
-    });
-    expect(mockUpdate).toHaveBeenCalledOnce();
+    expect(mockSetWalletSolanaAddress).toHaveBeenCalledExactlyOnceWith(
+      "wallet_1",
+      "NewSolAddress1111111111111111111111111111"
+    );
   });
 
   it("throws when provisioning is disabled", async () => {

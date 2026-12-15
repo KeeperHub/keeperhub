@@ -19,6 +19,7 @@ import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  check,
   foreignKey,
   index,
   integer,
@@ -33,16 +34,25 @@ import {
 // Note: Using relative paths instead of @/ aliases for drizzle-kit compatibility
 import type { PlanLimits } from "@/lib/billing/plans";
 import { organization, users, workflows } from "@/lib/db/schema";
+import {
+  PRIMARY_WALLET_LABEL,
+  WALLET_CHECK,
+  WALLET_INDEX,
+  WALLET_LABEL_MAX_LENGTH,
+} from "@/lib/org-wallets/constants";
 import { generateId } from "@/lib/utils/id";
 
 /**
  * Organization Wallets table
  *
  * Stores Turnkey wallet information for Web3 integration.
- * Each organization can have one active wallet (enforced by unique partial index on organizationId).
+ * Each organization has one active primary wallet (unique partial index on
+ * organizationId where active and primary). Read and write it only through
+ * lib/org-wallets/repository.ts.
  *
- * NOTE: userId tracks who created the wallet, but the wallet belongs to the organization.
- * Only organization admins and owners can create/manage wallets.
+ * NOTE: userId is the export-key holder: the creator, moved to the new owner
+ * on an ownership transfer. createdByUserId records who created it and never
+ * moves. Both are set null if that user is deleted, so the row survives.
  *
  * This row is where the signing key actually lives. Workflow node configs do
  * not reference it directly - they carry an `integrationId` pointing at the
@@ -61,13 +71,24 @@ export const organizationWallets = pgTable(
     id: text("id")
       .primaryKey()
       .$defaultFn(() => generateId()),
-    userId: text("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdByUserId: text("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
     organizationId: text("organization_id").references(() => organization.id, {
       onDelete: "cascade",
     }),
     email: text("email").notNull(),
+    // The inbox lib/email.ts sends to (+tag removed), lower-cased.
+    emailNormalized: text("email_normalized")
+      .notNull()
+      .generatedAlwaysAs(sql`lower(regexp_replace(email, '\\+[^@]*@', '@'))`),
+    label: text("label").notNull().default(PRIMARY_WALLET_LABEL),
+    // Default true: a row inserted without it is a primary, and a second
+    // primary for the same org fails on the unique index below.
+    isPrimary: boolean("is_primary").notNull().default(true),
     walletAddress: text("wallet_address").notNull(),
     turnkeySubOrgId: text("turnkey_sub_org_id"),
     turnkeyWalletId: text("turnkey_wallet_id"),
@@ -77,9 +98,19 @@ export const organizationWallets = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex("organization_wallets_org_active_unique")
+    uniqueIndex(WALLET_INDEX.ORG_PRIMARY)
       .on(table.organizationId)
+      .where(sql`${table.isActive} = true and ${table.isPrimary} = true`),
+    uniqueIndex(WALLET_INDEX.ORG_EMAIL)
+      .on(table.organizationId, table.emailNormalized)
       .where(sql`${table.isActive} = true`),
+    uniqueIndex(WALLET_INDEX.ORG_LABEL)
+      .on(table.organizationId, table.label)
+      .where(sql`${table.isActive} = true`),
+    check(
+      WALLET_CHECK.LABEL_LENGTH,
+      sql`char_length(${table.label}) between 1 and ${sql.raw(String(WALLET_LABEL_MAX_LENGTH))}`
+    ),
   ]
 );
 

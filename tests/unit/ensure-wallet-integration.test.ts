@@ -36,12 +36,9 @@ vi.mock("@/lib/db/schema", () => ({
   integrations: { id: "id", organizationId: "organization_id", type: "type" },
 }));
 
-vi.mock("@/lib/db/schema-extensions", () => ({
-  organizationWallets: {
-    organizationId: "organization_id",
-    walletAddress: "wallet_address",
-    isActive: "is_active",
-  },
+vi.mock("@/lib/org-wallets/repository", () => ({
+  findPrimaryWalletAddress: vi.fn(() => Promise.resolve(WALLET_ADDRESS)),
+  primaryWalletAddressFor: () => "primary_wallet_address",
 }));
 
 vi.mock("drizzle-orm", () => ({

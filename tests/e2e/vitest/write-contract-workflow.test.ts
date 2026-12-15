@@ -145,6 +145,9 @@ describe.skipIf(shouldSkip)("Write Contract Workflow E2E", () => {
       );
     }
     walletAddress = wallet[0].walletAddress;
+    if (!wallet[0].userId) {
+      throw new Error("Test wallet has no creator user.");
+    }
     userId = wallet[0].userId;
 
     console.log(`Test org: ${orgId} (${TEST_ORG_SLUG})`);

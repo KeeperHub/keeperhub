@@ -1,13 +1,10 @@
-import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { toChecksumAddress } from "@/lib/address-utils";
-import { db } from "@/lib/db";
 import {
   deleteIntegration,
   getIntegration,
   updateIntegration,
 } from "@/lib/db/integrations";
-import { organizationWallets } from "@/lib/db/schema";
 import {
   canCallerSeeIntegration,
   isIntegrationCreatorDeactivated,
@@ -20,6 +17,7 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_READ, SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
+import { findPrimaryWalletAddress } from "@/lib/org-wallets/repository";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import type { IntegrationConfig } from "@/lib/types/integration";
 
@@ -113,19 +111,9 @@ export async function GET(
     };
 
     if (integration.type === "web3" && organizationId) {
-      const walletRow = await db
-        .select({ walletAddress: organizationWallets.walletAddress })
-        .from(organizationWallets)
-        .where(
-          and(
-            eq(organizationWallets.organizationId, organizationId),
-            eq(organizationWallets.isActive, true)
-          )
-        )
-        .limit(1);
-
-      if (walletRow.length > 0) {
-        response.walletAddress = toChecksumAddress(walletRow[0].walletAddress);
+      const walletAddress = await findPrimaryWalletAddress(organizationId);
+      if (walletAddress) {
+        response.walletAddress = toChecksumAddress(walletAddress);
       }
     }
 

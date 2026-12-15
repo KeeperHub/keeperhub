@@ -7,11 +7,13 @@ vi.mock("next/headers", () => ({
 }));
 
 const mockGetSession = vi.fn();
+const mockGetActiveMember = vi.fn();
 
 vi.mock("@/lib/auth", () => ({
   auth: {
     api: {
       getSession: (...args: unknown[]) => mockGetSession(...args),
+      getActiveMember: (...args: unknown[]) => mockGetActiveMember(...args),
     },
   },
 }));
@@ -37,36 +39,30 @@ vi.mock("@/lib/middleware/auth-helpers", () => ({
   UNAUTHENTICATED_AUDIT: { authMethod: "unknown" },
 }));
 
-const mockWalletSelectWhere = vi.fn();
+const mockFindPrimaryWallet = vi.fn();
+const mockHasPrimaryWallet = vi.fn();
 
-vi.mock("@/lib/db", () => ({
-  db: {
-    select: vi.fn(() => ({
-      from: vi.fn(() => ({
-        where: (...args: unknown[]) => ({
-          limit: () => mockWalletSelectWhere(...args),
-        }),
-      })),
-    })),
-  },
+vi.mock("@/lib/org-wallets/repository", () => ({
+  findPrimaryWallet: (...args: unknown[]) => mockFindPrimaryWallet(...args),
+  hasPrimaryWallet: (...args: unknown[]) => mockHasPrimaryWallet(...args),
 }));
 
-vi.mock("@/lib/db/schema", () => ({
-  organizationWallets: {
-    id: "id",
-    userId: "user_id",
-    email: "email",
-    organizationId: "organization_id",
-    turnkeySubOrgId: "turnkey_sub_org_id",
-    turnkeyWalletId: "turnkey_wallet_id",
-    walletAddress: "wallet_address",
-    createdAt: "created_at",
-    isActive: "is_active",
-  },
+const mockProvision = vi.fn();
+vi.mock("@/lib/turnkey/provision-org-wallet", async (importOriginal) => ({
+  // The real class, so the route's instanceof check is what gets tested.
+  PrimaryWalletRaceError: (
+    await importOriginal<typeof import("@/lib/turnkey/provision-org-wallet")>()
+  ).PrimaryWalletRaceError,
+  provisionOrganizationWallet: (...args: unknown[]) => mockProvision(...args),
+}));
+
+vi.mock("@/lib/security/audit-log", () => ({
+  buildAuditMetadata: () => ({}),
+  recordAuditEvent: vi.fn(),
 }));
 
 vi.mock("@/lib/logging", () => ({
-  ErrorCategory: { EXTERNAL_SERVICE: "EXTERNAL_SERVICE" },
+  ErrorCategory: { EXTERNAL_SERVICE: "EXTERNAL_SERVICE", DATABASE: "DATABASE" },
   logSystemError: vi.fn(),
 }));
 
@@ -78,13 +74,13 @@ vi.mock("@/lib/db/integrations", () => ({
   createIntegration: vi.fn(),
 }));
 
-import { GET } from "@/app/api/user/wallet/route";
+import { GET, POST } from "@/app/api/user/wallet/route";
 
 const CREATOR_ID = "user-creator";
 const OTHER_USER_ID = "user-other";
 const ORG_ID = "org-1";
 
-function buildWalletRow(userId: string): Record<string, unknown> {
+function buildWalletRow(userId: string | null): Record<string, unknown> {
   return {
     id: "wallet-1",
     userId,
@@ -105,7 +101,7 @@ function createGetRequest(): Request {
 describe("GET /api/user/wallet", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockWalletSelectWhere.mockReset();
+    mockFindPrimaryWallet.mockReset();
   });
 
   it("returns 401 when there is no auth context", async () => {
@@ -126,7 +122,7 @@ describe("GET /api/user/wallet", () => {
       authMethod: "session",
       apiKeyId: null,
     });
-    mockWalletSelectWhere.mockResolvedValueOnce([buildWalletRow(CREATOR_ID)]);
+    mockFindPrimaryWallet.mockResolvedValueOnce(buildWalletRow(CREATOR_ID));
 
     const res = await GET(createGetRequest());
     expect(res.status).toBe(200);
@@ -142,7 +138,7 @@ describe("GET /api/user/wallet", () => {
       authMethod: "session",
       apiKeyId: null,
     });
-    mockWalletSelectWhere.mockResolvedValueOnce([buildWalletRow(CREATOR_ID)]);
+    mockFindPrimaryWallet.mockResolvedValueOnce(buildWalletRow(CREATOR_ID));
 
     const res = await GET(createGetRequest());
     expect(res.status).toBe(200);
@@ -158,13 +154,96 @@ describe("GET /api/user/wallet", () => {
       authMethod: "api-key",
       apiKeyId: "key-1",
     });
-    mockWalletSelectWhere.mockResolvedValueOnce([buildWalletRow(CREATOR_ID)]);
+    mockFindPrimaryWallet.mockResolvedValueOnce(buildWalletRow(CREATOR_ID));
 
     const res = await GET(createGetRequest());
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.hasWallet).toBe(true);
     expect(data.isOwner).toBe(false);
+  });
+});
+
+describe("GET /api/user/wallet, creator deleted", () => {
+  it("reports nobody as the export-key owner", async () => {
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: CREATOR_ID,
+      organizationId: ORG_ID,
+      authMethod: "session",
+      apiKeyId: null,
+    });
+    mockFindPrimaryWallet.mockResolvedValueOnce(buildWalletRow(null));
+
+    const data = await (await GET(createGetRequest())).json();
+    expect(data.hasWallet).toBe(true);
+    expect(data.isOwner).toBe(false);
+    expect(mockFindPrimaryWallet).toHaveBeenCalledWith(ORG_ID);
+  });
+});
+
+describe("POST /api/user/wallet", () => {
+  function createPostRequest(): Request {
+    return new Request("http://localhost/api/user/wallet", {
+      method: "POST",
+      body: JSON.stringify({ email: "vault@example.com" }),
+    });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetSession.mockResolvedValue({
+      user: { id: CREATOR_ID, email: "owner@example.com" },
+    });
+    mockGetActiveOrgId.mockReturnValue(ORG_ID);
+    mockGetActiveMember.mockResolvedValue({ role: "owner" });
+  });
+
+  it("refuses when the organization already has its primary wallet", async () => {
+    mockHasPrimaryWallet.mockResolvedValue(true);
+
+    const res = await POST(createPostRequest());
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe(
+      "A wallet already exists for this organization"
+    );
+    expect(mockHasPrimaryWallet).toHaveBeenCalledWith(ORG_ID);
+    expect(mockProvision).not.toHaveBeenCalled();
+  });
+
+  it("provisions when the organization has no primary wallet", async () => {
+    mockHasPrimaryWallet.mockResolvedValue(false);
+    mockProvision.mockResolvedValue({
+      created: true,
+      walletAddress: "0x0000000000000000000000000000000000000001",
+      solanaAddress: null,
+      walletId: "tk-wallet-id",
+      subOrgId: "tk-sub-org-id",
+    });
+
+    const res = await POST(createPostRequest());
+
+    expect(res.status).toBe(200);
+    expect(mockProvision).toHaveBeenCalledWith({
+      userId: CREATOR_ID,
+      organizationId: ORG_ID,
+      email: "vault@example.com",
+    });
+  });
+
+  it("answers 409 when a concurrent provision won but its wallet was not read back", async () => {
+    const { PrimaryWalletRaceError } = await import(
+      "@/lib/turnkey/provision-org-wallet"
+    );
+    mockHasPrimaryWallet.mockResolvedValue(false);
+    mockProvision.mockRejectedValue(new PrimaryWalletRaceError());
+
+    const res = await POST(createPostRequest());
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe(
+      "A wallet already exists for this organization"
+    );
   });
 });
 
@@ -184,6 +263,6 @@ describe("DELETE /api/user/wallet", () => {
     expect(body.code).toBe("wallet_delete_unsupported");
     expect(body.error).toContain("not supported");
     expect(mockGetSession).not.toHaveBeenCalled();
-    expect(mockWalletSelectWhere).not.toHaveBeenCalled();
+    expect(mockFindPrimaryWallet).not.toHaveBeenCalled();
   });
 });
