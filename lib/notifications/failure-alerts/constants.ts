@@ -17,6 +17,26 @@ export function requiredManagers<T extends { role: string }>(
 
 /** Every organization gets this until an owner or admin changes it. */
 export const DEFAULT_THRESHOLD = 3;
+
+/** Which failed runs count toward a streak; User errors always do. */
+export type CountedFailures = {
+  external: boolean;
+  system: boolean;
+  /** System and unrecognised failures that finished before this are stepped over (they count from this release on). */
+  newKindsSince?: Date | null;
+};
+/** A workflow's kind as saved: left out (undefined) keeps the stored one, null follows the org. */
+export function keptKind(
+  sent: boolean | null | undefined,
+  stored: boolean | null | undefined
+): boolean | null {
+  return sent === undefined ? (stored ?? null) : sent;
+}
+
+export const COUNT_ALL_FAILURES: CountedFailures = {
+  external: true,
+  system: true,
+};
 export const MIN_THRESHOLD = 1;
 export const MAX_THRESHOLD = 20;
 

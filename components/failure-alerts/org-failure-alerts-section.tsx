@@ -114,6 +114,8 @@ function basePayload(saved: Loaded): Record<string, unknown> {
     version: saved.version,
     threshold: saved.threshold,
     timeLimitMinutes: saved.timeLimitMinutes,
+    countExternal: saved.countExternal,
+    countSystem: saved.countSystem,
     remindDaily: saved.remindDaily,
     notifyRecovery: saved.notifyRecovery,
     recipientUserIds: saved.recipientUserIds,
@@ -614,6 +616,8 @@ export function OrgFailureAlertsSection({
       ...basePayload(saved),
       threshold: Number(draft.threshold),
       timeLimitMinutes: draft.timeLimitMinutes,
+      countExternal: draft.countExternal,
+      countSystem: draft.countSystem,
       remindDaily: draft.remindDaily,
       notifyRecovery: draft.notifyRecovery,
     }));

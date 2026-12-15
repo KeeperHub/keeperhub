@@ -21,6 +21,7 @@ import type { TriggerNodeLike } from "@/lib/workflow/trigger-display-key";
 import { signInAccounts } from "./accounts";
 import {
   CLOCK_SKEW_MS,
+  keptKind,
   MAX_PAUSE_DAYS,
   MAX_PAUSE_REASON,
   MIN_PAUSE_REASON,
@@ -48,6 +49,7 @@ import {
   lockOrgSettings,
   MANAGER_REQUIRED,
   parseChannels,
+  parseKind,
   parseThreshold,
   parseTimeLimit,
   parseVersion,
@@ -110,8 +112,13 @@ export async function loadWorkflowAlertView(
       loadChannelViews(workflow.organizationId, workflow.id),
     ]);
 
-  const runs = await loadStreakRuns(workflow.id, STATUS_WINDOW);
-  const summary = summarizeStreak(runs, policy.countingSince, STATUS_WINDOW);
+  const runs = await loadStreakRuns(workflow.id, STATUS_WINDOW, policy.counted);
+  const summary = summarizeStreak(
+    runs,
+    policy.countingSince,
+    STATUS_WINDOW,
+    policy.counted
+  );
 
   const [incident] = await db
     .select()
@@ -182,6 +189,8 @@ export async function loadWorkflowAlertView(
     org: {
       threshold: org.threshold,
       timeLimitMinutes: org.timeLimitMinutes,
+      countExternal: org.countExternal,
+      countSystem: org.countSystem,
       remindDaily: org.remindDaily,
       notifyRecovery: org.notifyRecovery,
       recipientUserIds: org.recipientUserIds,
@@ -194,6 +203,8 @@ export async function loadWorkflowAlertView(
     override: {
       threshold: override?.threshold ?? null,
       timeLimitMinutes: override?.timeLimitMinutes ?? null,
+      countExternal: override?.countExternal ?? null,
+      countSystem: override?.countSystem ?? null,
       recipientUserIds: effectiveRecipientIds(
         override?.recipientUserIds ?? null,
         members
@@ -213,6 +224,8 @@ export async function loadWorkflowAlertView(
     effective: {
       threshold: policy.threshold,
       timeLimitMinutes: policy.timeLimitMinutes,
+      countExternal: policy.counted.external,
+      countSystem: policy.counted.system,
       emails: effectiveEmails.map(mask),
       channels: channelViews,
       source: policy.source,
@@ -467,6 +480,17 @@ export async function saveWorkflowOverride(params: {
   ) {
     timeLimitMinutes = parseTimeLimit(body.timeLimitMinutes);
   }
+  // Null follows the org; left out keeps the stored choice (resolved below), so older clients never erase it.
+  const sentExternal =
+    body.countExternal === undefined
+      ? undefined
+      : parseKind(body.countExternal, "countExternal");
+  const sentSystem =
+    body.countSystem === undefined
+      ? undefined
+      : parseKind(body.countSystem, "countSystem");
+  let countExternal = null as boolean | null;
+  let countSystem = null as boolean | null;
 
   let recipientUserIds: string[] | null = null;
   if (Array.isArray(body.recipientUserIds)) {
@@ -524,14 +548,8 @@ export async function saveWorkflowOverride(params: {
   const pause = parsePause(body, now);
   const disableWorkflow = body.disableWorkflow === true;
 
-  const empty =
-    threshold === null &&
-    timeLimitMinutes === null &&
-    recipientUserIds === null &&
-    !customChannels &&
-    !pause.pausedUntil &&
-    !pause.pauseUntilSuccess &&
-    !disableWorkflow;
+  // Set once the stored kinds are read: a left-out kind keeps the row's.
+  let empty = false as boolean;
   const actor = await actorOf(userId, members);
   const orgList = orgPolicy.recipientUserIds;
 
@@ -554,6 +572,8 @@ export async function saveWorkflowOverride(params: {
       .select({
         threshold: workflowFailureAlertOverrides.threshold,
         timeLimitMinutes: workflowFailureAlertOverrides.timeLimitMinutes,
+        countExternal: workflowFailureAlertOverrides.countExternal,
+        countSystem: workflowFailureAlertOverrides.countSystem,
         recipientUserIds: workflowFailureAlertOverrides.recipientUserIds,
         pausedUntil: workflowFailureAlertOverrides.pausedUntil,
         pauseUntilSuccess: workflowFailureAlertOverrides.pauseUntilSuccess,
@@ -566,6 +586,18 @@ export async function saveWorkflowOverride(params: {
       .where(eq(workflowFailureAlertOverrides.workflowId, workflowId))
       // Waits for an ending pause, so a save never writes it back.
       .for("update");
+    countExternal = keptKind(sentExternal, stored?.countExternal);
+    countSystem = keptKind(sentSystem, stored?.countSystem);
+    empty =
+      threshold === null &&
+      timeLimitMinutes === null &&
+      countExternal === null &&
+      countSystem === null &&
+      recipientUserIds === null &&
+      !customChannels &&
+      !pause.pausedUntil &&
+      !pause.pauseUntilSuccess &&
+      !disableWorkflow;
     const decided = nextPause(stored, pause, userId, now);
     if (decided.change) {
       await refuseTooManyPauseChanges(tx, organizationId, workflowId, now);
@@ -581,6 +613,8 @@ export async function saveWorkflowOverride(params: {
         .set({
           threshold: null,
           timeLimitMinutes: null,
+          countExternal: null,
+          countSystem: null,
           recipientUserIds: null,
           customChannels: false,
           ...decided.fields,
@@ -597,6 +631,8 @@ export async function saveWorkflowOverride(params: {
       const values = {
         threshold,
         timeLimitMinutes,
+        countExternal,
+        countSystem,
         recipientUserIds,
         customChannels,
         ...decided.fields,
@@ -608,6 +644,8 @@ export async function saveWorkflowOverride(params: {
         !stored ||
         stored.threshold !== values.threshold ||
         stored.timeLimitMinutes !== values.timeLimitMinutes ||
+        stored.countExternal !== values.countExternal ||
+        stored.countSystem !== values.countSystem ||
         stored.pausedUntil?.getTime() !== values.pausedUntil?.getTime() ||
         stored.pauseUntilSuccess !== values.pauseUntilSuccess ||
         stored.disableWorkflow !== values.disableWorkflow;
@@ -684,6 +722,8 @@ export async function saveWorkflowOverride(params: {
   return {
     threshold,
     timeLimitMinutes,
+    countExternal,
+    countSystem,
     recipientUserIds,
     customChannels,
     channels: channels?.map((c) => ({
