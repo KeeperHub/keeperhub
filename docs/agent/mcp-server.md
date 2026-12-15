@@ -458,7 +458,7 @@ drops it instead:
 
 - protocol write actions (Aave, Lido, Morpho, Uniswap and the rest) always send
   from the Default Sender under organization policy;
-- `web3/sign-typed-data` always signs with the organization's EOA;
+- `web3/sign-typed-data` always signs with the workflow's wallet (the primary unless the workflow has another);
 - the Solana write actions always use the organization's Solana wallet.
 
 Only someone in the editor can set or change a step that sends from the EOA.

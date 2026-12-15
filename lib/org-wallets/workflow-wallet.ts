@@ -19,6 +19,12 @@ import type {
   WalletPolicyCheck,
   WorkflowWalletSetting,
 } from "./types";
+import {
+  planStateOf,
+  safeNoticeFor,
+  slotChoices,
+  type WalletPlanState,
+} from "./workflow-wallet-shared";
 
 const STEP_NAMES_SHOWN = 3;
 
@@ -38,14 +44,6 @@ type ChangeChecked = {
   /** Said with a saved change the caller should know about. */
   notice?: string;
 };
-
-// Default-connection steps and the org's Safe, by where the workflow signs.
-const SAFE_NOTICE = {
-  OFF_PRIMARY:
-    "Steps on the default Web3 Connection will send from this workflow's wallet, not from your organization's Safe, since only the primary wallet signs for a Safe.",
-  ON_PRIMARY:
-    "On chains where your organization's Safe sends, steps on the default Web3 Connection keep sending from the Safe and never use the fallback wallet.",
-} as const;
 
 export type WorkflowWalletChangeCheck =
   | ChangeChecked
@@ -87,16 +85,10 @@ async function safeNotice(
   next: WorkflowWalletSetting,
   primaryId: string
 ): Promise<string | undefined> {
-  const offPrimary = next.walletId !== primaryId;
-  if (
-    !(
-      (offPrimary || next.fallbackWalletId) &&
-      (await hasSenderSafe(organizationId))
-    )
-  ) {
+  if (next.walletId === primaryId && next.fallbackWalletId === null) {
     return;
   }
-  return offPrimary ? SAFE_NOTICE.OFF_PRIMARY : SAFE_NOTICE.ON_PRIMARY;
+  return safeNoticeFor(next, primaryId, await hasSenderSafe(organizationId));
 }
 
 /** Every rule for a change, before any factor is asked for. */
@@ -249,6 +241,9 @@ export type WorkflowWalletView = WorkflowWalletSetting & {
   walletChoices: string[];
   fallbackChoices: string[];
   wallets: OrgWalletSummary[];
+  planState: WalletPlanState;
+  /** The org sends default writes from a Safe on some chain. */
+  safeSender: boolean;
 };
 
 /** The org's name, for the lines a wallet account signs. */
@@ -278,16 +273,20 @@ export async function workflowWalletView(
     workflow.organizationId,
     primary.id
   );
-  const plan = await checkMultiWalletPlan(workflow.organizationId);
-  const ids = wallets.map((wallet) => wallet.id);
-  const lockedTo = (currentId: string | null): string[] =>
-    ids.filter((id) => id === primary.id || id === currentId);
+  const [plan, safeSender] = await Promise.all([
+    checkMultiWalletPlan(workflow.organizationId),
+    hasSenderSafe(workflow.organizationId),
+  ]);
+  const choices = (currentId: string | null): string[] =>
+    slotChoices(wallets, currentId, plan.ok).map((wallet) => wallet.id);
   return {
     workflowId: workflow.id,
     ...current,
     canChange: canManage,
-    walletChoices: plan.ok ? ids : lockedTo(current.walletId),
-    fallbackChoices: plan.ok ? ids : lockedTo(current.fallbackWalletId),
+    walletChoices: choices(current.walletId),
+    fallbackChoices: choices(current.fallbackWalletId),
     wallets,
+    planState: planStateOf(plan),
+    safeSender,
   };
 }

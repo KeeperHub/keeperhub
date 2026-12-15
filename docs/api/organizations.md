@@ -279,16 +279,33 @@ Who can call it is the same as for List Wallets. Lists every workflow of the org
       "name": "Payroll",
       "projectId": null,
       "enabled": true,
+      "deactivatedAt": null,
+      "triggerType": "Schedule",
       "walletId": "wallet_...",
       "fallbackWalletId": "wallet_...",
       "lastRunWalletId": "wallet_...",
-      "lastRunUsedFallback": false
+      "lastRunUsedFallback": true,
+      "lastRunFallbackChainIds": [8453]
     }
-  ]
+  ],
+  "wallets": [
+    {
+      "id": "wallet_...",
+      "label": "Primary",
+      "address": "0x...",
+      "isPrimary": true
+    }
+  ],
+  "canChange": true,
+  "choicesOpen": true,
+  "planState": "open",
+  "safeSender": false
 }
 ```
 
-`fallbackWalletId` is `null` when the workflow has none. `lastRunWalletId` is the wallet its latest signing run started with (among its last 20 runs), or `null` when none of those signed. `lastRunUsedFallback` is `true` when that run moved to its fallback on any chain.
+`fallbackWalletId` is `null` when the workflow has none. `deactivatedAt` is when the workflow was deactivated through the admin API, or `null`. `triggerType` is the type of the workflow's trigger, or `null` when it has none. `lastRunWalletId` is the wallet its latest signing run started with (among its last 20 runs), or `null` when none of those signed. `lastRunUsedFallback` is `true` when that run moved to its fallback on any chain, and `lastRunFallbackChainIds` lists those chains.
+
+`wallets` lists the organization's active EVM wallets with checksummed addresses, the primary first. `canChange` is `true` for owners and admins signed in with a session whose active organization is this one; they change a workflow's wallets with [Set the Workflow's Wallet](/api/workflows#set-the-workflows-wallet). `choicesOpen` is `false` when a workflow can only keep its wallets or move to the primary, and `planState` says why: `locked` off the Enterprise plan or where this installation allows only one wallet, `unknown` while the plan cannot be checked. `safeSender` is `true` when the organization sends default writes from a Safe on some chain. An organization with no wallet yet gets empty lists.
 
 ### Start Adding a Wallet
 

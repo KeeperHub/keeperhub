@@ -3095,7 +3095,7 @@ describe("Web3 Connection a request newly sets", () => {
         undefined,
         false
       ).issues[0].message
-    ).toContain("is always signed by your organization's EOA");
+    ).toContain("is always signed by this workflow's wallet");
     expect(
       check(
         [actionNode("web3/read-contract", { web3Connection: "eoa" })],

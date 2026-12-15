@@ -811,12 +811,21 @@ export async function listWorkflowWalletAssignments(
     order by r.started_at desc
     limit 1
   )`;
+  // The trigger node's type, as the editor saves it.
+  const triggerType = sql<string | null>`(
+    select n->'data'->'config'->>'triggerType'
+    from jsonb_array_elements(${qualified(workflows.nodes)}) n
+    where n->>'type' = 'trigger'
+    limit 1
+  )`;
   const rows = await db
     .select({
       workflowId: workflows.id,
       name: workflows.name,
       projectId: workflows.projectId,
       enabled: workflows.enabled,
+      deactivatedAt: workflows.deactivatedAt,
+      triggerType,
       walletId: workflowWallets.walletId,
       fallbackWalletId: workflowWallets.fallbackWalletId,
       lastRun,
@@ -842,10 +851,13 @@ export async function listWorkflowWalletAssignments(
     name: row.name,
     projectId: row.projectId,
     enabled: row.enabled,
+    deactivatedAt: row.deactivatedAt?.toISOString() ?? null,
+    triggerType: row.triggerType ?? null,
     walletId: row.walletId ?? primaryWalletId,
     fallbackWalletId: row.fallbackWalletId ?? null,
     lastRunWalletId: row.lastRun?.walletId ?? null,
     lastRunUsedFallback: (row.lastRun?.fallbackChainIds ?? []).length > 0,
+    lastRunFallbackChainIds: row.lastRun?.fallbackChainIds ?? [],
   }));
 }
 

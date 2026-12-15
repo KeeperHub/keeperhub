@@ -206,14 +206,23 @@ export function OrgWalletsCard({
   organizationId,
   organizationName,
   isOwner,
+  onCount,
 }: {
   organizationId: string;
   organizationName: string;
   isOwner: boolean;
+  /** How many wallets the org has, after each load. */
+  onCount?: (count: number) => void;
 }): React.ReactElement | null {
   const { wallets, addWallet, loading, error, reload } =
     useOrgEvmWallets(organizationId);
   const [adding, setAdding] = useState(false);
+  useEffect(() => {
+    // A failed load says nothing about the count.
+    if (!(loading || error)) {
+      onCount?.(wallets.length);
+    }
+  }, [loading, error, wallets.length, onCount]);
 
   if (loading) {
     return null;

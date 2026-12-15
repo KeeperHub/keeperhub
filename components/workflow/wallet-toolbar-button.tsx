@@ -23,6 +23,7 @@ import { useOrgAccess } from "@/lib/hooks/use-org-access";
 import { authClient, useSession } from "@/lib/auth-client";
 import { isAnonymousUser } from "@/lib/is-anonymous";
 import { usePinnedAccount } from "@/lib/wallet/use-default-account";
+import { useOpenWorkflowWallet } from "@/lib/wallet/use-open-workflow-wallet";
 import { useWalletInfo } from "@/lib/wallet/use-wallet-info";
 import { useWalletProvisioning } from "@/lib/wallet/use-wallet-provisioning";
 
@@ -74,6 +75,10 @@ function AuthenticatedWalletToolbarButton(): React.ReactElement | null {
 
   const pinned = usePinnedAccount(activeOrg?.id ?? null);
   const [menuOpen, setMenuOpen] = useState(false);
+  // In the editor the pill shows the wallet the open workflow signs with.
+  // Each opening reads the workflow's wallets again; closing does not.
+  const [opened, setOpened] = useState(0);
+  const openWorkflow = useOpenWorkflowWallet(opened);
 
   const walletsHref = activeOrg?.id
     ? `/settings/${activeOrg.id}/wallets`
@@ -117,8 +122,9 @@ function AuthenticatedWalletToolbarButton(): React.ReactElement | null {
   }
 
   // Whichever account was pinned in the menu, falling back to the EVM signer.
-  const shownAddress = pinned?.address ?? walletAddress;
-  const shownIsEvm = pinned ? pinned.isEvm : true;
+  const shownAddress =
+    openWorkflow?.wallet.address ?? pinned?.address ?? walletAddress;
+  const shownIsEvm = openWorkflow || !pinned ? true : pinned.isEvm;
   const fullAddress = shownIsEvm
     ? toChecksumAddress(shownAddress)
     : shownAddress;
@@ -135,11 +141,25 @@ function AuthenticatedWalletToolbarButton(): React.ReactElement | null {
 
   return (
     <div className="flex h-9 items-center rounded-md border bg-secondary text-secondary-foreground">
-      <DropdownMenu onOpenChange={setMenuOpen} open={menuOpen}>
+      <DropdownMenu
+        onOpenChange={(open) => {
+          setMenuOpen(open);
+          if (open) {
+            setOpened((count) => count + 1);
+          }
+        }}
+        open={menuOpen}
+      >
         <DropdownMenuTrigger asChild>
           <button
             className="flex h-full items-center gap-2 rounded-l-md px-3 font-medium text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/5"
             data-testid="wallet-toolbar-address"
+            data-workflow-wallet={openWorkflow ? "true" : undefined}
+            title={
+              openWorkflow
+                ? `This workflow signs with ${openWorkflow.wallet.label}`
+                : undefined
+            }
             type="button"
           >
             <Wallet className="size-4 shrink-0" />
@@ -148,7 +168,10 @@ function AuthenticatedWalletToolbarButton(): React.ReactElement | null {
                 shows in full, from 375px (xs) only its last 4 characters,
                 and below that the icon alone. */}
             <span className="sr-only">
-              Wallet {truncateAddress(fullAddress)}
+              {openWorkflow
+                ? `This workflow's wallet, ${openWorkflow.wallet.label},`
+                : "Wallet"}{" "}
+              {truncateAddress(fullAddress)}
             </span>
             <span
               aria-hidden="true"
@@ -179,6 +202,7 @@ function AuthenticatedWalletToolbarButton(): React.ReactElement | null {
           <WalletDigestMenu
             onClose={() => setMenuOpen(false)}
             organizationId={activeOrg?.id ?? null}
+            workflow={openWorkflow}
           />
         </DropdownMenuContent>
       </DropdownMenu>

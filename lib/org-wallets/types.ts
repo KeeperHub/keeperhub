@@ -334,12 +334,18 @@ export type WorkflowWalletAssignment = {
   name: string;
   projectId: string | null;
   enabled: boolean;
+  /** When ops deactivated it through the admin API (ISO), or null. */
+  deactivatedAt: string | null;
+  /** The trigger node's saved type, e.g. "Schedule"; null when it has none. */
+  triggerType: string | null;
   walletId: string;
   fallbackWalletId: string | null;
   /** The wallet its latest signing run started on, if any. */
   lastRunWalletId: string | null;
   /** Whether that run moved to its fallback on any chain. */
   lastRunUsedFallback: boolean;
+  /** The chains where that run moved to its fallback. */
+  lastRunFallbackChainIds: number[];
 };
 
 /** The gas settings a step sends with, so the check asks what the send will. */

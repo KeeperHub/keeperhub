@@ -4,12 +4,13 @@
  */
 
 import type { PlanName } from "@/lib/billing/plans";
-import type { TransactionHashEntry } from "@/lib/db/schema";
+import type { StepSigningWallet, TransactionHashEntry } from "@/lib/db/schema";
 import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import type {
   NodeExecutionStatus,
   WorkflowExecutionStatus,
 } from "@/lib/errors/execution-status";
+import type { RunWallet } from "@/lib/org-wallets/run-wallet-view";
 import type { Page } from "@/lib/pagination";
 import { refetchSidebarIfTriggerChanged } from "@/lib/refetch-sidebar";
 import type { ActorCredential } from "@/lib/security/credential-label";
@@ -150,6 +151,8 @@ export type ExecutionSummary = {
   ranVersion: number | null;
   /** Refusals folded into a skipped run's hourly row; null otherwise. */
   refusals: number | null;
+  /** The wallets the run signed with; null until a step signed. */
+  wallet?: RunWallet | null;
   /** Why a bundle step skipped the run (in flight or waiting); null otherwise. */
   skipReason?: SkipReason | null;
   /** A waiting run's Not before and its first allowed block; null otherwise. */
@@ -1059,6 +1062,7 @@ export const workflowApi = {
         duration: string | null;
         iterationIndex: number | null;
         forEachNodeId: string | null;
+        signingWallet?: StepSigningWallet | null;
       }>;
     }>(`/api/workflows/executions/${executionId}/logs`),
 

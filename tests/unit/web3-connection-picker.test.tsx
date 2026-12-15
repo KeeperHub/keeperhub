@@ -129,7 +129,7 @@ describe("Web3 Connection picker", () => {
       "1",
       "Sent from your Default Sender (organization policy)",
     ],
-    ["web3/sign-typed-data", "1", "Signed by your organization's EOA"],
+    ["web3/sign-typed-data", "1", "Signed by this workflow's wallet"],
     [
       "web3/transfer-spl-token",
       "101",

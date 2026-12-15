@@ -154,7 +154,17 @@ describe.skipIf(SKIP)("workflow wallets (db-backed)", () => {
         name: id,
         userId: USER,
         organizationId: ORG,
-        nodes: [],
+        nodes:
+          id === WORKFLOW
+            ? [
+                { id: "t", type: "action", data: { config: {} } },
+                {
+                  id: "trigger",
+                  type: "trigger",
+                  data: { config: { triggerType: "Schedule" } },
+                },
+              ]
+            : [],
         edges: [],
         createdAt: now,
         updatedAt: now,
@@ -309,20 +319,27 @@ describe.skipIf(SKIP)("workflow wallets (db-backed)", () => {
       fallbackChainIds: [],
     });
     await addRunFallbackChain(RUN, CHAIN);
+    await queryClient`UPDATE workflows SET deactivated_at = '2026-12-01T00:00:00Z' WHERE id = ${OTHER_WORKFLOW}`;
     const list = await listWorkflowWalletAssignments(ORG, PRIMARY);
     const mine = list.find((row) => row.workflowId === WORKFLOW);
     const other = list.find((row) => row.workflowId === OTHER_WORKFLOW);
     expect(mine).toMatchObject({
       walletId: SECOND,
       fallbackWalletId: THIRD,
+      triggerType: "Schedule",
+      deactivatedAt: null,
       lastRunWalletId: SECOND,
       lastRunUsedFallback: true,
+      lastRunFallbackChainIds: [CHAIN],
     });
     expect(other).toMatchObject({
       walletId: PRIMARY,
       fallbackWalletId: null,
+      triggerType: null,
+      deactivatedAt: "2026-12-01T00:00:00.000Z",
       lastRunWalletId: null,
       lastRunUsedFallback: false,
+      lastRunFallbackChainIds: [],
     });
 
     // A deleted run is not the last run.

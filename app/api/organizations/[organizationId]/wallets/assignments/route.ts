@@ -1,12 +1,17 @@
 import { NextResponse } from "next/server";
+import { toChecksumAddress } from "@/lib/address-utils";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { isCrossOrgTokenCaller } from "@/lib/middleware/org-binding";
 import { WALLET_ERROR } from "@/lib/org-wallets/constants";
+import { checkMultiWalletPlan } from "@/lib/org-wallets/policy";
 import {
   findPrimaryWallet,
+  hasSenderSafe,
+  listOrgWallets,
   listWorkflowWalletAssignments,
 } from "@/lib/org-wallets/repository";
+import { planStateOf } from "@/lib/org-wallets/workflow-wallet-shared";
 import { getOrgRole } from "@/lib/security/org-role";
 
 type Context = { params: Promise<{ organizationId: string }> };
@@ -49,14 +54,42 @@ export async function GET(
       );
     }
     const primary = await findPrimaryWallet(organizationId);
+    // Owners and admins in the browser change wallets, through the workflow's
+    // PUT, which also needs this org to be the session's active one.
+    const canChange =
+      authMethod === "session" &&
+      callerOrgId === organizationId &&
+      (role === "owner" || role === "admin");
     if (!primary) {
-      return NextResponse.json({ assignments: [] });
+      return NextResponse.json({
+        assignments: [],
+        wallets: [],
+        canChange,
+        choicesOpen: false,
+        planState: "locked",
+        safeSender: false,
+      });
     }
-    const assignments = await listWorkflowWalletAssignments(
-      organizationId,
-      primary.id
-    );
-    return NextResponse.json({ assignments });
+    const [assignments, wallets, plan, safeSender] = await Promise.all([
+      listWorkflowWalletAssignments(organizationId, primary.id),
+      listOrgWallets(organizationId),
+      checkMultiWalletPlan(organizationId),
+      hasSenderSafe(organizationId),
+    ]);
+    return NextResponse.json({
+      assignments,
+      wallets: wallets.map((wallet) => ({
+        id: wallet.id,
+        label: wallet.label,
+        address: toChecksumAddress(wallet.address),
+        isPrimary: wallet.isPrimary,
+      })),
+      canChange,
+      // Off the plan a workflow keeps its wallets or moves to the primary.
+      choicesOpen: plan.ok,
+      planState: planStateOf(plan),
+      safeSender,
+    });
   } catch (error) {
     logSystemError(
       ErrorCategory.DATABASE,

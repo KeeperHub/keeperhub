@@ -1,3 +1,4 @@
+import { getAddress } from "viem";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -170,5 +171,55 @@ describe("runs list: skipReason and waiting, for grouping waiting runs", () => {
         3
       )[0]
     ).toMatchObject({ kind: "run", run: { id: "wait_1" } });
+  });
+
+  it("the summary view gives each run's wallets, checksummed, and null before a step signed", async () => {
+    findFirstMock.mockResolvedValueOnce({
+      id: "wf_1",
+      userId: "user_1",
+      organizationId: "org_1",
+    });
+    findManyMock.mockResolvedValueOnce([
+      {
+        id: "ok_1",
+        workflowId: "wf_1",
+        status: "success",
+        error: null,
+        startedAtKey: "2026-11-27 00:00:00.000000",
+        walletId: "w_keepers",
+        walletAddress: "0x4b1e000000000000000000000000000000007ad0",
+        fallbackWalletId: "w_treasury",
+        fallbackWalletAddress: "0x9c2b0000000000000000000000000000000b1c00",
+        walletFallbackChainIds: [8453],
+      },
+      {
+        id: "new_1",
+        workflowId: "wf_1",
+        status: "running",
+        error: null,
+        startedAtKey: "2026-11-27 00:00:00.000000",
+        walletId: null,
+        walletAddress: null,
+      },
+    ]);
+    loadWaitingMock.mockResolvedValueOnce(new Map());
+    const { GET } = await import(
+      "@/app/api/workflows/[workflowId]/executions/route"
+    );
+    const response = await GET(
+      new Request("http://test/executions?view=summary"),
+      { params: Promise.resolve({ workflowId: "wf_1" }) }
+    );
+    const { executions } = (await response.json()) as {
+      executions: Record<string, unknown>[];
+    };
+    expect(executions[0].wallet).toEqual({
+      walletId: "w_keepers",
+      address: getAddress("0x4b1e000000000000000000000000000000007ad0"),
+      fallbackWalletId: "w_treasury",
+      fallbackAddress: getAddress("0x9c2b0000000000000000000000000000000b1c00"),
+      fallbackChainIds: [8453],
+    });
+    expect(executions[1].wallet).toBeNull();
   });
 });
