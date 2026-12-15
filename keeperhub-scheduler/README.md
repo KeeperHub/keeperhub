@@ -51,6 +51,20 @@ Monitors blockchain blocks via WebSocket and enqueues block-triggered workflows.
 - Auto-reconnect with exponential backoff (1s to 30s, max 10 attempts)
 - Dynamically creates/removes chain monitors based on active workflows
 
+### Tx Dispatcher
+
+**Location:** `tx-dispatcher/`
+
+Runs workflows with a Function Call trigger: one run for each mined transaction that calls a watched contract function directly.
+
+- Shares the chain loop with the block dispatcher (`lib/chain-loop.ts`: connection, `newHeads`, header cache, backfill, hold-and-retry, liveness, URL failover) and its process runner (`lib/run-chain-dispatcher.ts`: leader election with block progress on its own Lease, `/health`, `/metrics`)
+- Fetches active Function Call workflows from `GET /api/internal/call-workflows` every 30s; chains without one get no monitor and no RPC traffic
+- Reads every block by hash with full transactions (`eth_getBlockByHash`), never by number; blocks that were not pushed are resolved by walking parent hashes back from the newest header
+- Matches `tx.to` and the selector against an in-memory index, decodes the calldata, applies the argument filters, then reads the receipt of each matched transaction for `status` and `gasUsed`
+- Dispatch key `call:<workflow>:<chain>:<txHash>`, one run per transaction; SQS message with `triggerType: "event"` and `triggerSource: "call"`
+- Backfills a gap after an outage or handover up to `MAX_BACKFILL_SECONDS` of block time (default 600)
+- `CHAIN_IDS` limits a Deployment to some chains
+
 ### Workflow Executor
 
 **Location:** `/`
@@ -81,7 +95,9 @@ Polls SQS for workflow triggers and executes them.
 | `AWS_REGION` | AWS region | All |
 | `SQS_QUEUE_URL` | SQS queue URL for workflow triggers | All |
 | `HEALTH_PORT` | HTTP health check port (defaults: 3060 schedule-dispatcher, 3050 block-dispatcher) | All |
-| `RECONCILE_INTERVAL_MS` | How often to refetch block workflows (default: 30000) | Block Dispatcher |
+| `RECONCILE_INTERVAL_MS` | How often to refetch block or Function Call workflows (default: 30000) | Block and Tx Dispatchers |
+| `CHAIN_IDS` | Comma-separated chain ids to watch (default: all) | Tx Dispatcher |
+| `MAX_BACKFILL_SECONDS` | Block time a gap is backfilled over (default: 600) | Tx Dispatcher |
 | `AWS_ENDPOINT_URL` | LocalStack endpoint (local dev only) | All |
 
 ## Development
@@ -111,6 +127,9 @@ pnpm executor
 
 # Block dispatcher - monitors blockchain blocks via WebSocket
 pnpm block-dispatcher
+
+# Tx dispatcher - runs Function Call triggers
+pnpm tx-dispatcher
 ```
 
 For local development, the services default to:

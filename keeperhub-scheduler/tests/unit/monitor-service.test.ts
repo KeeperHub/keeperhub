@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchBlockWorkflows } from "../../block-dispatcher/api-client.js";
+import { metrics } from "../../block-dispatcher/metrics.js";
+import { BlockMonitorService } from "../../block-dispatcher/monitor-service.js";
 import {
   parseBlockProgress,
   serializeBlockProgress,
-} from "../../block-dispatcher/block-progress.js";
-import { BlockMonitorService } from "../../block-dispatcher/monitor-service.js";
+} from "../../lib/block-progress.js";
 import { RECONCILE_INTERVAL_MS } from "../../lib/config.js";
-import { metrics } from "../../lib/metrics.js";
 import type { BlockWorkflow, ChainConfig } from "../../lib/types.js";
 
 // ---------------------------------------------------------------------------

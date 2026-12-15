@@ -1,10 +1,8 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  ChainMonitor,
-  parseNewHeadsHeader,
-} from "../../block-dispatcher/chain-monitor.js";
-import { metrics, registry } from "../../lib/metrics.js";
+import { ChainMonitor } from "../../block-dispatcher/chain-monitor.js";
+import { metrics, registry } from "../../block-dispatcher/metrics.js";
+import { parseNewHeadsHeader } from "../../lib/chain-loop.js";
 import type { BlockWorkflow, ChainConfig } from "../../lib/types.js";
 
 // ---------------------------------------------------------------------------

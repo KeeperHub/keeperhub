@@ -29,6 +29,7 @@ import {
   LOW_LATENCY_TRIGGER_TYPES,
   readExecutionPriority,
 } from "@/lib/workflow/execution-priority";
+import { evmNetworkField } from "@/plugins/field-fragments";
 import type { ActionConfigField } from "@/plugins/registry";
 import { ActionConfigRenderer } from "./action-config-renderer";
 import { BlockTriggerOptions } from "./block-trigger-options";
@@ -129,6 +130,12 @@ export function TriggerConfig({
               <div className="flex items-center gap-2">
                 <TriggerOptionIcon triggerType="Event" />
                 Event
+              </div>
+            </SelectItem>
+            <SelectItem value="Function Call">
+              <div className="flex items-center gap-2">
+                <TriggerOptionIcon triggerType="Function Call" />
+                Function Call
               </div>
             </SelectItem>
             <SelectItem value="Block">
@@ -262,6 +269,14 @@ export function TriggerConfig({
           onUpdateConfig={handleConfigValue}
         />
       )}
+      {config?.triggerType === "Function Call" && (
+        <ActionConfigRenderer
+          config={config}
+          disabled={disabled}
+          fields={FUNCTION_CALL_FIELDS}
+          onUpdateConfig={handleConfigValue}
+        />
+      )}
       {/* Block fields */}
       {config?.triggerType === "Block" &&
         (() => {
@@ -337,6 +352,49 @@ export function TriggerConfig({
     </>
   );
 }
+
+// Function Call trigger: the same contract, ABI and function pickers as the
+// Read/Write Contract and Query Transactions steps.
+const FUNCTION_CALL_FIELDS: ActionConfigField[] = [
+  evmNetworkField(),
+  {
+    key: "contractAddress",
+    label: "Contract Address",
+    type: "template-input",
+    placeholder: "0x... the contract the transaction is sent to",
+    example: "0x6B175474E89094C44Da98b954EedeAC495271d0F",
+    required: true,
+  },
+  {
+    key: "contractABI",
+    label: "Contract ABI",
+    type: "abi-with-auto-fetch",
+    contractAddressField: "contractAddress",
+    networkField: "network",
+    rows: 6,
+    required: true,
+    helpText:
+      "For a proxy, enter the proxy address above and use the implementation contract's ABI.",
+  },
+  {
+    key: "functionName",
+    label: "Function",
+    type: "abi-function-select",
+    abiField: "contractABI",
+    functionFilter: "write",
+    placeholder: "Select the function to watch",
+    required: true,
+  },
+  {
+    key: "functionArgs",
+    label: "Argument Filters",
+    type: "abi-function-args",
+    abiField: "contractABI",
+    abiFunctionField: "functionName",
+    helpText:
+      "Optional: run only when an argument equals this value. Leave a field empty to match any value.",
+  },
+];
 
 type StartPriorityFieldProps = {
   value: unknown;

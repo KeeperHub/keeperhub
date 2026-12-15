@@ -100,7 +100,7 @@ describe("execution priority", () => {
           executionPriority: "low-latency",
         })
       ).toContain(
-        "has no effect on a Manual trigger; it applies to Schedule, Event, Block, Transfer and Pyth Price triggers"
+        "has no effect on a Manual trigger; it applies to Schedule, Event, Block, Function Call, Transfer and Pyth Price triggers"
       );
     });
   });

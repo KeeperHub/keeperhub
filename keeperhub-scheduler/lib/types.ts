@@ -99,6 +99,84 @@ export type FetchBlockWorkflowsResponse = {
   >;
 };
 
+// Function Call trigger types
+export type CallWorkflow = {
+  id: string;
+  name: string;
+  userId: string;
+  organizationId: string | null;
+  // Lowercase; the transaction's `to` must equal it.
+  contractAddress: string;
+  // Lowercase 0x-prefixed 4-byte selector the app resolved from the function.
+  selector: string;
+  // The selected function's ABI entry, used to decode the calldata.
+  functionAbi: Record<string, unknown>;
+  // Positional argument filters; "" matches any value. Null when unfiltered.
+  argFilters: string[] | null;
+};
+
+type SerializedValue =
+  | string
+  | Array<SerializedValue | SerializedArg>
+  | { [key: string]: SerializedArg };
+
+export type SerializedArg = {
+  value: SerializedValue;
+  type: string;
+};
+
+export type DecodedCall = {
+  functionName: string;
+  functionSignature: string;
+  selector: string;
+  args: Record<string, SerializedArg>;
+};
+
+export type CallTriggerData = DecodedCall & {
+  chainId: number;
+  blockNumber: number;
+  blockHash: string;
+  blockTimestamp: number;
+  transactionHash: string;
+  transactionIndex: number;
+  from: string;
+  to: string;
+  value: string;
+  status: "success" | "reverted";
+  gasUsed: string;
+  logsCount: number;
+  // Every matching call in the transaction; one entry for a direct call.
+  matches: DecodedCall[];
+};
+
+export type CallMessage = {
+  // Pre-created phantom execution id. The executor upgrades that row to
+  // 'pending'; absent when the phantom pre-create failed.
+  executionId?: string;
+  workflowId: string;
+  userId: string;
+  triggerType: "event";
+  triggerSource: "call";
+  triggerData: CallTriggerData;
+};
+
+export type FetchCallWorkflowsResponse = {
+  workflows: Array<{
+    id: string;
+    name: string;
+    userId: string;
+    organizationId: string | null;
+    call: {
+      network: string;
+      contractAddress: string;
+      selector: string;
+      functionAbi: Record<string, unknown>;
+      argFilters: string[] | null;
+    };
+  }>;
+  networks: FetchBlockWorkflowsResponse["networks"];
+};
+
 // Union type for executor message routing
 export type WorkflowMessage = ScheduleMessage | BlockMessage;
 

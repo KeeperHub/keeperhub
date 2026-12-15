@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeWsFrame } from "../../block-dispatcher/chain-monitor.js";
+import { decodeWsFrame } from "../../lib/chain-loop.js";
 
 // The ws library can deliver a "message" event payload in any of these four
 // shapes depending on its options and the size/fragmentation of the incoming

@@ -57,7 +57,7 @@ group "events" {
 }
 
 group "scheduler" {
-  targets = ["schedule-dispatcher", "block-dispatcher"]
+  targets = ["schedule-dispatcher", "block-dispatcher", "tx-dispatcher"]
 }
 
 group "sandbox" {
@@ -72,11 +72,11 @@ group "metrics-collector" {
 # these together in a single bake session shares the deps/source/builder stages
 # (one pnpm build) instead of each deploy workflow rebuilding them independently.
 group "pipeline" {
-  targets = ["app", "migrator", "workflow-runner", "executor", "schedule-dispatcher", "block-dispatcher", "metrics-collector"]
+  targets = ["app", "migrator", "workflow-runner", "executor", "schedule-dispatcher", "block-dispatcher", "tx-dispatcher", "metrics-collector"]
 }
 
 group "all" {
-  targets = ["app", "migrator", "workflow-runner", "event-tracker", "solana-tracker", "schedule-dispatcher", "block-dispatcher", "executor", "sandbox", "metrics-collector"]
+  targets = ["app", "migrator", "workflow-runner", "event-tracker", "solana-tracker", "schedule-dispatcher", "block-dispatcher", "tx-dispatcher", "executor", "sandbox", "metrics-collector"]
 }
 
 # Every target below sets `attest` explicitly, and a new target must set it too.
@@ -258,6 +258,23 @@ target "block-dispatcher" {
     "type=registry,ref=${ECR_REGISTRY}/${SCHEDULER_ECR_REPO}:cache-block-dispatcher",
   ]
   cache-to = ["type=registry,ref=${ECR_REGISTRY}/${SCHEDULER_ECR_REPO}:cache-block-dispatcher,mode=max"]
+  attest   = ["type=provenance,disabled=true"]
+}
+
+target "tx-dispatcher" {
+  context    = "."
+  dockerfile = "Dockerfile"
+  target     = "tx-dispatcher"
+  tags = compact([
+    "${ECR_REGISTRY}/${SCHEDULER_ECR_REPO}:tx-${IMAGE_TAG}",
+    "${ECR_REGISTRY}/${SCHEDULER_ECR_REPO}:tx-latest",
+    ENVIRONMENT_TAG != "" ? "${ECR_REGISTRY}/${SCHEDULER_ECR_REPO}:tx-${ENVIRONMENT_TAG}" : "",
+  ])
+  cache-from = [
+    "type=registry,ref=${ECR_REGISTRY}/${SCHEDULER_ECR_REPO}:cache-deps",
+    "type=registry,ref=${ECR_REGISTRY}/${SCHEDULER_ECR_REPO}:cache-tx-dispatcher",
+  ]
+  cache-to = ["type=registry,ref=${ECR_REGISTRY}/${SCHEDULER_ECR_REPO}:cache-tx-dispatcher,mode=max"]
   attest   = ["type=provenance,disabled=true"]
 }
 

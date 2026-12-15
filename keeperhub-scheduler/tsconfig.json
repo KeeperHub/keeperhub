@@ -17,6 +17,7 @@
   "include": [
     "schedule-dispatcher/**/*.ts",
     "block-dispatcher/**/*.ts",
+    "tx-dispatcher/**/*.ts",
     "lib/**/*.ts"
   ],
   "exclude": ["node_modules", "dist"]

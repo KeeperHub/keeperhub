@@ -277,6 +277,12 @@ function describeEvent(config: Record<string, unknown>): string {
   return typeof name === "string" ? name.trim() : "";
 }
 
+// The watched function's name, without the argument list of an overload key.
+function describeFunctionCall(config: Record<string, unknown>): string {
+  const name = config.functionName;
+  return typeof name === "string" ? name.split("(")[0].trim() : "";
+}
+
 /**
  * The short text at the right of a picker row. It always answers one
  * question, "how or when does it fire?": "5 min", "Daily", the event name,
@@ -305,6 +311,8 @@ export function getTriggerLabel(workflow: {
       return describeEvent(config);
     case WorkflowTriggerEnum.BLOCK:
       return describeBlock(config);
+    case WorkflowTriggerEnum.FUNCTION_CALL:
+      return describeFunctionCall(config);
     default:
       return "";
   }
@@ -387,6 +395,7 @@ const TRIGGER_TYPE_FILTER_ORDER: readonly WorkflowTriggerType[] = [
   WorkflowTriggerEnum.SCHEDULE,
   WorkflowTriggerEnum.EVENT,
   WorkflowTriggerEnum.BLOCK,
+  WorkflowTriggerEnum.FUNCTION_CALL,
   WorkflowTriggerEnum.WEBHOOK,
   WorkflowTriggerEnum.TEMPO_PAYMENT,
   WorkflowTriggerEnum.PYTH_PRICE,
@@ -626,6 +635,8 @@ function getTriggerDetail(workflow: {
       return describeEvent(config) || undefined;
     case WorkflowTriggerEnum.BLOCK:
       return describeBlockInFull(config);
+    case WorkflowTriggerEnum.FUNCTION_CALL:
+      return describeFunctionCall(config) || undefined;
     case WorkflowTriggerEnum.MANUAL:
     case undefined:
     case null:

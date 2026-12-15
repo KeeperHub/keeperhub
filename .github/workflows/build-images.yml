@@ -155,6 +155,7 @@ jobs:
             "${{ env.EXECUTOR_ECR_NAME }}:executor" \
             "${{ env.SCHEDULER_ECR_NAME }}:schedule" \
             "${{ env.SCHEDULER_ECR_NAME }}:block" \
+            "${{ env.SCHEDULER_ECR_NAME }}:tx" \
             "${{ env.COLLECTOR_ECR_NAME }}:collector"; do
             repo="${pair%%:*}"; prefix="${pair##*:}"
             if aws ecr describe-images \

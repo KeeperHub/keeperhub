@@ -5,24 +5,24 @@
  * and groups them by chain ID for monitoring.
  */
 
+import {
+  type GroupedWorkflows,
+  addToGroup,
+} from "../lib/chain-loop-service.js";
 import { apiRequest } from "../lib/http-client.js";
 import type {
   BlockWorkflow,
-  ChainConfig,
   FetchBlockWorkflowsResponse,
 } from "../lib/types.js";
-
-type GroupedWorkflows = Map<
-  number,
-  { chain: ChainConfig; workflows: BlockWorkflow[] }
->;
 
 // Same reading as the app's resolveSwitch: true or "true" is on, anything else off.
 function isOn(value: string | boolean | undefined): boolean {
   return value === true || value === "true";
 }
 
-export async function fetchBlockWorkflows(): Promise<GroupedWorkflows> {
+export async function fetchBlockWorkflows(): Promise<
+  GroupedWorkflows<BlockWorkflow>
+> {
   const data = await apiRequest<FetchBlockWorkflowsResponse>(
     "/api/internal/block-workflows?active=true",
   );
@@ -35,7 +35,7 @@ export async function fetchBlockWorkflows(): Promise<GroupedWorkflows> {
     }`,
   );
 
-  const grouped: GroupedWorkflows = new Map();
+  const grouped: GroupedWorkflows<BlockWorkflow> = new Map();
 
   for (const workflow of data.workflows) {
     const triggerNode = workflow.nodes[0];
@@ -75,20 +75,7 @@ export async function fetchBlockWorkflows(): Promise<GroupedWorkflows> {
       runOnMissedSlot: isOn(triggerNode?.data?.config?.runOnMissedSlot),
     };
 
-    const existing = grouped.get(chainId);
-    if (existing) {
-      existing.workflows.push(blockWorkflow);
-    } else {
-      grouped.set(chainId, {
-        chain: {
-          chainId: chainData.chainId,
-          name: chainData.name,
-          defaultPrimaryWss: chainData.defaultPrimaryWss,
-          defaultFallbackWss: chainData.defaultFallbackWss,
-        },
-        workflows: [blockWorkflow],
-      });
-    }
+    addToGroup(grouped, chainData, blockWorkflow);
   }
 
   return grouped;

@@ -6,6 +6,7 @@ import {
   type LucideIcon,
   Play,
   Radio,
+  SquareFunction,
   Webhook,
 } from "lucide-react";
 import {
@@ -24,6 +25,7 @@ export const TRIGGER_ICONS: Record<WorkflowTriggerType, LucideIcon> = {
   [WorkflowTriggerEnum.EVENT]: Boxes,
   [WorkflowTriggerEnum.BLOCK]: Box,
   [WorkflowTriggerEnum.TEMPO_PAYMENT]: ArrowDownToLine,
+  [WorkflowTriggerEnum.FUNCTION_CALL]: SquareFunction,
 };
 
 export function getTriggerIcon(

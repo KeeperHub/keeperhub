@@ -688,6 +688,7 @@ app:
 
   externalSecrets:
     clusterSecretStoreName: techops-staging
+    refreshInterval: 1m
 
   livenessProbe:
     initialDelaySeconds: 5
@@ -1352,6 +1353,7 @@ executor:
 
   externalSecrets:
     clusterSecretStoreName: techops-staging
+    refreshInterval: 1m
 
   livenessProbe:
     httpGet:
@@ -1495,6 +1497,7 @@ schedule:
 
   externalSecrets:
     clusterSecretStoreName: techops-staging
+    refreshInterval: 1m
 
   # HTTP health probe on port 3000
   livenessProbe:
@@ -1633,6 +1636,149 @@ block:
 
   externalSecrets:
     clusterSecretStoreName: techops-staging
+    refreshInterval: 1m
+
+  # HTTP health probe on port 3000
+  livenessProbe:
+    httpGet:
+      path: /health
+      port: 3000
+    initialDelaySeconds: 30
+    periodSeconds: 30
+    failureThreshold: 3
+
+  readinessProbe:
+    httpGet:
+      path: /health
+      port: 3000
+    initialDelaySeconds: 10
+    periodSeconds: 10
+
+tx:
+  enabled: true
+  nameOverride: common
+  fullnameOverride: keeperhub-tx-common
+  # Tx Dispatcher - Staging
+  # Reads every block, with its transactions, on each chain that has a Function
+  # Call trigger workflow, and enqueues a run for each transaction that calls a
+  # watched contract function. Same shape as the block dispatcher: two replicas
+  # with Kubernetes Lease leader election (its own Lease) and per-chain block
+  # progress on the Lease, so failover and deploys backfill instead of dropping
+  # blocks. Needs the umbrella chart to declare a `tx` component.
+  replicaCount: 2
+
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+
+  service:
+    enabled: true
+    name: keeperhub-tx-staging
+    type: ClusterIP
+    port: 3000
+    containerPort: 3000
+    tls:
+      enabled: false
+
+  ingress:
+    enabled: false
+
+  image:
+    repository: ${ECR_REGISTRY}/keeperhub-scheduler-staging
+    tag: tx-${IMAGE_TAG}
+    pullPolicy: Always
+
+  deployment:
+    enabled: true
+    initContainers:
+      - *irsa_preflight
+
+  # Shares the scheduler service account created by the schedule component above
+  # (same logical producer), so it is referenced here rather than created.
+  serviceAccount:
+    create: false
+    name: keeperhub-scheduler-staging
+
+  podAnnotations:
+    reloader.stakater.com/auto: "true"
+
+  # Alloy scrapes /metrics through this ServiceMonitor, as for the block dispatcher.
+  serviceMonitors:
+    enabled: true
+    monitors:
+      - name: tx-dispatcher-metrics
+        port: http
+        path: /metrics
+        interval: 30s
+        scrapeTimeout: 10s
+
+  resources:
+    limits:
+      memory: 512Mi
+      cpu: 500m
+    requests:
+      cpu: 50m
+      memory: 128Mi
+
+  command: ["/bin/sh"]
+  args:
+    - "-c"
+    - |
+      echo "$(date) - [TxDispatcher] Starting..."
+      exec tsx tx-dispatcher/index.ts
+
+  env:
+    # KeeperHub API connection
+    KEEPERHUB_API_URL:
+      type: kv
+      value: "http://keeperhub-common:3000"
+    INTERNAL_SERVICE_HMAC_SECRET:
+      type: parameterStore
+      name: internal-service-hmac-secret
+      parameter_name: /eks/techops-staging/keeperhub/internal-service-hmac-secret
+    # AWS/SQS configuration
+    AWS_REGION:
+      type: kv
+      value: "us-east-1"
+    SQS_QUEUE_URL:
+      type: kv
+      value: "https://sqs.us-east-1.amazonaws.com/${AWS_ACCOUNT_ID}/keeperhub-workflow-queue-staging"
+    # Tx dispatcher settings
+    RECONCILE_INTERVAL_MS:
+      type: kv
+      value: "30000"
+    # Comma-separated chain ids this Deployment watches; empty watches every
+    # chain with a Function Call workflow. Lets a heavy chain move to a
+    # Deployment of its own later.
+    CHAIN_IDS:
+      type: kv
+      value: ""
+    # Block time a gap after an outage or handover is backfilled over.
+    MAX_BACKFILL_SECONDS:
+      type: kv
+      value: "600"
+    # Periodic socket recycle: force-reconnect each chain monitor's WSS at this
+    # cadence to guard against half-open / silently degraded upstream sockets.
+    SOCKET_MAX_AGE_MS:
+      type: kv
+      value: "3600000"
+    # Leader election: only the pod holding the Lease opens chain subscriptions
+    # and enqueues. Namespace and holder identity are resolved in-pod (service
+    # account file + hostname), so nothing environment-scoped is hardcoded here.
+    LEADER_ELECTION_ENABLED:
+      type: kv
+      value: "true"
+    LEASE_NAME:
+      type: kv
+      value: "tx-dispatcher-leader"
+    # Health check server port
+    HEALTH_PORT:
+      type: kv
+      value: "3000"
+
+  externalSecrets:
+    clusterSecretStoreName: techops-staging
+    refreshInterval: 1m
 
   # HTTP health probe on port 3000
   livenessProbe:
@@ -1731,6 +1877,7 @@ metricsCollector:
 
   externalSecrets:
     clusterSecretStoreName: techops-staging
+    refreshInterval: 1m
 
   livenessProbe:
     httpGet:

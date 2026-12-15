@@ -428,8 +428,8 @@ export function deserializeEventTriggerData(
 }
 
 /**
- * Turn a workflow's raw trigger input into trigger data. On-chain event triggers
- * (Event and Tempo Transfer) arrive with each ABI field as a { value, type }
+ * Turn a workflow's raw trigger input into trigger data. On-chain triggers
+ * (Event, Tempo Transfer and Function Call) arrive with each ABI field as a { value, type }
  * wrapper, so they run through deserializeEventTriggerData to become real scalars
  * (BigInt/boolean/etc.); conditions and downstream templates then compare against
  * the value, not the wrapper object. Every other trigger type (Manual, Schedule,
@@ -490,6 +490,17 @@ export function deserializeTriggerInput(
     const deserialized = deserializeEventTriggerData(triggerInput);
     if (triggerType === "Transfer") {
       attachDecodedMemo(deserialized);
+    }
+    return deserialized;
+  }
+  if (triggerType === "Function Call") {
+    const deserialized = deserializeEventTriggerData(triggerInput);
+    if (Array.isArray(deserialized.matches)) {
+      deserialized.matches = deserialized.matches.map((match: unknown) =>
+        match && typeof match === "object"
+          ? deserializeEventTriggerData(match as Record<string, unknown>)
+          : match
+      );
     }
     return deserialized;
   }

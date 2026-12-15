@@ -57,6 +57,24 @@ Copy the webhook URL and configure your external service to POST to it.
 
 No additional configuration needed. Click the Run button to execute.
 
+### Function Call Trigger
+
+Runs the workflow once for each mined transaction that calls a function on a contract directly, that is, a transaction whose recipient is the contract. Use it when the function emits no event, or its event does not carry what you need.
+
+| Field | Description |
+|-------|-------------|
+| Network * | EVM network to watch |
+| Contract Address * | The contract the transaction is sent to. A fixed address, not a template. |
+| Contract ABI * | Fetched automatically for verified contracts, or pasted |
+| Function * | The function to watch. When the ABI has several functions with the same name, the full signature is stored. |
+| Argument Filters | Optional. Run only when an argument equals the value you enter; leave a field empty to match any value. Values compare without regard to case, the same way as the Query Transaction History action. |
+
+- One transaction starts one run, even if it matched in several ways. Each run has `triggerData` with the decoded `args`, the transaction (`transactionHash`, `from`, `to`, `value`, `transactionIndex`), its block (`blockNumber`, `blockHash`, `blockTimestamp`), and from the receipt `status` (`success` or `reverted`), `gasUsed` and `logsCount`.
+- Reverted transactions start a run too. Check `status` in a Condition if the workflow should act only on successful calls.
+- Calls made by another contract, including relayed meta-transactions and account abstraction user operations, are not seen: the transaction's recipient is then the relayer or entry point, not your contract.
+- For a proxy, enter the proxy address and use the implementation contract's ABI.
+- A run starts once the block with the transaction is mined. If the service restarts, blocks from the last 10 minutes are caught up, and a transaction never starts two runs.
+
 ### Block Trigger
 
 | Field | Description |

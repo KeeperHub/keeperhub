@@ -1,21 +1,11 @@
-import { and, eq, getTableColumns, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { db } from "@/lib/db";
-import { chains, workflows } from "@/lib/db/schema";
 import { authenticateInternalService } from "@/lib/internal-service-auth";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
-import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
-import type { WorkflowNode } from "@/lib/workflow/store";
-
-// Extra broadcast URLs are left out: no block dispatcher reads them.
-function chainColumnsWithoutBroadcastUrls(): Omit<
-  (typeof chains)["_"]["columns"],
-  "broadcastRpcUrls"
-> {
-  const { broadcastRpcUrls: _broadcastRpcUrls, ...columns } =
-    getTableColumns(chains);
-  return columns;
-}
+import {
+  selectEnabledChains,
+  selectTriggerWorkflows,
+} from "@/lib/workflow/internal-trigger-workflows";
+import { type WorkflowNode, WorkflowTriggerEnum } from "@/lib/workflow/store";
 
 /** The chainId a trigger node targets (config.network), or null if absent/unparseable. */
 function triggerChainId(node: WorkflowNode | undefined): number | null {
@@ -45,57 +35,25 @@ export async function GET(request: Request): Promise<NextResponse> {
     const requestedChainType =
       searchParams.get("chainType") === "solana" ? "solana" : "evm";
 
-    const blockTriggerFilter = sql`${workflows.nodes} @> '[{"data":{"type":"trigger","config":{"triggerType":"Block"}}}]'::jsonb`;
-
     // KEEP-440: never hand a soft-deleted workflow to the block watcher.
-    const conditions = filterActive
-      ? and(
-          eq(workflows.enabled, true),
-          blockTriggerFilter,
-          workflowNotDeleted()
-        )
-      : and(blockTriggerFilter, workflowNotDeleted());
-
-    const matchedWorkflows = await db
-      .select({
-        id: workflows.id,
-        name: workflows.name,
-        userId: workflows.userId,
-        organizationId: workflows.organizationId,
-        enabled: workflows.enabled,
-        nodes: workflows.nodes,
-      })
-      .from(workflows)
-      .where(conditions);
-
-    const blockWorkflows = matchedWorkflows.map((workflow) => {
-      const nodes = workflow.nodes as WorkflowNode[];
-      const triggerNode = nodes.find((node) => node.data?.type === "trigger");
-      return {
-        id: workflow.id,
-        name: workflow.name,
-        userId: workflow.userId,
-        organizationId: workflow.organizationId,
-        enabled: workflow.enabled,
+    const matchedWorkflows = await selectTriggerWorkflows(
+      WorkflowTriggerEnum.BLOCK,
+      filterActive
+    );
+    const blockWorkflows = matchedWorkflows.map(
+      ({ triggerNode, ...workflow }) => ({
+        ...workflow,
         nodes: triggerNode ? [triggerNode] : [],
-      };
-    });
+      })
+    );
 
-    const allChains = await db
-      .select(chainColumnsWithoutBroadcastUrls())
-      .from(chains)
-      .where(eq(chains.isEnabled, true));
-
-    const networkMap: Record<number, (typeof allChains)[number]> = {};
-    for (const network of allChains) {
-      networkMap[network.chainId] = network;
-    }
+    const networkMap = await selectEnabledChains();
 
     // Asymmetric chainType filter: "evm" is the default bucket (keep unless the
     // network resolves to a Solana chain), "solana" keeps only Solana-network
     // workflows. Missing/unresolvable networks stay in "evm".
     const solanaChainIds = new Set<number>(
-      allChains
+      Object.values(networkMap)
         .filter((network) => network.chainType === "solana")
         .map((network) => network.chainId)
     );

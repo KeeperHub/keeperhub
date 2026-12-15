@@ -33,6 +33,7 @@ import {
   SYSTEM_ACTION_TYPES as SYSTEM_ACTION_TYPE_LIST,
   type SystemActionType,
 } from "@/lib/workflow/executor/system-action-types";
+import { resolveFunctionCallTrigger } from "@/lib/workflow/function-call-trigger";
 import {
   workflowConditions,
   workflowRegexIssue,
@@ -652,6 +653,37 @@ function blockTriggerToggleIssues(
       nodeIdentity(node, `nodes[${nodeIndex}]`)
     )
   );
+}
+
+// A Function Call trigger saves while incomplete, but not with a value the
+// transaction dispatcher could never match on.
+function functionCallTriggerIssues(
+  node: WorkflowNodeForValidation,
+  nodeIndex: number
+): ActionConfigValidationIssue[] {
+  const config = node.data?.config;
+  if (
+    !(
+      node.data?.type === "trigger" &&
+      isRecord(config) &&
+      config.triggerType === "Function Call"
+    )
+  ) {
+    return [];
+  }
+  const identity = nodeIdentity(node, `nodes[${nodeIndex}]`);
+  return resolveFunctionCallTrigger(config)
+    .issues.filter((issue) => !issue.missing)
+    .map((issue) => ({
+      code: "INVALID_FIELD_VALUE",
+      path: `nodes[${nodeIndex}].data.config.${issue.field}`,
+      actionType: "Function Call",
+      field: issue.field,
+      nodeId: identity.nodeId,
+      nodeLabel: identity.nodeLabel,
+      received: capReceived(config[issue.field]),
+      message: issue.message,
+    }));
 }
 
 // Node id -> a field read from each node: its config or its label.
@@ -1360,6 +1392,7 @@ export function validateWorkflowActionConfigs(
     }
 
     issues.push(...blockTriggerToggleIssues(node, nodeIndex));
+    issues.push(...functionCallTriggerIssues(node, nodeIndex));
     // One rule for every node, before any type guard: only a copy or an import
     // leaves the no-sender mark, so a save keeps it only where the stored node
     // or a saved version of this workflow held it on that id.

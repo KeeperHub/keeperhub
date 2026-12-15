@@ -45,7 +45,7 @@ type TriggerNodeShape = {
 /**
  * Map a workflow's `nodes` JSONB to its discriminant kind.
  *
- * Block triggers share the "on-chain-event" discriminant — they need
+ * Block and Function Call triggers share the "on-chain-event" discriminant — they need
  * chainId at minimum and may carry blockNumber; the executor receives them
  * via the same trigger-input wire shape.
  *
@@ -76,6 +76,7 @@ export function detectListingTriggerType(nodes: unknown): TriggerKind {
     case WorkflowTriggerEnum.EVENT:
     case WorkflowTriggerEnum.BLOCK:
     case WorkflowTriggerEnum.TEMPO_PAYMENT:
+    case WorkflowTriggerEnum.FUNCTION_CALL:
       return "on-chain-event";
     default:
       return "manual";
