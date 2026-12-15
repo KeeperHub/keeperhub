@@ -41,7 +41,11 @@ import {
   type WalletAssignments,
   walletName,
 } from "@/lib/wallet/wallet-api";
-import { getPickerTriggerType } from "@/lib/workflow/trigger-display";
+import {
+  getPickerTriggerType,
+  getTriggerStatus,
+  type TriggerStatus,
+} from "@/lib/workflow/trigger-display";
 import {
   NARROW_ONLY,
   SETTINGS_HEAD_ROW,
@@ -54,27 +58,57 @@ const NONE = "none";
 const ALL = "all";
 const WITH_FALLBACK = "fallback";
 const NO_PROJECT = "no-project";
-const ENABLED = "on";
-const DISABLED = "off";
+
+const TRIGGER_STATUSES: readonly TriggerStatus[] = [
+  "enabled",
+  "disabled",
+  "manual",
+];
+
+// The table's words for each status; Manual runs only when someone clicks Run.
+const STATUS_LABEL: Record<TriggerStatus, string> = {
+  enabled: "On",
+  disabled: "Off",
+  manual: "Manual",
+};
 
 type Pending = {
   row: WalletAssignment;
   next: WorkflowWalletPair;
 };
 
-export type Filters = {
+type Filters = {
   wallet: string;
   project: string;
-  enabled: string;
+  status: string;
   query: string;
 };
 
 export const NO_FILTERS: Filters = {
   wallet: ALL,
   project: ALL,
-  enabled: ALL,
+  status: ALL,
   query: "",
 };
+
+// Read as the sidebar does: Manual and no-trigger workflows save enabled = false.
+function statusOf(row: WalletAssignment): TriggerStatus {
+  return getTriggerStatus({
+    triggerType: getPickerTriggerType({ triggerType: row.triggerType }),
+    triggerConfig: { triggerType: row.triggerType },
+    enabled: row.enabled,
+    deactivatedAt: row.deactivatedAt,
+  });
+}
+
+// The sidebar's word for an ops switch-off; Manual already shows as the trigger.
+function statusWord(row: WalletAssignment): string | null {
+  if (row.deactivatedAt) {
+    return "Deactivated";
+  }
+  const status = statusOf(row);
+  return status === "manual" ? null : STATUS_LABEL[status];
+}
 
 function matches(row: WalletAssignment, filters: Filters): boolean {
   const needle = filters.query.trim().toLowerCase();
@@ -87,10 +121,7 @@ function matches(row: WalletAssignment, filters: Filters): boolean {
   ) {
     return false;
   }
-  if (
-    filters.enabled !== ALL &&
-    row.enabled !== (filters.enabled === ENABLED)
-  ) {
+  if (filters.status !== ALL && statusOf(row) !== filters.status) {
     return false;
   }
   if (filters.wallet === WITH_FALLBACK) {
@@ -138,8 +169,8 @@ function RowDetails({
   const trigger = getPickerTriggerType({ triggerType: row.triggerType });
   const parts = [
     projectName,
-    trigger ? `${trigger} trigger` : null,
-    row.enabled ? "On" : "Off",
+    trigger ? `${trigger} trigger` : "No trigger",
+    statusWord(row),
   ].filter((part): part is string => part !== null);
   return (
     <span className="truncate text-muted-foreground text-xs">
@@ -467,20 +498,23 @@ export function WorkflowAssignments({
           </SelectContent>
         </Select>
         <Select
-          onValueChange={(value) => setFilter("enabled", value)}
-          value={filters.enabled}
+          onValueChange={(value) => setFilter("status", value)}
+          value={filters.status}
         >
           <SelectTrigger
-            aria-label="Filter by on or off"
+            aria-label="Filter by status"
             className="w-full sm:w-32"
             size="sm"
           >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={ALL}>On or off</SelectItem>
-            <SelectItem value={ENABLED}>On</SelectItem>
-            <SelectItem value={DISABLED}>Off</SelectItem>
+            <SelectItem value={ALL}>Any status</SelectItem>
+            {TRIGGER_STATUSES.map((status) => (
+              <SelectItem key={status} value={status}>
+                {STATUS_LABEL[status]}
+              </SelectItem>
+            ))}
           </SelectContent>
         </Select>
       </div>

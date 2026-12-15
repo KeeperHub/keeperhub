@@ -1,33 +1,17 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useMemo } from "react";
 import { authClient } from "@/lib/auth-client";
-import { fetchOrgWallets } from "@/lib/wallet/wallet-api";
+import { useOrgEvmWallets } from "@/lib/wallet/use-org-evm-wallets";
 
 /** Wallet labels of the active organization, by id; empty until read. */
 export function useOrgWalletLabels(): Map<string, string> {
   const organizationId = authClient.useActiveOrganization().data?.id ?? null;
-  const [labels, setLabels] = useState<Map<string, string>>(new Map());
-  useEffect(() => {
-    setLabels(new Map());
-    if (!organizationId) {
-      return;
-    }
-    let live = true;
-    fetchOrgWallets(organizationId)
-      .then((result) => {
-        if (live && result.ok) {
-          setLabels(
-            new Map(result.data.wallets.map((w) => [w.id, w.label] as const))
-          );
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [organizationId]);
-  return labels;
+  const { wallets } = useOrgEvmWallets(organizationId);
+  return useMemo(
+    () => new Map(wallets.map((w) => [w.id, w.label] as const)),
+    [wallets]
+  );
 }
 
 /** The labels above, for rows deep in a table or a run list. */

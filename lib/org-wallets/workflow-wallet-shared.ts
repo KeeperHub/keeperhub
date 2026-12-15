@@ -3,7 +3,7 @@ import { WALLET_ERROR } from "./constants";
 import type { WalletPolicyCheck } from "./types";
 
 // Default-connection steps and the org's Safe, by where the workflow signs.
-export const SAFE_NOTICE = {
+const SAFE_NOTICE = {
   OFF_PRIMARY:
     "Steps on the default Web3 Connection will send from this workflow's wallet, not from your organization's Safe, since only the primary wallet signs for a Safe.",
   ON_PRIMARY:

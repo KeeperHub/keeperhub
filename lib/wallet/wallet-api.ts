@@ -348,6 +348,7 @@ export type WalletAssignment = {
   name: string;
   projectId: string | null;
   enabled: boolean;
+  deactivatedAt: string | null;
   triggerType: string | null;
   walletId: string;
   fallbackWalletId: string | null;

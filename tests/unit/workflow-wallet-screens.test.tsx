@@ -90,6 +90,7 @@ function row(over: Partial<WalletAssignment>): WalletAssignment {
     name: "Workflow",
     projectId: null,
     enabled: true,
+    deactivatedAt: null,
     triggerType: "Schedule",
     walletId: "p",
     fallbackWalletId: null,
@@ -262,6 +263,24 @@ describe("assignment filters", () => {
     expect(ids(rows)).toEqual(["x"]);
   });
 
+  it("filters by status as the sidebar reads it", () => {
+    const data = assignments({
+      assignments: [
+        row({ workflowId: "on" }),
+        row({ workflowId: "off", enabled: false }),
+        row({ workflowId: "man", triggerType: "Manual", enabled: false }),
+        row({ workflowId: "none", triggerType: null, enabled: false }),
+        row({ workflowId: "ops", deactivatedAt: "2026-12-01T00:00:00Z" }),
+        row({ workflowId: "old", triggerType: "Scheduled" }),
+      ],
+    });
+    const by = (status: string): string[] =>
+      ids(filterAssignments(data, { ...NO_FILTERS, status }).rows);
+    expect(by("enabled")).toEqual(["on"]);
+    expect(by("disabled")).toEqual(["off", "ops", "old"]);
+    expect(by("manual")).toEqual(["man", "none"]);
+  });
+
   it("filters by project, by on or off, and by name", () => {
     const data = assignments();
     expect(
@@ -273,10 +292,10 @@ describe("assignment filters", () => {
       )
     ).toEqual(["a", "c"]);
     expect(
-      ids(filterAssignments(data, { ...NO_FILTERS, enabled: "off" }).rows)
+      ids(filterAssignments(data, { ...NO_FILTERS, status: "disabled" }).rows)
     ).toEqual(["b"]);
     expect(
-      ids(filterAssignments(data, { ...NO_FILTERS, enabled: "on" }).rows)
+      ids(filterAssignments(data, { ...NO_FILTERS, status: "enabled" }).rows)
     ).toEqual(["a", "c"]);
     expect(
       ids(filterAssignments(data, { ...NO_FILTERS, query: "rebal" }).rows)
@@ -288,6 +307,39 @@ describe("assignment filters", () => {
 });
 
 describe("WorkflowAssignments", () => {
+  it("never calls a Manual or no-trigger workflow Off, and names a deactivated one", async () => {
+    m.fetchWalletAssignments.mockResolvedValue({
+      ok: true,
+      data: assignments({
+        assignments: [
+          row({
+            workflowId: "m",
+            name: "Payout",
+            triggerType: "Manual",
+            enabled: false,
+          }),
+          row({
+            workflowId: "n",
+            name: "Draft",
+            triggerType: null,
+            enabled: false,
+          }),
+          row({
+            workflowId: "d",
+            name: "Stopped",
+            deactivatedAt: "2026-12-01T00:00:00Z",
+          }),
+        ],
+      }),
+    });
+    await render(<WorkflowAssignments organizationId="org_1" />);
+    expect(page()).toContain("Manual trigger");
+    expect(page()).toContain("No trigger");
+    expect(page()).toContain("Schedule trigger · Deactivated");
+    expect(page()).not.toContain("· Off");
+    expect(page()).not.toContain("· On");
+  });
+
   it("shows project, trigger and state, and locks the selects for members", async () => {
     m.fetchWalletAssignments.mockResolvedValue({
       ok: true,
@@ -295,6 +347,8 @@ describe("WorkflowAssignments", () => {
     });
     await render(<WorkflowAssignments organizationId="org_1" />);
     expect(page()).toContain("Treasury ops · Schedule trigger · Off");
+    expect(page()).toContain("Schedule trigger · On");
+    expect(page()).not.toContain("· Manual");
     expect(page()).toContain("Only owners and admins");
     for (const name of ["Wallet of Payroll", "Fallback of Payroll"]) {
       const select = container.querySelector(`[aria-label^="${name}"]`);

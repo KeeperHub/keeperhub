@@ -8,7 +8,7 @@ import { truncateAddress } from "@/lib/address-utils";
 import type { RunWallet } from "@/lib/org-wallets/run-wallet-view";
 
 /** A wallet's label, short address and a copy button. */
-export function NamedWallet({
+function NamedWallet({
   label,
   address,
 }: {

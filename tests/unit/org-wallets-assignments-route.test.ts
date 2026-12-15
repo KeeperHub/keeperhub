@@ -40,6 +40,7 @@ const ROW = {
   workflowId: "wf1",
   name: "Payroll",
   enabled: true,
+  deactivatedAt: null,
   walletId: "a1",
   fallbackWalletId: null,
   triggerType: "Schedule",

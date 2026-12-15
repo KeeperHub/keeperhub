@@ -426,7 +426,7 @@
       "path": "/api/organizations/{organizationId}/wallets/{walletId}",
       "route_file": "app/api/organizations/[organizationId]/wallets/[walletId]/route.ts",
       "source": "docs/api/organizations.md",
-      "line": 414
+      "line": 415
     },
     {
       "method": "PATCH",
@@ -573,21 +573,21 @@
       "path": "/api/organizations/{organizationId}/wallets/requests",
       "route_file": "app/api/organizations/[organizationId]/wallets/requests/route.ts",
       "source": "docs/api/organizations.md",
-      "line": 312
+      "line": 313
     },
     {
       "method": "POST",
       "path": "/api/organizations/{organizationId}/wallets/requests/{requestId}/confirm",
       "route_file": "app/api/organizations/[organizationId]/wallets/requests/[requestId]/confirm/route.ts",
       "source": "docs/api/organizations.md",
-      "line": 364
+      "line": 365
     },
     {
       "method": "POST",
       "path": "/api/organizations/{organizationId}/wallets/requests/{requestId}/resend",
       "route_file": "app/api/organizations/[organizationId]/wallets/requests/[requestId]/resend/route.ts",
       "source": "docs/api/organizations.md",
-      "line": 349
+      "line": 350
     },
     {
       "method": "POST",

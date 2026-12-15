@@ -319,6 +319,7 @@ describe.skipIf(SKIP)("workflow wallets (db-backed)", () => {
       fallbackChainIds: [],
     });
     await addRunFallbackChain(RUN, CHAIN);
+    await queryClient`UPDATE workflows SET deactivated_at = '2026-12-01T00:00:00Z' WHERE id = ${OTHER_WORKFLOW}`;
     const list = await listWorkflowWalletAssignments(ORG, PRIMARY);
     const mine = list.find((row) => row.workflowId === WORKFLOW);
     const other = list.find((row) => row.workflowId === OTHER_WORKFLOW);
@@ -326,6 +327,7 @@ describe.skipIf(SKIP)("workflow wallets (db-backed)", () => {
       walletId: SECOND,
       fallbackWalletId: THIRD,
       triggerType: "Schedule",
+      deactivatedAt: null,
       lastRunWalletId: SECOND,
       lastRunUsedFallback: true,
       lastRunFallbackChainIds: [CHAIN],
@@ -334,6 +336,7 @@ describe.skipIf(SKIP)("workflow wallets (db-backed)", () => {
       walletId: PRIMARY,
       fallbackWalletId: null,
       triggerType: null,
+      deactivatedAt: "2026-12-01T00:00:00.000Z",
       lastRunWalletId: null,
       lastRunUsedFallback: false,
       lastRunFallbackChainIds: [],
