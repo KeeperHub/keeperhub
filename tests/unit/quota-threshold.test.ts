@@ -7,6 +7,7 @@ vi.mock("@/lib/db/schema", () => ({
   organizationSubscriptions: {},
 }));
 
+import { resolveUsageWindow } from "@/lib/billing/execution-limit-core";
 import {
   buildQuotaStatus,
   crossedQuotaThreshold,
@@ -27,7 +28,7 @@ function status(params: {
     planOverrides: null,
     used: params.used,
     debtExecutions: params.debtExecutions ?? 0,
-    now: NOW,
+    window: resolveUsageWindow(null, NOW),
   });
 }
 
@@ -93,7 +94,7 @@ describe("buildQuotaStatus", () => {
     expect(withDebt?.threshold).toBe(80);
   });
 
-  it("marks the period as the UTC month containing now", () => {
+  it("marks the period as the usage window it was counted over", () => {
     const current = status({ used: 4000 });
     expect(current?.periodStart.toISOString()).toBe("2026-06-01T00:00:00.000Z");
     expect(current?.periodEnd.toISOString()).toBe("2026-07-01T00:00:00.000Z");

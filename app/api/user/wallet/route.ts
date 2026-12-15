@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { integrations, organizationWallets } from "@/lib/db/schema";
+import { organizationWallets } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import {
   auditFromAuth,
@@ -294,58 +294,15 @@ export async function POST(request: Request) {
   }
 }
 
-export async function DELETE(request: Request) {
-  try {
-    // 1. Validate user, organization, and admin permissions
-    const validation = await validateUserAndOrganization(request);
-    if ("error" in validation) {
-      return NextResponse.json(
-        { error: validation.error },
-        { status: validation.status }
-      );
-    }
-    const { organizationId } = validation;
-
-    const deletedWallet = await db
-      .delete(organizationWallets)
-      .where(
-        and(
-          eq(organizationWallets.organizationId, organizationId),
-          eq(organizationWallets.isActive, true)
-        )
-      )
-      .returning();
-
-    if (deletedWallet.length === 0) {
-      return NextResponse.json(
-        { error: "No wallet found to delete" },
-        { status: 404 }
-      );
-    }
-
-    // 3. Delete associated Web3 integration record only if no wallet remains
-    const remaining = await db
-      .select({ id: organizationWallets.id })
-      .from(organizationWallets)
-      .where(eq(organizationWallets.organizationId, organizationId))
-      .limit(1);
-
-    if (remaining.length === 0) {
-      await db
-        .delete(integrations)
-        .where(
-          and(
-            eq(integrations.organizationId, organizationId),
-            eq(integrations.type, "web3")
-          )
-        );
-    }
-
-    return NextResponse.json({
-      success: true,
-      message: "Wallet deleted successfully",
-    });
-  } catch (error) {
-    return apiError(error, "Failed to delete wallet");
-  }
+// Deleting the organization wallet is disabled: it would cut KeeperHub off
+// from the wallet and its funds. Kept as a 410 so old clients get a clear error.
+export function DELETE(): NextResponse {
+  return NextResponse.json(
+    {
+      error:
+        "Deleting the organization wallet is not supported. It is removed only with its organization.",
+      code: "wallet_delete_unsupported",
+    },
+    { status: 410 }
+  );
 }

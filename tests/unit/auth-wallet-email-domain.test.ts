@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("ioredis", () => ({ Redis: class {} }));
+vi.mock("@/lib/auth/signup-email-policy", () => ({
+  signupEmailRefusal: vi.fn(() => Promise.resolve(null)),
+  signInCodeRefusal: vi.fn(() => Promise.resolve(null)),
+}));
 
 import { auth } from "@/lib/auth";
 

@@ -35,6 +35,7 @@ vi.mock("../../lib/phantom.js", () => ({
 
 import { sqs } from "../../lib/sqs-client.js";
 import {
+  type DispatchResult,
   cronOccurrencesBetween,
   dispatch,
   fetchSchedules,
@@ -464,6 +465,12 @@ describe("dispatch", () => {
     vi.useRealTimers();
   });
 
+  // One pass over the minute before the current fake time, as a steady tick runs it.
+  function dispatchLastMinute(): Promise<DispatchResult> {
+    const now = new Date();
+    return dispatch(new Date(now.getTime() - 60_000), now);
+  }
+
   function stubFetch(schedules: unknown[]): void {
     vi.stubGlobal(
       "fetch",
@@ -477,7 +484,7 @@ describe("dispatch", () => {
   it("returns zero counts when no schedules are returned", async () => {
     stubFetch([]);
 
-    await expect(dispatch()).resolves.toEqual({
+    await expect(dispatchLastMinute()).resolves.toEqual({
       evaluated: 0,
       triggered: 0,
       errors: 0,
@@ -496,7 +503,7 @@ describe("dispatch", () => {
     ]);
     mockedSqsSend.mockResolvedValue(sqsOkResponse);
 
-    const result = await dispatch();
+    const result = await dispatchLastMinute();
 
     expect(result).toEqual({ evaluated: 1, triggered: 1, errors: 0 });
     expect(mockedSqsSend).toHaveBeenCalledOnce();
@@ -520,7 +527,7 @@ describe("dispatch", () => {
       },
     ]);
 
-    const result = await dispatch();
+    const result = await dispatchLastMinute();
 
     expect(result).toEqual({ evaluated: 1, triggered: 0, errors: 0 });
     expect(mockedSqsSend).not.toHaveBeenCalled();
@@ -545,7 +552,7 @@ describe("dispatch", () => {
       .mockRejectedValueOnce(new Error("SQS down"))
       .mockResolvedValueOnce(sqsOkResponse);
 
-    const result = await dispatch();
+    const result = await dispatchLastMinute();
 
     expect(result).toEqual({ evaluated: 2, triggered: 1, errors: 1 });
     expect(mockedSqsSend).toHaveBeenCalledTimes(2);
@@ -576,7 +583,7 @@ describe("dispatch", () => {
     ]);
     mockedSqsSend.mockRejectedValue(new Error("SQS down for the whole batch"));
 
-    const result = await dispatch();
+    const result = await dispatchLastMinute();
 
     expect(result).toEqual({ evaluated: 3, triggered: 0, errors: 3 });
     expect(mockedSqsSend).toHaveBeenCalledTimes(3);
@@ -598,7 +605,7 @@ describe("dispatch", () => {
       },
     ]);
 
-    const result = await dispatch();
+    const result = await dispatchLastMinute();
 
     expect(result).toEqual({ evaluated: 1, triggered: 0, errors: 0 });
     expect(mockedSqsSend).not.toHaveBeenCalled();
@@ -629,14 +636,14 @@ describe("dispatch", () => {
       .mockResolvedValueOnce(sqsOkResponse)
       .mockRejectedValueOnce(new Error("SQS down"));
 
-    const result = await dispatch();
+    const result = await dispatchLastMinute();
 
     expect(result).toEqual({ evaluated: 3, triggered: 1, errors: 1 });
     expect(mockedSqsSend).toHaveBeenCalledTimes(2);
   });
 
   it("captures `now` once per pass (clock advance mid-batch does not change evaluation)", async () => {
-    // dispatch() does `const now = new Date()` once before the loop. If
+    // dispatch() evaluates every schedule against one `now`. If
     // a future refactor moves `new Date()` into the loop body, schedules
     // late in a slow batch could fall outside the trigger window. Pin the
     // current behavior: advance the wall clock by 2 minutes between
@@ -665,7 +672,7 @@ describe("dispatch", () => {
       })
       .mockResolvedValueOnce(sqsOkResponse);
 
-    const result = await dispatch();
+    const result = await dispatchLastMinute();
 
     expect(result).toEqual({ evaluated: 2, triggered: 2, errors: 0 });
     expect(mockedSqsSend).toHaveBeenCalledTimes(2);
@@ -683,7 +690,7 @@ describe("dispatch", () => {
 
     // The 500 is retried on the client's backoff schedule; this describe runs
     // on fake timers, so drive the waits before awaiting the rejection.
-    const rejection = expect(dispatch()).rejects.toThrow(
+    const rejection = expect(dispatchLastMinute()).rejects.toThrow(
       /API GET \/api\/internal\/schedules failed: 500/,
     );
     await vi.runAllTimersAsync();
@@ -716,7 +723,7 @@ describe("dispatch", () => {
     ]);
     mockedSqsSend.mockResolvedValue(sqsOkResponse);
 
-    return dispatch().then((result) => {
+    return dispatchLastMinute().then((result) => {
       expect(result).toEqual({ evaluated: 1, triggered: 1, errors: 0 });
       expect(mockedSqsSend).toHaveBeenCalledOnce();
     });
@@ -741,7 +748,7 @@ describe("dispatch", () => {
     ]);
     mockedSqsSend.mockResolvedValue(sqsOkResponse);
 
-    return dispatch().then((result) => {
+    return dispatchLastMinute().then((result) => {
       expect(result).toEqual({ evaluated: 1, triggered: 0, errors: 0 });
       expect(mockedSqsSend).not.toHaveBeenCalled();
     });
@@ -763,7 +770,7 @@ describe("dispatch", () => {
     ]);
     mockedSqsSend.mockResolvedValue(sqsOkResponse);
 
-    await dispatch();
+    await dispatchLastMinute();
 
     expect(createPhantomExecution).toHaveBeenCalledWith(
       "wf-1",
@@ -794,7 +801,7 @@ describe("dispatch", () => {
     ]);
     mockedSqsSend.mockResolvedValue(sqsOkResponse);
 
-    const result = await dispatch();
+    const result = await dispatchLastMinute();
 
     expect(result).toEqual({ evaluated: 1, triggered: 0, errors: 0 });
     expect(mockedSqsSend).not.toHaveBeenCalled();
@@ -818,7 +825,7 @@ describe("dispatch", () => {
     ]);
     mockedSqsSend.mockResolvedValue(sqsOkResponse);
 
-    const result = await dispatch();
+    const result = await dispatchLastMinute();
 
     expect(result).toEqual({ evaluated: 1, triggered: 0, errors: 0 });
     expect(mockedSqsSend).not.toHaveBeenCalled();
@@ -840,7 +847,7 @@ describe("dispatch", () => {
     ]);
     mockedSqsSend.mockRejectedValue(new Error("SQS down"));
 
-    const result = await dispatch();
+    const result = await dispatchLastMinute();
 
     expect(result).toEqual({ evaluated: 1, triggered: 0, errors: 1 });
     expect(failPhantomExecution).toHaveBeenCalledWith(
@@ -862,7 +869,7 @@ describe("dispatch", () => {
     ]);
     mockedSqsSend.mockResolvedValue(sqsOkResponse);
 
-    const result = await dispatch();
+    const result = await dispatchLastMinute();
 
     expect(result).toEqual({ evaluated: 1, triggered: 1, errors: 0 });
     const command = mockedSqsSend.mock.calls[0][0] as SendMessageCommand;
@@ -886,7 +893,7 @@ describe("dispatch", () => {
     mockedSqsSend.mockResolvedValue(sqsOkResponse);
 
     const lastTickAt = new Date("2024-01-15T08:30:00Z");
-    const result = await dispatch(lastTickAt);
+    const result = await dispatch(lastTickAt, new Date());
 
     // window (08:30, 10:00:01] contains 09:00:00 and 10:00:00
     expect(result).toEqual({ evaluated: 1, triggered: 2, errors: 0 });
@@ -896,6 +903,66 @@ describe("dispatch", () => {
     );
     expect(bodies[0].triggerTime).toBe("2024-01-15T09:00:00.000Z");
     expect(bodies[1].triggerTime).toBe("2024-01-15T10:00:00.000Z");
+  });
+
+  it("catch-up: does not fire a slot from before the schedule was created", async () => {
+    // Window (09:00, 09:06:30] holds the 09:05 slot of both schedules.
+    vi.setSystemTime(new Date("2024-01-15T09:06:30Z"));
+    stubFetch([
+      {
+        id: "sched-old",
+        workflowId: "wf-old",
+        cronExpression: "*/5 * * * *",
+        timezone: "UTC",
+        createdAt: "2024-01-15T09:04:00.000Z",
+      },
+      {
+        id: "sched-new",
+        workflowId: "wf-new",
+        cronExpression: "*/5 * * * *",
+        timezone: "UTC",
+        createdAt: "2024-01-15T09:05:30.000Z",
+      },
+    ]);
+    mockedSqsSend.mockResolvedValue(sqsOkResponse);
+
+    const result = await dispatch(new Date("2024-01-15T09:00:00Z"), new Date());
+
+    expect(result).toEqual({ evaluated: 2, triggered: 1, errors: 0 });
+    const body = JSON.parse(
+      (mockedSqsSend.mock.calls[0][0] as SendMessageCommand).input
+        .MessageBody ?? "",
+    );
+    expect(body).toMatchObject({
+      scheduleId: "sched-old",
+      triggerTime: "2024-01-15T09:05:00.000Z",
+    });
+  });
+
+  it("catch-up: does not fire an interval slot from before the schedule was created", async () => {
+    // Window (09:00, 09:11] holds the 09:05 and 09:10 slots; only 09:10 follows creation.
+    vi.setSystemTime(new Date("2024-01-15T09:11:00Z"));
+    stubFetch([
+      {
+        id: "sched-interval",
+        workflowId: "wf-interval",
+        cronExpression: "0 0 1 1 *",
+        timezone: "UTC",
+        intervalSeconds: 300,
+        anchorAt: "2024-01-15T08:00:00.000Z",
+        createdAt: "2024-01-15T09:05:30.000Z",
+      },
+    ]);
+    mockedSqsSend.mockResolvedValue(sqsOkResponse);
+
+    const result = await dispatch(new Date("2024-01-15T09:00:00Z"), new Date());
+
+    expect(result).toEqual({ evaluated: 1, triggered: 1, errors: 0 });
+    const body = JSON.parse(
+      (mockedSqsSend.mock.calls[0][0] as SendMessageCommand).input
+        .MessageBody ?? "",
+    );
+    expect(body.triggerTime).toBe("2024-01-15T09:10:00.000Z");
   });
 
   it("triggerTime is the occurrence timestamp, not now", async () => {
@@ -911,7 +978,7 @@ describe("dispatch", () => {
     ]);
     mockedSqsSend.mockResolvedValue(sqsOkResponse);
 
-    await dispatch();
+    await dispatchLastMinute();
 
     const body = JSON.parse(
       (mockedSqsSend.mock.calls[0][0] as SendMessageCommand).input

@@ -26,6 +26,14 @@ const HOT_TABLES = [
   "workflow_executions",
 ];
 const LAST_BEFORE_PREP = 171;
+// Prep for later @requires-db-prep migrations on hot tables, as their headers give it.
+const LATER_PREP = [
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_workflow_executions_triggered_by_user_api_key_id ON workflow_executions USING btree (triggered_by_user_api_key_id) WHERE triggered_by_user_api_key_id IS NOT NULL",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_workflow_executions_triggered_by_org_api_key_id ON workflow_executions USING btree (triggered_by_org_api_key_id) WHERE triggered_by_org_api_key_id IS NOT NULL",
+  "SET lock_timeout = '3s'; CREATE TRIGGER queue_alert_check_system_error AFTER INSERT OR UPDATE OF status ON workflow_executions FOR EACH ROW WHEN (NEW.status = 'system_error') EXECUTE FUNCTION public.queue_alert_check(); RESET lock_timeout",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_workflow_executions_workflow_started_counted_v2 ON workflow_executions USING btree (workflow_id, (CASE WHEN status <> 'skipped' THEN started_at END) DESC) WHERE (status <> 'skipped' AND completed_at IS NOT NULL AND deleted_at IS NULL AND (status <> 'error' OR error_category IS DISTINCT FROM 'billing' OR billable))",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_workflow_executions_workflow_started_landed_v2 ON workflow_executions USING btree (workflow_id, (CASE WHEN status <> 'skipped' THEN started_at END) DESC) WHERE (status <> 'skipped' AND completed_at IS NOT NULL AND deleted_at IS NULL AND (status <> 'error' OR error_category IS DISTINCT FROM 'billing' OR billable)) AND status <> 'not_landed'",
+];
 const BREAKPOINT = "--> statement-breakpoint";
 const SQL_COMMENT_RE = /^\s*--.*$/gm;
 const RUNBOOK = path.join(process.cwd(), "specs/bundle-sends-operations.md");
@@ -167,6 +175,11 @@ describe.skipIf(skip)("db-prep runbook for 0172 to 0181", () => {
         "SELECT current_setting('statement_timeout') AS s, current_setting('lock_timeout') AS l"
       );
       afterBlock = `${rows[0].s}/${rows[0].l}`;
+      await client.query("SET lock_timeout = 0");
+      await client.query("SET statement_timeout = 0");
+      for (const line of LATER_PREP) {
+        await client.query(line);
+      }
     });
     await admin.query(`CREATE DATABASE "${invalid}" TEMPLATE "${prepped}"`);
   }, 180_000);

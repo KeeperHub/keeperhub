@@ -32,6 +32,7 @@ import { HOST_NOT_ALLOWED_MESSAGE } from "@/lib/db/connection-utils";
 import { logSecurityEvent } from "@/lib/logging";
 import {
   checkConnectTarget,
+  currentSafeFetchCaller,
   runWithSafeFetchPlugin,
   SsrfBlockedError,
   stripIpv6Brackets,
@@ -78,7 +79,7 @@ export function assertSinglePostgresHost(url: string): void {
   }
 }
 
-function recordBlockedConnection(
+export function recordBlockedConnection(
   error: SsrfBlockedError,
   plugin: string
 ): void {
@@ -87,6 +88,7 @@ function recordBlockedConnection(
     hostname: error.hostname,
     resolved_ip: error.resolvedIp,
     reason: error.reason,
+    ...currentSafeFetchCaller(),
   });
 }
 

@@ -16,6 +16,10 @@ import { nanoid } from "nanoid";
 import { generateSiweNonce } from "viem/siwe";
 import { recordWalletInAddressBook } from "@/lib/address-book/record-wallet";
 import { rateLimitBypassRule, testEndpointsEnabled } from "@/lib/admin-auth";
+import {
+  signInCodeRefusal,
+  signupEmailRefusal,
+} from "@/lib/auth/signup-email-policy";
 import { verifySiweSignature } from "@/lib/auth/siwe-verify";
 import {
   isWalletEmail,
@@ -43,6 +47,18 @@ import {
   logWarn,
 } from "@/lib/logging";
 import { revokeRefreshTokensForUserOrg } from "@/lib/mcp/oauth-store";
+import {
+  hasActiveOwner,
+  NO_ACTIVE_OWNER_MESSAGE,
+} from "@/lib/org/active-owner";
+import {
+  assertAcceptableRole,
+  assertAddableRole,
+  assertInvitableRole,
+  assertRoleChange,
+} from "@/lib/org/assignable-role";
+import { keepJoinIfOwnerActive } from "@/lib/org/join-guard";
+import { noteKeepsOwnerRefusal } from "@/lib/org/keeps-owner";
 import { revokeMcpGrantsOnViewerDowngrade } from "@/lib/org/viewer-downgrade";
 import { isViewerRole, VIEWER_ROLE } from "@/lib/organization/role-label";
 import { recordAuditEvent } from "@/lib/security/audit-log";
@@ -289,6 +305,14 @@ const plugins = [
   // end keeperhub code //
   emailOTP({
     async sendVerificationOTP({ email, otp, type }) {
+      const refusal = await signInCodeRefusal(email, type);
+      if (refusal) {
+        logUserError(
+          ErrorCategory.VALIDATION,
+          `[Auth] Refused sign-in code for blocked email: ${email}`
+        );
+        throw new APIError("BAD_REQUEST", { message: refusal });
+      }
       console.log(`[Auth] Sending OTP to ${email} for ${type}`);
       const success = await sendVerificationOTP({
         email,
@@ -475,7 +499,30 @@ const plugins = [
         await Promise.resolve();
       },
 
+      // Roles that would add or swap an owner outside the protected transfer.
+      async beforeAddMember(data) {
+        assertAddableRole(data.member.role);
+        await Promise.resolve();
+      },
+
+      async beforeUpdateMemberRole(data) {
+        assertRoleChange(data.member.role, data.newRole);
+        await Promise.resolve();
+      },
+
+      async beforeAcceptInvitation(data) {
+        assertAcceptableRole(data.invitation.role);
+        // Nobody joins an organization whose Owner was deactivated.
+        if (!(await hasActiveOwner(db, data.invitation.organizationId))) {
+          throw new APIError("CONFLICT", {
+            message: NO_ACTIVE_OWNER_MESSAGE,
+            code: "NO_ACTIVE_OWNER",
+          });
+        }
+      },
+
       async beforeCreateInvitation(data) {
+        assertInvitableRole(data.invitation.role);
         if (isDisposableEmailDomain(data.invitation.email)) {
           throw new APIError("BAD_REQUEST", {
             message: DISPOSABLE_EMAIL_REJECTION_MESSAGE,
@@ -499,6 +546,52 @@ const plugins = [
       },
 
       async afterAcceptInvitation(data) {
+        // The Owner may have been deactivated between beforeAcceptInvitation and the join.
+        let kept = true;
+        try {
+          kept = await keepJoinIfOwnerActive({
+            organizationId: data.organization.id,
+            memberId: data.member.id,
+            userId: data.user.id,
+            invitationId: data.invitation.id,
+          });
+        } catch (error) {
+          // Keeps the join: the guard only matters in a rare race.
+          logSystemError(
+            ErrorCategory.DATABASE,
+            "[Org] Owner re-check after invitation accept failed",
+            error,
+            { organizationId: data.organization.id }
+          );
+        }
+        if (!kept) {
+          // Accepted while the last Owner was being deactivated: worth seeing.
+          logSystemWarn(
+            ErrorCategory.DATABASE,
+            "[Org] Undid a join: the organization has no active Owner",
+            undefined,
+            {
+              organizationId: data.organization.id,
+              invitationId: data.invitation.id,
+            }
+          );
+          await recordAuditEvent({
+            actor: {
+              userId: data.user.id,
+              organizationId: data.organization.id,
+              authMethod: "session",
+            },
+            action: "member.join_undone",
+            resourceType: "member",
+            resourceId: data.member.id,
+            before: { role: data.member.role },
+            metadata: { invitationId: data.invitation.id },
+          });
+          throw new APIError("CONFLICT", {
+            message: NO_ACTIVE_OWNER_MESSAGE,
+            code: "NO_ACTIVE_OWNER",
+          });
+        }
         await recordAuditEvent({
           actor: {
             userId: data.user.id,
@@ -788,7 +881,6 @@ export const auth = betterAuth({
           // message to the client verbatim so the dialog can render a
           // specific UX instead of better-auth's generic "Failed to create
           // user" string.
-          await Promise.resolve();
           const email = typeof user.email === "string" ? user.email : null;
 
           // Wallet (SIWE) signups arrive with `name` set to the raw 0x
@@ -807,14 +899,13 @@ export const auth = betterAuth({
             return { data: { name: generateHandle() } };
           }
 
-          if (email && isDisposableEmailDomain(email)) {
+          const refusal = email ? await signupEmailRefusal(email) : null;
+          if (refusal) {
             logUserError(
               ErrorCategory.VALIDATION,
-              `[Auth] Rejected signup for disposable email domain: ${email}`
+              `[Auth] Rejected signup for blocked email: ${email}`
             );
-            throw new APIError("BAD_REQUEST", {
-              message: DISPOSABLE_EMAIL_REJECTION_MESSAGE,
-            });
+            throw new APIError("BAD_REQUEST", { message: refusal });
           }
         },
         after: async (user) => {
@@ -1219,6 +1310,7 @@ export const auth = betterAuth({
   },
   onAPIError: {
     onError: (error, _ctx) => {
+      noteKeepsOwnerRefusal(error);
       // KEEP-612: emit the sessions-backstop detection signal if this error
       // is the migration-0090 KH001 reject (a deactivated-user session insert
       // that bypassed the session.create.before gate). reportSessionBackstop

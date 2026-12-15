@@ -107,7 +107,8 @@ Sponsored transactions cannot carry a custom priority fee. The gas sponsor sets 
 
 - **Sponsor gas on**: the Priority Fee field is disabled and the network's default tip is used, paid by the sponsor.
 - **Sponsor gas off**: the Priority Fee field is editable. The node pays gas from the sending wallet, with your tip.
-- Any change that disables the field clears the priority fee, so a value you can no longer edit never changes how the node sends; the editor shows a notice when it does. A fee saved through the API while the field is disabled stays set and keeps the node off sponsorship; turn off Sponsor gas to clear it. For example: turning Sponsor gas on, or, with Sponsor gas on, setting Simulate at back to Latest block, switching to a network that gas sponsorship covers, setting Send as back to Normal transaction, moving off a Safe, or switching from Batch Write Contract to Write Contract.
+- Any change that disables the field clears the priority fee, so a value you can no longer edit never changes how the node sends; the editor shows a notice when it does. For example: turning Sponsor gas on, or, with Sponsor gas on, setting Simulate at back to Latest block, switching to a network that gas sponsorship covers, setting Send as back to Normal transaction, moving off a Safe, or switching from Batch Write Contract to Write Contract.
+- A priority fee saved while the field is disabled, for example through the API, is not used. The node is sponsored, and if sponsorship falls back it pays at the network default. The editor shows a warning on the field with a **Clear** button.
 
 The field is also editable when the node cannot be sponsored anyway: on a network that gas sponsorship does not cover, with Send as set to Private relay, through a Safe, or with Simulate at set to Next block.
 
@@ -157,7 +158,8 @@ Sponsored transactions cannot carry a custom max fee. The gas sponsor sets the f
 
 - **Sponsor gas on**: the Max Fee field is disabled and there is no cap; the sponsor sets the fees.
 - **Sponsor gas off**: the Max Fee field is editable. The node pays gas from the sending wallet, within your cap.
-- Any change that disables the field clears the max fee, so a value you can no longer edit never changes how the node sends; the editor shows a notice when it does. A fee saved through the API while the field is disabled stays set and keeps the node off sponsorship; turn off Sponsor gas to clear it. For example: turning Sponsor gas on, or, with Sponsor gas on, setting Simulate at back to Latest block, switching to a network that gas sponsorship covers, setting Send as back to Normal transaction, moving off a Safe, or switching from Batch Write Contract to Write Contract.
+- Any change that disables the field clears the max fee, so a value you can no longer edit never changes how the node sends; the editor shows a notice when it does. For example: turning Sponsor gas on, or, with Sponsor gas on, setting Simulate at back to Latest block, switching to a network that gas sponsorship covers, setting Send as back to Normal transaction, moving off a Safe, or switching from Batch Write Contract to Write Contract.
+- A max fee saved while the field is disabled, for example through the API, is not used. The node is sponsored, and if sponsorship falls back it pays at the network default. The editor shows a warning on the field with a **Clear** button.
 
 The field is also editable when the node cannot be sponsored anyway: on a network that gas sponsorship does not cover, with Send as set to Private relay, through a Safe, or with Simulate at set to Next block.
 
@@ -278,8 +280,8 @@ Sponsored transactions are built and paid for by the gas sponsor, which sets the
 | Setting | With Sponsor gas on | With Sponsor gas off |
 |---------|---------------------|----------------------|
 | [Gas Limit](#gas-limit-and-gas-sponsorship) | Shown, with a warning. A sponsored send ignores it; it is used only if sponsorship falls back for that run | Always used |
-| [Priority Fee](#priority-fee-and-gas-sponsorship) | Disabled, and cleared when a change disables it | Editable and used |
-| [Max Fee](#max-fee-and-gas-sponsorship) | Disabled, and cleared when a change disables it | Editable and used |
+| [Priority Fee](#priority-fee-and-gas-sponsorship) | Disabled and not used. Cleared when a change disables it; a value saved another way shows a warning | Editable and used |
+| [Max Fee](#max-fee-and-gas-sponsorship) | Disabled and not used. Cleared when a change disables it; a value saved another way shows a warning | Editable and used |
 
 Priority Fee and Max Fee are disabled while sponsored because a fee you choose cannot be honoured on a sponsored transaction. They stay on the form, with a note under each, so you can see they exist and turn off Sponsor gas to use them. The Gas Limit stays editable because it still applies whenever the node ends up paying its own gas.
 

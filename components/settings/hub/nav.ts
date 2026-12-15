@@ -181,9 +181,6 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
               "leave organization",
               "delete organization",
               "remove organization",
-              "transfer ownership",
-              "hand over ownership",
-              "new owner",
               "quit organization",
             ],
           },
@@ -209,6 +206,9 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
               "owner",
               "admin",
               "permissions",
+              "transfer ownership",
+              "hand over ownership",
+              "new owner",
             ],
           },
           {
@@ -670,6 +670,10 @@ export function isSettingsItemVisible(
   }
   return true;
 }
+
+/** Ownership moves from the Members card on the Users page. */
+export const transferOwnershipHref = (organizationId: string): string =>
+  `/settings/${organizationId}/users?highlight=${settingsAnchor("Members")}`;
 
 /** Stable id for a settings card, so a search match can point at one. */
 export function settingsAnchor(entry: string): string {

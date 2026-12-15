@@ -11,6 +11,7 @@ import {
   buildPendingOauthMfaSetCookie,
   encodePendingOauthMfaCookie,
 } from "@/lib/oauth-mfa-cookie";
+import { withKeepsOwnerReply } from "@/lib/org/keeps-owner";
 import { isViewerRole } from "@/lib/organization/role-label";
 import { issueCliDeviceApiKey } from "@/lib/organization-api-key";
 import {
@@ -518,7 +519,7 @@ export async function POST(req: Request) {
     if (mfaPending) {
       return mfaPending;
     }
-    const res = await handlers.POST(req);
+    const res = await withKeepsOwnerReply(() => handlers.POST(req));
     return normalizeRateLimitRetryAfter(
       await issueApiKeyForDeviceGrant(req, res)
     );

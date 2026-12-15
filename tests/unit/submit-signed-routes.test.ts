@@ -376,9 +376,9 @@ describe("send route reporting", () => {
 
   it("reports no route when every endpoint answered with a refusal", async () => {
     stubManaged({
-      broadcast: () => Promise.reject(rpcRefusal("insufficient funds for gas")),
+      broadcast: () => Promise.reject(rpcRefusal("intrinsic gas too low")),
     });
-    extras({ [EXTRA_A]: () => rpcError("insufficient funds for gas") });
+    extras({ [EXTRA_A]: () => rpcError("intrinsic gas too low") });
     const report: SendReport = {};
 
     const out = await send(manager({ extras: [EXTRA_A] }), report);

@@ -1,6 +1,7 @@
 import postgres from "postgres";
 import {
   assertSinglePostgresHost,
+  recordBlockedConnection,
   withPublicOnlySocket,
 } from "@/lib/db/connection-host-guard";
 import {
@@ -111,6 +112,7 @@ export async function handleDatabaseTest(
  */
 async function assertPluginUrlFieldsArePublic(
   plugin: IntegrationPlugin,
+  type: string,
   config: Record<string, unknown>
 ): Promise<TestConnectionResult | null> {
   for (const field of plugin.formFields) {
@@ -125,6 +127,7 @@ async function assertPluginUrlFieldsArePublic(
       await assertUrlIsPublic(value.trim());
     } catch (error) {
       if (error instanceof SsrfBlockedError) {
+        recordBlockedConnection(error, type);
         return { status: "error", message: `${field.label}: ${error.message}` };
       }
       // A secret url field may be a stored value: never echo it back.
@@ -150,7 +153,7 @@ export async function handlePluginTest(
   if (!plugin.testConfig) {
     return { status: "error", message: "Integration does not support testing" };
   }
-  const urlGuard = await assertPluginUrlFieldsArePublic(plugin, config);
+  const urlGuard = await assertPluginUrlFieldsArePublic(plugin, type, config);
   if (urlGuard) {
     return urlGuard;
   }

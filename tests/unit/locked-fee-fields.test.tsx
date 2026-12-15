@@ -56,17 +56,26 @@ afterEach(() => {
 
 function render(
   fields: ActionConfigFieldBase[],
-  config: Record<string, unknown>
+  config: Record<string, unknown>,
+  onUpdateConfig: (key: string, value: unknown) => void = () => undefined,
+  disabled?: boolean
 ): void {
   act(() => {
     root.render(
       <ActionConfigRenderer
         config={config}
+        disabled={disabled}
         fields={fields}
-        onUpdateConfig={() => undefined}
+        onUpdateConfig={onUpdateConfig}
       />
     );
   });
+}
+
+function ignoredFeeNotice(key: string): HTMLElement | null {
+  return container.querySelector<HTMLElement>(
+    `[data-testid="ignored-fee-${key}"]`
+  );
 }
 
 function textbox(key: string): HTMLElement | null {
@@ -110,6 +119,55 @@ describe("Write Contract fee settings while sponsored", () => {
         container.querySelector(`[data-testid="field-locked-${field.key}"]`)
       ).toBeNull();
     }
+  });
+
+  it("warns about a fee saved while locked, and Clear empties it", () => {
+    const onUpdateConfig = vi.fn();
+    const config = {
+      network: COVERED_NETWORK,
+      priorityFeeGwei: "3",
+      maxFeeGwei: "50",
+    };
+    render(fields, config, onUpdateConfig);
+
+    for (const field of fields) {
+      const notice = ignoredFeeNotice(field.key);
+      expect(notice?.textContent).toContain("Not used: Sponsor gas is on");
+      expect(
+        container.querySelector(`[data-testid="field-locked-${field.key}"]`)
+      ).toBeNull();
+      const clear = container.querySelector<HTMLButtonElement>(
+        `[data-testid="ignored-fee-clear-${field.key}"]`
+      );
+      act(() => clear?.click());
+      expect(onUpdateConfig).toHaveBeenCalledWith(field.key, "");
+    }
+  });
+
+  it("offers no Clear to a viewer", () => {
+    render(
+      fields,
+      { network: COVERED_NETWORK, priorityFeeGwei: "3" },
+      () => undefined,
+      true
+    );
+
+    expect(ignoredFeeNotice("priorityFeeGwei")).not.toBeNull();
+    expect(
+      container.querySelector(
+        '[data-testid="ignored-fee-clear-priorityFeeGwei"]'
+      )
+    ).toBeNull();
+  });
+
+  it("does not warn about a fee the node can use", () => {
+    render(fields, {
+      network: COVERED_NETWORK,
+      sponsorGas: false,
+      priorityFeeGwei: "3",
+    });
+
+    expect(ignoredFeeNotice("priorityFeeGwei")).toBeNull();
   });
 
   it("leaves locked fee fields out of the generation example", () => {

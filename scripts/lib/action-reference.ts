@@ -21,9 +21,14 @@ const LINE_BREAKS = /\s*\n\s*/g;
 const EM_DASH = /\s*\u2014\s*/g;
 const SPACED_DOUBLE_HYPHEN = /\s+--\s+/g;
 const TEMPLATE_TOKEN = /\{\{[^{}`]*\}\}/g;
-const PIPE = /\|/g;
+const CODE_SPAN_PIPE_ESCAPES = /\\(?=\\*\|)|\|/g;
 const BACKTICK = /`/g;
 const TYPE_SEPARATOR = " - ";
+
+/** Escapes pipes in a code span so a table cell never splits, including after a backslash. */
+function escapeCodePipes(span: string): string {
+  return span.replace(CODE_SPAN_PIPE_ESCAPES, "\\$&");
+}
 
 /** Plain text made safe for a markdown table cell; backtick spans pass through. */
 export function escapeText(text: string): string {
@@ -33,7 +38,7 @@ export function escapeText(text: string): string {
     .split(CODE_SPAN_SPLIT)
     .map((part) => {
       if (part.length > 1 && part.startsWith("`") && part.endsWith("`")) {
-        return part.replace(PIPE, "\\|");
+        return escapeCodePipes(part);
       }
       return part
         .replace(EM_DASH, ", ")
@@ -48,7 +53,7 @@ export function escapeText(text: string): string {
 /** A value as an inline code span that is safe inside a table cell. */
 export function code(value: string): string {
   const flat = value.replace(LINE_BREAKS, " ").replace(BACKTICK, "'");
-  return `\`${flat.replace(PIPE, "\\|")}\``;
+  return `\`${escapeCodePipes(flat)}\``;
 }
 
 function codeList(values: string[]): string {

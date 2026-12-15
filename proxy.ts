@@ -24,6 +24,7 @@ import {
   isTrustedOrigin,
   normaliseOrigin,
 } from "@/lib/trusted-origins";
+import { redactSecretText } from "@/lib/utils/secret-text";
 
 /**
  * Root request proxy. Four gates run in order on every matched request:
@@ -130,7 +131,7 @@ function csrfBlock(request: NextRequest): NextResponse | null {
   if (!origin) {
     console.info("[csrf] blocked: missing origin", {
       method,
-      path: nextUrl.pathname,
+      path: redactSecretText(nextUrl.pathname),
     });
     return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
   }
@@ -138,7 +139,7 @@ function csrfBlock(request: NextRequest): NextResponse | null {
   if (!isTrustedOrigin(origin)) {
     console.info("[csrf] blocked: untrusted origin", {
       method,
-      path: nextUrl.pathname,
+      path: redactSecretText(nextUrl.pathname),
       origin,
     });
     return NextResponse.json({ error: "Invalid origin" }, { status: 403 });

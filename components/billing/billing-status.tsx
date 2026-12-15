@@ -65,6 +65,8 @@ type SubscriptionData = {
   usage: {
     executionsUsed: number;
     executionLimit: number;
+    periodStart: string;
+    periodEnd: string;
   };
   gasCredits?: GasCreditsData;
   overageCharges: OverageCharge[];
@@ -433,11 +435,15 @@ function ExecutionUsageBar({
   limit,
   plan,
   paygCovered,
+  periodStart,
+  periodEnd,
 }: {
   used: number;
   limit: number;
   plan: PlanName;
   paygCovered: boolean;
+  periodStart: string;
+  periodEnd: string;
 }): React.ReactElement {
   const isUnlimited = limit === -1;
   const percent = isUnlimited ? 0 : Math.min((used / limit) * 100, 100);
@@ -479,11 +485,12 @@ function ExecutionUsageBar({
             </TooltipTrigger>
             <TooltipContent className="max-w-xs">
               <p>
-                Counts billable executions for the current calendar month (since
-                the 1st, UTC) and resets on the 1st. This is your plan quota
-                usage, so it differs from the Analytics page, which counts all
-                executions over the time range you select there (for example,
-                the last 30 days).
+                Counts billable executions since{" "}
+                {dateFormatter.format(new Date(periodStart))} and resets on{" "}
+                {dateFormatter.format(new Date(periodEnd))}. This is your plan
+                quota usage, the same count overage is billed on, so it differs
+                from the Analytics page, which counts all executions over the
+                time range you select there (for example, the last 30 days).
               </p>
             </TooltipContent>
           </Tooltip>
@@ -779,6 +786,8 @@ function BillingStatusContent({
         <ExecutionUsageBar
           limit={usage.executionLimit}
           paygCovered={paygCovered}
+          periodEnd={usage.periodEnd}
+          periodStart={usage.periodStart}
           plan={plan}
           used={usage.executionsUsed}
         />

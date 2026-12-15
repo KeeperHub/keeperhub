@@ -421,3 +421,24 @@ describe("GET history page", () => {
     expect(res.status).toBe(200);
   });
 });
+
+describe("org PUT audit of the failed-run kinds", () => {
+  it("records countExternal and countSystem when sent, and leaves them out when kept", async () => {
+    const settingsModule = await import(
+      "@/lib/notifications/failure-alerts/settings"
+    );
+    const parse = vi.mocked(settingsModule.parseOrgSettings);
+    mocks.saveOrgSettings.mockResolvedValue({ rulesChanged: true });
+    parse.mockResolvedValueOnce({
+      channels: [],
+      countExternal: false,
+      countSystem: null,
+    } as never);
+    await orgRoute.PUT(req("PUT", { threshold: 3 }), orgCtx());
+    const call = mocks.recordAuditEvent.mock.calls.at(-1) ?? [];
+    const { after } = call[0] as { after: Record<string, unknown> };
+    expect(after.countExternal).toBe(false);
+    expect(after).not.toHaveProperty("countSystem", null);
+    expect(after.countSystem).toBeUndefined();
+  });
+});

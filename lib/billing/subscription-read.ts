@@ -80,6 +80,8 @@ export type ResolvedOrgPlan = {
   tier: TierKey | null;
   planOverrides: Partial<PlanLimits> | null;
   status: string | null;
+  currentPeriodStart: Date | null;
+  currentPeriodEnd: Date | null;
 };
 
 /**
@@ -114,7 +116,14 @@ export async function resolveOrgPlan(
 
   const sub = read.subscription;
   if (sub === null) {
-    return { plan: "free", tier: null, planOverrides: null, status: null };
+    return {
+      plan: "free",
+      tier: null,
+      planOverrides: null,
+      status: null,
+      currentPeriodStart: null,
+      currentPeriodEnd: null,
+    };
   }
 
   if (!isValidPlanName(sub.plan)) {
@@ -146,5 +155,7 @@ export async function resolveOrgPlan(
     tier,
     planOverrides: sub.planOverrides ?? null,
     status: sub.status ?? null,
+    currentPeriodStart: sub.currentPeriodStart ?? null,
+    currentPeriodEnd: sub.currentPeriodEnd ?? null,
   };
 }

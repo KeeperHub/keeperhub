@@ -49,6 +49,12 @@ const CURATED_HEADLINE_DOMAINS: readonly string[] = [
   "roomsranked.com",
   "arcadehearth.com",
   "9k3r.com",
+  // Blocked sign-up domains
+  "euploading.com",
+  "fldubai.com",
+  "ilovemail.me",
+  "maxmini.me",
+  "windmil.tech",
 ];
 
 // Mainstream providers are never blocked, whatever the vendored list says, so

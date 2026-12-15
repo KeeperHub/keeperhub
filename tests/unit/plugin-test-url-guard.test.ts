@@ -4,15 +4,19 @@ vi.mock("server-only", () => ({}));
 
 // Keep the SSRF guard's `instanceof SsrfBlockedError` check working while
 // avoiding loading the real server-only safe-fetch module (undici/sentry).
-const { assertUrlIsPublic, FakeSsrfBlockedError } = vi.hoisted(() => {
-  class HoistedSsrfBlockedError extends Error {}
-  return {
-    assertUrlIsPublic: vi.fn(),
-    FakeSsrfBlockedError: HoistedSsrfBlockedError,
-  };
-});
+const { assertUrlIsPublic, FakeSsrfBlockedError, mockLogSecurityEvent } =
+  vi.hoisted(() => {
+    class HoistedSsrfBlockedError extends Error {}
+    return {
+      assertUrlIsPublic: vi.fn(),
+      FakeSsrfBlockedError: HoistedSsrfBlockedError,
+      mockLogSecurityEvent: vi.fn(),
+    };
+  });
+vi.mock("@/lib/logging", () => ({ logSecurityEvent: mockLogSecurityEvent }));
 vi.mock("@/lib/safe-fetch", () => ({
   assertUrlIsPublic,
+  currentSafeFetchCaller: () => ({ userId: "user-1", organizationId: "org-1" }),
   SsrfBlockedError: FakeSsrfBlockedError,
 }));
 
@@ -56,6 +60,7 @@ function pluginWithUrlField() {
 describe("handlePluginTest url-field SSRF guard", () => {
   beforeEach(() => {
     assertUrlIsPublic.mockReset();
+    mockLogSecurityEvent.mockReset();
     testFn.mockReset();
     getIntegration.mockReset();
     getCredentialMapping.mockReset().mockReturnValue({});
@@ -76,6 +81,14 @@ describe("handlePluginTest url-field SSRF guard", () => {
     expect(result.status).toBe("error");
     expect(result.message).toContain("Blockscout Instance URL");
     expect(testFn).not.toHaveBeenCalled();
+    expect(mockLogSecurityEvent).toHaveBeenCalledWith(
+      "ssrf_connection_blocked",
+      expect.objectContaining({
+        plugin: "blockscout",
+        userId: "user-1",
+        organizationId: "org-1",
+      })
+    );
   });
 
   it("allows a public url field and runs the test", async () => {

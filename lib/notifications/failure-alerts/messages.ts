@@ -444,6 +444,20 @@ function chatOf(
   return { chat: plain(variants[0] ?? []), chatVariants: variants };
 }
 
+/** Leads a missed run's headline, so a workflow name cannot read as the alert's subject. */
+const MISSED_RUN_PREFIX = "Missed run: ";
+
+function missedRunTail(still: boolean): string {
+  return still ? " still has not run" : " did not run when it was due";
+}
+
+/** "<org>: Missed run: <name> ...", shortening the name rather than the words around it. */
+function missedRunSummary(orgName: string, name: string, tail: string): string {
+  const lead = `${orgName}: ${MISSED_RUN_PREFIX}`;
+  const room = MAX_SUMMARY_CHARS - [...`[KeeperHub] ${lead}${tail}`].length;
+  return summaryOf(`${lead}${clip(oneLine(name), Math.max(room, 1))}${tail}`);
+}
+
 function failingHeadline(
   workflow: AlertWorkflow,
   incident: AlertIncident,
@@ -455,10 +469,7 @@ function failingHeadline(
     return [name, still ? " is still not running" : " is not running"];
   }
   if (incident.openedBy === "missed") {
-    return [
-      name,
-      still ? " still has not run" : " did not run when it was due",
-    ];
+    return [MISSED_RUN_PREFIX, name, missedRunTail(still)];
   }
   if (incident.openedBy === "funding" && !still) {
     return ["Wallet out of funds: ", name, " cannot pay for its transaction"];
@@ -709,6 +720,8 @@ function renderAlert(
     : null;
   const reminder = input.kind === "reminder";
   const notLanding = incident.openedBy === "not_landing";
+  const missedRun =
+    incident.openedBy === "missed" && !refused && !input.disabled;
   const headlineParts = input.disabled
     ? disabledHeadline(
         workflow,
@@ -896,9 +909,11 @@ ${foot.text}`;
         links,
       })
     ),
-    summary: summaryOf(
-      `${orgName}: ${refused && !input.disabled ? refusedSentence(workflow.name, refused, incident.openedBy) : headline}`
-    ),
+    summary: missedRun
+      ? missedRunSummary(orgName, workflow.name, missedRunTail(reminder))
+      : summaryOf(
+          `${orgName}: ${refused && !input.disabled ? refusedSentence(workflow.name, refused, incident.openedBy) : headline}`
+        ),
   };
 }
 
@@ -1082,8 +1097,12 @@ function renderGrouped(
   // The prefix only when funds are the latest error; else a note that they ran out earlier.
   const fundsNow = (w: GroupedWorkflow): boolean =>
     !isNotRunning(w.openedBy) && isOutOfFunds(w.lastError ?? null);
-  const fundsPrefix = (w: GroupedWorkflow): string =>
-    fundsNow(w) ? "Wallet out of funds: " : "";
+  const namePrefix = (w: GroupedWorkflow): string => {
+    if (fundsNow(w)) {
+      return "Wallet out of funds: ";
+    }
+    return w.openedBy === "missed" && !w.refused ? MISSED_RUN_PREFIX : "";
+  };
   const shown = workflows.slice(0, GROUPED_LIST_MAX);
   const more = workflows.length - shown.length;
   const moreLine = more > 0 ? `And ${more} more.` : null;
@@ -1101,7 +1120,7 @@ function renderGrouped(
     }
     return w.refused
       ? ` is not running: ${refusedLead(w.openedBy)}`
-      : " did not run when it was due";
+      : missedRunTail(false);
   };
   const reasonOf = (w: GroupedWorkflow): string | null => {
     if (isNotRunning(w.openedBy)) {
@@ -1111,7 +1130,7 @@ function renderGrouped(
   };
   const lines = shown.map((w) => {
     const reason = reasonOf(w);
-    return `- ${fundsPrefix(w)}${w.name}${state(w)}${reason ? `: ${reason}` : ""} (${runsUrl(appUrl, w.id)})`;
+    return `- ${namePrefix(w)}${w.name}${state(w)}${reason ? `: ${reason}` : ""} (${runsUrl(appUrl, w.id)})`;
   });
   if (moreLine) {
     lines.push(moreLine);
@@ -1121,7 +1140,7 @@ function renderGrouped(
   const chatLine = (w: GroupedWorkflow, withError: boolean): ChatPart[] => {
     const error = withError ? reasonOf(w) : null;
     return [
-      `- ${fundsPrefix(w)}`,
+      `- ${namePrefix(w)}`,
       user(w.name),
       state(w),
       ...(error ? [": ", { code: error }] : []),
@@ -1162,7 +1181,8 @@ ${foot.text}`;
     <ul style="padding-left: 20px;">${shown
       .map((w) => {
         const reason = reasonOf(w);
-        return `<li>${fundsNow(w) ? "<strong>Wallet out of funds:</strong> " : ""}<a href="${escapeHtml(runsUrl(appUrl, w.id))}">${escapeHtml(w.name)}</a>${escapeHtml(state(w))}${reason ? `<br><code style="font-size:12px;">${escapeHtml(reason)}</code>` : ""}</li>`;
+        const prefix = namePrefix(w).trimEnd();
+        return `<li>${prefix ? `<strong>${escapeHtml(prefix)}</strong> ` : ""}<a href="${escapeHtml(runsUrl(appUrl, w.id))}">${escapeHtml(w.name)}</a>${escapeHtml(state(w))}${reason ? `<br><code style="font-size:12px;">${escapeHtml(reason)}</code>` : ""}</li>`;
       })
       .join("")}</ul>
     ${moreLine ? `<p>${moreLine}</p>` : ""}

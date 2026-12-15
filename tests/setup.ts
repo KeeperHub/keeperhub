@@ -33,6 +33,10 @@ process.env.STRIPE_PRICE_BUSINESS_1M_YEARLY ??= "price_biz_1m_yearly";
 process.env.STRIPE_PRICE_ENTERPRISE_MONTHLY ??= "price_ent_monthly";
 process.env.STRIPE_PRICE_ENTERPRISE_YEARLY ??= "price_ent_yearly";
 
+// jsdom files that reach the code editor would otherwise start a background
+// import of monaco-editor that can outlive the file and fail at teardown.
+vi.mock("@/lib/monaco-loader-config", () => ({}));
+
 // Global test utilities
 vi.mock("@/lib/db", () => ({
   db: {

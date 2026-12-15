@@ -12,7 +12,12 @@ import {
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
+import { runWithSafeFetchCaller } from "@/lib/safe-fetch";
 import type { IntegrationConfig } from "@/lib/types/integration";
+import {
+  integrationTestCaller,
+  integrationTestRateLimitResponse,
+} from "../../_lib/rate-limit";
 
 export type { TestConnectionResult } from "@/lib/db/test-connection";
 
@@ -68,6 +73,11 @@ export async function POST(
         { error: authContext.error },
         { status: authContext.status }
       );
+    }
+
+    const rateLimited = integrationTestRateLimitResponse(authContext);
+    if (rateLimited) {
+      return rateLimited;
     }
 
     const scopeError = requireScope(authContext.scope, SCOPE_MCP_WRITE, {
@@ -150,12 +160,22 @@ export async function POST(
       body.configOverrides ?? {}
     );
 
+    const caller = integrationTestCaller(
+      authContext,
+      integration.type,
+      integrationId
+    );
+
     if (integration.type === "database") {
-      const result = await handleDatabaseTest(testConfig);
+      const result = await runWithSafeFetchCaller(caller, () =>
+        handleDatabaseTest(testConfig)
+      );
       return NextResponse.json(result);
     }
 
-    const result = await handlePluginTest(integration.type, testConfig);
+    const result = await runWithSafeFetchCaller(caller, () =>
+      handlePluginTest(integration.type, testConfig)
+    );
     if (
       result.message === "Invalid integration type" ||
       result.message === "Integration does not support testing"

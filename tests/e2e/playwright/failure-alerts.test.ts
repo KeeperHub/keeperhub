@@ -7,6 +7,7 @@ import {
   cleanupFailureAlerts,
   clearOrgPause,
   countMethods,
+  readOrgKinds,
   readOrgPause,
   readOrgThreshold,
   readOverride,
@@ -311,6 +312,80 @@ test.describe("Failure alerts", () => {
     );
   });
 
+  test("When to alert counts User, External and System; only External and System can be unchecked", async ({
+    page,
+  }) => {
+    await openAlerts(page);
+    const kinds = page.getByTestId("failure-alerts-kinds");
+    await expect(kinds).toContainText("Count these failed runs");
+    const user = kinds.getByRole("checkbox", { name: "User", exact: true });
+    const external = kinds.getByRole("checkbox", {
+      name: "External",
+      exact: true,
+    });
+    const system = kinds.getByRole("checkbox", { name: "System", exact: true });
+    for (const box of [user, external, system]) {
+      await expect(box).toBeChecked();
+    }
+    await expect(user).toBeDisabled();
+
+    await external.click();
+    await expect(external).not.toBeChecked();
+    await expect(page.getByTestId("failure-alerts-rules-autosave")).toHaveText(
+      "Saved",
+      SAVE_TIMEOUT
+    );
+    await expect
+      .poll(() => readOrgKinds(fixture.orgId), SAVE_TIMEOUT)
+      .toEqual({ countExternal: false, countSystem: true });
+
+    // Kept across a reload, then put back.
+    await openAlerts(page);
+    await expect(external).not.toBeChecked();
+    await external.click();
+    await expect
+      .poll(() => readOrgKinds(fixture.orgId), SAVE_TIMEOUT)
+      .toEqual({ countExternal: true, countSystem: true });
+  });
+
+  test("workflow Properties: Custom rules choose their own failed runs, then follow the org again", async ({
+    page,
+  }) => {
+    const section = await openProperties(page, fixture.failingId);
+    await expect(section.getByTestId("failure-alerts-kinds-view")).toHaveText(
+      "Counts User, External and System failed runs"
+    );
+    await section.getByTestId("failure-alerts-tab-custom").click();
+    await section.getByTestId("failure-alerts-use-custom").click();
+    const custom = section.getByTestId("failure-alerts-custom");
+    await expect(custom).toBeVisible(SAVE_TIMEOUT);
+    const follow = custom.getByTestId("wf-kinds-follow");
+    await expect(follow).toHaveText("The org's choice. Org changes reach it.");
+    await expect(
+      custom.getByRole("checkbox", { name: "User", exact: true })
+    ).toBeDisabled();
+    await custom.getByRole("checkbox", { name: "System", exact: true }).click();
+    await expect
+      .poll(() => readOverride(fixture.failingId), SAVE_TIMEOUT)
+      .toMatchObject({ countExternal: true, countSystem: false });
+    await expect(follow).toContainText("This workflow's own choice.");
+
+    await follow.getByRole("button", { name: "Use the org's choice" }).click();
+    await expect
+      .poll(() => readOverride(fixture.failingId), SAVE_TIMEOUT)
+      .toMatchObject({ countExternal: null, countSystem: null });
+    await expect(
+      custom.getByRole("checkbox", { name: "System", exact: true })
+    ).toBeChecked();
+
+    // Back to the org rules for the tests after this one.
+    await section.getByTestId("failure-alerts-tab-org").click();
+    await section.getByTestId("failure-alerts-reset").click();
+    await expect
+      .poll(() => readOverride(fixture.failingId), SAVE_TIMEOUT)
+      .toBeNull();
+  });
+
   test("workflow Properties: pause, resume, custom rules tab with pause, back to org rules", async ({
     page,
   }) => {
@@ -546,12 +621,12 @@ test.describe("Failure alerts", () => {
     const custom = section.getByTestId("failure-alerts-custom");
     await expect(custom).toBeVisible(SAVE_TIMEOUT);
 
-    // Email: the Settings card, open, with the owner locked in as the last recipient.
-    await custom.locator("#wf-own-recipients").click();
+    // Email: the Settings card with the org's people, the owner locked in as the last recipient.
     const email = custom
       .getByTestId("wf-email-card")
       .getByTestId("failure-alert-method");
     await expect(email).toHaveAttribute("data-kind", "email");
+    await email.getByRole("button", { name: "Edit" }).click();
     await expect(
       email.getByRole("button", { name: "Test Email" })
     ).toBeVisible();
@@ -562,14 +637,19 @@ test.describe("Failure alerts", () => {
       email.getByTestId("failure-alerts-last-recipient")
     ).toBeVisible();
 
-    // Methods: the owner's unshared connection is listed greyed out, as in Settings.
-    await custom.locator("#wf-own-channels").click();
+    // Methods: the org's are shown and still followed; the owner's unshared connection is greyed out.
+    await expect(custom.getByTestId("wf-follows-org")).toContainText(
+      "Email: the org's people."
+    );
+    await expect(custom.getByTestId("wf-follows-org")).toContainText(
+      "Methods: the org's."
+    );
     await expect
       .poll(
         async () => (await readOverride(fixture.alertedId))?.customChannels,
         SAVE_TIMEOUT
       )
-      .toBe(true);
+      .toBe(false);
     const telegram = custom
       .getByTestId("failure-alert-method")
       .and(page.locator('[data-kind="telegram"]'));
