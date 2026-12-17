@@ -59,9 +59,11 @@ describe("StripeBillingProvider", () => {
     it("sets the customer's email", async () => {
       await provider.updateCustomerEmail("cus_123", "new@test.com");
 
-      expect(s.customers.update).toHaveBeenCalledWith("cus_123", {
-        email: "new@test.com",
-      });
+      expect(s.customers.update).toHaveBeenCalledWith(
+        "cus_123",
+        { email: "new@test.com" },
+        { timeout: 10_000, maxNetworkRetries: 0 }
+      );
     });
   });
 

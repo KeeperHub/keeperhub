@@ -412,6 +412,21 @@ describe("turnkey-operations - sub-org root user email", () => {
     expect((await getTurnkeyRootUser("sub_1")).email).toBeNull();
   });
 
+  it("gives up on an email update after 10 seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      mockApiClientInstance.updateUserEmail.mockReturnValue(
+        new Promise(() => undefined)
+      );
+      const pending = updateTurnkeyUserEmail("sub_1", "tk_user", "x@y.io");
+      const settled = expect(pending).rejects.toThrow("Timeout after 10000ms");
+      await vi.advanceTimersByTimeAsync(10_000);
+      await settled;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("sets the user's email in the sub-org", async () => {
     mockApiClientInstance.updateUserEmail.mockResolvedValue({});
 
