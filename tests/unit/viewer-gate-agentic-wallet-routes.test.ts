@@ -12,6 +12,32 @@ const getSession = vi.fn();
 const isViewerForRequest = vi.fn();
 const authorizeAction = vi.fn();
 
+const checkApprovalForResolve = vi.fn();
+const resolveApprovalRequest = vi.fn();
+const getOrgRole = vi.fn();
+const walletRow = vi.fn();
+
+vi.mock("@/lib/agentic-wallet/approval", () => ({
+  checkApprovalForResolve,
+  resolveApprovalRequest,
+}));
+vi.mock("@/lib/security/org-role", () => ({ getOrgRole }));
+vi.mock("@/lib/db", () => ({
+  db: {
+    select: () => ({
+      from: () => ({ where: () => ({ limit: walletRow }) }),
+    }),
+  },
+}));
+vi.mock("@/lib/db/schema", () => ({
+  agenticWallets: {
+    subOrgId: "sub_org_id",
+    linkedUserId: "linked_user_id",
+    organizationId: "organization_id",
+  },
+}));
+vi.mock("drizzle-orm", () => ({ eq: () => ({}) }));
+
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession } } }));
 vi.mock("@/lib/security/viewer-gate", () => ({ isViewerForRequest }));
 vi.mock("@/lib/middleware/authorize-action", () => ({
@@ -112,5 +138,73 @@ describe("viewers on the agentic wallet approve and reject routes", () => {
 
     expect(authorizeAction).toHaveBeenCalled();
     expect(response.status).toBe(401);
+  });
+});
+
+/**
+ * The early check can only ask about the organization the caller is acting in.
+ * A signature is charged to the organization that owns the wallet and judged
+ * against its policy, so standing in that organization is what decides.
+ */
+describe("whose organization decides on the wallet's approval", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getSession.mockResolvedValue({
+      user: { id: "u1" },
+      session: { activeOrganizationId: "org_other" },
+    });
+    // Not a viewer where they are acting, which is the whole point.
+    isViewerForRequest.mockResolvedValue(false);
+    authorizeAction.mockResolvedValue({ ok: true });
+    checkApprovalForResolve.mockResolvedValue({
+      ok: true,
+      row: { subOrgId: "sub_1" },
+    });
+    walletRow.mockResolvedValue([
+      { linkedUserId: "u1", organizationId: "org_wallet" },
+    ]);
+    resolveApprovalRequest.mockResolvedValue(null);
+  });
+
+  it("asks about the wallet's organization, not the one the caller is in", async () => {
+    getOrgRole.mockResolvedValue("admin");
+    const { POST } = await import(
+      "@/app/api/agentic-wallet/[id]/approve/route"
+    );
+
+    await POST(request("/api/agentic-wallet/req_1/approve"), { ...PARAMS });
+
+    expect(getOrgRole).toHaveBeenCalledWith("u1", "org_wallet");
+  });
+
+  it("refuses a viewer in the wallet's organization who is an admin elsewhere", async () => {
+    getOrgRole.mockResolvedValue("viewer");
+    const { POST } = await import(
+      "@/app/api/agentic-wallet/[id]/approve/route"
+    );
+
+    const response = await POST(request("/api/agentic-wallet/req_1/approve"), {
+      ...PARAMS,
+    });
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toMatchObject({
+      code: "viewer_read_only",
+    });
+    expect(resolveApprovalRequest).not.toHaveBeenCalled();
+  });
+
+  it("refuses someone no longer a member of the wallet's organization", async () => {
+    getOrgRole.mockResolvedValue(null);
+    const { POST } = await import(
+      "@/app/api/agentic-wallet/[id]/approve/route"
+    );
+
+    const response = await POST(request("/api/agentic-wallet/req_1/approve"), {
+      ...PARAMS,
+    });
+
+    expect(response.status).toBe(403);
+    expect(resolveApprovalRequest).not.toHaveBeenCalled();
   });
 });
