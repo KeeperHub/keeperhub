@@ -256,6 +256,10 @@ export class StripeBillingProvider implements BillingProvider {
     return { customerId: customer.id };
   }
 
+  async updateCustomerEmail(customerId: string, email: string): Promise<void> {
+    await getStripe().customers.update(customerId, { email });
+  }
+
   async createCheckoutSession(
     params: CreateCheckoutParams
   ): Promise<{ url: string }> {

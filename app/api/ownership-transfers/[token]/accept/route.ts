@@ -4,6 +4,11 @@ import { isDeadlock } from "@/lib/db/errors";
 import { ErrorCategory, logSystemError, logSystemWarn } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
+import {
+  applyBillingEmailMove,
+  planBillingEmailMove,
+  revertBillingEmailMove,
+} from "@/lib/org/transfer-billing";
 import { readFields } from "@/lib/org/transfer-body";
 import { closed, openLink } from "@/lib/org/transfer-link";
 import { sendTransferredNotices } from "@/lib/org/transfer-notices";
@@ -52,60 +57,79 @@ export async function POST(
     const metadata = buildAuditMetadata(request);
     // One id ties the three events together in the trail.
     const correlationId = newCorrelationId();
-    const result = await db.transaction(async (tx) => {
-      const outcome = await acceptRequest(tx, {
-        requestId: found.id,
-        token,
-        userId,
-      });
-      if (outcome.success) {
-        const shared = {
-          actor: { userId, organizationId, authMethod: "session" as const },
-          metadata,
-          correlationId,
-        };
-        await recordAuditEvents(
-          [
-            {
-              ...shared,
-              action: "org.ownership_transferred",
-              resourceType: "organization",
-              resourceId: organizationId,
-              before: {
-                ownerMemberId: outcome.previousOwnerMemberId,
-                walletCreatorIds: outcome.previousWalletCreatorIds,
-              },
-              after: {
-                ownerMemberId: outcome.newOwnerMemberId,
-                requestedBy: found.fromUserId,
-                walletCreatorIds:
-                  outcome.previousWalletCreatorIds.length > 0
-                    ? [outcome.newOwnerUserId]
-                    : [],
-              },
-            },
-            {
-              ...shared,
-              action: "member.role_changed",
-              resourceType: "member",
-              resourceId: outcome.previousOwnerMemberId,
-              before: { role: "owner" },
-              after: { role: "admin" },
-            },
-            {
-              ...shared,
-              action: "member.role_changed",
-              resourceType: "member",
-              resourceId: outcome.newOwnerMemberId,
-              before: { role: "admin" },
-              after: { role: "owner" },
-            },
-          ],
-          tx
-        );
-      }
-      return outcome;
+    // Read before the row locks; the update runs last in the transaction.
+    const billingMove = await planBillingEmailMove({
+      organizationId,
+      previousOwnerUserId: found.fromUserId,
+      newOwnerUserId: userId,
     });
+    const billing = { started: false };
+    const result = await db
+      .transaction(async (tx) => {
+        const outcome = await acceptRequest(tx, {
+          requestId: found.id,
+          token,
+          userId,
+        });
+        if (outcome.success) {
+          const shared = {
+            actor: { userId, organizationId, authMethod: "session" as const },
+            metadata,
+            correlationId,
+          };
+          await recordAuditEvents(
+            [
+              {
+                ...shared,
+                action: "org.ownership_transferred",
+                resourceType: "organization",
+                resourceId: organizationId,
+                before: {
+                  ownerMemberId: outcome.previousOwnerMemberId,
+                  walletCreatorIds: outcome.previousWalletCreatorIds,
+                },
+                after: {
+                  ownerMemberId: outcome.newOwnerMemberId,
+                  requestedBy: found.fromUserId,
+                  walletCreatorIds:
+                    outcome.previousWalletCreatorIds.length > 0
+                      ? [outcome.newOwnerUserId]
+                      : [],
+                },
+              },
+              {
+                ...shared,
+                action: "member.role_changed",
+                resourceType: "member",
+                resourceId: outcome.previousOwnerMemberId,
+                before: { role: "owner" },
+                after: { role: "admin" },
+              },
+              {
+                ...shared,
+                action: "member.role_changed",
+                resourceType: "member",
+                resourceId: outcome.newOwnerMemberId,
+                before: { role: "admin" },
+                after: { role: "owner" },
+              },
+            ],
+            tx
+          );
+          if (billingMove) {
+            billing.started = true;
+            await applyBillingEmailMove(billingMove);
+          }
+        }
+        return outcome;
+      })
+      .catch(async (error: unknown) => {
+        // The provider may have applied it even when the call threw.
+        if (billingMove && billing.started) {
+          await revertBillingEmailMove(billingMove);
+        }
+        throw error;
+      });
 
     if (!result.success) {
       return closed();
