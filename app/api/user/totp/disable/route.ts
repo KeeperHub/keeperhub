@@ -7,6 +7,10 @@ import { twoFactor as twoFactorTable, users } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { requireStepUp, stepUpErrorResponse } from "@/lib/mfa/wallet-step-up";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 type RequestBody = {
@@ -82,8 +86,8 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   await recordAuditEvent({
     actor: { userId, organizationId: null, authMethod: "session" },
-    action: "totp.disabled",
-    resourceType: "user",
+    action: AUDIT_ACTIONS.totpDisabled,
+    resourceType: AUDIT_RESOURCE_TYPES.user,
     resourceId: userId,
     metadata: buildAuditMetadata(request),
   });

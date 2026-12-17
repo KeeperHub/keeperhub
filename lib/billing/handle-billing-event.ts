@@ -12,6 +12,10 @@ import {
 } from "@/lib/logging";
 import { getMetricsCollector } from "@/lib/metrics";
 import { MetricNames } from "@/lib/metrics/types";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { recordAuditEvent } from "@/lib/security/audit-log";
 import { BILLING_ALERTS, SUBSCRIPTION_STATUS } from "./constants";
 import { clearDebtForInvoice } from "./execution-debt";
@@ -508,8 +512,8 @@ async function handleSubscriptionUpdated(
         organizationId: current.organizationId,
         authMethod: "internal",
       },
-      action: "subscription.plan_changed",
-      resourceType: "subscription",
+      action: AUDIT_ACTIONS.subscriptionPlanChanged,
+      resourceType: AUDIT_RESOURCE_TYPES.subscription,
       resourceId: current.organizationId,
       before: { plan: current.plan, tier: current.tier },
       after: { plan: newPlan, tier: (update.tier as string | null) ?? null },
@@ -644,8 +648,8 @@ async function handleSubscriptionDeleted(
         organizationId: current.organizationId,
         authMethod: "internal",
       },
-      action: "subscription.canceled",
-      resourceType: "subscription",
+      action: AUDIT_ACTIONS.subscriptionCanceled,
+      resourceType: AUDIT_RESOURCE_TYPES.subscription,
       resourceId: current.organizationId,
       before: { plan: current.plan, status: current.status },
       after: { plan: "free", status: SUBSCRIPTION_STATUS.CANCELED },
@@ -829,8 +833,8 @@ async function handleInvoicePaid(
           organizationId: sub.organizationId,
           authMethod: "internal",
         },
-        action: "subscription.plan_changed",
-        resourceType: "subscription",
+        action: AUDIT_ACTIONS.subscriptionPlanChanged,
+        resourceType: AUDIT_RESOURCE_TYPES.subscription,
         resourceId: sub.organizationId,
         before: { plan: sub.plan, tier: sub.tier },
         after: { plan: restored.plan, tier: restored.tier },
@@ -967,8 +971,8 @@ async function handleInvoicePaymentFailed(
         organizationId: sub.organizationId,
         authMethod: "internal",
       },
-      action: "subscription.plan_changed",
-      resourceType: "subscription",
+      action: AUDIT_ACTIONS.subscriptionPlanChanged,
+      resourceType: AUDIT_RESOURCE_TYPES.subscription,
       resourceId: sub.organizationId,
       before: { plan: sub.plan, tier: sub.tier },
       after: { plan: "free", tier: null },

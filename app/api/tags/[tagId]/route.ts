@@ -11,6 +11,10 @@ import {
   resolveOrganizationId,
 } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { getOrgTag } from "@/lib/tags/queries";
 
@@ -126,8 +130,8 @@ export async function PATCH(
 
     await recordAuditEvent({
       actor: { userId, organizationId, authMethod, apiKeyId },
-      action: "tag.updated",
-      resourceType: "tag",
+      action: AUDIT_ACTIONS.tagUpdated,
+      resourceType: AUDIT_RESOURCE_TYPES.tag,
       resourceId: updated.id,
       before: { name: existing?.name, color: existing?.color },
       after: { name: updated.name, color: updated.color },
@@ -194,8 +198,8 @@ export async function DELETE(
 
     await recordAuditEvent({
       actor: { userId, organizationId, authMethod, apiKeyId },
-      action: "tag.deleted",
-      resourceType: "tag",
+      action: AUDIT_ACTIONS.tagDeleted,
+      resourceType: AUDIT_RESOURCE_TYPES.tag,
       resourceId: deleted.id,
       before: { name: deleted.name },
       metadata: buildAuditMetadata(request),

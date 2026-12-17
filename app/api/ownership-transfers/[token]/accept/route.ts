@@ -13,6 +13,11 @@ import { readFields } from "@/lib/org/transfer-body";
 import { closed, openLink } from "@/lib/org/transfer-link";
 import { sendTransferredNotices } from "@/lib/org/transfer-notices";
 import { acceptRequest } from "@/lib/org/transfer-request";
+import { ORG_ROLES } from "@/lib/organization/role-label";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { alertHighRiskAudit } from "@/lib/security/audit-alerts";
 import {
   buildAuditMetadata,
@@ -44,7 +49,7 @@ export async function POST(
     const authorized = await authorizeAction({
       session,
       action: STEP_UP_ACTIONS.orgOwnershipAccept,
-      roleFloor: "admin",
+      roleFloor: ORG_ROLES.admin,
       organizationId,
       body: factors,
       headers: request.headers,
@@ -81,8 +86,8 @@ export async function POST(
             [
               {
                 ...shared,
-                action: "org.ownership_transferred",
-                resourceType: "organization",
+                action: AUDIT_ACTIONS.orgOwnershipTransferred,
+                resourceType: AUDIT_RESOURCE_TYPES.organization,
                 resourceId: organizationId,
                 before: {
                   ownerMemberId: outcome.previousOwnerMemberId,
@@ -99,19 +104,19 @@ export async function POST(
               },
               {
                 ...shared,
-                action: "member.role_changed",
-                resourceType: "member",
+                action: AUDIT_ACTIONS.memberRoleChanged,
+                resourceType: AUDIT_RESOURCE_TYPES.member,
                 resourceId: outcome.previousOwnerMemberId,
-                before: { role: "owner" },
-                after: { role: "admin" },
+                before: { role: ORG_ROLES.owner },
+                after: { role: ORG_ROLES.admin },
               },
               {
                 ...shared,
-                action: "member.role_changed",
-                resourceType: "member",
+                action: AUDIT_ACTIONS.memberRoleChanged,
+                resourceType: AUDIT_RESOURCE_TYPES.member,
                 resourceId: outcome.newOwnerMemberId,
-                before: { role: "admin" },
-                after: { role: "owner" },
+                before: { role: ORG_ROLES.admin },
+                after: { role: ORG_ROLES.owner },
               },
             ],
             tx
@@ -138,10 +143,10 @@ export async function POST(
     // The batch audit write inside the transaction does not alert; both
     // people are emailed below, so only the security alert is raised here.
     alertHighRiskAudit({
-      action: "org.ownership_transferred",
+      action: AUDIT_ACTIONS.orgOwnershipTransferred,
       actorUserId: userId,
       organizationId,
-      resourceType: "organization",
+      resourceType: AUDIT_RESOURCE_TYPES.organization,
       resourceId: organizationId,
     });
     // Not awaited: a slow mail provider must not turn a done transfer into a

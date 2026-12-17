@@ -22,6 +22,10 @@ import { resolveCreatorContext } from "@/lib/middleware/auth-helpers";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import { requireScope } from "@/lib/middleware/require-scope";
 import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
+import {
   buildActor,
   buildAuditMetadata,
   recordAuditEvent,
@@ -163,8 +167,8 @@ export async function POST(
         authMethod: resolved.authMethod,
         apiKeyId: resolved.apiKeyId,
       }),
-      action: "tempo_held_payment.broadcast",
-      resourceType: "tempo_held_payment",
+      action: AUDIT_ACTIONS.tempoHeldPaymentBroadcast,
+      resourceType: AUDIT_RESOURCE_TYPES.tempoHeldPayment,
       resourceId: id,
       metadata: buildAuditMetadata(request),
     });

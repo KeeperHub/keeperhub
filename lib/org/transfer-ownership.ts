@@ -9,6 +9,7 @@ import {
   users,
 } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
+import { ORG_ROLES } from "@/lib/organization/role-label";
 
 export type TransferOwnershipError =
   | "NOT_MEMBER"
@@ -74,7 +75,7 @@ function check(rows: Row[], params: Params): Checked {
     return { ok: false, error: "NOT_MEMBER" };
   }
   // A deactivated owner can neither send nor still stand behind a request.
-  if (caller.role !== "owner" || caller.deactivatedAt !== null) {
+  if (caller.role !== ORG_ROLES.owner || caller.deactivatedAt !== null) {
     return { ok: false, error: "NOT_OWNER" };
   }
   if (caller.id === params.newOwnerMemberId) {
@@ -84,7 +85,7 @@ function check(rows: Row[], params: Params): Checked {
   if (!target) {
     return { ok: false, error: "TARGET_NOT_FOUND" };
   }
-  if (target.role !== "admin") {
+  if (target.role !== ORG_ROLES.admin) {
     return { ok: false, error: "TARGET_NOT_ADMIN" };
   }
   if (target.deactivatedAt !== null) {
@@ -134,11 +135,11 @@ export async function transferOwnership(
 
   await tx
     .update(member)
-    .set({ role: "admin" })
+    .set({ role: ORG_ROLES.admin })
     .where(eq(member.id, caller.id));
   await tx
     .update(member)
-    .set({ role: "owner" })
+    .set({ role: ORG_ROLES.owner })
     .where(eq(member.id, target.id));
 
   const wallets = await tx

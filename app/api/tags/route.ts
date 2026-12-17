@@ -10,6 +10,10 @@ import {
 } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { COLOR_PALETTE } from "@/lib/palette";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { listOrgTags } from "@/lib/tags/queries";
 
@@ -90,8 +94,8 @@ export async function POST(request: Request): Promise<NextResponse> {
 
     await recordAuditEvent({
       actor: { userId: creatorUserId, organizationId, authMethod, apiKeyId },
-      action: "tag.created",
-      resourceType: "tag",
+      action: AUDIT_ACTIONS.tagCreated,
+      resourceType: AUDIT_RESOURCE_TYPES.tag,
       resourceId: newTag.id,
       after: { name: newTag.name },
       metadata: buildAuditMetadata(request),

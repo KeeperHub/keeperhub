@@ -15,6 +15,11 @@ import {
   openRequest,
   saveRequest,
 } from "@/lib/org/transfer-request";
+import { ORG_ROLES } from "@/lib/organization/role-label";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { getOrgRole } from "@/lib/security/org-role";
 
@@ -68,7 +73,7 @@ export async function POST(
     const authorized = await authorizeAction({
       session,
       action: STEP_UP_ACTIONS.orgOwnershipTransfer,
-      roleFloor: "owner",
+      roleFloor: ORG_ROLES.owner,
       organizationId,
       body: factors,
       headers: request.headers,
@@ -111,8 +116,8 @@ export async function POST(
     }
     await recordAuditEvent({
       actor: { userId, organizationId, authMethod: "session" },
-      action: "org.ownership_transfer_requested",
-      resourceType: "member",
+      action: AUDIT_ACTIONS.orgOwnershipTransferRequested,
+      resourceType: AUDIT_RESOURCE_TYPES.member,
       resourceId: newOwnerMemberId,
       after: {
         toMemberId: newOwnerMemberId,
@@ -157,7 +162,9 @@ export async function GET(
     if (!session?.user?.id) {
       return unauthorized();
     }
-    if ((await getOrgRole(session.user.id, organizationId)) !== "owner") {
+    if (
+      (await getOrgRole(session.user.id, organizationId)) !== ORG_ROLES.owner
+    ) {
       return refusal("NOT_OWNER");
     }
     const pending = await openRequest(organizationId);
@@ -200,7 +207,9 @@ export async function DELETE(
     if (!session?.user?.id) {
       return unauthorized();
     }
-    if ((await getOrgRole(session.user.id, organizationId)) !== "owner") {
+    if (
+      (await getOrgRole(session.user.id, organizationId)) !== ORG_ROLES.owner
+    ) {
       return refusal("NOT_OWNER");
     }
     const cancelled = await cancelRequest(organizationId);
@@ -211,8 +220,8 @@ export async function DELETE(
           organizationId,
           authMethod: "session",
         },
-        action: "org.ownership_transfer_cancelled",
-        resourceType: "organization",
+        action: AUDIT_ACTIONS.orgOwnershipTransferCancelled,
+        resourceType: AUDIT_RESOURCE_TYPES.organization,
         resourceId: organizationId,
         metadata: buildAuditMetadata(request),
       });

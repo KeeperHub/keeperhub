@@ -23,6 +23,10 @@ import {
   oauthAuthorizationCodeSchema,
   oauthRefreshTokenSchema,
 } from "@/lib/schemas/oauth";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { getOrgRole } from "@/lib/security/org-role";
 
@@ -302,7 +306,7 @@ async function handleAuthorizationCode(
   // A client completing consent is the moment a connection starts existing,
   // and the organization should be able to see that it did.
   await recordAuditEvent({
-    action: "mcp_connection.created",
+    action: AUDIT_ACTIONS.mcpConnectionCreated,
     actor: {
       authMethod: "oauth",
       organizationId: authCode.organizationId,
@@ -311,7 +315,7 @@ async function handleAuthorizationCode(
     after: { clientId, scope: authCode.scope },
     metadata: { ...buildAuditMetadata(request), clientId },
     resourceId: `${clientId}::${authCode.userId}`,
-    resourceType: "mcp_connection",
+    resourceType: AUDIT_RESOURCE_TYPES.mcpConnection,
   }).catch(() => {
     // Never fail a token grant because the trail could not be written.
   });

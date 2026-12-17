@@ -13,6 +13,10 @@ import type { AuthMethod } from "@/lib/middleware/auth-helpers";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { isCrossOrgTokenCaller } from "@/lib/middleware/org-binding";
 import { requireScope } from "@/lib/middleware/require-scope";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 type OwnerOk = {
@@ -166,8 +170,8 @@ export async function PUT(
         authMethod: owner.authMethod,
         apiKeyId: owner.apiKeyId,
       },
-      action: "org.mfa_enforcement_changed",
-      resourceType: "organization",
+      action: AUDIT_ACTIONS.orgMfaEnforcementChanged,
+      resourceType: AUDIT_RESOURCE_TYPES.organization,
       resourceId: organizationId,
       after: { enforce, factors: enforcedMfaFactors },
       metadata: buildAuditMetadata(request),

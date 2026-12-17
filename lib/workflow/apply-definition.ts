@@ -1,6 +1,10 @@
 import type { NextResponse } from "next/server";
 import type { workflows } from "@/lib/db/schema";
 import { syncPersistedWorkflowSchedule } from "@/lib/schedule-service";
+import {
+  AUDIT_RESOURCE_TYPES,
+  type AuditAction,
+} from "@/lib/security/audit-actions";
 import { recordAuditEvent } from "@/lib/security/audit-log";
 import {
   collectDefinitionFailures,
@@ -20,7 +24,7 @@ import type { DefinitionIssue } from "@/lib/workflow/strict-mode";
 type SavedWorkflow = typeof workflows.$inferSelect;
 
 type WorkflowSavedAudit = {
-  action: string;
+  action: AuditAction;
   before?: unknown;
   after: unknown;
   metadata?: Record<string, unknown> | null;
@@ -43,7 +47,7 @@ export async function recordWorkflowSaved(
     await recordAuditEvent({
       actor,
       action: audit.action,
-      resourceType: "workflow",
+      resourceType: AUDIT_RESOURCE_TYPES.workflow,
       resourceId: after.id,
       ...(audit.before === undefined ? {} : { before: audit.before }),
       after: audit.after,
