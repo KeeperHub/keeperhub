@@ -93,7 +93,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(rate(keeperhub_errors_user_validation_total[5m]) + rate(keeperhub_errors_user_configuration_total[5m]) + rate(keeperhub_errors_external_service_total[5m]) + rate(keeperhub_errors_network_rpc_total[5m]) + rate(keeperhub_errors_transaction_blockchain_total[5m]) + rate(keeperhub_errors_system_database_total[5m]) + rate(keeperhub_errors_system_auth_total[5m]) + rate(keeperhub_errors_system_infrastructure_total[5m]) + rate(keeperhub_errors_system_workflow_engine_total[5m])) * 60",
+          "expr": "sum(rate({__name__=~\"keeperhub_errors_(user_validation|user_configuration|external_service|network_rpc|transaction_blockchain|system_database|system_provider|system_auth|system_infrastructure|system_workflow_engine)_total\"}[5m])) * 60",
           "refId": "A"
         }
       ],
@@ -158,7 +158,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(rate(keeperhub_errors_user_validation_total[5m]) + rate(keeperhub_errors_user_configuration_total[5m]) + rate(keeperhub_errors_external_service_total[5m]) + rate(keeperhub_errors_network_rpc_total[5m]) + rate(keeperhub_errors_transaction_blockchain_total[5m])) * 60",
+          "expr": "sum(rate({__name__=~\"keeperhub_errors_(user_validation|user_configuration|external_service|network_rpc|transaction_blockchain)_total\"}[5m])) * 60",
           "refId": "A"
         }
       ],
@@ -219,7 +219,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(rate(keeperhub_errors_system_database_total[5m]) + rate(keeperhub_errors_system_auth_total[5m]) + rate(keeperhub_errors_system_infrastructure_total[5m]) + rate(keeperhub_errors_system_workflow_engine_total[5m])) * 60",
+          "expr": "sum(rate({__name__=~\"keeperhub_errors_(system_database|system_provider|system_auth|system_infrastructure|system_workflow_engine)_total\"}[5m])) * 60",
           "refId": "A"
         }
       ],
@@ -272,7 +272,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (error_category) (rate(keeperhub_errors_user_validation_total[5m]) + rate(keeperhub_errors_user_configuration_total[5m]) + rate(keeperhub_errors_external_service_total[5m]) + rate(keeperhub_errors_network_rpc_total[5m]) + rate(keeperhub_errors_transaction_blockchain_total[5m]) + rate(keeperhub_errors_system_database_total[5m]) + rate(keeperhub_errors_system_auth_total[5m]) + rate(keeperhub_errors_system_infrastructure_total[5m]) + rate(keeperhub_errors_system_workflow_engine_total[5m]))",
+          "expr": "sum by (error_category) (rate({__name__=~\"keeperhub_errors_(user_validation|user_configuration|external_service|network_rpc|transaction_blockchain|system_database|system_provider|system_auth|system_infrastructure|system_workflow_engine)_total\"}[5m]))",
           "legendFormat": "{{error_category}}",
           "refId": "A"
         }
@@ -403,7 +403,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (error_category, error_type) (rate(keeperhub_errors_user_validation_total[5m]) + rate(keeperhub_errors_user_configuration_total[5m]) + rate(keeperhub_errors_external_service_total[5m]) + rate(keeperhub_errors_network_rpc_total[5m]) + rate(keeperhub_errors_transaction_blockchain_total[5m]) + rate(keeperhub_errors_system_database_total[5m]) + rate(keeperhub_errors_system_auth_total[5m]) + rate(keeperhub_errors_system_infrastructure_total[5m]) + rate(keeperhub_errors_system_workflow_engine_total[5m])) * 60",
+          "expr": "sum by (error_category, error_type) (rate({__name__=~\"keeperhub_errors_(user_validation|user_configuration|external_service|network_rpc|transaction_blockchain|system_database|system_provider|system_auth|system_infrastructure|system_workflow_engine)_total\"}[5m])) * 60",
           "legendFormat": "{{error_category}} ({{error_type}})",
           "refId": "A"
         }
@@ -590,7 +590,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (chain_id) (rate(keeperhub_errors_network_rpc_total[5m]) + rate(keeperhub_errors_transaction_blockchain_total[5m])) * 60",
+          "expr": "sum by (chain_id) (rate({__name__=~\"keeperhub_errors_(network_rpc|transaction_blockchain)_total\"}[5m])) * 60",
           "legendFormat": "Chain {{chain_id}}",
           "refId": "A"
         }
@@ -913,7 +913,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (error_category) (rate(keeperhub_errors_system_database_total[5m]) + rate(keeperhub_errors_system_auth_total[5m]) + rate(keeperhub_errors_system_infrastructure_total[5m]) + rate(keeperhub_errors_system_workflow_engine_total[5m])) * 60",
+          "expr": "sum by (error_category) (rate({__name__=~\"keeperhub_errors_(system_database|system_provider|system_auth|system_infrastructure|system_workflow_engine)_total\"}[5m])) * 60",
           "legendFormat": "{{error_category}}",
           "refId": "A"
         }
@@ -1322,7 +1322,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "topk(15, sum by (error_context, error_category) (rate(keeperhub_errors_user_validation_total[5m]) + rate(keeperhub_errors_user_configuration_total[5m]) + rate(keeperhub_errors_external_service_total[5m]) + rate(keeperhub_errors_network_rpc_total[5m]) + rate(keeperhub_errors_transaction_blockchain_total[5m]) + rate(keeperhub_errors_system_database_total[5m]) + rate(keeperhub_errors_system_auth_total[5m]) + rate(keeperhub_errors_system_infrastructure_total[5m]) + rate(keeperhub_errors_system_workflow_engine_total[5m])) * 60)",
+          "expr": "topk(15, sum by (error_context, error_category) (rate({__name__=~\"keeperhub_errors_(user_validation|user_configuration|external_service|network_rpc|transaction_blockchain|system_database|system_provider|system_auth|system_infrastructure|system_workflow_engine)_total\"}[5m])) * 60)",
           "format": "table",
           "instant": true,
           "refId": "A"
@@ -1395,7 +1395,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "topk(10, sum by (error_context) (rate(keeperhub_errors_user_validation_total[5m]) + rate(keeperhub_errors_user_configuration_total[5m]) + rate(keeperhub_errors_external_service_total[5m]) + rate(keeperhub_errors_network_rpc_total[5m]) + rate(keeperhub_errors_transaction_blockchain_total[5m]) + rate(keeperhub_errors_system_database_total[5m]) + rate(keeperhub_errors_system_auth_total[5m]) + rate(keeperhub_errors_system_infrastructure_total[5m]) + rate(keeperhub_errors_system_workflow_engine_total[5m])))",
+          "expr": "topk(10, sum by (error_context) (rate({__name__=~\"keeperhub_errors_(user_validation|user_configuration|external_service|network_rpc|transaction_blockchain|system_database|system_provider|system_auth|system_infrastructure|system_workflow_engine)_total\"}[5m])))",
           "legendFormat": "{{error_context}}",
           "refId": "A"
         }
