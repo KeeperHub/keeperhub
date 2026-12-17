@@ -60,7 +60,7 @@ const elizaosPlugin: IntegrationPlugin = {
         { field: "success", description: "Whether the agent action executed successfully" },
         { field: "response", description: "Agent response or action output payload" },
         { field: "error", description: "Error description if execution failed" },
-        { field: "errorClass", description: "Fault domain category (user, system, external)" },
+        { field: "errorClass", description: "Fault domain category (user, system, external, provider)" },
       ],
       configFields: [
         {
