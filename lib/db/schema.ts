@@ -1308,13 +1308,6 @@ export {
 } from "./schema-payments";
 export { platformSwitches } from "./schema-platform-switches";
 export {
-  type OrganizationRpcConfigRow,
-  organizationRpcChainPolicy,
-  organizationRpcConfigs,
-  organizationRpcUsageHourly,
-  organizationRpcUsageReports,
-} from "./schema-rpc";
-export {
   type ContractCatalogRow,
   contractCatalog,
   type OrganizationPolicyRow,
@@ -1328,6 +1321,13 @@ export {
   type ResourceGrantRow,
   resourceGrants,
 } from "./schema-policy";
+export {
+  type OrganizationRpcConfigRow,
+  organizationRpcChainPolicy,
+  organizationRpcConfigs,
+  organizationRpcUsageHourly,
+  organizationRpcUsageReports,
+} from "./schema-rpc";
 export {
   type NewTempoHeldPayment,
   type TempoHeldPayment,

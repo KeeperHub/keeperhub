@@ -3193,6 +3193,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     "trigger nodes"
   );
 
+  const triggerNode = nodes.find((n) => n.data.type === "trigger");
   // What started this run, shared with the metrics label and with the policy
   // check below. Undefined when the trigger is one nothing recognises, which
   // leaves the policy fact absent rather than claiming a person did it.

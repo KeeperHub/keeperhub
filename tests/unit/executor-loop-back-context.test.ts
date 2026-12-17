@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+// This file is about the executor's own behaviour, not about policy. The node
+// checkpoint refuses a run with no organization, so stub it to a pass.
+vi.mock("@/lib/workflow/executor/policy-check.step", () => ({
+  policyCheckStep: vi.fn(() =>
+    Promise.resolve({ blocked: false, message: "" })
+  ),
+  policySettleStep: vi.fn(() => Promise.resolve(undefined)),
+}));
 
 const mocks = vi.hoisted(() => ({
   triggerStep: vi.fn(),
