@@ -776,6 +776,21 @@ async function withPolicyGate<T>(
     userId?: string | null;
     organizationId?: string | null;
   };
+  // An organization with nobody acting in it is not a request policy can be
+  // asked about, and letting it past makes every governed classification inert
+  // for that credential. An organization API key whose creator row was deleted
+  // arrives exactly this way, because the column is set null on delete and such
+  // a key is deliberately still honoured. Refusing matches the gate itself,
+  // which already refuses when the role cannot be established.
+  if (organizationId && !userId) {
+    return {
+      error: "This action could not be attributed to anyone, so it is refused",
+      code: "policy_denied",
+      status: 403,
+    };
+  }
+  // No organization resolved: there is no policy set to consult, and the route's
+  // own auth decides whether that is allowed at all.
   if (!(userId && organizationId)) {
     return context;
   }

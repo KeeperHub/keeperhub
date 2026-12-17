@@ -41,3 +41,33 @@ describe("what the organization resolver hands the policy gate", () => {
     }
   });
 });
+
+describe("an organization context that names nobody", () => {
+  it("is refused rather than passed through ungoverned", () => {
+    const gate = SOURCE.slice(
+      SOURCE.indexOf("async function withPolicyGate"),
+      SOURCE.indexOf("export async function getDualAuthContext(")
+    );
+
+    // An organization API key whose creator row was deleted authenticates with
+    // no userId, because the column is set null on delete and such a key is
+    // deliberately still honoured. Passing it through leaves every governed
+    // route inert for that one credential, which is worse than refusing it.
+    const refusal = gate.slice(
+      gate.indexOf("if (organizationId && !userId)"),
+      gate.indexOf("if (!(userId && organizationId))")
+    );
+    expect(refusal).toContain("policy_denied");
+    expect(refusal).toContain("403");
+  });
+
+  it("decides that before it reads the policy store", () => {
+    const gate = SOURCE.slice(
+      SOURCE.indexOf("async function withPolicyGate"),
+      SOURCE.indexOf("export async function getDualAuthContext(")
+    );
+    expect(gate.indexOf("if (organizationId && !userId)")).toBeLessThan(
+      gate.indexOf('await import("./policy-gate")')
+    );
+  });
+});
