@@ -260,7 +260,7 @@ describe("the RPC transport does not follow redirects", () => {
       );
     expect(error).not.toBeInstanceOf(RpcUserEndpointError);
     expect(classifyExecutionError((error as Error).message)).toMatchObject({
-      errorType: ExecutionErrorType.SYSTEM,
+      errorType: ExecutionErrorType.PROVIDER,
       code: "N-0001",
     });
     expect(logSystemError).toHaveBeenCalledWith(

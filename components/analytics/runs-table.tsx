@@ -275,6 +275,8 @@ export const STATUS_TOOLTIPS: Partial<Record<NormalizedStatus, string>> = {
     "The run failed on a third party it called, not on the workflow and not on KeeperHub. Typical causes are an API or endpoint that timed out, a webhook host that was down, or a provider that returned a 5xx. Retrying usually works once the provider recovers.",
   system_error:
     "The run failed inside KeeperHub: dispatch, the queue, or a run that was reaped after it timed out. There is nothing to fix in your workflow.",
+  provider_error:
+    "The run failed on a provider KeeperHub runs on, not on the workflow: a managed RPC endpoint, wallet signing, or gas sponsorship. There is nothing to fix in your workflow; we handle these.",
 };
 
 function StatusBadge({ status }: { status: NormalizedStatus }): ReactNode {

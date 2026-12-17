@@ -553,7 +553,7 @@ async function sendSponsored(params: {
         ? {
             error: `Sponsored transaction was broadcast: ${getErrorMessage(error)}`,
             transactionHash: error.txHash,
-            errorClass: pending ? ExecutionErrorType.SYSTEM : undefined,
+            errorClass: pending ? ExecutionErrorType.PROVIDER : undefined,
           }
         : decision;
       return {

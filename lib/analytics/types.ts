@@ -40,6 +40,9 @@ export type NormalizedStatus =
   | "error"
   | "system_error"
   | "external_error"
+  // A provider KeeperHub runs on failed (managed RPC, wallet custody, gas
+  // sponsorship). Stored as system_error or error, told apart by error_type.
+  | "provider_error"
   // Did not start: refused (over the plan limit, a gated action, an unpaid
   // pay-as-you-go charge) or skipped behind a live run. Its own status so it stays out of the error count and
   // the success-rate denominator.

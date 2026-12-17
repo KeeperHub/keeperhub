@@ -110,7 +110,7 @@ async function fetchUnclassifiedBatch(args: {
 
 type Summary = Record<
   string,
-  Record<string, { user: number; system: number; external: number }>
+  Record<string, Record<ExecutionErrorType, number>>
 >;
 
 function recordInSummary(
@@ -123,7 +123,12 @@ function recordInSummary(
     summary[orgSlug] = {};
   }
   if (!summary[orgSlug][errorCategory]) {
-    summary[orgSlug][errorCategory] = { user: 0, system: 0, external: 0 };
+    summary[orgSlug][errorCategory] = {
+      user: 0,
+      system: 0,
+      external: 0,
+      provider: 0,
+    };
   }
   summary[orgSlug][errorCategory][errorType] += 1;
 }
@@ -131,16 +136,16 @@ function recordInSummary(
 function formatSummary(summary: Summary): string {
   const lines: string[] = [];
   lines.push(
-    "org_slug              | error_category       |   user |  system | external | total"
+    "org_slug              | error_category       |   user |  system | external | provider | total"
   );
   lines.push(
-    "----------------------+----------------------+--------+---------+----------+-------"
+    "----------------------+----------------------+--------+---------+----------+----------+-------"
   );
   for (const orgSlug of Object.keys(summary).sort()) {
     for (const cat of Object.keys(summary[orgSlug]).sort()) {
-      const { user, system, external } = summary[orgSlug][cat];
+      const { user, system, external, provider } = summary[orgSlug][cat];
       lines.push(
-        `${orgSlug.padEnd(22)}| ${cat.padEnd(21)}| ${String(user).padStart(6)} | ${String(system).padStart(7)} | ${String(external).padStart(8)} | ${String(user + system + external).padStart(5)}`
+        `${orgSlug.padEnd(22)}| ${cat.padEnd(21)}| ${String(user).padStart(6)} | ${String(system).padStart(7)} | ${String(external).padStart(8)} | ${String(provider).padStart(8)} | ${String(user + system + external + provider).padStart(5)}`
       );
     }
   }
