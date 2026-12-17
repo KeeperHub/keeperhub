@@ -66,6 +66,7 @@ async function broadcastDueRows(limit: number): Promise<{
             serialized: claimed.serializedTx,
             expectedHash: claimed.precomputedHash,
             waitForConfirmation: false,
+            organizationId: claimed.organizationId,
           })
       );
       await markBroadcast(claimed.id, hash);

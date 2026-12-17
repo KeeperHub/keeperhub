@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+
+// Broadcasting asks the policy gate now. Stubbed to a pass: this file is about
+// the window, the hash and the send, and policy has its own suites.
+vi.mock("@/lib/policy/signing-guard", () => ({
+  assertSigningAllowed: () => Promise.resolve(),
+}));
 vi.mock("@/lib/turnkey/turnkey-client", () => ({
   getTurnkeySignerConfig: vi.fn(),
 }));
@@ -26,6 +32,9 @@ vi.mock("@/lib/rpc/engine", async (importOriginal) => ({
     route: vi.fn(),
   },
 }));
+
+/** The envelope's one call, read by the broadcast-time policy check. */
+const CALL = { to: "0x1111111111111111111111111111111111111111", data: "0x" };
 
 const mockDeserialize = vi.fn();
 const mockHash = vi.fn();
@@ -74,9 +83,13 @@ afterEach(() => {
 
 describe("broadcastStoredTempoTx", () => {
   it("refuses a blob whose validity window has already closed", async () => {
-    mockDeserialize.mockReturnValue({ validBefore: NOW_SEC - 100 });
+    mockDeserialize.mockReturnValue({
+      validBefore: NOW_SEC - 100,
+      calls: [CALL],
+    });
     await expect(
       broadcastStoredTempoTx({
+        organizationId: "org_1",
         chainId: CHAIN,
         rpcScope: SCOPE,
         serialized: "0x76blob",
@@ -86,10 +99,14 @@ describe("broadcastStoredTempoTx", () => {
   });
 
   it("refuses a blob that does not match its expected hash", async () => {
-    mockDeserialize.mockReturnValue({ validBefore: NOW_SEC + 100 });
+    mockDeserialize.mockReturnValue({
+      validBefore: NOW_SEC + 100,
+      calls: [CALL],
+    });
     mockHash.mockReturnValue("0xdifferent");
     await expect(
       broadcastStoredTempoTx({
+        organizationId: "org_1",
         chainId: CHAIN,
         rpcScope: SCOPE,
         serialized: "0x76blob",
@@ -100,10 +117,14 @@ describe("broadcastStoredTempoTx", () => {
   });
 
   it("sends without waiting when waitForConfirmation is false", async () => {
-    mockDeserialize.mockReturnValue({ validBefore: NOW_SEC + 100 });
+    mockDeserialize.mockReturnValue({
+      validBefore: NOW_SEC + 100,
+      calls: [CALL],
+    });
     mockSend.mockResolvedValue("0xsent");
 
     const res = await broadcastStoredTempoTx({
+      organizationId: "org_1",
       chainId: CHAIN,
       rpcScope: SCOPE,
       serialized: "0x76blob",
@@ -120,12 +141,16 @@ describe("broadcastStoredTempoTx", () => {
     // The node read the envelope and refused it: nothing was broadcast.
     // Wrapping this in OnChainPendingError would record a hash that is not
     // on chain, which reconcile reads as pending forever.
-    mockDeserialize.mockReturnValue({ validBefore: NOW_SEC + 100 });
+    mockDeserialize.mockReturnValue({
+      validBefore: NOW_SEC + 100,
+      calls: [CALL],
+    });
     mockHash.mockReturnValue("0xhash");
     const nodeError = new Error("insufficient funds for gas * price + value");
     mockSend.mockRejectedValue(nodeError);
 
     const thrown = await broadcastStoredTempoTx({
+      organizationId: "org_1",
       chainId: CHAIN,
       rpcScope: SCOPE,
       serialized: "0x76blob",
@@ -140,7 +165,10 @@ describe("broadcastStoredTempoTx", () => {
   });
 
   it("treats an intrinsic-gas rejection as terminal, not pending", async () => {
-    mockDeserialize.mockReturnValue({ validBefore: NOW_SEC + 100 });
+    mockDeserialize.mockReturnValue({
+      validBefore: NOW_SEC + 100,
+      calls: [CALL],
+    });
     mockHash.mockReturnValue("0xhash");
     const nodeError = new Error(
       "intrinsic gas too low: have 21000, want 53000"
@@ -148,6 +176,7 @@ describe("broadcastStoredTempoTx", () => {
     mockSend.mockRejectedValue(nodeError);
 
     const thrown = await broadcastStoredTempoTx({
+      organizationId: "org_1",
       chainId: CHAIN,
       rpcScope: SCOPE,
       serialized: "0x76blob",
@@ -162,11 +191,15 @@ describe("broadcastStoredTempoTx", () => {
   });
 
   it("still carries the hash as pending when the send outcome is unreadable", async () => {
-    mockDeserialize.mockReturnValue({ validBefore: NOW_SEC + 100 });
+    mockDeserialize.mockReturnValue({
+      validBefore: NOW_SEC + 100,
+      calls: [CALL],
+    });
     mockHash.mockReturnValue("0xhash");
     mockSend.mockRejectedValue(new Error("request timed out"));
 
     const thrown = await broadcastStoredTempoTx({
+      organizationId: "org_1",
       chainId: CHAIN,
       rpcScope: SCOPE,
       serialized: "0x76blob",
@@ -183,7 +216,10 @@ describe("broadcastStoredTempoTx", () => {
   });
 
   it("keeps a send pending when earlier retry history was not all refusals", async () => {
-    mockDeserialize.mockReturnValue({ validBefore: NOW_SEC + 100 });
+    mockDeserialize.mockReturnValue({
+      validBefore: NOW_SEC + 100,
+      calls: [CALL],
+    });
     mockHash.mockReturnValue("0xhash");
     const masked = Object.assign(
       new Error(
@@ -194,6 +230,7 @@ describe("broadcastStoredTempoTx", () => {
     mockSend.mockRejectedValue(masked);
 
     const thrown = await broadcastStoredTempoTx({
+      organizationId: "org_1",
       chainId: CHAIN,
       rpcScope: SCOPE,
       serialized: "0x76blob",
@@ -211,7 +248,10 @@ describe("broadcastStoredTempoTx", () => {
   });
 
   it("treats an all-refused send as accepted when its deterministic hash is visible", async () => {
-    mockDeserialize.mockReturnValue({ validBefore: NOW_SEC + 100 });
+    mockDeserialize.mockReturnValue({
+      validBefore: NOW_SEC + 100,
+      calls: [CALL],
+    });
     mockHash.mockReturnValue("0xhash");
     const refused = Object.assign(new Error("ECONNREFUSED"), {
       allAttemptsConnectionRefused: true,
@@ -220,6 +260,7 @@ describe("broadcastStoredTempoTx", () => {
     mockGetTransaction.mockResolvedValue({ hash: "0xhash" });
 
     const result = await broadcastStoredTempoTx({
+      organizationId: "org_1",
       chainId: CHAIN,
       rpcScope: SCOPE,
       serialized: "0x76blob",
@@ -231,7 +272,10 @@ describe("broadcastStoredTempoTx", () => {
   });
 
   it("keeps an all-refused send terminal only after a readable hash miss", async () => {
-    mockDeserialize.mockReturnValue({ validBefore: NOW_SEC + 100 });
+    mockDeserialize.mockReturnValue({
+      validBefore: NOW_SEC + 100,
+      calls: [CALL],
+    });
     mockHash.mockReturnValue("0xhash");
     const refused = Object.assign(new Error("ECONNREFUSED"), {
       allAttemptsConnectionRefused: true,
@@ -240,6 +284,7 @@ describe("broadcastStoredTempoTx", () => {
     mockGetTransaction.mockResolvedValue(null);
 
     const thrown = await broadcastStoredTempoTx({
+      organizationId: "org_1",
       chainId: CHAIN,
       rpcScope: SCOPE,
       serialized: "0x76blob",
@@ -257,6 +302,7 @@ describe("broadcastStoredTempoTx", () => {
   it("rejects a non-Tempo chain before touching the blob", async () => {
     await expect(
       broadcastStoredTempoTx({
+        organizationId: "org_1",
         chainId: 1,
         rpcScope: SCOPE,
         serialized: "0x76blob",
