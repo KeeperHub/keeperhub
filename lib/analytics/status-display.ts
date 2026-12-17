@@ -38,6 +38,12 @@ export const STATUS_DISPLAY: Record<NormalizedStatus, StatusDisplay> = {
       "bg-purple-500/10 text-purple-700 dark:text-purple-400 border-purple-500/20",
     chartColor: "var(--color-purple-500)",
   },
+  provider_error: {
+    label: "Provider",
+    dot: "bg-pink-500",
+    badge: "bg-pink-500/10 text-pink-700 dark:text-pink-400 border-pink-500/20",
+    chartColor: "var(--color-pink-500)",
+  },
   system_error: {
     label: "System Error",
     dot: "bg-amber-500",
@@ -87,4 +93,5 @@ export const ERROR_KINDS = [
   { value: "error", label: "User" },
   { value: "external_error", label: "External" },
   { value: "system_error", label: "System" },
+  { value: "provider_error", label: "Provider" },
 ] as const satisfies readonly { value: NormalizedStatus; label: string }[];
