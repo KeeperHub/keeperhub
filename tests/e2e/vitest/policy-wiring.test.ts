@@ -33,6 +33,7 @@ vi.mock("@/lib/rpc/provider-factory", () => ({
 
 import {
   agenticWallets,
+  member,
   organization,
   organizationPolicies,
   users,
@@ -98,6 +99,16 @@ describe.skipIf(shouldSkip)("policy, wired", () => {
       id: orgId,
       name: "Policy wiring org",
       slug: `wiring-${userId.toLowerCase()}`,
+      createdAt: now,
+    });
+    // The gate reads the caller's role before it decides, and refuses when it
+    // cannot establish one. Without a membership row every case here would trip
+    // on that rather than on the rule it is testing.
+    await testDb.insert(member).values({
+      id: id(),
+      organizationId: orgId,
+      userId,
+      role: "owner",
       createdAt: now,
     });
     await testDb.insert(agenticWallets).values({
@@ -168,6 +179,27 @@ describe.skipIf(shouldSkip)("policy, wired", () => {
       {
         id: id(),
         organizationId: orgId,
+        name: "Nobody creates projects",
+        enabled: true,
+        enforcement: "enforce",
+        createdBy: userId,
+        document: {
+          schemaVersion: POLICY_SCHEMA_VERSION,
+          name: "Nobody creates projects",
+          enforcement: "enforce",
+          manages: ["project.create"],
+          statements: [
+            {
+              sid: "no-new-projects",
+              effect: "deny",
+              capability: ["project.create"],
+            },
+          ],
+        },
+      },
+      {
+        id: id(),
+        organizationId: orgId,
         name: "Payments on either chain only",
         enabled: true,
         enforcement: "enforce",
@@ -201,6 +233,7 @@ describe.skipIf(shouldSkip)("policy, wired", () => {
     await testDb
       .delete(agenticWallets)
       .where(eq(agenticWallets.subOrgId, subOrgId));
+    await testDb.delete(member).where(eq(member.organizationId, orgId));
     await testDb.delete(organization).where(eq(organization.id, orgId));
     await testDb.delete(users).where(eq(users.id, userId));
     await client.end();
@@ -388,6 +421,42 @@ describe.skipIf(shouldSkip)("policy, wired", () => {
 
     it("refuses a trigger nothing recognises rather than assuming a person", async () => {
       expect(await outcomeFor("SomethingAddedLater")).toBe(PolicyOutcome.DENY);
+    });
+  });
+
+  describe("no credential and no role is outside it", () => {
+    // The seeded owner refusal below is what makes this meaningful: the caller
+    // is an owner of this organization, which is the most authority anyone has.
+    const create = () =>
+      new Request("http://localhost/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "x" }),
+      });
+
+    it.each(["session", "api-key", "oauth"] as const)(
+      "judges a %s caller rather than exempting it",
+      async (authMethod) => {
+        const refusal = await policyRefusalFor(create(), {
+          organizationId: orgId,
+          userId,
+          authMethod,
+        });
+
+            // The organization denied project.create outright, so an owner on any
+        // credential is refused. A credential that came back null here would be
+        // one the control plane never judged.
+        expect(refusal).toMatchObject({ code: "policy_denied", status: 403 });
+      }
+    );
+
+    it("refuses an owner, who holds the most authority there is", async () => {
+      const refusal = await policyRefusalFor(create(), {
+        organizationId: orgId,
+        userId,
+      });
+
+      expect(refusal).not.toBeNull();
     });
   });
 
