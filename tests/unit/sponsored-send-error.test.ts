@@ -52,7 +52,7 @@ describe("resolveSponsoredSendError", () => {
     expect(decision.fallback).toBe(false);
     expect(decision).toMatchObject({
       error: expect.stringContaining("not confirmed"),
-      errorClass: ExecutionErrorType.SYSTEM,
+      errorClass: ExecutionErrorType.PROVIDER,
     });
     // No hash was ever assigned, so there is nothing to reconcile against.
     if (!decision.fallback) {
@@ -74,7 +74,7 @@ describe("resolveSponsoredSendError", () => {
     // on-chain and nowhere in our data.
     expect(decision).toMatchObject({
       transactionHash: "0xbroadcast",
-      errorClass: ExecutionErrorType.SYSTEM,
+      errorClass: ExecutionErrorType.PROVIDER,
     });
   });
 

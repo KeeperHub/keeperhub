@@ -38,4 +38,4 @@ Dispatch an intent or action payload to an ElizaOS agent
 | `success` | Whether the agent action executed successfully |
 | `response` | Agent response or action output payload |
 | `error` | Error description if execution failed |
-| `errorClass` | Fault domain category (user, system, external) |
+| `errorClass` | Fault domain category (user, system, external, provider) |

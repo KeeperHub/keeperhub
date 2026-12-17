@@ -305,7 +305,7 @@ describe("a redirecting RPC keeps its fault domain through each step's wrapper",
       expect(result.error).toContain("redirect");
       expect(result.errorClass).toBeUndefined();
       expect(classified(result)).toMatchObject({
-        errorType: ExecutionErrorType.SYSTEM,
+        errorType: ExecutionErrorType.PROVIDER,
         code: "N-0001",
       });
     }

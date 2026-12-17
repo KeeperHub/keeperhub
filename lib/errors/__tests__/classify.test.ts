@@ -6,7 +6,10 @@ import {
   userOrSystemErrorClass,
 } from "@/lib/errors/classify";
 import { DEFAULT_SYSTEM_ERROR_CODE } from "@/lib/errors/error-codes";
-import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import {
+  ExecutionErrorType,
+  isPlatformErrorType,
+} from "@/lib/errors/execution-error-type";
 import { statusForErrorType } from "@/lib/errors/execution-status";
 import { ErrorCategory } from "@/lib/logging";
 
@@ -237,9 +240,11 @@ describe("classifyExecutionError", () => {
       'Multicall batch 1/1 failed: server response 502 (body="f declares 9 parameters and tuple members")',
       "Failed to initialize organization wallet: takes no arguments, so a list of argument sets",
     ])(
-      "does not relabel a system message quoting Batch Read text: %s",
+      "does not relabel a platform message quoting Batch Read text: %s",
       (input) => {
-        expect(classifyExecutionError(input).errorType).toBe("system");
+        expect(
+          isPlatformErrorType(classifyExecutionError(input).errorType)
+        ).toBe(true);
       }
     );
 
@@ -297,12 +302,12 @@ describe("classifyExecutionError", () => {
     // message can quote a provider body that contains the same phrase, and
     // that must stay a KeeperHub-managed RPC fault rather than being
     // reattributed to the workflow author.
-    it("keeps an RPC exhaustion message system even when it quotes a balance error", () => {
+    it("keeps an RPC exhaustion message provider even when it quotes a balance error", () => {
       const r = classifyExecutionError(
         "RPC failed on both endpoints. Primary: Insufficient ETH balance. Have: 0.05, Need: 0.051. Fallback: timeout"
       );
       expect(r.errorCategory).toBe(ErrorCategory.NETWORK_RPC);
-      expect(r.errorType).toBe("system");
+      expect(r.errorType).toBe("provider");
     });
 
     it("still defaults a genuinely unknown engine failure to system", () => {
@@ -437,7 +442,7 @@ describe("classifyExecutionError", () => {
         "Solana RPC failed on both endpoints. Primary: request timeout. Fallback: request timeout"
       );
       expect(r.errorCategory).toBe(ErrorCategory.NETWORK_RPC);
-      expect(r.errorType).toBe("system");
+      expect(r.errorType).toBe("provider");
       expect(r.code).toBe("N-0001");
     });
   });
@@ -516,7 +521,7 @@ describe("classifyExecutionError", () => {
       const r = classifyExecutionError(
         "RPC failed on both endpoints. Primary: execution reverted: Your RPC preference for X answered with a redirect"
       );
-      expect(r.errorType).toBe("system");
+      expect(r.errorType).toBe("provider");
       expect(r.code).toBe("N-0001");
     });
 
@@ -529,22 +534,22 @@ describe("classifyExecutionError", () => {
     });
   });
 
-  describe("system: KeeperHub-managed RPC failures", () => {
-    it("RPC failed on both endpoints: network_rpc + system", () => {
+  describe("provider: KeeperHub-managed RPC failures", () => {
+    it("RPC failed on both endpoints: network_rpc + provider", () => {
       const r = classifyExecutionError(
         "RPC failed on both endpoints. Primary: request timeout. Fallback: request timeout"
       );
       expect(r.errorCategory).toBe(ErrorCategory.NETWORK_RPC);
-      expect(r.errorType).toBe("system");
+      expect(r.errorType).toBe("provider");
       expect(r.code).toBe("N-0001");
     });
 
-    it("Failed to check balance: RPC failed: network_rpc + system", () => {
+    it("Failed to check balance: RPC failed: network_rpc + provider", () => {
       const r = classifyExecutionError(
         "Failed to check balance: RPC failed on both endpoints. Primary: request timeout"
       );
       expect(r.errorCategory).toBe(ErrorCategory.NETWORK_RPC);
-      expect(r.errorType).toBe("system");
+      expect(r.errorType).toBe("provider");
     });
 
     // A chain with no fallback configured exhausts on `primary endpoint`, and
@@ -554,10 +559,10 @@ describe("classifyExecutionError", () => {
       "RPC failed on primary endpoint: Timeout after 30000ms",
       "Solana RPC failed on primary endpoint: request timeout",
       "Timeout after 30000ms",
-    ])("classifies %s as network_rpc + system + N-0001", (input) => {
+    ])("classifies %s as network_rpc + provider + N-0001", (input) => {
       const r = classifyExecutionError(input);
       expect(r.errorCategory).toBe(ErrorCategory.NETWORK_RPC);
-      expect(r.errorType).toBe("system");
+      expect(r.errorType).toBe("provider");
       expect(r.code).toBe("N-0001");
       expect(isDefaultClassification(r)).toBe(false);
     });
@@ -690,7 +695,8 @@ describe("classifyExecutionError", () => {
         expect(
           r.errorType === "user" ||
             r.errorType === "system" ||
-            r.errorType === "external"
+            r.errorType === "external" ||
+            r.errorType === "provider"
         ).toBe(true);
       }
     });
@@ -790,5 +796,51 @@ describe("userOrSystemErrorClass", () => {
       )
     ).toBe("system");
     expect(userOrSystemErrorClass("request timed out")).not.toBe("external");
+  });
+});
+
+describe("provider failures", () => {
+  it("keeps a provider hint as provider, with the rule's code or the default", () => {
+    expect(
+      applyErrorClassHint(
+        classifyExecutionError("Sponsored transaction was submitted"),
+        ExecutionErrorType.PROVIDER
+      )
+    ).toEqual({
+      errorCategory: ErrorCategory.WORKFLOW_ENGINE,
+      errorType: ExecutionErrorType.PROVIDER,
+      code: DEFAULT_SYSTEM_ERROR_CODE,
+    });
+  });
+
+  it("turns a provider classification into system on a system hint", () => {
+    const r = applyErrorClassHint(
+      classifyExecutionError("RPC failed on both endpoints"),
+      ExecutionErrorType.SYSTEM
+    );
+    expect(r.errorType).toBe(ExecutionErrorType.SYSTEM);
+    expect(r.code).toBe("N-0001");
+  });
+
+  it("reads a Turnkey signing refusal as provider", () => {
+    expect(
+      classifyExecutionError("Turnkey returned status ACTIVITY_STATUS_FAILED")
+    ).toEqual({
+      errorCategory: ErrorCategory.INFRASTRUCTURE,
+      errorType: ExecutionErrorType.PROVIDER,
+      code: "C-0003",
+    });
+  });
+
+  it("keeps provider through userOrSystemErrorClass, so failOnError keeps it", () => {
+    expect(userOrSystemErrorClass("RPC failed on both endpoints")).toBe(
+      ExecutionErrorType.PROVIDER
+    );
+    expect(userOrSystemErrorClass("Database query failed: x")).toBe(
+      ExecutionErrorType.SYSTEM
+    );
+    expect(userOrSystemErrorClass("Failed to send webhook: down")).toBe(
+      ExecutionErrorType.SYSTEM
+    );
   });
 });

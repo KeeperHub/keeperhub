@@ -1274,7 +1274,7 @@ describe("executeGasTopUp", () => {
       });
       if (pending) {
         expect(result.swapPending).toBe(true);
-        expect(result.failure?.errorClass).toBe("system");
+        expect(result.failure?.errorClass).toBe("provider");
         expect(approvedAmounts()).toEqual([BigInt(5_000_000)]);
         expect(result.approvalRevoked).toBeUndefined();
       } else {
