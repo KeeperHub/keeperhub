@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { policyRefusalFor } from "@/lib/middleware/policy-gate";
 import { emailFailed, refusal, unauthorized } from "@/lib/org/transfer-errors";
 import { sendRequestNotice } from "@/lib/org/transfer-notices";
 import { renewToken } from "@/lib/org/transfer-request";
@@ -26,6 +27,20 @@ export async function POST(
     if ((await getOrgRole(session.user.id, organizationId)) !== "owner") {
       return refusal("NOT_OWNER");
     }
+
+    // This route authenticates itself rather than through a gated resolver, so
+    // it has to ask the gate on its own.
+    const policyRefusal = await policyRefusalFor(request, {
+      organizationId,
+      userId: session.user.id,
+    });
+    if (policyRefusal) {
+      return NextResponse.json(
+        { error: policyRefusal.error, code: policyRefusal.code },
+        { status: policyRefusal.status }
+      );
+    }
+
     const renewed = await renewToken(organizationId);
     if (renewed === null) {
       return NextResponse.json(

@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
+import { policyRefusalFor } from "@/lib/middleware/policy-gate";
 import { personLabel } from "@/lib/org/person-label";
 import { asString, readFields } from "@/lib/org/transfer-body";
 import { emailFailed, refusal, unauthorized } from "@/lib/org/transfer-errors";
@@ -37,6 +38,19 @@ export async function POST(
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session?.user?.id) {
       return unauthorized();
+    }
+
+    // This route authenticates itself rather than through a gated resolver, so
+    // it has to ask the gate on its own.
+    const policyRefusal = await policyRefusalFor(request, {
+      organizationId,
+      userId: session.user.id,
+    });
+    if (policyRefusal) {
+      return NextResponse.json(
+        { error: policyRefusal.error, code: policyRefusal.code },
+        { status: policyRefusal.status }
+      );
     }
 
     const { fields, factors } = await readFields(request);
@@ -203,6 +217,20 @@ export async function DELETE(
     if ((await getOrgRole(session.user.id, organizationId)) !== "owner") {
       return refusal("NOT_OWNER");
     }
+
+    // This route authenticates itself rather than through a gated resolver, so
+    // it has to ask the gate on its own.
+    const policyRefusal = await policyRefusalFor(request, {
+      organizationId,
+      userId: session.user.id,
+    });
+    if (policyRefusal) {
+      return NextResponse.json(
+        { error: policyRefusal.error, code: policyRefusal.code },
+        { status: policyRefusal.status }
+      );
+    }
+
     const cancelled = await cancelRequest(organizationId);
     if (cancelled) {
       await recordAuditEvent({

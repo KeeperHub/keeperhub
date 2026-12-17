@@ -12,6 +12,7 @@ import {
 } from "@/lib/middleware/auth-helpers";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import { getOrgContext } from "@/lib/middleware/org-context";
+import { policyRefusalFor } from "@/lib/middleware/policy-gate";
 import { generateOrganizationApiKey } from "@/lib/organization-api-key";
 import { buildPage, parsePageRequest } from "@/lib/pagination";
 import { notifyApiKeyChange } from "@/lib/security/api-key-notification";
@@ -133,6 +134,20 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: "No active organization" },
         { status: 400 }
+      );
+    }
+
+    // This handler authenticates itself rather than through a gated resolver,
+    // so it has to ask the gate on its own. Minting a credential is a change to
+    // what the organization can be made to do, which is what policy governs.
+    const policyRefusal = await policyRefusalFor(request, {
+      organizationId: activeOrgId,
+      userId: session.user.id,
+    });
+    if (policyRefusal) {
+      return NextResponse.json(
+        { error: policyRefusal.error, code: policyRefusal.code },
+        { status: policyRefusal.status }
       );
     }
 
