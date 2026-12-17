@@ -443,7 +443,7 @@ describe.skipIf(shouldSkip)("policy, wired", () => {
           authMethod,
         });
 
-            // The organization denied project.create outright, so an owner on any
+        // The organization denied project.create outright, so an owner on any
         // credential is refused. A credential that came back null here would be
         // one the control plane never judged.
         expect(refusal).toMatchObject({ code: "policy_denied", status: 403 });
