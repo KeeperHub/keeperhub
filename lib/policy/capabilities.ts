@@ -54,6 +54,11 @@ export const Capability = {
   OFFCHAIN_HTTP: "offchain.http",
   OFFCHAIN_NOTIFY: "offchain.notify",
   DATA_QUERY: "data.query",
+  /** Halting or resuming an organization's own runs from inside a workflow. */
+  RUNTIME_CIRCUIT_BREAKER: "runtime.circuit-breaker",
+  /** Organization-scoped workflow state a run can read or write. */
+  RUNTIME_STATE_READ: "runtime.state.read",
+  RUNTIME_STATE_WRITE: "runtime.state.write",
 
   // Control plane
   WORKFLOW_CREATE: "workflow.create",
@@ -276,6 +281,24 @@ export const CAPABILITIES: Readonly<Record<Capability, CapabilityDefinition>> =
     [Capability.DATA_QUERY]: dataLeaf(
       Capability.DATA_QUERY,
       "Query a database",
+      [GuardDimension.ACTOR, GuardDimension.TIMING, GuardDimension.FREQUENCY],
+      false
+    ),
+    [Capability.RUNTIME_CIRCUIT_BREAKER]: dataLeaf(
+      Capability.RUNTIME_CIRCUIT_BREAKER,
+      "Halt or resume this organization's runs",
+      [GuardDimension.ACTOR, GuardDimension.TIMING, GuardDimension.FREQUENCY],
+      false
+    ),
+    [Capability.RUNTIME_STATE_READ]: dataLeaf(
+      Capability.RUNTIME_STATE_READ,
+      "Read workflow state",
+      [GuardDimension.ACTOR, GuardDimension.TIMING, GuardDimension.FREQUENCY],
+      false
+    ),
+    [Capability.RUNTIME_STATE_WRITE]: dataLeaf(
+      Capability.RUNTIME_STATE_WRITE,
+      "Write workflow state",
       [GuardDimension.ACTOR, GuardDimension.TIMING, GuardDimension.FREQUENCY],
       false
     ),

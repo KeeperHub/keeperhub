@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CAPABILITIES } from "@/lib/policy";
 import { capabilityForAction, isReadAction } from "@/lib/policy/facts";
+import { SYSTEM_ACTION_TYPES } from "@/lib/workflow/executor/system-action-types";
 import { getAllActions } from "@/plugins/registry";
 
 /**
@@ -55,6 +56,19 @@ describe("policy capability coverage", () => {
     // A miss here means policies silently do not govern that action. Add it to
     // ACTION_CAPABILITY in lib/policy/facts.ts, or to the protocol verb
     // patterns if it is a protocol action.
+    expect(unmapped).toEqual([]);
+  });
+
+  it("maps every system action that does something to a capability", () => {
+    // getAllActions returns plugin actions only, so system actions were never
+    // examined here. That is how four of them reached the node checkpoint,
+    // which passes anything capabilityForAction cannot name.
+    const DOES_NOTHING_EXTERNAL = new Set(["Condition", "For Each", "Collect"]);
+
+    const unmapped = SYSTEM_ACTION_TYPES.filter(
+      (type) => !DOES_NOTHING_EXTERNAL.has(type)
+    ).filter((type) => capabilityForAction(type) === null);
+
     expect(unmapped).toEqual([]);
   });
 
