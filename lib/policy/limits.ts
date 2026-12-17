@@ -114,6 +114,35 @@ function scopeKeyFor(
  * read the same headroom and both proceed. Checking first and writing second
  * would let both through and discover the overspend afterwards.
  */
+/**
+ * Whether `amount` is already past `max`, compared exactly.
+ *
+ * Both arrive as decimal strings and either can be a token amount far beyond
+ * what a float holds, so the comparison is done on scaled integers. A parse
+ * failure answers true: a ceiling whose operands cannot be read is not a
+ * ceiling that has room.
+ */
+function exceedsCeiling(amount: string, max: string): boolean {
+  const scaled = (value: string): bigint | null => {
+    const trimmed = value.trim();
+    if (!DECIMAL_RE.test(trimmed)) {
+      return null;
+    }
+    const [whole, fraction = ""] = trimmed.split(".");
+    return BigInt(whole + fraction.padEnd(SCALE, "0").slice(0, SCALE));
+  };
+  const left = scaled(amount);
+  const right = scaled(max);
+  if (left === null || right === null) {
+    return true;
+  }
+  return left > right;
+}
+
+/** Fractional digits kept when comparing a decimal ceiling. */
+const SCALE = 18;
+const DECIMAL_RE = /^\d+(\.\d+)?$/;
+
 async function reserveOne(input: {
   organizationId: string;
   policyId: string;
@@ -124,6 +153,15 @@ async function reserveOne(input: {
   scopeKey: string;
 }): Promise<string | null> {
   const start = windowStart(input.limit.window, input.now);
+
+  // The conditional update below guards the conflict path only, so without this
+  // the first spend in a window was admitted whatever its size: an insert has
+  // nothing to conflict with, and `setWhere` never ran. A daily ceiling then
+  // let one unbounded transaction through per window, which is the window the
+  // ceiling exists to bound.
+  if (exceedsCeiling(input.amount, input.limit.max)) {
+    return null;
+  }
 
   const [row] = await db
     .insert(policyLimitUsage)
