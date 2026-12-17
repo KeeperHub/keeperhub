@@ -2,12 +2,13 @@ import { and, eq } from "drizzle-orm";
 import { ethers } from "ethers";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { chains, organizationWallets } from "@/lib/db/schema";
+import { chains } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import {
   type DualAuthContext,
   getDualAuthContext,
 } from "@/lib/middleware/auth-helpers";
+import { findPrimaryWallet } from "@/lib/org-wallets/repository";
 import { getChainAdapter } from "@/lib/web3/chain-adapter/registry";
 
 const SOLANA_DECIMALS = 9;
@@ -75,18 +76,8 @@ export async function GET(request: Request): Promise<NextResponse> {
       );
     }
 
-    const active = await db
-      .select()
-      .from(organizationWallets)
-      .where(
-        and(
-          eq(organizationWallets.organizationId, activeOrgId),
-          eq(organizationWallets.isActive, true)
-        )
-      )
-      .limit(1);
-
-    const solanaAddress = active[0]?.solanaAddress ?? null;
+    const wallet = await findPrimaryWallet(activeOrgId);
+    const solanaAddress = wallet?.solanaAddress ?? null;
     if (!solanaAddress) {
       return NextResponse.json({ hasSolanaWallet: false, balances: [] });
     }

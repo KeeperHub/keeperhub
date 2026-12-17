@@ -1,6 +1,8 @@
 import "server-only";
 
+import { INSUFFICIENT_BALANCE_CODE } from "@/lib/execute/native-balance";
 import {
+  INSUFFICIENT_TOKEN_BALANCE_CODE,
   type SimulateResult,
   simulateContractCall,
   simulateNativeTransfer,
@@ -74,8 +76,19 @@ export type WorkflowSimulationResult = {
   skippedNodeCount: number;
 };
 
+/** The wallet the workflow signs with: steps are simulated from it. */
+export type SimulationWallet = {
+  address: string;
+  isPrimary: boolean;
+  /** Sends instead when the wallet cannot pay, so a shortfall says so. */
+  fallbackAddress?: string | null;
+};
+
 type RunWorkflowSimulationInput = {
   organizationId: string;
+  wallet?: SimulationWallet | null;
+  /** Why the workflow's wallet cannot sign: each step warns instead of simulating. */
+  walletRefusal?: string;
   nodes: WorkflowSimulationNode[];
   edges?: WorkflowSimulationEdge[];
   deadlineAt?: number;
@@ -92,6 +105,7 @@ type NodeSimulationContext = {
   node: WorkflowSimulationNode;
   nodeIndex: number;
   organizationId: string;
+  wallet?: SimulationWallet | null;
   actionType: SupportedActionType;
   config: Record<string, unknown>;
   mayRunAfterAnotherWrite: boolean;
@@ -101,6 +115,8 @@ type NodeSimulationContext = {
    * "may depend on an earlier step" hedge no longer applies.
    */
   chained?: boolean;
+  /** Set when the workflow's wallet is gone: steps that would sign with it are refused. */
+  walletRefusal?: string;
 };
 
 type NodeSimulationOutcome =
@@ -492,6 +508,29 @@ function failureField(context: NodeSimulationContext): string {
     : "functionName";
 }
 
+function onSolana(config: Record<string, unknown>): boolean {
+  try {
+    return isSolanaChain(getChainIdFromNetwork(stringValue(config.network)));
+  } catch {
+    return false;
+  }
+}
+
+// Safe and Solana steps sign with the primary; an invalid connection is reported by the eligibility check.
+function skipsRunWallet(config: Record<string, unknown>): boolean {
+  if (onSolana(config)) {
+    return true;
+  }
+  try {
+    return (
+      parseWeb3Connection(optionalStringValue(config.web3Connection)).kind ===
+      SIGNER_MODE.SAFE
+    );
+  } catch {
+    return true;
+  }
+}
+
 async function resolveEoaEligibility(
   context: NodeSimulationContext,
   chainId: number
@@ -520,7 +559,13 @@ async function resolveEoaEligibility(
     };
   }
 
-  if (parsedConnection.kind === SIGNER_MODE.EOA) {
+  // Off the primary, a default step sends from the workflow's wallet, not a Safe.
+  if (
+    parsedConnection.kind === SIGNER_MODE.EOA ||
+    (parsedConnection.kind !== SIGNER_MODE.SAFE &&
+      context.wallet &&
+      !context.wallet.isPrimary)
+  ) {
     return { eligible: true };
   }
 
@@ -578,10 +623,12 @@ async function resolveEoaEligibility(
 
 function runSimulator(context: NodeSimulationContext): Promise<SimulateResult> {
   const { actionType, config, organizationId } = context;
+  const fromAddress = context.wallet?.address;
 
   if (actionType === "web3/transfer-funds") {
     return simulateNativeTransfer({
       organizationId,
+      fromAddress,
       network: stringValue(config.network),
       recipientAddress: stringValue(config.recipientAddress),
       amount: stringValue(config.amount),
@@ -591,6 +638,7 @@ function runSimulator(context: NodeSimulationContext): Promise<SimulateResult> {
   if (actionType === "web3/transfer-token") {
     return simulateTokenTransfer({
       organizationId,
+      fromAddress,
       network: stringValue(config.network),
       tokenConfig: optionalJsonStringValue(config.tokenConfig),
       tokenAddress: optionalStringValue(config.tokenAddress),
@@ -602,6 +650,7 @@ function runSimulator(context: NodeSimulationContext): Promise<SimulateResult> {
 
   return simulateContractCall({
     organizationId,
+    fromAddress,
     network: stringValue(config.network),
     contractAddress: stringValue(config.contractAddress),
     abi: jsonStringValue(config.abi),
@@ -622,6 +671,20 @@ async function prepareNode(
   context: NodeSimulationContext,
   deadlineAt?: number
 ): Promise<PreparedNode> {
+  // Before the input checks, so a step the run would refuse always says why.
+  if (context.walletRefusal && !skipsRunWallet(context.config)) {
+    return {
+      kind: "outcome",
+      outcome: {
+        status: "skipped",
+        warning: makeIssue(context, {
+          code: "SIMULATION_WALLET_INACTIVE",
+          message: `${nodeLabel(context.node, context.actionType)} was not simulated. ${context.walletRefusal}`,
+        }),
+      },
+    };
+  }
+
   const dynamicField = findDynamicField(context.actionType, context.config);
   if (dynamicField) {
     return {
@@ -686,6 +749,38 @@ async function prepareNode(
   return { kind: "ready", chainId };
 }
 
+const FALLBACK_NOTE =
+  "If this workflow's wallet cannot pay when it runs, its fallback wallet sends instead.";
+// A contract may check who calls it; a plain transfer does not.
+const FALLBACK_PERMISSIONS_NOTE =
+  "The fallback needs the same approvals and roles for this call.";
+
+// A shortfall a run moves to the fallback for: native value on any send, tokens only on Transfer ERC20 Token.
+function fallbackCovers(
+  context: NodeSimulationContext,
+  code: string | undefined
+): boolean {
+  return (
+    Boolean(context.wallet?.fallbackAddress) &&
+    (code === INSUFFICIENT_BALANCE_CODE ||
+      (code === INSUFFICIENT_TOKEN_BALANCE_CODE &&
+        context.actionType === "web3/transfer-token"))
+  );
+}
+
+function withFallbackNote(
+  context: NodeSimulationContext,
+  code: string | undefined,
+  message: string
+): string {
+  if (!fallbackCovers(context, code)) {
+    return message;
+  }
+  return context.actionType === "web3/write-contract"
+    ? `${message} ${FALLBACK_NOTE} ${FALLBACK_PERMISSIONS_NOTE}`
+    : `${message} ${FALLBACK_NOTE}`;
+}
+
 /** The per-node outcome for one simulator answer, chained or not. */
 function outcomeFromResult(
   context: NodeSimulationContext,
@@ -716,7 +811,11 @@ function outcomeFromResult(
       issue: makeIssue(context, {
         code: "SIMULATION_WOULD_REVERT",
         fieldKey: failureField(context),
-        message: simulationRevertMessage(context, label, reason),
+        message: withFallbackNote(
+          context,
+          result.code,
+          simulationRevertMessage(context, label, reason)
+        ),
       }),
     };
   }
@@ -732,15 +831,16 @@ function outcomeFromResult(
     // about any configured field. Naming one would point the issues overlay's
     // parameter path and its Fix button at an input that is not wrong, which
     // is the misdirection this branch exists to remove.
+    const message = simulationPreflightMessage(
+      context,
+      label,
+      result.revertReason
+    );
     return {
       status: "failed",
       issue: makeIssue(context, {
         code: "SIMULATION_PREFLIGHT_FAILED",
-        message: simulationPreflightMessage(
-          context,
-          label,
-          result.revertReason
-        ),
+        message: withFallbackNote(context, result.code, message),
       }),
     };
   }
@@ -969,6 +1069,7 @@ async function simulateRun(
     sequence = await withSimulationDeadline(
       simulateCallSequence({
         organizationId,
+        fromAddress: run[0].context.wallet?.address,
         network: stringValue(run[0].context.config.network),
         calls: run.map(({ context }) => ({
           contractAddress: stringValue(context.config.contractAddress),
@@ -1079,6 +1180,8 @@ async function simulateSingle(
  */
 export async function runWorkflowSimulation({
   organizationId,
+  wallet,
+  walletRefusal,
   nodes,
   edges,
   deadlineAt,
@@ -1159,6 +1262,7 @@ export async function runWorkflowSimulation({
       node,
       nodeIndex: indexById.get(node.id) ?? 0,
       organizationId,
+      wallet,
       actionType,
       config,
       mayRunAfterAnotherWrite: mayRunAfterAnotherWrite(
@@ -1167,6 +1271,7 @@ export async function runWorkflowSimulation({
         graph,
         descendants
       ),
+      walletRefusal,
     };
 
     const prepared = await prepareNode(context, deadlineAt);

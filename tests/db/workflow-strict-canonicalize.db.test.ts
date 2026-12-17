@@ -106,6 +106,9 @@ import {
 type Json = Record<string, any>;
 
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
+// A member's read adds the org's primary wallet and the workflows' wallet rows.
+const WALLET_READS = 2;
+const WALLET_KEYS = ["fallbackWalletId", "walletId"];
 
 const TRIGGER = {
   id: "t1",
@@ -495,10 +498,13 @@ describe("strict mode, meta and canonicalize against a real database", () => {
       expect(plain[0]).not.toHaveProperty("meta");
       expect(other[0]).not.toHaveProperty("meta");
       expect(Object.keys(plain[0]).sort()).toEqual(
-        Object.keys((await stored(plain[0].id)) as Json).sort()
+        [
+          ...Object.keys((await stored(plain[0].id)) as Json),
+          ...WALLET_KEYS,
+        ].sort()
       );
       // One list query per call, no lookup for the disabled row
-      expect(selectCalls).toBe(2);
+      expect(selectCalls).toBe(2 * (1 + WALLET_READS));
       expect(await listAll("?include=a,meta")).toHaveLength(1);
       expect((await listAll("?include=a,meta"))[0].meta.id).toBe(plain[0].id);
     });
@@ -554,7 +560,7 @@ describe("strict mode, meta and canonicalize against a real database", () => {
         [ids[3]]: null,
       });
       // The list query plus one batched lookup for three disabled rows
-      expect(selectCalls).toBe(2);
+      expect(selectCalls).toBe(2 + WALLET_READS);
     });
 
     it("skips the lookup when every row is enabled", async () => {
@@ -568,7 +574,7 @@ describe("strict mode, meta and canonicalize against a real database", () => {
       await listAll();
       const selectCalls = select.mock.calls.length;
       select.mockRestore();
-      expect(selectCalls).toBe(1);
+      expect(selectCalls).toBe(1 + WALLET_READS);
     });
   });
 
@@ -872,8 +878,8 @@ describe("strict mode, meta and canonicalize against a real database", () => {
       // Fields that were already public stay
       expect(reader.meta.organizationId).toBe(ORG_ID);
       expect(reader.meta.deletedAt).toBeNull();
-      // The incidents lookup is the owner's one extra query
-      expect(ownerSelects).toBe(readerSelects + 1);
+      // The incidents lookup and the member-only wallet reads
+      expect(ownerSelects).toBe(readerSelects + 1 + WALLET_READS);
     });
   });
 

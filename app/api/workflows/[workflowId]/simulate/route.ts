@@ -4,6 +4,7 @@ import { checkRateLimit } from "@/app/api/execute/_lib/rate-limit";
 import { db } from "@/lib/db";
 import { workflows } from "@/lib/db/schema";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
+import { workflowSigningWallets } from "@/lib/org-wallets/run-wallet";
 import { applyRateLimitHeaders } from "@/lib/rate-limit-headers";
 import { viewerReadOnlyResponse } from "@/lib/security/viewer-policy";
 import { getWorkflowAccess } from "@/lib/workflow/access";
@@ -103,8 +104,11 @@ export async function POST(
   }
 
   try {
+    const signing = await workflowSigningWallets(row.organizationId, row.id);
     const result = await runWorkflowSimulation({
       organizationId: row.organizationId,
+      wallet: signing?.ok ? signing : null,
+      walletRefusal: signing && !signing.ok ? signing.message : undefined,
       nodes,
       edges: (row.edges ?? []) as WorkflowSimulationEdge[],
       deadlineAt: Date.now() + SIMULATION_DEADLINE_MS,

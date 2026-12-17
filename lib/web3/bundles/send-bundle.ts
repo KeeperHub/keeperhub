@@ -18,7 +18,7 @@ import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { getErrorMessage } from "@/lib/utils";
 import { minBlockGapSeconds } from "@/lib/web3/beacon-slots";
 import type { GasOverrides } from "@/lib/web3/chain-adapter/types";
-import { fixedGasLimit, MAX_FEE_GWEI } from "@/lib/web3/gas-defaults";
+import { fixedGasLimit, MAX_FEE_WEI } from "@/lib/web3/gas-defaults";
 import { isRevertAnswer } from "@/lib/web3/gas-limit-error";
 import { getGasStrategy } from "@/lib/web3/gas-strategy";
 import type { TriggerBlock } from "@/lib/web3/next-block-limits";
@@ -84,9 +84,6 @@ import {
   NOT_BEFORE_UNSUPPORTED_ERROR,
   type SendAhead,
 } from "./settings";
-
-// The most a user may set as Max Fee; a raised cap never goes above it.
-const MAX_FEE_WEI = BigInt(MAX_FEE_GWEI) * BigInt(1_000_000_000);
 
 /**
  * Why a sent bundle was not included: no builder picked it or the call would

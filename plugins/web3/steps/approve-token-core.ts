@@ -22,8 +22,8 @@ import { db } from "@/lib/db";
 import { explorerConfigs, workflowExecutions } from "@/lib/db/schema";
 import { getTransactionUrl } from "@/lib/explorer";
 import { ErrorCategory, logUserError } from "@/lib/logging";
+import { refuseSponsoredSpend } from "@/lib/org-wallets/preflight";
 import {
-  getOrganizationWalletAddress,
   initializeWalletSigner,
 } from "@/lib/web3/wallet-helpers";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
@@ -37,7 +37,12 @@ import {
   executeContractCallAsSafe,
 } from "@/lib/safe/execute-as-safe";
 import { web3ConnectionFailure } from "@/lib/safe/sender-not-chosen";
-import { resolveSignerForNode, SIGNER_MODE } from "@/lib/safe/signer-resolver";
+import { SIGNER_MODE } from "@/lib/safe/signer-resolver";
+import { walletForSpend } from "@/lib/org-wallets/fallback";
+import {
+  resolveStepSigner,
+  type StepSignerResult,
+} from "@/lib/org-wallets/run-wallet";
 import {
   preflightGasBalance,
   resolveFundingHolder,
@@ -249,21 +254,12 @@ async function approveTokenCoreImpl(
   const { rpcManager, readRpc, rpcUrl, relayRequested: usePrivateMempool } =
     resolved.rpc;
 
-  // Get wallet address for nonce management
-  let walletAddress: string;
-  try {
-    walletAddress = await getOrganizationWalletAddress(organizationId);
-  } catch (error) {
-    return {
-      success: false,
-      error: `Failed to get wallet address: ${getErrorMessage(error)}`,
-    };
-  }
-
   // Decide whether to route this write through the org's Safe on this chain.
-  let signerMode: Awaited<ReturnType<typeof resolveSignerForNode>>;
+  // The run's wallet signs, unless the step sends from a Safe (the primary's).
+  let stepSigner: StepSignerResult;
   try {
-    signerMode = await resolveSignerForNode({
+    stepSigner = await resolveStepSigner({
+      context: _context,
       organizationId,
       chainId,
       web3Connection,
@@ -271,6 +267,13 @@ async function approveTokenCoreImpl(
   } catch (error) {
     return web3ConnectionFailure(error);
   }
+  if (!stepSigner.ok) {
+    return {
+      success: false,
+      error: stepSigner.message,
+    };
+  }
+  const { wallet: stepWallet, signerMode } = stepSigner;
 
   // Get workflow ID for transaction tracking. The executor already puts
   // workflowId directly on _context for every real workflow execution, so
@@ -294,6 +297,39 @@ async function approveTokenCoreImpl(
     }
   }
 
+  const spend = await walletForSpend({
+    context: _context,
+    organizationId,
+    chainId,
+    rpcManager,
+    readRpc,
+    chosen: stepWallet,
+    need: () =>
+      Promise.resolve({
+        to: tokenAddress,
+        // The amount needs the token's decimals, read later; the largest one
+        // estimates a few hundred gas high at most, never low.
+        data: new ethers.Interface(ERC20_ABI).encodeFunctionData(
+          APPROVE_FUNCTION,
+          [spenderAddress, ethers.MaxUint256]
+        ),
+        valueWei: BigInt(0),
+        token: null,
+        gas: { multiplierOverride, gasLimitOverride },
+        gasPaidByWallet: !shouldTrySponsorship({
+          chainId,
+          signerMode,
+          sponsorGas,
+          usePrivateMempool,
+        }),
+      }),
+  });
+  if (!spend.ok) {
+    return { success: false, error: spend.message };
+  }
+  const signingWallet = spend.wallet;
+  const walletAddress = signingWallet.address;
+
   // Build transaction context
   const txContext: TransactionContext = {
     organizationId,
@@ -302,6 +338,7 @@ async function approveTokenCoreImpl(
     chainId,
     rpcUrl,
     rpcManager,
+    wallet: signingWallet,
   };
 
   // Try gas-sponsored execution first via Turnkey Gas Station (KEEP-464).
@@ -376,8 +413,34 @@ async function approveTokenCoreImpl(
         };
       }
 
+      const erc20 = new ethers.Interface(ERC20_ABI);
+      const refused = await refuseSponsoredSpend(
+        rpcManager,
+        {
+          chainId,
+          from: walletAddress,
+          to: tokenAddress,
+          data: erc20.encodeFunctionData(APPROVE_FUNCTION, [
+            spenderAddress,
+            amountRaw,
+          ]),
+          valueWei: BigInt(0),
+          token: null,
+        },
+        {
+          actionName: "approve-token",
+          revertPrefix: "Token approval failed",
+          contractInterface: erc20,
+          token: null,
+        }
+      );
+      if (refused) {
+        return refused;
+      }
+
       const sponsoredResult = await executeSponsoredContractTransaction({
         organizationId,
+        wallet: signingWallet,
         executionId: _context.executionId ?? "direct-execution",
         chainId,
         rpcUrl,
@@ -475,7 +538,12 @@ async function approveTokenCoreImpl(
     // Initialize wallet signer
     let signer: Awaited<ReturnType<typeof initializeWalletSigner>>;
     try {
-      signer = await initializeWalletSigner(organizationId, rpcUrl, chainId);
+      signer = await initializeWalletSigner(
+        organizationId,
+        rpcUrl,
+        chainId,
+        signingWallet
+      );
     } catch (error) {
       return {
         success: false,

@@ -1,5 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import { toChecksumAddress } from "@/lib/address-utils";
 import { db } from "@/lib/db";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { workflowExecutionLogs } from "@/lib/db/schema";
@@ -103,6 +104,11 @@ export async function GET(
 
     const redactedLogs = logs.map((log) => ({
       ...log,
+      // Checksummed, as the status and analytics reads give it.
+      signingWallet: log.signingWallet && {
+        ...log.signingWallet,
+        address: toChecksumAddress(log.signingWallet.address),
+      },
       input: redactSensitiveData(log.input),
       output: redactSensitiveData(log.output),
       error:

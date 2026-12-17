@@ -4,22 +4,32 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { mockSelect, mockInsert, mockDelete } = vi.hoisted(() => ({
-  mockSelect: vi.fn(),
-  mockInsert: vi.fn(),
-  mockDelete: vi.fn(),
-}));
+const { mockSelect, mockInsert, mockDelete, mockUpdate, freshStep } =
+  vi.hoisted(() => ({
+    mockSelect: vi.fn(),
+    mockInsert: vi.fn(),
+    mockDelete: vi.fn(),
+    mockUpdate: vi.fn(),
+    // Rows the guarded update returns: none means the step was already used.
+    freshStep: { rows: [{ id: "tf" }] as { id: string }[] },
+  }));
 
 vi.mock("@/lib/db", () => ({
   db: {
     select: mockSelect,
     insert: mockInsert,
     delete: mockDelete,
+    update: mockUpdate,
   },
 }));
 
 vi.mock("@/lib/db/schema", () => ({
-  twoFactor: { userId: "user_id", secret: "secret" },
+  twoFactor: {
+    id: "id",
+    userId: "user_id",
+    secret: "secret",
+    lastStepUpStep: "last_step_up_step",
+  },
   verifications: {
     id: "id",
     identifier: "identifier",
@@ -45,16 +55,22 @@ vi.mock("@/lib/utils/id", () => ({
   generateId: (): string => "test-id",
 }));
 
-const { mockResetDualFactor } = vi.hoisted(() => ({
+const { mockResetDualFactor, mockRateLimit } = vi.hoisted(() => ({
   mockResetDualFactor: vi.fn(),
+  mockRateLimit: vi.fn((): { allowed: boolean; retryAfter?: number } => ({
+    allowed: true,
+  })),
 }));
 
 vi.mock("@/lib/mfa/dual-factor-rate-limit", () => ({
-  checkDualFactorRateLimit: (): { allowed: true } => ({ allowed: true }),
+  checkDualFactorRateLimit: mockRateLimit,
   resetDualFactor: mockResetDualFactor,
 }));
 
-import { requireDualFactor } from "@/lib/mfa/dual-factor";
+import {
+  requireAuthenticatorCode,
+  requireDualFactor,
+} from "@/lib/mfa/dual-factor";
 
 const SERVER_SECRET = "unit-test-server-secret-32-bytes-long";
 const TOTP_SECRET = "JBSWY3DPEHPK3PXP";
@@ -101,6 +117,16 @@ beforeEach(() => {
   mockSendVerificationOTP.mockResolvedValue(true);
   mockInsert.mockReturnValue({ values: () => Promise.resolve(undefined) });
   mockDelete.mockReturnValue({ where: () => Promise.resolve(undefined) });
+  freshStep.rows = [{ id: "tf" }];
+  mockRateLimit.mockReturnValue({ allowed: true });
+  mockUpdate.mockReturnValue({
+    set: () => ({
+      where: () =>
+        Object.assign(Promise.resolve(undefined), {
+          returning: async (): Promise<{ id: string }[]> => freshStep.rows,
+        }),
+    }),
+  });
 });
 
 describe("requireDualFactor", () => {
@@ -143,6 +169,8 @@ describe("requireDualFactor", () => {
       "user_1",
       "oauth_mfa_finalize"
     );
+    // The accepted code's step is recorded, so it cannot add a wallet later.
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
   });
 
   it("returns mfa_code_invalid when the TOTP code is wrong", async () => {
@@ -274,5 +302,91 @@ describe("requireDualFactor", () => {
     });
     expect(mockSendVerificationOTP).toHaveBeenCalledOnce();
     expect(mockInsert).toHaveBeenCalledOnce();
+  });
+});
+
+describe("requireAuthenticatorCode", () => {
+  it("is rate limited before reading any code", async () => {
+    mockRateLimit.mockReturnValue({ allowed: false, retryAfter: 30 });
+    const result = await requireAuthenticatorCode({
+      userId: "user_1",
+      action: "wallet_create",
+      code: "123456",
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      status: 429,
+      code: "rate_limited",
+      retryAfter: 30,
+    });
+    expect(mockSelect).not.toHaveBeenCalled();
+  });
+
+  it("asks for the code and emails nothing when none is given", async () => {
+    const result = await requireAuthenticatorCode({
+      userId: "user_1",
+      action: "wallet_create",
+    });
+    expect(result).toMatchObject({ ok: false, code: "factors_required" });
+    expect(mockSendVerificationOTP).not.toHaveBeenCalled();
+    expect(mockSelect).not.toHaveBeenCalled();
+  });
+
+  it("accepts the authenticator code alone", async () => {
+    const encSecret = await symmetricEncrypt({
+      key: SERVER_SECRET,
+      data: TOTP_SECRET,
+    });
+    mockSelect.mockReturnValueOnce(selectChain([{ secret: encSecret }]));
+    const result = await requireAuthenticatorCode({
+      userId: "user_1",
+      action: "wallet_create",
+      code: totpForNow(TOTP_SECRET),
+    });
+    expect(result).toEqual({ ok: true });
+    expect(mockSendVerificationOTP).not.toHaveBeenCalled();
+    expect(mockResetDualFactor).toHaveBeenCalledWith("user_1", "wallet_create");
+  });
+
+  it("refuses a wrong code and an account with no authenticator", async () => {
+    const encSecret = await symmetricEncrypt({
+      key: SERVER_SECRET,
+      data: TOTP_SECRET,
+    });
+    mockSelect.mockReturnValueOnce(selectChain([{ secret: encSecret }]));
+    const wrong = await requireAuthenticatorCode({
+      userId: "user_1",
+      action: "wallet_create",
+      code: "000000",
+    });
+    expect(wrong).toMatchObject({ ok: false, code: "mfa_code_invalid" });
+    mockSelect.mockReturnValueOnce(selectChain([]));
+    const none = await requireAuthenticatorCode({
+      userId: "user_1",
+      action: "wallet_create",
+      code: totpForNow(TOTP_SECRET),
+    });
+    expect(none).toMatchObject({ ok: false, code: "mfa_code_invalid" });
+    expect(mockResetDualFactor).not.toHaveBeenCalled();
+  });
+
+  it("refuses a code whose time step a step-up already used", async () => {
+    const encSecret = await symmetricEncrypt({
+      key: SERVER_SECRET,
+      data: TOTP_SECRET,
+    });
+    mockSelect.mockReturnValueOnce(selectChain([{ secret: encSecret }]));
+    freshStep.rows = [];
+    const result = await requireAuthenticatorCode({
+      userId: "user_1",
+      action: "wallet_create",
+      code: totpForNow(TOTP_SECRET),
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      code: "mfa_code_invalid",
+      error: expect.stringContaining("already used"),
+    });
+    expect(mockResetDualFactor).not.toHaveBeenCalled();
   });
 });

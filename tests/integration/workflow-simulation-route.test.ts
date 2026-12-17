@@ -30,6 +30,18 @@ const simulationMocks = vi.hoisted(() => {
 });
 
 const mockRunWorkflowSimulation = simulationMocks.runWorkflowSimulation;
+// The workflow signs with an added wallet.
+const WORKFLOW_WALLET = {
+  ok: true as const,
+  address: "0xcc0000000000000000000000000000000000cc00",
+  isPrimary: false,
+  fallbackAddress: null,
+};
+const mockWorkflowSigningWallets = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/org-wallets/run-wallet", () => ({
+  workflowSigningWallets: mockWorkflowSigningWallets,
+}));
+
 vi.mock("@/lib/workflow/run-simulation", () => ({
   runWorkflowSimulation: (...args: unknown[]) =>
     simulationMocks.runWorkflowSimulation(...args),
@@ -157,6 +169,7 @@ function makeParams(workflowId: string) {
 
 describe("/api/workflows/[workflowId]/simulate", () => {
   beforeEach(() => {
+    mockWorkflowSigningWallets.mockResolvedValue(WORKFLOW_WALLET);
     vi.clearAllMocks();
     mockWorkflowRows = [];
     mockGetDualAuthContext.mockResolvedValue(ownerAuthContext);
@@ -265,6 +278,21 @@ describe("/api/workflows/[workflowId]/simulate", () => {
     expect(mockRunWorkflowSimulation).not.toHaveBeenCalled();
   });
 
+  it("passes the refusal, not a wallet, when the workflow's wallet is gone", async () => {
+    mockWorkflowRows = [workflowRow];
+    mockWorkflowSigningWallets.mockResolvedValue({
+      ok: false,
+      message: "This workflow's wallet is no longer active.",
+    });
+    await POST(makeRequest(WORKFLOW_ID), makeParams(WORKFLOW_ID));
+    expect(mockRunWorkflowSimulation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        wallet: null,
+        walletRefusal: "This workflow's wallet is no longer active.",
+      })
+    );
+  });
+
   it("simulates the saved workflow definition", async () => {
     mockWorkflowRows = [workflowRow];
 
@@ -279,6 +307,8 @@ describe("/api/workflows/[workflowId]/simulate", () => {
 
     expect(mockRunWorkflowSimulation).toHaveBeenCalledWith({
       organizationId: OWNER_ORG_ID,
+      wallet: WORKFLOW_WALLET,
+      walletRefusal: undefined,
       nodes: savedNodes,
       edges: workflowRow.edges,
       deadlineAt: expect.any(Number),

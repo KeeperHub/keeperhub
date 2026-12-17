@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { sessions, users } from "@/lib/db/schema";
 import { HttpStatus } from "@/lib/http-status";
 import { ErrorCategory, logSystemError, logSystemWarn } from "@/lib/logging";
+import { recordAcceptedTotp } from "@/lib/mfa/step-up-totp";
 import {
   buildPendingOauthMfaSetCookie,
   encodePendingOauthMfaCookie,
@@ -509,6 +510,42 @@ export async function GET(req: Request) {
   }
 }
 
+const STOCK_TOTP_PATH = "/two-factor/verify-totp";
+
+async function readTotpCode(req: Request): Promise<string | null> {
+  if (!new URL(req.url).pathname.endsWith(STOCK_TOTP_PATH)) {
+    return null;
+  }
+  try {
+    const body = (await req.clone().json()) as { code?: unknown };
+    return typeof body.code === "string" ? body.code : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Records a code the stock sign-in accepted, so it cannot confirm a wallet. */
+async function recordStockTotp(code: string, res: Response): Promise<void> {
+  const secret = process.env.BETTER_AUTH_SECRET;
+  if (!(res.ok && secret)) {
+    return;
+  }
+  try {
+    const body = (await res.clone().json()) as { user?: { id?: unknown } };
+    const userId = body.user?.id;
+    if (typeof userId === "string") {
+      await recordAcceptedTotp(userId, code, secret);
+    }
+  } catch (error) {
+    // The code stays usable for a step-up until this works, so alert on it.
+    logSystemError(
+      ErrorCategory.AUTH,
+      "[Auth POST] Could not record a sign-in authenticator code",
+      error
+    );
+  }
+}
+
 export async function POST(req: Request) {
   try {
     const blocked = await blockEmailOtpForTotpUsers(req);
@@ -519,7 +556,11 @@ export async function POST(req: Request) {
     if (mfaPending) {
       return mfaPending;
     }
+    const totpCode = await readTotpCode(req);
     const res = await withKeepsOwnerReply(() => handlers.POST(req));
+    if (totpCode !== null) {
+      await recordStockTotp(totpCode, res);
+    }
     return normalizeRateLimitRetryAfter(
       await issueApiKeyForDeviceGrant(req, res)
     );

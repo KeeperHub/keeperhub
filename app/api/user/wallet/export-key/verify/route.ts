@@ -1,19 +1,71 @@
-import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { toChecksumAddress } from "@/lib/address-utils";
 import { apiError } from "@/lib/api-error";
 import { auth } from "@/lib/auth";
-import { db } from "@/lib/db";
-import { organizationWallets } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import { getActiveOrgId } from "@/lib/middleware/org-context";
+import { walletNamed } from "@/lib/org-wallets/detail-line";
+import {
+  findActiveWalletRow,
+  findPrimaryWallet,
+} from "@/lib/org-wallets/repository";
+import { walletNotFoundResponse } from "@/lib/org-wallets/responses";
 import { exportKeyVerifySchema } from "@/lib/schemas/wallet";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { exportTurnkeyPrivateKey } from "@/lib/turnkey/turnkey-client";
 import { validateBody } from "@/lib/validate-request";
 import { checkVerifyRateLimit } from "../_lib/rate-limit";
+
+type ExportWallet = {
+  userId: string | null;
+  turnkeySubOrgId: string | null;
+  walletAddress: string;
+  solanaAddress: string | null;
+};
+
+type ExportReady<W> =
+  | { ok: true; wallet: W; subOrgId: string; exportAddress: string }
+  | { ok: false; response: NextResponse };
+
+function refused(
+  status: number,
+  error: string
+): { ok: false; response: NextResponse } {
+  return { ok: false, response: NextResponse.json({ error }, { status }) };
+}
+
+/** Whether this caller may export this key, worked out before step-up. */
+function exportReady<W extends ExportWallet>(
+  wallet: W | null,
+  walletId: string | undefined,
+  userId: string,
+  keyType: "evm" | "solana"
+): ExportReady<W> {
+  if (!wallet) {
+    return walletId
+      ? { ok: false, response: walletNotFoundResponse() }
+      : refused(404, "No wallet found for this organization.");
+  }
+  if (wallet.userId !== userId) {
+    return refused(403, "Only the wallet creator can export its private key");
+  }
+  if (!wallet.turnkeySubOrgId) {
+    return refused(500, "Turnkey wallet configuration is incomplete");
+  }
+  if (keyType === "solana" && !wallet.solanaAddress) {
+    return refused(400, "No Solana account is configured for this wallet");
+  }
+  const exportAddress =
+    keyType === "solana"
+      ? wallet.solanaAddress
+      : toChecksumAddress(wallet.walletAddress);
+  if (!exportAddress) {
+    return refused(500, "Wallet address is not configured");
+  }
+  return { ok: true, wallet, subOrgId: wallet.turnkeySubOrgId, exportAddress };
+}
 
 /**
  * POST /api/user/wallet/export-key/verify
@@ -68,6 +120,11 @@ export async function POST(request: Request): Promise<NextResponse> {
     }
     const body = bodyValidation.data;
 
+    const wallet = body.walletId
+      ? await findActiveWalletRow(activeOrgId, body.walletId)
+      : await findPrimaryWallet(activeOrgId);
+    const keyType = body.keyType ?? "evm";
+    const ready = exportReady(wallet, body.walletId, session.user.id, keyType);
     const authorized = await authorizeAction({
       session,
       action: STEP_UP_ACTIONS.walletExportKey,
@@ -75,63 +132,24 @@ export async function POST(request: Request): Promise<NextResponse> {
       organizationId: activeOrgId,
       body,
       headers: request.headers,
+      // A wallet account's signature names the wallet whose key leaves.
+      details: wallet
+        ? [`Wallet: ${walletNamed(wallet.label, wallet.walletAddress)}`]
+        : undefined,
+      // Known before any code or signature is used up.
+      refusal: ready.ok ? undefined : ready.response,
     });
     if (!authorized.ok) {
       return authorized.response;
     }
-
-    const wallets = await db
-      .select()
-      .from(organizationWallets)
-      .where(eq(organizationWallets.organizationId, activeOrgId))
-      .limit(1);
-
-    if (wallets.length === 0) {
-      return NextResponse.json(
-        { error: "No Turnkey wallet found" },
-        { status: 404 }
-      );
+    if (!ready.ok) {
+      return ready.response;
     }
-
-    const wallet = wallets[0];
-
-    if (wallet.userId !== session.user.id) {
-      return NextResponse.json(
-        { error: "Only the wallet creator can export its private key" },
-        { status: 403 }
-      );
-    }
-
-    if (!wallet.turnkeySubOrgId) {
-      return NextResponse.json(
-        { error: "Turnkey wallet configuration is incomplete" },
-        { status: 500 }
-      );
-    }
-
-    const keyType = body.keyType ?? "evm";
-
-    if (keyType === "solana" && !wallet.solanaAddress) {
-      return NextResponse.json(
-        { error: "No Solana account is configured for this wallet" },
-        { status: 400 }
-      );
-    }
-
-    const exportAddress =
-      keyType === "solana"
-        ? wallet.solanaAddress
-        : toChecksumAddress(wallet.walletAddress);
-
-    if (!exportAddress) {
-      return NextResponse.json(
-        { error: "Wallet address is not configured" },
-        { status: 500 }
-      );
-    }
+    const { subOrgId, exportAddress } = ready;
+    const exported = ready.wallet;
 
     const privateKey = await exportTurnkeyPrivateKey(
-      wallet.turnkeySubOrgId,
+      subOrgId,
       exportAddress,
       keyType
     );
@@ -145,13 +163,11 @@ export async function POST(request: Request): Promise<NextResponse> {
       action: "wallet.private_key_exported",
       resourceType: "wallet",
       resourceId:
-        keyType === "solana" ? wallet.solanaAddress : wallet.walletAddress,
+        keyType === "solana" ? exported.solanaAddress : exported.walletAddress,
       after: {
         keyType,
-        walletAddress:
-          keyType === "solana"
-            ? wallet.solanaAddress
-            : toChecksumAddress(wallet.walletAddress),
+        walletId: exported.id,
+        walletAddress: exportAddress,
       },
       metadata: buildAuditMetadata(request),
     });

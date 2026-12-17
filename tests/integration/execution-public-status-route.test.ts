@@ -81,6 +81,11 @@ function makeExecution(visibility: "public" | "private") {
         chainId: 8453,
       },
     ],
+    walletId: "w-own",
+    walletAddress: "0x1111111111111111111111111111111111111111",
+    fallbackWalletId: "w-back",
+    fallbackWalletAddress: "0x2222222222222222222222222222222222222222",
+    walletFallbackChainIds: [],
     workflow: {
       id: "wf_1",
       visibility,
@@ -122,6 +127,14 @@ describe("GET /api/workflows/executions/[executionId]/status public access", () 
     expect(body.transactionHashes).toEqual([
       expect.objectContaining({ hash: "0xabc", nodeName: "" }),
     ]);
+    // The address it signed with, no wallet ids, no unused fallback.
+    expect(body.wallet).toEqual({
+      walletId: null,
+      address: "0x1111111111111111111111111111111111111111",
+      fallbackWalletId: null,
+      fallbackAddress: null,
+      fallbackChainIds: [],
+    });
   });
 
   it("redacts node-identifying fields from publicReadOnly payloads", async () => {

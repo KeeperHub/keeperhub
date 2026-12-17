@@ -12,6 +12,7 @@ type Run = {
 
 type PendingRow = {
   executionId: string;
+  walletAddress: string;
   nonce: number;
   txHash: string;
   lastTargetBlock: number | null;
@@ -56,10 +57,17 @@ const STEP = { executionId: "run-2", nodeId: "write-1" };
 function row(
   executionId: string,
   lastTargetBlock: number,
-  options: { ageMs?: number; nonce?: number; publicCopy?: Run["public"] } = {}
+  options: {
+    ageMs?: number;
+    nonce?: number;
+    publicCopy?: Run["public"];
+    wallet?: string;
+  } = {}
 ): PendingRow {
   return {
     executionId,
+    // Stored lower-cased; the step's address may be checksummed.
+    walletAddress: options.wallet ?? "0xwallet",
     nonce: options.nonce ?? 5,
     txHash: "0xcc",
     lastTargetBlock,
@@ -320,6 +328,35 @@ describe("bundleInFlight", () => {
       countReads: 1,
     });
     expect((await inFlight(STEP, 500, 6)).inFlight).toEqual(NONE);
+  });
+
+  it("reads another wallet's mined count for its public copy, once per wallet", async () => {
+    const counts: Record<string, number> = { "0xotherwallet": 103 };
+    const reads: string[] = [];
+    const ask = (rows: typeof h.rows) => {
+      h.rows = rows;
+      return bundleInFlight({
+        workflowId: "wf-1",
+        chainId: 1,
+        walletAddress: "0xWALLET",
+        step: STEP,
+        readLatestBlock: () => Promise.resolve(500),
+        readMinedCount: (wallet) => {
+          reads.push(wallet);
+          return Promise.resolve(counts[wallet] ?? 0);
+        },
+      });
+    };
+    const other = (nonce: number) =>
+      row("run-1", 102, { nonce, publicCopy: COPY, wallet: "0xotherwallet" });
+    // Nonce 102 is mined on the other wallet: not in flight.
+    expect((await ask([other(102), other(101)])).kind).not.toBe("other");
+    expect(reads).toEqual(["0xotherwallet"]);
+    // Nonce 103 is not mined there yet: it blocks.
+    expect(await ask([other(103)])).toEqual({
+      kind: "other",
+      publicHash: COPY.hash,
+    });
   });
 
   it("counts an unreadable mined count as in flight behind a public copy", async () => {

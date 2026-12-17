@@ -236,7 +236,11 @@ async function seed(cli: Cli): Promise<void> {
     .select({ walletAddress: organizationWallets.walletAddress })
     .from(organizationWallets)
     .where(
-      and(eq(organizationWallets.organizationId, orgId), eq(organizationWallets.isActive, true))
+      and(
+        eq(organizationWallets.organizationId, orgId),
+        eq(organizationWallets.isActive, true),
+        eq(organizationWallets.isPrimary, true)
+      )
     )
     .limit(1);
   if (!walletRow[0]) {

@@ -1,4 +1,5 @@
 import "server-only";
+import { stepSigningWallet } from "@/lib/org-wallets/run-wallet";
 import { broadcastTransactionHash } from "@/lib/web3/onchain-revert";
 
 import { ethers } from "ethers";
@@ -158,7 +159,16 @@ async function stepHandlerImpl(input: DexSwapInput): Promise<DexSwapResult> {
       amountInRaw,
       minAmountOut
     );
+    const runWallet = await stepSigningWallet(
+      _context ?? {},
+      orgCtx.organizationId,
+      chainId
+    );
+    if (!runWallet.ok) {
+      return { success: false, error: runWallet.message };
+    }
     const { hash, from } = await signAndBroadcastTempoTx({
+      wallet: runWallet.wallet,
       organizationId: orgCtx.organizationId,
       userId: orgCtx.userId,
       chainId,

@@ -329,6 +329,10 @@ env:
   NEXT_PUBLIC_GAS_SPONSORSHIP_ENABLED:
     type: kv
     value: "true"
+  # Most EVM wallets an org may hold, the primary included. 1 hides the feature.
+  MAX_ORG_EVM_WALLETS:
+    type: kv
+    value: "5"
   STRIPE_SECRET_KEY:
     type: parameterStore
     name: stripe-secret-key

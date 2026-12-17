@@ -113,10 +113,6 @@ vi.mock("@/lib/password", () => ({
   hashPassword: mockHashPassword,
 }));
 
-vi.mock("@/lib/security/totp-verify", () => ({
-  verifyUserTotp: vi.fn().mockResolvedValue(true),
-}));
-
 vi.mock("@/lib/security/trusted-proxies", () => ({
   resolveTrustedClientIp: vi.fn(() => "203.0.113.10"),
 }));

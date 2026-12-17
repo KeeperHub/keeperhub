@@ -19,10 +19,12 @@ import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  check,
   foreignKey,
   index,
   integer,
   jsonb,
+  numeric,
   pgTable,
   primaryKey,
   text,
@@ -33,16 +35,29 @@ import {
 // Note: Using relative paths instead of @/ aliases for drizzle-kit compatibility
 import type { PlanLimits } from "@/lib/billing/plans";
 import { organization, users, workflows } from "@/lib/db/schema";
+import {
+  PRIMARY_WALLET_LABEL,
+  WALLET_CHECK,
+  WALLET_INDEX,
+  WALLET_LABEL_MAX_LENGTH,
+  WALLET_REQUEST_INDEX,
+  WALLET_SHORTFALL_INDEX,
+  WORKFLOW_WALLET_CHECK,
+  WORKFLOW_WALLET_INDEX,
+} from "@/lib/org-wallets/constants";
 import { generateId } from "@/lib/utils/id";
 
 /**
  * Organization Wallets table
  *
  * Stores Turnkey wallet information for Web3 integration.
- * Each organization can have one active wallet (enforced by unique partial index on organizationId).
+ * Each organization has one active primary wallet (unique partial index on
+ * organizationId where active and primary). Read and write it only through
+ * lib/org-wallets/repository.ts.
  *
- * NOTE: userId tracks who created the wallet, but the wallet belongs to the organization.
- * Only organization admins and owners can create/manage wallets.
+ * NOTE: userId is the export-key holder: the creator, moved to the new owner
+ * on an ownership transfer. createdByUserId records who created it and never
+ * moves. Both are set null if that user is deleted, so the row survives.
  *
  * This row is where the signing key actually lives. Workflow node configs do
  * not reference it directly - they carry an `integrationId` pointing at the
@@ -61,13 +76,24 @@ export const organizationWallets = pgTable(
     id: text("id")
       .primaryKey()
       .$defaultFn(() => generateId()),
-    userId: text("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdByUserId: text("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
     organizationId: text("organization_id").references(() => organization.id, {
       onDelete: "cascade",
     }),
     email: text("email").notNull(),
+    // The inbox lib/email.ts sends to (+tag removed), lower-cased.
+    emailNormalized: text("email_normalized")
+      .notNull()
+      .generatedAlwaysAs(sql`lower(regexp_replace(email, '\\+[^@]*@', '@'))`),
+    label: text("label").notNull().default(PRIMARY_WALLET_LABEL),
+    // Default true: a row inserted without it is a primary, and a second
+    // primary for the same org fails on the unique index below.
+    isPrimary: boolean("is_primary").notNull().default(true),
     walletAddress: text("wallet_address").notNull(),
     turnkeySubOrgId: text("turnkey_sub_org_id"),
     turnkeyWalletId: text("turnkey_wallet_id"),
@@ -77,15 +103,161 @@ export const organizationWallets = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex("organization_wallets_org_active_unique")
+    uniqueIndex(WALLET_INDEX.ORG_PRIMARY)
       .on(table.organizationId)
+      .where(sql`${table.isActive} = true and ${table.isPrimary} = true`),
+    uniqueIndex(WALLET_INDEX.ORG_EMAIL)
+      .on(table.organizationId, table.emailNormalized)
       .where(sql`${table.isActive} = true`),
+    uniqueIndex(WALLET_INDEX.ORG_LABEL)
+      .on(table.organizationId, table.label)
+      .where(sql`${table.isActive} = true`),
+    check(
+      WALLET_CHECK.LABEL_LENGTH,
+      sql`char_length(${table.label}) between 1 and ${sql.raw(String(WALLET_LABEL_MAX_LENGTH))}`
+    ),
   ]
 );
 
 // Type exports
 export type OrganizationWallet = typeof organizationWallets.$inferSelect;
 export type NewOrganizationWallet = typeof organizationWallets.$inferInsert;
+
+/**
+ * An owner's pending request to add an org wallet: the new email's code
+ * (an HMAC, never the code) and its limits. One pending request per org.
+ */
+export const walletCreationRequests = pgTable(
+  "wallet_creation_requests",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => generateId()),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    ownerUserId: text("owner_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    email: text("email").notNull(),
+    emailCodeHash: text("email_code_hash").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    resends: integer("resends").notNull().default(0),
+    codeExpiresAt: timestamp("code_expires_at").notNull(),
+    expiresAt: timestamp("expires_at").notNull(),
+    consumedAt: timestamp("consumed_at"),
+    cancelledAt: timestamp("cancelled_at"),
+    walletId: text("wallet_id").references(() => organizationWallets.id, {
+      onDelete: "set null",
+    }),
+    // Set when Turnkey gave no clear answer; it may still make the sub-org.
+    turnkeyUnansweredAt: timestamp("turnkey_unanswered_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex(WALLET_REQUEST_INDEX.ORG_PENDING)
+      .on(table.organizationId)
+      .where(sql`${table.consumedAt} is null and ${table.cancelledAt} is null`),
+    index(WALLET_REQUEST_INDEX.ORG_CREATED).on(
+      table.organizationId,
+      table.createdAt
+    ),
+  ]
+);
+
+export type WalletCreationRequest = typeof walletCreationRequests.$inferSelect;
+
+/**
+ * A workflow's wallet and optional fallback. No row means the primary wallet
+ * and no fallback. Kept out of workflows.nodes so editing steps cannot change
+ * which wallet signs; written only by PUT /api/workflows/:id/wallet.
+ */
+export const workflowWallets = pgTable(
+  "workflow_wallets",
+  {
+    workflowId: text("workflow_id")
+      .primaryKey()
+      .references(() => workflows.id, { onDelete: "cascade" }),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    walletId: text("wallet_id")
+      .notNull()
+      .references(() => organizationWallets.id, { onDelete: "no action" }),
+    fallbackWalletId: text("fallback_wallet_id").references(
+      () => organizationWallets.id,
+      { onDelete: "no action" }
+    ),
+    setByUserId: text("set_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    setAt: timestamp("set_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index(WORKFLOW_WALLET_INDEX.WALLET).on(table.walletId),
+    index(WORKFLOW_WALLET_INDEX.FALLBACK).on(table.fallbackWalletId),
+    check(
+      WORKFLOW_WALLET_CHECK.FALLBACK_DIFFERS,
+      sql`${table.fallbackWalletId} is null or ${table.fallbackWalletId} <> ${table.walletId}`
+    ),
+  ]
+);
+
+export type WorkflowWallet = typeof workflowWallets.$inferSelect;
+
+/**
+ * A wallet found short of one asset on a chain, so workflows moved to their
+ * fallback. One open row per (wallet, chain, asset): its alert lists every
+ * workflow that fell back, and closes once the wallet covers that much again.
+ */
+export const walletShortfalls = pgTable(
+  "wallet_shortfalls",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => generateId()),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    walletId: text("wallet_id")
+      .notNull()
+      .references(() => organizationWallets.id, { onDelete: "cascade" }),
+    chainId: integer("chain_id").notNull(),
+    // "native", or the token's lower-cased address.
+    assetKey: text("asset_key").notNull(),
+    asset: text("asset").notNull(),
+    assetSymbol: text("asset_symbol").notNull(),
+    assetDecimals: integer("asset_decimals").notNull(),
+    // In the units the step was given (UI units for multiplier tokens).
+    neededWei: numeric("needed_wei").notNull(),
+    balanceWei: numeric("balance_wei").notNull(),
+    workflows: jsonb("workflows")
+      .$type<ShortfallWorkflowEntry[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    shortSince: timestamp("short_since").notNull().defaultNow(),
+    // Last move to a fallback for it; a week without one closes the row.
+    lastMovedAt: timestamp("last_moved_at").notNull().defaultNow(),
+    // Last "ran short" message; null until one is sent (alerts off or paused).
+    alertedAt: timestamp("alerted_at"),
+    fundedAt: timestamp("funded_at"),
+  },
+  (table) => [
+    uniqueIndex(WALLET_SHORTFALL_INDEX.OPEN)
+      .on(table.walletId, table.chainId, table.assetKey)
+      .where(sql`${table.fundedAt} is null`),
+    index(WALLET_SHORTFALL_INDEX.ORG).on(table.organizationId),
+  ]
+);
+
+/** A workflow that moved, with the fallback it moved to. */
+export type ShortfallWorkflowEntry = {
+  workflowId: string;
+  fallbackWalletId: string;
+};
+
+export type WalletShortfall = typeof walletShortfalls.$inferSelect;
 
 /**
  * Safe Wallets table

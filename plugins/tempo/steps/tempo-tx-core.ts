@@ -42,6 +42,7 @@ import { getRpcProvider } from "@/lib/rpc/provider-factory";
 import { resolveSignerMode, SIGNER_MODE } from "@/lib/safe/signer-resolver";
 import { getTurnkeySignerConfig } from "@/lib/turnkey/turnkey-client";
 import { getGasStrategy } from "@/lib/web3/gas-strategy";
+import type { SigningWallet } from "@/lib/org-wallets/types";
 import { getOrganizationWallet } from "@/lib/web3/wallet-helpers";
 
 /** Tempo nonce-manager precompile (viem/tempo Addresses.nonceManager). */
@@ -104,6 +105,8 @@ type TurnkeyActivityResponse = {
 
 export type SignAndBroadcastParams = {
   organizationId: string;
+  /** The run's wallet; the primary when absent. */
+  wallet?: SigningWallet;
   userId?: string;
   chainId: number;
   calls: TempoCall[];
@@ -414,8 +417,12 @@ export async function signTempoTx(
     throw new Error("Tempo transaction must contain at least one call");
   }
 
-  const signerMode = await resolveSignerMode(organizationId, chainId);
-  if (signerMode.kind !== SIGNER_MODE.EOA) {
+  // The org's Safe policy applies only to the primary wallet, which owns it.
+  const signerMode =
+    params.wallet && !params.wallet.isPrimary
+      ? null
+      : await resolveSignerMode(organizationId, chainId);
+  if (signerMode && signerMode.kind !== SIGNER_MODE.EOA) {
     throw new Error(
       "Tempo transactions require an EOA wallet. Safe accounts are not supported on Tempo; disable Safe mode for this workflow."
     );
@@ -439,7 +446,12 @@ export async function signTempoTx(
     throw new Error(stablecoinDecision.error);
   }
 
-  const wallet = await getOrganizationWallet(organizationId);
+  const wallet = params.wallet
+    ? {
+        turnkeySubOrgId: params.wallet.turnkeySubOrgId,
+        walletAddress: params.wallet.address,
+      }
+    : await getOrganizationWallet(organizationId);
   if (!wallet.turnkeySubOrgId) {
     throw new Error("Organization wallet is missing its Turnkey sub-org id");
   }

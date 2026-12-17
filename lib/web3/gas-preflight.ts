@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { ethers } from "ethers";
+import { type ethers, formatEther, formatUnits } from "ethers";
 import {
   describeNativeShortfall,
   getNativeSymbol,
@@ -9,6 +9,7 @@ import { cachedRead } from "@/lib/redis-cache";
 import { gasPriceKey, nativeBalanceKey } from "@/lib/redis-keys";
 import type { getRpcProvider } from "@/lib/rpc/provider-factory";
 import { SIGNER_MODE, type SignerMode } from "@/lib/safe/signer-resolver";
+import { checkDeadline, readWei, readWithin } from "@/lib/web3/newer-block";
 
 /**
  * Affordability preflight for the direct-signing write paths, run *before* the
@@ -69,6 +70,20 @@ function cachedWeiValue(
   });
 }
 
+/** The holder's native balance, cached briefly. */
+function readNativeBalance(
+  rpcManager: RpcManager,
+  chainId: number,
+  holderAddress: string
+): Promise<bigint> {
+  return cachedWeiValue(nativeBalanceKey(chainId, holderAddress), () =>
+    rpcManager.executeWithFailover(
+      (p) => p.getBalance(holderAddress),
+      "preflight"
+    )
+  );
+}
+
 /**
  * Whether `holderAddress` can cover `valueWei` plus the minimum gas any
  * transaction costs on `chainId`.
@@ -89,14 +104,7 @@ export async function preflightGasBalance(input: {
   let balance: bigint;
   let gasPrice: bigint;
   try {
-    balance = await cachedWeiValue(
-      nativeBalanceKey(chainId, holderAddress),
-      () =>
-        rpcManager.executeWithFailover(
-          (p) => p.getBalance(holderAddress),
-          "preflight"
-        )
-    );
+    balance = await readNativeBalance(rpcManager, chainId, holderAddress);
     gasPrice = await cachedWeiValue(gasPriceKey(chainId), async () => {
       const fees: ethers.FeeData = await rpcManager.executeWithFailover(
         (p) => p.getFeeData(),
@@ -121,4 +129,106 @@ export async function preflightGasBalance(input: {
   });
 
   return { affordable: false, message: shortfall.message };
+}
+
+/** What the chain checks before it runs a send: gas at the max fee, plus value. */
+type GasCover = {
+  chainId: number;
+  holder: string;
+  gasLimit: bigint;
+  maxFeePerGas: bigint;
+  valueWei: bigint;
+  /** Fields worth lowering, so the message suggests only those. */
+  authorSet: { gasLimit: boolean; maxFee: boolean; priorityFee: boolean };
+};
+
+type GasCoverCheck = { ok: true } | { ok: false; message: string };
+
+const COVERED = { ok: true } as const;
+
+function lowerHint(authorSet: GasCover["authorSet"]): string {
+  const fields: string[] = [];
+  if (authorSet.maxFee) {
+    fields.push("Max Fee");
+  }
+  if (authorSet.priorityFee) {
+    fields.push("Priority Fee");
+  }
+  if (authorSet.gasLimit) {
+    fields.push("Gas Limit");
+  }
+  return fields.length > 0 ? `, or lower ${fields.join(" or ")}` : "";
+}
+
+function gasCoverMessage(
+  cover: GasCover,
+  balance: bigint,
+  symbol: string
+): string {
+  const { gasLimit, maxFeePerGas, valueWei, holder } = cover;
+  const required = gasLimit * maxFeePerGas + valueWei;
+  const sent =
+    valueWei > BigInt(0)
+      ? `, plus ${formatEther(valueWei)} ${symbol} sent`
+      : "";
+  // No fee field helps when the value alone is more than the wallet holds.
+  const hint = valueWei < balance ? lowerHint(cover.authorSet) : "";
+  // Starts as the node's own refusal does, so it classifies and alerts as one.
+  return (
+    "Insufficient funds for gas: the network accepts this send only from a " +
+    `wallet that can cover its maximum cost, ${formatEther(required)} ${symbol} ` +
+    `(gas limit ${gasLimit} at max fee ${formatUnits(maxFeePerGas, "gwei")} gwei${sent}), ` +
+    `and the wallet holds ${formatEther(balance)} ${symbol}. ` +
+    `Fund ${holder} with at least ${formatEther(required - balance)} ${symbol} on this chain (more if fees rise)` +
+    `${hint}, and retry.`
+  );
+}
+
+/** The holder's balance, uncached, or null when unread. */
+function liveBalance(
+  rpcManager: RpcManager,
+  holder: string,
+  deadline: number
+): Promise<bigint | null> {
+  return readWithin(
+    readWei(() =>
+      rpcManager.executeWithFailover((p) => p.getBalance(holder), "preflight")
+    ),
+    deadline
+  );
+}
+
+/**
+ * Before a self-paid send is signed: the chain refuses a wallet holding less
+ * than gas limit x max fee + value. A short cached balance is read live once.
+ * It runs inside the nonce lock, so it never waits for a newer block. Known
+ * limit: an RPC a block behind can miss funds that just arrived and refuse;
+ * the next run reads again. Any failure or timeout passes.
+ */
+export async function checkGasCover(
+  rpcManager: RpcManager,
+  cover: GasCover
+): Promise<GasCoverCheck> {
+  const deadline = checkDeadline();
+  try {
+    const { chainId, holder } = cover;
+    const required = cover.gasLimit * cover.maxFeePerGas + cover.valueWei;
+    const cached = await readWithin(
+      readWei(() => readNativeBalance(rpcManager, chainId, holder)),
+      deadline
+    );
+    if (cached === null || cached >= required) {
+      return COVERED;
+    }
+    const balance = await liveBalance(rpcManager, holder, deadline);
+    if (balance === null || balance >= required) {
+      return COVERED;
+    }
+    // A late symbol keeps the refusal, worded as getNativeSymbol's own fallback.
+    const symbol =
+      (await readWithin(getNativeSymbol(chainId), deadline)) ?? "native";
+    return { ok: false, message: gasCoverMessage(cover, balance, symbol) };
+  } catch {
+    return COVERED;
+  }
 }

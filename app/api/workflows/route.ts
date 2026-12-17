@@ -1,4 +1,5 @@
 import { and, asc, eq, like } from "drizzle-orm";
+import { workflowWalletsOf } from "@/lib/org-wallets/repository";
 import { NextResponse } from "next/server";
 import { escapeLike } from "@/lib/analytics/like-pattern";
 import { db } from "@/lib/db";
@@ -66,6 +67,24 @@ function wantsMeta(searchParams: URLSearchParams): boolean {
   return searchParams
     .getAll("include")
     .some((value) => value.split(",").includes("meta"));
+}
+
+/** Each workflow's wallet and fallback (null when the org has no wallet). */
+async function withWorkflowWallets<T extends { id: string }>(
+  organizationId: string,
+  bodies: T[]
+): Promise<
+  (T & { walletId: string | null; fallbackWalletId: string | null })[]
+> {
+  const wallets = await workflowWalletsOf(
+    organizationId,
+    bodies.map((body) => body.id)
+  );
+  return bodies.map((body) => ({
+    ...body,
+    walletId: wallets.get(body.id)?.walletId ?? null,
+    fallbackWalletId: wallets.get(body.id)?.fallbackWalletId ?? null,
+  }));
 }
 
 export async function GET(request: Request): Promise<NextResponse> {
@@ -182,12 +201,12 @@ export async function GET(request: Request): Promise<NextResponse> {
     // to be the same whether or not a page was requested. A caller walks until
     // it receives fewer rows than it asked for; because an over-large limit is
     // a 400 rather than a clamp, a short page always means the end of the list.
-    if (limit === null) {
-      return NextResponse.json(await map(await baseQuery));
-    }
-
+    const rows =
+      limit === null
+        ? await baseQuery
+        : await baseQuery.limit(limit).offset(offset ?? 0);
     return NextResponse.json(
-      await map(await baseQuery.limit(limit).offset(offset ?? 0))
+      await withWorkflowWallets(organizationId, await map(rows))
     );
   } catch (error) {
     logSystemError(ErrorCategory.DATABASE, "Failed to get workflows", error, {

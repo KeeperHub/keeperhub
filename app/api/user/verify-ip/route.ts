@@ -21,6 +21,7 @@ import {
   checkDualFactorRateLimit,
   resetDualFactor,
 } from "@/lib/mfa/dual-factor-rate-limit";
+import { acceptSignInTotp } from "@/lib/mfa/step-up-totp";
 import {
   buildPendingIpClearCookie,
   decodePendingIpCookie,
@@ -34,7 +35,6 @@ import {
   logIpVerify,
   resolveClientIpFromHeaders,
 } from "@/lib/security/login-risk";
-import { verifyUserTotp } from "@/lib/security/totp-verify";
 import { generateId } from "@/lib/utils/id";
 import { isVerifyIpMatch } from "./_lib/ip-match";
 
@@ -54,7 +54,7 @@ import { isVerifyIpMatch } from "./_lib/ip-match";
  * existing session. /verify-ip is the one place in the codebase
  * where the user is identified but has no session. We verify TOTP
  * straight against the user's encrypted `two_factor.secret` via
- * `verifyUserTotp`, the same primitive strict-signin uses for the
+ * `acceptSignInTotp`, the same primitive strict-signin uses for the
  * very first authentication.
  */
 
@@ -268,7 +268,13 @@ export async function POST(request: Request): Promise<NextResponse> {
       { status: HttpStatus.UNAUTHORIZED }
     );
   }
-  const totpOk = await verifyUserTotp(totpRow.secret, totpCode, serverSecret);
+  // Recorded, so the same code cannot later confirm an authenticator-only action.
+  const totpOk = await acceptSignInTotp({
+    userId: decoded.payload.userId,
+    secret: totpRow.secret,
+    code: totpCode,
+    serverSecret,
+  });
   if (!totpOk) {
     return NextResponse.json(
       { error: "Invalid authenticator code", code: "mfa_code_invalid" },
