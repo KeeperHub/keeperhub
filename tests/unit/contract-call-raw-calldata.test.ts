@@ -324,3 +324,49 @@ describe("contract-call with raw calldata", () => {
     expect(mockSimulateContractCall).not.toHaveBeenCalled();
   });
 });
+
+describe("contract-call rpc selection", () => {
+  it("runs the call on the rpc selection its ABI was read with", async () => {
+    mockResolveAbi.mockResolvedValue({ abi: ERC20_ABI, source: "explorer" });
+    mockReadContractCore.mockResolvedValue({ success: true, result: "1" });
+
+    const response = await call(
+      post({
+        chainId: 8453,
+        contractAddress: TOKEN,
+        functionName: "balanceOf",
+        functionArgs: JSON.stringify([SPENDER]),
+        rpcConfig: "cfg_main",
+      })
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockResolveAbi.mock.calls[0][0]).toMatchObject({
+      rpcScope: {
+        organizationId: "org-1",
+        selection: { mode: "config", configId: "cfg_main" },
+      },
+    });
+    expect(mockReadContractCore.mock.calls[0][0]).toMatchObject({
+      rpcConfig: "cfg_main",
+    });
+  });
+
+  it("sends a write on the same rpc selection", async () => {
+    const response = await call(
+      post({
+        chainId: 8453,
+        contractAddress: TOKEN,
+        functionName: "approve",
+        functionArgs: JSON.stringify([SPENDER, "5"]),
+        abi: ERC20_ABI,
+        rpcConfig: "platform",
+      })
+    );
+
+    expect(response.status).toBe(202);
+    expect(mockWriteContractCore.mock.calls[0][0]).toMatchObject({
+      rpcConfig: "platform",
+    });
+  });
+});

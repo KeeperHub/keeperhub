@@ -5,7 +5,7 @@ import { ethers } from "ethers";
 import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { ErrorCategory, logUserError } from "@/lib/logging";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
-import { getRpcProvider } from "@/lib/rpc/provider-factory";
+import { rpc, rpcScopeFromStep } from "@/lib/rpc/engine";
 import { declaredErrorClass } from "@/lib/rpc/providers";
 import { getErrorMessage } from "@/lib/utils";
 import { resolveOrganizationContext } from "@/lib/web3/resolve-org-context";
@@ -109,13 +109,11 @@ async function stepHandlerImpl(input: DexSwapInput): Promise<DexSwapResult> {
     return orgCtx;
   }
 
+  const rpcScope = rpcScopeFromStep(input, orgCtx.organizationId);
   let broadcastHash: string | undefined;
 
   try {
-    const rpcManager = await getRpcProvider({
-      chainId,
-      userId: orgCtx.userId,
-    });
+    const { manager: rpcManager } = await rpc.evm(rpcScope, chainId);
     const [tokenIn, tokenOut] = await Promise.all([
       resolveTempoToken(tokenInConfig, chainId, rpcManager),
       resolveTempoToken(tokenOutConfig, chainId, rpcManager),
@@ -160,7 +158,7 @@ async function stepHandlerImpl(input: DexSwapInput): Promise<DexSwapResult> {
     );
     const { hash, from } = await signAndBroadcastTempoTx({
       organizationId: orgCtx.organizationId,
-      userId: orgCtx.userId,
+      rpcScope,
       chainId,
       calls: [call],
       feeToken: tokenIn.address,

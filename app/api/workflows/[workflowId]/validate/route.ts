@@ -12,6 +12,8 @@ import { VALIDATION_ERROR_CODES } from "@/lib/mcp/validate-workflow-codes";
 import { validateWorkflowDeep } from "@/lib/mcp/validate-workflow-deep";
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import { resolveProtocolEventAddress } from "@/lib/workflow/protocol-event-address";
+import { failureResponse } from "@/lib/rpc/engine/org/http";
+import { workflowCoverageRefusal } from "@/lib/rpc/engine/org/service";
 import type { WorkflowNodeForValidation } from "@/lib/workflow/validation/action-config";
 import { validateSendModeForSave } from "@/lib/workflow/validation/send-mode";
 
@@ -53,6 +55,15 @@ export async function GET(
 
   if (!access.hasFullAccess) {
     return NextResponse.json({ ok: false, error: "FORBIDDEN" }, { status: 403 });
+  }
+
+  const rpcRefusal = await workflowCoverageRefusal(row.organizationId, {
+    id: row.id,
+    name: row.name,
+    nodes: row.nodes,
+  });
+  if (rpcRefusal) {
+    return failureResponse(rpcRefusal);
   }
 
   const { searchParams } = new URL(request.url);

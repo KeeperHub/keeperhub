@@ -3,7 +3,7 @@ import "server-only";
 import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { ErrorCategory, logUserError } from "@/lib/logging";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
-import { getRpcProvider } from "@/lib/rpc/provider-factory";
+import { RpcPurpose, rpc, rpcScopeFromStep } from "@/lib/rpc/engine";
 import { declaredErrorClass, type RpcProviderManager } from "@/lib/rpc/providers";
 import { getErrorMessage } from "@/lib/utils";
 import { resolveExplorerLink } from "@/lib/web3/explorer-link";
@@ -11,7 +11,6 @@ import {
   evmOnlyGuard,
   validateChainTxHash,
 } from "@/lib/web3/validate-chain-address";
-import { getRpcPreferenceUserId } from "@/lib/workflow/executor/helpers";
 import {
   runPluginStep,
   type StepInput,
@@ -94,7 +93,7 @@ export type GetTransactionReceiptInput = StepInput &
 async function stepHandler(
   input: GetTransactionReceiptInput
 ): Promise<GetTransactionReceiptResult> {
-  const { network, _context } = input;
+  const { network } = input;
   const hash = input.transactionHash?.trim() ?? "";
 
   let chainId: number;
@@ -135,11 +134,12 @@ async function stepHandler(
   }
   const { filters, maxLogs } = settings.value;
 
-  const userId = await getRpcPreferenceUserId(_context?.executionId);
-
   let rpcManager: RpcProviderManager;
   try {
-    rpcManager = await getRpcProvider({ chainId, userId });
+    const client = await rpc.evm(rpcScopeFromStep(input), chainId, {
+      purpose: RpcPurpose.READ,
+    });
+    rpcManager = client.manager;
   } catch (error) {
     logUserError(
       ErrorCategory.VALIDATION,

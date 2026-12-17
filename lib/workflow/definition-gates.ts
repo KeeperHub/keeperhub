@@ -11,6 +11,7 @@ import {
   isPythPriceTriggerEnabled,
 } from "@/lib/pyth/feature-flag";
 import { findPythConfig } from "@/lib/pyth/trigger-config";
+import { workflowCoverageRefusal } from "@/lib/rpc/engine/org/service";
 import { extractScheduleConfig } from "@/lib/schedule-service";
 import {
   isValidWorkflowKey,
@@ -73,6 +74,16 @@ export type DefinitionGate =
       projectId: unknown;
       tagId: unknown;
       organizationId: string | null;
+    }
+  | {
+      // Every step keeps an RPC route under the organization's RPC settings.
+      gate: "rpcCoverage";
+      nodes: unknown;
+      organizationId: string | null;
+      workflowId?: string;
+      workflowName?: unknown;
+      // The stored version: its own gaps are not blamed on this save.
+      previousNodes?: unknown;
     };
 
 /**
@@ -332,6 +343,35 @@ async function checkProjectTag(
   return null;
 }
 
+async function checkRpcCoverage(
+  gate: Extract<DefinitionGate, { gate: "rpcCoverage" }>
+): Promise<GateResponse> {
+  if (!gate.organizationId) {
+    return null;
+  }
+  const refusal = await workflowCoverageRefusal(
+    gate.organizationId,
+    {
+      id: gate.workflowId ?? "",
+      name: typeof gate.workflowName === "string" ? gate.workflowName : "",
+      nodes: gate.nodes,
+    },
+    gate.previousNodes
+  );
+  if (!refusal) {
+    return null;
+  }
+  return failure(
+    refusal.status,
+    { error: refusal.message, code: refusal.code, gaps: refusal.gaps },
+    (refusal.gaps ?? []).map((gap) => ({
+      path: `nodes.${gap.nodeId}`,
+      code: gap.code,
+      message: gap.message,
+    }))
+  );
+}
+
 function runGate(gate: DefinitionGate): GateResponse | Promise<GateResponse> {
   switch (gate.gate) {
     case "pyth":
@@ -352,6 +392,8 @@ function runGate(gate: DefinitionGate): GateResponse | Promise<GateResponse> {
       return checkEdgesSendMode(gate);
     case "projectTag":
       return checkProjectTag(gate);
+    case "rpcCoverage":
+      return checkRpcCoverage(gate);
     default: {
       const unknownGate: never = gate;
       throw new Error(
@@ -373,6 +415,7 @@ type CreateGatesContext = {
   tagId: unknown;
   key?: unknown;
   editorSession: boolean;
+  name?: unknown;
 };
 
 export function createGates(ctx: CreateGatesContext): DefinitionGate[] {
@@ -401,6 +444,7 @@ export function createGates(ctx: CreateGatesContext): DefinitionGate[] {
       organizationId,
     },
     { gate: "key", key: ctx.key },
+    { gate: "rpcCoverage", nodes, organizationId, workflowName: ctx.name },
   ];
 }
 
@@ -408,6 +452,7 @@ export function importGates(ctx: {
   nodes: Nodes;
   edges: readonly unknown[];
   organizationId: string;
+  name?: unknown;
 }): DefinitionGate[] {
   const { nodes, organizationId } = ctx;
   return [
@@ -424,6 +469,7 @@ export function importGates(ctx: {
         fromImport: true,
       },
     },
+    { gate: "rpcCoverage", nodes, organizationId, workflowName: ctx.name },
   ];
 }
 
@@ -485,12 +531,21 @@ export function updateSaveGates(ctx: {
   nodes: Nodes;
   organizationId: string | null;
   actionConfigOptions: ActionConfigOptionsSource;
+  workflow?: { id: string; name: string; storedNodes: unknown };
 }): DefinitionGate[] {
   const { nodes, organizationId } = ctx;
   return [
     { gate: "integrations", nodes, organizationId },
     { gate: "planGate", nodes, organizationId },
     { gate: "actionConfigs", nodes, options: ctx.actionConfigOptions },
+    {
+      gate: "rpcCoverage",
+      nodes,
+      organizationId,
+      workflowId: ctx.workflow?.id,
+      workflowName: ctx.workflow?.name,
+      previousNodes: ctx.workflow?.storedNodes,
+    },
   ];
 }
 

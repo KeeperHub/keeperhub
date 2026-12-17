@@ -78,14 +78,28 @@ vi.mock("@/lib/rpc/network-utils", () => ({
 }));
 
 const mockExecuteWithFailover = vi.fn();
-vi.mock("@/lib/rpc/provider-factory", () => ({
-  getRpcProvider: vi.fn().mockImplementation(() =>
-    Promise.resolve({
-      hasPrivateRelayPrimary: () => false,
-      resolveActiveRpcUrl: vi.fn().mockResolvedValue("https://rpc.example.com"),
-      executeWithFailover: mockExecuteWithFailover,
-    })
-  ),
+vi.mock("@/lib/rpc/engine", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/rpc/engine")>()),
+  rpc: {
+    evm: vi.fn().mockImplementation(() =>
+      Promise.resolve({
+        manager: {
+          hasPrivateRelayPrimary: () => false,
+          resolveActiveRpcUrl: vi
+            .fn()
+            .mockResolvedValue("https://rpc.example.com"),
+          executeWithFailover: mockExecuteWithFailover,
+        },
+        route: {
+          chain: { chainId: 1, name: "Ethereum" },
+          primary: { role: "primary" },
+          ownRpcOnly: false,
+        },
+      })
+    ),
+    solana: vi.fn(),
+    route: vi.fn(),
+  },
 }));
 
 vi.mock("@/lib/explorer", () => ({
@@ -109,7 +123,6 @@ vi.mock("@/lib/web3/resolve-org-context", () => ({
   resolveOrganizationContext: vi.fn().mockResolvedValue({
     success: true,
     organizationId: "org-1",
-    userId: undefined,
   }),
 }));
 
@@ -185,8 +198,7 @@ vi.mock("@/lib/web3/transaction-manager", () => ({
 
 const mockTraceExecutedCall = vi.fn();
 vi.mock("@/lib/web3/trace-executed-call", () => ({
-  traceExecutedCallWithFailover: (...args: unknown[]) =>
-    mockTraceExecutedCall(...args),
+  traceExecutedCall: (...args: unknown[]) => mockTraceExecutedCall(...args),
 }));
 
 vi.mock("ethers", async () => {
@@ -349,7 +361,7 @@ describe("transfer-token-core - executedCall on direct send", () => {
     }
   });
 
-  it("calls traceExecutedCallWithFailover with correct target and functionName", async () => {
+  it("calls traceExecutedCall with correct target and functionName", async () => {
     await transferTokenCore(makeInput());
 
     expect(mockTraceExecutedCall).toHaveBeenCalledWith(
@@ -365,42 +377,41 @@ describe("transfer-token-core - executedCall on direct send", () => {
 
 describe("transfer-token-core - Send as", () => {
   it("selects the relay from sendMode alone", async () => {
-    const { getRpcProvider } = await import("@/lib/rpc/provider-factory");
-    vi.mocked(getRpcProvider).mockClear();
+    const { rpc } = await import("@/lib/rpc/engine");
+    vi.mocked(rpc.evm).mockClear();
     await transferTokenCore(makeInput({ sendMode: "private-relay" }));
-    expect(vi.mocked(getRpcProvider).mock.calls[0]?.[0]).toMatchObject({
-      usePrivateMempool: true,
+    expect(vi.mocked(rpc.evm).mock.calls[0]?.[2]).toMatchObject({
+      privateMempool: { strict: true },
     });
   });
 
   it("asks for the relay only where there is one for an old non-boolean flag", async () => {
-    const { getRpcProvider } = await import("@/lib/rpc/provider-factory");
-    vi.mocked(getRpcProvider).mockClear();
+    const { rpc } = await import("@/lib/rpc/engine");
+    vi.mocked(rpc.evm).mockClear();
     await transferTokenCore(
       makeInput({ usePrivateMempool: 1 as unknown as boolean })
     );
-    expect(vi.mocked(getRpcProvider).mock.calls[0]?.[0]).toMatchObject({
-      usePrivateMempool: true,
-      relayOptional: true,
+    expect(vi.mocked(rpc.evm).mock.calls[0]?.[2]).toMatchObject({
+      privateMempool: { strict: true },
     });
   });
 
   it("refuses an unknown sendMode as a user error before any RPC", async () => {
-    const { getRpcProvider } = await import("@/lib/rpc/provider-factory");
-    vi.mocked(getRpcProvider).mockClear();
+    const { rpc } = await import("@/lib/rpc/engine");
+    vi.mocked(rpc.evm).mockClear();
     const result = await transferTokenCore(
       makeInput({ sendMode: "private_relay" })
     );
     expect(result).toMatchObject({ success: false, errorClass: "user" });
-    expect(vi.mocked(getRpcProvider)).not.toHaveBeenCalled();
+    expect(vi.mocked(rpc.evm)).not.toHaveBeenCalled();
   });
 
   it("fails as a user error when the chain has no relay", async () => {
-    const { getRpcProvider } = await import("@/lib/rpc/provider-factory");
+    const { rpc } = await import("@/lib/rpc/engine");
     const { PrivateRelayUnavailableError } = await import(
       "@/lib/rpc/providers/transport-error"
     );
-    vi.mocked(getRpcProvider).mockRejectedValueOnce(
+    vi.mocked(rpc.evm).mockRejectedValueOnce(
       new PrivateRelayUnavailableError("no relay")
     );
     const result = await transferTokenCore(
@@ -416,9 +427,9 @@ describe("transfer-token-core - Send as", () => {
 
 describe("transfer-token-core - a redirecting RPC", () => {
   const USER_REDIRECT =
-    "Your RPC preference for Ethereum answered with a redirect, which is not followed; set it to the final https:// address";
+    "Your RPC endpoint for Ethereum answered with a redirect, which is not followed; set it to the final https:// address";
 
-  it("keeps the user's own RPC preference their fault through the metadata read", async () => {
+  it("keeps the organization's own endpoint the user's fault through the metadata read", async () => {
     mockExecuteWithFailover.mockRejectedValue(
       new RpcUserEndpointError(USER_REDIRECT)
     );

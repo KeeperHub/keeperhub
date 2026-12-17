@@ -30,7 +30,15 @@ import {
   initializeWalletSigner,
 } from "@/lib/web3/wallet-helpers";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
-import { isSolanaChain } from "@/lib/rpc/provider-factory";
+import {
+  type EvmRpcClient,
+  isOrgSettingRouteError,
+  rpc,
+  RPC_SELECTION_CONFIG_KEY,
+  RpcPurpose,
+  rpcScopeFromStep,
+} from "@/lib/rpc/engine";
+import { isSolanaChain } from "@/lib/rpc/solana-chains";
 import { rpcRelayErrorClass } from "@/lib/rpc/providers";
 import {
   assertSendAsWithoutRelay,
@@ -99,6 +107,7 @@ export type TransferFundsCoreInput = {
   // Per-node Web3 Connection field. See parseWeb3Connection in
   // lib/safe/signer-resolver.ts. Missing -> "default" -> org-policy resolver.
   web3Connection?: string;
+  [RPC_SELECTION_CONFIG_KEY]?: string;
   _context?: {
     executionId?: string;
     organizationId?: string;
@@ -197,6 +206,7 @@ async function transferFundsCoreImpl(
       recipientAddress,
       gasLimitMultiplier,
       _context,
+      [RPC_SELECTION_CONFIG_KEY]: input[RPC_SELECTION_CONFIG_KEY],
     });
   }
 
@@ -250,17 +260,18 @@ async function transferFundsCoreImpl(
     return orgCtx;
   }
 
-  const { organizationId, userId } = orgCtx;
+  const { organizationId } = orgCtx;
+  const rpcScope = rpcScopeFromStep(input, organizationId);
 
   const resolved = await resolveWriteRpc(input, {
     chainId,
-    userId,
+    scope: rpcScope,
     log: { tag: "[Transfer Funds]", action: "transfer-funds" },
   });
   if (!resolved.ok) {
     return { success: false, ...resolved.failure };
   }
-  const { rpcManager, rpcUrl, relayRequested: usePrivateMempool } =
+  const { rpcManager, rpcClient, rpcUrl, relayRequested: usePrivateMempool } =
     resolved.rpc;
 
   // Get wallet address for nonce management
@@ -314,7 +325,6 @@ async function transferFundsCoreImpl(
     executionId: _context.executionId ?? `direct-${generateId()}`,
     workflowId,
     chainId,
-    rpcUrl,
     rpcManager,
   };
 
@@ -333,7 +343,7 @@ async function transferFundsCoreImpl(
         organizationId,
         executionId: _context.executionId ?? "direct-execution",
         chainId,
-        rpcUrl,
+        rpc: rpcClient,
         walletAddress,
         to: recipientAddress,
         value: amountInWei,
@@ -397,7 +407,7 @@ async function transferFundsCoreImpl(
   }
 
   // Fall back to direct signing with nonce management and RPC failover
-  const adapter = getChainAdapter(chainId);
+  const adapter = getChainAdapter(chainId, rpcScope);
 
   // Answer affordability before queueing on the wallet's nonce lock. A holder
   // that cannot pay would otherwise take the lock, spend a full failover round
@@ -417,7 +427,7 @@ async function transferFundsCoreImpl(
   return withNonceSession(txContext, walletAddress, async (session) => {
     let signer: Awaited<ReturnType<typeof initializeWalletSigner>>;
     try {
-      signer = await initializeWalletSigner(organizationId, rpcUrl, chainId);
+      signer = await initializeWalletSigner(organizationId, rpcManager);
     } catch (error) {
       return {
         success: false,
@@ -580,6 +590,7 @@ async function transferFundsSolana(args: {
   recipientAddress: string;
   gasLimitMultiplier?: string;
   _context?: { executionId?: string; organizationId?: string };
+  [RPC_SELECTION_CONFIG_KEY]?: string;
 }): Promise<TransferFundsResult> {
   const { chainId, amount, recipientAddress, gasLimitMultiplier, _context } = args;
 
@@ -645,7 +656,10 @@ async function transferFundsSolana(args: {
   }
 
   // 6. Get adapter (owns RPC resolution internally)
-  const adapter = getChainAdapter(chainId);
+  const adapter = getChainAdapter(
+    chainId,
+    rpcScopeFromStep(args, organizationId)
+  );
 
   // 7. Balance preflight check
   try {

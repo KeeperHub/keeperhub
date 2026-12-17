@@ -54,13 +54,21 @@ import {
   logSystemWarn,
   logUserError,
 } from "@/lib/logging";
-import { getChainBuilderRpcUrls } from "@/lib/rpc/config-service";
 import { redactAllUrls } from "@/lib/rpc/scrub-rpc-urls";
 import {
   getOrganizationWalletAddress,
   initializeWalletSigner,
 } from "@/lib/web3/wallet-helpers";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
+import {
+  builderRpcUrlsFor,
+  type EvmRpcClient,
+  isOrgSettingRouteError,
+  rpc,
+  RPC_SELECTION_CONFIG_KEY,
+  RpcPurpose,
+  rpcScopeFromStep,
+} from "@/lib/rpc/engine";
 import { type RpcProviderManager, rpcRelayErrorClass } from "@/lib/rpc/providers";
 import { readRpcFor } from "@/lib/rpc/read-provider";
 import { resolveWriteRpc } from "@/lib/rpc/send-provider";
@@ -110,7 +118,7 @@ import type { BroadcastInfo } from "@/lib/web3/submit-signed";
 import type { ExecutedCall } from "@/lib/web3/trace-decode";
 import {
   type TraceExecutedCallOptions,
-  traceExecutedCallWithFailover,
+  traceExecutedCall,
 } from "@/lib/web3/trace-executed-call";
 import {
   broadcastTransactionHash,
@@ -184,6 +192,7 @@ export type WriteContractCoreInput = {
   simulateAt?: SimulateAt;
   // Block time (slot length) in seconds; unset = the chain's measured one.
   simulateTimestampOffsetSec?: string | number;
+  [RPC_SELECTION_CONFIG_KEY]?: unknown;
   _context?: {
     executionId?: string;
     organizationId?: string;
@@ -542,9 +551,9 @@ async function writeContractCoreImpl(
   if (!orgCtx.success) {
     return { success: false, error: orgCtx.error, errorClass: ExecutionErrorType.SYSTEM };
   }
-  const { organizationId, userId } = orgCtx;
+  const { organizationId } = orgCtx;
+  const rpcScope = rpcScopeFromStep(input, organizationId);
 
-  // Get chain ID and resolve RPC config (with user preferences + failover)
   let chainId: number;
   try {
     chainId = getChainIdFromNetwork(network);
@@ -564,7 +573,7 @@ async function writeContractCoreImpl(
   // A relay that never answered or a missing relay is not our platform failing.
   const resolved = await resolveWriteRpc(input, {
     chainId,
-    userId,
+    scope: rpcScope,
     allowBundle: input.allowBundle === true,
     log: { tag: "[Write Contract]", action: "write-contract" },
     fallbackClass: ExecutionErrorType.SYSTEM,
@@ -579,7 +588,10 @@ async function writeContractCoreImpl(
     }
     let readRpc: RpcProviderManager;
     try {
-      readRpc = await readRpcFor(resolved.rpc.rpcManager, { chainId, userId });
+      readRpc = await readRpcFor(resolved.rpc.rpcManager, {
+        chainId,
+        scope: rpcScope,
+      });
     } catch (error) {
       logSystemWarn(
         ErrorCategory.NETWORK_RPC,
@@ -590,7 +602,7 @@ async function writeContractCoreImpl(
       return;
     }
     // The trace swallows its own failures.
-    return await traceExecutedCallWithFailover(readRpc, hash, options);
+    return await traceExecutedCall(readRpc, hash, options);
   };
 
   // A resumed bundle step that already sent its bundle returns it before any refusal below (RPC set-up included).
@@ -625,8 +637,12 @@ async function writeContractCoreImpl(
   if (!resolved.ok) {
     return { success: false, ...resolved.failure };
   }
-  const { rpcManager, rpcUrl, relayRequested: usePrivateMempool } =
-    resolved.rpc;
+  const {
+    rpcManager,
+    rpcClient,
+    rpcUrl,
+    relayRequested: usePrivateMempool,
+  } = resolved.rpc;
   let bundleRoute: BundleRoute | undefined;
   if (resolved.rpc.bundleRequested) {
     const prepared = await prepareBundleRoute({
@@ -825,7 +841,6 @@ async function writeContractCoreImpl(
     executionId: _context?.executionId ?? `direct-${generateId()}`,
     workflowId,
     chainId,
-    rpcUrl,
     rpcManager,
   };
 
@@ -875,7 +890,7 @@ async function writeContractCoreImpl(
         organizationId,
         executionId: _context?.executionId ?? "direct-execution",
         chainId,
-        rpcUrl,
+        rpc: rpcClient,
         walletAddress,
         to: contractAddress,
         // biome-ignore lint/suspicious/noExplicitAny: ABI parsed from user-provided JSON string, type is unknown[]
@@ -969,7 +984,7 @@ async function writeContractCoreImpl(
   }
 
   // Fall back to direct signing with nonce management and RPC failover
-  const adapter = getChainAdapter(chainId);
+  const adapter = getChainAdapter(chainId, rpcScope);
 
   // Answer affordability before queueing on the wallet's nonce lock. A holder
   // that cannot pay would otherwise take the lock, spend a full failover round
@@ -990,14 +1005,14 @@ async function writeContractCoreImpl(
     simulation !== undefined &&
     !usePrivateMempool &&
     signerMode.kind === SIGNER_MODE.EOA
-      ? await getChainBuilderRpcUrls(chainId)
+      ? await builderRpcUrlsFor(rpcClient.route)
       : undefined;
 
   const sent = await withNonceSession(txContext, walletAddress, async (session): Promise<WriteContractResult | MinedSend<Extract<WriteContractResult, { success: true }>>> => {
     // Initialize wallet signer
     let signer: Awaited<ReturnType<typeof initializeWalletSigner>>;
     try {
-      signer = await initializeWalletSigner(organizationId, rpcUrl, chainId);
+      signer = await initializeWalletSigner(organizationId, rpcManager);
     } catch (error) {
       return {
         success: false,
