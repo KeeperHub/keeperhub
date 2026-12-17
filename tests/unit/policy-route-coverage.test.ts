@@ -59,6 +59,10 @@ const GATE_REACHING_RESOLVERS = [
   // A route whose auth is its own asks the gate directly.
   "policyRefusalFor",
   "enforceControlPlane",
+  // Each of these resolves through getDualAuthContext, so it inherits the gate.
+  "requireOrgRole",
+  "authorizeRpcRequest",
+  "getDualCreatorContext",
 ];
 
 /**
@@ -103,51 +107,32 @@ function mentions(text: string, name: string): boolean {
   return new RegExp(`\\b${name}\\b`).test(text);
 }
 
-/** The index of the character closing the pair that opens at or after `from`. */
-function closingOf(
-  source: string,
-  from: number,
-  open: string,
-  close: string
-): number {
-  const start = source.indexOf(open, from);
-  if (start === -1) {
-    return -1;
-  }
-  let depth = 0;
-  for (let index = start; index < source.length; index++) {
-    const character = source[index];
-    if (character === open) {
-      depth++;
-    } else if (character === close) {
-      depth--;
-      if (depth === 0) {
-        return index;
-      }
-    }
-  }
-  return -1;
-}
-
-function blockAfter(source: string, from: number): string | null {
-  const end = closingOf(source, from, "{", "}");
-  return end === -1 ? null : source.slice(source.indexOf("{", from), end + 1);
-}
-
 /**
- * The body of `name`, skipping its parameter list.
+ * The text of the declaration named `name`, from its signature to whatever is
+ * declared next at the top level.
  *
- * Skipping it matters: a handler destructures `{ params }`, and reading from the
- * first brace would take the parameter type for the body and find nothing in it.
+ * Deliberately not brace matched. A handler destructures `{ params }` and a
+ * helper returns `Promise<{ principal: Principal }>`, so the first brace after
+ * the name belongs to a type annotation twice over, and reading the body from
+ * it finds nothing. Slicing to the next declaration cannot make that mistake.
+ * It takes in the signature too, which carries no call of its own.
  */
+const NEXT_DECLARATION =
+  /^(?:export\s+)?(?:async\s+)?(?:function|const|type|class|interface)\s/m;
+
 function declaredBody(source: string, name: string): string | null {
-  const declared = new RegExp(`function\\s+${name}\\s*\\(`).exec(source);
-  if (declared) {
-    const params = closingOf(source, declared.index, "(", ")");
-    return params === -1 ? null : blockAfter(source, params);
+  const declared = new RegExp(
+    `^(?:export\\s+)?(?:async\\s+)?(?:function\\s+${name}\\s*[(<]|const\\s+${name}\\s*[:=])`,
+    "m"
+  ).exec(source);
+  if (!declared) {
+    return null;
   }
-  const assigned = new RegExp(`const\\s+${name}\\s*[:=]`).exec(source);
-  return assigned ? blockAfter(source, assigned.index) : null;
+  const from = declared.index + declared[0].length;
+  const next = NEXT_DECLARATION.exec(source.slice(from));
+  return next === null
+    ? source.slice(from)
+    : source.slice(from, from + next.index);
 }
 
 function localNames(source: string): string[] {

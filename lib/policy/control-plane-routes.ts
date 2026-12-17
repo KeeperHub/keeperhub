@@ -155,6 +155,8 @@ export const CONTROL_PLANE_ROUTES: Readonly<
     }),
   },
 
+  // Written by the platform's own collector, not by anybody's organization.
+  "/api/internal/rpc-usage": { POST: ungoverned(PLATFORM) },
   "/api/admin/orgs/[orgId]/activate": { POST: ungoverned(PLATFORM) },
   "/api/admin/orgs/[orgId]/deactivate": { POST: ungoverned(PLATFORM) },
   "/api/admin/users/[userId]/activate": { POST: ungoverned(PLATFORM) },
@@ -425,10 +427,6 @@ export const CONTROL_PLANE_ROUTES: Readonly<
   "/api/user/forgot-password": { POST: ungoverned(PERSONAL) },
   "/api/user/onboarding/complete": { POST: ungoverned(PERSONAL) },
   "/api/user/password": { POST: ungoverned(PERSONAL) },
-  "/api/user/rpc-preferences/[chainId]": {
-    PUT: ungoverned(PERSONAL),
-    DELETE: ungoverned(PERSONAL),
-  },
   "/api/user/sessions/[sessionId]/revoke": { POST: ungoverned(PERSONAL) },
   "/api/user/step-up/email": {
     POST: ungoverned(PERSONAL),
@@ -511,6 +509,50 @@ export const CONTROL_PLANE_ROUTES: Readonly<
   "/api/workflows/import": {
     POST: creates(Capability.WORKFLOW_CREATE, ArnSegment.WORKFLOW),
   },
+  // An organization's own RPC endpoints are an organization setting, and which
+  // endpoints its workflows send through is as consequential as any other.
+  "/api/organizations/[organizationId]/rpc-configs": {
+    POST: governed(Capability.ORG_SETTINGS_UPDATE),
+  },
+  "/api/organizations/[organizationId]/rpc-configs/[configId]": {
+    PATCH: governed(Capability.ORG_SETTINGS_UPDATE),
+    DELETE: governed(Capability.ORG_SETTINGS_UPDATE),
+  },
+  // Probes an endpoint to report whether it answers. Stores nothing.
+  "/api/organizations/[organizationId]/rpc-configs/[configId]/test": {
+    POST: ungoverned(READ_ONLY),
+  },
+  "/api/organizations/[organizationId]/rpc-configs/verify": {
+    POST: ungoverned(READ_ONLY),
+  },
+  "/api/organizations/[organizationId]/rpc-policy": {
+    PUT: governed(Capability.ORG_SETTINGS_UPDATE),
+  },
+  // Handing the organization to somebody else is a membership change, and the
+  // largest one there is.
+  "/api/organizations/[organizationId]/transfer-ownership": {
+    POST: governed(Capability.MEMBER_UPDATE),
+    DELETE: governed(Capability.MEMBER_UPDATE),
+  },
+  "/api/organizations/[organizationId]/transfer-ownership/resend": {
+    POST: governed(Capability.MEMBER_UPDATE),
+  },
+  // Answered by whoever holds the token, who is not yet a member of the
+  // organization the transfer concerns, so there is no policy set of theirs to
+  // consult. The offer was already governed when it was made.
+  "/api/ownership-transfers/[token]/accept": {
+    POST: ungoverned(NO_ORGANIZATION_YET),
+  },
+  "/api/ownership-transfers/[token]/decline": {
+    POST: ungoverned(NO_ORGANIZATION_YET),
+  },
+  // The same workflow as the route below, addressed by its key.
+  "/api/workflows/by-key/[...key]": {
+    PUT: governed(Capability.WORKFLOW_UPDATE),
+    DELETE: governed(Capability.WORKFLOW_DELETE),
+  },
+  // Rewrites a definition it is handed and gives it back. Stores nothing.
+  "/api/workflows/canonicalize": { POST: ungoverned(READ_ONLY) },
   "/api/workflows/[workflowId]": {
     PATCH: governed(Capability.WORKFLOW_UPDATE, workflowRef),
     DELETE: governed(Capability.WORKFLOW_DELETE, workflowRef),
