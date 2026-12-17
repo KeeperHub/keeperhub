@@ -1153,6 +1153,13 @@ const systemAuthErrors = getOrCreateCounter(
   ERROR_LABELS
 );
 
+const systemProviderErrors = getOrCreateCounter(
+  apiRegistry,
+  "keeperhub_errors_system_provider_total",
+  "System errors from providers KeeperHub depends on",
+  ERROR_LABELS
+);
+
 const systemInfrastructureErrors = getOrCreateCounter(
   apiRegistry,
   "keeperhub_errors_system_infrastructure_total",
@@ -1781,6 +1788,7 @@ const errorCounterMap: Record<string, Counter> = {
   "errors.transaction.blockchain.total": transactionBlockchainErrors,
   // System-caused errors
   "errors.system.database.total": systemDatabaseErrors,
+  "errors.system.provider.total": systemProviderErrors,
   "errors.system.auth.total": systemAuthErrors,
   "errors.system.infrastructure.total": systemInfrastructureErrors,
   "errors.system.workflow_engine.total": systemWorkflowEngineErrors,

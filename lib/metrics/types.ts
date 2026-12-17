@@ -155,6 +155,7 @@ export const MetricNames = {
 
   // System-caused error metrics
   SYSTEM_DATABASE_ERRORS: "errors.system.database.total",
+  SYSTEM_PROVIDER_ERRORS: "errors.system.provider.total",
   SYSTEM_AUTH_ERRORS: "errors.system.auth.total",
   SYSTEM_INFRASTRUCTURE_ERRORS: "errors.system.infrastructure.total",
   SYSTEM_WORKFLOW_ENGINE_ERRORS: "errors.system.workflow_engine.total",
