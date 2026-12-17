@@ -4,13 +4,9 @@ import { isDeadlock } from "@/lib/db/errors";
 import { ErrorCategory, logSystemError, logSystemWarn } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
-import {
-  applyBillingEmailMove,
-  planBillingEmailMove,
-  revertBillingEmailMove,
-} from "@/lib/org/transfer-billing";
 import { readFields } from "@/lib/org/transfer-body";
 import { closed, openLink } from "@/lib/org/transfer-link";
+import { planTransferMoves, type TransferMove } from "@/lib/org/transfer-moves";
 import { sendTransferredNotices } from "@/lib/org/transfer-notices";
 import { acceptRequest } from "@/lib/org/transfer-request";
 import { ORG_ROLES } from "@/lib/organization/role-label";
@@ -62,13 +58,13 @@ export async function POST(
     const metadata = buildAuditMetadata(request);
     // One id ties the three events together in the trail.
     const correlationId = newCorrelationId();
-    // Read before the row locks; the update runs last in the transaction.
-    const billingMove = await planBillingEmailMove({
+    // Read before the row locks; applied last in the transaction.
+    const moves = await planTransferMoves({
       organizationId,
       previousOwnerUserId: found.fromUserId,
       newOwnerUserId: userId,
     });
-    const billing = { started: false };
+    const started: TransferMove[] = [];
     const result = await db
       .transaction(async (tx) => {
         const outcome = await acceptRequest(tx, {
@@ -121,17 +117,17 @@ export async function POST(
             ],
             tx
           );
-          if (billingMove) {
-            billing.started = true;
-            await applyBillingEmailMove(billingMove);
+          for (const move of moves) {
+            started.push(move);
+            await move.apply();
           }
         }
         return outcome;
       })
       .catch(async (error: unknown) => {
-        // The provider may have applied it even when the call threw.
-        if (billingMove && billing.started) {
-          await revertBillingEmailMove(billingMove);
+        // A provider may have applied a change even when its call threw.
+        for (const move of started.reverse()) {
+          await move.revert();
         }
         throw error;
       });

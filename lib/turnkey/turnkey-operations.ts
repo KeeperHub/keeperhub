@@ -505,3 +505,28 @@ export async function fetchOrCreateSolanaWalletAddress(
     "No Solana address available from Turnkey (create/getWalletAccounts)"
   );
 }
+
+export type TurnkeyRootUser = { userId: string; email: string | null };
+
+/** The sub-org's root user: the one our server key signs as. */
+export async function getTurnkeyRootUser(
+  subOrgId: string
+): Promise<TurnkeyRootUser> {
+  const client = getTurnkeyClient().apiClient();
+  const { userId } = await client.getWhoami({ organizationId: subOrgId });
+  const { user } = await client.getUser({ organizationId: subOrgId, userId });
+  return { userId, email: user.userEmail ?? null };
+}
+
+/** Set a sub-org user's email; left unverified, since nothing signs in with it. */
+export async function updateTurnkeyUserEmail(
+  subOrgId: string,
+  userId: string,
+  email: string
+): Promise<void> {
+  await getTurnkeyClient().apiClient().updateUserEmail({
+    organizationId: subOrgId,
+    userId,
+    userEmail: email,
+  });
+}
