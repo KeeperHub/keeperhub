@@ -358,7 +358,8 @@ export default function OwnershipTransferPage(): React.ReactElement {
             <li>
               Failure alerts come to you unless people are picked under Settings
               &gt; Organization &gt; Alerts &gt; Who gets alerts. Billing
-              receipts keep going to the billing email already on file.
+              receipts and the organization wallet&apos;s email move to you,
+              unless the billing email was set to a separate address.
             </li>
             <li>
               After you accept, only you can make someone else the Owner, and
@@ -366,9 +367,8 @@ export default function OwnershipTransferPage(): React.ReactElement {
             </li>
           </ul>
           <Notice tone="info">
-            The organization wallet, if there is one, stays linked to the email
-            it was created with. KeeperHub does not use that email to sign in or
-            to approve key exports. If the wallet&apos;s private key was
+            KeeperHub does not use the organization wallet&apos;s email to sign
+            in or to approve key exports. If the wallet&apos;s private key was
             exported before, whoever has that copy can still use it.
           </Notice>
           {needsTwoFactor && (

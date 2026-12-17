@@ -9,6 +9,7 @@ import {
   users,
 } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
+import { deliverableAddress } from "@/lib/notifications/deliverable-address";
 import { ORG_ROLES } from "@/lib/organization/role-label";
 
 export type TransferOwnershipError =
@@ -41,6 +42,10 @@ type Row = {
   userId: string;
   role: string;
   deactivatedAt: Date | null;
+  email: string | null;
+  emailVerified: boolean | null;
+  stepUpEmail: string | null;
+  name: string | null;
 };
 
 type Checked =
@@ -54,6 +59,10 @@ function rowsQuery(executor: Tx | typeof db, params: Params) {
       userId: member.userId,
       role: member.role,
       deactivatedAt: users.deactivatedAt,
+      email: users.email,
+      emailVerified: users.emailVerified,
+      stepUpEmail: users.stepUpEmail,
+      name: users.name,
     })
     .from(member)
     .innerJoin(users, eq(users.id, member.userId))
@@ -114,9 +123,9 @@ export async function precheckTransfer(
 /**
  * Hand an organization from its owner to one of its admins: the owner becomes
  * an admin and the admin the owner. The org wallet's creator link (which gates
- * key export) and its web3 connection move with it. Member and user rows are
- * locked first, so a member removed, re-roled or deactivated meanwhile is
- * seen. The owner is demoted before the admin is promoted: one owner row per
+ * key export), its email and its web3 connection move with it. Member and user
+ * rows are locked first, so a member removed, re-roled or deactivated
+ * meanwhile is seen. The owner is demoted before the admin is promoted: one owner row per
  * organization.
  */
 export async function transferOwnership(
@@ -148,9 +157,12 @@ export async function transferOwnership(
     .where(eq(organizationWallets.organizationId, params.organizationId))
     .for("update");
   if (wallets.length > 0) {
+    // The wallet email follows the owner; kept when the new owner has no
+    // address to show.
+    const email = deliverableAddress(target);
     await tx
       .update(organizationWallets)
-      .set({ userId: target.userId })
+      .set({ userId: target.userId, ...(email ? { email } : {}) })
       .where(eq(organizationWallets.organizationId, params.organizationId));
     // The wallet's web3 connection too: a deactivated creator freezes it.
     await tx

@@ -144,7 +144,7 @@ describe("ownership emails", () => {
       "Failure alerts now come to you unless people are picked under Settings > Organization > Alerts > Who gets alerts."
     );
     expect(sent.text).toContain(
-      "Billing receipts keep going to the billing email already on file."
+      "Billing receipts and the organization wallet's email now go to you, unless the billing email was set to a separate address."
     );
     expect(sent.text).toContain(BASE.settingsUrl);
     expect(sent.html).toContain(`href="${BASE.settingsUrl}"`);
@@ -170,6 +170,9 @@ describe("ownership emails", () => {
     );
     expect(sent.text).toContain(
       "Failure alerts now go to Sam Lee unless people are picked under Settings > Organization > Alerts > Who gets alerts."
+    );
+    expect(sent.text).toContain(
+      "Billing receipts and the organization wallet's email now go to Sam Lee, unless the billing email was set to a separate address."
     );
     expect(sent.text).toContain(
       `If you did not send this request, change your password, sign out your other sessions under Account security, and contact ${SUPPORT_EMAIL}.`
