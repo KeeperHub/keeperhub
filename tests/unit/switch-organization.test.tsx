@@ -116,6 +116,7 @@ import {
   activeOrgLoadFailed,
   useOrganization,
 } from "@/lib/hooks/use-organization";
+import { CURRENT_WORKFLOW_NAME } from "@/lib/workflow/current-workflow";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -188,7 +189,11 @@ describe("switchOrganization", () => {
     mocks.getAll.mockResolvedValue([
       { id: "older", name: "A", updatedAt: "2026-10-01T00:00:00Z" },
       { id: "edited", name: "B", updatedAt: "2026-10-02T00:00:00Z" },
-      { id: "scratch", name: "__current__", updatedAt: "2026-10-03T00:00:00Z" },
+      {
+        id: "scratch",
+        name: CURRENT_WORKFLOW_NAME,
+        updatedAt: "2026-10-03T00:00:00Z",
+      },
       {
         id: "deleted",
         name: "C",
@@ -204,7 +209,11 @@ describe("switchOrganization", () => {
     window.history.pushState({}, "", "/workflows/old");
     mocks.setActive.mockResolvedValue({ data: { id: "org-2" }, error: null });
     mocks.getAll.mockResolvedValue([
-      { id: "scratch", name: "__current__", updatedAt: "2026-10-03T00:00:00Z" },
+      {
+        id: "scratch",
+        name: CURRENT_WORKFLOW_NAME,
+        updatedAt: "2026-10-03T00:00:00Z",
+      },
     ]);
     await switchOrganization("org-2");
     expect(mocks.replace).toHaveBeenCalledWith("/");

@@ -3,10 +3,15 @@ import { handleDatabaseTest, handlePluginTest } from "@/lib/db/test-connection";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
+import { runWithSafeFetchCaller } from "@/lib/safe-fetch";
 import type {
   IntegrationConfig,
   IntegrationType,
 } from "@/lib/types/integration";
+import {
+  integrationTestCaller,
+  integrationTestRateLimitResponse,
+} from "../_lib/rate-limit";
 
 export type { TestConnectionResult } from "@/lib/db/test-connection";
 
@@ -29,6 +34,11 @@ export async function POST(request: Request): Promise<NextResponse> {
       );
     }
 
+    const rateLimited = integrationTestRateLimitResponse(authContext);
+    if (rateLimited) {
+      return rateLimited;
+    }
+
     const scopeError = requireScope(authContext.scope, SCOPE_MCP_WRITE, {
       credentialType: authContext.authMethod,
     });
@@ -45,12 +55,18 @@ export async function POST(request: Request): Promise<NextResponse> {
       );
     }
 
+    const caller = integrationTestCaller(authContext, body.type);
+
     if (body.type === "database") {
-      const result = await handleDatabaseTest(body.config);
+      const result = await runWithSafeFetchCaller(caller, () =>
+        handleDatabaseTest(body.config)
+      );
       return NextResponse.json(result);
     }
 
-    const result = await handlePluginTest(body.type, body.config);
+    const result = await runWithSafeFetchCaller(caller, () =>
+      handlePluginTest(body.type, body.config)
+    );
     if (
       result.message === "Invalid integration type" ||
       result.message === "Integration does not support testing"

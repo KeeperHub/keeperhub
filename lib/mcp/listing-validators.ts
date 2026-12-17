@@ -135,3 +135,62 @@ export function isInputSchemaPresent(schema: unknown): boolean {
     typeof schema === "object" && schema !== null && !Array.isArray(schema)
   );
 }
+
+// USDC has 6 decimals; the cap keeps a listing inside what a payer can sign for.
+export const MAX_LISTING_PRICE_USDC = 1_000_000;
+const LISTING_PRICE_PATTERN = /^\d{1,7}(\.\d{1,6})?$/;
+
+/**
+ * A listing price is a plain non-negative decimal string in USDC, at most
+ * MAX_LISTING_PRICE_USDC with up to 6 fractional digits. Signs, exponents,
+ * whitespace and non-strings are refused.
+ */
+export function isValidListingPrice(price: unknown): price is string {
+  return (
+    typeof price === "string" &&
+    LISTING_PRICE_PATTERN.test(price) &&
+    Number(price) <= MAX_LISTING_PRICE_USDC
+  );
+}
+
+export type ListingPriceUpdateError =
+  | { code: "INVALID_PRICE"; message: string }
+  | { code: "PRICE_CHANGE_WHILE_LISTED"; message: string };
+
+export const INVALID_PRICE_MESSAGE = `priceUsdcPerCall must be a decimal string between 0 and ${MAX_LISTING_PRICE_USDC} with at most 6 decimal places.`;
+
+function samePrice(a: string | null, b: string | null): boolean {
+  if (a === null || b === null) {
+    return a === b;
+  }
+  return Number(a) === Number(b);
+}
+
+/**
+ * Checks a priceUsdcPerCall sent through a general workflow update. null
+ * clears the price. A listed workflow keeps its price unless the same update
+ * unlists it, matching the listing route's guard.
+ */
+export function checkListingPriceUpdate(
+  body: { priceUsdcPerCall?: unknown; isListed?: unknown },
+  existing: { isListed: boolean; priceUsdcPerCall: string | null }
+): ListingPriceUpdateError | null {
+  const price = body.priceUsdcPerCall;
+  if (price === undefined) {
+    return null;
+  }
+  if (price !== null && !isValidListingPrice(price)) {
+    return { code: "INVALID_PRICE", message: INVALID_PRICE_MESSAGE };
+  }
+  if (
+    existing.isListed &&
+    body.isListed !== false &&
+    !samePrice(price, existing.priceUsdcPerCall)
+  ) {
+    return {
+      code: "PRICE_CHANGE_WHILE_LISTED",
+      message: "Unlist the workflow before changing the price.",
+    };
+  }
+  return null;
+}

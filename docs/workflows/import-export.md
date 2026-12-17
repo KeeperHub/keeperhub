@@ -20,20 +20,32 @@ Open a workflow, then click the **Download** icon in the top toolbar. The browse
 
 The export contains the workflow's name and description, every node and its config, every edge between them, and the integration-binding stubs (without your actual credentials). Run history and ownership are not exported.
 
+### Export modes
+
+The export dialog offers two modes.
+
+- **Default (connection ids removed).** Each node's connection id, and any connection picked in a node's config, is left out. The file is safe to share with anyone and imports into any organization, which then picks its own connections.
+- **Keep connection ids.** Tick **Keep connection ids** before exporting. The ids stay in the file and the file gets a top-level `"connectionIds": "kept"` field. Use this for files you apply inside the same organization, for example workflows kept in git and applied with Terraform. Credentials are never part of the file in either mode.
+
+Over the API, add `?keepConnectionIds=true` to `GET /api/workflows/{id}/download` to get the second form.
+
 ## Importing
 
 From the [Hub](/workflows/hub) or any workflow list view, click the **Upload** icon next to **New Workflow**, pick the JSON file, and KeeperHub creates a private copy in your account. The slug is auto-suffixed with `(Copy)` if the source name collides, and integration bindings are reset so you can attach your own connections before running.
 
+A file exported with **Keep connection ids** keeps an id only when it is a connection of the organization you import into. Any other id is dropped, exactly as in the default form, and KeeperHub tells you how many steps need a connection picked. An import never binds a connection from another organization.
+
 ## What's in the JSON
 
-Every export has the same six top-level keys:
+Every export has the same six top-level keys, plus `connectionIds` when connection ids were kept. The exact limits and the rules an import checks are on the [workflow definition](/workflows/definition#export-file-format) page.
 
 - `version`: schema version of the export format. Currently `1`.
 - `exportedAt`: ISO 8601 timestamp of when the export was generated. Required, and validated as a datetime on import.
 - `workflow`: the workflow's `name` and `description`.
-- `nodes`: array of nodes. Each has `id`, `type`, `position` (canvas coordinates), and `data` (the per-node config).
-- `edges`: array of edges connecting nodes by `id`. Conditional branches use `sourceHandle` set to `"true"` or `"false"`.
-- `integrationBindings`: which connections (Discord, Slack, etc.) the workflow uses. Empty array if the workflow has no integration nodes.
+- `nodes`: array of up to 200 nodes. Each has `id`, `type`, `position` (canvas coordinates), and `data` (`label`, `type`, `config`, and optionally `description`, `status`, `enabled`). No other keys are accepted on a node or its `data`.
+- `edges`: array of up to 500 edges connecting nodes by `id`. Conditional branches use `sourceHandle` set to `"true"` or `"false"`, and a For Each uses `"loop"` or `"done"`.
+- `integrationBindings`: which connections (Discord, Slack, etc.) the workflow uses, as `{ nodeId, integrationType }` entries. Each `nodeId` must match a node. Empty array if the workflow has no integration nodes.
+- `connectionIds` (optional): `"kept"` when the export kept its connection ids. Absent means they were removed.
 
 ## Examples
 
@@ -134,17 +146,17 @@ A scheduled trigger checks an ETH balance every 10 minutes. If it falls below 1 
 
 The `webhookPayload` strings have been trimmed for readability; in a real export they hold the full PagerDuty payload verbatim. Notice the two edges out of `condition-low`: one with `sourceHandle: "true"` (alert) and one with `"false"` (resolve). That's how condition nodes encode if/else branches.
 
-### Auto-harvest staking rewards
+### Scheduled contract call
 
-A simpler 2-node pattern: a daily scheduled trigger reads pending rewards from a staker contract, then writes the harvest call once they cross a threshold. No condition node is needed because the read-then-write chain is unconditional, and the contract reverts if there's nothing to harvest.
+A daily scheduled trigger calls a contract's `harvest` function through `web3/write-contract`. There is no condition node because the call is unconditional. The generic write action takes the contract in `contractAddress`, the ABI as a JSON string in `abi`, the function name in `abiFunction`, and the arguments as a JSON-encoded array string in `functionArgs`.
 
 ```json
 {
   "version": 1,
   "exportedAt": "2026-01-01T12:00:00.000Z",
   "workflow": {
-    "name": "Auto-harvest Uniswap V3 staker",
-    "description": "Daily harvest of staking rewards once they exceed 10 tokens."
+    "name": "Daily harvest",
+    "description": "Calls harvest on a staking contract once a day."
   },
   "nodes": [
     {
@@ -156,7 +168,8 @@ A simpler 2-node pattern: a daily scheduled trigger reads pending rewards from a
         "label": "Daily 12:00 UTC",
         "config": {
           "triggerType": "Schedule",
-          "scheduleCron": "0 12 * * *"
+          "scheduleCron": "0 12 * * *",
+          "scheduleTimezone": "UTC"
         }
       }
     },
@@ -170,9 +183,10 @@ A simpler 2-node pattern: a daily scheduled trigger reads pending rewards from a
         "config": {
           "actionType": "web3/write-contract",
           "network": "1",
-          "address": "0x789...GHI",
-          "functionName": "harvest",
-          "args": []
+          "contractAddress": "0x1111111111111111111111111111111111111111",
+          "abi": "[{\"type\":\"function\",\"name\":\"harvest\",\"stateMutability\":\"nonpayable\",\"inputs\":[],\"outputs\":[]}]",
+          "abiFunction": "harvest",
+          "functionArgs": "[]"
         }
       }
     }
@@ -184,4 +198,4 @@ A simpler 2-node pattern: a daily scheduled trigger reads pending rewards from a
 }
 ```
 
-This is the minimum viable export: two nodes, one edge. `exportedAt` and each node's `position` are required, so include them for every node.
+This is the minimum viable export: two nodes, one edge. `exportedAt` and each node's `position` are required, so include them for every node. The config keys of every action are listed in the [action reference](/plugins/reference).

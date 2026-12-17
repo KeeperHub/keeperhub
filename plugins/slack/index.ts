@@ -1,6 +1,7 @@
 import type { IntegrationPlugin } from "../registry";
 import { registerIntegration } from "../registry-core";
 import { SlackIcon } from "./icon";
+import { REPLY_BROADCAST_DEFAULT } from "./thread-fields";
 
 const slackPlugin: IntegrationPlugin = {
   type: "slack",
@@ -63,6 +64,23 @@ const slackPlugin: IntegrationPlugin = {
           rows: 4,
           example: "Hello from my workflow!",
           required: true,
+        },
+        {
+          key: "slackThreadTs",
+          label: "Thread TS",
+          type: "template-input",
+          placeholder: "Leave empty to post to the channel",
+          example: "",
+          helpText:
+            "Reply in the thread of this message. Use the ts output of the Send Slack Message step that started the thread.",
+        },
+        {
+          key: "slackReplyBroadcast",
+          label: "Also send to channel",
+          type: "switch",
+          defaultValue: REPLY_BROADCAST_DEFAULT,
+          helpText:
+            "Show the thread reply in the channel as well. Only applies when Thread TS is set.",
         },
       ],
     },

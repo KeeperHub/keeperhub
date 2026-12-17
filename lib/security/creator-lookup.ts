@@ -41,3 +41,27 @@ export async function loadCreators(
     rows.map((r) => [r.id, { name: r.name, email: r.email, role: r.role }])
   );
 }
+
+/**
+ * Serialise rows for the API: ISO timestamps plus the creator's name, email
+ * and org role resolved from `userId`.
+ */
+export async function withCreators<
+  T extends { userId: string; createdAt: Date; updatedAt: Date },
+>(rows: T[], organizationId: string) {
+  const creatorMap = await loadCreators(
+    rows.map((r) => r.userId),
+    organizationId
+  );
+  return rows.map(({ createdAt, updatedAt, ...rest }) => {
+    const creator = creatorMap.get(rest.userId);
+    return {
+      ...rest,
+      createdAt: createdAt.toISOString(),
+      updatedAt: updatedAt.toISOString(),
+      createdByName: creator?.name ?? null,
+      createdByEmail: creator?.email ?? null,
+      createdByRole: creator?.role ?? null,
+    };
+  });
+}

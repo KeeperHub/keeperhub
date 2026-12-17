@@ -8,6 +8,7 @@ import {
   type DualAuthContext,
   getDualAuthContext,
 } from "@/lib/middleware/auth-helpers";
+import { isCrossOrgTokenCaller } from "@/lib/middleware/org-binding";
 import {
   countryForSessionRow,
   decodeRiskFlags,
@@ -74,10 +75,8 @@ export async function GET(
       );
     }
 
-    // API keys are org-scoped by design; refuse cross-org reads outright.
-    // Session callers may own/administer an org other than their active
-    // one, so they're gated on the membership-role query below instead.
-    if (authMethod === "api-key" && callerOrgId !== organizationId) {
+    // API keys and OAuth tokens stay bound to their own org.
+    if (isCrossOrgTokenCaller(authMethod, callerOrgId, organizationId)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

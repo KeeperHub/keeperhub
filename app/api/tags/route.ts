@@ -1,7 +1,7 @@
-import { and, count, eq, ne } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { tags, workflows } from "@/lib/db/schema";
+import { tags } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import {
@@ -11,7 +11,7 @@ import {
 import { requireScope } from "@/lib/middleware/require-scope";
 import { COLOR_PALETTE } from "@/lib/palette";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
-import { loadCreators } from "@/lib/security/creator-lookup";
+import { listOrgTags } from "@/lib/tags/queries";
 
 export async function GET(request: Request): Promise<NextResponse> {
   try {
@@ -24,42 +24,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     }
     const { organizationId } = authCtx;
 
-    const orgTags = await db
-      .select({
-        id: tags.id,
-        name: tags.name,
-        color: tags.color,
-        organizationId: tags.organizationId,
-        userId: tags.userId,
-        createdAt: tags.createdAt,
-        updatedAt: tags.updatedAt,
-        workflowCount: count(workflows.id),
-      })
-      .from(tags)
-      .leftJoin(
-        workflows,
-        and(eq(workflows.tagId, tags.id), ne(workflows.name, "__current__"))
-      )
-      .where(eq(tags.organizationId, organizationId))
-      .groupBy(tags.id)
-      .orderBy(tags.name);
-
-    const creatorMap = await loadCreators(
-      orgTags.map((t) => t.userId),
-      organizationId
-    );
-
-    const response = orgTags.map((t) => {
-      const creator = creatorMap.get(t.userId);
-      return {
-        ...t,
-        createdAt: t.createdAt.toISOString(),
-        updatedAt: t.updatedAt.toISOString(),
-        createdByName: creator?.name ?? null,
-        createdByEmail: creator?.email ?? null,
-        createdByRole: creator?.role ?? null,
-      };
-    });
+    const response = await listOrgTags(organizationId);
 
     return NextResponse.json(response);
   } catch (error) {

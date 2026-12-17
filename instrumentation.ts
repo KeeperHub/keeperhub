@@ -73,6 +73,10 @@ export async function register() {
       "@/lib/workflow/executor/error-context"
     );
     setWorkflowErrorContextStorage(new AsyncLocalStorage());
+    const { setRpcAttributionStorage } = await import(
+      "@/lib/rpc/engine/step-attribution"
+    );
+    setRpcAttributionStorage(new AsyncLocalStorage());
 
     // Dynamically import Sentry to ensure it's available
     const Sentry = await import("@sentry/nextjs");
@@ -95,6 +99,10 @@ export async function register() {
       console.log("[Metrics] Prometheus dual-write collector initialized");
     }
 
+    // With bundles rolled out, say once whether the searcher key is usable.
+    const { reportBundleSetup } = await import("@/lib/web3/bundles/rollout");
+    reportBundleSetup();
+
     // Periodic sweep of stale entries in the in-process MCP/IP rate-limit
     // maps. Inline cleanup on the request path can't reach keys that never
     // come back, so without this the maps grow unbounded with one-shot
@@ -103,6 +111,13 @@ export async function register() {
       "@/lib/mcp/rate-limit"
     );
     startRateLimitCleanupInterval();
+
+    // Organization RPC usage is counted in memory and stored hourly; this
+    // writes the counts out for the analytics page.
+    const { startRpcUsageFlusher } = await import(
+      "@/lib/rpc/engine/usage-store"
+    );
+    startRpcUsageFlusher();
 
     // The shared Redis client connects lazily with its offline queue disabled,
     // so the first command on a cold client is rejected while the socket is

@@ -10,6 +10,7 @@ const { pauseActorName, renderMessage, renderSample } = await import(
   "@/lib/notifications/failure-alerts/messages"
 );
 const { redactErrorSecrets } = await import("@/lib/utils/redact");
+const { MAX_SUMMARY_CHARS } = await import("@/plugins/pagerduty/event-payload");
 const { CHAT_LIMITS, fitChat } = await import("@/lib/notifications/chat-text");
 const { methodName, methodText, orgPauseEffect } = await import(
   "@/lib/notifications/failure-alerts/view-types"
@@ -294,7 +295,7 @@ describe("chat length", () => {
     fitsEverywhere(message);
     const discord = fitChat(message.chatVariants, "discord");
     expect(discord).toMatch(/And \d+ more\./);
-    expect(discord).toContain("See all failing workflows: ");
+    expect(discord).toContain("See all alerts: ");
   });
 
   it("keeps error text when it fits, and drops it before dropping workflows", () => {
@@ -591,7 +592,7 @@ describe("wording", () => {
       now
     );
     expect(message.subject).toBe(
-      "[Acme] Check: Keeper did not run when it was due"
+      "[Acme] Check: Missed run: Keeper did not run when it was due"
     );
     expect(message.text.match(/11:13 UTC/g)).toHaveLength(1);
     expect(message.text).toContain(
@@ -818,6 +819,128 @@ describe("wording", () => {
     expect(exact.text).toContain(
       "It started again 12 minutes after it was due."
     );
+  });
+});
+
+describe("missed run titles", () => {
+  const missed = {
+    failureCount: 0,
+    firstFailedAt: new Date("2026-10-28T11:50:00Z"),
+    lastError: null,
+    openedBy: "missed" as const,
+  };
+  const TITLE = "Missed run: Keeper did not run when it was due";
+
+  it("names a missed run before the workflow in every channel", () => {
+    const message = renderMessage(
+      { ...org, kind: "alert", workflow, incident: missed },
+      now
+    );
+    expect(message.summary).toBe(`[KeeperHub] Acme: ${TITLE}`);
+    expect(message.subject).toBe(`[Acme] Check: ${TITLE}`);
+    expect(message.text.startsWith(`Check: ${TITLE}.`)).toBe(true);
+    expect(message.html).toContain(TITLE);
+    for (const channel of ["slack", "discord", "telegram"] as const) {
+      expect(fitChat(message.chatVariants, channel).split("\n")[0]).toBe(
+        `[Acme] Check: ${TITLE}.`
+      );
+    }
+  });
+
+  it("keeps the prefix on a reminder", () => {
+    const message = renderMessage(
+      {
+        ...org,
+        kind: "reminder",
+        workflow,
+        incident: missed,
+        reminderNumber: 2,
+        maxReminders: 7,
+      },
+      now
+    );
+    expect(message.summary).toBe(
+      "[KeeperHub] Acme: Missed run: Keeper still has not run"
+    );
+    expect(message.chat.split("\n")[0]).toContain(
+      "Missed run: Keeper still has not run."
+    );
+  });
+
+  it("shortens a long workflow name, not the prefix or the words after it", () => {
+    const message = renderMessage(
+      {
+        ...org,
+        kind: "alert",
+        workflow: { ...workflow, name: "Low balance ".repeat(200) },
+        incident: missed,
+      },
+      now
+    );
+    expect([...message.summary]).toHaveLength(MAX_SUMMARY_CHARS);
+    expect(
+      message.summary.startsWith("[KeeperHub] Acme: Missed run: Low")
+    ).toBe(true);
+    expect(message.summary.endsWith("… did not run when it was due")).toBe(
+      true
+    );
+  });
+
+  it("names each missed run in a grouped alert", () => {
+    const message = renderMessage({
+      ...org,
+      kind: "grouped",
+      workflows: [
+        { ...workflow, failureCount: 0, lastError: null, openedBy: "missed" },
+        {
+          ...workflow,
+          id: "wf-2",
+          name: "Rebalancer",
+          failureCount: 3,
+          lastError: "RPC 429",
+        },
+      ],
+    });
+    expect(message.text).toContain(`- ${TITLE} (https://app.test/`);
+    expect(message.chat).toContain(`- ${TITLE} (https://app.test/`);
+    expect(message.html).toContain("<strong>Missed run:</strong> <a");
+    expect(message.text).toContain("- Rebalancer: 3 failed runs in a row");
+    expect(message.text.match(/Missed run:/g)).toHaveLength(1);
+  });
+
+  it("leaves other kinds of alert as they were", () => {
+    const failing = renderMessage(
+      {
+        ...org,
+        kind: "alert",
+        workflow,
+        incident: { ...missed, openedBy: "count", failureCount: 3 },
+      },
+      now
+    );
+    expect(failing.summary).toBe(
+      "[KeeperHub] Acme: Keeper failed 3 times in a row"
+    );
+    const reason = "Execution skipped: workflow is deactivated.";
+    const refused = renderMessage(
+      {
+        ...org,
+        kind: "alert",
+        workflow,
+        incident: { ...missed, lastError: reason, refused: { reason } },
+      },
+      now
+    );
+    for (const message of [failing, refused]) {
+      for (const text of [
+        message.summary,
+        message.subject,
+        message.chat,
+        message.text,
+      ]) {
+        expect(text).not.toContain("Missed run");
+      }
+    }
   });
 });
 
@@ -1417,5 +1540,222 @@ describe("pause toasts", () => {
     expect(pauseToast(null, "resume")).toBe(
       "This workflow's alerts were already back on."
     );
+  });
+});
+
+describe("fixed Gas Limit hints", () => {
+  const alertFor = (lastError: string) =>
+    renderMessage(
+      {
+        ...org,
+        kind: "alert",
+        workflow,
+        incident: {
+          failureCount: 2,
+          firstFailedAt: new Date("2026-10-28T11:00:00Z"),
+          lastError,
+          openedBy: "count" as const,
+        },
+      },
+      now
+    );
+
+  it.each([
+    "Contract call failed: Gas Limit 30000 is too low for this call: the call fails under that limit and passes without one. Raise the Gas Limit or leave it empty.",
+    "Contract call failed: Gas Limit 30000 is too low for this call, which needs about 43169 gas. Raise the Gas Limit or leave it empty.",
+  ])("says nothing was sent for a Gas Limit too low: %s", (lastError) => {
+    const message = alertFor(lastError);
+
+    expect(message.text).toContain(
+      "The fixed Gas Limit is below what the call needs, so nothing was sent"
+    );
+    expect(message.text).not.toContain("often means it reverted");
+  });
+
+  it("says nothing was sent for a Gas Limit too high", () => {
+    expect(
+      alertFor(
+        "Contract call failed: Gas Limit 20000000 is above the network's limit of 16777216. Lower it or leave it empty."
+      ).text
+    ).toContain("The fixed Gas Limit is above what the network accepts");
+  });
+
+  it("asks to raise a fixed Gas Limit a mined transaction used up", () => {
+    const message = alertFor(
+      "Contract call failed: Transaction 0xabc reverted on-chain (execution reverted, status 0, block 5); used all 50000 gas, likely out of gas; raise the Gas Limit"
+    );
+
+    expect(message.text).toContain(
+      "used all of its fixed Gas Limit and reverted on-chain"
+    );
+  });
+});
+
+describe("bundles not landing", () => {
+  const incident = {
+    failureCount: 3,
+    firstFailedAt: new Date("2026-10-28T11:00:00Z"),
+    lastError:
+      "Not landed: a bundle in this run did not land in any of the blocks it was sent for.",
+    openedBy: "not_landing" as const,
+  };
+
+  it("says the bundles have not landed in the last N runs and names the likely causes", () => {
+    const message = renderMessage(
+      { ...org, kind: "alert", workflow, incident },
+      now
+    );
+    expect(message.subject).toContain(
+      "Keeper: bundles have not landed in the last 3 runs"
+    );
+    for (const cause of [
+      "No builder included it",
+      "A higher tip (Priority Fee or the tip increase) or more builders can help.",
+      "a tip is paid only up to what Max Fee leaves above the base fee",
+      "most likely someone else made it first (normal when racing others), or its Gas Limit does not fit",
+      "could not be checked; these may still land",
+      "It could not be checked yet, and it may still land within about a day.",
+      "A public copy that no RPC knows any more ends Not landed too: most often its fee cap was below the base fee, or an RPC rejected it, so raise Max Fee or leave it empty, and check the wallet's balance.",
+      "No gas is paid for a bundle that does not land, but these runs count toward your plan's runs.",
+    ]) {
+      expect(message.text).toContain(cause);
+    }
+    // The racing note is put in by a text replace: it must be there.
+    expect(message.text).toContain("(normal when racing others)");
+    expect(message.text).not.toContain("That is normal when racing others");
+    // Plain words only: no output key names in the alert.
+    expect(message.text).not.toContain("notIncludedReason");
+    expect(message.text).not.toContain("same wallet");
+    expect(message.text).toContain("Not landing since 2026-10-28 11:00 UTC");
+    expect(message.text).not.toContain("Last error");
+    expect(message.text).not.toContain("Failed runs:");
+    expect(message.text).toContain("Open the workflow:");
+    expect(message.text).not.toContain("failing workflow");
+    expect(message.html).not.toContain("View failed runs");
+    expect(message.html).not.toContain("Open the failing workflow");
+    // Nothing failed: the amber "Check" look of missed runs, not red "Action needed".
+    expect(message.subject).toContain("Check: ");
+    expect(message.subject).not.toContain("Action needed");
+    expect(message.html).toContain("#b45309");
+    expect(message.html).not.toContain("#b91c1c");
+  });
+
+  it("reminds as still not landing", () => {
+    const message = renderMessage(
+      {
+        ...org,
+        kind: "reminder",
+        workflow,
+        incident,
+        reminderNumber: 1,
+      },
+      now
+    );
+    expect(message.subject).toContain("Still not landing");
+    expect(message.subject).toContain(
+      "bundles still not landing (3 runs in a row)"
+    );
+    const last = renderMessage(
+      {
+        ...org,
+        kind: "reminder",
+        workflow,
+        incident,
+        reminderNumber: 7,
+        maxReminders: 7,
+      },
+      now
+    );
+    expect(last.text).toContain(
+      "until its bundles land or someone turns it off."
+    );
+  });
+
+  it("says bundles land again only when the run's own bundle landed", () => {
+    const recovery = (extra: object) =>
+      renderMessage(
+        {
+          ...org,
+          kind: "recovery",
+          workflow,
+          incident,
+          resolvedAt: new Date("2026-10-28T11:30:00Z"),
+          ...extra,
+        },
+        now
+      );
+    const landed = recovery({ bundleLanded: true });
+    expect(landed.text).toContain("bundles are landing again");
+    expect(landed.text).toContain("A bundle landed after 3 runs");
+    const succeeded = recovery({});
+    expect(succeeded.text).toContain("the last run succeeded");
+    expect(succeeded.text).not.toContain("landing again");
+    const failed = recovery({ ranButFailed: true });
+    expect(failed.text).toContain("the last run failed instead");
+    // The workflow never stopped, so it did not start again.
+    expect(failed.subject).toContain("Resolved: ");
+    expect(failed.subject).not.toContain("Started again");
+    expect(landed.subject).toContain("Resolved: ");
+  });
+
+  it("lists a not landing workflow in a grouped alert by its own words", () => {
+    const row = (i: number) => ({
+      id: `wf-${i}`,
+      name: `Workflow ${i}`,
+      triggerLabel: "Schedule",
+      failureCount: 5,
+      lastError: "RPC 429",
+    });
+    const message = renderMessage({
+      ...org,
+      kind: "grouped",
+      workflows: [
+        { ...row(1), name: "Keeper", failureCount: 3, openedBy: "not_landing" },
+        row(2),
+        row(3),
+      ],
+    });
+    expect(message.text).toContain(
+      "Keeper: bundles have not landed in the last 3 runs"
+    );
+    expect(message.text).toContain("See all alerts: ");
+    expect(message.html).toContain("See all alerts");
+    expect(message.text).not.toContain("failing workflows:");
+    // Not landing is counted on its own, never as failing.
+    expect(message.subject).toContain(
+      "Action needed: 3 workflows need attention: 2 started failing, 1 not landing bundles"
+    );
+    expect(message.text).toContain("such as an RPC provider");
+  });
+
+  it("calls a group of only not landing workflows a check, with no failure cause", () => {
+    const row = (i: number) => ({
+      id: `wf-${i}`,
+      name: `Keeper ${i}`,
+      triggerLabel: "Schedule",
+      failureCount: 3,
+      openedBy: "not_landing" as const,
+    });
+    const message = renderMessage({
+      ...org,
+      kind: "grouped",
+      workflows: [row(1), row(2)],
+    });
+    expect(message.subject).toContain(
+      "Check: 2 workflows are not landing bundles"
+    );
+    expect(message.text).not.toContain("started failing");
+    expect(message.text).not.toContain("such as an RPC provider");
+    // Its own cause, so no line ends on a bare space and no paragraph is empty.
+    const cause =
+      "Their bundles were sent but not seen in their target blocks; nothing failed. Check the tip and builders.";
+    for (const out of [message.text, message.chat]) {
+      expect(out).toContain(`not landing bundles. ${cause}\n`);
+    }
+    expect(message.html).toContain(`<p>${cause}</p>`);
+    expect(message.html).not.toMatch(/<p>\s*<\/p>/);
+    // The amber badge and a plain button, as for one not landing workflow.
+    expect(message.html).toContain("background:#b45309");
+    expect(message.html).not.toContain("background:#b91c1c");
   });
 });

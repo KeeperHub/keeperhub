@@ -51,8 +51,9 @@ Panel showing workflow execution history and real-time logs. Displays a list of 
 | Run idle | Neutral border, timestamp shown |
 | Run active | Blue/pulsing indicator, auto-polling |
 | Run success | Green badge, all steps green |
-| Run error | Red badge, failed step highlighted |
+| Run error | Red badge, failed step highlighted; the run's error box is left to the failed step, except a late revert's loop-back line, which still shows there with the run's own message (a separate event); its refusal-fix link stays hidden |
 | Run cancelled | Gray badge, "Cancelled" label |
+| Waiting runs | Back-to-back runs skipped while a bundle step waits for the same Not before share one row (display only; a run whose other steps sent transactions or paid gas keeps its own row: an ordinary Skipped row, with no clock or Not before line, whose expanded view gives the Waiting reason and that run's own steps): grey dot with a clock, the oldest run's number, a neutral "N waiting" chip and "not before HH:MM" (date added when not today, viewer's zone). Each line is one line with an ellipsis; the tooltip has the full date with zone and the run range. Expanded: the reason, the run range and the latest run's steps under "Steps of the latest waiting run" (the same heading in Analytics) |
 
 ## Cross-references
 

@@ -29,14 +29,16 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import type { ProtocolAction, ProtocolContract } from "@/lib/protocol-registry";
-import { getRpcProviderFromUrls } from "@/lib/rpc/provider-factory";
-import type { RpcProviderManager } from "@/lib/rpc/providers";
+import {
+  createRpcProviderManager,
+  type RpcProviderManager,
+} from "@/lib/rpc/providers";
 import {
   createRpcUrlResolver,
   PUBLIC_RPCS,
   parseRpcConfig,
 } from "@/lib/rpc/rpc-config";
-import { safeEthersGetUrl } from "@/lib/rpc/safe-ethers-fetch";
+import { safeEthersGetUrlWithin } from "@/lib/rpc/safe-ethers-fetch";
 import superfluidDef, {
   CFA_FORWARDER_ADDRESS,
   GDA_FORWARDER_ADDRESS,
@@ -199,13 +201,13 @@ async function resolveEstimateGasError(
 describe("Superfluid on-chain integration", () => {
   let manager: RpcProviderManager;
 
-  beforeAll(async () => {
-    manager = await getRpcProviderFromUrls(
-      SEPOLIA_PRIMARY_URL,
-      SEPOLIA_FALLBACK_URL,
-      SEPOLIA_CHAIN_ID,
-      "sepolia"
-    );
+  beforeAll(() => {
+    manager = createRpcProviderManager({
+      primaryRpcUrl: SEPOLIA_PRIMARY_URL,
+      fallbackRpcUrl: SEPOLIA_FALLBACK_URL,
+      chainId: SEPOLIA_CHAIN_ID,
+      chainName: "sepolia",
+    });
   });
 
   // -- helpers -------------------------------------------------------------
@@ -271,7 +273,7 @@ describe("Superfluid on-chain integration", () => {
           : SEPOLIA_FALLBACK_URL;
         const fetchRequest = new ethers.FetchRequest(corroborationUrl);
         fetchRequest.timeout = 5000;
-        fetchRequest.getUrlFunc = safeEthersGetUrl;
+        fetchRequest.getUrlFunc = safeEthersGetUrlWithin(30_000);
         return new ethers.JsonRpcProvider(
           fetchRequest,
           ethers.Network.from(SEPOLIA_CHAIN_ID),

@@ -1,6 +1,7 @@
 import "server-only";
 
 import {
+  type AnyColumn,
   and,
   count,
   desc,
@@ -14,7 +15,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { logInputField, logOutputField } from "@/lib/db/execution-log-fields";
+import { logInputField, logOutputWei } from "@/lib/db/execution-log-fields";
 import type { TransactionHashEntry } from "@/lib/db/schema";
 import {
   workflowExecutionLogs,
@@ -38,11 +39,17 @@ import {
 } from "@/lib/execute/value-ledger";
 import { getRetentionConfig } from "@/lib/retention/config";
 import { getOrgLogRetentionCutoff } from "@/lib/retention/progress";
+import { rpcConfigNamesOf } from "@/lib/rpc/engine/org/config-names";
+import { RpcOrigin } from "@/lib/rpc/engine/types";
 import { redactAllUrls, redactSecretUrls } from "@/lib/rpc/scrub-rpc-urls";
+import { skipReasonOf } from "@/lib/workflow/executor/run-outcome-keys";
+import { loadWaitingRunInfo } from "@/lib/workflow/executor/waiting-runs";
+import { skippedRefusalsSql } from "@/lib/workflow/refused-runs";
 import { executionLogNotDeleted } from "@/lib/workflow/soft-delete";
 import { attachAlertsSent } from "./alert-sent";
 import { analyticsCacheKey, cachedAnalytics } from "./cache";
 import { likePattern } from "./like-pattern";
+import { namedRpcEndpoints, rpcStepConfigIds } from "./rpc-usage-shape";
 import { MAX_RUN_LIMIT } from "./runs-query";
 import type { BucketSqlInterval } from "./time-range";
 import {
@@ -71,7 +78,7 @@ import type {
 
 /**
  * Normalize workflow execution status to a unified status.
- * workflow_executions uses: pending | running | unconfirmed | success | error | skipped | cancelled
+ * workflow_executions uses: pending | running | unconfirmed | success | error | skipped | not_landed | cancelled
  * direct_executions uses: pending | running | unconfirmed | completed | failed
  * We normalize to: pending | running | success | error
  */
@@ -94,8 +101,11 @@ export function normalizeStatus(
   if (status === "skipped") {
     return "skipped";
   }
-  // Both sources use "unconfirmed" for a broadcast the chain has not confirmed.
-  // It is still in flight, not an outcome, so it reads as running in the UI.
+  if (status === "not_landed") {
+    return "not_landed";
+  }
+  // Both sources use "unconfirmed" for a broadcast the chain has not confirmed,
+  // or a run whose outcome is not read yet: not an outcome, so it reads as running.
   if (status === "unconfirmed") {
     return "running";
   }
@@ -232,6 +242,54 @@ function workflowNetworkCondition(networks: string[], scope: LogScope): SQL {
          AND ${stepNetwork} IN (${wanted})
     )
     OR ${runTransactionNetworks} && ARRAY[${wanted}]::text[]
+  )`;
+}
+
+const RPC_ORIGINS: ReadonlySet<string> = new Set(Object.values(RpcOrigin));
+
+/**
+ * One step served by any wanted endpoint is enough: a run that read on its
+ * own endpoint and fell back to KeeperHub's shows under both.
+ */
+function rpcEndpointMatch(
+  endpoints: string[],
+  origin: AnyColumn,
+  configId: AnyColumn
+): SQL {
+  const origins = endpoints.filter((value) => RPC_ORIGINS.has(value));
+  const configIds = endpoints.filter((value) => !RPC_ORIGINS.has(value));
+  const arms: SQL[] = [];
+  if (origins.length > 0) {
+    arms.push(
+      sql`${origin} IN (${sql.join(
+        origins.map((value) => sql`${value}`),
+        sql`, `
+      )})`
+    );
+  }
+  if (configIds.length > 0) {
+    arms.push(
+      sql`${configId} IN (${sql.join(
+        configIds.map((value) => sql`${value}`),
+        sql`, `
+      )})`
+    );
+  }
+  return sql`(${sql.join(arms, sql` OR `)})`;
+}
+
+function workflowRpcEndpointCondition(
+  endpoints: string[],
+  scope: LogScope
+): SQL {
+  return sql`${workflowExecutions.id} IN (
+    SELECT ${workflowExecutionLogs.executionId}
+    ${scopedLogs(scope)}
+       AND ${rpcEndpointMatch(
+         endpoints,
+         workflowExecutionLogs.rpcOrigin,
+         workflowExecutionLogs.rpcConfigId
+       )}
   )`;
 }
 
@@ -463,6 +521,10 @@ function workflowFilterConditions(
   if (networks.length > 0) {
     conditions.push(workflowNetworkCondition(networks, scope));
   }
+  const rpcEndpoints = filters.rpcEndpoints ?? [];
+  if (rpcEndpoints.length > 0) {
+    conditions.push(workflowRpcEndpointCondition(rpcEndpoints, scope));
+  }
   if (filters.durationMinMs !== undefined) {
     conditions.push(
       sql`${workflowExecutions.duration} >= ${filters.durationMinMs}`
@@ -502,6 +564,16 @@ function directFilterConditions(
         networks.map((network) => sql`${network}`),
         sql`, `
       )})`
+    );
+  }
+  const rpcEndpoints = filters.rpcEndpoints ?? [];
+  if (rpcEndpoints.length > 0) {
+    conditions.push(
+      rpcEndpointMatch(
+        rpcEndpoints,
+        directExecutions.rpcOrigin,
+        directExecutions.rpcConfigId
+      )
     );
   }
   if (filters.durationMinMs !== undefined) {
@@ -545,6 +617,7 @@ function parseBucketRow(row: {
   error: string;
   cancelled: string;
   skipped: string;
+  notLanded: string;
   pending: string;
   running: string;
 }): TimeSeriesBucket {
@@ -554,6 +627,7 @@ function parseBucketRow(row: {
     error: Number(row.error) || 0,
     cancelled: Number(row.cancelled) || 0,
     skipped: Number(row.skipped) || 0,
+    notLanded: Number(row.notLanded) || 0,
     pending: Number(row.pending) || 0,
     running: Number(row.running) || 0,
   };
@@ -572,6 +646,7 @@ function addBucketToMap(
     existing.error += bucket.error;
     existing.cancelled += bucket.cancelled;
     existing.skipped += bucket.skipped;
+    existing.notLanded += bucket.notLanded;
     existing.pending += bucket.pending;
     existing.running += bucket.running;
   } else {
@@ -676,6 +751,7 @@ async function computeAnalyticsSummary(
   const errorCount = workflowStats.error + directStats.error;
   const cancelledCount = workflowStats.cancelled;
   const skippedCount = workflowStats.skipped;
+  const notLandedCount = workflowStats.notLanded;
   const successRate = totalRuns > 0 ? successCount / totalRuns : 0;
 
   const avgDurationMs = computeAvgDuration(
@@ -691,6 +767,7 @@ async function computeAnalyticsSummary(
     errorCount,
     cancelledCount,
     skippedCount,
+    notLandedCount,
     successRate,
     avgDurationMs,
     totalGasWei,
@@ -711,6 +788,7 @@ async function getWorkflowCounts(
   error: number;
   cancelled: number;
   skipped: number;
+  notLanded: number;
   durationSum: number;
   durationCount: number;
 }> {
@@ -720,6 +798,7 @@ async function getWorkflowCounts(
       error: sql<number>`SUM(CASE WHEN ${inArray(workflowExecutions.status, [...ERROR_STATUSES])} THEN 1 ELSE 0 END)`,
       cancelled: sql<number>`SUM(CASE WHEN ${workflowExecutions.status} = 'cancelled' THEN 1 ELSE 0 END)`,
       skipped: sql<number>`SUM(CASE WHEN ${workflowExecutions.status} = 'skipped' THEN 1 ELSE 0 END)`,
+      notLanded: sql<number>`SUM(CASE WHEN ${workflowExecutions.status} = 'not_landed' THEN 1 ELSE 0 END)`,
       durationSum: sql<number>`COALESCE(SUM(${workflowExecutions.duration}), 0)`,
       durationCount: sql<number>`SUM(CASE WHEN ${workflowExecutions.duration} IS NOT NULL THEN 1 ELSE 0 END)`,
     })
@@ -738,15 +817,17 @@ async function getWorkflowCounts(
   const success = Number(row?.success) || 0;
   const error = Number(row?.error) || 0;
   // Total counts only completed runs (success + error). Pending, running,
-  // cancelled and skipped runs are excluded so the success rate and Total Runs
-  // KPI ignore in-flight runs, cancellations, and runs the platform refused
-  // before they started.
+  // cancelled, skipped and not landed runs are excluded so the success rate and
+  // Total Runs KPI ignore in-flight runs, cancellations, runs that never started
+  // (refused, or skipped behind a still-running run) and transactions that were
+  // not included.
   return {
     total: success + error,
     success,
     error,
     cancelled: Number(row?.cancelled) || 0,
     skipped: Number(row?.skipped) || 0,
+    notLanded: Number(row?.notLanded) || 0,
     durationSum: Number(row?.durationSum) || 0,
     durationCount: Number(row?.durationCount) || 0,
   };
@@ -860,6 +941,7 @@ async function getPreviousPeriodSummary(
     errorCount: workflowStats.error + directStats.error,
     cancelledCount: workflowStats.cancelled,
     skippedCount: workflowStats.skipped,
+    notLandedCount: workflowStats.notLanded,
     avgDurationMs: computeAvgDuration(
       workflowStats.durationSum + directStats.durationSum,
       workflowStats.durationCount + directStats.durationCount
@@ -1066,6 +1148,7 @@ async function computeTimeSeries(
       error: sql<string>`SUM(CASE WHEN ${inArray(workflowExecutions.status, [...ERROR_STATUSES])} THEN 1 ELSE 0 END)`,
       cancelled: sql<string>`SUM(CASE WHEN ${workflowExecutions.status} = 'cancelled' THEN 1 ELSE 0 END)`,
       skipped: sql<string>`SUM(CASE WHEN ${workflowExecutions.status} = 'skipped' THEN 1 ELSE 0 END)`,
+      notLanded: sql<string>`SUM(CASE WHEN ${workflowExecutions.status} = 'not_landed' THEN 1 ELSE 0 END)`,
       pending: sql<string>`SUM(CASE WHEN ${workflowExecutions.status} = 'pending' THEN 1 ELSE 0 END)`,
       running: sql<string>`SUM(CASE WHEN ${workflowExecutions.status} = 'running' THEN 1 ELSE 0 END)`,
     })
@@ -1094,6 +1177,7 @@ async function computeTimeSeries(
           error: sql<string>`SUM(CASE WHEN ${directExecutions.status} = 'failed' THEN 1 ELSE 0 END)`,
           cancelled: sql<string>`0`,
           skipped: sql<string>`0`,
+          notLanded: sql<string>`0`,
           pending: sql<string>`SUM(CASE WHEN ${directExecutions.status} = 'pending' THEN 1 ELSE 0 END)`,
           running: sql<string>`SUM(CASE WHEN ${directExecutions.status} IN ('running', 'unconfirmed') THEN 1 ELSE 0 END)`,
         })
@@ -1132,7 +1216,7 @@ async function computeTimeSeries(
  * Generated in SQL, stepping in the viewer's local wall clock, so a day is
  * still a day across a DST transition.
  */
-async function bucketSkeleton(
+export async function bucketSkeleton(
   rangeStart: Date,
   rangeEnd: Date,
   intervalMs: number,
@@ -1179,6 +1263,7 @@ function fillBuckets(
         error: 0,
         cancelled: 0,
         skipped: 0,
+        notLanded: 0,
         pending: 0,
         running: 0,
       }
@@ -1215,12 +1300,10 @@ function truncLocal(
  * chart. The column is moved into the viewer's zone before truncating and the
  * bucket start is handed back as a real instant.
  */
-function bucketSql(
+export function bucketSql(
   sqlInterval: BucketSqlInterval,
   timeZone: string
-): (
-  col: typeof workflowExecutions.startedAt | typeof directExecutions.createdAt
-) => ReturnType<typeof sql> {
+): (col: AnyColumn) => ReturnType<typeof sql> {
   return (col) => {
     const local = sql`(${col} AT TIME ZONE 'UTC' AT TIME ZONE ${timeZone})`;
     return sql`((${truncLocal(sqlInterval, local)}) AT TIME ZONE ${timeZone})`;
@@ -1233,6 +1316,7 @@ type BucketRow = {
   error: string;
   cancelled: string;
   skipped: string;
+  notLanded: string;
   pending: string;
   running: string;
 };
@@ -1505,13 +1589,29 @@ export async function getUnifiedRuns(
   const nextCursor = hasMore ? (pagedRuns.at(-1)?.startedAt ?? null) : null;
 
   return {
-    runs: await attachAlertsSent(organizationId, pagedRuns),
+    runs: await attachWaitingInfo(
+      await attachAlertsSent(organizationId, pagedRuns)
+    ),
     nextCursor,
     total,
     page,
     pageSize: pageLimit,
     stepLogRetentionCutoff: stepLogRetentionCutoff?.toISOString() ?? null,
   };
+}
+
+/** A waiting run's Not before and blocks, so the table can group back-to-back ones. */
+async function attachWaitingInfo(runs: UnifiedRun[]): Promise<UnifiedRun[]> {
+  const waiting = await loadWaitingRunInfo(
+    runs.map((run) => ({ id: run.id, skipReason: run.skipReason ?? null }))
+  );
+  if (waiting.size === 0) {
+    return runs;
+  }
+  return runs.map((run) => {
+    const info = waiting.get(run.id);
+    return info ? { ...run, waiting: info } : run;
+  });
 }
 
 async function fetchWorkflowRuns(
@@ -1596,8 +1696,9 @@ async function fetchWorkflowRuns(
   // restricted to one page of executions (see pagedExecutionIds above), which is
   // why it could afford the JSONB extract before this change.
   const logStepNetwork = sql`COALESCE(${workflowExecutionLogs.network}, ${logInputField("network")})`;
-  const logStepHasGas = sql`(${workflowExecutionLogs.gasUsedWei} IS NOT NULL OR ${logOutputField("gasUsed")} IS NOT NULL)`;
-  const logStepGasWei = sql`COALESCE(${workflowExecutionLogs.gasUsedWei}, CAST(${logOutputField("gasUsed")} AS NUMERIC))`;
+  // Step output is user data, so gasUsed may not be a number.
+  const logStepHasGas = sql`(${workflowExecutionLogs.gasUsedWei} IS NOT NULL OR ${logOutputWei("gasUsed")} IS NOT NULL)`;
+  const logStepGasWei = sql`COALESCE(${workflowExecutionLogs.gasUsedWei}, ${logOutputWei("gasUsed")})`;
 
   const logSummary = db
     .select({
@@ -1676,6 +1777,7 @@ async function fetchWorkflowRuns(
       duration: workflowExecutions.duration,
       workflowId: workflowExecutions.workflowId,
       workflowName: workflows.name,
+      workflowDeletedAt: workflows.deletedAt,
       totalSteps: workflowExecutions.totalSteps,
       completedSteps: workflowExecutions.completedSteps,
       gasUsedWei: logSummary.gasUsedWei,
@@ -1694,6 +1796,7 @@ async function fetchWorkflowRuns(
       errorCode: workflowExecutions.errorCode,
       errorType: workflowExecutions.errorType,
       errorCategory: workflowExecutions.errorCategory,
+      refusals: skippedRefusalsSql(),
     })
     .from(workflowExecutions)
     .leftJoin(workflows, eq(workflowExecutions.workflowId, workflows.id))
@@ -1717,6 +1820,8 @@ async function fetchWorkflowRuns(
     durationMs: row.duration ? Number(row.duration) : null,
     workflowId: row.workflowId,
     workflowName: row.workflowName ?? "(Deleted)",
+    workflowDeleted:
+      row.workflowName === null || row.workflowDeletedAt !== null,
     directType: null,
     network: row.network ?? row.ledgerNetworks?.[0] ?? null,
     networks: unionNetworks(
@@ -1741,6 +1846,8 @@ async function fetchWorkflowRuns(
     errorCode: row.errorCode ?? null,
     errorType: row.errorType ?? null,
     errorCategory: row.errorCategory ?? null,
+    skipReason: skipReasonOf(row),
+    refusals: row.refusals ?? null,
   }));
 }
 
@@ -1834,6 +1941,7 @@ async function getWorkflowRunsTotal(
     lt(workflowExecutions.startedAt, rangeEnd),
     // Must match fetchWorkflowRuns: a total that counts rows the listing drops
     // leaves the last page short and the cursor pointing at nothing.
+    // Index-only via idx_workflow_executions_workflow_started_live (0171).
     isNull(workflowExecutions.deletedAt),
   ];
   if (projectId) {
@@ -1946,6 +2054,7 @@ function hasFilters(filters: RunQueryFilters): boolean {
     (filters.statuses?.length ?? 0) > 0 ||
       (filters.sources?.length ?? 0) > 0 ||
       (filters.networks?.length ?? 0) > 0 ||
+      (filters.rpcEndpoints?.length ?? 0) > 0 ||
       filters.durationMinMs !== undefined ||
       filters.durationMaxMs !== undefined ||
       (filters.gas?.length ?? 0) > 0 ||
@@ -1968,7 +2077,7 @@ async function computeRunFacets(
 
   // Both of these read the step logs, the table that took prod down when the
   // run filters walked it too eagerly, so neither is computed unless asked for.
-  const [networkCounts, gasCounts] = await Promise.all([
+  const [networkCounts, gasCounts, rpcFacets] = await Promise.all([
     dimensions.has("network")
       ? computeNetworkFacets(
           organizationId,
@@ -1987,6 +2096,15 @@ async function computeRunFacets(
           projectId
         )
       : {},
+    dimensions.has("rpc")
+      ? computeRpcEndpointFacets(
+          organizationId,
+          rangeStart,
+          rangeEnd,
+          filters,
+          projectId
+        )
+      : { rpcEndpointCounts: {}, rpcConfigNames: {} },
   ]);
 
   const workflowRows =
@@ -2001,6 +2119,8 @@ async function computeRunFacets(
               projectId ? eq(workflows.projectId, projectId) : undefined,
               gte(workflowExecutions.startedAt, rangeStart),
               lt(workflowExecutions.startedAt, rangeEnd),
+              // Index-only via idx_workflow_executions_workflow_started_live (0171),
+              // which carries status and error_type for the CASE above.
               isNull(workflowExecutions.deletedAt),
               ...workflowFilterConditions(
                 filters,
@@ -2037,7 +2157,103 @@ async function computeRunFacets(
     statusCounts[status] =
       (statusCounts[status] ?? 0) + (Number(row.value) || 0);
   }
-  return { statusCounts, networkCounts, gasCounts };
+  return { statusCounts, networkCounts, gasCounts, ...rpcFacets };
+}
+
+/**
+ * Runs per endpoint that served any of their steps, keyed by origin and by
+ * config, with the names of the configs that still exist.
+ */
+async function computeRpcEndpointFacets(
+  organizationId: string,
+  rangeStart: Date,
+  rangeEnd: Date,
+  filters: RunQueryFilters,
+  projectId?: string
+): Promise<Pick<RunFacets, "rpcEndpointCounts" | "rpcConfigNames">> {
+  const wanted = resolveSources(filters.sources, projectId);
+  const withoutEndpoints: RunQueryFilters = {
+    ...filters,
+    rpcEndpoints: undefined,
+  };
+
+  const workflowRows = wanted.workflow
+    ? (
+        await db.execute<{ endpoint: string; value: string }>(sql`
+          SELECT served.endpoint AS endpoint,
+                 COUNT(DISTINCT ${workflowExecutions.id}) AS value
+            FROM ${workflowExecutions}
+            JOIN ${workflows} ON ${workflows.id} = ${workflowExecutions.workflowId}
+            CROSS JOIN LATERAL (
+              SELECT ${workflowExecutionLogs.rpcOrigin} AS endpoint
+                FROM ${workflowExecutionLogs}
+               WHERE ${workflowExecutionLogs.executionId} = ${workflowExecutions.id}
+                 AND ${workflowExecutionLogs.rpcOrigin} IS NOT NULL
+              UNION
+              SELECT ${workflowExecutionLogs.rpcConfigId} AS endpoint
+                FROM ${workflowExecutionLogs}
+               WHERE ${workflowExecutionLogs.executionId} = ${workflowExecutions.id}
+                 AND ${workflowExecutionLogs.rpcConfigId} IS NOT NULL
+            ) AS served
+           WHERE ${and(
+             eq(workflows.organizationId, organizationId),
+             projectId ? eq(workflows.projectId, projectId) : undefined,
+             gte(workflowExecutions.startedAt, rangeStart),
+             lt(workflowExecutions.startedAt, rangeEnd),
+             isNull(workflowExecutions.deletedAt),
+             ...workflowFilterConditions(withoutEndpoints, {
+               organizationId,
+               rangeStart,
+               rangeEnd,
+               projectId,
+             })
+           )}
+           GROUP BY served.endpoint
+        `)
+      ).map((row) => ({ endpoint: row.endpoint, value: Number(row.value) }))
+    : [];
+
+  // A direct execution has one origin and at most one config, so each row
+  // counts once under each.
+  const directRows = wanted.direct
+    ? (
+        await db
+          .select({
+            origin: directExecutions.rpcOrigin,
+            configId: directExecutions.rpcConfigId,
+            value: count(),
+          })
+          .from(directExecutions)
+          .where(
+            and(
+              eq(directExecutions.organizationId, organizationId),
+              gte(directExecutions.createdAt, rangeStart),
+              lt(directExecutions.createdAt, rangeEnd),
+              isNotNull(directExecutions.rpcOrigin),
+              ...directFilterConditions(withoutEndpoints)
+            )
+          )
+          .groupBy(directExecutions.rpcOrigin, directExecutions.rpcConfigId)
+      ).flatMap((row) =>
+        [row.origin, row.configId].flatMap((endpoint) =>
+          endpoint ? [{ endpoint, value: Number(row.value) }] : []
+        )
+      )
+    : [];
+
+  const rpcEndpointCounts: Record<string, number> = {};
+  for (const row of [...workflowRows, ...directRows]) {
+    rpcEndpointCounts[row.endpoint] =
+      (rpcEndpointCounts[row.endpoint] ?? 0) + (Number(row.value) || 0);
+  }
+
+  const names = await rpcConfigNamesOf(
+    organizationId,
+    Object.keys(rpcEndpointCounts).filter(
+      (endpoint) => !RPC_ORIGINS.has(endpoint)
+    )
+  );
+  return { rpcEndpointCounts, rpcConfigNames: Object.fromEntries(names) };
 }
 
 /**
@@ -2214,8 +2430,8 @@ export async function getStepLogs(
   // what that transaction cost. See lib/workflow/nodes/trigger-gas.
   const stepOwnGasWei = sql`COALESCE(
     ${workflowExecutionLogs.gasUsedWei},
-    CAST(${logOutputField("gasUsed")} AS NUMERIC),
-    CAST(${logOutputField("triggerGasUsed")} AS NUMERIC)
+    ${logOutputWei("gasUsed")},
+    ${logOutputWei("triggerGasUsed")}
   )`;
 
   const result = await db
@@ -2247,6 +2463,10 @@ export async function getStepLogs(
         AND ${gasCreditUsage.chainId}::text = ${stepNetwork}
       )`,
       stepGasWei: sql<string | null>`${stepOwnGasWei}::text`,
+      rpcOrigin: workflowExecutionLogs.rpcOrigin,
+      rpcConfigId: workflowExecutionLogs.rpcConfigId,
+      rpcFailedOver: workflowExecutionLogs.rpcFailedOver,
+      rpcEndpoints: workflowExecutionLogs.rpcEndpoints,
     })
     .from(workflowExecutionLogs)
     .innerJoin(
@@ -2265,6 +2485,12 @@ export async function getStepLogs(
     )
     .orderBy(workflowExecutionLogs.startedAt);
 
+  // A removed config leaves the step attributed with no name to show.
+  const configNames = await rpcConfigNamesOf(
+    organizationId,
+    rpcStepConfigIds(result)
+  );
+
   return result.map((row) => ({
     id: row.id,
     nodeId: row.nodeId,
@@ -2282,6 +2508,13 @@ export async function getStepLogs(
     // Only ledger-backed gas is sponsored; a step's own receipt means the
     // organization's wallet paid for it.
     sponsored: row.sponsoredGasWei !== null,
+    rpcOrigin: row.rpcOrigin,
+    rpcConfigId: row.rpcConfigId,
+    rpcConfigName: row.rpcConfigId
+      ? (configNames.get(row.rpcConfigId) ?? null)
+      : null,
+    rpcFailedOver: row.rpcFailedOver === true,
+    rpcEndpoints: namedRpcEndpoints(row.rpcEndpoints, configNames),
   }));
 }
 

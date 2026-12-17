@@ -2,6 +2,7 @@ import "server-only";
 
 import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { resolveUsageWindow } from "./execution-limit-core";
 import {
   getPlanLimits,
   PLANS,
@@ -12,6 +13,8 @@ import {
 } from "./plans";
 import { getOrgSubscription } from "./plans-server";
 import { getTrialPeriodDays, isTrialOfferEligible } from "./trial";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Free-plan usage (as a % of the free cap) at which we start nudging the org to
 // begin a Pro trial. Lower than the paid-tier upgrade threshold since the goal
@@ -60,10 +63,7 @@ export async function getUpgradeSuggestion(
     return { shouldUpgrade: false };
   }
 
-  const now = new Date();
-  const startOfMonth = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)
-  );
+  const usageWindow = resolveUsageWindow(sub);
 
   const result = await db.execute<{ count: number }>(
     sql`SELECT
@@ -72,7 +72,7 @@ export async function getUpgradeSuggestion(
               FROM workflow_executions we
               JOIN workflows w ON we.workflow_id = w.id
              WHERE w.organization_id = ${organizationId}
-               AND we.started_at >= ${startOfMonth.toISOString()}
+               AND we.started_at >= ${usageWindow.start.toISOString()}
                AND we.billable = TRUE
           )
           +
@@ -80,7 +80,7 @@ export async function getUpgradeSuggestion(
             SELECT COUNT(*)
               FROM direct_executions de
              WHERE de.organization_id = ${organizationId}
-               AND de.created_at >= ${startOfMonth.toISOString()}
+               AND de.created_at >= ${usageWindow.start.toISOString()}
           ) AS count`
   );
 
@@ -110,16 +110,15 @@ export async function getUpgradeSuggestion(
     return { shouldUpgrade: false };
   }
 
-  // Project full-month usage based on days elapsed (UTC to match the query)
-  const dayOfMonth = now.getUTCDate();
-  if (dayOfMonth < 3) {
+  // Project usage over the whole window from the days elapsed in it
+  const daysElapsed = (Date.now() - usageWindow.start.getTime()) / DAY_MS;
+  if (daysElapsed < 2) {
     // Too few days of data for a meaningful projection
     return { shouldUpgrade: false };
   }
-  const daysInMonth = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)
-  ).getUTCDate();
-  const projectedUsage = Math.ceil((currentUsage / dayOfMonth) * daysInMonth);
+  const windowDays =
+    (usageWindow.end.getTime() - usageWindow.start.getTime()) / DAY_MS;
+  const projectedUsage = Math.ceil((currentUsage / daysElapsed) * windowDays);
 
   // Find the best upgrade option across all plans and tiers
   const suggestion = findBestUpgrade(

@@ -9,6 +9,7 @@ import {
   Layers,
   type LucideIcon,
   Mail,
+  Network,
   Plug,
   ScrollText,
   Shield,
@@ -182,9 +183,6 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
               "leave organization",
               "delete organization",
               "remove organization",
-              "transfer ownership",
-              "hand over ownership",
-              "new owner",
               "quit organization",
             ],
           },
@@ -210,6 +208,9 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
               "owner",
               "admin",
               "permissions",
+              "transfer ownership",
+              "hand over ownership",
+              "new owner",
             ],
           },
           {
@@ -542,6 +543,42 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
         tags: ["integrations", "third party", "apps"],
       },
       {
+        segment: "rpc-endpoints",
+        scope: "org",
+        label: "RPC endpoints",
+        icon: Network,
+        description: "Your own RPC URLs per chain, used before KeeperHub's.",
+        panels: [
+          {
+            title: "Configured endpoints",
+            tags: [
+              "rpc url",
+              "node provider",
+              "custom rpc",
+              "bring your own rpc",
+              "https endpoint",
+              "websocket endpoint",
+              "wss",
+              "fallback rpc",
+              "private transactions",
+              "default endpoint",
+              "test endpoint",
+            ],
+          },
+          {
+            title: "Your endpoints only",
+            tags: [
+              "own rpc only",
+              "only my rpc",
+              "never use keeperhub rpc",
+              "rpc policy",
+              "coverage",
+            ],
+          },
+        ],
+        tags: ["rpc", "nodes", "providers", "endpoints"],
+      },
+      {
         segment: "workspace",
         scope: "org",
         label: "Projects and tags",
@@ -720,6 +757,10 @@ export function isSettingsItemVisible(
   }
   return true;
 }
+
+/** Ownership moves from the Members card on the Users page. */
+export const transferOwnershipHref = (organizationId: string): string =>
+  `/settings/${organizationId}/users?highlight=${settingsAnchor("Members")}`;
 
 /** Stable id for a settings card, so a search match can point at one. */
 export function settingsAnchor(entry: string): string {

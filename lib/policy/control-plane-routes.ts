@@ -486,7 +486,8 @@ export const CONTROL_PLANE_ROUTES: Readonly<
 
   "/api/user/wallet": {
     POST: creates(Capability.WALLET_CREATE, ArnSegment.WALLET),
-    DELETE: governed(Capability.WALLET_DELETE),
+    // The handler is a static 410: there is nothing left for policy to govern.
+    DELETE: ungoverned(READ_ONLY),
   },
   "/api/user/wallet/active": { POST: ungoverned(PERSONAL) },
   "/api/user/wallet/estimate-gas": { POST: ungoverned(READ_ONLY) },

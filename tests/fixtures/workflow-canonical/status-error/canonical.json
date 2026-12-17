@@ -1,0 +1,1 @@
+{"edges":[{"id":"e1","source":"t1","target":"a1"}],"nodes":[{"data":{"config":{"triggerType":"Manual"},"label":"Manual","type":"trigger"},"id":"t1","type":"trigger"},{"data":{"config":{"actionType":"web3/check-balance","address":"0x0000000000000000000000000000000000000001","network":"1"},"label":"Check Balance","type":"action"},"id":"a1","type":"action"}]}

@@ -32,8 +32,8 @@ const INDENT_WIDTH = 2;
  *
  * Formatting only adds whitespace, but whitespace has a cost: across ABIs of
  * 1000 to 3000 entries it inflates a value about 1.7x. The import route
- * refuses an export over 1 MB (`MAX_IMPORT_BYTES` in
- * app/api/workflows/import/route.ts), so a large enough field can be formatted
+ * refuses an export over 1 MB (`MAX_DEFINITION_BYTES` in
+ * lib/workflow/body-limit.ts), so a large enough field can be formatted
  * into a workflow that will not import - and there is no Minify action to put
  * it back, only undo.
  *

@@ -7,6 +7,9 @@
 
 import type { TransactionHashEntry } from "@/lib/db/schema";
 import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import type { RpcEndpointUsage, RpcOrigin } from "@/lib/rpc/engine/types";
+import type { SkipReason } from "@/lib/workflow/executor/run-outcome-keys";
+import type { WaitingRunInfo } from "@/lib/workflow/executor/waiting-runs";
 
 export type { TransactionHashEntry } from "@/lib/db/schema";
 
@@ -26,6 +29,7 @@ export type UnifiedStatus =
   | "success"
   | "error"
   | "skipped"
+  | "not_landed"
   | "cancelled"
   | "completed"
   | "failed";
@@ -37,10 +41,12 @@ export type NormalizedStatus =
   | "error"
   | "system_error"
   | "external_error"
-  // Refused before it started (over the plan limit, a gated action, an unpaid
-  // pay-as-you-go charge). Its own status so it stays out of the error count and
+  // Did not start: refused (over the plan limit, a gated action, an unpaid
+  // pay-as-you-go charge) or skipped behind a live run. Its own status so it stays out of the error count and
   // the success-rate denominator.
   | "skipped"
+  // Ran, but a bundle in it was not seen in its target blocks: neither a success nor an error.
+  | "not_landed"
   | "cancelled";
 
 export type UnifiedRun = {
@@ -52,6 +58,8 @@ export type UnifiedRun = {
   durationMs: number | null;
   workflowId: string | null;
   workflowName: string | null;
+  /** True when the run's workflow was deleted; the run itself stays listed. */
+  workflowDeleted?: boolean;
   directType: DirectType | null;
   network: string | null;
   /**
@@ -91,6 +99,12 @@ export type UnifiedRun = {
   errorCategory: string | null;
   /** On a failed workflow run that set off a failure alert. */
   alert?: RunAlert;
+  /** Why a skipped workflow run was skipped (waiting, in flight, while running). */
+  skipReason?: SkipReason | null;
+  /** A waiting run's Not before and blocks; absent otherwise. */
+  waiting?: WaitingRunInfo | null;
+  /** A skipped-while-running row's folded dispatches. */
+  refusals?: number | null;
 };
 
 /** The failure alert a run set off: when, on which methods, and how it went. */
@@ -106,6 +120,7 @@ export type AnalyticsSummary = {
   errorCount: number;
   cancelledCount: number;
   skippedCount: number;
+  notLandedCount: number;
   successRate: number;
   avgDurationMs: number | null;
   /** Every wei the runs burned over the range, sponsored gas included. */
@@ -124,6 +139,7 @@ export type AnalyticsSummary = {
     errorCount: number;
     cancelledCount: number;
     skippedCount: number;
+    notLandedCount: number;
     avgDurationMs: number | null;
     totalGasWei: string;
     sponsoredGasWei: string;
@@ -136,6 +152,7 @@ export type TimeSeriesBucket = {
   error: number;
   cancelled: number;
   skipped: number;
+  notLanded: number;
   pending: number;
   running: number;
 };
@@ -180,6 +197,11 @@ export type RunQueryFilters = {
   gas?: GasSpend[];
   sources?: RunSource[];
   networks?: string[];
+  /**
+   * Which endpoints served the run's RPC calls: an `RpcOrigin` for any of the
+   * organization's endpoints or KeeperHub's, or one config's id.
+   */
+  rpcEndpoints?: string[];
   /** Inclusive lower bound on run duration, in milliseconds. */
   durationMinMs?: number;
   /** Exclusive upper bound on run duration, in milliseconds. */
@@ -206,6 +228,10 @@ export type RunFacets = {
   statusCounts: StatusFacets;
   networkCounts: Record<string, number>;
   gasCounts: Partial<Record<GasSpend, number>>;
+  /** Keyed like `rpcEndpoints`: an origin, or a config id. */
+  rpcEndpointCounts: Record<string, number>;
+  /** Names of the configs in `rpcEndpointCounts` that still exist. */
+  rpcConfigNames: Record<string, string>;
 };
 
 /**
@@ -215,7 +241,7 @@ export type RunFacets = {
  * count per bucket. Only status is cheap enough to ride the dashboard's poll;
  * the other two are asked for when their dropdown is opened.
  */
-export type FacetDimension = "status" | "network" | "gas";
+export type FacetDimension = "status" | "network" | "gas" | "rpc";
 
 export type RunsFilters = RunQueryFilters & {
   range: TimeRange;
@@ -259,9 +285,83 @@ export type StepLog = {
   gasCostWei: string | null;
   /** True when KeeperHub sponsored the gas for this step's transaction. */
   sponsored: boolean;
+  /** Who operated the endpoint that served the step's RPC calls; null when none ran. */
+  rpcOrigin: RpcOrigin | null;
+  /** The organization config that served the step, when `rpcOrigin` is org. */
+  rpcConfigId: string | null;
+  /** Name of that config; null once the config has been removed. */
+  rpcConfigName: string | null;
+  /** True when one of the step's own calls moved from primary to fallback. */
+  rpcFailedOver: boolean;
+  /** Every endpoint the step's calls reached; empty for steps recorded before this was kept. */
+  rpcEndpoints: RpcEndpointUsageView[];
+};
+
+/** One endpoint's share of a step's calls, with the config's current name. */
+export type RpcEndpointUsageView = RpcEndpointUsage & {
+  /** Null for KeeperHub endpoints and for configs since removed. */
+  configName: string | null;
 };
 
 export type AnalyticsStreamEvent = {
   type: "summary" | "new-run" | "run-updated" | "heartbeat";
   data: AnalyticsSummary | UnifiedRun | { timestamp: string };
+};
+
+/** RPC request totals for one window. Latency figures are null with no requests. */
+export type RpcUsageTotals = {
+  requests: number;
+  errors: number;
+  timeouts: number;
+  rateLimited: number;
+  failovers: number;
+  avgLatencyMs: number | null;
+  maxLatencyMs: number | null;
+  wsConnects: number;
+  wsReconnects: number;
+  eventsReceived: number;
+};
+
+export type RpcUsageSummary = RpcUsageTotals & {
+  /** Requests served by the organization's own endpoints. */
+  ownRequests: number;
+  /** Requests served by KeeperHub endpoints. */
+  platformRequests: number;
+};
+
+export type RpcUsageBucket = {
+  timestamp: string;
+  ownRequests: number;
+  platformRequests: number;
+  errors: number;
+};
+
+/** One endpoint (an organization config, or KeeperHub) on one chain. */
+export type RpcUsageBreakdownRow = RpcUsageTotals & {
+  origin: RpcOrigin;
+  /** Null for KeeperHub endpoints. */
+  configId: string | null;
+  /** Null for KeeperHub endpoints and for configs that have been removed. */
+  configName: string | null;
+  /** True when the row belongs to a config that no longer exists. */
+  configRemoved: boolean;
+  chainId: number;
+  chainName: string | null;
+};
+
+/** A chain the organization serves only with its own endpoints. */
+export type RpcOwnOnlyChainUsage = {
+  chainId: number;
+  chainName: string | null;
+  /** Requests KeeperHub endpoints served on this chain in the range. */
+  platformRequests: number;
+};
+
+export type RpcUsageResponse = {
+  summary: RpcUsageSummary;
+  /** Chains set to own RPC only, with what KeeperHub served on each. */
+  ownRpcOnlyChains: RpcOwnOnlyChainUsage[];
+  buckets: RpcUsageBucket[];
+  intervalMs: number;
+  breakdown: RpcUsageBreakdownRow[];
 };

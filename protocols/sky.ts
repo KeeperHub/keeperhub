@@ -231,6 +231,26 @@ const MKR_SKY_CONVERTER_ABI = JSON.stringify([
   },
 ]);
 
+// Sky's pause proxy is an authed ward on stUSDS: file("cap", x) from it
+// succeeds, from any other sender reverts StUsds/not-authorized.
+const SKY_PAUSE_PROXY = "0xBE8E3e3618f7474F8cB1d074A26afFef007E98FB";
+
+const FILE_UINT_ABI = JSON.stringify([
+  {
+    type: "function",
+    name: "file",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "what", type: "bytes32" },
+      { name: "data", type: "uint256" },
+    ],
+    outputs: [],
+  },
+]);
+
+// bytes32("cap")
+const CAP_KEY = `0x636170${"0".repeat(58)}`;
+
 export default defineAbiProtocol({
   name: "Sky",
   slug: "sky",
@@ -265,6 +285,17 @@ export default defineAbiProtocol({
           { token: "USDS", spender: contract("daiUsdsConverter"), human: "50" },
           { token: "DAI", spender: contract("daiUsdsConverter"), human: "25" },
           { token: "MKR", spender: contract("mkrSkyConverter"), human: "1" },
+        ],
+        // Live stUSDS total assets can sit above its supply cap, which
+        // zeroes maxDeposit/maxMint and reverts deposit/mint; lift the cap.
+        forkImpersonatedCalls: [
+          {
+            impersonate: SKY_PAUSE_PROXY,
+            contract: contract("stUsds"),
+            abi: FILE_UINT_ABI,
+            functionName: "file",
+            args: [CAP_KEY, amount("USDS", "1000000000000")],
+          },
         ],
       },
       actions: {

@@ -26,6 +26,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
+import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { buildEdgesBySourceHandle } from "@/lib/workflow/editor/edge-handle-utils";
 import { buildEdgesBySource } from "@/lib/workflow/executor/convergence-barrier";
 import { identifyLoopBody } from "@/lib/workflow/executor/executor.workflow";
@@ -34,6 +35,7 @@ import {
   type BodyNodeOutputs,
   type BodyStepRunner,
   type NestedForEachHandler,
+  nestedLoopDepth,
   type RunBodyContext,
   runBodyNode,
   type SpuriousRecoveryResolver,
@@ -91,6 +93,8 @@ type RunIterationOptions = {
   edges: WorkflowEdge[];
   forEachNodeId: string;
   iterationIndex?: number;
+  // Set for a nested body: the loops around it.
+  loopDepth?: number;
   stepResultFor: StepResultFor;
   /** Optional override for the step runner (defaults to one that calls
    *  stepResultFor and records calls). */
@@ -158,7 +162,11 @@ async function runIteration(
     bodyVisited,
     bodyResults,
     scopedOutputs,
-    iterationMeta: { iterationIndex, forEachNodeId },
+    iterationMeta: {
+      iterationIndex,
+      forEachNodeId,
+      ...(options.loopDepth !== undefined && { loopDepth: options.loopDepth }),
+    },
     runStep: options.stepRunner ?? defaultStepRunner,
     resolveSpuriousRecovery: options.resolveSpuriousRecovery,
     onSpuriousRecovery: options.onSpuriousRecovery,
@@ -457,6 +465,30 @@ describe("runBodyNode: pure action chains", () => {
     expect(bodyResults.b?.error).toBe("explosion");
     expect(bodyResults.c).toBeUndefined();
   });
+  it("keeps the errorClass a failing step declares", async () => {
+    const nodes = [
+      makeForEach("for-each"),
+      makeAction("send", "telegram/send-message"),
+    ];
+    const edges = [edge("for-each", "send", "loop")];
+
+    const { bodyResults } = await runIteration({
+      nodes,
+      edges,
+      forEachNodeId: "for-each",
+      stepResultFor: () => ({
+        success: false,
+        error: "fetch failed",
+        errorClass: ExecutionErrorType.EXTERNAL,
+      }),
+    });
+
+    expect(bodyResults.send).toEqual({
+      success: false,
+      error: "fetch failed",
+      errorClass: ExecutionErrorType.EXTERNAL,
+    });
+  });
 });
 
 // ===========================================================================
@@ -752,6 +784,40 @@ describe("runBodyNode: step context", () => {
     expect(observed?.nodeType).toBe("web3/read-contract");
     expect(observed?.executionId).toBe("exec-test");
     expect(observed?.organizationId).toBe("org-test");
+    expect(observed).not.toHaveProperty("loopDepth");
+  });
+
+  it("tells a step in a nested body how many loops enclose it", async () => {
+    const nodes = [
+      makeForEach("inner"),
+      makeAction("a", "web3/write-contract"),
+    ];
+    const edges = [edge("inner", "a", "loop")];
+    let observed: StepContext | undefined;
+    await runIteration({
+      nodes,
+      edges,
+      forEachNodeId: "inner",
+      loopDepth: 2,
+      stepResultFor: () => ({ success: true }),
+      stepRunner: async ({ stepContext }) => {
+        observed = stepContext;
+        return { success: true };
+      },
+    });
+    expect(observed?.loopDepth).toBe(2);
+  });
+
+  it("counts one more loop for each For Each started inside a body", () => {
+    // A top-level loop's body has no depth (one loop).
+    const outer = { iterationIndex: 0, forEachNodeId: "outer" };
+    const middle = {
+      iterationIndex: 1,
+      forEachNodeId: "middle",
+      loopDepth: nestedLoopDepth(outer),
+    };
+    expect(middle.loopDepth).toBe(2);
+    expect(nestedLoopDepth(middle)).toBe(3);
   });
 });
 
@@ -792,8 +858,12 @@ describe("runBodyNode: KEEP-543 / KEEP-586 authority-backed recovery", () => {
       iterationIndex: 3,
       stepResultFor: () => undefined,
       stepRunner: throwingRunner,
-      resolveSpuriousRecovery: ({ nodeId, iterationMeta }) => {
-        if (nodeId === "read" && iterationMeta.iterationIndex === 3) {
+      resolveSpuriousRecovery: ({ nodeId, iterationMeta, errorMessage }) => {
+        if (
+          nodeId === "read" &&
+          iterationMeta.iterationIndex === 3 &&
+          errorMessage.includes("exceeded max retries")
+        ) {
           return Promise.resolve({ output: recoveredOutput });
         }
         return Promise.resolve(null);
@@ -1079,5 +1149,38 @@ describe("runBodyNode: nested For Each failure stops inner continuation", () => 
     expect(bodyResults["inner-post"]).toBeUndefined();
     expect(visitOrder).toContain("fail-step");
     expect(visitOrder).not.toContain("inner-post");
+  });
+  it("carries the inner failure's errorClass onto the nested For Each", async () => {
+    const nodes = [
+      makeForEach("outer-fe", "Outer loop"),
+      makeForEach("inner-fe", "Inner loop"),
+      makeAction("fail-step", "telegram/send-message", "Failing step"),
+    ];
+    const edges = [
+      edge("outer-fe", "inner-fe", "loop"),
+      edge("inner-fe", "fail-step", "loop"),
+    ];
+
+    const { bodyResults } = await runIteration({
+      nodes,
+      edges,
+      forEachNodeId: "outer-fe",
+      stepResultFor: () => ({ success: true }),
+      nestedForEachHandler: () => async () => ({
+        arrayLength: 1,
+        maxIterations: 1,
+        iterationsRan: 1,
+        failedIterations: 1,
+        firstFailureError: "fetch failed",
+        firstFailureNodeId: "fail-step",
+        firstFailureErrorClass: ExecutionErrorType.EXTERNAL,
+      }),
+    });
+
+    expect(bodyResults["inner-fe"]).toMatchObject({
+      success: false,
+      error: "fetch failed",
+      errorClass: ExecutionErrorType.EXTERNAL,
+    });
   });
 });

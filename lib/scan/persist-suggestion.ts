@@ -1,6 +1,7 @@
 import { api } from "@/lib/api-client";
 import { buildWorkflow } from "@/lib/scan/factory";
 import type { SuggestionDescriptor } from "@/lib/scan/suggestions/types";
+import { stripRunStatus } from "@/lib/workflow/editor/strip-run-status";
 import type { WorkflowNode } from "@/lib/workflow/store";
 
 type CreateWorkflowResponse = { id: string };
@@ -66,7 +67,9 @@ export async function persistSuggestion(
 ): Promise<{ id: string }> {
   const built = buildWorkflow(descriptor);
   const { name, description, edges } = built;
-  const nodes = applyDefaultEmail(built.nodes, options.defaultEmail);
+  const nodes = stripRunStatus({
+    nodes: applyDefaultEmail(built.nodes, options.defaultEmail),
+  }).nodes;
 
   // POST /api/workflows/create
   // enabled:true only for schedule mode; DB default is false (T-54-23 defensive)

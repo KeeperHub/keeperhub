@@ -1,16 +1,16 @@
 import "server-only";
 
+import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { ErrorCategory, logUserError } from "@/lib/logging";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
-import { getRpcProvider } from "@/lib/rpc/provider-factory";
-import type { RpcProviderManager } from "@/lib/rpc/providers";
+import { RpcPurpose, rpc, rpcScopeFromStep } from "@/lib/rpc/engine";
+import { declaredErrorClass, type RpcProviderManager } from "@/lib/rpc/providers";
 import { getErrorMessage } from "@/lib/utils";
 import { resolveExplorerLink } from "@/lib/web3/explorer-link";
 import {
   evmOnlyGuard,
   validateChainAddress,
 } from "@/lib/web3/validate-chain-address";
-import { getRpcPreferenceUserId } from "@/lib/workflow/executor/helpers";
 import {
   runPluginStep,
   type StepInput,
@@ -39,7 +39,11 @@ type GetNonceResult =
       address: string;
       error?: string;
     }
-  | (ReadDestinationFailure & { success: false; error: string });
+  | (ReadDestinationFailure & {
+      success: false;
+      error: string;
+      errorClass?: ExecutionErrorType;
+    });
 
 type GetNonceCoreInput = ReadFailOnErrorInput & {
   network: string;
@@ -58,7 +62,7 @@ function isNonceBlockTag(value: string): value is NonceBlockTag {
 }
 
 async function stepHandler(input: GetNonceInput): Promise<GetNonceResult> {
-  const { network, address, _context } = input;
+  const { network, address } = input;
 
   let chainId: number;
   try {
@@ -110,11 +114,12 @@ async function stepHandler(input: GetNonceInput): Promise<GetNonceResult> {
     };
   }
 
-  const userId = await getRpcPreferenceUserId(_context?.executionId);
-
   let rpcManager: RpcProviderManager;
   try {
-    rpcManager = await getRpcProvider({ chainId, userId });
+    const client = await rpc.evm(rpcScopeFromStep(input), chainId, {
+      purpose: RpcPurpose.READ,
+    });
+    rpcManager = client.manager;
   } catch (error) {
     logUserError(
       ErrorCategory.VALIDATION,
@@ -159,6 +164,7 @@ async function stepHandler(input: GetNonceInput): Promise<GetNonceResult> {
     return {
       success: false,
       error: `Failed to read nonce: ${getErrorMessage(error)}`,
+      ...declaredErrorClass(error),
     };
   }
 }

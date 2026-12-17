@@ -128,6 +128,12 @@ describe("redactErrorSecrets", () => {
     ).toBe("Authorization: [REDACTED]");
   });
 
+  it("masks an Authorization value inside an array", () => {
+    expect(redactErrorSecrets('authorization: ["Token abc"]')).toBe(
+      'authorization: ["Token [REDACTED]"]'
+    );
+  });
+
   it("keeps prose that only names a token or key readable", () => {
     const text =
       "execution reverted: Unsupported token: 0xA0b8, key: missing, auth: failed";

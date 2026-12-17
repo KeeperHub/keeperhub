@@ -31,6 +31,7 @@ const { mockCreatorDeactivated } = vi.hoisted(() => ({
 vi.mock("@/lib/integrations/authorization", () => ({
   isIntegrationCreatorDeactivated: (...args: unknown[]) =>
     mockCreatorDeactivated(...args),
+  canCallerSeeIntegration: () => Promise.resolve(true),
 }));
 
 vi.mock("@/lib/logging", () => ({

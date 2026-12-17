@@ -4,15 +4,9 @@ import { and, count, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { workflows } from "@/lib/db/schema";
 import { ErrorCategory, logSystemWarn } from "@/lib/logging";
+import { resolveUsageWindow } from "./execution-limit-core";
 import { getPlanLimits, parsePlanName, parseTierKey } from "./plans";
 import { getOrgSubscription } from "./plans-server";
-
-function getStartOfMonthUtc(): Date {
-  const startOfMonth = new Date();
-  startOfMonth.setUTCDate(1);
-  startOfMonth.setUTCHours(0, 0, 0, 0);
-  return startOfMonth;
-}
 
 async function countEnabledWorkflows(organizationId: string): Promise<number> {
   const result = await db
@@ -27,8 +21,11 @@ async function countEnabledWorkflows(organizationId: string): Promise<number> {
   return result[0]?.value ?? 0;
 }
 
-async function getCurrentMonthUsage(organizationId: string): Promise<number> {
-  const startOfMonth = getStartOfMonthUtc().toISOString();
+async function getWindowUsage(
+  organizationId: string,
+  since: Date
+): Promise<number> {
+  const from = since.toISOString();
   const result = await db.execute<{ count: number }>(
     sql`SELECT
           (
@@ -36,7 +33,7 @@ async function getCurrentMonthUsage(organizationId: string): Promise<number> {
               FROM workflow_executions we
               JOIN workflows w ON we.workflow_id = w.id
              WHERE w.organization_id = ${organizationId}
-               AND we.started_at >= ${startOfMonth}
+               AND we.started_at >= ${from}
                AND we.status <> 'blocked_billing'
                AND we.billable = TRUE
           )
@@ -45,7 +42,7 @@ async function getCurrentMonthUsage(organizationId: string): Promise<number> {
             SELECT COUNT(*)
               FROM direct_executions de
              WHERE de.organization_id = ${organizationId}
-               AND de.created_at >= ${startOfMonth}
+               AND de.created_at >= ${from}
                AND de.status <> 'blocked_billing'
           ) AS count`
   );
@@ -70,7 +67,10 @@ export async function isBillingLimitReached(
       return false;
     }
 
-    const used = await getCurrentMonthUsage(organizationId);
+    const used = await getWindowUsage(
+      organizationId,
+      resolveUsageWindow(sub).start
+    );
     return used >= limits.maxExecutionsPerMonth;
   } catch (error) {
     logSystemWarn(

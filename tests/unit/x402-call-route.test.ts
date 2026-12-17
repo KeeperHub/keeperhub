@@ -770,18 +770,18 @@ describe("POST /api/mcp/workflows/[slug]/call", () => {
     expect(mockAuthenticateOAuthToken).not.toHaveBeenCalled();
   });
 
-  it("Test 15: when recordPayment throws, marks the orphaned execution as failed and does not start the workflow", async () => {
+  it("Test 15: when recordPayment throws after settlement, still runs the paid workflow without marking it failed", async () => {
     setupDbSelectWorkflow(LISTED_WORKFLOW);
     setupDbInsertExecution("exec-orphan-1");
     makePassThroughGatePayment();
     mockRecordPayment.mockRejectedValue(new Error("db connection lost"));
+    mockBuildCallCompletionResponse.mockResolvedValue({
+      executionId: "exec-orphan-1",
+      status: "running",
+    });
 
     const setMock = vi.fn().mockReturnValue({
-      where: vi.fn().mockReturnValue({
-        returning: vi
-          .fn()
-          .mockResolvedValue([{ workflowId: LISTED_WORKFLOW.id }]),
-      }),
+      where: vi.fn().mockReturnValue(Promise.resolve([])),
     });
     mockDbUpdate.mockReturnValue({ set: setMock });
 
@@ -792,25 +792,11 @@ describe("POST /api/mcp/workflows/[slug]/call", () => {
     const params = Promise.resolve({ slug: "test-workflow" });
     const response = await POST(request, { params });
 
-    expect(response.status).toBe(503);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain("Payment could not be recorded");
-    // The execution row was marked failed before the 503 was returned.
-    expect(mockDbUpdate).toHaveBeenCalled();
-    expect(setMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        status: "error",
-        error: expect.stringContaining("recordPayment failed"),
-      })
+    expect(response.status).toBe(200);
+    expect(setMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ status: "error" })
     );
-    expect(mockSafeRecordIdempotentResponse).toHaveBeenCalledWith(
-      null,
-      expect.any(Response),
-      "release",
-      expect.any(String)
-    );
-    // The workflow itself was never started.
-    expect(mockStart).not.toHaveBeenCalled();
+    expect(mockStart).toHaveBeenCalled();
   });
 
   it("Test 15b: free read workflow returns mapped output inline when execution completes within timeout (KEEP-265)", async () => {

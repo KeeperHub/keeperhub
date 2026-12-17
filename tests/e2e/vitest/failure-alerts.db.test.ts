@@ -4,6 +4,8 @@ import type { AddressInfo } from "node:net";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { ChannelPayload } from "../../../components/failure-alerts/method-drafts";
+import { scheduleDispatchKey } from "../../../keeperhub-scheduler/lib/dispatch-key";
 import { EXECUTION_LIMIT_REFUSAL } from "../../../lib/billing/dispatch-refusal";
 import {
   failureAlertChannels,
@@ -13,6 +15,7 @@ import {
   member,
   organization,
   orgFailureAlertSettings,
+  pendingTransactions,
   securityAuditLog,
   users,
   workflowExecutions,
@@ -22,8 +25,10 @@ import {
   workflowSchedules,
   workflows,
 } from "../../../lib/db/schema";
+import { ExecutionErrorType } from "../../../lib/errors/execution-error-type";
 import { parseHistoryCursor } from "../../../lib/notifications/failure-alerts/history-entry";
 import { SKIP_REASON } from "../../../lib/notifications/failure-alerts/stored-reasons";
+import type { WorkflowAlertView } from "../../../lib/notifications/failure-alerts/view-types";
 
 // vitest runs in Node, not an SSR context.
 vi.mock("server-only", () => ({}));
@@ -120,6 +125,21 @@ vi.mock("@/lib/safe-fetch", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/safe-fetch")>()),
   safeFetch: providers.safeFetch,
 }));
+
+// Platform errors the cycle raised, so a test can tell which reached our team.
+const platformErrors = vi.hoisted(() => ({
+  logged: [] as { message: string; labels?: Record<string, string> }[],
+}));
+vi.mock("@/lib/logging", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/logging")>();
+  return {
+    ...actual,
+    logSystemError: (...args: Parameters<typeof actual.logSystemError>) => {
+      platformErrors.logged.push({ message: args[1], labels: args[3] });
+      actual.logSystemError(...args);
+    },
+  };
+});
 
 type Db = typeof import("@/lib/db")["db"];
 type Cycle = typeof import("@/lib/notifications/failure-alerts/cycle");
@@ -321,6 +341,7 @@ async function addRun(
     | "success"
     | "error"
     | "skipped"
+    | "not_landed"
     | "system_error"
     | "phantom"
     | "pending",
@@ -328,7 +349,7 @@ async function addRun(
     at?: Date;
     source?: string;
     credential?: string;
-    errorType?: "system" | "user";
+    errorType?: "system" | "user" | "external";
   } = {}
 ): Promise<void> {
   const startedAt = options.at ?? new Date();
@@ -342,7 +363,10 @@ async function addRun(
     triggeredByCredentialType: options.credential ?? null,
     startedAt,
     completedAt: new Date(startedAt.getTime() + 1000),
-    error: status === "error" ? "execution reverted (RPC 429)" : null,
+    error:
+      status === "error" || status === "system_error"
+        ? "execution reverted (RPC 429)"
+        : null,
     errorType: options.errorType ?? null,
   });
 }
@@ -543,6 +567,46 @@ async function settingsError(run: () => Promise<unknown>): Promise<{
   return { message: "" };
 }
 
+const NO_RUN_ROW =
+  "[FailureAlerts] A missed scheduled run has no run row for its slot";
+const NO_RUN_ROW_MANY =
+  "[FailureAlerts] Many missed scheduled runs have no run row for their slot";
+const SCHEDULER_DOWN =
+  "[FailureAlerts] Many scheduled workflows have not run; the scheduler may be down";
+
+/** Per-slot no-run-row errors raised for this workflow so far. */
+const noRunRowErrors = (workflowId: string) =>
+  platformErrors.logged.filter(
+    (entry) =>
+      entry.message === NO_RUN_ROW && entry.labels?.workflow_id === workflowId
+  );
+
+/** A millisecond anchor, as a schedule saved mid-second has; its first slot after a 2-hour-old start is about 116 minutes old. */
+const slotAnchor = (): Date =>
+  new Date(Math.floor(Date.now() / 1000) * 1000 - 121 * MINUTE + 123);
+
+async function addIntervalSchedule(
+  workflowId: string,
+  anchorAt: Date,
+  intervalSeconds = 5 * 60
+): Promise<string> {
+  const [row] = await db
+    .insert(workflowSchedules)
+    .values({
+      workflowId,
+      cronExpression: "*/5 * * * *",
+      intervalSeconds,
+      anchorAt,
+      createdAt: at(-120),
+      updatedAt: at(-120),
+    })
+    .returning({ id: workflowSchedules.id });
+  if (!row) {
+    throw new Error("schedule insert returned nothing");
+  }
+  return row.id;
+}
+
 const DISABLED_WORDING = /turned off/i;
 const TEST_WORDING = /test/i;
 const PAGED_WORDING = /paged/i;
@@ -556,6 +620,8 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
     setEnv("SENDGRID_API_URL", `http://127.0.0.1:${port}/v3/mail/send`);
     setEnv("SENDGRID_API_KEY", "stub-key");
     setEnv("FAILURE_ALERTS_ROLLOUT", "orgs:");
+    // The not-landing alert is read only where bundles are on.
+    setEnv("BUNDLE_SEND_ROLLOUT", "all");
     setEnv("NEXT_PUBLIC_BILLING_ENABLED", "true");
     setEnv(
       "INTEGRATION_ENCRYPTION_KEY",
@@ -622,7 +688,19 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(row?.countingSince).toBeTruthy();
     });
 
-    it("does not open an incident at 2 automated failures (manual, skipped and system errors do not count)", async () => {
+    it("does not open an incident at 2 automated failures (manual, skipped, not landed and System errors turned off do not count)", async () => {
+      // System off for the rest of this block (run alone too: the row may not exist yet).
+      await db
+        .insert(orgFailureAlertSettings)
+        .values({
+          organizationId: acme.orgId,
+          countingSince: at(-60),
+          countSystem: false,
+        })
+        .onConflictDoUpdate({
+          target: orgFailureAlertSettings.organizationId,
+          set: { countSystem: false },
+        });
       for (let i = 0; i < 2; i++) {
         await addRun(acme, wf, "error", { at: at(-5 + i * 0.5) });
       }
@@ -633,6 +711,8 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       });
       await addRun(acme, wf, "skipped", { at: at(-2) });
       await addRun(acme, wf, "system_error", { at: at(-1.5) });
+      // Neither counts nor resets: the next failure still opens the incident.
+      await addRun(acme, wf, "not_landed", { at: at(-1.2) });
       await runCycle();
       expect(await openIncident(wf)).toBeUndefined();
     });
@@ -1433,6 +1513,286 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
     });
   });
 
+  // Steps run in order: missed runs with and without a run row for their dispatch key.
+  describe("missed runs with no run row for their slot", {
+    timeout: SUITE_TIMEOUT,
+  }, () => {
+    const anchorAt = slotAnchor();
+    const dueAt = new Date(anchorAt.getTime() + 5 * MINUTE);
+    let rowlessOrg: Org;
+    let rowOrg: Org;
+    let outsideOrg: Org;
+    let pausedOrg: Org;
+    let rowless: string;
+    let rowlessSchedule: string;
+    let phantom: string;
+    let pending: string;
+    let outside: string;
+    let paused: string;
+    let refused: string;
+    let refusedLate: string;
+    let nextRefused: string;
+    let nextRefusedSchedule: string;
+    let shortDue: Date;
+
+    /** An hourly refused row holding one refusal at `refusedAt`, as admission writes it. */
+    async function addRefusal(
+      workflowId: string,
+      refusedAt: Date
+    ): Promise<void> {
+      await db.insert(workflowExecutions).values({
+        id: nextId("run_"),
+        workflowId,
+        userId: outsideOrg.userId,
+        organizationId: outsideOrg.orgId,
+        status: "skipped",
+        billable: false,
+        error: EXECUTION_LIMIT_REFUSAL,
+        errorCategory: "billing",
+        errorType: "user",
+        triggerSource: "schedule",
+        output: { refusals: 1 },
+        dispatchKey: `refused:${workflowId}:execution_limit:${refusedAt.toISOString().slice(0, 13)}`,
+        startedAt: refusedAt,
+        completedAt: refusedAt,
+      });
+    }
+
+    /** The row the dispatcher writes for the slot, left in this status. */
+    async function addDispatched(
+      org: Org,
+      workflowId: string,
+      scheduleId: string,
+      status: "phantom" | "pending"
+    ): Promise<void> {
+      await db.insert(workflowExecutions).values({
+        id: nextId("run_"),
+        workflowId,
+        userId: org.userId,
+        organizationId: org.orgId,
+        status,
+        triggerSource: "schedule",
+        dispatchKey: scheduleDispatchKey(scheduleId, dueAt),
+        startedAt: dueAt,
+      });
+    }
+
+    beforeAll(async () => {
+      rowlessOrg = await makeOrg("rowless");
+      rowOrg = await makeOrg("keyedrow");
+      outsideOrg = await makeOrg("rowlessout");
+      pausedOrg = await makeOrg("rowlesspaused");
+      for (const org of [rowlessOrg, rowOrg, outsideOrg]) {
+        await db.insert(orgFailureAlertSettings).values({
+          organizationId: org.orgId,
+          countingSince: at(-120),
+        });
+      }
+      await db.insert(orgFailureAlertSettings).values({
+        organizationId: pausedOrg.orgId,
+        countingSince: at(-120),
+        pausedUntil: at(60),
+      });
+      leaveRollout(outsideOrg);
+      rowless = await makeWorkflow(rowlessOrg, "No Run Row");
+      rowlessSchedule = await addIntervalSchedule(rowless, anchorAt);
+      phantom = await makeWorkflow(rowOrg, "Sent Never Picked Up");
+      await addDispatched(
+        rowOrg,
+        phantom,
+        await addIntervalSchedule(phantom, anchorAt),
+        "phantom"
+      );
+      pending = await makeWorkflow(rowOrg, "Sent Still Queued");
+      await addDispatched(
+        rowOrg,
+        pending,
+        await addIntervalSchedule(pending, anchorAt),
+        "pending"
+      );
+      outside = await makeWorkflow(outsideOrg, "Outside Rollout No Row");
+      await addIntervalSchedule(outside, anchorAt);
+      paused = await makeWorkflow(pausedOrg, "Paused Org No Row");
+      await addIntervalSchedule(paused, anchorAt);
+      // Every 3 hours, last due 90 minutes ago: refusals older than the hour refusalFor looks back.
+      const longDue = new Date(
+        Math.floor(Date.now() / 1000) * 1000 - 90 * MINUTE
+      );
+      const everyThreeHours = async (name: string): Promise<string> => {
+        const id = await makeWorkflow(outsideOrg, name);
+        await addIntervalSchedule(
+          id,
+          new Date(longDue.getTime() - 180 * MINUTE),
+          180 * 60
+        );
+        return id;
+      };
+      refused = await everyThreeHours("Refused Long Interval");
+      await addRefusal(refused, new Date(longDue.getTime() + 2000));
+      refusedLate = await everyThreeHours("Refused Late Long Interval");
+      await addRefusal(refusedLate, new Date(longDue.getTime() + 3 * MINUTE));
+      // Every 2 minutes; only its next slot was refused.
+      nextRefused = await makeWorkflow(outsideOrg, "Next Slot Refused");
+      nextRefusedSchedule = await addIntervalSchedule(
+        nextRefused,
+        anchorAt,
+        2 * 60
+      );
+      shortDue = new Date(anchorAt.getTime() + 2 * MINUTE);
+      await addRefusal(
+        nextRefused,
+        new Date(shortDue.getTime() + 2 * MINUTE + 2000)
+      );
+    });
+
+    // They stay late until they run; later steps should not count them.
+    afterAll(async () => {
+      for (const id of [outside, paused, refused, refusedLate, nextRefused]) {
+        await setEnabled(id, false);
+      }
+    });
+
+    it("alerts the customer as before and our team once when no run row carries the slot's key", async () => {
+      await runCycle();
+      const incident = await openIncident(rowless);
+      expect(incident?.openedBy).toBe("missed");
+      expect(incident?.firstFailedAt.toISOString()).toBe(dueAt.toISOString());
+      expect(await sentEmails(rowlessOrg, "alert")).toHaveLength(1);
+      const [mail] = mailsAbout(rowlessOrg, "No Run Row");
+      expect(mail?.subject).toContain(`Missed run: ${wfName("No Run Row")}`);
+      expect(noRunRowErrors(rowless)).toEqual([
+        {
+          message: NO_RUN_ROW,
+          labels: {
+            workflow_id: rowless,
+            schedule_id: rowlessSchedule,
+            due_at: dueAt.toISOString(),
+          },
+        },
+      ]);
+    });
+
+    it("alerts only the customer when a run row carries the slot's key", async () => {
+      for (const id of [phantom, pending]) {
+        const incident = await openIncident(id);
+        expect(incident?.openedBy).toBe("missed");
+        expect(incident?.firstFailedAt.toISOString()).toBe(dueAt.toISOString());
+        expect(noRunRowErrors(id)).toEqual([]);
+      }
+      expect(await sentEmails(rowOrg, "alert")).toHaveLength(2);
+      expect(mailsAbout(rowOrg, "Sent Never Picked Up")).toHaveLength(1);
+      expect(mailsAbout(rowOrg, "Sent Still Queued")).toHaveLength(1);
+    });
+
+    it("alerts our team, and not the customer, for an org outside the rollout", async () => {
+      expect(await openIncident(outside)).toBeUndefined();
+      expect(mailsTo(outsideOrg)).toEqual([]);
+      expect(noRunRowErrors(outside)).toHaveLength(1);
+      expect(noRunRowErrors(outside)[0]?.labels?.due_at).toBe(
+        dueAt.toISOString()
+      );
+    });
+
+    it("alerts our team, and not the customer, for an org with alerts paused", async () => {
+      expect(await openIncident(paused)).toBeUndefined();
+      expect(mailsTo(pausedOrg)).toEqual([]);
+      expect(noRunRowErrors(paused)).toHaveLength(1);
+    });
+
+    it("alerts nobody when a refusal over an hour old covers the slot", async () => {
+      expect(await openIncident(refused)).toBeUndefined();
+      expect(noRunRowErrors(refused)).toEqual([]);
+    });
+
+    it("counts a refusal recorded 3 minutes after the slot, as a late dispatch records it", async () => {
+      expect(await openIncident(refusedLate)).toBeUndefined();
+      expect(noRunRowErrors(refusedLate)).toEqual([]);
+    });
+
+    it("does not let a refusal of the next slot cover an earlier slot with no row", async () => {
+      expect(noRunRowErrors(nextRefused)).toEqual([
+        {
+          message: NO_RUN_ROW,
+          labels: {
+            workflow_id: nextRefused,
+            schedule_id: nextRefusedSchedule,
+            due_at: shortDue.toISOString(),
+          },
+        },
+      ]);
+    });
+
+    it("does not raise it again on the next cycle", async () => {
+      const opened = (await openIncident(rowless))?.id;
+      await runCycle();
+      expect((await openIncident(rowless))?.id).toBe(opened);
+      for (const id of [rowless, outside, paused]) {
+        expect(noRunRowErrors(id)).toHaveLength(1);
+      }
+      for (const id of [phantom, pending]) {
+        expect(noRunRowErrors(id)).toEqual([]);
+      }
+      expect(await sentEmails(rowlessOrg, "alert")).toHaveLength(1);
+      expect(await openIncident(outside)).toBeUndefined();
+      expect(await openIncident(paused)).toBeUndefined();
+    });
+  });
+
+  // Steps run in order: more slots with no run row than one cycle reports one by one.
+  describe("many missed runs with no run row", {
+    timeout: SUITE_TIMEOUT,
+  }, () => {
+    const workflowIds: string[] = [];
+    let loggedBefore = 0;
+
+    const many = () =>
+      platformErrors.logged
+        .slice(loggedBefore)
+        .filter((entry) => entry.message === NO_RUN_ROW_MANY);
+
+    beforeAll(async () => {
+      const org = await makeOrg("manyrowless");
+      leaveRollout(org);
+      const anchorAt = slotAnchor();
+      for (let i = 0; i < 21; i++) {
+        const id = await makeWorkflow(org, `Many No Row ${i}`);
+        await addIntervalSchedule(id, anchorAt);
+        workflowIds.push(id);
+      }
+    });
+
+    afterAll(async () => {
+      for (const id of workflowIds) {
+        await setEnabled(id, false);
+      }
+    });
+
+    it("raises one error with a count and samples instead of one per slot", async () => {
+      loggedBefore = platformErrors.logged.length;
+      await runCycle();
+      const [aggregate, ...rest] = many();
+      expect(rest).toEqual([]);
+      expect(Number(aggregate?.labels?.slots)).toBeGreaterThanOrEqual(21);
+      const sample = aggregate?.labels?.sample?.split(" ") ?? [];
+      expect(sample).toHaveLength(5);
+      for (const key of sample) {
+        expect(key.startsWith("schedule:")).toBe(true);
+      }
+      for (const id of workflowIds) {
+        expect(noRunRowErrors(id)).toEqual([]);
+      }
+    });
+
+    it("raises nothing for them on the next cycle", async () => {
+      loggedBefore = platformErrors.logged.length;
+      await runCycle();
+      expect(many()).toEqual([]);
+      for (const id of workflowIds) {
+        expect(noRunRowErrors(id)).toEqual([]);
+      }
+    });
+  });
+
   // Late schedules in orgs outside the rollout still point at a scheduler outage.
   describe("missed runs during a scheduler outage", {
     timeout: SUITE_TIMEOUT,
@@ -1441,6 +1801,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
     let longAgo: string;
     let recent: string;
     let lastRunAt: Date;
+    let loggedBefore = 0;
     const outageWorkflows: string[] = [];
 
     beforeAll(async () => {
@@ -1467,6 +1828,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       lastRunAt = at(-60);
       await addRun(mu, longAgo, "success", { at: lastRunAt });
       await addRun(mu, recent, "success", { at: at(-20) });
+      loggedBefore = platformErrors.logged.length;
     });
 
     afterAll(async () => {
@@ -1483,6 +1845,15 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       const first = incident?.firstFailedAt.getTime() ?? 0;
       expect(first).toBeGreaterThan(lastRunAt.getTime());
       expect(first).toBeLessThanOrEqual(lastRunAt.getTime() + 6 * MINUTE);
+    });
+
+    it("reports no single slot without a run row while the scheduler looks down", () => {
+      const messages = platformErrors.logged
+        .slice(loggedBefore)
+        .map((entry) => entry.message);
+      expect(messages).toContain(SCHEDULER_DOWN);
+      expect(messages).not.toContain(NO_RUN_ROW);
+      expect(messages).not.toContain(NO_RUN_ROW_MANY);
     });
   });
 
@@ -1770,23 +2141,39 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         organizationId: org.orgId,
         threshold: 3,
         timeLimitMinutes: 60,
+        countSystem: false,
         countingSince: at(-24 * 60),
       });
     });
 
-    it("steps over our own platform errors: they neither count nor break the streak", async () => {
+    it("with System off, steps over our own platform errors: they neither count nor break the streak", async () => {
       const ours = await makeWorkflow(org, "Platform failures");
-      await addRun(org, ours, "error", { at: at(-4), errorType: "system" });
-      await addRun(org, ours, "error", { at: at(-3), errorType: "system" });
-      await addRun(org, ours, "error", { at: at(-2), errorType: "system" });
+      await addRun(org, ours, "system_error", {
+        at: at(-4),
+        errorType: "system",
+      });
+      await addRun(org, ours, "system_error", {
+        at: at(-3),
+        errorType: "system",
+      });
+      await addRun(org, ours, "system_error", {
+        at: at(-2),
+        errorType: "system",
+      });
       await runCycle();
       expect(await openIncident(ours)).toBeUndefined();
 
       const mixed = await makeWorkflow(org, "Mixed failures");
       await addRun(org, mixed, "error", { at: at(-5), errorType: "user" });
-      await addRun(org, mixed, "error", { at: at(-4), errorType: "system" });
+      await addRun(org, mixed, "system_error", {
+        at: at(-4),
+        errorType: "system",
+      });
       await addRun(org, mixed, "error", { at: at(-3) });
-      await addRun(org, mixed, "error", { at: at(-2), errorType: "system" });
+      await addRun(org, mixed, "system_error", {
+        at: at(-2),
+        errorType: "system",
+      });
       await addRun(org, mixed, "error", { at: at(-1) });
       await runCycle();
       const incident = await openIncident(mixed);
@@ -1813,6 +2200,585 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(incident?.openedBy).toBe("time");
       expect(incident?.workflowDisabledAt).toBeNull();
       expect(await isEnabled(twice)).toBe(true);
+    });
+  });
+
+  describe("which failed runs count", { timeout: SUITE_TIMEOUT }, () => {
+    // Counting the new kinds started a day ago, as after the release.
+    const settle = async (org: Org, counted: Record<string, unknown>) => {
+      await db.insert(orgFailureAlertSettings).values({
+        organizationId: org.orgId,
+        threshold: 3,
+        timeLimitMinutes: null,
+        countingSince: at(-24 * 60),
+        kindsCountedSince: at(-24 * 60),
+        ...counted,
+      });
+    };
+
+    it("counts an error KeeperHub does not recognise as User, whatever is unchecked", async () => {
+      const org = await makeOrg("kindsunknown");
+      await settle(org, { countExternal: false, countSystem: false });
+      const wf = await makeWorkflow(org, "Unrecognised errors");
+      for (const minutes of [-4, -3, -2]) {
+        await addRun(org, wf, "error", {
+          at: at(minutes),
+          errorType: "system",
+        });
+      }
+      await runCycle();
+      expect((await openIncident(wf))?.failureCount).toBe(3);
+    });
+
+    it("steps over System and unrecognised failures from before the release that counts them", async () => {
+      const org = await makeOrg("kindsrelease");
+      await settle(org, { kindsCountedSince: at(-10) });
+      const wf = await makeWorkflow(org, "Old platform errors");
+      await addRun(org, wf, "system_error", {
+        at: at(-30),
+        errorType: "system",
+      });
+      await addRun(org, wf, "error", { at: at(-25), errorType: "system" });
+      await addRun(org, wf, "error", { at: at(-20) });
+      await addRun(org, wf, "system_error", {
+        at: at(-5),
+        errorType: "system",
+      });
+      await runCycle();
+      // Two counted (the User error and the new System one): below the limit of 3.
+      expect(await openIncident(wf)).toBeUndefined();
+      await addRun(org, wf, "error", { at: at(-1), errorType: "system" });
+      await runCycle();
+      const incident = await openIncident(wf);
+      expect(incident?.failureCount).toBe(3);
+      // The User error at -20 starts it: the older platform errors are not in it.
+      expect(
+        Math.abs((incident?.firstFailedAt.getTime() ?? 0) - at(-20).getTime())
+      ).toBeLessThan(60_000);
+    });
+
+    it("unchecked failures take no slot in the window: User errors behind many newer External ones still alert", async () => {
+      const org = await makeOrg("kindswindow");
+      await settle(org, { countExternal: false });
+      const wf = await makeWorkflow(org, "Buried user errors");
+      for (const minutes of [-40, -39, -38]) {
+        await addRun(org, wf, "error", { at: at(minutes) });
+      }
+      // More External errors than the window (threshold x 4) holds.
+      for (let i = 0; i < 14; i++) {
+        await addRun(org, wf, "error", {
+          at: at(-30 + i),
+          errorType: "external",
+        });
+      }
+      await runCycle();
+      expect((await openIncident(wf))?.failureCount).toBe(3);
+    });
+
+    it("an alert quotes a System failure as the run page words it, not its internal text", async () => {
+      const org = await makeOrg("kindsquote");
+      await settle(org, {});
+      const wf = await makeWorkflow(org, "Internal text");
+      for (const minutes of [-4, -3, -2]) {
+        await addRun(org, wf, "system_error", {
+          at: at(minutes),
+          errorType: "system",
+        });
+      }
+      await db
+        .update(workflowExecutions)
+        .set({
+          error: "Failed query: select token from secrets",
+          errorCode: "C-0002",
+        })
+        .where(eq(workflowExecutions.workflowId, wf));
+      await runCycle();
+      const incident = await openIncident(wf);
+      expect(incident?.lastError).toBeTruthy();
+      expect(incident?.lastError).not.toContain("Failed query");
+      for (const mail of mailsAbout(org, "Internal text")) {
+        expect(JSON.stringify(mail)).not.toContain("Failed query");
+      }
+    });
+
+    it("a platform-side failure does not end a bundles-not-landing alert; the workflow's own failure does, as a failed run", async () => {
+      const org = await makeOrg("kindsnotlanding");
+      await settle(org, {});
+      const wf = await makeWorkflow(org, "Missing bundles");
+      for (const minutes of [-10, -9, -8]) {
+        await addRun(org, wf, "not_landed", { at: at(minutes) });
+      }
+      await runCycle();
+      const incident = await openIncident(wf);
+      expect(incident?.openedBy).toBe("not_landing");
+      await addRun(org, wf, "system_error", {
+        at: at(-3),
+        errorType: "system",
+      });
+      await addRun(org, wf, "error", { at: at(-2), errorType: "system" });
+      await runCycle();
+      expect((await incidentById(incident?.id))?.resolvedAt).toBeNull();
+      await addRun(org, wf, "error", { at: at(-1), errorType: "user" });
+      await runCycle();
+      expect((await incidentById(incident?.id))?.resolvedReason).toBe("ran");
+      const recovery = (await deliveriesOf(org.orgId)).find(
+        (d) => d.kind === "recovery"
+      );
+      expect(recovery?.context).toMatchObject({ ranButFailed: true });
+    });
+
+    it("with a kind unchecked, reads only the newest rows to fill the window", async () => {
+      const org = await makeOrg("kindsscancap");
+      const wf = await makeWorkflow(org, "Long External outage");
+      for (const minutes of [-600, -599, -598]) {
+        await addRun(org, wf, "error", { at: at(minutes), errorType: "user" });
+      }
+      const { loadStreakRuns, STREAK_SCAN_ROWS } = await import(
+        "@/lib/notifications/failure-alerts/streak-runs"
+      );
+      const addExternal = async (n: number, from: number): Promise<void> => {
+        await db.insert(workflowExecutions).values(
+          Array.from({ length: n }, (_, i) => ({
+            id: `${wf}-ext-${from + i}`,
+            workflowId: wf,
+            userId: org.userId,
+            status: "error" as const,
+            errorType: ExecutionErrorType.EXTERNAL,
+            error: "webhook down",
+            triggerSource: "schedule",
+            startedAt: at(-500 + (from + i) * 0.1),
+            completedAt: at(-500 + (from + i) * 0.1),
+          }))
+        );
+      };
+      const { newestCountedAttemptFailed } = await import(
+        "@/lib/notifications/failure-alerts/streak-runs"
+      );
+      const noExternal = { external: false, system: true, newKindsSince: null };
+      await addExternal(STREAK_SCAN_ROWS - 3, 0);
+      expect(await loadStreakRuns(wf, 10, noExternal)).toHaveLength(3);
+      expect(await newestCountedAttemptFailed(wf, noExternal)).toBe(true);
+      await addExternal(3, STREAK_SCAN_ROWS - 3);
+      expect(await loadStreakRuns(wf, 10, noExternal)).toHaveLength(0);
+      expect(await newestCountedAttemptFailed(wf, noExternal)).toBe(false);
+    });
+
+    it("unrecognised errors alert but never turn a workflow off", async () => {
+      const org = await makeOrg("kindsunknownoff");
+      await settle(org, {});
+      const wf = await makeWorkflow(org, "Unknown errors at the limit");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: wf,
+        organizationId: org.orgId,
+        disableWorkflow: true,
+      });
+      for (const minutes of [-4, -3, -2]) {
+        await addRun(org, wf, "error", {
+          at: at(minutes),
+          errorType: "system",
+        });
+      }
+      await runCycle();
+      const incident = await openIncident(wf);
+      expect(incident?.failureCount).toBe(3);
+      expect(incident?.workflowDisabledAt).toBeNull();
+      expect(await isEnabled(wf)).toBe(true);
+    });
+
+    it("with no settings row (an org newer than the release), steps over none of the new kinds", async () => {
+      const org = await makeOrg("kindsnorow");
+      const { loadOrgPolicy } = await import(
+        "@/lib/notifications/failure-alerts/policy"
+      );
+      const policy = await loadOrgPolicy(org.orgId);
+      expect(policy.counted.newKindsSince ?? null).toBeNull();
+      expect(policy.counted.system).toBe(true);
+    });
+
+    it("counts a System failure on the first evaluation of an org with no settings yet", async () => {
+      const org = await makeOrg("kindsfirstcycle");
+      const wf = await makeWorkflow(org, "First cycle");
+      for (const minutes of [-3, -2, -1]) {
+        await addRun(org, wf, "system_error", {
+          at: at(minutes),
+          errorType: "system",
+        });
+      }
+      await runCycle();
+      expect((await openIncident(wf))?.failureCount).toBe(3);
+    });
+
+    it("counts User, External and System failures by default", async () => {
+      const org = await makeOrg("kindsdefault");
+      await settle(org, {});
+      const external = await makeWorkflow(org, "External failures");
+      for (const minutes of [-4, -3, -2]) {
+        await addRun(org, external, "error", {
+          at: at(minutes),
+          errorType: "external",
+        });
+      }
+      const system = await makeWorkflow(org, "KeeperHub failures");
+      for (const minutes of [-4, -3, -2]) {
+        await addRun(org, system, "system_error", {
+          at: at(minutes),
+          errorType: "system",
+        });
+      }
+      const mixed = await makeWorkflow(org, "All kinds");
+      await addRun(org, mixed, "error", { at: at(-3), errorType: "user" });
+      await addRun(org, mixed, "error", { at: at(-2), errorType: "external" });
+      await addRun(org, mixed, "system_error", {
+        at: at(-1),
+        errorType: "system",
+      });
+      await runCycle();
+      for (const wf of [external, system, mixed]) {
+        const incident = await openIncident(wf);
+        expect(incident?.openedBy).toBe("count");
+        expect(incident?.failureCount).toBe(3);
+      }
+      expect(mailsAbout(org, "External failures").length).toBeGreaterThan(0);
+      expect(mailsAbout(org, "KeeperHub failures").length).toBeGreaterThan(0);
+    });
+
+    it("steps over External failures when the org turns them off", async () => {
+      const org = await makeOrg("kindsnoext");
+      await settle(org, { countExternal: false });
+      const external = await makeWorkflow(org, "Only external");
+      for (const minutes of [-4, -3, -2]) {
+        await addRun(org, external, "error", {
+          at: at(minutes),
+          errorType: "external",
+        });
+      }
+      // External failures between User ones neither count nor end the streak.
+      const mixed = await makeWorkflow(org, "User around external");
+      await addRun(org, mixed, "error", { at: at(-5) });
+      await addRun(org, mixed, "error", { at: at(-4), errorType: "external" });
+      await addRun(org, mixed, "error", { at: at(-3) });
+      await addRun(org, mixed, "error", { at: at(-2), errorType: "external" });
+      await addRun(org, mixed, "error", { at: at(-1), errorType: "user" });
+      await runCycle();
+      expect(await openIncident(external)).toBeUndefined();
+      const incident = await openIncident(mixed);
+      expect(incident?.failureCount).toBe(3);
+      expect(mailsAbout(org, "Only external")).toEqual([]);
+    });
+
+    it("steps over System failures when the org turns them off", async () => {
+      const org = await makeOrg("kindsnosys");
+      await settle(org, { countSystem: false });
+      const system = await makeWorkflow(org, "Only system");
+      for (const minutes of [-4, -3, -2]) {
+        await addRun(org, system, "system_error", {
+          at: at(minutes),
+          errorType: "system",
+        });
+      }
+      await runCycle();
+      expect(await openIncident(system)).toBeUndefined();
+    });
+
+    it("follows the workflow's own choice over the org's, field by field", async () => {
+      const org = await makeOrg("kindsown");
+      await settle(org, { countExternal: false });
+      const own = await makeWorkflow(org, "Counts external itself");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: own,
+        organizationId: org.orgId,
+        countExternal: true,
+      });
+      const noSystem = await makeWorkflow(org, "Ignores system itself");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: noSystem,
+        organizationId: org.orgId,
+        countSystem: false,
+      });
+      for (const minutes of [-4, -3, -2]) {
+        await addRun(org, own, "error", {
+          at: at(minutes),
+          errorType: "external",
+        });
+        await addRun(org, noSystem, "system_error", {
+          at: at(minutes),
+          errorType: "system",
+        });
+      }
+      await runCycle();
+      expect((await openIncident(own))?.failureCount).toBe(3);
+      expect(await openIncident(noSystem)).toBeUndefined();
+    });
+
+    it("alerts on System failures but never turns the workflow off for them", async () => {
+      const org = await makeOrg("kindsdisable");
+      await settle(org, {});
+      const wf = await makeWorkflow(org, "Off at the limit");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: wf,
+        organizationId: org.orgId,
+        disableWorkflow: true,
+      });
+      await addRun(org, wf, "error", { at: at(-30) });
+      await addRun(org, wf, "system_error", {
+        at: at(-29),
+        errorType: "system",
+      });
+      await addRun(org, wf, "system_error", {
+        at: at(-28),
+        errorType: "system",
+      });
+      await runCycle();
+      const incident = await openIncident(wf);
+      expect(incident?.failureCount).toBe(3);
+      expect(incident?.workflowDisabledAt).toBeNull();
+      expect(await isEnabled(wf)).toBe(true);
+
+      // Three of its own failures, System ones stepped over: now it is turned off.
+      await addRun(org, wf, "error", { at: at(-20), errorType: "external" });
+      await addRun(org, wf, "system_error", {
+        at: at(-19),
+        errorType: "system",
+      });
+      await addRun(org, wf, "error", { at: at(-18) });
+      await runCycle();
+      expect((await openIncident(wf))?.workflowDisabledAt).not.toBeNull();
+      expect(await isEnabled(wf)).toBe(false);
+    });
+
+    it("turns a workflow off at once when the User and External failures alone reach the limit", async () => {
+      const org = await makeOrg("kindsdisablenow");
+      await settle(org, {});
+      const wf = await makeWorkflow(org, "Off with system between");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: wf,
+        organizationId: org.orgId,
+        disableWorkflow: true,
+      });
+      await addRun(org, wf, "error", { at: at(-5) });
+      await addRun(org, wf, "system_error", {
+        at: at(-4),
+        errorType: "system",
+      });
+      await addRun(org, wf, "error", { at: at(-3), errorType: "external" });
+      await addRun(org, wf, "error", { at: at(-2) });
+      await runCycle();
+      const incident = await openIncident(wf);
+      expect(incident?.failureCount).toBe(4);
+      expect(incident?.workflowDisabledAt).not.toBeNull();
+      expect(await isEnabled(wf)).toBe(false);
+    });
+
+    it("queues an alert check when a run ends system_error", async () => {
+      const org = await makeOrg("kindstrigger");
+      const wf = await makeWorkflow(org, "Queued by system error");
+      await db
+        .delete(workflowFailureAlertQueue)
+        .where(eq(workflowFailureAlertQueue.workflowId, wf));
+      await addRun(org, wf, "system_error", { errorType: "system" });
+      const [row] = await db
+        .select({ fedAt: workflowFailureAlertQueue.fedAt })
+        .from(workflowFailureAlertQueue)
+        .where(eq(workflowFailureAlertQueue.workflowId, wf));
+      expect(row?.fedAt).not.toBeNull();
+
+      // The real path: a row the reaper or executor moves to system_error.
+      const other = await makeWorkflow(org, "Reaped run");
+      await addRun(org, other, "pending");
+      await db
+        .delete(workflowFailureAlertQueue)
+        .where(eq(workflowFailureAlertQueue.workflowId, other));
+      await db
+        .update(workflowExecutions)
+        .set({ status: "system_error", completedAt: new Date() })
+        .where(eq(workflowExecutions.workflowId, other));
+      const [reaped] = await db
+        .select({ fedAt: workflowFailureAlertQueue.fedAt })
+        .from(workflowFailureAlertQueue)
+        .where(eq(workflowFailureAlertQueue.workflowId, other));
+      expect(reaped?.fedAt).not.toBeNull();
+    });
+
+    it("rejects a kind that is not true, false or null, on the org and on a workflow", async () => {
+      const org = await makeOrg("kindsbadinput");
+      const body = { threshold: 3, recipientUserIds: [org.userId] };
+      for (const bad of ["false", 0, 1, "yes", {}]) {
+        await expect(
+          settings.parseOrgSettings({ ...body, countSystem: bad }, org.orgId)
+        ).rejects.toThrow("countSystem must be true, false or null.");
+      }
+      const wf = await makeWorkflow(org, "Bad kinds");
+      await expect(
+        workflowSettings.saveWorkflowOverride({
+          workflowId: wf,
+          organizationId: org.orgId,
+          userId: org.userId,
+          body: { countExternal: "false", version: 0 },
+        })
+      ).rejects.toThrow("countExternal must be true, false or null.");
+      // Null on the org keeps it as it is.
+      const kept = await settings.parseOrgSettings(
+        { ...body, countSystem: null },
+        org.orgId
+      );
+      expect(kept.countSystem).toBeNull();
+    });
+
+    it("saves the org's choice, keeps it when left out, and says the rules changed", async () => {
+      const org = await makeOrg("kindsorgsave");
+      const body = { threshold: 3, recipientUserIds: [org.userId] };
+      const first = await settings.saveOrgSettings(
+        org.orgId,
+        await settings.parseOrgSettings(
+          { ...body, countExternal: false, countSystem: true },
+          org.orgId
+        ),
+        org.userId
+      );
+      expect(first.rulesChanged).toBe(true);
+      let view = await settings.loadOrgSettingsView(org.orgId, org.userId);
+      expect(view).toMatchObject({ countExternal: false, countSystem: true });
+
+      // Left out: stays as it is, and nothing the evaluator reads changed.
+      const same = await settings.saveOrgSettings(
+        org.orgId,
+        await settings.parseOrgSettings(body, org.orgId),
+        org.userId
+      );
+      expect(same.rulesChanged).toBe(false);
+      view = await settings.loadOrgSettingsView(org.orgId, org.userId);
+      expect(view).toMatchObject({ countExternal: false, countSystem: true });
+
+      const changed = await settings.saveOrgSettings(
+        org.orgId,
+        await settings.parseOrgSettings(
+          { ...body, countSystem: false },
+          org.orgId
+        ),
+        org.userId
+      );
+      expect(changed.rulesChanged).toBe(true);
+      view = await settings.loadOrgSettingsView(org.orgId, org.userId);
+      expect(view).toMatchObject({ countExternal: false, countSystem: false });
+    });
+
+    it("saves a workflow's own choice, shows it in effect, and follows the org again when cleared", async () => {
+      const org = await makeOrg("kindswfsave");
+      await settle(org, { countExternal: false });
+      const wf = await makeWorkflow(org, "Own kinds");
+      const view = async (): Promise<WorkflowAlertView> => {
+        const loaded = await workflowSettings.loadWorkflowForAlerts(wf);
+        if (!loaded) {
+          throw new Error("workflow not found");
+        }
+        return workflowSettings.loadWorkflowAlertView(loaded, org.userId);
+      };
+      const onOrg = await view();
+      expect(onOrg.org).toMatchObject({
+        countExternal: false,
+        countSystem: true,
+      });
+      expect(onOrg.override).toMatchObject({
+        countExternal: null,
+        countSystem: null,
+      });
+      expect(onOrg.effective).toMatchObject({
+        countExternal: false,
+        countSystem: true,
+        source: "org",
+      });
+
+      const saved = await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: { countExternal: true, countSystem: false, version: 0 },
+      });
+      expect(saved.rulesChanged).toBe(true);
+      const own = await view();
+      expect(own.override).toMatchObject({
+        countExternal: true,
+        countSystem: false,
+      });
+      expect(own.effective).toMatchObject({
+        countExternal: true,
+        countSystem: false,
+        source: "custom",
+      });
+      const listed = await settings.loadOrgSettingsView(org.orgId, org.userId);
+      expect(listed.customWorkflows.find((w) => w.id === wf)).toMatchObject({
+        countExternal: true,
+        countSystem: false,
+      });
+
+      // Nothing of its own left: back on the org's rules.
+      const cleared = await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: { countExternal: null, countSystem: null, version: own.version },
+      });
+      expect(cleared.reset).toBe(true);
+      expect((await view()).effective).toMatchObject({
+        countExternal: false,
+        countSystem: true,
+        source: "org",
+      });
+    });
+
+    it("keeps a workflow's own kinds when a save leaves them out, and follows the org on null", async () => {
+      const org = await makeOrg("kindswfkept");
+      await settle(org, {});
+      const wf = await makeWorkflow(org, "Kept kinds");
+      const override = async () => {
+        const loaded = await workflowSettings.loadWorkflowForAlerts(wf);
+        if (!loaded) {
+          throw new Error("workflow not found");
+        }
+        return (
+          await workflowSettings.loadWorkflowAlertView(loaded, org.userId)
+        ).override;
+      };
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: { countSystem: false, version: 0 },
+      });
+      // An older client saves a threshold and knows nothing of the kinds.
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: { threshold: 5, version: 1 },
+      });
+      expect(await override()).toMatchObject({
+        threshold: 5,
+        countExternal: null,
+        countSystem: false,
+      });
+      // Only a version, as an API client resuming may send: the kept kind is still its own, so no reset.
+      const kept = await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: { version: 2 },
+      });
+      expect(kept.reset).toBeUndefined();
+      expect(await override()).toMatchObject({
+        threshold: null,
+        countSystem: false,
+      });
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: { threshold: 5, countSystem: null, version: 3 },
+      });
+      expect(await override()).toMatchObject({
+        threshold: 5,
+        countSystem: null,
+      });
     });
   });
 
@@ -2064,6 +3030,17 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
     it("keeps the incident open while the workflow is off", async () => {
       await runCycle();
       expect((await openIncident(wf))?.id).toBe(disabledIncidentId);
+    });
+
+    it("after turning it back on, System and unrecognised failures never pause it again", async () => {
+      await setEnabled(wf, true);
+      await addRun(eta, wf, "system_error", {
+        at: at(0.05),
+        errorType: "system",
+      });
+      await addRun(eta, wf, "error", { at: at(0.07), errorType: "system" });
+      await runCycle();
+      expect(await isEnabled(wf)).toBe(true);
     });
 
     it("one failure after turning it back on does not pause it again", async () => {
@@ -2838,6 +3815,362 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(rows).toHaveLength(1);
     });
 
+    it("a workflow copy of an org method keeps its health, stopped included", async () => {
+      const org = await makeOrg("copyorg");
+      const failing = await makeChannel(org, "discord", "always", "live");
+      const failedAt = at(-90);
+      const deliveredAt = at(-30);
+      await db
+        .update(failureAlertChannels)
+        .set({
+          lastFailedAt: failedAt,
+          lastError: "HTTP 500",
+          lastDeliveredAt: deliveredAt,
+        })
+        .where(eq(failureAlertChannels.id, failing.id));
+      const dead = await makeChannel(org, "telegram", "backup", "dead", {
+        destination: "-1001234567890",
+      });
+      const stoppedAt = at(-3 * 24 * 60);
+      await db
+        .update(failureAlertChannels)
+        .set({ stoppedAt, stoppedReason: "Telegram said: chat not found" })
+        .where(eq(failureAlertChannels.id, dead.id));
+      const wf = await makeWorkflow(org, "Copy keeper");
+      // The saved rows decide: a stale browser stoppedReason on a working one, none on the stopped one.
+      const payload = (c: Channel, stoppedReason?: string): ChannelPayload => ({
+        id: c.id,
+        kind: c.kind,
+        integrationId: c.integrationId,
+        destination: c.destination,
+        role: c.role,
+        stoppedReason,
+      });
+      const before = providers.calls.length;
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: {
+          threshold: 5,
+          customChannels: true,
+          channels: [payload(failing, "It stopped working."), payload(dead)],
+          version: 0,
+        },
+      });
+      // Checked when the org saved them, so not checked again.
+      expect(providers.calls.length).toBe(before);
+      const own = await db
+        .select()
+        .from(failureAlertChannels)
+        .where(eq(failureAlertChannels.workflowId, wf));
+      expect(own).toHaveLength(2);
+      expect(own.map((c) => c.id)).not.toContain(failing.id);
+      const discord = own.find((c) => c.kind === "discord");
+      expect(discord?.lastError).toBe("HTTP 500");
+      expect(discord?.lastFailedAt?.getTime()).toBe(failedAt.getTime());
+      expect(discord?.stoppedAt).toBeNull();
+      expect(discord?.lastDeliveredAt?.getTime()).toBe(deliveredAt.getTime());
+      const telegram = own.find((c) => c.kind === "telegram");
+      expect(telegram?.stoppedAt?.getTime()).toBe(stoppedAt.getTime());
+      expect(telegram?.stoppedReason).toBe("Telegram said: chat not found");
+      expect((await channelById(failing.id))?.workflowId).toBeNull();
+    });
+
+    it("says nobody is reachable when the email cap is hit and the methods it uses are stopped", async () => {
+      const org = await makeOrg("wfcap");
+      const wf = await makeWorkflow(org, "Capped keeper");
+      const view = async (): Promise<WorkflowAlertView> => {
+        const loaded = await workflowSettings.loadWorkflowForAlerts(wf);
+        if (!loaded) {
+          throw new Error("workflow not found");
+        }
+        return workflowSettings.loadWorkflowAlertView(loaded, org.userId);
+      };
+      // On the org rules it matches the org.
+      const onOrg = await view();
+      expect(onOrg.effective.unreachable).toBe(false);
+      expect(onOrg.effective.unreachable).toBe(onOrg.org.unreachable);
+
+      // Its own people, the org's one method stopped, the email cap reached.
+      const orgSlack = await makeChannel(org, "slack", "always", "live");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: wf,
+        organizationId: org.orgId,
+        threshold: 3,
+        recipientUserIds: [org.userId],
+      });
+      await db
+        .update(failureAlertChannels)
+        .set({ stoppedAt: new Date() })
+        .where(eq(failureAlertChannels.id, orgSlack.id));
+      await db.execute(sql`
+        INSERT INTO alert_email_usage (organization_id, period_start, sent)
+        VALUES (${org.orgId}, date_trunc('month', now() AT TIME ZONE 'UTC'), 1000000)
+        ON CONFLICT DO NOTHING`);
+      expect((await view()).effective.unreachable).toBe(true);
+
+      // The org's method working again reaches someone.
+      await db
+        .update(failureAlertChannels)
+        .set({ stoppedAt: null })
+        .where(eq(failureAlertChannels.id, orgSlack.id));
+      expect((await view()).effective.unreachable).toBe(false);
+    });
+
+    it("says nobody is reachable from the workflow's own people and methods", async () => {
+      const wallet = await makeOrg("wfreach", { walletOnly: true });
+      const wf = await makeWorkflow(wallet, "Custom keeper");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: wf,
+        organizationId: wallet.orgId,
+        threshold: 3,
+      });
+      const view = async (): Promise<WorkflowAlertView> => {
+        const loaded = await workflowSettings.loadWorkflowForAlerts(wf);
+        if (!loaded) {
+          throw new Error("workflow not found");
+        }
+        return workflowSettings.loadWorkflowAlertView(loaded, wallet.userId);
+      };
+      // Following the org, it reaches nobody, like the org.
+      expect((await view()).effective.unreachable).toBe(true);
+
+      // Its own working method reaches someone; the org still reaches nobody.
+      const own = await makeChannel(wallet, "slack", "always", "live");
+      await db
+        .update(failureAlertChannels)
+        .set({ workflowId: wf })
+        .where(eq(failureAlertChannels.id, own.id));
+      await db
+        .update(workflowFailureAlertOverrides)
+        .set({ customChannels: true })
+        .where(eq(workflowFailureAlertOverrides.workflowId, wf));
+      const withOwn = await view();
+      expect(withOwn.org.unreachable).toBe(true);
+      expect(withOwn.effective.unreachable).toBe(false);
+
+      // Once that method stops, nobody again.
+      await db
+        .update(failureAlertChannels)
+        .set({ stoppedAt: new Date() })
+        .where(eq(failureAlertChannels.id, own.id));
+      expect((await view()).effective.unreachable).toBe(true);
+    });
+
+    it("checks another workflow's method as a new one, not a copy", async () => {
+      const org = await makeOrg("copyother");
+      const other = await makeWorkflow(org, "Other keeper");
+      const theirs = await makeChannel(org, "discord", "always", "dead");
+      await db
+        .update(failureAlertChannels)
+        .set({ workflowId: other })
+        .where(eq(failureAlertChannels.id, theirs.id));
+      const wf = await makeWorkflow(org, "Copy keeper 2");
+      const before = providers.calls.length;
+      const error = await settingsError(() =>
+        workflowSettings.saveWorkflowOverride({
+          workflowId: wf,
+          organizationId: org.orgId,
+          userId: org.userId,
+          body: {
+            customChannels: true,
+            channels: [
+              {
+                id: theirs.id,
+                kind: theirs.kind,
+                integrationId: theirs.integrationId,
+                destination: theirs.destination,
+                role: theirs.role,
+              },
+            ],
+            version: 0,
+          },
+        })
+      );
+      expect(error.status).toBe(400);
+      expect(providers.calls.length).toBeGreaterThan(before);
+    });
+
+    it("starts a stopped org method's copy live once its new target passes the check", async () => {
+      const org = await makeOrg("copymoved");
+      const dead = await makeChannel(org, "telegram", "always", "live", {
+        destination: "-1001234567890",
+      });
+      await db
+        .update(failureAlertChannels)
+        .set({ stoppedAt: at(-60), stoppedReason: "Telegram said: blocked" })
+        .where(eq(failureAlertChannels.id, dead.id));
+      const wf = await makeWorkflow(org, "Moved keeper");
+      const before = providers.calls.length;
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: {
+          threshold: 5,
+          customChannels: true,
+          channels: [
+            {
+              id: dead.id,
+              kind: dead.kind,
+              integrationId: dead.integrationId,
+              destination: "-1009876543210",
+              role: dead.role,
+              stoppedReason: "It stopped working.",
+            },
+          ],
+          version: 0,
+        },
+      });
+      expect(providers.calls.length).toBeGreaterThan(before);
+      const [own] = await db
+        .select()
+        .from(failureAlertChannels)
+        .where(eq(failureAlertChannels.workflowId, wf));
+      expect(own?.destination).toBe("-1009876543210");
+      expect(own?.stoppedAt).toBeNull();
+      expect(own?.stoppedReason).toBeNull();
+    });
+
+    it("checks a method id from another organization as a new method", async () => {
+      const org = await makeOrg("copymine");
+      const stranger = await makeOrg("copytheirs");
+      const theirs = await makeChannel(stranger, "telegram", "always", "live", {
+        destination: "-1001234567890",
+      });
+      const mine = await makeConnection(org, "telegram", "live");
+      const wf = await makeWorkflow(org, "Foreign keeper");
+      const before = providers.calls.length;
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: {
+          threshold: 5,
+          customChannels: true,
+          channels: [
+            {
+              id: theirs.id,
+              kind: "telegram",
+              integrationId: mine,
+              destination: theirs.destination,
+              role: "always",
+            },
+          ],
+          version: 0,
+        },
+      });
+      expect(providers.calls.length).toBeGreaterThan(before);
+      const own = await db
+        .select()
+        .from(failureAlertChannels)
+        .where(eq(failureAlertChannels.workflowId, wf));
+      expect(own).toHaveLength(1);
+      expect(own[0]?.id).not.toBe(theirs.id);
+      const untouched = await channelById(theirs.id);
+      expect(untouched?.organizationId).toBe(stranger.orgId);
+      expect(untouched?.workflowId).toBeNull();
+    });
+
+    it("treats an unknown id like none: a method put back stopped is not checked", async () => {
+      const org = await makeOrg("copyghost");
+      const integrationId = await makeConnection(org, "telegram", "dead");
+      const wf = await makeWorkflow(org, "Ghost keeper");
+      const before = providers.calls.length;
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: {
+          threshold: 5,
+          customChannels: true,
+          channels: [
+            {
+              id: crypto.randomUUID(),
+              kind: "telegram",
+              integrationId,
+              destination: "-1001234567890",
+              role: "always",
+              stoppedReason: "It stopped working.",
+            },
+          ],
+          version: 0,
+        },
+      });
+      expect(providers.calls.length).toBe(before);
+      const [own] = await db
+        .select()
+        .from(failureAlertChannels)
+        .where(eq(failureAlertChannels.workflowId, wf));
+      expect(own?.stoppedAt).not.toBeNull();
+    });
+
+    it("treats another workflow's method id like none when it comes back stopped", async () => {
+      const org = await makeOrg("copyghost2");
+      const other = await makeWorkflow(org, "Other keeper 2");
+      const theirs = await makeChannel(org, "telegram", "always", "dead", {
+        destination: "-1001234567890",
+      });
+      await db
+        .update(failureAlertChannels)
+        .set({ workflowId: other })
+        .where(eq(failureAlertChannels.id, theirs.id));
+      const wf = await makeWorkflow(org, "Ghost keeper 2");
+      const before = providers.calls.length;
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: {
+          threshold: 5,
+          customChannels: true,
+          channels: [
+            {
+              id: theirs.id,
+              kind: theirs.kind,
+              integrationId: theirs.integrationId,
+              destination: theirs.destination,
+              role: theirs.role,
+              stoppedReason: "It stopped working.",
+            },
+          ],
+          version: 0,
+        },
+      });
+      expect(providers.calls.length).toBe(before);
+      const [own] = await db
+        .select()
+        .from(failureAlertChannels)
+        .where(eq(failureAlertChannels.workflowId, wf));
+      expect(own?.id).not.toBe(theirs.id);
+      expect(own?.stoppedAt).not.toBeNull();
+      expect((await channelById(theirs.id))?.workflowId).toBe(other);
+    });
+
+    it("refuses a stale version before checking any method", async () => {
+      const org = await makeOrg("copystale");
+      const integrationId = await makeConnection(org, "telegram", "live");
+      const wf = await makeWorkflow(org, "Stale keeper");
+      const before = providers.calls.length;
+      const error = await settingsError(() =>
+        workflowSettings.saveWorkflowOverride({
+          workflowId: wf,
+          organizationId: org.orgId,
+          userId: org.userId,
+          body: {
+            customChannels: true,
+            channels: [
+              { integrationId, destination: "-1005550001", role: "always" },
+            ],
+            version: 7,
+          },
+        })
+      );
+      expect(error.status).toBe(409);
+      expect(providers.calls.length).toBe(before);
+    });
+
     it("refuses more than 20 channels before checking any of them", async () => {
       const integrationId = await makeConnection(zeta, "telegram", "live");
       const before = providers.calls.length;
@@ -2923,7 +4256,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(restored?.stoppedAt).toBeTruthy();
       // The browser's text is not stored: it could say anything.
       expect(restored?.stoppedReason).toBe(
-        "It had stopped working when it was removed"
+        "It had stopped working before it was put back"
       );
     });
 
@@ -3658,6 +4991,84 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(after.triggersOff).toEqual([]);
     });
 
+    it("queues the alert check on a not landed run through its own trigger", async () => {
+      const org = await makeOrg("notlandedtrigger");
+      const inserted = await makeWorkflow(org, "notlandedtrigger-insert");
+      const updated = await makeWorkflow(org, "notlandedtrigger-update");
+      const queued = async (workflowId: string): Promise<boolean> => {
+        const [row] = await db
+          .select({ fedAt: workflowFailureAlertQueue.fedAt })
+          .from(workflowFailureAlertQueue)
+          .where(eq(workflowFailureAlertQueue.workflowId, workflowId));
+        return row?.fedAt != null;
+      };
+      // The original trigger keeps its old condition; the new one has only not_landed.
+      const defs = [
+        ...(await db.execute<{ name: string; def: string }>(
+          sql`SELECT tgname AS name, pg_get_triggerdef(oid) AS def FROM pg_trigger
+            WHERE tgrelid = 'public.workflow_executions'::regclass
+              AND tgname IN ('queue_alert_check', 'queue_alert_check_not_landed',
+                'queue_alert_check_system_error')
+            ORDER BY tgname`
+        )),
+      ];
+      expect(defs.map((d) => d.name)).toEqual([
+        "queue_alert_check",
+        "queue_alert_check_not_landed",
+        "queue_alert_check_system_error",
+      ]);
+      expect(defs[2]?.def).toContain(
+        "WHEN ((new.status = 'system_error'::text))"
+      );
+      expect(defs[0]?.def).toContain(
+        "WHEN ((new.status = ANY (ARRAY['success'::text, 'error'::text, 'skipped'::text])))"
+      );
+      expect(defs[1]?.def).toContain(
+        "WHEN ((new.status = 'not_landed'::text))"
+      );
+
+      await addRun(org, inserted, "not_landed");
+      expect(await queued(inserted)).toBe(true);
+
+      await addRun(org, updated, "pending");
+      expect(await queued(updated)).toBe(false);
+      await db
+        .update(workflowExecutions)
+        .set({ status: "not_landed" })
+        .where(eq(workflowExecutions.workflowId, updated));
+      expect(await queued(updated)).toBe(true);
+
+      await db.execute(
+        sql`ALTER TABLE workflow_executions DISABLE TRIGGER queue_alert_check_not_landed`
+      );
+      try {
+        const report = await watchdog.checkFailureAlertsRunning();
+        expect(report.triggersOff).toEqual([
+          "workflow_executions.queue_alert_check_not_landed",
+        ]);
+      } finally {
+        await db.execute(
+          sql`ALTER TABLE workflow_executions ENABLE TRIGGER queue_alert_check_not_landed`
+        );
+      }
+    });
+
+    it("sees the system_error trigger turned off", async () => {
+      await db.execute(
+        sql`ALTER TABLE workflow_executions DISABLE TRIGGER queue_alert_check_system_error`
+      );
+      try {
+        const report = await watchdog.checkFailureAlertsRunning();
+        expect(report.triggersOff).toEqual([
+          "workflow_executions.queue_alert_check_system_error",
+        ]);
+      } finally {
+        await db.execute(
+          sql`ALTER TABLE workflow_executions ENABLE TRIGGER queue_alert_check_system_error`
+        );
+      }
+    });
+
     it("sees a run trigger that stopped feeding the queue, even while other rows are claimed", async () => {
       const org = await makeOrg("heartbeat");
       const workflowId = await makeWorkflow(org, "heartbeat");
@@ -3716,7 +5127,10 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       const { loadStreakRuns } = await import(
         "@/lib/notifications/failure-alerts/streak-runs"
       );
-      const runs = await loadStreakRuns(workflowId, 10);
+      const { COUNT_ALL_FAILURES } = await import(
+        "@/lib/notifications/failure-alerts/constants"
+      );
+      const runs = await loadStreakRuns(workflowId, 10, COUNT_ALL_FAILURES);
       expect(runs.map((run) => run.status)).toEqual([
         "error",
         "error",
@@ -3991,21 +5405,60 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(await sentEmails(org, "reminder")).toHaveLength(0);
     });
 
-    it("a not-running incident ends with any run that started, even one our platform failed", async () => {
-      const org = await countingOrg("missedsys");
-      const wf = await makeWorkflow(org, "Missed then platform error");
-      await addSchedule(wf);
-      await runCycle();
-      const incident = await openIncident(wf);
-      expect(incident?.openedBy).toBe("missed");
-      await addRun(org, wf, "error", { at: at(-1), errorType: "system" });
-      await runCycle();
-      expect((await incidentById(incident?.id))?.resolvedReason).toBe("ran");
-      // Our error, not theirs: the recovery says it started again, not that it failed.
-      const recovery = (await deliveriesOf(org.orgId)).find(
-        (d) => d.kind === "recovery"
-      );
-      expect(recovery?.context).not.toHaveProperty("ranButFailed");
+    it("a not-running incident ends with any run that started; the recovery says it failed, whatever kinds are counted, unless KeeperHub's side", async () => {
+      const cases = [
+        {
+          tag: "missedusr",
+          status: "error",
+          type: "user",
+          patch: {},
+          failed: true,
+        },
+        {
+          tag: "missedextoff",
+          status: "error",
+          type: "external",
+          patch: { countExternal: false },
+          failed: true,
+        },
+        // KeeperHub's side (System or unrecognised): it started again, nothing more.
+        {
+          tag: "missedunknown",
+          status: "error",
+          type: "system",
+          patch: {},
+          failed: false,
+        },
+        {
+          tag: "missedsys",
+          status: "system_error",
+          type: "system",
+          patch: {},
+          failed: false,
+        },
+      ] as const;
+      for (const c of cases) {
+        const org = await countingOrg(c.tag, {
+          kindsCountedSince: at(-24 * 60),
+          ...c.patch,
+        });
+        const wf = await makeWorkflow(org, `Missed then ${c.tag}`);
+        await addSchedule(wf);
+        await runCycle();
+        const incident = await openIncident(wf);
+        expect(incident?.openedBy).toBe("missed");
+        await addRun(org, wf, c.status, { at: at(-1), errorType: c.type });
+        await runCycle();
+        expect((await incidentById(incident?.id))?.resolvedReason).toBe("ran");
+        const recovery = (await deliveriesOf(org.orgId)).find(
+          (d) => d.kind === "recovery"
+        );
+        if (c.failed) {
+          expect(recovery?.context).toMatchObject({ ranButFailed: true });
+        } else {
+          expect(recovery?.context).not.toHaveProperty("ranButFailed");
+        }
+      }
     });
 
     it("a queued or placeholder row does not end a not-running incident; a run that starts does", async () => {
@@ -4244,6 +5697,23 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(incident?.lastError).toBeNull();
     });
 
+    it("a skip with no category (expired signal, previous run still running) is not a refusal", async () => {
+      const org = await countingOrg("uncategorisedskip");
+      const wf = await makeWorkflow(org, "Uncategorised skip");
+      await addSchedule(wf);
+      await refusedRun(org, wf, -1, {
+        error:
+          "Pyth signal expired or its trigger configuration changed before dispatch.",
+        errorCategory: null,
+        errorType: null,
+      });
+      await runCycle();
+      const incident = await openIncident(wf);
+      expect(incident?.openedBy).toBe("missed");
+      expect(incident?.lastFailedExecutionId).toBeNull();
+      expect(incident?.lastError).toBeNull();
+    });
+
     it("an open not-running incident takes the newest refusal, and a plain one becomes refused", async () => {
       const org = await countingOrg("newrefusal");
       const wf = await makeWorkflow(org, "Newer refusal");
@@ -4330,6 +5800,76 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         triggerSource: "webhook",
       });
 
+    it("a refused incident steps over System and unrecognised failures, and ends with the workflow's own failure", async () => {
+      const org = await countingOrg("refusedunknown", {
+        kindsCountedSince: at(-24 * 60),
+      });
+      const wf = await makeWorkflow(org, "Refused then unknown", "Webhook");
+      await unpaid(org, wf, -6);
+      await unpaid(org, wf, -5);
+      await runCycle();
+      const incident = await openIncident(wf);
+      expect(incident?.openedBy).toBe("refused");
+      await addRun(org, wf, "error", {
+        at: at(-3),
+        errorType: "system",
+        source: "webhook",
+      });
+      await addRun(org, wf, "system_error", {
+        at: at(-2),
+        errorType: "system",
+        source: "webhook",
+      });
+      await runCycle();
+      expect((await incidentById(incident?.id))?.resolvedAt).toBeNull();
+      await addRun(org, wf, "error", {
+        at: at(-1),
+        errorType: "user",
+        source: "webhook",
+      });
+      await runCycle();
+      expect((await incidentById(incident?.id))?.resolvedReason).toBe("ran");
+      const recovery = (await deliveriesOf(org.orgId)).find(
+        (d) => d.kind === "recovery"
+      );
+      expect(recovery?.context).toMatchObject({ ranButFailed: true });
+    });
+
+    it("a System or unrecognised failure between refusals does not break the refused streak", async () => {
+      const org = await countingOrg("refusedsysmid", {
+        kindsCountedSince: at(-24 * 60),
+      });
+      const wf = await makeWorkflow(org, "Refused around System", "Webhook");
+      await unpaid(org, wf, -5);
+      await addRun(org, wf, "system_error", {
+        at: at(-4),
+        errorType: "system",
+        source: "webhook",
+      });
+      await addRun(org, wf, "error", {
+        at: at(-3),
+        errorType: "system",
+        source: "webhook",
+      });
+      await unpaid(org, wf, -2);
+      await runCycle();
+      expect((await openIncident(wf))?.openedBy).toBe("refused");
+    });
+
+    it("with External unchecked, an External failure between refusals still breaks the refused streak", async () => {
+      const org = await countingOrg("refusedextoff", { countExternal: false });
+      const wf = await makeWorkflow(org, "Refused around External", "Webhook");
+      await unpaid(org, wf, -4);
+      await addRun(org, wf, "error", {
+        at: at(-3),
+        errorType: "external",
+        source: "webhook",
+      });
+      await unpaid(org, wf, -2);
+      await runCycle();
+      expect(await openIncident(wf)).toBeUndefined();
+    });
+
     it("two refused webhook runs in a row open a refused incident with the newest reason", async () => {
       const org = await countingOrg("refusedtwo");
       const wf = await makeWorkflow(org, "Refused twice", "Webhook");
@@ -4378,6 +5918,61 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       await unpaid(org, wf, -2);
       await runCycle();
       expect(await openIncident(wf)).toBeUndefined();
+    });
+
+    it("not landed runs take no slot in the streak window: errors around more of them than the window still open an incident", async () => {
+      const org = await countingOrg("notlandedwindow");
+      const wf = await makeWorkflow(org, "Mostly not landed");
+      await addRun(org, wf, "error", { at: at(-30) });
+      for (let i = 0; i < 13; i++) {
+        await addRun(org, wf, "not_landed", { at: at(-29 + i) });
+      }
+      await addRun(org, wf, "error", { at: at(-10) });
+      for (let i = 0; i < 13; i++) {
+        await addRun(org, wf, "not_landed", { at: at(-9 + i * 0.5) });
+      }
+      await addRun(org, wf, "error", { at: at(-1) });
+      await runCycle();
+      expect((await openIncident(wf))?.failureCount).toBe(3);
+    });
+
+    it("a not landed run between two refusals breaks the pair: it was accepted", async () => {
+      const org = await countingOrg("refusednotlanded");
+      const wf = await makeWorkflow(
+        org,
+        "Refused around not landed",
+        "Webhook"
+      );
+      await unpaid(org, wf, -4);
+      await addRun(org, wf, "not_landed", { at: at(-3), source: "webhook" });
+      await unpaid(org, wf, -2);
+      await runCycle();
+      expect(await openIncident(wf)).toBeUndefined();
+    });
+
+    it("accepted again with every run not landed: the refused incident closes once, and no new one opens and closes in a loop", async () => {
+      const org = await countingOrg("refusedthennotlanded");
+      const wf = await makeWorkflow(org, "Refused then missing", "Webhook");
+      await unpaid(org, wf, -10);
+      await unpaid(org, wf, -9);
+      await runCycle();
+      const first = await openIncident(wf);
+      expect(first?.openedBy).toBe("refused");
+
+      await addRun(org, wf, "not_landed", { at: at(-5), source: "webhook" });
+      await runCycle();
+      await addRun(org, wf, "not_landed", { at: at(-4), source: "webhook" });
+      await runCycle();
+      await runCycle();
+
+      expect(await openIncident(wf)).toBeUndefined();
+      expect((await incidentById(first?.id))?.resolvedReason).toBe("ran");
+      const all = await db
+        .select({ id: workflowFailureIncidents.id })
+        .from(workflowFailureIncidents)
+        .where(eq(workflowFailureIncidents.workflowId, wf));
+      expect(all).toHaveLength(1);
+      expect(await sentEmails(org, "alert")).toHaveLength(1);
     });
 
     it("an accepted run closes it; the recovery waits out the hold and says runs are accepted again", async () => {
@@ -4733,6 +6328,594 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         .where(eq(workflowFailureIncidents.workflowId, wf));
       expect(all.map((row) => row.openedBy)).toEqual(["missed"]);
     });
+
+    const notLanded = async (
+      org: Org,
+      wf: string,
+      count: number,
+      from: number
+    ): Promise<void> => {
+      for (let i = 0; i < count; i++) {
+        await addRun(org, wf, "not_landed", { at: at(from + i * 0.5) });
+      }
+    };
+
+    it("bundles not landing: N not landed runs in a row open their own alert, more keep counting, a success resolves it", async () => {
+      const org = await countingOrg("notlanding");
+      const wf = await makeWorkflow(org, "Bundles missing");
+      await addRun(org, wf, "success", { at: at(-20) });
+      await notLanded(org, wf, 2, -10);
+      await runCycle();
+      expect(await openIncident(wf)).toBeUndefined();
+
+      await notLanded(org, wf, 1, -5);
+      await runCycle();
+      const incident = await openIncident(wf);
+      expect(incident).toMatchObject({
+        openedBy: "not_landing",
+        failureCount: 3,
+      });
+      const alert = mailsAbout(org, "Bundles missing").at(-1);
+      expect(alert?.subject).toContain(
+        "bundles have not landed in the last 3 runs"
+      );
+      expect(alert?.text).toContain(
+        "A higher tip (Priority Fee or the tip increase) or more builders can help."
+      );
+
+      await notLanded(org, wf, 1, -3);
+      const before = mailsTo(org).length;
+      await runCycle();
+      expect(mailsTo(org)).toHaveLength(before);
+      expect((await openIncident(wf))?.failureCount).toBe(4);
+
+      await addRun(org, wf, "success", { at: at(-1) });
+      await runCycle();
+      expect(await openIncident(wf)).toBeUndefined();
+      expect((await incidentById(incident?.id))?.resolvedReason).toBe(
+        "success"
+      );
+      // That success sent no bundle: the recovery does not say bundles land again.
+      const recovery = (await deliveriesOf(org.orgId)).find(
+        (d) => d.kind === "recovery"
+      );
+      expect(recovery).toBeDefined();
+      expect(recovery?.context?.bundleLanded).toBeUndefined();
+    });
+
+    const runsOldestFirst = async (wf: string): Promise<string[]> =>
+      (
+        await db
+          .select({ id: workflowExecutions.id })
+          .from(workflowExecutions)
+          .where(eq(workflowExecutions.workflowId, wf))
+          .orderBy(workflowExecutions.startedAt)
+      ).map((row) => row.id);
+
+    const resettle = async (id: string | undefined): Promise<void> => {
+      await db
+        .update(workflowExecutions)
+        .set({ status: "success", error: null })
+        .where(eq(workflowExecutions.id, id ?? ""));
+    };
+
+    it("bundles not landing: a late landing of an older run keeps it open; of the newest run, resolves it", async () => {
+      const org = await countingOrg("notlandinglate");
+      const wf = await makeWorkflow(org, "Bundles late");
+      await notLanded(org, wf, 3, -10);
+      await runCycle();
+      const incident = await openIncident(wf);
+      expect(incident?.openedBy).toBe("not_landing");
+      const ids = await runsOldestFirst(wf);
+      // The oldest is mined later; the newer two still missed.
+      await resettle(ids[0]);
+      await runCycle();
+      expect((await openIncident(wf))?.id).toBe(incident?.id);
+      // The newest is mined later too (4a's re-settle): bundles land again.
+      await resettle(ids.at(-1));
+      // Its own hash was mined, though a later run sent at the nonce since.
+      const mined = `0x${"cd".repeat(32)}`;
+      await db.insert(pendingTransactions).values({
+        walletAddress: nextId("wallet_"),
+        chainId: 1,
+        nonce: 7,
+        txHash: mined,
+        executionId: nextId("later_run_"),
+        workflowId: wf,
+        status: "confirmed",
+        lastTargetBlock: 100,
+        bundleRuns: [
+          { executionId: ids.at(-1) ?? "", hashes: [mined], signedAt: 1 },
+        ],
+      });
+      await runCycle();
+      expect(await openIncident(wf)).toBeUndefined();
+      expect((await incidentById(incident?.id))?.resolvedReason).toBe(
+        "success"
+      );
+      const recovery = (await deliveriesOf(org.orgId)).find(
+        (d) => d.kind === "recovery"
+      );
+      expect(recovery?.context).toMatchObject({ bundleLanded: true });
+    });
+
+    it("bundles not landing again inside the hold continues the same incident and withdraws its recovery", async () => {
+      const org = await countingOrg("notlandingflap");
+      const wf = await makeWorkflow(org, "Bundles flapping");
+      await notLanded(org, wf, 3, -20);
+      await runCycle();
+      const first = await openIncident(wf);
+      expect(first?.openedBy).toBe("not_landing");
+
+      await addRun(org, wf, "success", { at: at(-8) });
+      await runCycle();
+      expect(await openIncident(wf)).toBeUndefined();
+
+      await notLanded(org, wf, 3, -5);
+      await runCycle();
+      const again = await openIncident(wf);
+      expect(again?.id).toBe(first?.id);
+      expect(again?.openedBy).toBe("not_landing");
+      const recoveries = (await deliveriesOf(org.orgId)).filter(
+        (d) => d.kind === "recovery"
+      );
+      expect(recoveries.every((d) => d.state === "skipped")).toBe(true);
+      expect(await sentEmails(org, "alert")).toHaveLength(1);
+      expect(await sentEmails(org, "recovery")).toHaveLength(0);
+    });
+
+    it("one bundle not landing after the close, inside the hold, reopens it and withdraws the recovery", async () => {
+      const org = await countingOrg("notlandingone");
+      const wf = await makeWorkflow(org, "Bundles landing now and then");
+      await notLanded(org, wf, 3, -20);
+      await runCycle();
+      const first = await openIncident(wf);
+      expect(first?.openedBy).toBe("not_landing");
+
+      await addRun(org, wf, "success", { at: at(-8) });
+      await runCycle();
+      expect(await openIncident(wf)).toBeUndefined();
+
+      // One miss, under the threshold: only the hold reopens the incident.
+      await notLanded(org, wf, 1, -5);
+      await runCycle();
+      const again = await openIncident(wf);
+      expect(again?.id).toBe(first?.id);
+      const recoveries = (await deliveriesOf(org.orgId)).filter(
+        (d) => d.kind === "recovery"
+      );
+      expect(recoveries.every((d) => d.state === "skipped")).toBe(true);
+      expect(await sentEmails(org, "alert")).toHaveLength(1);
+      expect(await sentEmails(org, "recovery")).toHaveLength(0);
+    });
+
+    it("bundles not landing: no extra read and no alert where bundles are off", async () => {
+      const org = await countingOrg("notlandingoff");
+      const wf = await makeWorkflow(org, "Bundles off");
+      setEnv("BUNDLE_SEND_ROLLOUT", "off");
+      try {
+        await notLanded(org, wf, 3, -10);
+        await runCycle();
+        expect(await openIncident(wf)).toBeUndefined();
+      } finally {
+        setEnv("BUNDLE_SEND_ROLLOUT", "all");
+      }
+    });
+
+    it("bundles not landing never counts toward or resets the failure streak: errors around it still open a failure alert", async () => {
+      const org = await countingOrg("notlandingerrors");
+      const wf = await makeWorkflow(org, "Bundles and errors");
+      await addFailures(org, wf, 2, -20);
+      await notLanded(org, wf, 3, -10);
+      await runCycle();
+      const notLanding = await openIncident(wf);
+      expect(notLanding?.openedBy).toBe("not_landing");
+
+      // A failure ends the not-landing alert; with the two before it, the failure alert opens.
+      await addRun(org, wf, "error", { at: at(-1) });
+      await runCycle();
+      expect((await incidentById(notLanding?.id))?.resolvedReason).toBe("ran");
+      expect(await openIncident(wf)).toMatchObject({
+        openedBy: "count",
+        failureCount: 3,
+      });
+    });
+
+    it("failures under a newer miss still alert: E, E, E, NL ending in one cycle hands over to a failure alert that turns it off", async () => {
+      const org = await countingOrg("notlandingtakeover");
+      const wf = await makeWorkflow(org, "Bundles then errors");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: wf,
+        organizationId: org.orgId,
+        disableWorkflow: true,
+      });
+      await notLanded(org, wf, 3, -20);
+      await runCycle();
+      const notLanding = await openIncident(wf);
+      expect(notLanding?.openedBy).toBe("not_landing");
+
+      // Several runs end before the next evaluation; the newest is a miss again.
+      await addFailures(org, wf, 3, -10);
+      await notLanded(org, wf, 1, -2);
+      await runCycle();
+      const failing = await openIncident(wf);
+      expect(failing).toMatchObject({ openedBy: "count", failureCount: 3 });
+      expect(failing?.workflowDisabledAt).not.toBeNull();
+      expect(await isEnabled(wf)).toBe(false);
+      expect((await incidentById(notLanding?.id))?.resolvedReason).toBe("ran");
+      const ofFailing = (await deliveriesOf(org.orgId)).filter(
+        (d) => d.incidentId === failing?.id
+      );
+      expect(
+        ofFailing.some((d) => d.kind === "alert" && d.state === "delivered")
+      ).toBe(true);
+      // The failure alert says it all: no recovery for the miss.
+      expect(await sentEmails(org, "recovery")).toHaveLength(0);
+    });
+
+    it("failures under a newer miss still alert when each cycle sees one error and one miss", async () => {
+      const org = await countingOrg("notlandingpairs");
+      const wf = await makeWorkflow(org, "Errors under misses");
+      await notLanded(org, wf, 3, -30);
+      await runCycle();
+      const notLanding = await openIncident(wf);
+      expect(notLanding?.openedBy).toBe("not_landing");
+      for (const minute of [-20, -15]) {
+        await addRun(org, wf, "error", { at: at(minute) });
+        await notLanded(org, wf, 1, minute + 1);
+        await runCycle();
+        expect((await openIncident(wf))?.id).toBe(notLanding?.id);
+      }
+      await addRun(org, wf, "error", { at: at(-10) });
+      await notLanded(org, wf, 1, -9);
+      await runCycle();
+      expect(await openIncident(wf)).toMatchObject({
+        openedBy: "count",
+        failureCount: 3,
+      });
+      expect(await sentEmails(org, "alert")).toHaveLength(2);
+    });
+
+    it("bundles not landing closed by a failed run is held too: NL, NL, NL, E, S repeating keeps one incident and sends no recovery", async () => {
+      const org = await countingOrg("notlandingheld");
+      const wf = await makeWorkflow(org, "Bundles failing between misses");
+      let first: string | undefined;
+      for (const start of [-40, -20]) {
+        await notLanded(org, wf, 3, start);
+        await runCycle();
+        const incident = await openIncident(wf);
+        expect(incident?.openedBy).toBe("not_landing");
+        first ??= incident?.id;
+        expect(incident?.id).toBe(first);
+        await addRun(org, wf, "error", { at: at(start + 5) });
+        await runCycle();
+        expect(await openIncident(wf)).toBeUndefined();
+        expect((await incidentById(first))?.resolvedReason).toBe("ran");
+        await addRun(org, wf, "success", { at: at(start + 6) });
+        await runCycle();
+      }
+      const all = await db
+        .select({ id: workflowFailureIncidents.id })
+        .from(workflowFailureIncidents)
+        .where(eq(workflowFailureIncidents.workflowId, wf));
+      expect(all).toHaveLength(1);
+      expect(await sentEmails(org, "alert")).toHaveLength(1);
+      expect(await sentEmails(org, "recovery")).toHaveLength(0);
+    });
+
+    const incidentsOf = async (wf: string) =>
+      await db
+        .select({
+          id: workflowFailureIncidents.id,
+          openedBy: workflowFailureIncidents.openedBy,
+        })
+        .from(workflowFailureIncidents)
+        .where(eq(workflowFailureIncidents.workflowId, wf));
+
+    it("a takeover inside a failure incident's hold continues that incident: its recovery is withdrawn, no second failure alert", async () => {
+      const org = await countingOrg("takeoverhold");
+      const wf = await makeWorkflow(org, "Failing, missing, failing");
+      await addFailures(org, wf, 3, -40);
+      await runCycle();
+      const failing = await openIncident(wf);
+      expect(failing?.openedBy).toBe("count");
+      await addRun(org, wf, "success", { at: at(-35) });
+      await runCycle();
+      expect(await openIncident(wf)).toBeUndefined();
+      await notLanded(org, wf, 3, -30);
+      await runCycle();
+      expect((await openIncident(wf))?.openedBy).toBe("not_landing");
+      await addFailures(org, wf, 3, -20);
+      await notLanded(org, wf, 1, -10);
+      await runCycle();
+      // The held failure incident continues: same id, its recovery withdrawn.
+      expect((await openIncident(wf))?.id).toBe(failing?.id);
+      const ofFailing = (await deliveriesOf(org.orgId)).filter(
+        (d) => d.incidentId === failing?.id
+      );
+      expect(
+        ofFailing.filter((d) => d.kind === "alert" && d.channel === "email")
+      ).toHaveLength(1);
+      expect(
+        ofFailing
+          .filter((d) => d.kind === "recovery")
+          .every((d) => d.state === "skipped")
+      ).toBe(true);
+      expect((await incidentsOf(wf)).map((i) => i.openedBy).sort()).toEqual([
+        "count",
+        "not_landing",
+      ]);
+      expect(await sentEmails(org, "recovery")).toHaveLength(0);
+    });
+
+    it("alternating kinds do not flap: NL, NL, NL, E, E, E, S twice keeps one incident of each kind", async () => {
+      const org = await countingOrg("alternating");
+      const wf = await makeWorkflow(org, "Missing then failing");
+      for (const start of [-60, -30]) {
+        await notLanded(org, wf, 3, start);
+        await runCycle();
+        for (let i = 0; i < 3; i++) {
+          await addRun(org, wf, "error", { at: at(start + 5 + i) });
+          await runCycle();
+        }
+        expect((await openIncident(wf))?.openedBy).toBe("count");
+        await addRun(org, wf, "success", { at: at(start + 10) });
+        await runCycle();
+        expect(await openIncident(wf)).toBeUndefined();
+      }
+      expect((await incidentsOf(wf)).map((i) => i.openedBy).sort()).toEqual([
+        "count",
+        "not_landing",
+      ]);
+      expect(await sentEmails(org, "alert")).toHaveLength(2);
+      expect(await sentEmails(org, "recovery")).toHaveLength(0);
+    });
+
+    it("a failure incident continued in its hold also withdraws the 'failed instead' recovery; its PagerDuty warning still resolves", async () => {
+      const org = await countingOrg("failedinsteadcontinue");
+      await makeChannel(org, "pagerduty", "always", "live");
+      const wf = await makeWorkflow(org, "Failing, missing, failing again");
+      await addFailures(org, wf, 3, -60);
+      await runCycle();
+      const failing = await openIncident(wf);
+      expect(failing?.openedBy).toBe("count");
+      await addRun(org, wf, "success", { at: at(-55) });
+      await runCycle();
+      await notLanded(org, wf, 3, -50);
+      await runCycle();
+      const missing = await openIncident(wf);
+      expect(missing?.openedBy).toBe("not_landing");
+      await addRun(org, wf, "error", { at: at(-40) });
+      await runCycle();
+      expect((await incidentById(missing?.id))?.resolvedReason).toBe("ran");
+      await addFailures(org, wf, 2, -35);
+      await runCycle();
+      // The held failure incident continues, and the miss alert's email recovery is withdrawn.
+      expect((await openIncident(wf))?.id).toBe(failing?.id);
+      await endRecoveryHold(org.orgId);
+      await runCycle();
+      expect(await sentEmails(org, "recovery")).toHaveLength(0);
+      const resolves = callsTo("events.pagerduty.com/v2/enqueue")
+        .map(
+          (c) =>
+            JSON.parse(c.body) as { event_action: string; dedup_key: string }
+        )
+        .filter(
+          (e) =>
+            e.event_action === "resolve" &&
+            e.dedup_key === `kh-fa-${missing?.id}`
+        );
+      expect(resolves).toHaveLength(1);
+    });
+
+    it("a failure alert withdraws the held 'failed instead' recovery of the miss alert a failed run closed", async () => {
+      const org = await countingOrg("failedinstead");
+      const wf = await makeWorkflow(org, "Missing then failing for good");
+      await notLanded(org, wf, 3, -30);
+      await runCycle();
+      const missing = await openIncident(wf);
+      expect(missing?.openedBy).toBe("not_landing");
+      await addRun(org, wf, "error", { at: at(-20) });
+      await runCycle();
+      expect((await incidentById(missing?.id))?.resolvedReason).toBe("ran");
+      await addFailures(org, wf, 2, -15);
+      await runCycle();
+      expect((await openIncident(wf))?.openedBy).toBe("count");
+      const recoveries = (await deliveriesOf(org.orgId)).filter(
+        (d) => d.incidentId === missing?.id && d.kind === "recovery"
+      );
+      expect(recoveries.length).toBeGreaterThan(0);
+      expect(recoveries.every((d) => d.state === "skipped")).toBe(true);
+      await endRecoveryHold(org.orgId);
+      await runCycle();
+      expect(await sentEmails(org, "recovery")).toHaveLength(0);
+    });
+
+    it("busy runs the skip_if_running switch let through never alert or turn the workflow off, billed or free, and take no window slot", async () => {
+      const busyRun = async (
+        org: Org,
+        wf: string,
+        minute: number,
+        options: { free: boolean; marked?: boolean }
+      ): Promise<void> => {
+        const startedAt = at(minute);
+        await db.insert(workflowExecutions).values({
+          id: nextId("run_"),
+          workflowId: wf,
+          userId: org.userId,
+          organizationId: org.orgId,
+          status: "error",
+          triggerSource: "block",
+          startedAt,
+          completedAt: new Date(startedAt.getTime() + 1000),
+          error:
+            "Wallet is busy: a run of this workflow already waits to send from 0xabc on chain 1 while a bundle step holds it, so nothing was sent.",
+          errorType: "user",
+          errorCategory: "configuration",
+          skipSwitchOff: options.marked ?? true,
+          billable: !options.free,
+        });
+      };
+      const org = await countingOrg("switchoffbusy");
+      const wf = await makeWorkflow(org, "Busy while the switch is off");
+      await db.insert(workflowFailureAlertOverrides).values({
+        workflowId: wf,
+        organizationId: org.orgId,
+        disableWorkflow: true,
+      });
+      // Free ones, and billed ones (a Condition and a Discord message ran first): none counts.
+      for (let i = 0; i < 5; i++) {
+        await busyRun(org, wf, -20 + i, { free: i % 2 === 0 });
+      }
+      await runCycle();
+      expect(await openIncident(wf)).toBeUndefined();
+      expect(await isEnabled(wf)).toBe(true);
+      // A marked failure with no error text is no busy refusal: it counts (SQL and JS agree).
+      const blank = await makeWorkflow(org, "Marked, no error text");
+      for (let i = 0; i < 3; i++) {
+        const startedAt = at(-20 + i);
+        await db.insert(workflowExecutions).values({
+          id: nextId("run_"),
+          workflowId: blank,
+          userId: org.userId,
+          organizationId: org.orgId,
+          status: "error",
+          triggerSource: "block",
+          startedAt,
+          completedAt: new Date(startedAt.getTime() + 1000),
+          error: null,
+          skipSwitchOff: true,
+        });
+      }
+      await runCycle();
+      expect((await openIncident(blank))?.openedBy).toBe("count");
+      // Unmarked, the same refusal is a failure.
+      const unmarked = await makeWorkflow(org, "Busy, switch on");
+      for (let i = 0; i < 3; i++) {
+        await busyRun(org, unmarked, -20 + i, { free: false, marked: false });
+      }
+      await runCycle();
+      expect((await openIncident(unmarked))?.openedBy).toBe("count");
+      // Three real failures under 60 newer busy runs still alert: the busy ones fill no window slot.
+      const buried = await makeWorkflow(org, "Failures under busy runs");
+      await addFailures(org, buried, 3, -100);
+      for (let i = 0; i < 60; i++) {
+        await busyRun(org, buried, -90 + i, { free: false });
+      }
+      await runCycle();
+      expect((await openIncident(buried))?.openedBy).toBe("count");
+    });
+
+    const failRun = async (
+      org: Org,
+      wf: string,
+      minute: number,
+      error: string
+    ): Promise<void> => {
+      const startedAt = at(minute);
+      await db.insert(workflowExecutions).values({
+        id: nextId("run_"),
+        workflowId: wf,
+        userId: org.userId,
+        organizationId: org.orgId,
+        status: "error",
+        triggerSource: "schedule",
+        startedAt,
+        completedAt: new Date(startedAt.getTime() + 1000),
+        error,
+      });
+    };
+
+    it("the takeover follows the time rule: two failures past the time limit under a newer miss open a time incident", async () => {
+      const org = await countingOrg("takeovertime", { timeLimitMinutes: 60 });
+      const wf = await makeWorkflow(org, "Slow failures under misses");
+      await notLanded(org, wf, 3, -200);
+      await runCycle();
+      const missing = await openIncident(wf);
+      expect(missing?.openedBy).toBe("not_landing");
+      await addRun(org, wf, "error", { at: at(-150) });
+      await addRun(org, wf, "error", { at: at(-140) });
+      await notLanded(org, wf, 1, -130);
+      await runCycle();
+      expect((await openIncident(wf))?.openedBy).toBe("time");
+      expect((await incidentById(missing?.id))?.resolvedReason).toBe("ran");
+    });
+
+    it("the takeover follows the out-of-funds rule", async () => {
+      const org = await countingOrg("takeoverfunds");
+      const wf = await makeWorkflow(org, "Out of funds under misses");
+      await notLanded(org, wf, 3, -30);
+      await runCycle();
+      expect((await openIncident(wf))?.openedBy).toBe("not_landing");
+      for (const minute of [-20, -15]) {
+        await failRun(
+          org,
+          wf,
+          minute,
+          "Insufficient ETH balance: the wallet holds 0.001 ETH and this run needs 0.01 ETH"
+        );
+      }
+      await notLanded(org, wf, 1, -10);
+      await runCycle();
+      expect((await openIncident(wf))?.openedBy).toBe("funding");
+    });
+
+    it("an org or workflow pause holds the takeover: the miss alert stays open, no failure alert, until it ends", async () => {
+      for (const scope of ["org", "workflow"] as const) {
+        const org = await countingOrg(`takeoverpause${scope}`);
+        const wf = await makeWorkflow(org, `Paused takeover ${scope}`);
+        await notLanded(org, wf, 3, -40);
+        await runCycle();
+        const missing = await openIncident(wf);
+        expect(missing?.openedBy).toBe("not_landing");
+        if (scope === "org") {
+          await db
+            .update(orgFailureAlertSettings)
+            .set({ pausedUntil: at(60) })
+            .where(eq(orgFailureAlertSettings.organizationId, org.orgId));
+        } else {
+          await db.insert(workflowFailureAlertOverrides).values({
+            workflowId: wf,
+            organizationId: org.orgId,
+            pausedUntil: at(60),
+          });
+        }
+        await addFailures(org, wf, 3, -20);
+        await notLanded(org, wf, 1, -10);
+        await runCycle();
+        expect((await openIncident(wf))?.id, scope).toBe(missing?.id);
+        expect(await sentEmails(org, "alert"), scope).toHaveLength(1);
+        // The pause ends: the next evaluation hands over to the failure alert.
+        if (scope === "org") {
+          await db
+            .update(orgFailureAlertSettings)
+            .set({ pausedUntil: at(-1) })
+            .where(eq(orgFailureAlertSettings.organizationId, org.orgId));
+        } else {
+          await db
+            .update(workflowFailureAlertOverrides)
+            .set({ pausedUntil: at(-1) })
+            .where(eq(workflowFailureAlertOverrides.workflowId, wf));
+        }
+        await notLanded(org, wf, 1, -5);
+        await runCycle();
+        expect((await openIncident(wf))?.openedBy, scope).toBe("count");
+      }
+    });
+
+    it("bundles not landing: a person's not landed runs do not count", async () => {
+      const org = await countingOrg("notlandingmanual");
+      const wf = await makeWorkflow(org, "Bundles by hand");
+      for (let i = 0; i < 3; i++) {
+        await addRun(org, wf, "not_landed", {
+          at: at(-10 + i),
+          source: "manual",
+          credential: "session",
+        });
+      }
+      await runCycle();
+      expect(await openIncident(wf)).toBeUndefined();
+    });
   });
   describe("pause safeguards", { timeout: SUITE_TIMEOUT }, () => {
     async function person(
@@ -4944,16 +7127,22 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
 
     it("counts runs as the streak does when a pause ends, and ends a deleted workflow's pause without a notice", async () => {
       const org = await makeOrg("wfpausecount");
+      // Counting the new kinds from 10 minutes ago, as a row the release stamped.
+      await db.insert(orgFailureAlertSettings).values({
+        organizationId: org.orgId,
+        countingSince: at(-60),
+        kindsCountedSince: at(-10),
+      });
       const wf = await makeWorkflow(org, "Platform error last");
       await save(org, wf, { pausedUntil: inHours(1), pauseReason: "Upgrade" });
       await db
         .update(workflowFailureAlertOverrides)
-        .set({ pausedAt: at(-8) })
+        .set({ pausedAt: at(-30) })
         .where(eq(workflowFailureAlertOverrides.workflowId, wf));
-      await addFailures(org, wf, 3, -6);
-      // KeeperHub's own error is not an attempt: the workflow is still failing.
-      await addRun(org, wf, "system_error", { at: at(-2) });
-      await addRun(org, wf, "error", { at: at(-1), errorType: "system" });
+      await addFailures(org, wf, 3, -28);
+      // From before the release that counts them: stepped over, as the streak does.
+      await addRun(org, wf, "system_error", { at: at(-20) });
+      await addRun(org, wf, "error", { at: at(-15), errorType: "system" });
       await db
         .update(workflowFailureAlertOverrides)
         .set({ pausedUntil: at(-1) })
@@ -4963,6 +7152,50 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(ended).toHaveLength(1);
       expect(ended[0]?.context).toMatchObject({
         failedRuns: 3,
+        failingNow: true,
+      });
+
+      // After the release, both count, as the streak counts them; with System off, only the unrecognised one.
+      const counted = await makeOrg("wfpausekinds");
+      await db.insert(orgFailureAlertSettings).values({
+        organizationId: counted.orgId,
+        countingSince: at(-60),
+        kindsCountedSince: at(-60),
+      });
+      const both = await makeWorkflow(counted, "Kinds counted");
+      const noSystem = await makeWorkflow(counted, "System off");
+      for (const id of [both, noSystem]) {
+        await save(counted, id, {
+          pausedUntil: inHours(1),
+          pauseReason: "Upgrade",
+          ...(id === noSystem ? { countSystem: false } : {}),
+        });
+        await db
+          .update(workflowFailureAlertOverrides)
+          .set({ pausedAt: at(-8) })
+          .where(eq(workflowFailureAlertOverrides.workflowId, id));
+        await addFailures(counted, id, 3, -6);
+        await addRun(counted, id, "error", { at: at(-2), errorType: "system" });
+        await addRun(counted, id, "system_error", { at: at(-1) });
+        await db
+          .update(workflowFailureAlertOverrides)
+          .set({ pausedUntil: at(-1) })
+          .where(eq(workflowFailureAlertOverrides.workflowId, id));
+      }
+      await runCycle();
+      const kindsEnded = await notices(
+        counted.orgId,
+        "workflow_alerts_pause_ended"
+      );
+      const failedRunsOf = (id: string): unknown =>
+        kindsEnded.find((n) => JSON.stringify(n.context).includes(id))?.context;
+      expect(kindsEnded).toHaveLength(2);
+      expect(failedRunsOf(both)).toMatchObject({
+        failedRuns: 5,
+        failingNow: true,
+      });
+      expect(failedRunsOf(noSystem)).toMatchObject({
+        failedRuns: 4,
         failingNow: true,
       });
 

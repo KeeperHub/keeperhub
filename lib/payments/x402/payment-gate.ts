@@ -8,7 +8,7 @@ import {
   type WorkflowPayment,
   workflowPayments,
 } from "@/lib/db/schema";
-import { railForProtocol } from "@/lib/payments/rails";
+import { railForProtocol, X402_SETTLE_FIRST_EXTRA } from "@/lib/payments/rails";
 import type { CallRouteWorkflow } from "./types";
 
 const X402_RAIL = railForProtocol("x402");
@@ -69,7 +69,7 @@ export function buildPaymentConfig(
       // payment surfaces as verification-failed for all callers (KEEP-364).
       // Taken from the rail rather than restated, so it and the signer's domain
       // are the same value rather than two literals a comment asks to match.
-      extra: { ...X402_RAIL.domain },
+      extra: { ...X402_RAIL.domain, ...X402_SETTLE_FIRST_EXTRA },
     },
     resource: `${publicHost}/api/mcp/workflows/${workflow.listedSlug}/call`,
     description: `Pay to run workflow: ${workflow.name}`,

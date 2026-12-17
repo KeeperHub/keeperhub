@@ -139,3 +139,7 @@ The `configOverrides` field allows testing with temporary configuration values w
   "message": "Integration test successful"
 }
 ```
+
+### Rate Limit
+
+Connection tests are limited to 20 requests per minute for each caller. This limit is shared with `POST /api/integrations/test`. Requests over the limit return `429` with a `Retry-After` header giving the seconds to wait.

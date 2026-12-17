@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { ErrorCategory, logSystemError, logWarn } from "@/lib/logging";
+import { scrubErrorText } from "@/lib/rpc/scrub-rpc-urls";
 
 /**
  * Standardized API error handler
@@ -19,7 +20,7 @@ export function apiError(
   context: string,
   status = 500
 ): NextResponse {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = scrubErrorText(error);
   const rootCause = getRootCause(error);
 
   if (status >= 500) {
@@ -32,7 +33,7 @@ export function apiError(
 
   return NextResponse.json(
     {
-      error: rootCause ?? message,
+      error: rootCause === undefined ? message : scrubErrorText(rootCause),
       context,
     },
     { status }

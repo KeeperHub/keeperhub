@@ -6,7 +6,6 @@
  * exporting functions from "use step" files (which breaks the workflow bundler).
  */
 import "server-only";
-import { getRpcPreferenceUserId } from "@/lib/workflow/executor/helpers";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 
 import { ethers } from "ethers";
@@ -18,7 +17,14 @@ import {
 import { validateArgsForAbi } from "@/lib/abi/validate-args";
 import { ErrorCategory, logUserError } from "@/lib/logging";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
-import { getRpcProvider } from "@/lib/rpc/provider-factory";
+import {
+  isOrgSettingRouteError,
+  rpc,
+  RPC_SELECTION_CONFIG_KEY,
+  RpcPurpose,
+  rpcScopeFromStep,
+} from "@/lib/rpc/engine";
+import type { RpcProviderManager } from "@/lib/rpc/providers";
 import {
   describeAmbiguousKey,
   resolveAbiFunction,
@@ -28,6 +34,7 @@ import { getAbiFunctionKey } from "@/lib/abi/function-key";
 import { getChainAdapter } from "@/lib/web3/chain-adapter";
 import { formatContractError } from "@/lib/web3/decode-revert-error";
 import { buildErrorDecodeInterface } from "@/lib/web3/extra-error-abis";
+import type { TriggerBlock } from "@/lib/web3/next-block-limits";
 import {
   type NextBlockSimulation,
   getNextBlockSimulation,
@@ -69,12 +76,19 @@ export type ReadContractCoreInput = {
   // #2430: extra ABI documents whose error entries join the decode path, after
   // `abi`. Decoding only - `abi` still encodes the call and reads its result.
   errorAbis?: string[];
-  // "next-block" reads as of the next block (number + 1, its predicted time).
-  // Unset or "latest" = today's behaviour.
+  // "next-block" reads as of the next block (number + 1, its predicted time);
+  // "time" as of simulateTime. Unset or "latest" = today's behaviour.
   simulateAt?: SimulateAt;
   // Block time (slot length) in seconds; unset = the chain's measured one.
   simulateTimestampOffsetSec?: string | number;
-  _context?: { executionId?: string; organizationId?: string };
+  // "time" only: unix seconds or an ISO 8601 date with a zone.
+  simulateTime?: unknown;
+  _context?: {
+    executionId?: string;
+    organizationId?: string;
+    triggerBlock?: TriggerBlock;
+  };
+  [RPC_SELECTION_CONFIG_KEY]?: unknown;
 };
 
 export type ReadContractResult =
@@ -147,10 +161,6 @@ async function readContractInner(
     };
   }
 
-  const userId = _context?.organizationId
-    ? undefined
-    : await getRpcPreferenceUserId(_context?.executionId);
-
   // Validate contract address
   if (!ethers.isAddress(contractAddress)) {
     logUserError(
@@ -198,7 +208,9 @@ async function readContractInner(
 
   const simulationSettings = readSimulationSettings(
     simulateAt,
-    simulateTimestampOffsetSec
+    simulateTimestampOffsetSec,
+    _context?.triggerBlock,
+    { value: input.simulateTime }
   );
   if (!simulationSettings.ok) {
     return simulationSettings.failure;
@@ -358,9 +370,11 @@ async function readContractInner(
   }
 
   // Resolve RPC provider
-  let rpcManager: Awaited<ReturnType<typeof getRpcProvider>>;
+  const scope = rpcScopeFromStep(input);
+  let rpcManager: RpcProviderManager;
   try {
-    rpcManager = await getRpcProvider({ chainId, userId });
+    const client = await rpc.evm(scope, chainId, { purpose: RpcPurpose.READ });
+    rpcManager = client.manager;
   } catch (error) {
     logUserError(
       ErrorCategory.VALIDATION,
@@ -376,11 +390,14 @@ async function readContractInner(
       success: false,
       destinationError: true,
       error: getErrorMessage(error),
-      errorClass: ExecutionErrorType.SYSTEM,
+      errorClass:
+        isOrgSettingRouteError(error)
+          ? ExecutionErrorType.USER
+          : ExecutionErrorType.SYSTEM,
     };
   }
 
-  const adapter = getChainAdapter(chainId);
+  const adapter = getChainAdapter(chainId, scope);
   const isView =
     functionAbi.stateMutability === "view" ||
     functionAbi.stateMutability === "pure";

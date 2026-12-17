@@ -3,9 +3,11 @@ import { broadcastTransactionHash } from "@/lib/web3/onchain-revert";
 
 import { ethers } from "ethers";
 import type { Hex } from "viem";
+import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { ErrorCategory, logUserError } from "@/lib/logging";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
-import { getRpcProvider } from "@/lib/rpc/provider-factory";
+import { rpc, rpcScopeFromStep } from "@/lib/rpc/engine";
+import { declaredErrorClass } from "@/lib/rpc/providers";
 import { getErrorMessage } from "@/lib/utils";
 import { resolveOrganizationContext } from "@/lib/web3/resolve-org-context";
 import {
@@ -56,6 +58,7 @@ export type TransferWithMemoResult =
       transactionHash?: string;
       chainId?: number;
       broadcastAttempted?: boolean;
+      errorClass?: ExecutionErrorType;
     };
 
 async function stepHandlerImpl(input: TransferWithMemoInput): Promise<TransferWithMemoResult> {
@@ -113,13 +116,11 @@ async function stepHandlerImpl(input: TransferWithMemoInput): Promise<TransferWi
     return orgCtx;
   }
 
+  const rpcScope = rpcScopeFromStep(input, orgCtx.organizationId);
   let broadcastHash: string | undefined;
 
   try {
-    const rpcManager = await getRpcProvider({
-      chainId,
-      userId: orgCtx.userId,
-    });
+    const { manager: rpcManager } = await rpc.evm(rpcScope, chainId);
     const token = await resolveTempoToken(tokenConfig, chainId, rpcManager);
     const amountRaw = ethers.parseUnits(amount, token.decimals);
     const recipient = ethers.getAddress(recipientAddress) as Hex;
@@ -133,7 +134,7 @@ async function stepHandlerImpl(input: TransferWithMemoInput): Promise<TransferWi
     );
     const { hash, from } = await signAndBroadcastTempoTx({
       organizationId: orgCtx.organizationId,
-      userId: orgCtx.userId,
+      rpcScope,
       chainId,
       calls: [call],
       feeToken: token.address,
@@ -165,6 +166,7 @@ async function stepHandlerImpl(input: TransferWithMemoInput): Promise<TransferWi
     return {
       success: false,
       error: getErrorMessage(error),
+      ...declaredErrorClass(error),
       broadcastAttempted: transactionHash ? true : false,
       ...(transactionHash ? { transactionHash, chainId } : {}),
     };

@@ -36,6 +36,11 @@ export const orgFailureAlertSettings = pgTable(
     timeLimitMinutes: integer("time_limit_minutes").default(360),
     remindDaily: boolean("remind_daily").notNull().default(true),
     notifyRecovery: boolean("notify_recovery").notNull().default(true),
+    // Which failed runs count; User errors always do.
+    countExternal: boolean("count_external").notNull().default(true),
+    countSystem: boolean("count_system").notNull().default(true),
+    // System and unrecognised failures count from here on (the release that started counting them).
+    kindsCountedSince: timestamp("kinds_counted_since").notNull().defaultNow(),
     // Null: the owners. Otherwise these members, re-filtered at send time.
     recipientUserIds: jsonb("recipient_user_ids").$type<string[] | null>(),
     countingSince: timestamp("counting_since"),
@@ -122,6 +127,9 @@ export const workflowFailureAlertOverrides = pgTable(
     threshold: integer("threshold"),
     // Null follows the org; 0 turns the time limit off for this workflow.
     timeLimitMinutes: integer("time_limit_minutes"),
+    // Null follows the org.
+    countExternal: boolean("count_external"),
+    countSystem: boolean("count_system"),
     recipientUserIds: jsonb("recipient_user_ids").$type<string[] | null>(),
     // True: use this workflow's alert_methods rows instead of the org's.
     customChannels: boolean("custom_channels").notNull().default(false),
@@ -180,13 +188,17 @@ export type FailureIncidentResolution =
   | "deleted"
   | "manual_trigger";
 
-/** What opened an incident: N failures, a time limit, a schedule that did not run, or runs refused before they start. */
+/**
+ * What opened an incident: N failures, a time limit, a schedule that did not
+ * run, runs refused before they start, or N runs whose bundles did not land.
+ */
 export type FailureIncidentTrigger =
   | "count"
   | "time"
   | "missed"
   | "funding"
-  | "refused";
+  | "refused"
+  | "not_landing";
 
 /** A streak over threshold; one open per workflow, so only the inserter sends. */
 export const workflowFailureIncidents = pgTable(

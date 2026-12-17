@@ -1,11 +1,16 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, like } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import { escapeLike } from "@/lib/analytics/like-pattern";
 import { db } from "@/lib/db";
 import { workflows } from "@/lib/db/schema";
 import { ApiErrorCodes, apiError } from "@/lib/errors/api-envelope";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { authFailureResponse, getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { MAX_PAGE_SIZE } from "@/lib/pagination";
+import {
+  attachWorkflowMetaToList,
+  serializeWorkflowRow,
+} from "@/lib/workflow/representation";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
 
 /**
@@ -56,6 +61,13 @@ function parseBoundedInt(
   return value;
 }
 
+// `?include=meta`, or a comma list that contains it.
+function wantsMeta(searchParams: URLSearchParams): boolean {
+  return searchParams
+    .getAll("include")
+    .some((value) => value.split(",").includes("meta"));
+}
+
 export async function GET(request: Request): Promise<NextResponse> {
   try {
     const authContext = await getDualAuthContext(request, { required: false });
@@ -82,6 +94,8 @@ export async function GET(request: Request): Promise<NextResponse> {
     const { searchParams } = new URL(request.url);
     const projectIdFilter = searchParams.get("projectId");
     const tagIdFilter = searchParams.get("tagId");
+    const keyFilter = searchParams.get("key");
+    const keyPrefixFilter = searchParams.get("keyPrefix");
 
     let limit: number | null;
     let offset: number | null;
@@ -131,6 +145,15 @@ export async function GET(request: Request): Promise<NextResponse> {
       conditions.push(eq(workflows.tagId, tagIdFilter));
     }
 
+    if (keyFilter) {
+      conditions.push(eq(workflows.key, keyFilter));
+    }
+    if (keyPrefixFilter) {
+      conditions.push(
+        like(workflows.key, `${escapeLike(keyPrefixFilter)}%`)
+      );
+    }
+
     const where = and(...conditions);
 
     const baseQuery = db
@@ -143,12 +166,16 @@ export async function GET(request: Request): Promise<NextResponse> {
       // page boundary can appear on both pages while another is skipped.
       .orderBy(asc(workflows.createdAt), asc(workflows.id));
 
+    // `meta` is opt-in: it costs a hash per row and a lookup per page.
     const map = (rows: Awaited<typeof baseQuery>) =>
-      rows.map((workflow) => ({
-        ...workflow,
-        createdAt: workflow.createdAt.toISOString(),
-        updatedAt: workflow.updatedAt.toISOString(),
-      }));
+      wantsMeta(searchParams)
+        ? attachWorkflowMetaToList(
+            rows.map((workflow) => ({
+              workflow,
+              body: serializeWorkflowRow(workflow),
+            }))
+          )
+        : rows.map(serializeWorkflowRow);
 
     // The response stays a bare array in both cases. docs/api/index.md tells
     // client authors to key their unwrapping on the endpoint, so the shape has
@@ -156,11 +183,11 @@ export async function GET(request: Request): Promise<NextResponse> {
     // it receives fewer rows than it asked for; because an over-large limit is
     // a 400 rather than a clamp, a short page always means the end of the list.
     if (limit === null) {
-      return NextResponse.json(map(await baseQuery));
+      return NextResponse.json(await map(await baseQuery));
     }
 
     return NextResponse.json(
-      map(await baseQuery.limit(limit).offset(offset ?? 0))
+      await map(await baseQuery.limit(limit).offset(offset ?? 0))
     );
   } catch (error) {
     logSystemError(ErrorCategory.DATABASE, "Failed to get workflows", error, {

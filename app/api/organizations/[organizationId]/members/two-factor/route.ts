@@ -8,6 +8,7 @@ import {
   type DualAuthContext,
   getDualAuthContext,
 } from "@/lib/middleware/auth-helpers";
+import { isCrossOrgTokenCaller } from "@/lib/middleware/org-binding";
 
 const ADMIN_ROLES = new Set(["owner", "admin"]);
 
@@ -51,7 +52,7 @@ export async function GET(
       );
     }
 
-    if (authMethod === "api-key" && callerOrgId !== organizationId) {
+    if (isCrossOrgTokenCaller(authMethod, callerOrgId, organizationId)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

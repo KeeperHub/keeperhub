@@ -1,0 +1,63 @@
+{
+  "nodes": [
+    {
+      "id": "t1",
+      "type": "trigger",
+      "data": {
+        "label": "Manual",
+        "type": "trigger",
+        "config": {
+          "triggerType": "Manual"
+        }
+      },
+      "position": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "a1",
+      "type": "action",
+      "data": {
+        "label": "Check Balance",
+        "type": "action",
+        "config": {
+          "actionType": "web3/check-balance",
+          "network": "1"
+        }
+      },
+      "position": {
+        "x": 300,
+        "y": 120
+      }
+    },
+    {
+      "id": "a2",
+      "type": "action",
+      "data": {
+        "label": "Notify",
+        "type": "action",
+        "config": {
+          "actionType": "discord/send-message",
+          "message": "hi"
+        }
+      },
+      "position": {
+        "x": 300,
+        "y": 120
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "t1",
+      "target": "a1"
+    },
+    {
+      "id": "e2",
+      "source": "t1",
+      "target": "a2"
+    }
+  ]
+}

@@ -9,7 +9,7 @@
  * around the gate is what gets asserted.
  *
  * The invariant under test: nothing fallible may run after settlement. MPP
- * settles before the gated handler executes and there is no refund path
+ * and x402 settle before the gated handler executes and there is no refund path
  * anywhere, so a body-validation or calldata-generation failure occurring
  * after the gate would be an unrefundable charge for a call that delivered
  * nothing.
@@ -387,7 +387,7 @@ describe("paid write listings", () => {
     expect(mockRecordPayment).not.toHaveBeenCalled();
   });
 
-  it("fails CLOSED on x402 when the payment row cannot be written", async () => {
+  it("fails OPEN on x402 when the payment row cannot be written", async () => {
     setupDbSelectWorkflow(PAID_WRITE_WORKFLOW);
     mockDetectProtocol.mockReturnValue("x402");
     gateInvokesHandler("x402");
@@ -400,10 +400,10 @@ describe("paid write listings", () => {
     );
     const body = await response.json();
 
-    // x402 settles AFTER the handler and skips settlement for any >=400, so
-    // a 503 here means no funds moved and the signature stays retryable.
-    expect(response.status).toBe(503);
-    expect(body.error).toContain("No funds were taken");
+    // x402 settles before the handler, so withholding the artifact would
+    // take money and deliver nothing.
+    expect(response.status).toBe(200);
+    expect(body.type).toBe("calldata");
     expect(mockLogSystemError).toHaveBeenCalled();
   });
 

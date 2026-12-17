@@ -52,6 +52,8 @@ vi.mock("@/lib/utils/id", () => ({
 vi.mock("@/lib/rpc/scrub-rpc-urls", () => ({
   redactAllUrls: (text: string) => text,
   scrubRpcUrls: (text: string) => text,
+  scrubErrorText: (error: unknown) =>
+    error instanceof Error ? error.message : String(error),
 }));
 
 const mockGetChainIdFromNetwork = vi.fn();
@@ -60,13 +62,22 @@ vi.mock("@/lib/rpc/network-utils", () => ({
     mockGetChainIdFromNetwork(...args),
 }));
 
-const mockGetRpcProvider = vi.fn();
-vi.mock("@/lib/rpc/provider-factory", () => ({
-  getRpcProvider: (...args: unknown[]) => mockGetRpcProvider(...args),
+const mockRpcEvm = vi.fn();
+const mockGetChainBuilderRpcUrls = vi.fn();
+vi.mock("@/lib/rpc/engine", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/rpc/engine")>()),
+  builderRpcUrlsFor: (...args: unknown[]) =>
+    mockGetChainBuilderRpcUrls(...args),
+  rpc: {
+    evm: (...args: unknown[]) => mockRpcEvm(...args),
+    solana: vi.fn(),
+    route: vi.fn(),
+  },
 }));
 
 const mockRpcRelayErrorClass = vi.fn();
-vi.mock("@/lib/rpc/providers", () => ({
+vi.mock("@/lib/rpc/providers", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/rpc/providers")>()),
   rpcRelayErrorClass: (...args: unknown[]) => mockRpcRelayErrorClass(...args),
 }));
 
@@ -271,9 +282,17 @@ function revertReturn(): [boolean, string] {
 beforeEach(() => {
   vi.clearAllMocks();
   mockGetChainIdFromNetwork.mockReturnValue(1);
-  mockGetRpcProvider.mockResolvedValue({
-    resolveActiveRpcUrl: () => Promise.resolve("https://rpc.example.com"),
-    executeWithFailover: (fn: (provider: unknown) => unknown) => fn({}),
+  mockRpcEvm.mockResolvedValue({
+    manager: {
+      resolveActiveRpcUrl: () => Promise.resolve("https://rpc.example.com"),
+      executeWithFailover: (fn: (provider: unknown) => unknown) => fn({}),
+      hasPrivateRelayPrimary: () => false,
+    },
+    route: {
+      chain: { chainId: 1, name: "Ethereum" },
+      primary: { role: "primary" },
+      ownRpcOnly: false,
+    },
   });
   mockResolveSignerForNode.mockResolvedValue({
     kind: "eoa",
@@ -285,6 +304,7 @@ beforeEach(() => {
   });
   mockExecuteContractCall.mockResolvedValue(RECEIPT);
   mockPreflightGasBalance.mockResolvedValue({ affordable: true });
+  mockGetChainBuilderRpcUrls.mockResolvedValue(undefined);
 });
 
 describe("batch-write-contract - happy path", () => {
@@ -313,6 +333,8 @@ describe("batch-write-contract - happy path", () => {
     expect(call3Arg.args[0][0].target).toBe(JOB_1);
     expect(call3Arg.args[0][0].allowFailure).toBe(true);
     expect(call3Arg.args[0][1].target).toBe(JOB_2);
+    // Latest-block sends never go to block builders.
+    expect(mockGetChainBuilderRpcUrls).not.toHaveBeenCalled();
   });
 
   it("runs the pre-broadcast simulation from the organization wallet, not the zero-address default", async () => {
@@ -360,6 +382,106 @@ describe("batch-write-contract - happy path", () => {
     expect(result.results?.[0].success).toBe(true);
     expect(result.results?.[1].success).toBe(true);
     expect(result.results?.[1].result).toBe(true);
+  });
+});
+
+describe("batch-write-contract - old (Flashbots) relay configs", () => {
+  it("sends an old true flag through the relay on a chain with one, as before Send as", async () => {
+    const relayReads = vi.fn((fn: (provider: unknown) => unknown) => fn({}));
+    const relay = {
+      resolveActiveRpcUrl: () => Promise.resolve("https://relay.example"),
+      executeWithFailover: relayReads,
+      hasPrivateRelayPrimary: () => true,
+      assertPrivateRelayChain: vi.fn().mockResolvedValue(undefined),
+    };
+    mockRpcEvm.mockResolvedValueOnce({
+      manager: relay,
+      route: {
+        chain: { chainId: 1, name: "Ethereum" },
+        primary: { role: "private" },
+        ownRpcOnly: false,
+      },
+    });
+    mockStaticCall.mockResolvedValueOnce([SUCCESS_RETURN, SUCCESS_RETURN]);
+    const result = await batchWriteContractCore(
+      baseInput({ usePrivateMempool: true })
+    );
+    expect(mockRpcEvm.mock.calls[0]?.[2]).toMatchObject({
+      privateMempool: { strict: true },
+    });
+    expect(result.success).toBe(true);
+    // The per-call check and the send both go through the relay manager.
+    expect(relayReads).toHaveBeenCalled();
+    const sendOptions = mockExecuteContractCall.mock.calls[0]?.[3] as
+      | { rpcManager: unknown }
+      | undefined;
+    expect(sendOptions?.rpcManager).toBe(relay);
+  });
+
+  it("sends an old true flag publicly on a chain without a relay, as before", async () => {
+    mockStaticCall.mockResolvedValueOnce([SUCCESS_RETURN, SUCCESS_RETURN]);
+    const result = await batchWriteContractCore(
+      baseInput({ usePrivateMempool: true })
+    );
+    expect(mockRpcEvm.mock.calls[0]?.[2]).toMatchObject({
+      privateMempool: { strict: true },
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it.each([{ sendMode: "private-relay" }])(
+    "fails %j before any RPC, as a user error",
+    async (relay) => {
+      mockRpcEvm.mockClear();
+      const { rpcRelayErrorClass } = await vi.importActual<
+        typeof import("@/lib/rpc/providers")
+      >("@/lib/rpc/providers");
+      mockRpcRelayErrorClass.mockImplementationOnce(rpcRelayErrorClass);
+      const result = await batchWriteContractCore(baseInput(relay));
+      expect(result).toMatchObject({
+        success: false,
+        errorClass: "user",
+      });
+      expect((result as { error: string }).error).toContain(
+        "Batch Write Contract can't send through the private relay yet"
+      );
+      expect(mockRpcEvm).not.toHaveBeenCalled();
+    }
+  );
+});
+
+describe("batch-write-contract - old non-boolean flag", () => {
+  it("asks for the relay only where there is one, and sends when there is none", async () => {
+    mockRpcEvm.mockClear();
+    mockStaticCall.mockResolvedValueOnce([SUCCESS_RETURN, SUCCESS_RETURN]);
+    const result = await batchWriteContractCore(
+      baseInput({ usePrivateMempool: "false" as unknown as boolean })
+    );
+    expect(mockRpcEvm.mock.calls[0]?.[2]).toMatchObject({
+      privateMempool: { strict: true },
+    });
+    expect(result.success).toBe(true);
+  });
+});
+
+describe("batch-write-contract - route and included", () => {
+  it("reports the route the adapter broadcast on", async () => {
+    mockStaticCall.mockResolvedValueOnce([SUCCESS_RETURN, SUCCESS_RETURN]);
+    mockExecuteContractCall.mockImplementationOnce((...args: unknown[]) => {
+      const report = (args[3] as { sendReport: Record<string, unknown> })
+        .sendReport;
+      report.route = "private-relay";
+      report.included = true;
+      return Promise.resolve(RECEIPT);
+    });
+
+    const result = await batchWriteContractCore(baseInput({}));
+
+    expect(result).toMatchObject({
+      success: true,
+      route: "private-relay",
+      included: true,
+    });
   });
 });
 
@@ -641,7 +763,7 @@ describe("batch-write-contract - MAX_TOTAL_CALLS", () => {
     }
     expect(result.error).toContain("Too many calls");
     expect(result.errorClass).toBe(ExecutionErrorType.USER);
-    expect(mockGetRpcProvider).not.toHaveBeenCalled();
+    expect(mockRpcEvm).not.toHaveBeenCalled();
   });
 
   it("accepts a batch of exactly 200 calls", async () => {
@@ -846,7 +968,7 @@ describe("batch-write-contract - per-call ABI/function validation", () => {
     if (!result.success) {
       expect(result.error).toContain("index 1");
     }
-    expect(mockGetRpcProvider).not.toHaveBeenCalled();
+    expect(mockRpcEvm).not.toHaveBeenCalled();
   });
 });
 
@@ -862,7 +984,7 @@ describe("batch-write-contract - per-call argument validation", () => {
     if (!result.success) {
       expect(result.error).toContain("index 1");
     }
-    expect(mockGetRpcProvider).not.toHaveBeenCalled();
+    expect(mockRpcEvm).not.toHaveBeenCalled();
   });
 });
 
@@ -880,6 +1002,38 @@ describe("batch-write-contract - failOnError softening", () => {
     // regardless of failOnError. Confirms the gate is a hard boundary.
     const notSoftened = applyBatchFailOnError(hardFailure, false);
     expect(notSoftened).toBe(hardFailure);
+  });
+
+  it("does not soften a picked sender the run cannot use", async () => {
+    mockResolveSignerForNode.mockRejectedValueOnce(
+      new Error("web3Connection refers to unknown Safe 'gone'")
+    );
+
+    const result = applyBatchFailOnError(
+      await batchWriteContractCore(baseInput({ web3Connection: "safe:gone" })),
+      false
+    );
+
+    expect(result).toMatchObject({
+      success: false,
+      errorClass: ExecutionErrorType.USER,
+    });
+  });
+
+  it("does not soften a resolver fault, and classes it SYSTEM", async () => {
+    mockResolveSignerForNode.mockRejectedValueOnce(
+      new Error("connection terminated")
+    );
+
+    const result = applyBatchFailOnError(
+      await batchWriteContractCore(baseInput({})),
+      false
+    );
+
+    expect(result).toMatchObject({
+      success: false,
+      errorClass: ExecutionErrorType.SYSTEM,
+    });
   });
 
   it("softens a genuine broadcast failure only when failOnError is false", async () => {
@@ -1256,6 +1410,91 @@ describe("batch-write-contract - simulateAt next-block", () => {
     ]);
   });
 
+  it("sends to the chain's block builders and reports the broadcast", async () => {
+    const builderRpcUrls = { titan: "https://titan.example" };
+    const broadcast = {
+      broadcastAt: "2026-01-15T10:30:05.412Z",
+      via: "primary",
+      builders: [{ name: "titan", accepted: true }],
+    };
+    mockGetChainBuilderRpcUrls.mockResolvedValueOnce(builderRpcUrls);
+    mockSimulateAtNextBlock.mockResolvedValueOnce({
+      returnData: aggregate3Return([SUCCESS_RETURN, SUCCESS_RETURN]),
+      simulation: SIMULATION,
+    });
+    mockExecuteContractCall.mockResolvedValueOnce({
+      ...RECEIPT,
+      simulation: SIMULATION,
+      broadcast,
+    });
+
+    const result = await batchWriteContractCore(
+      baseInput({ simulateAt: "next-block" })
+    );
+
+    expect(mockGetChainBuilderRpcUrls).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chain: expect.objectContaining({ chainId: 1 }),
+      })
+    );
+    const adapterOptions = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      builderRpcUrls?: unknown;
+    };
+    expect(adapterOptions.builderRpcUrls).toEqual(builderRpcUrls);
+    expect(result).toMatchObject({ success: true, broadcast });
+  });
+
+  it("keeps a private-mempool send off the block builders", async () => {
+    mockSimulateAtNextBlock.mockResolvedValueOnce({
+      returnData: aggregate3Return([SUCCESS_RETURN, SUCCESS_RETURN]),
+      simulation: SIMULATION,
+    });
+
+    await batchWriteContractCore(
+      baseInput({ simulateAt: "next-block", usePrivateMempool: true })
+    );
+
+    expect(mockGetChainBuilderRpcUrls).not.toHaveBeenCalled();
+    const adapterOptions = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      builderRpcUrls?: unknown;
+    };
+    expect(adapterOptions.builderRpcUrls).toBeUndefined();
+  });
+
+  it("passes a Block-triggered run's trigger block to the check and the send", async () => {
+    mockSimulateAtNextBlock.mockResolvedValueOnce({
+      returnData: aggregate3Return([SUCCESS_RETURN, SUCCESS_RETURN]),
+      simulation: SIMULATION,
+    });
+    mockExecuteContractCall.mockResolvedValueOnce({
+      ...RECEIPT,
+      simulation: SIMULATION,
+    });
+    const triggerBlock = {
+      chainId: 1,
+      number: 101,
+    };
+
+    await batchWriteContractCore(
+      baseInput({
+        simulateAt: "next-block",
+        _context: { organizationId: "org-1", triggerBlock },
+      })
+    );
+
+    const request = mockSimulateAtNextBlock.mock.calls[0]?.[1] as {
+      options: unknown;
+    };
+    expect(request.options).toEqual({ triggerBlock });
+    const adapterOptions = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      simulation?: unknown;
+    };
+    expect(adapterOptions.simulation).toEqual({
+      triggerBlock,
+      basedOn: SIMULATION,
+    });
+  });
+
   it("names each block when the send checked again on a newer one", async () => {
     const sendSimulation = {
       ...SIMULATION,
@@ -1318,6 +1557,18 @@ describe("batch-write-contract - simulateAt next-block", () => {
     const result = await batchWriteContractCore(
       baseInput({ simulateAt: "next-block" })
     );
+
+    expect(result).toMatchObject({ success: false, broadcastAttempted: false });
+  });
+
+  it("reports a Gas Limit too low (Simulate at: Latest) as not sent", async () => {
+    mockStaticCall.mockResolvedValueOnce([SUCCESS_RETURN, SUCCESS_RETURN]);
+    const { GasLimitTooLowError } = await import("@/lib/web3/gas-limit-error");
+    mockExecuteContractCall.mockRejectedValueOnce(
+      new GasLimitTooLowError(BigInt(30_000), {})
+    );
+
+    const result = await batchWriteContractCore(baseInput({}));
 
     expect(result).toMatchObject({ success: false, broadcastAttempted: false });
   });

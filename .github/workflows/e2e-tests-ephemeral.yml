@@ -513,18 +513,15 @@ jobs:
           # Write-bearing L2 protocols provision balances by storage
           # fabrication (eth_getStorageAt) and native gas (anvil_setBalance),
           # which public upstreams reject as archive requests. Prefer the
-          # dedicated secret, then an Alchemy archive upstream derived from
-          # CHAIN_RPC_CONFIG, and only fall back to the public default
-          # (read-only-safe) last.
-          ARCHIVE_FROM_CONFIG=""
+          # dedicated secret, then both CHAIN_RPC_CONFIG endpoints for the
+          # chain (fallback, then primary), and only fall back to the public
+          # default (read-only-safe) last.
+          FALLBACK_FROM_CONFIG=""
+          PRIMARY_FROM_CONFIG=""
           case "${{ matrix.chain_id }}" in
             8453) CFG_KEY="base-mainnet" ;;
             42161) CFG_KEY="arbitrum-mainnet" ;;
           esac
-          # fallbackRpcUrl is the archive-grade endpoint for both chains (Base
-          # -> Alchemy, Arbitrum -> arb1.arbitrum.io), verified to serve the
-          # storage/account reads fabrication needs; the primary is the
-          # techops load balancer used for reads.
           # chain-config stores the value gzip-compressed and base64-encoded
           # behind a KHGZ1 prefix (see update-ssm-parameter.yml). jq cannot read
           # that, and `// empty` swallows the failure, so a compressed secret
@@ -541,11 +538,13 @@ jobs:
               *) DECODED_CFG="$CHAIN_RPC_CONFIG" ;;
             esac
             if [ -n "$DECODED_CFG" ]; then
-              # Prefer the archive-grade fallback, but accept the primary so a
-              # config without a fallback still beats the public default.
-              ARCHIVE_FROM_CONFIG=$(printf '%s' "$DECODED_CFG" | jq -r --arg k "$CFG_KEY" \
-                '.[$k].fallbackRpcUrl // .[$k].primaryRpcUrl // empty' 2>/dev/null) || ARCHIVE_FROM_CONFIG=""
-              if [ -z "$ARCHIVE_FROM_CONFIG" ]; then
+              # Both are candidates, so an exhausted fallback provider still
+              # leaves the primary ahead of the public default.
+              FALLBACK_FROM_CONFIG=$(printf '%s' "$DECODED_CFG" | jq -r --arg k "$CFG_KEY" \
+                '.[$k].fallbackRpcUrl // empty' 2>/dev/null) || FALLBACK_FROM_CONFIG=""
+              PRIMARY_FROM_CONFIG=$(printf '%s' "$DECODED_CFG" | jq -r --arg k "$CFG_KEY" \
+                '.[$k].primaryRpcUrl // empty' 2>/dev/null) || PRIMARY_FROM_CONFIG=""
+              if [ -z "$FALLBACK_FROM_CONFIG" ] && [ -z "$PRIMARY_FROM_CONFIG" ]; then
                 echo "::warning::CHAIN_RPC_CONFIG parsed but has no RPC URL for ${CFG_KEY}; falling back to the public upstream"
               fi
             fi
@@ -564,7 +563,8 @@ jobs:
           HEAD=""
           for CANDIDATE in \
             "ANVIL_FORK_*_URL secret|$SECRET_URL" \
-            "CHAIN_RPC_CONFIG|$ARCHIVE_FROM_CONFIG" \
+            "CHAIN_RPC_CONFIG fallback|$FALLBACK_FROM_CONFIG" \
+            "CHAIN_RPC_CONFIG primary|$PRIMARY_FROM_CONFIG" \
             "public default (matrix.default_upstream)|${{ matrix.default_upstream }}"; do
             SOURCE="${CANDIDATE%%|*}"
             URL="${CANDIDATE#*|}"
@@ -769,7 +769,7 @@ jobs:
           # answers 503 before it reads either value and both are inert.
           # They stay wired so re-enabling the flag needs one edit, not three.
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          ai_model: claude-3-5-haiku-20241022
+          ai_model: claude-haiku-5-5
           safe_fetch_shadow: "true"
           # Forward sandbox config to the app container so the production build
           # does not throw at run-code module load. The sandbox-run-code suite
@@ -819,6 +819,26 @@ jobs:
           done
           echo "anvil mainnet fork ready on localhost:8548"
 
+      - name: Start local anvil for node-level tests
+        # Plain anvil (no fork) for the *-anvil suites, which skip when
+        # localhost:8546 is unreachable.
+        run: |
+          docker compose --profile test up -d --wait test-anvil || \
+            docker compose --profile test up -d test-anvil
+          retries=0
+          until curl -sf -X POST http://localhost:8546 \
+                -H "Content-Type: application/json" \
+                -d '{"jsonrpc":"2.0","method":"eth_chainId","id":1}' | grep -q '"0x7a69"'; do
+            retries=$((retries + 1))
+            if [ "$retries" -ge 30 ]; then
+              echo "local anvil did not become ready in 60s"
+              docker logs keeperhub-test-anvil || true
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "local anvil ready on localhost:8546"
+
       - name: Start code-execution sandbox
         uses: ./.github/actions/start-sandbox
         with:
@@ -838,6 +858,8 @@ jobs:
           AWS_REGION: us-east-1
           TEST_API_KEY: ${{ secrets.TEST_API_KEY }}
           CHAIN_RPC_CONFIG: ${{ secrets.CHAIN_RPC_CONFIG }}
+          # Organization RPC configs are encrypted with the app's key.
+          INTEGRATION_ENCRYPTION_KEY: ${{ secrets.TEST_INTEGRATION_ENCRYPTION_KEY }}
           # Live sandbox started by the start-sandbox step above; the
           # sandbox-run-code suite drives runRemote() against it.
           SANDBOX_BACKEND: remote

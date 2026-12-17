@@ -101,12 +101,9 @@ describe("blockscout SSRF guard", () => {
     mockFetchCredentials.mockResolvedValue({
       BLOCKSCOUT_API_URL: "http://93.184.216.34",
     });
-    safeFetch.mockResolvedValue({
-      ok: true,
-      status: 200,
-      statusText: "OK",
-      json: () => Promise.resolve({ hash: "0xabc" }),
-    });
+    safeFetch.mockResolvedValue(
+      new Response(JSON.stringify({ hash: "0xabc" }), { status: 200 })
+    );
 
     const result = await getAddressInfoStep({
       address: "0xabc",

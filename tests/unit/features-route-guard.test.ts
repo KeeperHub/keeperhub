@@ -97,6 +97,23 @@ describe("enforceWorkflowFeatures", () => {
     expect(body.violations[0].nodeIds).toEqual(["node-db-1"]);
   });
 
+  it("answers the exact 402 bytes, and exposes the same JSON as body", async () => {
+    vi.mocked(isBillingEnabled).mockReturnValue(true);
+    vi.mocked(getOrgPlan).mockResolvedValue("free");
+
+    const result = await enforceWorkflowFeatures([databaseQueryNode], "org_1");
+
+    expect(result.blocked).toBe(true);
+    if (!result.blocked) {
+      return;
+    }
+    const text = await result.response.text();
+    expect(text).toBe(
+      '{"error":"This workflow uses features that require a paid plan.","code":"upgrade_required","violations":[{"featureId":"action.database-query","featureName":"Database Query action","requiredPlan":"pro","actionType":"Database Query","nodeIds":["node-db-1"]}]}'
+    );
+    expect(JSON.parse(text)).toEqual(result.body);
+  });
+
   it("blocks a user-destination plugin action (blockscout) on the free plan via the egress gate", async () => {
     vi.mocked(isBillingEnabled).mockReturnValue(true);
     vi.mocked(getOrgPlan).mockResolvedValue("free");

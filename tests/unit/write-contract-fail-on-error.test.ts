@@ -46,6 +46,8 @@ vi.mock("@/lib/db/schema", () => ({
 vi.mock("drizzle-orm", () => ({
   eq: () => ({}),
   and: () => ({}),
+  // Column defaults in lib/db/schema-extensions.ts run at import time.
+  sql: () => ({}),
 }));
 
 vi.mock("@/lib/utils/id", () => ({
@@ -66,8 +68,9 @@ vi.mock("@/lib/rpc/network-utils", () => ({
   getChainIdFromNetwork: vi.fn().mockReturnValue(1),
 }));
 
-vi.mock("@/lib/rpc/provider-factory", () => ({
-  getRpcProvider: vi.fn(),
+vi.mock("@/lib/rpc/engine", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/rpc/engine")>()),
+  rpc: { evm: vi.fn(), solana: vi.fn(), route: vi.fn() },
 }));
 
 vi.mock("ethers", () => ({
@@ -165,7 +168,7 @@ vi.mock("@/lib/safe/execute-as-safe", () => ({
 }));
 
 vi.mock("@/lib/web3/trace-executed-call", () => ({
-  traceExecutedCallWithFailover: vi.fn(),
+  traceExecutedCall: vi.fn(),
 }));
 
 vi.mock("@/lib/web3/sponsored-transaction-manager", () => ({

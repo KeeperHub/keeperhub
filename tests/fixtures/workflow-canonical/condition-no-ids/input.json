@@ -1,0 +1,71 @@
+{
+  "nodes": [
+    {
+      "id": "t1",
+      "type": "trigger",
+      "data": {
+        "label": "Manual",
+        "type": "trigger",
+        "config": {
+          "triggerType": "Manual"
+        }
+      }
+    },
+    {
+      "id": "c1",
+      "type": "action",
+      "data": {
+        "label": "Check",
+        "type": "action",
+        "config": {
+          "actionType": "Condition",
+          "condition": "",
+          "conditionConfig": {
+            "group": {
+              "logic": "AND",
+              "rules": [
+                {
+                  "leftOperand": "{{@t1:Manual.value}}",
+                  "operator": "equals",
+                  "rightOperand": "1"
+                },
+                {
+                  "logic": "OR",
+                  "rules": [
+                    {
+                      "field": "a",
+                      "operator": "gt",
+                      "value": "2"
+                    },
+                    {
+                      "logic": "AND",
+                      "rules": [
+                        {
+                          "leftOperand": "b",
+                          "operator": "===",
+                          "rightOperand": "3"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "leftOperand": "c",
+                  "operator": "isEmpty",
+                  "rightOperand": ""
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "t1",
+      "target": "c1"
+    }
+  ]
+}

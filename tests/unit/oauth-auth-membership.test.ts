@@ -50,8 +50,12 @@ import {
   createAccessToken,
 } from "@/lib/mcp/oauth-auth";
 
-function buildRequestWithToken(token: string): Request {
-  return new Request("http://localhost/api/anything", {
+function buildRequestWithToken(
+  token: string,
+  init?: { method?: string; path?: string }
+): Request {
+  return new Request(`http://localhost${init?.path ?? "/api/anything"}`, {
+    method: init?.method ?? "GET",
     headers: { Authorization: `Bearer ${token}` },
   });
 }
@@ -96,20 +100,54 @@ describe("authenticateOAuthToken -- org membership re-check", () => {
     expect(result.userId).toBe("user-1");
     expect(result.organizationId).toBe("org-1");
     expect(result.scope).toBe("read");
+    expect(result.roleScopeCeiling).toBeUndefined();
   });
 
-  it("rejects a token whose subject is now a viewer in the org", async () => {
+  it("ends a viewer's connection that was granted write", async () => {
     const token = await createAccessToken({
       sub: "user-1",
       org: "org-1",
-      scope: "mcp:write",
+      scope: "mcp:read mcp:write",
     });
     mockGetRole.mockResolvedValue("viewer");
 
     const result = await authenticateOAuthToken(buildRequestWithToken(token));
 
     expect(result.authenticated).toBe(false);
+    expect(result.statusCode).toBe(401);
+  });
+
+  it("lets a viewer's read-only connection read", async () => {
+    const token = await createAccessToken({
+      sub: "user-1",
+      org: "org-1",
+      scope: "mcp:read",
+    });
+    mockGetRole.mockResolvedValue("viewer");
+
+    const result = await authenticateOAuthToken(
+      buildRequestWithToken(token, { method: "POST", path: "/mcp" })
+    );
+
+    expect(result.authenticated).toBe(true);
+    expect(result.scope).toBe("mcp:read");
+    expect(result.roleScopeCeiling).toBe("mcp:read");
+  });
+
+  it("refuses a viewer's read-only connection on a write", async () => {
+    const token = await createAccessToken({
+      sub: "user-1",
+      org: "org-1",
+      scope: "mcp:read",
+    });
+    mockGetRole.mockResolvedValue("viewer");
+
+    const result = await authenticateOAuthToken(
+      buildRequestWithToken(token, { method: "POST", path: "/api/projects" })
+    );
+
+    expect(result.authenticated).toBe(false);
     expect(result.statusCode).toBe(403);
-    expect(result.error).toBe("User has view-only access to this organization");
+    expect(result.code).toBe("viewer_read_only");
   });
 });

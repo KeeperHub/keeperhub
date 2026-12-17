@@ -38,6 +38,7 @@ export const TriggerNode = memo(({ data, selected, id }: TriggerNodeProps) => {
         "flex h-48 w-48 flex-col items-center justify-center shadow-none transition-all duration-150 ease-out",
         selected && "border-primary"
       )}
+      data-status={status ?? "idle"}
       handles={{ target: false, source: true }}
       nodeId={id}
       status={status}

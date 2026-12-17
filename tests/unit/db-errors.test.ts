@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   curateDbError,
+  isDeadlock,
   isStatementTimeout,
   isUniqueViolation,
+  violatedConstraint,
 } from "@/lib/db/errors";
 
 /**
@@ -129,6 +131,21 @@ describe("pgErrorCode chain walk", () => {
   });
 });
 
+describe("violatedConstraint", () => {
+  it("finds the driver's constraint name under a wrapper", () => {
+    const driver = Object.assign(new Error("duplicate"), {
+      code: "23505",
+      constraint_name: "uq_org_rpc_configs_default",
+    });
+    const wrapped = new Error("Failed query", { cause: driver });
+    expect(violatedConstraint(wrapped)).toBe("uq_org_rpc_configs_default");
+  });
+
+  it("is undefined when no link names a constraint", () => {
+    expect(violatedConstraint(new Error("plain"))).toBeUndefined();
+  });
+});
+
 describe("isStatementTimeout", () => {
   it("recognises a cancelled statement on the thrown error and under its cause", () => {
     expect(isStatementTimeout({ code: "57014" })).toBe(true);
@@ -188,5 +205,13 @@ describe("curateDbError", () => {
     const curated = curateDbError(driverError);
     expect(curated.message).not.toContain("workflow_executions_pkey");
     expect(curated.message).toBe("This record already exists.");
+  });
+});
+
+describe("isDeadlock", () => {
+  it("is true for deadlock_detected under a wrapper, false for others", () => {
+    expect(isDeadlock(wrapToDepth(1, "40P01"))).toBe(true);
+    expect(isDeadlock({ code: "23505" })).toBe(false);
+    expect(isDeadlock(new Error("deadlock"))).toBe(false);
   });
 });

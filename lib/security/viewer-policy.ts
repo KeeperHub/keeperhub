@@ -49,8 +49,14 @@ const VIEWER_EXEMPT_PATTERNS: readonly RegExp[] = [
   /^\/api\/workflows\/[^/]+\/rate$/,
   // Revoking one of your own webhook keys only removes access.
   /^\/api\/api-keys\/[^/]+$/,
+  // So is revoking one of your own agent connections; the route refuses a
+  // non-admin any connection but their own.
+  /^\/api\/mcp\/connections\/[^/]+$/,
   /^\/api\/workflows\/[^/]+\/webhook(?:\/|$)/,
   /^\/api\/mcp\/workflows\/[^/]+\/call(?:\/|$)/,
+  // The link names its own organization, not the active one; the routes
+  // check the caller is the asked admin.
+  /^\/api\/ownership-transfers\/[^/]+\/(?:accept|decline)$/,
 ];
 
 const ORG_PATH_PATTERN = /^\/api\/organizations\/([^/]+)(?:\/|$)/;
@@ -102,6 +108,14 @@ export function requiresViewerCheck(method: string, pathname: string): boolean {
     isStateChangingMethod(method) &&
     !isViewerExemptMutation(pathname)
   );
+}
+
+/**
+ * True when a viewer's API key or MCP token must be refused for this request.
+ * Their credentials read like their session does and change only what it may.
+ */
+export function isViewerRefusedRequest(request: Request): boolean {
+  return requiresViewerCheck(request.method, new URL(request.url).pathname);
 }
 
 /** The organization id in an /api/organizations/<id>/... path, if any. */

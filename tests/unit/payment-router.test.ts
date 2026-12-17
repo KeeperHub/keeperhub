@@ -233,7 +233,7 @@ describe("buildDual402Response", () => {
       amount: "10000",
       payTo: "0xCreator",
       maxTimeoutSeconds: 300,
-      extra: { name: "USD Coin", version: "2" },
+      extra: { name: "USD Coin", version: "2", paymentFlow: "upfront" },
     });
     // Body mirrors the header payload so probers that read the body still
     // see the canonical shape.

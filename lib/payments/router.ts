@@ -14,6 +14,7 @@ import {
   type PaymentProtocol,
   railForProtocol,
   toAssetUnits,
+  X402_SETTLE_FIRST_EXTRA,
 } from "@/lib/payments/rails";
 import { resolveRealm } from "@/lib/payments/realm";
 import {
@@ -124,7 +125,7 @@ function buildPaymentRequired(params: Dual402Params): PaymentRequiredV2 {
         maxTimeoutSeconds: PAYMENT_MAX_TIMEOUT_SECONDS,
         // Same object the gate advertises and the signer signs over - they
         // cannot drift apart the way they did in KEEP-364.
-        extra: { ...X402_RAIL.domain },
+        extra: { ...X402_RAIL.domain, ...X402_SETTLE_FIRST_EXTRA },
       },
     ],
   };

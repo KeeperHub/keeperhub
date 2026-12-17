@@ -38,7 +38,7 @@ go install github.com/keeperhub/cli/cmd/kh@latest
 kh auth login
 ```
 
-This uses the **device code flow**: it prints a URL and a short code. Open the URL in any browser (including on a different machine) and enter the code to complete sign-in. On headless or remote boxes the browser will not open automatically — copy the URL from the terminal. Codes expire after 15 minutes; re-run `kh auth login` if yours expires. Your token is stored in the OS keyring.
+This uses the **device code flow**: it prints a URL and a short code. Open the URL in any browser (including on a different machine) and enter the code to complete sign-in. On headless or remote boxes the browser will not open automatically — copy the URL from the terminal. Codes expire after 15 minutes; re-run `kh auth login` if yours expires. If your account uses two-factor authentication, complete the two-factor verification in the browser before approving the code. Your token is stored in the OS keyring.
 
 To authenticate non-interactively (CI/CD), set `KH_API_KEY` instead.
 

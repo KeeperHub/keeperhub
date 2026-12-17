@@ -11,6 +11,7 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import type { AuthMethod } from "@/lib/middleware/auth-helpers";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
+import { isCrossOrgTokenCaller } from "@/lib/middleware/org-binding";
 import { requireScope } from "@/lib/middleware/require-scope";
 import {
   DIGEST_REQUIRES_CADENCE_ERROR,
@@ -48,7 +49,7 @@ async function requireOrgManager(
   if (!userId) {
     return { ok: false, status: 400, error: "Auth context missing user" };
   }
-  if (authMethod === "api-key" && callerOrgId !== organizationId) {
+  if (isCrossOrgTokenCaller(authMethod, callerOrgId, organizationId)) {
     return { ok: false, status: 403, error: "Forbidden" };
   }
 

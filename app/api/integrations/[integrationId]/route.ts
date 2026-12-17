@@ -9,6 +9,10 @@ import {
 } from "@/lib/db/integrations";
 import { organizationWallets } from "@/lib/db/schema";
 import {
+  canCallerSeeIntegration,
+  isIntegrationCreatorDeactivated,
+} from "@/lib/integrations/authorization";
+import {
   storedSecretKeys,
   stripSecretConfig,
 } from "@/lib/integrations/secret-fields";
@@ -18,6 +22,9 @@ import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import type { IntegrationConfig } from "@/lib/types/integration";
+
+const CREATOR_DEACTIVATED_MESSAGE =
+  "The person who created this connection has been deactivated, which freezes the connections they added. Recreate it under an active member.";
 
 export type GetIntegrationResponse = {
   id: string;
@@ -80,7 +87,15 @@ export async function GET(
       organizationId
     );
 
-    if (!integration) {
+    if (
+      !(
+        integration &&
+        (await canCallerSeeIntegration(integrationId, {
+          userId,
+          organizationId,
+        }))
+      )
+    ) {
       return NextResponse.json(
         { error: "Integration not found" },
         { status: 404 }
@@ -174,14 +189,31 @@ export async function PUT(
     // secrets without an extra DB round-trip.
     const touchesConfig =
       body.config !== undefined || clearedConfigKeys.length > 0;
-    const existing = touchesConfig
-      ? await getIntegration(integrationId, userId ?? "", organizationId)
-      : null;
+    const existing = await getIntegration(
+      integrationId,
+      userId ?? "",
+      organizationId
+    );
 
-    if (touchesConfig && !existing) {
+    if (
+      !(
+        existing &&
+        (await canCallerSeeIntegration(integrationId, {
+          userId,
+          organizationId,
+        }))
+      )
+    ) {
       return NextResponse.json(
         { error: "Integration not found" },
         { status: 404 }
+      );
+    }
+
+    if (await isIntegrationCreatorDeactivated(existing.createdBy)) {
+      return NextResponse.json(
+        { error: CREATOR_DEACTIVATED_MESSAGE },
+        { status: 403 }
       );
     }
 
@@ -192,7 +224,7 @@ export async function PUT(
       const replacement = body.config?.[key];
       const supplied =
         replacement !== undefined && replacement !== null && replacement !== "";
-      return !supplied && existing !== null && key in existing.config;
+      return !supplied && key in existing.config;
     });
 
     const integration = await updateIntegration(
@@ -221,7 +253,7 @@ export async function PUT(
       action: "integration.updated",
       resourceType: "integration",
       resourceId: integration.id,
-      before: existing ? { name: existing.name } : undefined,
+      before: { name: existing.name },
       after: {
         name: integration.name,
         configUpdated: touchesConfig,
@@ -306,6 +338,21 @@ export async function DELETE(
       organizationId
     );
 
+    if (
+      !(
+        existing &&
+        (await canCallerSeeIntegration(integrationId, {
+          userId,
+          organizationId,
+        }))
+      )
+    ) {
+      return NextResponse.json(
+        { error: "Integration not found" },
+        { status: 404 }
+      );
+    }
+
     const success = await deleteIntegration(
       integrationId,
       userId ?? "",
@@ -329,9 +376,7 @@ export async function DELETE(
       action: "integration.deleted",
       resourceType: "integration",
       resourceId: integrationId,
-      before: existing
-        ? { name: existing.name, type: existing.type }
-        : undefined,
+      before: { name: existing.name, type: existing.type },
       metadata: buildAuditMetadata(request),
     });
 

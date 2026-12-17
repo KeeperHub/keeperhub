@@ -5,7 +5,26 @@ import { organizationApiKeys, sessions, users } from "@/lib/db/schema";
 import { sendAccountDeactivatedEmail } from "@/lib/email";
 import { authenticateKhAdmin } from "@/lib/kh-admin-auth";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
-import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
+import {
+  cancelOwnedOrgInvitations,
+  invitationCancelledEvents,
+} from "@/lib/org/owned-orgs";
+import {
+  type AuditActor,
+  buildAuditMetadata,
+  newCorrelationId,
+  recordAuditEvent,
+  recordAuditEvents,
+} from "@/lib/security/audit-log";
+
+class AlreadyDeactivated extends Error {}
+
+const ADMIN_ACTOR: AuditActor = {
+  userId: null,
+  organizationId: null,
+  authMethod: "kh-admin",
+  actorLabel: "KeeperHub admin",
+};
 
 // The body is optional; callers (raita-bot auto-block, on-call tooling) may
 // POST nothing at all. notifyUser defaults to true so a deactivated user is
@@ -33,6 +52,8 @@ export async function POST(
 
   try {
     const now = new Date();
+    // Ties the invitation cancels to the deactivation in the trail.
+    const correlationId = newCorrelationId();
 
     const result = await db.transaction(async (tx) => {
       const [existing] = await tx
@@ -50,13 +71,27 @@ export async function POST(
         return { conflict: "not_found" as const };
       }
       if (existing.deactivatedAt) {
-        return { conflict: "already_deactivated" as const };
+        throw new AlreadyDeactivated();
       }
 
-      await tx
+      // As self-deactivation does: member rows first (so an accept landing now
+      // waits), cancelling the invitations of orgs left with no active Owner.
+      const cancelled = await cancelOwnedOrgInvitations(tx, userId);
+      // Guarded, not locked first: locking users before member rows would
+      // deadlock with self-deactivation and ownership transfers.
+      const updated = await tx
         .update(users)
         .set({ deactivatedAt: now, updatedAt: now })
-        .where(eq(users.id, userId));
+        .where(and(eq(users.id, userId), isNull(users.deactivatedAt)))
+        .returning({ id: users.id });
+      if (updated.length === 0) {
+        // Another deactivation got here first: rolls the cancels back.
+        throw new AlreadyDeactivated();
+      }
+      await recordAuditEvents(
+        invitationCancelledEvents(cancelled, ADMIN_ACTOR, correlationId),
+        tx
+      );
 
       // Invalidate all active sessions immediately.
       await tx.delete(sessions).where(eq(sessions.userId, userId));
@@ -82,18 +117,26 @@ export async function POST(
         name: existing.name,
         email: existing.email,
         deactivatedAt: now,
+        invitationsCancelled: cancelled.length,
       };
     });
 
     if ("conflict" in result) {
-      if (result.conflict === "not_found") {
-        return NextResponse.json({ error: "User not found" }, { status: 404 });
-      }
-      return NextResponse.json(
-        { error: "User is already deactivated" },
-        { status: 409 }
-      );
+      return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
+
+    await recordAuditEvent({
+      actor: ADMIN_ACTOR,
+      action: "account.deactivated",
+      resourceType: "user",
+      resourceId: result.userId,
+      correlationId,
+      after: { deactivatedAt: result.deactivatedAt.toISOString() },
+      metadata: {
+        ...buildAuditMetadata(request),
+        invitationsCancelled: result.invitationsCancelled,
+      },
+    });
 
     // Best-effort notification, fired after the transaction commits. A failed
     // send must not fail the deactivation -- the account is already disabled.
@@ -113,25 +156,17 @@ export async function POST(
       }
     }
 
-    await recordAuditEvent({
-      actor: {
-        userId: null,
-        organizationId: null,
-        authMethod: "kh-admin",
-        actorLabel: "KeeperHub admin",
-      },
-      action: "account.deactivated",
-      resourceType: "user",
-      resourceId: result.userId,
-      after: { deactivatedAt: result.deactivatedAt.toISOString() },
-      metadata: buildAuditMetadata(request),
-    });
-
     return NextResponse.json({
       userId: result.userId,
       deactivatedAt: result.deactivatedAt,
     });
   } catch (error) {
+    if (error instanceof AlreadyDeactivated) {
+      return NextResponse.json(
+        { error: "User is already deactivated" },
+        { status: 409 }
+      );
+    }
     logSystemError(
       ErrorCategory.DATABASE,
       "[Admin] Failed to deactivate user",

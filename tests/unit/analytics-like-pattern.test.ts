@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { likePattern } from "@/lib/analytics/like-pattern";
+import { escapeLike, likePattern } from "@/lib/analytics/like-pattern";
 
 describe("likePattern", () => {
   it("wraps a plain term in wildcards", () => {
@@ -21,5 +21,12 @@ describe("likePattern", () => {
 
   it("leaves a term with no metacharacters untouched", () => {
     expect(likePattern("wrun_01M1")).toBe("%wrun\\_01M1%");
+  });
+});
+
+describe("escapeLike", () => {
+  it("escapes wildcards and the escape character", () => {
+    expect(escapeLike("a%b_c\\d")).toBe("a\\%b\\_c\\\\d");
+    expect(escapeLike("plain/key")).toBe("plain/key");
   });
 });

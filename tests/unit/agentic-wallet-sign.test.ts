@@ -56,7 +56,9 @@ const MPP_TEST_SECRET = "test-secret-key-for-mpp-challenge-signing";
  * real Challenge.from + Challenge.serialize path keeps the test aligned
  * with whatever shape mppx ships.
  */
-function buildTempoChallengeSerialized(): string {
+function buildTempoChallengeSerialized(
+  currency = "0x20c000000000000000000000b9537d11c60e8b50"
+): string {
   const challenge = Challenge.from({
     secretKey: MPP_TEST_SECRET,
     realm: "test.keeperhub.local",
@@ -64,7 +66,7 @@ function buildTempoChallengeSerialized(): string {
     intent: "charge",
     request: {
       amount: "10000",
-      currency: "0x20c000000000000000000000b9537d11c60e8b50",
+      currency,
       recipient: "0x000000000000000000000000000000000000dead",
       methodDetails: { chainId: 4217 },
     },
@@ -417,6 +419,25 @@ describe("signMppTransaction", () => {
     // Pin the tag bytes explicitly so a regression on just the tag (the
     // historic bug) surfaces with a clearer failure than a 32-byte diff.
     expect(ourMemo.slice(0, 10).toLowerCase()).toBe("0xef1ed712");
+  });
+
+  it("accepts the Tempo USDC currency case-insensitively", async () => {
+    const serialized = buildTempoChallengeSerialized(
+      "0x20C000000000000000000000B9537D11C60E8B50"
+    );
+    await expect(
+      signMppTransaction(SUB_ORG, WALLET, { chainId: 4217, serialized })
+    ).resolves.toBeDefined();
+  });
+
+  it("rejects a charge whose currency is not Tempo USDC without signing", async () => {
+    const serialized = buildTempoChallengeSerialized(
+      "0x3333333333333333333333333333333333333333"
+    );
+    await expect(
+      signMppTransaction(SUB_ORG, WALLET, { chainId: 4217, serialized })
+    ).rejects.toThrow(/not the Tempo USDC token/);
+    expect(mockSignRawPayload).not.toHaveBeenCalled();
   });
 
   it("throws on non-charge intent (proof-mode belongs in signMppProof)", async () => {

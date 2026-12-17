@@ -29,6 +29,7 @@ vi.mock("@/lib/safe-fetch", () => ({
 }));
 
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { MAX_STORED_OUTPUT_BYTES } from "@/lib/workflow/output-limits";
 import { getAddressBalanceStep } from "@/plugins/blockscout/steps/get-address-balance";
 import { getAddressCountersStep } from "@/plugins/blockscout/steps/get-address-counters";
 import { getAddressInfoStep } from "@/plugins/blockscout/steps/get-address-info";
@@ -46,7 +47,8 @@ function mockFetchOnce(
     ok,
     status,
     statusText: ok ? "OK" : "Error",
-    json: () => Promise.resolve(body),
+    headers: new Headers(),
+    body: Response.json(body).body,
   });
 }
 
@@ -405,5 +407,26 @@ describe("blockscout chain selection", () => {
     expect(lastFetchUrl()).toContain(
       "https://custom.blockscout.example/api/v2/addresses/0xabc"
     );
+  });
+
+  it("passes an abort signal to safeFetch", async () => {
+    mockFetchOnce({ hash: "0xabc" });
+    mockFetchCredentials.mockResolvedValue({});
+
+    await getTransactionStep({ txHash: "0xabc" } as never);
+
+    expect(safeFetch.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("fails when the response body exceeds the output limit", async () => {
+    safeFetch.mockReset();
+    safeFetch.mockResolvedValue(
+      new Response("x".repeat(MAX_STORED_OUTPUT_BYTES + 1), { status: 200 })
+    );
+    mockFetchCredentials.mockResolvedValue({});
+
+    const result = await getTransactionStep({ txHash: "0xabc" } as never);
+
+    expect(result.success).toBe(false);
   });
 });

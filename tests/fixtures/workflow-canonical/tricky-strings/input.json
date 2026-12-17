@@ -1,0 +1,35 @@
+{
+  "nodes": [
+    {
+      "id": "t1",
+      "type": "trigger",
+      "data": {
+        "label": "Manual",
+        "type": "trigger",
+        "config": {
+          "triggerType": "Manual"
+        }
+      }
+    },
+    {
+      "id": "a1",
+      "type": "action",
+      "data": {
+        "label": "Say <b>&\"",
+        "type": "action",
+        "config": {
+          "actionType": "discord/send-message",
+          "message": "a < b && c > d \"q\" \\ back\\slash 'x'",
+          "html": "<script>alert(1)</script>"
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "t1",
+      "target": "a1"
+    }
+  ]
+}

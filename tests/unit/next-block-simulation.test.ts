@@ -2,21 +2,31 @@ import { ethers } from "ethers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+// The wait for the trigger block sleeps between reads; no real time in tests.
+vi.mock("@/lib/sleep", () => ({ sleep: () => Promise.resolve() }));
 
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { isNonRetryableError } from "@/lib/rpc/providers/error-classification";
 import { formatContractError } from "@/lib/web3/decode-revert-error";
 import {
+  isGasLimitError,
+  isRevertAnswer,
+  nodeMessageOf,
+} from "@/lib/web3/gas-limit-error";
+import type { TriggerBlock } from "@/lib/web3/next-block-limits";
+import {
   clearSlotSecondsCache,
   failedNextBlockCheck,
   getNextBlockSimulation,
   isNextBlockSimulationUnsupported,
+  type NextBlockSimulation,
   NextBlockSimulationUnsupportedError,
   nextBlockFailure,
   nextSlotTime,
   readSimulationSettings,
   simulateCallAtNextBlock,
   simulateSendAtNextBlock,
+  TargetBlockPassedError,
   tagNextBlockSimulation,
 } from "@/lib/web3/next-block-simulation";
 
@@ -40,7 +50,7 @@ const PROOF_PREFIX = "0x4267";
 
 type RpcError = { code: number; message: string; data?: string };
 type JsonRpcAnswer = { result: unknown } | { error: RpcError };
-type Tx = { to?: string; data: string };
+type Tx = { to?: string; data: string; gas?: string };
 type Overrides = { number: string; time: string } | undefined;
 type Support = "supported" | "rejected" | "ignored";
 type Outcome = { result: string; gas: number } | { error: RpcError };
@@ -49,6 +59,41 @@ const HEADER_NOT_FOUND: RpcError = {
   code: -32_000,
   message: "header not found",
 };
+
+const TX_GAS_CAP = 16_777_216;
+// One capped answer to fail as a one-off, then answer normally.
+const oneOff = { failNextCapped: false, rateLimitCapped: false };
+
+// A call given less gas than it uses fails as a node would; so does a limit
+// above the EIP-7825 cap.
+function capped(tx: Tx, outcome: Outcome): Outcome {
+  if (tx.gas && BigInt(tx.gas) > BigInt(TX_GAS_CAP)) {
+    return {
+      error: {
+        code: -32_000,
+        message: `transaction gas limit too high (cap: ${TX_GAS_CAP}, tx: ${BigInt(tx.gas)})`,
+      },
+    };
+  }
+  if (tx.gas && oneOff.rateLimitCapped) {
+    return {
+      error: { code: -32_000, message: "your app's rate limit was reached" },
+    };
+  }
+  if (tx.gas && oneOff.failNextCapped) {
+    oneOff.failNextCapped = false;
+    return { error: { code: -32_000, message: "out of gas" } };
+  }
+  if ("result" in outcome && tx.gas && BigInt(tx.gas) < BigInt(outcome.gas)) {
+    return {
+      error: {
+        code: -32_000,
+        message: `gas required exceeds allowance (${BigInt(tx.gas)})`,
+      },
+    };
+  }
+  return outcome;
+}
 
 class FakeNode {
   latestNumber = 100;
@@ -171,9 +216,9 @@ class FakeNode {
       blockTag: params[1],
       overrides: params[3] as Overrides,
     });
-    const outcome = this.evaluate(
+    const outcome = capped(
       tx,
-      this.timeFor(mode, params[3] as Overrides)
+      this.evaluate(tx, this.timeFor(mode, params[3] as Overrides))
     );
     if ("error" in outcome) {
       return outcome;
@@ -216,7 +261,7 @@ class FakeNode {
             const burns = this.burnsGas && call.to === CONTRACT;
             const outcome: Outcome =
               gasLeft && !burns
-                ? this.evaluate(call, time)
+                ? capped(call, this.evaluate(call, time))
                 : { error: { code: -32_015, message: "out of gas" } };
             if (burns) {
               gasLeft = false;
@@ -247,7 +292,12 @@ class FakeProvider extends ethers.JsonRpcProvider {
   private readonly node: FakeNode;
 
   constructor(node: FakeNode, url = "http://fake.invalid") {
-    super(url, CHAIN_ID, { staticNetwork: true, batchMaxCount: 1 });
+    // No request cache, as in production (lib/rpc/providers).
+    super(url, CHAIN_ID, {
+      staticNetwork: true,
+      batchMaxCount: 1,
+      cacheTimeout: -1,
+    });
     this.node = node;
   }
 
@@ -332,6 +382,61 @@ describe("readSimulationSettings", () => {
     });
   });
 
+  it("carries the trigger block into next-block options only", () => {
+    const triggerBlock = { chainId: 1, number: 101 };
+    expect(readSimulationSettings("next-block", "", triggerBlock)).toEqual({
+      ok: true,
+      options: { triggerBlock },
+    });
+    expect(readSimulationSettings("latest", "", triggerBlock)).toEqual({
+      ok: true,
+      options: undefined,
+    });
+  });
+
+  it("reads At a time only where the step offers it (Read Contract)", () => {
+    expect(
+      readSimulationSettings("time", undefined, undefined, {
+        value: "2026-12-01T12:00:00Z",
+      })
+    ).toEqual({ ok: true, options: { atTime: 1_796_126_400 } });
+    // A resolved template is read leniently: a past time is fine.
+    expect(
+      readSimulationSettings("time", undefined, undefined, { value: "5" })
+    ).toEqual({ ok: true, options: { atTime: 5 } });
+    // A resolved time past 2286 reads as that far future.
+    expect(
+      readSimulationSettings("time", undefined, undefined, {
+        value: "99999999999",
+      })
+    ).toEqual({ ok: true, options: { atTime: 9_999_999_999 } });
+    expect(
+      readSimulationSettings("time", undefined, undefined, { value: "" })
+    ).toMatchObject({
+      ok: false,
+      failure: { error: "Enter a time, or set Simulate at to Latest block." },
+    });
+    expect(
+      readSimulationSettings("time", undefined, undefined, {
+        value: "1796126400000",
+      })
+    ).toMatchObject({
+      ok: false,
+      failure: {
+        error: expect.stringContaining(
+          "This looks like milliseconds. Use seconds: 1796126400."
+        ),
+      },
+    });
+    // Writes do not offer it.
+    expect(readSimulationSettings("time", undefined)).toMatchObject({
+      ok: false,
+      failure: {
+        error: 'Invalid Simulate at "time": expected "latest" or "next-block"',
+      },
+    });
+  });
+
   it("refuses unknown modes and offsets outside 1..60 as user errors naming the field", () => {
     expect(readSimulationSettings("pending", undefined)).toEqual({
       ok: false,
@@ -386,6 +491,8 @@ describe("next-block simulation", () => {
     node = new FakeNode();
     provider = new FakeProvider(node);
     setClock(node.latestTimestamp + 1);
+    oneOff.failNextCapped = false;
+    oneOff.rateLimitCapped = false;
   });
 
   afterEach(() => {
@@ -413,6 +520,111 @@ describe("next-block simulation", () => {
       // Works on relays that refuse eth_call and eth_simulateV1.
       expect(node.methods).not.toContain("eth_call");
       expect(node.methods).not.toContain("eth_simulateV1");
+    });
+
+    function sendWithLimit(
+      gasLimit: bigint
+    ): ReturnType<typeof simulateSendAtNextBlock> {
+      return simulateSendAtNextBlock(managerFor(provider), {
+        chainId: CHAIN_ID,
+        tx: RUN_TX,
+        options: { timestampOffsetSec: SLOT },
+        gasLimit,
+      });
+    }
+
+    it("tests a fixed Gas Limit directly and names it when it is too low", async () => {
+      node.unlockAt = node.latestTimestamp + 5;
+
+      const error = await sendWithLimit(BigInt(RUN_GAS - 1)).catch(
+        (caught: unknown) => caught
+      );
+
+      expect(isGasLimitError(error)).toBe(true);
+      expect((error as Error).message).toBe(
+        `Gas Limit ${RUN_GAS - 1} is too low for this call, which needs about ${RUN_GAS} gas. Raise the Gas Limit or leave it empty.`
+      );
+      expect(failedNextBlockCheck(error)).toBe(true);
+      expect(getNextBlockSimulation(error)).toMatchObject({ baseBlock: 100 });
+      await expect(sendWithLimit(BigInt(RUN_GAS))).resolves.toMatchObject({
+        gasEstimate: BigInt(RUN_GAS),
+      });
+    });
+
+    it("names a Gas Limit above the block gas limit as too high, by numbers", async () => {
+      node.unlockAt = node.latestTimestamp + 5;
+
+      const error = await sendWithLimit(BigInt(40_000_000)).catch(
+        (caught: unknown) => caught
+      );
+
+      expect((error as Error).message).toBe(
+        "Gas Limit 40000000 is above the network's limit of 30000000. Lower it or leave it empty."
+      );
+      expect(failedNextBlockCheck(error)).toBe(true);
+      expect(getNextBlockSimulation(error)).toMatchObject({ baseBlock: 100 });
+      // Decided by numbers: the node is never asked.
+      expect(node.methods).not.toContain("eth_estimateGas");
+    });
+
+    it("keeps the node's own words when it refuses a limit the numbers allow", async () => {
+      node.unlockAt = node.latestTimestamp + 5;
+
+      const error = await sendWithLimit(BigInt(20_000_000)).catch(
+        (caught: unknown) => caught
+      );
+
+      expect(isGasLimitError(error)).toBe(false);
+      expect(nodeMessageOf(error)).toContain("transaction gas limit too high");
+    });
+
+    it("keeps the node's own error for a capped failure without out-of-gas evidence", async () => {
+      node.unlockAt = node.latestTimestamp + 5;
+      oneOff.rateLimitCapped = true;
+
+      const error = await sendWithLimit(BigInt(RUN_GAS)).catch(
+        (caught: unknown) => caught
+      );
+
+      expect(isGasLimitError(error)).toBe(false);
+      expect(nodeMessageOf(error)).toContain("rate limit");
+      expect(failedNextBlockCheck(error)).toBe(true);
+    });
+
+    it("does not blame the limit for a one-off failure under it", async () => {
+      node.unlockAt = node.latestTimestamp + 5;
+      oneOff.failNextCapped = true;
+
+      await expect(sendWithLimit(BigInt(RUN_GAS))).resolves.toMatchObject({
+        gasEstimate: BigInt(RUN_GAS),
+      });
+    });
+
+    it("keeps a real revert as the revert, not a Gas Limit message", async () => {
+      node.unlockAt = node.latestTimestamp + 1000;
+      const error = await sendWithLimit(BigInt(1_000_000)).catch(
+        (caught: unknown) => caught
+      );
+
+      expect(isGasLimitError(error)).toBe(false);
+      expect(failedNextBlockCheck(error)).toBe(true);
+      expect((error as { data?: string }).data).toBe(TOO_SOON);
+    });
+
+    it("refuses on eth_simulateV1 only when the call fails under the limit, with no padded figure", async () => {
+      node.unlockAt = node.latestTimestamp + 5;
+      node.estimateOverrides = "rejected";
+
+      // Padded figure is above the limit, but the call fits: no refusal.
+      await expect(sendWithLimit(BigInt(RUN_GAS))).resolves.toMatchObject({
+        simulation: { rpcMethod: "eth_simulateV1" },
+      });
+      const error = await sendWithLimit(BigInt(RUN_GAS - 1)).catch(
+        (caught: unknown) => caught
+      );
+      expect((error as Error).message).toBe(
+        `Gas Limit ${RUN_GAS - 1} is too low for this call: the call fails under that limit and passes without one. Raise the Gas Limit or leave it empty.`
+      );
     });
 
     it("pins every call to the base block and overrides number to base + 1", async () => {
@@ -508,6 +720,28 @@ describe("next-block simulation", () => {
       expect((error as { shortMessage?: string }).shortMessage).toBe(
         "out of gas"
       );
+    });
+    it("reads an eth_simulateV1 failure with no data and no words as a revert, never ethers' missing revert data", async () => {
+      node.unlockAt = node.latestTimestamp + 30;
+      node.estimateOverrides = "rejected";
+      vi.spyOn(node, "handle").mockImplementation(function (
+        this: FakeNode,
+        method,
+        params
+      ) {
+        const answer = FakeNode.prototype.handle.call(this, method, params);
+        if (method === "eth_simulateV1" && "result" in answer) {
+          const [block] = answer.result as {
+            calls: Record<string, unknown>[];
+          }[];
+          block.calls[1] = { status: "0x0", gasUsed: "0x1", returnData: "0x" };
+        }
+        return answer;
+      });
+
+      const error = await send().catch((e: unknown) => e);
+      expect(nodeMessageOf(error)).toBe("execution reverted");
+      expect(isRevertAnswer(error)).toBe(true);
     });
   });
 
@@ -828,6 +1062,219 @@ describe("next-block simulation", () => {
           latest + predicted
         );
       }
+    });
+  });
+
+  describe("a Block-triggered run whose RPC lags the trigger", () => {
+    const MAINNET = 1;
+    const TRIGGER = { chainId: MAINNET, number: 101 };
+
+    // The RPC answers block 100 for the first `lagReads` reads of latest, then 101.
+    function lagFor(lagReads: number): void {
+      const handle = node.handle.bind(node);
+      let reads = 0;
+      node.handle = (method, params) => {
+        if (method === "eth_getBlockByNumber" && params[0] === "latest") {
+          reads += 1;
+          if (reads === lagReads + 1) {
+            node.latestNumber = 101;
+            node.latestTimestamp += SLOT;
+          }
+        }
+        return handle(method, params);
+      };
+    }
+
+    function sendWith(
+      triggerBlock: TriggerBlock,
+      options: { chainId?: number; basedOn?: NextBlockSimulation } = {}
+    ): ReturnType<typeof simulateSendAtNextBlock> {
+      return simulateSendAtNextBlock(managerFor(provider), {
+        chainId: options.chainId ?? MAINNET,
+        tx: RUN_TX,
+        options: {
+          triggerBlock,
+          ...(options.basedOn ? { basedOn: options.basedOn } : {}),
+        },
+      });
+    }
+
+    it("waits for the RPC to reach the trigger block, then predicts the block after it", async () => {
+      // 5 s into the trigger block's slot: from block 100 the check would
+      // use the trigger block's own time and refuse.
+      const triggerTime = node.latestTimestamp + SLOT;
+      setClock(triggerTime + 5);
+      node.unlockAt = triggerTime + SLOT;
+      lagFor(2);
+
+      const { simulation } = await sendWith(TRIGGER);
+      expect(simulation).toMatchObject({
+        baseBlock: 101,
+        assumedBlockNumber: 102,
+        assumedTimestamp: triggerTime + SLOT,
+      });
+      for (const call of node.seen) {
+        expect(call.blockTag).toBe(ethers.toQuantity(101));
+        expect(call.overrides?.number).toBe(ethers.toQuantity(102));
+      }
+    });
+
+    it("waits once for a fixed Gas Limit's capped and uncapped re-checks", async () => {
+      const triggerTime = node.latestTimestamp + SLOT;
+      setClock(triggerTime + 5);
+      node.unlockAt = triggerTime + SLOT;
+      lagFor(2);
+
+      const error = await simulateSendAtNextBlock(managerFor(provider), {
+        chainId: MAINNET,
+        tx: RUN_TX,
+        options: { triggerBlock: TRIGGER },
+        gasLimit: BigInt(RUN_GAS - 1),
+      }).catch((caught: unknown) => caught);
+
+      expect(isGasLimitError(error)).toBe(true);
+      expect(getNextBlockSimulation(error)).toMatchObject({ baseBlock: 101 });
+      // 3 reads to reach block 101, then one for each re-check on it.
+      expect(
+        node.methods.filter((m) => m === "eth_getBlockByNumber")
+      ).toHaveLength(5);
+    });
+
+    it("refuses the same call without a trigger block", async () => {
+      setClock(node.latestTimestamp + SLOT + 5);
+      node.unlockAt = node.latestTimestamp + 2 * SLOT;
+      const error = await send().catch((e: unknown) => e);
+      expect(formatContractError(error, IFACE)).toContain("too-soon");
+    });
+
+    it("waits on a read as well", async () => {
+      const triggerTime = node.latestTimestamp + SLOT;
+      setClock(triggerTime + 5);
+      lagFor(1);
+      const { simulation } = await simulateCallAtNextBlock(
+        managerFor(provider),
+        {
+          chainId: MAINNET,
+          tx: WORKABLE_TX,
+          options: { triggerBlock: TRIGGER },
+        }
+      );
+      expect(simulation.baseBlock).toBe(101);
+    });
+
+    it("spends one read budget per check across retry attempts", async () => {
+      // Retries like executeWithFailover: up to 3 attempts on one RPC.
+      const retrying = {
+        executeWithFailover: async <T>(
+          operation: (p: ethers.JsonRpcProvider) => Promise<T>
+        ): Promise<T> => {
+          let lastError: unknown;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              return await operation(provider);
+            } catch (error) {
+              lastError = error;
+            }
+          }
+          throw lastError;
+        },
+      } as unknown as RpcProviderManager;
+      const triggerTime = node.latestTimestamp + SLOT;
+      setClock(triggerTime + 5);
+      node.unlockAt = triggerTime + SLOT;
+      // Never catches up: a budget per attempt would read 8 times on each.
+      lagFor(100);
+
+      const error = await simulateSendAtNextBlock(retrying, {
+        chainId: MAINNET,
+        tx: RUN_TX,
+        options: { triggerBlock: TRIGGER },
+      }).catch((e: unknown) => e);
+      expect((error as Error).message).toContain(
+        "has not reached the block that triggered the run"
+      );
+      // 8 reads on attempt 1, then one read each on attempts 2 and 3.
+      expect(
+        node.methods.filter((m) => m === "eth_getBlockByNumber")
+      ).toHaveLength(10);
+    });
+
+    it("succeeds on a later attempt once the RPC catches up", async () => {
+      const retrying = {
+        executeWithFailover: async <T>(
+          operation: (p: ethers.JsonRpcProvider) => Promise<T>
+        ): Promise<T> => {
+          try {
+            return await operation(provider);
+          } catch {
+            return await operation(provider);
+          }
+        },
+      } as unknown as RpcProviderManager;
+      setClock(node.latestTimestamp + SLOT + 5);
+      node.unlockAt = node.latestTimestamp + 2 * SLOT;
+      lagFor(8);
+
+      const { simulation } = await simulateSendAtNextBlock(retrying, {
+        chainId: MAINNET,
+        tx: RUN_TX,
+        options: { triggerBlock: TRIGGER },
+      });
+      expect(simulation.baseBlock).toBe(101);
+    });
+
+    it("predicts from the trigger block after missed slots, without the stale-head error", async () => {
+      // Five missed slots: the trigger block is 72 s after latest, and the
+      // step runs 3 s into its slot; latest alone would be 75 s old.
+      const handle = node.handle.bind(node);
+      let reads = 0;
+      node.handle = (method, params) => {
+        if (method === "eth_getBlockByNumber" && params[0] === "latest") {
+          reads += 1;
+          if (reads === 2) {
+            node.latestNumber = 101;
+            node.latestTimestamp += 6 * SLOT;
+          }
+        }
+        return handle(method, params);
+      };
+      const triggerTime = node.latestTimestamp + 6 * SLOT;
+      setClock(triggerTime + 3);
+      node.unlockAt = triggerTime + SLOT;
+
+      const { simulation } = await sendWith(TRIGGER);
+      expect(simulation).toMatchObject({
+        baseBlock: 101,
+        assumedTimestamp: triggerTime + SLOT,
+      });
+    });
+
+    it("fails as a temporary error, before any call, when the RPC never catches up", async () => {
+      setClock(node.latestTimestamp + 1);
+      const error = await sendWith(TRIGGER).catch((e: unknown) => e);
+      expect((error as Error).message).toContain(
+        "the RPC has not reached the block that triggered the run"
+      );
+      expect((error as Error).message).toContain("use another RPC");
+      expect(isNonRetryableError(error)).toBe(false);
+      expect(failedNextBlockCheck(error)).toBe(true);
+      expect(node.seen).toHaveLength(0);
+      expect(
+        node.methods.filter((m) => m === "eth_getBlockByNumber")
+      ).toHaveLength(8);
+    });
+
+    it.each([
+      ["the RPC already has the trigger block", { ...TRIGGER, number: 100 }],
+      ["the RPC is ahead of the trigger block", { ...TRIGGER, number: 99 }],
+      ["the trigger is on another chain", { ...TRIGGER, chainId: CHAIN_ID }],
+    ])("reads latest once when %s", async (_label, triggerBlock) => {
+      node.unlockAt = node.latestTimestamp + SLOT;
+      const { simulation } = await sendWith(triggerBlock);
+      expect(simulation.baseBlock).toBe(100);
+      expect(
+        node.methods.filter((m) => m === "eth_getBlockByNumber")
+      ).toHaveLength(1);
     });
   });
 
@@ -1687,6 +2134,128 @@ describe("next-block simulation", () => {
       const error = await send().catch((e: unknown) => e);
       expect(error).not.toBeInstanceOf(NextBlockSimulationUnsupportedError);
       expect(isNonRetryableError(error)).toBe(false);
+    });
+  });
+
+  describe("a send for a later target block", () => {
+    function sendFor(
+      targetBlock: number,
+      basedOn?: Awaited<ReturnType<typeof send>>["simulation"]
+    ): ReturnType<typeof simulateSendAtNextBlock> {
+      return simulateSendAtNextBlock(managerFor(provider), {
+        chainId: CHAIN_ID,
+        tx: RUN_TX,
+        options: {
+          timestampOffsetSec: SLOT,
+          targetBlock,
+          ...(basedOn ? { basedOn } : {}),
+        },
+      });
+    }
+
+    it("simulates the target's number, one slot per block after the next", async () => {
+      node.unlockAt = node.latestTimestamp + 2 * SLOT;
+      // Target 1 is still too soon; target 2 is the first that passes.
+      await expect(sendFor(101)).rejects.toMatchObject({
+        code: "CALL_EXCEPTION",
+      });
+      const { simulation } = await sendFor(102);
+      expect(simulation).toMatchObject({
+        baseBlock: 100,
+        assumedBlockNumber: 102,
+        assumedTimestamp: node.latestTimestamp + 2 * SLOT,
+      });
+      expect(node.seen.at(-1)?.overrides).toEqual({
+        number: ethers.toQuantity(102),
+        time: ethers.toQuantity(node.latestTimestamp + 2 * SLOT),
+      });
+    });
+
+    it("keeps the target fixed when the chain moved on, on the newer state", async () => {
+      node.latestNumber = 101;
+      node.latestTimestamp += SLOT;
+      setClock(node.latestTimestamp + 1);
+      const { simulation } = await sendFor(103);
+      expect(simulation).toMatchObject({
+        baseBlock: 101,
+        assumedBlockNumber: 103,
+        assumedTimestamp: node.latestTimestamp + 2 * SLOT,
+      });
+    });
+
+    it("ignores an earlier prediction, which names another block", async () => {
+      const basedOn = (await send()).simulation;
+      const { simulation } = await sendFor(103, basedOn);
+      expect(simulation.assumedBlockNumber).toBe(103);
+    });
+
+    it("refuses a target already mined, without retrying", async () => {
+      const error = await sendFor(100).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(TargetBlockPassedError);
+      expect(isNonRetryableError(error)).toBe(true);
+      expect(failedNextBlockCheck(error)).toBe(true);
+    });
+  });
+
+  describe("a read at a time (Read Contract)", () => {
+    function readAt(
+      atTime: number
+    ): ReturnType<typeof simulateCallAtNextBlock> {
+      return simulateCallAtNextBlock(managerFor(provider), {
+        chainId: CHAIN_ID,
+        tx: WORKABLE_TX,
+        options: { atTime },
+      });
+    }
+
+    it("answers as of the given time, on the first block that cannot be earlier", async () => {
+      node.unlockAt = node.latestTimestamp + 3600;
+      const before = await readAt(node.latestTimestamp + 3599);
+      expect(IFACE.decodeFunctionResult("workable", before.returnData)[0]).toBe(
+        false
+      );
+      const { returnData, simulation } = await readAt(
+        node.latestTimestamp + 3600
+      );
+      expect(IFACE.decodeFunctionResult("workable", returnData)[0]).toBe(true);
+      expect(simulation).toEqual({
+        mode: "time",
+        baseBlock: 100,
+        // Chain 31337 has no fixed slot: each block at least 1 s after its parent.
+        assumedBlockNumber: 100 + 3600,
+        assumedTimestamp: node.latestTimestamp + 3600,
+        rpcMethod: "eth_simulateV1",
+      });
+      expect(node.seen.at(-1)?.overrides).toEqual({
+        number: ethers.toQuantity(3700),
+        time: ethers.toQuantity(node.latestTimestamp + 3600),
+      });
+    });
+
+    it("checks the next block for a time not after the latest block", async () => {
+      node.unlockAt = node.latestTimestamp + SLOT;
+      const { returnData, simulation } = await readAt(
+        node.latestTimestamp - 50
+      );
+      expect(IFACE.decodeFunctionResult("workable", returnData)[0]).toBe(true);
+      expect(simulation).toMatchObject({
+        mode: "time",
+        baseBlock: 100,
+        assumedBlockNumber: 101,
+      });
+      expect(simulation).not.toHaveProperty("timestampOffsetSec");
+    });
+
+    it("names the time in a failure message", () => {
+      expect(
+        nextBlockFailure("reverted", {
+          mode: "time",
+          baseBlock: 1,
+          assumedBlockNumber: 5,
+          assumedTimestamp: 1_796_126_400,
+          rpcMethod: "eth_call+blockOverrides",
+        }).error
+      ).toBe("reverted (simulated at time 1796126400, block 5)");
     });
   });
 

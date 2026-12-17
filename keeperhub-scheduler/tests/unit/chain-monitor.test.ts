@@ -1,6 +1,9 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ChainMonitor } from "../../block-dispatcher/chain-monitor.js";
+import {
+  ChainMonitor,
+  parseNewHeadsHeader,
+} from "../../block-dispatcher/chain-monitor.js";
 import { metrics, registry } from "../../lib/metrics.js";
 import type { BlockWorkflow, ChainConfig } from "../../lib/types.js";
 
@@ -68,7 +71,7 @@ class MockProvider {
     hash: string;
     timestamp: number;
     parentHash: string;
-  }> {
+  } | null> {
     return {
       hash: `0x${blockNumber.toString(16).padStart(64, "0")}`,
       timestamp: Math.floor(Date.now() / 1000),
@@ -288,6 +291,7 @@ describe("ChainMonitor", () => {
         "block",
         "user-1",
         expect.stringMatching(/^block:wf-1:\d+:10$/),
+        { skipIfRunning: false },
       );
       expect(enqueueBlockTrigger).toHaveBeenCalledWith(
         expect.objectContaining({ executionId: "exec_ph" }),
@@ -1393,5 +1397,1378 @@ describe("ChainMonitor", () => {
         warnSpy.mockRestore();
       }
     });
+  });
+  // -------------------------------------------------------------------------
+  // Skip if still running / missed-slot runs
+  // -------------------------------------------------------------------------
+
+  describe("skip if still running", () => {
+    it("asks for the skip and does not enqueue a skipped dispatch", async () => {
+      createPhantomExecution.mockResolvedValueOnce({
+        executionId: "exec_skipped",
+        alreadyExisted: false,
+        skipped: true,
+      });
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: [makeWorkflow({ blockInterval: 1, skipIfRunning: true })],
+      });
+      await monitor.start();
+      const { enqueueBlockTrigger } = await import(
+        "../../block-dispatcher/sqs-enqueue.js"
+      );
+      vi.mocked(enqueueBlockTrigger).mockClear();
+
+      latestProvider().emitBlock(10);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(createPhantomExecution).toHaveBeenCalledWith(
+        "wf-1",
+        "block",
+        "user-1",
+        expect.stringMatching(/^block:wf-1:1:10$/),
+        { skipIfRunning: true },
+      );
+      expect(enqueueBlockTrigger).not.toHaveBeenCalled();
+      await monitor.stop();
+    });
+
+    it.each([
+      ["failed", "failed" as const],
+      ["no outcome", undefined],
+    ])(
+      "does not enqueue and counts a failed skip check (skipped with no id, %s)",
+      async (_name, skipCheck) => {
+        createPhantomExecution.mockResolvedValueOnce({
+          alreadyExisted: false,
+          skipped: true,
+          ...(skipCheck ? { skipCheck } : {}),
+        });
+        const monitor = new ChainMonitor({
+          chain: makeChain(),
+          workflows: [makeWorkflow({ blockInterval: 1, skipIfRunning: true })],
+        });
+        await monitor.start();
+        const { enqueueBlockTrigger } = await import(
+          "../../block-dispatcher/sqs-enqueue.js"
+        );
+        vi.mocked(enqueueBlockTrigger).mockClear();
+
+        const failedCount = async (): Promise<number> => {
+          const metric = registry.getSingleMetric(
+            "keeperhub_block_dispatcher_skip_check_failed_total",
+          );
+          const values = (await metric?.get())?.values ?? [];
+          return values.reduce((sum, v) => sum + v.value, 0);
+        };
+        const before = await failedCount();
+
+        latestProvider().emitBlock(10);
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(enqueueBlockTrigger).not.toHaveBeenCalled();
+        // Counted, so a keeper that stopped running shows on /metrics.
+        expect(await failedCount()).toBe(before + 1);
+        await monitor.stop();
+      },
+    );
+
+    it.each(["workflow_gone", "workflow_inactive"] as const)(
+      "does not enqueue or count a failed check when the workflow cannot run (%s)",
+      async (skipCheck) => {
+        createPhantomExecution.mockResolvedValueOnce({
+          alreadyExisted: false,
+          skipped: true,
+          skipCheck,
+        });
+        const monitor = new ChainMonitor({
+          chain: makeChain(),
+          workflows: [makeWorkflow({ blockInterval: 1, skipIfRunning: true })],
+        });
+        await monitor.start();
+        const { enqueueBlockTrigger } = await import(
+          "../../block-dispatcher/sqs-enqueue.js"
+        );
+        vi.mocked(enqueueBlockTrigger).mockClear();
+        const metric = registry.getSingleMetric(
+          "keeperhub_block_dispatcher_skip_check_failed_total",
+        );
+        const total = async (): Promise<number> =>
+          ((await metric?.get())?.values ?? []).reduce(
+            (sum, v) => sum + v.value,
+            0,
+          );
+        const before = await total();
+
+        latestProvider().emitBlock(10);
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(enqueueBlockTrigger).not.toHaveBeenCalled();
+        expect(await total()).toBe(before);
+        await monitor.stop();
+      },
+    );
+  });
+
+  describe("missed-slot runs", () => {
+    const GENESIS = 1_606_824_023;
+    const S0 = 1_000_000;
+    const slotStart = (slot: number): number => GENESIS + slot * 12;
+    // Seconds timestamps the node reports: "latest", and any numbered block.
+    let headTimestamp = 0;
+    let blockTimestamp = 0;
+    // Blocks the node returns by hash; an unknown hash returns null.
+    let blocksByHash: Record<string, { number: number; timestamp: number }> =
+      {};
+    let latestMissing = false;
+    let latestCalls = 0;
+    // Delay on each "latest" answer, to stop the monitor while a check awaits it.
+    let latestDelayMs = 0;
+
+    class SlotProvider extends MockProvider {
+      override async getBlock(tag: number | string): Promise<{
+        number: number;
+        hash: string;
+        timestamp: number;
+        parentHash: string;
+      } | null> {
+        if (typeof tag === "string" && tag !== "latest") {
+          const byHash = blocksByHash[tag];
+          return byHash
+            ? { ...byHash, hash: tag, parentHash: "0xparent" }
+            : null;
+        }
+        if (tag === "latest") {
+          latestCalls++;
+          if (latestDelayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, latestDelayMs));
+          }
+          if (latestMissing) {
+            return null;
+          }
+        }
+        const number = tag === "latest" ? 500 : Number(tag);
+        return {
+          number,
+          hash: `0xhead${number}`,
+          timestamp: tag === "latest" ? headTimestamp : blockTimestamp,
+          parentHash: "0xparent",
+        };
+      }
+    }
+
+    type Sent = {
+      triggerData: { missedSlot?: boolean; targetSlot?: number };
+    };
+    async function sent(): Promise<Sent[]> {
+      const { enqueueBlockTrigger } = await import(
+        "../../block-dispatcher/sqs-enqueue.js"
+      );
+      return vi
+        .mocked(enqueueBlockTrigger)
+        .mock.calls.map((call) => call[0] as unknown as Sent);
+    }
+    const missedSlotRuns = async (): Promise<Sent[]> =>
+      (await sent()).filter((m) => m.triggerData.missedSlot === true);
+    const keys = (): string[] =>
+      createPhantomExecution.mock.calls.map((call) => String(call[3]));
+
+    // A newHeads push as the socket delivers it, with the header's timestamp.
+    function pushHeader(
+      timestampSeconds: number,
+      block?: { number: number; hash: string },
+    ): void {
+      latestProvider().websocket.emit(
+        "message",
+        JSON.stringify({
+          jsonrpc: "2.0",
+          method: "eth_subscription",
+          params: {
+            subscription: "0x1",
+            result: {
+              timestamp: `0x${timestampSeconds.toString(16)}`,
+              ...(block
+                ? { number: `0x${block.number.toString(16)}`, hash: block.hash }
+                : {}),
+            },
+          },
+        }),
+      );
+    }
+
+    // A live header 1 s after its timestamp: missed-slot checks need one since subscribing.
+    const onTimeHeader = (): void =>
+      pushHeader(Math.floor(Date.now() / 1000) - 1);
+
+    async function startAt(
+      ms: number,
+      workflows: BlockWorkflow[],
+      chain: ChainConfig = makeChain(),
+      withHeader = true,
+    ): Promise<ChainMonitor> {
+      vi.setSystemTime(ms);
+      providerFactory = (url) => new SlotProvider(url);
+      const monitor = new ChainMonitor({ chain, workflows });
+      await monitor.start();
+      if (withHeader) {
+        onTimeHeader();
+      }
+      return monitor;
+    }
+
+    const optedIn = makeWorkflow({ blockInterval: 1, runOnMissedSlot: true });
+    // 5 s into slot S0: the next check is slot S0 + 1, 11 s later.
+    const inSlotS0 = (): number => slotStart(S0) * 1000 + 5000;
+
+    beforeEach(() => {
+      // Slot maths runs on Date.now(): keep the clock fake-only so CPU load cannot shift it.
+      vi.useRealTimers();
+      vi.useFakeTimers();
+      headTimestamp = slotStart(S0 - 1);
+      blockTimestamp = slotStart(S0 + 1);
+      blocksByHash = {};
+      latestMissing = false;
+      latestDelayMs = 0;
+    });
+
+    it("fires 4 s into an empty slot, never for a slot that began before connect", async () => {
+      // Connected 1 s into slot S0: its block may have come before we listened.
+      const monitor = await startAt(slotStart(S0) * 1000 + 1000, [optedIn]);
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(await missedSlotRuns()).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(keys()).toEqual([`slot:wf-1:1:${S0 + 1}`]);
+      expect((await sent())[0]).toMatchObject({
+        triggerData: {
+          blockNumber: 500,
+          blockHash: "0xhead500",
+          blockTimestamp: slotStart(S0 - 1),
+          parentHash: "0xparent",
+          missedSlot: true,
+          slotTimestamp: slotStart(S0 + 1),
+          targetSlot: S0 + 2,
+          targetSlotTimestamp: slotStart(S0 + 2),
+        },
+      });
+      // The phantom says it is a missed-slot run, so an operator switch can refuse it.
+      expect(createPhantomExecution.mock.calls[0]?.[4]).toEqual({
+        skipIfRunning: false,
+        missedSlot: true,
+      });
+      await monitor.stop();
+    });
+
+    it("fires once for each of several empty slots in a row", async () => {
+      const monitor = await startAt(inSlotS0(), [optedIn]);
+      await vi.advanceTimersByTimeAsync(11_000 + 24_000);
+      expect(keys()).toEqual([1, 2, 3].map((n) => `slot:wf-1:1:${S0 + n}`));
+      await monitor.stop();
+    });
+
+    it("gives a block run the slot key and slot fields, so a late block cannot run its slot twice", async () => {
+      const log = vi.spyOn(console, "log");
+      const monitor = await startAt(inSlotS0(), [optedIn]);
+      await vi.advanceTimersByTimeAsync(11_000); // slot S0 + 1 missed
+      createPhantomExecution.mockResolvedValueOnce({
+        executionId: "exec_missed",
+        alreadyExisted: true,
+      });
+      latestProvider().emitBlock(501); // slot S0 + 1's block, 1 s late
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(keys()).toEqual([
+        `slot:wf-1:1:${S0 + 1}`,
+        `slot:wf-1:1:${S0 + 1}`,
+      ]);
+      expect(await sent()).toHaveLength(1);
+      expect(
+        log.mock.calls.some((c) =>
+          String(c[0]).includes(
+            `Late block 501 for slot ${S0 + 1}, which already had a missed-slot run`,
+          ),
+        ),
+      ).toBe(true);
+      log.mockRestore();
+      await monitor.stop();
+    });
+
+    it("runs a slot whose only block reuses an already-processed number (late-block reorg)", async () => {
+      const monitor = await startAt(slotStart(S0) * 1000 + 1000, [optedIn]);
+      // Block 500 lands in slot S0 and runs.
+      blockTimestamp = slotStart(S0);
+      pushHeader(slotStart(S0));
+      latestProvider().emitBlock(500);
+      await vi.advanceTimersByTimeAsync(11_000); // start of slot S0 + 1, well before its check
+      // The next proposer reorgs it out: block 500 again, now in slot S0 + 1.
+      blockTimestamp = slotStart(S0 + 1);
+      headTimestamp = slotStart(S0 + 1);
+      pushHeader(slotStart(S0 + 1));
+      latestProvider().emitBlock(500);
+      await vi.advanceTimersByTimeAsync(5000); // past slot S0 + 1's check
+      expect(keys()).toEqual([`slot:wf-1:1:${S0}`, `slot:wf-1:1:${S0 + 1}`]);
+      expect((await sent())[1].triggerData).toMatchObject({
+        blockNumber: 500,
+        missedSlot: false,
+        targetSlot: S0 + 2,
+      });
+      await monitor.stop();
+    });
+
+    it("leaves a block whose header beat the check to the normal path: one run, not two", async () => {
+      const monitor = await startAt(inSlotS0(), [optedIn]);
+      await vi.advanceTimersByTimeAsync(10_500); // 3.5 s into slot S0 + 1
+      headTimestamp = slotStart(S0 + 1);
+      pushHeader(slotStart(S0 + 1), { number: 501, hash: "0xb501" });
+      await vi.advanceTimersByTimeAsync(700); // 4.2 s: the check ran
+      latestProvider().emitBlock(501);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(keys()).toEqual([`slot:wf-1:1:${S0 + 1}`]);
+      const messages = await sent();
+      expect(messages).toHaveLength(1);
+      expect(messages[0].triggerData).toMatchObject({
+        blockNumber: 501,
+        missedSlot: false,
+      });
+      await monitor.stop();
+    });
+
+    it("header 2 s into the slot, body after the check: nothing before the block event, then one block run", async () => {
+      const monitor = await startAt(inSlotS0(), [optedIn]);
+      await vi.advanceTimersByTimeAsync(9000); // 2 s into slot S0 + 1
+      pushHeader(slotStart(S0 + 1), { number: 501, hash: "0xb501" });
+      await vi.advanceTimersByTimeAsync(3000); // the 4 s check
+      expect(await sent()).toHaveLength(0); // left to the block event
+      latestProvider().emitBlock(501); // body lands at 5 s
+      await vi.advanceTimersByTimeAsync(100);
+      const messages = await sent();
+      expect(messages).toHaveLength(1);
+      expect(messages[0].triggerData).toMatchObject({
+        blockNumber: 501,
+        missedSlot: false,
+        targetSlot: S0 + 2,
+      });
+      await monitor.stop();
+    });
+
+    it("runs a reorged slot from its header's hash when the node still serves an older latest", async () => {
+      const monitor = await startAt(slotStart(S0) * 1000 + 1000, [optedIn]);
+      blockTimestamp = slotStart(S0);
+      latestProvider().emitBlock(500); // block 500 runs slot S0
+      await vi.advanceTimersByTimeAsync(11_000); // start of slot S0 + 1, well before its check
+      // The replacement block 500 lands in slot S0 + 1; "latest" still returns the old one.
+      headTimestamp = slotStart(S0);
+      blocksByHash = {
+        "0xnew500": { number: 500, timestamp: slotStart(S0 + 1) },
+      };
+      pushHeader(slotStart(S0 + 1), { number: 500, hash: "0xnew500" });
+      latestProvider().emitBlock(500);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(keys()).toEqual([`slot:wf-1:1:${S0}`, `slot:wf-1:1:${S0 + 1}`]);
+      expect((await sent())[1].triggerData).toMatchObject({
+        blockHash: "0xnew500",
+        missedSlot: false,
+      });
+      await monitor.stop();
+    });
+
+    it("treats a slot whose header was seen as filled when its block cannot be fetched and latest is older", async () => {
+      const warn = vi.spyOn(console, "warn");
+      const monitor = await startAt(slotStart(S0) * 1000 + 1000, [optedIn]);
+      blockTimestamp = slotStart(S0);
+      latestProvider().emitBlock(500);
+      await vi.advanceTimersByTimeAsync(11_000); // start of slot S0 + 1, well before its check
+      // A lagging node answers "latest" with slot S0's block; the by-hash fetch fails.
+      headTimestamp = slotStart(S0);
+      latestCalls = 0;
+      pushHeader(slotStart(S0 + 1), { number: 500, hash: "0xgone" });
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(keys()).toEqual([`slot:wf-1:1:${S0}`]);
+      expect(await missedSlotRuns()).toHaveLength(0);
+      expect(latestCalls).toBe(1);
+      // The run for that slot may be lost, so it is logged.
+      expect(
+        warn.mock.calls.some((c) =>
+          String(c[0]).includes("from another slot: no run for this slot"),
+        ),
+      ).toBe(true);
+      warn.mockRestore();
+      await monitor.stop();
+    });
+
+    it("warns when the slot's block was seen but neither fetch of it answers", async () => {
+      const warn = vi.spyOn(console, "warn");
+      const monitor = await startAt(slotStart(S0) * 1000 + 1000, [optedIn]);
+      blockTimestamp = slotStart(S0);
+      latestProvider().emitBlock(500);
+      await vi.advanceTimersByTimeAsync(11_000);
+      latestMissing = true;
+      pushHeader(slotStart(S0 + 1), { number: 500, hash: "0xgone" });
+      // Each failed fetch waits GET_BLOCK_RETRY_DELAY_MS before its second attempt.
+      await vi.advanceTimersByTimeAsync(7000);
+      expect(keys()).toEqual([`slot:wf-1:1:${S0}`]);
+      expect(await missedSlotRuns()).toHaveLength(0);
+      expect(
+        warn.mock.calls.some((c) =>
+          String(c[0]).includes(
+            `Slot ${S0 + 1} had block 500, but both fetches of it failed: no run for this slot`,
+          ),
+        ),
+      ).toBe(true);
+      warn.mockRestore();
+      await monitor.stop();
+    });
+
+    it("treats a slot whose header was seen as filled when the block by hash is from another slot", async () => {
+      const monitor = await startAt(slotStart(S0) * 1000 + 1000, [optedIn]);
+      blockTimestamp = slotStart(S0);
+      latestProvider().emitBlock(500);
+      await vi.advanceTimersByTimeAsync(11_000);
+      headTimestamp = slotStart(S0);
+      blocksByHash = { "0xodd": { number: 500, timestamp: slotStart(S0) } };
+      pushHeader(slotStart(S0 + 1), { number: 500, hash: "0xodd" });
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(keys()).toEqual([`slot:wf-1:1:${S0}`]);
+      expect(await missedSlotRuns()).toHaveLength(0);
+      await monitor.stop();
+    });
+
+    it("logs a run for an already-processed block without naming a cause", async () => {
+      const log = vi.spyOn(console, "log");
+      const monitor = await startAt(slotStart(S0) * 1000 + 1000, [optedIn]);
+      blockTimestamp = slotStart(S0);
+      latestProvider().emitBlock(500);
+      await vi.advanceTimersByTimeAsync(11_000);
+      headTimestamp = slotStart(S0);
+      blocksByHash = {
+        "0xnew500": { number: 500, timestamp: slotStart(S0 + 1) },
+      };
+      pushHeader(slotStart(S0 + 1), { number: 500, hash: "0xnew500" });
+      await vi.advanceTimersByTimeAsync(5000);
+      const lines = log.mock.calls.map((c) => String(c[0]));
+      expect(
+        lines.some((l) =>
+          l.includes(
+            `Slot ${S0 + 1} has block 500, at or below the last processed block, and no run yet for this slot`,
+          ),
+        ),
+      ).toBe(true);
+      expect(lines.some((l) => l.includes("reorg"))).toBe(false);
+      log.mockRestore();
+      await monitor.stop();
+    });
+
+    it("does not run a slot from a latest block that belongs to a later slot", async () => {
+      const monitor = await startAt(slotStart(S0) * 1000 + 1000, [optedIn]);
+      blockTimestamp = slotStart(S0);
+      latestProvider().emitBlock(500);
+      await vi.advanceTimersByTimeAsync(11_000);
+      headTimestamp = slotStart(S0 + 2); // latest says block 500 is in slot S0 + 2
+      await vi.advanceTimersByTimeAsync(5000); // slot S0 + 1's check
+      expect(keys()).toEqual([`slot:wf-1:1:${S0}`]);
+      await monitor.stop();
+    });
+
+    it("runs a block with a far-future body timestamp under its block key, without moving the slot clock", async () => {
+      const monitor = await startAt(inSlotS0(), [optedIn]);
+      blockTimestamp = slotStart(S0 + 100);
+      latestProvider().emitBlock(501);
+      await vi.advanceTimersByTimeAsync(11_000); // slot S0 + 1's check
+      expect(keys()).toEqual(["block:wf-1:1:501", `slot:wf-1:1:${S0 + 1}`]);
+      expect((await sent())[0].triggerData.missedSlot).toBeUndefined();
+      expect(await missedSlotRuns()).toHaveLength(1);
+      await monitor.stop();
+    });
+
+    it("treats a slot whose header was seen as having a block when neither fetch answers", async () => {
+      const monitor = await startAt(slotStart(S0) * 1000 + 1000, [optedIn]);
+      blockTimestamp = slotStart(S0);
+      latestProvider().emitBlock(500);
+      await vi.advanceTimersByTimeAsync(11_000);
+      latestMissing = true;
+      latestCalls = 0;
+      pushHeader(slotStart(S0 + 1), { number: 500, hash: "0xunknown" });
+      // Each failed fetch waits GET_BLOCK_RETRY_DELAY_MS before its second attempt.
+      await vi.advanceTimersByTimeAsync(7000);
+      expect(keys()).toEqual([`slot:wf-1:1:${S0}`]);
+      expect(await missedSlotRuns()).toHaveLength(0);
+      expect(latestCalls).toBe(2); // one "latest" fetch (two attempts), none for the missed-slot check
+      await monitor.stop();
+    });
+
+    it("ignores a header more than a slot ahead of the local clock", async () => {
+      const monitor = await startAt(inSlotS0(), [optedIn], makeChain(), false);
+      pushHeader(slotStart(S0)); // 5 s late: checks should pause
+      pushHeader(slotStart(S0 + 3)); // bogus, far ahead: must not count as on time
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(await missedSlotRuns()).toHaveLength(0);
+      await monitor.stop();
+    });
+
+    it("sends missedSlot false and the slot fields on an opted-in block run", async () => {
+      const monitor = await startAt(slotStart(S0 + 1) * 1000 + 1000, [optedIn]);
+      latestProvider().emitBlock(501);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(keys()).toEqual([`slot:wf-1:1:${S0 + 1}`]);
+      expect((await sent())[0].triggerData).toMatchObject({
+        blockNumber: 501,
+        missedSlot: false,
+        slotTimestamp: slotStart(S0 + 1),
+        targetSlot: S0 + 2,
+        targetSlotTimestamp: slotStart(S0 + 2),
+      });
+      await monitor.stop();
+    });
+
+    it("does not fire when the slot's block arrived", async () => {
+      const monitor = await startAt(inSlotS0(), [optedIn]);
+      await vi.advanceTimersByTimeAsync(8000);
+      latestProvider().emitBlock(501);
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(await missedSlotRuns()).toHaveLength(0);
+      await monitor.stop();
+    });
+
+    it("does not fire when the node already has a newer block", async () => {
+      headTimestamp = slotStart(S0 + 1);
+      const monitor = await startAt(inSlotS0(), [optedIn]);
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(await missedSlotRuns()).toHaveLength(0);
+      await monitor.stop();
+    });
+
+    it("stops after 4 empty slots in a row: an older head means a lagging node", async () => {
+      headTimestamp = slotStart(S0 - 3); // slot S0 + 1 is the 4th empty slot
+      const monitor = await startAt(inSlotS0(), [optedIn]);
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(keys()).toEqual([`slot:wf-1:1:${S0 + 1}`]);
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(keys()).toHaveLength(1);
+      await monitor.stop();
+    });
+
+    it("pauses while every recent header reached the socket over 4 s late, and warns once", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const monitor = await startAt(inSlotS0(), [optedIn], makeChain(), false);
+      // Headers 5 s late by the local clock (the clock or the node is off).
+      pushHeader(slotStart(S0));
+      await vi.advanceTimersByTimeAsync(11_000 + 24_000);
+      expect(await missedSlotRuns()).toHaveLength(0);
+      const paused = warn.mock.calls.filter((c) =>
+        String(c[0]).includes("Missed-slot checks paused"),
+      );
+      expect(paused).toHaveLength(1);
+      warn.mockRestore();
+      await monitor.stop();
+    });
+
+    it("keeps checking when only one recent header was late", async () => {
+      const monitor = await startAt(inSlotS0(), [optedIn]);
+      pushHeader(slotStart(S0) + 3); // 2 s late: on time
+      pushHeader(slotStart(S0)); // 5 s late
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(await missedSlotRuns()).toHaveLength(1);
+      await monitor.stop();
+    });
+
+    it("forgets header lags on resubscribe, and waits for a live header before firing", async () => {
+      const monitor = await startAt(inSlotS0(), [optedIn]); // one on-time header
+      latestProvider().websocket.emit("close");
+      await vi.advanceTimersByTimeAsync(1500); // resubscribed in slot S0
+      await vi.advanceTimersByTimeAsync(10_000); // slot S0 + 1: no header yet
+      expect(await missedSlotRuns()).toHaveLength(0);
+      onTimeHeader();
+      await vi.advanceTimersByTimeAsync(12_000); // slot S0 + 2
+      expect(await missedSlotRuns()).toHaveLength(1);
+      await monitor.stop();
+    });
+
+    it("pauses on disconnect and skips slots that began before the new subscription", async () => {
+      const monitor = await startAt(inSlotS0(), [optedIn]);
+      await vi.advanceTimersByTimeAsync(7500);
+      latestProvider().websocket.emit("close"); // 0.5 s into slot S0 + 1
+      await vi.advanceTimersByTimeAsync(1500); // resubscribed ~1.5 s into S0 + 1
+      onTimeHeader();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(providerInstances.length).toBeGreaterThan(1);
+      expect(keys()).toEqual([`slot:wf-1:1:${S0 + 2}`]);
+      await monitor.stop();
+    });
+
+    it("ignores other networks, workflows without the option and intervals above 1", async () => {
+      const others = [
+        makeWorkflow({ id: "wf-off", blockInterval: 1 }),
+        makeWorkflow({ id: "wf-10", blockInterval: 10, runOnMissedSlot: true }),
+      ];
+      const a = await startAt(inSlotS0(), others);
+      const b = await startAt(
+        inSlotS0(),
+        [optedIn],
+        makeChain({ chainId: 8453 }),
+      );
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await missedSlotRuns()).toHaveLength(0);
+      await a.stop();
+      await b.stop();
+    });
+
+    it("stops firing when the option is turned off, and after stop()", async () => {
+      const monitor = await startAt(inSlotS0(), [optedIn]);
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(await missedSlotRuns()).toHaveLength(1);
+      monitor.updateWorkflows([makeWorkflow({ blockInterval: 1 })]);
+      await vi.advanceTimersByTimeAsync(24_000);
+      monitor.updateWorkflows([optedIn]);
+      await monitor.stop();
+      await vi.advanceTimersByTimeAsync(24_000);
+      expect(await missedSlotRuns()).toHaveLength(1);
+    });
+
+    it("does not fire a missed-slot run when stopped while the check awaits the node", async () => {
+      const monitor = await startAt(inSlotS0(), [optedIn]);
+      latestDelayMs = 2000;
+      latestCalls = 0;
+      await vi.advanceTimersByTimeAsync(11_000); // slot S0 + 1's check is waiting on "latest"
+      expect(latestCalls).toBeGreaterThan(0);
+      await monitor.stop();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(await missedSlotRuns()).toHaveLength(0);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Block header cache and the getBlock fallback
+  // -------------------------------------------------------------------------
+
+  describe("block header cache and getBlock fallback", () => {
+    const BLOCK_TS = 0x6553f100;
+
+    // Hashes padded with "c" so a cached header is distinguishable from
+    // MockProvider.getBlock, which pads with "0".
+    function headerHash(blockNumber: number): string {
+      return `0x${blockNumber.toString(16).padStart(64, "c")}`;
+    }
+
+    function pushHeader(
+      provider: MockProvider,
+      blockNumber: number,
+      overrides?: Record<string, unknown>,
+    ): void {
+      provider.websocket.emit(
+        "message",
+        JSON.stringify({
+          jsonrpc: "2.0",
+          method: "eth_subscription",
+          params: {
+            subscription: "0x1",
+            result: {
+              number: `0x${blockNumber.toString(16)}`,
+              hash: headerHash(blockNumber),
+              parentHash: headerHash(blockNumber - 1),
+              timestamp: `0x${BLOCK_TS.toString(16)}`,
+              ...overrides,
+            },
+          },
+        }),
+      );
+    }
+
+    // getBlock for the listed blocks never settles, the way ethers leaves a
+    // request pending when its socket is destroyed mid-flight. Each listed
+    // block hangs for its first `timesEach` requests, then answers.
+    class HangingProvider extends MockProvider {
+      private readonly hangsLeft: Map<number, number>;
+
+      constructor(
+        url: string,
+        hangOn: Set<number>,
+        timesEach = Number.POSITIVE_INFINITY,
+      ) {
+        super(url);
+        this.hangsLeft = new Map(
+          [...hangOn].map((blockNumber) => [blockNumber, timesEach]),
+        );
+      }
+
+      getBlock(blockNumber: number): Promise<{
+        hash: string;
+        timestamp: number;
+        parentHash: string;
+      } | null> {
+        const left = this.hangsLeft.get(blockNumber) ?? 0;
+        if (left > 0) {
+          this.hangsLeft.set(blockNumber, left - 1);
+          return new Promise(() => {
+            // never settles
+          });
+        }
+        return super.getBlock(blockNumber);
+      }
+    }
+
+    // getBlock for the listed blocks resolves null for its first `timesEach`
+    // requests, the way a node answers for a block it does not have yet.
+    class NullBlockProvider extends MockProvider {
+      private readonly nullsLeft: Map<number, number>;
+
+      constructor(
+        url: string,
+        nullOn: Set<number>,
+        timesEach = Number.POSITIVE_INFINITY,
+      ) {
+        super(url);
+        this.nullsLeft = new Map(
+          [...nullOn].map((blockNumber) => [blockNumber, timesEach]),
+        );
+      }
+
+      getBlock(blockNumber: number): Promise<{
+        hash: string;
+        timestamp: number;
+        parentHash: string;
+      } | null> {
+        const left = this.nullsLeft.get(blockNumber) ?? 0;
+        if (left > 0) {
+          this.nullsLeft.set(blockNumber, left - 1);
+          return Promise.resolve(null);
+        }
+        return super.getBlock(blockNumber);
+      }
+    }
+
+    async function dispatchedBlocks(): Promise<number[]> {
+      const { enqueueBlockTrigger } = await import(
+        "../../block-dispatcher/sqs-enqueue.js"
+      );
+      return vi
+        .mocked(enqueueBlockTrigger)
+        .mock.calls.map(([message]) => message.triggerData.blockNumber);
+    }
+
+    function everyBlock(): BlockWorkflow[] {
+      return [makeWorkflow({ blockInterval: 1 })];
+    }
+
+    beforeEach(() => {
+      vi.stubEnv("SOCKET_MAX_AGE_MS", String(60 * 60_000));
+      vi.stubEnv("GET_BLOCK_TIMEOUT_MS", "1000");
+      vi.stubEnv("GET_BLOCK_RETRY_DELAY_MS", "100");
+      vi.spyOn(console, "log").mockImplementation((): void => {
+        // suppress test output
+      });
+      vi.spyOn(console, "warn").mockImplementation((): void => {
+        // suppress test output
+      });
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("dispatches from the pushed header without a getBlock call", async () => {
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: everyBlock(),
+      });
+      await monitor.start();
+      const provider = latestProvider();
+      const getBlock = vi.spyOn(provider, "getBlock");
+
+      pushHeader(provider, 10);
+      provider.emitBlock(10);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(getBlock).not.toHaveBeenCalled();
+      const { enqueueBlockTrigger } = await import(
+        "../../block-dispatcher/sqs-enqueue.js"
+      );
+      expect(enqueueBlockTrigger).toHaveBeenCalledWith(
+        expect.objectContaining({
+          triggerData: {
+            blockNumber: 10,
+            blockHash: headerHash(10),
+            blockTimestamp: BLOCK_TS,
+            parentHash: headerHash(9),
+          },
+        }),
+      );
+      await monitor.stop();
+    });
+
+    it("falls back to getBlock when no header was pushed", async () => {
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: everyBlock(),
+      });
+      await monitor.start();
+      const provider = latestProvider();
+      const getBlock = vi.spyOn(provider, "getBlock");
+
+      provider.emitBlock(10);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(getBlock).toHaveBeenCalledWith(10);
+      expect(await dispatchedBlocks()).toEqual([10]);
+      await monitor.stop();
+    });
+
+    it("falls back to getBlock when the pushed header is incomplete", async () => {
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: everyBlock(),
+      });
+      await monitor.start();
+      const provider = latestProvider();
+      const getBlock = vi.spyOn(provider, "getBlock");
+
+      pushHeader(provider, 10, { hash: undefined });
+      provider.emitBlock(10);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(getBlock).toHaveBeenCalledWith(10);
+      await monitor.stop();
+    });
+
+    it("keeps processing after a getBlock that never settles", async () => {
+      // Both attempts for block 10 hang; the retry from the next push answers.
+      providerFactory = (url) => new HangingProvider(url, new Set([10]), 2);
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: everyBlock(),
+      });
+      await monitor.start();
+      const provider = latestProvider();
+
+      provider.emitBlock(10);
+      await vi.advanceTimersByTimeAsync(0);
+      // Arrives while block 10 is still processing, so it is parked in
+      // pendingBlock. Without a bound on getBlock it would stay there.
+      provider.emitBlock(11);
+      // Two 1s timeouts and the 100ms pause between them.
+      await vi.advanceTimersByTimeAsync(2_200);
+
+      expect(monitor.getStatus().lastBlock).toBe(11);
+      expect(await dispatchedBlocks()).toEqual([10, 11]);
+      expect(console.warn).toHaveBeenCalledWith(
+        expect.stringContaining("Failed to fetch block 10 after 2 attempts"),
+        "getBlock timeout after 1000ms",
+      );
+      await monitor.stop();
+    });
+
+    it("retries a null getBlock result after the retry delay", async () => {
+      providerFactory = (url) => new NullBlockProvider(url, new Set([10]), 1);
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: everyBlock(),
+      });
+      await monitor.start();
+      const provider = latestProvider();
+      const getBlock = vi.spyOn(provider, "getBlock");
+
+      provider.emitBlock(10);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(getBlock).toHaveBeenCalledTimes(1);
+      expect(await dispatchedBlocks()).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(100);
+      expect(getBlock).toHaveBeenCalledTimes(2);
+      expect(await dispatchedBlocks()).toEqual([10]);
+      expect(monitor.getStatus().lastBlock).toBe(10);
+      expect(console.warn).not.toHaveBeenCalledWith(
+        expect.stringContaining("Failed to fetch block"),
+        expect.anything(),
+      );
+      await monitor.stop();
+    });
+
+    it("logs once when getBlock keeps returning null and holds before the block", async () => {
+      providerFactory = (url) => new NullBlockProvider(url, new Set([10]));
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: everyBlock(),
+      });
+      await monitor.start();
+      const provider = latestProvider();
+      const getBlock = vi.spyOn(provider, "getBlock");
+
+      provider.emitBlock(10);
+      await vi.advanceTimersByTimeAsync(200);
+
+      expect(getBlock).toHaveBeenCalledTimes(2);
+      const fetchWarnings = vi
+        .mocked(console.warn)
+        .mock.calls.filter(([message]) =>
+          String(message).includes("Failed to fetch block 10"),
+        );
+      expect(fetchWarnings).toEqual([
+        [
+          expect.stringContaining("Failed to fetch block 10 after 2 attempts"),
+          "getBlock returned null",
+        ],
+      ]);
+      expect(await dispatchedBlocks()).toEqual([]);
+      expect(monitor.getStatus().lastBlock).toBe(9);
+      await monitor.stop();
+    });
+
+    it("keeps processing when the socket closes while getBlock is in flight", async () => {
+      // Only the first provider hangs; the reconnect gets a healthy one.
+      providerFactory = (url) =>
+        providerInstances.length === 0
+          ? new HangingProvider(url, new Set([10]))
+          : new MockProvider(url);
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: everyBlock(),
+      });
+      await monitor.start();
+      const firstProvider = latestProvider();
+
+      firstProvider.emitBlock(10);
+      await vi.advanceTimersByTimeAsync(0);
+      firstProvider.websocket.emit("close");
+      // Reconnect backoff (1s) and both getBlock attempts (1s each).
+      await vi.advanceTimersByTimeAsync(2_500);
+
+      const secondProvider = latestProvider();
+      expect(secondProvider).not.toBe(firstProvider);
+      secondProvider.emitBlock(12);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(monitor.getStatus().lastBlock).toBe(12);
+      expect(await dispatchedBlocks()).toEqual([10, 11, 12]);
+      await monitor.stop();
+    });
+
+    it("stops a backfill at a block that cannot be fetched and retries it on the next push", async () => {
+      providerFactory = (url) => new HangingProvider(url, new Set([102]), 2);
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: everyBlock(),
+        resumeFromBlock: 100,
+      });
+      await monitor.start();
+      const provider = latestProvider();
+
+      provider.emitBlock(104);
+      await vi.advanceTimersByTimeAsync(2_200);
+
+      expect(await dispatchedBlocks()).toEqual([101]);
+      expect(monitor.getStatus().lastBlock).toBe(101);
+
+      provider.emitBlock(105);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(await dispatchedBlocks()).toEqual([101, 102, 103, 104, 105]);
+      expect(monitor.getStatus().lastBlock).toBe(105);
+      await monitor.stop();
+    });
+
+    it("skips a block after GET_BLOCK_MAX_HOLD_ATTEMPTS failed attempts and dispatches later blocks in the same pass", async () => {
+      vi.spyOn(console, "error").mockImplementation((): void => {
+        // suppress test output
+      });
+      // Two getBlock calls per range attempt, three range attempts.
+      providerFactory = (url) => new HangingProvider(url, new Set([102]), 6);
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: everyBlock(),
+        resumeFromBlock: 100,
+      });
+      await monitor.start();
+      const provider = latestProvider();
+      const getBlock = vi.spyOn(provider, "getBlock");
+      for (let blockNumber = 103; blockNumber <= 106; blockNumber++) {
+        pushHeader(provider, blockNumber);
+      }
+
+      provider.emitBlock(104);
+      await vi.advanceTimersByTimeAsync(2_200);
+      provider.emitBlock(105);
+      await vi.advanceTimersByTimeAsync(2_200);
+      expect(await dispatchedBlocks()).toEqual([101]);
+      expect(monitor.getStatus().lastBlock).toBe(101);
+      expect(console.error).not.toHaveBeenCalled();
+
+      provider.emitBlock(106);
+      await vi.advanceTimersByTimeAsync(2_200);
+
+      expect(await dispatchedBlocks()).toEqual([101, 103, 104, 105, 106]);
+      expect(monitor.getStatus().lastBlock).toBe(106);
+      // Later blocks dispatched from their pushed headers.
+      expect(getBlock.mock.calls.map(([blockNumber]) => blockNumber)).toEqual([
+        101, 102, 102, 102, 102, 102, 102,
+      ]);
+      expect(console.error).toHaveBeenCalledTimes(1);
+      expect(console.error).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /Skipping block 102 permanently after 3 failed fetch attempts.*wf-1/,
+        ),
+      );
+      await monitor.stop();
+    });
+
+    it("resets the hold count once a held block is dispatched", async () => {
+      vi.spyOn(console, "error").mockImplementation((): void => {
+        // suppress test output
+      });
+      // 102 fails one range attempt; 104 fails two.
+      class FlakyProvider extends HangingProvider {
+        constructor(url: string) {
+          super(url, new Set([102]), 2);
+        }
+        private readonly failsLeft = new Map([[104, 4]]);
+
+        getBlock(blockNumber: number): Promise<{
+          hash: string;
+          timestamp: number;
+          parentHash: string;
+        } | null> {
+          const left = this.failsLeft.get(blockNumber) ?? 0;
+          if (left > 0) {
+            this.failsLeft.set(blockNumber, left - 1);
+            return Promise.resolve(null);
+          }
+          return super.getBlock(blockNumber);
+        }
+      }
+      providerFactory = (url) => new FlakyProvider(url);
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: everyBlock(),
+        resumeFromBlock: 100,
+      });
+      await monitor.start();
+      const provider = latestProvider();
+
+      provider.emitBlock(103);
+      await vi.advanceTimersByTimeAsync(2_200);
+      expect(monitor.getStatus().lastBlock).toBe(101);
+
+      provider.emitBlock(104);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(await dispatchedBlocks()).toEqual([101, 102, 103]);
+      expect(monitor.getStatus().lastBlock).toBe(103);
+
+      // Two more failures: would reach 3 if the count carried over from 102.
+      provider.emitBlock(105);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(monitor.getStatus().lastBlock).toBe(103);
+      expect(console.error).not.toHaveBeenCalled();
+
+      provider.emitBlock(106);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(await dispatchedBlocks()).toEqual([101, 102, 103, 104, 105, 106]);
+      expect(console.error).not.toHaveBeenCalled();
+      await monitor.stop();
+    });
+
+    it("does not count a failed attempt against a held block while reconnecting", async () => {
+      vi.spyOn(console, "error").mockImplementation((): void => {
+        // suppress test output
+      });
+      // Only the first provider fails block 101; the reconnect gets a healthy one.
+      providerFactory = (url) =>
+        providerInstances.length === 0
+          ? new NullBlockProvider(url, new Set([101]))
+          : new MockProvider(url);
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: everyBlock(),
+        resumeFromBlock: 100,
+      });
+      await monitor.start();
+      const firstProvider = latestProvider();
+
+      firstProvider.emitBlock(101);
+      firstProvider.emitBlock(102);
+      // First attempt fails with a provider connected and counts.
+      await vi.advanceTimersByTimeAsync(150);
+      firstProvider.emitBlock(103);
+      firstProvider.websocket.emit("close");
+      // The next two attempts fail during the reconnect and do not count.
+      await vi.advanceTimersByTimeAsync(300);
+      expect(monitor.getStatus().lastBlock).toBe(100);
+      expect(console.error).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1_500);
+      const secondProvider = latestProvider();
+      expect(secondProvider).not.toBe(firstProvider);
+      secondProvider.emitBlock(104);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(await dispatchedBlocks()).toEqual([101, 102, 103, 104]);
+      expect(console.error).not.toHaveBeenCalled();
+      await monitor.stop();
+    });
+
+    it("advances lastProcessedBlock after each backfilled block and counts the push once", async () => {
+      const gate: { release: (() => void) | null } = { release: null };
+      class DeferredProvider extends MockProvider {
+        getBlock(blockNumber: number): Promise<{
+          hash: string;
+          timestamp: number;
+          parentHash: string;
+        } | null> {
+          if (blockNumber !== 103) {
+            return super.getBlock(blockNumber);
+          }
+          return new Promise((resolve) => {
+            gate.release = (): void => {
+              resolve({
+                hash: headerHash(103),
+                timestamp: BLOCK_TS,
+                parentHash: headerHash(102),
+              });
+            };
+          });
+        }
+      }
+      providerFactory = (url) => new DeferredProvider(url);
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: everyBlock(),
+        resumeFromBlock: 100,
+      });
+      await monitor.start();
+
+      latestProvider().emitBlock(105);
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Block 103 is in flight: 101 and 102 are already recorded.
+      expect(monitor.getStatus().lastBlock).toBe(102);
+      expect(monitor.getStatus().blocksReceived).toBe(0);
+      expect(await registry.metrics()).toContain(
+        'keeperhub_block_dispatcher_last_processed_block{chain="TestChain"} 102',
+      );
+
+      gate.release?.();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(monitor.getStatus().lastBlock).toBe(105);
+      expect(monitor.getStatus().blocksReceived).toBe(1);
+      expect(await registry.metrics()).toContain(
+        'keeperhub_block_dispatcher_blocks_received_total{chain="TestChain"} 1',
+      );
+      await monitor.stop();
+    });
+
+    it("does not reconnect during a backfill that outlasts BLOCK_ADVANCE_TIMEOUT_MS", async () => {
+      vi.stubEnv("BLOCK_ADVANCE_TIMEOUT_MS", "1500");
+      class SlowProvider extends MockProvider {
+        getBlock(blockNumber: number): Promise<{
+          hash: string;
+          timestamp: number;
+          parentHash: string;
+        } | null> {
+          return new Promise((resolve) => {
+            setTimeout(() => resolve(super.getBlock(blockNumber)), 500);
+          });
+        }
+      }
+      providerFactory = (url) => new SlowProvider(url);
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: everyBlock(),
+        resumeFromBlock: 100,
+      });
+      await monitor.start();
+
+      // Six blocks at 500ms each: 3s, twice the block advance timeout.
+      latestProvider().emitBlock(106);
+      await vi.advanceTimersByTimeAsync(3_100);
+
+      expect(providerInstances).toHaveLength(1);
+      expect(await dispatchedBlocks()).toEqual([101, 102, 103, 104, 105, 106]);
+      expect(monitor.getStatus().lastBlock).toBe(106);
+      await monitor.stop();
+    });
+
+    it("keeps at most 256 headers and evicts the oldest first", async () => {
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: everyBlock(),
+      });
+      await monitor.start();
+      const provider = latestProvider();
+      const getBlock = vi.spyOn(provider, "getBlock");
+
+      for (let blockNumber = 1; blockNumber <= 300; blockNumber++) {
+        pushHeader(provider, blockNumber);
+      }
+      // 300 pushed, 256 kept: 45..300. Block 44 was evicted, 45 was not.
+      provider.emitBlock(44);
+      await vi.advanceTimersByTimeAsync(0);
+      provider.emitBlock(45);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(getBlock.mock.calls).toEqual([[44]]);
+      expect(await dispatchedBlocks()).toEqual([44, 45]);
+      await monitor.stop();
+    });
+
+    it("clears cached headers on stop", async () => {
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: everyBlock(),
+      });
+      await monitor.start();
+      pushHeader(latestProvider(), 10);
+      await monitor.stop();
+
+      await monitor.start();
+      const provider = latestProvider();
+      const getBlock = vi.spyOn(provider, "getBlock");
+      provider.emitBlock(10);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(getBlock).toHaveBeenCalledWith(10);
+      await monitor.stop();
+    });
+
+    it("does not dispatch from a getBlock that settles after stop, nor from a queued block", async () => {
+      let release: (() => void) | null = null;
+      class DeferredProvider extends MockProvider {
+        getBlock(blockNumber: number): Promise<{
+          hash: string;
+          timestamp: number;
+          parentHash: string;
+        } | null> {
+          if (blockNumber !== 10) {
+            return super.getBlock(blockNumber);
+          }
+          return new Promise((resolve) => {
+            release = (): void => {
+              resolve({
+                hash: headerHash(10),
+                timestamp: BLOCK_TS,
+                parentHash: headerHash(9),
+              });
+            };
+          });
+        }
+      }
+      providerFactory = (url) => new DeferredProvider(url);
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: everyBlock(),
+      });
+      await monitor.start();
+      const provider = latestProvider();
+
+      provider.emitBlock(10);
+      await vi.advanceTimersByTimeAsync(0);
+      provider.emitBlock(11);
+      await vi.advanceTimersByTimeAsync(0);
+      await monitor.stop();
+      expect(release).not.toBeNull();
+      release?.();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(await dispatchedBlocks()).toEqual([]);
+      expect(monitor.getStatus().lastBlock).toBeNull();
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Resume after a previous monitor (reconciler recreate)
+  // -------------------------------------------------------------------------
+
+  describe("resumeFromBlock", () => {
+    beforeEach(() => {
+      vi.stubEnv("SOCKET_MAX_AGE_MS", String(60 * 60_000));
+      vi.spyOn(console, "log").mockImplementation((): void => {
+        // capture only; suppress test output
+      });
+      vi.spyOn(console, "warn").mockImplementation((): void => {
+        // suppress test output
+      });
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    async function dispatchedBlocks(): Promise<number[]> {
+      const { enqueueBlockTrigger } = await import(
+        "../../block-dispatcher/sqs-enqueue.js"
+      );
+      return vi
+        .mocked(enqueueBlockTrigger)
+        .mock.calls.map(([message]) => message.triggerData.blockNumber);
+    }
+
+    it("backfills the blocks after the resume block on the first block received", async () => {
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: [makeWorkflow({ blockInterval: 1 })],
+        resumeFromBlock: 100,
+      });
+      await monitor.start();
+      latestProvider().emitBlock(103);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(await dispatchedBlocks()).toEqual([101, 102, 103]);
+      expect(monitor.getStatus().lastBlock).toBe(103);
+      expect(console.log).toHaveBeenCalledWith(
+        expect.stringContaining("Resuming after block 100"),
+      );
+      await monitor.stop();
+    });
+
+    it("skips the backfill when the gap is over the backfill limit", async () => {
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: [makeWorkflow({ blockInterval: 1 })],
+        resumeFromBlock: 100,
+      });
+      await monitor.start();
+      latestProvider().emitBlock(250);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(await dispatchedBlocks()).toEqual([250]);
+      await monitor.stop();
+    });
+
+    it("starts fresh at the first block when no resume block is given", async () => {
+      const monitor = new ChainMonitor({
+        chain: makeChain(),
+        workflows: [makeWorkflow({ blockInterval: 1 })],
+        resumeFromBlock: null,
+      });
+      await monitor.start();
+      latestProvider().emitBlock(103);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(await dispatchedBlocks()).toEqual([103]);
+      await monitor.stop();
+    });
+  });
+});
+
+describe("parseNewHeadsHeader", () => {
+  const hash = `0x${"ab".repeat(32)}`;
+  const parentHash = `0x${"cd".repeat(32)}`;
+  const valid = { number: "0x1a", hash, parentHash, timestamp: "0x6553f100" };
+
+  it("parses a complete header", () => {
+    expect(parseNewHeadsHeader(valid)).toEqual({
+      blockNumber: 26,
+      header: { hash, parentHash, timestamp: 0x6553f100 },
+    });
+  });
+
+  it.each([
+    ["null", null],
+    ["a string", "0x1a"],
+    ["a header without hash", { ...valid, hash: undefined }],
+    ["a header without parentHash", { ...valid, parentHash: undefined }],
+    ["a header without timestamp", { ...valid, timestamp: undefined }],
+    ["a short hash", { ...valid, hash: "0xabc" }],
+    ["a decimal number", { ...valid, number: "26" }],
+    ["a non-hex timestamp", { ...valid, timestamp: "0xzz" }],
+  ])("returns null for %s", (_label, input) => {
+    expect(parseNewHeadsHeader(input)).toBeNull();
   });
 });

@@ -46,12 +46,13 @@ export function isSignInGatePath(pathname: string): boolean {
 }
 
 // Pages a visitor opens from outside the app and signs in on: an invite
-// link, a device approval, an OAuth client asking for access. Each is a
-// full-screen card of its own.
+// link, an ownership request, a device approval, an OAuth client asking for
+// access. Each is a full-screen card of its own.
 const LINKED_SIGN_IN_ROUTES: readonly string[] = [
   "/accept-invite",
   "/device",
   "/oauth/authorize",
+  "/ownership-transfer",
 ];
 
 export function isLinkedSignInPath(pathname: string): boolean {

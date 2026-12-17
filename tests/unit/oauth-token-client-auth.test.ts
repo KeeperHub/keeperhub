@@ -13,27 +13,21 @@ vi.mock("server-only", () => ({}));
 
 const {
   mockGetOAuthClient,
-  mockGetRefreshToken,
-  mockDeleteRefreshToken,
+  mockConsumeRefreshToken,
   mockStoreRefreshToken,
-  mockGetAuthCode,
-  mockDeleteAuthCode,
+  mockConsumeAuthCode,
 } = vi.hoisted(() => ({
   mockGetOAuthClient: vi.fn(),
-  mockGetRefreshToken: vi.fn(),
-  mockDeleteRefreshToken: vi.fn(async () => undefined),
+  mockConsumeRefreshToken: vi.fn(),
   mockStoreRefreshToken: vi.fn(async () => undefined),
-  mockGetAuthCode: vi.fn(),
-  mockDeleteAuthCode: vi.fn(async () => undefined),
+  mockConsumeAuthCode: vi.fn(),
 }));
 
 vi.mock("@/lib/mcp/oauth-store", () => ({
   getOAuthClient: mockGetOAuthClient,
-  getRefreshToken: mockGetRefreshToken,
-  deleteRefreshToken: mockDeleteRefreshToken,
+  consumeRefreshToken: mockConsumeRefreshToken,
   storeRefreshToken: mockStoreRefreshToken,
-  getAuthCode: mockGetAuthCode,
-  deleteAuthCode: mockDeleteAuthCode,
+  consumeAuthCode: mockConsumeAuthCode,
   REFRESH_TOKEN_TTL_MS: 1000,
 }));
 
@@ -88,17 +82,13 @@ function refreshRequest(body: Record<string, string>): Request {
 beforeEach(() => {
   for (const m of [
     mockGetOAuthClient,
-    mockGetRefreshToken,
-    mockDeleteRefreshToken,
+    mockConsumeRefreshToken,
     mockStoreRefreshToken,
-    mockGetAuthCode,
-    mockDeleteAuthCode,
+    mockConsumeAuthCode,
   ]) {
     m.mockReset();
   }
-  mockDeleteRefreshToken.mockResolvedValue(undefined);
   mockStoreRefreshToken.mockResolvedValue(undefined);
-  mockDeleteAuthCode.mockResolvedValue(undefined);
 });
 
 describe("token endpoint -- confidential client authentication", () => {
@@ -112,7 +102,7 @@ describe("token endpoint -- confidential client authentication", () => {
       })
     );
     expect(res.status).toBe(401);
-    expect(mockGetRefreshToken).not.toHaveBeenCalled();
+    expect(mockConsumeRefreshToken).not.toHaveBeenCalled();
     const body = (await res.json()) as {
       error: string;
       detail: string;
@@ -133,14 +123,14 @@ describe("token endpoint -- confidential client authentication", () => {
       })
     );
     expect(res.status).toBe(401);
-    expect(mockGetRefreshToken).not.toHaveBeenCalled();
+    expect(mockConsumeRefreshToken).not.toHaveBeenCalled();
     const body = (await res.json()) as { error: string };
     expect(body.error).toBe("invalid_client");
   });
 
   it("accepts refresh with the correct client_secret", async () => {
     mockGetOAuthClient.mockResolvedValue(client("client_secret_post"));
-    mockGetRefreshToken.mockResolvedValue({
+    mockConsumeRefreshToken.mockResolvedValue({
       token: "rt-1",
       clientId: "client-1",
       userId: "user-1",
@@ -157,12 +147,12 @@ describe("token endpoint -- confidential client authentication", () => {
       })
     );
     expect(res.status).toBe(200);
-    expect(mockGetRefreshToken).toHaveBeenCalled();
+    expect(mockConsumeRefreshToken).toHaveBeenCalled();
   });
 
   it("accepts refresh from a public PKCE client with no secret", async () => {
     mockGetOAuthClient.mockResolvedValue(client("none"));
-    mockGetRefreshToken.mockResolvedValue({
+    mockConsumeRefreshToken.mockResolvedValue({
       token: "rt-1",
       clientId: "client-1",
       userId: "user-1",
@@ -182,7 +172,7 @@ describe("token endpoint -- confidential client authentication", () => {
 
   it("accepts the client_secret via HTTP Basic auth", async () => {
     mockGetOAuthClient.mockResolvedValue(client("client_secret_basic"));
-    mockGetRefreshToken.mockResolvedValue({
+    mockConsumeRefreshToken.mockResolvedValue({
       token: "rt-1",
       clientId: "client-1",
       userId: "user-1",
@@ -217,7 +207,7 @@ describe("token endpoint -- confidential client authentication", () => {
       .replace(/\//g, "_")
       .replace(/=/g, "");
     mockGetOAuthClient.mockResolvedValue(client("none"));
-    mockGetAuthCode.mockResolvedValue({
+    mockConsumeAuthCode.mockResolvedValue({
       code: "code-1",
       clientId: "client-1",
       redirectUri: "https://example.com/cb",
@@ -238,7 +228,7 @@ describe("token endpoint -- confidential client authentication", () => {
       })
     );
     expect(res.status).toBe(200);
-    expect(mockGetAuthCode).toHaveBeenCalled();
+    expect(mockConsumeAuthCode).toHaveBeenCalled();
   });
 
   it("rejects authorization_code exchange when a confidential client omits client_secret", async () => {
@@ -253,7 +243,7 @@ describe("token endpoint -- confidential client authentication", () => {
       })
     );
     expect(res.status).toBe(401);
-    expect(mockGetAuthCode).not.toHaveBeenCalled();
+    expect(mockConsumeAuthCode).not.toHaveBeenCalled();
     const body = (await res.json()) as { error: string };
     expect(body.error).toBe("invalid_client");
   });

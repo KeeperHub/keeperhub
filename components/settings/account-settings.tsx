@@ -22,6 +22,8 @@ type AccountSettingsProps = {
   awaitingEmailOtp?: boolean;
   totpCode?: string;
   emailOtp?: string;
+  newEmailOtp?: string;
+  onNewEmailOtpChange?: (code: string) => void;
   onNameChange: (name: string) => void;
   onEmailChange: (email: string) => void;
   onTotpChange?: (code: string) => void;
@@ -35,6 +37,8 @@ export function AccountSettings({
   awaitingEmailOtp,
   totpCode,
   emailOtp,
+  newEmailOtp,
+  onNewEmailOtpChange,
   onNameChange,
   onEmailChange,
   onTotpChange,
@@ -67,6 +71,25 @@ export function AccountSettings({
             value={accountEmail}
           />
         </div>
+
+        {showMfaCode && awaitingEmailOtp && (
+          <div className="space-y-2">
+            <Label className="ml-1" htmlFor="account-new-email-otp">
+              Code sent to your new email
+            </Label>
+            <Input
+              autoComplete="one-time-code"
+              className="text-center font-mono text-lg tracking-[0.3em]"
+              id="account-new-email-otp"
+              inputMode="numeric"
+              maxLength={6}
+              onChange={(e) =>
+                onNewEmailOtpChange?.(e.target.value.replace(/\D/g, ""))
+              }
+              value={newEmailOtp ?? ""}
+            />
+          </div>
+        )}
 
         {showMfaCode && (
           <DualFactorInput

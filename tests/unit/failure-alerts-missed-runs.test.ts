@@ -1,4 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { scheduleDispatchKey } from "@/keeperhub-scheduler/lib/dispatch-key";
+import {
+  cronOccurrencesBetween,
+  intervalOccurrencesBetween,
+} from "@/keeperhub-scheduler/schedule-dispatcher/dispatch";
 import {
   graceFor,
   lastDueAt,
@@ -164,5 +169,59 @@ describe("graceFor", () => {
     expect(graceFor({ ...every5, cronExpression: "0 * * * *" }, at)).toBe(
       10 * 60_000
     );
+  });
+});
+
+describe("the missed run's dispatch key", () => {
+  const scheduleId = "sched-1";
+  const dispatcherKeys = (occurrences: Date[]): string[] =>
+    occurrences.map((occurrence) =>
+      scheduleDispatchKey(scheduleId, occurrence)
+    );
+
+  it("matches the dispatcher's key on an interval schedule with a millisecond anchor", () => {
+    const anchorAt = new Date("2026-10-28T10:00:07.123Z");
+    const schedule = { ...every5, intervalSeconds: 15 * 60, anchorAt };
+    const dueAt = missedDueAt({
+      schedule,
+      lastStartedAt: new Date("2026-10-28T11:45:07.200Z"),
+      notBefore: longAgo,
+      now,
+    });
+    expect(dueAt?.toISOString()).toBe("2026-10-28T12:00:07.123Z");
+    const sent = intervalOccurrencesBetween(
+      15 * 60,
+      // The dispatcher reads anchorAt back from JSON, as an ISO string.
+      new Date(anchorAt.toISOString()),
+      new Date("2026-10-28T11:59:00Z"),
+      new Date("2026-10-28T12:01:00Z")
+    );
+    expect(dispatcherKeys(sent)).toEqual([
+      scheduleDispatchKey(scheduleId, dueAt as Date),
+    ]);
+    expect(scheduleDispatchKey(scheduleId, dueAt as Date)).toBe(
+      "schedule:sched-1:2026-10-28T12:00:07.123Z"
+    );
+  });
+
+  it("matches the dispatcher's key on a cron schedule", () => {
+    const dueAt = missedDueAt({
+      schedule: every5,
+      lastStartedAt: new Date("2026-10-28T12:04:30Z"),
+      notBefore: longAgo,
+      now,
+    });
+    const sent = cronOccurrencesBetween(
+      every5.cronExpression,
+      every5.timezone,
+      new Date("2026-10-28T12:09:00Z"),
+      new Date("2026-10-28T12:11:00Z")
+    );
+    expect(dispatcherKeys(sent)).toEqual([
+      scheduleDispatchKey(scheduleId, dueAt as Date),
+    ]);
+    expect(dispatcherKeys(sent)).toEqual([
+      "schedule:sched-1:2026-10-28T12:10:00.000Z",
+    ]);
   });
 });

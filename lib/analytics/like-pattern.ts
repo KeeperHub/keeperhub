@@ -1,3 +1,5 @@
+const LIKE_WILDCARDS = /[\\%_]/g;
+
 /**
  * `%` and `_` are LIKE wildcards, so a search term carrying either silently
  * widens the match: `my_workflow` would also match `myXworkflow`, and `100%`
@@ -9,5 +11,9 @@
  * depend on that default.
  */
 export function likePattern(term: string): string {
-  return `%${term.replace(/[\\%_]/g, "\\$&")}%`;
+  return `%${escapeLike(term)}%`;
+}
+
+export function escapeLike(term: string): string {
+  return term.replace(LIKE_WILDCARDS, "\\$&");
 }

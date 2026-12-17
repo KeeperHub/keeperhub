@@ -11,7 +11,7 @@ The Analytics API provides insights into workflow and direct execution performan
 
 All analytics routes accept either a session cookie or an organization API key (`Authorization: Bearer $KEEPERHUB_API_KEY`) except the two that are session-only:
 
-- **`GET /api/analytics/summary`**, **`GET /api/analytics/time-series`**, **`GET /api/analytics/networks`**, **`GET /api/analytics/runs`**, and **`GET /api/analytics/spend-cap`** accept a `kh_` organization key with the `mcp:read` scope. A legacy key with no scope is admitted (an unscoped key means full access). A session caller carries no scope and is unaffected - the scope gate applies to key callers only.
+- **`GET /api/analytics/summary`**, **`GET /api/analytics/time-series`**, **`GET /api/analytics/networks`**, **`GET /api/analytics/rpc-usage`**, **`GET /api/analytics/runs`**, and **`GET /api/analytics/spend-cap`** accept a `kh_` organization key with the `mcp:read` scope. A legacy key with no scope is admitted (an unscoped key means full access). A session caller carries no scope and is unaffected - the scope gate applies to key callers only.
 - **`GET /api/analytics/stream`** is session-only: it is a server-sent-events feed consumed by a browser `EventSource`, which cannot send an `Authorization` header, so a key has no way to use it.
 - **`GET /api/analytics/runs/{executionId}/steps`** is session-only: it reads the caller's organization from the session.
 
@@ -41,6 +41,7 @@ Returns aggregated analytics for the organization including run counts, success 
   "errorCount": 70,
   "cancelledCount": 0,
   "skippedCount": 0,
+  "notLandedCount": 0,
   "successRate": 0.944,
   "avgDurationMs": 2340,
   "totalGasWei": "15000000000000000",
@@ -52,6 +53,7 @@ Returns aggregated analytics for the organization including run counts, success 
     "errorCount": 80,
     "cancelledCount": 0,
     "skippedCount": 0,
+    "notLandedCount": 0,
     "avgDurationMs": 2510,
     "totalGasWei": "14000000000000000",
     "sponsoredGasWei": "1800000000000000"
@@ -63,17 +65,18 @@ Returns aggregated analytics for the organization including run counts, success 
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `totalRuns` | number | `successCount + errorCount`. Runs that are still pending or running are not counted, and neither are the runs that were cancelled or skipped, so this is not the total of every row List Runs returns. The four figures do not sum to it, deliberately |
+| `totalRuns` | number | `successCount + errorCount`. Runs that are still pending or running are not counted, and neither are the runs that were cancelled, skipped or not landed, so this is not the total of every row List Runs returns. These figures do not sum to it, deliberately |
 | `successCount` | number | Runs that completed successfully |
 | `errorCount` | number | Runs that failed |
 | `cancelledCount` | number | Workflow runs that were cancelled |
-| `skippedCount` | number | Workflow runs with status `skipped`: a run the platform refused before it started (over the plan limit, a gated action, an unpaid pay-as-you-go charge, or a workflow that cannot run), or an expired price signal. Refusals of one workflow for one reason share a row per hour, so this counts rows, not refused attempts |
+| `skippedCount` | number | Workflow runs with status `skipped`: a run the platform refused before it started (over the plan limit, a gated action, an unpaid pay-as-you-go charge, or a workflow that cannot run), an expired price signal, Block trigger dispatches skipped while a previous run was still running, a run whose bundle step found an earlier run's bundle still in flight and sent nothing (the run's other steps still ran, and may have sent transactions), or a run whose bundle step is waiting for its Not before time. Refusals of one workflow for one reason share a row per hour, and the skips behind one running run share one row, so this counts rows, not attempts. Skipped runs do not count toward your plan's runs, except waiting runs and runs skipped because an earlier run's bundle (or public copy) was in flight ([Billing in the Web3 docs](/plugins/web3#send-as-bundle)) |
+| `notLandedCount` | number | Workflow runs with status `not_landed`: the run finished, but a bundle in it was not seen in its target blocks. Neither a success nor a failure, but they count toward your plan's runs. A bundle that could not be checked can still land within about a day; then the run changes to `success`, or to `error` if the call reverted |
 | `successRate` | number | Fraction of runs that succeeded, `0` to `1`, not a percentage. The dashboard renders it by multiplying by 100, so a consumer that wants a percentage has to do the same |
 | `avgDurationMs` | number or null | Mean duration in milliseconds, or `null` when the window holds no completed run to average |
 | `totalGasWei` | string | Every wei the runs burned over the range, sponsored gas included. A decimal string, because the figure overflows a JavaScript number |
 | `sponsoredGasWei` | string | The sponsored portion of `totalGasWei`, read from the gas-credit ledger. A subset rather than a second figure: adding the two double counts, and the wallet-paid share is the subtraction |
 | `activeRuns` | number | Runs in flight at the moment of the request, counted for the organization rather than the window. Under `projectId` it is scoped to that project and covers workflow runs only, because the direct-execution count is skipped when the parameter is set |
-| `previousPeriod` | object | The same counts over the window immediately before this one, so a caller can render deltas. It carries `totalRuns`, `successCount`, `errorCount`, `cancelledCount`, `skippedCount`, `avgDurationMs`, `totalGasWei` and `sponsoredGasWei`, and deliberately not `successRate` or `activeRuns`: derive the previous rate from its own `successCount / totalRuns` |
+| `previousPeriod` | object | The same counts over the window immediately before this one, so a caller can render deltas. It carries `totalRuns`, `successCount`, `errorCount`, `cancelledCount`, `skippedCount`, `notLandedCount`, `avgDurationMs`, `totalGasWei` and `sponsoredGasWei`, and deliberately not `successRate` or `activeRuns`: derive the previous rate from its own `successCount / totalRuns` |
 
 ## Get Time Series Data
 
@@ -107,6 +110,7 @@ Same as the summary endpoint, plus:
       "error": 2,
       "cancelled": 0,
       "skipped": 0,
+      "notLanded": 0,
       "pending": 0,
       "running": 0
     }
@@ -149,6 +153,86 @@ Same as the summary endpoint, including `projectId`: it excludes direct executio
 
 `executionCount` is not a run count on the workflow half. The direct half counts direct executions that reached `completed` or `failed`, but the workflow half has no run-status predicate: it counts every `workflow_execution_logs` row that recorded gas, which is one per gas-bearing step, including steps of a run that is still in progress. `successCount` and `errorCount` on that half are step statuses for the same reason. Summing `executionCount` across networks therefore gives settled direct executions plus gas-bearing workflow steps, which is what this Gas Breakdown table shows, rather than run volume.
 
+## Get RPC Usage
+
+```http
+GET /api/analytics/rpc-usage
+```
+
+Returns the RPC requests made on behalf of the organization, split between the organization's own endpoints and KeeperHub endpoints.
+
+Usage covers the whole organization; it is not split by project.
+
+Usage is recorded per hour, so buckets are never narrower than one hour, and a window that starts part way through an hour includes that whole hour. Otherwise buckets follow the same widths as the time series endpoint, and every bucket in the window is returned.
+
+### Query Parameters
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `range` | string | Time range: `1h`, `24h`, `7d`, `30d`, `custom` (default: `24h`) |
+| `customStart` | string | ISO timestamp for custom range start |
+| `customEnd` | string | ISO timestamp for custom range end |
+| `tz` | string | IANA time zone the buckets are truncated in (default: `UTC`) |
+
+### Response
+
+```json
+{
+  "summary": {
+    "requests": 1200,
+    "ownRequests": 1150,
+    "platformRequests": 50,
+    "errors": 4,
+    "timeouts": 1,
+    "rateLimited": 0,
+    "failovers": 2,
+    "avgLatencyMs": 85,
+    "maxLatencyMs": 940,
+    "wsConnects": 3,
+    "wsReconnects": 1,
+    "eventsReceived": 420
+  },
+  "ownRpcOnlyChains": [
+    {
+      "chainId": 8453,
+      "chainName": "Base",
+      "platformRequests": 0
+    }
+  ],
+  "intervalMs": 3600000,
+  "buckets": [
+    {
+      "timestamp": "2024-01-01T00:00:00Z",
+      "ownRequests": 48,
+      "platformRequests": 2,
+      "errors": 0
+    }
+  ],
+  "breakdown": [
+    {
+      "origin": "org",
+      "configId": "cfg_8bq2k1",
+      "configName": "Primary Base node",
+      "configRemoved": false,
+      "chainId": 8453,
+      "chainName": "Base",
+      "requests": 1150,
+      "errors": 3,
+      "timeouts": 1,
+      "rateLimited": 0,
+      "failovers": 2,
+      "avgLatencyMs": 80,
+      "maxLatencyMs": 940,
+      "wsConnects": 3,
+      "wsReconnects": 1,
+      "eventsReceived": 420
+    }
+  ]
+}
+```
+
+`origin` is `org` for the organization's own endpoints and `platform` for KeeperHub endpoints, which carry `configId: null`. A breakdown row whose endpoint was removed keeps its usage with `configName: null` and `configRemoved: true`. `avgLatencyMs` and `maxLatencyMs` are `null` when there were no requests. `ownRpcOnlyChains` lists each chain on which the organization currently uses its own endpoints only, with the requests KeeperHub endpoints served on that chain in the range; `platformRequests` is expected to be `0` for each of them.
+
 ## List Runs
 
 ```http
@@ -164,9 +248,10 @@ Returns a unified list of both workflow executions and direct executions with pa
 | `range` | string | Time range filter (same as summary) |
 | `customStart` | string | ISO timestamp for custom range start |
 | `customEnd` | string | ISO timestamp for custom range end |
-| `status` | string | Filter by status. Repeatable. One of `pending`, `running`, `success`, `error`, `system_error`, `external_error`, `skipped`, `cancelled` |
+| `status` | string | Filter by status. Repeatable. One of `pending`, `running`, `success`, `error`, `system_error`, `external_error`, `skipped`, `not_landed`, `cancelled` |
 | `source` | string | Filter by source: `workflow`, `direct`. Repeatable |
 | `network` | string | Restrict to these networks. Repeatable |
+| `rpcEndpoint` | string | Which endpoints served the run's RPC calls: `org` for any of the organization's own endpoints, `platform` for KeeperHub, or one endpoint's `rpcConfigId`. Repeatable. A run that used several endpoints matches each of them |
 | `gas` | string | How the run's gas was paid: `sponsored`, `wallet` or `free`. Repeatable. Any other value is dropped rather than refused, so `?gas=8453` returns the unfiltered list with no error: filter by chain with `network` above |
 | `durationMin` | number | Only runs at or above this duration, in milliseconds |
 | `durationMax` | number | Only runs strictly below this duration, in milliseconds. The bound is exclusive: a run of exactly this duration is not returned |
@@ -308,10 +393,19 @@ A bare array, with no envelope:
     "forEachNodeId": null,
     "network": null,
     "gasCostWei": null,
-    "sponsored": false
+    "sponsored": false,
+    "rpcOrigin": null,
+    "rpcConfigId": null,
+    "rpcConfigName": null,
+    "rpcFailedOver": false,
+    "rpcEndpoints": []
   }
 ]
 ```
+
+`rpcOrigin` says which endpoint served the step's RPC calls: `org` for one of the organization's own endpoints, named by `rpcConfigId` and `rpcConfigName`, or `platform` for KeeperHub. It is `null` for steps that made no RPC call. `rpcConfigName` is `null` when the endpoint has since been removed. `rpcFailedOver` is `true` when one of the step's own calls moved from the primary endpoint to the fallback.
+
+`rpcEndpoints` lists every endpoint the step's calls reached, the busiest first. Each entry has `origin`, `configId` and `configName` as above, `position` (`primary` or `fallback` in the step's route), `requests` and `errors`. A step that failed over from its own endpoint to KeeperHub lists both. Reads KeeperHub makes for its own purposes during the step, such as checking the gas it sponsored, are not listed. Steps recorded before this field existed return an empty list.
 
 A step's input and output are not part of this response: the log carries what the
 run did (`nodeName`, `nodeType`, `status`, timings, `error`) and the on-chain
@@ -338,6 +432,8 @@ GET /api/analytics/spend-cap
 Returns current spending status against the daily spending caps.
 
 `dailyCapWei` and `dailySolanaCapLamports` report what the organization configured, and are `null` when it configured nothing. That is not the same as being uncapped: the `effective*` fields carry the figure enforcement actually applies, which is the platform default whenever `usingDefault*` is true. Plan against the effective figures.
+
+`dailyUsedWei` includes value held by Send as Bundle steps whose bundle was not included but can still be mined (see [Spending Caps](/api/direct-execution)), so it can be above what actually moved today.
 
 ### Response
 

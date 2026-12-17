@@ -28,8 +28,15 @@ export async function testEvmChain(
         method: "eth_chainId",
         params: [],
       }),
+      redirect: "manual",
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
+    if (response.status >= 300 && response.status < 400) {
+      return {
+        success: false,
+        error: `RPC endpoint redirected (HTTP ${response.status}) and the connection test does not follow redirects. Set the RPC URL to the address that serves JSON-RPC.`,
+      };
+    }
     if (!response.ok) {
       return {
         success: false,

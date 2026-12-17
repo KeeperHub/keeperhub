@@ -2,11 +2,54 @@ import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { tags } from "@/lib/db/schema";
+import { ApiErrorCodes, apiError } from "@/lib/errors/api-envelope";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
-import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
+import {
+  authFailureResponse,
+  getDualAuthContext,
+  resolveOrganizationId,
+} from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
+import { getOrgTag } from "@/lib/tags/queries";
+
+export async function GET(
+  request: Request,
+  context: { params: Promise<{ tagId: string }> }
+): Promise<NextResponse> {
+  try {
+    const { tagId } = await context.params;
+
+    const authCtx = await resolveOrganizationId(request);
+    if ("error" in authCtx) {
+      return authFailureResponse(authCtx, request.headers);
+    }
+
+    const tag = await getOrgTag(authCtx.organizationId, tagId);
+    if (!tag) {
+      return apiError({
+        status: 404,
+        code: ApiErrorCodes.NOT_FOUND,
+        detail: "Tag not found",
+        requestHeaders: request.headers,
+      });
+    }
+
+    return NextResponse.json(tag);
+  } catch (error) {
+    logSystemError(ErrorCategory.DATABASE, "[Tags] Failed to get tag", error, {
+      endpoint: "/api/tags/[tagId]",
+      operation: "get",
+    });
+    return apiError({
+      status: 500,
+      code: ApiErrorCodes.INTERNAL_ERROR,
+      detail: "Failed to get tag",
+      requestHeaders: request.headers,
+    });
+  }
+}
 
 export async function PATCH(
   request: Request,

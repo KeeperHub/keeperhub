@@ -2,11 +2,56 @@ import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { projects } from "@/lib/db/schema";
+import { ApiErrorCodes, apiError } from "@/lib/errors/api-envelope";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
-import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
+import {
+  authFailureResponse,
+  getDualAuthContext,
+  resolveOrganizationId,
+} from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
+import { getOrgProject } from "@/lib/projects/queries";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
+
+export async function GET(
+  request: Request,
+  context: { params: Promise<{ projectId: string }> }
+) {
+  try {
+    const { projectId } = await context.params;
+
+    const authCtx = await resolveOrganizationId(request);
+    if ("error" in authCtx) {
+      return authFailureResponse(authCtx, request.headers);
+    }
+
+    const project = await getOrgProject(authCtx.organizationId, projectId);
+    if (!project) {
+      return apiError({
+        status: 404,
+        code: ApiErrorCodes.NOT_FOUND,
+        detail: "Project not found",
+        requestHeaders: request.headers,
+      });
+    }
+
+    return NextResponse.json(project);
+  } catch (error) {
+    logSystemError(
+      ErrorCategory.DATABASE,
+      "[Projects] Failed to get project",
+      error,
+      { endpoint: "/api/projects/[projectId]", operation: "get" }
+    );
+    return apiError({
+      status: 500,
+      code: ApiErrorCodes.INTERNAL_ERROR,
+      detail: "Failed to get project",
+      requestHeaders: request.headers,
+    });
+  }
+}
 
 export async function PATCH(
   request: Request,

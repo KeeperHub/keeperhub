@@ -2,7 +2,7 @@ import { filterPickerVisible } from "@/lib/workflow/soft-delete";
 
 /**
  * The workflow last updated, among those the workflow lists show (not the
- * internal "__current__" scratch workflow, nor a deleted one).
+ * internal current-workflow scratch workflow, nor a deleted one).
  */
 export function latestVisibleWorkflow<
   T extends {

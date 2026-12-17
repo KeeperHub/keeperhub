@@ -2,7 +2,7 @@
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 
 import { init } from "@sentry/nextjs";
-import { scrubSentryEvent } from "@/lib/rpc/scrub-rpc-urls";
+import { scrubSentryEvent } from "@/lib/rpc/scrub-sentry-event";
 
 const { SENTRY_DSN, SENTRY_ENVIRONMENT } = process.env;
 
@@ -22,15 +22,20 @@ if (SENTRY_DSN) {
     // Enable logs to be sent to Sentry
     enableLogs: true,
 
-    // Enable sending user PII (Personally Identifiable Information)
-    // https://docs.sentry.io/platforms/javascript/guides/nextjs/configuration/options/#sendDefaultPii
-    sendDefaultPii: true,
+    // As sentry.server.config.ts.
+    dataCollection: {
+      cookies: false,
+      httpBodies: [],
+    },
 
     // Same reasoning as sentry.server.config.ts: strip provider keys that an
     // SDK error inlined into its message before the event leaves the process.
     beforeSend(event) {
-      scrubSentryEvent(event);
-      return event;
+      return scrubSentryEvent(event) ? event : null;
+    },
+    // Transactions carry request headers and RPC span URLs too.
+    beforeSendTransaction(event) {
+      return scrubSentryEvent(event) ? event : null;
     },
   });
 }

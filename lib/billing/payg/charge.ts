@@ -5,7 +5,8 @@ import { autopayForExecution } from "./autopay";
 import { type PaygBlockReason, paygBlockMessage } from "./errors";
 
 export type PaygChargeResult =
-  | { ok: true; txHash: string }
+  // txHash is null when an owed charge of the organization paid it (no transfer).
+  | { ok: true; txHash: string | null }
   | { ok: false; reason: PaygBlockReason; message: string };
 
 export type PaygChargeMaybe =
@@ -38,7 +39,7 @@ export async function chargePaygIfBillable(params: {
 
 /**
  * Charge one PAYG execution and return a caller-agnostic result: the settled tx
- * hash on success, or a block reason plus its user-facing message on failure.
+ * hash (null when paid by credit) on success, or a block reason plus its user-facing message on failure.
  * Call this only for orgs already known to be on the PAYG plan, at the single
  * point the execution actually runs (the executor for enqueued runs, the
  * direct-execute routes for inline runs) so each execution settles exactly once.

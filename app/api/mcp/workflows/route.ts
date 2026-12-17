@@ -7,7 +7,7 @@ import { HttpStatus } from "@/lib/http-status";
 import { checkIpRateLimit, getClientIp } from "@/lib/mcp/rate-limit";
 import { applyRateLimitHeaders } from "@/lib/rate-limit-headers";
 import { sanitizeDescription } from "@/lib/sanitize-description";
-import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
+import { workflowNotRetiredConditions } from "@/lib/workflow/executable";
 
 const MAX_LIMIT = 100;
 const DEFAULT_LIMIT = 20;
@@ -103,8 +103,12 @@ export async function GET(request: Request): Promise<NextResponse> {
     const offset = (page - 1) * limit;
     const sort = readSort(searchParams.get("sort"));
 
-    // KEEP-440: soft-deleted workflows must never surface in the public catalog.
-    const baseFilter = and(eq(workflows.isListed, true), workflowNotDeleted());
+    // Soft-deleted and deactivated workflows, and those of a deactivated org,
+    // must never surface in the public catalog.
+    const baseFilter = and(
+      eq(workflows.isListed, true),
+      workflowNotRetiredConditions()
+    );
     const textFilter = q
       ? or(
           ilike(workflows.name, `%${escapeLikePattern(q)}%`),

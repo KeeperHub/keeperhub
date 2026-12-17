@@ -1,11 +1,16 @@
 import { z } from "zod";
+import { isSavedNodeStatus } from "@/lib/workflow/saved-node-status";
 import type { WorkflowEdge, WorkflowNode } from "@/lib/workflow/store";
+import { withOnlySafeWeb3Connections } from "@/lib/workflow/web3-connection";
 import { findActionById, flattenConfigFields } from "@/plugins/registry";
 
 // SEC: Webhook URLs must use https only. Rejects http://, file://, javascript:, etc.
 const HTTPS_URL_REGEX = /^https:\/\//;
 
 export const WORKFLOW_EXPORT_VERSION = 1;
+
+/** Value of `connectionIds` on a file exported with its connection ids kept. */
+export const CONNECTION_IDS_KEPT = "kept";
 
 const positionSchema = z.object({
   x: z.number(),
@@ -21,7 +26,13 @@ const nodeDataSchema = z
     // CRITICAL: data.config keeps z.record(z.string(), z.unknown()) — plugin-specific keys must remain free.
     // .strict() lives ONLY on the outer envelope, not on config.
     config: z.record(z.string(), z.unknown()).optional(),
-    status: z.enum(["idle", "running", "success", "error"]).optional(),
+    // Run state only: a known one is kept as before, any other (a run view's
+    // own, such as "not-included") is dropped so older exports still import.
+    status: z
+      .string()
+      .max(32)
+      .optional()
+      .transform((status) => (isSavedNodeStatus(status) ? status : undefined)),
     enabled: z.boolean().optional(),
   })
   .strict();
@@ -64,6 +75,8 @@ export const workflowExportV1Schema = z
     nodes: z.array(exportNodeSchema).max(200),
     edges: z.array(exportEdgeSchema).max(500),
     integrationBindings: z.array(integrationBindingSchema),
+    // Only the exact value "kept" means kept; any other marker imports as stripped.
+    connectionIds: z.unknown().optional(),
   })
   .superRefine((value, ctx) => {
     const nodesById = new Map(value.nodes.map((n) => [n.id, n]));
@@ -117,8 +130,6 @@ export type WorkflowExportIntegrationBinding = z.infer<
   typeof integrationBindingSchema
 >;
 
-const STRIPPED_CONFIG_KEYS = ["integrationId", "integrationConfig"] as const;
-
 /**
  * Config keys on this action that hold a connection id of their own.
  *
@@ -146,14 +157,35 @@ function connectionConfigKeys(actionType: unknown): string[] {
     .map((field) => field.key);
 }
 
+/**
+ * What happens to a node's connection ids: removed, left as they are, or
+ * kept only when the id is in the set (an import keeps its own organization's).
+ */
+type ConnectionHandling = "strip" | "keep" | ReadonlySet<string>;
+
+function keepsConnectionId(
+  handling: ConnectionHandling,
+  value: unknown
+): boolean {
+  if (handling === "keep") {
+    return true;
+  }
+  if (handling === "strip") {
+    return false;
+  }
+  return typeof value === "string" && handling.has(value);
+}
+
 function stripIntegrationFromConfig(
-  config: Record<string, unknown> | undefined
+  config: Record<string, unknown> | undefined,
+  handling: ConnectionHandling = "strip"
 ): {
   config: Record<string, unknown> | undefined;
   integrationType: string | undefined;
+  droppedConnection: boolean;
 } {
   if (!config) {
-    return { config, integrationType: undefined };
+    return { config, integrationType: undefined, droppedConnection: false };
   }
 
   const integrationType =
@@ -163,30 +195,38 @@ function stripIntegrationFromConfig(
 
   const connectionKeys = connectionConfigKeys(config.actionType);
   const stripped: Record<string, unknown> = {};
+  let droppedConnection = false;
   for (const [key, value] of Object.entries(config)) {
-    if ((STRIPPED_CONFIG_KEYS as readonly string[]).includes(key)) {
+    if (key === "integrationConfig") {
       continue;
     }
-    if (connectionKeys.includes(key)) {
+    const isConnectionKey =
+      key === "integrationId" || connectionKeys.includes(key);
+    if (isConnectionKey && !keepsConnectionId(handling, value)) {
+      droppedConnection = droppedConnection || Boolean(value);
       continue;
     }
     stripped[key] = value;
   }
 
-  return { config: stripped, integrationType };
+  return { config: stripped, integrationType, droppedConnection };
 }
 
 /**
  * Build a v1 export payload from a stored workflow record. Strips
  * `integrationId`/`integrationConfig` from action node configs and records
- * the integration type per node so an importer can re-bind credentials.
+ * the integration type per node so an importer can re-bind credentials. With
+ * `keepConnectionIds` the connection ids stay and the file says so.
  */
-export function buildWorkflowExportV1(workflow: {
-  name: string;
-  description: string | null;
-  nodes: WorkflowNode[];
-  edges: WorkflowEdge[];
-}): WorkflowExportV1 {
+export function buildWorkflowExportV1(
+  workflow: {
+    name: string;
+    description: string | null;
+    nodes: WorkflowNode[];
+    edges: WorkflowEdge[];
+  },
+  options: { keepConnectionIds?: boolean } = {}
+): WorkflowExportV1 {
   const integrationBindings: WorkflowExportIntegrationBinding[] = [];
 
   // "add" is a UI placeholder; never include it in the export.
@@ -196,7 +236,8 @@ export function buildWorkflowExportV1(workflow: {
 
   const exportNodes = persistedNodes.map((node) => {
     const { config, integrationType } = stripIntegrationFromConfig(
-      node.data?.config
+      node.data?.config,
+      options.keepConnectionIds ? "keep" : "strip"
     );
 
     if (integrationType && node.data?.type === "action") {
@@ -206,10 +247,12 @@ export function buildWorkflowExportV1(workflow: {
       });
     }
 
+    // A node's run state belongs to a run on screen, not to the workflow.
+    const { status: _status, ...data } = node.data;
     return {
       ...node,
       data: {
-        ...node.data,
+        ...data,
         ...(config === undefined ? {} : { config }),
       },
     };
@@ -235,21 +278,25 @@ export function buildWorkflowExportV1(workflow: {
     nodes: exportNodes as WorkflowExportV1["nodes"],
     edges: persistedEdges as WorkflowExportV1["edges"],
     integrationBindings,
+    ...(options.keepConnectionIds
+      ? { connectionIds: CONNECTION_IDS_KEPT }
+      : {}),
   };
 }
 
-/**
- * Sanitize node payload from an import: strip any `integrationId` that may
- * have leaked in, since they are not portable across instances/orgs. The
- * importing user re-binds integrations in the editor.
- */
-export function stripIntegrationsFromImportNodes(
-  nodes: WorkflowExportV1["nodes"]
-): Record<string, unknown>[] {
-  return nodes.map((node) => {
+function cleanImportNodes(
+  nodes: WorkflowExportV1["nodes"],
+  handling: ConnectionHandling
+): { nodes: Record<string, unknown>[]; stepsNeedingConnection: number } {
+  let stepsNeedingConnection = 0;
+  const cleaned = nodes.map((node) => {
     const data = node.data as Record<string, unknown>;
     const config = data.config as Record<string, unknown> | undefined;
-    const { config: cleanedConfig } = stripIntegrationFromConfig(config);
+    const { config: cleanedConfig, droppedConnection } =
+      stripIntegrationFromConfig(config, handling);
+    if (droppedConnection) {
+      stepsNeedingConnection += 1;
+    }
 
     return {
       ...node,
@@ -259,4 +306,54 @@ export function stripIntegrationsFromImportNodes(
       },
     };
   });
+  return {
+    nodes: withOnlySafeWeb3Connections(cleaned),
+    stepsNeedingConnection,
+  };
+}
+
+/**
+ * Sanitize node payload from an import: strip any `integrationId` that may
+ * have leaked in, since they are not portable across instances/orgs. The
+ * importing user re-binds integrations in the editor. A Web3 Connection is
+ * dropped too, except a Safe or the no-sender mark; the import route then
+ * leaves a step on a Safe not in the importer's wallets with no sender.
+ */
+export function stripIntegrationsFromImportNodes(
+  nodes: WorkflowExportV1["nodes"]
+): Record<string, unknown>[] {
+  return cleanImportNodes(nodes, "strip").nodes;
+}
+
+/** Every connection id the nodes name, for the importer to check. */
+export function collectConnectionIds(
+  nodes: WorkflowExportV1["nodes"]
+): string[] {
+  const ids = new Set<string>();
+  for (const node of nodes) {
+    const config = node.data.config as Record<string, unknown> | undefined;
+    if (!config) {
+      continue;
+    }
+    const keys = ["integrationId", ...connectionConfigKeys(config.actionType)];
+    for (const key of keys) {
+      const value = config[key];
+      if (typeof value === "string" && value !== "") {
+        ids.add(value);
+      }
+    }
+  }
+  return [...ids];
+}
+
+/**
+ * Sanitize an import whose file kept its connection ids: an id in
+ * `usableIds` stays, any other is dropped as in a stripped file, and the
+ * steps that lost one are counted so the importer can pick a connection.
+ */
+export function keepUsableConnectionsInImportNodes(
+  nodes: WorkflowExportV1["nodes"],
+  usableIds: ReadonlySet<string>
+): { nodes: Record<string, unknown>[]; stepsNeedingConnection: number } {
+  return cleanImportNodes(nodes, usableIds);
 }

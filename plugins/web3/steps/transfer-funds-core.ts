@@ -6,7 +6,13 @@
  * exporting functions from "use step" files (which breaks the workflow bundler).
  */
 import "server-only";
-import { isPreBroadcastNetworkError } from "@/lib/web3/submit-signed";
+import { broadcastAttemptedOf } from "@/lib/web3/pre-send";
+import {
+  type SendReport,
+  type SendRoute,
+  sendReportFields,
+} from "@/lib/web3/submit-signed";
+import { isSponsoredTxRevertError } from "@/lib/web3/turnkey-revert";
 
 import { eq } from "drizzle-orm";
 import { ethers } from "ethers";
@@ -24,8 +30,20 @@ import {
   initializeWalletSigner,
 } from "@/lib/web3/wallet-helpers";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
-import { getRpcProvider, isSolanaChain } from "@/lib/rpc/provider-factory";
+import {
+  type EvmRpcClient,
+  isOrgSettingRouteError,
+  rpc,
+  RPC_SELECTION_CONFIG_KEY,
+  RpcPurpose,
+  rpcScopeFromStep,
+} from "@/lib/rpc/engine";
+import { isSolanaChain } from "@/lib/rpc/solana-chains";
 import { rpcRelayErrorClass } from "@/lib/rpc/providers";
+import {
+  assertSendAsWithoutRelay,
+  resolveWriteRpc,
+} from "@/lib/rpc/send-provider";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { getErrorMessage } from "@/lib/utils";
 import { generateId } from "@/lib/utils/id";
@@ -36,6 +54,7 @@ import {
   executeNativeTransferAsRole,
   executeNativeTransferAsSafe,
 } from "@/lib/safe/execute-as-safe";
+import { web3ConnectionFailure } from "@/lib/safe/sender-not-chosen";
 import { resolveSignerForNode, SIGNER_MODE } from "@/lib/safe/signer-resolver";
 import {
   preflightGasBalance,
@@ -78,15 +97,17 @@ export type TransferFundsCoreInput = {
   // route outright so the transaction is signed and paid for by the org's own
   // wallet. Resolved through resolveSponsorGas so an unset value stays on.
   sponsorGas?: boolean;
-  // KEEP-137: Route through private mempool (Flashbots Protect). Skips
-  // Turnkey-sponsored execution -- mutually exclusive.
-  usePrivateMempool?: boolean;
-  // Strict mode: when true and usePrivateMempool is true, failing to reach the
-  // private RPC does NOT fall back to the public mempool. Ignored otherwise.
+  // "Send as" and the old flag (any stored value), read by relayUseOf in
+  // getSendRpcProvider. A step that asks for the relay is never sponsored.
+  sendMode?: string;
+  usePrivateMempool?: unknown;
+  // false: a relay failure other than a revert is retried on the public RPC, and
+  // sendMode "private-relay" on a chain without a relay sends publicly.
   strict?: boolean;
   // Per-node Web3 Connection field. See parseWeb3Connection in
   // lib/safe/signer-resolver.ts. Missing -> "default" -> org-policy resolver.
   web3Connection?: string;
+  [RPC_SELECTION_CONFIG_KEY]?: string;
   _context?: {
     executionId?: string;
     organizationId?: string;
@@ -110,6 +131,9 @@ export type TransferFundsResult =
       gasUsedUnits: string;
       effectiveGasPrice: string;
       sponsored?: boolean;
+      // Where the transaction was broadcast, and whether a receipt came back.
+      route?: SendRoute;
+      included?: boolean;
     }
   | {
       success: false;
@@ -127,6 +151,9 @@ export type TransferFundsResult =
       // the finalizer can report the route accurately on a failed execution.
       sponsored?: boolean;
       broadcastAttempted?: boolean;
+      // Absent before broadcast. included is true for an on-chain revert.
+      route?: SendRoute;
+      included?: boolean;
     };
 
 /**
@@ -145,8 +172,6 @@ async function transferFundsCoreImpl(
     recipientAddress,
     gasLimitMultiplier,
     sponsorGas,
-    usePrivateMempool,
-    strict,
     web3Connection,
     _context,
   } = input;
@@ -164,12 +189,24 @@ async function transferFundsCoreImpl(
 
   // Branch early to Solana-specific path
   if (isSolanaTransferPath(chainId)) {
+    // Solana has no relay: Send as is checked here, before the Solana send.
+    try {
+      assertSendAsWithoutRelay(input, "Solana");
+    } catch (error) {
+      const errorClass = rpcRelayErrorClass(error);
+      return {
+        success: false,
+        error: getErrorMessage(error),
+        ...(errorClass ? { errorClass } : {}),
+      };
+    }
     return transferFundsSolana({
       chainId,
       amount,
       recipientAddress,
       gasLimitMultiplier,
       _context,
+      [RPC_SELECTION_CONFIG_KEY]: input[RPC_SELECTION_CONFIG_KEY],
     });
   }
 
@@ -223,33 +260,19 @@ async function transferFundsCoreImpl(
     return orgCtx;
   }
 
-  const { organizationId, userId } = orgCtx;
+  const { organizationId } = orgCtx;
+  const rpcScope = rpcScopeFromStep(input, organizationId);
 
-  // Resolve RPC config (with failover)
-  let rpcUrl: string;
-  let rpcManager: Awaited<ReturnType<typeof getRpcProvider>>;
-  try {
-    rpcManager = await getRpcProvider({
-      chainId,
-      userId,
-      usePrivateMempool,
-      strict,
-    });
-    rpcUrl = await rpcManager.resolveActiveRpcUrl();
-  } catch (error) {
-    logUserError(
-      ErrorCategory.VALIDATION,
-      "[Transfer Funds] Failed to resolve RPC config",
-      error,
-      { plugin_name: "web3", action_name: "transfer-funds" }
-    );
-    const errorClass = rpcRelayErrorClass(error);
-    return {
-      success: false,
-      error: getErrorMessage(error),
-      ...(errorClass ? { errorClass } : {}),
-    };
+  const resolved = await resolveWriteRpc(input, {
+    chainId,
+    scope: rpcScope,
+    log: { tag: "[Transfer Funds]", action: "transfer-funds" },
+  });
+  if (!resolved.ok) {
+    return { success: false, ...resolved.failure };
   }
+  const { rpcManager, rpcClient, rpcUrl, relayRequested: usePrivateMempool } =
+    resolved.rpc;
 
   // Get wallet address for nonce management
   let walletAddress: string;
@@ -271,10 +294,7 @@ async function transferFundsCoreImpl(
       web3Connection,
     });
   } catch (error) {
-    return {
-      success: false,
-      error: `Failed to resolve Web3 Connection: ${getErrorMessage(error)}`,
-    };
+    return web3ConnectionFailure(error);
   }
 
   // Get workflow ID for transaction tracking. The executor already puts
@@ -305,7 +325,6 @@ async function transferFundsCoreImpl(
     executionId: _context.executionId ?? `direct-${generateId()}`,
     workflowId,
     chainId,
-    rpcUrl,
     rpcManager,
   };
 
@@ -324,7 +343,7 @@ async function transferFundsCoreImpl(
         organizationId,
         executionId: _context.executionId ?? "direct-execution",
         chainId,
-        rpcUrl,
+        rpc: rpcClient,
         walletAddress,
         to: recipientAddress,
         value: amountInWei,
@@ -341,6 +360,8 @@ async function transferFundsCoreImpl(
         return {
           success: true,
           sponsored: true,
+          route: "sponsored",
+          included: true,
           transactionHash: sponsoredResult.transactionHash,
           chainId,
           transactionLink,
@@ -374,6 +395,8 @@ async function transferFundsCoreImpl(
           // in-flight send into success.
           errorClass: decision.errorClass,
           sponsored: true,
+          route: "sponsored",
+          included: isSponsoredTxRevertError(error),
           broadcastAttempted: decision.broadcastAttempted,
           ...(decision.transactionHash
             ? { transactionHash: decision.transactionHash, chainId }
@@ -384,7 +407,7 @@ async function transferFundsCoreImpl(
   }
 
   // Fall back to direct signing with nonce management and RPC failover
-  const adapter = getChainAdapter(chainId);
+  const adapter = getChainAdapter(chainId, rpcScope);
 
   // Answer affordability before queueing on the wallet's nonce lock. A holder
   // that cannot pay would otherwise take the lock, spend a full failover round
@@ -404,7 +427,7 @@ async function transferFundsCoreImpl(
   return withNonceSession(txContext, walletAddress, async (session) => {
     let signer: Awaited<ReturnType<typeof initializeWalletSigner>>;
     try {
-      signer = await initializeWalletSigner(organizationId, rpcUrl, chainId);
+      signer = await initializeWalletSigner(organizationId, rpcManager);
     } catch (error) {
       return {
         success: false,
@@ -445,6 +468,7 @@ async function transferFundsCoreImpl(
     }
 
     let receivedTransactionHash: string | undefined;
+    const sendReport: SendReport = {};
     try {
       let receipt: Awaited<ReturnType<typeof adapter.sendTransaction>>;
       if (signerMode.kind === SIGNER_MODE.SAFE_ROLE) {
@@ -463,6 +487,7 @@ async function transferFundsCoreImpl(
             chainId,
             workflowId,
             rpcManager,
+            sendReport,
           }
         );
       } else if (signerMode.kind === SIGNER_MODE.SAFE) {
@@ -479,6 +504,7 @@ async function transferFundsCoreImpl(
             chainId,
             workflowId,
             rpcManager,
+            sendReport,
           }
         );
       } else {
@@ -493,6 +519,7 @@ async function transferFundsCoreImpl(
             gasOverrides: { multiplierOverride, gasLimitOverride },
             workflowId,
             rpcManager,
+            sendReport,
           }
         );
       }
@@ -506,6 +533,7 @@ async function transferFundsCoreImpl(
       return {
         success: true,
         transactionHash: receipt.hash,
+        ...sendReportFields(sendReport),
         chainId,
         transactionLink,
         gasUsed: gasCostWei,
@@ -536,12 +564,8 @@ async function transferFundsCoreImpl(
         error: formatContractError(error, undefined, "Transaction failed"),
         ...(errorClass ? { errorClass } : {}),
         ...(rejection.kind !== "unknown" ? { rejection } : {}),
-        broadcastAttempted:
-          broadcastHash ? true
-            : rejection.kind !== "unknown" ||
-                isPreBroadcastNetworkError(error)
-              ? false
-              : true,
+        broadcastAttempted: broadcastAttemptedOf(error, broadcastHash, rejection),
+        ...sendReportFields(sendReport),
         ...(broadcastHash ? { transactionHash: broadcastHash, chainId } : {}),
       };
     }
@@ -566,6 +590,7 @@ async function transferFundsSolana(args: {
   recipientAddress: string;
   gasLimitMultiplier?: string;
   _context?: { executionId?: string; organizationId?: string };
+  [RPC_SELECTION_CONFIG_KEY]?: string;
 }): Promise<TransferFundsResult> {
   const { chainId, amount, recipientAddress, gasLimitMultiplier, _context } = args;
 
@@ -631,7 +656,10 @@ async function transferFundsSolana(args: {
   }
 
   // 6. Get adapter (owns RPC resolution internally)
-  const adapter = getChainAdapter(chainId);
+  const adapter = getChainAdapter(
+    chainId,
+    rpcScopeFromStep(args, organizationId)
+  );
 
   // 7. Balance preflight check
   try {

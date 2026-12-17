@@ -5,16 +5,20 @@ import type {
 import {
   amountField,
   balanceCheckSuccessOutput,
+  broadcastOutput,
+  bundleOutputFields,
+  bundleSettingsFields,
   checkErrorOutput,
   contractAddressField,
   evmNetworkField,
-  evmPrivateNetworkField,
   executedCallArgsOutput,
   executedCallContractAddressOutput,
   executedCallFromOutput,
   executedCallRevertedOutput,
   executedCallSponsoredOutput,
   readFailOnErrorField,
+  sendModeField,
+  sendRouteOutputFields,
   receiptChainIdOutput,
   simulateAtField,
   simulateTimestampOffsetField,
@@ -48,7 +52,10 @@ import {
   SHOW_WHEN_UNIFORM,
 } from "./batch-read-modes";
 import { Web3Icon } from "./icon";
-import { checkSimulationConfig } from "./simulation-config";
+import {
+  checkReadSimulationConfig,
+  checkSimulationConfig,
+} from "./simulation-config";
 
 // Single-event mode, including workflows saved before queryMode existed.
 const SINGLE_EVENT_SHOW_WHEN: ShowWhen = {
@@ -66,7 +73,7 @@ function priorityFeeConfigField(
   return {
     example: "3",
     helpTip:
-      "Tip paid to the block builder, in gwei. Transactions in the same block are ordered by tip, so raise it when racing other senders for the same call. Leave empty to use the network default. Sponsored sends cannot carry a custom tip, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it.",
+      "Tip paid to the block builder, in gwei. Transactions in the same block are ordered by tip, so raise it when racing other senders for the same call. Leave empty to use the network default. Sponsored sends cannot carry a custom tip, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it. A value saved while locked is not used, and the form warns about it.",
     key: "priorityFeeGwei",
     label: "Priority Fee (gwei)",
     placeholder: "Network default",
@@ -81,7 +88,7 @@ function maxFeeConfigField(
   return {
     example: "50",
     helpTip:
-      "Highest total fee per gas you will pay, in gwei (base fee plus tip). Higher fees are lowered to this cap. If it is below the next block's base fee, the step fails without sending, since the transaction could not be included. Leave empty for no cap. Sponsored sends cannot carry a custom fee, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it.",
+      "Highest total fee per gas you will pay, in gwei (base fee plus tip). Higher fees are lowered to this cap. If it is below the next block's base fee, the step fails without sending, since the transaction could not be included. Leave empty for no cap. Sponsored sends cannot carry a custom fee, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it. A value saved while locked is not used, and the form warns about it.",
     key: "maxFeeGwei",
     label: "Max Fee (gwei)",
     placeholder: "No cap",
@@ -305,6 +312,7 @@ const web3Plugin: IntegrationPlugin = {
           description: "The transaction hash of the successful transfer",
         },
         receiptChainIdOutput(),
+        ...sendRouteOutputFields(),
         transferErrorOutput(),
       ],
       configFields: [
@@ -314,10 +322,10 @@ const web3Plugin: IntegrationPlugin = {
           type: "chain-select",
           // Native transfer works on any native-token chain (EVM + Solana),
           // so no chainType filter here - the adapter routes by chainId.
-          showPrivateVariants: true,
           placeholder: "Select network",
           required: true,
         },
+        sendModeField("web3/transfer-funds"),
         {
           key: "amount",
           label: "Amount",
@@ -385,10 +393,12 @@ const web3Plugin: IntegrationPlugin = {
         executedCallFromOutput(),
         executedCallSponsoredOutput(),
         executedCallRevertedOutput(),
+        ...sendRouteOutputFields(),
         transferErrorOutput(),
       ],
       configFields: [
-        evmPrivateNetworkField(),
+        evmNetworkField(),
+        sendModeField("web3/transfer-token"),
         tokenConfigField(),
         amountField(),
         {
@@ -914,7 +924,7 @@ const web3Plugin: IntegrationPlugin = {
     },
     {
       slug: "read-contract",
-      validateConfig: checkSimulationConfig,
+      validateConfig: checkReadSimulationConfig,
       label: "Read Contract",
       description: "Read data from a smart contract (view/pure functions)",
       category: "Web3",
@@ -976,13 +986,38 @@ const web3Plugin: IntegrationPlugin = {
           isAddressField: true,
         },
         readFailOnErrorField(
-          "When off, a failed read passes a soft error to the next node instead of failing the run, so one bad item in a For Each loop does not abort it. This covers the call itself and the ABI, function and arguments you send. Only problems that leave the step with nowhere to call - an invalid address, an unknown network, unresolved RPC config, or, with Simulate at set to Next block, an RPC that cannot simulate the next block - still fail the run."
+          "When off, a failed read passes a soft error to the next node instead of failing the run, so one bad item in a For Each loop does not abort it. This covers the call itself and the ABI, function and arguments you send. Only problems that leave the step with nowhere to call - an invalid address, an unknown network, unresolved RPC config, or, with Simulate at set to Next block or At a time, an RPC that cannot simulate a future block - still fail the run."
         ),
         {
           type: "group",
           label: "Advanced",
           defaultExpanded: false,
-          fields: [simulateAtField(), simulateTimestampOffsetField()],
+          fields: [
+            {
+              defaultValue: "latest",
+              helpTip:
+                "Latest block checks the call against the latest block. Next block checks it as if the next block had already arrived. At a time checks it as if a block at the time you give had arrived, for example to ask whether a call will work once a cooldown ends. Next block and At a time need an RPC that can simulate a future block.",
+              key: "simulateAt",
+              label: "Simulate at",
+              options: [
+                { label: "Latest block", value: "latest" },
+                { label: "Next block", value: "next-block" },
+                { label: "At a time", value: "time" },
+              ],
+              type: "select",
+            },
+            simulateTimestampOffsetField(),
+            {
+              editorRenderer: "unix-time",
+              helpTip:
+                "Unix seconds, such as 1796126400, or a date with a time zone, such as 2026-12-01T12:00:00Z. Can be a template. The check runs on the latest state with this time as the block time, and the first block number that cannot be earlier. Transactions sent before then are not seen. A time in the past checks the next block.",
+              key: "simulateTime",
+              label: "Time",
+              placeholder: "1796126400",
+              showWhen: { field: "simulateAt", equals: "time" },
+              type: "template-input",
+            },
+          ],
         },
       ],
     },
@@ -1073,6 +1108,146 @@ const web3Plugin: IntegrationPlugin = {
           example:
             "0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060",
           required: true,
+        },
+        readFailOnErrorField(),
+      ],
+    },
+    {
+      slug: "get-transaction-receipt",
+      label: "Get Transaction Receipt",
+      description:
+        "Read a transaction's receipt: status, gas used, fee and every log it emitted, decoded where the event is known",
+      category: "Web3",
+      stepFunction: "getTransactionReceiptStep",
+      stepImportPath: "get-transaction-receipt",
+      outputFields: [
+        {
+          field: "success",
+          description:
+            "Whether the receipt was read. A reverted transaction is still a success with status reverted. Also true when failOnError is off and a failed read was softened; every detail field is null, logs is empty and `error` is set.",
+        },
+        {
+          field: "status",
+          description: "success or reverted",
+        },
+        { field: "hash", description: "The transaction hash" },
+        { field: "blockNumber", description: "Block the transaction is in" },
+        { field: "blockHash", description: "Hash of that block" },
+        {
+          field: "transactionIndex",
+          description: "Position of the transaction in its block",
+        },
+        { field: "from", description: "Sender address" },
+        {
+          field: "to",
+          description: "Recipient address (null for a contract deployment)",
+        },
+        {
+          field: "contractAddress",
+          description: "Address of the deployed contract, or null",
+        },
+        { field: "gasUsed", description: "Gas used, as a decimal string" },
+        {
+          field: "effectiveGasPrice",
+          description: "Price paid per gas in wei, as a decimal string",
+        },
+        {
+          field: "fee",
+          description: "gasUsed times effectiveGasPrice, in wei",
+        },
+        {
+          field: "logCount",
+          description:
+            "Logs that matched the filters, before the Max logs cap. 0 for a reverted transaction.",
+        },
+        {
+          field: "truncated",
+          description: "True when more logs matched than Max logs allows",
+        },
+        {
+          field: "logs",
+          description:
+            "Each log: logIndex, address, topics, data, removed, decoded ({ eventName, signature, args }, or null) and decodingSource (user, known, explorer, 4byte, or null). Empty for a reverted transaction.",
+        },
+        {
+          field: "eventsByName",
+          description:
+            "Log indexes per decoded event name, e.g. { Transfer: [3, 5] }",
+        },
+        checkErrorOutput(),
+      ],
+      configFields: [
+        evmNetworkField(),
+        {
+          key: "transactionHash",
+          label: "Transaction Hash",
+          type: "template-input",
+          placeholder: "0x... or {{Trigger.transactionHash}}",
+          example:
+            "0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060",
+          helpTip:
+            "Under an Event trigger, reference the trigger's transactionHash to read every log of the transaction that fired it.",
+          required: true,
+        },
+        {
+          type: "group",
+          label: "Decoding",
+          defaultExpanded: false,
+          fields: [
+            {
+              key: "abis",
+              label: "Contract ABIs",
+              type: "template-textarea",
+              valueFormat: "json",
+              acceptsJsonArray: true,
+              rows: 4,
+              placeholder: '[{"address": "0x...", "abi": [...]}]',
+              helpTip:
+                "Optional ABIs to decode the logs of specific contracts. They are tried first; common token, vault and Safe events are decoded without one.",
+            },
+            {
+              key: "autoFetchAbis",
+              label: "Look up unknown events",
+              type: "switch",
+              defaultValue: "true",
+              helpText:
+                "Decode remaining logs with the block explorer ABI of the emitting contract (up to 20 contracts), then with public event signatures.",
+            },
+          ],
+        },
+        {
+          type: "group",
+          label: "Filters",
+          defaultExpanded: false,
+          fields: [
+            {
+              key: "filterAddresses",
+              label: "Emitting Addresses",
+              type: "template-input",
+              placeholder: "0x..., 0x... (empty keeps every address)",
+              helpTip:
+                "Keep only logs emitted by these contracts. Separate entries with commas or reference a JSON array.",
+            },
+            {
+              key: "filterEvents",
+              label: "Events",
+              type: "template-input",
+              placeholder: "Transfer, ExecutionSuccess or topic0 hashes",
+              helpTip:
+                "Keep only logs whose decoded event name or topic0 is listed. Separate entries with commas.",
+            },
+            {
+              key: "maxLogs",
+              label: "Max Logs",
+              type: "number",
+              min: 1,
+              max: 2000,
+              step: 1,
+              defaultValue: "500",
+              helpTip:
+                "Most logs returned, up to 2000. When more match, the first ones are kept and truncated is true.",
+            },
+          ],
         },
         readFailOnErrorField(),
       ],
@@ -1305,6 +1480,8 @@ const web3Plugin: IntegrationPlugin = {
           type: "chain-select",
           chainTypeFilter: "evm",
           placeholder: "Select network",
+          // Picks the explorer that decodes the calldata; no RPC call is made.
+          rpcRouted: false,
         },
         {
           key: "senderAddress",
@@ -1851,9 +2028,12 @@ const web3Plugin: IntegrationPlugin = {
           description:
             "With Next block, the predicted block the per-call check before the send ran against. It differs from simulation when a new block or slot came before the send, which then checked again.",
         },
+        ...sendRouteOutputFields(),
+        broadcastOutput(),
       ],
       configFields: [
-        evmPrivateNetworkField(),
+        evmNetworkField(),
+        sendModeField("web3/batch-write-contract"),
         {
           key: "calls",
           label: "Calls",
@@ -1955,13 +2135,15 @@ const web3Plugin: IntegrationPlugin = {
         executedCallFromOutput(),
         executedCallSponsoredOutput(),
         executedCallRevertedOutput(),
+        ...sendRouteOutputFields(),
         {
           field: "error",
           description: "Error message if the approval failed",
         },
       ],
       configFields: [
-        evmPrivateNetworkField(),
+        evmNetworkField(),
+        sendModeField("web3/approve-token"),
         tokenConfigField(),
         {
           key: "spenderAddress",
@@ -2147,15 +2329,20 @@ const web3Plugin: IntegrationPlugin = {
         executedCallFromOutput(),
         executedCallSponsoredOutput(),
         executedCallRevertedOutput(),
+        ...sendRouteOutputFields(),
+        ...bundleOutputFields(),
         {
           field: "error",
           description:
             "Error message if the call failed. Also set when failOnError is off and an execution failure was softened into success=true, e.g. 'Contract call failed: Error(Splitter/kicked-too-soon)'. Match this string in a downstream Condition node (contains/matchesRegex) to filter known errors from ones that should alert.",
         },
         simulationOutput(),
+        broadcastOutput(),
       ],
       configFields: [
-        evmPrivateNetworkField(),
+        evmNetworkField(),
+        sendModeField("web3/write-contract"),
+        ...bundleSettingsFields(),
         contractAddressField(),
         {
           key: "abi",

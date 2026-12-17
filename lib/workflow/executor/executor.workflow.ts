@@ -25,6 +25,7 @@ import {
   recordWorkflowComplete,
 } from "@/lib/metrics/instrumentation/workflow";
 import { LabelKeys, MetricNames } from "@/lib/metrics/types";
+import { RPC_SELECTION_CONFIG_KEY } from "@/lib/rpc/engine/scope";
 import { scanAndReport } from "@/lib/security/content-scanner";
 import {
   getActionLabel,
@@ -33,6 +34,7 @@ import {
 } from "@/lib/step-registry";
 import { deserializeTriggerInput, getErrorMessageAsync } from "@/lib/utils";
 import { hasOwnField, readOwnField } from "@/lib/utils/read-own-field";
+import { markTemplatedNotBefore } from "@/lib/web3/bundles/settings";
 import {
   collectReachable,
   isBackEdge,
@@ -62,12 +64,22 @@ import {
   type ExecutionResult,
   findOrphanedNodes,
 } from "@/lib/workflow/executor/final-success";
-import { runBodyNode } from "@/lib/workflow/executor/for-each-body-runner";
+import {
+  type IterationMeta,
+  nestedLoopDepth,
+  runBodyNode,
+} from "@/lib/workflow/executor/for-each-body-runner";
 import {
   clearOutputCache,
   getCompletedStepOutput,
 } from "@/lib/workflow/executor/get-completed-step-output";
 import { awaitCompletedStepOutputStep } from "@/lib/workflow/executor/get-completed-step-output.step";
+import {
+  resolveIterationSpuriousRecovery,
+  SPURIOUS_RECOVERY_INFLIGHT_TIMEOUT_MS,
+  SPURIOUS_RECOVERY_POLL_INTERVAL_MS,
+  SPURIOUS_RECOVERY_POLL_TIMEOUT_MS,
+} from "@/lib/workflow/executor/iteration-spurious-recovery";
 import {
   createLoopBackTracker,
   findUnsupportedBackEdges,
@@ -99,6 +111,7 @@ import {
   TemplateResolutionError,
   type TemplateResolutionTracker,
 } from "@/lib/workflow/executor/template-resolution";
+import { triggerBlockOf } from "@/lib/workflow/executor/trigger-block";
 import { readActionType } from "@/lib/workflow/node-config-read";
 import {
   isMissingReference,
@@ -269,21 +282,6 @@ function formatConditionValueForDisplay(value: unknown): unknown {
 }
 
 /**
- * Spurious-max-retries recovery poll window. When the framework re-fires a
- * step after a lost completion event and throws before the step's success row
- * is committed, the real success lands ~0.3-0.5s later. The catch handler
- * polls the step authority for up to this window before falling back to
- * nullifying the node.
- *
- * A duplicate delivery of a step whose first attempt is still executing throws
- * the same error; that success lands when the attempt finishes. While the node
- * still has a 'running' row the poll extends up to the in-flight window.
- */
-const SPURIOUS_RECOVERY_POLL_TIMEOUT_MS = 3000;
-const SPURIOUS_RECOVERY_POLL_INTERVAL_MS = 250;
-const SPURIOUS_RECOVERY_INFLIGHT_TIMEOUT_MS = 60_000;
-
-/**
  * KEEP-398: SDK error shapes that indicate a spurious step-completion failure.
  *
  * Defined in runner-error-patterns.ts and re-exported here so the existing
@@ -300,6 +298,8 @@ export type WorkflowExecutionInput = {
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
   triggerInput?: Record<string, unknown>;
+  // Set by the executor for runs the block scheduler started; never from input.
+  fromBlockScheduler?: boolean;
   executionId?: string;
   workflowId?: string; // Used by steps to fetch credentials
   organizationId?: string;
@@ -1273,19 +1273,24 @@ export function renderTemplateString(
   value: string,
   outputs: NodeOutputs,
   tracker?: TemplateResolutionTracker,
-  escapeValue?: (substituted: string) => string,
+  escapeValue?: SubstitutionEscaper,
   path = ""
 ): string {
   let result = "";
   let cursor = 0;
+  let authoredText = "";
   for (const token of findTemplateTokens(value)) {
     if (!isReferenceToken(token)) {
       continue;
     }
     const authored = value.slice(cursor, token.start);
     recordAuthoredLeftovers(authored, tracker, path);
+    authoredText += authored;
+    const escapeHere = escapeValue
+      ? (substituted: string): string => escapeValue(substituted, authoredText)
+      : undefined;
     result +=
-      authored + resolveConfigMatch(token, outputs, tracker, path, escapeValue);
+      authored + resolveConfigMatch(token, outputs, tracker, path, escapeHere);
     cursor = token.end;
   }
   const tail = value.slice(cursor);
@@ -1307,34 +1312,102 @@ export function escapeHtmlSubstitution(substituted: string): string {
   );
 }
 
-const SUBSTITUTION_ESCAPERS = new Map<string, (substituted: string) => string>([
+/** Receives the substituted text and the author's own text before the reference. */
+type SubstitutionEscaper = (
+  substituted: string,
+  authoredBefore: string
+) => string;
+
+/** True when the end of `authored` sits inside an open JSON string literal. */
+function endsInsideJsonString(authored: string): boolean {
+  let inString = false;
+  for (let i = 0; i < authored.length; i++) {
+    const char = authored[i];
+    if (inString && char === "\\") {
+      i++;
+    } else if (char === '"') {
+      inString = !inString;
+    }
+  }
+  return inString;
+}
+
+/** Escape a value substituted inside a JSON string literal; other positions are left as they are. */
+export function escapeJsonStringSubstitution(
+  substituted: string,
+  authoredBefore: string
+): string {
+  if (!endsInsideJsonString(authoredBefore)) {
+    return substituted;
+  }
+  return JSON.stringify(substituted).slice(1, -1);
+}
+
+const SUBSTITUTION_ESCAPERS = new Map<string, SubstitutionEscaper>([
   ["html", escapeHtmlSubstitution],
+  ["json-string", escapeJsonStringSubstitution],
 ]);
 
 export type EscapedSubstitutionField = {
   key: string;
-  escapeValue: (substituted: string) => string;
+  escapeValue: SubstitutionEscaper;
 };
+
+// Field types whose value is JSON text parsed by the step
+const JSON_TEXT_FIELD_TYPES = new Set([
+  "abi-function-args",
+  "abi-event-args",
+  "call-list-builder",
+]);
+
+// Plain-text bodies (XML, form data) are sent raw, so only JSON-shaped text is escaped
+function looksLikeJsonText(text: string): boolean {
+  const trimmed = text.trimStart();
+  // A leading "{{" is a template token, not a JSON object.
+  return (
+    trimmed.startsWith("[") ||
+    (trimmed.startsWith("{") && !trimmed.startsWith("{{"))
+  );
+}
+
+// System actions have no plugin config fields; these hold JSON text
+const SYSTEM_JSON_TEXT_FIELDS = new Map<string, string[]>([
+  ["HTTP Request", ["httpHeaders", "httpBody"]],
+]);
 
 /**
  * String config fields that opted into substitution escaping and whose
- * `when` predicate holds for this node's config.
+ * `when` predicate holds for this node's config. Fields holding JSON text
+ * (`valueFormat: "json"`, ABI argument fields, HTTP Request headers and body)
+ * escape values substituted inside a JSON string.
  */
 export function getEscapedSubstitutionFields(
   actionType: string,
   config: Record<string, unknown>
 ): EscapedSubstitutionField[] {
+  const escaped: EscapedSubstitutionField[] = [];
+  for (const key of SYSTEM_JSON_TEXT_FIELDS.get(actionType) ?? []) {
+    const text = config[key];
+    if (typeof text === "string" && looksLikeJsonText(text)) {
+      escaped.push({ key, escapeValue: escapeJsonStringSubstitution });
+    }
+  }
   const action = findActionById(actionType);
   if (!action) {
-    return [];
+    return escaped;
   }
-  const escaped: EscapedSubstitutionField[] = [];
   for (const field of flattenConfigFields(action.configFields)) {
-    const rule = field.escapeSubstitutions;
-    if (!rule || typeof config[field.key] !== "string") {
+    const fieldText = config[field.key];
+    if (typeof fieldText !== "string") {
       continue;
     }
-    if (!evaluateShowWhen(rule.when, config)) {
+    const isJsonText =
+      (field.valueFormat === "json" || JSON_TEXT_FIELD_TYPES.has(field.type)) &&
+      looksLikeJsonText(fieldText);
+    const rule = isJsonText
+      ? { as: "json-string", when: undefined }
+      : field.escapeSubstitutions;
+    if (!(rule && evaluateShowWhen(rule.when, config))) {
       continue;
     }
     const escapeValue = SUBSTITUTION_ESCAPERS.get(rule.as);
@@ -1375,60 +1448,127 @@ function formatCodeValue(value: unknown): string {
  * Handles both stored format {{@nodeId:Label.field}} and display format
  * {{Label.field}} (fallback).
  */
-// Character ranges [start, end) of `//` line comments and block comments in JS
-// source. String/template literals are tracked so a `//` or `{{...}}` inside a
-// string is NOT treated as a comment -- only genuine comments are returned.
-function computeCommentRanges(code: string): [number, number][] {
-  const ranges: [number, number][] = [];
-  const n = code.length;
-  let i = 0;
-  let stringDelim: string | null = null;
-  while (i < n) {
-    const c = code[i];
-    if (stringDelim) {
-      if (c === "\\") {
-        i += 2;
-        continue;
-      }
-      if (c === stringDelim) {
-        stringDelim = null;
-      }
-      i++;
-      continue;
-    }
-    // "\u0060" is a backtick, written as an escape on purpose. A raw backtick
-    // here is unpaired within this file, and @workflow/builders' directive
-    // detector pairs backticks with a regex that ignores string context. One
-    // unpaired tick desynchronizes it for the rest of the file and blanks the
-    // "use workflow" directive in executeWorkflow below, so the function ships
-    // untransformed and start() rejects it at runtime. See KEEP-1302.
-    if (c === '"' || c === "'" || c === "\u0060") {
-      stringDelim = c;
-      i++;
-      continue;
-    }
-    if (c === "/" && code[i + 1] === "/") {
-      const start = i;
-      i += 2;
-      while (i < n && code[i] !== "\n") {
-        i++;
-      }
-      ranges.push([start, i]);
-      continue;
-    }
-    if (c === "/" && code[i + 1] === "*") {
-      const start = i;
-      i += 2;
-      while (i < n && !(code[i] === "*" && code[i + 1] === "/")) {
-        i++;
-      }
-      i = Math.min(i + 2, n);
-      ranges.push([start, i]);
-      continue;
-    }
-    i++;
+type CodeScan = {
+  comments: [number, number][];
+  strings: { start: number; end: number; delim: string }[];
+};
+
+type ScanState = {
+  i: number;
+  mode: string;
+  braceDepth: number;
+  templateStack: number[];
+  stringStart: number;
+};
+
+function endStringSpan(scan: CodeScan, state: ScanState, end: number): void {
+  scan.strings.push({ start: state.stringStart, end, delim: state.mode });
+}
+
+// Advance through string text; returns after one step.
+function scanStringChar(code: string, scan: CodeScan, state: ScanState): void {
+  const c = code[state.i];
+  if (c === "\\") {
+    state.i += 2;
+    return;
   }
-  return ranges;
+  if (state.mode === "\u0060" && c === "$" && code[state.i + 1] === "{") {
+    endStringSpan(scan, state, state.i);
+    state.templateStack.push(state.braceDepth);
+    state.braceDepth = 0;
+    state.mode = "code";
+    state.i += 2;
+    return;
+  }
+  if (c === state.mode) {
+    endStringSpan(scan, state, state.i);
+    state.mode = "code";
+  }
+  state.i++;
+}
+
+function scanComment(code: string, scan: CodeScan, state: ScanState): boolean {
+  const start = state.i;
+  if (code[start + 1] === "/") {
+    state.i += 2;
+    while (state.i < code.length && code[state.i] !== "\n") {
+      state.i++;
+    }
+  } else if (code[start + 1] === "*") {
+    state.i += 2;
+    while (
+      state.i < code.length &&
+      !(code[state.i] === "*" && code[state.i + 1] === "/")
+    ) {
+      state.i++;
+    }
+    state.i = Math.min(state.i + 2, code.length);
+  } else {
+    return false;
+  }
+  scan.comments.push([start, state.i]);
+  return true;
+}
+
+function scanCodeChar(code: string, scan: CodeScan, state: ScanState): void {
+  const c = code[state.i];
+  // "\u0060" is a backtick, written as an escape on purpose. A raw backtick
+  // here is unpaired within this file, and @workflow/builders' directive
+  // detector pairs backticks with a regex that ignores string context. One
+  // unpaired tick desynchronizes it for the rest of the file and blanks the
+  // "use workflow" directive in executeWorkflow below, so the function ships
+  // untransformed and start() rejects it at runtime. See KEEP-1302.
+  if (c === '"' || c === "'" || c === "\u0060") {
+    state.mode = c;
+    state.i++;
+    state.stringStart = state.i;
+    return;
+  }
+  if (c === "/" && scanComment(code, scan, state)) {
+    return;
+  }
+  if (c === "{") {
+    state.braceDepth++;
+  } else if (c === "}") {
+    if (state.braceDepth === 0 && state.templateStack.length > 0) {
+      state.braceDepth = state.templateStack.pop() ?? 0;
+      state.mode = "\u0060";
+      state.stringStart = state.i + 1;
+    } else if (state.braceDepth > 0) {
+      state.braceDepth--;
+    }
+  }
+  state.i++;
+}
+
+// Comment ranges [start, end) and string-literal text spans in JS source.
+// Template `${...}` expressions are code, so a `//` or `{{...}}` inside a
+// string is NOT a comment -- only genuine comments are returned.
+function scanCode(code: string): CodeScan {
+  const scan: CodeScan = { comments: [], strings: [] };
+  const state: ScanState = {
+    i: 0,
+    mode: "code",
+    braceDepth: 0,
+    templateStack: [],
+    stringStart: 0,
+  };
+  while (state.i < code.length) {
+    if (state.mode === "code") {
+      scanCodeChar(code, scan, state);
+    } else {
+      scanStringChar(code, scan, state);
+    }
+  }
+  return scan;
+}
+
+function precededByOddBackslashes(code: string, offset: number): boolean {
+  let count = 0;
+  for (let k = offset - 1; k >= 0 && code[k] === "\\"; k--) {
+    count++;
+  }
+  return count % 2 === 1;
 }
 
 function offsetInRanges(offset: number, ranges: [number, number][]): boolean {
@@ -1510,6 +1650,48 @@ function resolveDisplayCodeRef(
   return formatCodeValue(resolved);
 }
 
+function isObjectKey(
+  code: string,
+  span: { start: number; end: number }
+): boolean {
+  const before = code
+    .slice(0, span.start - 1)
+    .trimEnd()
+    .slice(-1);
+  const after = code
+    .slice(span.end + 1)
+    .trimStart()
+    .slice(0, 1);
+  return (before === "{" || before === ",") && after === ":";
+}
+
+type CodeEdit = { start: number; end: number; text: string };
+
+const CODE_REFS_NAME = "__kh_refs";
+
+const DIRECTIVE_PROLOGUE =
+  /^(?:\s|\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/|(?:"[^"\\\n]*"|'[^'\\\n]*')[^\S\n]*(?:;|\n))*/;
+
+// Text for a ref inside a quoted string or template literal: a bound value.
+function boundRefText(index: number, delim: string, escaped: boolean): string {
+  const bound = `${CODE_REFS_NAME}[${index}]`;
+  const lead = escaped ? "\\" : "";
+  if (delim === "\u0060") {
+    return `${lead}\${${bound}}`;
+  }
+  return `${lead}${delim} + ${bound} + ${delim}`;
+}
+
+function applyCodeEdits(code: string, edits: CodeEdit[]): string {
+  let result = "";
+  let last = 0;
+  for (const edit of edits.sort((a, b) => a.start - b.start)) {
+    result += code.slice(last, edit.start) + edit.text;
+    last = edit.end;
+  }
+  return result + code.slice(last);
+}
+
 export function processCodeTemplates(
   code: string,
   outputs: NodeOutputs,
@@ -1518,32 +1700,82 @@ export function processCodeTemplates(
   // Refs inside comments or commented-out code are documentation, not
   // dependencies: they must not be resolved or fail strict resolution. Scan the
   // original code so match offsets line up with the comment ranges.
-  const commentRanges = computeCommentRanges(code);
+  const scan = scanCode(code);
+  const commentRanges = scan.comments;
+  const edits: CodeEdit[] = [];
+  const boundRefs: string[] = [];
+  const wrappedSpans = new Set<(typeof scan.strings)[number]>();
+  let spanIndex = 0;
 
   // Stored refs and display refs resolve in one pass so offsets align with
   // the comment scan.
-  return replaceTemplateTokens(code, (token) => {
+  for (const token of findTemplateTokens(code)) {
     const full = `{{${token.body}}}`;
     if (
       !isReferenceToken(token) ||
       offsetInRanges(token.start, commentRanges)
     ) {
-      return full;
+      continue;
     }
     const line = lineNumberAt(code, token.start);
     const stored = parseStoredRef(token.body);
-    if (stored) {
-      return resolveStoredCodeRef(
-        full,
-        stored.nodeId,
-        stored.rest,
-        outputs,
-        tracker,
-        line
-      );
+    const text = stored
+      ? resolveStoredCodeRef(
+          full,
+          stored.nodeId,
+          stored.rest,
+          outputs,
+          tracker,
+          line
+        )
+      : resolveDisplayCodeRef(full, token.body, outputs, tracker, line);
+    while (
+      spanIndex < scan.strings.length &&
+      scan.strings[spanIndex].end <= token.start
+    ) {
+      spanIndex++;
     }
-    return resolveDisplayCodeRef(full, token.body, outputs, tracker, line);
-  });
+    const candidate = scan.strings[spanIndex];
+    const span =
+      candidate !== undefined && candidate.start <= token.start
+        ? candidate
+        : undefined;
+    if (span === undefined || text === full) {
+      edits.push({ start: token.start, end: token.end, text });
+      continue;
+    }
+    boundRefs.push(text);
+    edits.push({
+      start: token.start,
+      end: token.end,
+      text: boundRefText(
+        boundRefs.length - 1,
+        span.delim,
+        precededByOddBackslashes(code, token.start)
+      ),
+    });
+    wrappedSpans.add(span);
+  }
+
+  // A quoted literal that now concatenates is wrapped as one operand, or as a
+  // computed key when it is an object property name.
+  for (const span of wrappedSpans) {
+    if (span.delim !== "\u0060") {
+      const [open, close] = isObjectKey(code, span) ? ["[", "]"] : ["(", ")"];
+      edits.push({ start: span.start - 1, end: span.start - 1, text: open });
+      edits.push({ start: span.end + 1, end: span.end + 1, text: close });
+    }
+  }
+
+  const rendered = applyCodeEdits(code, edits);
+  if (boundRefs.length === 0) {
+    return rendered;
+  }
+  // One line-preserving prelude, placed after any directive prologue so a
+  // leading "use strict" keeps its effect.
+  const prelude = `const ${CODE_REFS_NAME}=JSON.parse(${JSON.stringify(JSON.stringify(boundRefs))});`;
+  const prologueEnd = DIRECTIVE_PROLOGUE.exec(rendered)?.[0].length ?? 0;
+  return rendered.slice(0, prologueEnd) + prelude + rendered.slice(prologueEnd);
 }
 
 /**
@@ -1617,6 +1849,17 @@ function replaceQueryTokens(
     last = end;
   }
   return result + query.slice(last);
+}
+
+/** Picks the SQL template for a Database Query: dbQuery, else the legacy query field. */
+export function resolveDatabaseQuerySource(config: Record<string, unknown>): {
+  source: unknown;
+  fromQueryAlias: boolean;
+} {
+  if (!config.dbQuery && typeof config.query === "string") {
+    return { source: config.query, fromQueryAlias: true };
+  }
+  return { source: config.dbQuery, fromQueryAlias: false };
 }
 
 /**
@@ -2427,6 +2670,7 @@ export type ForEachIterationSummary = {
   failedIterations: number;
   firstFailureError?: string;
   firstFailureNodeId?: string;
+  firstFailureErrorClass?: ExecutionErrorType;
 };
 
 /**
@@ -2450,6 +2694,34 @@ export function resolveBodyFailureNodeId(
     );
   }
   return bodyFailure[0];
+}
+
+/** Tag an iteration's failed body node, keeping the class its step declared. */
+export function iterationFailureFromBody(
+  bodyFailure: [string, ExecutionResult]
+): ForEachIterationFailure {
+  return {
+    [FOR_EACH_BODY_FAILURE_MARKER]: true,
+    success: false,
+    error: bodyFailure[1].error ?? "Body node failed",
+    nodeId: resolveBodyFailureNodeId(bodyFailure),
+    errorClass: bodyFailure[1].errorClass,
+  };
+}
+
+/** A For Each node fails with its first failed iteration's error and class. */
+export function forEachNodeResult(
+  summary: ForEachIterationSummary
+): ExecutionResult {
+  if (summary.failedIterations === 0) {
+    return { success: true, data: summary };
+  }
+  return {
+    success: false,
+    error: summary.firstFailureError ?? "For Each iteration body failed",
+    errorClass: summary.firstFailureErrorClass,
+    data: summary,
+  };
 }
 
 /**
@@ -2681,6 +2953,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     nodes,
     edges,
     triggerInput = {},
+    fromBlockScheduler,
     executionId,
     workflowId,
     organizationId,
@@ -2799,6 +3072,10 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
   // `results` misses disabled nodes (which return before recording one), so
   // orphan detection needs its own run-wide record.
   const attemptedNodes = new Set<string>();
+  // For Each nodes whose loop has started. Their result is decided by the
+  // loop from then on: a throw from inside it is never recovered from the
+  // For Each step's own success row, neither in the catch nor post-drain.
+  const startedForEachLoops = new Set<string>();
 
   // Nodes whose execution is gated by a condition's routing decision, excluded
   // from orphan detection.
@@ -2921,6 +3198,20 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
   // leaves the policy fact absent rather than claiming a person did it.
   const workflowTriggerType = triggerTypeOf(nodes);
 
+  // Context every step of this run gets, at the top level and in For Each bodies.
+  const runStepContext = {
+    executionId,
+    organizationId,
+    orgSlug: organizationSlug,
+    createdBy,
+    workflowId,
+    triggerBlock: triggerBlockOf(
+      fromBlockScheduler,
+      triggerNode?.data.config,
+      triggerInput
+    ),
+  };
+
   // Helper to get a meaningful node name
   function getNodeName(node: WorkflowNode): string {
     if (node.data.label) {
@@ -2941,6 +3232,12 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     }
     return node.data.type;
   }
+
+  /** The run's loop-back pass at dispatch (traversals admitted so far), set only above 0; the same on replay. */
+  function loopPassMark(): { loopPass?: number } {
+    const pass = loopTracker.totalTraversals();
+    return pass > 0 ? { loopPass: pass } : {};
+  }
   /**
    * Process a node's config by resolving templates and handling special fields
    * (condition, dbQuery). Shared by executeNode and executeBodyNode.
@@ -2953,9 +3250,13 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
   ): Record<string, unknown> {
     const { rest: configWithoutSpecial, lifted: conditionFields } =
       liftConditionFields(config);
-    const originalDbQuery = config.dbQuery;
+    const { source: originalDbQuery, fromQueryAlias } =
+      resolveDatabaseQuerySource(config);
     if (actionType === "Database Query") {
       configWithoutSpecial.dbQuery = undefined;
+      if (fromQueryAlias) {
+        configWithoutSpecial.query = undefined;
+      }
     }
     const originalCode = config.code;
     if (actionType === "code/run-code") {
@@ -3046,6 +3347,8 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       processedConfig.code = renderedCode;
     }
     restoreConditionFields(processedConfig, conditionFields);
+    // A templated Not before that renders empty fails the bundle step instead of turning it off.
+    markTemplatedNotBefore(actionType, config, processedConfig);
 
     return processedConfig;
   }
@@ -3070,7 +3373,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     bodyResults: Record<string, ExecutionResult>,
     bodyEdgesBySource: Map<string, string[]>,
     collectNodeId: string | undefined,
-    iterationMeta?: { iterationIndex: number; forEachNodeId: string },
+    iterationMeta?: IterationMeta,
     bodyHandleMap?: EdgesBySourceHandle
   ): Promise<void> {
     await runBodyNode(nodeId, {
@@ -3092,13 +3395,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
           data: getBuiltinVariables(),
         };
       },
-      baseStepContext: {
-        executionId,
-        organizationId,
-        orgSlug: organizationSlug,
-        createdBy,
-        workflowId,
-      },
+      baseStepContext: runStepContext,
       runStep: async ({
         actionType,
         processedConfig,
@@ -3130,17 +3427,21 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       // forEach rows out. Returning null falls through to the standard
       // failure path (the throw was real, not spurious).
       resolveSpuriousRecovery: executionId
-        ? async ({ nodeId: bodyNodeId, iterationMeta: meta }) => {
-            const recovered = await getCompletedStepOutput(
+        ? ({ nodeId: bodyNodeId, iterationMeta: meta, errorMessage }) =>
+            resolveIterationSpuriousRecovery({
               executionId,
-              bodyNodeId,
-              {
-                forEachNodeId: meta.forEachNodeId,
-                iterationIndex: meta.iterationIndex,
-              }
-            );
-            return recovered ? { output: recovered.output } : null;
-          }
+              nodeId: bodyNodeId,
+              forEachNodeId: meta.forEachNodeId,
+              iterationIndex: meta.iterationIndex,
+              errorMessage,
+              onPollError: (pollError) =>
+                logSystemWarn(
+                  ErrorCategory.WORKFLOW_ENGINE,
+                  "[For Each body] Spurious-recovery poll failed; falling back to failure path",
+                  pollError,
+                  { ...baseLogLabels, node_id: bodyNodeId }
+                ),
+            })
         : undefined,
       onSpuriousRecovery: ({
         nodeId: bodyNodeId,
@@ -3169,6 +3470,11 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
           forEachNodeId: nestedForEachNodeId,
           forEachNode: nestedForEachNode,
           processedConfig,
+          loopDepth: nestedLoopDepth(iterationMeta),
+          loopPass:
+            iterationMeta?.loopPass === undefined
+              ? {}
+              : { loopPass: iterationMeta.loopPass },
           currentOutputs: scopedOutputs,
           currentResults: bodyResults,
           currentVisited: bodyVisited,
@@ -3214,9 +3520,13 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     forEachNodeId: string;
     forEachNode: WorkflowNode;
     processedConfig: Record<string, unknown>;
+    // Loops around this one's body, counting itself: 1 at the top level.
+    loopDepth: number;
     currentOutputs: NodeOutputs;
     currentResults: Record<string, ExecutionResult>;
     currentVisited: Set<string>;
+    // The run's loop-back pass when the For Each was dispatched; every body step shares it.
+    loopPass: { loopPass?: number };
     /**
      * Dispatch downstream of a Collect node once iterations finish. Used for
      * both the canonical `done`-handle Collect and legacy in-body Collect.
@@ -3235,12 +3545,14 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       forEachNodeId,
       forEachNode,
       processedConfig,
+      loopDepth,
       currentOutputs,
       currentResults,
       currentVisited,
       continueAfterCollect,
       continueWithDoneTargets,
     } = params;
+    const forEachPass = params.loopPass;
 
     // 1. Resolve array
     const resolvedArray = resolveArraySource(
@@ -3318,7 +3630,12 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       // Execute body starting from For Each's direct children
       const bodyVisited = new Set<string>();
       const firstBodyNodes = bodyEdgesBySource.get(forEachNodeId) ?? [];
-      const iterationMeta = { iterationIndex: index, forEachNodeId };
+      const iterationMeta: IterationMeta = {
+        iterationIndex: index,
+        forEachNodeId,
+        ...(loopDepth > 1 && { loopDepth }),
+        ...forEachPass,
+      };
 
       // Parallel For Each iterations are vulnerable to the same SDK
       // checkpoint-resume truncation that KEEP-395 fixed for the main
@@ -3350,16 +3667,12 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
         ([, r]) => !r.success
       );
       if (bodyFailure) {
-        const failureNodeId = resolveBodyFailureNodeId(bodyFailure);
+        const failure = iterationFailureFromBody(bodyFailure);
+        const failureNodeId = failure.nodeId ?? bodyFailure[0];
         console.log(
           `[Workflow Executor] For Each "${getNodeName(forEachNode)}" iteration ${index} failed at node "${getNodeName(nodeMap.get(failureNodeId) ?? forEachNode)}" (${failureNodeId}): ${bodyFailure[1].error}`
         );
-        return {
-          [FOR_EACH_BODY_FAILURE_MARKER]: true,
-          success: false,
-          error: bodyFailure[1].error ?? "Body node failed",
-          nodeId: failureNodeId,
-        } satisfies ForEachIterationFailure;
+        return failure;
       }
 
       // Capture output from the last body node(s) that produced data.
@@ -3476,15 +3789,11 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
           await mod[collectAction.stepFunction]({
             ...collectData,
             _context: {
-              executionId,
+              ...runStepContext,
               nodeId: aggregateCollectNodeId,
               nodeName: collectLabel,
               nodeType: "Collect",
               forEachNodeId,
-              organizationId,
-              orgSlug: organizationSlug,
-              createdBy,
-              workflowId,
             } satisfies StepContext,
           });
         }
@@ -3498,6 +3807,9 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
           data: collectData,
         };
         currentVisited.add(aggregateCollectNodeId);
+        // Not dispatched through executeNode, so the orphan scan would
+        // otherwise report a done-handle Collect as never executed.
+        attemptedNodes.add(aggregateCollectNodeId);
 
         // Skip the legacy in-body Collect in mixed wiring: don't re-fire it,
         // but mark it visited so the parent DAG dispatcher leaves it alone.
@@ -3535,6 +3847,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       failedIterations: countIterationFailures(iterationResults),
       firstFailureError: firstIterationFailure?.error,
       firstFailureNodeId: firstIterationFailure?.nodeId,
+      firstFailureErrorClass: firstIterationFailure?.errorClass,
     };
   }
 
@@ -3730,6 +4043,66 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
   }
 
   // Helper to execute a single node
+  /**
+   * Iterate a top-level For Each over its array, run the body subgraph per
+   * element, then continue from the Collect or done targets. Shared by the
+   * normal path and the spurious-recovery path, so a recovered For Each still
+   * runs its body inside the loop instead of dispatching its body edges as
+   * ordinary top-level downstream nodes.
+   */
+  async function runTopLevelForEach(
+    nodeId: string,
+    node: WorkflowNode,
+    visited: Set<string>,
+    loopPass: { loopPass?: number }
+  ): Promise<void> {
+    startedForEachLoops.add(nodeId);
+    // KEEP-468: same strict-mode treatment as action steps so an
+    // unresolved array reference cannot iterate zero times silently.
+    const forEachTracker = createTracker();
+    const forEachConfig = processTemplates(
+      node.data.config ?? {},
+      outputs,
+      forEachTracker
+    );
+    assertResolved(
+      forEachTracker,
+      forEachConfig,
+      {
+        nodeId: node.id,
+        nodeLabel: getNodeName(node),
+        actionType: "For Each",
+      },
+      { rendererScanned: true }
+    );
+    const iterationSummary = await handleForEachExecution({
+      forEachNodeId: nodeId,
+      forEachNode: node,
+      processedConfig: forEachConfig,
+      loopDepth: 1,
+      loopPass,
+      currentOutputs: outputs,
+      currentResults: results,
+      currentVisited: visited,
+      continueAfterCollect: async (collectId) => {
+        const nextNodes = edgesBySource.get(collectId) ?? [];
+        await executeReadyDownstream(collectId, nextNodes, visited);
+      },
+      continueWithDoneTargets: async (fromNodeId, targets) => {
+        await executeReadyDownstream(fromNodeId, targets, visited);
+      },
+    });
+
+    outputs[sanitizeNodeId(nodeId)] = {
+      label: getNodeName(node),
+      data: iterationSummary,
+    };
+    // KEEP-586: A failed iteration body must fail the For Each node so
+    // computeFinalSuccess marks the run as error instead of silently
+    // reporting success while the loop dropped work mid-iteration.
+    results[nodeId] = forEachNodeResult(iterationSummary);
+  }
+
   async function executeNode(nodeId: string, visited: Set<string> = new Set()) {
     console.log("[Workflow Executor] Executing node:", nodeId);
 
@@ -3739,6 +4112,8 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     }
     visited.add(nodeId);
     attemptedNodes.add(nodeId);
+    // Before any await: a loop on a parallel branch may admit traversals while this node waits.
+    const pass = loopPassMark();
 
     const node = nodeMap.get(nodeId);
     if (!node) {
@@ -3845,7 +4220,18 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
                   triggerGasUsed =
                     (await fetchTriggerTransactionGas(
                       triggerData.transactionHash,
-                      config.network as string | number
+                      config.network as string | number,
+                      {
+                        _context: {
+                          executionId,
+                          nodeId: node.id,
+                          organizationId,
+                          workflowId,
+                        },
+                        // The trigger's own RPC selection, as its listener uses.
+                        [RPC_SELECTION_CONFIG_KEY]:
+                          config[RPC_SELECTION_CONFIG_KEY],
+                      }
                     )) ?? undefined;
                 } catch {
                   // Non-critical: the trigger simply reports no gas.
@@ -3865,14 +4251,10 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
 
         // Build context for logging
         const triggerContext: StepContext = {
-          executionId,
+          ...runStepContext,
           nodeId: node.id,
           nodeName: getNodeName(node),
           nodeType: node.data.type,
-          organizationId,
-          orgSlug: organizationSlug,
-          createdBy,
-          workflowId,
         };
 
         // Execute trigger step (handles logging internally)
@@ -3962,15 +4344,12 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
 
         // Build step context for logging (stepHandler will handle the logging)
         const stepContext: StepContext = {
-          executionId,
+          ...runStepContext,
           nodeId: node.id,
           nodeName: getNodeName(node),
           nodeType: actionType,
           triggerType: workflowTriggerType,
-          organizationId,
-          orgSlug: organizationSlug,
-          createdBy,
-          workflowId,
+          ...pass,
         };
 
         // Execute the action step with stepHandler (logging is handled inside)
@@ -4050,66 +4429,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
             : undefined;
 
         if (currentActionType === "For Each") {
-          // For Each: iterate over array, execute body subgraph per element,
-          // store results on Collect, then continue from Collect downstream.
-          // KEEP-468: same strict-mode treatment as action steps so an
-          // unresolved array reference cannot iterate zero times silently.
-          const forEachTracker = createTracker();
-          const forEachConfig = processTemplates(
-            node.data.config ?? {},
-            outputs,
-            forEachTracker
-          );
-          assertResolved(
-            forEachTracker,
-            forEachConfig,
-            {
-              nodeId: node.id,
-              nodeLabel: getNodeName(node),
-              actionType: "For Each",
-            },
-            { rendererScanned: true }
-          );
-          const iterationSummary = await handleForEachExecution({
-            forEachNodeId: nodeId,
-            forEachNode: node,
-            processedConfig: forEachConfig,
-            currentOutputs: outputs,
-            currentResults: results,
-            currentVisited: visited,
-            continueAfterCollect: async (collectId) => {
-              const nextNodes = edgesBySource.get(collectId) ?? [];
-              await executeReadyDownstream(collectId, nextNodes, visited);
-            },
-            continueWithDoneTargets: async (fromNodeId, targets) => {
-              await executeReadyDownstream(fromNodeId, targets, visited);
-            },
-          });
-
-          // Update the For Each node's output with resolved iteration metadata
-          const sanitizedFEId = sanitizeNodeId(nodeId);
-          outputs[sanitizedFEId] = {
-            label: getNodeName(node),
-            data: iterationSummary,
-          };
-          // KEEP-586: A failed iteration body must fail the For Each node so
-          // computeFinalSuccess marks the run as error instead of silently
-          // reporting success while the loop dropped work mid-iteration.
-          const feFailed =
-            typeof iterationSummary === "object" &&
-            iterationSummary !== null &&
-            "failedIterations" in iterationSummary &&
-            (iterationSummary as { failedIterations: number })
-              .failedIterations > 0;
-          results[nodeId] = feFailed
-            ? {
-                success: false,
-                error:
-                  (iterationSummary as { firstFailureError?: string })
-                    .firstFailureError ?? "For Each iteration body failed",
-                data: iterationSummary,
-              }
-            : { success: true, data: iterationSummary };
+          await runTopLevelForEach(nodeId, node, visited, pass);
         } else if (currentActionType === "Condition") {
           // For condition nodes, route to true/false handle targets
           const conditionResult = (result.data as { condition?: boolean })
@@ -4157,7 +4477,8 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
         (EXCEEDED_MAX_RETRIES_REGEX.test(errorMessage) ||
           FAILED_AFTER_RETRIES_REGEX.test(errorMessage) ||
           NO_STEP_COMPLETION_REGEX.test(errorMessage)) &&
-        loopTracker.iterationOf(nodeId) === 0;
+        loopTracker.iterationOf(nodeId) === 0 &&
+        !startedForEachLoops.has(nodeId);
       let recordedOutput =
         isSpuriousMaxRetries && executionId
           ? (await getCompletedStepOutput(executionId, nodeId))?.output
@@ -4233,6 +4554,16 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
             recordedOutput as { condition?: boolean } | undefined
           )?.condition;
           await continueFromCondition(nodeId, recoveredCondition, visited);
+        } else if (recoveredActionType === "For Each") {
+          // The loop's body edges are not top-level downstream edges.
+          try {
+            await runTopLevelForEach(nodeId, node, visited, pass);
+          } catch (loopError) {
+            results[nodeId] = {
+              success: false,
+              error: await getErrorMessageAsync(loopError),
+            };
+          }
         } else {
           const nextNodes = edgesBySource.get(nodeId) ?? [];
           await executeReadyDownstream(nodeId, nextNodes, visited);
@@ -4415,6 +4746,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       workflowId,
       organizationId,
       organizationPlan,
+      skipNodeIds: startedForEachLoops,
     });
 
     // A node the executor never scheduled is absent from `results`, so on its

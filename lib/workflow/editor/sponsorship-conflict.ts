@@ -1,10 +1,10 @@
 import { resolveGasLimitOverrides } from "@/lib/web3/gas-defaults";
 import {
   isConfigValueSet,
-  UNSPONSORED_ONLY_FIELD_KEYS,
+  isUnsponsoredOnlyField,
 } from "@/lib/web3/unsponsored-only-fields";
 import type { ActionConfigFieldBase } from "@/plugins/registry";
-import { wouldBeSponsored } from "./show-when";
+import { evaluateShowWhen, wouldBeSponsored } from "./show-when";
 
 function hasValue(field: ActionConfigFieldBase, value: unknown): boolean {
   if (!isConfigValueSet(value)) {
@@ -18,8 +18,8 @@ function hasValue(field: ActionConfigFieldBase, value: unknown): boolean {
 
 /**
  * Whether to warn that a set field is not applied because the node would be
- * sponsored. A node that also carries a fee setting pays its own gas, so the
- * value applies and there is nothing to warn about.
+ * sponsored. A locked fee does not take the node off sponsorship, so it does
+ * not silence this.
  */
 export function isIgnoredWhileSponsored(
   field: ActionConfigFieldBase,
@@ -28,7 +28,21 @@ export function isIgnoredWhileSponsored(
   return (
     field.ignoredWhenSponsored === true &&
     hasValue(field, config[field.key]) &&
-    wouldBeSponsored(config, "network") &&
-    !UNSPONSORED_ONLY_FIELD_KEYS.some((key) => isConfigValueSet(config[key]))
+    wouldBeSponsored(config, "network")
+  );
+}
+
+/**
+ * Whether a fee field holds a value while the form locks it (saved through
+ * the API, or before the lock existed). The run ignores it, so the form warns.
+ */
+export function isIgnoredFee(
+  field: ActionConfigFieldBase,
+  config: Record<string, unknown>
+): boolean {
+  return (
+    isUnsponsoredOnlyField(field) &&
+    isConfigValueSet(config[field.key]) &&
+    !evaluateShowWhen(field.enabledWhen?.when, config)
   );
 }

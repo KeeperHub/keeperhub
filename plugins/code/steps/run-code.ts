@@ -42,10 +42,9 @@ if (
 }
 
 // Remove string/template-literal bodies and `//` + block comments so the
-// template scan only sees executable code. Refs inside strings or comments are
-// data or documentation, not dependencies, and must not be flagged as
-// unresolved -- the executor deliberately leaves them in place. Mirrors the
-// string/comment-aware scanning in executor.workflow.ts.
+// template scan only sees executable code. Refs in strings are bound by the
+// executor, so a `{{...}}` left in a string is literal text, and refs in
+// comments are documentation.
 function stripStringsAndComments(code: string): string {
   const out: string[] = [];
   const n = code.length;

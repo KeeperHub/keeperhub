@@ -76,16 +76,20 @@ vi.mock("drizzle-orm", () => ({
 
 // Mock RPC resolution
 const mockGetChainIdFromNetwork = vi.fn();
-const mockGetRpcProvider = vi.fn();
+const mockRpcEvm = vi.fn();
 
 vi.mock("@/lib/rpc/network-utils", () => ({
   getChainIdFromNetwork: (...args: unknown[]) =>
     mockGetChainIdFromNetwork(...args),
 }));
 
-vi.mock("@/lib/rpc/provider-factory", () => ({
-  getRpcProvider: (...args: unknown[]) => mockGetRpcProvider(...args),
-  isSolanaChain: () => false,
+vi.mock("@/lib/rpc/engine", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/rpc/engine")>()),
+  rpc: {
+    evm: (...args: unknown[]) => mockRpcEvm(...args),
+    solana: vi.fn(),
+    route: vi.fn(),
+  },
 }));
 
 // Mock explorer
@@ -147,12 +151,20 @@ vi.mock("@/lib/web3/nonce-manager", () => ({
   }),
 }));
 
+const walletLock = vi.hoisted(() => ({ held: false }));
 vi.mock("@/lib/web3/transaction-manager", () => ({
-  withNonceSession: (
+  withNonceSession: async (
     _ctx: unknown,
     _wallet: unknown,
     fn: (session: unknown) => unknown
-  ) => fn({ id: "mock-session" }),
+  ) => {
+    walletLock.held = true;
+    try {
+      return await fn({ id: "mock-session" });
+    } finally {
+      walletLock.held = false;
+    }
+  },
   submitContractCallAndConfirm: async (
     contract: Record<
       string,
@@ -210,8 +222,7 @@ vi.mock("@/lib/web3/sponsored-transaction-manager", () => ({
 
 const mockTraceExecutedCall = vi.fn();
 vi.mock("@/lib/web3/trace-executed-call", () => ({
-  traceExecutedCallWithFailover: (...args: unknown[]) =>
-    mockTraceExecutedCall(...args),
+  traceExecutedCall: (...args: unknown[]) => mockTraceExecutedCall(...args),
 }));
 
 // Mock ethers
@@ -247,10 +258,19 @@ vi.mock("@/lib/contracts/abis/erc20.json", () => ({
 }));
 
 // Must import AFTER all mocks
+import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { RpcUserEndpointError } from "@/lib/rpc/providers";
 import type { ApproveTokenCoreInput } from "@/plugins/web3/steps/approve-token-core";
 import { approveTokenCore } from "@/plugins/web3/steps/approve-token-core";
 
 const VALID_TOKEN = "0x6B175474E89094C44Da98b954EedeAC495271d0F";
+const TEST_ROUTE = {
+  chain: { chainId: 1, name: "Ethereum" },
+  primary: { role: "primary" },
+  ownRpcOnly: false,
+};
+const USER_REDIRECT =
+  "Your RPC endpoint for Ethereum answered with a redirect, which is not followed; set it to the final https:// address";
 const VALID_SPENDER = "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45";
 // Deliberately not a protocol contract: the allowlist admits over-cap
 // approvals to routers this repo already directs value at, and VALID_SPENDER
@@ -272,14 +292,21 @@ function makeInput(
 
 function setupMocks(): void {
   mockGetChainIdFromNetwork.mockReturnValue(1);
-  mockGetRpcProvider.mockResolvedValue({
-    resolveActiveRpcUrl: () => Promise.resolve("https://rpc.example.com"),
-    executeWithFailover: (fn: (p: unknown) => unknown) => fn({} as any),
+  mockRpcEvm.mockResolvedValue({
+    manager: {
+      hasPrivateRelayPrimary: () => false,
+      resolveActiveRpcUrl: () => Promise.resolve("https://rpc.example.com"),
+      executeWithFailover: (fn: (p: unknown) => unknown) => fn({} as any),
+    },
+    route: {
+      chain: { chainId: 1, name: "Ethereum" },
+      primary: { role: "primary" },
+      ownRpcOnly: false,
+    },
   });
   mockResolveOrgContext.mockResolvedValue({
     success: true,
     organizationId: "org-1",
-    userId: undefined,
   });
   mockGetWalletAddress.mockResolvedValue("0xWalletAddress");
   mockInitializeSigner.mockResolvedValue({
@@ -375,6 +402,61 @@ describe("approve-token - validation", () => {
   });
 });
 
+describe("approve-token - Send as", () => {
+  it("selects the relay from sendMode alone", async () => {
+    setupMocks();
+    await approveTokenCore(
+      makeInput({ amount: "100", sendMode: "private-relay" })
+    );
+    expect(mockRpcEvm.mock.calls[0]?.[2]).toMatchObject({
+      privateMempool: { strict: true },
+    });
+  });
+
+  it("asks for the relay only where there is one for an old non-boolean flag", async () => {
+    setupMocks();
+    const result = await approveTokenCore(
+      makeInput({
+        amount: "100",
+        usePrivateMempool: "yes" as unknown as boolean,
+      })
+    );
+    expect(mockRpcEvm.mock.calls[0]?.[2]).toMatchObject({
+      privateMempool: { strict: true },
+    });
+    // The route has no relay, and the old flag goes on publicly rather than failing.
+    expect(JSON.stringify(result)).not.toContain("has no private relay");
+  });
+
+  it("refuses an unknown sendMode as a user error before any RPC", async () => {
+    setupMocks();
+    mockRpcEvm.mockClear();
+    const result = await approveTokenCore(
+      makeInput({ amount: "100", sendMode: " private-relay" })
+    );
+    expect(result).toMatchObject({ success: false, errorClass: "user" });
+    expect(mockRpcEvm).not.toHaveBeenCalled();
+  });
+
+  it("fails as a user error when the chain has no relay", async () => {
+    setupMocks();
+    const { PrivateRelayUnavailableError } = await import(
+      "@/lib/rpc/providers/transport-error"
+    );
+    mockRpcEvm.mockRejectedValueOnce(
+      new PrivateRelayUnavailableError("no relay")
+    );
+    const result = await approveTokenCore(
+      makeInput({ amount: "100", sendMode: "private-relay" })
+    );
+    expect(result).toMatchObject({
+      success: false,
+      error: "no relay",
+      errorClass: "user",
+    });
+  });
+});
+
 describe("approve-token - successful approval", () => {
   it("approves a specific amount", async () => {
     setupMocks();
@@ -454,6 +536,42 @@ describe("approve-token - error handling", () => {
     }
   });
 
+  it("keeps a redirecting organization endpoint the user's fault through the metadata read", async () => {
+    setupMocks();
+    const redirect = new RpcUserEndpointError(USER_REDIRECT);
+    mockRpcEvm.mockResolvedValue({
+      manager: {
+        hasPrivateRelayPrimary: () => false,
+        resolveActiveRpcUrl: () => Promise.resolve("https://rpc.example.com"),
+        executeWithFailover: () => Promise.reject(redirect),
+      },
+      route: TEST_ROUTE,
+    });
+    const result = await approveTokenCore(makeInput({}));
+    expect(result).toMatchObject({
+      success: false,
+      error: `Failed to read token metadata: ${USER_REDIRECT}`,
+      errorClass: ExecutionErrorType.USER,
+    });
+    // A platform URL's redirect carries no class: the classifier keeps it a platform fault.
+    mockRpcEvm.mockResolvedValue({
+      manager: {
+        hasPrivateRelayPrimary: () => false,
+        resolveActiveRpcUrl: () => Promise.resolve("https://rpc.example.com"),
+        executeWithFailover: () =>
+          Promise.reject(new Error("RPC failed on both endpoints: redirect")),
+      },
+      route: TEST_ROUTE,
+    });
+    const platform = await approveTokenCore(makeInput({}));
+    expect(platform).toMatchObject({
+      success: false,
+      error:
+        "Failed to read token metadata: RPC failed on both endpoints: redirect",
+    });
+    expect((platform as { errorClass?: unknown }).errorClass).toBeUndefined();
+  });
+
   it("fails when wallet initialization fails", async () => {
     setupMocks();
     mockInitializeSigner.mockRejectedValueOnce(new Error("Wallet not found"));
@@ -479,6 +597,24 @@ describe("approve-token - executedCall on direct send", () => {
     }
   });
 
+  it("runs the call trace after the wallet lock is released", async () => {
+    setupMocks();
+    let lockHeldDuringTrace: boolean | undefined;
+    mockTraceExecutedCall.mockImplementation(() => {
+      lockHeldDuringTrace = walletLock.held;
+      return Promise.resolve(MOCK_EXECUTED_CALL);
+    });
+
+    const result = await approveTokenCore(makeInput({ amount: "100" }));
+
+    expect(lockHeldDuringTrace).toBe(false);
+    expect(result).toMatchObject({
+      success: true,
+      transactionHash: "0xtxhash",
+      executedCall: MOCK_EXECUTED_CALL,
+    });
+  });
+
   it("omits executedCall when trace returns undefined (graceful degradation)", async () => {
     setupMocks();
     mockTraceExecutedCall.mockResolvedValue(undefined);
@@ -490,7 +626,7 @@ describe("approve-token - executedCall on direct send", () => {
     }
   });
 
-  it("calls traceExecutedCallWithFailover with correct args", async () => {
+  it("calls traceExecutedCall with correct args", async () => {
     setupMocks();
     mockTraceExecutedCall.mockResolvedValue(undefined);
 

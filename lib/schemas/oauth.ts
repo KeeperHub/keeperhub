@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+const CLIENT_NAME_MAX_LENGTH = 100;
+
 /**
  * Dynamic Client Registration body (RFC 7591) for POST /api/oauth/register.
  *
@@ -11,7 +13,11 @@ import { z } from "zod";
  * filtering) stay in the route.
  */
 export const oauthRegisterSchema = z.object({
-  client_name: z.string().trim().min(1, "client_name is required"),
+  client_name: z
+    .string()
+    .trim()
+    .min(1, "client_name is required")
+    .transform((name) => name.slice(0, CLIENT_NAME_MAX_LENGTH)),
   redirect_uris: z
     .array(z.string(), {
       error: "redirect_uris must be a non-empty array of strings",

@@ -7,6 +7,8 @@ import {
   isSupportedScope,
   setMemberScopeCeiling,
 } from "@/lib/mcp/connections";
+import { SCOPE_MCP_ADMIN } from "@/lib/mcp/oauth-scopes";
+import { requireScope } from "@/lib/middleware/require-scope";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { resolveCaller, roleOf } from "../../connections/_lib/guard";
 
@@ -42,6 +44,14 @@ export async function PATCH(
       { error: "Only organization admins and owners can change this" },
       { status: 403 }
     );
+  }
+
+  const scopeError = requireScope(caller.scope, SCOPE_MCP_ADMIN, {
+    credentialType: caller.authMethod,
+    organizationId: caller.organizationId,
+  });
+  if (scopeError) {
+    return scopeError;
   }
 
   try {

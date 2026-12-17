@@ -50,4 +50,18 @@ describe("formatSafeDeployError", () => {
     expect(report.kind).toBe("already-deployed");
     expect(report.message).toContain("A Safe is already deployed");
   });
+
+  it("keeps signed transactions and provider keys out of an unknown error", () => {
+    const signed = `0xf85f800182520894${"11".repeat(20)}80801ba0${"22".repeat(32)}a0${"33".repeat(32)}`;
+    const report = formatSafeDeployError(
+      new Error(
+        `could not coalesce error (payload={ "params": [ "${signed}" ] }, requestUrl="https://eth-mainnet.g.alchemy.com/v2/FAKE_TEST_KEY_DO_NOT_USE_AAAA")`
+      )
+    );
+
+    expect(report.kind).toBe("unknown");
+    expect(report.message).not.toContain(signed.slice(2));
+    expect(report.message).not.toContain("FAKE_TEST_KEY_DO_NOT_USE_AAAA");
+    expect(report.message).toContain("could not coalesce error");
+  });
 });

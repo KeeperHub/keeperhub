@@ -71,6 +71,7 @@ The hook reads only the payment-challenge fields `amount`, `unit`, and the asset
 Beyond the client-side hook, a set of Turnkey-enforced policies apply to every wallet and cannot be bypassed by editing `safety.json` or changing the agent's hook. They are created per sub-organisation at provision time and enforced by Turnkey itself on every signing activity:
 
 - **Contract allowlist.** Signing is denied on any call whose target contract is not Base USDC (`0x833589fcd6edb6e08f4c7c32d4f71b54bda02913`) or Tempo USDC.e (`0x20c000000000000000000000b9537d11c60e8b50`). On the EIP-712 (x402) signing path the same restriction is applied against the typed-data domain's verifying contract.
+- **MPP charge currency.** On the MPP (Tempo) signing path, `/sign` accepts a charge only when its currency is Tempo USDC.e and refuses any other token with `403 CURRENCY_MISMATCH`.
 - **Per-transfer cap.** `transfer()` or `transferFrom()` of more than 100 USDC is denied. The same 100 USDC ceiling applies to EIP-3009 `TransferWithAuthorization` typed-data signing.
 - **Approval cap.** `approve()` above 100 USDC is denied. Anything over the same 100 USDC per-transfer ceiling is rejected.
 - **Chain allowlist.** EIP-712 signing is denied for any `domain.chainId` outside Base (8453), Tempo mainnet (4217), and Tempo testnet (42431).

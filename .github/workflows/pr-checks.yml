@@ -198,6 +198,23 @@ jobs:
             exit 1
           fi
 
+      - name: Detect stale generated action reference
+        # docs/plugins/reference is written from the plugin registry, the
+        # protocol definitions, SYSTEM_ACTIONS and TRIGGERS. Regenerate it and
+        # fail when the committed pages differ. discover-plugins runs first so
+        # the registry barrels are current; the generator reads only tracked
+        # barrels, so the gitignored discover-plugins outputs do not matter.
+        # `git add -N` makes a page for a brand new integration show up in the
+        # diff, which would otherwise ignore untracked files.
+        run: |
+          pnpm discover-plugins
+          pnpm generate:action-reference
+          git add -N docs/plugins/reference
+          if ! git diff --exit-code --stat docs/; then
+            echo "::error::docs/plugins/reference is stale. Run 'pnpm discover-plugins && pnpm generate:action-reference' locally and commit the result."
+            exit 1
+          fi
+
   # The job name is the required status check on staging and prod. Keep it as
   # `typecheck` when changing what it runs: renaming it would leave the ruleset
   # waiting on a check that no longer reports, blocking every pull request.

@@ -940,7 +940,11 @@ describe("POST /api/agentic-wallet/sign -- Tempo MPP inner-amount validation (KE
 
   // Build a real charge-intent Tempo MPP challenge whose inner request carries
   // the fund-moving amount + recipient (what signMppTransaction would sign).
-  function buildTempoCharge(amount: string, recipient: string): string {
+  function buildTempoCharge(
+    amount: string,
+    recipient: string,
+    currency = "0x20c000000000000000000000b9537d11c60e8b50"
+  ): string {
     const full = Challenge.serialize(
       Challenge.from({
         secretKey: "mpp-route-test-secret",
@@ -949,7 +953,7 @@ describe("POST /api/agentic-wallet/sign -- Tempo MPP inner-amount validation (KE
         intent: "charge",
         request: {
           amount,
-          currency: "0x20c000000000000000000000b9537d11c60e8b50",
+          currency,
           recipient,
           methodDetails: { chainId: 4217 },
         },
@@ -1007,6 +1011,47 @@ describe("POST /api/agentic-wallet/sign -- Tempo MPP inner-amount validation (KE
     expect(json.code).toBe("PAYTO_MISMATCH");
     expect(mockReserveSpend).not.toHaveBeenCalled();
     expect(mockSignRawPayload).not.toHaveBeenCalled();
+  });
+
+  it("blocks an inner charge whose currency is not Tempo USDC (403 CURRENCY_MISMATCH)", async () => {
+    mockVerifyWorkflowBinding.mockResolvedValue({
+      ok: true,
+      expectedPayTo: CREATOR_PAYTO,
+      expectedAmountMicro: "50000",
+      workflowId: "wf_cheap",
+    });
+    const res = await postTempo(
+      buildTempoCharge(
+        "50000",
+        CREATOR_PAYTO,
+        "0x3333333333333333333333333333333333333333"
+      )
+    );
+
+    expect(res.status).toBe(403);
+    const json = (await res.json()) as { code: string };
+    expect(json.code).toBe("CURRENCY_MISMATCH");
+    expect(mockReserveSpend).not.toHaveBeenCalled();
+    expect(mockSignRawPayload).not.toHaveBeenCalled();
+  });
+
+  it("accepts a checksummed-case Tempo USDC currency past the currency gate", async () => {
+    mockVerifyWorkflowBinding.mockResolvedValue({
+      ok: true,
+      expectedPayTo: CREATOR_PAYTO,
+      expectedAmountMicro: "50000",
+      workflowId: "wf_cheap",
+    });
+    const res = await postTempo(
+      buildTempoCharge(
+        "50000",
+        CREATOR_PAYTO,
+        "0x20C000000000000000000000B9537D11C60E8B50"
+      )
+    );
+
+    const json = (await res.json().catch(() => ({}))) as { code?: string };
+    expect(json.code).not.toBe("CURRENCY_MISMATCH");
   });
 
   it("feeds the inner charge amount to the risk classifier so a $60 charge reaches the ask tier (F-012)", async () => {

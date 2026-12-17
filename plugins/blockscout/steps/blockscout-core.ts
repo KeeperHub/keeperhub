@@ -12,6 +12,13 @@ import { getErrorMessage } from "@/lib/utils";
 import type { BlockscoutCredentials } from "../credentials";
 import { BLOCKSCOUT_INSTANCES } from "../chains";
 import { stripTrailingSlashes } from "@/lib/utils/url";
+import { readBoundedBody } from "@/lib/workflow/bounded-body";
+import {
+  formatStoredBytes,
+  MAX_STORED_OUTPUT_BYTES,
+} from "@/lib/workflow/output-limits";
+
+const FETCH_TIMEOUT_MS = 15_000;
 
 // Default public Blockscout instance (Ethereum mainnet), used when no chain is
 // selected and no custom instance URL is configured.
@@ -107,6 +114,7 @@ export async function blockscoutGet<T>(
       plugin: "blockscout",
       method: "GET",
       headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
 
     if (!response.ok) {
@@ -124,8 +132,15 @@ export async function blockscoutGet<T>(
       };
     }
 
-    const data = (await response.json()) as T;
-    return { success: true, data };
+    const body = await readBoundedBody(response, MAX_STORED_OUTPUT_BYTES);
+    if (!body.ok) {
+      return {
+        success: false,
+        error: `Blockscout response body of ${formatStoredBytes(body.bytes)} exceeds the ${formatStoredBytes(MAX_STORED_OUTPUT_BYTES)} limit for step output.`,
+        errorClass: ExecutionErrorType.USER,
+      };
+    }
+    return { success: true, data: JSON.parse(body.text) as T };
   } catch (error) {
     if (error instanceof SsrfBlockedError) {
       logUserError(

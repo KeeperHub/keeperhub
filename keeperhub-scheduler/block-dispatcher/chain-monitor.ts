@@ -11,13 +11,25 @@
  * provider goes silent.
  */
 
+import type { LookupFunction } from "node:net";
 import { ethers } from "ethers";
-import { metrics } from "../lib/metrics.js";
+import { WebSocket } from "ws";
+import { type ChainMetrics, metrics } from "../lib/metrics.js";
 import {
   createPhantomExecution,
   failPhantomExecution,
 } from "../lib/phantom.js";
-import type { BlockWorkflow, ChainConfig } from "../lib/types.js";
+import { RpcEndpointRole, RpcUsageCounter } from "../lib/rpc-route.js";
+import {
+  MISSED_SLOT_CHECK_DELAY_MS,
+  SLOT_CLOCK_GENESIS,
+  SLOT_SECONDS,
+  msUntilSlotCheck,
+  nextSlotToCheck,
+  slotAt,
+  slotStartSeconds,
+} from "../lib/slot-clock.js";
+import type { BlockMessage, BlockWorkflow, ChainConfig } from "../lib/types.js";
 import { enqueueBlockTrigger } from "./sqs-enqueue.js";
 
 const MAX_RECONNECT_ATTEMPTS = 10;
@@ -26,6 +38,33 @@ const MAX_DELAY_MS = 30_000;
 const STALE_BLOCK_THRESHOLD_S = 120; // warn if block timestamp >2 min behind
 const HEARTBEAT_INTERVAL_MS = 60_000;
 const MAX_BACKFILL_BLOCKS = 100;
+// A timestamp the slot clock can trust: finite, positive, at most one slot ahead of the local clock.
+function plausibleTimestamp(timestamp: number): boolean {
+  return (
+    Number.isFinite(timestamp) &&
+    timestamp > 0 &&
+    timestamp * 1000 <= Date.now() + SLOT_SECONDS * 1000
+  );
+}
+
+// A head older than this many slots means a lagging node, not missed slots.
+const MAX_MISSED_SLOTS_IN_A_ROW = 4;
+// Missed-slot checks pause only when every one of the last few headers was late.
+const HEADER_LAGS_KEPT = 5;
+const LAG_WARNING_INTERVAL_MS = 10 * 60_000;
+
+type BlockData = {
+  number: number;
+  hash: string;
+  timestamp: number;
+  parentHash: string;
+};
+const GET_BLOCK_ATTEMPTS = 2;
+// Upper bound on headers kept from newHeads pushes. Entries are pruned as
+// blocks are processed, so the cap only matters while processing lags.
+const HEADER_CACHE_MAX_ENTRIES = 256;
+const HEX_QUANTITY_PATTERN = /^0x[0-9a-fA-F]+$/;
+const HEX_HASH_PATTERN = /^0x[0-9a-fA-F]{64}$/;
 
 // ---------------------------------------------------------------------------
 // LIVENESS — single source of truth for all reconnect/teardown timing.
@@ -48,6 +87,9 @@ const MAX_BACKFILL_BLOCKS = 100;
 //
 //   CONNECT_TIMEOUT_MS           bound on a single connect() attempt
 //   DESTROY_PROVIDER_TIMEOUT_MS  bound on each ethers v6 teardown step
+//   GET_BLOCK_TIMEOUT_MS         bound on each fallback getBlock request
+//   GET_BLOCK_RETRY_DELAY_MS     pause before the second getBlock attempt
+//   GET_BLOCK_MAX_HOLD_ATTEMPTS  range attempts on an unfetched block before skipping it
 //   SOCKET_MAX_AGE_MS            proactive recycle of an apparently-healthy socket
 //   PRIMARY_PROBE_*              fallback-to-primary recovery probe timing
 // ---------------------------------------------------------------------------
@@ -93,6 +135,20 @@ const LIVENESS_DEFAULTS = {
   // on a half-open socket that promise can hang and block the reconnect loop
   // forever. Each step is bounded with this timeout.
   DESTROY_PROVIDER_TIMEOUT_MS: 3_000,
+  // Bound on each getBlock request, used only when no newHeads header is
+  // cached for the block. ethers v6 never settles a request that was already
+  // written to a socket that is then destroyed (recycle or upstream close).
+  // Unbounded, such a request keeps isProcessing set forever and every later
+  // block on every later socket is parked in pendingBlock.
+  GET_BLOCK_TIMEOUT_MS: 5_000,
+  // Pause before the second getBlock attempt, so a reconnect that caused the
+  // first failure has a moment to install a new provider.
+  GET_BLOCK_RETRY_DELAY_MS: 1_000,
+  // Range attempts on a matched block whose data cannot be fetched before it
+  // is skipped. Until then the monitor holds just before it and the next
+  // pushed block retries it. Small so a hold resolves well within
+  // MAX_BACKFILL_BLOCKS on fast chains, and later blocks are not held back.
+  GET_BLOCK_MAX_HOLD_ATTEMPTS: 3,
   // Proactive socket recycle: tear down and re-subscribe a socket that has
   // been continuously connected longer than this, even when blocks keep
   // arriving. Belt-and-suspenders against degraded-but-not-dead WSS state.
@@ -140,10 +196,87 @@ function withTimeout<T>(
   ]);
 }
 
+export type MonitorLogger = Pick<Console, "log" | "warn" | "error">;
+
+/** Counts RPC usage against the endpoint that served it. */
+export type MonitorUsage = {
+  record(role: RpcEndpointRole, counter: RpcUsageCounter): void;
+};
+
+function noop(): void {
+  // intentionally does nothing
+}
+
+export const silentLogger: MonitorLogger = {
+  log: noop,
+  warn: noop,
+  error: noop,
+};
+
+const noUsage: MonitorUsage = { record: noop };
+
 type ChainMonitorConfig = {
   chain: ChainConfig;
   workflows: BlockWorkflow[];
+  // Last block a previous monitor for this chain fully processed. When set,
+  // the first block this monitor receives backfills the gap after it (up to
+  // MAX_BACKFILL_BLOCKS) instead of starting fresh at that block.
+  resumeFromBlock?: number | null;
+  // Defaults suit KeeperHub's endpoints; organization routes inject silent ones.
+  logger?: MonitorLogger;
+  metrics?: ChainMetrics;
+  usage?: MonitorUsage;
+  // Organization routes dial their endpoints only at the app's vetted
+  // addresses; undefined for a URL means ordinary DNS.
+  lookupFor?: (url: string) => LookupFunction | undefined;
 };
+
+export type BlockHeader = {
+  hash: string;
+  timestamp: number;
+  parentHash: string;
+};
+
+// Extracts the fields a block trigger needs from a newHeads push result.
+// Returns null unless number, hash, parentHash and timestamp are all present
+// and well-formed, so a provider that sends a partial header falls back to
+// getBlock. Hashes pass through unchanged, as ethers' getBlock returns them.
+export function parseNewHeadsHeader(
+  result: unknown,
+): { blockNumber: number; header: BlockHeader } | null {
+  if (typeof result !== "object" || result === null) {
+    return null;
+  }
+  const { number, hash, parentHash, timestamp } = result as Record<
+    string,
+    unknown
+  >;
+  if (
+    !(
+      typeof number === "string" &&
+      HEX_QUANTITY_PATTERN.test(number) &&
+      typeof timestamp === "string" &&
+      HEX_QUANTITY_PATTERN.test(timestamp) &&
+      typeof hash === "string" &&
+      HEX_HASH_PATTERN.test(hash) &&
+      typeof parentHash === "string" &&
+      HEX_HASH_PATTERN.test(parentHash)
+    )
+  ) {
+    return null;
+  }
+  const blockNumber = Number.parseInt(number, 16);
+  const blockTimestamp = Number.parseInt(timestamp, 16);
+  if (
+    !(Number.isSafeInteger(blockNumber) && Number.isSafeInteger(blockTimestamp))
+  ) {
+    return null;
+  }
+  return {
+    blockNumber,
+    header: { hash, timestamp: blockTimestamp, parentHash },
+  };
+}
 
 // Decodes a `ws` library "message" event payload to a string for the KEEP-570
 // raw-frame diagnostic. The ws library can deliver `data` as string, Buffer,
@@ -240,13 +373,50 @@ export class ChainMonitor {
   private subscriptionPushCount = 0;
   private lastWsFrameAt: number | null = null;
   private wsMessageHandler: ((data: unknown) => void) | null = null;
+  // Missed-slot clock: genesis is set only on slot-clock chains.
+  private readonly slotGenesis: number | undefined;
+  private slotTimer: ReturnType<typeof setTimeout> | null = null;
+  private subscribedAt: number | null = null;
+  private latestBlockTimestamp: number | null = null;
+  // Newest slot that got a slot-keyed run, and newest slot that got a missed-slot run.
+  private lastRunSlot: number | null = null;
+  // Newest live header seen on this subscription (slot-clock chains only).
+  private lastHeader: {
+    number: number;
+    hash: string;
+    timestamp: number;
+  } | null = null;
+  private lastMissedSlot: number | null = null;
+  // How late, by the local clock, recent live block headers reached the socket.
+  private recentHeaderLagsMs: number[] = [];
+  private lagWarnedAt = 0;
+  // Headers from newHeads pushes, keyed by block number. The raw frame tap
+  // fills it, so it also holds blocks that pendingBlock coalesced away.
+  // getBlockData reads it first and needs no RPC call on a hit. Kept across
+  // reconnects (a header stays valid), pruned as blocks are processed, and
+  // cleared on stop().
+  private readonly headerCache: Map<number, BlockHeader> = new Map();
+  // Matched block that could not be fetched and is retried on the next push,
+  // and how many range attempts have failed on it.
+  private heldBlock: number | null = null;
+  private heldBlockAttempts = 0;
+  private readonly log: MonitorLogger;
+  private readonly metrics: ChainMetrics;
+  private readonly usage: MonitorUsage;
+  private readonly lookupFor: ChainMonitorConfig["lookupFor"];
 
   constructor(config: ChainMonitorConfig) {
+    this.log = config.logger ?? console;
+    this.metrics = config.metrics ?? metrics;
+    this.usage = config.usage ?? noUsage;
+    this.lookupFor = config.lookupFor;
     this.chainId = config.chain.chainId;
     this.chainName = config.chain.name;
     this.primaryWss = config.chain.defaultPrimaryWss;
     this.fallbackWss = config.chain.defaultFallbackWss;
     this.workflows = config.workflows;
+    this.slotGenesis = SLOT_CLOCK_GENESIS[this.chainId];
+    this.lastProcessedBlock = config.resumeFromBlock ?? null;
   }
 
   async start(): Promise<void> {
@@ -256,8 +426,13 @@ export class ChainMonitor {
     this.isRunning = true;
     this.silentReconnects = 0;
     this.monitorBootAt = Date.now();
-    metrics.setSilentReconnectsCurrent(this.chainName, 0);
-    metrics.setWorkflowsTracked(this.chainName, this.workflows.length);
+    this.metrics.setSilentReconnectsCurrent(this.chainName, 0);
+    this.metrics.setWorkflowsTracked(this.chainName, this.workflows.length);
+    if (this.lastProcessedBlock !== null) {
+      this.log.log(
+        `[BlockMonitor:${this.chainName}] Resuming after block ${this.lastProcessedBlock}, the first block received backfills the gap`,
+      );
+    }
 
     try {
       await this.connect();
@@ -265,10 +440,11 @@ export class ChainMonitor {
       this.startPingPong();
       this.resetNoBlockTimer();
       this.startPrimaryProbe();
-      metrics.setIsAlive(this.chainName, true);
+      this.syncSlotClock();
+      this.metrics.setIsAlive(this.chainName, true);
     } catch (error) {
       this.isRunning = false;
-      metrics.setIsAlive(this.chainName, false);
+      this.metrics.setIsAlive(this.chainName, false);
       throw error;
     }
   }
@@ -280,16 +456,20 @@ export class ChainMonitor {
     this.silentReconnects = 0;
     this.stopTimers();
     await this.destroyProvider();
+    this.headerCache.clear();
+    this.heldBlock = null;
+    this.heldBlockAttempts = 0;
     // forgetChain() removes every per-chain gauge labelset, so the chain
     // disappears entirely from /metrics output. No need to flip individual
     // gauges to 0 first — that would leave residual labels behind. Counters
     // and histograms keep their cumulative history.
-    metrics.forgetChain(this.chainName);
+    this.metrics.forgetChain(this.chainName);
   }
 
   updateWorkflows(workflows: BlockWorkflow[]): void {
     this.workflows = workflows;
-    metrics.setWorkflowsTracked(this.chainName, workflows.length);
+    this.metrics.setWorkflowsTracked(this.chainName, workflows.length);
+    this.syncSlotClock();
   }
 
   hasConfigChanged(chain: ChainConfig): boolean {
@@ -371,6 +551,12 @@ export class ChainMonitor {
     };
   }
 
+  private currentRole(): RpcEndpointRole {
+    return this.currentUrlIndex === 1
+      ? RpcEndpointRole.FALLBACK
+      : RpcEndpointRole.PRIMARY;
+  }
+
   // ---------------------------------------------------------------------------
   // Provider lifecycle
   // ---------------------------------------------------------------------------
@@ -416,14 +602,14 @@ export class ChainMonitor {
           "removeAllListeners",
         );
       } catch (error) {
-        console.warn(
+        this.log.warn(
           `[BlockMonitor:${this.chainName}] destroyProvider.removeAllListeners: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
       try {
         await withTimeout(this.provider.destroy(), destroyTimeoutMs, "destroy");
       } catch (error) {
-        console.warn(
+        this.log.warn(
           `[BlockMonitor:${this.chainName}] destroyProvider.destroy: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
@@ -431,18 +617,33 @@ export class ChainMonitor {
     }
   }
 
+  private openProvider(url: string): ethers.WebSocketProvider {
+    const lookup = this.lookupFor?.(url);
+    return lookup
+      ? new ethers.WebSocketProvider(() => new WebSocket(url, { lookup }))
+      : new ethers.WebSocketProvider(url);
+  }
+
   private async connect(): Promise<void> {
     type Candidate = {
       url: string;
       index: 0 | 1;
-      label: "primary" | "fallback";
+      label: RpcEndpointRole;
     };
     const candidates: Candidate[] = [];
     if (this.primaryWss) {
-      candidates.push({ url: this.primaryWss, index: 0, label: "primary" });
+      candidates.push({
+        url: this.primaryWss,
+        index: 0,
+        label: RpcEndpointRole.PRIMARY,
+      });
     }
     if (this.fallbackWss) {
-      candidates.push({ url: this.fallbackWss, index: 1, label: "fallback" });
+      candidates.push({
+        url: this.fallbackWss,
+        index: 1,
+        label: RpcEndpointRole.FALLBACK,
+      });
     }
 
     if (candidates.length === 0) {
@@ -464,7 +665,7 @@ export class ChainMonitor {
     for (const [iterIdx, candidate] of ordered.entries()) {
       let provider: ethers.WebSocketProvider | null = null;
       try {
-        provider = new ethers.WebSocketProvider(candidate.url);
+        provider = this.openProvider(candidate.url);
 
         // ethers v6 WebSocketProvider does not attach an 'error' listener on
         // the underlying ws. Without one, an HTTP 429 (or any non-101 upgrade
@@ -482,6 +683,7 @@ export class ChainMonitor {
         // To actually confirm the upgrade succeeded we issue a real network
         // call which internally waits for the underlying ws to be open via
         // `_waitUntilReady()`.
+        this.usage.record(candidate.label, RpcUsageCounter.REQUESTS);
         const blockNumber = (await Promise.race([
           provider.getBlockNumber(),
           wsErrorPromise,
@@ -495,18 +697,20 @@ export class ChainMonitor {
 
         this.provider = provider;
         this.currentUrlIndex = candidate.index;
-        metrics.setCurrentUrlIndex(this.chainName, candidate.index);
-        console.log(
+        this.usage.record(candidate.label, RpcUsageCounter.WS_CONNECTS);
+        this.metrics.setCurrentUrlIndex(this.chainName, candidate.index);
+        this.log.log(
           `[BlockMonitor:${this.chainName}] Connected to ${candidate.label} WSS (block: ${blockNumber})`,
         );
         return;
       } catch (error) {
+        this.usage.record(candidate.label, RpcUsageCounter.ERRORS);
         // Destroy the provider if it was created but failed/timed out
         if (provider) {
           await provider.removeAllListeners();
           await provider.destroy().catch(() => {});
         }
-        console.warn(
+        this.log.warn(
           `[BlockMonitor:${this.chainName}] Failed to connect to ${candidate.label} WSS:`,
           error instanceof Error ? error.message : error,
         );
@@ -529,7 +733,7 @@ export class ChainMonitor {
     return new Promise<never>((_, reject) => {
       ws?.on?.("error", (err: Error) => {
         const message = err?.message ?? String(err);
-        console.warn(
+        this.log.warn(
           `[BlockMonitor:${this.chainName}] WebSocket error during connect: ${message}`,
         );
         reject(new Error(`WebSocket error: ${message}`));
@@ -546,19 +750,27 @@ export class ChainMonitor {
       return;
     }
 
-    console.log(`[BlockMonitor:${this.chainName}] Subscribing to block events`);
+    this.log.log(
+      `[BlockMonitor:${this.chainName}] Subscribing to block events`,
+    );
 
     // ethers v6 provider.on() is async - it sends eth_subscribe over the
     // WebSocket and waits for the subscription ID. Must be awaited or the
     // subscription silently fails on reconnection.
-    await this.provider.on("block", (blockNumber: number) => {
-      this.onBlock(blockNumber).catch((error: unknown) => {
-        console.error(
-          `[BlockMonitor:${this.chainName}] Error processing block ${blockNumber}:`,
-          error instanceof Error ? error.message : error,
-        );
+    this.usage.record(this.currentRole(), RpcUsageCounter.REQUESTS);
+    try {
+      await this.provider.on("block", (blockNumber: number) => {
+        this.onBlock(blockNumber).catch((error: unknown) => {
+          this.log.error(
+            `[BlockMonitor:${this.chainName}] Error processing block ${blockNumber}:`,
+            error instanceof Error ? error.message : error,
+          );
+        });
       });
-    });
+    } catch (error) {
+      this.usage.record(this.currentRole(), RpcUsageCounter.ERRORS);
+      throw error;
+    }
 
     this.hasActiveSubscription = true;
     // KEEP-570: do NOT seed lastBlockAdvanceAt here. Resetting it on every
@@ -567,20 +779,24 @@ export class ChainMonitor {
     // a real block looked permanently alive to the reconciler. The cold-
     // start warmup case is now handled by monitorBootAt in isAlive().
     const subscribedAt = Date.now();
+    this.subscribedAt = subscribedAt;
     // KEEP-570 diagnostic: reset the per-subscription frame counters so the
     // noBlockTimer log shows what happened on THIS subscription, not the
     // cumulative since pod start.
     this.wsFrameCount = 0;
     this.subscriptionPushCount = 0;
+    this.recentHeaderLagsMs = [];
+    this.latestBlockTimestamp = null;
+    this.lastHeader = null;
     this.lastWsFrameAt = null;
-    metrics.setHasActiveSubscription(this.chainName, true);
-    metrics.setSubscribedAt(this.chainName, subscribedAt);
+    this.metrics.setHasActiveSubscription(this.chainName, true);
+    this.metrics.setSubscribedAt(this.chainName, subscribedAt);
     // resetNoBlockTimer is called from start/reconnect, but seed it here too
     // for the same reason — the watchdog needs a baseline from the moment we
     // are subscribed, not from the previous run.
     this.resetNoBlockTimer();
     this.startSocketAgeTimer();
-    console.log(`[BlockMonitor:${this.chainName}] Block subscription active`);
+    this.log.log(`[BlockMonitor:${this.chainName}] Block subscription active`);
 
     // Handle WebSocket close for reconnection - store reference for cleanup
     const ws = this.provider.websocket as unknown as {
@@ -588,10 +804,10 @@ export class ChainMonitor {
     };
     if (ws?.on) {
       this.wsCloseHandler = (): void => {
-        console.warn(`[BlockMonitor:${this.chainName}] WebSocket closed`);
+        this.log.warn(`[BlockMonitor:${this.chainName}] WebSocket closed`);
         this.hasActiveSubscription = false;
-        metrics.setHasActiveSubscription(this.chainName, false);
-        metrics.recordWsClose(this.chainName, "upstream_close");
+        this.metrics.setHasActiveSubscription(this.chainName, false);
+        this.metrics.recordWsClose(this.chainName, "upstream_close");
         this.handleDisconnect();
       };
       ws.on("close", this.wsCloseHandler);
@@ -603,6 +819,10 @@ export class ChainMonitor {
       // not route them to onBlock". The ws library's "message" event fires
       // alongside ethers' onmessage property handler, so this tap does not
       // intercept or shadow ethers' own message processing.
+      //
+      // The tap also feeds headerCache. ethers' "block" event carries only
+      // the block number and drops the rest of the newHeads header, so this
+      // is the only place the header is visible.
       this.wsMessageHandler = (data: unknown): void => {
         this.wsFrameCount++;
         this.lastWsFrameAt = Date.now();
@@ -617,9 +837,14 @@ export class ChainMonitor {
           return;
         }
         try {
-          const parsed = JSON.parse(text) as { method?: string };
+          const parsed = JSON.parse(text) as {
+            method?: string;
+            params?: { result?: unknown };
+          };
           if (parsed?.method === "eth_subscription") {
             this.subscriptionPushCount++;
+            this.cacheHeader(parsed.params?.result);
+            this.noteHeader(parsed.params?.result);
           }
         } catch {
           // Non-JSON or partial frame; counted in wsFrameCount, ignored here.
@@ -680,12 +905,12 @@ export class ChainMonitor {
 
   private async processBlockRange(blockNumber: number): Promise<void> {
     if (this.lastProcessedBlock === null) {
-      console.log(
+      this.log.log(
         `[BlockMonitor:${this.chainName}] First block received: ${blockNumber}, tracking ${this.workflows.length} workflow(s): ${this.workflows.map((wf) => `${wf.id}(interval=${wf.blockInterval})`).join(", ")}`,
       );
     }
 
-    const fromBlock =
+    let fromBlock =
       this.lastProcessedBlock !== null
         ? this.lastProcessedBlock + 1
         : blockNumber;
@@ -693,22 +918,57 @@ export class ChainMonitor {
     const gap = blockNumber - fromBlock;
 
     if (gap > MAX_BACKFILL_BLOCKS) {
-      console.warn(
+      this.log.warn(
         `[BlockMonitor:${this.chainName}] Gap too large (${gap} blocks), skipping backfill. Resuming from block ${blockNumber}`,
       );
+      fromBlock = blockNumber;
     } else if (fromBlock < blockNumber) {
-      console.log(
+      this.log.log(
         `[BlockMonitor:${this.chainName}] Gap detected: last=${this.lastProcessedBlock}, received=${blockNumber}, backfilling ${gap} block(s)`,
       );
-
-      for (let bn = fromBlock; bn < blockNumber; bn++) {
-        await this.processBlockNumber(bn);
-      }
     }
 
-    await this.processBlockNumber(blockNumber);
+    for (let bn = fromBlock; bn <= blockNumber; bn++) {
+      // A stopped monitor (reaped by the reconciler, leadership lost, or
+      // reconnects exhausted) must not keep dispatching from work that was
+      // still queued when it stopped.
+      if (!this.isRunning) {
+        return;
+      }
+      const handled = await this.processBlockNumber(bn);
+      // Stopped while this block was in flight: leave state and metrics alone,
+      // stop() already removed this chain's gauges.
+      if (!this.isRunning) {
+        return;
+      }
+      if (!handled && this.holdBlock(bn)) {
+        return;
+      }
+      this.recordBlockAdvance(bn);
+    }
+
+    this.blocksReceived++;
+    this.usage.record(this.currentRole(), RpcUsageCounter.EVENTS_RECEIVED);
+    this.metrics.recordBlockReceived(this.chainName);
+
+    // Heartbeat log
+    const now = Date.now();
+    if (now - this.lastHeartbeat >= HEARTBEAT_INTERVAL_MS) {
+      this.log.log(
+        `[BlockMonitor:${this.chainName}] Heartbeat: block=${blockNumber}, received=${this.blocksReceived}, matched=${this.blocksMatched}, workflows=${this.workflows.length}`,
+      );
+      this.lastHeartbeat = now;
+    }
+  }
+
+  // A real height advance, backfilled or pushed: refresh liveness after it.
+  private recordBlockAdvance(blockNumber: number): void {
     this.lastProcessedBlock = blockNumber;
-    // Height genuinely advanced — refresh liveness AFTER the fact.
+    if (this.heldBlock !== null && blockNumber >= this.heldBlock) {
+      this.heldBlock = null;
+      this.heldBlockAttempts = 0;
+    }
+    this.pruneHeaderCache(blockNumber);
     const advancedAt = Date.now();
     this.lastBlockAdvanceAt = advancedAt;
     // Trust the current URL again: a real height advance means the
@@ -716,70 +976,135 @@ export class ChainMonitor {
     // reconnects would still trigger a URL flip on the next disconnect.
     this.silentReconnects = 0;
     this.resetNoBlockTimer();
-    this.blocksReceived++;
-    metrics.recordBlockReceived(this.chainName);
-    metrics.setLastProcessedBlock(this.chainName, blockNumber);
-    metrics.setLastBlockAdvanceAt(this.chainName, advancedAt);
-    metrics.setSilentReconnectsCurrent(this.chainName, 0);
-
-    // Heartbeat log
-    const now = Date.now();
-    if (now - this.lastHeartbeat >= HEARTBEAT_INTERVAL_MS) {
-      console.log(
-        `[BlockMonitor:${this.chainName}] Heartbeat: block=${blockNumber}, received=${this.blocksReceived}, matched=${this.blocksMatched}, workflows=${this.workflows.length}`,
-      );
-      this.lastHeartbeat = now;
-    }
+    this.metrics.setLastProcessedBlock(this.chainName, blockNumber);
+    this.metrics.setLastBlockAdvanceAt(this.chainName, advancedAt);
+    this.metrics.setSilentReconnectsCurrent(this.chainName, 0);
   }
 
-  private async processBlockNumber(blockNumber: number): Promise<void> {
-    const matchingWorkflows = this.workflows.filter(
+  // Returns true while an unfetched block is held for a retry on the next
+  // push, false once its attempts are used up and it is skipped.
+  private holdBlock(blockNumber: number): boolean {
+    if (this.heldBlock !== blockNumber) {
+      this.heldBlock = blockNumber;
+      this.heldBlockAttempts = 0;
+    }
+    // A failure while the socket is being replaced says nothing about the
+    // block itself, so it holds the block without using up an attempt.
+    if (this.provider !== null && !this.isReconnecting) {
+      this.heldBlockAttempts++;
+    }
+    const maxAttempts = liveness("GET_BLOCK_MAX_HOLD_ATTEMPTS");
+    if (this.heldBlockAttempts < maxAttempts) {
+      this.lastProcessedBlock = blockNumber - 1;
+      this.log.warn(
+        `[BlockMonitor:${this.chainName}] Holding at block ${blockNumber - 1}, block ${blockNumber} could not be fetched (attempt ${this.heldBlockAttempts}/${maxAttempts}), retrying on the next block received`,
+      );
+      return true;
+    }
+    const workflowIds = this.matchingWorkflowsFor(blockNumber).map(
+      (wf) => wf.id,
+    );
+    this.log.error(
+      `[BlockMonitor:${this.chainName}] Skipping block ${blockNumber} permanently after ${this.heldBlockAttempts} failed fetch attempts, not dispatched for workflow(s): ${workflowIds.join(", ")}`,
+    );
+    this.heldBlock = null;
+    this.heldBlockAttempts = 0;
+    return false;
+  }
+
+  private matchingWorkflowsFor(blockNumber: number): BlockWorkflow[] {
+    return this.workflows.filter(
       (wf) => blockNumber > 0 && blockNumber % wf.blockInterval === 0,
     );
+  }
+
+  // Returns false when the block was not handled: a matched block whose data
+  // could not be fetched, or the monitor stopped while fetching it.
+  private async processBlockNumber(blockNumber: number): Promise<boolean> {
+    const matchingWorkflows = this.matchingWorkflowsFor(blockNumber);
 
     if (matchingWorkflows.length === 0) {
-      return;
+      return true;
     }
 
     // Fetch block data for the matched block
     const block = await this.getBlockData(blockNumber);
-    if (!block) {
-      return;
+    // A fallback getBlock can settle after the monitor was stopped.
+    if (!(block && this.isRunning)) {
+      return false;
+    }
+    const timestampOk = plausibleTimestamp(block.timestamp);
+    if (timestampOk) {
+      this.noteBlockTimestamp(block.timestamp);
     }
 
     // Stale block warning + lag histogram
     const nowSeconds = Math.floor(Date.now() / 1000);
     const lagSeconds = nowSeconds - block.timestamp;
-    metrics.observeBlockLag(this.chainName, lagSeconds);
+    this.metrics.observeBlockLag(this.chainName, lagSeconds);
     if (lagSeconds > STALE_BLOCK_THRESHOLD_S) {
-      console.warn(
+      this.log.warn(
         `[BlockMonitor:${this.chainName}] Block ${blockNumber} timestamp is ${lagSeconds}s behind wall clock`,
       );
     }
 
     this.blocksMatched++;
-    metrics.recordBlockMatched(this.chainName);
-    console.log(
+    this.metrics.recordBlockMatched(this.chainName);
+    this.log.log(
       `[BlockMonitor:${this.chainName}] Block ${blockNumber} matched ${matchingWorkflows.length} workflow(s): ${matchingWorkflows.map((wf) => `${wf.id}(interval=${wf.blockInterval})`).join(", ")}`,
     );
 
+    // A body timestamp outside the bound gets no slot: such a block runs under its block: key.
+    const blockSlot =
+      this.slotGenesis === undefined || !timestampOk
+        ? null
+        : slotAt(this.slotGenesis, block.timestamp);
+    if (
+      blockSlot !== null &&
+      matchingWorkflows.some((wf) => this.optedInToMissedSlots(wf))
+    ) {
+      this.noteRunSlot(blockSlot);
+      if (blockSlot === this.lastMissedSlot) {
+        console.log(
+          `[BlockMonitor:${this.chainName}] Late block ${blockNumber} for slot ${blockSlot}, which already had a missed-slot run (may be deduplicated)`,
+        );
+      }
+    }
     const results = await Promise.allSettled(
-      matchingWorkflows.map((wf) =>
-        this.enqueueWithPhantom(wf, blockNumber, block),
-      ),
+      matchingWorkflows.map((wf) => {
+        const triggerData = {
+          blockNumber,
+          blockHash: block.hash,
+          blockTimestamp: block.timestamp,
+          parentHash: block.parentHash,
+        };
+        if (blockSlot === null || !this.optedInToMissedSlots(wf)) {
+          return this.enqueueWithPhantom(
+            wf,
+            `block:${wf.id}:${this.chainId}:${blockNumber}`,
+            triggerData,
+          );
+        }
+        // One run per slot: shares its key with a missed-slot run for the same slot.
+        return this.enqueueWithPhantom(wf, this.slotKey(wf, blockSlot), {
+          ...triggerData,
+          ...this.slotFields(blockSlot, false),
+        });
+      }),
     );
 
     for (const [index, result] of results.entries()) {
       if (result.status === "rejected") {
-        metrics.recordSqsEnqueue(this.chainName, "error");
-        console.error(
+        this.metrics.recordSqsEnqueue(this.chainName, "error");
+        this.log.error(
           `[BlockMonitor:${this.chainName}] Failed to enqueue workflow ${matchingWorkflows[index].id}:`,
           result.reason,
         );
       } else {
-        metrics.recordSqsEnqueue(this.chainName, "success");
+        this.metrics.recordSqsEnqueue(this.chainName, "success");
       }
     }
+    return true;
   }
 
   /**
@@ -789,32 +1114,49 @@ export class ChainMonitor {
    */
   private async enqueueWithPhantom(
     wf: BlockWorkflow,
-    blockNumber: number,
-    block: { hash: string; timestamp: number; parentHash: string },
+    dispatchKey: string,
+    triggerData: BlockMessage["triggerData"],
   ): Promise<void> {
-    // Stable per (workflow, chain, block) key. Two leaders that
+    // dispatchKey is stable per (workflow, chain, block or slot). Two leaders that
     // overlap on failover, or both process the same block, collide on the
     // unique index so only one enqueue lands. The in-memory lastProcessedBlock
     // dedup only guards a single instance, so this is what covers 2 replicas.
-    const dispatchKey = `block:${wf.id}:${this.chainId}:${blockNumber}`;
-    const { executionId, alreadyExisted, refused } =
-      await createPhantomExecution(wf.id, "block", wf.userId, dispatchKey);
+    const { executionId, alreadyExisted, refused, skipped, skipCheck } =
+      await createPhantomExecution(wf.id, "block", wf.userId, dispatchKey, {
+        skipIfRunning: wf.skipIfRunning === true,
+        ...(triggerData.missedSlot === true && { missedSlot: true }),
+      });
 
     // Refused on plan grounds: the executor would refuse the same run. Skipping
     // here matters most on a fast chain, where enqueueing would otherwise cost
     // a message and an executor round-trip on every block, indefinitely.
     if (refused) {
-      console.log(
+      this.log.log(
         `[BlockMonitor:${this.chainName}] Skipping refused dispatch for ${dispatchKey} (${refused})`,
       );
-      metrics.recordDispatchRefused(this.chainName, refused);
+      this.metrics.recordDispatchRefused(this.chainName, refused);
       return;
     }
 
     if (alreadyExisted) {
-      console.log(
+      this.log.log(
         `[BlockMonitor:${this.chainName}] Skipping duplicate dispatch for ${dispatchKey} (already enqueued)`,
       );
+      return;
+    }
+
+    if (skipped) {
+      if (executionId) {
+        console.log(
+          `[BlockMonitor:${this.chainName}] Not enqueuing ${dispatchKey}: the platform recorded it as skipped`,
+        );
+      } else if (
+        skipCheck !== "workflow_gone" &&
+        skipCheck !== "workflow_inactive"
+      ) {
+        // No id and no "cannot run" answer: the skip-if-running check failed.
+        this.metrics.recordSkipCheckFailed(this.chainName);
+      }
       return;
     }
 
@@ -824,12 +1166,7 @@ export class ChainMonitor {
         workflowId: wf.id,
         userId: wf.userId,
         triggerType: "block",
-        triggerData: {
-          blockNumber,
-          blockHash: block.hash,
-          blockTimestamp: block.timestamp,
-          parentHash: block.parentHash,
-        },
+        triggerData,
       });
     } catch (error) {
       if (executionId) {
@@ -844,35 +1181,95 @@ export class ChainMonitor {
     }
   }
 
-  private async getBlockData(blockNumber: number): Promise<{
-    hash: string;
-    timestamp: number;
-    parentHash: string;
-  } | null> {
-    if (!this.provider) {
-      return null;
+  private cacheHeader(result: unknown): void {
+    const parsed = parseNewHeadsHeader(result);
+    if (!parsed) {
+      return;
+    }
+    if (
+      this.lastProcessedBlock !== null &&
+      parsed.blockNumber <= this.lastProcessedBlock
+    ) {
+      return;
+    }
+    // A reorg can push a second header for the same height; the newest wins.
+    this.headerCache.set(parsed.blockNumber, parsed.header);
+    if (this.headerCache.size > HEADER_CACHE_MAX_ENTRIES) {
+      // Map iterates in insertion order, so the first key is the oldest.
+      const oldest = this.headerCache.keys().next().value;
+      if (oldest !== undefined) {
+        this.headerCache.delete(oldest);
+      }
+    }
+  }
+
+  private pruneHeaderCache(processedUpTo: number): void {
+    for (const cachedBlock of this.headerCache.keys()) {
+      if (cachedBlock <= processedUpTo) {
+        this.headerCache.delete(cachedBlock);
+      }
+    }
+  }
+
+  // By number, hash or "latest"; only a number can hit the header cache.
+  private async getBlockData(
+    blockNumber: number | string,
+  ): Promise<BlockData | null> {
+    const cached =
+      typeof blockNumber === "number"
+        ? this.headerCache.get(blockNumber)
+        : undefined;
+    if (cached) {
+      return { number: blockNumber as number, ...cached };
     }
 
-    for (let attempt = 0; attempt < 2; attempt++) {
+    // No pushed header for this block (for example it was mined while the
+    // socket was down, or the provider sends partial headers): fetch it.
+    const timeoutMs = liveness("GET_BLOCK_TIMEOUT_MS");
+    let failure = "no connected provider";
+    for (let attempt = 0; attempt < GET_BLOCK_ATTEMPTS; attempt++) {
+      if (attempt > 0) {
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, liveness("GET_BLOCK_RETRY_DELAY_MS"));
+        });
+        if (!this.isRunning) {
+          return null;
+        }
+      }
+      // Read the provider per attempt: a reconnect between attempts replaces
+      // it, and it is null while the reconnect is in progress.
+      const provider = this.provider;
+      if (!provider) {
+        failure = "no connected provider";
+        continue;
+      }
+      const role = this.currentRole();
+      this.usage.record(role, RpcUsageCounter.REQUESTS);
       try {
-        const block = await this.provider.getBlock(blockNumber);
+        const block = await withTimeout(
+          provider.getBlock(blockNumber),
+          timeoutMs,
+          "getBlock",
+        );
         if (block) {
           return {
+            number: block.number,
             hash: block.hash ?? "",
             timestamp: block.timestamp,
             parentHash: block.parentHash,
           };
         }
+        failure = "getBlock returned null";
       } catch (error) {
-        if (attempt === 1) {
-          console.warn(
-            `[BlockMonitor:${this.chainName}] Failed to fetch block ${blockNumber} after 2 attempts:`,
-            error instanceof Error ? error.message : error,
-          );
-        }
+        this.usage.record(role, RpcUsageCounter.ERRORS);
+        failure = error instanceof Error ? error.message : String(error);
       }
     }
 
+    this.log.warn(
+      `[BlockMonitor:${this.chainName}] Failed to fetch block ${blockNumber} after ${GET_BLOCK_ATTEMPTS} attempts:`,
+      failure,
+    );
     return null;
   }
 
@@ -890,7 +1287,7 @@ export class ChainMonitor {
     };
 
     if (!ws?.ping || !ws?.on) {
-      console.warn(
+      this.log.warn(
         `[BlockMonitor:${this.chainName}] WebSocket does not support ping/pong, skipping keepalive`,
       );
       return;
@@ -915,10 +1312,10 @@ export class ChainMonitor {
       try {
         ws.ping!();
       } catch {
-        console.warn(
+        this.log.warn(
           `[BlockMonitor:${this.chainName}] Failed to send ping, triggering reconnect`,
         );
-        metrics.recordWsClose(this.chainName, "ping_send_failure");
+        this.metrics.recordWsClose(this.chainName, "ping_send_failure");
         this.handleDisconnect();
         return;
       }
@@ -930,15 +1327,15 @@ export class ChainMonitor {
       // If no pong arrives within timeout, the transport is dead.
       this.pongTimer = setTimeout(() => {
         this.pongTimer = null;
-        console.warn(
+        this.log.warn(
           `[BlockMonitor:${this.chainName}] Pong timeout (${pongTimeoutMs}ms), triggering reconnect`,
         );
-        metrics.recordWsClose(this.chainName, "pong_timeout");
+        this.metrics.recordWsClose(this.chainName, "pong_timeout");
         this.handleDisconnect();
       }, pongTimeoutMs);
     }, pingIntervalMs);
 
-    console.log(
+    this.log.log(
       `[BlockMonitor:${this.chainName}] Ping/pong keepalive started (interval=${pingIntervalMs}ms, timeout=${pongTimeoutMs}ms)`,
     );
   }
@@ -963,11 +1360,11 @@ export class ChainMonitor {
         // flip to the other URL is made by reconnectWithBackoff before its
         // next connect attempt, based on SILENT_FAILOVER_THRESHOLD.
         this.silentReconnects++;
-        metrics.setSilentReconnectsCurrent(
+        this.metrics.setSilentReconnectsCurrent(
           this.chainName,
           this.silentReconnects,
         );
-        metrics.recordWsClose(this.chainName, "block_advance_timeout");
+        this.metrics.recordWsClose(this.chainName, "block_advance_timeout");
         // KEEP-570: enrich the silent-window warning with the raw ws frame
         // counters. The three load-bearing comparisons:
         //   wsFrameCount == 0  -> no frames at all (network or upstream silent)
@@ -978,7 +1375,7 @@ export class ChainMonitor {
         //                       (the ethers v6 sharp edge)
         const lastFrameAgoMs =
           this.lastWsFrameAt === null ? null : Date.now() - this.lastWsFrameAt;
-        console.warn(
+        this.log.warn(
           `[BlockMonitor:${this.chainName}] Block height has not advanced in ${timeoutMs / 1000}s ` +
             `(silentReconnects=${this.silentReconnects}, wsFrames=${this.wsFrameCount}, ` +
             `subscriptionPushes=${this.subscriptionPushCount}, blocksReceived=${this.blocksReceived}, ` +
@@ -1001,6 +1398,300 @@ export class ChainMonitor {
     this.stopNoBlockTimer();
     this.stopPrimaryProbe();
     this.stopSocketAgeTimer();
+    this.stopSlotClock();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Missed-slot clock (slot-clock chains only)
+  //
+  // At each slot start + 4 s, if no block of that slot has been seen, fire the
+  // interval-1 workflows that opted in, targeting the next slot.
+  // ---------------------------------------------------------------------------
+
+  private optedInToMissedSlots(wf: BlockWorkflow): boolean {
+    return (
+      this.slotGenesis !== undefined &&
+      wf.runOnMissedSlot === true &&
+      wf.blockInterval === 1
+    );
+  }
+
+  private missedSlotWorkflows(): BlockWorkflow[] {
+    return this.workflows.filter((wf) => this.optedInToMissedSlots(wf));
+  }
+
+  // Turning the switch on moves a workflow from block: to slot: keys, so one block
+  // can fire twice during that switch-over (accepted).
+  private slotKey(wf: BlockWorkflow, slot: number): string {
+    return `slot:${wf.id}:${this.chainId}:${slot}`;
+  }
+
+  // Slot fields on every run of an opted-in workflow (timestamps in Unix seconds).
+  private slotFields(
+    slot: number,
+    missedSlot: boolean,
+  ): Pick<
+    BlockMessage["triggerData"],
+    "missedSlot" | "slotTimestamp" | "targetSlot" | "targetSlotTimestamp"
+  > {
+    const genesis = this.slotGenesis as number;
+    return {
+      missedSlot,
+      slotTimestamp: slotStartSeconds(genesis, slot),
+      targetSlot: slot + 1,
+      targetSlotTimestamp: slotStartSeconds(genesis, slot + 1),
+    };
+  }
+
+  // Live headers only (subscription pushes), never backfilled blocks.
+  private noteHeader(result: unknown): void {
+    const header = result as
+      | { timestamp?: unknown; number?: unknown; hash?: unknown }
+      | null
+      | undefined;
+    const timestamp = Number(header?.timestamp);
+    if (this.slotGenesis === undefined || !plausibleTimestamp(timestamp)) {
+      return;
+    }
+    const number = Number(header?.number);
+    if (Number.isSafeInteger(number) && typeof header?.hash === "string") {
+      this.lastHeader = { number, hash: header.hash, timestamp };
+    }
+    this.recentHeaderLagsMs.push(Date.now() - timestamp * 1000);
+    if (this.recentHeaderLagsMs.length > HEADER_LAGS_KEPT) {
+      this.recentHeaderLagsMs.shift();
+    }
+    // A header seen before the 4 s check means the slot has a block, even while its body loads.
+    this.noteBlockTimestamp(timestamp);
+  }
+
+  private noteRunSlot(slot: number): void {
+    this.lastRunSlot = Math.max(this.lastRunSlot ?? slot, slot);
+  }
+
+  private noteBlockTimestamp(timestamp: number): void {
+    this.latestBlockTimestamp = Math.max(
+      this.latestBlockTimestamp ?? 0,
+      timestamp,
+    );
+  }
+
+  private slotClockWanted(): boolean {
+    return (
+      this.isRunning &&
+      !this.isReconnecting &&
+      this.hasActiveSubscription &&
+      this.missedSlotWorkflows().length > 0
+    );
+  }
+
+  private syncSlotClock(): void {
+    if (!this.slotClockWanted()) {
+      this.stopSlotClock();
+    } else if (!this.slotTimer && this.slotGenesis !== undefined) {
+      this.scheduleSlotCheck(nextSlotToCheck(this.slotGenesis, Date.now()));
+    }
+  }
+
+  // Each timeout is computed from wall-clock slot boundaries, so it never drifts.
+  private scheduleSlotCheck(slot: number): void {
+    const genesis = this.slotGenesis as number;
+    this.slotTimer = setTimeout(
+      () => {
+        this.slotTimer = null;
+        this.checkSlot(slot).catch((error: unknown) => {
+          console.error(
+            `[BlockMonitor:${this.chainName}] Missed-slot check for slot ${slot} failed:`,
+            error instanceof Error ? error.message : error,
+          );
+        });
+        if (this.slotClockWanted()) {
+          this.scheduleSlotCheck(
+            Math.max(slot + 1, nextSlotToCheck(genesis, Date.now())),
+          );
+        }
+      },
+      msUntilSlotCheck(genesis, slot, Date.now()),
+    );
+  }
+
+  private stopSlotClock(): void {
+    if (this.slotTimer) {
+      clearTimeout(this.slotTimer);
+      this.slotTimer = null;
+    }
+  }
+
+  private async checkSlot(slot: number): Promise<void> {
+    const genesis = this.slotGenesis as number;
+    const slotStart = slotStartSeconds(genesis, slot);
+    // Only slots that started while subscribed: earlier ones may have had a block we never saw.
+    if (
+      !this.hasActiveSubscription ||
+      this.subscribedAt === null ||
+      slotStart * 1000 < this.subscribedAt
+    ) {
+      return;
+    }
+    const workflows = this.missedSlotWorkflows();
+    if (workflows.length === 0) {
+      return;
+    }
+    let latest: BlockData | null | undefined;
+    if ((this.latestBlockTimestamp ?? 0) >= slotStart) {
+      const found = await this.slotHasBlock(slot, workflows);
+      if (found === true) {
+        return;
+      }
+      latest = found;
+    }
+    // No live header since subscribing yet: cannot tell whether headers arrive on time.
+    if (this.recentHeaderLagsMs.length === 0) {
+      return;
+    }
+    // Every recent header later than the 4 s window by our clock: the clock or the node is off.
+    const lagMs = Math.min(...this.recentHeaderLagsMs);
+    if (lagMs > MISSED_SLOT_CHECK_DELAY_MS) {
+      if (Date.now() - this.lagWarnedAt >= LAG_WARNING_INTERVAL_MS) {
+        this.lagWarnedAt = Date.now();
+        console.warn(
+          `[BlockMonitor:${this.chainName}] Missed-slot checks paused: block headers arrive at least ${lagMs}ms after their timestamp`,
+        );
+      }
+      return;
+    }
+    // The subscription may lag the chain: confirm with the node before firing.
+    const head =
+      latest === undefined ? await this.getBlockData("latest") : latest;
+    if (!(head && plausibleTimestamp(head.timestamp))) {
+      return;
+    }
+    this.noteBlockTimestamp(head.timestamp);
+    if (head.timestamp >= slotStart) {
+      if (slotAt(genesis, head.timestamp) === slot) {
+        await this.fillSlot(slot, workflows, head);
+      }
+      return;
+    }
+    if (head.timestamp < slotStart - MAX_MISSED_SLOTS_IN_A_ROW * SLOT_SECONDS) {
+      return;
+    }
+    console.log(
+      `[BlockMonitor:${this.chainName}] Slot ${slot} missed (latest block ${head.number}), firing ${workflows.length} workflow(s)`,
+    );
+    this.lastMissedSlot = slot;
+    await this.dispatchSlotRun(workflows, slot, head, true);
+  }
+
+  /**
+   * True when the slot has a block, so no missed-slot run is due; otherwise the
+   * "latest" block it fetched (null if that fetch failed), for the missed-slot
+   * check to reuse. A live header in the slot always means it had a block. A
+   * block the normal path has not dispatched yet (newer than the last processed
+   * one) is left to it; an older-numbered one gets its run here if the slot has
+   * none yet.
+   */
+  private async slotHasBlock(
+    slot: number,
+    workflows: BlockWorkflow[],
+  ): Promise<true | BlockData | null> {
+    if ((this.lastRunSlot ?? -1) >= slot) {
+      return true;
+    }
+    const header = this.lastHeader;
+    if (header !== null && this.inSlot(header.timestamp, slot)) {
+      if (!this.isNewerThanProcessed(header.number)) {
+        // By hash first: a load-balanced node can still serve an older "latest".
+        const block =
+          (await this.getBlockData(header.hash)) ??
+          (await this.getBlockData("latest"));
+        if (block && this.inSlot(block.timestamp, slot)) {
+          await this.fillSlot(slot, workflows, block);
+        } else {
+          // No false missed-slot run, but this slot's run may be lost: say so.
+          const why = block
+            ? `the node returned block ${block.number} from another slot`
+            : "both fetches of it failed";
+          console.warn(
+            `[BlockMonitor:${this.chainName}] Slot ${slot} had block ${header.number}, but ${why}: no run for this slot`,
+          );
+        }
+      }
+      return true;
+    }
+    const latest = await this.getBlockData("latest");
+    if (!(latest && this.inSlot(latest.timestamp, slot))) {
+      return latest;
+    }
+    await this.fillSlot(slot, workflows, latest);
+    return true;
+  }
+
+  private inSlot(timestamp: number, slot: number): boolean {
+    return (
+      plausibleTimestamp(timestamp) &&
+      slotAt(this.slotGenesis as number, timestamp) === slot
+    );
+  }
+
+  // Runs a block found in the slot unless the normal path will dispatch it.
+  private async fillSlot(
+    slot: number,
+    workflows: BlockWorkflow[],
+    block: BlockData,
+  ): Promise<void> {
+    if (
+      (this.lastRunSlot ?? -1) >= slot ||
+      this.isNewerThanProcessed(block.number)
+    ) {
+      return;
+    }
+    console.log(
+      `[BlockMonitor:${this.chainName}] Slot ${slot} has block ${block.number}, at or below the last processed block, and no run yet for this slot: firing ${workflows.length} workflow(s)`,
+    );
+    await this.dispatchSlotRun(workflows, slot, block, false);
+  }
+
+  private isNewerThanProcessed(blockNumber: number): boolean {
+    return (
+      this.lastProcessedBlock === null || blockNumber > this.lastProcessedBlock
+    );
+  }
+
+  private async dispatchSlotRun(
+    workflows: BlockWorkflow[],
+    slot: number,
+    head: BlockData,
+    missedSlot: boolean,
+  ): Promise<void> {
+    // Stopped while the check awaited the node: a stopped monitor dispatches nothing.
+    if (!this.isRunning) {
+      return;
+    }
+    this.noteRunSlot(slot);
+    const results = await Promise.allSettled(
+      workflows.map((wf) =>
+        this.enqueueWithPhantom(wf, this.slotKey(wf, slot), {
+          blockNumber: head.number,
+          blockHash: head.hash,
+          blockTimestamp: head.timestamp,
+          parentHash: head.parentHash,
+          ...this.slotFields(slot, missedSlot),
+        }),
+      ),
+    );
+    for (const [index, result] of results.entries()) {
+      if (result.status === "rejected") {
+        console.error(
+          `[BlockMonitor:${this.chainName}] Failed to enqueue slot ${slot} run for ${workflows[index].id}:`,
+          result.reason,
+        );
+      }
+      this.metrics.recordSqsEnqueue(
+        this.chainName,
+        result.status === "rejected" ? "error" : "success",
+      );
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1019,10 +1710,10 @@ export class ChainMonitor {
       if (!this.isRunning || this.isReconnecting) {
         return;
       }
-      console.log(
+      this.log.log(
         `[BlockMonitor:${this.chainName}] Socket age exceeded ${Math.floor(maxAgeMs / 1000)}s, recycling`,
       );
-      metrics.recordWsClose(this.chainName, "socket_age_recycle");
+      this.metrics.recordWsClose(this.chainName, "socket_age_recycle");
       this.handleDisconnect();
     }, maxAgeMs);
   }
@@ -1073,7 +1764,7 @@ export class ChainMonitor {
 
     let probeProvider: ethers.WebSocketProvider | null = null;
     try {
-      probeProvider = new ethers.WebSocketProvider(this.primaryWss);
+      probeProvider = this.openProvider(this.primaryWss);
       // Inline silent listener (not attachConnectErrorListener) so probe
       // failures produce only the single "Primary probe failed" line below.
       const ws = probeProvider.websocket as unknown as {
@@ -1085,6 +1776,7 @@ export class ChainMonitor {
         });
       });
 
+      this.usage.record(RpcEndpointRole.PRIMARY, RpcUsageCounter.REQUESTS);
       await Promise.race([
         probeProvider.getBlockNumber(),
         wsErrorPromise,
@@ -1096,7 +1788,7 @@ export class ChainMonitor {
         }),
       ]);
 
-      console.log(
+      this.log.log(
         `[BlockMonitor:${this.chainName}] Primary recovered, switching back from fallback`,
       );
       await probeProvider.removeAllListeners();
@@ -1110,12 +1802,13 @@ export class ChainMonitor {
       // actually happens — causing the URL Flipped alert to re-fire every probe
       // interval.
       this.currentUrlIndex = 0;
-      metrics.recordUrlFlip(this.chainName, "to_primary");
-      metrics.recordWsClose(this.chainName, "primary_probe_recovered");
+      this.metrics.recordUrlFlip(this.chainName, "to_primary");
+      this.metrics.recordWsClose(this.chainName, "primary_probe_recovered");
       this.handleDisconnect();
     } catch (error) {
+      this.usage.record(RpcEndpointRole.PRIMARY, RpcUsageCounter.ERRORS);
       const reason = summarizeProbeError(error);
-      console.warn(
+      this.log.warn(
         `[BlockMonitor:${this.chainName}] Primary probe failed: ${reason}`,
       );
       if (probeProvider) {
@@ -1138,18 +1831,18 @@ export class ChainMonitor {
 
     this.isReconnecting = true;
     this.reconnectingStartedAt = Date.now();
-    metrics.setIsReconnecting(this.chainName, true);
-    metrics.setHasActiveSubscription(this.chainName, false);
+    this.metrics.setIsReconnecting(this.chainName, true);
+    this.metrics.setHasActiveSubscription(this.chainName, false);
     this.stopTimers();
 
     this.reconnectWithBackoff().catch((error: unknown) => {
-      console.error(
+      this.log.error(
         `[BlockMonitor:${this.chainName}] Reconnect loop failed:`,
         error instanceof Error ? error.message : error,
       );
       this.isReconnecting = false;
       this.reconnectingStartedAt = null;
-      metrics.setIsReconnecting(this.chainName, false);
+      this.metrics.setIsReconnecting(this.chainName, false);
     });
   }
 
@@ -1159,15 +1852,15 @@ export class ChainMonitor {
 
     while (this.isRunning) {
       if (this.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-        console.error(
+        this.log.error(
           `[BlockMonitor:${this.chainName}] Max reconnect attempts (${MAX_RECONNECT_ATTEMPTS}) reached, stopping monitor`,
         );
         this.isRunning = false;
         this.isReconnecting = false;
         this.reconnectingStartedAt = null;
-        metrics.recordReconnect(this.chainName, "exhausted");
-        metrics.setIsAlive(this.chainName, false);
-        metrics.setIsReconnecting(this.chainName, false);
+        this.metrics.recordReconnect(this.chainName, "exhausted");
+        this.metrics.setIsAlive(this.chainName, false);
+        this.metrics.setIsReconnecting(this.chainName, false);
         return;
       }
 
@@ -1177,7 +1870,7 @@ export class ChainMonitor {
         MAX_DELAY_MS,
       );
 
-      console.log(
+      this.log.log(
         `[BlockMonitor:${this.chainName}] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})`,
       );
 
@@ -1194,22 +1887,24 @@ export class ChainMonitor {
       try {
         await this.connect();
         await this.subscribeToBlocks();
+        this.usage.record(this.currentRole(), RpcUsageCounter.WS_RECONNECTS);
         this.reconnectAttempts = 0;
         this.isReconnecting = false;
         this.reconnectingStartedAt = null;
         this.startPingPong();
         this.resetNoBlockTimer();
         this.startPrimaryProbe();
-        metrics.recordReconnect(this.chainName, "success");
-        metrics.observeReconnectDuration(
+        this.syncSlotClock();
+        this.metrics.recordReconnect(this.chainName, "success");
+        this.metrics.observeReconnectDuration(
           this.chainName,
           Date.now() - reconnectStartedAt,
         );
-        metrics.setIsReconnecting(this.chainName, false);
-        metrics.setIsAlive(this.chainName, true);
+        this.metrics.setIsReconnecting(this.chainName, false);
+        this.metrics.setIsAlive(this.chainName, true);
         return;
       } catch (error) {
-        console.warn(
+        this.log.warn(
           `[BlockMonitor:${this.chainName}] Reconnect attempt ${this.reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS} failed:`,
           error instanceof Error ? error.message : error,
         );
@@ -1242,18 +1937,21 @@ export class ChainMonitor {
     if (!(this.primaryWss && this.fallbackWss)) {
       return;
     }
-    const previousLabel = this.currentUrlIndex === 0 ? "primary" : "fallback";
-    const nextLabel = this.currentUrlIndex === 0 ? "fallback" : "primary";
+    const previousLabel = this.currentRole();
+    const nextLabel =
+      this.currentUrlIndex === 0
+        ? RpcEndpointRole.FALLBACK
+        : RpcEndpointRole.PRIMARY;
     const nextIndex: 0 | 1 = this.currentUrlIndex === 0 ? 1 : 0;
     this.currentUrlIndex = nextIndex;
     this.silentReconnects = 0;
-    metrics.setSilentReconnectsCurrent(this.chainName, 0);
-    metrics.recordUrlFlip(
+    this.metrics.setSilentReconnectsCurrent(this.chainName, 0);
+    this.metrics.recordUrlFlip(
       this.chainName,
       nextIndex === 1 ? "to_fallback" : "to_primary",
     );
-    metrics.recordWsClose(this.chainName, "silent_failover");
-    console.warn(
+    this.metrics.recordWsClose(this.chainName, "silent_failover");
+    this.log.warn(
       `[BlockMonitor:${this.chainName}] Silent-reconnect threshold (${threshold}) reached on ${previousLabel}, flipping URL preference to ${nextLabel}`,
     );
   }

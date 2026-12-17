@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@/lib/security/org-role", () => ({
+  isOrgActive: vi.fn().mockResolvedValue(true),
+}));
+
 vi.mock("server-only", () => ({}));
 
 vi.mock("next/headers", () => ({

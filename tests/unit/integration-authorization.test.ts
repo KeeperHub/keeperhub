@@ -43,6 +43,7 @@ vi.mock("@/lib/db", () => ({
 
 import {
   filterUnauthorizedIntegrationIds,
+  filterUsableIntegrationIds,
   type IntegrationAuthRow,
   isIntegrationUsable,
 } from "@/lib/integrations/authorization";
@@ -292,5 +293,49 @@ describe("org principal", () => {
         ORG_PRINCIPAL
       )
     ).toEqual(["private_int", "specific_int"]);
+  });
+});
+
+describe("filterUsableIntegrationIds", () => {
+  beforeEach(() => {
+    fixtures.integrations = [];
+    fixtures.users = [];
+  });
+
+  it("keeps an org-visible integration of the principal's organization", async () => {
+    fixtures.integrations = [
+      row({ id: "own", visibility: "organization", organizationId: "org_1" }),
+    ];
+    const usable = await filterUsableIntegrationIds(["own"], {
+      organizationId: "org_1",
+    });
+    expect([...usable]).toEqual(["own"]);
+  });
+
+  it("leaves out a foreign-org, a private and a missing id", async () => {
+    fixtures.integrations = [
+      row({
+        id: "foreign",
+        visibility: "organization",
+        organizationId: "org_2",
+      }),
+      row({ id: "private", visibility: "private", organizationId: "org_1" }),
+    ];
+    const usable = await filterUsableIntegrationIds(
+      ["foreign", "private", "missing"],
+      { organizationId: "org_1" }
+    );
+    expect(usable.size).toBe(0);
+  });
+
+  it("leaves out an integration whose creator is deactivated", async () => {
+    fixtures.integrations = [
+      row({ id: "own", visibility: "organization", organizationId: "org_1" }),
+    ];
+    fixtures.users = [{ id: "owner_1" }];
+    const usable = await filterUsableIntegrationIds(["own"], {
+      organizationId: "org_1",
+    });
+    expect(usable.size).toBe(0);
   });
 });

@@ -2,12 +2,18 @@ import "server-only";
 
 import { ethers } from "ethers";
 import ERC20_ABI from "@/lib/contracts/abis/erc20.json";
+import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { rawToUi, resolveForDisplay } from "@/lib/web3/ui-multiplier";
 import { ErrorCategory, logUserError } from "@/lib/logging";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
-import { getRpcProvider, isSolanaChain } from "@/lib/rpc/provider-factory";
-import type { RpcProviderManager } from "@/lib/rpc/providers";
-import { getRpcPreferenceUserId } from "@/lib/workflow/executor/helpers";
+import {
+  RpcPurpose,
+  type RpcScope,
+  rpc,
+  rpcScopeFromStep,
+} from "@/lib/rpc/engine";
+import { declaredErrorClass, type RpcProviderManager } from "@/lib/rpc/providers";
+import { isSolanaChain } from "@/lib/rpc/solana-chains";
 import { runPluginStep, type StepInput } from "@/lib/workflow/executor/step-handler";
 import { getErrorMessage } from "@/lib/utils";
 import { getChainAdapter } from "@/lib/web3/chain-adapter";
@@ -34,7 +40,11 @@ type CheckTokenBalanceResult =
       addressLink: string;
       error?: string;
     }
-  | (ReadDestinationFailure & { success: false; error: string });
+  | (ReadDestinationFailure & {
+      success: false;
+      error: string;
+      errorClass?: ExecutionErrorType;
+    });
 
 export type CheckTokenBalanceCoreInput = TokenConfigSource &
   ReadFailOnErrorInput & {
@@ -117,11 +127,12 @@ async function checkEvmTokenBalance(
   address: string,
   tokenAddress: string,
   chainId: number,
-  userId: string | undefined
+  scope: RpcScope
 ): Promise<CheckTokenBalanceResult> {
   let rpcManager: RpcProviderManager;
   try {
-    rpcManager = await getRpcProvider({ chainId, userId });
+    const client = await rpc.evm(scope, chainId, { purpose: RpcPurpose.READ });
+    rpcManager = client.manager;
   } catch (error) {
     logUserError(
       ErrorCategory.VALIDATION,
@@ -140,7 +151,7 @@ async function checkEvmTokenBalance(
     };
   }
 
-  const adapter = getChainAdapter(chainId);
+  const adapter = getChainAdapter(chainId, scope);
 
   try {
     // Resolved through failover in its own right, rather than pinned to the
@@ -150,7 +161,8 @@ async function checkEvmTokenBalance(
     const uiMultiplier = await resolveForDisplay(
       (op) => adapter.executeWithFailover(rpcManager, op),
       chainId,
-      tokenAddress
+      tokenAddress,
+      rpcManager.cacheKey
     );
     const balance = await adapter.executeWithFailover(
       rpcManager,
@@ -172,7 +184,7 @@ async function checkEvmTokenBalance(
       }
     );
     const message = `Failed to check token balance: ${getErrorMessage(error)}`;
-    return { success: false, error: message };
+    return { success: false, error: message, ...declaredErrorClass(error) };
   }
 }
 
@@ -189,17 +201,8 @@ async function stepHandler(
     executionId: input._context?.executionId,
   });
 
-  const { network, address, _context } = input;
+  const { network, address } = input;
   const tokenConfig = parseTokenConfig(input);
-
-  // Get userId from execution context (for user RPC preferences)
-  const userId = await getRpcPreferenceUserId(_context?.executionId);
-  if (userId) {
-    console.log(
-      "[Check Token Balance] Using user RPC preferences for userId:",
-      userId
-    );
-  }
 
   let chainId: number;
   try {
@@ -282,7 +285,12 @@ async function stepHandler(
     };
   }
 
-  return checkEvmTokenBalance(address, tokenAddress, chainId, userId);
+  return checkEvmTokenBalance(
+    address,
+    tokenAddress,
+    chainId,
+    rpcScopeFromStep(input)
+  );
 }
 
 /**

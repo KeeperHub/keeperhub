@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { getActiveOrgId } from "@/lib/middleware/org-context";
+import { isOrgActive } from "@/lib/security/org-role";
 
 type OrgOwnerResult =
   | { orgId: string; userId: string; email: string }
@@ -23,6 +24,15 @@ export async function requireOrgOwner(): Promise<OrgOwnerResult> {
       error: NextResponse.json(
         { error: "No active organization" },
         { status: 400 }
+      ),
+    };
+  }
+
+  if (!(await isOrgActive(activeOrgId))) {
+    return {
+      error: NextResponse.json(
+        { error: "Organization not found" },
+        { status: 404 }
       ),
     };
   }

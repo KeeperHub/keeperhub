@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { getIntegration as getIntegrationFromDb } from "@/lib/db/integrations";
-import { isIntegrationCreatorDeactivated } from "@/lib/integrations/authorization";
+import {
+  canCallerSeeIntegration,
+  isIntegrationCreatorDeactivated,
+} from "@/lib/integrations/authorization";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
@@ -135,7 +138,15 @@ export async function POST(
     authContext.userId ?? "",
     authContext.organizationId
   );
-  if (!integration) {
+  if (
+    !(
+      integration &&
+      (await canCallerSeeIntegration(integrationId, {
+        userId: authContext.userId,
+        organizationId: authContext.organizationId,
+      }))
+    )
+  ) {
     return NextResponse.json(
       { error: "Connection not found" },
       { status: 404 }

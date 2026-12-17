@@ -44,6 +44,8 @@ scripts/seed/fixtures/dev-workflows.ts
 scripts/dev-mint-session.ts
 scripts/dev-login.ts
 scripts/dev-login-browser.ts
+# Imports from tests/, which is excluded above.
+scripts/generate-workflow-canonical-fixtures.ts
 
 # Dev-only config files
 playwright.config.ts

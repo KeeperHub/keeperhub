@@ -5,13 +5,23 @@ import { normalizeAddressForStorage } from "@/lib/address-utils";
 import { db } from "@/lib/db";
 import type { SafeWallet } from "@/lib/db/schema";
 import { safeRoles, safeWallets } from "@/lib/db/schema";
-import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { ErrorCategory, logSystemError, logUserError } from "@/lib/logging";
 import {
   recordSignerMode,
   recordSignerProbeFailure,
 } from "@/lib/metrics/instrumentation/safe";
-import { getRpcProviderFromUrls } from "@/lib/rpc/provider-factory";
-import { getRpcUrlByChainId } from "@/lib/rpc/rpc-config";
+import {
+  type EvmRpcClient,
+  RpcRouteError,
+  RpcRouteErrorCode,
+  RpcSelectionMode,
+  rpc,
+  rpcScopeForOrganization,
+} from "@/lib/rpc/engine";
+import {
+  SENDER_NOT_CHOSEN,
+  SenderNotChosenError,
+} from "@/lib/safe/sender-not-chosen";
 // reconcileSafeRoleFromChain is dynamically imported below to keep the
 // roles-orchestrator (and its defi-kit transitive dep, which proxies the
 // entire SDK at module load) out of the import graph for routes that only
@@ -78,6 +88,29 @@ export type SignerMode =
       delegateAddress: string;
     };
 
+async function probeRpcClient(
+  organizationId: string,
+  chainId: number
+): Promise<EvmRpcClient> {
+  try {
+    // Stateless reads stay off org endpoints, which may be write-side relays.
+    return await rpc.evm(
+      rpcScopeForOrganization(organizationId, {
+        mode: RpcSelectionMode.PLATFORM,
+      }),
+      chainId
+    );
+  } catch (error) {
+    if (
+      error instanceof RpcRouteError &&
+      error.code === RpcRouteErrorCode.PLATFORM_FORBIDDEN
+    ) {
+      return await rpc.evm(rpcScopeForOrganization(organizationId), chainId);
+    }
+    throw error;
+  }
+}
+
 /**
  * One-shot chain probe to detect a Roles modifier enabled on a Safe even
  * when our DB has no `safe_roles` row. Used as a recovery path when the
@@ -93,23 +126,11 @@ export type SignerMode =
  * reconcile (or the user-triggered Sync button) repairs the DB later.
  */
 async function probeRolesModifierFromChain(
-  safe: Pick<SafeWallet, "id" | "chainId" | "safeAddress">
+  safe: Pick<SafeWallet, "id" | "organizationId" | "chainId" | "safeAddress">
 ): Promise<string | null> {
   try {
-    // Deliberately uses the static chain RPC config rather than
-    // `resolveRpcConfig(chainId, userId, ...)`. The probe issues stateless
-    // `eth_call`s (readEnabledSafeModules, findRolesModifierForSafe) that
-    // should not be routed through any user write-side private mempool
-    // (Flashbots Protect, custom bundler endpoints, etc.). Those endpoints
-    // are not designed to serve reads, and routing them would leak the
-    // workflow's resolver-time RPC traffic into the user's private channel.
-    // Reads always go to the public/configured chain RPC; user RPC prefs
-    // apply only to the broadcast side. See KEEP-566.
-    const primaryRpcUrl = getRpcUrlByChainId(safe.chainId, "primary");
-    const fallbackRpcUrl = getRpcUrlByChainId(safe.chainId, "fallback");
-    const rpcManager = await getRpcProviderFromUrls(
-      primaryRpcUrl,
-      fallbackRpcUrl === primaryRpcUrl ? undefined : fallbackRpcUrl,
+    const { manager: rpcManager } = await probeRpcClient(
+      safe.organizationId,
       safe.chainId
     );
     const modules = await rpcManager.executeWithFailover((provider) =>
@@ -129,7 +150,8 @@ async function probeRolesModifierFromChain(
     // resolver instead. Logged via logSystemError (Sentry) AND the
     // signer_probe.failure counter (dashboards).
     recordSignerProbeFailure({ chainId: safe.chainId });
-    logSystemError(
+    const log = error instanceof RpcRouteError ? logUserError : logSystemError;
+    log(
       ErrorCategory.TRANSACTION,
       `[Safe] signer-resolver chain probe failed for safe=${safe.id}`,
       error,
@@ -281,6 +303,7 @@ async function resolveSignerModeImpl(
   // once and route through `safe-role` if a modifier is found.
   const probedModifier = await probeRolesModifierFromChain({
     id: safe.id,
+    organizationId,
     chainId,
     safeAddress: safe.safeAddress,
   });
@@ -346,6 +369,8 @@ export async function resolveWalletAndSignerMode(
  *   - "safe:<safeWalletId>"  : pin a specific Safe row. Resolver validates the
  *                              Safe belongs to the org, is deployed, and lives
  *                              on the same chain as the node.
+ *   - "needs-sender"         : a copy whose Safe isn't in the org's wallets; refused
+ *                              until a sender is picked (SenderNotChosenError).
  *
  * Two-segment string keeps the field human-inspectable in `workflows.nodes`
  * JSONB and lint-friendly (no nested objects) without sacrificing typing.
@@ -363,6 +388,9 @@ export function parseWeb3Connection(
   }
   if (value === SIGNER_MODE.EOA) {
     return { kind: SIGNER_MODE.EOA };
+  }
+  if (value === SENDER_NOT_CHOSEN) {
+    throw new SenderNotChosenError();
   }
   if (value.startsWith("safe:")) {
     const safeWalletId = value.slice("safe:".length);
@@ -389,7 +417,8 @@ type ResolveSignerForNodeInput = {
  *   - "default" / missing -> delegates to `resolveSignerMode` (org-policy path).
  *   - "eoa"               -> short-circuits to EOA mode. The org Safe (and its
  *                             Zodiac Role, if any) is intentionally bypassed.
- *   - "safe:<id>"         -> validates the Safe (same org, same chain, deployed),
+ *   - "safe:<id>"         -> validates the Safe (same org, same chain, deployed,
+ *                             Sender toggle on),
  *                             then resolves its role state the same way the
  *                             policy path does. If a Roles modifier is active
  *                             (DB row or chain probe) the resolver upgrades to
@@ -435,14 +464,10 @@ export async function resolveSignerForNode(
     .limit(1);
 
   const safe = rows[0];
-  if (!safe) {
+  // One message for both, so the error never reveals another org's Safe ids.
+  if (!safe || safe.organizationId !== input.organizationId) {
     throw new Error(
       `web3Connection refers to unknown Safe '${parsed.safeWalletId}'`
-    );
-  }
-  if (safe.organizationId !== input.organizationId) {
-    throw new Error(
-      `web3Connection refers to a Safe '${parsed.safeWalletId}' that does not belong to this organization`
     );
   }
   if (safe.chainId !== input.chainId) {
@@ -453,6 +478,12 @@ export async function resolveSignerForNode(
   if (safe.status !== "deployed") {
     throw new Error(
       `web3Connection Safe '${parsed.safeWalletId}' is not deployed yet (status=${safe.status})`
+    );
+  }
+  // The policy path never routes through a Safe whose Sender toggle is off.
+  if (!safe.isSigningActive) {
+    throw new Error(
+      `web3Connection Safe '${parsed.safeWalletId}' has its Sender toggle off in Wallet settings. Turn it on, or pick another Web3 Connection.`
     );
   }
 
@@ -496,6 +527,7 @@ export async function resolveSignerForNode(
 
   const probedModifier = await probeRolesModifierFromChain({
     id: safe.id,
+    organizationId: safe.organizationId,
     chainId: input.chainId,
     safeAddress: safe.safeAddress,
   });

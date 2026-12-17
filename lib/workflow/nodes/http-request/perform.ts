@@ -22,6 +22,7 @@ import {
 import { sleep } from "@/lib/sleep";
 import { getErrorMessage, resolveFailOnError } from "@/lib/utils";
 import { extractTemplateTokens } from "@/lib/utils/template";
+import { readBoundedBody } from "@/lib/workflow/bounded-body";
 import type { StepInput } from "@/lib/workflow/executor/step-handler";
 import {
   formatStoredBytes,
@@ -187,48 +188,6 @@ export function resolveRetryDelayMs(retryDelay: unknown): number {
     defaultDelaySeconds: DEFAULT_RETRY_DELAY_SECONDS,
     maxDelaySeconds: MAX_RETRY_DELAY_SECONDS,
   });
-}
-
-type BoundedBody = { ok: true; text: string } | { ok: false; bytes: number };
-
-const UTF8 = new TextDecoder("utf-8");
-
-/**
- * Read a response body up to the stored-output limit and stop there.
- *
- * The step could not store a larger result anyway, and buffering the rest
- * is exactly what lets one upstream response take the executor's memory. A
- * declared Content-Length above the limit is refused before any read; a
- * chunked body is refused as soon as it crosses the limit and the stream is
- * cancelled. Callers handle a response without a body stream themselves.
- */
-async function readBoundedBody(
-  response: Response & { body: ReadableStream<Uint8Array> },
-  maxBytes: number
-): Promise<BoundedBody> {
-  const declared = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > maxBytes) {
-    await response.body?.cancel().catch(() => undefined);
-    return { ok: false, bytes: declared };
-  }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let received = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
-    }
-    received += value.byteLength;
-    if (received > maxBytes) {
-      await reader.cancel().catch(() => undefined);
-      return { ok: false, bytes: received };
-    }
-    chunks.push(value);
-  }
-  // TextDecoder, like Response.text(), drops a leading UTF-8 byte-order mark;
-  // Buffer#toString keeps it, and JSON.parse then rejects the body.
-  return { ok: true, text: UTF8.decode(Buffer.concat(chunks)) };
 }
 
 function oversizeBodyError(bytes: number): string {

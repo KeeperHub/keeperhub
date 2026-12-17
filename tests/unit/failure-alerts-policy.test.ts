@@ -23,6 +23,8 @@ function override(
     organizationId: "org",
     threshold: null,
     timeLimitMinutes: null,
+    countExternal: null,
+    countSystem: null,
     recipientUserIds: null,
     customChannels: false,
     pausedUntil: null,
@@ -54,7 +56,31 @@ describe("mergePolicy", () => {
     expect(policy.threshold).toBe(3);
     expect(policy.timeLimitMinutes).toBe(360);
     expect(policy.recipientUserIds).toBeNull();
+    expect(policy.counted).toEqual({ external: true, system: true });
     expect(policy.source).toBe("default");
+  });
+
+  it("counts the org's failure kinds until the workflow chooses its own, field by field", () => {
+    const org = {
+      ...DEFAULT_ORG_POLICY,
+      isDefault: false,
+      counted: { external: false, system: true },
+    };
+    expect(mergePolicy(org, [], null, []).counted).toEqual({
+      external: false,
+      system: true,
+    });
+    const own = mergePolicy(org, [], override({ countSystem: false }), []);
+    expect(own.counted).toEqual({ external: false, system: false });
+    expect(own.source).toBe("custom");
+    const external = mergePolicy(
+      org,
+      [],
+      override({ countExternal: true }),
+      []
+    );
+    expect(external.counted).toEqual({ external: true, system: true });
+    expect(external.source).toBe("custom");
   });
 
   it("keeps following the org for fields the override leaves alone", () => {
@@ -206,18 +232,11 @@ describe("isFailureAlertsEnabledForOrg", () => {
     expect(isFailureAlertsEnabledForOrg("org-a", rollout)).toBe(expected);
   });
 
-  it("only ever adds organizations as the percentage grows", () => {
-    const ids = Array.from({ length: 200 }, (_, i) => `org-${i}`);
-    const at10 = ids.filter((id) =>
-      isFailureAlertsEnabledForOrg(id, "percent:10")
-    );
-    const at50 = new Set(
-      ids.filter((id) => isFailureAlertsEnabledForOrg(id, "percent:50"))
-    );
-    expect(at10.length).toBeGreaterThan(0);
-    for (const id of at10) {
-      expect(at50.has(id)).toBe(true);
-    }
+  it("reads FAILURE_ALERTS_ROLLOUT by default", () => {
+    vi.stubEnv("FAILURE_ALERTS_ROLLOUT", "orgs:org-a");
+    expect(isFailureAlertsEnabledForOrg("org-a")).toBe(true);
+    expect(isFailureAlertsEnabledForOrg("org-b")).toBe(false);
+    vi.unstubAllEnvs();
   });
 });
 

@@ -24,6 +24,11 @@ vi.mock("@/lib/db/integrations", () => ({
   getIntegration: mockGetIntegration,
 }));
 
+vi.mock("@/lib/integrations/authorization", () => ({
+  canCallerSeeIntegration: vi.fn(() => Promise.resolve(true)),
+  isIntegrationCreatorDeactivated: vi.fn(() => Promise.resolve(false)),
+}));
+
 vi.mock("@/lib/db/test-connection", () => ({
   handleDatabaseTest: mockHandleDatabaseTest,
   handlePluginTest: mockHandlePluginTest,
@@ -44,6 +49,7 @@ vi.mock("@/lib/middleware/require-scope", () => ({
   requireScope: vi.fn(() => null),
 }));
 
+import { __resetIntegrationTestRateLimitForTests } from "@/app/api/integrations/_lib/rate-limit";
 import { POST } from "@/app/api/integrations/[integrationId]/test/route";
 
 const STORED_DB_CONFIG = { connectionString: "postgres://stored/db" };
@@ -68,6 +74,7 @@ function post(
 describe("POST /api/integrations/[integrationId]/test body parsing", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    __resetIntegrationTestRateLimitForTests();
     mockGetIntegration.mockResolvedValue({
       id: "int-1",
       type: "database",

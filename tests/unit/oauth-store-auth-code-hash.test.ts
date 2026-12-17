@@ -1,8 +1,8 @@
 /**
  * MCP OAuth authorization codes are stored as sha256(code), matching the
  * refresh-token handling in the same module. A DB read alone must not yield a
- * replayable authorization code. storeAuthCode persists the hash; getAuthCode
- * looks up by hash and restores the raw code on the returned object so callers
+ * replayable authorization code. storeAuthCode persists the hash; consumeAuthCode
+ * consumes by hash and restores the raw code on the returned object so callers
  * keep their round-trip value.
  */
 import { createHash } from "node:crypto";
@@ -25,19 +25,19 @@ vi.mock("@/lib/db", () => ({
         return Promise.resolve();
       },
     }),
-    select: () => ({
-      from: () => ({
-        where: () => ({
-          limit: () =>
-            Promise.resolve(captured.selectRow ? [captured.selectRow] : []),
-        }),
+    delete: () => ({
+      where: () => ({
+        returning: () => {
+          const row = captured.selectRow;
+          captured.selectRow = null;
+          return Promise.resolve(row ? [row] : []);
+        },
       }),
     }),
-    delete: () => ({ where: () => Promise.resolve() }),
   },
 }));
 
-import { getAuthCode, storeAuthCode } from "@/lib/mcp/oauth-store";
+import { consumeAuthCode, storeAuthCode } from "@/lib/mcp/oauth-store";
 
 const RAW_CODE = "raw-authorization-code-value";
 const CODE_HASH = createHash("sha256").update(RAW_CODE).digest("hex");
@@ -65,7 +65,7 @@ describe("oauth-store authorization code hashing", () => {
     expect(captured.inserted?.code).not.toBe(RAW_CODE);
   });
 
-  it("restores the raw code on the object returned by getAuthCode", async () => {
+  it("restores the raw code on the object returned by consumeAuthCode", async () => {
     captured.selectRow = {
       code: CODE_HASH,
       clientId: "client-1",
@@ -78,7 +78,7 @@ describe("oauth-store authorization code hashing", () => {
       expiresAt: new Date(Date.now() + 100_000),
     };
 
-    const result = await getAuthCode(RAW_CODE);
+    const result = await consumeAuthCode(RAW_CODE);
     expect(result?.code).toBe(RAW_CODE);
   });
 });

@@ -6,7 +6,7 @@ import { toChecksumAddress } from "@/lib/address-utils";
 import { db } from "@/lib/db";
 import { type OrganizationWallet, organizationWallets } from "@/lib/db/schema";
 import { guardSigner, guardSolanaSigner } from "@/lib/policy/signing-guard";
-import { getRpcProviderFromUrls } from "@/lib/rpc/provider-factory";
+import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { SUPPORTED_CHAIN_IDS } from "@/lib/rpc/types";
 import { ensureOrganizationSolanaAddress } from "@/lib/turnkey/ensure-solana-address";
 import { isSolanaWalletProvisioningEnabled } from "@/lib/turnkey/solana-provisioning-flag";
@@ -39,7 +39,9 @@ export async function getOrganizationWallet(
 }
 
 /**
- * The organization's signer, wrapped so policy is unavoidable.
+ * The organization's signer, bound to the endpoint the route's manager is
+ * serving from and wrapped so policy is unavoidable. Call
+ * `rpcManager.resolveActiveRpcUrl()` first so that endpoint is a live one.
  *
  * Guarding here rather than at each route is the point. Not every path to a
  * signature goes through the workflow engine: direct execution, agent calls and
@@ -49,16 +51,14 @@ export async function getOrganizationWallet(
  */
 export async function initializeWalletSigner(
   organizationId: string,
-  rpcUrl: string,
-  chainId: number
+  rpcManager: RpcProviderManager
 ): Promise<ethers.Signer> {
   const wallet = await getOrganizationWallet(organizationId);
-  const rpcManager = await getRpcProviderFromUrls(rpcUrl, undefined, chainId);
   const provider = rpcManager.getProvider();
 
   return guardSigner(initializeTurnkeySigner(wallet, provider), {
     organizationId,
-    chainId,
+    chainId: rpcManager.chainId,
   });
 }
 

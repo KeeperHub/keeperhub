@@ -7,6 +7,7 @@ import { safeFetch } from "@/lib/safe-fetch";
 import { type StepInput, withStepLogging } from "@/lib/workflow/executor/step-handler";
 import { getErrorMessage } from "@/lib/utils";
 import type { SlackCredentials } from "../credentials";
+import { readThreadFields, type SlackThreadInput } from "../thread-fields";
 
 
 type SlackPostMessageResponse = {
@@ -20,7 +21,7 @@ type SendSlackMessageResult =
   | { success: true; ts: string; channel: string }
   | { success: false; error: string; errorClass?: ExecutionErrorType };
 
-export type SendSlackMessageCoreInput = {
+export type SendSlackMessageCoreInput = SlackThreadInput & {
   slackChannel: string;
   slackMessage: string;
 };
@@ -48,6 +49,15 @@ async function stepHandler(
     };
   }
 
+  const thread = readThreadFields(input);
+  if (!thread.ok) {
+    return {
+      success: false,
+      error: thread.error,
+      errorClass: ExecutionErrorType.USER,
+    };
+  }
+
   try {
     const response = await safeFetch(`${SLACK_API_URL}/chat.postMessage`, {
       plugin: "slack",
@@ -59,6 +69,7 @@ async function stepHandler(
       body: JSON.stringify({
         channel: input.slackChannel,
         text: input.slackMessage,
+        ...thread.fields,
       }),
     });
 

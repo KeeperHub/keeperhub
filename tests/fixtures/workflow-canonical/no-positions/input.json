@@ -1,0 +1,51 @@
+{
+  "nodes": [
+    {
+      "id": "t1",
+      "type": "trigger",
+      "data": {
+        "label": "Manual",
+        "type": "trigger",
+        "config": {
+          "triggerType": "Manual"
+        }
+      }
+    },
+    {
+      "id": "a1",
+      "type": "action",
+      "data": {
+        "label": "Check Balance",
+        "type": "action",
+        "config": {
+          "actionType": "web3/check-balance",
+          "network": "1"
+        }
+      }
+    },
+    {
+      "id": "a2",
+      "type": "action",
+      "data": {
+        "label": "Notify",
+        "type": "action",
+        "config": {
+          "actionType": "discord/send-message",
+          "message": "hi"
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "t1",
+      "target": "a1"
+    },
+    {
+      "id": "e2",
+      "source": "a1",
+      "target": "a2"
+    }
+  ]
+}

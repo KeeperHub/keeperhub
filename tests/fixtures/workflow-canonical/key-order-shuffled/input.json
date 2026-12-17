@@ -1,0 +1,35 @@
+{
+  "edges": [
+    {
+      "target": "a1",
+      "source": "t1",
+      "id": "e1"
+    }
+  ],
+  "nodes": [
+    {
+      "data": {
+        "config": {
+          "triggerType": "Manual"
+        },
+        "type": "trigger",
+        "label": "Manual"
+      },
+      "type": "trigger",
+      "id": "t1"
+    },
+    {
+      "data": {
+        "config": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "network": "1",
+          "actionType": "web3/check-balance"
+        },
+        "type": "action",
+        "label": "Check Balance"
+      },
+      "type": "action",
+      "id": "a1"
+    }
+  ]
+}

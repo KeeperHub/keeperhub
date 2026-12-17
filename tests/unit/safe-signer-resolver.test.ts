@@ -60,11 +60,12 @@ vi.mock("@/lib/address-utils", () => ({
 // fallback. Tests want to stay DB-only so we stub them to "no modules on
 // chain" and a no-op reconcile -- the routing behaviour we're asserting
 // here is purely the DB-based decision.
-vi.mock("@/lib/rpc/rpc-config", () => ({
-  getRpcUrlByChainId: () => "http://stub",
-}));
-vi.mock("@/lib/rpc/provider-factory", () => ({
-  getRpcProviderFromUrls: async () => ({ getProvider: () => ({}) }),
+const rpcEvmMock = vi.fn();
+vi.mock("@/lib/rpc/engine", async () => ({
+  ...(await vi.importActual("@/lib/rpc/engine/types")),
+  ...(await vi.importActual("@/lib/rpc/engine/scope")),
+  ...(await vi.importActual("@/lib/rpc/engine/route-error")),
+  rpc: { evm: rpcEvmMock },
 }));
 vi.mock("@/lib/safe/zodiac-roles", () => ({
   readEnabledSafeModules: async () => [],
@@ -80,21 +81,44 @@ vi.mock("@/lib/safe/roles-orchestrator", () => ({
     reason: "no-roles-modifier",
   }),
 }));
+const logSystemErrorMock = vi.fn();
+const logUserErrorMock = vi.fn();
 vi.mock("@/lib/logging", () => ({
   ErrorCategory: { TRANSACTION: "transaction" },
-  logSystemError: () => {
-    // swallow logs in tests
-  },
+  logSystemError: logSystemErrorMock,
+  logUserError: logUserErrorMock,
 }));
 
 // Import after mocks
 const { resolveSignerMode, resolveSignerForNode, parseWeb3Connection } =
   await import("@/lib/safe/signer-resolver");
+const { SENDER_NOT_CHOSEN, SenderNotChosenError } = await import(
+  "@/lib/safe/sender-not-chosen"
+);
+
+const { RpcRouteError, RpcRouteErrorCode } = await import(
+  "@/lib/rpc/engine/route-error"
+);
+const { orgScope } = await import("@/lib/rpc/engine/scope");
+const { RpcSelectionMode } = await import("@/lib/rpc/engine/types");
+
+const PROBE_CLIENT = {
+  manager: {
+    executeWithFailover: (op: (provider: unknown) => unknown) => op({}),
+  },
+};
 
 const ORG_ID = "org_test";
 const CHAIN_ID = 8453;
 const OWNER = "0xAAAA000000000000000000000000000000000000";
 const SAFE = "0xBBBB000000000000000000000000000000000000";
+
+beforeEach(() => {
+  rpcEvmMock.mockReset();
+  rpcEvmMock.mockResolvedValue(PROBE_CLIENT);
+  logSystemErrorMock.mockReset();
+  logUserErrorMock.mockReset();
+});
 
 describe("resolveSignerMode", () => {
   beforeEach(() => {
@@ -162,6 +186,76 @@ describe("resolveSignerMode", () => {
     }
   });
 
+  it("probes for a modifier on KeeperHub's endpoints for the organization", async () => {
+    selectLimitMock
+      .mockResolvedValueOnce([
+        {
+          id: "safe-1",
+          safeAddress: SAFE,
+          status: "deployed",
+          isSigningActive: true,
+        },
+      ])
+      .mockResolvedValueOnce([]);
+
+    await resolveSignerMode(ORG_ID, CHAIN_ID);
+
+    expect(rpcEvmMock).toHaveBeenCalledTimes(1);
+    expect(rpcEvmMock).toHaveBeenCalledWith(
+      orgScope(ORG_ID, { mode: RpcSelectionMode.PLATFORM }),
+      CHAIN_ID
+    );
+  });
+
+  it("falls back to the organization's own route when it allows only its own RPC", async () => {
+    selectLimitMock
+      .mockResolvedValueOnce([
+        {
+          id: "safe-1",
+          safeAddress: SAFE,
+          status: "deployed",
+          isSigningActive: true,
+        },
+      ])
+      .mockResolvedValueOnce([]);
+    rpcEvmMock.mockRejectedValueOnce(
+      new RpcRouteError(RpcRouteErrorCode.PLATFORM_FORBIDDEN, CHAIN_ID)
+    );
+
+    const mode = await resolveSignerMode(ORG_ID, CHAIN_ID);
+
+    expect(mode.kind).toBe("safe");
+    expect(rpcEvmMock).toHaveBeenLastCalledWith(orgScope(ORG_ID), CHAIN_ID);
+    expect(logSystemErrorMock).not.toHaveBeenCalled();
+    expect(logUserErrorMock).not.toHaveBeenCalled();
+  });
+
+  it("logs a route the organization cannot use as a user error, not a system one", async () => {
+    selectLimitMock
+      .mockResolvedValueOnce([
+        {
+          id: "safe-1",
+          safeAddress: SAFE,
+          status: "deployed",
+          isSigningActive: true,
+        },
+      ])
+      .mockResolvedValueOnce([]);
+    rpcEvmMock
+      .mockRejectedValueOnce(
+        new RpcRouteError(RpcRouteErrorCode.PLATFORM_FORBIDDEN, CHAIN_ID)
+      )
+      .mockRejectedValueOnce(
+        new RpcRouteError(RpcRouteErrorCode.NOT_COVERED, CHAIN_ID)
+      );
+
+    const mode = await resolveSignerMode(ORG_ID, CHAIN_ID);
+
+    expect(mode.kind).toBe("safe");
+    expect(logUserErrorMock).toHaveBeenCalledTimes(1);
+    expect(logSystemErrorMock).not.toHaveBeenCalled();
+  });
+
   it("returns safe-role mode when DB has the role row", async () => {
     selectLimitMock
       .mockResolvedValueOnce([
@@ -192,7 +286,7 @@ describe("resolveSignerMode", () => {
 const SAFE_ID_EMPTY_RE = /safe id is empty/;
 const INVALID_WEB3_RE = /Invalid web3Connection/;
 const UNKNOWN_SAFE_RE = /unknown Safe/;
-const WRONG_ORG_RE = /does not belong to this organization/;
+const SIGNING_OFF_RE = /Sender toggle off/;
 const WRONG_CHAIN_RE = /is on chain 1/;
 const NOT_DEPLOYED_RE = /not deployed yet/;
 
@@ -222,6 +316,12 @@ describe("parseWeb3Connection", () => {
   it("throws on unrecognised prefix", () => {
     expect(() => parseWeb3Connection("garbage")).toThrowError(INVALID_WEB3_RE);
   });
+
+  it("refuses a step with no sender chosen, never falling back to one", () => {
+    expect(() => parseWeb3Connection(SENDER_NOT_CHOSEN)).toThrowError(
+      SenderNotChosenError
+    );
+  });
 });
 
 describe("resolveSignerForNode", () => {
@@ -229,6 +329,18 @@ describe("resolveSignerForNode", () => {
     selectLimitMock.mockReset();
     getOrganizationWalletAddressMock.mockReset();
     getOrganizationWalletAddressMock.mockResolvedValue(OWNER);
+  });
+
+  it("rejects a step with no sender before any lookup", async () => {
+    await expect(
+      resolveSignerForNode({
+        organizationId: ORG_ID,
+        chainId: CHAIN_ID,
+        web3Connection: SENDER_NOT_CHOSEN,
+      })
+    ).rejects.toThrowError(SenderNotChosenError);
+    expect(selectLimitMock).not.toHaveBeenCalled();
+    expect(getOrganizationWalletAddressMock).not.toHaveBeenCalled();
   });
 
   it("default + no Safe -> eoa (delegates to resolveSignerMode)", async () => {
@@ -333,13 +445,16 @@ describe("resolveSignerForNode", () => {
         isSigningActive: true,
       },
     ]);
-    await expect(
-      resolveSignerForNode({
-        organizationId: ORG_ID,
-        chainId: CHAIN_ID,
-        web3Connection: "safe:safe-1",
-      })
-    ).rejects.toThrow(WRONG_ORG_RE);
+    const error = await resolveSignerForNode({
+      organizationId: ORG_ID,
+      chainId: CHAIN_ID,
+      web3Connection: "safe:safe-1",
+    }).catch((e: Error) => e);
+    // Same message as a missing Safe, so another org's ids stay hidden.
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe(
+      "web3Connection refers to unknown Safe 'safe-1'"
+    );
   });
 
   it("rejects safe:<id> when the Safe is on a different chain", async () => {
@@ -380,6 +495,26 @@ describe("resolveSignerForNode", () => {
         web3Connection: "safe:safe-1",
       })
     ).rejects.toThrow(NOT_DEPLOYED_RE);
+  });
+
+  it("rejects safe:<id> when the Safe's Sender toggle is off", async () => {
+    selectLimitMock.mockResolvedValueOnce([
+      {
+        id: "safe-1",
+        organizationId: ORG_ID,
+        chainId: CHAIN_ID,
+        safeAddress: SAFE,
+        status: "deployed",
+        isSigningActive: false,
+      },
+    ]);
+    await expect(
+      resolveSignerForNode({
+        organizationId: ORG_ID,
+        chainId: CHAIN_ID,
+        web3Connection: "safe:safe-1",
+      })
+    ).rejects.toThrow(SIGNING_OFF_RE);
   });
 });
 

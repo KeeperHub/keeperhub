@@ -323,6 +323,7 @@ The dashboard and alert rules for these metrics are defined in `techops-infrastr
 | `keeperhub_block_dispatcher_reconnects_total` | Reconnect-with-backoff completions. | `chain`, `outcome` (`success`, `exhausted`) |
 | `keeperhub_block_dispatcher_url_flips_total` | Auto-failover URL flips (KEEP-557). | `chain`, `direction` (`to_fallback`, `to_primary`) |
 | `keeperhub_block_dispatcher_sqs_enqueue_total` | Workflow trigger enqueue attempts. Error rate climbing indicates an SQS/IAM/network issue downstream. | `chain`, `outcome` (`success`, `error`) |
+| `keeperhub_block_dispatcher_skip_check_failed_total` | Block dispatches of a "Skip if the previous run is still running" workflow that were not run because the platform's skip check failed (fails closed). Any sustained rate means blocks are being dropped. | `chain` |
 | `keeperhub_block_dispatcher_unhandled_rejections_total` | Process-level unhandled promise rejections absorbed by the safety-net handler. Most common source: ethers v6 destroyProvider eth_unsubscribe cancellation. | - |
 
 ### Histograms
@@ -392,6 +393,45 @@ These metrics are the deliberate replacement for a signal that was removed, not 
 Counter series are kept when a chain leaves: their history is more useful than an empty series, and a counter cannot pin a threshold alert the way a stuck gauge can. When a chain's source is rebuilt its in-process totals start again from zero, and the counter treats that as a reset instead of waiting for the new total to overtake the old one.
 
 `max by (chain)` in the alert rules is not about composite chains. The deployment rolls with `maxSurge: 25%` on a single replica, so for a short window both the old and the new pod are scraped and each emits a series for the same chain. Aggregating keeps that overlap from opening two incidents.
+
+## 9. BUNDLE SENDS
+
+Send as Bundle / Bundle and public. The counters are recorded where the step runs and shipped from runner pods to the executor (`keeperhub-executor/lib/metrics-shipping.ts`), so scrape them from the executor and the app pods and `sum` across pods. The two gauges are DB-sourced (metrics collector). Source: `lib/metrics/bundle-metrics.ts`, `lib/metrics/db-metrics.ts`.
+
+| Metric Name | Description | Labels |
+|-------------|-------------|--------|
+| `keeperhub_bundle_sends_total` | One per bundle step that ran its send path. | `chain_id`, `outcome` (`landed`, `not_landed`, `pending` (public copy out, not mined yet), `skipped` (behind an earlier bundle or waiting for Not before), `refused` (nothing sent: paused, over the hourly quota, run time), `failed`) |
+| `keeperhub_bundle_builder_answers_total` | One per builder per target block. `rate_limited`: the builder throttled us (HTTP 429, JSON-RPC -32005 or rate-limit text), read as unknown so the nonce is kept. `not_sent`: over this process's `BUNDLE_BUILDER_RPS` budget, nothing left the process. | `chain_id`, `builder` (operator label), `answer` (`accepted`, `refused`, `unknown`, `rate_limited`, `not_sent`) |
+| `keeperhub_bundle_paid_reverts_total` | Bundle transactions mined although they revert (not the public copy): a builder broke the bundle rules or the signed transaction was mined outside the bundle. The wallet paid their gas. Counted only when the platform's endpoints show the revert; one seen only on an organization's own RPC is logged with `source: user-rpc` and not counted, so it may under-count on user-RPC sends when the platform's receipt is more than 5 s behind that RPC. | `chain_id` |
+| `keeperhub_bundle_searcher_key_problems_total` | Bundle steps that found `BUNDLE_SEARCHER_PRIVATE_KEY` unusable (the step fails as a system error). | `reason` (`missing`, `invalid`) |
+| `keeperhub_platform_switch_off` | 1 while an operator has the switch off in `platform_switches`, else 0. DB gauge. | `switch` (`bundle_send`, `skip_if_running`, `missed_slot_runs`) |
+| `keeperhub_builder_coverage_measured_age_seconds` | Seconds since the chain's newest accepted builder block-share measurement. DB gauge; a chain never measured has no series (the job itself alerts, once a day, on a chain still never measured 2 days after its first run). | `chain_id` |
+
+Suggested alert rules (the rules themselves live in the infra repo):
+
+```promql
+# Skip-if-running checks failing: blocks of those workflows are being dropped.
+sum by (chain) (increase(keeperhub_block_dispatcher_skip_check_failed_total[15m])) > 5
+
+# A builder throttling us, or our own budget clipping sends.
+sum by (builder) (increase(keeperhub_bundle_builder_answers_total{answer=~"rate_limited|not_sent"}[15m])) > 10
+
+# Builders refusing most bundles (not_sent left out: nothing was sent to them).
+sum by (builder) (increase(keeperhub_bundle_builder_answers_total{answer="refused"}[1h]))
+  / sum by (builder) (increase(keeperhub_bundle_builder_answers_total{answer!="not_sent"}[1h])) > 0.5
+
+# A bundle transaction mined although it reverts: find the builder in the warning log.
+sum by (chain_id) (increase(keeperhub_bundle_paid_reverts_total[1h])) > 0
+
+# Searcher key unusable while bundles are rolled out.
+sum(increase(keeperhub_bundle_searcher_key_problems_total[10m])) > 0
+
+# Kill switch left off.
+max by (switch) (keeperhub_platform_switch_off) == 1
+
+# Builder shares older than 2 days (the daily job is failing or not running).
+max by (chain_id) (keeperhub_builder_coverage_measured_age_seconds) > 172800
+```
 
 ## Label Keys Reference
 

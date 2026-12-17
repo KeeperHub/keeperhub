@@ -1,8 +1,20 @@
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { chains, explorerConfigs } from "@/lib/db/schema";
+import { builderCoverage, chains, explorerConfigs } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { builderLabels } from "@/lib/rpc/rpc-config";
+import {
+  BUILDER_TAGS,
+  hasFeeRecipient,
+  LABEL_BUILDERS,
+} from "@/lib/web3/bundles/builder-coverage";
+import {
+  type BuilderShares,
+  SHARES_MAX_AGE_MS,
+} from "@/lib/web3/bundles/builder-shares";
+import { chainTipLimitGwei } from "@/lib/web3/gas-strategy";
+import { chainHasPrivateRelay } from "@/lib/web3/send-mode";
 
 export type ChainResponse = {
   id: string;
@@ -16,11 +28,87 @@ export type ChainResponse = {
   explorerApiType: string | null;
   isTestnet: boolean;
   isEnabled: boolean;
-  // KEEP-137: whether the chain supports private mempool routing (Flashbots Protect)
+  // The chain has a private relay: the flag on and a relay URL set (never sent).
   usePrivateMempoolRpc: boolean;
+  // Labels of the chain's bundle-capable builders, in order (never URLs).
+  bundleBuilders: string[];
+  // The highest tip the gas estimate picks here (gwei); bundle tips stop there too.
+  tipLimitGwei: number | null;
+  // The builder each bundleBuilders label reaches (the key of bundleBuilderShares.shares).
+  bundleBuilderOf: Record<string, string>;
+  // Each builder's share of sampled blocks, for information; null when not measured in 30 days.
+  bundleBuilderShares: BuilderShares | null;
 };
 
 export type GetChainsResponse = ChainResponse[];
+
+type ChainRow = {
+  chain: typeof chains.$inferSelect;
+  explorer: typeof explorerConfigs.$inferSelect | null;
+  sharesMeasuredAt: Date | null;
+  shares: Record<string, unknown> | null;
+};
+
+// The chains with their explorer and ONLY measured_at and shares of the builder measurement.
+async function selectChains(includeDisabled: boolean): Promise<ChainRow[]> {
+  return await db
+    .select({
+      chain: chains,
+      explorer: explorerConfigs,
+      sharesMeasuredAt: builderCoverage.measuredAt,
+      shares: builderCoverage.shares,
+    })
+    .from(chains)
+    .leftJoin(explorerConfigs, eq(chains.chainId, explorerConfigs.chainId))
+    .leftJoin(builderCoverage, eq(chains.chainId, builderCoverage.chainId))
+    .where(includeDisabled ? undefined : eq(chains.isEnabled, true));
+}
+
+// Only builders that can have a share (known by a fee recipient, as builderSharesOf keeps); empty when not measured.
+function bundleBuilderOf(
+  chainId: number,
+  labels: readonly string[]
+): Record<string, string> {
+  const builders: Record<string, string> = {};
+  if (!Object.hasOwn(BUILDER_TAGS, chainId)) {
+    return builders;
+  }
+  for (const label of labels) {
+    if (
+      Object.hasOwn(LABEL_BUILDERS, label) &&
+      hasFeeRecipient(chainId, LABEL_BUILDERS[label])
+    ) {
+      builders[label] = LABEL_BUILDERS[label];
+    }
+  }
+  return builders;
+}
+
+// Numbers only, nothing measured over 30 days ago, and only builders known by a fee
+// recipient: a share counted by an extraData tag alone could be any builder's.
+function builderSharesOf(row: ChainRow, now: number): BuilderShares | null {
+  const measured = row.sharesMeasuredAt?.getTime();
+  if (
+    measured === undefined ||
+    !Number.isFinite(measured) ||
+    now - measured > SHARES_MAX_AGE_MS ||
+    row.shares === null ||
+    typeof row.shares !== "object"
+  ) {
+    return null;
+  }
+  const shares: Record<string, number> = {};
+  for (const [builder, share] of Object.entries(row.shares)) {
+    if (
+      typeof share === "number" &&
+      Number.isFinite(share) &&
+      hasFeeRecipient(row.chain.chainId, builder)
+    ) {
+      shares[builder] = share;
+    }
+  }
+  return { measuredAt: new Date(measured).toISOString(), shares };
+}
 
 /**
  * GET /api/chains
@@ -34,37 +122,36 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const includeDisabled = searchParams.get("includeDisabled") === "true";
 
-    // Query chains with optional explorer config join
-    const query = db
-      .select({
-        chain: chains,
-        explorer: explorerConfigs,
-      })
-      .from(chains)
-      .leftJoin(explorerConfigs, eq(chains.chainId, explorerConfigs.chainId));
-
-    const results = includeDisabled
-      ? await query
-      : await query.where(eq(chains.isEnabled, true));
+    const results = await selectChains(includeDisabled);
+    const now = Date.now();
 
     // SECURITY: defaultPrimaryRpc / defaultFallbackRpc are intentionally NOT
     // returned. Some entries embed provider API keys (Infura, Alchemy) and the
     // response is publicly cacheable. Server-side callers read these fields
     // directly from the `chains` table.
-    const response: GetChainsResponse = results.map(({ chain, explorer }) => ({
-      id: chain.id,
-      chainId: chain.chainId,
-      name: chain.name,
-      symbol: chain.symbol,
-      chainType: chain.chainType,
-      explorerUrl: explorer?.explorerUrl ?? null,
-      explorerAddressPath: explorer?.explorerAddressPath ?? null,
-      explorerApiUrl: explorer?.explorerApiUrl ?? null,
-      explorerApiType: explorer?.explorerApiType ?? null,
-      isTestnet: chain.isTestnet ?? false,
-      isEnabled: chain.isEnabled ?? true,
-      usePrivateMempoolRpc: chain.usePrivateMempoolRpc ?? false,
-    }));
+    const response: GetChainsResponse = results.map((row) => {
+      const { chain, explorer } = row;
+      const bundleBuilders = builderLabels(chain.builderRpcUrls);
+      return {
+        id: chain.id,
+        chainId: chain.chainId,
+        name: chain.name,
+        symbol: chain.symbol,
+        chainType: chain.chainType,
+        explorerUrl: explorer?.explorerUrl ?? null,
+        explorerAddressPath: explorer?.explorerAddressPath ?? null,
+        explorerApiUrl: explorer?.explorerApiUrl ?? null,
+        explorerApiType: explorer?.explorerApiType ?? null,
+        isTestnet: chain.isTestnet ?? false,
+        isEnabled: chain.isEnabled ?? true,
+        usePrivateMempoolRpc: chainHasPrivateRelay(chain),
+        bundleBuilders,
+        tipLimitGwei: chainTipLimitGwei(chain.chainId, chain.gasConfig),
+        bundleBuilderOf: bundleBuilderOf(chain.chainId, bundleBuilders),
+        bundleBuilderShares:
+          bundleBuilders.length > 0 ? builderSharesOf(row, now) : null,
+      };
+    });
 
     return NextResponse.json(response);
   } catch (error) {

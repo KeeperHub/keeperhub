@@ -222,7 +222,7 @@ PagerDuty is the one that pages a person rather than posting a message: the work
 
 ### Can I export or version-control my workflows?
 
-You can download any workflow as JSON from the toolbar or via `GET /api/workflows/{workflowId}/download`. SDK code generation is available at `GET /api/workflows/{workflowId}/code`. Duplication works through the API or the Hub.
+You can download any workflow as JSON from the toolbar or via `GET /api/workflows/{workflowId}/download`. Connection ids are removed by default; keep them for use inside the same organization with the export dialog's **Keep connection ids** option or `?keepConnectionIds=true`. SDK code generation is available at `GET /api/workflows/{workflowId}/code`. Duplication works through the API or the Hub.
 
 There's no built-in version history or CI/CD integration yet. If you need that, the MCP server's `create_workflow` and `update_workflow` tools can be wired into a custom GitOps pipeline.
 

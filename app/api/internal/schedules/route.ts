@@ -25,6 +25,8 @@ export async function GET(request: Request) {
       // parsing cronExpression.
       intervalSeconds: workflowSchedules.intervalSeconds,
       anchorAt: workflowSchedules.anchorAt,
+      // The dispatcher never fires a slot from before the schedule existed.
+      createdAt: workflowSchedules.createdAt,
     })
     .from(workflowSchedules)
     .innerJoin(workflows, eq(workflowSchedules.workflowId, workflows.id))

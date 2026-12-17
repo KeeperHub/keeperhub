@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ImageResponse } from "@vercel/og";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { ReactNode } from "react";
 import { db } from "@/lib/db";
 import { workflows } from "@/lib/db/schema";
+import { workflowNotRetiredConditions } from "@/lib/workflow/executable";
 
 // ---------------------------------------------------------------------------
 // Font loading (Anek Latin, bundled locally)
@@ -811,7 +812,7 @@ export async function generateWorkflowOGImage(
         visibility: workflows.visibility,
       })
       .from(workflows)
-      .where(eq(workflows.id, workflowId))
+      .where(and(eq(workflows.id, workflowId), workflowNotRetiredConditions()))
       .limit(1);
 
     const workflow = rows[0];

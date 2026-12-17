@@ -44,6 +44,7 @@ Template variables are resolved **before** execution. The engine uses `processCo
 - **Numbers** stay as-is: `{{Manual.count}}` -> `42`
 - **Objects/arrays** become JSON: `{{Query.rows}}` -> `[{"id":1},{"id":2}]`
 - **null/undefined** become: `null`
+- **Inside a string or template literal**, the value is inserted as the same text and always stays part of that string, so quotes, backticks or `${` in a value are kept as plain characters
 
 This means you write code as if the values are already there:
 

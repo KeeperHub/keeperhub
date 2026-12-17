@@ -7,10 +7,14 @@
  * and every satellite service. Import this module FIRST at the service
  * entrypoint, before any module that logs.
  *
- * Self-contained by design: satellites are separate packages and cannot import
- * the app's `@/lib/*`. Keep in sync with the app's lib/log/core.ts +
- * lib/logger.ts.
+ * Keep in sync with the app's lib/logger.ts.
  */
+
+// Loaded before the patch below, as lib/logger.ts does, so the rawConsole of
+// lib/log/core (used by core and the metrics collector) binds the original
+// console: their lines, already structured and scrubbed, are not wrapped.
+import "../lib/log/core";
+import { scrubLogLine } from "../lib/rpc/scrub-signed-transactions";
 
 type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -73,10 +77,19 @@ function emit(
   write(JSON.stringify(payload));
 }
 
-console.debug = (...args: unknown[]) => emit("debug", original.debug, args);
-console.log = (...args: unknown[]) => emit("info", original.log, args);
-console.info = (...args: unknown[]) => emit("info", original.info, args);
-console.warn = (...args: unknown[]) => emit("warn", original.warn, args);
-console.error = (...args: unknown[]) => emit("error", original.error, args);
+// In-process runs send transactions here; keep signed bytes out of every line.
+const scrubbed = {
+  debug: (line: string) => original.debug(scrubLogLine(line, "debug")),
+  log: (line: string) => original.log(scrubLogLine(line, "info")),
+  info: (line: string) => original.info(scrubLogLine(line, "info")),
+  warn: (line: string) => original.warn(scrubLogLine(line, "warn")),
+  error: (line: string) => original.error(scrubLogLine(line, "error")),
+};
+
+console.debug = (...args: unknown[]) => emit("debug", scrubbed.debug, args);
+console.log = (...args: unknown[]) => emit("info", scrubbed.log, args);
+console.info = (...args: unknown[]) => emit("info", scrubbed.info, args);
+console.warn = (...args: unknown[]) => emit("warn", scrubbed.warn, args);
+console.error = (...args: unknown[]) => emit("error", scrubbed.error, args);
 
 export {};

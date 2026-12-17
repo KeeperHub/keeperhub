@@ -60,12 +60,15 @@ vi.mock("@/lib/db", () => ({
     })),
     select: vi.fn(() => ({
       from: vi.fn(() => ({
-        innerJoin: vi.fn(() => ({
-          where: vi.fn((...args) => {
-            const p = mockSelectFrom(...args);
-            return Object.assign(p, { limit: mockMemberLimit });
-          }),
-        })),
+        innerJoin: vi.fn(() => {
+          const joined = {
+            where: vi.fn((...args) => {
+              const p = mockSelectFrom(...args);
+              return Object.assign(p, { limit: mockMemberLimit });
+            }),
+          };
+          return { ...joined, innerJoin: vi.fn(() => joined) };
+        }),
         where: vi.fn(() => ({
           limit: mockMemberLimit,
         })),
@@ -75,6 +78,7 @@ vi.mock("@/lib/db", () => ({
 }));
 
 vi.mock("@/lib/db/schema", () => ({
+  organization: { id: "id", deactivatedAt: "deactivated_at" },
   workflows: { id: "id" },
   workflowPublicTags: {
     workflowId: "workflow_id",
@@ -434,5 +438,71 @@ describe("PATCH /api/workflows/[workflowId] schedule registration", () => {
     await PATCH(makeRequest({ enabled: false }), { params });
 
     expect(mockSyncWorkflowSchedule).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /api/workflows/[workflowId] gate inputs", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: "user-1",
+      organizationId: "org-1",
+      authMethod: "session",
+    });
+    mockValidateWorkflowIntegrations.mockResolvedValue({ valid: true });
+    mockWorkflowsFindFirst.mockResolvedValue(existingWorkflow());
+    mockSelectFrom.mockResolvedValue([]);
+    mockMemberLimit.mockResolvedValue([{ id: "m-1" }]);
+    mockSyncWorkflowSchedule.mockResolvedValue({ synced: true });
+    mockUpdateReturning.mockResolvedValue([existingWorkflow()]);
+    runTransactionsOnMockDb();
+  });
+
+  it("checks the schedule interval on the sanitized nodes", async () => {
+    const rawTrigger = {
+      id: "trigger-1",
+      type: "Schedule",
+      data: { scheduleIntervalSeconds: 30, scheduleTimezone: "UTC" },
+    };
+
+    const response = await PATCH(makeRequest({ nodes: [rawTrigger] }), {
+      params,
+    });
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toBe("SCHEDULE_INTERVAL_TOO_SMALL");
+  });
+
+  it("checks template syntax on the nodes as sent", async () => {
+    const rawAction = {
+      id: "action-1",
+      type: "action",
+      data: { type: "action", Message: "{{@broken.ref}}" },
+    };
+
+    const response = await PATCH(makeRequest({ nodes: [rawAction] }), {
+      params,
+    });
+
+    expect((await response.json()).error).not.toBe("INVALID_TEMPLATE_SYNTAX");
+  });
+
+  it("rejects a template token that does not parse in the sent nodes", async () => {
+    const action = {
+      id: "action-1",
+      type: "action",
+      data: {
+        type: "action",
+        config: {
+          actionType: "discord/send-message",
+          Message: "{{@broken.ref}}",
+        },
+      },
+    };
+
+    const response = await PATCH(makeRequest({ nodes: [action] }), { params });
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toBe("INVALID_TEMPLATE_SYNTAX");
   });
 });

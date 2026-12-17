@@ -21,7 +21,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { api } from "@/lib/api-client";
+import {
+  api,
+  DUPLICATE_ERROR_TOAST,
+  duplicateErrorMessage,
+} from "@/lib/api-client";
+import { toastStepsNeedingSender } from "@/lib/client/needs-sender-toast";
 import {
   type GettingStarted,
   useGettingStarted,
@@ -660,6 +665,7 @@ function useStepActions(
       try {
         const workflow = await api.workflow.duplicate(chip.workflowId);
         id = workflow.id;
+        toastStepsNeedingSender(workflow);
         gs.setStepWorkflowId(key, id);
         // The new clone won't appear in the sidebar list until it refetches.
         refetchSidebar({ workflowCreated: true });
@@ -669,9 +675,8 @@ function useStepActions(
           error
         );
         toast.error(
-          error instanceof Error
-            ? error.message
-            : "Could not add that workflow."
+          duplicateErrorMessage(error, "Could not add that workflow."),
+          DUPLICATE_ERROR_TOAST
         );
         return;
       }

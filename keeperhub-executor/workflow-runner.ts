@@ -31,6 +31,7 @@ import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { validateWorkflowIntegrations } from "../lib/db/integrations";
+import { flushRpcUsage } from "../lib/rpc/engine/usage-store";
 import {
   workflowExecutions,
   workflowSchedules,
@@ -40,6 +41,7 @@ import { buildExecutorInput } from "../lib/workflow/executor/build-executor-inpu
 import { executeWorkflow } from "../lib/workflow/executor/executor.workflow";
 import { SHUTDOWN_TIMEOUT_MS } from "../lib/workflow/executor/runner-constants";
 import type { WorkflowEdge, WorkflowNode } from "../lib/workflow/store";
+import { scrubErrorText } from "../lib/rpc/scrub-rpc-urls";
 import { loadWorkflowForExecution } from "../lib/workflow/load-for-execution";
 import type { ApiExecuteTriggerType } from "./api-execute";
 import { isRepresentableEpochMs } from "./latency";
@@ -167,6 +169,12 @@ function shipMetricsOnce(
   return metricsShipment;
 }
 
+// Organization RPC usage counted during the run lives in memory until stored;
+// the pod exits right after the run, so it is written out on every exit path.
+function flushRpcUsageOnExit(): Promise<unknown> {
+  return flushRpcUsage().catch(() => undefined);
+}
+
 async function handleGracefulShutdown(signal: string): Promise<void> {
   if (isShuttingDown) {
     console.log(`[Runner] Already shutting down, ignoring ${signal}`);
@@ -209,7 +217,7 @@ async function handleGracefulShutdown(signal: string): Promise<void> {
     // process; they only reach the executor if shipped before exit. Shipping
     // is bounded by its own fetch timeout, and the forced-exit timer stays
     // armed until it resolves.
-    await shipMetricsOnce();
+    await Promise.all([shipMetricsOnce(), flushRpcUsageOnExit()]);
     clearTimeout(shutdownTimeout);
     console.log("[Runner] Graceful shutdown complete");
     process.exit(1);
@@ -321,6 +329,7 @@ async function main(): Promise<void> {
     const result = await executeWorkflow(
       buildExecutorInput(workflow, {
         triggerInput: input,
+        fromBlockScheduler: triggerType === "block",
         executionId,
         organizationName,
       })
@@ -387,7 +396,7 @@ async function main(): Promise<void> {
   } catch (error) {
     const duration = Date.now() - startTime;
     const errorMessage =
-      error instanceof Error ? error.message : "Unknown error";
+      error instanceof Error ? scrubErrorText(error) : "Unknown error";
 
     console.error(`[Runner] Fatal error after ${duration}ms${correlationSuffix}:`, errorMessage);
 
@@ -419,7 +428,10 @@ async function main(): Promise<void> {
       // let main() resolve into process.exit before that write lands.
       await shutdownCompletion;
     } else {
-      await shipMetricsOnce(pendingObservations);
+      await Promise.all([
+        shipMetricsOnce(pendingObservations),
+        flushRpcUsageOnExit(),
+      ]);
       await queryClient.end();
       console.log("[Runner] Database connection closed");
     }
@@ -473,6 +485,7 @@ async function prepareWarmRunner(): Promise<boolean> {
   currentScheduleId = prepared.assignment.scheduleId ?? null;
   const { runDeadlineMs } = prepared;
   if (runDeadlineMs !== undefined) {
+    // Also sets RUN_DEADLINE_AT_ENV, read by steps that must finish before it.
     armRunDeadline(runDeadlineMs, () => {
       console.error(
         `[Runner] Run exceeded its ${runDeadlineMs}ms deadline, terminating`

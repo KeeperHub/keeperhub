@@ -1,13 +1,17 @@
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { type Chain, chains, workflows } from "@/lib/db/schema";
+import { chains, workflows } from "@/lib/db/schema";
 import { authenticateInternalService } from "@/lib/internal-service-auth";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import type { WorkflowNode } from "@/lib/workflow/store";
 import { WorkflowTriggerEnum } from "@/lib/workflow/store";
 import { resolveProtocolEventAddress } from "@/lib/workflow/protocol-event-address";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
+import {
+  attachTriggerRoutes,
+  triggerChainId,
+} from "@/lib/rpc/engine/trigger-routes";
 
 // The Transfer trigger always watches the fixed TIP-20
 // TransferWithMemo event. The event-tracker's mapper needs an ABI + event name
@@ -27,16 +31,6 @@ const TEMPO_TRANSFER_WITH_MEMO_ABI = JSON.stringify([
     ],
   },
 ]);
-
-/** The chainId a trigger node targets (config.network), or null if absent/unparseable. */
-function triggerChainId(node: WorkflowNode | undefined): number | null {
-  const raw = node?.data?.config?.network;
-  if (typeof raw !== "string" && typeof raw !== "number") {
-    return null;
-  }
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : null;
-}
 
 /**
  * Internal endpoint for workers to fetch active Event-type workflows.
@@ -174,7 +168,7 @@ export async function GET(request: Request) {
       .from(chains);
 
     // Return a dictionary of chains by chainId to make it easier to lookup
-    const networkMap: Record<number, Chain> = {};
+    const networkMap: Record<number, (typeof networks)[number]> = {};
 
     for (const network of networks) {
       networkMap[network.chainId] = network;
@@ -195,7 +189,7 @@ export async function GET(request: Request) {
     });
 
     const response = {
-      workflows: filteredWorkflows,
+      workflows: await attachTriggerRoutes(filteredWorkflows),
       networks: networkMap,
     };
 

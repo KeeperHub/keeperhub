@@ -7,11 +7,16 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PLANS } from "@/lib/billing/plans";
 import {
+  NOT_LANDED_LATER,
+  SKIPPED_BILLING_TEXT,
+} from "@/lib/errors/execution-status";
+import {
   ErrorCategory,
   logSystemError,
   logUserError,
   logWarn,
 } from "@/lib/logging";
+import { requestExpiry } from "@/lib/org/request-expiry";
 import { SUPPORT_EMAIL } from "@/lib/social-links";
 
 const isTestEnv = !!process.env.CI || process.env.NODE_ENV === "test";
@@ -602,6 +607,162 @@ KeeperHub - Blockchain Workflow Automation
   return success;
 }
 
+// Line breaks would let a crafted name add lines to the subject.
+const SUBJECT_LINE_BREAKS = /[\r\n]+/g;
+
+type OwnershipEmail = {
+  email: string;
+  subject: string;
+  title: string;
+  paragraphs: string[];
+  footer: string;
+  link: string;
+  linkLabel: string;
+  failure: string;
+};
+
+// Paragraphs and footer are plain text; they are escaped for the HTML part.
+async function sendOwnershipEmail(mail: OwnershipEmail): Promise<boolean> {
+  const subject = mail.subject.replace(SUBJECT_LINE_BREAKS, " ");
+  const text = [
+    "Hi,",
+    ...mail.paragraphs,
+    `${mail.linkLabel}: ${mail.link}`,
+    mail.footer,
+    "---\nKeeperHub - Blockchain Workflow Automation",
+  ].join("\n\n");
+  const body = [
+    ...mail.paragraphs.map((line) => `<p>${escapeHtml(line)}</p>`),
+    `<p>${emailButton(mail.link, mail.linkLabel)}</p>`,
+  ].join("\n");
+  const html = emailLayout(
+    escapeHtml(mail.title),
+    body,
+    escapeHtml(mail.footer)
+  );
+
+  const success = await sendEmail({ to: mail.email, subject, text, html });
+  if (!(success || isTestEnv)) {
+    logUserError(
+      ErrorCategory.EXTERNAL_SERVICE,
+      `[Email] Failed to send ${mail.failure}`,
+      new Error(`Failed to send ${mail.failure}`),
+      { service: "sendgrid" }
+    );
+  }
+  return success;
+}
+
+type OwnershipChangeData = {
+  email: string;
+  organizationName: string;
+  settingsUrl: string;
+  /** Wallet sign-in: no password; owner actions ask for a signature. */
+  walletAccount?: boolean;
+};
+
+const BILLING_STAYS =
+  "Billing receipts keep going to the billing email already on file.";
+const SETTINGS_LABEL = "Open organization settings";
+const OWNER_POWERS =
+  "withdraw funds from the organization wallet, export its private key, release held payments, manage billing and plans, require two-factor for all members, export the audit trail, delete the organization, and make another Admin the Owner";
+
+/** Ask an admin to accept ownership; nothing changes until they do. */
+export function sendOwnershipRequestEmail(data: {
+  email: string;
+  organizationName: string;
+  requesterName: string;
+  acceptUrl: string;
+  expiresAt: Date;
+  walletAccount?: boolean;
+}): Promise<boolean> {
+  const { organizationName: org, requesterName: from } = data;
+  return sendOwnershipEmail({
+    email: data.email,
+    subject: `${from} wants to make you the Owner of ${org}`,
+    title: `Become the Owner of ${org}?`,
+    paragraphs: [
+      `${from} asked you to become the Owner of ${org} on KeeperHub. Nothing changes until you accept. When you accept, ${from} becomes an Admin.`,
+      `As the Owner you can ${OWNER_POWERS}.`,
+      `Open the request to accept or decline. You will be asked to sign in and confirm it is you${data.walletAccount ? " with your wallet, plus any codes you turned on" : " with an emailed code and your authenticator code. If you have not set up two-factor authentication, do it under Account security first"}. The request expires on ${requestExpiry(data.expiresAt)}.`,
+    ],
+    footer: `If you did not expect this, decline the request or ignore this email: nothing changes. Questions: ${SUPPORT_EMAIL}.`,
+    link: data.acceptUrl,
+    linkLabel: "Review the request",
+    failure: "ownership request",
+  });
+}
+
+/** Tell the owner their admin turned the request down. */
+export function sendOwnershipDeclinedEmail(data: {
+  email: string;
+  organizationName: string;
+  adminName: string;
+  settingsUrl: string;
+}): Promise<boolean> {
+  const { organizationName: org, adminName: who } = data;
+  return sendOwnershipEmail({
+    email: data.email,
+    subject: `${who} declined to become the Owner of ${org}`,
+    title: `${who} declined`,
+    paragraphs: [
+      `${who} declined to become the Owner of ${org}. Nothing changed: you are still the Owner.`,
+    ],
+    footer: "You can send a new request from Settings > Organization > Users.",
+    link: data.settingsUrl,
+    linkLabel: SETTINGS_LABEL,
+    failure: "ownership declined notice",
+  });
+}
+
+/** Tell the admin who accepted that they are now the owner. */
+export function sendOwnershipTransferredEmail(
+  data: OwnershipChangeData & { previousOwnerName: string }
+): Promise<boolean> {
+  const { organizationName: org, previousOwnerName: from } = data;
+  return sendOwnershipEmail({
+    email: data.email,
+    subject: `You are now the Owner of ${org} on KeeperHub`,
+    title: `You are now the Owner of ${org}`,
+    paragraphs: [
+      `You accepted ${from}'s request: you are now the Owner of ${org} on KeeperHub. ${from} is now an Admin.`,
+      `As the Owner you can ${OWNER_POWERS}.`,
+      data.walletAccount
+        ? "These actions ask you to sign with your wallet, plus any codes you turned on."
+        : "These actions ask for two-factor authentication. If you have not set it up yet, do it under Account security.",
+      `Failure alerts now come to you unless people are picked under Settings > Organization > Alerts > Who gets alerts. ${BILLING_STAYS}`,
+    ],
+    footer: data.walletAccount
+      ? `If you did not accept this, sign out your other sessions under Account security and contact ${SUPPORT_EMAIL}.`
+      : `If you did not accept this, change your password, sign out your other sessions under Account security, and contact ${SUPPORT_EMAIL}.`,
+    link: data.settingsUrl,
+    linkLabel: SETTINGS_LABEL,
+    failure: "new owner notice",
+  });
+}
+
+/** Tell the previous owner their admin accepted and they are now an admin. */
+export function sendOwnershipHandedOverEmail(
+  data: OwnershipChangeData & { newOwnerName: string }
+): Promise<boolean> {
+  const { organizationName: org, newOwnerName: to } = data;
+  return sendOwnershipEmail({
+    email: data.email,
+    subject: `You are now an Admin of ${org} on KeeperHub`,
+    title: `You are now an Admin of ${org}`,
+    paragraphs: [
+      `${to} accepted your request and is now the Owner of ${org}. You are now an Admin: you can still manage workflows and members, and API keys you created now act as an Admin. Withdrawing funds, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting the organization are now up to ${to}. Only ${to} can make you the Owner again.`,
+      `Failure alerts now go to ${to} unless people are picked under Settings > Organization > Alerts > Who gets alerts. ${BILLING_STAYS}`,
+    ],
+    footer: data.walletAccount
+      ? `If you did not send this request, sign out your other sessions under Account security and contact ${SUPPORT_EMAIL}.`
+      : `If you did not send this request, change your password, sign out your other sessions under Account security, and contact ${SUPPORT_EMAIL}.`,
+    link: data.settingsUrl,
+    linkLabel: SETTINGS_LABEL,
+    failure: "previous owner notice",
+  });
+}
+
 type NewDeviceData = {
   email: string;
   ip: string | null;
@@ -724,9 +885,11 @@ type ExecutionDigestEmailData = {
     total: number;
     success: number;
     error: number;
-    // Runs refused before they started. Rendered in its own neutral section:
-    // they never ran, so they are not failures and carry no rate.
+    // Runs refused, skipped behind a live run, or whose bundle step skipped behind an
+    // in-flight bundle. Rendered in its own neutral section: not failures, carry no rate.
     skipped: number;
+    // A bundle in the run was not seen in its target blocks: neutral, no rate, still billable.
+    notLanded?: number;
     distinctWorkflows: number;
     transactionCount: number;
     gasUsedWei: string;
@@ -835,6 +998,10 @@ function formatWeiToEth(weiStr: string): string {
   return eth < 0.0001 ? "<0.0001" : eth.toFixed(4);
 }
 
+// The digest's skipped causes, in the text and HTML bodies alike.
+const SKIPPED_CAUSES_TEXT =
+  "refused, skipped behind a previous run still running, or whose bundle step sent no transaction: an earlier run's bundle was still in flight, an earlier run's public copy was not mined yet, or the bundle step was waiting for its Not before time";
+
 /**
  * Send a scheduled (daily/weekly) workflow execution digest to a
  * subscribed org member.
@@ -909,7 +1076,7 @@ export async function sendWorkflowExecutionDigestEmail(
   // Omitted entirely when nothing was refused, which is the normal case.
   const skippedText = stats.skipped
     ? `
-Skipped: ${stats.skipped} (refused before starting, not failures)
+Skipped: ${stats.skipped} (runs ${SKIPPED_CAUSES_TEXT}; not failures. ${SKIPPED_BILLING_TEXT})
 ${topSkipped
   .map(
     (w) =>
@@ -918,6 +1085,13 @@ ${topSkipped
       } (${workflowUrl(w.workflowId)})`
   )
   .join("\n")}
+`
+    : "";
+
+  const notLanded = stats.notLanded ?? 0;
+  const notLandedText = notLanded
+    ? `
+Not landed: ${notLanded} (a bundle was not seen in its target blocks; not failures, but they count toward your plan's runs. ${NOT_LANDED_LATER})
 `
     : "";
 
@@ -942,7 +1116,7 @@ ${mostExecutedText}
 Failed: ${stats.error} (${failRate}%)
 Top failing workflows:
 ${failingText}
-${skippedText}
+${skippedText}${notLandedText}
 View runs: ${appUrl}/analytics
 
 You're receiving this digest for ${orgName} because you're an owner or admin of that organization.
@@ -1043,8 +1217,8 @@ ${socialText}
 
   const skippedSection = stats.skipped
     ? `<div style="text-align:left; margin-top:28px;">
-      <p style="margin:0 0 4px;"><span style="color:#666; font-weight:bold; font-size:17px;">Skipped: ${stats.skipped}</span> <span style="color:#999; font-size:13px;">- Runs refused before they started</span></p>
-      <p style="margin:0 0 10px; color:#999; font-size:12px;">These runs never started, so they are not failures and do not count towards your success rate or your usage.</p>
+      <p style="margin:0 0 4px;"><span style="color:#666; font-weight:bold; font-size:17px;">Skipped: ${stats.skipped}</span> <span style="color:#999; font-size:13px;">- Runs ${SKIPPED_CAUSES_TEXT}</span></p>
+      <p style="margin:0 0 10px; color:#999; font-size:12px;">These runs are not failures and do not count toward your success rate. ${SKIPPED_BILLING_TEXT}</p>
       <table style="width:100%; border-collapse:collapse;">${tableHeader("Skipped")}${skippedRows}</table>
     </div>`
     : "";
@@ -1080,6 +1254,13 @@ ${socialText}
       <table style="width:100%; border-collapse:collapse;">${tableHeader("Failures", "#c0392b")}${failingRows}</table>
     </div>
     ${skippedSection}
+    ${
+      notLanded
+        ? `<div style="text-align:left; margin-top:28px;">
+      <p style="margin:0;"><span style="color:#666; font-weight:bold; font-size:17px;">Not landed: ${notLanded}</span> <span style="color:#999; font-size:13px;">- Runs where a bundle was not seen in its target blocks. Not failures, but they count toward your plan's runs. ${NOT_LANDED_LATER}</span></p>
+    </div>`
+        : ""
+    }
     <div style="margin:30px 0 0;">
       <a href="${appUrl}/analytics" style="display:inline-block; background:#1a1a2e; color:#fff; padding:12px 24px; border-radius:8px; text-decoration:none;">View runs</a>
     </div>

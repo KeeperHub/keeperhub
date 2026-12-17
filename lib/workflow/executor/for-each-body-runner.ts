@@ -25,11 +25,14 @@
  *    a downstream edge must dispatch to that edge, regardless of how many
  *    actions or conditions came before it in the iteration body.
  */
+import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import type { EdgesBySourceHandle } from "@/lib/workflow/editor/edge-handle-utils";
 import {
   type ForEachIterationSummary,
+  forEachNodeResult,
   resolveBodyConditionTargets,
 } from "@/lib/workflow/executor/executor.workflow";
+import type { ExecutionResult } from "@/lib/workflow/executor/final-success";
 import {
   EXCEEDED_MAX_RETRIES_REGEX,
   FAILED_AFTER_RETRIES_REGEX,
@@ -41,11 +44,7 @@ import type { WorkflowNode } from "@/lib/workflow/store";
 import { sanitizeNodeId } from "@/lib/workflow/template-ref";
 
 /** Result captured for each step run inside a body iteration. */
-export type BodyExecutionResult = {
-  success: boolean;
-  data?: unknown;
-  error?: string;
-};
+export type BodyExecutionResult = ExecutionResult;
 
 export type BodyNodeOutputs = Record<string, { label: string; data: unknown }>;
 
@@ -53,7 +52,16 @@ export type BodyNodeOutputs = Record<string, { label: string; data: unknown }>;
 export type IterationMeta = {
   iterationIndex: number;
   forEachNodeId: string;
+  // For Each loops around this body when nested (2 or more); unset is one.
+  loopDepth?: number;
+  // The run's loop-back pass when the For Each ran; unset is 0.
+  loopPass?: number;
 };
+
+/** Loops around the body of a For Each started inside the body `outer` describes. */
+export function nestedLoopDepth(outer: IterationMeta | undefined): number {
+  return (outer?.loopDepth ?? 1) + 1;
+}
 
 /** Step runner callback. The runner is responsible for invoking the actual
  *  step (e.g. via the workflow SDK in production, or a vi.fn() in tests). */
@@ -86,6 +94,7 @@ export type NestedForEachHandler = (params: {
 export type SpuriousRecoveryResolver = (params: {
   nodeId: string;
   iterationMeta: IterationMeta;
+  errorMessage: string;
 }) => Promise<{ output: unknown } | null>;
 
 export type RunBodyContext = {
@@ -196,11 +205,7 @@ async function routeAfterSuccess(params: {
         bodyVisited: ctx.bodyVisited,
       });
       if (summary.failedIterations > 0) {
-        ctx.bodyResults[nodeId] = {
-          success: false,
-          error: summary.firstFailureError ?? "For Each iteration body failed",
-          data: summary,
-        };
+        ctx.bodyResults[nodeId] = forEachNodeResult(summary);
         return;
       }
     }
@@ -274,6 +279,7 @@ async function attemptSpuriousRecovery(params: {
   const recovered = await ctx.resolveSpuriousRecovery({
     nodeId,
     iterationMeta: ctx.iterationMeta,
+    errorMessage,
   });
   if (recovered === null) {
     return false;
@@ -373,6 +379,12 @@ export async function runBodyNode(
       nodeType: actionType,
       iterationIndex: ctx.iterationMeta?.iterationIndex,
       forEachNodeId: ctx.iterationMeta?.forEachNodeId,
+      ...(ctx.iterationMeta?.loopDepth !== undefined && {
+        loopDepth: ctx.iterationMeta.loopDepth,
+      }),
+      ...(ctx.iterationMeta?.loopPass !== undefined && {
+        loopPass: ctx.iterationMeta.loopPass,
+      }),
     };
 
     const stepResult = await ctx.runStep({
@@ -390,6 +402,8 @@ export async function runBodyNode(
           error:
             (stepResult as { error?: string }).error ||
             `Step "${actionType}" failed.`,
+          errorClass: (stepResult as { errorClass?: ExecutionErrorType })
+            .errorClass,
         }
       : { success: true, data: stepResult };
 

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { authClient } from "@/lib/auth-client";
 import { type OrgRole, roleLabel } from "@/lib/organization/role-label";
+import { refetchOrganizations } from "@/lib/refetch-organizations";
 import { useSettingsContext } from "../settings-context";
 import { cacheRead, cacheWrite } from "./settings-cache";
 
@@ -147,6 +148,8 @@ export function useOrgMembers(): OrgMembersState {
         });
         if (error) {
           toast.error(error.message || `Could not change the role for ${who}`);
+          // Roles may have moved under us: our own role too.
+          refetchOrganizations();
         } else {
           toast.success(`${who} is now ${roleLabel(role) ?? role}`);
         }
@@ -171,6 +174,7 @@ export function useOrgMembers(): OrgMembersState {
         });
         if (error) {
           toast.error(error.message || `Could not remove ${who}`);
+          refetchOrganizations();
         } else {
           toast.success(`Removed ${who}`);
         }

@@ -6,6 +6,8 @@
  */
 
 import { rawConsole } from "@/lib/log/core";
+import { scrubErrorText } from "@/lib/rpc/scrub-rpc-urls";
+import { scrubLogLine } from "@/lib/rpc/scrub-signed-transactions";
 import type {
   ErrorContext,
   MetricEvent,
@@ -31,19 +33,31 @@ function normalizeLabels(
 }
 
 /**
- * Extract error context from Error object or ErrorContext
+ * Extract error context from Error object or ErrorContext. Text is scrubbed
+ * the same way lib/logging.ts scrubs its `err` payload (URLs, signed txs).
  */
 function extractErrorContext(error: Error | ErrorContext): ErrorContext {
   if (error instanceof Error) {
     const errorWithExtras = error as Error & { code?: string; cause?: unknown };
-    return {
+    return scrubErrorContext({
       code: errorWithExtras.code,
       message: error.message,
       stack: error.stack,
       cause: errorWithExtras.cause ? String(errorWithExtras.cause) : undefined,
-    };
+    });
   }
-  return error;
+  return scrubErrorContext(error);
+}
+
+function scrubErrorContext(context: ErrorContext): ErrorContext {
+  return {
+    ...context,
+    message: scrubErrorText(context.message),
+    stack:
+      context.stack === undefined ? undefined : scrubErrorText(context.stack),
+    cause:
+      context.cause === undefined ? undefined : scrubErrorText(context.cause),
+  };
 }
 
 /**
@@ -102,10 +116,12 @@ function emitErrorEvent(
   // Include full error context in a separate field for debugging
   const eventWithError = { ...event, error: errorContext };
 
+  // Labels are caller-supplied: sweep the whole line for signed txs too.
+  const line = scrubLogLine(JSON.stringify(eventWithError), level);
   if (level === "error") {
-    rawConsole.error(JSON.stringify(eventWithError));
+    rawConsole.error(line);
   } else {
-    rawConsole.warn(JSON.stringify(eventWithError));
+    rawConsole.warn(line);
   }
 }
 

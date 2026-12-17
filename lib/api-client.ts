@@ -3,7 +3,9 @@
  * Replaces server actions with API endpoints
  */
 
+import type { RpcEndpointUsageView } from "@/lib/analytics/types";
 import type { PlanName } from "@/lib/billing/plans";
+import type { TransactionHashEntry } from "@/lib/db/schema";
 import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import type {
   NodeExecutionStatus,
@@ -11,9 +13,18 @@ import type {
 } from "@/lib/errors/execution-status";
 import type { Page } from "@/lib/pagination";
 import { refetchSidebarIfTriggerChanged } from "@/lib/refetch-sidebar";
+import type { RpcOrigin } from "@/lib/rpc/engine/types";
 import type { ActorCredential } from "@/lib/security/credential-label";
 import type { HeldPaymentView } from "@/lib/tempo/held-payment-view";
+import type { StepUpExtra } from "@/lib/wallet/step-up-client";
+import type { StepNeedingSender } from "@/lib/workflow/copy-safe-connections";
+import { stripRunStatus } from "@/lib/workflow/editor/strip-run-status";
 import type { VoteDirection } from "@/lib/workflow/editor/votes";
+import type {
+  NodeOutcome,
+  SkipReason,
+} from "@/lib/workflow/executor/run-outcome-keys";
+import type { WaitingRunInfo } from "@/lib/workflow/executor/waiting-runs";
 import type { WorkflowExportV1 } from "@/lib/workflow/export-schema";
 import type { WorkflowEdge, WorkflowNode } from "@/lib/workflow/store";
 import type { IntegrationConfig, IntegrationType } from "./types/integration";
@@ -31,6 +42,8 @@ export type WorkflowData = {
   enabled?: boolean;
   projectId?: string | null;
   tagId?: string | null;
+  // Org-unique handle other tools address the workflow by; null clears it.
+  key?: string | null;
   isListed?: boolean;
   listedSlug?: string | null;
   inputSchema?: Record<string, unknown> | null;
@@ -139,6 +152,17 @@ export type ExecutionSummary = {
   ranVersion: number | null;
   /** Refusals folded into a skipped run's hourly row; null otherwise. */
   refusals: number | null;
+  /** Why a bundle step skipped the run (in flight or waiting); null otherwise. */
+  skipReason?: SkipReason | null;
+  /** A waiting run's Not before and its first allowed block; null otherwise. */
+  waiting?: WaitingRunInfo | null;
+  /** What the run's steps sent, so a waiting row can say other steps did work. */
+  transactionHashes?: TransactionHashEntry[];
+  gasUsedWei?: string | null;
+  /** A waiting run's sponsored gas (the gas ledger); null otherwise. */
+  gasCostWei?: string | null;
+  /** Distinct steps the run has logged so far (a loop's passes count once). */
+  stepCount: number;
 };
 
 export type ExecutionSummaryPage = {
@@ -147,6 +171,11 @@ export type ExecutionSummaryPage = {
   nextCursor: string | null;
   /** Live runs for the workflow, across all pages. */
   total: number;
+};
+
+// A copy's steps left with no sender: they used a Safe that isn't in the new organization's wallets.
+type DuplicatedWorkflow = SavedWorkflow & {
+  stepsNeedingSender: StepNeedingSender[];
 };
 
 export type VoteResponse = {
@@ -159,13 +188,43 @@ export class ApiError extends Error {
   status: number;
   // The response's own `message`, when it sent one (the `error` is a code).
   detail?: string;
+  // The response's machine-readable `code`, and its RPC coverage gaps.
+  code?: string;
+  gaps?: readonly { nodeLabel?: string; message?: string }[];
 
-  constructor(status: number, message: string, detail?: string) {
+  constructor(
+    status: number,
+    message: string,
+    detail?: string,
+    extra: Pick<ApiError, "code" | "gaps"> = {}
+  ) {
     super(message);
     this.status = status;
     this.name = "ApiError";
     this.detail = detail;
+    this.code = extra.code;
+    this.gaps = extra.gaps;
   }
+}
+
+const COVERAGE_GAPS_CODE = "COVERAGE_GAPS";
+const LISTED_GAPS = 3;
+
+// A save refused for RPC coverage names the steps it would leave without
+// an endpoint, so the person knows which nodes to change.
+function coverageRefusalMessage(error: ApiError): string {
+  const steps = (error.gaps ?? [])
+    .slice(0, LISTED_GAPS)
+    .map((gap) =>
+      gap.message
+        ? `"${gap.nodeLabel ?? "Unnamed step"}": ${gap.message}`
+        : `"${gap.nodeLabel ?? "Unnamed step"}"`
+    );
+  const more = (error.gaps?.length ?? 0) - steps.length;
+  const listed = more > 0 ? [...steps, `and ${more} more`] : steps;
+  return listed.length > 0
+    ? `${error.message} ${listed.join("; ")}`
+    : error.message;
 }
 
 // One toast for save failures, held long enough to read the reason; a later
@@ -181,11 +240,30 @@ export function workflowSaveErrorMessage(
   error: unknown,
   fallback: string
 ): string {
+  if (error instanceof ApiError && error.code === COVERAGE_GAPS_CODE) {
+    return coverageRefusalMessage(error);
+  }
   return error instanceof ApiError &&
     error.message === "INVALID_ACTION_CONFIG" &&
     error.detail
     ? error.detail
     : fallback;
+}
+
+// Every copy failure toast: held as long as a save failure's, to read the steps and reasons.
+export const DUPLICATE_ERROR_TOAST = {
+  duration: WORKFLOW_SAVE_ERROR_TOAST.duration,
+} as const;
+
+// A refused copy names the step and why; any other failure keeps its own text.
+export function duplicateErrorMessage(
+  error: unknown,
+  fallback: string
+): string {
+  return workflowSaveErrorMessage(
+    error,
+    error instanceof Error ? error.message : fallback
+  );
 }
 
 // Helper function to make API calls
@@ -205,7 +283,11 @@ async function apiCall<T>(endpoint: string, options?: RequestInit): Promise<T> {
     throw new ApiError(
       response.status,
       error.error || "Request failed",
-      typeof error.message === "string" ? error.message : undefined
+      typeof error.message === "string" ? error.message : undefined,
+      {
+        code: typeof error.code === "string" ? error.code : undefined,
+        gaps: Array.isArray(error.gaps) ? error.gaps : undefined,
+      }
     );
   }
 
@@ -597,11 +679,10 @@ export const organizationApi = {
       }
     ),
 
-  /** Leave organization. When sole owner, pass newOwnerMemberId for atomic transfer + leave. */
-  leave: (organizationId: string, body: { newOwnerMemberId?: string }) =>
+  /** Leave organization. The owner is refused (409 owner_must_transfer). */
+  leave: (organizationId: string) =>
     apiCall<{ success: true }>(`/api/organizations/${organizationId}/leave`, {
       method: "POST",
-      body: JSON.stringify(body),
     }),
 
   /** 2FA enrollment status per member, keyed by user id. Owner/admin only. */
@@ -683,6 +764,71 @@ export function postHeldPaymentBroadcast(
   });
 }
 
+const transferPath = (organizationId: string): string =>
+  `/api/organizations/${encodeURIComponent(organizationId)}/transfer-ownership`;
+
+/** Transfer returns the raw Response for the same step-up branching. */
+export function postTransferOwnership(
+  organizationId: string,
+  newOwnerMemberId: string,
+  factors: StepUpExtra
+): Promise<Response> {
+  return fetch(transferPath(organizationId), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ newOwnerMemberId, ...factors }),
+  });
+}
+
+export type PendingOwnershipTransfer = {
+  memberId: string;
+  name: string;
+  expiresAt: string;
+};
+
+/** The open ownership request, if any; the raw Response for its status. */
+export function getOwnershipTransfer(
+  organizationId: string
+): Promise<Response> {
+  return fetch(transferPath(organizationId));
+}
+
+export function cancelOwnershipTransfer(
+  organizationId: string
+): Promise<Response> {
+  return fetch(transferPath(organizationId), { method: "DELETE" });
+}
+
+export function resendOwnershipTransfer(
+  organizationId: string
+): Promise<Response> {
+  return fetch(`${transferPath(organizationId)}/resend`, { method: "POST" });
+}
+
+const linkPath = (token: string): string =>
+  `/api/ownership-transfers/${encodeURIComponent(token)}`;
+
+/** What an emailed ownership link asks, for its signed-in admin. */
+export function getOwnershipLink(token: string): Promise<Response> {
+  return fetch(linkPath(token));
+}
+
+/** Accept returns the raw Response for the same step-up branching. */
+export function acceptOwnershipLink(
+  token: string,
+  factors: StepUpExtra
+): Promise<Response> {
+  return fetch(`${linkPath(token)}/accept`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(factors),
+  });
+}
+
+export function declineOwnershipLink(token: string): Promise<Response> {
+  return fetch(`${linkPath(token)}/decline`, { method: "POST" });
+}
+
 // User API
 export const userApi = {
   get: () =>
@@ -701,6 +847,7 @@ export const userApi = {
     email?: string;
     code?: string;
     emailOtp?: string;
+    newEmailOtp?: string;
   }) =>
     apiCall<{ success: boolean }>("/api/user", {
       method: "PATCH",
@@ -783,7 +930,7 @@ export const workflowApi = {
   create: (workflow: Omit<WorkflowData, "id">) =>
     apiCall<SavedWorkflow>("/api/workflows/create", {
       method: "POST",
-      body: JSON.stringify(workflow),
+      body: JSON.stringify(stripRunStatus(workflow)),
     }),
 
   // Update a workflow. The editor's saves of the nodes (autosave, Save, AI
@@ -795,7 +942,7 @@ export const workflowApi = {
   ): Promise<SavedWorkflow> => {
     const saved = await apiCall<SavedWorkflow>(`/api/workflows/${id}`, {
       method: "PATCH",
-      body: JSON.stringify(workflow),
+      body: JSON.stringify(stripRunStatus(workflow)),
     });
     if (workflow.nodes) {
       refetchSidebarIfTriggerChanged(id, workflow.nodes);
@@ -812,7 +959,7 @@ export const workflowApi = {
 
   // Duplicate a workflow
   duplicate: (id: string) =>
-    apiCall<SavedWorkflow>(`/api/workflows/${id}/duplicate`, {
+    apiCall<DuplicatedWorkflow>(`/api/workflows/${id}/duplicate`, {
       method: "POST",
     }),
 
@@ -842,7 +989,7 @@ export const workflowApi = {
   saveCurrent: (nodes: WorkflowNode[], edges: WorkflowEdge[]) =>
     apiCall<WorkflowData>("/api/workflows/current", {
       method: "POST",
-      body: JSON.stringify({ nodes, edges }),
+      body: JSON.stringify(stripRunStatus({ nodes, edges })),
     }),
 
   // Execute workflow
@@ -918,6 +1065,17 @@ export const workflowApi = {
         startedAt: Date;
         completedAt: Date | null;
         duration: string | null;
+        // Hashes a late landing adds name the step they landed for (and, unmatched, its loop-back pass).
+        transactionHashes?: Array<{
+          hash?: string;
+          signedAs?: string;
+          nodeId?: string;
+          nodeName?: string;
+          iterationIndex?: number;
+          loopPass?: number;
+          missedPass?: true;
+          receiptStatus?: string;
+        }> | null;
         workflow: {
           id: string;
           name: string;
@@ -940,6 +1098,11 @@ export const workflowApi = {
         duration: string | null;
         iterationIndex: number | null;
         forEachNodeId: string | null;
+        rpcOrigin: RpcOrigin | null;
+        rpcConfigId: string | null;
+        rpcConfigName: string | null;
+        rpcFailedOver: boolean | null;
+        rpcEndpoints: RpcEndpointUsageView[];
       }>;
     }>(`/api/workflows/executions/${executionId}/logs`),
 
@@ -956,6 +1119,8 @@ export const workflowApi = {
       nodeStatuses: Array<{
         nodeId: string;
         status: NodeExecutionStatus;
+        // A successful bundle step that missed, sent nothing, landed late, or waited for Not before.
+        outcome?: NodeOutcome;
       }>;
       progress?: {
         totalSteps: number;
@@ -971,22 +1136,29 @@ export const workflowApi = {
         nodeName: string;
         chainId?: number;
         network?: string;
+        loopPass?: number;
       }>;
     }>(`/api/workflows/executions/${executionId}/status`),
 
   // Export workflow as a versioned JSON document
-  download: (id: string) =>
-    apiCall<WorkflowExportV1>(`/api/workflows/${id}/download`),
+  download: (id: string, options: { keepConnectionIds?: boolean } = {}) =>
+    apiCall<WorkflowExportV1>(
+      `/api/workflows/${id}/download${
+        options.keepConnectionIds ? "?keepConnectionIds=true" : ""
+      }`
+    ),
 
   // Import a workflow from a v1 JSON export
   import: (payload: WorkflowExportV1) =>
-    apiCall<SavedWorkflow & { integrationBindings?: unknown[] }>(
-      "/api/workflows/import",
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
+    apiCall<
+      DuplicatedWorkflow & {
+        integrationBindings?: unknown[];
+        stepsNeedingConnection?: number;
       }
-    ),
+    >("/api/workflows/import", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   // Auto-save with debouncing (kept for backwards compatibility)
   autoSaveCurrent: (() => {

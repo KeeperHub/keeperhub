@@ -68,25 +68,15 @@ export async function storeAuthCode(entry: AuthorizationCode): Promise<void> {
   });
 }
 
-export async function getAuthCode(
+export async function consumeAuthCode(
   code: string
 ): Promise<AuthorizationCode | undefined> {
-  const codeHash = hashToken(code);
-  const rows = await db
-    .select()
-    .from(mcpOauthAuthCodes)
-    .where(eq(mcpOauthAuthCodes.code, codeHash))
-    .limit(1);
+  const [row] = await db
+    .delete(mcpOauthAuthCodes)
+    .where(eq(mcpOauthAuthCodes.code, hashToken(code)))
+    .returning();
 
-  const row = rows[0];
-  if (!row) {
-    return undefined;
-  }
-
-  if (Date.now() > row.expiresAt.getTime()) {
-    await db
-      .delete(mcpOauthAuthCodes)
-      .where(eq(mcpOauthAuthCodes.code, codeHash));
+  if (!row || Date.now() > row.expiresAt.getTime()) {
     return undefined;
   }
 
@@ -101,12 +91,6 @@ export async function getAuthCode(
     codeChallengeMethod: row.codeChallengeMethod,
     expiresAt: row.expiresAt.getTime(),
   };
-}
-
-export async function deleteAuthCode(code: string): Promise<void> {
-  await db
-    .delete(mcpOauthAuthCodes)
-    .where(eq(mcpOauthAuthCodes.code, hashToken(code)));
 }
 
 export async function cleanupExpiredAuthCodes(): Promise<void> {
@@ -170,25 +154,15 @@ export async function storeRefreshToken(
   });
 }
 
-export async function getRefreshToken(
+export async function consumeRefreshToken(
   token: string
 ): Promise<RefreshTokenEntry | undefined> {
-  const tokenHash = hashToken(token);
-  const rows = await db
-    .select()
-    .from(mcpOauthRefreshTokens)
-    .where(eq(mcpOauthRefreshTokens.tokenHash, tokenHash))
-    .limit(1);
+  const [row] = await db
+    .delete(mcpOauthRefreshTokens)
+    .where(eq(mcpOauthRefreshTokens.tokenHash, hashToken(token)))
+    .returning();
 
-  const row = rows[0];
-  if (!row) {
-    return undefined;
-  }
-
-  if (Date.now() > row.expiresAt.getTime()) {
-    await db
-      .delete(mcpOauthRefreshTokens)
-      .where(eq(mcpOauthRefreshTokens.tokenHash, tokenHash));
+  if (!row || Date.now() > row.expiresAt.getTime()) {
     return undefined;
   }
 
@@ -201,13 +175,6 @@ export async function getRefreshToken(
     expiresAt: row.expiresAt.getTime(),
     connectedAt: (row.connectedAt ?? row.createdAt).getTime(),
   };
-}
-
-export async function deleteRefreshToken(token: string): Promise<void> {
-  const tokenHash = hashToken(token);
-  await db
-    .delete(mcpOauthRefreshTokens)
-    .where(eq(mcpOauthRefreshTokens.tokenHash, tokenHash));
 }
 
 /**

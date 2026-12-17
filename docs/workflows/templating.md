@@ -11,7 +11,15 @@ This page is the canonical reference. If a token does not match one of the gramm
 
 ## Supported grammars
 
-Three forms are recognized. Use the stored format whenever possible; the editor's `@` autocomplete writes it directly. The other two exist for backwards compatibility and direct hand-authoring.
+Three forms pass the save-time check, but they do not all resolve everywhere:
+
+| Form | Action config | Condition |
+|------|---------------|-----------|
+| Stored: `{{@nodeId:Label.path}}` | Resolves | Resolves |
+| Display: `{{Label.path}}` | Resolves | Fails the run |
+| Legacy: `{{$nodeId.path}}` | Fails the run | Fails the run |
+
+Use the stored format. The editor's `@` autocomplete writes it directly, and it is the only form that works in every field.
 
 ### Stored format
 
@@ -20,14 +28,14 @@ Three forms are recognized. Use the stored format whenever possible; the editor'
 ```
 
 - `nodeId` is the upstream node's id (the one shown in the URL when you click the node, also persisted in the workflow JSON)
-- `Label` is the upstream node's display name (rendered in the editor; case-insensitive at runtime)
+- `Label` is the upstream node's display name, shown in the editor. An action's config looks the node up by `nodeId` alone, so the label does not have to match
 - `path` is an optional dot-separated field accessor
 
 Examples:
 
 ```
 {{@a_1:HTTP Request.data.user.name}}
-{{@trigger_node:Trigger.timestamp}}
+{{@trigger_node:Trigger.triggeredAt}}
 {{@a_2:Read Contract.result}}
 {{@n3:My Step}}
 ```
@@ -44,10 +52,10 @@ Examples:
 
 ```
 {{HTTP Request.data.items[0].name}}
-{{Trigger.timestamp}}
+{{Trigger.triggeredAt}}
 ```
 
-Resolves by case-insensitive label match. Brittle if you rename nodes; the editor will keep showing the same label, but if two nodes share a label the resolver picks the first match. Prefer the stored format above for new authoring.
+Resolves by case-insensitive label match, in action config only. A Condition refuses it and fails the run with a message pointing at the stored format. Brittle if you rename nodes; the editor will keep showing the same label, but if two nodes share a label the resolver picks the first match. Prefer the stored format above for new authoring.
 
 ### Legacy `$` format
 
@@ -59,10 +67,20 @@ Examples:
 
 ```
 {{$node_1.data.items[0].name}}
-{{$trigger.timestamp}}
+{{$trigger.triggeredAt}}
 ```
 
-Predates the stored format. Behaves like the stored format for resolution purposes (id-based lookup), but lacks the embedded display label that makes the stored form readable in the workflow JSON.
+Predates the stored format. Saving accepts the token, but the executor does not resolve it: it reads `$node_1` as a display label, finds no node with that label, and aborts the step as an unresolved reference. Rewrite every `{{$nodeId.path}}` as `{{@nodeId:Label.path}}`.
+
+### Built-in variables
+
+The reserved node id `__system` gives every node the current time, read when that node runs. It resolves in action config and in Conditions:
+
+| Reference | Value |
+|-----------|-------|
+| `{{@__system:System.unixTimestamp}}` | Unix time in seconds |
+| `{{@__system:System.unixTimestampMs}}` | Unix time in milliseconds |
+| `{{@__system:System.isoTimestamp}}` | ISO 8601 UTC string |
 
 ## Path syntax
 
@@ -91,7 +109,7 @@ The following parses but will fail at **runtime** if the reference cannot be res
 
 | Token | Why |
 |-------|-----|
-| `{{$trigger.input.ts}}` | n8n-style `$variable` is not recognized as a node id |
+| `{{$nodeId.path}}`, for example `{{$trigger.input.ts}}` | The `$` form is not resolved; it is read as a display label that no node has |
 | `{{Some Label.x}}` where `Some Label` does not match any node | Display format requires a real label |
 | `{{@n1:Label.does.not.exist}}` | Field path is not present on the upstream output. In a Condition, the existence operators accept this; see [Runtime resolution](#runtime-resolution) |
 
@@ -102,9 +120,10 @@ When a runtime resolution fails, the action aborts with a structured error listi
 Templates work in any string-valued config field. Common places:
 
 - Action input fields (URLs, addresses, message bodies)
-- Conditions (Condition node expressions)
+- Conditions (Condition node expressions), in the stored format only
 - Database Query parameters (parameterized as `$1`, `$2`, ... at execution time)
-- Run Code source (string-valued upstream data is JSON-stringified into the code so it remains valid JavaScript when inlined)
+- Run Code source (string-valued upstream data is JSON-stringified into the code so it remains valid JavaScript when inlined; inside a string or template literal the value stays part of that string)
+- JSON fields such as the HTTP Request and webhook body and headers, and contract function arguments: a reference inside a quoted JSON string is escaped so the value stays a string, and a reference outside quotes, such as `{"data": {{@node:Label.rows}}}`, inserts the value as JSON
 
 Templates do **not** work inside binary fields (images, file uploads) or inside the workflow's structural metadata (node ids, edge ids, position).
 

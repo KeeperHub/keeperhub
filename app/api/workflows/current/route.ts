@@ -3,33 +3,36 @@ import { NextResponse } from "next/server";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { validateWorkflowIntegrations } from "@/lib/db/integrations";
 import { workflows } from "@/lib/db/schema";
-import { extractActionTypeNodes } from "@/lib/features";
-import { enforceWorkflowFeatures } from "@/lib/features/route-guard";
 import { getOrgContext } from "@/lib/middleware/org-context";
 import { isViewerRole } from "@/lib/organization/role-label";
 import { viewerReadOnlyResponse } from "@/lib/security/viewer-policy";
+import { workflowCoverageResponse } from "@/lib/rpc/engine/org/http";
 import { generateId } from "@/lib/utils/id";
+import { CURRENT_WORKFLOW_NAME } from "@/lib/workflow/current-workflow";
+import {
+  draftGates,
+  validateWorkflowDefinition,
+} from "@/lib/workflow/definition-gates";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
 import {
-  formatActionConfigValidationResponse,
-  validateWorkflowActionConfigs,
-} from "@/lib/workflow/validation/action-config";
-
-import { ArnSegment, Capability, PolicyRole,
-  toPolicyRole } from "@/lib/policy";
+  ArnSegment,
+  Capability,
+  type PolicyRole,
+  toPolicyRole,
+} from "@/lib/policy";
 import { enforceControlPlane } from "@/lib/policy/control-plane";
 import { getOrgRole } from "@/lib/security/org-role";
 
 /** The caller's role, or nothing when it cannot be established. */
-async function orgRoleOf(userId: string, organizationId: string): Promise<PolicyRole | null> {
+async function orgRoleOf(
+  userId: string,
+  organizationId: string
+): Promise<PolicyRole | null> {
   // Not defaulted to member: a role this build does not recognise, or no
   // membership at all, is not the least authority, it is an unknown actor.
   return toPolicyRole(await getOrgRole(userId, organizationId));
 }
-
-const CURRENT_WORKFLOW_NAME = "~~__CURRENT__~~";
 
 export async function GET(request: Request) {
   try {
@@ -130,35 +133,59 @@ export async function POST(request: Request) {
       return viewerReadOnlyResponse();
     }
 
-    // Org principal: drafts are org-owned like any workflow (matches runtime).
-    const integrationValidation = await validateWorkflowIntegrations(
-      nodes,
-      organizationId
-    );
-    if (!integrationValidation.valid) {
-      return NextResponse.json(
-        { error: "Invalid integration references in workflow" },
-        { status: 403 }
-      );
-    }
+    // Both filters are required: userId scopes the draft to the editing user,
+    // organizationId prevents access after the user has left the org.
+    const findExistingDraft = async () => {
+      const [row] = await db
+        .select()
+        .from(workflows)
+        .where(
+          and(
+            eq(workflows.name, CURRENT_WORKFLOW_NAME),
+            eq(workflows.userId, session.user.id),
+            eq(workflows.organizationId, organizationId)
+          )
+        )
+        .limit(1);
+      return row;
+    };
 
-    // Run the plan-gate before action-config validation so a plan-gated
-    // action (e.g. Run Code, Send Webhook) reports "upgrade required" instead
-    // of a generic INVALID_ACTION_CONFIG when its config is also incomplete.
-    const featureGuard = await enforceWorkflowFeatures(
-      extractActionTypeNodes(nodes),
-      organizationId
+    // The draft is read only once the integration and plan gates pass.
+    const lookup: { draft?: Awaited<ReturnType<typeof findExistingDraft>> } =
+      {};
+    const gateFailure = await validateWorkflowDefinition(
+      draftGates({
+        nodes,
+        organizationId,
+        actionConfigOptions: async () => {
+          lookup.draft = await findExistingDraft();
+          // Nodes kept as in the stored draft (old "(Flashbots)" ones included) pass, as on PATCH.
+          return {
+            organizationId,
+            edges,
+            savedNodes: lookup.draft
+              ? sanitizeWorkflowData(lookup.draft.nodes ?? [], []).nodes
+              : undefined,
+          };
+        },
+      })
     );
-    if (featureGuard.blocked) {
-      return featureGuard.response;
+    if (gateFailure) {
+      return gateFailure;
     }
+    const existingWorkflow = lookup.draft;
 
-    const actionConfigValidation = validateWorkflowActionConfigs(nodes);
-    if (!actionConfigValidation.valid) {
-      return NextResponse.json(
-        formatActionConfigValidationResponse(actionConfigValidation),
-        { status: 422 }
-      );
+    const workflowId = existingWorkflow?.id ?? generateId();
+
+    // Same rule as every other save: a step the organization's RPC settings
+    // would leave without a route is refused, not found at run time.
+    const rpcRefusal = await workflowCoverageResponse(
+      organizationId,
+      { id: workflowId, name: CURRENT_WORKFLOW_NAME, nodes },
+      existingWorkflow?.nodes
+    );
+    if (rpcRefusal) {
+      return rpcRefusal;
     }
 
     // Saving a draft creates a workflow, which is a governed change like any
@@ -183,21 +210,6 @@ export async function POST(request: Request) {
       return policyRefusal;
     }
 
-    // Check if current workflow exists for this user in this org.
-    // Both filters are required: userId scopes the draft to the editing user,
-    // organizationId prevents access after the user has left the org.
-    const [existingWorkflow] = await db
-      .select()
-      .from(workflows)
-      .where(
-        and(
-          eq(workflows.name, CURRENT_WORKFLOW_NAME),
-          eq(workflows.userId, session.user.id),
-          eq(workflows.organizationId, organizationId)
-        )
-      )
-      .limit(1);
-
     if (existingWorkflow) {
       // Update existing current workflow
       const [updatedWorkflow] = await db
@@ -216,8 +228,6 @@ export async function POST(request: Request) {
         edges: updatedWorkflow.edges,
       });
     }
-
-    const workflowId = generateId();
 
     const [savedWorkflow] = await db
       .insert(workflows)

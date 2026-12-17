@@ -14,7 +14,10 @@ vi.mock("@/lib/web3/sponsorship-feature-flag", async (importOriginal) => ({
 }));
 
 import { SIGNER_MODE } from "@/lib/safe/signer-resolver";
-import { shouldTrySponsorship } from "@/lib/web3/sponsorship-eligibility";
+import {
+  feesLockedBySponsorship,
+  shouldTrySponsorship,
+} from "@/lib/web3/sponsorship-eligibility";
 
 const EOA = { kind: SIGNER_MODE.EOA } as Parameters<
   typeof shouldTrySponsorship
@@ -135,4 +138,44 @@ describe("shouldTrySponsorship", () => {
       ).toBe(false);
     }
   );
+});
+
+describe("feesLockedBySponsorship", () => {
+  beforeEach(() => {
+    mockIsGasSponsorshipEnabled.mockReturnValue(true);
+  });
+
+  it("locks the fees of a node that would be sponsored", () => {
+    expect(feesLockedBySponsorship({ chainId: SPONSORED_CHAIN })).toBe(true);
+  });
+
+  it("locks them for a default connection, which the editor cannot resolve", () => {
+    expect(
+      feesLockedBySponsorship({
+        chainId: SPONSORED_CHAIN,
+        web3Connection: "default",
+      })
+    ).toBe(true);
+  });
+
+  it.each([
+    ["Sponsor gas is off", { sponsorGas: false }],
+    ["the node uses a private relay", { usePrivateMempool: true }],
+    ["the node sends as a bundle", { sendsAsBundle: true }],
+    ["the node simulates at the next block", { simulatesNextBlock: true }],
+    ["the node sends through a chosen Safe", { web3Connection: "safe:abc" }],
+  ])("leaves them in force when %s", (_label, fields) => {
+    expect(
+      feesLockedBySponsorship({ chainId: SPONSORED_CHAIN, ...fields })
+    ).toBe(false);
+  });
+
+  it("leaves them in force on a chain sponsorship does not cover", () => {
+    expect(feesLockedBySponsorship({ chainId: UNSPONSORED_CHAIN })).toBe(false);
+  });
+
+  it("leaves them in force when the deployment-wide flag is off", () => {
+    mockIsGasSponsorshipEnabled.mockReturnValue(false);
+    expect(feesLockedBySponsorship({ chainId: SPONSORED_CHAIN })).toBe(false);
+  });
 });

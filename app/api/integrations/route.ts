@@ -8,11 +8,13 @@ import {
 } from "@/lib/db/integrations";
 import { member, users } from "@/lib/db/schema";
 import { ApiErrorCodes, apiError } from "@/lib/errors/api-envelope";
+import { filterVisibleIntegrationIds } from "@/lib/integrations/authorization";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
+import { isOrgViewer } from "@/lib/security/org-role";
 import type {
   IntegrationConfig,
   IntegrationType,
@@ -91,8 +93,13 @@ export async function GET(request: Request) {
     // row was deleted) would otherwise see "Add Web3 connection" in the
     // workflow builder despite having a working wallet. This makes the
     // first read after deploy heal silently and is a no-op for everyone
-    // already in the consistent state.
-    if (userId && organizationId) {
+    // already in the consistent state. A viewer only reads, so their read
+    // leaves the repair to the next member who lists integrations.
+    if (
+      userId &&
+      organizationId &&
+      !(await isOrgViewer(userId, organizationId))
+    ) {
       try {
         await ensureWalletIntegration(userId, organizationId);
       } catch (error) {
@@ -111,11 +118,16 @@ export async function GET(request: Request) {
       }
     }
 
-    const integrations = await getIntegrations(
+    const allIntegrations = await getIntegrations(
       userId ?? "",
       typeFilter || undefined,
       organizationId
     );
+    const visibleIds = await filterVisibleIntegrationIds(
+      allIntegrations.map((i) => i.id),
+      { userId, organizationId }
+    );
+    const integrations = allIntegrations.filter((i) => visibleIds.has(i.id));
 
     // Enrich creators (name/email + org role) so the activity-history fallback
     // can attribute a pre-audit "added" entry to whoever created it.

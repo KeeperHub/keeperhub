@@ -29,6 +29,10 @@ import {
 } from "@/components/workflow-picker-data";
 import { activeOrgScopeAtom } from "@/lib/atoms/organization";
 import { refetchSidebar } from "@/lib/refetch-sidebar";
+import {
+  CURRENT_WORKFLOW_NAME,
+  LEGACY_CURRENT_WORKFLOW_NAME,
+} from "@/lib/workflow/current-workflow";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -113,7 +117,8 @@ describe("PickerDataProvider", () => {
     mocks.getAll.mockResolvedValue([
       workflow("a", { projectId: "p-1" }),
       workflow("b"),
-      workflow("__current__"),
+      workflow(CURRENT_WORKFLOW_NAME),
+      workflow(LEGACY_CURRENT_WORKFLOW_NAME),
       workflow("gone", { deletedAt: "2026-10-02T00:00:00.000Z" }),
     ]);
     await render();

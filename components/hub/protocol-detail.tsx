@@ -16,9 +16,15 @@ import { toast } from "sonner";
 import { ViewOnlyTooltip } from "@/components/organization/view-only-tooltip";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { api, type SavedWorkflow } from "@/lib/api-client";
-import { authClient, useSession } from "@/lib/auth-client";
+import {
+  api,
+  DUPLICATE_ERROR_TOAST,
+  duplicateErrorMessage,
+  type SavedWorkflow,
+} from "@/lib/api-client";
+import { signInAnonymously, useSession } from "@/lib/auth-client";
 import { getChainName, getExplorerUrl } from "@/lib/chain-utils";
+import { toastStepsNeedingSender } from "@/lib/client/needs-sender-toast";
 import { useOrgAccess } from "@/lib/hooks/use-org-access";
 import {
   buildEventAbiFragment,
@@ -253,17 +259,19 @@ export function ProtocolDetail({
 
     try {
       if (!session?.user) {
-        await authClient.signIn.anonymous();
+        await signInAnonymously();
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
 
       const duplicated = await api.workflow.duplicate(workflowId);
       refetchSidebar({ workflowCreated: true });
       toast.success("Workflow duplicated successfully");
+      toastStepsNeedingSender(duplicated);
       router.push(`/workflows/${duplicated.id}`);
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Failed to duplicate workflow"
+        duplicateErrorMessage(error, "Failed to duplicate workflow"),
+        DUPLICATE_ERROR_TOAST
       );
     } finally {
       setDuplicatingIds((prev) => {
@@ -282,7 +290,7 @@ export function ProtocolDetail({
 
     try {
       if (!session) {
-        await authClient.signIn.anonymous();
+        await signInAnonymously();
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
 
@@ -359,7 +367,7 @@ export function ProtocolDetail({
 
     try {
       if (!session) {
-        await authClient.signIn.anonymous();
+        await signInAnonymously();
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
 

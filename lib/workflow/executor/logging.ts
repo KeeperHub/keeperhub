@@ -16,11 +16,11 @@ import {
   sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { writeRunEnd } from "@/lib/billing/payg/refund";
 import { db } from "@/lib/db";
 import {
   extractLogGasUsedWei,
   extractLogNetwork,
-  logOutputField,
 } from "@/lib/db/execution-log-fields";
 import {
   type TransactionHashEntry,
@@ -38,6 +38,7 @@ import {
   type ErrorStatus,
   isErrorStatus,
   statusForErrorType,
+  type WorkflowExecutionStatus,
 } from "@/lib/errors/execution-status";
 import { ErrorCategory, logSystemError, logSystemWarn } from "@/lib/logging";
 import { getMetricsCollector } from "@/lib/metrics";
@@ -45,9 +46,12 @@ import {
   recordWorkflowExecutionError,
   recordWorkflowExecutionFinished,
   recordWorkflowExecutionHealed,
+  recordWorkflowExecutionSkipped,
 } from "@/lib/metrics/collectors/prometheus";
 import { NA_ERROR_TYPE } from "@/lib/metrics/metric-constants";
 import { resolveOrgSlugForCounter } from "@/lib/metrics/org-slug.server";
+import { type RpcScope, rpcScopeForOrganization } from "@/lib/rpc/engine";
+import type { RpcAttribution } from "@/lib/rpc/engine/step-attribution";
 import { toJsonSafe } from "@/lib/utils/json-safe";
 import {
   describeVerificationFailure,
@@ -55,7 +59,18 @@ import {
   type ReceiptVerificationResult,
   verifyExecutionReceipts,
 } from "@/lib/web3/verify-receipt";
+import { findOrganizationIdForExecution } from "@/lib/workflow/executor/helpers";
 import { pollForCompletedOutput } from "@/lib/workflow/executor/poll-for-output";
+import {
+  mergeSignals,
+  NO_RUN_OUTCOME_SIGNALS,
+  type RunOutcome,
+  runOutcomeCode,
+  runOutcomeOf,
+  runOutcomeReason,
+  skippedMetricReason,
+} from "@/lib/workflow/executor/run-outcome";
+import type { RunOutcomeCode } from "@/lib/workflow/executor/run-outcome-keys";
 import {
   EXCEEDED_MAX_RETRIES_REGEX,
   FAILED_AFTER_RETRIES_REGEX,
@@ -63,15 +78,29 @@ import {
 } from "@/lib/workflow/executor/runner-error-patterns";
 import { clearStepClaims } from "@/lib/workflow/executor/step-claim";
 import {
+  getRunOutcomeSignals,
   getTransactionHashes,
-  isRecordableTransactionHash,
 } from "@/lib/workflow/executor/step-success-tracker";
 import { boundStoredOutput } from "@/lib/workflow/executor/stored-output-cap";
+import {
+  type FinishLogFacts,
+  loadFinishLogFacts,
+  loadSuccessLogFacts,
+  type SuccessLogFacts,
+  toHashEntry,
+} from "@/lib/workflow/executor/success-log-facts";
 import { computeTrulyFailedNodes } from "@/lib/workflow/executor/truly-failed-nodes";
+import { freeRunBilling } from "@/lib/workflow/switch-off-billing";
 
 // Statuses a late step write must never resurrect: the user stopped the run,
-// or the platform refused it before it started.
-const TERMINAL_STATUSES = new Set(["cancelled", "skipped"]);
+// it never started (refused, or skipped behind a live run), or it ended as
+// not landed. Every guard below reads this one list.
+const TERMINAL_STATUS_LIST: WorkflowExecutionStatus[] = [
+  "cancelled",
+  "skipped",
+  "not_landed",
+];
+const TERMINAL_STATUSES = new Set<string>(TERMINAL_STATUS_LIST);
 
 /**
  * KEEP-431 follow-up: matches the same SDK spurious error shapes that the
@@ -114,118 +143,6 @@ async function listTrulyFailedNodes(executionId: string): Promise<string[]> {
   });
 
   return computeTrulyFailedNodes(allLogs);
-}
-
-/**
- * Cross-pod fallback for TransactionHashEntry reconstruction.
- *
- * The in-memory tracker in step-success-tracker.ts is local to the Node
- * process that ran each step. When the SDK resumes a workflow on a different
- * pod, the tracker on the finalizing pod is empty. Reconstruct entries from
- * the durable workflow_execution_logs rows so success terminations can still
- * persist the full list.
- *
- * Ordered by started_at ASC so the array matches submission order even when
- * an SDK fan-out completes out of submit order. Deduped by hash string so SDK
- * retries that re-broadcast (same logical step, two distinct hashes) keep the
- * first-seen entry. nodeId-keyed dedupe would incorrectly collapse legitimate
- * For-Each iterations that share a nodeId.
- *
- * Optional fields are omitted from the entry when not present in output_raw
- * (or, for iterationIndex, when the log row is for a non-loop node), matching
- * the in-process harvester's shape so consumers see a uniform JSON regardless
- * of which path populated the column.
- *
- * Returns [] on query failure -- losing the hash list is preferable to
- * failing the UPDATE that flips status to success.
- *
- * Success rows only: this list feeds the KEEP-966 reconciliation gate, which
- * re-verifies every entry as an expected SUCCESSFUL receipt. A failing run's
- * broadcasts are harvested separately by loadFailureBroadcasts, which must not
- * feed that gate.
- *
- * The transactionHash IS NOT NULL filter is pushed into Postgres so a workflow
- * that runs a non-tx step many times (e.g. a For-Each over hundreds of HTTP
- * calls) does not stream every row back to Node just to discard it in JS.
- * The JS-side type guard below stays as the authoritative check: SQL only
- * confirms the key exists in output_raw, not that the value is shaped like a
- * hash for the chain the step reported. That shape check is shared with the
- * in-memory tracker (isRecordableTransactionHash) so the two reconstructions
- * of the same list cannot drift apart.
- */
-type HashLogRow = {
-  nodeId: string;
-  nodeName: string;
-  iterationIndex: number | null;
-  outputRaw: unknown;
-};
-
-/** Shared so both harvests build identically shaped entries. */
-function toHashEntry(row: HashLogRow): TransactionHashEntry | null {
-  const o = row.outputRaw as {
-    transactionHash?: unknown;
-    chainId?: unknown;
-    network?: unknown;
-  } | null;
-  if (
-    o === null ||
-    typeof o !== "object" ||
-    typeof o.transactionHash !== "string" ||
-    !isRecordableTransactionHash(o.transactionHash, o.chainId)
-  ) {
-    return null;
-  }
-  return {
-    hash: o.transactionHash,
-    nodeId: row.nodeId,
-    nodeName: row.nodeName,
-    ...(typeof o.chainId === "number" && { chainId: o.chainId }),
-    ...(typeof o.network === "string" && { network: o.network }),
-    ...(row.iterationIndex !== null && {
-      iterationIndex: row.iterationIndex,
-    }),
-  };
-}
-
-async function loadHashesFromLogs(
-  executionId: string
-): Promise<TransactionHashEntry[]> {
-  try {
-    const rows = await db.query.workflowExecutionLogs.findMany({
-      where: and(
-        eq(workflowExecutionLogs.executionId, executionId),
-        eq(workflowExecutionLogs.status, "success"),
-        sql`${workflowExecutionLogs.outputRaw}->>'transactionHash' IS NOT NULL`
-      ),
-      columns: {
-        nodeId: true,
-        nodeName: true,
-        iterationIndex: true,
-        outputRaw: true,
-      },
-      orderBy: [asc(workflowExecutionLogs.startedAt)],
-    });
-
-    const seen = new Set<string>();
-    const entries: TransactionHashEntry[] = [];
-    for (const row of rows) {
-      const entry = toHashEntry(row);
-      if (!entry || seen.has(entry.hash)) {
-        continue;
-      }
-      seen.add(entry.hash);
-      entries.push(entry);
-    }
-    return entries;
-  } catch (queryError) {
-    logSystemError(
-      ErrorCategory.WORKFLOW_ENGINE,
-      "[Workflow Logging] Failed to load transaction hashes from logs",
-      queryError,
-      { execution_id: executionId }
-    );
-    return [];
-  }
 }
 
 /**
@@ -324,23 +241,85 @@ async function loadFailureBroadcasts(executionId: string): Promise<{
   }
 }
 
-/**
- * Resolve the TransactionHashEntry list to persist when a workflow finalizes
- * as success. Prefers the in-memory tracker (populated by withStepLoggingInner
- * during step execution); falls back to scanning workflow_execution_logs.outputRaw
- * when the tracker is empty (cross-pod resume case).
- */
-async function resolveTransactionHashesForSuccess(
+// Losing the hash list is preferable to failing the UPDATE that ends the run.
+async function loadSuccessFactsOrEmpty(
   executionId: string
-): Promise<TransactionHashEntry[]> {
-  const tracked = getTransactionHashes(executionId);
-  if (tracked.length > 0) {
-    return tracked;
+): Promise<Pick<SuccessLogFacts, "hashes" | "signals"> & { read: boolean }> {
+  try {
+    return { ...(await loadSuccessLogFacts(executionId, true)), read: true };
+  } catch (queryError) {
+    logSystemError(
+      ErrorCategory.WORKFLOW_ENGINE,
+      "[Workflow Logging] Failed to load transaction hashes and run outcome from logs",
+      queryError,
+      { execution_id: executionId }
+    );
+    return { hashes: [], signals: NO_RUN_OUTCOME_SIGNALS, read: false };
   }
-  return await loadHashesFromLogs(executionId);
 }
 
-function mergeReceiptResults(
+/**
+ * The hashes and run outcome of a run finalizing as success. Hashes prefer the
+ * in-memory tracker (populated by withStepLoggingInner) and fall back to the
+ * logs on a cross-pod resume. The outcome merges this pod's tracker with the
+ * signals the finish aggregate read from every pod's logs; when that aggregate
+ * failed, the log scan reads them. `outcomeKnown` is false when both failed.
+ */
+async function resolveSuccessFacts(
+  executionId: string,
+  finish: Pick<ResolvedFinishFacts, "signals" | "signalsKnown">
+): Promise<{
+  hashes: TransactionHashEntry[];
+  outcome: RunOutcome | undefined;
+  // The reason the run's row shows when the outcome applies.
+  outcomeReason: string | undefined;
+  // Its stable code (a waiting run), stored in errorCode.
+  outcomeCode: RunOutcomeCode | null;
+  outcomeKnown: boolean;
+}> {
+  const tracked = getTransactionHashes(executionId);
+  const logged =
+    tracked.length > 0 && finish.signalsKnown
+      ? undefined
+      : await loadSuccessFactsOrEmpty(executionId);
+  const hashes = tracked.length > 0 ? tracked : (logged?.hashes ?? []);
+  const signals = mergeSignals(
+    mergeSignals(getRunOutcomeSignals(executionId), finish.signals),
+    logged?.signals ?? NO_RUN_OUTCOME_SIGNALS
+  );
+  const outcome = runOutcomeOf(signals);
+  const outcomeKnown = finish.signalsKnown || logged?.read === true;
+  // Unread logs may hold another pod's missed bundle, so only not_landed is safe to keep.
+  const kept = outcomeKnown || outcome === "not_landed" ? outcome : undefined;
+  return {
+    hashes,
+    outcome: kept,
+    outcomeReason: kept && runOutcomeReason(kept, signals),
+    outcomeCode: kept ? runOutcomeCode(kept, signals) : null,
+    outcomeKnown,
+  };
+}
+
+/** Counter for a run that reached a terminal status other than unconfirmed. */
+function recordFinishedSample(
+  status: "success" | ErrorStatus | RunOutcome,
+  orgSlug: string,
+  errorType: ExecutionErrorType | typeof NA_ERROR_TYPE,
+  error: string | null | undefined,
+  errorCode: string | null | undefined
+): void {
+  if (status === "skipped") {
+    recordWorkflowExecutionSkipped({
+      orgSlug,
+      reason: skippedMetricReason(errorCode, error),
+    });
+    return;
+  }
+  recordWorkflowExecutionFinished({ status, orgSlug, errorType });
+}
+
+/** Each entry with its receipt read, when one was. */
+export function mergeReceiptResults(
   entries: TransactionHashEntry[],
   results: ReceiptVerificationResult[]
 ): TransactionHashEntry[] {
@@ -374,6 +353,16 @@ type ReconcileTransactionHashesResult =
     };
 
 /**
+ * Receipts are read on the routes of the organization that owns the run, or
+ * on KeeperHub's when the run has none.
+ */
+async function executionRpcScope(executionId: string): Promise<RpcScope> {
+  return rpcScopeForOrganization(
+    await findOrganizationIdForExecution(executionId)
+  );
+}
+
+/**
  * KEEP-966: independently re-verify every claimed transaction hash against
  * the chain before a workflow execution is allowed to finalize as success.
  * Shared by logWorkflowCompleteDb and selfHealWorkflowAfterLateStepCommit --
@@ -383,6 +372,7 @@ type ReconcileTransactionHashesResult =
  * fails the whole batch, same as a hash that positively fails verification.
  */
 async function reconcileTransactionHashes(
+  executionId: string,
   hashes: TransactionHashEntry[]
 ): Promise<ReconcileTransactionHashesResult> {
   if (hashes.length === 0) {
@@ -406,7 +396,8 @@ async function reconcileTransactionHashes(
   }
 
   const { allVerified, results } = await verifyExecutionReceipts(
-    verifiable.map((entry) => ({ hash: entry.hash, chainId: entry.chainId }))
+    verifiable.map((entry) => ({ hash: entry.hash, chainId: entry.chainId })),
+    await executionRpcScope(executionId)
   );
   const merged = mergeReceiptResults(hashes, results);
 
@@ -455,6 +446,7 @@ function mergeEnrichedEntries(
 }
 
 async function inspectFailureBroadcasts(
+  executionId: string,
   entries: TransactionHashEntry[]
 ): Promise<{ hashes: TransactionHashEntry[]; unreadable: boolean }> {
   const verifiable = entries.filter(
@@ -466,7 +458,8 @@ async function inspectFailureBroadcasts(
   }
   try {
     const { results } = await verifyExecutionReceipts(
-      verifiable.map((entry) => ({ hash: entry.hash, chainId: entry.chainId }))
+      verifiable.map((entry) => ({ hash: entry.hash, chainId: entry.chainId })),
+      await executionRpcScope(executionId)
     );
     return {
       hashes: mergeReceiptResults(entries, results),
@@ -481,6 +474,9 @@ async function inspectFailureBroadcasts(
     return { hashes: entries, unreadable: false };
   }
 }
+
+// `signalsKnown` is false when the aggregate failed: the outcome is then unread.
+type ResolvedFinishFacts = FinishLogFacts & { signalsKnown: boolean };
 
 /**
  * Resolve the run-total gas (sum of per-step `gasUsed`, in wei) to persist when
@@ -501,33 +497,36 @@ async function inspectFailureBroadcasts(
  * logged `output`; using it would fork gas computation into two paths and let
  * writer-populated rows disagree with backfilled ones. A single extraction
  * path - this query, shared with the backfill and the reads - is worth one
- * indexed single-execution aggregate per finalize.
+ * indexed single-execution aggregate per finalize. The same aggregate reads
+ * the run-outcome signals, so a success finalize needs no extra query for them.
  */
-async function resolveGasTotal(executionId: string): Promise<string | null> {
+async function resolveFinishFacts(
+  executionId: string
+): Promise<ResolvedFinishFacts> {
   try {
-    const rows = await db
-      .select({
-        gasUsedWei: sql<
-          string | null
-        >`SUM(CAST(${logOutputField("gasUsed")} AS NUMERIC))`,
-      })
-      .from(workflowExecutionLogs)
-      .where(
-        and(
-          eq(workflowExecutionLogs.executionId, executionId),
-          sql`${logOutputField("gasUsed")} IS NOT NULL`
-        )
-      );
-    return rows[0]?.gasUsedWei ?? null;
+    return { ...(await loadFinishLogFacts(executionId)), signalsKnown: true };
   } catch (queryError) {
     logSystemError(
       ErrorCategory.WORKFLOW_ENGINE,
-      "[Workflow Logging] Failed to resolve gas total at finalize",
+      "[Workflow Logging] Failed to read gas and run outcome at finalize",
       queryError,
       { execution_id: executionId }
     );
-    return null;
+    return {
+      gasUsedWei: null,
+      signals: NO_RUN_OUTCOME_SIGNALS,
+      signalsKnown: false,
+    };
   }
+}
+
+/** Whether an UPDATE matched a row: pg reports rowCount, postgres-js a count; unknown counts as matched. */
+function updateMatched(result: unknown): boolean {
+  const counts = result as { rowCount?: number | null; count?: number };
+  if (typeof counts.rowCount === "number") {
+    return counts.rowCount > 0;
+  }
+  return typeof counts.count === "number" ? counts.count > 0 : true;
 }
 
 /**
@@ -614,57 +613,79 @@ async function selfHealWorkflowAfterLateStepCommit(
   // earlier logWorkflowCompleteDb call left transaction_hashes='[]'. Resolve
   // them now from durable logs so the success terminal state carries the
   // hashes that ran. Tracker may have been cleared on the originating pod;
-  // loadHashesFromLogs is the durable source of truth at this point.
-  const [resolvedHashes, gasUsedWei] = await Promise.all([
-    resolveTransactionHashesForSuccess(executionId),
-    resolveGasTotal(executionId),
-  ]);
+  // the logs are the durable source of truth at this point.
+  const finishFacts = await resolveFinishFacts(executionId);
+  const { gasUsedWei } = finishFacts;
+  const {
+    hashes: resolvedHashes,
+    outcome: runOutcome,
+    outcomeReason,
+    outcomeCode,
+    outcomeKnown,
+  } = await resolveSuccessFacts(executionId, finishFacts);
+  // A success written without the outcome could hide a send that did not land.
+  if (!(runOutcome || outcomeKnown)) {
+    emitEarlyExit("outcome_unknown");
+    return;
+  }
 
   // KEEP-966: self-heal only ever flips error -> success, so it must pass the
   // same on-chain reconciliation gate as logWorkflowCompleteDb before it's
   // allowed to write "success". A failure here means simply not flipping --
   // the row stays in whatever error state it was already finalized to; no
   // new write is needed on this branch.
-  const reconciled = await reconcileTransactionHashes(resolvedHashes);
+  const reconciled = await reconcileTransactionHashes(
+    executionId,
+    resolvedHashes
+  );
   if (resolvedHashes.length > 0 && !reconciled.ok) {
     emitEarlyExit("receipt_verification_failed");
     return;
   }
   const transactionHashes = reconciled.hashes;
 
+  const billing = await freeRunBilling(executionId, {
+    status: runOutcome ?? "success",
+    code: outcomeCode,
+    error: outcomeReason ?? null,
+    transactionHashes,
+    gasUsedWei,
+    factsKnown: finishFacts.signalsKnown,
+  });
   // CAS UPDATE: only flip if status is still 'error' (the state we just observed).
   // Drizzle's update returns the affected row count -- we use it to drive metrics.
-  const result = await db
-    .update(workflowExecutions)
-    .set({
-      status: "success",
-      error: null,
-      // The classification columns are written alongside `error` at finalize.
-      // Clearing only the message left a success row still labelled with the
-      // spurious failure (e.g. E-0002), which the UI reads as a failed run.
-      errorCategory: null,
-      errorType: null,
-      errorCode: null,
-      completedAt: new Date(),
-      duration: newDuration,
-      currentNodeId: null,
-      currentNodeName: null,
-      transactionHashes,
-      gasUsedWei,
-    })
-    .where(
-      and(
-        eq(workflowExecutions.id, executionId),
-        inArray(workflowExecutions.status, [...ERROR_STATUSES])
-      )
-    );
-
-  // pg driver returns rowCount on the underlying QueryResult; Drizzle exposes
-  // it as result.rowCount on the awaited UPDATE.
-  const flipped =
-    (result as unknown as { rowCount?: number }).rowCount === undefined
-      ? true
-      : (result as unknown as { rowCount: number }).rowCount > 0;
+  const result = await writeRunEnd({
+    executionId,
+    free: billing.billable === false,
+    write: (q) =>
+      q
+        .update(workflowExecutions)
+        .set({
+          status: runOutcome ?? "success",
+          error: outcomeReason ?? null,
+          // The classification columns are written alongside `error` at finalize.
+          // Clearing only the message left a success row still labelled with the
+          // spurious failure (e.g. E-0002), which the UI reads as a failed run.
+          errorCategory: null,
+          errorType: null,
+          errorCode: outcomeCode,
+          completedAt: new Date(),
+          duration: newDuration,
+          currentNodeId: null,
+          currentNodeName: null,
+          transactionHashes,
+          gasUsedWei,
+          ...billing,
+        })
+        .where(
+          and(
+            eq(workflowExecutions.id, executionId),
+            inArray(workflowExecutions.status, [...ERROR_STATUSES])
+          )
+        ),
+    wrote: (written) => updateMatched(written),
+  });
+  const flipped = updateMatched(result);
 
   if (flipped) {
     // Also clear the stale STEP_INCOMPLETE_ERROR that closeOrphanedRunningLogs
@@ -699,9 +720,13 @@ async function selfHealWorkflowAfterLateStepCommit(
     // at finalize time and cannot be decremented; emit the org-labelled healed
     // series so per-org success-rate dashboards can compensate.
     try {
-      recordWorkflowExecutionHealed({
-        orgSlug: await resolveOrgSlugForCounter(execution.workflowId),
-      });
+      // The compensation series counts successes; a not landed or skipped
+      // outcome is not one.
+      if (!runOutcome) {
+        recordWorkflowExecutionHealed({
+          orgSlug: await resolveOrgSlugForCounter(execution.workflowId),
+        });
+      }
     } catch {
       // Counter emission must never break the self-heal path.
     }
@@ -788,6 +813,8 @@ export type LogStepCompleteParams = {
   outputRaw?: unknown;
   error?: string;
   executionId?: string;
+  /** Which RPC endpoints served the step; null leaves the columns empty. */
+  rpc?: RpcAttribution | null;
 };
 
 /**
@@ -852,6 +879,14 @@ export async function logStepCompleteDb(
       error: errorValue,
       completedAt: new Date(),
       duration: duration.toString(),
+      ...(params.rpc
+        ? {
+            rpcOrigin: params.rpc.rpcOrigin,
+            rpcConfigId: params.rpc.rpcConfigId,
+            rpcFailedOver: params.rpc.rpcFailedOver,
+            rpcEndpoints: params.rpc.rpcEndpoints,
+          }
+        : {}),
     })
     .where(eq(workflowExecutionLogs.id, params.logId));
 
@@ -1129,13 +1164,25 @@ export async function logWorkflowCompleteDb(
   // same way as the hashes, so the /analytics summary and spend-cap reads can
   // aggregate a first-class column instead of re-scanning the logs JSONB.
   // Hashes are success-only (error rows keep '[]'), but gas is resolved on
-  // error finalizes too - see resolveGasTotal for why.
-  const [transactionHashes, gasUsedWei] = await Promise.all([
-    resolvedStatus === "success"
-      ? resolveTransactionHashesForSuccess(params.executionId)
-      : Promise.resolve<TransactionHashEntry[]>([]),
-    resolveGasTotal(params.executionId),
-  ]);
+  // error finalizes too - see resolveFinishFacts for why. The same aggregate
+  // carries the run-outcome signals of every pod's steps.
+  const finishFacts = await resolveFinishFacts(params.executionId);
+  const { gasUsedWei } = finishFacts;
+  const {
+    hashes: transactionHashes,
+    outcome: runOutcome,
+    outcomeReason,
+    outcomeCode,
+    outcomeKnown,
+  } = resolvedStatus === "success"
+    ? await resolveSuccessFacts(params.executionId, finishFacts)
+    : {
+        hashes: [],
+        outcome: undefined,
+        outcomeReason: undefined,
+        outcomeCode: null,
+        outcomeKnown: true,
+      };
 
   // KEEP-966: independently reconcile every claimed hash against the chain
   // before "success" can be written. Runs after the KEEP-1549 spurious-error
@@ -1156,7 +1203,10 @@ export async function logWorkflowCompleteDb(
   // already failing, not for a success demoted by its own reconciliation.
   const finalizingAsFailure = resolvedStatus !== "success";
   if (resolvedStatus === "success" && transactionHashes.length > 0) {
-    const reconciled = await reconcileTransactionHashes(transactionHashes);
+    const reconciled = await reconcileTransactionHashes(
+      params.executionId,
+      transactionHashes
+    );
     verifiedTransactionHashes = reconciled.hashes;
     if (!reconciled.ok) {
       unreadableReceipts = !reconciled.conclusive;
@@ -1185,7 +1235,10 @@ export async function logWorkflowCompleteDb(
       // Only the in-flight subset is verified: a hash from a step that
       // succeeded is not what is holding this run open, and re-reading it
       // would add an RPC round trip to every failed run for nothing.
-      const inspected = await inspectFailureBroadcasts(inFlight);
+      const inspected = await inspectFailureBroadcasts(
+        params.executionId,
+        inFlight
+      );
       verifiedTransactionHashes = mergeEnrichedEntries(
         record,
         inspected.hashes
@@ -1219,7 +1272,9 @@ export async function logWorkflowCompleteDb(
   // the non-success branches.
   const persistedClassification = unreadableReceipts ? null : classification;
 
-  let executionStatus: "success" | "unconfirmed" | ErrorStatus =
+  // A waiting run's stable code, stored in errorCode.
+  let resolvedCode: RunOutcomeCode | null = null;
+  let executionStatus: "success" | "unconfirmed" | ErrorStatus | RunOutcome =
     resolvedStatus === "error"
       ? statusForErrorType(
           classification && !isDefaultClassification(classification)
@@ -1236,6 +1291,14 @@ export async function logWorkflowCompleteDb(
   // may settle, so a run that failed is never resolved into a success.
   if (unreadableReceipts || failureOriginUnconfirmed) {
     executionStatus = "unconfirmed";
+  } else if (executionStatus === "success" && runOutcome) {
+    // Only a success becomes not landed or skipped; any error wins.
+    executionStatus = runOutcome;
+    resolvedError = outcomeReason;
+    resolvedCode = outcomeCode;
+  } else if (executionStatus === "success" && !outcomeKnown) {
+    // The logs could not be read: the reconciler reads the outcome later.
+    executionStatus = "unconfirmed";
   }
 
   // Self-join alias so RETURNING can expose the pre-update status (the FROM
@@ -1244,46 +1307,64 @@ export async function logWorkflowCompleteDb(
   // first terminal transition or a re-finalization of an already-terminal
   // row (reaped by the reaper, or a duplicate _workflowComplete).
   const prevExecution = alias(workflowExecutions, "prev_execution");
+  // A paused run, or a busy run the skip_if_running switch let through, is free when nothing else acted or cost;
+  // a classified failure has no outcome code.
+  const billing = await freeRunBilling(params.executionId, {
+    status: executionStatus,
+    code: persistedClassification ? null : resolvedCode,
+    error: resolvedError,
+    transactionHashes: verifiedTransactionHashes,
+    gasUsedWei,
+    factsKnown: finishFacts.signalsKnown,
+  });
 
-  const updated = await db
-    .update(workflowExecutions)
-    .set({
-      status: executionStatus,
-      // The run's output is the last node's data, which the step wrapper has
-      // already capped; bounding it here is the backstop for any writer that
-      // reaches this function with an oversized value.
-      output: boundStoredOutput(params.output).value,
-      error: resolvedError,
-      errorCategory: persistedClassification?.errorCategory ?? null,
-      errorType: persistedClassification?.errorType ?? null,
-      errorCode: persistedClassification?.code ?? null,
-      completedAt: new Date(),
-      duration: duration.toString(),
-      // Clear current step on completion
-      currentNodeId: null,
-      currentNodeName: null,
-      transactionHashes: verifiedTransactionHashes,
-      gasUsedWei,
-    })
-    .from(prevExecution)
-    .where(
-      and(
-        eq(workflowExecutions.id, params.executionId),
-        eq(prevExecution.id, workflowExecutions.id),
-        notInArray(workflowExecutions.status, ["cancelled", "skipped"]),
-        // KEEP-431 follow-up: defense in depth. If selfHealWorkflowAfterLateStepCommit
-        // already CAS-flipped status to 'success', a stray late call to
-        // logWorkflowCompleteDb (e.g. a duplicate triggerStep _workflowComplete from
-        // an executor catch path) must not overwrite the healed state with another
-        // 'error'. Excluding the 'success' state from the WHERE makes this UPDATE
-        // a no-op once self-heal has won the race.
-        ne(workflowExecutions.status, "success")
-      )
-    )
-    .returning({
-      workflowId: workflowExecutions.workflowId,
-      previousStatus: prevExecution.status,
-    });
+  // A free run's charge turns owed in the same transaction as this write.
+  const updated = await writeRunEnd({
+    executionId: params.executionId,
+    free: billing.billable === false,
+    write: (q) =>
+      q
+        .update(workflowExecutions)
+        .set({
+          status: executionStatus,
+          // The run's output is the last node's data, which the step wrapper has
+          // already capped; bounding it here is the backstop for any writer that
+          // reaches this function with an oversized value.
+          output: boundStoredOutput(params.output).value,
+          error: resolvedError,
+          errorCategory: persistedClassification?.errorCategory ?? null,
+          errorType: persistedClassification?.errorType ?? null,
+          errorCode: persistedClassification?.code ?? resolvedCode,
+          completedAt: new Date(),
+          duration: duration.toString(),
+          // Clear current step on completion
+          currentNodeId: null,
+          currentNodeName: null,
+          transactionHashes: verifiedTransactionHashes,
+          gasUsedWei,
+          ...billing,
+        })
+        .from(prevExecution)
+        .where(
+          and(
+            eq(workflowExecutions.id, params.executionId),
+            eq(prevExecution.id, workflowExecutions.id),
+            notInArray(workflowExecutions.status, TERMINAL_STATUS_LIST),
+            // KEEP-431 follow-up: defense in depth. If selfHealWorkflowAfterLateStepCommit
+            // already CAS-flipped status to 'success', a stray late call to
+            // logWorkflowCompleteDb (e.g. a duplicate triggerStep _workflowComplete from
+            // an executor catch path) must not overwrite the healed state with another
+            // 'error'. Excluding the 'success' state from the WHERE makes this UPDATE
+            // a no-op once self-heal has won the race.
+            ne(workflowExecutions.status, "success")
+          )
+        )
+        .returning({
+          workflowId: workflowExecutions.workflowId,
+          previousStatus: prevExecution.status,
+        }),
+    wrote: (rows) => rows.length > 0,
+  });
 
   // Only once this UPDATE actually moved the row to a terminal state can no
   // further replay legitimately claim one of its steps. An empty `updated`
@@ -1321,11 +1402,13 @@ export async function logWorkflowCompleteDb(
           errorType: persistedClassification.errorType,
         });
       }
-      recordWorkflowExecutionFinished({
-        status: executionStatus,
+      recordFinishedSample(
+        executionStatus,
         orgSlug,
-        errorType: persistedClassification?.errorType ?? NA_ERROR_TYPE,
-      });
+        persistedClassification?.errorType ?? NA_ERROR_TYPE,
+        resolvedError,
+        persistedClassification?.code ?? resolvedCode
+      );
     } catch {
       // Counter emission must never break finalization.
     }
@@ -1384,7 +1467,7 @@ export async function updateCurrentStep(
     .where(
       and(
         eq(workflowExecutions.id, params.executionId),
-        notInArray(workflowExecutions.status, ["cancelled", "skipped"])
+        notInArray(workflowExecutions.status, TERMINAL_STATUS_LIST)
       )
     );
 }
@@ -1429,7 +1512,7 @@ export async function incrementCompletedSteps(
     .where(
       and(
         eq(workflowExecutions.id, params.executionId),
-        notInArray(workflowExecutions.status, ["cancelled", "skipped"])
+        notInArray(workflowExecutions.status, TERMINAL_STATUS_LIST)
       )
     );
 }

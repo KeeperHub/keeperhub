@@ -1,20 +1,14 @@
 /**
- * Sanitizes workflow nodes and edges before persisting to the database.
- *
- * Handles two classes of issues:
- * 1. React Flow UI state leaking into stored data (dragging, measured, selected, etc.)
- * 2. MCP/AI producing inconsistent node formats (wrong type separators, config at wrong level)
- * 3. Missing positions. Applies auto-layout when all nodes are at origin
- * 4. Condition config normalization (missing ids, wrong operator formats, field name aliases)
- *
- * Canonical node format expected by the workflow executor:
- *   { id, type: "trigger"|"action", position: {x,y}, data: { label, description, type, config: { actionType, ...params }, status, enabled? } }
+ * Normalizes workflow nodes and edges before saving: operator aliases, condition
+ * shapes, ignored web3 connections and missing layout. The result is deterministic
+ * and idempotent, so the same client definition always hashes to the same content hash.
  */
 
 import type { Edge, Node } from "@xyflow/react";
-import { nanoid } from "nanoid";
 import { computeAutoLayout } from "@/lib/workflow/editor/auto-layout";
 import type { ConditionOperator } from "@/lib/workflow/nodes/condition/builder-types";
+import { isSavedNodeStatus } from "@/lib/workflow/saved-node-status";
+import { withoutIgnoredWeb3Connection } from "@/lib/workflow/web3-connection";
 
 /** Map common MCP/AI operator aliases to canonical ConditionOperator values */
 const OPERATOR_ALIASES: Record<string, ConditionOperator> = {
@@ -98,6 +92,18 @@ const VALID_OPERATORS = new Set<string>([
   "objectHasKey",
 ]);
 
+/** True when the sanitizer maps this operator to a real one rather than coercing it to "===" */
+export function isKnownConditionOperator(op: unknown): boolean {
+  if (typeof op === "string") {
+    return VALID_OPERATORS.has(op) || Object.hasOwn(OPERATOR_ALIASES, op);
+  }
+  if (typeof op === "object" && op !== null && "key" in op) {
+    const key = (op as Record<string, unknown>).key;
+    return typeof key === "string" && Object.hasOwn(OPERATOR_ALIASES, key);
+  }
+  return false;
+}
+
 /** Normalize a condition operator string to a canonical ConditionOperator value */
 function normalizeOperator(op: unknown): ConditionOperator {
   if (typeof op === "string") {
@@ -116,10 +122,11 @@ function normalizeOperator(op: unknown): ConditionOperator {
 
 /** Normalize a single condition rule to the canonical format */
 function normalizeConditionRule(
-  raw: Record<string, unknown>
+  raw: Record<string, unknown>,
+  derived: string
 ): Record<string, unknown> {
   return {
-    id: (raw.id as string) || nanoid(),
+    id: (raw.id as string) || derived,
     leftOperand: String(raw.leftOperand ?? raw.field ?? ""),
     operator: normalizeOperator(raw.operator),
     rightOperand: String(raw.rightOperand ?? raw.value ?? ""),
@@ -133,21 +140,64 @@ function normalizeLogic(raw: unknown): "AND" | "OR" {
     : "AND";
 }
 
-/** Normalize a condition group, recursively handling nested groups */
+function isGroupItem(item: Record<string, unknown>): boolean {
+  return "rules" in item || "logic" in item;
+}
+
+/** Every id already present in a group tree, so a derived id never collides with one */
+function collectIds(
+  raw: Record<string, unknown>,
+  taken: Set<string> = new Set()
+): Set<string> {
+  if (raw.id) {
+    taken.add(String(raw.id));
+  }
+  const rules = Array.isArray(raw.rules) ? raw.rules : [];
+  for (const item of rules as Record<string, unknown>[]) {
+    if (isGroupItem(item)) {
+      collectIds(item, taken);
+    } else if (item.id) {
+      taken.add(String(item.id));
+    }
+  }
+  return taken;
+}
+
+/** The first free id for a tree position: the path itself, then the path with "-x" appended */
+function deriveId(path: string, taken: Set<string>): string {
+  let id = path;
+  while (taken.has(id)) {
+    id = `${id}-x`;
+  }
+  taken.add(id);
+  return id;
+}
+
+/** Normalize a group recursively; a missing id becomes its path, e.g. `<nodeId>-g0-g1-r0` */
 function normalizeConditionGroup(
-  raw: Record<string, unknown>
+  raw: Record<string, unknown>,
+  path: string,
+  taken: Set<string>
 ): Record<string, unknown> {
   const rules = Array.isArray(raw.rules) ? raw.rules : [];
   return {
-    id: (raw.id as string) || nanoid(),
+    id: (raw.id as string) || deriveId(path, taken),
     logic: normalizeLogic(raw.logic),
-    rules: rules.map((item: Record<string, unknown>) => {
-      if ("rules" in item || "logic" in item) {
-        return normalizeConditionGroup(item);
+    rules: rules.map((item: Record<string, unknown>, index: number) => {
+      if (isGroupItem(item)) {
+        return normalizeConditionGroup(item, `${path}-g${index}`, taken);
       }
-      return normalizeConditionRule(item);
+      return normalizeConditionRule(item, deriveId(`${path}-r${index}`, taken));
     }),
   };
+}
+
+/** Normalize a node's root condition group; the root is always group 0 of the node */
+function normalizeRootGroup(
+  group: Record<string, unknown>,
+  nodeId: string
+): Record<string, unknown> {
+  return normalizeConditionGroup(group, `${nodeId}-g0`, collectIds(group));
 }
 
 /** The resolver reads `condition` only when it is a non-blank string */
@@ -162,7 +212,6 @@ function toGroupObject(
 ): Record<string, unknown> | undefined {
   if (Array.isArray(raw)) {
     return {
-      id: nanoid(),
       logic: normalizeLogic(logicalOperator),
       rules: raw.flatMap((entry: Record<string, unknown>) =>
         Array.isArray(entry.rules) ? entry.rules : [entry]
@@ -189,7 +238,8 @@ function toGroupObject(
  * would rather read always wins over one it has never read.
  */
 function normalizeConditionConfig(
-  config: Record<string, unknown>
+  config: Record<string, unknown>,
+  nodeId: string
 ): Record<string, unknown> {
   if (config.actionType !== "Condition") {
     return config;
@@ -218,7 +268,7 @@ function normalizeConditionConfig(
     return nested
       ? {
           ...config,
-          conditionConfig: { group: normalizeConditionGroup(nested) },
+          conditionConfig: { group: normalizeRootGroup(nested, nodeId) },
         }
       : config;
   }
@@ -250,9 +300,101 @@ function normalizeConditionConfig(
   return {
     ...rest,
     conditionConfig: {
-      group: normalizeConditionGroup(group),
+      group: normalizeRootGroup(group, nodeId),
     },
   };
+}
+
+export type UnknownOperator = { path: string; operator: unknown };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function scanRule(
+  item: Record<string, unknown>,
+  path: string,
+  out: UnknownOperator[]
+): void {
+  if (isGroupItem(item)) {
+    scanRules(item.rules, `${path}.rules`, out);
+  } else if (
+    Object.hasOwn(item, "operator") &&
+    !isKnownConditionOperator(item.operator)
+  ) {
+    out.push({ path: `${path}.operator`, operator: item.operator });
+  }
+}
+
+function scanRules(rules: unknown, path: string, out: UnknownOperator[]): void {
+  if (!Array.isArray(rules)) {
+    return;
+  }
+  for (const [index, item] of rules.entries()) {
+    if (isRecord(item)) {
+      scanRule(item, `${path}[${index}]`, out);
+    }
+  }
+}
+
+// A group is an object with rules, or the array shape toGroupObject folds into one.
+function scanGroup(raw: unknown, path: string, out: UnknownOperator[]): void {
+  if (!Array.isArray(raw)) {
+    if (isRecord(raw)) {
+      scanRules(raw.rules, `${path}.rules`, out);
+    }
+    return;
+  }
+  for (const [index, entry] of raw.entries()) {
+    if (!isRecord(entry)) {
+      continue;
+    }
+    const entryPath = `${path}[${index}]`;
+    if (Array.isArray(entry.rules)) {
+      scanRules(entry.rules, `${entryPath}.rules`, out);
+    } else {
+      scanRule(entry, entryPath, out);
+    }
+  }
+}
+
+/**
+ * Every condition operator in `nodes` that the sanitizer would coerce to "===",
+ * with the path of the value as it was sent. Reads the same places
+ * normalizeConditionConfig does: the nested group, array-shaped groups and a
+ * group at the config root.
+ */
+export function findUnknownConditionOperators(
+  nodes: unknown
+): UnknownOperator[] {
+  const out: UnknownOperator[] = [];
+  if (!Array.isArray(nodes)) {
+    return out;
+  }
+  for (const [index, node] of nodes.entries()) {
+    if (!isRecord(node)) {
+      continue;
+    }
+    const data = isRecord(node.data) ? node.data : {};
+    const config = buildRawConfig(node, data, isTriggerNode(node));
+    if (config.actionType !== "Condition") {
+      continue;
+    }
+    // A key not known to `data` was moved up from the data root into config
+    const configPath = (key: string): string =>
+      !KNOWN_DATA_FIELDS.has(key) && data[key] !== undefined
+        ? `nodes[${index}].data.${key}`
+        : `nodes[${index}].data.config.${key}`;
+    const nested = isRecord(config.conditionConfig)
+      ? config.conditionConfig
+      : undefined;
+    if (nested?.group !== undefined) {
+      scanGroup(nested.group, `${configPath("conditionConfig")}.group`, out);
+    } else if (config.group !== undefined && !hasConditionExpression(config)) {
+      scanGroup(config.group, configPath("group"), out);
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -320,11 +462,13 @@ function extractConfig(
   return config;
 }
 
-function sanitizeNode(raw: Record<string, unknown>): Record<string, unknown> {
+/** The node's config before normalization: data.config plus the fields misplaced at the data root */
+function buildRawConfig(
+  raw: Record<string, unknown>,
+  rawData: Record<string, unknown>,
+  isTrigger: boolean
+): Record<string, unknown> {
   const nodeType = String(raw.type ?? "action");
-  const rawData = (raw.data ?? {}) as Record<string, unknown>;
-  const isTrigger = isTriggerNode(raw);
-  const canonicalType = isTrigger ? "trigger" : "action";
 
   // Build config: start with existing data.config, then pick up misplaced root-level fields
   let existingConfig = (rawData.config ?? {}) as Record<string, unknown>;
@@ -343,17 +487,35 @@ function sanitizeNode(raw: Record<string, unknown>): Record<string, unknown> {
   }
 
   // Extract misplaced config fields from data root level into config
-  const rawConfig = extractConfig(rawData, existingConfig);
+  return extractConfig(rawData, existingConfig);
+}
+
+function sanitizeNode(
+  raw: Record<string, unknown>,
+  keepWeb3Connection = false
+): Record<string, unknown> {
+  const rawData = (raw.data ?? {}) as Record<string, unknown>;
+  const isTrigger = isTriggerNode(raw);
+  const canonicalType = isTrigger ? "trigger" : "action";
+  const rawConfig = buildRawConfig(raw, rawData, isTrigger);
 
   // Normalize condition config for Condition nodes (fix ids, operators, field names)
-  const config = normalizeConditionConfig(rawConfig);
+  const normalizedConfig = normalizeConditionConfig(
+    rawConfig,
+    String(raw.id ?? "")
+  );
+  const config =
+    isTrigger || keepWeb3Connection
+      ? normalizedConfig
+      : withoutIgnoredWeb3Connection(normalizedConfig);
 
   // Build clean data object
   const data: Record<string, unknown> = {
     label: rawData.label ?? "",
     type: canonicalType,
     config,
-    status: rawData.status ?? "idle",
+    // A run view's own states (such as "not-included") are never stored.
+    status: isSavedNodeStatus(rawData.status) ? rawData.status : "idle",
   };
 
   if (rawData.description !== undefined) {
@@ -428,6 +590,16 @@ function needsAutoLayout(sanitizedNodes: Record<string, unknown>[]): boolean {
 }
 
 /**
+ * The nodes in the sanitized shape but with every Web3 Connection kept, so a
+ * save can tell a value it sends from one already stored.
+ */
+export function sanitizeNodesKeepingWeb3Connection(
+  nodes: Record<string, unknown>[]
+): Record<string, unknown>[] {
+  return nodes.map((node) => sanitizeNode(node, true));
+}
+
+/**
  * Sanitize workflow nodes and edges, stripping React Flow UI state and normalizing
  * inconsistent MCP/AI-generated node formats to the canonical structure.
  */
@@ -438,7 +610,7 @@ export function sanitizeWorkflowData(
   nodes: Record<string, unknown>[];
   edges: Record<string, unknown>[];
 } {
-  const sanitizedNodes = nodes.map(sanitizeNode);
+  const sanitizedNodes = nodes.map((node) => sanitizeNode(node));
   const sanitizedEdges = edges.map(sanitizeEdge);
 
   // Apply auto-layout when no meaningful positions were provided

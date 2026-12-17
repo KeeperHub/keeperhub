@@ -17,8 +17,14 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { WorkflowMiniMap } from "@/components/hub/workflow-mini-map";
-import { api, type SavedWorkflow } from "@/lib/api-client";
-import { authClient, useSession } from "@/lib/auth-client";
+import {
+  api,
+  DUPLICATE_ERROR_TOAST,
+  duplicateErrorMessage,
+  type SavedWorkflow,
+} from "@/lib/api-client";
+import { signInAnonymously, useSession } from "@/lib/auth-client";
+import { toastStepsNeedingSender } from "@/lib/client/needs-sender-toast";
 import { useDebounce } from "@/lib/hooks/use-debounce";
 import { refetchSidebar } from "@/lib/refetch-sidebar";
 
@@ -74,19 +80,21 @@ export function FeaturedOverlay({ overlayId }: FeaturedOverlayProps) {
 
     try {
       if (!session?.user) {
-        await authClient.signIn.anonymous();
+        await signInAnonymously();
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
 
       const duplicated = await api.workflow.duplicate(workflowId);
       refetchSidebar({ workflowCreated: true });
       toast.success("Template applied successfully");
+      toastStepsNeedingSender(duplicated);
       closeAll();
       router.push(`/workflows/${duplicated.id}`);
     } catch (error) {
       console.error("Failed to duplicate workflow:", error);
       toast.error(
-        error instanceof Error ? error.message : "Failed to apply template"
+        duplicateErrorMessage(error, "Failed to apply template"),
+        DUPLICATE_ERROR_TOAST
       );
     } finally {
       setDuplicatingIds((prev) => {

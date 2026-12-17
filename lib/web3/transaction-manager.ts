@@ -21,12 +21,15 @@ import { db } from "@/lib/db";
 import { explorerConfigs } from "@/lib/db/schema";
 import { getTransactionUrl } from "@/lib/explorer";
 import { ErrorCategory, logUserError, logWarn } from "@/lib/logging";
-import { getRpcProviderFromUrls } from "@/lib/rpc/provider-factory";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { initializeWalletSigner } from "@/lib/web3/wallet-helpers";
 import { getGasStrategy } from "./gas-strategy";
-import { getNonceManager, type NonceSession } from "./nonce-manager";
-import { OnChainRevertError } from "./onchain-revert";
+import {
+  getNonceManager,
+  type NonceSession,
+  type SessionOptions,
+} from "./nonce-manager";
+import { minedRevertError } from "./onchain-revert";
 import {
   type BroadcastResult,
   submitSignedTransactionWithFailover,
@@ -37,7 +40,6 @@ export type TransactionContext = {
   executionId: string;
   workflowId?: string;
   chainId: number;
-  rpcUrl: string;
   rpcManager: RpcProviderManager;
 };
 
@@ -139,7 +141,7 @@ async function confirmAndBuildResult(
   if (!receipt) {
     throw new Error("Transaction sent but receipt not available");
   }
-  throwIfReverted(receipt);
+  throwIfReverted(receipt, broadcast.response.gasLimit);
 
   await nonceManager.confirmTransaction(broadcast.hash);
 
@@ -169,13 +171,12 @@ async function confirmAndBuildResult(
  * reverted transaction (status 0) has to become a failure here or the caller
  * reads it as `success: true`.
  */
-function throwIfReverted(receipt: ethers.TransactionReceipt | null): void {
+function throwIfReverted(
+  receipt: ethers.TransactionReceipt | null,
+  gasLimit?: bigint | null
+): void {
   if (receipt?.status === 0) {
-    throw new OnChainRevertError({
-      message: `Transaction ${receipt.hash} reverted on-chain (status 0, block ${receipt.blockNumber})`,
-      transactionHash: receipt.hash,
-      blockNumber: receipt.blockNumber,
-    });
+    throw minedRevertError(receipt, gasLimit);
   }
 }
 
@@ -198,8 +199,7 @@ export async function executeTransaction(
 
     const signer = await initializeWalletSigner(
       context.organizationId,
-      context.rpcUrl,
-      context.chainId
+      context.rpcManager
     );
     const provider = signer.provider;
 
@@ -254,7 +254,7 @@ export async function executeTransaction(
     if (!receipt) {
       throw new Error("Transaction sent but receipt not available");
     }
-    throwIfReverted(receipt);
+    throwIfReverted(receipt, broadcast.response.gasLimit);
 
     await nonceManager.confirmTransaction(broadcast.hash);
 
@@ -360,7 +360,7 @@ export async function executeContractTransaction(
     if (!receipt) {
       throw new Error("Contract transaction sent but receipt not available");
     }
-    throwIfReverted(receipt);
+    throwIfReverted(receipt, broadcast.response.gasLimit);
 
     await nonceManager.confirmTransaction(broadcast.hash);
 
@@ -395,7 +395,8 @@ export async function executeContractTransaction(
 export async function withNonceSession<T>(
   context: TransactionContext,
   walletAddress: string,
-  fn: (session: NonceSession) => Promise<T>
+  fn: (session: NonceSession) => Promise<T>,
+  options: SessionOptions = {}
 ): Promise<T> {
   const nonceManager = getNonceManager();
 
@@ -403,7 +404,8 @@ export async function withNonceSession<T>(
     walletAddress,
     context.chainId,
     context.executionId,
-    context.rpcManager
+    context.rpcManager,
+    options
   );
 
   if (!validation.valid) {
@@ -417,20 +419,4 @@ export async function withNonceSession<T>(
   } finally {
     await nonceManager.endSession(session);
   }
-}
-
-/**
- * Get the current nonce from the chain for a wallet.
- * Useful for checking state without acquiring a lock.
- */
-export async function getCurrentNonce(
-  walletAddress: string,
-  rpcUrl: string,
-  chainId: number
-): Promise<number> {
-  const rpcManager = await getRpcProviderFromUrls(rpcUrl, undefined, chainId);
-  return await rpcManager.executeWithFailover(
-    (provider) => provider.getTransactionCount(walletAddress, "pending"),
-    "read"
-  );
 }

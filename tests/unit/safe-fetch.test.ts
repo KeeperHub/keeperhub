@@ -65,6 +65,7 @@ vi.mock("@/lib/metrics", () => ({
   }),
 }));
 
+import { markOrganizationHost } from "@/lib/rpc/engine/organization-hosts";
 import {
   assertUrlIsPublic,
   isBlockedHost,
@@ -522,6 +523,27 @@ describe("safeFetch (shadow mode)", () => {
     );
   });
 
+  it("records a block on an organization's host without naming it", async () => {
+    markOrganizationHost("key123.org-rpc.example");
+    fakeDns.set("key123.org-rpc.example", [
+      { address: "127.0.0.1", family: 4 },
+    ]);
+    try {
+      await safeFetch("http://key123.org-rpc.example:9999/", {
+        plugin: "rpc-evm",
+      });
+    } catch {
+      // The connect fails with no listener; only the record matters here.
+    }
+
+    const report = captureException.mock.calls.at(-1)?.[1] as {
+      tags: Record<string, string>;
+      extra: Record<string, unknown>;
+    };
+    expect(report.tags.safe_fetch_target).toBe("organization");
+    expect(JSON.stringify(report)).not.toContain("key123");
+  });
+
   it("records exactly one block in shadow mode for a hostname-pattern URL", async () => {
     // Regression: a single shadow-mode request to `http://localhost/` used
     // to be counted twice - once for the pre-DNS isBlockedHost match
@@ -606,6 +628,7 @@ describe("safeFetch (shadow mode)", () => {
   describe("against a local listener", () => {
     let server: Server;
     let port = 0;
+    let finalHits = 0;
 
     beforeEach(async () => {
       server = createServer((req, res) => {
@@ -618,6 +641,9 @@ describe("safeFetch (shadow mode)", () => {
           res.writeHead(302, { location: `http://localhost:${port}/final` });
           res.end();
           return;
+        }
+        if (req.url === "/final") {
+          finalHits += 1;
         }
         res.end("ok");
       });
@@ -658,6 +684,24 @@ describe("safeFetch (shadow mode)", () => {
           extra: { hostname: "127.0.0.1", resolved_ip: "127.0.0.1" },
         })
       );
+    });
+
+    it("passes redirect: error through to undici (the RPC transport relies on it)", async () => {
+      fakeDns.set("redirect.example.test", [
+        { address: "127.0.0.1", family: 4 },
+      ]);
+      finalHits = 0;
+      const error = await safeFetch(
+        `http://redirect.example.test:${port}/redirect`,
+        { method: "POST", body: "signed", redirect: "error" }
+      ).then(
+        () => undefined,
+        (e: unknown) => e
+      );
+      expect((error as Error | undefined)?.cause).toMatchObject({
+        message: "unexpected redirect",
+      });
+      expect(finalHits).toBe(0);
     });
 
     it("applies the hostname denylist to a redirect hop", async () => {

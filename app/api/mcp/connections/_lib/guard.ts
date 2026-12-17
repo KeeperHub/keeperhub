@@ -1,7 +1,10 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { member } from "@/lib/db/schema";
-import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
+import {
+  type AuthMethod,
+  getDualAuthContext,
+} from "@/lib/middleware/auth-helpers";
 
 export type ConnectionsCaller = {
   ok: true;
@@ -9,7 +12,7 @@ export type ConnectionsCaller = {
   organizationId: string;
   role: string;
   isAdmin: boolean;
-  authMethod: string;
+  authMethod: AuthMethod;
   apiKeyId?: string | null;
   scope?: string;
 };

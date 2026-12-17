@@ -1,10 +1,11 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { type AccountKind, classifyAccountKind } from "@/lib/auth/account-kind";
 import { db } from "@/lib/db";
-import { member, users } from "@/lib/db/schema";
+import { users } from "@/lib/db/schema";
 import { checkWalletOrgMfaCompliance } from "@/lib/mfa/org-mfa-enforcement";
 import { requireStepUp, stepUpErrorResponse } from "@/lib/mfa/wallet-step-up";
+import { getOrgRole } from "@/lib/security/org-role";
 
 /**
  * One authorization guard for every sensitive action. It replaces the scattered
@@ -57,20 +58,6 @@ function deny(
     ok: false,
     response: NextResponse.json({ error, code }, { status }),
   };
-}
-
-async function memberRole(
-  userId: string,
-  organizationId: string
-): Promise<string | undefined> {
-  const [row] = await db
-    .select({ role: member.role })
-    .from(member)
-    .where(
-      and(eq(member.userId, userId), eq(member.organizationId, organizationId))
-    )
-    .limit(1);
-  return row?.role ?? undefined;
 }
 
 async function hasTwoFactor(userId: string): Promise<boolean> {
@@ -138,7 +125,7 @@ export async function authorizeAction(
     if (!args.organizationId) {
       return deny(400, "no_active_organization", "No active organization");
     }
-    const role = await memberRole(user.id, args.organizationId);
+    const role = await getOrgRole(user.id, args.organizationId);
     const rank = role ? ROLE_RANK[role] : undefined;
     if (rank === undefined || rank < ROLE_RANK[roleFloor]) {
       return roleFloorDenial(roleFloor);

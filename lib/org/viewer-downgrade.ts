@@ -1,12 +1,15 @@
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { revokeRefreshTokensForUserOrg } from "@/lib/mcp/oauth-store";
+import { bumpScopeEpoch } from "@/lib/mcp/scope-policy";
 import { isViewerRole } from "@/lib/organization/role-label";
 
 /**
- * Viewers have UI-only access, so a downgrade to viewer clears the member's
- * renewable MCP OAuth refresh tokens for the org, as a removal does. Use is
- * already refused per request; this stops the grant from renewing. Best-effort:
- * a failure is logged and never fails the role change.
+ * A downgrade to viewer ends the member's MCP connections in the org: their
+ * refresh tokens are cleared so no grant renews, and the scope epoch moves so
+ * access tokens already handed out stop on their next call. The viewer
+ * connects again and is offered read only. A connection granted more than read
+ * is also refused per request, so a failure here never leaves write access.
+ * Best-effort: a failure is logged and never fails the role change.
  */
 export async function revokeMcpGrantsOnViewerDowngrade(params: {
   userId: string;
@@ -19,10 +22,11 @@ export async function revokeMcpGrantsOnViewerDowngrade(params: {
   }
   try {
     await revokeRefreshTokensForUserOrg(params.userId, params.organizationId);
+    await bumpScopeEpoch(params.userId, params.organizationId);
   } catch (err) {
     logSystemError(
       ErrorCategory.AUTH,
-      "[Org] Failed to revoke MCP OAuth refresh tokens after viewer downgrade",
+      "[Org] Failed to end MCP connections after viewer downgrade",
       err,
       { userId: params.userId, organizationId: params.organizationId }
     );

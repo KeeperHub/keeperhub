@@ -1,0 +1,1 @@
+{"edges":[{"id":"e1","source":"t1","target":"a1"}],"nodes":[{"data":{"config":{"triggerType":"Manual"},"label":"Manual","type":"trigger"},"id":"t1","type":"trigger"},{"data":{"config":{"actionType":"discord/send-message","message":"café 日本語 😀 line sep para","z":"3","é":"1","😀key":"v","￿":"2"},"label":"über 𝄞","type":"action"},"id":"a1","type":"action"}]}

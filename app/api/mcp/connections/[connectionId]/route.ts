@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { getConnection, revokeConnection } from "@/lib/mcp/connections";
+import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { bumpScopeEpoch } from "@/lib/mcp/scope-policy";
+import { requireScope } from "@/lib/middleware/require-scope";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { resolveCaller } from "../_lib/guard";
 
@@ -23,6 +25,14 @@ export async function DELETE(
       { error: caller.error },
       { status: caller.status }
     );
+  }
+
+  const scopeError = requireScope(caller.scope, SCOPE_MCP_WRITE, {
+    credentialType: caller.authMethod,
+    organizationId: caller.organizationId,
+  });
+  if (scopeError) {
+    return scopeError;
   }
 
   try {

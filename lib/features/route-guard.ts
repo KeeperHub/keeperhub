@@ -12,33 +12,44 @@ import type { WorkflowFeatureViolation, WorkflowNodeRef } from "./types";
 import { validateWorkflowFeatures } from "./workflow-validator";
 
 type GuardAllowed = { blocked: false };
+export type BlockedBody = {
+  error: string;
+  code: "upgrade_required";
+  violations: {
+    featureId: string;
+    featureName: string;
+    requiredPlan: string;
+    actionType: string;
+    nodeIds: string[];
+  }[];
+};
+
 type GuardBlocked = {
   blocked: true;
   response: NextResponse;
+  // The JSON the response carries, for callers that build their own response.
+  body: BlockedBody;
   violations: readonly WorkflowFeatureViolation[];
 };
 export type FeatureGuardResult = GuardAllowed | GuardBlocked;
 
 export { FEATURE_UPGRADE_REQUIRED_ERROR } from "./plan-gate";
 
-function buildBlockedResponse(
+function buildBlockedBody(
   violations: readonly WorkflowFeatureViolation[],
   errorMessage: string
-): NextResponse {
-  return NextResponse.json(
-    {
-      error: errorMessage,
-      code: "upgrade_required",
-      violations: violations.map((v) => ({
-        featureId: v.featureId,
-        featureName: v.feature.name,
-        requiredPlan: v.feature.requiredPlan,
-        actionType: v.actionType,
-        nodeIds: v.nodeIds,
-      })),
-    },
-    { status: 402 }
-  );
+): BlockedBody {
+  return {
+    error: errorMessage,
+    code: "upgrade_required",
+    violations: violations.map((v) => ({
+      featureId: v.featureId,
+      featureName: v.feature.name,
+      requiredPlan: v.feature.requiredPlan,
+      actionType: v.actionType,
+      nodeIds: v.nodeIds,
+    })),
+  };
 }
 
 type EnforceOptions = {
@@ -69,9 +80,11 @@ export async function enforceWorkflowFeatures(
   }
 
   const errorMessage = options?.errorMessage ?? FEATURE_UPGRADE_REQUIRED_ERROR;
+  const body = buildBlockedBody(violations, errorMessage);
   return {
     blocked: true,
-    response: buildBlockedResponse(violations, errorMessage),
+    response: NextResponse.json(body, { status: 402 }),
+    body,
     violations,
   };
 }

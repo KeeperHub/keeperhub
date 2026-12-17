@@ -36,7 +36,11 @@ vi.mock("drizzle-orm", () => ({
   eq: (column: unknown, value: unknown) => ({ column, value }),
 }));
 
-vi.mock("@/lib/auth", () => ({ auth: { api: { getSession: vi.fn() } } }));
+const { mockGetSession } = vi.hoisted(() => ({ mockGetSession: vi.fn() }));
+
+vi.mock("@/lib/auth", () => ({
+  auth: { api: { getSession: mockGetSession } },
+}));
 
 vi.mock("better-auth/next-js", () => ({
   toNextJsHandler: () => ({ GET: mockHandlerGet, POST: mockHandlerPost }),
@@ -130,6 +134,8 @@ beforeEach(() => {
   selectCalls.length = 0;
   sessionRows.length = 0;
   userRows.length = 0;
+  mockGetSession.mockReset();
+  mockGetSession.mockResolvedValue({ session: { requiresMfa: false } });
   mockHandlerPost.mockReset();
   mockIssueCliDeviceApiKey.mockReset();
   mockIssueCliDeviceApiKey.mockResolvedValue("kh_generated_key");
@@ -250,5 +256,33 @@ describe("device token - API key issuance", () => {
 
     expect(mockIssueCliDeviceApiKey).not.toHaveBeenCalled();
     expect((await res.json()).access_token).toBe("some-other-token");
+  });
+});
+
+describe("device approve - step-up gate", () => {
+  const APPROVE_URL = "https://app.example.com/api/auth/device/approve";
+
+  it("refuses approval for a session that still requires MFA", async () => {
+    mockGetSession.mockResolvedValue({ session: { requiresMfa: true } });
+
+    const res = await POST(postRequest(APPROVE_URL));
+    const body = (await res.json()) as Record<string, unknown>;
+
+    expect(res.status).toBe(403);
+    expect(body.error).toBe("access_denied");
+    expect(mockHandlerPost).not.toHaveBeenCalled();
+  });
+
+  it("allows approval for a step-up verified session", async () => {
+    const res = await POST(postRequest(APPROVE_URL));
+
+    expect(res.status).toBe(200);
+    expect(mockHandlerPost).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not look up the session for other endpoints", async () => {
+    await POST(postRequest(TOKEN_URL));
+
+    expect(mockGetSession).not.toHaveBeenCalled();
   });
 });

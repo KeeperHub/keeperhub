@@ -89,6 +89,7 @@ vi.mock("@/lib/redis", () => ({
   getRedis: () => ({ set: mocks.redisSet }),
 }));
 
+import { resolveUsageWindow } from "@/lib/billing/execution-limit-core";
 import type { QuotaStatus } from "@/lib/billing/quota-threshold";
 import {
   maybeNotifyQuotaThreshold,
@@ -429,6 +430,7 @@ describe("maybeNotifyQuotaThreshold", () => {
       planOverrides: null,
       used: 100,
       debtExecutions: 0,
+      window: resolveUsageWindow(null),
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(mocks.redisSet).not.toHaveBeenCalled();
@@ -456,6 +458,7 @@ describe("maybeNotifyQuotaThreshold", () => {
       planOverrides: null,
       used: 4000,
       debtExecutions: 0,
+      window: resolveUsageWindow(null),
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -481,6 +484,7 @@ describe("maybeNotifyQuotaThreshold", () => {
       planOverrides: null,
       used: 4000,
       debtExecutions: 0,
+      window: resolveUsageWindow(null),
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
 

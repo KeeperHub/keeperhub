@@ -42,12 +42,24 @@ const workflowCounters = {
 
 const executorBroadcastsTotal = makeCounter();
 const executorBroadcastWriteFailuresTotal = makeCounter();
+const bundleSendValues: Array<{
+  value: number;
+  labels: Record<string, string>;
+}> = [];
+const bundleSendsTotal = makeCounter(bundleSendValues);
+const bundleBuilderAnswersTotal = makeCounter();
+const bundlePaidRevertsTotal = makeCounter();
+const bundleSearcherKeyProblemsTotal = makeCounter();
 
 vi.mock("../../lib/metrics/collectors/prometheus", () => ({
   rpcMetrics: counters,
   workflowCounterMetrics: workflowCounters,
   executorBroadcastsTotal,
   executorBroadcastWriteFailuresTotal,
+  bundleSendsTotal,
+  bundleBuilderAnswersTotal,
+  bundlePaidRevertsTotal,
+  bundleSearcherKeyProblemsTotal,
 }));
 
 const {
@@ -338,6 +350,30 @@ describe("SHIPPABLE_COUNTER_NAMES", () => {
     expect(SHIPPABLE_COUNTER_NAMES).toContain(
       "keeperhub_workflow_execution_errors_created_total"
     );
+  });
+
+  it("ships the bundle counters a runner pod records", async () => {
+    expect(SHIPPABLE_COUNTER_NAMES).toEqual(
+      expect.arrayContaining([
+        "keeperhub_bundle_sends_total",
+        "keeperhub_bundle_builder_answers_total",
+        "keeperhub_bundle_paid_reverts_total",
+        "keeperhub_bundle_searcher_key_problems_total",
+      ])
+    );
+    bundleSendValues.push({
+      value: 2,
+      labels: { chain_id: "1", outcome: "landed" },
+    });
+    try {
+      expect(await collectCounterDeltas()).toContainEqual({
+        name: "keeperhub_bundle_sends_total",
+        labels: { chain_id: "1", outcome: "landed" },
+        value: 2,
+      });
+    } finally {
+      bundleSendValues.length = 0;
+    }
   });
 
   it("ships the broadcast write-failure counter beside the broadcast counter", () => {

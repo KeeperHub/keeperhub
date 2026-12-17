@@ -86,24 +86,16 @@ function renderPage(): Promise<ReactElement> {
   });
 }
 
-function collectText(node: ReactNode): string {
-  if (typeof node === "string" || typeof node === "number") {
-    return String(node);
-  }
-  if (Array.isArray(node)) {
-    return node.map(collectText).join("");
-  }
-  if (node && typeof node === "object" && "props" in node) {
-    const props = (node as ReactElement<{ children?: ReactNode }>).props;
-    return collectText(props.children);
-  }
-  return "";
-}
+type ConsentProps = {
+  approveAction?: ApproveAction;
+  scopeOptions?: { id: string }[];
+  children?: ReactNode;
+};
 
-function findApproveAction(node: ReactNode): ApproveAction | undefined {
+function findConsentProps(node: ReactNode): ConsentProps | undefined {
   if (Array.isArray(node)) {
     for (const child of node) {
-      const found = findApproveAction(child);
+      const found = findConsentProps(child);
       if (found) {
         return found;
       }
@@ -113,13 +105,12 @@ function findApproveAction(node: ReactNode): ApproveAction | undefined {
   if (!(node && typeof node === "object" && "props" in node)) {
     return;
   }
-  const props = (
-    node as ReactElement<{
-      approveAction?: ApproveAction;
-      children?: ReactNode;
-    }>
-  ).props;
-  return props.approveAction ?? findApproveAction(props.children);
+  const props = (node as ReactElement<ConsentProps>).props;
+  return props.approveAction ? props : findConsentProps(props.children);
+}
+
+function findApproveAction(node: ReactNode): ApproveAction | undefined {
+  return findConsentProps(node)?.approveAction;
 }
 
 function approveForm(): FormData {
@@ -173,36 +164,41 @@ describe("OAuth authorize consent page for viewers", () => {
     mocks.storeAuthCode.mockResolvedValue(undefined);
   });
 
-  it("renders the view-only state without a consent form for a viewer", async () => {
+  it("offers a viewer only the read scope", async () => {
     mocks.getOrgContext.mockResolvedValue(orgContextWithRole("viewer"));
 
     const tree = await renderPage();
+    const consent = findConsentProps(tree);
 
-    expect(collectText(tree)).toContain("View-only access");
-    expect(collectText(tree)).toContain("You are a viewer in Acme");
-    expect(findApproveAction(tree)).toBeUndefined();
+    expect(consent?.approveAction).toBeTypeOf("function");
+    expect(consent?.scopeOptions?.map((option) => option.id)).toEqual([
+      "mcp:read",
+    ]);
   });
 
-  it("renders the consent form for a member", async () => {
+  it("offers a member every scope under the organization's ceiling", async () => {
     mocks.getOrgContext.mockResolvedValue(orgContextWithRole("member"));
 
     const tree = await renderPage();
 
-    expect(collectText(tree)).not.toContain("View-only access");
-    expect(findApproveAction(tree)).toBeTypeOf("function");
+    expect(
+      findConsentProps(tree)?.scopeOptions?.map((option) => option.id)
+    ).toEqual(["mcp:read", "mcp:write", "mcp:admin"]);
   });
 
-  it("approve redirects a viewer with access_denied and stores no auth code", async () => {
+  it("approve issues a viewer a read-only auth code", async () => {
     const approve = await approveActionFromMemberRender();
     mocks.getOrgContext.mockResolvedValue(orgContextWithRole("viewer"));
 
     const target = await captureRedirect(() => approve(approveForm()));
 
     expect(`${target.origin}${target.pathname}`).toBe(REDIRECT_URI);
-    expect(target.searchParams.get("error")).toBe("access_denied");
+    expect(target.searchParams.get("error")).toBeNull();
     expect(target.searchParams.get("state")).toBe(STATE);
-    expect(target.searchParams.has("code")).toBe(false);
-    expect(mocks.storeAuthCode).not.toHaveBeenCalled();
+    expect(target.searchParams.get("code")).toBeTruthy();
+    expect(mocks.storeAuthCode).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: USER_ID, scope: "mcp:read" })
+    );
   });
 
   it("approve issues an auth code for a member", async () => {

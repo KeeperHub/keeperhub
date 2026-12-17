@@ -1,11 +1,11 @@
 import "server-only";
 
 import { ethers } from "ethers";
+import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
-import { getRpcProvider } from "@/lib/rpc/provider-factory";
-import type { RpcProviderManager } from "@/lib/rpc/providers";
+import { RpcPurpose, rpc, rpcScopeFromStep } from "@/lib/rpc/engine";
+import { declaredErrorClass, type RpcProviderManager } from "@/lib/rpc/providers";
 import { resolveExplorerLink } from "@/lib/web3/explorer-link";
-import { getRpcPreferenceUserId } from "@/lib/workflow/executor/helpers";
 import { runPluginStep, type StepInput } from "@/lib/workflow/executor/step-handler";
 import { getErrorMessage } from "@/lib/utils";
 import { evmOnlyGuard } from "@/lib/web3/validate-chain-address";
@@ -52,7 +52,11 @@ type QueryEventsResult =
       eventCount: number | null;
       error?: string;
     }
-  | (ReadDestinationFailure & { success: false; error: string });
+  | (ReadDestinationFailure & {
+      success: false;
+      error: string;
+      errorClass?: ExecutionErrorType;
+    });
 
 /** Data fields a softened query reports, so a soft failure never looks like an empty result set. */
 const SOFT_QUERY_FIELDS = {
@@ -154,18 +158,23 @@ async function queryEventBatches(
 
 type OpenedBlockRange =
   | { success: true; rpcManager: RpcProviderManager; range: BlockRange }
-  | (ReadDestinationFailure & { success: false; error: string });
+  | (ReadDestinationFailure & {
+      success: false;
+      error: string;
+      errorClass?: ExecutionErrorType;
+    });
 
 async function openBlockRange(
   input: QueryEventsInput,
   chainId: number,
   headMargin: number
 ): Promise<OpenedBlockRange> {
-  const userId = await getRpcPreferenceUserId(input._context?.executionId);
-
   let rpcManager: RpcProviderManager;
   try {
-    rpcManager = await getRpcProvider({ chainId, userId });
+    const client = await rpc.evm(rpcScopeFromStep(input), chainId, {
+      purpose: RpcPurpose.READ,
+    });
+    rpcManager = client.manager;
   } catch (error) {
     return {
       success: false,
@@ -175,16 +184,26 @@ async function openBlockRange(
   }
 
   // Resolve block range (uses RPC for latest block number)
-  const blockRangeResult = await rpcManager.executeWithFailover(
-    async (provider) =>
-      resolveBlockRange(
-        provider,
-        input.fromBlock,
-        input.toBlock,
-        input.blockCount,
-        headMargin
-      )
-  );
+  let blockRangeResult: Awaited<ReturnType<typeof resolveBlockRange>>;
+  try {
+    blockRangeResult = await rpcManager.executeWithFailover(
+      async (provider) =>
+        resolveBlockRange(
+          provider,
+          input.fromBlock,
+          input.toBlock,
+          input.blockCount,
+          headMargin
+        )
+    );
+  } catch (error) {
+    // The latest-block read keeps its class, as the event read does.
+    return {
+      success: false,
+      error: `Could not read the latest block: ${getErrorMessage(error)}`,
+      ...declaredErrorClass(error),
+    };
+  }
   if (!blockRangeResult.success) {
     return { success: false, error: blockRangeResult.error };
   }
@@ -288,7 +307,7 @@ async function singleEventHandler(
     };
   } catch (error) {
     const message = `Event query failed: ${getErrorMessage(error)}`;
-    return { success: false, error: message };
+    return { success: false, error: message, ...declaredErrorClass(error) };
   }
 }
 
@@ -335,6 +354,7 @@ async function multipleEventsHandler(
     return {
       success: false,
       error: `Event query failed: ${getErrorMessage(error)}`,
+      ...declaredErrorClass(error),
     };
   }
 }

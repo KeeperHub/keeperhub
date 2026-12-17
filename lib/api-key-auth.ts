@@ -24,9 +24,18 @@ import {
   logAnonymousExecutionBlock,
 } from "@/lib/auth-anonymous-guard";
 import { db } from "@/lib/db";
-import { member, organizationApiKeys, users } from "@/lib/db/schema";
+import {
+  member,
+  organization,
+  organizationApiKeys,
+  users,
+} from "@/lib/db/schema";
 import { ErrorCategory, logSecurityEvent, logSystemError } from "@/lib/logging";
-import { isViewerRole } from "@/lib/organization/role-label";
+import { clampScope, roleScopeCeiling } from "@/lib/mcp/oauth-scopes";
+import {
+  isViewerRefusedRequest,
+  VIEWER_READ_ONLY_ERROR,
+} from "@/lib/security/viewer-policy";
 
 export type ApiKeyAuthResult = {
   authenticated: boolean;
@@ -35,6 +44,13 @@ export type ApiKeyAuthResult = {
   userId?: string;
   scope?: string;
   error?: string;
+  /** Set when the refusal has a stable code callers can pass on. */
+  code?: string;
+  /**
+   * The most the holder's role allows (read for a viewer), or absent when the
+   * role adds no limit. Unlike `scope` it ignores the organization's ceilings.
+   */
+  roleScopeCeiling?: string;
   statusCode?: number;
 };
 
@@ -104,6 +120,10 @@ export async function authenticateApiKey(
         creatorRole: member.role,
       })
       .from(organizationApiKeys)
+      .innerJoin(
+        organization,
+        eq(organization.id, organizationApiKeys.organizationId)
+      )
       .leftJoin(users, eq(users.id, organizationApiKeys.createdBy))
       .leftJoin(
         member,
@@ -116,6 +136,7 @@ export async function authenticateApiKey(
         and(
           eq(organizationApiKeys.keyHash, keyHash),
           isNull(organizationApiKeys.revokedAt), // Only active keys
+          isNull(organization.deactivatedAt),
           or(
             isNull(organizationApiKeys.expiresAt),
             gt(organizationApiKeys.expiresAt, now)
@@ -197,12 +218,16 @@ export async function authenticateApiKey(
       };
     }
 
-    // Viewers have UI-only access. A key minted before its creator was
-    // downgraded stops working as soon as the role changes.
-    if (apiKey.createdBy && isViewerRole(apiKey.creatorRole)) {
+    // A key acts with its creator's current role, so a viewer's key reads and
+    // never writes, including a key minted before the downgrade.
+    const roleCeiling = apiKey.createdBy
+      ? roleScopeCeiling(apiKey.creatorRole)
+      : null;
+    if (roleCeiling && isViewerRefusedRequest(request)) {
       return {
         authenticated: false,
-        error: "API key creator has view-only access to this organization",
+        error: VIEWER_READ_ONLY_ERROR.error,
+        code: VIEWER_READ_ONLY_ERROR.code,
         statusCode: 403,
       };
     }
@@ -226,7 +251,10 @@ export async function authenticateApiKey(
       organizationId: apiKey.organizationId,
       apiKeyId: apiKey.id,
       userId: apiKey.createdBy ?? undefined,
-      scope: apiKey.scope ?? undefined,
+      scope: roleCeiling
+        ? clampScope(apiKey.scope ?? roleCeiling, roleCeiling)
+        : (apiKey.scope ?? undefined),
+      roleScopeCeiling: roleCeiling ?? undefined,
     };
   } catch (error) {
     logSystemError(

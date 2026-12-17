@@ -4,6 +4,7 @@ import {
   countMonthlyExecutionsForAdmission,
   decideExecutionLimit,
   effectiveExecutionLimit,
+  resolveUsageWindow,
   statusAllowsOverage,
 } from "../lib/billing/execution-limit-core";
 import {
@@ -65,6 +66,8 @@ export async function checkExecutionLimitForExecutor(
       tier: organizationSubscriptions.tier,
       status: organizationSubscriptions.status,
       planOverrides: organizationSubscriptions.planOverrides,
+      currentPeriodStart: organizationSubscriptions.currentPeriodStart,
+      currentPeriodEnd: organizationSubscriptions.currentPeriodEnd,
     })
     .from(organizationSubscriptions)
     .where(eq(organizationSubscriptions.organizationId, organizationId))
@@ -94,10 +97,15 @@ export async function checkExecutionLimitForExecutor(
     debtExecutions
   );
 
-  const used = await countMonthlyExecutionsForAdmission(db, organizationId, {
-    maxExecutionsPerMonth: limits.maxExecutionsPerMonth,
-    overageEnabled: planDef.overage.enabled,
-  });
+  const used = await countMonthlyExecutionsForAdmission(
+    db,
+    organizationId,
+    {
+      maxExecutionsPerMonth: limits.maxExecutionsPerMonth,
+      overageEnabled: planDef.overage.enabled,
+    },
+    resolveUsageWindow(sub).start
+  );
 
   const outcome = decideExecutionLimit({
     maxExecutionsPerMonth: limits.maxExecutionsPerMonth,

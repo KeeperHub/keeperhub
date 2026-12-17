@@ -2,11 +2,17 @@ import "server-only";
 
 import { ethers } from "ethers";
 import { MULTICALL3_ABI, MULTICALL3_ADDRESS } from "@/lib/contracts/multicall3";
+import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { ErrorCategory, logUserError } from "@/lib/logging";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
-import { getRpcProvider } from "@/lib/rpc/provider-factory";
-import type { RpcProviderManager } from "@/lib/rpc/providers";
-import { getRpcPreferenceUserId } from "@/lib/workflow/executor/helpers";
+import {
+  RpcPurpose,
+  type RpcScope,
+  rpc,
+  rpcScopeFromStep,
+  scopeForManyChains,
+} from "@/lib/rpc/engine";
+import { declaredErrorClass, type RpcProviderManager } from "@/lib/rpc/providers";
 import { runPluginStep, type StepInput } from "@/lib/workflow/executor/step-handler";
 import { getErrorMessage } from "@/lib/utils";
 import {
@@ -68,7 +74,11 @@ type BatchReadContractResult =
       totalCalls: number | null;
       error?: string;
     }
-  | (ReadDestinationFailure & { success: false; error: string });
+  | (ReadDestinationFailure & {
+      success: false;
+      error: string;
+      errorClass?: ExecutionErrorType;
+    });
 
 export type BatchReadContractCoreInput = ReadFailOnErrorInput & {
   network?: string;
@@ -562,7 +572,11 @@ async function executeMulticallBatches(
   rpcManager: RpcProviderManager,
   batchSize: number,
   chainId: number
-): Promise<{ results: CallResult[]; error?: string }> {
+): Promise<{
+  results: CallResult[];
+  error?: string;
+  errorClass?: ExecutionErrorType;
+}> {
   const results: CallResult[] = [];
   const totalBatches = Math.ceil(encodedCalls.length / batchSize);
 
@@ -612,6 +626,7 @@ async function executeMulticallBatches(
       return {
         results: [],
         error: `Multicall batch ${batchIndex + 1}/${totalBatches} failed: ${reason}`,
+        ...declaredErrorClass(error),
       };
     }
   }
@@ -624,7 +639,7 @@ async function executeMulticallBatches(
  */
 async function resolveChainRpc(
   network: string,
-  userId: string | undefined
+  scope: RpcScope
 ): Promise<
   | { chainId: number; rpcManager: RpcProviderManager; error?: undefined }
   | { chainId?: undefined; rpcManager?: undefined; error: string }
@@ -643,8 +658,8 @@ async function resolveChainRpc(
   }
 
   try {
-    const rpcManager = await getRpcProvider({ chainId, userId });
-    return { chainId, rpcManager };
+    const client = await rpc.evm(scope, chainId, { purpose: RpcPurpose.READ });
+    return { chainId, rpcManager: client.manager };
   } catch (rpcError) {
     logUserError(
       ErrorCategory.VALIDATION,
@@ -882,19 +897,23 @@ function prepareUniformCalls(input: BatchReadContractInput): PreparedCalls {
  */
 async function executeUniformMode(
   input: BatchReadContractInput,
-  userId: string | undefined
+  scope: RpcScope
 ): Promise<BatchReadContractResult> {
   const prepared = prepareUniformCalls(input);
   if (prepared.error !== undefined) {
     return validationFailure(prepared.error, prepared.destinationError);
   }
 
-  const chainRpc = await resolveChainRpc(input.network ?? "", userId);
+  const chainRpc = await resolveChainRpc(input.network ?? "", scope);
   if (chainRpc.error !== undefined) {
     return { success: false, destinationError: true, error: chainRpc.error };
   }
 
-  const { results, error: batchError } = await executeMulticallBatches(
+  const {
+    results,
+    error: batchError,
+    errorClass,
+  } = await executeMulticallBatches(
     prepared.encoded,
     chainRpc.rpcManager,
     parseBatchSize(input.batchSize),
@@ -902,7 +921,11 @@ async function executeUniformMode(
   );
 
   if (batchError) {
-    return { success: false, error: batchError };
+    return {
+      success: false,
+      error: batchError,
+      ...(errorClass ? { errorClass } : {}),
+    };
   }
 
   return { success: true, results, totalCalls: results.length };
@@ -934,7 +957,7 @@ function groupCallsByNetwork(
  */
 async function executeMixedMode(
   input: BatchReadContractInput,
-  userId: string | undefined
+  scope: RpcScope
 ): Promise<BatchReadContractResult> {
   const {
     calls: normalizedCalls,
@@ -966,7 +989,12 @@ async function executeMixedMode(
     results: CallResult[];
     group: IndexedEncodedCall[];
   };
-  type GroupFailure = { ok: false; error: string; destinationError?: true };
+  type GroupFailure = {
+    ok: false;
+    error: string;
+    destinationError?: true;
+    errorClass?: ExecutionErrorType;
+  };
   type GroupOutcome = GroupSuccess | GroupFailure;
 
   // Execute all network groups in parallel
@@ -975,7 +1003,10 @@ async function executeMixedMode(
 
   const groupOutcomes: GroupOutcome[] = await Promise.all(
     groupEntries.map(async ([networkKey, group]): Promise<GroupOutcome> => {
-      const chainRpc = await resolveChainRpc(networkKey, userId);
+      const chainRpc = await resolveChainRpc(
+        networkKey,
+        scopeForManyChains(scope)
+      );
       if (chainRpc.error !== undefined) {
         return { ok: false, error: chainRpc.error, destinationError: true };
       }
@@ -987,7 +1018,13 @@ async function executeMixedMode(
         chainRpc.chainId
       );
       if (batchResult.error !== undefined) {
-        return { ok: false, error: batchResult.error };
+        return {
+          ok: false,
+          error: batchResult.error,
+          ...(batchResult.errorClass
+            ? { errorClass: batchResult.errorClass }
+            : {}),
+        };
       }
 
       return { ok: true, results: batchResult.results, group };
@@ -998,7 +1035,11 @@ async function executeMixedMode(
     if (!outcome.ok) {
       return outcome.destinationError
         ? { success: false, destinationError: true, error: outcome.error }
-        : { success: false, error: outcome.error };
+        : {
+            success: false,
+            error: outcome.error,
+            ...(outcome.errorClass ? { errorClass: outcome.errorClass } : {}),
+          };
     }
     for (const [resultIdx, groupCall] of outcome.group.entries()) {
       allResults[groupCall.originalIndex] = outcome.results[resultIdx];
@@ -1014,12 +1055,12 @@ async function executeMixedMode(
 async function stepHandler(
   input: BatchReadContractInput
 ): Promise<BatchReadContractResult> {
-  const userId = await getRpcPreferenceUserId(input._context?.executionId);
+  const scope = rpcScopeFromStep(input);
   if (isUniformInputMode(input.inputMode)) {
-    return await executeUniformMode(input, userId);
+    return await executeUniformMode(input, scope);
   }
 
-  return await executeMixedMode(input, userId);
+  return await executeMixedMode(input, scope);
 }
 
 /**

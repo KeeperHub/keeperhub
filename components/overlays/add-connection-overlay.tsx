@@ -423,7 +423,7 @@ export function ConfigureConnectionForm({
     }
 
     const renderedFields = formFields.map((field) => {
-      if (field.type === "password") {
+      if (field.type === "password" || field.secret) {
         return (
           <SecretField
             configKey={field.configKey}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useAtomValue, useSetAtom } from "jotai";
+import { atom, useAtomValue, useSetAtom } from "jotai";
 import { BellOff, Check, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -56,24 +56,28 @@ import {
 } from "@/lib/notifications/failure-alerts/view-types";
 import { cn } from "@/lib/utils";
 import { HOUR_MS } from "@/lib/utils/duration";
+import { isBundleMode, resolveSendMode } from "@/lib/web3/send-mode";
 import {
   extraUnsavedAtom,
   registerExtraSave,
 } from "@/lib/workflow/extra-saves";
 import {
   isWorkflowEnabled,
+  nodesAtom,
   propertiesPanelActiveTabAtom,
   workflowEnableToggleAtom,
 } from "@/lib/workflow/store";
 import { fetchView } from "./api";
 import { ChannelListEditor } from "./channel-list-editor";
 import { EmailText, TextWithEmails } from "./email-text";
+import { FailureKindsField, failureKindsText } from "./failure-kinds";
 import { focusInPlace } from "./focus-in-place";
 import {
   FUNDS_RULE,
   failedRuns,
   formatWhen,
   incidentTitle,
+  TOUCH_TARGET,
   timeLimitLabel,
   toLocalInput,
 } from "./format";
@@ -83,8 +87,11 @@ import {
   channelsPayload,
   type DraftChannel,
   draftsFromViews,
+  methodsDraft,
   needsDestination,
-  nextKey,
+  orgMethodDrafts,
+  peopleDraft,
+  restoredMethods,
 } from "./method-drafts";
 import { NotificationHistory } from "./notification-history";
 import { AlertsSwitch, ChangePauseLink } from "./pause-alerts";
@@ -95,8 +102,42 @@ import {
   type SaveRefusal,
 } from "./save-state";
 
+// Whether the workflow has a step sent as a bundle; re-renders only when that flips.
+const hasBundleStepAtom = atom((get) =>
+  get(nodesAtom).some(
+    (node) =>
+      node.data?.config !== undefined &&
+      isBundleMode(resolveSendMode(node.data.config))
+  )
+);
+
 type Loaded = WorkflowAlertView & { canManage: boolean };
+/** The workflow's own people and methods as they were when "Use the org's" was pressed. */
+type OwnLists = {
+  people: string[] | null;
+  methods: DraftChannel[] | null;
+  ownBefore: WorkflowAlertView["override"]["channels"];
+};
 type Panel = null | "pause";
+const NOT_UNDONE_CLOSED =
+  "Not undone: the Alerts section was closed. Open it again to change who gets alerts.";
+const NOT_UNDONE_CHANGED = "Not undone: the alert rules changed since.";
+/** How long a failed Undo stays offered again. */
+const UNDO_RETRY_MS = 30_000;
+/** A method can be saved once it has a connection (and a chat, channel or service). */
+const methodReady = (c: DraftChannel): boolean =>
+  Boolean(
+    c.integrationId && (!needsDestination(c.kind) || c.destination.trim())
+  );
+/** Focus left with a toast (or went nowhere), not into a field in use. */
+const focusLost = (): boolean => {
+  const active = document.activeElement;
+  return (
+    !active ||
+    active === document.body ||
+    active.closest("[data-sonner-toaster]") !== null
+  );
+};
 /** Custom rules save this long after the last edit. */
 const AUTOSAVE_MS = 1500;
 
@@ -189,14 +230,21 @@ function OrgToggles({
 function RulesView({
   threshold,
   timeLimitMinutes,
+  countExternal,
+  countSystem,
   disableWorkflow,
   remindDaily,
   notifyRecovery,
   emails,
   channels,
+  hasBundleStep,
 }: {
+  // The workflow has a step sent as a bundle, so Not landed runs can happen.
+  hasBundleStep: boolean;
   threshold: number;
   timeLimitMinutes: number | null;
+  countExternal: boolean;
+  countSystem: boolean;
   disableWorkflow: boolean;
   remindDaily: boolean;
   notifyRecovery: boolean;
@@ -254,6 +302,15 @@ function RulesView({
           Alert after <span className="font-semibold">{threshold}</span> failed
           run{threshold === 1 ? "" : "s"} in a row
         </p>
+        {hasBundleStep && (
+          <p
+            className="text-muted-foreground text-xs"
+            data-testid="failure-alerts-not-landed-rule"
+          >
+            or warn after {threshold} Not landed run
+            {threshold === 1 ? "" : "s"} in a row (bundles not included)
+          </p>
+        )}
         <p>
           {timeLimitMinutes ? (
             <>
@@ -265,6 +322,13 @@ function RulesView({
           ) : (
             <span className="text-muted-foreground">No time limit</span>
           )}
+        </p>
+        <p className="text-xs" data-testid="failure-alerts-kinds-view">
+          Counts{" "}
+          <span className="font-semibold">
+            {failureKindsText({ countExternal, countSystem })}
+          </span>{" "}
+          failed runs
         </p>
         {disableWorkflow && (
           <p className="text-xs">
@@ -387,22 +451,43 @@ export function WorkflowFailureAlerts({
   const setActiveTab = useSetAtom(propertiesPanelActiveTabAtom);
   const enableToggle = useAtomValue(workflowEnableToggleAtom);
   const enabled = useAtomValue(isWorkflowEnabled);
+  const hasBundleStep = useAtomValue(hasBundleStepAtom);
 
   const [threshold, setThreshold] = useState("");
   const [timeLimit, setTimeLimit] = useState("org");
+  // Null while they follow the org; the editors then show the org's.
   const [customRecipients, setCustomRecipients] = useState<string[] | null>(
     null
   );
   const [customChannels, setCustomChannels] = useState<DraftChannel[] | null>(
     null
   );
+  // "Use the org's people and methods" was pressed and not saved yet: edits compare with the org's.
+  const [followChosen, setFollowChosen] = useState(false);
+  // Goes up on each press, so only a save sent after the latest one clears followChosen.
+  const followGenRef = useRef(0);
   const [pauseDate, setPauseDate] = useState("");
   const [pauseChoice, setPauseChoice] = useState<string | null>(null);
   const [pauseReason, setPauseReason] = useState("");
   const [disableWorkflow, setDisableWorkflow] = useState(false);
+  // Null follows the org's choice.
+  const [countExternal, setCountExternal] = useState<boolean | null>(null);
+  const [countSystem, setCountSystem] = useState<boolean | null>(null);
   // The tab on screen; the rules in use are marked on their tab.
   const [tab, setTab] = useState<"org" | "custom">("org");
   const panelRef = useRef<HTMLDivElement>(null);
+  const followLinesRef = useRef<HTMLDivElement>(null);
+  const orgTabRef = useRef<HTMLButtonElement>(null);
+  // For an Undo toast that outlives this workflow or a newer edit; stamp goes up on each rules switch and link click.
+  const undoGuardRef = useRef({ url: "", following: false, stamp: 0 });
+  // False once the panel is gone, so a late Undo says it did nothing.
+  const mountedRef = useRef(true);
+  const saveErrorRef = useRef<SaveRefusal | null>(null);
+  // Sets the ref with the state, so code right after a save reads it without a render.
+  const showSaveError = useCallback((refusal: SaveRefusal | null): void => {
+    saveErrorRef.current = refusal;
+    setSaveError(refusal);
+  }, []);
   const pauseButtonRef = useRef<HTMLButtonElement>(null);
   // Which button opened the panel, to give focus back to when it closes.
   const openerRef = useRef<Panel>(null);
@@ -467,7 +552,10 @@ export function WorkflowFailureAlerts({
         limit = String(next.override.timeLimitMinutes);
       }
       setTimeLimit(limit);
+      setCountExternal(next.override.countExternal);
+      setCountSystem(next.override.countSystem);
       setCustomRecipients(next.override.recipientUserIds);
+      setFollowChosen(false);
       setDisableWorkflow(next.override.disableWorkflow);
       setCustomChannels(
         next.override.customChannels
@@ -531,12 +619,12 @@ export function WorkflowFailureAlerts({
         return;
       }
       event.preventDefault();
-      setSaveError(null);
+      showSaveError(null);
       setPanel(null);
     };
     element.addEventListener("keydown", onKeyDown);
     return () => element.removeEventListener("keydown", onKeyDown);
-  }, [panel, view]);
+  }, [panel, view, showSaveError]);
 
   // Custom rules save themselves a moment after the last edit, like the rest
   // of the workflow; the toolbar's Save sends them at once.
@@ -572,7 +660,15 @@ export function WorkflowFailureAlerts({
         timerRef.current = null;
       }
     };
-  }, [threshold, timeLimit, customRecipients, customChannels, disableWorkflow]);
+  }, [
+    threshold,
+    timeLimit,
+    countExternal,
+    countSystem,
+    customRecipients,
+    customChannels,
+    disableWorkflow,
+  ]);
 
   // Resolves true once the custom rules are saved; an unfinished draft stays
   // unsaved here, and a failed save says so wherever the user is.
@@ -628,6 +724,20 @@ export function WorkflowFailureAlerts({
     };
   }, []);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // What a late Undo checks, kept current after each render.
+  useEffect(() => {
+    undoGuardRef.current.url = url;
+    undoGuardRef.current.following =
+      customRecipients === null && customChannels === null;
+  });
+
   // Leaving the panel (another node picked) sends a pending edit at once.
   useEffect(
     () => () => {
@@ -678,6 +788,14 @@ export function WorkflowFailureAlerts({
         ...prev,
         connections: body.connections,
         unsharedConnections: body.unsharedConnections,
+        // The org's people and methods are shown while this workflow follows them.
+        org: {
+          ...prev.org,
+          recipientUserIds: body.org.recipientUserIds,
+          channels: body.org.channels,
+          unreachable: body.org.unreachable,
+        },
+        effective: sameVersion ? body.effective : prev.effective,
         override: sameVersion
           ? {
               ...prev.override,
@@ -756,6 +874,8 @@ export function WorkflowFailureAlerts({
   const storedOverride = (latest: Loaded): Record<string, unknown> => ({
     threshold: latest.override.threshold,
     timeLimitMinutes: latest.override.timeLimitMinutes,
+    countExternal: latest.override.countExternal,
+    countSystem: latest.override.countSystem,
     recipientUserIds: latest.override.recipientUserIds,
     customChannels: latest.override.customChannels,
     channels: channelsPayload(draftsFromViews(latest.override.channels)),
@@ -765,6 +885,15 @@ export function WorkflowFailureAlerts({
     view.org.pause && new Date(view.org.pause.until).getTime() > Date.now()
       ? view.org.pause
       : null;
+
+  /** Resolves once no save is queued or running. */
+  const savesSettled = async (): Promise<void> => {
+    const pending = queueRef.current;
+    await pending.catch(() => undefined);
+    if (queueRef.current !== pending) {
+      await savesSettled();
+    }
+  };
 
   const cancelAutosave = (): void => {
     if (timerRef.current !== null) {
@@ -785,11 +914,13 @@ export function WorkflowFailureAlerts({
       reset?: boolean;
       /** Called when its request goes out, after any save queued ahead of it. */
       onStart?: () => void;
+      /** Called with the refusal when the save fails. */
+      onRefused?: (refusal: SaveRefusal) => void;
     } = {}
   ): Promise<boolean> => {
     inFlightRef.current += 1;
     setSaving(true);
-    setSaveError(null);
+    showSaveError(null);
     const run = async (): Promise<boolean> => {
       const latest = viewRef.current ?? view;
       options.onStart?.();
@@ -806,7 +937,9 @@ export function WorkflowFailureAlerts({
           pauseChange?: PauseChange;
         };
         if (!res.ok) {
-          setSaveError(refusalFrom(res.status, data.error));
+          const refusal = refusalFrom(res.status, data.error);
+          showSaveError(refusal);
+          options.onRefused?.(refusal);
           return false;
         }
         // An edit made while this was saving stays on screen and saves next.
@@ -828,7 +961,8 @@ export function WorkflowFailureAlerts({
         }
         return true;
       } catch {
-        setSaveError(NETWORK_REFUSAL);
+        showSaveError(NETWORK_REFUSAL);
+        options.onRefused?.(NETWORK_REFUSAL);
         return false;
       } finally {
         inFlightRef.current -= 1;
@@ -893,6 +1027,8 @@ export function WorkflowFailureAlerts({
   const draftRules = {
     threshold: threshold.trim() ? Number(threshold) : null,
     timeLimitMinutes: timeLimitValue(),
+    countExternal,
+    countSystem,
     recipientUserIds: customRecipients,
     customChannels: customChannels !== null,
     channels: customChannels ? channelsPayload(customChannels) : [],
@@ -901,6 +1037,8 @@ export function WorkflowFailureAlerts({
   const savedRules = {
     threshold: view.override.threshold,
     timeLimitMinutes: view.override.timeLimitMinutes,
+    countExternal: view.override.countExternal,
+    countSystem: view.override.countSystem,
     recipientUserIds: view.override.recipientUserIds,
     customChannels: view.override.customChannels,
     channels: view.override.customChannels
@@ -909,13 +1047,30 @@ export function WorkflowFailureAlerts({
     disableWorkflow: view.override.disableWorkflow,
   };
   const draftKey = JSON.stringify(draftRules);
+  const kindsFollow = countExternal === null && countSystem === null;
+  /** A change back to the org's choice keeps following it, while the saved rules follow it too. */
+  const changeKinds = (next: {
+    countExternal: boolean;
+    countSystem: boolean;
+  }): void => {
+    const storedFollows =
+      view.override.countExternal === null &&
+      view.override.countSystem === null;
+    const sameAsOrg =
+      next.countExternal === view.org.countExternal &&
+      next.countSystem === view.org.countSystem;
+    setCountExternal(storedFollows && sameAsOrg ? null : next.countExternal);
+    setCountSystem(storedFollows && sameAsOrg ? null : next.countSystem);
+  };
+  // Edits that match the org's go back to following it, unless an own list is saved and kept.
+  const peopleFollow = followChosen || view.override.recipientUserIds === null;
+  const methodsFollow = followChosen || !view.override.customChannels;
+  const shownPeople = customRecipients ?? view.org.recipientUserIds;
+  const shownMethods = customChannels ?? orgMethodDrafts(view.org.channels);
   const rulesDirty =
     custom && canManage && draftKey !== JSON.stringify(savedRules);
   // A new method waits until it has a connection (and a chat, channel or service).
-  const methodsReady = (customChannels ?? []).every(
-    (c) =>
-      c.integrationId && (!needsDestination(c.kind) || c.destination.trim())
-  );
+  const methodsReady = (customChannels ?? []).every(methodReady);
   const rulesReady = !thresholdInvalid && methodsReady;
 
   /** The custom rules as edited, with the pause as stored, for any save of the draft. */
@@ -927,6 +1082,7 @@ export function WorkflowFailureAlerts({
   const saveDraft = (): Promise<boolean> => {
     cancelAutosave();
     const key = draftKey;
+    const followGen = followChosen ? followGenRef.current : null;
     if (droppedKeyRef.current === key) {
       return Promise.resolve(true);
     }
@@ -947,6 +1103,10 @@ export function WorkflowFailureAlerts({
       }
       if (ok) {
         savedKeyRef.current = key;
+        // Saved after the press: the stored rules now say whether it follows.
+        if (followGen === followGenRef.current) {
+          setFollowChosen(false);
+        }
       }
       setFailedKey(ok ? null : key);
       setFailedReset(false);
@@ -998,13 +1158,15 @@ export function WorkflowFailureAlerts({
     }
   };
 
-  /** Picking Custom rules saves the org's values as this workflow's own. */
+  /** Picking Custom rules saves the org's values as this workflow's own; people and methods follow the org until changed. */
   const switchToCustom = async (): Promise<void> => {
     cancelAutosave();
-    await put(
+    const ok = await put(
       (latest) => ({
         threshold: latest.org.threshold,
         timeLimitMinutes: latest.org.timeLimitMinutes ?? 0,
+        countExternal: null,
+        countSystem: null,
         recipientUserIds: null,
         customChannels: false,
         channels: [],
@@ -1014,29 +1176,172 @@ export function WorkflowFailureAlerts({
       "This workflow now has its own rules",
       { reset: true }
     );
+    if (ok) {
+      undoGuardRef.current.stamp += 1;
+    }
   };
 
-  const followOrgSetting = async (): Promise<void> => {
+  /** Saves the own people and methods back after a switch to the org rules dropped them. */
+  const putOwnBack = async (own: OwnLists, stamp: number): Promise<void> => {
+    // An unfinished new method cannot be saved; the rest still can.
+    const finished = own.methods?.filter(methodReady) ?? null;
+    const leftOut = (own.methods?.length ?? 0) - (finished?.length ?? 0);
+    // Only unfinished methods of its own: it keeps the org's, not none. An empty own list stays.
+    const orgMethods = leftOut > 0 && finished?.length === 0;
+    const methods = orgMethods ? null : finished;
+    let unfinished = "";
+    if (leftOut > 0) {
+      unfinished =
+        leftOut === 1
+          ? " The unfinished method was not saved."
+          : ` The ${leftOut} unfinished methods were not saved.`;
+    }
+    if (own.people === null && methods === null) {
+      toast(
+        leftOut === 1
+          ? "Not undone: its only method of its own was not finished, so it was not saved."
+          : `Not undone: none of its ${leftOut} methods of its own was finished, so none was saved.`,
+        { id: SAVE_TOAST }
+      );
+      return;
+    }
+    const people = own.people === null ? "" : "own people ";
+    let back = "This workflow's own people and methods are back";
+    if (methods === null) {
+      back = "This workflow's own people are back, with the org's methods";
+    } else if (methods.length === 0) {
+      back = people
+        ? "This workflow's own people are back, with no chat or PagerDuty methods"
+        : "This workflow is back to no chat or PagerDuty methods";
+    } else if (!people) {
+      back = "This workflow's own methods are back";
+    }
+    toast.loading("Putting them back...", { id: SAVE_TOAST });
+    // A rules switch already queued decides whether this still applies.
+    await savesSettled();
+    const refusal = undoRefusal(stamp, "org");
+    if (refusal) {
+      toast(refusal, { id: SAVE_TOAST });
+      return;
+    }
+    const failed: { refusal: SaveRefusal | null } = { refusal: null };
+    const ok = await put(
+      (latest) => ({
+        threshold: null,
+        timeLimitMinutes: null,
+        // Left out would keep the workflow's own kinds.
+        countExternal: null,
+        countSystem: null,
+        recipientUserIds: own.people,
+        customChannels: methods !== null,
+        channels: methods
+          ? channelsPayload(restoredMethods(methods, own.ownBefore, []))
+          : [],
+        disableWorkflow: false,
+        ...keptPause(latest),
+      }),
+      unfinished ? `${back}.${unfinished}` : back,
+      {
+        reset: true,
+        onRefused: (refusal) => {
+          failed.refusal = refusal;
+        },
+      }
+    );
+    if (ok) {
+      return;
+    }
+    const after = undoRefusal(stamp, "org");
+    if (after) {
+      toast(after, { id: SAVE_TOAST });
+    } else if (failed.refusal?.retryable) {
+      // The lists live only here, so a save that may work later is offered again.
+      toast.error("Not undone: it was not saved.", {
+        id: SAVE_TOAST,
+        description: failed.refusal.message,
+        duration: UNDO_RETRY_MS,
+        action: {
+          label: "Try again",
+          onClick: () => {
+            putOwnBack(own, stamp).catch(() => undefined);
+          },
+        },
+      });
+    } else {
+      toast.error("Not undone: it was not saved.", {
+        id: SAVE_TOAST,
+        description: failed.refusal?.message,
+      });
+    }
+  };
+
+  /**
+   * Why an Undo from `stamp` no longer applies, or null. A switch to custom or org
+   * rules, a drop and a reload bump the stamp; another tab's save is refused as stale.
+   */
+  const undoRefusal = (stamp: number, on: "custom" | "org"): string | null => {
+    const now = undoGuardRef.current;
+    if (!mountedRef.current) {
+      return NOT_UNDONE_CLOSED;
+    }
+    if (now.url !== url) {
+      return "Not undone: that was on another workflow.";
+    }
+    if (on === "custom" && viewRef.current?.effective.source !== "custom") {
+      // A drop that left nothing custom moved the workflow to the org rules.
+      return "Not undone: this workflow is on the org rules now. Pick Custom rules and add them again.";
+    }
+    if (now.stamp !== stamp) {
+      return NOT_UNDONE_CHANGED;
+    }
+    return null;
+  };
+
+  /** `own`: dropped by "Use the org's people and methods", which offers an Undo. */
+  const followOrgSetting = async (own?: OwnLists): Promise<void> => {
     // Going back to the org rules drops the custom ones, edits included.
     cancelAutosave();
     const dropped = draftKey;
     droppedKeyRef.current = dropped;
     const ok = await put(
       (latest) => ({
+        countExternal: null,
+        countSystem: null,
         ...keptPause(latest),
       }),
-      "Back on the org rules",
+      own ? null : "Back on the org rules",
       { reset: true }
     );
     droppedKeyRef.current = null;
     if (ok) {
+      undoGuardRef.current.stamp += 1;
       setPanel(null);
+      if (own) {
+        const stamp = undoGuardRef.current.stamp;
+        // The custom tab it was pressed on is gone; focus goes to the tab now in use.
+        if (focusLost()) {
+          orgTabRef.current?.focus();
+        }
+        toast(
+          "Back on the org rules: nothing else on this workflow was its own",
+          {
+            action: {
+              label: "Undo",
+              onClick: () => {
+                putOwnBack(own, stamp).catch(() => undefined);
+              },
+            },
+          }
+        );
+      }
     } else {
       // Say so on the tab it was pressed on; retrying is pressing it again.
       setFailedKey(dropped);
       setFailedReset(true);
       toast.error(
-        "Still on the custom rules: the switch to the org rules was not saved.",
+        own
+          ? "Still using this workflow's own people and methods: the change was not saved."
+          : "Still on the custom rules: the switch to the org rules was not saved.",
         {
           id: SAVE_TOAST,
         }
@@ -1044,11 +1349,81 @@ export function WorkflowFailureAlerts({
     }
   };
 
+  /** Drops this workflow's own people and methods, with an Undo that puts them back. */
+  const followOrgPeopleAndMethods = (): void => {
+    // With nothing else of its own left, this is going back to the org rules.
+    const people = customRecipients;
+    const methods = customChannels;
+    const before = (viewRef.current ?? view).override;
+    // The workflow's own saved methods; saving the drop deletes them.
+    const ownBefore = before.customChannels ? before.channels : [];
+    if (
+      draftRules.threshold === null &&
+      draftRules.timeLimitMinutes === null &&
+      countExternal === null &&
+      countSystem === null &&
+      !disableWorkflow
+    ) {
+      followOrgSetting({ people, methods, ownBefore }).catch(() => undefined);
+      return;
+    }
+    setCustomRecipients(null);
+    setCustomChannels(null);
+    followGenRef.current += 1;
+    setFollowChosen(true);
+    // The link goes away, so focus stays on the lines it changed.
+    followLinesRef.current?.focus();
+    undoGuardRef.current.stamp += 1;
+    const stamp = undoGuardRef.current.stamp;
+    const undo = async (): Promise<void> => {
+      // A drop already sent is put back against what its save left.
+      if (draftSaveRef.current) {
+        await savesSettled();
+      }
+      const refusal =
+        undoRefusal(stamp, "custom") ??
+        (undoGuardRef.current.following ? null : NOT_UNDONE_CHANGED);
+      const latest = viewRef.current;
+      if (refusal || !latest) {
+        toast(refusal ?? NOT_UNDONE_CHANGED);
+      } else {
+        setFollowChosen(false);
+        // A refusal of the drop no longer applies; a stale version still does.
+        if (!saveErrorRef.current?.stale) {
+          showSaveError(null);
+          toast.dismiss(SAVE_TOAST);
+        }
+        setCustomRecipients(people);
+        setCustomChannels(
+          methods &&
+            restoredMethods(
+              methods,
+              ownBefore,
+              latest.override.customChannels ? latest.override.channels : []
+            )
+        );
+        if (focusLost()) {
+          followLinesRef.current?.focus();
+        }
+      }
+    };
+    toast("Using the org's people and methods", {
+      action: {
+        label: "Undo",
+        onClick: () => {
+          undo().catch(() => undefined);
+        },
+      },
+    });
+  };
+
   const saveErrorBox = (
     <SaveError
       error={saveError}
       onReload={() => {
-        setSaveError(null);
+        // An Undo still on screen was for the rules before this reload.
+        undoGuardRef.current.stamp += 1;
+        showSaveError(null);
         setPanel(null);
         load().catch(() => undefined);
       }}
@@ -1391,7 +1766,7 @@ export function WorkflowFailureAlerts({
                 <Button
                   className={WRAP_BUTTON}
                   onClick={() => {
-                    setSaveError(null);
+                    showSaveError(null);
                     setPanel(null);
                   }}
                   size="sm"
@@ -1426,7 +1801,11 @@ export function WorkflowFailureAlerts({
               aria-label="Which rules this workflow follows"
               className="grid h-9 w-full grid-cols-2"
             >
-              <TabsTrigger data-testid="failure-alerts-tab-org" value="org">
+              <TabsTrigger
+                data-testid="failure-alerts-tab-org"
+                ref={orgTabRef}
+                value="org"
+              >
                 Org rules
                 {!custom && <Check aria-label="in use" className="size-3.5" />}
               </TabsTrigger>
@@ -1442,8 +1821,11 @@ export function WorkflowFailureAlerts({
             <TabsContent className="space-y-4 pt-1" value="org">
               <RulesView
                 channels={view.org.channels}
+                countExternal={view.org.countExternal}
+                countSystem={view.org.countSystem}
                 disableWorkflow={false}
                 emails={orgEmails(view)}
+                hasBundleStep={hasBundleStep}
                 notifyRecovery={view.org.notifyRecovery}
                 remindDaily={view.org.remindDaily}
                 threshold={view.org.threshold}
@@ -1455,7 +1837,9 @@ export function WorkflowFailureAlerts({
                     className={WRAP_BUTTON}
                     data-testid="failure-alerts-reset"
                     disabled={saving}
-                    onClick={followOrgSetting}
+                    onClick={() => {
+                      followOrgSetting().catch(() => undefined);
+                    }}
                     size="sm"
                     type="button"
                   >
@@ -1474,102 +1858,90 @@ export function WorkflowFailureAlerts({
                 >
                   <section className="space-y-3">
                     <h3 className="font-semibold text-sm">Who gets alerts</h3>
-                    <div className="space-y-2">
-                      <h4 className="font-medium text-xs">Email</h4>
-                      <div className="space-y-2">
-                        <div className="flex items-center gap-2">
-                          <Checkbox
-                            checked={customRecipients !== null}
-                            id="wf-own-recipients"
-                            onCheckedChange={(checked) =>
-                              setCustomRecipients(
-                                checked === true
-                                  ? [...view.org.recipientUserIds]
-                                  : null
-                              )
-                            }
-                          />
-                          <Label
-                            className="text-xs"
-                            htmlFor="wf-own-recipients"
-                          >
-                            Email different people
-                          </Label>
-                        </div>
-                        {customRecipients === null ? (
-                          <p className="text-muted-foreground text-xs">
-                            <TextWithEmails
-                              text={`${view.effective.emails.join(", ") || "Nobody reachable"} (same as org)`}
-                            />
-                          </p>
-                        ) : (
-                          <ul aria-label="Email" data-testid="wf-email-card">
-                            <EmailMethodCard
-                              canManage
-                              emailUsage={view.org.emailUsage}
-                              members={view.members}
-                              onChange={setCustomRecipients}
-                              organizationId={view.organizationId}
-                              recipients={customRecipients}
-                              savedRecipients={
-                                view.override.recipientUserIds ??
-                                view.org.recipientUserIds
-                              }
-                              startOpen={
-                                view.override.recipientUserIds === null
-                              }
-                            />
-                          </ul>
-                        )}
-                      </div>
+                    <div
+                      aria-live="polite"
+                      className="space-y-1 rounded-sm text-muted-foreground text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      data-testid="wf-follows-org"
+                      ref={followLinesRef}
+                      tabIndex={-1}
+                    >
+                      <p>
+                        {customRecipients === null
+                          ? "Email: the org's people. Org changes reach it."
+                          : "Email: this workflow's own people. Org changes do not reach it."}
+                      </p>
+                      <p>
+                        {customChannels === null
+                          ? "Methods: the org's. Org changes reach them."
+                          : "Methods: this workflow's own. Org changes do not reach them."}
+                      </p>
+                      {customRecipients === null && customChannels === null ? (
+                        <p>Change them here to give this workflow its own.</p>
+                      ) : (
+                        <button
+                          className={`underline underline-offset-4 ${TOUCH_TARGET}`}
+                          onClick={followOrgPeopleAndMethods}
+                          type="button"
+                        >
+                          Use the org's people and methods
+                        </button>
+                      )}
                     </div>
-                    <div className="space-y-2">
-                      <h4 className="font-medium text-xs">Methods</h4>
-                      <div className="space-y-2">
-                        <div className="flex items-center gap-2">
-                          <Checkbox
-                            checked={customChannels !== null}
-                            id="wf-own-channels"
-                            onCheckedChange={(checked) =>
-                              setCustomChannels(
-                                checked === true
-                                  ? view.org.channels.map((c) => ({
-                                      key: nextKey(),
-                                      kind: c.kind,
-                                      integrationId: c.integrationId,
-                                      destination: c.destination,
-                                      role: c.role,
-                                      // A stopped org method is copied stopped.
-                                      stoppedReason: c.stoppedAt
-                                        ? (c.stoppedReason ??
-                                          "It stopped working.")
-                                        : undefined,
-                                    }))
-                                  : null
-                              )
-                            }
-                          />
-                          <Label className="text-xs" htmlFor="wf-own-channels">
-                            Use different methods
-                          </Label>
-                        </div>
-                        {customChannels !== null && (
-                          <ChannelListEditor
-                            channels={customChannels}
-                            connections={view.connections}
-                            onChange={setCustomChannels}
-                            onConnectionsChanged={refreshConnections}
-                            onTested={refreshConnections}
-                            organizationId={view.organizationId}
-                            savedChannels={view.override.channels}
-                            unsharedConnections={view.unsharedConnections}
-                          />
-                        )}
-                      </div>
-                    </div>
+                    <ul
+                      aria-label="Email"
+                      className="space-y-3"
+                      data-testid="wf-email-card"
+                    >
+                      <EmailMethodCard
+                        canManage
+                        emailUsage={view.org.emailUsage}
+                        members={view.members}
+                        onChange={(ids) =>
+                          setCustomRecipients(
+                            peopleDraft(
+                              ids,
+                              view.org.recipientUserIds,
+                              peopleFollow
+                            )
+                          )
+                        }
+                        organizationId={view.organizationId}
+                        recipients={shownPeople}
+                        savedRecipients={
+                          peopleFollow
+                            ? view.org.recipientUserIds
+                            : (view.override.recipientUserIds ?? [])
+                        }
+                      />
+                    </ul>
+                    <ChannelListEditor
+                      channels={shownMethods}
+                      connections={view.connections}
+                      onChange={(list) =>
+                        setCustomChannels(
+                          methodsDraft(list, view.org.channels, methodsFollow)
+                        )
+                      }
+                      onConnectionsChanged={refreshConnections}
+                      onTested={refreshConnections}
+                      organizationId={view.organizationId}
+                      savedChannels={
+                        methodsFollow
+                          ? view.org.channels
+                          : view.override.channels
+                      }
+                      unsharedConnections={view.unsharedConnections}
+                    />
                   </section>
                   <section className="space-y-3 border-t pt-3">
                     <h3 className="font-semibold text-sm">When to alert</h3>
+                    <p className="text-muted-foreground text-xs">
+                      Copied from the org's rules. To follow the org's changes
+                      instead, leave "Alert after" empty, pick "(same as org)"
+                      for the time limit, and, if this workflow has its own
+                      choice of failed runs to count, press "Use the org's
+                      choice".
+                    </p>
                     <div className="flex flex-wrap items-center gap-2">
                       <Label
                         className="font-normal"
@@ -1634,6 +2006,51 @@ export function WorkflowFailureAlerts({
                         </SelectContent>
                       </Select>
                     </div>
+                    <FailureKindsField
+                      idPrefix="wf-failure-alerts"
+                      onChange={changeKinds}
+                      value={{
+                        countExternal: countExternal ?? view.org.countExternal,
+                        countSystem: countSystem ?? view.org.countSystem,
+                      }}
+                    >
+                      <div
+                        aria-live="polite"
+                        className="text-muted-foreground text-xs"
+                        data-testid="wf-kinds-follow"
+                      >
+                        {kindsFollow ? (
+                          <p>The org's choice. Org changes reach it.</p>
+                        ) : (
+                          <p>
+                            This workflow's own choice
+                            {countExternal === view.org.countExternal &&
+                            countSystem === view.org.countSystem
+                              ? ", the same as the org's today"
+                              : ""}
+                            . Org changes do not reach it.{" "}
+                            <button
+                              className={`underline underline-offset-4 ${TOUCH_TARGET}`}
+                              onClick={() => {
+                                setCountExternal(null);
+                                setCountSystem(null);
+                                // The button goes away: keep focus on the boxes it reset.
+                                requestAnimationFrame(() =>
+                                  focusInPlace(
+                                    document.getElementById(
+                                      "wf-failure-alerts-count-external"
+                                    )
+                                  )
+                                );
+                              }}
+                              type="button"
+                            >
+                              Use the org's choice
+                            </button>
+                          </p>
+                        )}
+                      </div>
+                    </FailureKindsField>
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
                         <Checkbox
@@ -1657,15 +2074,12 @@ export function WorkflowFailureAlerts({
                       >
                         Disables it when it fails that many runs in a row or the
                         wallet runs out of funds; the time limit never disables
-                        a workflow. Errors on KeeperHub's side do not count. To
-                        start it again, fix the cause, then press Enable
-                        workflow.
+                        a workflow, and neither do System errors (KeeperHub's
+                        side) or errors KeeperHub does not recognise, even when
+                        they count toward the alert. To start it again, fix the
+                        cause, then press Enable workflow.
                       </p>
                     </div>
-                    <p className="text-muted-foreground text-xs">
-                      Starts from the org's rules. Saved here, they stay as they
-                      are even if the org rules change.
-                    </p>
                     <OrgToggles
                       note="Same as the org rules."
                       notifyRecovery={view.org.notifyRecovery}
@@ -1680,8 +2094,17 @@ export function WorkflowFailureAlerts({
                   channels={
                     custom ? view.effective.channels : view.org.channels
                   }
+                  countExternal={
+                    custom
+                      ? view.effective.countExternal
+                      : view.org.countExternal
+                  }
+                  countSystem={
+                    custom ? view.effective.countSystem : view.org.countSystem
+                  }
                   disableWorkflow={custom && view.override.disableWorkflow}
                   emails={custom ? view.effective.emails : orgEmails(view)}
+                  hasBundleStep={hasBundleStep}
                   notifyRecovery={view.org.notifyRecovery}
                   remindDaily={view.org.remindDaily}
                   threshold={
@@ -1752,16 +2175,25 @@ export function WorkflowFailureAlerts({
           </Tabs>
 
           <p className="text-muted-foreground text-xs">{FUNDS_RULE}</p>
-          {view.org.unreachable && !custom && (
+          {view.effective.unreachable && (
             <Notice tone="danger">
-              Nobody can be reached right now. Fix it in{" "}
-              <Link
-                className="underline underline-offset-4"
-                href={`/settings/${view.organizationId}/alerts?tab=setup`}
-              >
-                Alerts
-              </Link>
-              .
+              Nobody can get this workflow's alerts right now.{" "}
+              {canManage ? (
+                <>
+                  {custom
+                    ? "Change who gets them in Custom rules, or fix it in "
+                    : "Fix it in "}
+                  <Link
+                    className="underline underline-offset-4"
+                    href={`/settings/${view.organizationId}/alerts?tab=setup`}
+                  >
+                    Alerts
+                  </Link>
+                  .
+                </>
+              ) : (
+                "Ask an owner or admin to fix it."
+              )}
             </Notice>
           )}
           {!canManage && (

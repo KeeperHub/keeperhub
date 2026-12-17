@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { workflowFailureIncidents, workflows } from "@/lib/db/schema";
 import type { FailureIncidentResolution } from "@/lib/db/schema-failure-alerts";
@@ -36,11 +36,6 @@ export function isHeld(incident: DisableState): boolean {
       incident.workflowReenabledAt < incident.workflowDisabledAt)
   );
 }
-
-/** isHeld for queries that pick incidents to close. */
-export const HELD_SQL = sql`(${workflowFailureIncidents.workflowDisabledAt} IS NOT NULL
-  AND (${workflowFailureIncidents.workflowReenabledAt} IS NULL
-    OR ${workflowFailureIncidents.workflowReenabledAt} < ${workflowFailureIncidents.workflowDisabledAt}))`;
 
 /** Turned off by its own incident, which stays open: stopped is not fixed. */
 export function heldWhileDisabled(

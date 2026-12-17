@@ -21,7 +21,11 @@ import { requireScope } from "@/lib/middleware/require-scope";
 import { checkProtocolOnchainGuards } from "@/lib/protocol-input-guards-onchain";
 import { getProtocol, resolveContractAddress } from "@/lib/protocol-registry";
 import { applyRateLimitHeaders } from "@/lib/rate-limit-headers";
+import { rpcScopeFromStep } from "@/lib/rpc/engine";
+import { RPC_SELECTION_CONFIG_KEY } from "@/lib/rpc/engine/scope";
+import { runWithRpcAttribution } from "@/lib/rpc/engine/step-attribution";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
+import { scrubErrorText } from "@/lib/rpc/scrub-rpc-urls";
 import { PLUGIN_STEP_IMPORTERS } from "@/lib/step-registry";
 import {
   type ProtocolMeta,
@@ -90,7 +94,7 @@ async function executeProtocolAction(
       NextResponse.json(
         {
           success: false,
-          error: err instanceof Error ? err.message : String(err),
+          error: scrubErrorText(err),
         },
         { status: HttpStatus.BAD_REQUEST }
       )
@@ -168,6 +172,7 @@ async function executeProtocolAction(
       contractAddress,
       network,
       abi: contract.abi,
+      rpcScope: rpcScopeFromStep(body, organizationId),
     });
     resolvedAbi = abiResult.abi;
   } catch (err: unknown) {
@@ -217,6 +222,7 @@ async function executeProtocolAction(
       abi: resolvedAbi,
       abiFunction: meta.functionName,
       functionArgs,
+      [RPC_SELECTION_CONFIG_KEY]: body[RPC_SELECTION_CONFIG_KEY],
       _context: { organizationId },
     };
     const result = await readContractCore(coreInput);
@@ -335,6 +341,7 @@ async function executeProtocolAction(
     functionArgs,
     ethValue,
     payerParam,
+    [RPC_SELECTION_CONFIG_KEY]: body[RPC_SELECTION_CONFIG_KEY],
     _context: { organizationId },
   };
   const result = await withIdempotencyHeartbeat(idem, () =>
@@ -411,9 +418,11 @@ async function executeProtocolAction(
   );
 }
 
-export async function POST(
+type SlugRouteContext = { params: Promise<{ slug: string[] }> };
+
+async function handlePost(
   request: Request,
-  { params }: { params: Promise<{ slug: string[] }> }
+  { params }: SlugRouteContext
 ): Promise<NextResponse> {
   const { slug } = await params;
   const actionType = slug.join("/");
@@ -548,7 +557,8 @@ export async function POST(
       rateLimit
     );
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Unknown error";
+    const message =
+      err instanceof Error ? scrubErrorText(err) : "Unknown error";
     // A thrown error may have left a tx mid-broadcast: finalize as failed so a
     // retry replays the failure instead of re-broadcasting.
     return applyRateLimitHeaders(
@@ -563,4 +573,12 @@ export async function POST(
       rateLimit
     );
   }
+}
+
+/** Runs in an RPC collector so the execution row records its endpoints. */
+export function POST(
+  request: Request,
+  context: SlugRouteContext
+): Promise<NextResponse> {
+  return runWithRpcAttribution(() => handlePost(request, context));
 }

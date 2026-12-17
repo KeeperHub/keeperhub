@@ -12,7 +12,6 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { STATUS_DISPLAY } from "@/lib/analytics/status-display";
 import {
   analyticsLoadingAtom,
@@ -21,15 +20,16 @@ import {
 } from "@/lib/atoms/analytics";
 import { DAY_MS } from "@/lib/utils/duration";
 
-// Colours come from the shared status palette, so a band on this chart is the
-// same hue as that status's badge in the table and its swatch in the filter.
-const CHART_COLORS = {
-  success: STATUS_DISPLAY.success.chartColor,
-  error: STATUS_DISPLAY.error.chartColor,
-  cancelled: STATUS_DISPLAY.cancelled.chartColor,
-  skipped: STATUS_DISPLAY.skipped.chartColor,
-  running: STATUS_DISPLAY.running.chartColor,
-  pending: STATUS_DISPLAY.pending.chartColor,
+// Each band reads its colour and name from the shared status palette, so it
+// matches that status's badge in the table and its swatch in the filter.
+const CHART_STATUSES = {
+  success: STATUS_DISPLAY.success,
+  error: STATUS_DISPLAY.error,
+  cancelled: STATUS_DISPLAY.cancelled,
+  skipped: STATUS_DISPLAY.skipped,
+  notLanded: STATUS_DISPLAY.not_landed,
+  running: STATUS_DISPLAY.running,
+  pending: STATUS_DISPLAY.pending,
 } as const;
 
 /**
@@ -37,7 +37,7 @@ const CHART_COLORS = {
  * name instead, a two-month custom window printed the same day four times over
  * because its buckets were still an hour wide.
  */
-function formatTimestamp(value: string, intervalMs: number): string {
+export function formatTimestamp(value: string, intervalMs: number): string {
   const date = new Date(value);
 
   if (intervalMs >= DAY_MS) {
@@ -94,7 +94,7 @@ type CustomTooltipProps = {
   intervalMs: number;
 };
 
-function ChartTooltip({
+export function ChartTooltip({
   active,
   payload,
   label,
@@ -121,7 +121,7 @@ function ChartTooltip({
                 className="inline-block size-2 rounded-full"
                 style={{ backgroundColor: entry.color }}
               />
-              <span className="capitalize">{entry.name}</span>
+              <span>{entry.name}</span>
             </div>
             <span className="font-medium">{entry.value}</span>
           </div>
@@ -130,7 +130,7 @@ function ChartTooltip({
   );
 }
 
-function ChartSkeleton(): ReactNode {
+export function ChartSkeleton(): ReactNode {
   return (
     <div className="flex h-[300px] items-center justify-center">
       <div className="h-full w-full animate-pulse rounded bg-muted" />
@@ -149,6 +149,7 @@ function TimeSeriesContent({
     error: number;
     cancelled: number;
     skipped: number;
+    notLanded: number;
     pending: number;
     running: number;
   }[];
@@ -163,6 +164,7 @@ function TimeSeriesContent({
       "error",
       "cancelled",
       "skipped",
+      "notLanded",
       "running",
       "pending",
     ] as const;
@@ -209,9 +211,10 @@ function TimeSeriesContent({
         {activeKeys.map((key) => (
           <Area
             dataKey={key}
-            fill={CHART_COLORS[key]}
+            fill={CHART_STATUSES[key].chartColor}
             fillOpacity={0.4}
             key={key}
+            name={CHART_STATUSES[key].label}
             stroke="none"
             type="monotone"
           />
@@ -221,7 +224,8 @@ function TimeSeriesContent({
   );
 }
 
-export function TimeSeriesChart(): ReactNode {
+/** Runs per bucket, by status: the analytics chart's executions view. */
+export function ExecutionTimeline(): ReactNode {
   const timeSeries = useAtomValue(analyticsTimeSeriesAtom);
   const intervalMs = useAtomValue(analyticsTimeSeriesIntervalAtom);
   const loading = useAtomValue(analyticsLoadingAtom);
@@ -238,17 +242,12 @@ export function TimeSeriesChart(): ReactNode {
   const isReady = !(loading && chartData.length === 0);
 
   return (
-    <Card data-ready={String(isReady)} data-testid="time-series-chart">
-      <CardHeader>
-        <CardTitle>Execution Timeline</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <TimeSeriesContent
-          chartData={chartData}
-          intervalMs={intervalMs}
-          loading={loading}
-        />
-      </CardContent>
-    </Card>
+    <div data-ready={String(isReady)} data-testid="time-series-chart">
+      <TimeSeriesContent
+        chartData={chartData}
+        intervalMs={intervalMs}
+        loading={loading}
+      />
+    </div>
   );
 }

@@ -1,0 +1,7 @@
+{
+  "nodes": [
+    { "id": "t1", "type": "trigger", "data": { "label": "Manual", "type": "trigger", "config": { "triggerType": "Manual" } } },
+    { "id": "a1", "type": "action", "data": { "label": "Act", "type": "action", "config": { "actionType": "discord/send-message", "__proto__": { "x": 1 }, "message": "hi" } } }
+  ],
+  "edges": [{ "id": "e1", "source": "t1", "target": "a1" }]
+}

@@ -89,6 +89,9 @@ export async function resumeWorkflowAlerts(
       body: JSON.stringify({
         threshold: o.threshold,
         timeLimitMinutes: o.timeLimitMinutes,
+        // Its own choice sent back as stored (null follows the org).
+        countExternal: o.countExternal,
+        countSystem: o.countSystem,
         recipientUserIds: o.recipientUserIds,
         customChannels: o.customChannels,
         channels: channelsPayload(draftsFromViews(o.channels)),

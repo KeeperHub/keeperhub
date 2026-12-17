@@ -18,6 +18,7 @@ import {
   projectNodesForPublicFeed,
 } from "@/lib/workflow/public-feed-projection";
 import { workflowRequiredPlan } from "@/lib/features/template-plan-gate";
+import { workflowNotRetiredConditions } from "@/lib/workflow/executable";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
 type TagInfo = { id: string; name: string; slug: string };
 
@@ -192,10 +193,11 @@ export async function GET(request: Request): Promise<NextResponse> {
 
     const isProtocolFeaturedRequest = Boolean(featuredProtocol);
 
-    // KEEP-440: soft-deleted workflows must never surface in the public feed.
+    // Soft-deleted and deactivated workflows, and those of a deactivated org,
+    // must never surface in the public feed.
     const conditions = [
       eq(workflows.visibility, "public"),
-      workflowNotDeleted(),
+      workflowNotRetiredConditions(),
     ];
 
     if (isProtocolFeaturedRequest) {

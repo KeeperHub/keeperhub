@@ -37,6 +37,14 @@ function differences(
   } else if (w.timeLimitMinutes) {
     parts.push(`time limit ${timeLimitLabel(w.timeLimitMinutes)}`);
   }
+  for (const [on, label] of [
+    [w.countExternal, "External"],
+    [w.countSystem, "System"],
+  ] as const) {
+    if (on !== null) {
+      parts.push(`${on ? "counts" : "skips"} ${label} failed runs`);
+    }
+  }
   if (w.customRecipients) {
     parts.push("emails its own people");
   }

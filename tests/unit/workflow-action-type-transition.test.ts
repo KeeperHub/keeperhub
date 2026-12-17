@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { SENDER_NOT_CHOSEN } from "@/lib/safe/sender-not-chosen";
 import { buildConfigForActionTypeChange } from "@/lib/workflow/editor/action-type-transition";
 import { validateWorkflowActionConfigs } from "@/lib/workflow/validation/action-config";
+import { stepNeedsSender } from "@/lib/workflow/web3-connection";
 import { findActionById, flattenConfigFields } from "@/plugins/registry";
 
 const READ_CONTRACT_ABI = JSON.stringify([
@@ -136,6 +138,83 @@ describe("buildConfigForActionTypeChange", () => {
 
     expect(next.someLeftover).toBe("kept");
     expect(next.integrationId).toBeUndefined();
+  });
+
+  it("keeps the Web3 Connection between actions that read it", () => {
+    for (const [from, to] of [
+      ["web3/write-contract", "web3/transfer-funds"],
+      ["web3/transfer-token", "web3/approve-token"],
+      ["web3/approve-token", "robinhood/trade-stock-token"],
+      ["robinhood/trade-stock-token", "Write Contract"],
+    ]) {
+      const next = buildConfigForActionTypeChange(to, {
+        actionType: from,
+        web3Connection: "safe:safe-1",
+      });
+      expect(next.web3Connection).toBe("safe:safe-1");
+    }
+  });
+
+  it("drops a Safe, but keeps the EOA, on a switch to Batch Write Contract", () => {
+    const toBatch = (web3Connection: string) =>
+      buildConfigForActionTypeChange("web3/batch-write-contract", {
+        actionType: "web3/write-contract",
+        web3Connection,
+      }).web3Connection;
+    expect(toBatch("safe:safe-1")).toBeUndefined();
+    expect(toBatch("eoa")).toBe("eoa");
+    expect(toBatch("default")).toBe("default");
+  });
+
+  it("keeps the no-sender mark through Batch Write Contract and back, inert there", () => {
+    // The editor merges the new actionType before the transition runs.
+    const switchTo = (
+      actionType: string,
+      config: Record<string, unknown>
+    ): Record<string, unknown> =>
+      buildConfigForActionTypeChange(actionType, { ...config, actionType });
+    const onBatch = switchTo("web3/batch-write-contract", {
+      actionType: "web3/write-contract",
+      web3Connection: SENDER_NOT_CHOSEN,
+    });
+    expect(onBatch.web3Connection).toBe(SENDER_NOT_CHOSEN);
+    expect(stepNeedsSender(onBatch)).toBe(false);
+    const back = switchTo("web3/write-contract", onBatch);
+    expect(back.web3Connection).toBe(SENDER_NOT_CHOSEN);
+    expect(stepNeedsSender(back)).toBe(true);
+  });
+
+  it("keeps the no-sender mark through a switch to an action that ignores it and back", () => {
+    for (const via of ["aave-v3/supply", "web3/read-contract", "Condition"]) {
+      const away = buildConfigForActionTypeChange(via, {
+        actionType: "web3/write-contract",
+        web3Connection: SENDER_NOT_CHOSEN,
+      });
+      // Inert there, and the save keeps it, so the way back still needs a sender.
+      expect(away.web3Connection).toBe(SENDER_NOT_CHOSEN);
+      expect(
+        buildConfigForActionTypeChange("web3/write-contract", away)
+          .web3Connection
+      ).toBe(SENDER_NOT_CHOSEN);
+    }
+  });
+
+  it("drops the Web3 Connection on a switch to an action that ignores it", () => {
+    for (const to of [
+      "aave-v3/supply",
+      "lido/wrap",
+      "web3/sign-typed-data",
+      "web3/transfer-spl-token",
+      "web3/read-contract",
+      "discord/send-message",
+      "robinhood/get-stock-price",
+    ]) {
+      const next = buildConfigForActionTypeChange(to, {
+        actionType: "web3/write-contract",
+        web3Connection: "eoa",
+      });
+      expect(next.web3Connection).toBeUndefined();
+    }
   });
 
   it("produces a config that passes validation with no UNKNOWN_FIELD errors", () => {

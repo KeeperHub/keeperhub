@@ -21,7 +21,9 @@ import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { enforceDirectNodePolicy } from "@/lib/policy/direct-execution";
 import { applyRateLimitHeaders } from "@/lib/rate-limit-headers";
+import { runWithRpcAttribution } from "@/lib/rpc/engine/step-attribution";
 import { getErrorMessage } from "@/lib/utils";
+import { validateSendModeForSave } from "@/lib/workflow/validation/send-mode";
 import type { ResolvedAction } from "../_lib/action-resolver";
 import { resolveAction } from "../_lib/action-resolver";
 import type { ApiKeyContext } from "../_lib/auth";
@@ -710,7 +712,7 @@ async function executeNode(
   }
 }
 
-export async function POST(request: Request): Promise<NextResponse> {
+async function handlePost(request: Request): Promise<NextResponse> {
   const apiKeyCtx = await validateApiKey(request);
   if ("error" in apiKeyCtx) {
     return NextResponse.json(
@@ -816,6 +818,30 @@ export async function POST(request: Request): Promise<NextResponse> {
   );
   if (featureGuard.blocked) {
     return featureGuard.response;
+  }
+
+  // The same Send as checks a workflow save runs. On a chain without a relay the
+  // step refuses an explicit Private relay; the old flag alone sends publicly.
+  const sendModeCheck = await validateSendModeForSave(
+    [
+      {
+        id: "direct",
+        data: {
+          config: {
+            ...config,
+            actionType: resolved.actionType,
+            network: effectiveNetwork,
+          },
+        },
+      },
+    ],
+    { direct: true, organizationId: apiKeyCtx.organizationId }
+  );
+  if (!sendModeCheck.valid) {
+    return NextResponse.json(
+      { error: sendModeCheck.issues[0].message },
+      { status: HttpStatus.BAD_REQUEST }
+    );
   }
 
   if (effectiveIntegrationId) {
@@ -981,4 +1007,9 @@ export async function POST(request: Request): Promise<NextResponse> {
     ),
     rateLimit
   );
+}
+
+/** Runs in an RPC collector so the execution row records its endpoints. */
+export function POST(request: Request): Promise<NextResponse> {
+  return runWithRpcAttribution(() => handlePost(request));
 }
