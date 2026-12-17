@@ -79,11 +79,10 @@ vi.mock("@/lib/web3/wallet-helpers", async (importOriginal) => {
     ...(await importOriginal<typeof import("@/lib/web3/wallet-helpers")>()),
     getOrganizationWalletAddress: async () =>
       new e.Wallet(env.walletKey).address,
-    initializeWalletSigner: async (_org: string, rpcUrl: string) =>
-      new e.Wallet(
-        env.walletKey,
-        new e.JsonRpcProvider(rpcUrl, 31_337, { staticNetwork: true })
-      ),
+    initializeWalletSigner: async (
+      _org: string,
+      rpcManager: { getProvider: () => import("ethers").Provider }
+    ) => new e.Wallet(env.walletKey, rpcManager.getProvider()),
   };
 });
 vi.mock("@/lib/safe/signer-resolver", async (importOriginal) => {
