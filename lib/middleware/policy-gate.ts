@@ -102,8 +102,16 @@ export async function policyRefusalFor(
   }
 
   const { capability, resource, creates } = match.governance;
+  // The organization whose resource is changing, which is not always the one
+  // the caller is acting in: a session carries its active organization, while a
+  // route under /api/organizations/[organizationId] names its target in the
+  // path. Judging such a change against the caller's own policy set would read
+  // one organization's rules over another's resource, so the resource's
+  // organization is what decides, and the role is read there too.
+  const targetOrganizationId =
+    match.params.organizationId ?? context.organizationId;
   const role = toPolicyRole(
-    await getOrgRole(context.userId, context.organizationId)
+    await getOrgRole(context.userId, targetOrganizationId)
   );
   if (role === null) {
     // No membership row, or one naming a role this build does not know. Reading
@@ -128,7 +136,7 @@ export async function policyRefusalFor(
 
   const verdict = await decideControlPlane({
     projectId: stringField(body, "projectId"),
-    organizationId: context.organizationId,
+    organizationId: targetOrganizationId,
     userId: context.userId,
     role,
     capability,
