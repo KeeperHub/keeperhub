@@ -74,6 +74,17 @@ export const PolicyDecisionReason = {
   STORE_UNAVAILABLE: "store_unavailable",
   /** The engine itself threw. Never allow on an internal error. */
   ENGINE_ERROR: "engine_error",
+  /**
+   * The payload spends from a wallet another organization owns. The policy set
+   * about to be consulted is not the one that governs those funds, so there is
+   * no question this organization's rules could answer.
+   */
+  CROSS_ORGANIZATION_SENDER: "cross_organization_sender",
+  /**
+   * Nothing could read what the payload signs. An encoding no decoder claims
+   * cannot be judged, and an unreadable request is refused rather than trusted.
+   */
+  UNDECODABLE_PAYLOAD: "undecodable_payload",
 } as const;
 
 export type PolicyDecisionReason =

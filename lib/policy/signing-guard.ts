@@ -24,6 +24,9 @@ import {
 import { unwrapForwardedCall } from "@/lib/policy/safe-unwrap";
 import { programsInvoked } from "@/lib/policy/solana-programs";
 import type { Fact, PolicyFacts } from "@/lib/policy/types";
+import { withUsdValue } from "./price";
+import { decodeSigningIntent } from "./signing-intent";
+import { organizationOwningWallet } from "./wallet-owner";
 
 const UNKNOWN = { state: FactState.UNKNOWN } as const;
 
@@ -150,8 +153,19 @@ function signingFacts(input: {
  */
 export async function assertSigningAllowed(
   context: SigningContext,
-  tx: { to?: string | null; data?: string | null; value?: bigint | null }
+  tx: {
+    to?: string | null;
+    data?: string | null;
+    value?: bigint | null;
+    /** The spending account, when the payload names one. */
+    from?: string | null;
+  }
 ): Promise<void> {
+  // Before anything about the target: whose money is this. A rule about what an
+  // organization may do means nothing if the signature spends another
+  // organization's wallet.
+  await assertSenderBelongsToOrganization(context, tx.from);
+
   const to = tx.to;
   if (!to) {
     // A contract deployment has no target to name. Nothing in the identifier
@@ -195,13 +209,24 @@ async function decide(
       ? Capability.ASSET_TRANSFER_NATIVE
       : Capability.CONTRACT_WRITE;
 
-  const facts = signingFacts({
+  const base = signingFacts({
     chainId: context.chainId,
     to,
     selector,
     valueWei,
     capability: baseCapability,
   });
+
+  // A dollar ceiling can only bind on something that has been priced. A plain
+  // value transfer can be: its whole worth is the native amount, which is in
+  // hand. A call with calldata cannot, because without an ABI there is no
+  // telling what tokens it moves, and pricing only its native value would put a
+  // token transfer under the ceiling at nothing. So that case keeps the fact
+  // absent, which a limit refuses rather than measures.
+  const facts =
+    selector === EMPTY_CALLDATA
+      ? await withUsdValue(base, context.chainId)
+      : base;
 
   // What the function actually does, read from the contract rather than
   // assumed, so a rule about borrowing binds here too.
@@ -252,6 +277,62 @@ async function decide(
  * return the thing that is guarded, rather than whichever helper happened to be
  * reached.
  */
+/**
+ * Refuse a signature that would spend from an account this organization does
+ * not hold.
+ *
+ * The organization on the context is the one whose policy is about to be
+ * consulted. If the payload spends from a wallet another organization owns,
+ * then consulting this organization's policy answers the wrong question: the
+ * wallet's own organization is the one whose rules govern its funds, and it has
+ * not been asked. Refusing is the only answer that is not a guess.
+ */
+async function assertSenderBelongsToOrganization(
+  context: SigningContext,
+  from: string | null | undefined
+): Promise<void> {
+  if (!from) {
+    return;
+  }
+  const owner = await organizationOwningWallet(from);
+  if (owner === null) {
+    // Not a wallet KeeperHub holds, so no organization's funds are at stake and
+    // there is nothing for a signer here to spend. Left to the rules below.
+    return;
+  }
+  if (owner !== context.organizationId) {
+    throw new PolicyDeniedError({
+      reason: PolicyDecisionReason.CROSS_ORGANIZATION_SENDER,
+    });
+  }
+}
+
+/**
+ * The signing check for a payload whose fields are not already in hand.
+ *
+ * A broadcast of something signed earlier, a blob handed over for signature, a
+ * typed-data authorization: each is a request to move value, and each arrives
+ * encoded. Decoding first is what makes the rules apply to the transaction
+ * rather than to the shape the caller chose to send it in.
+ */
+export async function assertSigningAllowedForPayload(
+  context: SigningContext,
+  payload: unknown
+): Promise<void> {
+  const intent = decodeSigningIntent(payload);
+  if (intent === null) {
+    // Nothing here can say what this signs. Treating an unreadable payload as
+    // permitted is how an encoding becomes a way around every rule.
+    throw new PolicyDeniedError({
+      reason: PolicyDecisionReason.UNDECODABLE_PAYLOAD,
+    });
+  }
+  await assertSigningAllowed(
+    intent.chainId === null ? context : { ...context, chainId: intent.chainId },
+    intent
+  );
+}
+
 const GUARDED_SIGNING_METHODS = new Set(["sendTransaction", "signTransaction"]);
 
 export function guardSigner(
@@ -270,7 +351,11 @@ export function guardSigner(
         to?: string | null;
         data?: string | null;
         value?: bigint | null;
+        from?: string | null;
       }) => {
+        // `from` is carried through when the request names one, so a signature
+        // that would spend another organization's wallet is refused here too
+        // and not only on the payload path.
         await assertSigningAllowed(context, tx);
         return await (
           target as unknown as Record<

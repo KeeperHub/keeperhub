@@ -41,6 +41,10 @@ export const POLICY_DENIAL_MESSAGE: Readonly<
     "Blocked: this workflow has not been given access to that resource.",
   [Reason.NO_PRINCIPAL]:
     "Blocked: the organization could not be determined for this request.",
+  [Reason.CROSS_ORGANIZATION_SENDER]:
+    "Blocked: this would spend from a wallet that belongs to another organization.",
+  [Reason.UNDECODABLE_PAYLOAD]:
+    "Blocked: what this would sign could not be read, so it cannot be checked against the policy that governs it.",
   [Reason.STORE_UNAVAILABLE]:
     "Blocked: the policy service is unavailable, so this action cannot be authorized.",
   [Reason.ENGINE_ERROR]: "Blocked: the policy check could not be completed.",
