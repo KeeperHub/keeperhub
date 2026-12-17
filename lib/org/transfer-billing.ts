@@ -82,7 +82,7 @@ export async function revertBillingEmailMove(
     await getBillingProvider().updateCustomerEmail(move.customerId, move.from);
   } catch (error) {
     logSystemError(
-      ErrorCategory.EXTERNAL_SERVICE,
+      ErrorCategory.PROVIDER,
       "[Transfer ownership] Billing email rollback failed",
       error,
       { organization_id: move.organizationId }

@@ -40,7 +40,7 @@ vi.mock("@/lib/turnkey/turnkey-client", () => ({
   updateTurnkeyUserEmail,
 }));
 vi.mock("@/lib/logging", () => ({
-  ErrorCategory: { EXTERNAL_SERVICE: "external_service" },
+  ErrorCategory: { PROVIDER: "provider" },
   logSystemError,
 }));
 
@@ -175,7 +175,7 @@ describe("apply and revert", () => {
 
     await expect(revertWalletEmailMove(MOVE)).resolves.toBeUndefined();
     expect(logSystemError).toHaveBeenCalledWith(
-      "external_service",
+      "provider",
       "[Transfer ownership] Wallet email rollback failed",
       expect.any(Error),
       { organization_id: ORG }

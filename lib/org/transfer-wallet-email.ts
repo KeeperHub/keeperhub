@@ -95,7 +95,7 @@ export async function revertWalletEmailMove(
     await updateTurnkeyUserEmail(move.subOrgId, move.userId, move.from);
   } catch (error) {
     logSystemError(
-      ErrorCategory.EXTERNAL_SERVICE,
+      ErrorCategory.PROVIDER,
       "[Transfer ownership] Wallet email rollback failed",
       error,
       { organization_id: move.organizationId }

@@ -51,7 +51,10 @@ vi.mock("@/lib/org/transfer-notices", () => ({
   sendTransferredNotices,
   sendDeclinedNotice,
 }));
-vi.mock("@/lib/org/transfer-moves", () => ({ planTransferMoves }));
+vi.mock("@/lib/org/transfer-moves", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/org/transfer-moves")>()),
+  planTransferMoves,
+}));
 vi.mock("@/lib/security/audit-log", () => ({
   recordAuditEvent,
   recordAuditEvents,
@@ -60,7 +63,7 @@ vi.mock("@/lib/security/audit-log", () => ({
 }));
 vi.mock("@/lib/security/audit-alerts", () => ({ alertHighRiskAudit }));
 vi.mock("@/lib/logging", () => ({
-  ErrorCategory: { DATABASE: "db" },
+  ErrorCategory: { DATABASE: "db", PROVIDER: "provider" },
   logSystemError,
   logSystemWarn,
 }));
@@ -82,6 +85,11 @@ import { POST as ACCEPT } from "@/app/api/ownership-transfers/[token]/accept/rou
 import { POST as DECLINE } from "@/app/api/ownership-transfers/[token]/decline/route";
 import { GET } from "@/app/api/ownership-transfers/[token]/route";
 import { openLink } from "@/lib/org/transfer-link";
+import {
+  TRANSFER_MOVE_KINDS,
+  TransferMoveError,
+  type TransferMoveKind,
+} from "@/lib/org/transfer-moves";
 
 const TOKEN = "tok_1";
 const ORG = "org_1";
@@ -114,6 +122,8 @@ const ACCEPTED = {
   newOwnerMemberId: "m_admin",
   newOwnerUserId: ADMIN_ID,
   previousWalletCreatorIds: [OWNER_ID, "u_old"],
+  previousWalletEmails: ["alex@example.com"],
+  walletEmail: "sam@example.com",
 };
 const BASE = `http://localhost/api/ownership-transfers/${TOKEN}`;
 const CONTEXT = { params: Promise.resolve({ token: TOKEN }) };
@@ -372,11 +382,13 @@ describe("POST /api/ownership-transfers/:token/accept", () => {
         before: {
           ownerMemberId: "m_owner",
           walletCreatorIds: [OWNER_ID, "u_old"],
+          walletEmails: ["alex@example.com"],
         },
         after: {
           ownerMemberId: "m_admin",
           requestedBy: OWNER_ID,
           walletCreatorIds: [ADMIN_ID],
+          walletEmails: ["sam@example.com"],
         },
         actor,
         metadata: { ip: "1.2.3.4" },
@@ -419,6 +431,7 @@ describe("POST /api/ownership-transfers/:token/accept", () => {
       organizationId: ORG,
       previousOwnerUserId: OWNER_ID,
       newOwnerUserId: ADMIN_ID,
+      moved: { billing: false, wallet: true },
     });
   });
 
@@ -426,12 +439,20 @@ describe("POST /api/ownership-transfers/:token/accept", () => {
     acceptRequest.mockResolvedValue({
       ...ACCEPTED,
       previousWalletCreatorIds: [],
+      previousWalletEmails: [],
+      walletEmail: null,
     });
 
     await accept();
+    await emailsSent();
 
     const [[first]] = recordAuditEvents.mock.calls[0];
     expect(first.after.walletCreatorIds).toEqual([]);
+    expect(first.after.walletEmails).toEqual([]);
+    expect(sendTransferredNotices.mock.calls[0][0].moved).toEqual({
+      billing: false,
+      wallet: false,
+    });
   });
 
   it("answers before the emails are sent, and still 200 when they fail", async () => {
@@ -491,7 +512,7 @@ describe("POST /api/ownership-transfers/:token/accept", () => {
 
     expect(response.status).toBe(500);
     expect((await response.json()).error).toBe("Failed to accept ownership");
-    expect(logSystemError).toHaveBeenCalled();
+    expect(logSystemError.mock.calls[0][0]).toBe("db");
     expect(alertHighRiskAudit).not.toHaveBeenCalled();
     await emailsSent();
     expect(sendTransferredNotices).not.toHaveBeenCalled();
@@ -500,8 +521,15 @@ describe("POST /api/ownership-transfers/:token/accept", () => {
 
 describe("POST /api/ownership-transfers/:token/accept outside changes", () => {
   // A change outside the database; records when it is applied and reverted.
-  function fakeMove(name: string, applyError?: Error) {
+  function fakeMove(
+    name: string,
+    applyError?: Error,
+    kind: TransferMoveKind = TRANSFER_MOVE_KINDS.walletEmail
+  ) {
     return {
+      kind,
+      from: `${name}-from@example.com`,
+      to: `${name}-to@example.com`,
       apply: vi.fn(() => {
         order.push(name);
         return applyError ? Promise.reject(applyError) : Promise.resolve();
@@ -547,12 +575,41 @@ describe("POST /api/ownership-transfers/:token/accept outside changes", () => {
     expect(billing.revert).not.toHaveBeenCalled();
   });
 
-  it("refuses the transfer when a provider cannot be read", async () => {
-    planTransferMoves.mockRejectedValue(new Error("turnkey down"));
+  it("records the billing email move in the trail and tells both people", async () => {
+    planTransferMoves.mockResolvedValue([
+      fakeMove("billing", undefined, TRANSFER_MOVE_KINDS.billingEmail),
+      fakeMove("wallet"),
+    ]);
+
+    await accept();
+    await emailsSent();
+
+    const [[first]] = recordAuditEvents.mock.calls[0];
+    expect(first.before.billingEmail).toBe("billing-from@example.com");
+    expect(first.after.billingEmail).toBe("billing-to@example.com");
+    expect(sendTransferredNotices.mock.calls[0][0].moved).toEqual({
+      billing: true,
+      wallet: true,
+    });
+  });
+
+  it("leaves billing out of the trail when it does not move", async () => {
+    await accept();
+
+    const [[first]] = recordAuditEvents.mock.calls[0];
+    expect(first.before).not.toHaveProperty("billingEmail");
+    expect(first.after).not.toHaveProperty("billingEmail");
+  });
+
+  it("refuses the transfer when a provider cannot be read, logged as a provider error", async () => {
+    planTransferMoves.mockRejectedValue(
+      new TransferMoveError(new Error("turnkey down"))
+    );
 
     const response = await accept();
     await emailsSent();
 
+    expect(logSystemError.mock.calls[0][0]).toBe("provider");
     expect(response.status).toBe(500);
     expect(acceptRequest).not.toHaveBeenCalled();
     expect(sendTransferredNotices).not.toHaveBeenCalled();
@@ -560,7 +617,10 @@ describe("POST /api/ownership-transfers/:token/accept outside changes", () => {
 
   it("rolls back and reverts only the started changes, newest first, when one fails", async () => {
     const billing = fakeMove("billing");
-    const wallet = fakeMove("wallet", new Error("turnkey timeout"));
+    const wallet = fakeMove(
+      "wallet",
+      new TransferMoveError(new Error("turnkey timeout"))
+    );
     const later = fakeMove("later");
     planTransferMoves.mockResolvedValue([billing, wallet, later]);
 
@@ -576,6 +636,7 @@ describe("POST /api/ownership-transfers/:token/accept outside changes", () => {
     ]);
     expect(later.apply).not.toHaveBeenCalled();
     expect(later.revert).not.toHaveBeenCalled();
+    expect(logSystemError.mock.calls[0][0]).toBe("provider");
     expect(alertHighRiskAudit).not.toHaveBeenCalled();
     expect(sendTransferredNotices).not.toHaveBeenCalled();
   });

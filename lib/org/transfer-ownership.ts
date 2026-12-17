@@ -28,6 +28,10 @@ export type TransferOwnershipResult =
       newOwnerUserId: string;
       /** Every org wallet row's creator before the move; empty without a wallet. */
       previousWalletCreatorIds: string[];
+      /** Every org wallet row's email before the move; empty without a wallet. */
+      previousWalletEmails: string[];
+      /** The email the wallet rows now carry; null when it did not change. */
+      walletEmail: string | null;
     }
   | { success: false; error: TransferOwnershipError };
 
@@ -125,8 +129,8 @@ export async function precheckTransfer(
  * an admin and the admin the owner. The org wallet's creator link (which gates
  * key export), its email and its web3 connection move with it. Member and user
  * rows are locked first, so a member removed, re-roled or deactivated
- * meanwhile is seen. The owner is demoted before the admin is promoted: one owner row per
- * organization.
+ * meanwhile is seen. The owner is demoted before the admin is promoted: one
+ * owner row per organization.
  */
 export async function transferOwnership(
   tx: Tx,
@@ -152,17 +156,23 @@ export async function transferOwnership(
     .where(eq(member.id, target.id));
 
   const wallets = await tx
-    .select({ userId: organizationWallets.userId })
+    .select({
+      userId: organizationWallets.userId,
+      email: organizationWallets.email,
+    })
     .from(organizationWallets)
     .where(eq(organizationWallets.organizationId, params.organizationId))
     .for("update");
+  // The wallet email follows the owner; kept when the new owner has no
+  // address to show.
+  const walletEmail = wallets.length > 0 ? deliverableAddress(target) : null;
   if (wallets.length > 0) {
-    // The wallet email follows the owner; kept when the new owner has no
-    // address to show.
-    const email = deliverableAddress(target);
     await tx
       .update(organizationWallets)
-      .set({ userId: target.userId, ...(email ? { email } : {}) })
+      .set({
+        userId: target.userId,
+        ...(walletEmail ? { email: walletEmail } : {}),
+      })
       .where(eq(organizationWallets.organizationId, params.organizationId));
     // The wallet's web3 connection too: a deactivated creator freezes it.
     await tx
@@ -182,5 +192,7 @@ export async function transferOwnership(
     newOwnerMemberId: target.id,
     newOwnerUserId: target.userId,
     previousWalletCreatorIds: [...new Set(wallets.map((row) => row.userId))],
+    previousWalletEmails: [...new Set(wallets.map((row) => row.email))],
+    walletEmail,
   };
 }

@@ -28,16 +28,20 @@ vi.mock("@/lib/org/transfer-wallet-email", () => ({
   revertWalletEmailMove,
 }));
 
-import { planTransferMoves } from "@/lib/org/transfer-moves";
+import {
+  planTransferMoves,
+  TRANSFER_MOVE_KINDS,
+  TransferMoveError,
+} from "@/lib/org/transfer-moves";
 
 const PARAMS = {
   organizationId: "org_1",
   previousOwnerUserId: "u_owner",
   newOwnerUserId: "u_admin",
 };
-const BILLING = { customerId: "cus_1" };
-const WALLET_1 = { subOrgId: "sub_1" };
-const WALLET_2 = { subOrgId: "sub_2" };
+const BILLING = { customerId: "cus_1", from: "alex@x.io", to: "sam@x.io" };
+const WALLET_1 = { subOrgId: "sub_1", from: "alex@x.io", to: "sam@x.io" };
+const WALLET_2 = { subOrgId: "sub_2", from: "old@x.io", to: "sam@x.io" };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -51,7 +55,23 @@ describe("planTransferMoves", () => {
 
     expect(planBillingEmailMove).toHaveBeenCalledWith(PARAMS);
     expect(planWalletEmailMoves).toHaveBeenCalledWith(PARAMS);
-    expect(moves).toHaveLength(3);
+    expect(moves.map(({ kind, from, to }) => ({ kind, from, to }))).toEqual([
+      {
+        kind: TRANSFER_MOVE_KINDS.billingEmail,
+        from: "alex@x.io",
+        to: "sam@x.io",
+      },
+      {
+        kind: TRANSFER_MOVE_KINDS.walletEmail,
+        from: "alex@x.io",
+        to: "sam@x.io",
+      },
+      {
+        kind: TRANSFER_MOVE_KINDS.walletEmail,
+        from: "old@x.io",
+        to: "sam@x.io",
+      },
+    ]);
 
     for (const move of moves) {
       await move.apply();
@@ -70,9 +90,22 @@ describe("planTransferMoves", () => {
     expect(await planTransferMoves(PARAMS)).toEqual([]);
   });
 
-  it("fails when either provider cannot be read", async () => {
-    planWalletEmailMoves.mockRejectedValue(new Error("turnkey down"));
+  it("fails as a provider error when either provider cannot be read", async () => {
+    const cause = new Error("turnkey down");
+    planWalletEmailMoves.mockRejectedValue(cause);
 
-    await expect(planTransferMoves(PARAMS)).rejects.toThrow("turnkey down");
+    const error = await planTransferMoves(PARAMS).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TransferMoveError);
+    expect((error as TransferMoveError).cause).toBe(cause);
+  });
+
+  it("fails an apply as a provider error, so the route logs it as one", async () => {
+    const cause = new Error("stripe timeout");
+    applyBillingEmailMove.mockRejectedValue(cause);
+    const [billing] = await planTransferMoves(PARAMS);
+
+    const error = await billing.apply().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TransferMoveError);
+    expect((error as TransferMoveError).cause).toBe(cause);
   });
 });

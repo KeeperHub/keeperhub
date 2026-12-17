@@ -193,6 +193,8 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
       newOwnerMemberId: memberId(ADMIN),
       newOwnerUserId: ADMIN,
       previousWalletCreatorIds: [],
+      previousWalletEmails: [],
+      walletEmail: null,
     });
     expect(await rolesOf(ORG)).toMatchObject({
       [OWNER]: "admin",
@@ -228,7 +230,12 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
     await addWallet("b2", OWNER, true);
     await addWallet("c3", OUTSIDER, true, OTHER_ORG);
 
-    expect((await transfer(OWNER, memberId(ADMIN))).success).toBe(true);
+    const result = await transfer(OWNER, memberId(ADMIN));
+    expect(result).toMatchObject({
+      success: true,
+      previousWalletEmails: [`${OWNER}@transfer-owner.test`],
+      walletEmail: `${ADMIN}@transfer-owner.test`,
+    });
     expect(await walletEmails(ORG)).toEqual([`${ADMIN}@transfer-owner.test`]);
     expect(await walletEmails(OTHER_ORG)).toEqual([
       `${OUTSIDER}@transfer-owner.test`,
@@ -239,7 +246,8 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
     await addWallet("b2", OWNER, true);
     await queryClient`UPDATE users SET email_verified = false WHERE id = ${ADMIN}`;
 
-    expect((await transfer(OWNER, memberId(ADMIN))).success).toBe(true);
+    const result = await transfer(OWNER, memberId(ADMIN));
+    expect(result).toMatchObject({ success: true, walletEmail: null });
     expect(await walletCreators(ORG)).toEqual([ADMIN]);
     expect(await walletEmails(ORG)).toEqual([`${OWNER}@transfer-owner.test`]);
   });

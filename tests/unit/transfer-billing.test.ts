@@ -23,7 +23,7 @@ vi.mock("@/lib/billing/providers", () => ({
   getBillingProvider: () => ({ getBillingDetails, updateCustomerEmail }),
 }));
 vi.mock("@/lib/logging", () => ({
-  ErrorCategory: { EXTERNAL_SERVICE: "external_service" },
+  ErrorCategory: { PROVIDER: "provider" },
   logSystemError,
 }));
 vi.mock("@/lib/db", () => ({
@@ -181,7 +181,7 @@ describe("apply and revert", () => {
 
     await expect(revertBillingEmailMove(MOVE)).resolves.toBeUndefined();
     expect(logSystemError).toHaveBeenCalledWith(
-      "external_service",
+      "provider",
       "[Transfer ownership] Billing email rollback failed",
       expect.any(Error),
       { organization_id: ORG }

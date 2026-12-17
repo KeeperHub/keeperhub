@@ -203,9 +203,10 @@ export function TransferOwnershipDialog({
                 them.
               </li>
               <li>
-                Billing receipts and the organization wallet&apos;s email move
-                to them, unless the billing email was set to a separate address.
-                Failure alerts go to them unless people are picked under
+                Billing receipts move to them if the billing email is still
+                yours; one set to a separate address stays. The organization
+                wallet&apos;s email moves to their verified email, if they have
+                one. Failure alerts go to them unless people are picked under
                 Settings &gt; Organization &gt; Alerts &gt; Who gets alerts.
               </li>
               <li>

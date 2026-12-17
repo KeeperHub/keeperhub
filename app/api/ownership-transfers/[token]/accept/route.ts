@@ -6,7 +6,12 @@ import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import { readFields } from "@/lib/org/transfer-body";
 import { closed, openLink } from "@/lib/org/transfer-link";
-import { planTransferMoves, type TransferMove } from "@/lib/org/transfer-moves";
+import {
+  planTransferMoves,
+  TRANSFER_MOVE_KINDS,
+  type TransferMove,
+  TransferMoveError,
+} from "@/lib/org/transfer-moves";
 import { sendTransferredNotices } from "@/lib/org/transfer-notices";
 import { acceptRequest } from "@/lib/org/transfer-request";
 import { ORG_ROLES } from "@/lib/organization/role-label";
@@ -64,6 +69,9 @@ export async function POST(
       previousOwnerUserId: found.fromUserId,
       newOwnerUserId: userId,
     });
+    const billingMove = moves.find(
+      (move) => move.kind === TRANSFER_MOVE_KINDS.billingEmail
+    );
     const started: TransferMove[] = [];
     const result = await db
       .transaction(async (tx) => {
@@ -88,6 +96,8 @@ export async function POST(
                 before: {
                   ownerMemberId: outcome.previousOwnerMemberId,
                   walletCreatorIds: outcome.previousWalletCreatorIds,
+                  walletEmails: outcome.previousWalletEmails,
+                  ...(billingMove ? { billingEmail: billingMove.from } : {}),
                 },
                 after: {
                   ownerMemberId: outcome.newOwnerMemberId,
@@ -96,6 +106,10 @@ export async function POST(
                     outcome.previousWalletCreatorIds.length > 0
                       ? [outcome.newOwnerUserId]
                       : [],
+                  walletEmails: outcome.walletEmail
+                    ? [outcome.walletEmail]
+                    : outcome.previousWalletEmails,
+                  ...(billingMove ? { billingEmail: billingMove.to } : {}),
                 },
               },
               {
@@ -151,6 +165,10 @@ export async function POST(
       organizationId,
       previousOwnerUserId: found.fromUserId,
       newOwnerUserId: userId,
+      moved: {
+        billing: billingMove !== undefined,
+        wallet: result.walletEmail !== null,
+      },
     }).catch(() => undefined);
 
     return NextResponse.json({ success: true, organizationId });
@@ -167,7 +185,9 @@ export async function POST(
       return closed();
     }
     logSystemError(
-      ErrorCategory.DATABASE,
+      error instanceof TransferMoveError
+        ? ErrorCategory.PROVIDER
+        : ErrorCategory.DATABASE,
       "[Transfer ownership] Accept failed",
       error,
       {
