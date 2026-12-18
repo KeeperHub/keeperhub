@@ -15,7 +15,7 @@ import {
   openRequest,
   saveRequest,
 } from "@/lib/org/transfer-request";
-import { ORG_ROLES } from "@/lib/organization/role-label";
+import { OrgRoles } from "@/lib/organization/role-label";
 import {
   AUDIT_ACTIONS,
   AUDIT_RESOURCE_TYPES,
@@ -73,7 +73,7 @@ export async function POST(
     const authorized = await authorizeAction({
       session,
       action: STEP_UP_ACTIONS.orgOwnershipTransfer,
-      roleFloor: ORG_ROLES.owner,
+      roleFloor: OrgRoles.OWNER,
       organizationId,
       body: factors,
       headers: request.headers,
@@ -163,7 +163,7 @@ export async function GET(
       return unauthorized();
     }
     if (
-      (await getOrgRole(session.user.id, organizationId)) !== ORG_ROLES.owner
+      (await getOrgRole(session.user.id, organizationId)) !== OrgRoles.OWNER
     ) {
       return refusal("NOT_OWNER");
     }
@@ -208,7 +208,7 @@ export async function DELETE(
       return unauthorized();
     }
     if (
-      (await getOrgRole(session.user.id, organizationId)) !== ORG_ROLES.owner
+      (await getOrgRole(session.user.id, organizationId)) !== OrgRoles.OWNER
     ) {
       return refusal("NOT_OWNER");
     }

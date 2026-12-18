@@ -12,7 +12,6 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { STATUS_DISPLAY } from "@/lib/analytics/status-display";
 import {
   analyticsLoadingAtom,
@@ -38,7 +37,7 @@ const CHART_STATUSES = {
  * name instead, a two-month custom window printed the same day four times over
  * because its buckets were still an hour wide.
  */
-function formatTimestamp(value: string, intervalMs: number): string {
+export function formatTimestamp(value: string, intervalMs: number): string {
   const date = new Date(value);
 
   if (intervalMs >= DAY_MS) {
@@ -95,7 +94,7 @@ type CustomTooltipProps = {
   intervalMs: number;
 };
 
-function ChartTooltip({
+export function ChartTooltip({
   active,
   payload,
   label,
@@ -131,7 +130,7 @@ function ChartTooltip({
   );
 }
 
-function ChartSkeleton(): ReactNode {
+export function ChartSkeleton(): ReactNode {
   return (
     <div className="flex h-[300px] items-center justify-center">
       <div className="h-full w-full animate-pulse rounded bg-muted" />
@@ -225,7 +224,8 @@ function TimeSeriesContent({
   );
 }
 
-export function TimeSeriesChart(): ReactNode {
+/** Runs per bucket, by status: the analytics chart's executions view. */
+export function ExecutionTimeline(): ReactNode {
   const timeSeries = useAtomValue(analyticsTimeSeriesAtom);
   const intervalMs = useAtomValue(analyticsTimeSeriesIntervalAtom);
   const loading = useAtomValue(analyticsLoadingAtom);
@@ -242,17 +242,12 @@ export function TimeSeriesChart(): ReactNode {
   const isReady = !(loading && chartData.length === 0);
 
   return (
-    <Card data-ready={String(isReady)} data-testid="time-series-chart">
-      <CardHeader>
-        <CardTitle>Execution Timeline</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <TimeSeriesContent
-          chartData={chartData}
-          intervalMs={intervalMs}
-          loading={loading}
-        />
-      </CardContent>
-    </Card>
+    <div data-ready={String(isReady)} data-testid="time-series-chart">
+      <TimeSeriesContent
+        chartData={chartData}
+        intervalMs={intervalMs}
+        loading={loading}
+      />
+    </div>
   );
 }

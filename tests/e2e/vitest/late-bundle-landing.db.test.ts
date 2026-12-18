@@ -185,18 +185,26 @@ const sweepChain = vi.hoisted(() => {
     fallbackNode: unknown;
   };
 });
-vi.mock("@/lib/rpc/provider-factory", () => ({
-  getRpcProvider: async () => {
-    sweepChain.platformBuilds += 1;
-    if (sweepChain.platformFails) {
-      throw new Error("Chain not found or not enabled");
-    }
-    if (sweepChain.platformHangs) {
-      return await new Promise<never>(() => undefined);
-    }
-    return sweepManager();
-  },
-}));
+// KeeperHub's endpoints for the sweep and the nonce verdicts (the SEND_CHECK scope).
+vi.mock("@/lib/rpc/engine", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/rpc/engine")>();
+  return {
+    ...actual,
+    rpc: {
+      ...actual.rpc,
+      evm: async () => {
+        sweepChain.platformBuilds += 1;
+        if (sweepChain.platformFails) {
+          throw new Error("Chain not found or not enabled");
+        }
+        if (sweepChain.platformHangs) {
+          return await new Promise<never>(() => undefined);
+        }
+        return { manager: sweepManager() };
+      },
+    },
+  };
+});
 // The platform's failover manager over sweepChain.
 const sweepManager = () => ({
   executeWithFailover: async (
@@ -722,6 +730,37 @@ describe.skipIf(SKIP)("late landing of a not landed bundle", () => {
       );
       await manager.endSession(session);
     }
+
+    it("under own RPC only, the verdicts read the organization's endpoints and never build KeeperHub's", async () => {
+      const bundleRun = await run("not_landed");
+      await droppedBundle(bundleRun, 7, [hash("1")]);
+      await setRow(7, { submittedAt: new Date(Date.now() - 11 * 60_000) });
+      const node = provider({
+        transactionCount: 8,
+        latestBlock: 600,
+        mined: { [hash("1")]: 1 },
+      });
+      const manager = new nonces.NonceManager();
+      seq += 1;
+      const builds = sweepChain.platformBuilds;
+      const { session } = await manager.startSession(
+        WALLET,
+        CHAIN_ID,
+        `${PREFIX}own${seq}`,
+        {
+          executeWithFailover: (operation: (p: unknown) => Promise<unknown>) =>
+            operation(node),
+          usesUserRpc: () => true,
+          ownRpcOnly: () => true,
+        } as never
+      );
+      await manager.endSession(session);
+      expect(sweepChain.platformBuilds).toBe(builds);
+      expect(await rowAt(7)).toMatchObject({
+        status: "confirmed",
+        txHash: hash("1"),
+      });
+    });
 
     it("a user's RPC that hides a landing cannot mark the bundle replaced: the platform's receipt confirms it", async () => {
       const bundleRun = await run("not_landed");

@@ -18,9 +18,11 @@ vi.mock("@/lib/web3/wallet-helpers", () => ({
     .mockResolvedValue("0x1111111111111111111111111111111111111111"),
 }));
 const estimateGas = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/rpc/provider-factory", () => ({
-  getRpcProvider: vi.fn(),
-}));
+const evm = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/rpc/engine", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/rpc/engine")>();
+  return { ...actual, rpc: { ...actual.rpc, evm } };
+});
 
 vi.mock("@/lib/safe/signer-resolver", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/safe/signer-resolver")>()),
@@ -28,7 +30,6 @@ vi.mock("@/lib/safe/signer-resolver", async (importOriginal) => ({
 }));
 
 import { POST } from "@/app/api/gas/estimate/route";
-import { getRpcProvider } from "@/lib/rpc/provider-factory";
 import { PrivateRelayUnavailableError } from "@/lib/rpc/providers";
 
 function estimate(actionSlug: string, config: Record<string, unknown>) {
@@ -40,19 +41,33 @@ function estimate(actionSlug: string, config: Record<string, unknown>) {
   );
 }
 
+// An engine client over a manager; role "private" means the route is on the relay.
+function client(manager: unknown, role: "private" | "primary" = "private") {
+  return {
+    manager,
+    route: {
+      chain: { chainId: 1, name: "Ethereum" },
+      primary: { role },
+      ownRpcOnly: false,
+    },
+  };
+}
+
 const TRANSFER = {
   recipientAddress: "0x2222222222222222222222222222222222222222",
   amount: "1",
 };
 
 beforeEach(() => {
-  vi.mocked(getRpcProvider).mockReset();
-  vi.mocked(getRpcProvider).mockResolvedValue({
-    hasPrivateRelayPrimary: () => true,
-    assertPrivateRelayChain: () => Promise.resolve(),
-    executeWithFailover: (fn: (provider: unknown) => unknown) =>
-      fn({ estimateGas }),
-  } as never);
+  evm.mockReset();
+  evm.mockResolvedValue(
+    client({
+      hasPrivateRelayPrimary: () => true,
+      assertPrivateRelayChain: () => Promise.resolve(),
+      executeWithFailover: (fn: (provider: unknown) => unknown) =>
+        fn({ estimateGas }),
+    })
+  );
   estimateGas.mockResolvedValue(BigInt(21_000));
 });
 
@@ -63,23 +78,20 @@ describe("editor gas estimate and Send as", () => {
       sendMode: "private-relay",
     });
     expect(response.status).toBe(200);
-    expect(vi.mocked(getRpcProvider).mock.calls[0]?.[0]).toMatchObject({
-      usePrivateMempool: true,
+    expect(evm.mock.calls[0]?.[2]).toEqual({
+      purpose: "write",
+      privateMempool: { strict: true },
     });
   });
 
   it("uses the regular RPC for a normal send", async () => {
     await estimate("transfer-funds", TRANSFER);
-    expect(vi.mocked(getRpcProvider).mock.calls[0]?.[0]).toMatchObject({
-      usePrivateMempool: false,
-    });
+    expect(evm.mock.calls[0]?.[2]).toEqual({ purpose: "write" });
   });
 
   it("says why when the network has no relay", async () => {
     // Only an explicit sendMode is refused there; the old flag alone estimates publicly.
-    vi.mocked(getRpcProvider).mockRejectedValue(
-      new PrivateRelayUnavailableError("no relay here")
-    );
+    evm.mockRejectedValue(new PrivateRelayUnavailableError("no relay here"));
     const response = await estimate("transfer-funds", {
       ...TRANSFER,
       sendMode: "private-relay",
@@ -105,9 +117,9 @@ describe("editor gas estimate and Send as", () => {
         return Promise.resolve(6);
       },
     };
-    vi.mocked(getRpcProvider)
-      .mockResolvedValueOnce(relay as never)
-      .mockResolvedValueOnce(reads as never);
+    evm
+      .mockResolvedValueOnce(client(relay))
+      .mockResolvedValueOnce(client(reads, "primary"));
 
     const response = await estimate("transfer-token", {
       ...TRANSFER,
@@ -143,9 +155,9 @@ describe("editor gas estimate and Send as", () => {
       ]),
       usePrivateMempool: true,
     });
-    expect(vi.mocked(getRpcProvider).mock.calls[0]?.[0]).toMatchObject({
-      usePrivateMempool: true,
-      relayOptional: true,
+    expect(evm.mock.calls[0]?.[2]).toEqual({
+      purpose: "write",
+      privateMempool: { strict: true },
     });
     expect(response.status).toBe(200);
     expect(estimateGas).toHaveBeenCalledOnce();
@@ -157,6 +169,6 @@ describe("editor gas estimate and Send as", () => {
       sendMode: "private-relay",
     });
     expect(response.status).toBe(400);
-    expect(getRpcProvider).not.toHaveBeenCalled();
+    expect(evm).not.toHaveBeenCalled();
   });
 });

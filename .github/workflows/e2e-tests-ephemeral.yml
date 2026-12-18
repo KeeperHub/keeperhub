@@ -858,6 +858,8 @@ jobs:
           AWS_REGION: us-east-1
           TEST_API_KEY: ${{ secrets.TEST_API_KEY }}
           CHAIN_RPC_CONFIG: ${{ secrets.CHAIN_RPC_CONFIG }}
+          # Organization RPC configs are encrypted with the app's key.
+          INTEGRATION_ENCRYPTION_KEY: ${{ secrets.TEST_INTEGRATION_ENCRYPTION_KEY }}
           # Live sandbox started by the start-sandbox step above; the
           # sandbox-run-code suite drives runRemote() against it.
           SANDBOX_BACKEND: remote

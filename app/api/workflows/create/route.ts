@@ -183,6 +183,7 @@ export async function POST(request: Request) {
         tagId: body.tagId,
         key: body.key,
         editorSession: authContext.authMethod === "session",
+        name: body.name,
       }),
       persist: async () => {
         const workflowName = await generateWorkflowName(

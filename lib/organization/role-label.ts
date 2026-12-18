@@ -1,13 +1,12 @@
-export const ORG_ROLES = {
-  owner: "owner",
-  admin: "admin",
-  member: "member",
-  viewer: "viewer",
+export const OrgRoles = {
+  OWNER: "owner",
+  ADMIN: "admin",
+  MEMBER: "member",
+  VIEWER: "viewer",
 } as const;
+export type OrgRole = (typeof OrgRoles)[keyof typeof OrgRoles];
 
-export type OrgRole = (typeof ORG_ROLES)[keyof typeof ORG_ROLES];
-
-export const VIEWER_ROLE = ORG_ROLES.viewer;
+export const VIEWER_ROLE = "viewer" satisfies OrgRole;
 
 /** Roles an invitation can grant; ownership is never handed out by invite. */
 export type InviteRole = Exclude<OrgRole, "owner">;

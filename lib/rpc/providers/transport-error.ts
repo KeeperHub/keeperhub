@@ -1,4 +1,5 @@
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { isOrgRpcError } from "../engine/org-rpc-error";
 
 /**
  * Failover exhausted against the chain's private-mempool relay (Flashbots
@@ -42,15 +43,16 @@ export class RpcRedirectError extends Error {
 export const RPC_REDIRECT_MESSAGE =
   "RPC endpoint answered with a redirect, which is not followed";
 
-/** Every endpoint tried was the user's own RPC preference and it redirected. */
+/** Every endpoint tried was the organization's own and it redirected. */
 export class RpcUserEndpointError extends Error {
   override readonly name = "RpcUserEndpointError" as const;
   readonly errorClass = ExecutionErrorType.USER;
 }
 
 /**
- * The fault domain a relay or Send as failure declares, or undefined for
- * anything else (the caller keeps its own classification).
+ * The fault domain a relay, Send as or organization endpoint failure
+ * declares, or undefined for anything else (the caller keeps its own
+ * classification). A failure on an organization's own endpoints is external.
  */
 export function rpcRelayErrorClass(
   error: unknown
@@ -63,7 +65,7 @@ export function rpcRelayErrorClass(
   ) {
     return error.errorClass;
   }
-  return;
+  return isOrgRpcError(error) ? ExecutionErrorType.EXTERNAL : undefined;
 }
 
 /**

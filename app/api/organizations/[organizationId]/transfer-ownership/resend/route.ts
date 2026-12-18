@@ -4,7 +4,7 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { emailFailed, refusal, unauthorized } from "@/lib/org/transfer-errors";
 import { sendRequestNotice } from "@/lib/org/transfer-notices";
 import { renewToken } from "@/lib/org/transfer-request";
-import { ORG_ROLES } from "@/lib/organization/role-label";
+import { OrgRoles } from "@/lib/organization/role-label";
 import {
   AUDIT_ACTIONS,
   AUDIT_RESOURCE_TYPES,
@@ -29,7 +29,7 @@ export async function POST(
       return unauthorized();
     }
     if (
-      (await getOrgRole(session.user.id, organizationId)) !== ORG_ROLES.owner
+      (await getOrgRole(session.user.id, organizationId)) !== OrgRoles.OWNER
     ) {
       return refusal("NOT_OWNER");
     }

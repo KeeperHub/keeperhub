@@ -3,8 +3,11 @@
  * in-flight skip, and how each send outcome becomes the step's output and the
  * run-outcome signals the finalizer reads.
  */
+
 import { ethers } from "ethers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { platformScope } from "@/lib/rpc/engine/scope";
+import { PlatformRpcPurpose } from "@/lib/rpc/engine/types";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/logging", () => ({
@@ -43,7 +46,7 @@ const h = vi.hoisted(() => ({
   // When the nonce session took the lock; a signer init that never ends.
   sessionStartedAt: undefined as Date | undefined,
   signerHangs: false,
-  // What getRpcProvider was asked for (the platform's endpoints for verdicts).
+  // The scopes rpc.evm was asked for (KeeperHub's endpoints for verdicts).
   platformAsks: [] as unknown[],
   // Operator switches turned off, and the organization's bundle sends this hour.
   switchesOff: new Set<string>(),
@@ -93,13 +96,19 @@ vi.mock("@/lib/metrics/bundle-metrics", () => ({
   recordBuilderAnswer: () => undefined,
 }));
 
-vi.mock("@/lib/rpc/provider-factory", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/rpc/provider-factory")>()),
-  getRpcProvider: async (options: unknown) => {
-    h.platformAsks.push(options);
-    return { platform: true };
-  },
-}));
+vi.mock("@/lib/rpc/engine", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/rpc/engine")>();
+  return {
+    ...actual,
+    rpc: {
+      ...actual.rpc,
+      evm: async (scope: unknown, chainId: number) => {
+        h.platformAsks.push({ scope, chainId });
+        return { manager: { platform: true } };
+      },
+    },
+  };
+});
 
 vi.mock("@/lib/web3/nonce-manager", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/web3/nonce-manager")>()),
@@ -2288,7 +2297,7 @@ describe("bundle step vs the run's time limit", () => {
     });
   });
 
-  it("with the user's own RPC, hands the send the platform's endpoints for its verdicts; without, none", async () => {
+  it("with the organization's own RPC, hands the send KeeperHub's endpoints for its verdicts; without, none", async () => {
     h.send.mockResolvedValue(landed("0xab"));
     const userRpc = {
       executeWithFailover: async (
@@ -2297,13 +2306,29 @@ describe("bundle step vs the run's time limit", () => {
       usesUserRpc: () => true,
     } as never;
     await write({ rpcManager: userRpc });
-    expect(h.platformAsks).toEqual([{ chainId: 1 }]);
+    expect(h.platformAsks).toEqual([
+      { scope: platformScope(PlatformRpcPurpose.SEND_CHECK), chainId: 1 },
+    ]);
     expect(h.send.mock.calls[0][0]).toMatchObject({
       verdictRpc: { platform: true },
     });
     await write();
     expect(h.platformAsks).toHaveLength(1);
     expect(h.send.mock.calls[1][0].verdictRpc).toBeUndefined();
+  });
+
+  it("under own RPC only, reads the verdicts on the organization's endpoints, never KeeperHub's", async () => {
+    h.send.mockResolvedValue(landed("0xab"));
+    const ownOnly = {
+      executeWithFailover: async (
+        operation: (provider: unknown) => Promise<unknown>
+      ) => await operation({ getBlockNumber: async () => 10 }),
+      usesUserRpc: () => true,
+      ownRpcOnly: () => true,
+    } as never;
+    await write({ rpcManager: ownOnly });
+    expect(h.platformAsks).toEqual([]);
+    expect(h.send.mock.calls[0][0].verdictRpc).toBeUndefined();
   });
 
   it("a wallet with its queue full refuses at once with the wallet-busy text, nothing sent", async () => {

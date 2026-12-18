@@ -14,7 +14,7 @@ import {
 } from "@/lib/org/transfer-moves";
 import { sendTransferredNotices } from "@/lib/org/transfer-notices";
 import { acceptRequest } from "@/lib/org/transfer-request";
-import { ORG_ROLES } from "@/lib/organization/role-label";
+import { OrgRoles } from "@/lib/organization/role-label";
 import {
   AUDIT_ACTIONS,
   AUDIT_RESOURCE_TYPES,
@@ -50,7 +50,7 @@ export async function POST(
     const authorized = await authorizeAction({
       session,
       action: STEP_UP_ACTIONS.orgOwnershipAccept,
-      roleFloor: ORG_ROLES.admin,
+      roleFloor: OrgRoles.ADMIN,
       organizationId,
       body: factors,
       headers: request.headers,
@@ -117,16 +117,16 @@ export async function POST(
                 action: AUDIT_ACTIONS.memberRoleChanged,
                 resourceType: AUDIT_RESOURCE_TYPES.member,
                 resourceId: outcome.previousOwnerMemberId,
-                before: { role: ORG_ROLES.owner },
-                after: { role: ORG_ROLES.admin },
+                before: { role: OrgRoles.OWNER },
+                after: { role: OrgRoles.ADMIN },
               },
               {
                 ...shared,
                 action: AUDIT_ACTIONS.memberRoleChanged,
                 resourceType: AUDIT_RESOURCE_TYPES.member,
                 resourceId: outcome.newOwnerMemberId,
-                before: { role: ORG_ROLES.admin },
-                after: { role: ORG_ROLES.owner },
+                before: { role: OrgRoles.ADMIN },
+                after: { role: OrgRoles.OWNER },
               },
             ],
             tx

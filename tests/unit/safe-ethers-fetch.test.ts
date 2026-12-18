@@ -30,6 +30,7 @@ vi.mock("@/lib/safe-fetch", async () => {
 import { classifyExecutionError } from "@/lib/errors/classify";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { isConnectionRefusal } from "@/lib/rpc/connection-refusal";
+import { RpcOrigin } from "@/lib/rpc/engine/types";
 import {
   declaredErrorClass,
   RpcProviderManager,
@@ -208,7 +209,7 @@ describe("the RPC transport does not follow redirects", () => {
     expect(redirectHits).toHaveLength(1);
   });
 
-  it("reads the user's own redirecting RPC preference as their configuration", async () => {
+  it("reads the organization's own redirecting endpoint as its configuration", async () => {
     logSystemError.mockClear();
     logUserError.mockClear();
     const manager = new RpcProviderManager({
@@ -218,7 +219,7 @@ describe("the RPC transport does not follow redirects", () => {
         maxRetries: 1,
         chainName: "Ethereum",
         chainId: 1,
-        userRpc: true,
+        failureOwner: RpcOrigin.ORG,
       },
     });
     const error = await manager
@@ -230,15 +231,16 @@ describe("the RPC transport does not follow redirects", () => {
     expect(error).toBeInstanceOf(RpcUserEndpointError);
     expect(rpcRelayErrorClass(error)).toBe(ExecutionErrorType.USER);
     expect((error as Error).message).toBe(
-      "Your RPC preference for Ethereum answered with a redirect, which is not followed; set it to the final https:// address"
+      "Your RPC endpoint for Ethereum answered with a redirect, which is not followed; set it to the final https:// address"
     );
     // A step that wraps it passes this class along, so it stays a user error, not N-0001.
     expect(declaredErrorClass(error)).toEqual({
       errorClass: ExecutionErrorType.USER,
     });
     expect(isConnectionRefusal(error)).toBe(false);
+    // An organization's endpoint is kept out of platform logs.
     expect(logSystemError).not.toHaveBeenCalled();
-    expect(logUserError).toHaveBeenCalledTimes(1);
+    expect(logUserError).not.toHaveBeenCalled();
   });
 
   it("keeps a platform URL's redirect a platform fault", async () => {
@@ -271,7 +273,7 @@ describe("the RPC transport does not follow redirects", () => {
     );
   });
 
-  it("does not blame the user when the relay in front of their URL redirected", async () => {
+  it("does not blame the organization when the relay in front of its URL redirected", async () => {
     const manager = new RpcProviderManager({
       config: {
         primaryRpcUrl: urlOf(redirect),
@@ -279,7 +281,7 @@ describe("the RPC transport does not follow redirects", () => {
         maxRetries: 1,
         chainName: "Ethereum",
         chainId: 1,
-        userRpc: true,
+        failureOwner: RpcOrigin.ORG,
         primaryIsPrivateRelay: true,
       },
     });

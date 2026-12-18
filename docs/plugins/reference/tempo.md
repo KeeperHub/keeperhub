@@ -36,6 +36,7 @@ Send a TIP-20 stablecoin payment on Tempo carrying an on-chain bytes32 memo (e.g
 | `recipientAddress` | `string` | Yes |  |  | Recipient Address. |
 | `memo` | `string` | No |  |  | Memo. Attached on-chain as an indexed bytes32 topic. Plain text (\<= 31 bytes) is utf8-encoded; a 0x + 64-hex value is used verbatim (e.g. a receipt hash). |
 | `validBefore` | `string` | No |  |  | Expire if not settled by. Optional on-chain expiry: if the transfer is not included by this time it fails instead of lingering. A fixed date+timezone, a relative offset (e.g. +15m from the run), or a value from another step. Leave blank for no expiry. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -66,6 +67,7 @@ Pay many recipients in one atomic Tempo transaction, each payment stamped with i
 | `tokenConfig` | `string` | Yes |  |  | Token. |
 | `payouts` | `string` | Yes |  |  | Payouts. JSON array of payments. Each entry needs "recipient" and "amount"; "memo" is optional and falls back to the shared memo below. Attached on-chain as an indexed bytes32 topic. Plain text (\<= 31 bytes) is utf8-encoded; a 0x + 64-hex value is used verbatim (e.g. a receipt hash). |
 | `memo` | `string` | No |  |  | Shared Memo. Applied to every payment that does not set its own memo (e.g. a pay-run id). Attached on-chain as an indexed bytes32 topic. Plain text (\<= 31 bytes) is utf8-encoded; a 0x + 64-hex value is used verbatim (e.g. a receipt hash). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -95,6 +97,7 @@ Market-swap one Tempo stablecoin for another on the enshrined DEX, protected by 
 | `tokenOutConfig` | `string` | Yes |  |  | Buy Token. |
 | `amountIn` | `string` | Yes |  |  | Amount to Sell. |
 | `slippageBps` | `number` | No | `50` | min 0, max 9999 | Max Slippage (bps). Maximum slippage in basis points (50 = 0.5%). The swap reverts if the output falls below this floor. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -130,6 +133,7 @@ Sign a stablecoin payment now and hold the signed transaction to broadcast later
 | `broadcastMode` | `string` | No | `manual` | `manual`, `schedule` | Release. Manual holds are released from the Held Payments page by an organization owner. Scheduled holds fire automatically at the broadcast time. |
 | `broadcastAt` | `string` | No |  |  | Broadcast At. Required when Release is 'At a scheduled time'. A fixed date+timezone, a relative offset (e.g. +2h from the run), or a value from another step. |
 | `validBefore` | `string` | No |  |  | Valid Before. On-chain deadline after which the payment can no longer settle. A fixed date, a relative offset (e.g. +1h from the run), or a value from another step. Defaults to 24 hours from now (manual) or 1 hour past the broadcast time (scheduled). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 

@@ -27,6 +27,14 @@ import {
   initializeWalletSigner,
 } from "@/lib/web3/wallet-helpers";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
+import {
+  type EvmRpcClient,
+  isOrgSettingRouteError,
+  rpc,
+  RPC_SELECTION_CONFIG_KEY,
+  RpcPurpose,
+  rpcScopeFromStep,
+} from "@/lib/rpc/engine";
 import { declaredErrorClass, rpcRelayErrorClass } from "@/lib/rpc/providers";
 import { resolveWriteRpc } from "@/lib/rpc/send-provider";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
@@ -57,7 +65,7 @@ import {
 import { resolveSponsoredSendError } from "@/lib/web3/sponsored-send-error";
 import { executeSponsoredContractTransaction } from "@/lib/web3/sponsored-transaction-manager";
 import type { ExecutedCall } from "@/lib/web3/trace-decode";
-import { traceExecutedCallWithFailover } from "@/lib/web3/trace-executed-call";
+import { traceExecutedCall } from "@/lib/web3/trace-executed-call";
 import { shouldTrySponsorship } from "@/lib/web3/sponsorship-eligibility";
 import {
   type TransactionContext,
@@ -94,6 +102,7 @@ export type ApproveTokenCoreInput = {
   // Per-node Web3 Connection field. See parseWeb3Connection in
   // lib/safe/signer-resolver.ts. Missing -> "default" -> org-policy resolver.
   web3Connection?: string;
+  [RPC_SELECTION_CONFIG_KEY]?: string;
   _context?: {
     executionId?: string;
     organizationId?: string;
@@ -235,18 +244,19 @@ async function approveTokenCoreImpl(
     return orgCtx;
   }
 
-  const { organizationId, userId } = orgCtx;
+  const { organizationId } = orgCtx;
+  const rpcScope = rpcScopeFromStep(input, organizationId);
 
   const resolved = await resolveWriteRpc(input, {
     chainId,
-    userId,
+    scope: rpcScope,
     log: { tag: "[Approve Token]", action: "approve-token" },
     withReadRpc: true,
   });
   if (!resolved.ok) {
     return { success: false, ...resolved.failure };
   }
-  const { rpcManager, readRpc, rpcUrl, relayRequested: usePrivateMempool } =
+  const { rpcManager, rpcClient, readRpc, rpcUrl, relayRequested: usePrivateMempool } =
     resolved.rpc;
 
   // Get wallet address for nonce management
@@ -300,7 +310,6 @@ async function approveTokenCoreImpl(
     executionId: _context.executionId ?? `direct-${generateId()}`,
     workflowId,
     chainId,
-    rpcUrl,
     rpcManager,
   };
 
@@ -338,7 +347,8 @@ async function approveTokenCoreImpl(
         const multiplier = await resolveForWrite(
           (op) => readRpc.executeWithFailover(op),
           chainId,
-          tokenAddress
+          tokenAddress,
+          rpcManager.cacheKey
         );
         if (!multiplier.ok) {
           return { success: false, error: getErrorMessage(multiplier.error) };
@@ -380,7 +390,7 @@ async function approveTokenCoreImpl(
         organizationId,
         executionId: _context.executionId ?? "direct-execution",
         chainId,
-        rpcUrl,
+        rpc: rpcClient,
         walletAddress,
         to: tokenAddress,
         abi: ERC20_ABI,
@@ -396,7 +406,7 @@ async function approveTokenCoreImpl(
           ? getTransactionUrl(explorerConfig, sponsoredResult.transactionHash)
           : "";
 
-        const executedCall = await traceExecutedCallWithFailover(
+        const executedCall = await traceExecutedCall(
           readRpc,
           sponsoredResult.transactionHash,
           { target: tokenAddress, abi: ERC20_ABI, functionName: APPROVE_FUNCTION }
@@ -456,7 +466,7 @@ async function approveTokenCoreImpl(
   }
 
   // Fall back to direct signing with nonce management and RPC failover
-  const adapter = getChainAdapter(chainId);
+  const adapter = getChainAdapter(chainId, rpcScope);
 
   // Answer gas affordability before queueing on the wallet's nonce lock. A
   // holder that cannot pay would otherwise take the lock, spend a full failover
@@ -475,7 +485,7 @@ async function approveTokenCoreImpl(
     // Initialize wallet signer
     let signer: Awaited<ReturnType<typeof initializeWalletSigner>>;
     try {
-      signer = await initializeWalletSigner(organizationId, rpcUrl, chainId);
+      signer = await initializeWalletSigner(organizationId, rpcManager);
     } catch (error) {
       return {
         success: false,
@@ -518,7 +528,8 @@ async function approveTokenCoreImpl(
         const multiplier = await resolveForWrite(
           (op) => readRpc.executeWithFailover(op),
           chainId,
-          tokenAddress
+          tokenAddress,
+          rpcManager.cacheKey
         );
         if (!multiplier.ok) {
           return { success: false, error: getErrorMessage(multiplier.error) };
@@ -681,7 +692,7 @@ async function approveTokenCoreImpl(
     }
   });
   if (isMinedSend(sent)) {
-    const executedCall = await traceExecutedCallWithFailover(readRpc, sent.hash, {
+    const executedCall = await traceExecutedCall(readRpc, sent.hash, {
       target: tokenAddress,
       abi: ERC20_ABI,
       functionName: APPROVE_FUNCTION,
