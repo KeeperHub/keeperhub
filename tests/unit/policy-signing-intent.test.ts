@@ -6,6 +6,7 @@ vi.mock("server-only", () => ({}));
 import {
   decoderNameFor,
   decodeSigningIntent,
+  SigningIntentDecoderName,
 } from "@/lib/policy/signing-intent";
 
 /**
@@ -52,7 +53,9 @@ describe("reading an intent out of a serialized transaction", () => {
 
     const intent = decodeSigningIntent(base64);
 
-    expect(decoderNameFor(base64)).toBe("base64-transaction");
+    expect(decoderNameFor(base64)).toBe(
+      SigningIntentDecoderName.BASE64_TRANSACTION
+    );
     expect(intent?.to?.toLowerCase()).toBe(TO);
     expect(intent?.from).toBe(new ethers.Wallet(FROM_KEY).address);
   });
@@ -136,9 +139,45 @@ describe("a transaction already in field form", () => {
       chainId: 10,
     });
 
-    expect(decoderNameFor({ to: TO })).toBe("transaction-request");
+    expect(decoderNameFor({ to: TO })).toBe(
+      SigningIntentDecoderName.TRANSACTION_REQUEST
+    );
     expect(intent?.from).toBe("0x6666666666666666666666666666666666666666");
     expect(intent?.value).toBe(BigInt(7));
     expect(intent?.chainId).toBe(10);
+  });
+});
+
+describe("what the decoders refuse to read", () => {
+  it("leaves an address that is not one absent", () => {
+    // Passing junk on would put it in front of the ownership lookup and the
+    // identifier builder as though it were an account.
+    expect(decodeSigningIntent({ to: "not-an-address" })).toBeNull();
+  });
+
+  it("refuses hex that does not carry whole bytes", () => {
+    expect(decodeSigningIntent("0xabc")).toBeNull();
+  });
+
+  it("refuses a string that merely looks like base64", () => {
+    // Buffer.from drops what it cannot read, so without a round trip this
+    // decoded to bytes and was judged as though it were a transaction.
+    expect(decodeSigningIntent("////////")).toBeNull();
+  });
+
+  it("keeps a chain id only when it is a real one", () => {
+    const intent = decodeSigningIntent({ to: TO, chainId: 0 });
+
+    expect(intent?.chainId).toBeNull();
+  });
+
+  it("reads calldata only when it is hex", () => {
+    const intent = decodeSigningIntent({ to: TO, data: "pay the invoice" });
+
+    expect(intent?.data).toBeNull();
+  });
+
+  it("names no decoder for a payload nothing recognises", () => {
+    expect(decoderNameFor({ nothing: "here" })).toBeNull();
   });
 });
