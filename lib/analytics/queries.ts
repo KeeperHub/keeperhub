@@ -114,6 +114,14 @@ export function normalizeStatus(
   if (status === "phantom") {
     return "pending";
   }
+  // A provider failure is stored as 'system_error' when a rule matched it, or
+  // 'error' when only a step's hint named it; error_type tells it apart.
+  if (
+    (status === "error" || status === "system_error") &&
+    errorType === ExecutionErrorType.PROVIDER
+  ) {
+    return "provider_error";
+  }
   // External-dependency failures are stored with DB status 'error' and are only
   // distinguished by error_type, so lift them to their own normalized status.
   if (status === "error" && errorType === ExecutionErrorType.EXTERNAL) {
@@ -153,6 +161,9 @@ export function workflowDbStatuses(status: NormalizedStatus): string[] {
   if (status === "error" || status === "external_error") {
     return ["error"];
   }
+  if (status === "provider_error") {
+    return ["error", "system_error"];
+  }
   return [status];
 }
 
@@ -160,7 +171,8 @@ export function workflowDbStatuses(status: NormalizedStatus): string[] {
  * SQL predicate selecting workflow_executions rows for a normalized status.
  * External-dependency failures share DB status 'error' with user/config
  * failures and are split out only by error_type, so the "error" filter excludes
- * them and "external_error" selects exactly them.
+ * them and "external_error" selects exactly them. Provider failures are split
+ * out of both 'error' and 'system_error' the same way.
  */
 function workflowStatusCondition(status: NormalizedStatus): SQL {
   const dbStatuses = workflowDbStatuses(status);
@@ -171,8 +183,14 @@ function workflowStatusCondition(status: NormalizedStatus): SQL {
   if (status === "external_error") {
     return sql`${inClause} AND ${workflowExecutions.errorType} = ${ExecutionErrorType.EXTERNAL}`;
   }
+  if (status === "provider_error") {
+    return sql`${inClause} AND ${workflowExecutions.errorType} = ${ExecutionErrorType.PROVIDER}`;
+  }
   if (status === "error") {
-    return sql`${inClause} AND ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.EXTERNAL}`;
+    return sql`${inClause} AND ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.EXTERNAL} AND ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.PROVIDER}`;
+  }
+  if (status === "system_error") {
+    return sql`${inClause} AND ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.PROVIDER}`;
   }
   return inClause;
 }
@@ -180,7 +198,8 @@ function workflowStatusCondition(status: NormalizedStatus): SQL {
 /**
  * OR the per-status predicates together. A status filter holding several values
  * is a union, which is the whole point of the multi-select: "Errors" ticks
- * error, external_error and system_error and asks for all three at once.
+ * error, external_error, system_error and provider_error and asks for all of
+ * them at once.
  */
 function workflowStatusesCondition(statuses: NormalizedStatus[]): SQL {
   return sql`(${sql.join(
@@ -1988,6 +2007,8 @@ async function getDirectRunsTotal(
  * which bucket a run belongs to.
  */
 const workflowNormalizedStatus = sql<string>`CASE
+  WHEN ${workflowExecutions.status} IN ('error', 'system_error')
+   AND ${workflowExecutions.errorType} = ${ExecutionErrorType.PROVIDER} THEN 'provider_error'
   WHEN ${workflowExecutions.status} = 'error'
    AND ${workflowExecutions.errorType} = ${ExecutionErrorType.EXTERNAL} THEN 'external_error'
   WHEN ${workflowExecutions.status} = 'phantom' THEN 'pending'

@@ -11,6 +11,10 @@ import {
   tokenAddressForWire,
 } from "@/lib/safe/roles-orchestrator";
 import type { DroppedInput } from "@/lib/safe/route-input";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 type RouteParams = { params: Promise<{ safeId: string }> };
@@ -358,8 +362,8 @@ export async function POST(
         organizationId: admin.organizationId,
         authMethod: "session",
       },
-      action: "safe_role.installed",
-      resourceType: "safe",
+      action: AUDIT_ACTIONS.safeRoleInstalled,
+      resourceType: AUDIT_RESOURCE_TYPES.safe,
       resourceId: safe.id,
       after: {
         chainId: safe.chainId,

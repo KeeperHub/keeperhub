@@ -11,6 +11,10 @@ import {
 import { requireScope } from "@/lib/middleware/require-scope";
 import { COLOR_PALETTE } from "@/lib/palette";
 import { listOrgProjects } from "@/lib/projects/queries";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 export async function GET(request: Request) {
@@ -95,8 +99,8 @@ export async function POST(request: Request) {
         authMethod: resolved.authMethod,
         apiKeyId: resolved.apiKeyId,
       },
-      action: "project.created",
-      resourceType: "project",
+      action: AUDIT_ACTIONS.projectCreated,
+      resourceType: AUDIT_RESOURCE_TYPES.project,
       resourceId: newProject.id,
       after: { name: newProject.name },
       metadata: buildAuditMetadata(request),

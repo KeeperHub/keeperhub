@@ -310,7 +310,7 @@ describe("MembersTable ownership transfer", () => {
     expect(dialog()?.textContent).toContain("Ask Sam Lee to become the Owner?");
     const text = dialog()?.textContent ?? "";
     expect(text).toContain(
-      "The organization wallet, if there is one, stays linked to the email it was created with; transferring ownership doesn't change it. KeeperHub does not use that email to sign in or to approve key exports. If the wallet's private key was exported before, whoever has that copy can still use it."
+      "KeeperHub does not use the organization wallet's email to sign in or to approve key exports. If the wallet's private key was exported before, whoever has that copy can still use it."
     );
   });
 

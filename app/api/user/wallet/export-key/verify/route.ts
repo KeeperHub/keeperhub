@@ -10,6 +10,10 @@ import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import { getActiveOrgId } from "@/lib/middleware/org-context";
 import { exportKeyVerifySchema } from "@/lib/schemas/wallet";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { exportTurnkeyPrivateKey } from "@/lib/turnkey/turnkey-client";
 import { validateBody } from "@/lib/validate-request";
@@ -142,8 +146,8 @@ export async function POST(request: Request): Promise<NextResponse> {
         organizationId: activeOrgId,
         authMethod: "session",
       },
-      action: "wallet.private_key_exported",
-      resourceType: "wallet",
+      action: AUDIT_ACTIONS.walletPrivateKeyExported,
+      resourceType: AUDIT_RESOURCE_TYPES.wallet,
       resourceId:
         keyType === "solana" ? wallet.solanaAddress : wallet.walletAddress,
       after: {

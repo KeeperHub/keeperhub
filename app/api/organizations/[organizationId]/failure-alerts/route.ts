@@ -12,6 +12,10 @@ import {
   requeueForEvaluation,
   saveOrgSettings,
 } from "@/lib/notifications/failure-alerts/settings";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 const ENDPOINT = "/api/organizations/[organizationId]/failure-alerts";
@@ -82,8 +86,8 @@ export async function PUT(
         authMethod: access.authMethod,
         apiKeyId: access.apiKeyId,
       },
-      action: "org.failure_alerts_changed",
-      resourceType: "organization",
+      action: AUDIT_ACTIONS.orgFailureAlertsChanged,
+      resourceType: AUDIT_RESOURCE_TYPES.organization,
       resourceId: organizationId,
       after: {
         threshold: input.threshold,

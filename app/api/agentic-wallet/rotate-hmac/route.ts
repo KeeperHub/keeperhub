@@ -39,6 +39,10 @@ import { insertHmacSecret } from "@/lib/agentic-wallet/hmac-secret-store";
 import { db } from "@/lib/db";
 import { agenticWalletHmacSecrets } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { DAY_MS } from "@/lib/utils/duration";
 
@@ -101,8 +105,8 @@ export async function POST(request: Request): Promise<Response> {
         organizationId: null,
         authMethod: "internal",
       },
-      action: "agentic_wallet.hmac_rotated",
-      resourceType: "agentic_wallet",
+      action: AUDIT_ACTIONS.agenticWalletHmacRotated,
+      resourceType: AUDIT_RESOURCE_TYPES.agenticWallet,
       resourceId: auth.subOrgId,
       before: { keyVersion: currentVersion },
       after: { keyVersion: newVersion },

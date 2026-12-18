@@ -61,6 +61,10 @@ import { keepJoinIfOwnerActive } from "@/lib/org/join-guard";
 import { noteKeepsOwnerRefusal } from "@/lib/org/keeps-owner";
 import { revokeMcpGrantsOnViewerDowngrade } from "@/lib/org/viewer-downgrade";
 import { isViewerRole, VIEWER_ROLE } from "@/lib/organization/role-label";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { recordAuditEvent } from "@/lib/security/audit-log";
 import {
   CLIENT_IP_HEADERS,
@@ -538,8 +542,8 @@ const plugins = [
             organizationId: data.organization.id,
             authMethod: "session",
           },
-          action: "member.invited",
-          resourceType: "invitation",
+          action: AUDIT_ACTIONS.memberInvited,
+          resourceType: AUDIT_RESOURCE_TYPES.invitation,
           resourceId: data.invitation.id,
           after: { email: data.invitation.email, role: data.invitation.role },
         });
@@ -581,8 +585,8 @@ const plugins = [
               organizationId: data.organization.id,
               authMethod: "session",
             },
-            action: "member.join_undone",
-            resourceType: "member",
+            action: AUDIT_ACTIONS.memberJoinUndone,
+            resourceType: AUDIT_RESOURCE_TYPES.member,
             resourceId: data.member.id,
             before: { role: data.member.role },
             metadata: { invitationId: data.invitation.id },
@@ -598,8 +602,8 @@ const plugins = [
             organizationId: data.organization.id,
             authMethod: "session",
           },
-          action: "member.joined",
-          resourceType: "member",
+          action: AUDIT_ACTIONS.memberJoined,
+          resourceType: AUDIT_RESOURCE_TYPES.member,
           resourceId: data.member.id,
           after: { role: data.member.role },
         });
@@ -617,8 +621,8 @@ const plugins = [
             authMethod: "session",
             actorLabel: "Organization admin",
           },
-          action: "member.role_changed",
-          resourceType: "member",
+          action: AUDIT_ACTIONS.memberRoleChanged,
+          resourceType: AUDIT_RESOURCE_TYPES.member,
           resourceId: data.member.id,
           before: { role: data.previousRole },
           after: { role: data.member.role },
@@ -648,8 +652,8 @@ const plugins = [
             authMethod: "session",
             actorLabel: "Organization admin",
           },
-          action: "member.removed",
-          resourceType: "member",
+          action: AUDIT_ACTIONS.memberRemoved,
+          resourceType: AUDIT_RESOURCE_TYPES.member,
           resourceId: data.user.id,
           before: { role: data.member.role },
         });
@@ -1252,8 +1256,8 @@ export const auth = betterAuth({
               organizationId: orgId,
               authMethod: "session",
             },
-            action: "session.created",
-            resourceType: "session",
+            action: AUDIT_ACTIONS.sessionCreated,
+            resourceType: AUDIT_RESOURCE_TYPES.session,
             resourceId: session.id,
             metadata: {
               ip: sessionRow.ipAddress ?? null,

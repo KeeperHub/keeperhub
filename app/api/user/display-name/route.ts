@@ -5,6 +5,10 @@ import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 const MAX_NAME_LENGTH = 50;
@@ -55,8 +59,8 @@ export async function POST(request: Request): Promise<NextResponse> {
         organizationId: null,
         authMethod: "session",
       },
-      action: "user.display_name_updated",
-      resourceType: "user",
+      action: AUDIT_ACTIONS.userDisplayNameUpdated,
+      resourceType: AUDIT_RESOURCE_TYPES.user,
       resourceId: session.user.id,
       metadata: buildAuditMetadata(request),
     });

@@ -5,6 +5,10 @@ import { db } from "@/lib/db";
 import { publicTags, workflowPublicTags } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { getActiveOrgId } from "@/lib/middleware/org-context";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { isOrgViewer } from "@/lib/security/org-role";
 import { viewerReadOnlyResponse } from "@/lib/security/viewer-policy";
@@ -113,8 +117,8 @@ export async function POST(request: Request): Promise<NextResponse> {
         organizationId: null,
         authMethod: "session",
       },
-      action: "public_tag.created",
-      resourceType: "public_tag",
+      action: AUDIT_ACTIONS.publicTagCreated,
+      resourceType: AUDIT_RESOURCE_TYPES.publicTag,
       resourceId: newTag.id,
       after: { name: newTag.name, slug: newTag.slug },
       metadata: buildAuditMetadata(request),

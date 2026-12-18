@@ -22,6 +22,10 @@ import {
   executeNativeTransferAsSafe,
 } from "@/lib/safe/execute-as-safe";
 import { withdrawSchema } from "@/lib/schemas/wallet";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { validateBody } from "@/lib/validate-request";
 import { getGasStrategy } from "@/lib/web3/gas-strategy";
@@ -510,8 +514,8 @@ export async function POST(request: Request) {
         organizationId,
         authMethod: "session",
       },
-      action: "wallet.funds_withdrawn",
-      resourceType: "wallet",
+      action: AUDIT_ACTIONS.walletFundsWithdrawn,
+      resourceType: AUDIT_RESOURCE_TYPES.wallet,
       resourceId: recipientAddr,
       after: {
         chainId,

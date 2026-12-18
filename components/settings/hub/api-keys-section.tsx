@@ -1,5 +1,6 @@
 "use client";
 
+import { AUDIT_RESOURCE_TYPES } from "@/lib/security/audit-actions";
 import { KeysCard } from "./api-keys/keys-card";
 import { SectionHeader } from "./section";
 import { useSettingsContext } from "./settings-context";
@@ -21,7 +22,7 @@ export function ApiKeysSection(): React.ReactElement {
 
       <KeysCard
         activity={{
-          resourceType: "org_api_key",
+          resourceType: AUDIT_RESOURCE_TYPES.orgApiKey,
           title: "Organisation key activity",
         }}
         canManage={isAdmin}
@@ -36,7 +37,10 @@ export function ApiKeysSection(): React.ReactElement {
       <KeysCard
         activity={
           isAdmin
-            ? { resourceType: "api_key", title: "Webhook key activity" }
+            ? {
+                resourceType: AUDIT_RESOURCE_TYPES.apiKey,
+                title: "Webhook key activity",
+              }
             : null
         }
         canManage={canEdit}

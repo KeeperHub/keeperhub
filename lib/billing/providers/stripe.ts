@@ -240,6 +240,8 @@ function mapStripeInvoice(inv: Stripe.Invoice): InvoiceItem {
   };
 }
 
+const CUSTOMER_UPDATE_TIMEOUT_MS = 10_000;
+
 export class StripeBillingProvider implements BillingProvider {
   readonly name = "stripe";
 
@@ -254,6 +256,16 @@ export class StripeBillingProvider implements BillingProvider {
       },
     });
     return { customerId: customer.id };
+  }
+
+  async updateCustomerEmail(customerId: string, email: string): Promise<void> {
+    // Runs inside the ownership transfer transaction: bounded, so its row
+    // locks are not held for the SDK's default timeout and retries.
+    await getStripe().customers.update(
+      customerId,
+      { email },
+      { timeout: CUSTOMER_UPDATE_TIMEOUT_MS, maxNetworkRetries: 0 }
+    );
   }
 
   async createCheckoutSession(

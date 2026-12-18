@@ -118,12 +118,14 @@ function getOrCreateGauge(
 //   "system"   - errored execution caused by KeeperHub system/infrastructure
 //   "external" - errored execution caused by a third-party dependency the
 //                workflow calls (HTTP/RPC/webhook transport failure)
+//   "provider" - errored execution caused by a provider KeeperHub runs on
+//                (managed RPC, wallet custody, gas sponsorship)
 //   "unknown"  - errored row predating classification (NULL in DB)
 //   "na"       - non-error status (success/running/pending/cancelled)
 //
 // PromQL queries that do not filter on error_type continue to work — Prometheus
 // auto-aggregates across all label values when a label is unconstrained. The
-// label unlocks platform-side SLI queries (filter error_type="system") and
+// label unlocks platform-side SLI queries (filter error_type=~"system|provider") and
 // managed-client end-to-end SLI panels that need to separate system vs user
 // failures. Sourced from the DB scan via projection of the existing
 // `workflow_executions.error_type` column, so this metric stays
@@ -1153,6 +1155,13 @@ const systemAuthErrors = getOrCreateCounter(
   ERROR_LABELS
 );
 
+const systemProviderErrors = getOrCreateCounter(
+  apiRegistry,
+  "keeperhub_errors_system_provider_total",
+  "System errors from providers KeeperHub depends on",
+  ERROR_LABELS
+);
+
 const systemInfrastructureErrors = getOrCreateCounter(
   apiRegistry,
   "keeperhub_errors_system_infrastructure_total",
@@ -1177,9 +1186,11 @@ const systemWorkflowEngineErrors = getOrCreateCounter(
 //   error_category one of the ErrorCategory enum values (validation,
 //                  configuration, database, workflow_engine, etc.)
 //   error_type     "user" for workflow-author bugs, "system" for engine/infra,
-//                  "external" for third-party dependency transport failures
+//                  "external" for third-party dependency transport failures,
+//                  "provider" for a provider KeeperHub runs on (managed RPC,
+//                  wallet custody, gas sponsorship)
 //
-// Cardinality: ~200 active orgs * 10 categories * 3 = 6k worst case;
+// Cardinality: ~200 active orgs * 10 categories * 4 = 8k worst case;
 // realistic ~1k (most orgs hit 1-2 categories).
 const workflowExecutionErrorsCreated = getOrCreateCounter(
   apiRegistry,
@@ -1418,7 +1429,7 @@ export function recordWorkflowCreatedFromSource(
 // Labels are kept to (workflow_id, org_slug, error_type) — no error_category —
 // so cardinality stays bounded: only workflows that actually fail contribute
 // series, and the set of actively-failing workflows at any moment is small.
-// Cardinality ceiling: ~N_failing_workflows * 2 orgs * 3 error_types ≪ 1k.
+// Cardinality ceiling: ~N_failing_workflows * 2 orgs * 4 error_types ≪ 1k.
 const workflowExecutionErrorsByWorkflow = getOrCreateCounter(
   apiRegistry,
   "keeperhub_workflow_execution_errors_by_workflow_total",
@@ -1781,6 +1792,7 @@ const errorCounterMap: Record<string, Counter> = {
   "errors.transaction.blockchain.total": transactionBlockchainErrors,
   // System-caused errors
   "errors.system.database.total": systemDatabaseErrors,
+  "errors.system.provider.total": systemProviderErrors,
   "errors.system.auth.total": systemAuthErrors,
   "errors.system.infrastructure.total": systemInfrastructureErrors,
   "errors.system.workflow_engine.total": systemWorkflowEngineErrors,

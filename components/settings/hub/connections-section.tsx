@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { createdFallback } from "@/lib/activity/created-fallback";
 import type { Integration } from "@/lib/api-client";
+import { AUDIT_RESOURCE_TYPES } from "@/lib/security/audit-actions";
 import { ActivityPanel } from "./activity-panel";
 import { AddConnectionPanel } from "./add-connection-panel";
 import { ConnectionsTable } from "./connections/connections-table";
@@ -113,14 +114,14 @@ export function ConnectionsSection(): React.ReactElement {
               },
               resourceId: activityFor.id,
               resourceName: activityFor.name,
-              resourceType: "integration",
+              resourceType: AUDIT_RESOURCE_TYPES.integration,
             }),
           ]}
           onClose={() => setActivityFor(null)}
           params={{
             limit: 5,
             resourceId: activityFor.id,
-            resourceType: "integration",
+            resourceType: AUDIT_RESOURCE_TYPES.integration,
           }}
           title={`Activity: ${activityFor.name}`}
         />

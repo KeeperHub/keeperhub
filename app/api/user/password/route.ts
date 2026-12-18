@@ -9,6 +9,10 @@ import {
   requireDualFactor,
 } from "@/lib/mfa/dual-factor";
 import { hashPassword, verifyPassword } from "@/lib/password";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 const OAUTH_PROVIDERS = ["github", "google"];
@@ -145,8 +149,8 @@ export async function POST(request: Request): Promise<NextResponse> {
         organizationId: null,
         authMethod: "session",
       },
-      action: "password.changed",
-      resourceType: "user",
+      action: AUDIT_ACTIONS.passwordChanged,
+      resourceType: AUDIT_RESOURCE_TYPES.user,
       resourceId: session.user.id,
       metadata: buildAuditMetadata(request),
     });
