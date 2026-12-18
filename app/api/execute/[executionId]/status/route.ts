@@ -10,6 +10,7 @@ import { requireScope } from "@/lib/middleware/require-scope";
 import { applyRateLimitHeaders } from "@/lib/rate-limit-headers";
 import { validateApiKey } from "../../_lib/auth";
 import { checkRateLimit } from "../../_lib/rate-limit";
+import { buildRequestedCall } from "../../_lib/requested-call";
 import { rejectSimulateQuery } from "../../_lib/simulate-flag";
 import type { ExecutionStatusResponse } from "../../_lib/types";
 
@@ -107,6 +108,7 @@ export async function GET(
     estimatedCostUsd: execution.estimatedCostUsd,
     retryCount: execution.retryCount,
     network: execution.network,
+    requestedCall: buildRequestedCall(execution.type, execution.input),
     createdAt: execution.createdAt.toISOString(),
     completedAt: execution.completedAt?.toISOString() ?? null,
   };
