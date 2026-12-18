@@ -31,7 +31,8 @@ const UNKNOWN = { state: FactState.UNKNOWN } as const;
 
 export type ControlPlaneCheck = {
   organizationId: string;
-  userId: string;
+  /** Absent only for an organization API key with no creator row. */
+  userId: string | null;
   role: PolicyRole;
   capability: Capability;
   /** The object being changed, when there is one. */
@@ -143,10 +144,13 @@ function toPrincipal(
       role: check.role,
     };
   }
+  // Unreachable with a null userId: the gate refuses a session or OAuth caller
+  // it cannot name before it gets here, and an API key took the branch above.
+  const userId = check.userId ?? "";
   if (check.authMethod === "oauth") {
     return {
       kind: PrincipalKind.OAUTH,
-      userId: check.userId,
+      userId,
       organizationId: check.organizationId,
       role: check.role,
       scope: "",
@@ -154,7 +158,7 @@ function toPrincipal(
   }
   return {
     kind: PrincipalKind.MEMBER,
-    userId: check.userId,
+    userId,
     organizationId: check.organizationId,
     role: check.role,
   };

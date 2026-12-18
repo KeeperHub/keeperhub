@@ -776,29 +776,20 @@ async function withPolicyGate<T>(
     userId?: string | null;
     organizationId?: string | null;
   };
-  // An organization with nobody acting in it is not a request policy can be
-  // asked about, and letting it past makes every governed classification inert
-  // for that credential. An organization API key whose creator row was deleted
-  // arrives exactly this way, because the column is set null on delete and such
-  // a key is deliberately still honoured. Refusing matches the gate itself,
-  // which already refuses when the role cannot be established.
-  if (organizationId && !userId) {
-    return {
-      error: "This action could not be attributed to anyone, so it is refused",
-      code: "policy_denied",
-      status: 403,
-    };
-  }
   // No organization resolved: there is no policy set to consult, and the route's
-  // own auth decides whether that is allowed at all.
-  if (!(userId && organizationId)) {
+  // own auth decides whether that is allowed at all. A caller with an
+  // organization but no user still goes through, because an organization API
+  // key is its own principal and the gate judges it as one; whether a missing
+  // user is disqualifying depends on the route's classification, which only the
+  // gate knows.
+  if (!organizationId) {
     return context;
   }
   try {
     const { policyRefusalFor } = await import("./policy-gate");
     const refusal = await policyRefusalFor(request, {
       organizationId,
-      userId,
+      userId: userId ?? null,
       authMethod: (context as unknown as { authMethod?: AuthMethod })
         .authMethod,
       apiKeyId: (context as unknown as { apiKeyId?: string | null }).apiKeyId,

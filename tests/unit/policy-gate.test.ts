@@ -173,3 +173,76 @@ describe("policy gate", () => {
     );
   });
 });
+
+describe("an organization API key whose creator row is gone", () => {
+  // The column is set null when the user goes, and such a key is deliberately
+  // still honoured. It is the key that holds the authority, not whoever
+  // happened to create it.
+  const KEYLESS = {
+    organizationId: "org_1",
+    userId: null,
+    authMethod: "api-key" as const,
+    apiKeyId: "key_1",
+  };
+
+  it("is judged on a governed route rather than refused for having no user", async () => {
+    getOrgRole.mockResolvedValue(null);
+
+    const refusal = await policyRefusalFor(
+      post("http://localhost/api/workflows/create", { name: "n" }),
+      KEYLESS
+    );
+
+    expect(refusal).toBeNull();
+    expect(decideControlPlane).toHaveBeenCalled();
+  });
+
+  it("is judged at the least privilege the vocabulary has", async () => {
+    getOrgRole.mockResolvedValue(null);
+
+    await policyRefusalFor(
+      post("http://localhost/api/workflows/create", { name: "n" }),
+      KEYLESS
+    );
+
+    expect(decideControlPlane).toHaveBeenCalledWith(
+      expect.objectContaining({ role: "viewer", apiKeyId: "key_1" })
+    );
+  });
+
+  it("never reads a membership row, because there is no user to read one for", async () => {
+    await policyRefusalFor(
+      post("http://localhost/api/workflows/create", { name: "n" }),
+      KEYLESS
+    );
+
+    expect(getOrgRole).not.toHaveBeenCalled();
+  });
+
+  it("is still refused when the policy set refuses it", async () => {
+    decideControlPlane.mockResolvedValue({
+      blocked: true,
+      reason: "explicit_deny",
+      message: "no",
+    });
+
+    const refusal = await policyRefusalFor(
+      post("http://localhost/api/workflows/create", { name: "n" }),
+      KEYLESS
+    );
+
+    expect(refusal).toMatchObject({ code: "policy_denied", status: 403 });
+  });
+
+  it("leaves a session caller that names nobody refused", async () => {
+    // Only an API key carries its own identity. A session with no user is a
+    // request nothing can be attributed to.
+    const refusal = await policyRefusalFor(
+      post("http://localhost/api/workflows/create", { name: "n" }),
+      { organizationId: "org_1", userId: null, authMethod: "session" as const }
+    );
+
+    expect(refusal).toMatchObject({ code: "policy_denied", status: 403 });
+    expect(decideControlPlane).not.toHaveBeenCalled();
+  });
+});

@@ -1,7 +1,7 @@
 import "server-only";
 
 import { ErrorCategory, logSystemError } from "@/lib/logging";
-import { type ArnSegment, toPolicyRole } from "@/lib/policy";
+import { type ArnSegment, PolicyRole, toPolicyRole } from "@/lib/policy";
 import { decideControlPlane } from "@/lib/policy/control-plane";
 import {
   isMutation,
@@ -32,7 +32,8 @@ export type PolicyRefusal = {
 
 export type PolicyGateContext = {
   organizationId: string;
-  userId: string;
+  /** Absent for an organization API key whose creator row has been deleted. */
+  userId: string | null;
   authMethod?: "oauth" | "api-key" | "session";
   apiKeyId?: string | null;
 };
@@ -74,6 +75,28 @@ function refuse(error: string): PolicyRefusal {
   return { error, code: "policy_denied", status: 403 };
 }
 
+/**
+ * The role a governed decision is made about.
+ *
+ * An organization API key is its own principal: it is the key that was issued
+ * authority, not the person who happened to click create, and the column
+ * recording that person is set null when their row goes. Such a key is
+ * deliberately still honoured, so it is judged at the least privilege the
+ * vocabulary has rather than refused for having no membership row to read.
+ * Nothing here grants anything: an organization with no policy is unmanaged
+ * either way, and a rule that names a role simply cannot be satisfied by this
+ * one.
+ */
+async function roleFor(
+  context: PolicyGateContext,
+  organizationId: string
+): Promise<PolicyRole | null> {
+  if (context.userId) {
+    return toPolicyRole(await getOrgRole(context.userId, organizationId));
+  }
+  return context.authMethod === "api-key" ? PolicyRole.VIEWER : null;
+}
+
 export async function policyRefusalFor(
   request: Request,
   context: PolicyGateContext
@@ -110,9 +133,7 @@ export async function policyRefusalFor(
   // organization is what decides, and the role is read there too.
   const targetOrganizationId =
     match.params.organizationId ?? context.organizationId;
-  const role = toPolicyRole(
-    await getOrgRole(context.userId, targetOrganizationId)
-  );
+  const role = await roleFor(context, targetOrganizationId);
   if (role === null) {
     // No membership row, or one naming a role this build does not know. Reading
     // either as "member" hands an unknown principal the authority of a real one,
