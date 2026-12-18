@@ -48,7 +48,9 @@ export function guardSigner(
         const method = (target as unknown as Record<string, SigningMethod>)[
           property
         ];
-        return await method(tx);
+        // Called on the signer, not detached from it. These methods read
+        // `this.provider`, so invoking the bare function hands them undefined.
+        return await method.call(target, tx);
       };
     },
   });

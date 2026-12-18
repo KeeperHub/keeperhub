@@ -95,3 +95,46 @@ describe("what the signer guard stands behind", () => {
     expect(guard.assert).not.toHaveBeenCalled();
   });
 });
+
+describe("the signer the guard hands the call back to", () => {
+  beforeEach(() => {
+    guard.assert.mockReset();
+    guard.assert.mockResolvedValue({ blocked: false, decision: {} });
+  });
+
+  /**
+   * ethers' signer methods read `this.provider`. Pulling the function out of
+   * the signer and calling it bare hands them an undefined `this`, which
+   * surfaces far away as a pre-broadcast network error rather than as the
+   * binding mistake it is.
+   */
+  function signerReadingThis() {
+    return {
+      provider: { name: "base" },
+      sendTransaction(this: { provider: { name: string } }) {
+        return Promise.resolve(this.provider.name);
+      },
+      signTransaction(this: { provider: { name: string } }) {
+        return Promise.resolve(this.provider.name);
+      },
+    };
+  }
+
+  it("keeps sendTransaction attached to its signer", async () => {
+    const guarded = guardSigner(
+      signerReadingThis() as unknown as Parameters<typeof guardSigner>[0],
+      CONTEXT
+    );
+
+    await expect(guarded.sendTransaction(TX as never)).resolves.toBe("base");
+  });
+
+  it("keeps signTransaction attached to its signer", async () => {
+    const guarded = guardSigner(
+      signerReadingThis() as unknown as Parameters<typeof guardSigner>[0],
+      CONTEXT
+    );
+
+    await expect(guarded.signTransaction(TX as never)).resolves.toBe("base");
+  });
+});
