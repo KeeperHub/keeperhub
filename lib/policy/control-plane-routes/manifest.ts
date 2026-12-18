@@ -1,135 +1,24 @@
-import { ArnSegment } from "./arn";
-import { Capability } from "./capabilities";
-
-/**
- * What policy makes of each mutating API route.
- *
- * A per-route check is a hole generator: the check is easy to leave out, and a
- * route without one fails open silently. So the mapping lives here instead, and
- * every mutating route must appear. `middleware.ts` refuses a mutating request
- * whose route is absent, and a test fails the build when a route file has no
- * entry, which together mean a new route cannot quietly escape governance.
- *
- * Three classifications, and the difference between the last two is the point:
- *
- * - `governed`   the action maps to a capability, so policy decides it
- * - `unmapped`   a real control-plane change with no capability in the
- *                vocabulary yet. Visible and counted rather than forgotten
- * - `ungoverned` not a control-plane change. Each says why, because "policy
- *                does not apply here" is a claim that should be reviewable
- */
-
-export const HttpMutation = {
-  POST: "POST",
-  PATCH: "PATCH",
-  PUT: "PUT",
-  DELETE: "DELETE",
-} as const;
-
-export type HttpMutation = (typeof HttpMutation)[keyof typeof HttpMutation];
-
-/** Where a resource id is read from, matched out of the concrete path. */
-export type ResourceRef = {
-  type: ArnSegment;
-  /** The dynamic path segment holding the id, e.g. `workflowId`. */
-  param?: string;
-  /** The request-body field holding the id, for a route whose path has none. */
-  bodyField?: string;
-};
-
-export type RouteGovernance =
-  | {
-      kind: "governed";
-      capability: Capability;
-      resource?: ResourceRef;
-      /**
-       * The type of object this route brings into existence.
-       *
-       * A creation has no id to name, so without this the resource fact is
-       * absent and a statement scoped to `kh:workflow/*` matches nothing. The
-       * gate supplies the `new` sentinel instead, which that pattern does
-       * match, so "who may create a workflow" is expressible at all.
-       */
-      creates?: ArnSegment;
-    }
-  | { kind: "unmapped"; reason: string }
-  | { kind: "ungoverned"; reason: string }
-  | { kind: "unroutable"; reason: string };
-
-const governed = (
-  capability: Capability,
-  resource?: ResourceRef
-): RouteGovernance => ({ kind: "governed", capability, resource });
-
-/** A route that creates an object of `type`, which has no id until it exists. */
-const creates = (
-  capability: Capability,
-  type: ArnSegment
-): RouteGovernance => ({ kind: "governed", capability, creates: type });
-
-const unmapped = (reason: string): RouteGovernance => ({
-  kind: "unmapped",
-  reason,
-});
-
-const ungoverned = (reason: string): RouteGovernance => ({
-  kind: "ungoverned",
-  reason,
-});
-
-/**
- * The 404 handler, which serves only paths no route file claims.
- *
- * It is classified so the coverage test stays exhaustive, and excluded from
- * matching so it can never stand in for a route nobody classified. Without
- * that exclusion every unlisted route would resolve here and read as
- * deliberately ungoverned, which is the exact failure this manifest exists to
- * make impossible.
- */
-const unroutable = (reason: string): RouteGovernance => ({
-  kind: "unroutable",
-  reason,
-});
-
-/** Applies to every mutating method the route exports. */
-const all = (
-  g: RouteGovernance
-): Partial<Record<HttpMutation, RouteGovernance>> => ({
-  POST: g,
-  PATCH: g,
-  PUT: g,
-  DELETE: g,
-});
-
-const workflowRef: ResourceRef = {
-  type: ArnSegment.WORKFLOW,
-  param: "workflowId",
-};
-
-/** Execution is governed per node, after each node's templates resolve. */
-const AT_NODE = "runs the workflow engine, governed at the node check";
-/** Signing is governed at the signer, which every path reaches. */
-const AT_SIGNER = "moves value, governed at the signing check";
-const PERSONAL = "a person's own account, not an organization resource";
-const PLATFORM = "platform operator surface, above organization policy";
-const READ_ONLY = "changes nothing an organization owns";
-/**
- * The one place policy deliberately does not reach.
- *
- * A rule that could refuse a policy edit can be written so that no one can undo
- * it, and the organization is locked out of its own guardrails for good. Owner
- * plus an audit record is the bar here instead, which is the exception the
- * model names rather than an oversight.
- */
-const POLICY_ESCAPE_HATCH =
-  "editing policy stays reachable by the owner, or a bad rule locks an organization out of its own rules";
-/**
- * Reached before there is an organization answerable for the wallet, which is
- * recorded at link time. Policy is written by an organization, so there is
- * nobody to ask yet.
- */
-const NO_ORGANIZATION_YET =
-  "runs before the wallet belongs to an organization, so no rule can reach it";
+import { ArnSegment } from "../arn";
+import { Capability } from "../capabilities";
+import {
+  all,
+  creates,
+  governed,
+  ungoverned,
+  unmapped,
+  unroutable,
+  workflowRef,
+} from "./classify";
+import {
+  AT_NODE,
+  AT_SIGNER,
+  NO_ORGANIZATION_YET,
+  PERSONAL,
+  PLATFORM,
+  POLICY_ESCAPE_HATCH,
+  READ_ONLY,
+} from "./reasons";
+import type { HttpMutation, RouteGovernance } from "./types";
 
 export const CONTROL_PLANE_ROUTES: Readonly<
   Record<string, Partial<Record<HttpMutation, RouteGovernance>>>
@@ -584,87 +473,3 @@ export const CONTROL_PLANE_ROUTES: Readonly<
   "/api/workflows/[workflowId]/simulate": { POST: ungoverned(READ_ONLY) },
   "/api/workflows/[workflowId]/webhook": { POST: ungoverned(AT_NODE) },
 };
-
-/** A concrete path matched against a manifest pattern. */
-export type RouteMatch = {
-  pattern: string;
-  governance: RouteGovernance;
-  params: Readonly<Record<string, string>>;
-};
-
-export function isMutation(method: string): method is HttpMutation {
-  return method in HttpMutation;
-}
-
-/**
- * Match one concrete path against one pattern, returning its dynamic segments.
- *
- * A `[...rest]` segment consumes the remainder, so a catch-all matches only
- * when no exact pattern does. Callers rank exact patterns first.
- */
-function matchPattern(
-  pattern: string,
-  segments: readonly string[]
-): Record<string, string> | null {
-  const patternSegments = pattern.split("/").filter(Boolean);
-  const params: Record<string, string> = {};
-
-  for (let i = 0; i < patternSegments.length; i++) {
-    const expected = patternSegments[i];
-    if (expected.startsWith("[...") && expected.endsWith("]")) {
-      params[expected.slice(4, -1)] = segments.slice(i).join("/");
-      return params;
-    }
-    const actual = segments[i];
-    if (actual === undefined) {
-      return null;
-    }
-    if (expected.startsWith("[") && expected.endsWith("]")) {
-      params[expected.slice(1, -1)] = decodeURIComponent(actual);
-      continue;
-    }
-    if (expected !== actual) {
-      return null;
-    }
-  }
-
-  return patternSegments.length === segments.length ? params : null;
-}
-
-/**
- * What policy makes of this request, or null when the method mutates nothing.
- *
- * Returns undefined governance for a path no pattern covers. That is the case
- * `middleware.ts` refuses: an unlisted mutating route is a route nobody
- * classified, and guessing on its behalf is how a gap becomes permanent.
- */
-export function matchControlPlaneRoute(
-  method: string,
-  pathname: string
-): RouteMatch | null {
-  if (!isMutation(method)) {
-    return null;
-  }
-
-  const segments = pathname.split("?")[0].split("/").filter(Boolean);
-  const patterns = Object.keys(CONTROL_PLANE_ROUTES);
-  // Exact patterns win over catch-alls, so `/api/execute/transfer` never
-  // resolves through `/api/execute/[...slug]`.
-  const ranked = [...patterns].sort(
-    (a, b) => Number(a.includes("[...")) - Number(b.includes("[..."))
-  );
-
-  for (const pattern of ranked) {
-    const params = matchPattern(pattern, segments);
-    if (params === null) {
-      continue;
-    }
-    const governance = CONTROL_PLANE_ROUTES[pattern][method];
-    if (governance === undefined || governance.kind === "unroutable") {
-      continue;
-    }
-    return { pattern, governance, params };
-  }
-
-  return null;
-}
