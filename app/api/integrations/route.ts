@@ -13,6 +13,10 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { isOrgViewer } from "@/lib/security/org-role";
 import type {
@@ -259,8 +263,8 @@ export async function POST(request: Request) {
         authMethod: authContext.authMethod,
         apiKeyId: authContext.apiKeyId,
       },
-      action: "integration.created",
-      resourceType: "integration",
+      action: AUDIT_ACTIONS.integrationCreated,
+      resourceType: AUDIT_RESOURCE_TYPES.integration,
       resourceId: integration.id,
       after: { name: integration.name, type: integration.type },
       metadata: buildAuditMetadata(request),

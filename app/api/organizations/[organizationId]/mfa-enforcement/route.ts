@@ -15,6 +15,10 @@ import {
   requireOrgRole,
 } from "@/lib/middleware/require-org-role";
 import { requireScope } from "@/lib/middleware/require-scope";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 export async function GET(
@@ -118,8 +122,8 @@ export async function PUT(
         authMethod: owner.authMethod,
         apiKeyId: owner.apiKeyId,
       },
-      action: "org.mfa_enforcement_changed",
-      resourceType: "organization",
+      action: AUDIT_ACTIONS.orgMfaEnforcementChanged,
+      resourceType: AUDIT_RESOURCE_TYPES.organization,
       resourceId: organizationId,
       after: { enforce, factors: enforcedMfaFactors },
       metadata: buildAuditMetadata(request),

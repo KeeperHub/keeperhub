@@ -72,8 +72,6 @@ describe("classifyExecutionError code contract", () => {
 
   it("system failures always carry a registered code", () => {
     const systemMessages = [
-      "RPC failed on both endpoints. Primary: timeout",
-      "Failed to check balance: RPC failed on both endpoints",
       "Database query failed: connection refused",
       'Failed query: update "workflow_executions" set "status" = $1',
       "getaddrinfo EAI_AGAIN keeperhub-prod.x.us-east-2.rds.amazonaws.com",
@@ -83,11 +81,27 @@ describe("classifyExecutionError code contract", () => {
       "Workflow terminated by SIGTERM signal",
       "Cannot find module './credential-map'",
       "TURNKEY_API_PUBLIC_KEY and TURNKEY_API_PRIVATE_KEY must be set",
-      "Failed to initialize organization wallet: turnkey down",
     ];
     for (const msg of systemMessages) {
       const r = classifyExecutionError(msg);
       expect(r.errorType, msg).toBe("system");
+      expect(isErrorCode(r.code), `${msg} -> ${r.code}`).toBe(true);
+    }
+  });
+
+  it("provider failures always carry a registered code", () => {
+    const providerMessages = [
+      "RPC failed on both endpoints. Primary: timeout",
+      "Failed to check balance: RPC failed on both endpoints",
+      "Timeout after 10000ms",
+      "On-chain verification failed for 0xabc (receipt not found)",
+      "Failed to initialize organization wallet: turnkey down",
+      "Turnkey returned status ACTIVITY_STATUS_FAILED",
+      "Signature missing from Turnkey response",
+    ];
+    for (const msg of providerMessages) {
+      const r = classifyExecutionError(msg);
+      expect(r.errorType, msg).toBe("provider");
       expect(isErrorCode(r.code), `${msg} -> ${r.code}`).toBe(true);
     }
   });
@@ -122,7 +136,7 @@ describe("classifyExecutionError code contract", () => {
     }
   });
 
-  it("the nullness invariant holds: system <=> code present, user <=> code null", () => {
+  it("the nullness invariant holds: system or provider <=> code present, user <=> code null", () => {
     const samples = [
       "RPC failed on both endpoints",
       "Unresolved template reference foo",
@@ -133,7 +147,7 @@ describe("classifyExecutionError code contract", () => {
     ];
     for (const s of samples) {
       const r = classifyExecutionError(s);
-      if (r.errorType === "system") {
+      if (r.errorType === "system" || r.errorType === "provider") {
         expect(isErrorCode(r.code)).toBe(true);
       } else {
         expect(r.code).toBeNull();

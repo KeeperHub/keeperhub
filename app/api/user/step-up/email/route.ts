@@ -12,6 +12,10 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { checkDualFactorRateLimit } from "@/lib/mfa/dual-factor-rate-limit";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { requireStepUp, stepUpErrorResponse } from "@/lib/mfa/wallet-step-up";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { generateId } from "@/lib/utils/id";
 
@@ -191,8 +195,8 @@ export async function POST(request: Request): Promise<NextResponse> {
         organizationId: null,
         authMethod: "session",
       },
-      action: "step_up_email.added",
-      resourceType: "user",
+      action: AUDIT_ACTIONS.stepUpEmailAdded,
+      resourceType: AUDIT_RESOURCE_TYPES.user,
       resourceId: session.user.id,
       metadata: buildAuditMetadata(request),
     });
@@ -256,8 +260,8 @@ export async function DELETE(request: Request): Promise<NextResponse> {
         organizationId: null,
         authMethod: "session",
       },
-      action: "step_up_email.removed",
-      resourceType: "user",
+      action: AUDIT_ACTIONS.stepUpEmailRemoved,
+      resourceType: AUDIT_RESOURCE_TYPES.user,
       resourceId: session.user.id,
       metadata: buildAuditMetadata(request),
     });

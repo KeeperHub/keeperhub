@@ -35,6 +35,10 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import { isViewerRole } from "@/lib/organization/role-label";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { getOrgRole } from "@/lib/security/org-role";
 import { isViewerForRequest } from "@/lib/security/viewer-gate";
@@ -180,8 +184,8 @@ export async function POST(
         organizationId: null,
         authMethod: "session",
       },
-      action: "agentic_wallet.approval_granted",
-      resourceType: "agentic_wallet",
+      action: AUDIT_ACTIONS.agenticWalletApprovalGranted,
+      resourceType: AUDIT_RESOURCE_TYPES.agenticWallet,
       resourceId: id,
       metadata: buildAuditMetadata(request),
     });

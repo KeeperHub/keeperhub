@@ -67,10 +67,12 @@ const REFUSALS_SQL = sql<number>`CASE WHEN ${SPANS_ACCEPTED_SQL} THEN 1
 
 type KindColumns = Record<"status" | "errorType", SQLWrapper>;
 
-/** A System or unrecognised failure (streak.ts isPlatformSide). */
+/** A System, Provider or unrecognised failure (streak.ts isPlatformSide). */
 function platformSideSql(runs: KindColumns): SQL {
   return sql`(${runs.status} = 'system_error'
-  OR (${runs.status} = 'error' AND ${runs.errorType} IS NOT DISTINCT FROM ${ExecutionErrorType.SYSTEM}))`;
+  OR (${runs.status} = 'error'
+    AND (${runs.errorType} IS NOT DISTINCT FROM ${ExecutionErrorType.SYSTEM}
+      OR ${runs.errorType} IS NOT DISTINCT FROM ${ExecutionErrorType.PROVIDER})))`;
 }
 const PLATFORM_SIDE_SQL = platformSideSql(workflowExecutions);
 
@@ -240,7 +242,11 @@ function uncountedFailuresSql(
       ? undefined
       : sql`(${runs.status} <> 'error'
           OR ${runs.errorType} IS DISTINCT FROM ${ExecutionErrorType.EXTERNAL})`,
-    counted.system ? undefined : sql`${runs.status} <> 'system_error'`
+    counted.system
+      ? undefined
+      : sql`(${runs.status} <> 'system_error'
+          AND (${runs.status} <> 'error'
+            OR ${runs.errorType} IS DISTINCT FROM ${ExecutionErrorType.PROVIDER}))`
   );
 }
 

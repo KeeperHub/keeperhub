@@ -8,6 +8,7 @@ import {
   failureKind,
   isAutomatedRun,
   isOutOfFunds,
+  isPlatformSide,
   isRefusedRun,
   landedSince,
   type StreakRun,
@@ -39,7 +40,11 @@ function runs(spec: string[], source = "schedule"): StreakRun[] {
       completedAt: new Date(startedAt.getTime() + 1000),
       error: plainStatus === "error" ? `boom ${index}` : null,
       errorType:
-        override === "system" || override === "external" ? override : null,
+        override === "system" ||
+        override === "external" ||
+        override === "provider"
+          ? override
+          : null,
       errorCategory: null,
       billable: null,
       skipSwitchOff: null,
@@ -236,6 +241,25 @@ describe("summarizeStreak", () => {
       { external: false, system: false }
     );
     expect(summary.failures).toBe(2);
+  });
+
+  it("counts a provider failure as System, from either failure status", () => {
+    expect(failureKind({ status: "error", errorType: "provider" })).toBe(
+      "system"
+    );
+    expect(failureKind({ status: "system_error", errorType: "provider" })).toBe(
+      "system"
+    );
+    expect(isPlatformSide({ status: "error", errorType: "provider" })).toBe(
+      true
+    );
+    const summary = summarizeStreak(
+      runs(["error:provider", "system_error:provider", "error"]),
+      null,
+      10,
+      { external: true, system: false }
+    );
+    expect(summary.failures).toBe(1);
   });
 
   it("counts an error KeeperHub does not recognise (status error, type system) as User, as Analytics shows it", () => {

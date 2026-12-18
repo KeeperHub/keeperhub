@@ -8,6 +8,10 @@ import {
 } from "@/lib/mfa/policy-write-window";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { isTrustedOrigin, normaliseOrigin } from "@/lib/trusted-origins";
 
@@ -91,8 +95,8 @@ export async function POST(
 
   await recordAuditEvent({
     actor: { userId: session.user.id, organizationId, authMethod: "session" },
-    action: "org.policy_step_up",
-    resourceType: "organization_policy",
+    action: AUDIT_ACTIONS.orgPolicyStepUp,
+    resourceType: AUDIT_RESOURCE_TYPES.organizationPolicy,
     after: { windowMinutes: POLICY_WRITE_WINDOW_MINUTES },
     metadata: buildAuditMetadata(request),
   });

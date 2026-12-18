@@ -203,8 +203,10 @@ export function TransferOwnershipDialog({
                 them.
               </li>
               <li>
-                Billing receipts keep going to the billing email already on
-                file. Failure alerts go to them unless people are picked under
+                Billing receipts move to them if the billing email is still
+                yours; one set to a separate address stays. The organization
+                wallet&apos;s email moves to their verified email, if they have
+                one. Failure alerts go to them unless people are picked under
                 Settings &gt; Organization &gt; Alerts &gt; Who gets alerts.
               </li>
               <li>
@@ -215,11 +217,9 @@ export function TransferOwnershipDialog({
             </ul>
 
             <Notice tone="info">
-              The organization wallet, if there is one, stays linked to the
-              email it was created with; transferring ownership doesn&apos;t
-              change it. KeeperHub does not use that email to sign in or to
-              approve key exports. If the wallet&apos;s private key was exported
-              before, whoever has that copy can still use it.
+              KeeperHub does not use the organization wallet&apos;s email to
+              sign in or to approve key exports. If the wallet&apos;s private
+              key was exported before, whoever has that copy can still use it.
             </Notice>
 
             {needsTwoFactor && (

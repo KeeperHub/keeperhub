@@ -8,6 +8,10 @@ import {
 } from "@/lib/mcp/connections";
 import { SCOPE_MCP_ADMIN } from "@/lib/mcp/oauth-scopes";
 import { requireScope } from "@/lib/middleware/require-scope";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { resolveCaller } from "../connections/_lib/guard";
 
@@ -84,7 +88,7 @@ export async function PUT(request: Request): Promise<NextResponse> {
     await setOrgMaxScope(caller.organizationId, next);
 
     await recordAuditEvent({
-      action: "mcp_policy.updated",
+      action: AUDIT_ACTIONS.mcpPolicyUpdated,
       actor: {
         apiKeyId: caller.apiKeyId ?? null,
         authMethod: caller.authMethod,
@@ -95,7 +99,7 @@ export async function PUT(request: Request): Promise<NextResponse> {
       before: { maxScope: before },
       metadata: { ...buildAuditMetadata(request), affectedSessions: affected },
       resourceId: caller.organizationId,
-      resourceType: "mcp_policy",
+      resourceType: AUDIT_RESOURCE_TYPES.mcpPolicy,
     });
 
     return NextResponse.json({ affected, maxScope: next, success: true });

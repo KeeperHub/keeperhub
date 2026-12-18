@@ -152,7 +152,7 @@ describe("organization RPC failure classification", () => {
 
     expect(rpcRelayErrorClass(failure)).toBeUndefined();
     expect(classifyExecutionError(failure.message).errorType).toBe(
-      ExecutionErrorType.SYSTEM
+      ExecutionErrorType.PROVIDER
     );
   });
 });

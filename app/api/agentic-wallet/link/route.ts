@@ -40,6 +40,10 @@ import { db } from "@/lib/db";
 import { agenticWallets } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { getOrgContext } from "@/lib/middleware/org-context";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 export const dynamic = "force-dynamic";
@@ -148,8 +152,8 @@ export async function POST(request: Request): Promise<Response> {
 
     await recordAuditEvent({
       actor: { userId, organizationId, authMethod: "session" },
-      action: "agentic_wallet.linked",
-      resourceType: "agentic_wallet",
+      action: AUDIT_ACTIONS.agenticWalletLinked,
+      resourceType: AUDIT_RESOURCE_TYPES.agenticWallet,
       resourceId: subOrgId,
       after: { linkedUserId: userId, organizationId },
       metadata: buildAuditMetadata(request),

@@ -3,6 +3,10 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { closed, openLink } from "@/lib/org/transfer-link";
 import { sendDeclinedNotice } from "@/lib/org/transfer-notices";
 import { closeRequest } from "@/lib/org/transfer-request";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 /**
@@ -31,8 +35,8 @@ export async function POST(
         organizationId: found.organizationId,
         authMethod: "session",
       },
-      action: "org.ownership_transfer_declined",
-      resourceType: "member",
+      action: AUDIT_ACTIONS.orgOwnershipTransferDeclined,
+      resourceType: AUDIT_RESOURCE_TYPES.member,
       resourceId: found.toMemberId,
       metadata: buildAuditMetadata(request),
     });

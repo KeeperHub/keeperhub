@@ -10,6 +10,10 @@ import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { resolveCreatorContext } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
 import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
+import {
   buildActor,
   buildAuditMetadata,
   recordAuditEvent,
@@ -80,8 +84,8 @@ export async function POST(
         authMethod: resolved.authMethod,
         apiKeyId: resolved.apiKeyId,
       }),
-      action: "tempo_held_payment.canceled",
-      resourceType: "tempo_held_payment",
+      action: AUDIT_ACTIONS.tempoHeldPaymentCanceled,
+      resourceType: AUDIT_RESOURCE_TYPES.tempoHeldPayment,
       resourceId: id,
       metadata: buildAuditMetadata(request),
     });

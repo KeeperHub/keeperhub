@@ -6,8 +6,19 @@ import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import { readFields } from "@/lib/org/transfer-body";
 import { closed, openLink } from "@/lib/org/transfer-link";
+import {
+  planTransferMoves,
+  TRANSFER_MOVE_KINDS,
+  type TransferMove,
+  TransferMoveError,
+} from "@/lib/org/transfer-moves";
 import { sendTransferredNotices } from "@/lib/org/transfer-notices";
 import { acceptRequest } from "@/lib/org/transfer-request";
+import { OrgRoles } from "@/lib/organization/role-label";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { alertHighRiskAudit } from "@/lib/security/audit-alerts";
 import {
   buildAuditMetadata,
@@ -39,7 +50,7 @@ export async function POST(
     const authorized = await authorizeAction({
       session,
       action: STEP_UP_ACTIONS.orgOwnershipAccept,
-      roleFloor: "admin",
+      roleFloor: OrgRoles.ADMIN,
       organizationId,
       body: factors,
       headers: request.headers,
@@ -52,60 +63,88 @@ export async function POST(
     const metadata = buildAuditMetadata(request);
     // One id ties the three events together in the trail.
     const correlationId = newCorrelationId();
-    const result = await db.transaction(async (tx) => {
-      const outcome = await acceptRequest(tx, {
-        requestId: found.id,
-        token,
-        userId,
-      });
-      if (outcome.success) {
-        const shared = {
-          actor: { userId, organizationId, authMethod: "session" as const },
-          metadata,
-          correlationId,
-        };
-        await recordAuditEvents(
-          [
-            {
-              ...shared,
-              action: "org.ownership_transferred",
-              resourceType: "organization",
-              resourceId: organizationId,
-              before: {
-                ownerMemberId: outcome.previousOwnerMemberId,
-                walletCreatorIds: outcome.previousWalletCreatorIds,
-              },
-              after: {
-                ownerMemberId: outcome.newOwnerMemberId,
-                requestedBy: found.fromUserId,
-                walletCreatorIds:
-                  outcome.previousWalletCreatorIds.length > 0
-                    ? [outcome.newOwnerUserId]
-                    : [],
-              },
-            },
-            {
-              ...shared,
-              action: "member.role_changed",
-              resourceType: "member",
-              resourceId: outcome.previousOwnerMemberId,
-              before: { role: "owner" },
-              after: { role: "admin" },
-            },
-            {
-              ...shared,
-              action: "member.role_changed",
-              resourceType: "member",
-              resourceId: outcome.newOwnerMemberId,
-              before: { role: "admin" },
-              after: { role: "owner" },
-            },
-          ],
-          tx
-        );
-      }
-      return outcome;
+    // Read before the row locks; applied last in the transaction.
+    const moves = await planTransferMoves({
+      organizationId,
+      previousOwnerUserId: found.fromUserId,
+      newOwnerUserId: userId,
     });
+    const billingMove = moves.find(
+      (move) => move.kind === TRANSFER_MOVE_KINDS.billingEmail
+    );
+    const started: TransferMove[] = [];
+    const result = await db
+      .transaction(async (tx) => {
+        const outcome = await acceptRequest(tx, {
+          requestId: found.id,
+          token,
+          userId,
+        });
+        if (outcome.success) {
+          const shared = {
+            actor: { userId, organizationId, authMethod: "session" as const },
+            metadata,
+            correlationId,
+          };
+          await recordAuditEvents(
+            [
+              {
+                ...shared,
+                action: AUDIT_ACTIONS.orgOwnershipTransferred,
+                resourceType: AUDIT_RESOURCE_TYPES.organization,
+                resourceId: organizationId,
+                before: {
+                  ownerMemberId: outcome.previousOwnerMemberId,
+                  walletCreatorIds: outcome.previousWalletCreatorIds,
+                  walletEmails: outcome.previousWalletEmails,
+                  ...(billingMove ? { billingEmail: billingMove.from } : {}),
+                },
+                after: {
+                  ownerMemberId: outcome.newOwnerMemberId,
+                  requestedBy: found.fromUserId,
+                  walletCreatorIds:
+                    outcome.previousWalletCreatorIds.length > 0
+                      ? [outcome.newOwnerUserId]
+                      : [],
+                  walletEmails: outcome.walletEmail
+                    ? [outcome.walletEmail]
+                    : outcome.previousWalletEmails,
+                  ...(billingMove ? { billingEmail: billingMove.to } : {}),
+                },
+              },
+              {
+                ...shared,
+                action: AUDIT_ACTIONS.memberRoleChanged,
+                resourceType: AUDIT_RESOURCE_TYPES.member,
+                resourceId: outcome.previousOwnerMemberId,
+                before: { role: OrgRoles.OWNER },
+                after: { role: OrgRoles.ADMIN },
+              },
+              {
+                ...shared,
+                action: AUDIT_ACTIONS.memberRoleChanged,
+                resourceType: AUDIT_RESOURCE_TYPES.member,
+                resourceId: outcome.newOwnerMemberId,
+                before: { role: OrgRoles.ADMIN },
+                after: { role: OrgRoles.OWNER },
+              },
+            ],
+            tx
+          );
+          for (const move of moves) {
+            started.push(move);
+            await move.apply();
+          }
+        }
+        return outcome;
+      })
+      .catch(async (error: unknown) => {
+        // A provider may have applied a change even when its call threw.
+        for (const move of started.reverse()) {
+          await move.revert();
+        }
+        throw error;
+      });
 
     if (!result.success) {
       return closed();
@@ -114,10 +153,10 @@ export async function POST(
     // The batch audit write inside the transaction does not alert; both
     // people are emailed below, so only the security alert is raised here.
     alertHighRiskAudit({
-      action: "org.ownership_transferred",
+      action: AUDIT_ACTIONS.orgOwnershipTransferred,
       actorUserId: userId,
       organizationId,
-      resourceType: "organization",
+      resourceType: AUDIT_RESOURCE_TYPES.organization,
       resourceId: organizationId,
     });
     // Not awaited: a slow mail provider must not turn a done transfer into a
@@ -126,6 +165,10 @@ export async function POST(
       organizationId,
       previousOwnerUserId: found.fromUserId,
       newOwnerUserId: userId,
+      moved: {
+        billing: billingMove !== undefined,
+        wallet: result.walletEmail !== null,
+      },
     }).catch(() => undefined);
 
     return NextResponse.json({ success: true, organizationId });
@@ -142,7 +185,9 @@ export async function POST(
       return closed();
     }
     logSystemError(
-      ErrorCategory.DATABASE,
+      error instanceof TransferMoveError
+        ? ErrorCategory.PROVIDER
+        : ErrorCategory.DATABASE,
       "[Transfer ownership] Accept failed",
       error,
       {

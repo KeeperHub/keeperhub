@@ -1,3 +1,8 @@
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+  type AuditAction,
+} from "@/lib/security/audit-actions";
 import { NextResponse } from "next/server";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import type { PauseChange } from "@/lib/notifications/failure-alerts/pause-copy";
@@ -20,13 +25,13 @@ import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 const ENDPOINT = "/api/workflows/[workflowId]/failure-alerts";
 
-function pauseAction(
-  change: PauseChange
-): string {
+function pauseAction(change: PauseChange): AuditAction {
   if (change === "resumed") {
-    return "workflow.failure_alerts_resumed";
+    return AUDIT_ACTIONS.workflowFailureAlertsResumed;
   }
-  return change ? "workflow.failure_alerts_paused" : "workflow.failure_alerts_changed";
+  return change
+    ? AUDIT_ACTIONS.workflowFailureAlertsPaused
+    : AUDIT_ACTIONS.workflowFailureAlertsChanged;
 }
 
 /**
@@ -127,7 +132,7 @@ export async function PUT(
       },
       // A pause gets its own action, with what it was and what it became.
       action: pauseAction(pauseChange),
-      resourceType: "workflow",
+      resourceType: AUDIT_RESOURCE_TYPES.workflow,
       resourceId: workflowId,
       ...(pauseChange
         ? { before: { pause: pauseBefore }, after: { ...saved, pause: pauseAfter } }

@@ -9,6 +9,10 @@ import { requireScope } from "@/lib/middleware/require-scope";
 import { PolicyEnforcementMode } from "@/lib/policy";
 import { compilePolicy } from "@/lib/policy/compile";
 import { invalidateOrgPolicies } from "@/lib/policy/store";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { requireOrgPolicyAccess } from "../_lib/access";
 import { parsePolicyBody } from "../_lib/parse";
@@ -189,8 +193,8 @@ export async function PATCH(
         authMethod: access.authMethod,
         apiKeyId: access.apiKeyId,
       },
-      action: "org.policy_updated",
-      resourceType: "organization_policy",
+      action: AUDIT_ACTIONS.orgPolicyUpdated,
+      resourceType: AUDIT_RESOURCE_TYPES.organizationPolicy,
       resourceId: policyId,
       before: {
         enabled: existing.enabled,
@@ -262,8 +266,8 @@ export async function DELETE(
         authMethod: access.authMethod,
         apiKeyId: access.apiKeyId,
       },
-      action: "org.policy_deleted",
-      resourceType: "organization_policy",
+      action: AUDIT_ACTIONS.orgPolicyDeleted,
+      resourceType: AUDIT_RESOURCE_TYPES.organizationPolicy,
       resourceId: policyId,
       before: { name: existing.name, enforcement: existing.enforcement },
       metadata: buildAuditMetadata(request),

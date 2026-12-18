@@ -16,6 +16,10 @@ import { policyRefusalFor } from "@/lib/middleware/policy-gate";
 import { generateOrganizationApiKey } from "@/lib/organization-api-key";
 import { buildPage, parsePageRequest } from "@/lib/pagination";
 import { notifyApiKeyChange } from "@/lib/security/api-key-notification";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 // Key generation lives in lib/organization-api-key.ts so the device-login
@@ -210,8 +214,8 @@ export async function POST(request: Request) {
         organizationId: activeOrgId,
         authMethod: "session",
       },
-      action: "org_api_key.created",
-      resourceType: "org_api_key",
+      action: AUDIT_ACTIONS.orgApiKeyCreated,
+      resourceType: AUDIT_RESOURCE_TYPES.orgApiKey,
       resourceId: newKey.id,
       after: { name: newKey.name, keyPrefix: newKey.keyPrefix },
       metadata: buildAuditMetadata(request),

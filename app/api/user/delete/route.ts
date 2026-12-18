@@ -19,6 +19,10 @@ import {
   ownerMustTransferMessage,
 } from "@/lib/org/owned-orgs";
 import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
+import {
   buildActor,
   buildAuditMetadata,
   newCorrelationId,
@@ -193,8 +197,8 @@ export async function POST(request: Request): Promise<NextResponse> {
         const events: RecordAuditEventArgs[] = [
           {
             actor,
-            action: "account.deactivated",
-            resourceType: "user",
+            action: AUDIT_ACTIONS.accountDeactivated,
+            resourceType: AUDIT_RESOURCE_TYPES.user,
             resourceId: userId,
             correlationId,
             metadata: {
@@ -207,8 +211,8 @@ export async function POST(request: Request): Promise<NextResponse> {
           },
           {
             actor,
-            action: "session.revoked",
-            resourceType: "session",
+            action: AUDIT_ACTIONS.sessionRevoked,
+            resourceType: AUDIT_RESOURCE_TYPES.session,
             resourceId: userId,
             correlationId,
             metadata: { count: revokedSessions.length },
@@ -218,8 +222,8 @@ export async function POST(request: Request): Promise<NextResponse> {
           // user-level action.
           ...revokedKeys.map((key) => ({
             actor: { ...actor, organizationId: key.organizationId },
-            action: "org_api_key.revoked",
-            resourceType: "api_key",
+            action: AUDIT_ACTIONS.orgApiKeyRevoked,
+            resourceType: AUDIT_RESOURCE_TYPES.apiKey,
             resourceId: key.id,
             correlationId,
           })),
@@ -238,8 +242,8 @@ export async function POST(request: Request): Promise<NextResponse> {
       // then rethrow to the handler below for the 500 response.
       await recordAuditEvent({
         actor,
-        action: "account.deactivated",
-        resourceType: "user",
+        action: AUDIT_ACTIONS.accountDeactivated,
+        resourceType: AUDIT_RESOURCE_TYPES.user,
         resourceId: userId,
         correlationId,
         outcome: "failed",

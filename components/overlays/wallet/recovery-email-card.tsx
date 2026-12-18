@@ -13,7 +13,7 @@ export function RecoveryEmailCard({
       <div className="space-y-1">
         <p className="text-sm">{email}</p>
         <p className="text-muted-foreground text-xs">
-          The email the wallet was created with. Contact support to change it.
+          Set when the wallet was created. It moves to the new Owner when ownership is transferred.
         </p>
       </div>
     </section>

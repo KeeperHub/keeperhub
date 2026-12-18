@@ -30,6 +30,7 @@ import {
 } from "@/lib/agentic-wallet/sign-typed-data";
 import { toChecksumAddress } from "@/lib/address-utils";
 import { assertSigningAllowedForPayload } from "@/lib/policy/signing-guard";
+import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { SUPPORTED_CHAIN_IDS } from "@/lib/rpc/types";
 import { getOrganizationWallet } from "@/lib/web3/wallet-helpers";
 import { resolveOrganizationContext } from "@/lib/web3/resolve-org-context";
@@ -245,6 +246,7 @@ export type SignTypedDataResult =
         | "POLICY_BLOCKED"
         | "UPSTREAM"
         | "UNKNOWN";
+      errorClass?: ExecutionErrorType;
     };
 
 /**
@@ -407,6 +409,7 @@ export async function signTypedDataCore(
         success: false,
         code: "UPSTREAM",
         error: err.message,
+        errorClass: ExecutionErrorType.PROVIDER,
       };
     }
     return {

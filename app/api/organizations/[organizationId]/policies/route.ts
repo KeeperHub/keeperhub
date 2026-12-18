@@ -11,6 +11,10 @@ import type { PolicyDocument, PolicyEnforcementMode } from "@/lib/policy";
 import { compilePolicy } from "@/lib/policy/compile";
 import { scorePolicy } from "@/lib/policy/coverage";
 import { invalidateOrgPolicies } from "@/lib/policy/store";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { requireOrgPolicyAccess } from "./_lib/access";
 import { parsePolicyBody } from "./_lib/parse";
@@ -202,8 +206,8 @@ export async function POST(
         authMethod: access.authMethod,
         apiKeyId: access.apiKeyId,
       },
-      action: "org.policy_created",
-      resourceType: "organization_policy",
+      action: AUDIT_ACTIONS.orgPolicyCreated,
+      resourceType: AUDIT_RESOURCE_TYPES.organizationPolicy,
       resourceId: row?.id,
       after: {
         name: parsed.document.name,

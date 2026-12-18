@@ -6,6 +6,10 @@ import {
   workflowSchedules,
   workflows,
 } from "@/lib/db/schema";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import type { WorkflowSnapshotActor } from "@/lib/workflow/history";
 import { isLiveWorkflowForKey } from "@/lib/workflow/key";
@@ -108,8 +112,8 @@ export async function softDeleteWorkflow(args: {
 
   await recordAuditEvent({
     actor,
-    action: "workflow.deleted",
-    resourceType: "workflow",
+    action: AUDIT_ACTIONS.workflowDeleted,
+    resourceType: AUDIT_RESOURCE_TYPES.workflow,
     resourceId: workflowId,
     metadata: { ...buildAuditMetadata(request), forced: purgeHistory },
   });

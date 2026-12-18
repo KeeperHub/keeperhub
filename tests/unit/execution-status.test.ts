@@ -9,6 +9,10 @@ describe("statusForErrorType", () => {
     expect(statusForErrorType("system")).toBe("system_error");
   });
 
+  it("maps provider failures to system_error, as KeeperHub's side", () => {
+    expect(statusForErrorType("provider")).toBe("system_error");
+  });
+
   it("maps user failures to error", () => {
     expect(statusForErrorType("user")).toBe("error");
   });

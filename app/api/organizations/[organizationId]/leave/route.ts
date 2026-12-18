@@ -19,6 +19,10 @@ import {
   toPolicyRole,
 } from "@/lib/policy";
 import { enforceControlPlane } from "@/lib/policy/control-plane";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { getOrgRole } from "@/lib/security/org-role";
 
@@ -164,8 +168,8 @@ export async function POST(
         organizationId,
         authMethod: "session",
       },
-      action: "member.left",
-      resourceType: "member",
+      action: AUDIT_ACTIONS.memberLeft,
+      resourceType: AUDIT_RESOURCE_TYPES.member,
       resourceId: session.user.id,
       metadata: buildAuditMetadata(request),
     });

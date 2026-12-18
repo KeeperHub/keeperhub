@@ -1,5 +1,6 @@
 "use client";
 
+import { AUDIT_RESOURCE_TYPES } from "@/lib/security/audit-actions";
 import { ActivityFeed } from "@/components/activity/activity-feed";
 import { Overlay } from "@/components/overlays/overlay";
 import { useOverlay } from "@/components/overlays/overlay-provider";
@@ -29,7 +30,7 @@ export function IntegrationActivityOverlay({
       : typeLabel;
   const fallback: SecurityAuditEvent[] = [
     createdFallback({
-      resourceType: "integration",
+      resourceType: AUDIT_RESOURCE_TYPES.integration,
       resourceId: integration.id,
       resourceName,
       createdAt: integration.createdAt,
@@ -49,7 +50,7 @@ export function IntegrationActivityOverlay({
       <ActivityFeed
         fallback={fallback}
         params={{
-          resourceType: "integration",
+          resourceType: AUDIT_RESOURCE_TYPES.integration,
           resourceId: integration.id,
           limit: 5,
         }}

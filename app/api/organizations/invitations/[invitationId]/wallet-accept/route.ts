@@ -26,6 +26,10 @@ import {
   getInviteChallengeMessage,
   verifyInviteChallenge,
 } from "@/lib/org/wallet-invite-challenge";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 type InvitationRow = {
@@ -255,8 +259,8 @@ export async function POST(
         organizationId: loaded.invite.organizationId,
         authMethod: "session",
       },
-      action: "member.joined",
-      resourceType: "organization",
+      action: AUDIT_ACTIONS.memberJoined,
+      resourceType: AUDIT_RESOURCE_TYPES.organization,
       resourceId: loaded.invite.organizationId,
       metadata: buildAuditMetadata(request),
     });

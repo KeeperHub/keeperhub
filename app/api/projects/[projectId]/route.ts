@@ -12,6 +12,10 @@ import {
 } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { getOrgProject } from "@/lib/projects/queries";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 export async function GET(
@@ -140,8 +144,8 @@ export async function PATCH(
 
     await recordAuditEvent({
       actor: { userId, organizationId, authMethod, apiKeyId },
-      action: "project.updated",
-      resourceType: "project",
+      action: AUDIT_ACTIONS.projectUpdated,
+      resourceType: AUDIT_RESOURCE_TYPES.project,
       resourceId: updated.id,
       before: {
         name: existing?.name,
@@ -224,8 +228,8 @@ export async function DELETE(
 
     await recordAuditEvent({
       actor: { userId, organizationId, authMethod, apiKeyId },
-      action: "project.deleted",
-      resourceType: "project",
+      action: AUDIT_ACTIONS.projectDeleted,
+      resourceType: AUDIT_RESOURCE_TYPES.project,
       resourceId: deleted.id,
       before: { name: deleted.name },
       metadata: buildAuditMetadata(request),

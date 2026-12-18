@@ -8,7 +8,12 @@ import {
 } from "@/lib/db/schema";
 import type { RunAlert, UnifiedRun } from "./types";
 
-const FAILED = new Set(["error", "system_error", "external_error"]);
+const FAILED = new Set([
+  "error",
+  "system_error",
+  "external_error",
+  "provider_error",
+]);
 const IN_FLIGHT = new Set(["pending", "sending", "retrying"]);
 
 function alertOf(states: string[], sentAt: Date, channels: string[]): RunAlert {

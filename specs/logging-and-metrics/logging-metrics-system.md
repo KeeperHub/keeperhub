@@ -68,6 +68,7 @@ Use for errors caused by system failures (critical infrastructure issues).
 
 **Categories:**
 - `ErrorCategory.DATABASE` - Query failures, connection errors, constraint violations
+- `ErrorCategory.PROVIDER` - A provider KeeperHub itself depends on (billing, wallet custody) failed on our own call. Unlike `EXTERNAL_SERVICE`, which is a third party a workflow or user configured, this is ours to handle
 - `ErrorCategory.AUTH` - Session failures, token validation errors, permission denied
 - `ErrorCategory.INFRASTRUCTURE` - Missing environment variables, deployment failures (system config)
 - `ErrorCategory.WORKFLOW_ENGINE` - Workflow execution failures, step resolution errors
@@ -207,6 +208,7 @@ Every logging call automatically includes these labels:
 
 **System Errors:**
 - `errors.system.database.total` - Database errors
+- `errors.system.provider.total` - Failures of providers KeeperHub itself depends on
 - `errors.system.auth.total` - Authentication/authorization failures
 - `errors.system.infrastructure.total` - Infrastructure issues (system config)
 - `errors.system.workflow_engine.total` - Workflow engine failures
@@ -214,17 +216,17 @@ Every logging call automatically includes these labels:
 ### Example Prometheus Queries
 
 ```promql
+# Each counter carries its own error_category label, so `+` between two
+# counters never matches a series. Select several counters by name instead.
+
 # User errors by category (last 5 minutes)
 sum by (error_category) (
-  rate(errors_user_validation_total[5m])
-  + rate(errors_external_service_total[5m])
-  + rate(errors_network_rpc_total[5m])
+  rate({__name__=~"errors_(user_validation|external_service|network_rpc)_total"}[5m])
 )
 
 # System errors by category
 sum by (error_category) (
-  rate(errors_system_database_total[5m])
-  + rate(errors_system_infrastructure_total[5m])
+  rate({__name__=~"errors_system_(database|provider|auth|infrastructure|workflow_engine)_total"}[5m])
 )
 
 # Errors by context (Discord, Etherscan, etc.)
@@ -242,6 +244,7 @@ sum(rate(errors_external_service_total[5m])) by (service)
 Is this error caused by the system itself?
 ├─ YES → Use logSystemError
 │  ├─ Database query failed → ErrorCategory.DATABASE
+│  ├─ Our own billing or wallet provider failed → ErrorCategory.PROVIDER
 │  ├─ Auth session invalid → ErrorCategory.AUTH
 │  ├─ Missing env var (system) → ErrorCategory.INFRASTRUCTURE
 │  └─ Workflow engine error → ErrorCategory.WORKFLOW_ENGINE

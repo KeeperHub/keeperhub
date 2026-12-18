@@ -5,6 +5,11 @@ import { policyRefusalFor } from "@/lib/middleware/policy-gate";
 import { emailFailed, refusal, unauthorized } from "@/lib/org/transfer-errors";
 import { sendRequestNotice } from "@/lib/org/transfer-notices";
 import { renewToken } from "@/lib/org/transfer-request";
+import { OrgRoles } from "@/lib/organization/role-label";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { getOrgRole } from "@/lib/security/org-role";
 
@@ -24,7 +29,9 @@ export async function POST(
     if (!session?.user?.id) {
       return unauthorized();
     }
-    if ((await getOrgRole(session.user.id, organizationId)) !== "owner") {
+    if (
+      (await getOrgRole(session.user.id, organizationId)) !== OrgRoles.OWNER
+    ) {
       return refusal("NOT_OWNER");
     }
 
@@ -79,8 +86,8 @@ export async function POST(
         organizationId,
         authMethod: "session",
       },
-      action: "org.ownership_transfer_resent",
-      resourceType: "member",
+      action: AUDIT_ACTIONS.orgOwnershipTransferResent,
+      resourceType: AUDIT_RESOURCE_TYPES.member,
       resourceId: pending.toMemberId,
       metadata: buildAuditMetadata(request),
     });

@@ -110,6 +110,7 @@ function createMockProvider(
     getBillingDetails: vi
       .fn()
       .mockResolvedValue({ paymentMethod: null, billingEmail: null }),
+    updateCustomerEmail: vi.fn(),
     verifyWebhook: vi.fn(),
     getSubscriptionDetails: vi.fn().mockResolvedValue({
       priceId: process.env.STRIPE_PRICE_PRO_25K_MONTHLY,

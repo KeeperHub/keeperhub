@@ -82,6 +82,19 @@ const SEEDS: Seed[] = [
     durationMs: 60_000,
     network: ARBITRUM,
   },
+  // A provider failure is stored under either failure status.
+  {
+    id: `${PREFIX}provider_sys`,
+    workflowId: REBALANCE_ID,
+    status: "system_error",
+    errorType: ExecutionErrorType.PROVIDER,
+  },
+  {
+    id: `${PREFIX}provider_err`,
+    workflowId: NIGHTLY_ID,
+    status: "error",
+    errorType: ExecutionErrorType.PROVIDER,
+  },
   {
     id: `${PREFIX}ok`,
     workflowId: REBALANCE_ID,
@@ -320,17 +333,20 @@ describe.skipIf(SKIP)("analytics run filters", () => {
     await queryClient.end();
   });
 
-  it("returns every error status when all three are selected", async () => {
+  it("returns every error status when all four are selected", async () => {
     const statuses: NormalizedStatus[] = [
       "error",
       "external_error",
       "system_error",
+      "provider_error",
     ];
     expect(await idsFor({ statuses })).toEqual(
       [
         `${PREFIX}user_err`,
         `${PREFIX}external_err`,
         `${PREFIX}system_err`,
+        `${PREFIX}provider_sys`,
+        `${PREFIX}provider_err`,
       ].sort()
     );
   });
@@ -345,6 +361,9 @@ describe.skipIf(SKIP)("analytics run filters", () => {
     expect(await idsFor({ statuses: ["system_error"] })).toEqual([
       `${PREFIX}system_err`,
     ]);
+    expect(await idsFor({ statuses: ["provider_error"] })).toEqual(
+      [`${PREFIX}provider_err`, `${PREFIX}provider_sys`].sort()
+    );
   });
 
   it("ANDs across dimensions and ORs inside one", async () => {
@@ -560,6 +579,7 @@ describe.skipIf(SKIP)("analytics run filters", () => {
     expect(facets.error).toBe(1);
     expect(facets.external_error).toBe(1);
     expect(facets.system_error).toBe(1);
+    expect(facets.provider_error).toBe(2);
     expect(facets.success).toBe(3);
     expect(facets.skipped).toBe(1);
     expect(facets.running).toBe(1);
