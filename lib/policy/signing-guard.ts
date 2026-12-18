@@ -26,7 +26,7 @@ import { programsInvoked } from "@/lib/policy/solana-programs";
 import type { Fact, PolicyFacts } from "@/lib/policy/types";
 import { withUsdValue } from "./price";
 import { decodeSigningIntent } from "./signing-intent";
-import { organizationOwningWallet } from "./wallet-owner";
+import { walletOwnership } from "./wallet-owner";
 
 const UNKNOWN = { state: FactState.UNKNOWN } as const;
 
@@ -294,13 +294,19 @@ async function assertSenderBelongsToOrganization(
   if (!from) {
     return;
   }
-  const owner = await organizationOwningWallet(from);
-  if (owner === null) {
+  const owner = await walletOwnership(from);
+  if (owner.kind === "none") {
     // Not a wallet KeeperHub holds, so no organization's funds are at stake and
     // there is nothing for a signer here to spend. Left to the rules below.
     return;
   }
-  if (owner !== context.organizationId) {
+  // Two organizations claiming one address cannot both be right, and naming
+  // either of them guesses. Reading it as an address nobody holds would be
+  // worse than guessing: it would let every organization spend from it.
+  if (
+    owner.kind === "ambiguous" ||
+    owner.organizationId !== context.organizationId
+  ) {
     throw new PolicyDeniedError({
       reason: PolicyDecisionReason.CROSS_ORGANIZATION_SENDER,
     });

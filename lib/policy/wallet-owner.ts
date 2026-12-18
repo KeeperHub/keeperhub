@@ -4,27 +4,42 @@ import { db } from "@/lib/db";
 import { organizationWallets } from "@/lib/db/schema";
 
 /**
- * The organization that holds a wallet address, if KeeperHub holds it at all.
+ * Who holds a wallet address, as far as KeeperHub records go.
+ *
+ * `none` means no organization here holds it, which is not the same as allowed:
+ * it is an account KeeperHub cannot sign for, and the caller decides what to
+ * make of that. `ambiguous` means more than one organization claims it, which
+ * is a data fault rather than a question with an answer.
+ */
+export type WalletOwnership =
+  | { kind: "none" }
+  | { kind: "organization"; organizationId: string }
+  | { kind: "ambiguous" };
+
+/**
+ * The organization that holds a wallet address.
  *
  * Asked at the signing check so a request made in one organization cannot spend
- * from a wallet another organization owns. The sender is matched case
- * insensitively because an address reaches this from several places, some
- * checksummed and some not, and a case difference is not a different account.
+ * from a wallet another organization owns. The address is matched case
+ * insensitively because it reaches this from several places, some checksummed
+ * and some not, and a case difference is not a different account.
  *
- * A null answer means no organization here holds that address. That is not the
- * same as "allowed": it is an account KeeperHub cannot sign for, and the caller
- * decides what to make of it.
+ * Distinct owners rather than the first two rows, because an address can have
+ * several rows under one organization once a wallet has been replaced. Reading
+ * two raw rows could return the same organization twice and never see a third
+ * row where a second organization claims it, which made the ambiguity check
+ * depend on the order the database happened to return.
  */
-export async function organizationOwningWallet(
+export async function walletOwnership(
   address: string
-): Promise<string | null> {
+): Promise<WalletOwnership> {
   const trimmed = address.trim();
   if (trimmed === "") {
-    return null;
+    return { kind: "none" };
   }
 
   const rows = await db
-    .select({ organizationId: organizationWallets.organizationId })
+    .selectDistinct({ organizationId: organizationWallets.organizationId })
     .from(organizationWallets)
     .where(
       eq(
@@ -40,13 +55,10 @@ export async function organizationOwningWallet(
     .filter((id): id is string => Boolean(id));
 
   if (owners.length === 0) {
-    return null;
+    return { kind: "none" };
   }
-  // The same address recorded under two organizations is a data fault, not a
-  // question with an answer. Naming one of them would let the check pass for
-  // whichever row came back first.
-  if (owners.length > 1 && owners[0] !== owners[1]) {
-    return null;
+  if (owners.length > 1) {
+    return { kind: "ambiguous" };
   }
-  return owners[0];
+  return { kind: "organization", organizationId: owners[0] as string };
 }

@@ -3,18 +3,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 const {
-  organizationOwningWallet,
+  walletOwnership,
   enforcePolicy,
   resolveCallCapability,
   consumeReceiptRows,
 } = vi.hoisted(() => ({
-  organizationOwningWallet: vi.fn(),
+  walletOwnership: vi.fn(),
   enforcePolicy: vi.fn(),
   resolveCallCapability: vi.fn(),
   consumeReceiptRows: vi.fn(),
 }));
 
-vi.mock("@/lib/policy/wallet-owner", () => ({ organizationOwningWallet }));
+vi.mock("@/lib/policy/wallet-owner", () => ({ walletOwnership }));
 vi.mock("@/lib/policy/guard", () => ({ enforcePolicy }));
 vi.mock("@/lib/policy/catalog/call-capability", () => ({
   resolveCallCapability,
@@ -51,7 +51,10 @@ describe("a signature whose sender belongs to another organization", () => {
   });
 
   it("is refused, and the policy is never asked the wrong question", async () => {
-    organizationOwningWallet.mockResolvedValue("org_other");
+    walletOwnership.mockResolvedValue({
+      kind: "organization",
+      organizationId: "org_other",
+    });
 
     await expect(
       assertSigningAllowed(
@@ -66,7 +69,10 @@ describe("a signature whose sender belongs to another organization", () => {
   });
 
   it("is allowed on through when the sender is this organization's own", async () => {
-    organizationOwningWallet.mockResolvedValue("org_mine");
+    walletOwnership.mockResolvedValue({
+      kind: "organization",
+      organizationId: "org_mine",
+    });
 
     await assertSigningAllowed(
       { organizationId: "org_mine", chainId: 8453 },
@@ -82,14 +88,14 @@ describe("a signature whose sender belongs to another organization", () => {
       { to: TARGET, value: BigInt(1), data: null }
     );
 
-    expect(organizationOwningWallet).not.toHaveBeenCalled();
+    expect(walletOwnership).not.toHaveBeenCalled();
     expect(enforcePolicy).toHaveBeenCalled();
   });
 
   it("judges an address KeeperHub holds for nobody on its rules alone", async () => {
     // An external counterparty is not a wallet here, so there is no other
     // organization whose rules were skipped.
-    organizationOwningWallet.mockResolvedValue(null);
+    walletOwnership.mockResolvedValue({ kind: "none" });
 
     await assertSigningAllowed(
       { organizationId: "org_mine", chainId: 8453 },
@@ -99,8 +105,26 @@ describe("a signature whose sender belongs to another organization", () => {
     expect(enforcePolicy).toHaveBeenCalled();
   });
 
+  it("refuses an address two organizations both claim", async () => {
+    walletOwnership.mockResolvedValue({ kind: "ambiguous" });
+
+    await expect(
+      assertSigningAllowed(
+        { organizationId: "org_mine", chainId: 8453 },
+        { from: OURS, to: TARGET, value: BigInt(1), data: null }
+      )
+    ).rejects.toThrow();
+
+    // Reading an ambiguous owner as "nobody holds it" would let every
+    // organization spend from the address.
+    expect(enforcePolicy).not.toHaveBeenCalled();
+  });
+
   it("asks about the sender before it reads a decision receipt", async () => {
-    organizationOwningWallet.mockResolvedValue("org_other");
+    walletOwnership.mockResolvedValue({
+      kind: "organization",
+      organizationId: "org_other",
+    });
 
     await expect(
       assertSigningAllowed(
