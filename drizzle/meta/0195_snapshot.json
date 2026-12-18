@@ -5128,9 +5128,9 @@
           "name": "organization_wallets_address_unique",
           "columns": [
             {
-              "expression": "lower(\"organization_wallets\".\"wallet_address\")",
-              "isExpression": true,
+              "expression": "lower(\"wallet_address\")",
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
@@ -6917,9 +6917,9 @@
           "name": "safe_wallets_address_idx",
           "columns": [
             {
-              "expression": "lower(\"safe_wallets\".\"safe_address\")",
-              "isExpression": true,
+              "expression": "lower(\"safe_address\")",
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
