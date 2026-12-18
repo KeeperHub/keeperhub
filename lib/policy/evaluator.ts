@@ -133,9 +133,9 @@ function isEngineFailureDecision(decision: PolicyDecision): boolean {
 }
 
 /**
- * Whether any governing policy is in monitor mode. A request governed by a
- * mixture is treated as observed-only, so introducing a monitor-mode policy can
- * never start blocking traffic that an enforcing policy already permitted.
+ * Whether every governing policy is in monitor mode. A request governed by a
+ * mixture still blocks, so drafting a monitor-mode policy beside an enforcing
+ * one cannot switch that one off.
  */
 export function resolveObservedOnly(
   modes: readonly PolicyEnforcementMode[]
