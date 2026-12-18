@@ -6,9 +6,15 @@ export type PaygBlockReason =
   | "daily_cap"
   | "period_cap"
   | "payment_failed"
+  | "policy_denied"
   | "not_eligible";
 
 export const PAYG_BLOCK_MESSAGES: Record<PaygBlockReason, string> = {
+  // The charge moves the organization's own funds, so its own rules apply to
+  // it. The message names the cause plainly, because the fix is an edit this
+  // organization can make and nobody else can.
+  policy_denied:
+    "An organization policy blocks the transfer that pays for this execution. Allow the pay-as-you-go charge from your wallet, or switch to a plan that is billed another way.",
   insufficient_funds:
     "Not enough USDC in your wallet to cover this execution. Top up USDC on Base to keep running.",
   daily_cap:

@@ -40,6 +40,7 @@ import { ErrorCategory, logSystemError, logUserError } from "@/lib/logging";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { RpcPurpose, type RpcScope, rpc } from "@/lib/rpc/engine";
 import { resolveSignerMode, SIGNER_MODE } from "@/lib/safe/signer-resolver";
+import { assertSigningAllowed } from "@/lib/policy/signing-guard";
 import { getTurnkeySignerConfig } from "@/lib/turnkey/turnkey-client";
 import { getGasStrategy } from "@/lib/web3/gas-strategy";
 import { getOrganizationWallet } from "@/lib/web3/wallet-helpers";
@@ -156,6 +157,14 @@ export type BroadcastStoredTempoTxParams = {
   expectedHash?: string;
   /** When false, return as soon as the node accepts the tx (poller path). */
   waitForConfirmation?: boolean;
+  /**
+   * The organization whose funds this envelope moves.
+   *
+   * Required: the signature was judged when the hold was created, and a rule
+   * added since then has to bind on the release as well, or a deny can be
+   * outlived by anything already signed.
+   */
+  organizationId: string;
 };
 
 export type BroadcastStoredTempoTxResult = { hash: string; confirmed: boolean };
@@ -414,13 +423,6 @@ export async function signTempoTx(
     throw new Error("Tempo transaction must contain at least one call");
   }
 
-  const signerMode = await resolveSignerMode(organizationId, chainId);
-  if (signerMode.kind !== SIGNER_MODE.EOA) {
-    throw new Error(
-      "Tempo transactions require an EOA wallet. Safe accounts are not supported on Tempo; disable Safe mode for this workflow."
-    );
-  }
-
   // Stablecoin ceiling. Tempo moves TIP-20 stablecoins as its primary asset and
   // carries no native value at all, so the daily value cap never sees a Tempo
   // send. Every Tempo write is signed here, so one check covers transfer-with-
@@ -437,6 +439,29 @@ export async function signTempoTx(
   });
   if (stablecoinDecision.kind !== "allowed") {
     throw new Error(stablecoinDecision.error);
+  }
+
+  // Every call this envelope carries is judged before anything is signed.
+  // Tempo builds and signs its own envelope rather than going through an
+  // ethers signer, so the guard that stands behind every other write does not
+  // stand behind this one unless it is called here.
+  //
+  // After the ceiling above, which is a fixed cap that needs no policy to
+  // decide, and before the wallet is resolved, so a refused payment costs no
+  // wallet read, no RPC round trip and no signature attempt. A call the node
+  // check already cleared carries a receipt and is not charged twice.
+  for (const call of calls) {
+    await assertSigningAllowed(
+      { organizationId, chainId },
+      { to: call.to, data: call.data, value: BigInt(0) }
+    );
+  }
+
+  const signerMode = await resolveSignerMode(organizationId, chainId);
+  if (signerMode.kind !== SIGNER_MODE.EOA) {
+    throw new Error(
+      "Tempo transactions require an EOA wallet. Safe accounts are not supported on Tempo; disable Safe mode for this workflow."
+    );
   }
 
   const wallet = await getOrganizationWallet(organizationId);
@@ -557,6 +582,37 @@ function isNodeEnvelopeRejection(message: string): boolean {
  * as soon as the node accepts the tx, so a scheduled poller can reconcile the
  * receipt on a later tick.
  */
+/**
+ * The calls a deserialized envelope carries.
+ *
+ * Read defensively: a stored blob is data, and an envelope whose calls cannot
+ * be read must not come back as an empty list, because an empty list would walk
+ * past the check below with nothing judged.
+ */
+function envelopeCalls(
+  envelope: unknown
+): Array<{ to: string; data: string; value: bigint }> {
+  const calls = (envelope as { calls?: unknown }).calls;
+  if (!Array.isArray(calls) || calls.length === 0) {
+    throw new Error(
+      "Stored Tempo transaction carries no readable calls; refusing to broadcast."
+    );
+  }
+  return calls.map((call) => {
+    const record = call as { to?: unknown; data?: unknown; value?: unknown };
+    if (typeof record.to !== "string") {
+      throw new Error(
+        "Stored Tempo transaction has a call with no target; refusing to broadcast."
+      );
+    }
+    return {
+      to: record.to,
+      data: typeof record.data === "string" ? record.data : "0x",
+      value: typeof record.value === "bigint" ? record.value : BigInt(0),
+    };
+  });
+}
+
 export async function broadcastStoredTempoTx(
   params: BroadcastStoredTempoTxParams
 ): Promise<BroadcastStoredTempoTxResult> {
@@ -587,6 +643,18 @@ export async function broadcastStoredTempoTx(
         "Stored Tempo transaction does not match its expected hash; refusing to broadcast."
       );
     }
+  }
+
+  // Judged again here, not only when it was signed. A held payment moves money
+  // at broadcast, and the policy that governs it is the one in force now rather
+  // than the one in force when the envelope was built. After the window and the
+  // hash, which are integrity checks that cost nothing and say more about a
+  // corrupt blob than a policy verdict would.
+  for (const call of envelopeCalls(envelope)) {
+    await assertSigningAllowed(
+      { organizationId: params.organizationId, chainId },
+      { to: call.to, data: call.data, value: call.value }
+    );
   }
 
   const { manager: rpcManager } = await rpc.evm(rpcScope, chainId, {
@@ -706,6 +774,7 @@ export async function signAndBroadcastTempoTx(
   const { hash } = await broadcastStoredTempoTx({
     chainId: params.chainId,
     rpcScope: params.rpcScope,
+    organizationId: params.organizationId,
     serialized: signed.serialized,
     expectedHash: signed.hash,
     waitForConfirmation: true,

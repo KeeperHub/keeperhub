@@ -1036,6 +1036,33 @@ function skippedStepNote(logs: readonly ExecutionLog[]): string {
 const NOT_LANDED_PREFIX = /^Not landed:\s*/;
 
 // Component for rendering individual execution log entries
+
+/**
+ * An error message with any address in it made clickable.
+ *
+ * A refusal names where the rules that refused it live. Rendering that as text
+ * leaves the reader to select and paste a URL out of a monospace block, which
+ * is the same as not telling them.
+ */
+function ErrorWithLinks({ text }: { text: string }): React.ReactNode {
+  const parts = text.split(/(\bhttps?:\/\/[^\s)'"<>]+)/g);
+  return parts.map((part, index) =>
+    /^https?:\/\//.test(part) ? (
+      <a
+        className="underline underline-offset-2 hover:text-red-500"
+        href={part}
+        key={`${part}-${index}`}
+        rel="noopener"
+        target="_blank"
+      >
+        {part}
+      </a>
+    ) : (
+      part
+    )
+  );
+}
+
 function ExecutionLogEntry({
   log,
   isExpanded,
@@ -1179,7 +1206,7 @@ function ExecutionLogEntry({
                 title="Error"
               >
                 <pre className="overflow-auto rounded-lg border border-red-500/20 bg-red-500/5 p-3 font-mono text-red-600 text-xs leading-relaxed">
-                  {log.error}
+                  <ErrorWithLinks text={log.error} />
                 </pre>
               </CollapsibleSection>
             )}
@@ -1922,7 +1949,8 @@ export function WorkflowRuns({
         }
         const { run: execution, number } = entry;
         const isExpanded = expandedRuns.has(execution.id);
-        const executionLogs = (logs[execution.id] || []).sort((a, b) => {
+        const loadedLogs = logs[execution.id];
+        const executionLogs = (loadedLogs ?? []).sort((a, b) => {
           // Sort by startedAt to ensure first to last order
           return (
             new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime()
@@ -1935,7 +1963,18 @@ export function WorkflowRuns({
         const hasFailedStep = executionLogs.some(
           (log) => log.status === "error"
         );
-        const showRunError = Boolean(runErrorMessage) && !hasFailedStep;
+        // The run row records the failure before the step rows catch up, and an
+        // absent log list is "not read yet" rather than "nothing failed". Both
+        // read as no-failed-step, which flashed the whole error at the top of
+        // the run for a poll or two before the step claimed it. Wait until the
+        // steps have been read and none is still in flight.
+        const stepsSettled =
+          loadedLogs !== undefined &&
+          !executionLogs.some(
+            (log) => log.status === "pending" || log.status === "running"
+          );
+        const showRunError =
+          Boolean(runErrorMessage) && stepsSettled && !hasFailedStep;
         const runErrorReasons =
           execution.status === "error" ? loopPassReasons(executionLogs) : [];
         // A late revert is its own event, not the failed step's: its message shows with its loop-back line.

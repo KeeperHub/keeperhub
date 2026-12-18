@@ -188,6 +188,11 @@ jobs:
       - name: Build application
         run: pnpm build
         env:
+          # The type check peaks around 4.5 GB, and node's default heap on a
+          # 16 GiB runner is about 4, so a cold build sat on the line and fell
+          # over. The Docker image build mounts a .next cache and type checks
+          # warm, which is why it clears the same bar on the same runner.
+          NODE_OPTIONS: --max-old-space-size=8192
           BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
           CI: true
           TEST_API_KEY: ${{ secrets.TEST_API_KEY }}

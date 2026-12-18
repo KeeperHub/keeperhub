@@ -29,6 +29,7 @@ import {
   TurnkeyUpstreamError,
 } from "@/lib/agentic-wallet/sign-typed-data";
 import { toChecksumAddress } from "@/lib/address-utils";
+import { assertSigningAllowedForPayload } from "@/lib/policy/signing-guard";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { SUPPORTED_CHAIN_IDS } from "@/lib/rpc/types";
 import { getOrganizationWallet } from "@/lib/web3/wallet-helpers";
@@ -248,6 +249,26 @@ export type SignTypedDataResult =
       errorClass?: ExecutionErrorType;
     };
 
+/**
+ * The chain a typed-data domain names, for the policy context.
+ *
+ * Zero when the domain omits it. A domain without a chainId is legitimate and
+ * already allowed through validation, and the decoded payload still carries the
+ * holder, the recipient and the amount, which is what the rules are written
+ * against.
+ */
+function domainChainIdOf(typedData: EIP712TypedData): number {
+  const raw = typedData.domain.chainId;
+  if (typeof raw === "number" && Number.isSafeInteger(raw)) {
+    return raw;
+  }
+  if (typeof raw === "string" && raw.trim() !== "") {
+    const parsed = Number(raw);
+    return Number.isSafeInteger(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
 function validateTypedData(typedData: unknown): typedData is EIP712TypedData {
   if (!typedData || typeof typedData !== "object") {
     return false;
@@ -356,6 +377,15 @@ export async function signTypedDataCore(
   const checksummed = toChecksumAddress(wallet.walletAddress);
 
   try {
+    // A signature over typed data moves no value by itself, but what it
+    // authorises does, and the facts that matter are inside the payload rather
+    // than in the node's config. Decoding it here is what lets a rule about a
+    // recipient or an amount bind on this step at all.
+    await assertSigningAllowedForPayload(
+      { organizationId, chainId: domainChainIdOf(typedData) },
+      typedData
+    );
+
     const signature = await signTypedDataWithTurnkey(
       wallet.turnkeySubOrgId,
       checksummed,

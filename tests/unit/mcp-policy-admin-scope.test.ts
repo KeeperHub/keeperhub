@@ -75,15 +75,24 @@ function patchMember(): Promise<Response> {
 }
 
 const handlers = [
-  { call: putPolicy, name: "PUT /api/mcp/policy", spy: mockSetOrgMaxScope },
+  {
+    call: putPolicy,
+    name: "PUT /api/mcp/policy",
+    spy: mockSetOrgMaxScope,
+    // The agent ceiling is the control that clamps agents, and an API key's
+    // scope is never clamped by it, so a credential could otherwise raise the
+    // ceiling that was lowered to contain it. Only a session may write it.
+    sessionOnly: true,
+  },
   {
     call: patchMember,
     name: "PATCH /api/mcp/members/[userId]",
     spy: mockSetMemberScopeCeiling,
+    sessionOnly: false,
   },
 ];
 
-describe.each(handlers)("$name admin scope", ({ call, spy }) => {
+describe.each(handlers)("$name admin scope", ({ call, spy, sessionOnly }) => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockRole.mockReturnValue([{ role: "admin" }]);
@@ -99,16 +108,28 @@ describe.each(handlers)("$name admin scope", ({ call, spy }) => {
     const res = await call();
     expect(res.status).toBe(403);
     const body = await res.json();
-    expect(body.error).toBe("insufficient_scope");
-    expect(body.required_scope).toBe("mcp:admin");
+    if (sessionOnly) {
+      expect(body.code).toBe("session_required");
+    } else {
+      expect(body.error).toBe("insufficient_scope");
+      expect(body.required_scope).toBe("mcp:admin");
+    }
     expect(spy).not.toHaveBeenCalled();
   });
 
   it.each(["api-key", "oauth"])(
-    "allows %s credential with admin",
+    "judges %s credential with admin by the route's own rule",
     async (m) => {
       authAs({ authMethod: m, scope: "mcp:admin" });
       const res = await call();
+      if (sessionOnly) {
+        // An admin credential is still not a session: it cannot raise the
+        // ceiling that clamps it.
+        expect(res.status).toBe(403);
+        expect((await res.json()).code).toBe("session_required");
+        expect(spy).not.toHaveBeenCalled();
+        return;
+      }
       expect(res.status).toBe(200);
       expect(spy).toHaveBeenCalledTimes(1);
     }
@@ -121,10 +142,10 @@ describe.each(handlers)("$name admin scope", ({ call, spy }) => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
-  it("allows an api key with no scope", async () => {
+  it("judges an api key with no scope by the route's own rule", async () => {
     authAs({ authMethod: "api-key" });
     const res = await call();
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(sessionOnly ? 403 : 200);
   });
 
   it("still refuses a non-admin member with admin scope", async () => {

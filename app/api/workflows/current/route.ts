@@ -15,6 +15,24 @@ import {
   validateWorkflowDefinition,
 } from "@/lib/workflow/definition-gates";
 import { sanitizeWorkflowData } from "@/lib/workflow/editor/sanitize-nodes";
+import {
+  ArnSegment,
+  Capability,
+  type PolicyRole,
+  toPolicyRole,
+} from "@/lib/policy";
+import { enforceControlPlane } from "@/lib/policy/control-plane";
+import { getOrgRole } from "@/lib/security/org-role";
+
+/** The caller's role, or nothing when it cannot be established. */
+async function orgRoleOf(
+  userId: string,
+  organizationId: string
+): Promise<PolicyRole | null> {
+  // Not defaulted to member: a role this build does not recognise, or no
+  // membership at all, is not the least authority, it is an unknown actor.
+  return toPolicyRole(await getOrgRole(userId, organizationId));
+}
 
 export async function GET(request: Request) {
   try {
@@ -168,6 +186,28 @@ export async function POST(request: Request) {
     );
     if (rpcRefusal) {
       return rpcRefusal;
+    }
+
+    // Saving a draft creates a workflow, which is a governed change like any
+    // other. After the validations above, which need no policy to decide, and
+    // before anything is written.
+    const role = await orgRoleOf(session.user.id, organizationId);
+    if (role === null) {
+      return NextResponse.json(
+        { error: "You are not a member of this organization" },
+        { status: 403 }
+      );
+    }
+
+    const policyRefusal = await enforceControlPlane({
+      organizationId,
+      userId: session.user.id,
+      role,
+      capability: Capability.WORKFLOW_CREATE,
+      resource: { type: ArnSegment.WORKFLOW, id: "new" },
+    });
+    if (policyRefusal) {
+      return policyRefusal;
     }
 
     if (existingWorkflow) {

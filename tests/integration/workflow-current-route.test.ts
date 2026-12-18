@@ -74,6 +74,20 @@ import { NextResponse } from "next/server";
 import { POST } from "@/app/api/workflows/current/route";
 import { db } from "@/lib/db";
 
+vi.mock("server-only", () => ({}));
+// The draft save asks for the caller's role before it writes. Stubbed because
+// this file's schema mock carries only the workflow tables.
+vi.mock("@/lib/security/org-role", () => ({
+  getOrgRole: () => Promise.resolve("owner"),
+}));
+
+// Policy has its own suites, including one against a real database. Here it
+// must not stand between the request and the behaviour under test.
+vi.mock("@/lib/policy/control-plane", () => ({
+  enforceControlPlane: async () => null,
+  decideControlPlane: async () => ({ blocked: false, reason: "unmanaged" }),
+}));
+
 function request(nodes: unknown[]): Request {
   return new Request("http://localhost:3000/api/workflows/current", {
     method: "POST",

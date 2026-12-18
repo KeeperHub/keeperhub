@@ -2,6 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
+// The charge asks the signing check now. Stubbed to a pass: this file is
+// about the claim, the settle and the recording, and policy has its own suites.
+vi.mock("@/lib/policy/signing-guard", () => ({
+  assertSigningAllowed: (...a: unknown[]) => assertSigningAllowed(...a),
+  assertSigningAllowedForPayload: () => Promise.resolve(),
+}));
+
 // --- On-chain settlement plumbing: drive settleViaFacilitator's outcome. ---
 const facilitatorSettle = vi.fn();
 vi.mock("@/lib/payments/x402/server", () => ({
@@ -70,6 +77,7 @@ const claimPaygPayment = vi.fn();
 const getPaygSpentRaw = vi.fn();
 const markPaygPaymentSettled = vi.fn();
 const releasePaygClaim = vi.fn();
+const assertSigningAllowed = vi.fn();
 const payPaygClaimWithCredit = vi.fn();
 vi.mock("@/lib/billing/payg/payments", () => ({
   payPaygClaimWithCredit: (...a: unknown[]) => payPaygClaimWithCredit(...a),
@@ -103,6 +111,7 @@ beforeEach(() => {
   getPaygSpentRaw.mockResolvedValue(BigInt(0));
   markPaygPaymentSettled.mockResolvedValue(true);
   releasePaygClaim.mockResolvedValue(undefined);
+  assertSigningAllowed.mockResolvedValue(undefined);
   payPaygClaimWithCredit.mockResolvedValue({ kind: "none" });
   facilitatorSettle.mockResolvedValue({ success: true, transaction: "0xtx" });
   hasSufficientUsdc.mockResolvedValue(true);
@@ -510,5 +519,33 @@ describe("autopayForExecution credit", () => {
       ok: false,
       reason: "payment_failed",
     });
+  });
+});
+
+/**
+ * The charge moves the organization's own USDC out of its own wallet, so the
+ * rules that govern that wallet are asked about it like any other transfer.
+ */
+describe("autopayForExecution against the organization's own rules", () => {
+  it("does not settle a charge the organization's policy refuses", async () => {
+    assertSigningAllowed.mockRejectedValue(new Error("refused"));
+
+    const result = await autopayForExecution(PARAMS);
+
+    expect(result).toEqual({ ok: false, reason: "policy_denied" });
+    // The claim is given back, so a refused charge leaves no row held open.
+    expect(releasePaygClaim).toHaveBeenCalled();
+  });
+
+  it("asks about the paying wallet and the treasury it would pay", async () => {
+    await autopayForExecution(PARAMS);
+
+    expect(assertSigningAllowed).toHaveBeenCalledWith(
+      expect.objectContaining({ organizationId: PARAMS.organizationId }),
+      expect.objectContaining({
+        from: expect.any(String),
+        to: expect.any(String),
+      })
+    );
   });
 });

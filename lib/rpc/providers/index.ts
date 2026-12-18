@@ -308,6 +308,10 @@ export class RpcProviderManager {
    * another route's caller.
    */
   readonly cacheKey: string;
+  /** The chain this manager serves, for callers that must name it. */
+  get chainId(): number {
+    return this.config.chainId;
+  }
   private primaryProvider: ethers.JsonRpcProvider | null = null;
   private fallbackProvider: ethers.JsonRpcProvider | null = null;
   private readonly config: Required<

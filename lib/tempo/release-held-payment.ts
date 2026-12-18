@@ -91,6 +91,7 @@ export async function releaseHeldPaymentNow(params: {
           serialized: claimed.serializedTx,
           expectedHash: claimed.precomputedHash,
           waitForConfirmation: true,
+          organizationId,
         })
     );
     await markConfirmed(claimed.id, hash);

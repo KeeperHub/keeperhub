@@ -13,10 +13,18 @@ import {
 } from "@/lib/org/keeps-owner";
 import { OWNER_CANNOT_LEAVE } from "@/lib/org/leave-copy";
 import {
+  ArnSegment,
+  Capability,
+  type PolicyRole,
+  toPolicyRole,
+} from "@/lib/policy";
+import { enforceControlPlane } from "@/lib/policy/control-plane";
+import {
   AUDIT_ACTIONS,
   AUDIT_RESOURCE_TYPES,
 } from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
+import { getOrgRole } from "@/lib/security/org-role";
 
 type LeaveError = "NOT_MEMBER" | "OWNER_MUST_TRANSFER";
 
@@ -45,6 +53,16 @@ const ERRORS: Record<
  * Leave the organization. The owner cannot: ownership moves only through the
  * transfer request (step-up, then the admin accepts by email). No body.
  */
+/** The caller's role, or nothing when it cannot be established. */
+async function leaveRoleOf(
+  userId: string,
+  organizationId: string
+): Promise<PolicyRole | null> {
+  // Not defaulted to member: a role this build does not recognise, or no
+  // membership at all, is not the least authority, it is an unknown actor.
+  return toPolicyRole(await getOrgRole(userId, organizationId));
+}
+
 export async function POST(
   request: Request,
   context: { params: Promise<{ organizationId: string }> }
@@ -70,6 +88,27 @@ export async function POST(
         { error: "Session token not found" },
         { status: 401 }
       );
+    }
+
+    // Leaving is a membership change, so a rule about who may leave, or about
+    // who must hand ownership on before they do, reaches it here.
+    const role = await leaveRoleOf(session.user.id, organizationId);
+    if (role === null) {
+      return NextResponse.json(
+        { error: "You are not a member of this organization" },
+        { status: 403 }
+      );
+    }
+
+    const policyRefusal = await enforceControlPlane({
+      organizationId,
+      userId: session.user.id,
+      role,
+      capability: Capability.MEMBER_REMOVE,
+      resource: { type: ArnSegment.MEMBER, id: session.user.id },
+    });
+    if (policyRefusal) {
+      return policyRefusal;
     }
 
     const result = await db.transaction(async (tx): Promise<LeaveResult> => {

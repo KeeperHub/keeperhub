@@ -15,7 +15,7 @@ import { requireScope } from "@/lib/middleware/require-scope";
 import { isFailureAlertsEnabledForOrg } from "./rollout";
 import { SettingsError } from "./settings";
 
-type Authenticated = Exclude<DualAuthContext, { error: string }> & {
+export type Authenticated = Exclude<DualAuthContext, { error: string }> & {
   userId: string;
 };
 

@@ -42,6 +42,10 @@ export const AUDIT_ACTIONS = {
   orgOwnershipTransferRequested: "org.ownership_transfer_requested",
   orgOwnershipTransferResent: "org.ownership_transfer_resent",
   orgOwnershipTransferred: "org.ownership_transferred",
+  orgPolicyCreated: "org.policy_created",
+  orgPolicyDeleted: "org.policy_deleted",
+  orgPolicyStepUp: "org.policy_step_up",
+  orgPolicyUpdated: "org.policy_updated",
   orgReactivated: "org.reactivated",
   orgUpdated: "org.updated",
   orgApiKeyCreated: "org_api_key.created",
@@ -108,6 +112,7 @@ export const AUDIT_RESOURCE_TYPES = {
   orgApiKey: "org_api_key",
   orgWallet: "org_wallet",
   organization: "organization",
+  organizationPolicy: "organization_policy",
   organizationRpcChainPolicy: "organization_rpc_chain_policy",
   organizationRpcConfig: "organization_rpc_config",
   project: "project",
@@ -195,6 +200,22 @@ const ACTION_MAP: Partial<Record<AuditAction, AuditActionDescription>> = {
   [AUDIT_ACTIONS.integrationDeleted]: {
     phrase: "removed an integration",
     kind: "remove",
+  },
+  [AUDIT_ACTIONS.orgPolicyCreated]: {
+    phrase: "created an organization policy",
+    kind: "add",
+  },
+  [AUDIT_ACTIONS.orgPolicyUpdated]: {
+    phrase: "changed an organization policy",
+    kind: "change",
+  },
+  [AUDIT_ACTIONS.orgPolicyDeleted]: {
+    phrase: "deleted an organization policy",
+    kind: "remove",
+  },
+  [AUDIT_ACTIONS.orgPolicyStepUp]: {
+    phrase: "confirmed their identity to change policy",
+    kind: "change",
   },
   [AUDIT_ACTIONS.workflowCreated]: {
     phrase: "created a workflow",

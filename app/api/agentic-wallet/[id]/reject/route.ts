@@ -18,34 +18,44 @@ import { agenticWallets } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
+import { isViewerRole } from "@/lib/organization/role-label";
 import {
   AUDIT_ACTIONS,
   AUDIT_RESOURCE_TYPES,
 } from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
+import { getOrgRole } from "@/lib/security/org-role";
+import { isViewerForRequest } from "@/lib/security/viewer-gate";
+import { viewerReadOnlyResponse } from "@/lib/security/viewer-policy";
 
 export const dynamic = "force-dynamic";
 
 type RouteParams = { params: Promise<{ id: string }> };
 
-type OwnerCheckResult = "ok" | "not-found" | "forbidden";
+type OwnerCheckResult =
+  | { status: "ok"; organizationId: string | null }
+  | { status: "not-found" }
+  | { status: "forbidden" };
 
 async function ownerCheck(
   subOrgId: string,
   userId: string
 ): Promise<OwnerCheckResult> {
   const rows = await db
-    .select({ linkedUserId: agenticWallets.linkedUserId })
+    .select({
+      linkedUserId: agenticWallets.linkedUserId,
+      organizationId: agenticWallets.organizationId,
+    })
     .from(agenticWallets)
     .where(eq(agenticWallets.subOrgId, subOrgId))
     .limit(1);
   if (rows.length === 0) {
-    return "not-found";
+    return { status: "not-found" };
   }
   if (rows[0]?.linkedUserId !== userId) {
-    return "forbidden";
+    return { status: "forbidden" };
   }
-  return "ok";
+  return { status: "ok", organizationId: rows[0].organizationId };
 }
 
 export async function POST(
@@ -53,6 +63,21 @@ export async function POST(
   { params }: RouteParams
 ): Promise<Response> {
   const session = await auth.api.getSession({ headers: request.headers });
+  if (session?.user) {
+    // The proxy refuses viewers here too, but it answers from a short-lived
+    // cache and this route carries no gated resolver of its own. Asking again
+    // is what makes a demotion take hold at once on a route that approves a
+    // signature.
+    const viewer = await isViewerForRequest(
+      request,
+      session.user.id,
+      (session.session as { activeOrganizationId?: string | null })
+        .activeOrganizationId
+    );
+    if (viewer) {
+      return viewerReadOnlyResponse();
+    }
+  }
   if (!session?.user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -106,11 +131,25 @@ export async function POST(
 
     const row = check.row;
     const owner = await ownerCheck(row.subOrgId, userId);
-    if (owner === "not-found") {
+    if (owner.status === "not-found") {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
-    if (owner === "forbidden") {
+    if (owner.status === "forbidden") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    // The early viewer check above can only ask about the organization the
+    // caller is acting in. The signature is charged to the organization that
+    // owns the wallet and judged against its policy, so that is the one whose
+    // membership and read-only standing decide here.
+    if (owner.organizationId) {
+      const role = await getOrgRole(userId, owner.organizationId);
+      if (role === null) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
+      if (isViewerRole(role)) {
+        return viewerReadOnlyResponse();
+      }
     }
 
     const resolved = await resolveApprovalRequest(id, userId, "rejected");
