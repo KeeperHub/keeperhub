@@ -124,7 +124,9 @@ function scopeKeyFor(
  */
 function exceedsCeiling(amount: string, max: string): boolean {
   const scaled = (value: string): bigint | null => {
-    const trimmed = value.trim();
+    // Coerced, so a caller that hands over a number answers "no room" through
+    // the documented parse failure rather than throwing out of the comparison.
+    const trimmed = String(value).trim();
     if (!DECIMAL_RE.test(trimmed)) {
       return null;
     }
