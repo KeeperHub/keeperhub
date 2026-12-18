@@ -4,62 +4,95 @@ vi.mock("server-only", () => ({}));
 
 const state = vi.hoisted(() => ({
   chain: undefined as Record<string, unknown> | undefined,
+  routeError: undefined as Error | undefined,
+  // Refuses only calls that ask for the relay, as an own-RPC-only org without a private URL does.
+  relayRouteError: undefined as Error | undefined,
+  requests: [] as unknown[],
   calls: 0,
   chainChecks: 0,
 }));
 
-vi.mock("@/lib/db", () => ({
-  db: {
-    select: () => ({
-      from: () => ({
-        where: () => ({
-          limit: () => Promise.resolve(state.chain ? [state.chain] : []),
-        }),
-      }),
-    }),
-  },
-}));
-
-// The real config resolution decides the route; only the manager is a stub.
-vi.mock("@/lib/rpc/provider-factory", async () => {
-  const { resolveRpcConfig } = await import("@/lib/rpc/config-service");
+// The real resolver decides the route over a chain row; only the manager is a stub.
+vi.mock("@/lib/rpc/engine", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/rpc/engine")>();
+  const { resolveRoute } = await import("@/lib/rpc/engine/resolve-route");
+  const { platformRecordFromChainRow } = await import(
+    "@/lib/rpc/engine/sources/platform-source"
+  );
+  const { EMPTY_ORG_RPC_STATE } = await import(
+    "@/lib/rpc/engine/sources/org-source"
+  );
+  type Request = Parameters<typeof actual.rpc.evm>[2];
   return {
-    getRpcProvider: async (options: {
-      chainId: number;
-      usePrivateMempool?: boolean;
-      strict?: boolean;
-      relayOptional?: boolean;
-    }) => {
-      state.calls += 1;
-      const config = await resolveRpcConfig(options.chainId, undefined, {
-        usePrivateMempool: options.usePrivateMempool,
-        strict: options.strict,
-        relayOptional: options.relayOptional,
-      });
-      return {
-        primaryRpcUrl: config?.primaryRpcUrl,
-        fallbackRpcUrl: config?.fallbackRpcUrl,
-        hasPrivateRelayPrimary: () => config?.primaryIsPrivateRelay === true,
-        assertPrivateRelayChain: () => {
-          state.chainChecks += 1;
-          return Promise.resolve();
-        },
-      };
+    ...actual,
+    rpc: {
+      evm: (
+        scope: Parameters<typeof actual.rpc.evm>[0],
+        chainId: number,
+        request: Request = {}
+      ) => {
+        state.calls += 1;
+        state.requests.push(request);
+        if (state.routeError) {
+          return Promise.reject(state.routeError);
+        }
+        if (state.relayRouteError && request?.privateMempool) {
+          return Promise.reject(state.relayRouteError);
+        }
+        const record = state.chain
+          ? platformRecordFromChainRow(
+              state.chain as Parameters<typeof platformRecordFromChainRow>[0]
+            )
+          : null;
+        const result = resolveRoute({
+          chainId,
+          scope,
+          chain: record?.chain ?? null,
+          platform: record?.endpoints ?? null,
+          org: EMPTY_ORG_RPC_STATE,
+          purpose: request?.purpose ?? actual.RpcPurpose.READ,
+          privateMempool: request?.privateMempool,
+        });
+        if (!result.ok) {
+          return Promise.reject(result.error);
+        }
+        const { route } = result;
+        return Promise.resolve({
+          route,
+          manager: {
+            primaryRpcUrl: route.primary.url.reveal(),
+            fallbackRpcUrl: route.fallback?.url.reveal(),
+            hasPrivateRelayPrimary: () => route.primary.role === "private",
+            resolveActiveRpcUrl: () =>
+              Promise.resolve(route.primary.url.reveal()),
+            assertPrivateRelayChain: () => {
+              state.chainChecks += 1;
+              return Promise.resolve();
+            },
+          },
+        });
+      },
     },
   };
 });
 
+import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { RpcRouteError, RpcRouteErrorCode } from "@/lib/rpc/engine/route-error";
+import { orgScope } from "@/lib/rpc/engine/scope";
 import {
   InvalidSendModeError,
   PrivateRelayUnavailableError,
+  RpcRelayTransportError,
   rpcRelayErrorClass,
 } from "@/lib/rpc/providers";
-import { getSendRpcProvider } from "@/lib/rpc/send-provider";
+import { getSendRpcProvider, resolveWriteRpc } from "@/lib/rpc/send-provider";
 import {
   BUNDLE_SEND_MODES,
   SEND_MODE,
   unsupportedSendMode,
 } from "@/lib/web3/send-mode";
+
+const SCOPE = orgScope("org_1");
 
 const ETHEREUM = {
   chainId: 1,
@@ -110,6 +143,7 @@ async function outcome(
   try {
     const send = await getSendRpcProvider(input, {
       chainId: Number(chain.chainId),
+      scope: SCOPE,
       relayRefusal,
     });
     return {
@@ -124,6 +158,9 @@ async function outcome(
 beforeEach(() => {
   state.calls = 0;
   state.chainChecks = 0;
+  state.routeError = undefined;
+  state.relayRouteError = undefined;
+  state.requests = [];
 });
 
 describe("getSendRpcProvider: every step's route", () => {
@@ -220,11 +257,11 @@ describe("getSendRpcProvider: every step's route", () => {
     state.chain = ETHEREUM;
     const strict = await getSendRpcProvider(
       { usePrivateMempool: true },
-      { chainId: 1, relayRefusal: reason }
+      { chainId: 1, scope: SCOPE, relayRefusal: reason }
     );
     const loose = await getSendRpcProvider(
       { usePrivateMempool: true, strict: false },
-      { chainId: 1, relayRefusal: reason }
+      { chainId: 1, scope: SCOPE, relayRefusal: reason }
     );
     expect(strict.rpcManager).toMatchObject({
       primaryRpcUrl: "https://relay.example",
@@ -259,7 +296,7 @@ describe("getSendRpcProvider: every step's route", () => {
     state.chain = ETHEREUM;
     const send = await getSendRpcProvider(
       { sendMode: "bundle", usePrivateMempool: false },
-      { chainId: 1, allowBundle: true }
+      { chainId: 1, scope: SCOPE, allowBundle: true }
     );
     expect(send.rpcManager.hasPrivateRelayPrimary()).toBe(false);
     expect(send.relayRequested).toBe(false);
@@ -275,7 +312,7 @@ describe("getSendRpcProvider: every step's route", () => {
       state.chain = ETHEREUM;
       const send = await getSendRpcProvider(
         { sendMode },
-        { chainId: 1, allowBundle: true }
+        { chainId: 1, scope: SCOPE, allowBundle: true }
       );
       expect(send.bundleRequested).toBe(true);
       expect(send.rpcManager.hasPrivateRelayPrimary()).toBe(false);
@@ -288,7 +325,7 @@ describe("getSendRpcProvider: every step's route", () => {
       state.chain = ETHEREUM;
       const send = await getSendRpcProvider(
         { sendMode },
-        { chainId: 1, allowBundle: true }
+        { chainId: 1, scope: SCOPE, allowBundle: true }
       );
       expect(send.bundleRequested).toBe(false);
     }
@@ -311,5 +348,133 @@ describe("getSendRpcProvider: every step's route", () => {
     expect((batch.error as Error).message).toContain(
       'Set Send as to Normal transaction (sendMode: "transaction")'
     );
+  });
+});
+
+describe("resolveWriteRpc: a failure's class", () => {
+  const LOG = { tag: "[Test]", action: "test" };
+
+  it("keeps a relay failure's own class", async () => {
+    state.chain = ETHEREUM;
+    state.routeError = new RpcRelayTransportError("relay did not answer");
+    const result = await resolveWriteRpc(
+      {},
+      {
+        chainId: 1,
+        scope: SCOPE,
+        log: LOG,
+        fallbackClass: ExecutionErrorType.SYSTEM,
+      }
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      failure: { errorClass: rpcRelayErrorClass(state.routeError) },
+    });
+  });
+
+  it("names a route the organization's RPC settings rule out a user error", async () => {
+    state.chain = ETHEREUM;
+    state.routeError = new RpcRouteError(RpcRouteErrorCode.NOT_COVERED, 1);
+    const result = await resolveWriteRpc(
+      {},
+      {
+        chainId: 1,
+        scope: SCOPE,
+        log: LOG,
+        fallbackClass: ExecutionErrorType.SYSTEM,
+      }
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      failure: { errorClass: ExecutionErrorType.USER },
+    });
+  });
+
+  it("falls back to the step's class for anything else", async () => {
+    state.chain = ETHEREUM;
+    state.routeError = new RpcRouteError(
+      RpcRouteErrorCode.CHAIN_UNAVAILABLE,
+      1
+    );
+    const result = await resolveWriteRpc(
+      {},
+      {
+        chainId: 1,
+        scope: SCOPE,
+        log: LOG,
+        fallbackClass: ExecutionErrorType.SYSTEM,
+      }
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      failure: { errorClass: ExecutionErrorType.SYSTEM },
+    });
+  });
+
+  it("returns the send's manager, its engine client and active URL", async () => {
+    state.chain = ETHEREUM;
+    const result = await resolveWriteRpc(
+      {},
+      { chainId: 1, scope: SCOPE, log: LOG }
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.rpc.rpcUrl).toBe("https://public.example/eth");
+      expect(result.rpc.rpcClient.manager).toBe(result.rpc.rpcManager);
+    }
+  });
+});
+
+describe("getSendRpcProvider: what it asks the engine for", () => {
+  it("asks for a plain write route, no relay key, on a normal send", async () => {
+    state.chain = ETHEREUM;
+    await getSendRpcProvider({}, { chainId: 1, scope: SCOPE });
+    expect(state.requests).toEqual([{ purpose: "write" }]);
+    expect(state.requests[0]).not.toHaveProperty("privateMempool");
+  });
+
+  it("sends an old flag publicly when the organization's route has no private URL", async () => {
+    state.chain = ETHEREUM;
+    state.relayRouteError = new RpcRouteError(
+      RpcRouteErrorCode.NO_PRIVATE_URL,
+      1
+    );
+    const send = await getSendRpcProvider(
+      { usePrivateMempool: true },
+      { chainId: 1, scope: SCOPE }
+    );
+    expect(send.rpcManager.hasPrivateRelayPrimary()).toBe(false);
+    expect(send.relayRequested).toBe(true);
+    expect(state.requests).toEqual([
+      { purpose: "write", privateMempool: { strict: true } },
+      { purpose: "write" },
+    ]);
+  });
+
+  it("refuses sendMode private-relay when the organization's route has no private URL", async () => {
+    state.chain = ETHEREUM;
+    state.relayRouteError = new RpcRouteError(
+      RpcRouteErrorCode.NO_PRIVATE_URL,
+      1
+    );
+    await expect(
+      getSendRpcProvider(
+        { sendMode: "private-relay" },
+        { chainId: 1, scope: SCOPE }
+      )
+    ).rejects.toBeInstanceOf(RpcRouteError);
+    expect(state.requests).toHaveLength(1);
+  });
+
+  it("does not retry an old flag for any other route refusal", async () => {
+    state.chain = ETHEREUM;
+    state.relayRouteError = new RpcRouteError(RpcRouteErrorCode.NOT_COVERED, 1);
+    await expect(
+      getSendRpcProvider(
+        { usePrivateMempool: true },
+        { chainId: 1, scope: SCOPE }
+      )
+    ).rejects.toBeInstanceOf(RpcRouteError);
+    expect(state.requests).toHaveLength(1);
   });
 });

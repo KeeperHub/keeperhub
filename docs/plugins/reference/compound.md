@@ -47,6 +47,7 @@ Supply base or collateral assets to a Compound V3 Comet market. Requires prior E
 | `amount` | `uint256` | Yes |  |  | Amount (wei) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -76,6 +77,7 @@ Withdraw base or collateral assets from a Compound V3 Comet market
 | `amount` | `uint256` | Yes |  |  | Amount (wei) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -101,6 +103,7 @@ Get the balance of the base asset (e.g. USDC) for an account in a Comet market
 | `network` | `string` | Yes |  | chain ids `1`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Comet Market Address. |
 | `account` | `address` | Yes |  |  | Account Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -124,6 +127,7 @@ Get the collateral balance of a specific asset for an account in a Comet market
 | `contractAddress` | `string` | Yes |  |  | Comet Market Address. |
 | `account` | `address` | Yes |  |  | Account Address (address). |
 | `asset` | `address` | Yes |  |  | Collateral Asset Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -147,6 +151,7 @@ Get the borrow balance of the base asset for an account in a Comet market
 | `network` | `string` | Yes |  | chain ids `1`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Comet Market Address. |
 | `account` | `address` | Yes |  |  | Account Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -168,6 +173,7 @@ Get the current utilization rate of a Comet market (ratio of borrows to supply, 
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Comet Market Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -190,6 +196,7 @@ Get the per-second supply rate for a given utilization level. Multiply by second
 | `network` | `string` | Yes |  | chain ids `1`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Comet Market Address. |
 | `utilization` | `uint256` | Yes |  |  | Utilization (from Get Utilization) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -212,6 +219,7 @@ Get the per-second borrow rate for a given utilization level. Multiply by second
 | `network` | `string` | Yes |  | chain ids `1`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Comet Market Address. |
 | `utilization` | `uint256` | Yes |  |  | Utilization (from Get Utilization) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -233,6 +241,7 @@ Get the total base asset supplied to a Comet market across all users
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Comet Market Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -254,6 +263,7 @@ Get the total base asset borrowed from a Comet market across all users
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Comet Market Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -276,6 +286,7 @@ Check if an account is currently liquidatable in a Comet market
 | `network` | `string` | Yes |  | chain ids `1`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Comet Market Address. |
 | `account` | `address` | Yes |  |  | Account Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -297,6 +308,7 @@ Get the number of collateral assets supported by a Comet market
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453`, `42161` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Comet Market Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 

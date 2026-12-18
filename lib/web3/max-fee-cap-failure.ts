@@ -1,10 +1,10 @@
 import "server-only";
 
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
-import type { getRpcProvider } from "@/lib/rpc/provider-factory";
+import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { maxFeeBelowBaseFeeError } from "@/lib/web3/max-fee-check";
 
-type RpcManager = Awaited<ReturnType<typeof getRpcProvider>>;
+type RpcManager = RpcProviderManager;
 
 /** A write's failure when its Max Fee is below the next base fee, else undefined. */
 export async function maxFeeCapFailure(

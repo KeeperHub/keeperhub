@@ -1,6 +1,14 @@
-import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { ErrorCategory, logUserError } from "@/lib/logging";
-import { getRpcProvider } from "@/lib/rpc/provider-factory";
+import {
+  type EvmRpcClient,
+  isOrgSettingRouteError,
+  RpcPurpose,
+  RpcRouteError,
+  RpcRouteErrorCode,
+  rpc,
+} from "@/lib/rpc/engine";
+import { RpcEndpointRole, type RpcScope } from "@/lib/rpc/engine/types";
 import {
   InvalidSendModeError,
   PrivateRelayUnavailableError,
@@ -29,6 +37,8 @@ type SendAsInput = {
 
 type SendRpc = {
   rpcManager: RpcProviderManager;
+  /** The engine client the manager belongs to, for viem transports and attribution. */
+  rpcClient: EvmRpcClient;
   /** The step asked for the relay (Send as or the old flag): never sponsored, as before. */
   relayRequested: boolean;
   /** Send as Bundle: the manager only reads; the step sends to block builders. */
@@ -52,6 +62,37 @@ function refuseUnknownOrBundle(input: SendAsInput, allowBundle: boolean): void {
 }
 
 /**
+ * The client a write sends through. An optional relay (the old flag) the
+ * organization's endpoints cannot offer falls back to a public send, as it
+ * does on a chain without one.
+ */
+async function writeClient(
+  scope: RpcScope,
+  chainId: number,
+  relay: ReturnType<typeof relayUseOf>,
+  strict: boolean
+): Promise<EvmRpcClient> {
+  if (relay === "none") {
+    return await rpc.evm(scope, chainId, { purpose: RpcPurpose.WRITE });
+  }
+  try {
+    return await rpc.evm(scope, chainId, {
+      purpose: RpcPurpose.WRITE,
+      privateMempool: { strict },
+    });
+  } catch (error) {
+    if (
+      relay === "if-available" &&
+      error instanceof RpcRouteError &&
+      error.code === RpcRouteErrorCode.NO_PRIVATE_URL
+    ) {
+      return await rpc.evm(scope, chainId, { purpose: RpcPurpose.WRITE });
+    }
+    throw error;
+  }
+}
+
+/**
  * The manager a write step sends through. Before anything is sent it refuses an
  * unknown `sendMode`, a bundle unless `allowBundle`, a relay the chain cannot offer,
  * `sendMode: "private-relay"` on a step that cannot use it (`relayRefusal`), or a
@@ -62,7 +103,7 @@ export async function getSendRpcProvider(
   input: SendAsInput,
   options: {
     chainId: number;
-    userId?: string;
+    scope: RpcScope;
     relayRefusal?: string;
     allowBundle?: boolean;
   }
@@ -72,18 +113,26 @@ export async function getSendRpcProvider(
   if (relay === "required" && options.relayRefusal) {
     throw new PrivateRelayUnavailableError(options.relayRefusal);
   }
-  const rpcManager = await getRpcProvider({
-    chainId: options.chainId,
-    userId: options.userId,
-    usePrivateMempool: relay !== "none",
-    strict: input.strict,
-    relayOptional: relay === "if-available",
-  });
-  if (relay !== "none" && rpcManager.hasPrivateRelayPrimary()) {
+  const rpcClient = await writeClient(
+    options.scope,
+    options.chainId,
+    relay,
+    input.strict !== false
+  );
+  const onRelay = rpcClient.route.primary.role === RpcEndpointRole.PRIVATE;
+  // A relay the chain cannot offer is refused unless optional or not strict.
+  if (relay === "required" && !onRelay && input.strict !== false) {
+    throw new PrivateRelayUnavailableError(
+      noPrivateRelayMessage(rpcClient.route.chain.name)
+    );
+  }
+  const rpcManager = rpcClient.manager;
+  if (onRelay) {
     await rpcManager.assertPrivateRelayChain();
   }
   return {
     rpcManager,
+    rpcClient,
     relayRequested: relay !== "none",
     bundleRequested: sendsAsBundle(input),
   };
@@ -115,7 +164,7 @@ type WriteRpcResult<T> =
 
 type WriteRpcOptions = {
   chainId: number;
-  userId?: string;
+  scope: RpcScope;
   relayRefusal?: string;
   allowBundle?: boolean;
   log: { tag: string; action: string };
@@ -159,7 +208,12 @@ export async function resolveWriteRpc(
         chain_id: String(options.chainId),
       }
     );
-    const errorClass = rpcRelayErrorClass(error) ?? options.fallbackClass;
+    // A route the organization's RPC settings rule out is the user's to fix.
+    const errorClass =
+      rpcRelayErrorClass(error) ??
+      (isOrgSettingRouteError(error)
+        ? ExecutionErrorType.USER
+        : options.fallbackClass);
     return {
       ok: false,
       failure: {

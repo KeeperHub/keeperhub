@@ -15,25 +15,29 @@ vi.mock("@/lib/web3/resolve-org-context", () => ({
     userId: "u1",
   }),
 }));
-vi.mock("@/lib/rpc/provider-factory", async () => {
+vi.mock("@/lib/rpc/engine", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/rpc/engine")>();
   const { PrivateRelayUnavailableError } = await import(
     "@/lib/rpc/providers/transport-error"
   );
   return {
-    isSolanaChain: () => false,
-    // Stops the step at the RPC lookup, as a chain without a relay does.
-    getRpcProvider: vi
-      .fn()
-      .mockRejectedValue(new PrivateRelayUnavailableError("no relay")),
+    ...actual,
+    rpc: {
+      ...actual.rpc,
+      // Stops the step at the RPC lookup, as a chain without a relay does.
+      evm: vi
+        .fn()
+        .mockRejectedValue(new PrivateRelayUnavailableError("no relay")),
+    },
   };
 });
 
-import { getRpcProvider } from "@/lib/rpc/provider-factory";
+import { rpc } from "@/lib/rpc/engine";
 import { transferFundsCore } from "@/plugins/web3/steps/transfer-funds-core";
 
 describe("transferFundsCore - Send as", () => {
   beforeEach(() => {
-    vi.mocked(getRpcProvider).mockClear();
+    vi.mocked(rpc.evm).mockClear();
   });
 
   it("sendMode alone selects the relay, and a missing relay is a user error", async () => {
@@ -45,8 +49,9 @@ describe("transferFundsCore - Send as", () => {
       _context: { organizationId: "org-1" },
     });
 
-    expect(vi.mocked(getRpcProvider).mock.calls[0]?.[0]).toMatchObject({
-      usePrivateMempool: true,
+    expect(vi.mocked(rpc.evm).mock.calls[0]?.[2]).toEqual({
+      purpose: "write",
+      privateMempool: { strict: true },
     });
     expect(result).toMatchObject({
       success: false,
@@ -63,9 +68,9 @@ describe("transferFundsCore - Send as", () => {
       usePrivateMempool: "false" as unknown as boolean,
       _context: { organizationId: "org-1" },
     });
-    expect(vi.mocked(getRpcProvider).mock.calls[0]?.[0]).toMatchObject({
-      usePrivateMempool: true,
-      relayOptional: true,
+    expect(vi.mocked(rpc.evm).mock.calls[0]?.[2]).toEqual({
+      purpose: "write",
+      privateMempool: { strict: true },
     });
   });
 
@@ -78,6 +83,6 @@ describe("transferFundsCore - Send as", () => {
       _context: { organizationId: "org-1" },
     });
     expect(result).toMatchObject({ success: false, errorClass: "user" });
-    expect(vi.mocked(getRpcProvider)).not.toHaveBeenCalled();
+    expect(vi.mocked(rpc.evm)).not.toHaveBeenCalled();
   });
 });

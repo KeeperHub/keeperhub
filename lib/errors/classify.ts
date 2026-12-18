@@ -5,6 +5,7 @@ import {
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { FUNDING_SHORTFALL_PATTERNS } from "@/lib/errors/funding-shortfall";
 import { ErrorCategory } from "@/lib/logging";
+import { ORG_RPC_FAILURE_PREFIX } from "@/lib/rpc/engine/org-rpc-error";
 
 export { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 
@@ -345,12 +346,23 @@ const RULES: readonly Rule[] = [
     code: DEFAULT_SYSTEM_ERROR_CODE,
   })),
 
-  // User-config: the user's own RPC preference redirected (never followed).
+  // External: an organization's own RPC endpoints are its chosen provider,
+  // so their exhaustion is not a platform fault. Must precede the rules below.
+  {
+    pattern: new RegExp(
+      `${ORG_RPC_FAILURE_PREFIX} (Solana )?RPC failed on (both endpoints|primary endpoint)`,
+      "i"
+    ),
+    errorCategory: ErrorCategory.NETWORK_RPC,
+    errorType: ExecutionErrorType.EXTERNAL,
+    code: null,
+  },
+  // User-config: the organization's own RPC endpoint redirected (never followed).
   // Steps pass its errorClass; this is for paths that classify by text alone.
   // Anchored to the error or a known step wrapper, so quoted text cannot match.
   {
     pattern:
-      /^(?:(?:Failed to check (?:balance|token balance|allowance)|Failed to fetch transaction|Failed to read nonce|Failed to read token metadata(?: or balance)?|Event query failed|Multicall batch \d+\/\d+ failed):\s*)?Your RPC preference for .+ answered with a redirect/i,
+      /^(?:(?:Failed to check (?:balance|token balance|allowance)|Failed to fetch transaction|Failed to read nonce|Failed to read token metadata(?: or balance)?|Event query failed|Multicall batch \d+\/\d+ failed):\s*)?Your RPC endpoint for .+ answered with a redirect/i,
     errorCategory: ErrorCategory.CONFIGURATION,
     errorType: ExecutionErrorType.USER,
     code: null,

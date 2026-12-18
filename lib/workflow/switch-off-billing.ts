@@ -6,10 +6,11 @@ import { db } from "@/lib/db";
 import { logOutputNonZero } from "@/lib/db/execution-log-fields";
 import {
   pendingTransactions,
-  userRpcPreferences,
   workflowExecutionLogs,
   workflowExecutions,
+  workflows,
 } from "@/lib/db/schema";
+import { organizationRpcConfigs } from "@/lib/db/schema-rpc";
 import { isWalletBusyFailure } from "@/lib/errors/classify";
 import { ErrorCategory, logSystemWarn } from "@/lib/logging";
 import { runOutcomeSignalSql } from "@/lib/workflow/executor/run-outcome";
@@ -113,11 +114,17 @@ async function readLogFacts(executionId: string): Promise<{
     .from(pendingTransactions)
     .where(eq(pendingTransactions.executionId, executionId))
     .limit(1);
-  // The run's user set an RPC URL of their own (idx_user_rpc_user_id): a read may have gone to their server.
+  // The run's organization has an RPC endpoint of its own (idx_org_rpc_configs_org_chain): a read may have gone to its server.
   const [run] = await db
     .select({
       marked: workflowExecutions.skipSwitchOff,
-      ownRpc: sql<boolean>`EXISTS (SELECT 1 FROM ${userRpcPreferences} WHERE ${userRpcPreferences.userId} = ${workflowExecutions.userId})`,
+      // Aliased: columns in a select render without their table.
+      ownRpc: sql<boolean>`EXISTS (
+        SELECT 1 FROM ${organizationRpcConfigs} AS own_rpc
+        JOIN ${workflows} AS own_wf ON own_wf.organization_id = own_rpc.organization_id
+        WHERE own_wf.id = ${workflowExecutions}.workflow_id
+          AND own_rpc.enabled
+      )`,
     })
     .from(workflowExecutions)
     .where(eq(workflowExecutions.id, executionId));

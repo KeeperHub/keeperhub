@@ -80,6 +80,7 @@ Get current auction status for a borrower in an Ajna pool
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `ajnaPool_` | `address` | Yes |  |  | Pool Address (address). |
 | `borrower_` | `address` | Yes |  |  | Borrower Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -110,6 +111,7 @@ Get the highest price bucket index of an Ajna pool
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `ajnaPool_` | `address` | Yes |  |  | Pool Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -132,6 +134,7 @@ Get the Lowest Utilized Price of an Ajna pool
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `ajnaPool_` | `address` | Yes |  |  | Pool Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -154,6 +157,7 @@ Get the Highest Threshold Price of an Ajna pool
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `ajnaPool_` | `address` | Yes |  |  | Pool Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -177,6 +181,7 @@ Get borrower loan information including debt, collateral, and threshold price
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `ajnaPool_` | `address` | Yes |  |  | Pool Address (address). |
 | `borrower_` | `address` | Yes |  |  | Borrower Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -202,6 +207,7 @@ Convert a price to its corresponding Ajna bucket index
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `price` | `uint256` | Yes |  |  | Price (WAD) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -224,6 +230,7 @@ Convert a bucket index to its corresponding price
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `index_` | `uint256` | Yes |  |  | Bucket Index (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -246,6 +253,7 @@ Get kicker bond information in the cbBTC/usBTCd pool
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `kicker_` | `address` | Yes |  |  | Kicker Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -269,6 +277,7 @@ Get auction details for a borrower in the cbBTC/usBTCd pool
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `borrower_` | `address` | Yes |  |  | Borrower Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -300,6 +309,7 @@ Get bucket information at a given index in the cbBTC/usBTCd pool
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `index_` | `uint256` | Yes |  |  | Bucket Index (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -325,6 +335,7 @@ Get pool inflator and last update timestamp for cbBTC/usBTCd pool
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -352,6 +363,7 @@ Kick an undercollateralized borrower to start a liquidation auction in the cbBTC
 | `limitIndex_` | `uint256` | Yes |  |  | Limit Bucket Index (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -381,6 +393,7 @@ Take from a liquidation auction using bucket liquidity in the cbBTC/usBTCd pool
 | `index_` | `uint256` | Yes |  |  | Bucket Index (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -409,6 +422,7 @@ Settle a completed liquidation auction in the cbBTC/usBTCd pool
 | `maxDepth_` | `uint256` | Yes |  |  | Max Bucket Depth (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -437,6 +451,7 @@ Withdraw claimable kicker bonds from the cbBTC/usBTCd pool
 | `maxAmount_` | `uint256` | Yes |  |  | Max Amount (WAD) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -463,6 +478,7 @@ Update interest rate for the cbBTC/usBTCd pool
 | `sendMode` | `string` | No |  | `transaction`, `private-relay` | Send as. How the transaction goes out. "transaction" (the default) sends it to the public mempool. "private-relay" sends it through the network's private relay (Flashbots Protect on Ethereum), only on networks that have one, and is never gas-sponsored. A config with usePrivateMempool: true and no sendMode uses the private relay where the network has one and the public mempool elsewhere, never sponsored. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -487,6 +503,7 @@ Get the bucket index containing a given amount of deposit in the cbBTC/usBTCd po
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `debt_` | `uint256` | Yes |  |  | Debt Amount (WAD) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -509,6 +526,7 @@ Get kicker bond information in the usBTCd/webmx pool
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `kicker_` | `address` | Yes |  |  | Kicker Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -532,6 +550,7 @@ Get auction details for a borrower in the usBTCd/webmx pool
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `borrower_` | `address` | Yes |  |  | Borrower Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -563,6 +582,7 @@ Get bucket information at a given index in the usBTCd/webmx pool
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `index_` | `uint256` | Yes |  |  | Bucket Index (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -588,6 +608,7 @@ Get pool inflator and last update timestamp for usBTCd/webmx pool
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -615,6 +636,7 @@ Kick an undercollateralized borrower to start a liquidation auction in the usBTC
 | `limitIndex_` | `uint256` | Yes |  |  | Limit Bucket Index (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -644,6 +666,7 @@ Take from a liquidation auction using bucket liquidity in the usBTCd/webmx pool
 | `index_` | `uint256` | Yes |  |  | Bucket Index (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -672,6 +695,7 @@ Settle a completed liquidation auction in the usBTCd/webmx pool
 | `maxDepth_` | `uint256` | Yes |  |  | Max Bucket Depth (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -700,6 +724,7 @@ Withdraw claimable kicker bonds from the usBTCd/webmx pool
 | `maxAmount_` | `uint256` | Yes |  |  | Max Amount (WAD) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -726,6 +751,7 @@ Update interest rate for the usBTCd/webmx pool
 | `sendMode` | `string` | No |  | `transaction`, `private-relay` | Send as. How the transaction goes out. "transaction" (the default) sends it to the public mempool. "private-relay" sends it through the network's private relay (Flashbots Protect on Ethereum), only on networks that have one, and is never gas-sponsored. A config with usePrivateMempool: true and no sendMode uses the private relay where the network has one and the public mempool elsewhere, never sponsored. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -750,6 +776,7 @@ Get the bucket index containing a given amount of deposit in the usBTCd/webmx po
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `debt_` | `uint256` | Yes |  |  | Debt Amount (WAD) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -771,6 +798,7 @@ Check if the cbBTC/usBTCd vault is paused
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -792,6 +820,7 @@ Get all active bucket indices in the cbBTC/usBTCd vault
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -813,6 +842,7 @@ Get total assets managed by the cbBTC/usBTCd vault
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -835,6 +865,7 @@ Convert LP amount to quote token value for a bucket in the cbBTC/usBTCd vault
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `bucket` | `uint256` | Yes |  |  | Bucket Index (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -860,6 +891,7 @@ Drain all liquidity from a bucket in the cbBTC/usBTCd vault
 | `bucket` | `uint256` | Yes |  |  | Bucket Index (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -889,6 +921,7 @@ Move liquidity between buckets in the cbBTC/usBTCd vault
 | `amt_` | `uint256` | Yes |  |  | Amount (WAD) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -917,6 +950,7 @@ Move liquidity from the buffer to a pool bucket in the cbBTC/usBTCd vault
 | `amt_` | `uint256` | Yes |  |  | Amount (WAD) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -945,6 +979,7 @@ Move liquidity from a pool bucket to the buffer in the cbBTC/usBTCd vault
 | `amt_` | `uint256` | Yes |  |  | Amount (WAD) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -968,6 +1003,7 @@ Check if the usBTCd/webmx vault is paused
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -989,6 +1025,7 @@ Get all active bucket indices in the usBTCd/webmx vault
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -1010,6 +1047,7 @@ Get total assets managed by the usBTCd/webmx vault
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -1032,6 +1070,7 @@ Convert LP amount to quote token value for a bucket in the usBTCd/webmx vault
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
 | `bucket` | `uint256` | Yes |  |  | Bucket Index (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -1057,6 +1096,7 @@ Drain all liquidity from a bucket in the usBTCd/webmx vault
 | `bucket` | `uint256` | Yes |  |  | Bucket Index (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -1086,6 +1126,7 @@ Move liquidity between buckets in the usBTCd/webmx vault
 | `amt_` | `uint256` | Yes |  |  | Amount (WAD) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -1114,6 +1155,7 @@ Move liquidity from the buffer to a pool bucket in the usBTCd/webmx vault
 | `amt_` | `uint256` | Yes |  |  | Amount (WAD) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -1142,6 +1184,7 @@ Move liquidity from a pool bucket to the buffer in the usBTCd/webmx vault
 | `amt_` | `uint256` | Yes |  |  | Amount (WAD) (uint256). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -1165,6 +1208,7 @@ Get the target buffer ratio for the cbBTC/usBTCd vault
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -1186,6 +1230,7 @@ Get the minimum allowed bucket index for the cbBTC/usBTCd vault
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -1207,6 +1252,7 @@ Get the target buffer ratio for the usBTCd/webmx vault
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -1228,6 +1274,7 @@ Get the minimum allowed bucket index for the usBTCd/webmx vault
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -1249,6 +1296,7 @@ Get total liquidity held in the cbBTC/usBTCd buffer contract
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -1270,6 +1318,7 @@ Get total liquidity held in the usBTCd/webmx buffer contract
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `8453` | Network. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 

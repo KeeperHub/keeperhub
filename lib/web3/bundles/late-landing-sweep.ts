@@ -21,7 +21,7 @@ import {
   pendingTransactions,
 } from "@/lib/db/schema-extensions";
 import { logInfo, logWarn } from "@/lib/logging";
-import { getRpcProvider } from "@/lib/rpc/provider-factory";
+import { PlatformRpcPurpose, platformScope, rpc } from "@/lib/rpc/engine";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { extraRpcHasTransaction } from "@/lib/web3/extra-broadcast";
 import { laggedMinedCount } from "@/lib/web3/nonce-use";
@@ -76,6 +76,15 @@ type Read = <T>(
  * went out are checked next (sweepPublicCopies). The deadline is checked
  * between rows and between reads.
  */
+/** KeeperHub's endpoints for a chain: the sweep runs for every organization. */
+async function sendCheckManager(chainId: number): Promise<RpcProviderManager> {
+  const client = await rpc.evm(
+    platformScope(PlatformRpcPurpose.SEND_CHECK),
+    chainId
+  );
+  return client.manager;
+}
+
 export async function sweepLateBundles(
   now: Date,
   deadline: number
@@ -84,7 +93,7 @@ export async function sweepLateBundles(
   const read: Read = async (chainId, operation) => {
     let manager = managers.get(chainId);
     if (!manager) {
-      manager = getRpcProvider({ chainId });
+      manager = sendCheckManager(chainId);
       managers.set(chainId, manager);
     }
     let endpoint: ethers.Provider | undefined;
@@ -116,7 +125,7 @@ export async function sweepLateBundles(
     manager: (chainId) => {
       let manager = managers.get(chainId);
       if (!manager) {
-        manager = getRpcProvider({ chainId });
+        manager = sendCheckManager(chainId);
         managers.set(chainId, manager);
       }
       return manager;

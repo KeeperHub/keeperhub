@@ -26,10 +26,6 @@ vi.mock("@/lib/logging", () => ({
 
 vi.mock("@/lib/db", () => ({ db: {} }));
 
-vi.mock("@/lib/workflow/executor/helpers", () => ({
-  getRpcPreferenceUserId: (): Promise<undefined> => Promise.resolve(undefined),
-}));
-
 vi.mock("@/lib/web3/explorer-link", () => ({
   resolveExplorerLink: (): Promise<null> => Promise.resolve(null),
 }));
@@ -43,13 +39,17 @@ vi.mock("@/lib/rpc/network-utils", () => ({
   },
 }));
 
-vi.mock("@/lib/rpc/provider-factory", () => ({
-  getRpcProvider: (): Promise<unknown> =>
-    Promise.resolve({
-      executeWithFailover: (fn: (provider: unknown) => unknown) =>
-        fn({ getTransactionReceipt: mockGetReceipt }),
-    }),
-  isSolanaChain: (): boolean => false,
+vi.mock("@/lib/rpc/engine", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/rpc/engine")>()),
+  rpc: {
+    evm: (): Promise<unknown> =>
+      Promise.resolve({
+        manager: {
+          executeWithFailover: (fn: (provider: unknown) => unknown) =>
+            fn({ getTransactionReceipt: mockGetReceipt }),
+        },
+      }),
+  },
 }));
 
 vi.mock("@/lib/abi/cache", () => ({ resolveAbi: mockResolveAbi }));
