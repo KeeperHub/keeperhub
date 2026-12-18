@@ -133,6 +133,39 @@ describe("a policy edit that was asked to wait", () => {
     expect(await sidsInForce()).not.toContain("no-borrowing");
   });
 
+  it("holds a policy in force the moment the database records it", async () => {
+    // effectiveAt is written by the database clock, so reading it against this
+    // process's clock made a policy saved a moment ago invisible whenever the
+    // database ran marginally ahead. The rule would not bite until the skew
+    // elapsed, which is a window nobody declared.
+    const freshId = `pol-${id()}`;
+    await testDb.insert(organizationPolicies).values({
+      id: freshId,
+      organizationId: orgId,
+      name: "Recorded just now",
+      enforcement: "enforce",
+      document: {
+        schemaVersion: POLICY_SCHEMA_VERSION,
+        name: "Recorded just now",
+        enforcement: "enforce",
+        manages: ["contract.write"],
+        statements: [
+          { sid: "fresh", effect: "deny", capability: ["contract.write"] },
+        ],
+      } as never,
+      createdBy: userId,
+    });
+
+    try {
+      expect(await sidsInForce()).toContain("fresh");
+    } finally {
+      await testDb
+        .delete(organizationPolicies)
+        .where(eq(organizationPolicies.id, freshId));
+      invalidateAllPolicies();
+    }
+  });
+
   it("enforces the live document when nothing is waiting", async () => {
     await testDb
       .update(organizationPolicies)

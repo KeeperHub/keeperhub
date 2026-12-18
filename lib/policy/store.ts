@@ -12,7 +12,7 @@ import "server-only";
  * caller gets a denial that is distinguishable from a real policy refusal.
  */
 
-import { and, eq, gt, isNull, lte, or } from "drizzle-orm";
+import { and, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { organizationPolicies, resourceGrants } from "@/lib/db/schema";
 import { ErrorCategory, logSystemWarn } from "@/lib/logging";
@@ -61,8 +61,12 @@ async function loadFromDb(organizationId: string): Promise<CompiledPolicySet> {
         eq(organizationPolicies.organizationId, organizationId),
         eq(organizationPolicies.enabled, true),
         // A change delay means an edit is recorded now and bites later, so a
-        // policy that is not yet effective is not yet enforced.
-        lte(organizationPolicies.effectiveAt, now)
+        // policy that is not yet effective is not yet enforced. Compared
+        // against the database clock, because that is the clock that wrote the
+        // column: reading it against this process's clock means a policy saved
+        // a moment ago is invisible whenever the database runs even marginally
+        // ahead, so a rule would not bite until the skew elapsed.
+        lte(organizationPolicies.effectiveAt, sql`now()`)
       )
     );
 
