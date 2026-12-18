@@ -81,6 +81,18 @@ export const organizationWallets = pgTable(
     uniqueIndex("organization_wallets_org_active_unique")
       .on(table.organizationId)
       .where(sql`${table.isActive} = true`),
+    // One address, one organization. Two organizations recorded against the
+    // same address is a data fault that the signing check can only answer by
+    // refusing, so the address is kept unique among organization-owned rows
+    // instead. Personal rows carry no organization and are left out: they name
+    // no owner, so they cannot contradict one.
+    uniqueIndex("organization_wallets_address_unique")
+      .on(sql`lower(${table.walletAddress})`)
+      .where(sql`${table.organizationId} IS NOT NULL`),
+    // Read on every signature that names a sender, so it is an index lookup
+    // rather than a scan. Base58 keeps its case, because case is part of the
+    // key for a Solana address.
+    index("organization_wallets_solana_idx").on(table.solanaAddress),
   ]
 );
 
@@ -136,6 +148,9 @@ export const safeWallets = pgTable(
       table.chainId
     ),
     index("idx_safe_wallets_org").on(table.organizationId),
+    // A Safe holds the funds, so its address is a sender the signing check has
+    // to be able to attribute to an organization.
+    index("safe_wallets_address_idx").on(sql`lower(${table.safeAddress})`),
   ]
 );
 

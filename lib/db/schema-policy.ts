@@ -317,7 +317,12 @@ export const policyLimitUsage = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (table) => [
+    // The organization leads the key. A policy id is globally unique, so the
+    // tuple was already scoped in practice, but resting tenant isolation on
+    // that is resting it on a property of the id generator rather than on the
+    // schema. Here it is stated.
     uniqueIndex("policy_limit_usage_window_idx").on(
+      table.organizationId,
       table.policyId,
       table.sid,
       table.metric,

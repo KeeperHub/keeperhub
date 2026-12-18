@@ -1359,6 +1359,20 @@
       "when": 1796992128785,
       "tag": "0193_keep_1080_policy_pending_document",
       "breakpoints": true
+    },
+    {
+      "idx": 194,
+      "version": "7",
+      "when": 1796992129785,
+      "tag": "0194_policy_limit_usage_org_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 195,
+      "version": "7",
+      "when": 1796992130785,
+      "tag": "0195_organization_wallets_address_unique",
+      "breakpoints": true
     }
   ]
 }

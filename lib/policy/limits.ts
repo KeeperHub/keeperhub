@@ -178,7 +178,10 @@ async function reserveOne(input: {
       used: input.amount,
     })
     .onConflictDoUpdate({
+      // Must mirror policy_limit_usage_window_idx exactly, or Postgres finds no
+      // matching unique index for the conflict and the insert errors.
       target: [
+        policyLimitUsage.organizationId,
         policyLimitUsage.policyId,
         policyLimitUsage.sid,
         policyLimitUsage.metric,
