@@ -318,7 +318,15 @@ function reportObservedBlock(
   });
 }
 
-async function recordDecision(
+/**
+ * Write one decision to the log.
+ *
+ * Exported so a refusal the engine never evaluated can still be recorded
+ * against the organization it concerns. A request to spend another
+ * organization's account is refused before any policy set is read, and the
+ * organization whose account it was is the one that needs to see it.
+ */
+export async function recordDecision(
   input: GuardInput,
   organizationId: string,
   decision: PolicyDecision

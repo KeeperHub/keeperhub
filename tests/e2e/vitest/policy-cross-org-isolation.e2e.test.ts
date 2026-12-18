@@ -26,6 +26,7 @@ import {
   organizationWallets,
   policyDecisions,
   policyLimitUsage,
+  safeWallets,
   users,
 } from "@/lib/db/schema";
 import {
@@ -320,7 +321,12 @@ describe.skipIf(shouldSkip)("two organizations under one engine", () => {
       const rowsForB = await testDb
         .select({ id: policyDecisions.id })
         .from(policyDecisions)
-        .where(eq(policyDecisions.organizationId, orgB));
+        .where(
+          and(
+            eq(policyDecisions.organizationId, orgB),
+            eq(policyDecisions.checkpoint, PolicyCheckpoint.NODE)
+          )
+        );
 
       expect(rowsForA.length).toBeGreaterThan(0);
       // B was never governed, so it has no rows at all, denied or otherwise.
@@ -566,29 +572,32 @@ describe.skipIf(shouldSkip)("two organizations under one engine", () => {
     });
 
     it("refuses an address two organizations both claim", async () => {
-      // A retired row left behind by a wallet move is enough to make ownership
-      // ambiguous. Ambiguous ownership must refuse: treating it as an address
-      // nobody holds lets every organization spend from it.
+      // The unique index keeps one address from being two organizations' keys,
+      // but nothing stops it being one organization's key and another's Safe.
+      // Ambiguous ownership has to refuse: reading it as an address nobody
+      // holds would let either organization spend from it.
       const shared = `0xcccc${"0".repeat(32)}cccc`;
       const now = new Date();
-      await testDb.insert(organizationWallets).values([
-        {
-          userId: userA,
-          organizationId: orgA,
-          email: `${userA}@example.test`,
-          walletAddress: shared,
-          isActive: false,
-          createdAt: now,
-        },
-        {
-          userId: userB,
-          organizationId: orgB,
-          email: `${userB}@example.test`,
-          walletAddress: shared,
-          isActive: false,
-          createdAt: now,
-        },
-      ]);
+      await testDb.insert(organizationWallets).values({
+        userId: userA,
+        organizationId: orgA,
+        email: `${userA}-shared@example.test`,
+        walletAddress: shared,
+        isActive: false,
+        createdAt: now,
+      });
+      await testDb.insert(safeWallets).values({
+        organizationId: orgB,
+        chainId: 999,
+        safeAddress: shared,
+        owners: [walletB],
+        threshold: 1,
+        saltNonce: "9",
+        singletonAddress: CONTRACT,
+        factoryAddress: CONTRACT,
+        createdAt: now,
+        updatedAt: now,
+      });
 
       try {
         await expect(
@@ -603,7 +612,133 @@ describe.skipIf(shouldSkip)("two organizations under one engine", () => {
         await testDb
           .delete(organizationWallets)
           .where(eq(organizationWallets.walletAddress, shared));
+        await testDb
+          .delete(safeWallets)
+          .where(eq(safeWallets.safeAddress, shared));
       }
+    });
+  });
+
+  describe("every account an organization holds, not only its key", () => {
+    const safeA = `0xdddd${"0".repeat(32)}dddd`;
+    const safeB = `0xeeee${"0".repeat(32)}eeee`;
+    const solanaB = "So11111111111111111111111111111111111111112";
+
+    beforeAll(async () => {
+      const now = new Date();
+      await testDb.insert(safeWallets).values([
+        {
+          organizationId: orgA,
+          chainId: CHAIN,
+          safeAddress: safeA,
+          owners: [walletA],
+          threshold: 1,
+          saltNonce: "1",
+          singletonAddress: CONTRACT,
+          factoryAddress: CONTRACT,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          organizationId: orgB,
+          chainId: CHAIN,
+          safeAddress: safeB,
+          owners: [walletB],
+          threshold: 1,
+          saltNonce: "2",
+          singletonAddress: CONTRACT,
+          factoryAddress: CONTRACT,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ]);
+      await testDb
+        .update(organizationWallets)
+        .set({ solanaAddress: solanaB })
+        .where(eq(organizationWallets.organizationId, orgB));
+    });
+
+    afterAll(async () => {
+      for (const orgId of [orgA, orgB]) {
+        await testDb
+          .delete(safeWallets)
+          .where(eq(safeWallets.organizationId, orgId));
+      }
+    });
+
+    it("refuses a Safe another organization owns", async () => {
+      // A Safe holds the balance. Resolving only the Turnkey key left this
+      // address attributable to nobody, so naming it as the sender got past the
+      // cross-organization check entirely.
+      await expect(
+        assertSigningAllowed(
+          { organizationId: orgA, chainId: CHAIN },
+          { from: safeB, to: CONTRACT, data: null, value: null }
+        )
+      ).rejects.toMatchObject({
+        reason: PolicyDecisionReason.CROSS_ORGANIZATION_SENDER,
+      });
+    });
+
+    it("allows an organization to spend from its own Safe", async () => {
+      await expect(
+        assertSigningAllowed(
+          { organizationId: orgA, chainId: CHAIN },
+          { from: safeA, to: CONTRACT, data: null, value: null }
+        )
+      ).resolves.toBeUndefined();
+    });
+
+    it("matches a Safe address whatever case it arrives in", async () => {
+      await expect(
+        assertSigningAllowed(
+          { organizationId: orgA, chainId: CHAIN },
+          {
+            from: safeB.toUpperCase().replace("0X", "0x"),
+            to: CONTRACT,
+            data: null,
+            value: null,
+          }
+        )
+      ).rejects.toMatchObject({
+        reason: PolicyDecisionReason.CROSS_ORGANIZATION_SENDER,
+      });
+    });
+
+    it("refuses a Solana account another organization holds", async () => {
+      await expect(
+        assertSigningAllowed(
+          { organizationId: orgA, chainId: CHAIN },
+          { from: solanaB, to: CONTRACT, data: null, value: null }
+        )
+      ).rejects.toMatchObject({
+        reason: PolicyDecisionReason.CROSS_ORGANIZATION_SENDER,
+      });
+    });
+
+    it("records the attempt against the organization whose account it was", async () => {
+      await expect(
+        assertSigningAllowed(
+          { organizationId: orgA, chainId: CHAIN },
+          { from: safeB, to: CONTRACT, data: null, value: null }
+        )
+      ).rejects.toThrow();
+
+      const rows = await testDb
+        .select({ reason: policyDecisions.reason })
+        .from(policyDecisions)
+        .where(
+          and(
+            eq(policyDecisions.organizationId, orgB),
+            eq(
+              policyDecisions.reason,
+              PolicyDecisionReason.CROSS_ORGANIZATION_SENDER
+            )
+          )
+        );
+
+      // The caller's own log is not where anybody looks for this.
+      expect(rows.length).toBeGreaterThan(0);
     });
   });
 

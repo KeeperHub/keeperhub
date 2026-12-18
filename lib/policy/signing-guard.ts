@@ -4,6 +4,7 @@ import { and, eq, gt } from "drizzle-orm";
 import type { ethers } from "ethers";
 import { db } from "@/lib/db";
 import { policyDecisions } from "@/lib/db/schema";
+import { logSecurityEvent } from "@/lib/logging";
 import { buildContractCallArn } from "@/lib/policy/arn";
 import { Capability } from "@/lib/policy/capabilities";
 import { resolveCallCapability } from "@/lib/policy/catalog/call-capability";
@@ -15,7 +16,8 @@ import {
   PrincipalKind,
 } from "@/lib/policy/constants";
 import { PolicyDeniedError } from "@/lib/policy/errors";
-import { enforcePolicy } from "@/lib/policy/guard";
+import { failClosedDecision } from "@/lib/policy/evaluator";
+import { enforcePolicy, recordDecision } from "@/lib/policy/guard";
 import {
   EMPTY_CALLDATA,
   intentDigest,
@@ -25,8 +27,8 @@ import { unwrapForwardedCall } from "@/lib/policy/safe-unwrap";
 import { programsInvoked } from "@/lib/policy/solana-programs";
 import type { Fact, PolicyFacts } from "@/lib/policy/types";
 import { withUsdValue } from "./price";
+import { resolveTransactionSender, SenderRelation } from "./sender-resolution";
 import { decodeSigningIntent } from "./signing-intent";
-import { walletOwnership } from "./wallet-owner";
 
 const UNKNOWN = { state: FactState.UNKNOWN } as const;
 
@@ -278,39 +280,99 @@ async function decide(
  * reached.
  */
 /**
+ * Tell the organization that owns the account that somebody else asked to
+ * spend from it.
+ *
+ * The refusal itself happens whatever this does. It is recorded against the
+ * owner rather than the caller because the caller's log is not where anybody
+ * looks for this: the organization whose funds were named is the one that needs
+ * to see the attempt, and an empty policy set is no reason to leave it blind.
+ */
+async function reportForeignSpend(
+  context: SigningContext,
+  ownerOrganizationId: string,
+  from: string
+): Promise<void> {
+  logSecurityEvent(
+    "policy.cross_organization_sender",
+    {
+      actingOrganizationId: context.organizationId,
+      ownerOrganizationId,
+      chainId: context.chainId,
+    },
+    { level: "warning", tags: { organizationId: ownerOrganizationId } }
+  );
+
+  try {
+    await recordDecision(
+      {
+        principal: {
+          kind: PrincipalKind.SERVICE,
+          service: "signer",
+        },
+        organizationId: ownerOrganizationId,
+        capability: Capability.CONTRACT_WRITE,
+        facts: signingFacts({
+          chainId: context.chainId,
+          to: from,
+          selector: EMPTY_CALLDATA,
+          valueWei: "0",
+          capability: Capability.CONTRACT_WRITE,
+        }),
+        checkpoint: PolicyCheckpoint.SIGNING,
+      },
+      ownerOrganizationId,
+      failClosedDecision(PolicyDecisionReason.CROSS_ORGANIZATION_SENDER)
+    );
+  } catch {
+    // The refusal stands on its own. Losing the record must not turn a refusal
+    // into anything else.
+  }
+}
+
+/**
  * Refuse a signature that would spend from an account this organization does
  * not hold.
  *
- * The organization on the context is the one whose policy is about to be
- * consulted. If the payload spends from a wallet another organization owns,
- * then consulting this organization's policy answers the wrong question: the
- * wallet's own organization is the one whose rules govern its funds, and it has
- * not been asked. Refusing is the only answer that is not a guess.
+ * The organization whose account it is governs that account, so it is resolved
+ * from the decoded sender rather than taken from the request. Asking the acting
+ * organization's policy about somebody else's account answers a question nobody
+ * posed, and a permissive answer to it would be theft rather than permission:
+ * nothing an organization writes about itself can authorise spending from an
+ * account it does not own. There is no grammar for lending an account out, so
+ * there is nothing a policy could say here that widens this, which is why the
+ * refusal is unconditional and the owner's policy set is consulted for the
+ * record rather than for the verdict.
  */
 async function assertSenderBelongsToOrganization(
   context: SigningContext,
   from: string | null | undefined
 ): Promise<void> {
-  if (!from) {
-    return;
-  }
-  const owner = await walletOwnership(from);
-  if (owner.kind === "none") {
-    // Not a wallet KeeperHub holds, so no organization's funds are at stake and
-    // there is nothing for a signer here to spend. Left to the rules below.
-    return;
-  }
-  // Two organizations claiming one address cannot both be right, and naming
-  // either of them guesses. Reading it as an address nobody holds would be
-  // worse than guessing: it would let every organization spend from it.
+  const sender = await resolveTransactionSender(context.organizationId, from);
+
   if (
-    owner.kind === "ambiguous" ||
-    owner.organizationId !== context.organizationId
+    sender.relation === SenderRelation.ABSENT ||
+    sender.relation === SenderRelation.EXTERNAL ||
+    sender.relation === SenderRelation.OWN
   ) {
-    throw new PolicyDeniedError({
-      reason: PolicyDecisionReason.CROSS_ORGANIZATION_SENDER,
-    });
+    // Nothing of another organization's is at stake, so the rules below decide.
+    return;
   }
+
+  if (sender.relation === SenderRelation.FOREIGN) {
+    await reportForeignSpend(
+      context,
+      sender.ownerOrganizationId,
+      from as string
+    );
+  }
+
+  // Two organizations recorded against one address cannot both be right, and
+  // naming either of them guesses. Reading it as an address nobody holds would
+  // be worse than guessing: it would let every organization spend from it.
+  throw new PolicyDeniedError({
+    reason: PolicyDecisionReason.CROSS_ORGANIZATION_SENDER,
+  });
 }
 
 /**
