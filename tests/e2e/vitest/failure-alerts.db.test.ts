@@ -140,10 +140,9 @@ const providers = vi.hoisted(() => {
   return { calls, safeFetch, revoked, down, limited };
 });
 
-// Makes stopChannel throw for one org, and records system errors.
+// Makes stopChannel throw for one org.
 const hooks = vi.hoisted(() => ({
   failMembersFor: undefined as string | undefined,
-  systemErrors: [] as string[],
 }));
 
 vi.mock("@/lib/notifications/org-recipients", async (importOriginal) => {
@@ -158,19 +157,6 @@ vi.mock("@/lib/notifications/org-recipients", async (importOriginal) => {
         return Promise.reject(new Error("members lookup failed"));
       }
       return actual.loadOrgMembers(...args);
-    },
-  };
-});
-
-vi.mock("@/lib/logging", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/logging")>();
-  return {
-    ...actual,
-    logSystemError: (
-      ...args: Parameters<typeof actual.logSystemError>
-    ): ReturnType<typeof actual.logSystemError> => {
-      hooks.systemErrors.push(args[1]);
-      return actual.logSystemError(...args);
     },
   };
 });
@@ -1691,12 +1677,13 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       await clearRoutingKeys();
       const before = providers.calls.length;
       const stats = outbox.emptyDrainStats();
+      let loggedBefore = 0;
       try {
         await addRun(org, wf, "success");
         await runCycle();
         await endRecoveryHold(org.orgId);
         hooks.failMembersFor = org.orgId;
-        hooks.systemErrors.length = 0;
+        loggedBefore = platformErrors.logged.length;
         // Only the drain: the evaluator would hit the failing lookup first.
         await outbox.drainOutbox(APP, stats, Date.now() + 30_000);
       } finally {
@@ -1708,7 +1695,9 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       );
       expect(resolveRow?.state, resolveRow?.lastError ?? "").toBe("delivered");
       expect(resolvesSince(before)).toEqual([`kh-fa-${page?.incidentId}`]);
-      expect(hooks.systemErrors).toContain(
+      expect(
+        platformErrors.logged.slice(loggedBefore).map((entry) => entry.message)
+      ).toContain(
         "[FailureAlerts] Could not record or stop a PagerDuty method after its resolve"
       );
       expect(stats.channelsStopped).toBe(0);
