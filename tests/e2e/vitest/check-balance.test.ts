@@ -225,7 +225,7 @@ describe("Check Balance E2E", () => {
     it("should check balance on Solana Devnet", async () => {
       const provider = createSolanaProviderManager({
         primaryRpcUrl: RPC_URLS.SOLANA_DEVNET.primary,
-        fallbackRpcUrl: RPC_URLS.SOLANA_DEVNET.primary,
+        fallbackRpcUrl: RPC_URLS.SOLANA_DEVNET.fallback,
         chainName: "Solana Devnet",
       });
 
@@ -295,8 +295,7 @@ describe("Check Balance E2E", () => {
       const provider = createRpcProviderManager({
         primaryRpcUrl:
           "https://invalid-rpc-url-that-does-not-exist.example.com",
-        // The primary: this checks the failover, not the fallback account.
-        fallbackRpcUrl: RPC_URLS.ETH_MAINNET.primary,
+        fallbackRpcUrl: RPC_URLS.ETH_MAINNET.fallback,
         chainId: 1,
         chainName: "Ethereum Mainnet (Failover Test)",
       });
@@ -316,7 +315,7 @@ describe("Check Balance E2E", () => {
       const provider = createSolanaProviderManager({
         primaryRpcUrl:
           "https://invalid-rpc-url-that-does-not-exist.example.com",
-        fallbackRpcUrl: RPC_URLS.SOLANA_DEVNET.primary,
+        fallbackRpcUrl: RPC_URLS.SOLANA_DEVNET.fallback,
         chainName: "Solana Devnet (Failover Test)",
       });
 
@@ -364,7 +363,7 @@ describe("Check Balance E2E", () => {
     it("should track Solana request metrics", async () => {
       const provider = createSolanaProviderManager({
         primaryRpcUrl: RPC_URLS.SOLANA_DEVNET.primary,
-        fallbackRpcUrl: RPC_URLS.SOLANA_DEVNET.primary,
+        fallbackRpcUrl: RPC_URLS.SOLANA_DEVNET.fallback,
         chainName: "Solana Devnet",
       });
 
