@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { captureException } from "@sentry/nextjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -383,7 +384,10 @@ describe("RpcProviderManager", () => {
         },
         metricsCollector,
       });
-      const last = new Error("fallback down");
+      // Like an ethers error: the request it keeps carries the endpoint key.
+      const last = Object.assign(new Error("fallback down"), {
+        request: { url: "https://fallback.example.com/endpoint-key" },
+      });
       const operation = vi
         .fn()
         .mockRejectedValueOnce(new Error("primary down"))
@@ -398,6 +402,12 @@ describe("RpcProviderManager", () => {
       expect((thrown as Error).cause).toBeUndefined();
       expect(getErrorMessage(thrown)).toBe((thrown as Error).message);
       expect(JSON.stringify(thrown)).not.toContain("fallback down");
+      // Test runners print every string-named property, hidden ones too;
+      // console.log prints enumerable ones.
+      expect(Object.getOwnPropertyNames(thrown)).not.toContain(
+        "lastEndpointError"
+      );
+      expect(inspect(thrown, { depth: 5 })).not.toContain("endpoint-key");
     });
 
     it("reports both endpoints behind the chain as lag (a warning), not an outage", async () => {

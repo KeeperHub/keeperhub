@@ -275,13 +275,21 @@ const laggedOnly = (failures: readonly EndpointFailure[]): boolean =>
 // The relay chain check is one small read: past this, the send itself decides.
 const RELAY_CHAIN_CHECK_TIMEOUT_MS = 5000;
 
+// A registered symbol: shared across module copies, and skipped by every
+// serializer, which walk string keys only (test runners include hidden ones).
+const LAST_ENDPOINT_ERROR = Symbol.for("keeperhub.rpc.lastEndpointError");
+
 /**
  * The last endpoint error behind a failover error, if any. Kept off `cause`:
  * getErrorMessage and connection-refusal checks read `cause`, so it would change them.
  */
 export function lastEndpointErrorOf(error: unknown): Error | undefined {
-  const kept = (error as { lastEndpointError?: unknown } | null)
-    ?.lastEndpointError;
+  if (typeof error !== "object" || error === null) {
+    return;
+  }
+  const kept = (error as { [LAST_ENDPOINT_ERROR]?: unknown })[
+    LAST_ENDPOINT_ERROR
+  ];
   return kept instanceof Error ? kept : undefined;
 }
 
@@ -718,8 +726,9 @@ export class RpcProviderManager {
     // error, so text alone can turn "timeout, then refused" into "never sent".
     // Duck-typed by submit-signed.ts to avoid coupling callers to this class.
     Object.assign(result, { allAttemptsConnectionRefused });
-    // Non-enumerable, so logs and JSON never carry the unscrubbed endpoint error.
-    Object.defineProperty(result, "lastEndpointError", {
+    // The endpoint error is unscrubbed: its request carries the endpoint URL
+    // and key, so no log, JSON or test report may print it.
+    Object.defineProperty(result, LAST_ENDPOINT_ERROR, {
       value: failures.at(-1)?.lastError,
     });
     return result;
