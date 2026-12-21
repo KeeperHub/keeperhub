@@ -318,6 +318,30 @@ export function formatSharePercent(share: number | null): string {
   return `${(share * 100).toFixed(1)}%`;
 }
 
+const MAX_EXACT_DECIMALS = 8;
+
+/**
+ * A share as a percentage with the fewest decimals, from two, that keep it
+ * off 0% and 100% when it is neither: the figure a rounded one stands for.
+ */
+export function formatSharePercentExact(share: number): string {
+  if (share <= 0) {
+    return "0%";
+  }
+  if (share >= 1) {
+    return "100%";
+  }
+  const percent = share * 100;
+  for (let decimals = 2; decimals < MAX_EXACT_DECIMALS; decimals += 1) {
+    const text = percent.toFixed(decimals);
+    const shown = Number(text);
+    if (shown > 0 && shown < 100) {
+      return `${text}%`;
+    }
+  }
+  return `${percent.toFixed(MAX_EXACT_DECIMALS)}%`;
+}
+
 /**
  * For each chain set to own RPC only, how many requests KeeperHub endpoints
  * served on it in the range. Anything above zero is worth investigating.

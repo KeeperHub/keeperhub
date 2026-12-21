@@ -9,6 +9,7 @@ import {
 } from "@/lib/analytics/rpc-usage";
 import {
   formatSharePercent,
+  formatSharePercentExact,
   KEEPERHUB_ENDPOINT_LABEL,
   namedRpcEndpoints,
   REMOVED_CONFIG_LABEL,
@@ -323,6 +324,22 @@ describe("labels", () => {
     "formats share %s as %s, never rounding to an end it has not reached",
     (share, text) => {
       expect(formatSharePercent(share)).toBe(text);
+    }
+  );
+});
+
+describe("formatSharePercentExact", () => {
+  it.each([
+    [0, "0%"],
+    [1, "100%"],
+    [1381 / 135_066, "1.02%"],
+    [3 / 135_066, "0.002%"],
+    [135_065 / 135_066, "99.999%"],
+    [1 / 1e9, "0.0000001%"],
+  ])(
+    "formats share %s as %s, with only the decimals it needs",
+    (share, text) => {
+      expect(formatSharePercentExact(share)).toBe(text);
     }
   );
 });
