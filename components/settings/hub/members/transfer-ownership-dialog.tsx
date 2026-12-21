@@ -227,9 +227,15 @@ export function TransferOwnershipDialog({
                 Owner can charge any card saved under Billing for plan changes,
                 renewals and overage. Once they accept, you can no longer change
                 it. If you do not want that, before you send this request,
-                replace it under Settings &gt; Organization &gt; Billing &gt;
-                Manage Billing with a card the organization should keep paying
-                with, or cancel the plan.
+                replace it under{" "}
+                <Link
+                  className="underline underline-offset-2"
+                  href={`/settings/${encodeURIComponent(organizationId)}/billing`}
+                >
+                  Billing &gt; Manage Billing
+                </Link>{" "}
+                with a card the organization should keep paying with, or cancel
+                the plan.
               </Notice>
             )}
 
