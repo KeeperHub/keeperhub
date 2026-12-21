@@ -19,6 +19,13 @@ import {
   analyticsStatusFiltersAtom,
 } from "@/lib/atoms/analytics";
 
+const CLEARED_COUNTS: Record<FacetDimension, Partial<RunFacets>> = {
+  status: { statusCounts: {} },
+  network: { networkCounts: {} },
+  gas: { gasCounts: {} },
+  rpc: { rpcEndpointCounts: {}, rpcConfigNames: {} },
+};
+
 /**
  * Loads one facet dimension on demand.
  *
@@ -77,11 +84,13 @@ export function useLazyFacet(dimension: FacetDimension): () => void {
     inFlight.current = controller;
 
     fetch(`/api/analytics/facets?${query}`, { signal: controller.signal })
-      .then((res) => (res.ok ? (res.json() as Promise<RunFacets>) : null))
-      .then((data) => {
-        if (!data) {
-          return;
+      .then((res) => {
+        if (!res.ok) {
+          throw new Error(`Facets fetch failed: ${res.status}`);
         }
+        return res.json() as Promise<RunFacets>;
+      })
+      .then((data) => {
         // Take this dimension's key alone. The response fills the dimensions it
         // was not asked to compute with {}, so merging the whole object would
         // blank the counts another dropdown, or the poll, had already loaded.
@@ -102,11 +111,14 @@ export function useLazyFacet(dimension: FacetDimension): () => void {
         }));
       })
       .catch(() => {
-        // A missing count leaves the option unlabelled; the filter still works.
         // An abort is not a failure: the newer request owns `lastQuery` now.
-        if (!controller.signal.aborted) {
-          lastQuery.current = null;
+        if (controller.signal.aborted) {
+          return;
         }
+        // Counts left from an earlier filter set would read as this one's, so
+        // the options go unlabelled instead; the filter still works.
+        lastQuery.current = null;
+        setFacets((current) => ({ ...current, ...CLEARED_COUNTS[dimension] }));
       });
   }, [
     dimension,
