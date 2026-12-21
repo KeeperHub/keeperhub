@@ -297,13 +297,14 @@ function rpcEndpointMatch(
   return sql`(${sql.join(arms, sql` OR `)})`;
 }
 
-function workflowRpcEndpointCondition(
-  endpoints: string[],
-  scope: LogScope
-): SQL {
-  return sql`${workflowExecutions.id} IN (
-    SELECT ${workflowExecutionLogs.executionId}
-    ${scopedLogs(scope)}
+// Probes idx_exec_logs_rpc_execution once per candidate run. The IS NOT NULL
+// is what lets the planner match that partial index for a config-only match.
+function workflowRpcEndpointCondition(endpoints: string[]): SQL {
+  return sql`EXISTS (
+    SELECT 1
+      FROM ${workflowExecutionLogs}
+     WHERE ${workflowExecutionLogs.executionId} = ${workflowExecutions.id}
+       AND ${workflowExecutionLogs.rpcOrigin} IS NOT NULL
        AND ${rpcEndpointMatch(
          endpoints,
          workflowExecutionLogs.rpcOrigin,
@@ -542,7 +543,7 @@ function workflowFilterConditions(
   }
   const rpcEndpoints = filters.rpcEndpoints ?? [];
   if (rpcEndpoints.length > 0) {
-    conditions.push(workflowRpcEndpointCondition(rpcEndpoints, scope));
+    conditions.push(workflowRpcEndpointCondition(rpcEndpoints));
   }
   if (filters.durationMinMs !== undefined) {
     conditions.push(
@@ -2198,24 +2199,18 @@ async function computeRpcEndpointFacets(
     rpcEndpoints: undefined,
   };
 
+  // One probe of idx_exec_logs_rpc_execution per run, answered from the index
+  // alone. The config arm's NULL group is the platform steps.
   const workflowRows = wanted.workflow
     ? (
-        await db.execute<{ endpoint: string; value: string }>(sql`
-          SELECT served.endpoint AS endpoint,
+        await db.execute<{ endpoint: string | null; value: string }>(sql`
+          SELECT COALESCE(${workflowExecutionLogs.rpcOrigin}, ${workflowExecutionLogs.rpcConfigId}) AS endpoint,
                  COUNT(DISTINCT ${workflowExecutions.id}) AS value
             FROM ${workflowExecutions}
             JOIN ${workflows} ON ${workflows.id} = ${workflowExecutions.workflowId}
-            CROSS JOIN LATERAL (
-              SELECT ${workflowExecutionLogs.rpcOrigin} AS endpoint
-                FROM ${workflowExecutionLogs}
-               WHERE ${workflowExecutionLogs.executionId} = ${workflowExecutions.id}
-                 AND ${workflowExecutionLogs.rpcOrigin} IS NOT NULL
-              UNION
-              SELECT ${workflowExecutionLogs.rpcConfigId} AS endpoint
-                FROM ${workflowExecutionLogs}
-               WHERE ${workflowExecutionLogs.executionId} = ${workflowExecutions.id}
-                 AND ${workflowExecutionLogs.rpcConfigId} IS NOT NULL
-            ) AS served
+            JOIN ${workflowExecutionLogs}
+              ON ${workflowExecutionLogs.executionId} = ${workflowExecutions.id}
+             AND ${workflowExecutionLogs.rpcOrigin} IS NOT NULL
            WHERE ${and(
              eq(workflows.organizationId, organizationId),
              projectId ? eq(workflows.projectId, projectId) : undefined,
@@ -2229,9 +2224,16 @@ async function computeRpcEndpointFacets(
                projectId,
              })
            )}
-           GROUP BY served.endpoint
+           GROUP BY GROUPING SETS (
+             (${workflowExecutionLogs.rpcOrigin}),
+             (${workflowExecutionLogs.rpcConfigId})
+           )
         `)
-      ).map((row) => ({ endpoint: row.endpoint, value: Number(row.value) }))
+      ).flatMap((row) =>
+        row.endpoint
+          ? [{ endpoint: row.endpoint, value: Number(row.value) }]
+          : []
+      )
     : [];
 
   // A direct execution has one origin and at most one config, so each row
