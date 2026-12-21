@@ -723,7 +723,7 @@ const RPC_ERROR_OPERATION_LABELS = [
 const rpcErrorsByType = getOrCreateCounter(
   apiRegistry,
   "keeperhub_rpc_errors_by_type_total",
-  "RPC errors broken down by type (timeout, rate_limit, connection, rpc_error)",
+  "RPC errors broken down by type (timeout, rate_limit, connection, rpc_error, revert)",
   RPC_ERROR_OPERATION_LABELS
 );
 

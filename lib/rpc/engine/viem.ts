@@ -1,9 +1,11 @@
 import "server-only";
 
 import {
+  BaseError,
   fallback,
   HttpRequestError,
   http,
+  RpcRequestError,
   TimeoutError,
   type Transport,
 } from "viem";
@@ -76,9 +78,30 @@ function redactViemError(error: unknown, depth = 0): void {
 
 const HTTP_TOO_MANY_REQUESTS = 429;
 
+/** EIP-1474's code for a call the node ran and the contract reverted. */
+const EXECUTION_REVERTED_CODE = 3;
+const EXECUTION_REVERTED_MESSAGE = /execution reverted/i;
+
+// viem wraps some codes, such as -32000, in its own error with the endpoint's
+// answer as the cause, so the whole chain is searched.
+function isExecutionReverted(error: unknown): boolean {
+  if (!(error instanceof BaseError)) {
+    return false;
+  }
+  const answer = error.walk((cause) => cause instanceof RpcRequestError);
+  return (
+    answer instanceof RpcRequestError &&
+    (answer.code === EXECUTION_REVERTED_CODE ||
+      EXECUTION_REVERTED_MESSAGE.test(answer.details))
+  );
+}
+
 function classifyViemError(error: unknown): RpcErrorType {
   if (error instanceof TimeoutError) {
     return RpcErrorType.TIMEOUT;
+  }
+  if (isExecutionReverted(error)) {
+    return RpcErrorType.REVERT;
   }
   if (error instanceof HttpRequestError) {
     return error.status === HTTP_TOO_MANY_REQUESTS

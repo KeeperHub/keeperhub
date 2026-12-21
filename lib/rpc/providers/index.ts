@@ -187,6 +187,9 @@ export const consoleMetricsCollector: RpcMetricsCollector = {
  * (e.g., write transaction send paths).
  */
 export function classifyRpcError(error: unknown): RpcErrorType {
+  if (isError(error, "CALL_EXCEPTION")) {
+    return RpcErrorType.REVERT;
+  }
   if (error instanceof Error && error.message.startsWith("Timeout after ")) {
     return RpcErrorType.TIMEOUT;
   }

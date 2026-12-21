@@ -396,6 +396,7 @@ describe.skipIf(SKIP)("organization RPC configs (Postgres)", () => {
       counters: {
         requests: 0,
         errors: 0,
+        reverts: 0,
         timeouts: 0,
         rateLimited: 0,
         failovers: 0,
