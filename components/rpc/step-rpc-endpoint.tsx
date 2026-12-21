@@ -115,10 +115,15 @@ function usageKey(usage: RpcEndpointUsageView): string {
 }
 
 function usageCounts(usage: RpcEndpointUsageView): string {
-  const calls = countLabel(usage.requests, "call", "calls");
-  return usage.errors > 0
-    ? `${calls}, ${countLabel(usage.errors, "failed", "failed")}`
-    : calls;
+  const parts = [countLabel(usage.requests, "call", "calls")];
+  if (usage.errors > 0) {
+    parts.push(countLabel(usage.errors, "failed", "failed"));
+  }
+  const reverts = usage.reverts ?? 0;
+  if (reverts > 0) {
+    parts.push(countLabel(reverts, "reverted", "reverted"));
+  }
+  return parts.join(", ");
 }
 
 function UsageChip({ usage }: { usage: RpcEndpointUsageView }): ReactNode {

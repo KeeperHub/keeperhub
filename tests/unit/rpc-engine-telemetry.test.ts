@@ -207,14 +207,19 @@ describe("createRouteSink", () => {
     sink.errorType(PRIMARY, RpcErrorType.TIMEOUT, READ);
     sink.attempt(PRIMARY, READ);
     sink.latency(PRIMARY, 300, READ);
+    sink.failure(PRIMARY, READ);
     sink.errorType(PRIMARY, RpcErrorType.RATE_LIMIT, READ);
+    sink.attempt(PRIMARY, READ);
+    sink.failure(PRIMARY, READ);
+    sink.errorType(PRIMARY, RpcErrorType.REVERT, READ);
     sink.failover();
     sink.attempt(FALLBACK, READ);
 
     const byOrigin = new Map(recorder.drain().map((b) => [b.origin, b]));
     expect(byOrigin.get(RpcOrigin.ORG)?.counters).toMatchObject({
-      requests: 2,
-      errors: 1,
+      requests: 3,
+      errors: 2,
+      reverts: 1,
       timeouts: 1,
       rateLimited: 1,
       failovers: 1,

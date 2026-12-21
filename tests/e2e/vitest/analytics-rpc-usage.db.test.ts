@@ -113,6 +113,7 @@ describe.skipIf(SKIP)("rpc usage analytics", () => {
     await db.insert(organizationRpcUsageHourly).values([
       usageRow(ORG_ID, CONFIG_ID, NAMED_CHAIN, hoursAgo(1), 40, {
         errors: 2,
+        reverts: 3,
         failovers: 1,
         latencyMsMax: 300,
       }),
@@ -145,6 +146,7 @@ describe.skipIf(SKIP)("rpc usage analytics", () => {
       ownRequests: 67,
       platformRequests: 5,
       errors: 2,
+      reverts: 3,
       timeouts: 1,
       failovers: 1,
       avgLatencyMs: 10,

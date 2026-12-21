@@ -38,6 +38,20 @@ const EVENT_POSITIONS: Record<
   [RpcTelemetryEventType.CREATED]: BOTH_POSITIONS,
 };
 
+/** What one failed call adds to the usage counters. A revert is no error. */
+function usageForError(errorType: RpcErrorType): RpcUsageDelta {
+  switch (errorType) {
+    case RpcErrorType.REVERT:
+      return { reverts: 1 };
+    case RpcErrorType.TIMEOUT:
+      return { errors: 1, timeouts: 1 };
+    case RpcErrorType.RATE_LIMIT:
+      return { errors: 1, rateLimited: 1 };
+    default:
+      return { errors: 1 };
+  }
+}
+
 /** True when every endpoint in the route is run by KeeperHub. */
 export function isPlatformOnlyRoute(route: RpcRoute): boolean {
   return (
@@ -101,11 +115,12 @@ export function createRouteSink(
       }
       usage(position, { requests: 1 });
     },
+    // Every failure is followed by its errorType, which does the counting:
+    // only there is a revert told apart from an endpoint error.
     failure(position: RpcRoutePosition, operation: RpcOperationType): void {
       if (onPlatform(position)) {
         platformSink.failure(position, operation);
       }
-      usage(position, { errors: 1 });
     },
     success(position: RpcRoutePosition, operation: RpcOperationType): void {
       if (onPlatform(position)) {
@@ -130,11 +145,7 @@ export function createRouteSink(
       if (onPlatform(position)) {
         platformSink.errorType(position, errorType, operation);
       }
-      if (errorType === RpcErrorType.TIMEOUT) {
-        usage(position, { timeouts: 1 });
-      } else if (errorType === RpcErrorType.RATE_LIMIT) {
-        usage(position, { rateLimited: 1 });
-      }
+      usage(position, usageForError(errorType));
     },
     failover(): void {
       if (onPlatform(RpcRoutePosition.PRIMARY)) {
