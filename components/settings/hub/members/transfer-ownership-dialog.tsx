@@ -24,6 +24,7 @@ import {
 } from "@/lib/api-client";
 import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { useSession } from "@/lib/auth-client";
+import { isBillingEnabled } from "@/lib/billing/feature-flag";
 import { personLabel } from "@/lib/org/person-label";
 import type { OrgMember } from "../hooks/use-org-members";
 
@@ -79,6 +80,7 @@ export function TransferOwnershipDialog({
     | { email?: string | null; twoFactorEnabled?: boolean | null }
     | undefined;
   const isWallet = isWalletEmail(user?.email);
+  const billingEnabled = isBillingEnabled();
   // Email accounts need an authenticator for any owner action.
   const needsTwoFactor = !isWallet && user?.twoFactorEnabled === false;
   const [typed, setTyped] = useState("");
@@ -215,6 +217,27 @@ export function TransferOwnershipDialog({
                 new one.
               </li>
             </ul>
+
+            {billingEnabled && (
+              <Notice tone="danger">
+                <strong className="font-semibold">
+                  Your saved card stays with the organization.
+                </strong>{" "}
+                Billing belongs to the organization, not to you, so the new
+                Owner can charge any card saved under Billing for plan changes,
+                renewals and overage. Once they accept, you can no longer change
+                it. If you do not want that, before you send this request,
+                replace it under{" "}
+                <Link
+                  className="underline underline-offset-2"
+                  href={`/settings/${encodeURIComponent(organizationId)}/billing`}
+                >
+                  Billing &gt; Manage Billing
+                </Link>{" "}
+                with a card the organization should keep paying with, or cancel
+                the plan.
+              </Notice>
+            )}
 
             <Notice tone="info">
               KeeperHub does not use the organization wallet&apos;s email to
