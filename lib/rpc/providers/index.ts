@@ -275,21 +275,35 @@ const laggedOnly = (failures: readonly EndpointFailure[]): boolean =>
 // The relay chain check is one small read: past this, the send itself decides.
 const RELAY_CHAIN_CHECK_TIMEOUT_MS = 5000;
 
-// A registered symbol: shared across module copies, and skipped by every
-// serializer, which walk string keys only (test runners include hidden ones).
-const LAST_ENDPOINT_ERROR = Symbol.for("keeperhub.rpc.lastEndpointError");
+const SCRUBBED_CAUSE_DEPTH = 4;
 
 /**
- * The last endpoint error behind a failover error, if any. Kept off `cause`:
- * getErrorMessage and connection-refusal checks read `cause`, so it would change them.
+ * A copy of an endpoint error that is safe to print: its name, `code` and
+ * `cause` chain stay, its message and stack lose every URL, and the request,
+ * response and info objects that carry the endpoint URL and key are dropped.
+ */
+export function scrubbedEndpointError(error: Error, depth = 0): Error {
+  const copy = new Error(redactAllUrls(error.message));
+  copy.name = error.name;
+  copy.stack = error.stack ? redactAllUrls(error.stack) : undefined;
+  const { code } = error as { code?: unknown };
+  if (typeof code === "string" || typeof code === "number") {
+    Object.assign(copy, { code });
+  }
+  if (error.cause instanceof Error && depth < SCRUBBED_CAUSE_DEPTH) {
+    copy.cause = scrubbedEndpointError(error.cause, depth + 1);
+  }
+  return copy;
+}
+
+/**
+ * The last endpoint error behind a failover error, if any, scrubbed. Kept off
+ * `cause`: getErrorMessage and connection-refusal checks read `cause`, so it
+ * would change them.
  */
 export function lastEndpointErrorOf(error: unknown): Error | undefined {
-  if (typeof error !== "object" || error === null) {
-    return;
-  }
-  const kept = (error as { [LAST_ENDPOINT_ERROR]?: unknown })[
-    LAST_ENDPOINT_ERROR
-  ];
+  const kept = (error as { lastEndpointError?: unknown } | null)
+    ?.lastEndpointError;
   return kept instanceof Error ? kept : undefined;
 }
 
@@ -726,10 +740,10 @@ export class RpcProviderManager {
     // error, so text alone can turn "timeout, then refused" into "never sent".
     // Duck-typed by submit-signed.ts to avoid coupling callers to this class.
     Object.assign(result, { allAttemptsConnectionRefused });
-    // The endpoint error is unscrubbed: its request carries the endpoint URL
-    // and key, so no log, JSON or test report may print it.
-    Object.defineProperty(result, LAST_ENDPOINT_ERROR, {
-      value: failures.at(-1)?.lastError,
+    // Scrubbed: the error as thrown carries the endpoint URL and its key.
+    const lastError = failures.at(-1)?.lastError;
+    Object.defineProperty(result, "lastEndpointError", {
+      value: lastError && scrubbedEndpointError(lastError),
     });
     return result;
   }
