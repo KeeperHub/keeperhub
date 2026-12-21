@@ -28,6 +28,7 @@ export type RpcUsageRow = {
   chainName: string | null;
   requests: number;
   errors: number;
+  reverts: number;
   timeouts: number;
   rateLimited: number;
   failovers: number;
@@ -50,6 +51,7 @@ function emptyAccumulator(): Accumulator {
   return {
     requests: 0,
     errors: 0,
+    reverts: 0,
     timeouts: 0,
     rateLimited: 0,
     failovers: 0,
@@ -64,6 +66,7 @@ function emptyAccumulator(): Accumulator {
 function accumulate(into: Accumulator, row: RpcUsageRow): void {
   into.requests += row.requests;
   into.errors += row.errors;
+  into.reverts += row.reverts;
   into.timeouts += row.timeouts;
   into.rateLimited += row.rateLimited;
   into.failovers += row.failovers;
@@ -245,8 +248,8 @@ export type RpcStepDetail =
 /**
  * One endpoint that served every call is named on its own; the breakdown is
  * shown only when it says more, because several endpoints served the step
- * or a call failed. Steps recorded before the breakdown was kept fall back
- * to the endpoint the step was attributed to.
+ * or a call failed or reverted. Steps recorded before the breakdown was kept
+ * fall back to the endpoint the step was attributed to.
  */
 export function rpcStepDetail(step: {
   rpcOrigin: RpcOrigin | null;
@@ -257,7 +260,12 @@ export function rpcStepDetail(step: {
 }): RpcStepDetail {
   const endpoints = step.rpcEndpoints ?? [];
   const [only, ...others] = endpoints;
-  if (only && others.length === 0 && only.errors === 0) {
+  if (
+    only &&
+    others.length === 0 &&
+    only.errors === 0 &&
+    (only.reverts ?? 0) === 0
+  ) {
     return { kind: "single", endpoint: only };
   }
   if (only) {
@@ -282,6 +290,32 @@ export function rpcStepDetail(step: {
 /** Share of `part` in `total` as a 0..1 fraction, null when total is zero. */
 export function shareOf(part: number, total: number): number | null {
   return total > 0 ? part / total : null;
+}
+
+const SHARE_STEP = 0.001;
+
+/**
+ * A share as a percentage with one decimal. Rounding never reaches an end
+ * the data does not: a share above zero never reads 0%, and one below all
+ * never reads 100%.
+ */
+export function formatSharePercent(share: number | null): string {
+  if (share === null) {
+    return "-";
+  }
+  if (share <= 0) {
+    return "0%";
+  }
+  if (share >= 1) {
+    return "100%";
+  }
+  if (share < SHARE_STEP) {
+    return "<0.1%";
+  }
+  if (share > 1 - SHARE_STEP) {
+    return ">99.9%";
+  }
+  return `${(share * 100).toFixed(1)}%`;
 }
 
 /**

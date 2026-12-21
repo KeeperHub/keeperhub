@@ -102,6 +102,7 @@ export const organizationRpcUsageHourly = pgTable(
     hour: timestamp("hour").notNull(),
     requests: integer("requests").notNull().default(0),
     errors: integer("errors").notNull().default(0),
+    reverts: integer("reverts").notNull().default(0),
     timeouts: integer("timeouts").notNull().default(0),
     rateLimited: integer("rate_limited").notNull().default(0),
     failovers: integer("failovers").notNull().default(0),

@@ -12,6 +12,7 @@ import {
   YAxis,
 } from "recharts";
 import {
+  formatSharePercent,
   KEEPERHUB_ENDPOINT_LABEL,
   shareOf,
 } from "@/lib/analytics/rpc-usage-shape";
@@ -49,16 +50,17 @@ function formatCount(value: number): string {
   return value.toLocaleString();
 }
 
-function formatShare(share: number | null): string {
-  return share === null ? "-" : `${(share * 100).toFixed(1)}%`;
-}
-
 /** The range's RPC figures on one line, above the chart. */
 function summaryParts(summary: RpcUsageSummary): string[] {
   return [
     `${formatCount(summary.requests)} requests`,
-    `${formatShare(shareOf(summary.ownRequests, summary.requests))} on your endpoints`,
-    `${formatShare(shareOf(summary.errors, summary.requests))} errors (${formatCount(summary.timeouts)} timeouts, ${formatCount(summary.rateLimited)} rate limited)`,
+    `${formatSharePercent(shareOf(summary.ownRequests, summary.requests))} on your endpoints`,
+    `${formatSharePercent(shareOf(summary.errors, summary.requests))} errors (${formatCount(summary.timeouts)} timeouts, ${formatCount(summary.rateLimited)} rate limited)`,
+    ...(summary.reverts > 0
+      ? [
+          `${formatCount(summary.reverts)} reverted ${summary.reverts === 1 ? "call" : "calls"}`,
+        ]
+      : []),
     `${formatCount(summary.failovers)} ${summary.failovers === 1 ? "failover" : "failovers"}`,
     `avg latency ${formatDuration(summary.avgLatencyMs)}, max ${formatDuration(summary.maxLatencyMs)}`,
   ];

@@ -314,7 +314,10 @@ export type AnalyticsStreamEvent = {
 /** RPC request totals for one window. Latency figures are null with no requests. */
 export type RpcUsageTotals = {
   requests: number;
+  /** Calls an endpoint failed to answer. A contract revert is not one. */
   errors: number;
+  /** Calls answered with a contract revert. */
+  reverts: number;
   timeouts: number;
   rateLimited: number;
   failovers: number;

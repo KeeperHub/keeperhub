@@ -36,6 +36,7 @@ const bucketSchema = z.object({
   counters: z.object({
     requests: count,
     errors: count,
+    reverts: count,
     timeouts: count,
     rateLimited: count,
     failovers: count,
@@ -65,6 +66,7 @@ function toBucket(raw: z.infer<typeof bucketSchema>): RpcUsageBucket {
     counters: {
       requests: counters.requests ?? 0,
       errors: counters.errors ?? 0,
+      reverts: counters.reverts ?? 0,
       timeouts: counters.timeouts ?? 0,
       rateLimited: counters.rateLimited ?? 0,
       failovers: counters.failovers ?? 0,

@@ -12,6 +12,8 @@ export type RpcUsageKey = {
 export type RpcUsageCounters = {
   requests: number;
   errors: number;
+  /** Calls the endpoint answered with a contract revert; not in errors. */
+  reverts: number;
   timeouts: number;
   rateLimited: number;
   failovers: number;
@@ -41,6 +43,7 @@ function emptyCounters(): RpcUsageCounters {
   return {
     requests: 0,
     errors: 0,
+    reverts: 0,
     timeouts: 0,
     rateLimited: 0,
     failovers: 0,
@@ -66,6 +69,7 @@ function bucketId(key: RpcUsageKey, hourMs: number): string {
 function addInto(target: RpcUsageCounters, delta: RpcUsageDelta): void {
   target.requests += delta.requests ?? 0;
   target.errors += delta.errors ?? 0;
+  target.reverts += delta.reverts ?? 0;
   target.timeouts += delta.timeouts ?? 0;
   target.rateLimited += delta.rateLimited ?? 0;
   target.failovers += delta.failovers ?? 0;

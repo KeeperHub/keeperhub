@@ -1065,6 +1065,12 @@ describe("RpcProviderManager", () => {
         expect(metricsCollector.recordPrimaryAttempt).toHaveBeenCalledTimes(1);
         expect(metricsCollector.recordPrimaryFailure).toHaveBeenCalledTimes(1);
         expect(metricsCollector.recordFallbackAttempt).not.toHaveBeenCalled();
+        expect(metricsCollector.recordErrorType).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.anything(),
+          "revert",
+          "read"
+        );
       });
 
       it("should throw immediately on INVALID_ARGUMENT", async () => {
