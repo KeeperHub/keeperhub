@@ -1,10 +1,14 @@
-import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import {
+  type ExecutionErrorType,
+  isPlatformErrorType,
+} from "@/lib/errors/execution-error-type";
 
 /**
  * Execution status values that represent a failed run. `error` is a user-,
  * workflow-, or external-dependency-caused failure; `system_error` is a
- * platform/infrastructure failure (`error_type = "system"`): SQS/dispatch
- * problems, lost messages, reaped timeouts. Splitting them gives operators a
+ * platform-side failure (`error_type` "system" or "provider"): SQS/dispatch
+ * problems, lost messages, reaped timeouts, a managed RPC or wallet provider
+ * outage. Splitting them gives operators a
  * status they can see and filter on, separate from user-actionable errors.
  * External-dependency failures (`error_type = "external"`) map to plain `error`
  * because KeeperHub itself is healthy.
@@ -92,5 +96,5 @@ export type NodeExecutionStatus = (typeof NODE_EXECUTION_STATUSES)[number];
 export function statusForErrorType(
   errorType: ExecutionErrorType | null | undefined
 ): ErrorStatus {
-  return errorType === ExecutionErrorType.SYSTEM ? "system_error" : "error";
+  return isPlatformErrorType(errorType) ? "system_error" : "error";
 }

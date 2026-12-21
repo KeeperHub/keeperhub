@@ -11,6 +11,10 @@ import { authorizeAction } from "@/lib/middleware/authorize-action";
 import { getActiveOrgId } from "@/lib/middleware/org-context";
 import { buildPage, parsePageRequest } from "@/lib/pagination";
 import { notifyApiKeyChange } from "@/lib/security/api-key-notification";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { isOrgViewer } from "@/lib/security/org-role";
 import { viewerReadOnlyResponse } from "@/lib/security/viewer-policy";
@@ -143,8 +147,8 @@ export async function POST(request: Request) {
         organizationId: null,
         authMethod: "session",
       },
-      action: "api_key.created",
-      resourceType: "api_key",
+      action: AUDIT_ACTIONS.apiKeyCreated,
+      resourceType: AUDIT_RESOURCE_TYPES.apiKey,
       resourceId: newKey.id,
       after: { name: newKey.name, keyPrefix: newKey.keyPrefix },
       metadata: buildAuditMetadata(request),

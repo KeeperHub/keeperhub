@@ -9,6 +9,7 @@ import {
 } from "@/lib/db/schema";
 import type { ResolvedAuthContext } from "@/lib/middleware/auth-helpers";
 import { syncPersistedWorkflowSchedule } from "@/lib/schedule-service";
+import { AUDIT_ACTIONS } from "@/lib/security/audit-actions";
 import { buildAuditMetadata } from "@/lib/security/audit-log";
 import { recordWorkflowSaved } from "@/lib/workflow/apply-definition";
 import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
@@ -122,7 +123,7 @@ export async function finalizeUpdate(
     },
     source: "update",
     audit: {
-      action: "workflow.updated",
+      action: AUDIT_ACTIONS.workflowUpdated,
       before: {
         name: existingWorkflow.name,
         enabled: existingWorkflow.enabled,

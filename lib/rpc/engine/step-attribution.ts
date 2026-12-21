@@ -114,7 +114,7 @@ export function noteRpcClient(client: AttributableRpcClient): void {
 function noteEndpointUsage(
   endpoint: AttributedEndpoint,
   position: RpcRoutePosition,
-  field: "requests" | "errors"
+  field: "requests" | "errors" | "reverts"
 ): void {
   const configId = endpoint.configId ?? null;
   const key = JSON.stringify([endpoint.origin, configId, position]);
@@ -125,8 +125,9 @@ function noteEndpointUsage(
       position,
       requests: 0,
       errors: 0,
+      reverts: 0,
     };
-    usage[field] += 1;
+    usage[field] = (usage[field] ?? 0) + 1;
     collector.endpoints.set(key, usage);
   });
 }
@@ -140,12 +141,20 @@ export function noteRpcCall(
   noteEndpointUsage(endpoint, position, "requests");
 }
 
-/** That call failed. */
+/** That call failed on the endpoint. */
 export function noteRpcCallFailure(
   endpoint: AttributedEndpoint,
   position: RpcRoutePosition
 ): void {
   noteEndpointUsage(endpoint, position, "errors");
+}
+
+/** That call was answered with a contract revert. */
+export function noteRpcCallRevert(
+  endpoint: AttributedEndpoint,
+  position: RpcRoutePosition
+): void {
+  noteEndpointUsage(endpoint, position, "reverts");
 }
 
 /** A call of the current run moved from its primary to its fallback. */

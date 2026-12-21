@@ -4,6 +4,7 @@ import {
   type AttributableRpcClient,
   noteRpcCall,
   noteRpcCallFailure,
+  noteRpcCallRevert,
   noteRpcClient,
   noteRpcFailover,
   readRpcAttribution,
@@ -92,6 +93,7 @@ describe("rpc step attribution", () => {
           position: RpcRoutePosition.FALLBACK,
           requests: 1,
           errors: 0,
+          reverts: 0,
         },
       ],
     });
@@ -117,12 +119,14 @@ describe("rpc step attribution", () => {
     expect(steady?.rpcFailedOver).toBe(false);
   });
 
-  it("counts each endpoint's calls and failures by position", async () => {
+  it("counts each endpoint's calls, failures and reverts by position", async () => {
     const result = await runWithRpcAttribution(async () => {
       const own = orgEndpoint("cfg-1");
       noteRpcCall(own, RpcRoutePosition.PRIMARY);
       noteRpcCallFailure(own, RpcRoutePosition.PRIMARY);
       noteRpcCall(own, RpcRoutePosition.PRIMARY);
+      noteRpcCall(own, RpcRoutePosition.PRIMARY);
+      noteRpcCallRevert(own, RpcRoutePosition.PRIMARY);
       await Promise.resolve();
       noteRpcCall(PLATFORM, RpcRoutePosition.FALLBACK);
       return readRpcAttribution();
@@ -132,8 +136,9 @@ describe("rpc step attribution", () => {
         origin: RpcOrigin.ORG,
         configId: "cfg-1",
         position: RpcRoutePosition.PRIMARY,
-        requests: 2,
+        requests: 3,
         errors: 1,
+        reverts: 1,
       },
       {
         origin: RpcOrigin.PLATFORM,
@@ -141,6 +146,7 @@ describe("rpc step attribution", () => {
         position: RpcRoutePosition.FALLBACK,
         requests: 1,
         errors: 0,
+        reverts: 0,
       },
     ]);
   });

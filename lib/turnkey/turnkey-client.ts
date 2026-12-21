@@ -10,6 +10,9 @@ import "server-only";
 export {
   createTurnkeyWallet,
   exportTurnkeyPrivateKey,
+  getTurnkeyRootUser,
   getTurnkeySignerConfig,
+  type TurnkeyRootUser,
   type TurnkeyWalletResult,
+  updateTurnkeyUserEmail,
 } from "./turnkey-operations";

@@ -32,6 +32,7 @@ function rowsFrom(buckets: readonly RpcUsageBucket[]) {
     hour: bucket.hour,
     requests: bucket.counters.requests,
     errors: bucket.counters.errors,
+    reverts: bucket.counters.reverts,
     timeouts: bucket.counters.timeouts,
     rateLimited: bucket.counters.rateLimited,
     failovers: bucket.counters.failovers,
@@ -62,6 +63,7 @@ async function writeBuckets(
       set: {
         requests: addExcluded(table.requests),
         errors: addExcluded(table.errors),
+        reverts: addExcluded(table.reverts),
         timeouts: addExcluded(table.timeouts),
         rateLimited: addExcluded(table.rateLimited),
         failovers: addExcluded(table.failovers),

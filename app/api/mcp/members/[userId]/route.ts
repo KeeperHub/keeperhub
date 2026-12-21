@@ -9,6 +9,10 @@ import {
 } from "@/lib/mcp/connections";
 import { SCOPE_MCP_ADMIN } from "@/lib/mcp/oauth-scopes";
 import { requireScope } from "@/lib/middleware/require-scope";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { resolveCaller, roleOf } from "../../connections/_lib/guard";
 
@@ -89,7 +93,7 @@ export async function PATCH(
     await setMemberScopeCeiling(userId, caller.organizationId, body.scope);
 
     await recordAuditEvent({
-      action: "mcp_member_scope.changed",
+      action: AUDIT_ACTIONS.mcpMemberScopeChanged,
       actor: {
         apiKeyId: caller.apiKeyId ?? null,
         authMethod: caller.authMethod,
@@ -100,7 +104,7 @@ export async function PATCH(
       before: { scope: before },
       metadata: { ...buildAuditMetadata(request), subjectUserId: userId },
       resourceId: userId,
-      resourceType: "mcp_member_scope",
+      resourceType: AUDIT_RESOURCE_TYPES.mcpMemberScope,
     });
 
     return NextResponse.json({ scope: body.scope, success: true });

@@ -1345,6 +1345,20 @@
       "when": 1796992126785,
       "tag": "0191_rpc_step_endpoints",
       "breakpoints": true
+    },
+    {
+      "idx": 192,
+      "version": "7",
+      "when": 1796992127785,
+      "tag": "0192_exec_log_rpc_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 193,
+      "version": "7",
+      "when": 1796992128785,
+      "tag": "0193_rpc_usage_reverts",
+      "breakpoints": true
     }
   ]
 }

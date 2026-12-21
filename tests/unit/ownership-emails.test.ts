@@ -31,6 +31,8 @@ function lastSent(): {
   };
 }
 
+const MOVED_ALL = { billing: true, wallet: true };
+
 const BASE = {
   email: "sam@example.com",
   settingsUrl: "https://app.example/settings/org_1/organization",
@@ -118,6 +120,7 @@ describe("ownership emails", () => {
       ...BASE,
       organizationName: "Acme Ops",
       previousOwnerName: "Alex Rivera",
+      moved: MOVED_ALL,
     });
 
     expect(ok).toBe(true);
@@ -144,7 +147,7 @@ describe("ownership emails", () => {
       "Failure alerts now come to you unless people are picked under Settings > Organization > Alerts > Who gets alerts."
     );
     expect(sent.text).toContain(
-      "Billing receipts keep going to the billing email already on file."
+      "Billing receipts and the organization wallet's email now go to you."
     );
     expect(sent.text).toContain(BASE.settingsUrl);
     expect(sent.html).toContain(`href="${BASE.settingsUrl}"`);
@@ -157,6 +160,7 @@ describe("ownership emails", () => {
       email: "alex@example.com",
       organizationName: "Acme Ops",
       newOwnerName: "Sam Lee",
+      moved: MOVED_ALL,
     });
 
     const sent = lastSent();
@@ -172,8 +176,39 @@ describe("ownership emails", () => {
       "Failure alerts now go to Sam Lee unless people are picked under Settings > Organization > Alerts > Who gets alerts."
     );
     expect(sent.text).toContain(
+      "Billing receipts and the organization wallet's email now go to Sam Lee."
+    );
+    expect(sent.text).toContain(
       `If you did not send this request, change your password, sign out your other sessions under Account security, and contact ${SUPPORT_EMAIL}.`
     );
+  });
+
+  it.each([
+    [
+      { billing: true, wallet: false },
+      "Billing receipts now go to you.",
+      "wallet's email",
+    ],
+    [
+      { billing: false, wallet: true },
+      "Billing receipts keep going to the billing email already on file. The organization wallet's email now goes to you.",
+      "Billing receipts now go",
+    ],
+    [
+      { billing: false, wallet: false },
+      "Billing receipts keep going to the billing email already on file.",
+      "wallet's email",
+    ],
+  ])("says only what moved: %o", async (moved, said, notSaid) => {
+    await sendOwnershipTransferredEmail({
+      ...BASE,
+      organizationName: "Acme Ops",
+      previousOwnerName: "Alex Rivera",
+      moved,
+    });
+
+    expect(lastSent().text).toContain(said);
+    expect(lastSent().text).not.toContain(notSaid);
   });
 
   it("speaks to wallet accounts about signing, not passwords or 2FA", async () => {
@@ -181,6 +216,7 @@ describe("ownership emails", () => {
       ...BASE,
       organizationName: "Acme Ops",
       previousOwnerName: "Alex Rivera",
+      moved: MOVED_ALL,
       walletAccount: true,
     });
     const toNew = lastSent().text;
@@ -191,6 +227,7 @@ describe("ownership emails", () => {
       ...BASE,
       organizationName: "Acme Ops",
       newOwnerName: "Sam Lee",
+      moved: MOVED_ALL,
       walletAccount: true,
     });
     const toOld = lastSent().text;
@@ -205,6 +242,7 @@ describe("ownership emails", () => {
       ...BASE,
       organizationName: "Evil\r\nBcc: x@y.z <b>Org</b>",
       previousOwnerName: '<img src=x onerror="alert(1)">',
+      moved: MOVED_ALL,
     });
 
     const sent = lastSent();

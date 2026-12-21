@@ -188,6 +188,9 @@ jobs:
       - name: Build application
         run: pnpm build
         env:
+          # A cold type check peaks around 4.5 GB, above node's default heap
+          # on the hosted runner, and this job restores no .next cache.
+          NODE_OPTIONS: --max-old-space-size=8192
           BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
           CI: true
           TEST_API_KEY: ${{ secrets.TEST_API_KEY }}

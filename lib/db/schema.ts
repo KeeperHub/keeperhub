@@ -1067,6 +1067,11 @@ export const workflowExecutionLogs = pgTable(
     index("idx_exec_logs_sponsored_execution")
       .on(table.executionId)
       .where(sql`${table.output} ->> 'sponsored' = 'true'`),
+    // The runs RPC endpoint filter and its counts read only these columns per
+    // run. rpc_config_id is never set without rpc_origin.
+    index("idx_exec_logs_rpc_execution")
+      .on(table.executionId, table.rpcOrigin, table.rpcConfigId)
+      .where(sql`${table.rpcOrigin} IS NOT NULL`),
   ]
 );
 

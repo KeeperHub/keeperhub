@@ -8,7 +8,10 @@ vi.mock("server-only", () => ({}));
 import type { EvmRpcClient } from "@/lib/rpc/engine/engine";
 import { isOrgRpcError } from "@/lib/rpc/engine/org-rpc-error";
 import { SecretUrl } from "@/lib/rpc/engine/secret-url";
-import type { RpcTelemetrySink } from "@/lib/rpc/engine/telemetry/sink";
+import {
+  RpcErrorType,
+  type RpcTelemetrySink,
+} from "@/lib/rpc/engine/telemetry/sink";
 import {
   type RpcEndpoint,
   RpcEndpointRole,
@@ -122,5 +125,60 @@ describe("viemTransportsOf", () => {
       .catch(() => undefined);
 
     expect(routed.telemetry.failover).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("viemTransportsOf error types", () => {
+  let server: Server;
+  let url: string;
+  let answer: { code: number; message: string; data?: string };
+
+  beforeEach(async () => {
+    vi.stubEnv("SAFE_FETCH_SHADOW", "true");
+    server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk: Buffer) => {
+        body += chunk.toString();
+      });
+      req.on("end", () => {
+        const { id } = JSON.parse(body) as { id: number };
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ jsonrpc: "2.0", id, error: answer }));
+      });
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve)
+    );
+    const { port } = server.address() as AddressInfo;
+    url = `http://127.0.0.1:${port}/v2/${KEY}`;
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  async function errorTypeOfCall(): Promise<unknown> {
+    const client = clientFor(url, RpcOrigin.ORG);
+    const [transport] = viemTransportsOf(client);
+    await createPublicClient({ transport })
+      .call({ to: "0x0000000000000000000000000000000000000001", data: "0x" })
+      .catch(() => undefined);
+    expect(client.telemetry.failure).toHaveBeenCalled();
+    return vi.mocked(client.telemetry.errorType).mock.calls.at(-1)?.[1];
+  }
+
+  it.each([
+    { code: 3, message: "execution reverted", data: "0x08c379a0" },
+    { code: -32_000, message: "execution reverted" },
+  ])("reads a revert answer %j as a revert", async (error) => {
+    answer = error;
+    expect(await errorTypeOfCall()).toBe(RpcErrorType.REVERT);
+  });
+
+  it("reads any other JSON-RPC error as an endpoint error", async () => {
+    answer = { code: -32_602, message: "invalid params" };
+    expect(await errorTypeOfCall()).toBe(RpcErrorType.RPC_ERROR);
   });
 });

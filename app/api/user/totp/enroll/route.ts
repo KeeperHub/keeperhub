@@ -19,6 +19,10 @@ import {
   resetDualFactor,
 } from "@/lib/mfa/dual-factor-rate-limit";
 import { buildPendingSignupClearCookie } from "@/lib/pending-signup-cookie";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { resolveSigninDevice } from "@/lib/security/device-trust";
 import {
@@ -237,8 +241,8 @@ export async function POST(request: Request): Promise<NextResponse> {
       }
       await recordAuditEvent({
         actor: { userId, organizationId: null, authMethod: "session" },
-        action: "totp.enrolled",
-        resourceType: "user",
+        action: AUDIT_ACTIONS.totpEnrolled,
+        resourceType: AUDIT_RESOURCE_TYPES.user,
         resourceId: userId,
         metadata: buildAuditMetadata(request),
       });
@@ -365,8 +369,8 @@ export async function POST(request: Request): Promise<NextResponse> {
 
     await recordAuditEvent({
       actor: { userId, organizationId: null, authMethod: "session" },
-      action: "totp.enrolled",
-      resourceType: "user",
+      action: AUDIT_ACTIONS.totpEnrolled,
+      resourceType: AUDIT_RESOURCE_TYPES.user,
       resourceId: userId,
       metadata: buildAuditMetadata(request),
     });

@@ -3,7 +3,10 @@ import {
   isWalletBusyFailure,
 } from "@/lib/errors/classify";
 import { getCustomerRunErrorMessage } from "@/lib/errors/customer-message";
-import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import {
+  ExecutionErrorType,
+  isPlatformErrorType,
+} from "@/lib/errors/execution-error-type";
 import { isFundingShortfall } from "@/lib/errors/funding-shortfall";
 import { ErrorCategory } from "@/lib/logging";
 import {
@@ -43,6 +46,11 @@ export function failureKind(
   if (run.status !== "error") {
     return null;
   }
+  // A provider KeeperHub runs on is KeeperHub's side, even when only a step's
+  // hint named it and the status stayed error.
+  if (run.errorType === ExecutionErrorType.PROVIDER) {
+    return "system";
+  }
   // An unrecognised message keeps status error (errorType system): Analytics shows it as User.
   return run.errorType === ExecutionErrorType.EXTERNAL ? "external" : "user";
 }
@@ -53,9 +61,9 @@ type RunKindFields = Pick<
 >;
 
 /**
- * KeeperHub's side or unknown: a System failure, or a message KeeperHub does
- * not recognise (status error, type system; counted as User, as Analytics
- * shows it). Never proof about the wallet or the bundles, never a reason to
+ * KeeperHub's side or unknown: a System or Provider failure, or a message
+ * KeeperHub does not recognise (status error, type system; counted as User, as
+ * Analytics shows it). Never proof about the wallet or the bundles, never a reason to
  * turn a workflow off, and quoted as the run page words it.
  */
 export function isPlatformSide(
@@ -63,7 +71,7 @@ export function isPlatformSide(
 ): boolean {
   return (
     run.status === "system_error" ||
-    (run.status === "error" && run.errorType === ExecutionErrorType.SYSTEM)
+    (run.status === "error" && isPlatformErrorType(run.errorType))
   );
 }
 

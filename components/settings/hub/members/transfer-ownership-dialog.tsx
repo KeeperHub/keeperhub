@@ -24,6 +24,7 @@ import {
 } from "@/lib/api-client";
 import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { useSession } from "@/lib/auth-client";
+import { isBillingEnabled } from "@/lib/billing/feature-flag";
 import { personLabel } from "@/lib/org/person-label";
 import type { OrgMember } from "../hooks/use-org-members";
 
@@ -79,6 +80,7 @@ export function TransferOwnershipDialog({
     | { email?: string | null; twoFactorEnabled?: boolean | null }
     | undefined;
   const isWallet = isWalletEmail(user?.email);
+  const billingEnabled = isBillingEnabled();
   // Email accounts need an authenticator for any owner action.
   const needsTwoFactor = !isWallet && user?.twoFactorEnabled === false;
   const [typed, setTyped] = useState("");
@@ -203,8 +205,10 @@ export function TransferOwnershipDialog({
                 them.
               </li>
               <li>
-                Billing receipts keep going to the billing email already on
-                file. Failure alerts go to them unless people are picked under
+                Billing receipts move to them if the billing email is still
+                yours; one set to a separate address stays. The organization
+                wallet&apos;s email moves to their verified email, if they have
+                one. Failure alerts go to them unless people are picked under
                 Settings &gt; Organization &gt; Alerts &gt; Who gets alerts.
               </li>
               <li>
@@ -214,12 +218,31 @@ export function TransferOwnershipDialog({
               </li>
             </ul>
 
+            {billingEnabled && (
+              <Notice tone="danger">
+                <strong className="font-semibold">
+                  Your saved card stays with the organization.
+                </strong>{" "}
+                Billing belongs to the organization, not to you, so the new
+                Owner can charge any card saved under Billing for plan changes,
+                renewals and overage. Once they accept, you can no longer change
+                it. If you do not want that, before you send this request,
+                replace it under{" "}
+                <Link
+                  className="underline underline-offset-2"
+                  href={`/settings/${encodeURIComponent(organizationId)}/billing`}
+                >
+                  Billing &gt; Manage Billing
+                </Link>{" "}
+                with a card the organization should keep paying with, or cancel
+                the plan.
+              </Notice>
+            )}
+
             <Notice tone="info">
-              The organization wallet, if there is one, stays linked to the
-              email it was created with; transferring ownership doesn&apos;t
-              change it. KeeperHub does not use that email to sign in or to
-              approve key exports. If the wallet&apos;s private key was exported
-              before, whoever has that copy can still use it.
+              KeeperHub does not use the organization wallet&apos;s email to
+              sign in or to approve key exports. If the wallet&apos;s private
+              key was exported before, whoever has that copy can still use it.
             </Notice>
 
             {needsTwoFactor && (

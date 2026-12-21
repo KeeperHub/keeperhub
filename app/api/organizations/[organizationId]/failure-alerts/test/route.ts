@@ -9,6 +9,10 @@ import {
 import { CHANNEL_KINDS } from "@/lib/notifications/failure-alerts/settings";
 import { sendTest } from "@/lib/notifications/failure-alerts/test-send";
 import type { TestRequest } from "@/lib/notifications/failure-alerts/view-types";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 function parseRequest(body: Record<string, unknown>): TestRequest | null {
@@ -76,8 +80,8 @@ export async function POST(
         authMethod: access.authMethod,
         apiKeyId: access.apiKeyId,
       },
-      action: "org.failure_alert_tested",
-      resourceType: "organization",
+      action: AUDIT_ACTIONS.orgFailureAlertTested,
+      resourceType: AUDIT_RESOURCE_TYPES.organization,
       resourceId: organizationId,
       after: {
         channel: testRequest.channel,

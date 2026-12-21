@@ -41,6 +41,9 @@ export type NormalizedStatus =
   | "error"
   | "system_error"
   | "external_error"
+  // A provider KeeperHub runs on failed (managed RPC, wallet custody, gas
+  // sponsorship). Stored as system_error or error, told apart by error_type.
+  | "provider_error"
   // Did not start: refused (over the plan limit, a gated action, an unpaid
   // pay-as-you-go charge) or skipped behind a live run. Its own status so it stays out of the error count and
   // the success-rate denominator.
@@ -311,7 +314,10 @@ export type AnalyticsStreamEvent = {
 /** RPC request totals for one window. Latency figures are null with no requests. */
 export type RpcUsageTotals = {
   requests: number;
+  /** Calls an endpoint failed to answer. A contract revert is not one. */
   errors: number;
+  /** Calls answered with a contract revert. */
+  reverts: number;
   timeouts: number;
   rateLimited: number;
   failovers: number;

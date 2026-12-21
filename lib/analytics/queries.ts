@@ -114,6 +114,14 @@ export function normalizeStatus(
   if (status === "phantom") {
     return "pending";
   }
+  // A provider failure is stored as 'system_error' when a rule matched it, or
+  // 'error' when only a step's hint named it; error_type tells it apart.
+  if (
+    (status === "error" || status === "system_error") &&
+    errorType === ExecutionErrorType.PROVIDER
+  ) {
+    return "provider_error";
+  }
   // External-dependency failures are stored with DB status 'error' and are only
   // distinguished by error_type, so lift them to their own normalized status.
   if (status === "error" && errorType === ExecutionErrorType.EXTERNAL) {
@@ -153,6 +161,9 @@ export function workflowDbStatuses(status: NormalizedStatus): string[] {
   if (status === "error" || status === "external_error") {
     return ["error"];
   }
+  if (status === "provider_error") {
+    return ["error", "system_error"];
+  }
   return [status];
 }
 
@@ -160,7 +171,8 @@ export function workflowDbStatuses(status: NormalizedStatus): string[] {
  * SQL predicate selecting workflow_executions rows for a normalized status.
  * External-dependency failures share DB status 'error' with user/config
  * failures and are split out only by error_type, so the "error" filter excludes
- * them and "external_error" selects exactly them.
+ * them and "external_error" selects exactly them. Provider failures are split
+ * out of both 'error' and 'system_error' the same way.
  */
 function workflowStatusCondition(status: NormalizedStatus): SQL {
   const dbStatuses = workflowDbStatuses(status);
@@ -171,8 +183,14 @@ function workflowStatusCondition(status: NormalizedStatus): SQL {
   if (status === "external_error") {
     return sql`${inClause} AND ${workflowExecutions.errorType} = ${ExecutionErrorType.EXTERNAL}`;
   }
+  if (status === "provider_error") {
+    return sql`${inClause} AND ${workflowExecutions.errorType} = ${ExecutionErrorType.PROVIDER}`;
+  }
   if (status === "error") {
-    return sql`${inClause} AND ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.EXTERNAL}`;
+    return sql`${inClause} AND ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.EXTERNAL} AND ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.PROVIDER}`;
+  }
+  if (status === "system_error") {
+    return sql`${inClause} AND ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.PROVIDER}`;
   }
   return inClause;
 }
@@ -180,7 +198,8 @@ function workflowStatusCondition(status: NormalizedStatus): SQL {
 /**
  * OR the per-status predicates together. A status filter holding several values
  * is a union, which is the whole point of the multi-select: "Errors" ticks
- * error, external_error and system_error and asks for all three at once.
+ * error, external_error, system_error and provider_error and asks for all of
+ * them at once.
  */
 function workflowStatusesCondition(statuses: NormalizedStatus[]): SQL {
   return sql`(${sql.join(
@@ -278,13 +297,14 @@ function rpcEndpointMatch(
   return sql`(${sql.join(arms, sql` OR `)})`;
 }
 
-function workflowRpcEndpointCondition(
-  endpoints: string[],
-  scope: LogScope
-): SQL {
-  return sql`${workflowExecutions.id} IN (
-    SELECT ${workflowExecutionLogs.executionId}
-    ${scopedLogs(scope)}
+// Probes idx_exec_logs_rpc_execution once per candidate run. The IS NOT NULL
+// is what lets the planner match that partial index for a config-only match.
+function workflowRpcEndpointCondition(endpoints: string[]): SQL {
+  return sql`EXISTS (
+    SELECT 1
+      FROM ${workflowExecutionLogs}
+     WHERE ${workflowExecutionLogs.executionId} = ${workflowExecutions.id}
+       AND ${workflowExecutionLogs.rpcOrigin} IS NOT NULL
        AND ${rpcEndpointMatch(
          endpoints,
          workflowExecutionLogs.rpcOrigin,
@@ -523,7 +543,7 @@ function workflowFilterConditions(
   }
   const rpcEndpoints = filters.rpcEndpoints ?? [];
   if (rpcEndpoints.length > 0) {
-    conditions.push(workflowRpcEndpointCondition(rpcEndpoints, scope));
+    conditions.push(workflowRpcEndpointCondition(rpcEndpoints));
   }
   if (filters.durationMinMs !== undefined) {
     conditions.push(
@@ -1988,6 +2008,8 @@ async function getDirectRunsTotal(
  * which bucket a run belongs to.
  */
 const workflowNormalizedStatus = sql<string>`CASE
+  WHEN ${workflowExecutions.status} IN ('error', 'system_error')
+   AND ${workflowExecutions.errorType} = ${ExecutionErrorType.PROVIDER} THEN 'provider_error'
   WHEN ${workflowExecutions.status} = 'error'
    AND ${workflowExecutions.errorType} = ${ExecutionErrorType.EXTERNAL} THEN 'external_error'
   WHEN ${workflowExecutions.status} = 'phantom' THEN 'pending'
@@ -2177,24 +2199,18 @@ async function computeRpcEndpointFacets(
     rpcEndpoints: undefined,
   };
 
+  // One probe of idx_exec_logs_rpc_execution per run, answered from the index
+  // alone. The config arm's NULL group is the platform steps.
   const workflowRows = wanted.workflow
     ? (
-        await db.execute<{ endpoint: string; value: string }>(sql`
-          SELECT served.endpoint AS endpoint,
+        await db.execute<{ endpoint: string | null; value: string }>(sql`
+          SELECT COALESCE(${workflowExecutionLogs.rpcOrigin}, ${workflowExecutionLogs.rpcConfigId}) AS endpoint,
                  COUNT(DISTINCT ${workflowExecutions.id}) AS value
             FROM ${workflowExecutions}
             JOIN ${workflows} ON ${workflows.id} = ${workflowExecutions.workflowId}
-            CROSS JOIN LATERAL (
-              SELECT ${workflowExecutionLogs.rpcOrigin} AS endpoint
-                FROM ${workflowExecutionLogs}
-               WHERE ${workflowExecutionLogs.executionId} = ${workflowExecutions.id}
-                 AND ${workflowExecutionLogs.rpcOrigin} IS NOT NULL
-              UNION
-              SELECT ${workflowExecutionLogs.rpcConfigId} AS endpoint
-                FROM ${workflowExecutionLogs}
-               WHERE ${workflowExecutionLogs.executionId} = ${workflowExecutions.id}
-                 AND ${workflowExecutionLogs.rpcConfigId} IS NOT NULL
-            ) AS served
+            JOIN ${workflowExecutionLogs}
+              ON ${workflowExecutionLogs.executionId} = ${workflowExecutions.id}
+             AND ${workflowExecutionLogs.rpcOrigin} IS NOT NULL
            WHERE ${and(
              eq(workflows.organizationId, organizationId),
              projectId ? eq(workflows.projectId, projectId) : undefined,
@@ -2208,9 +2224,16 @@ async function computeRpcEndpointFacets(
                projectId,
              })
            )}
-           GROUP BY served.endpoint
+           GROUP BY GROUPING SETS (
+             (${workflowExecutionLogs.rpcOrigin}),
+             (${workflowExecutionLogs.rpcConfigId})
+           )
         `)
-      ).map((row) => ({ endpoint: row.endpoint, value: Number(row.value) }))
+      ).flatMap((row) =>
+        row.endpoint
+          ? [{ endpoint: row.endpoint, value: Number(row.value) }]
+          : []
+      )
     : [];
 
   // A direct execution has one origin and at most one config, so each row

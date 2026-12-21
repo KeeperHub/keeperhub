@@ -15,22 +15,26 @@ import {
   requireOrgRole,
 } from "@/lib/middleware/require-org-role";
 import { requireScope } from "@/lib/middleware/require-scope";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import type { CoverageWorkflow } from "./coverage";
 import { type OrgRpcFailure, workflowCoverageRefusal } from "./service";
 import { RpcConfigUrlSlot } from "./url-slots";
 
 export const RpcAuditAction = {
-  CONFIG_CREATED: "org.rpc_config_created",
-  CONFIG_UPDATED: "org.rpc_config_updated",
-  CONFIG_DELETED: "org.rpc_config_deleted",
-  POLICY_CHANGED: "org.rpc_policy_changed",
+  CONFIG_CREATED: AUDIT_ACTIONS.orgRpcConfigCreated,
+  CONFIG_UPDATED: AUDIT_ACTIONS.orgRpcConfigUpdated,
+  CONFIG_DELETED: AUDIT_ACTIONS.orgRpcConfigDeleted,
+  POLICY_CHANGED: AUDIT_ACTIONS.orgRpcPolicyChanged,
 } as const;
 export type RpcAuditAction =
   (typeof RpcAuditAction)[keyof typeof RpcAuditAction];
 
-const AUDIT_RESOURCE_CONFIG = "organization_rpc_config";
-const AUDIT_RESOURCE_POLICY = "organization_rpc_chain_policy";
+const AUDIT_RESOURCE_CONFIG = AUDIT_RESOURCE_TYPES.organizationRpcConfig;
+const AUDIT_RESOURCE_POLICY = AUDIT_RESOURCE_TYPES.organizationRpcChainPolicy;
 
 export const RpcAccess = {
   READ: "read",
