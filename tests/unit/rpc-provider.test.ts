@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { captureException } from "@sentry/nextjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -372,7 +373,7 @@ describe("RpcProviderManager", () => {
       expect(context).not.toHaveProperty("level");
     });
 
-    it("keeps the last endpoint error on the failover error, hidden from its message and JSON", async () => {
+    it("keeps the last endpoint error on the failover error, scrubbed, and off its message and JSON", async () => {
       const manager = new RpcProviderManager({
         config: {
           primaryRpcUrl: "https://primary.example.com",
@@ -383,7 +384,14 @@ describe("RpcProviderManager", () => {
         },
         metricsCollector,
       });
-      const last = new Error("fallback down");
+      // Like an ethers error: its message and request carry the endpoint key.
+      const endpoint = "https://fallback.example.com/ethereum/endpoint-key";
+      const last = Object.assign(
+        new Error(`fallback down (info={ "requestUrl": "${endpoint}" })`, {
+          cause: new Error(`socket closed for ${endpoint}`),
+        }),
+        { name: "FetchError", code: "SERVER_ERROR", request: { url: endpoint } }
+      );
       const operation = vi
         .fn()
         .mockRejectedValueOnce(new Error("primary down"))
@@ -391,13 +399,18 @@ describe("RpcProviderManager", () => {
       const thrown = await manager
         .executeWithFailover(operation)
         .catch((error: unknown) => error);
-      expect(lastEndpointErrorOf(thrown)).toBe(last);
-      expect((thrown as Error).message).toBe(
-        "RPC failed on both endpoints. Primary: primary down. Fallback: fallback down"
-      );
+
+      const kept = lastEndpointErrorOf(thrown);
+      expect(kept).toMatchObject({ name: "FetchError", code: "SERVER_ERROR" });
+      expect(kept?.message).toContain("fallback down");
+      expect(kept?.cause).toBeInstanceOf(Error);
       expect((thrown as Error).cause).toBeUndefined();
       expect(getErrorMessage(thrown)).toBe((thrown as Error).message);
       expect(JSON.stringify(thrown)).not.toContain("fallback down");
+      // Test runners print every property, hidden ones too.
+      expect(inspect(thrown, { showHidden: true, depth: 10 })).not.toContain(
+        "endpoint-key"
+      );
     });
 
     it("reports both endpoints behind the chain as lag (a warning), not an outage", async () => {
