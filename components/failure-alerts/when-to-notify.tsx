@@ -246,6 +246,7 @@ export function WhenToNotify({
               {FAILURE_KINDS.map((kind) => (
                 <li key={kind.key}>
                   {kind.label}: {kind.help}
+                  {kind.setting === null ? " Always counted." : ""}
                 </li>
               ))}
             </ul>

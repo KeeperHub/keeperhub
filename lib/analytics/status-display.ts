@@ -1,4 +1,4 @@
-import { FAILURE_KINDS } from "./failure-kinds";
+import { FAILURE_KINDS, failureKindDescription } from "./failure-kinds";
 import type { NormalizedStatus } from "./types";
 
 /**
@@ -93,9 +93,11 @@ export const STATUS_DISPLAY: Record<NormalizedStatus, StatusDisplay> = {
 export const ERROR_KINDS: readonly {
   value: NormalizedStatus;
   label: string;
+  hint: string;
   description: string;
 }[] = FAILURE_KINDS.map((kind) => ({
   value: kind.status,
   label: kind.label,
-  description: kind.description,
+  hint: kind.hint,
+  description: failureKindDescription(kind),
 }));

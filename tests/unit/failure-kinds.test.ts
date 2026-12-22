@@ -3,6 +3,7 @@ import { STATUS_TOOLTIPS } from "@/components/analytics/runs-table";
 import {
   COUNT_SETTINGS,
   FAILURE_KINDS,
+  failureKindDescription,
   failureKindOf,
   isPlatformSideRun,
   PLATFORM_SIDE_NAMES,
@@ -25,7 +26,8 @@ describe("FAILURE_KINDS", () => {
       FAILURE_KINDS.map((kind) => ({
         value: kind.status,
         label: kind.label,
-        description: kind.description,
+        hint: kind.hint,
+        description: failureKindDescription(kind),
       }))
     );
     for (const kind of FAILURE_KINDS) {
@@ -89,11 +91,12 @@ describe("FAILURE_KINDS", () => {
 
   it("explains each kind the same way on the filter row and the run badge", () => {
     for (const kind of FAILURE_KINDS) {
-      expect(kind.description.length).toBeGreaterThan(0);
-      expect(STATUS_TOOLTIPS[kind.status]).toBe(kind.description);
+      const description = failureKindDescription(kind);
+      expect(description).toBe(`${kind.label}: ${kind.help} ${kind.advice}`);
+      expect(STATUS_TOOLTIPS[kind.status]).toBe(description);
       expect(
         ERROR_KINDS.find((row) => row.value === kind.status)?.description
-      ).toBe(kind.description);
+      ).toBe(description);
     }
   });
 

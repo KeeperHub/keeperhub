@@ -26,7 +26,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { FAILURE_KINDS } from "@/lib/analytics/failure-kinds";
+import {
+  FAILURE_KINDS,
+  failureKindDescription,
+} from "@/lib/analytics/failure-kinds";
 import { buildRunsQuery, runsPageCount } from "@/lib/analytics/runs-query";
 import {
   normalizeRunsResponse,
@@ -277,7 +280,7 @@ export const STATUS_TOOLTIPS: Partial<Record<NormalizedStatus, string>> = {
   running: `The run is still going, or a transaction was sent and ${NOT_MINED_YET_TEXT}`,
   not_landed: `The run finished, but a bundle in it was not seen in any of its target blocks (or could not be checked), for example because no block builder picked it up or the call would have failed by then. ${NOT_LANDED_LATER} No gas is paid for a bundle that does not land. ${PUBLIC_COPY_DROPPED_NEXT_STEP} Not a failure and not a success, but it still counts toward your plan's runs.`,
   ...Object.fromEntries(
-    FAILURE_KINDS.map((kind) => [kind.status, kind.description])
+    FAILURE_KINDS.map((kind) => [kind.status, failureKindDescription(kind)])
   ),
 };
 

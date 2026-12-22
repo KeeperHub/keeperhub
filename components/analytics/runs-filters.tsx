@@ -45,6 +45,7 @@ type StatusGroup = {
   members: Array<{
     value: NormalizedStatus;
     label: string;
+    hint?: string;
     description?: string;
   }>;
 };
@@ -173,6 +174,7 @@ function StatusFilter(): ReactNode {
                   count={facets[member.value] ?? 0}
                   description={member.description}
                   dot={STATUS_DISPLAY[member.value].dot}
+                  hint={member.hint}
                   indented
                   key={member.value}
                   label={member.label}

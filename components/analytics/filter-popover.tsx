@@ -116,7 +116,9 @@ type FilterCheckboxProps = {
   /** Some but not all of a group's members are selected. */
   indeterminate?: boolean;
   indented?: boolean;
-  /** What the row means, shown on hover or focus. */
+  /** A few words under the label, so the row explains itself without hover (phones). */
+  hint?: string;
+  /** What the row means in full, shown on hover or focus. */
   description?: string;
   onToggle: () => void;
 };
@@ -132,6 +134,7 @@ export function FilterCheckbox({
   checked,
   indeterminate = false,
   indented = false,
+  hint,
   description,
   onToggle,
 }: FilterCheckboxProps): ReactNode {
@@ -149,7 +152,17 @@ export function FilterCheckbox({
       {dot ? (
         <span className={cn("size-2 shrink-0 rounded-full", dot)} />
       ) : null}
-      <span className={cn("flex-1", !indented && "font-medium")}>{label}</span>
+      <span
+        className={cn(
+          "flex min-w-0 flex-1 flex-col",
+          !indented && "font-medium"
+        )}
+      >
+        {label}
+        {hint ? (
+          <span className="text-[11px] text-muted-foreground">{hint}</span>
+        ) : null}
+      </span>
       {count !== undefined && (
         <span className="text-[11px] text-muted-foreground tabular-nums">
           {count}
@@ -161,9 +174,13 @@ export function FilterCheckbox({
     return row;
   }
   return (
-    <Tooltip>
+    <Tooltip delayDuration={400}>
       <TooltipTrigger asChild>{row}</TooltipTrigger>
-      <TooltipContent className="max-w-xs" side="right">
+      <TooltipContent
+        className="max-w-[min(20rem,var(--radix-tooltip-content-available-width))]"
+        collisionPadding={8}
+        side="right"
+      >
         {description}
       </TooltipContent>
     </Tooltip>

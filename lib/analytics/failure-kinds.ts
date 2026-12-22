@@ -17,16 +17,16 @@ type FailureKindDef = {
   platformSide: boolean;
   /** Beside its checkbox. */
   hint: string;
-  /** "How failures are counted": what the kind covers. */
+  /** What the kind covers, after "Label: "; Alerts and Analytics both show it. */
   help: string;
-  /** Analytics: shown on hover over its filter row and its run badge. */
-  description: string;
+  /** Analytics: what to do about it. */
+  advice: string;
 };
 
 /**
  * Every kind of failed run, in the order Analytics and Alerts list them: the
  * status filter, both Alerts forms, the counting rules and the API read it.
- * A new kind also needs its NormalizedStatus, STATUS_DISPLAY entry and badge
+ * A new kind also needs its NormalizedStatus and STATUS_DISPLAY entry
  * (type-checked), a count_* column on both Alerts tables (copied from the
  * kind it takes rows from, if any), and its docs.
  */
@@ -40,9 +40,9 @@ export const FAILURE_KINDS = [
     setting: null,
     platformSide: false,
     hint: "the workflow's own",
-    help: "the workflow's own, such as a revert, too little funds, a nonce problem, bad input, or an error KeeperHub does not recognise. Always counted.",
-    description:
-      "The run failed on something in the workflow itself: a revert, too little funds, a nonce problem, bad input, a missing or invalid credential, a 4xx from an endpoint you configured, or an error KeeperHub does not recognise. Fix the workflow and run it again.",
+    help: "the workflow's own, such as a revert, too little funds, a nonce problem, bad input, a missing or invalid credential, a 4xx from an endpoint you set, or an error KeeperHub does not recognise.",
+    advice:
+      "Fix the workflow and run it again. An error KeeperHub does not recognise may be on KeeperHub's side.",
   },
   {
     key: "external",
@@ -53,9 +53,8 @@ export const FAILURE_KINDS = [
     setting: "countExternal",
     platformSide: false,
     hint: "a service the workflow calls",
-    help: "a service the workflow calls, such as a webhook or API that is down, your own RPC endpoint or private relay, or block builders that refuse a bundle; or the network itself, such as a base fee above the step's Max Fee. A bundle step that sent nothing because an RPC lagged or an earlier transaction from the wallet is still waiting to be mined ends here too.",
-    description:
-      "The run failed on a third party it called, not on the workflow and not on KeeperHub: an API or webhook that was down or returned a 5xx, your own RPC endpoint or private relay, block builders that refused a bundle, or the network itself, such as a base fee above the step's Max Fee. A bundle step that sent nothing because an RPC lagged or an earlier transaction from the wallet is still waiting to be mined ends here too. Retrying usually works once the service recovers.",
+    help: "a service the workflow calls or the network, such as an API or webhook that is down, your own RPC endpoint or relay, block builders that refuse a bundle, a base fee above the step's Max Fee, or a bundle step that sent nothing because an RPC (KeeperHub's too) lagged or an earlier transaction from the wallet is still waiting.",
+    advice: "It often works on a later run.",
   },
   {
     key: "system",
@@ -66,9 +65,8 @@ export const FAILURE_KINDS = [
     setting: "countSystem",
     platformSide: true,
     hint: "KeeperHub's side",
-    help: "KeeperHub's own side, such as the run queue, the database, or a run stopped after it ran too long; or a write step that could not load its wallet, RPC or bundle setup, so sent nothing.",
-    description:
-      "The run failed inside KeeperHub: dispatch, the run queue, the database, or a run stopped after it ran too long. A write step that could not load its wallet, RPC or bundle setup also ends here, and sends nothing. There is nothing to fix in your workflow.",
+    help: "KeeperHub's own side, such as the run queue, the database, or a run stopped after it ran too long. While it lasts, the workflow may not run.",
+    advice: "There is nothing to fix in your workflow.",
   },
   {
     key: "provider",
@@ -79,13 +77,18 @@ export const FAILURE_KINDS = [
     setting: "countProvider",
     platformSide: true,
     hint: "a service KeeperHub runs on",
-    help: "a service KeeperHub runs on, such as a KeeperHub-managed RPC endpoint that fails or rate-limits, wallet signing, gas sponsorship, or a sponsored or verified transaction KeeperHub could not confirm in time (it may still land). While it lasts, the workflow may send no transactions.",
-    description:
-      "The run failed on a provider KeeperHub runs on, not on the workflow: a KeeperHub-managed RPC endpoint that failed or rate-limited, wallet signing, gas sponsorship, or a sponsored or verified transaction KeeperHub could not confirm in time (it may still land). While it lasts, the workflow may send no transactions. There is nothing to fix in your workflow; we handle these.",
+    help: "a service KeeperHub runs on, such as a KeeperHub-managed RPC endpoint that fails or rate-limits on a read, wallet signing, gas sponsorship, or a sponsored or on-chain-checked transaction KeeperHub could not confirm in time (it may still land). While it lasts, the workflow may send nothing.",
+    advice:
+      "There is nothing to fix in your workflow. If a transaction was sent, check it before running again.",
   },
 ] as const satisfies readonly FailureKindDef[];
 
 export type FailureKindEntry = (typeof FAILURE_KINDS)[number];
+
+/** Analytics hover text for a kind: what it covers, then what to do. */
+export function failureKindDescription(kind: FailureKindEntry): string {
+  return `${kind.label}: ${kind.help} ${kind.advice}`;
+}
 export type FailureKind = FailureKindEntry["key"];
 
 /** The kinds Alerts can leave out, and their settings. */
