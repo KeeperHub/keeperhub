@@ -135,7 +135,7 @@ export function unsupportedFailure(
 }
 
 const RPC_ADVICE =
-  'Use an RPC for this network that supports it (see "RPC Preferences" in the API docs), or set "Simulate at" back to "Latest block".';
+  'Use an RPC for this network that supports it (see RPC endpoints in your organization settings), or set "Simulate at" back to "Latest block".';
 const RETRY_HINT =
   "a temporary RPC error, retried automatically; the next run or a re-run tries again";
 const DETAIL_MAX_CHARS = 200;
@@ -835,7 +835,7 @@ export async function latestReaching(
     wait.readsLeft -= 1;
     if (wait.readsLeft <= 0) {
       throw new TriggerBlockNotReachedError(
-        `Next-block simulation: the RPC has not reached the block that triggered the run (${RETRY_HINT}). If this keeps happening, the RPC lags the block trigger: use another RPC for this network (see "RPC Preferences" in the API docs), or set "Simulate at" back to "Latest block"`
+        `Next-block simulation: the RPC has not reached the block that triggered the run (${RETRY_HINT}). If this keeps happening, the RPC lags the block trigger: use another RPC for this network (see RPC endpoints in your organization settings), or set "Simulate at" back to "Latest block"`
       );
     }
     await sleep(TRIGGER_WAIT_MS);

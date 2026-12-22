@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/stripe", () => ({
   stripe: {
-    customers: { create: vi.fn(), retrieve: vi.fn() },
+    customers: { create: vi.fn(), retrieve: vi.fn(), update: vi.fn() },
     checkout: { sessions: { create: vi.fn() } },
     billingPortal: { sessions: { create: vi.fn() } },
     webhooks: { constructEvent: vi.fn() },
@@ -52,6 +52,18 @@ describe("StripeBillingProvider", () => {
         metadata: { organizationId: "org_1", userId: "usr_1" },
       });
       expect(result).toEqual({ customerId: "cus_123" });
+    });
+  });
+
+  describe("updateCustomerEmail", () => {
+    it("sets the customer's email", async () => {
+      await provider.updateCustomerEmail("cus_123", "new@test.com");
+
+      expect(s.customers.update).toHaveBeenCalledWith(
+        "cus_123",
+        { email: "new@test.com" },
+        { timeout: 10_000, maxNetworkRetries: 0 }
+      );
     });
   });
 

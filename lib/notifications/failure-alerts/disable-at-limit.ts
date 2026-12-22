@@ -6,6 +6,10 @@ import { workflowFailureIncidents, workflows } from "@/lib/db/schema";
 import type { FailureIncidentResolution } from "@/lib/db/schema-failure-alerts";
 import type { Tx } from "@/lib/db/tx";
 import { loadOrgMembers } from "@/lib/notifications/org-recipients";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { recordAuditEvent } from "@/lib/security/audit-log";
 import type { TriggerNodeLike } from "@/lib/workflow/trigger-display-key";
 import type { EffectivePolicy } from "./policy";
@@ -92,8 +96,8 @@ export async function recordDisable(
       authMethod: "internal",
       actorLabel: "Failure notifications",
     },
-    action: "workflow.disabled_by_failure_alerts",
-    resourceType: "workflow",
+    action: AUDIT_ACTIONS.workflowDisabledByFailureAlerts,
+    resourceType: AUDIT_RESOURCE_TYPES.workflow,
     resourceId: workflow.id,
     before: { enabled: true },
     after: { enabled: false },

@@ -1,14 +1,24 @@
 import {
+  type FailureKind,
+  failureKindOf,
+  isPlatformSideRun,
+} from "@/lib/analytics/failure-kinds";
+import {
   INSUFFICIENT_BALANCE_PATTERN,
   isWalletBusyFailure,
 } from "@/lib/errors/classify";
-import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { getCustomerRunErrorMessage } from "@/lib/errors/customer-message";
+import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { isFundingShortfall } from "@/lib/errors/funding-shortfall";
 import { ErrorCategory } from "@/lib/logging";
-import { MIN_TIME_RULE_FAILURES, OUT_OF_FUNDS_THRESHOLD } from "./constants";
+import {
+  type CountedFailures,
+  MIN_TIME_RULE_FAILURES,
+  OUT_OF_FUNDS_THRESHOLD,
+} from "./constants";
 
-// Streaks: error counts, success ends it; other statuses, unfinished runs,
-// our own platform errors and runs started by a person are stepped over.
+// Streaks: a counted failure adds, success ends it; other statuses, unfinished
+// runs, failures of a kind not counted and runs started by a person are stepped over.
 
 export type StreakRun = {
   id: string;
@@ -20,16 +30,68 @@ export type StreakRun = {
   error: string | null;
   errorType: string | null;
   errorCategory: string | null;
+  errorCode?: string | null;
   billable: boolean | null;
   // Dispatched while the skip_if_running switch was off (workflow_executions.skip_switch_off).
   skipSwitchOff: boolean | null;
 };
 
-/** Our own platform failed the run: not the workflow's fault, so it is as if it never ran. */
-function isPlatformError(
+/** The kind of failure a finished run is, as Analytics shows it; null when it did not fail. */
+export function failureKind(
+  run: Pick<StreakRun, "status" | "errorType">
+): FailureKind | null {
+  return failureKindOf(run.status, run.errorType)?.key ?? null;
+}
+
+type RunKindFields = Pick<
+  StreakRun,
+  "status" | "errorType" | "startedAt" | "completedAt"
+>;
+
+/**
+ * KeeperHub's side or unknown: a System or Provider failure, or a message
+ * KeeperHub does not recognise (status error, type system; counted as User, as
+ * Analytics shows it). Never proof about the wallet or the bundles, never a reason to
+ * turn a workflow off, and quoted as the run page words it.
+ */
+export function isPlatformSide(
   run: Pick<StreakRun, "status" | "errorType">
 ): boolean {
-  return run.status === "error" && run.errorType === ExecutionErrorType.SYSTEM;
+  return isPlatformSideRun(run.status, run.errorType);
+}
+
+/** A platform-side or unrecognised failure from before its kinds counted, so stepped over. JS only, see loadStreakRuns. */
+function predatesKindsCounting(
+  run: RunKindFields,
+  counted: CountedFailures
+): boolean {
+  const since = counted.newKindsSince;
+  return Boolean(
+    since && run.completedAt && isPlatformSide(run) && run.completedAt < since
+  );
+}
+
+/** A failure of a kind the rules leave out, or from before its kind counted: as if it never ran. */
+function isUncountedFailure(
+  run: RunKindFields,
+  counted: CountedFailures
+): boolean {
+  const kind = failureKindOf(run.status, run.errorType);
+  return (
+    (kind !== null && kind.setting !== null && !counted[kind.key]) ||
+    predatesKindsCounting(run, counted)
+  );
+}
+
+/** What alerts quote: the run page's words for a platform-side failure, never KeeperHub internals. */
+function customerError(run: StreakRun): string | null {
+  if (!isPlatformSide(run)) {
+    return run.error;
+  }
+  return getCustomerRunErrorMessage({
+    ...run,
+    errorType: run.errorType as ExecutionErrorType | null,
+  });
 }
 
 /** Refused before it started (REFUSED_RUN_SQL): not a run, so not a failure either. */
@@ -55,11 +117,16 @@ function isSwitchOffBusyRun(
   );
 }
 
-/** Runs every streak steps over: a person's, our platform's errors, refusals and switch-off busy runs. */
-function steppedOver(run: StreakRun): boolean {
+/** Runs every streak steps over: a person's, uncounted failures, refusals and switch-off busy runs. */
+function steppedOver(
+  run: StreakRun,
+  counted: CountedFailures,
+  skipPlatformSide = false
+): boolean {
   return (
+    (skipPlatformSide && isPlatformSide(run)) ||
     !isAutomatedRun(run) ||
-    isPlatformError(run) ||
+    isUncountedFailure(run, counted) ||
     isRefusedRun(run) ||
     isSwitchOffBusyRun(run)
   );
@@ -103,7 +170,10 @@ export function isOutOfFunds(error: string | null): boolean {
 export function summarizeStreak(
   runsNewestFirst: readonly StreakRun[],
   countingSince: Date | null,
-  windowSize: number
+  windowSize: number,
+  counted: CountedFailures,
+  /** For turning a workflow off: platform-side failures are stepped over. */
+  options: { skipPlatformSide?: boolean } = {}
 ): StreakSummary {
   const summary: StreakSummary = {
     failures: 0,
@@ -124,7 +194,7 @@ export function summarizeStreak(
       ended = true;
       break;
     }
-    if (steppedOver(run)) {
+    if (steppedOver(run, counted, options.skipPlatformSide)) {
       continue;
     }
     if (run.status === "success") {
@@ -134,18 +204,21 @@ export function summarizeStreak(
       ended = true;
       break;
     }
-    if (run.status !== "error") {
+    if (failureKind(run) === null) {
       continue;
     }
     summary.failures += 1;
-    fundingRun = fundingRun && isOutOfFunds(run.error);
-    if (fundingRun) {
-      summary.outOfFunds += 1;
+    // A platform-side failure says nothing about the wallet: it neither adds to nor breaks an out-of-funds run.
+    if (!isPlatformSide(run)) {
+      fundingRun = fundingRun && isOutOfFunds(run.error);
+      if (fundingRun) {
+        summary.outOfFunds += 1;
+      }
     }
     if (summary.lastFailedAt === null) {
       summary.lastFailedAt = finishedAt;
       summary.lastFailedRunId = run.id;
-      summary.lastError = run.error;
+      summary.lastError = customerError(run);
     }
     summary.firstFailedAt = run.startedAt;
   }
@@ -164,8 +237,13 @@ type NotLandingStreak = {
   lastError: string | null;
 };
 
-// A finished run that landed what it sent, or failed: either way not a miss.
-const ENDS_NOT_LANDING: ReadonlySet<string> = new Set(["success", "error"]);
+/** A finished run that landed what it sent, or failed on its own side: either way not a miss. */
+function endsNotLanding(run: StreakRun): boolean {
+  return (
+    run.status === "success" ||
+    (failureKind(run) !== null && !isPlatformSide(run))
+  );
+}
 
 /**
  * Not landed runs in a row, newest first, when there are at least `threshold`;
@@ -175,7 +253,8 @@ const ENDS_NOT_LANDING: ReadonlySet<string> = new Set(["success", "error"]);
 export function summarizeNotLanding(
   runsNewestFirst: readonly StreakRun[],
   countingSince: Date | null,
-  threshold: number
+  threshold: number,
+  counted: CountedFailures
 ): NotLandingStreak | null {
   let newest: { run: StreakRun; finishedAt: Date } | undefined;
   let first: StreakRun | undefined;
@@ -185,10 +264,10 @@ export function summarizeNotLanding(
     if (countingSince && finishedAt < countingSince) {
       break;
     }
-    if (steppedOver(run)) {
+    if (steppedOver(run, counted)) {
       continue;
     }
-    if (ENDS_NOT_LANDING.has(run.status)) {
+    if (endsNotLanding(run)) {
       break;
     }
     if (run.status !== "not_landed") {
@@ -217,19 +296,20 @@ export function summarizeNotLanding(
  */
 export function landedSince(
   runsNewestFirst: readonly StreakRun[],
-  since: Date
+  since: Date,
+  counted: CountedFailures
 ): StreakRun | null {
   for (const run of runsNewestFirst) {
     if (run.startedAt < since) {
       return null;
     }
-    if (steppedOver(run)) {
+    if (steppedOver(run, counted)) {
       continue;
     }
     if (run.status === "not_landed") {
       return null;
     }
-    if (ENDS_NOT_LANDING.has(run.status)) {
+    if (endsNotLanding(run)) {
       return run;
     }
   }

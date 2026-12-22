@@ -1,3 +1,4 @@
+import { FAILURE_KINDS } from "./failure-kinds";
 import type {
   GasSpend,
   NormalizedStatus,
@@ -5,17 +6,18 @@ import type {
   RunSource,
 } from "./types";
 
-const VALID_STATUSES = new Set<NormalizedStatus>([
+/** The statuses a run list can be filtered by, failure kinds included. */
+export const RUN_FILTER_STATUSES: readonly NormalizedStatus[] = [
   "pending",
   "running",
   "success",
-  "error",
-  "system_error",
-  "external_error",
+  ...FAILURE_KINDS.map((kind) => kind.status),
   "skipped",
   "not_landed",
   "cancelled",
-]);
+];
+
+const VALID_STATUSES = new Set<NormalizedStatus>(RUN_FILTER_STATUSES);
 
 const VALID_SOURCES = new Set<RunSource>(["workflow", "direct"]);
 
@@ -24,6 +26,9 @@ const VALID_GAS = new Set<GasSpend>(["sponsored", "wallet", "free"]);
 // A search long enough to be a run id is as long as a search ever needs to be,
 // and the cap keeps an ILIKE pattern from being handed an arbitrary payload.
 const MAX_SEARCH_LENGTH = 128;
+
+// Config ids and origins are short; anything longer cannot match one.
+const MAX_ID_LENGTH = 64;
 
 function parseNonNegativeInt(raw: string | null): number | undefined {
   // A blank value is absent, not zero. Number("") and Number("   ") are both
@@ -58,6 +63,9 @@ export function parseRunFilters(params: URLSearchParams): RunQueryFilters {
       VALID_SOURCES.has(value as RunSource)
     );
   const networks = params.getAll("network").filter((value) => value.length > 0);
+  const rpcEndpoints = params
+    .getAll("rpcEndpoint")
+    .filter((value) => value.length > 0 && value.length <= MAX_ID_LENGTH);
   const gas = params
     .getAll("gas")
     .filter((value): value is GasSpend => VALID_GAS.has(value as GasSpend));
@@ -67,6 +75,9 @@ export function parseRunFilters(params: URLSearchParams): RunQueryFilters {
     ...(statuses.length > 0 ? { statuses: [...new Set(statuses)] } : {}),
     ...(sources.length > 0 ? { sources: [...new Set(sources)] } : {}),
     ...(networks.length > 0 ? { networks: [...new Set(networks)] } : {}),
+    ...(rpcEndpoints.length > 0
+      ? { rpcEndpoints: [...new Set(rpcEndpoints)] }
+      : {}),
     ...(gas.length > 0 ? { gas: [...new Set(gas)] } : {}),
     ...(parseNonNegativeInt(params.get("durationMin")) === undefined
       ? {}

@@ -29,6 +29,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { COUNT_ALL_FAILURES } from "@/lib/notifications/failure-alerts/constants";
 import {
   anvilRpc,
   type FakeBuilder,
@@ -78,11 +79,10 @@ vi.mock("@/lib/web3/wallet-helpers", async (importOriginal) => {
     ...(await importOriginal<typeof import("@/lib/web3/wallet-helpers")>()),
     getOrganizationWalletAddress: async () =>
       new e.Wallet(env.walletKey).address,
-    initializeWalletSigner: async (_org: string, rpcUrl: string) =>
-      new e.Wallet(
-        env.walletKey,
-        new e.JsonRpcProvider(rpcUrl, 31_337, { staticNetwork: true })
-      ),
+    initializeWalletSigner: async (
+      _org: string,
+      rpcManager: { getProvider: () => import("ethers").Provider }
+    ) => new e.Wallet(env.walletKey, rpcManager.getProvider()),
   };
 });
 vi.mock("@/lib/safe/signer-resolver", async (importOriginal) => {
@@ -157,7 +157,7 @@ type Logging = typeof import("@/lib/workflow/executor/logging");
 type Schema = typeof import("@/lib/db/schema");
 type Ext = typeof import("@/lib/db/schema-extensions");
 type Nonces = typeof import("@/lib/web3/nonce-manager");
-type Providers = typeof import("@/lib/rpc/provider-factory");
+type Engine = typeof import("@/lib/rpc/engine");
 type Db = typeof import("@/lib/db").db;
 type Alerts = typeof import("@/lib/notifications/failure-alerts/streak");
 type AlertRuns =
@@ -170,7 +170,7 @@ let ext: Ext;
 let step: Step;
 let logging: Logging;
 let nonces: Nonces;
-let providers: Providers;
+let engine: Engine;
 let alerts: Alerts;
 let alertRuns: AlertRuns;
 let builders: FakeBuilder[];
@@ -340,7 +340,7 @@ describe.skipIf(SKIP)("Send as Bundle (anvil, fake builders)", () => {
     step = await import("@/plugins/web3/steps/write-contract");
     logging = await import("@/lib/workflow/executor/logging");
     nonces = await import("@/lib/web3/nonce-manager");
-    providers = await import("@/lib/rpc/provider-factory");
+    engine = await import("@/lib/rpc/engine");
     alerts = await import("@/lib/notifications/failure-alerts/streak");
     alertRuns = await import("@/lib/notifications/failure-alerts/streak-runs");
     const { rawConsole } = await import("@/lib/log/core");
@@ -515,9 +515,10 @@ describe.skipIf(SKIP)("Send as Bundle (anvil, fake builders)", () => {
       startTime: Date.now() - 1000,
     });
     const summary = alerts.summarizeStreak(
-      await alertRuns.loadStreakRuns(WORKFLOW_ID, 10),
+      await alertRuns.loadStreakRuns(WORKFLOW_ID, 10, COUNT_ALL_FAILURES),
       null,
-      10
+      10,
+      COUNT_ALL_FAILURES
     );
     expect(summary.lastFailedRunId).toBe(executionId);
     expect(summary.failures).toBeGreaterThanOrEqual(1);
@@ -710,7 +711,10 @@ describe.skipIf(SKIP)("Send as Bundle (anvil, fake builders)", () => {
     expect(await minedNonce()).toBe(nonce + 1);
 
     // The wallet's next session finds it and settles the run.
-    const rpcManager = await providers.getRpcProvider({ chainId: CHAIN_ID });
+    const { manager: rpcManager } = await engine.rpc.evm(
+      engine.platformScope(engine.PlatformRpcPurpose.SEND_CHECK),
+      CHAIN_ID
+    );
     const manager = nonces.getNonceManager();
     const { session } = await manager.startSession(
       wallet.address,
@@ -833,7 +837,10 @@ describe.skipIf(SKIP)("Send as Bundle (anvil, fake builders)", () => {
   }, 30_000);
 
   it("checks for a bundle in flight again under the lock, before signing", async () => {
-    const rpcManager = await providers.getRpcProvider({ chainId: CHAIN_ID });
+    const { manager: rpcManager } = await engine.rpc.evm(
+      engine.platformScope(engine.PlatformRpcPurpose.SEND_CHECK),
+      CHAIN_ID
+    );
     const manager = nonces.getNonceManager();
     const holder = await manager.startSession(
       wallet.address,
@@ -941,15 +948,24 @@ describe.skipIf(SKIP)("Send as Bundle (anvil, fake builders)", () => {
       expect((await finalize(executionId))?.status).toBe("not_landed");
       ids.push(executionId);
     }
-    const runs = await alertRuns.loadStreakRuns(STREAK_WORKFLOW_ID, 10, {
-      notLanded: true,
-    });
-    expect(alerts.summarizeNotLanding(runs, null, 3)).toMatchObject({
+    const runs = await alertRuns.loadStreakRuns(
+      STREAK_WORKFLOW_ID,
+      10,
+      COUNT_ALL_FAILURES,
+      { notLanded: true }
+    );
+    expect(
+      alerts.summarizeNotLanding(runs, null, 3, COUNT_ALL_FAILURES)
+    ).toMatchObject({
       count: 3,
       lastRunId: ids[2],
     });
     // The failure streak never sees them.
-    const failures = await alertRuns.loadStreakRuns(STREAK_WORKFLOW_ID, 10);
+    const failures = await alertRuns.loadStreakRuns(
+      STREAK_WORKFLOW_ID,
+      10,
+      COUNT_ALL_FAILURES
+    );
     expect(failures.map((run) => run.id)).not.toContain(ids[0]);
   }, 120_000);
 

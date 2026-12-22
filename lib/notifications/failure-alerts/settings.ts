@@ -11,6 +11,14 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
+import {
+  COUNT_SETTINGS,
+  type CountSettings,
+  givenCountSettings,
+  mapCountSettings,
+  pickCountSettings,
+  sentCountSetting,
+} from "@/lib/analytics/failure-kinds";
 import { likePattern } from "@/lib/analytics/like-pattern";
 import { getOrgPlan } from "@/lib/billing/plans-server";
 import { db } from "@/lib/db";
@@ -45,6 +53,7 @@ import {
   MAX_CHANNELS,
   MAX_THRESHOLD,
   MIN_THRESHOLD,
+  settingsOf,
   TIME_LIMIT_OPTIONS_MINUTES,
 } from "./constants";
 import {
@@ -307,6 +316,7 @@ export async function loadOrgSettingsView(
         pauseUntilSuccess: workflowFailureAlertOverrides.pauseUntilSuccess,
         threshold: workflowFailureAlertOverrides.threshold,
         timeLimitMinutes: workflowFailureAlertOverrides.timeLimitMinutes,
+        ...pickCountSettings(workflowFailureAlertOverrides),
         recipientUserIds: workflowFailureAlertOverrides.recipientUserIds,
         customChannels: workflowFailureAlertOverrides.customChannels,
         disableWorkflow: workflowFailureAlertOverrides.disableWorkflow,
@@ -323,6 +333,9 @@ export async function loadOrgSettingsView(
           or(
             isNotNull(workflowFailureAlertOverrides.threshold),
             isNotNull(workflowFailureAlertOverrides.timeLimitMinutes),
+            ...COUNT_SETTINGS.map((setting) =>
+              isNotNull(workflowFailureAlertOverrides[setting])
+            ),
             isNotNull(workflowFailureAlertOverrides.recipientUserIds),
             eq(workflowFailureAlertOverrides.customChannels, true),
             isNotNull(workflowFailureAlertOverrides.pausedUntil),
@@ -374,6 +387,7 @@ export async function loadOrgSettingsView(
     isDefault: policy.isDefault,
     threshold: policy.threshold,
     timeLimitMinutes: policy.timeLimitMinutes,
+    ...settingsOf(policy.counted),
     remindDaily: policy.remindDaily,
     notifyRecovery: policy.notifyRecovery,
     recipientUserIds,
@@ -393,6 +407,7 @@ export async function loadOrgSettingsView(
       pauseUntilSuccess: row.pauseUntilSuccess,
       threshold: row.threshold,
       timeLimitMinutes: row.timeLimitMinutes,
+      ...pickCountSettings(row),
       customRecipients: row.recipientUserIds !== null,
       customChannels: row.customChannels,
       disableWorkflow: row.disableWorkflow,
@@ -467,6 +482,17 @@ const SLACK_CHANNEL = /^#?[^\s#<>@&|,]{1,80}$/u;
 // Undo brings a stopped method back stopped; the browser's reason text is not kept.
 const RESTORED_STOPPED_REASON = "It had stopped working before it was put back";
 const TRAILING_PERIOD = /\.+$/;
+
+/** A failed-run kind: true, false, or null (no change on the org, follow the org on a workflow). */
+export function parseKind(raw: unknown, field: string): boolean | null {
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  if (typeof raw !== "boolean") {
+    throw new SettingsError(`${field} must be true, false or null.`);
+  }
+  return raw;
+}
 
 export function parseThreshold(raw: unknown): number {
   const value = typeof raw === "number" ? raw : Number(raw);
@@ -830,6 +856,8 @@ export async function replaceChannels(
 type OrgSettingsInput = {
   threshold: number;
   timeLimitMinutes: number | null;
+  /** Null when the body left it out: it stays as it is. User errors always count. */
+  counted: CountSettings<boolean | null>;
   /** Null when the body left it out: it stays as it is, like channels. */
   remindDaily: boolean | null;
   notifyRecovery: boolean | null;
@@ -887,6 +915,9 @@ export async function parseOrgSettings(
   return {
     threshold: parseThreshold(body.threshold),
     timeLimitMinutes: parseTimeLimit(body.timeLimitMinutes),
+    counted: mapCountSettings((setting, kind) =>
+      parseKind(sentCountSetting(body, kind), setting)
+    ),
     remindDaily:
       typeof body.remindDaily === "boolean" ? body.remindDaily : null,
     notifyRecovery:
@@ -922,6 +953,7 @@ export async function saveOrgSettings(
   const values = {
     threshold: input.threshold,
     timeLimitMinutes: input.timeLimitMinutes,
+    ...givenCountSettings(input.counted),
     ...(input.remindDaily === null ? {} : { remindDaily: input.remindDaily }),
     ...(input.notifyRecovery === null
       ? {}
@@ -937,6 +969,7 @@ export async function saveOrgSettings(
         version: orgFailureAlertSettings.version,
         threshold: orgFailureAlertSettings.threshold,
         timeLimitMinutes: orgFailureAlertSettings.timeLimitMinutes,
+        ...pickCountSettings(orgFailureAlertSettings),
         recipientUserIds: orgFailureAlertSettings.recipientUserIds,
       })
       .from(orgFailureAlertSettings)
@@ -976,7 +1009,11 @@ export async function saveOrgSettings(
       rulesChanged:
         !current ||
         current.threshold !== input.threshold ||
-        current.timeLimitMinutes !== input.timeLimitMinutes,
+        current.timeLimitMinutes !== input.timeLimitMinutes ||
+        COUNT_SETTINGS.some(
+          (setting) =>
+            current[setting] !== (input.counted[setting] ?? current[setting])
+        ),
     };
   });
 }

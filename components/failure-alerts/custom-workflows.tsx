@@ -1,6 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import {
+  kindLabelsText,
+  OPTIONAL_FAILURE_KINDS,
+} from "@/lib/analytics/failure-kinds";
 import type { OrgSettingsView } from "@/lib/notifications/failure-alerts/view-types";
 import { TextWithEmails } from "./email-text";
 import { failedRuns, timeLimitLabel } from "./format";
@@ -36,6 +40,14 @@ function differences(
     parts.push("no time limit");
   } else if (w.timeLimitMinutes) {
     parts.push(`time limit ${timeLimitLabel(w.timeLimitMinutes)}`);
+  }
+  for (const on of [true, false]) {
+    const kinds = OPTIONAL_FAILURE_KINDS.filter((k) => w[k.setting] === on);
+    if (kinds.length > 0) {
+      parts.push(
+        `${on ? "counts" : "skips"} ${kindLabelsText(kinds)} failed runs`
+      );
+    }
   }
   if (w.customRecipients) {
     parts.push("emails its own people");

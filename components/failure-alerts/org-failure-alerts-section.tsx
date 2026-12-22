@@ -13,6 +13,7 @@ import { FormSkeleton } from "@/components/settings/hub/skeletons";
 import { Button } from "@/components/ui/button";
 import { Notice, WARNING_TEXT } from "@/components/ui/notice";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { pickCountSettings } from "@/lib/analytics/failure-kinds";
 import { useSession } from "@/lib/auth-client";
 import { invalidateNotificationStatus } from "@/lib/hooks/use-notifications";
 import type {
@@ -114,6 +115,7 @@ function basePayload(saved: Loaded): Record<string, unknown> {
     version: saved.version,
     threshold: saved.threshold,
     timeLimitMinutes: saved.timeLimitMinutes,
+    ...pickCountSettings(saved),
     remindDaily: saved.remindDaily,
     notifyRecovery: saved.notifyRecovery,
     recipientUserIds: saved.recipientUserIds,
@@ -614,6 +616,7 @@ export function OrgFailureAlertsSection({
       ...basePayload(saved),
       threshold: Number(draft.threshold),
       timeLimitMinutes: draft.timeLimitMinutes,
+      ...pickCountSettings(draft),
       remindDaily: draft.remindDaily,
       notifyRecovery: draft.notifyRecovery,
     }));

@@ -31,7 +31,6 @@ import {
 } from "@/lib/db/schema";
 import type { FailureIncidentResolution } from "@/lib/db/schema-failure-alerts";
 import type { Tx } from "@/lib/db/tx";
-import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { ErrorCategory, logSystemError, logSystemWarn } from "@/lib/logging";
 import {
   loadOrgMembers,
@@ -92,13 +91,16 @@ import {
   groupScope,
   incidentScope,
   insertDeliveries,
+  pagerDutyConnectionOf,
   rowsForPolicy,
+  withPagerDutyConnection,
 } from "./queue-rows";
 import { isFailureAlertsEnabledForOrg, splitByRollout } from "./rollout";
 import { lockOrgSettings } from "./settings";
 import { SKIP_REASON } from "./stored-reasons";
 import {
   decide,
+  isPlatformSide,
   landedSince,
   type StreakRun,
   summarizeNotLanding,
@@ -580,7 +582,7 @@ async function reviveWithdrawn(
   }
 }
 
-/** The newest run since `since`: "started" skips unclaimed rows, "accepted" also platform failures. */
+/** The newest run since `since`: "started" skips unclaimed rows; "accepted" also refusals and platform failures. */
 async function latestRunSince(
   workflowId: string,
   since: Date,
@@ -653,6 +655,8 @@ async function closeIncident(params: {
         recipient: failureAlertDeliveries.recipient,
         state: failureAlertDeliveries.state,
         attempts: failureAlertDeliveries.attempts,
+        context: failureAlertDeliveries.context,
+        createdAt: failureAlertDeliveries.createdAt,
       })
       .from(failureAlertDeliveries)
       .where(
@@ -696,6 +700,26 @@ async function closeIncident(params: {
     // Held as reopenRecovered reads it: a failure (refusal, miss) in the hold reopens it.
     const held = HELD_CLOSES[holdKindOf(incident.openedBy)].includes(reason);
     const sendAt = held ? new Date(now.getTime() + RECOVERY_HOLD_MS) : now;
+    const keyOf = (row: (typeof prior)[number]): string =>
+      `${row.channel}:${row.channelId ?? ""}:${row.recipient}`;
+    // The latest delivered page to a method lends its connection (else the latest page).
+    const connections = new Map<
+      string,
+      { id: string; delivered: boolean; at: number }
+    >();
+    for (const row of prior) {
+      const id = pagerDutyConnectionOf(row.context);
+      const delivered = row.state === "delivered";
+      const at = row.createdAt.getTime();
+      const kept = connections.get(keyOf(row));
+      const better =
+        !kept ||
+        (delivered && !kept.delivered) ||
+        (delivered === kept.delivered && at > kept.at);
+      if (id && better) {
+        connections.set(keyOf(row), { id, delivered, at });
+      }
+    }
     for (const row of prior) {
       const pagerDuty = row.channel === "pagerduty";
       // Delay the resolve so it lands after a page still in flight.
@@ -710,7 +734,7 @@ async function closeIncident(params: {
       ) {
         continue;
       }
-      const key = `${row.channel}:${row.channelId ?? ""}:${row.recipient}`;
+      const key = keyOf(row);
       if (seen.has(key)) {
         continue;
       }
@@ -719,6 +743,8 @@ async function closeIncident(params: {
         sendAt.getTime(),
         inFlight ? now.getTime() + PAGERDUTY_IN_FLIGHT_MS : 0
       );
+      // The resolve goes through the page's connection, even if its method is removed by then.
+      const connection = pagerDuty ? connections.get(key)?.id : undefined;
       rows.push({
         scope: incidentScope(incident.id),
         organizationId: incident.organizationId,
@@ -728,7 +754,12 @@ async function closeIncident(params: {
         channel: row.channel,
         channelId: row.channelId,
         recipient: row.recipient,
-        context: params.recoveryContext,
+        context: connection
+          ? withPagerDutyConnection(params.recoveryContext, {
+              kind: "pagerduty",
+              integrationId: connection,
+            })
+          : params.recoveryContext,
         nextAttemptAt: new Date(due),
         // Not a backup trigger (recoveries have none): dueSince reads the hold from it.
         backupAt: new Date(due + BACKUP_AFTER_MS[row.channel]),
@@ -757,7 +788,7 @@ function cycleState(stats: EvaluationStats): {
   return state;
 }
 
-/** What a recovery says about the run that ended a not-running incident. */
+/** What a recovery says about the run that ended an incident: any failure but KeeperHub's side is told as one, as before the kinds. */
 function ranContext(run: {
   startedAt: Date;
   status: string;
@@ -765,8 +796,7 @@ function ranContext(run: {
 }): Record<string, unknown> {
   return {
     ranAt: run.startedAt.toISOString(),
-    // A KeeperHub-side error is ours: the customer hears it started again.
-    ...(run.status === "error" && run.errorType !== ExecutionErrorType.SYSTEM
+    ...(run.status === "error" && !isPlatformSide(run)
       ? { ranButFailed: true }
       : {}),
   };
@@ -947,7 +977,7 @@ async function followNotLanding(
   now: Date,
   stats: EvaluationStats
 ): Promise<boolean> {
-  const landed = landedSince(runs, incident.firstFailedAt);
+  const landed = landedSince(runs, incident.firstFailedAt, policy.counted);
   if (landed) {
     let recoveryContext: Record<string, unknown> | undefined;
     if (landed.status !== "success") {
@@ -967,7 +997,12 @@ async function followNotLanding(
     });
     return true;
   }
-  const streak = summarizeNotLanding(runs, policy.countingSince, 1);
+  const streak = summarizeNotLanding(
+    runs,
+    policy.countingSince,
+    1,
+    policy.counted
+  );
   if (streak) {
     await db
       .update(workflowFailureIncidents)
@@ -1000,7 +1035,12 @@ async function openIfNotLanding(
   opened: OpenedIncident[],
   stats: EvaluationStats
 ): Promise<Date | null> {
-  const missing = summarizeNotLanding(runs, policy.countingSince, 1);
+  const missing = summarizeNotLanding(
+    runs,
+    policy.countingSince,
+    1,
+    policy.counted
+  );
   if (!missing) {
     return null;
   }
@@ -1069,6 +1109,7 @@ async function openIfNotLanding(
 function failureTakesOver(
   policy: EffectivePolicy,
   summary: ReturnType<typeof summarizeStreak>,
+  disableReached: boolean,
   now: Date,
   orgPause: Date | null
 ): "take-over" | Date | null {
@@ -1086,7 +1127,8 @@ function failureTakesOver(
     return null;
   }
   // A pause that holds the failure alert holds the miss's too: keep it until the pause ends.
-  const disables = policy.disableWorkflow && decision.by !== "time";
+  const disables =
+    policy.disableWorkflow && decision.by !== "time" && disableReached;
   if (orgPause && !disables) {
     return orgPause;
   }
@@ -1205,8 +1247,25 @@ async function evaluateWorkflow(
     MIN_STREAK_WINDOW,
     policy.threshold * STREAK_WINDOW_MULTIPLIER
   );
-  const runs = await loadStreakRuns(workflowId, window);
-  const summary = summarizeStreak(runs, policy.countingSince, window);
+  const runs = await loadStreakRuns(workflowId, window, policy.counted);
+  const summary = summarizeStreak(
+    runs,
+    policy.countingSince,
+    window,
+    policy.counted
+  );
+  // Platform-side failures may alert, but never turn a workflow off.
+  const turnOff = summarizeStreak(
+    runs,
+    policy.countingSince,
+    window,
+    policy.counted,
+    { skipPlatformSide: true }
+  );
+  type Streak = ReturnType<typeof summarizeStreak>;
+  const reachesDisable = (streak: Streak): boolean =>
+    streak.failures >= policy.threshold ||
+    streak.outOfFunds >= OUT_OF_FUNDS_THRESHOLD;
 
   // A late schedule's incident ends with any run that started; failures then count as usual.
   if (open?.openedBy === "missed") {
@@ -1241,9 +1300,12 @@ async function evaluateWorkflow(
   }
 
   if (open?.openedBy === "not_landing") {
-    const landingRuns = await loadStreakRuns(workflowId, window, {
-      notLanded: true,
-    });
+    const landingRuns = await loadStreakRuns(
+      workflowId,
+      window,
+      policy.counted,
+      { notLanded: true }
+    );
     if (
       await followNotLanding(
         open,
@@ -1258,7 +1320,13 @@ async function evaluateWorkflow(
       return await evaluateWorkflow(workflowId, now, opened, stats);
     }
     // Failed runs under a newer miss still count: a failure streak that would alert takes over.
-    const failing = failureTakesOver(policy, summary, now, orgPause);
+    const failing = failureTakesOver(
+      policy,
+      summary,
+      reachesDisable(turnOff),
+      now,
+      orgPause
+    );
     if (failing === "take-over") {
       await closeIncident({
         incident: open,
@@ -1303,9 +1371,14 @@ async function evaluateWorkflow(
   // funds after a time-rule alert (runs since it was last turned off count).
   if (open && policy.disableWorkflow) {
     const since = open.workflowDisabledAt;
-    const streak = since ? summarizeStreak(runs, since, window) : summary;
+    // Runs since it was last turned off; the window also holds platform-side rows, so it can only undercount.
+    const streak = since
+      ? summarizeStreak(runs, since, window, policy.counted, {
+          skipPlatformSide: true,
+        })
+      : turnOff;
     const outOfFunds = streak.outOfFunds >= OUT_OF_FUNDS_THRESHOLD;
-    if (streak.failures >= policy.threshold || outOfFunds) {
+    if (reachesDisable(streak)) {
       stats.messagesQueued += await disableForOpenIncident({
         workflow,
         incident: open,
@@ -1345,7 +1418,9 @@ async function evaluateWorkflow(
       : await openIfNotLanding(
           workflow,
           policy,
-          await loadStreakRuns(workflowId, window, { notLanded: true }),
+          await loadStreakRuns(workflowId, window, policy.counted, {
+            notLanded: true,
+          }),
           now,
           opened,
           stats
@@ -1368,7 +1443,8 @@ async function evaluateWorkflow(
     return earliest(refusedRecheck, landingRecheck);
   }
   // Only the count and out-of-funds rules turn a workflow off; the time rule only tells.
-  const disables = policy.disableWorkflow && decision.by !== "time";
+  const disables =
+    policy.disableWorkflow && decision.by !== "time" && reachesDisable(turnOff);
   // An org pause holds alerts but still turns the workflow off (it may spend gas).
   if (orgPause && !disables) {
     return orgPause;
@@ -1413,7 +1489,8 @@ async function evaluateWorkflow(
     stats.incidentsOpened += 1;
     await withdrawFailedInsteadRecoveries(workflowId, now);
     if (result.disabled) {
-      await recordDisable(workflow, result.id, summary.failures);
+      // The failures that turned it off: platform-side ones never do.
+      await recordDisable(workflow, result.id, turnOff.failures);
     }
     opened.push({
       id: result.id,
@@ -2090,6 +2167,8 @@ async function findFailingWorkflows(organizationId: string): Promise<
     )
     .limit(LAUNCH_SCAN_LIMIT);
 
+  // A hint at launch: the org's kinds and default threshold, not each workflow's own rules.
+  const { counted } = await loadOrgPolicy(organizationId);
   const failing: {
     id: string;
     name: string;
@@ -2103,9 +2182,10 @@ async function findFailingWorkflows(organizationId: string): Promise<
     }
     const runs = await loadStreakRuns(
       candidate.id,
-      DEFAULT_THRESHOLD * STREAK_WINDOW_MULTIPLIER
+      DEFAULT_THRESHOLD * STREAK_WINDOW_MULTIPLIER,
+      counted
     );
-    const summary = summarizeStreak(runs, null, runs.length + 1);
+    const summary = summarizeStreak(runs, null, runs.length + 1, counted);
     if (summary.failures >= DEFAULT_THRESHOLD) {
       failing.push({
         id: candidate.id,

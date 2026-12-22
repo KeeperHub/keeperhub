@@ -655,7 +655,7 @@ export async function getWorkflowErrorsByWorkflowFromDb(): Promise<WorkflowError
 // (DB, RPC, infra, workflow engine), not a managed-client concern, so this
 // dedups by *cause* (error_category) across every org rather than by which
 // workflow or org tripped. The infra P3 alert reads it filtered to
-// error_type="system" and fires once per category spike. Dropping org_slug
+// error_type=~"system|provider" and fires once per category spike. Dropping org_slug
 // keeps cardinality FIXED (~categories * ~types) regardless of customer count.
 export type SystemErrorsByCategory = Array<{
   errorCategory: string;
@@ -696,7 +696,7 @@ export type SystemErrorsByCategory = Array<{
  * errorCategory and errorType are read from the `workflow_executions`
  * error_category / error_type columns, projected to "unknown" for rows that
  * predate classification so every series carries populated labels. Cardinality
- * is bounded at roughly (~11 categories) * (~3 error types) — small and stable.
+ * is bounded at roughly (~11 categories) * (~4 error types) — small and stable.
  *
  * network_rpc is the one exception to "platform-wide, no org filter": rows are
  * scoped to MANAGED_ORG_SLUGS the same way the per-workflow gauge is. This still

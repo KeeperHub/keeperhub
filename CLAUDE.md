@@ -121,7 +121,9 @@ Use the functions from `lib/logging.ts`. Never use `console.warn` or `console.er
 | `logDebug(message, labels?)` | Verbose tracing, gated by `LOG_LEVEL=debug` | no | no |
 | `logSecurityEvent(name, fields?, sentry?)` | Security detection signals (KEEP-612) | yes | no |
 
-`ErrorCategory` values: `VALIDATION`, `CONFIGURATION`, `EXTERNAL_SERVICE`, `NETWORK_RPC`, `TRANSACTION`, `BILLING`, `DATABASE`, `AUTH`, `INFRASTRUCTURE`, `WORKFLOW_ENGINE`, `UNKNOWN`.
+`ErrorCategory` values: `VALIDATION`, `CONFIGURATION`, `EXTERNAL_SERVICE`, `NETWORK_RPC`, `TRANSACTION`, `BILLING`, `DATABASE`, `PROVIDER`, `AUTH`, `INFRASTRUCTURE`, `WORKFLOW_ENGINE`, `UNKNOWN`.
+
+`EXTERNAL_SERVICE` is a third party a workflow or user configured (a webhook endpoint, a plugin's API). `PROVIDER` is a provider KeeperHub itself depends on, such as billing or wallet custody, failing on our own call: ours to handle.
 
 **Message format**: Use a `[Context] message` prefix. The context string is extracted by regex and becomes the `error_context` label in Loki and Prometheus.
 

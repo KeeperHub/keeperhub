@@ -9,6 +9,10 @@ import {
   updateRolesConfig,
 } from "@/lib/safe/roles-orchestrator";
 import type { DroppedInput } from "@/lib/safe/route-input";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import type { DirectRuleBody, TokenLimitBody } from "../../../_lib/role-body";
 
@@ -219,8 +223,8 @@ export async function POST(
           organizationId: admin.organizationId,
           authMethod: "session",
         },
-        action: "safe_role.updated",
-        resourceType: "safe",
+        action: AUDIT_ACTIONS.safeRoleUpdated,
+        resourceType: AUDIT_RESOURCE_TYPES.safe,
         resourceId: safe.id,
         after: {
           chainId: safe.chainId,

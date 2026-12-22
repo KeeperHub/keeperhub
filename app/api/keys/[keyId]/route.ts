@@ -10,6 +10,10 @@ import { resolveOrganizationId } from "@/lib/middleware/auth-helpers";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { notifyApiKeyChange } from "@/lib/security/api-key-notification";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 // DELETE - Revoke an API key
@@ -103,8 +107,8 @@ export async function DELETE(
         organizationId: activeOrgId,
         authMethod: "session",
       },
-      action: "org_api_key.revoked",
-      resourceType: "org_api_key",
+      action: AUDIT_ACTIONS.orgApiKeyRevoked,
+      resourceType: AUDIT_RESOURCE_TYPES.orgApiKey,
       resourceId: revoked.id,
       before: { name: revoked.name, keyPrefix: revoked.keyPrefix },
       metadata: buildAuditMetadata(request),

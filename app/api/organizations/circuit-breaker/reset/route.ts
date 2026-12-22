@@ -2,6 +2,10 @@ import { type NextRequest, NextResponse } from "next/server";
 import { resetOrgCircuitBreaker } from "@/lib/execute/org-circuit-breaker";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { requirePermission } from "@/lib/middleware/require-org";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 /**
@@ -51,8 +55,8 @@ export const POST = requirePermission(
           authMethod: "session",
           actorLabel: userId,
         },
-        action: "org.circuit_breaker.reset",
-        resourceType: "organization",
+        action: AUDIT_ACTIONS.orgCircuitBreakerReset,
+        resourceType: AUDIT_RESOURCE_TYPES.organization,
         resourceId: organizationId,
         after: { wasHalted: result.wasHalted },
         metadata: buildAuditMetadata(req),

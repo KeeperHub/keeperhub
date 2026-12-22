@@ -21,6 +21,10 @@ import {
   type OrganizationAuthContext,
   resolveOrganizationId,
 } from "@/lib/middleware/auth-helpers";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 type PaygStatus = {
@@ -162,8 +166,8 @@ export async function POST(request: Request): Promise<NextResponse> {
 
     await recordAuditEvent({
       actor: { userId, organizationId: orgId, authMethod: "session" },
-      action: "payg.caps_updated",
-      resourceType: "subscription",
+      action: AUDIT_ACTIONS.paygCapsUpdated,
+      resourceType: AUDIT_RESOURCE_TYPES.subscription,
       resourceId: orgId,
       after: { dailyCapRaw, periodCapRaw, chainId },
       metadata: buildAuditMetadata(request),

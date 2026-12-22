@@ -7,6 +7,10 @@ import { requireOrgOwner } from "@/lib/billing/require-org-owner";
 import { db } from "@/lib/db";
 import { organizationSubscriptions } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 export async function POST(request: Request): Promise<NextResponse> {
@@ -48,8 +52,8 @@ export async function POST(request: Request): Promise<NextResponse> {
     // when the subscription actually ends.
     await recordAuditEvent({
       actor: { userId, organizationId: activeOrgId, authMethod: "session" },
-      action: "subscription.cancel_requested",
-      resourceType: "subscription",
+      action: AUDIT_ACTIONS.subscriptionCancelRequested,
+      resourceType: AUDIT_RESOURCE_TYPES.subscription,
       resourceId: activeOrgId,
       before: { plan: sub.plan, cancelAtPeriodEnd: sub.cancelAtPeriodEnd },
       after: { cancelAtPeriodEnd: true },

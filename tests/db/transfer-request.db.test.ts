@@ -489,6 +489,8 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
         newOwnerMemberId: memberId(ADMIN),
         newOwnerUserId: ADMIN,
         previousWalletCreatorIds: [],
+        previousWalletEmails: [],
+        walletEmail: null,
       });
       expect(await rolesOf()).toMatchObject({
         [OWNER]: "admin",

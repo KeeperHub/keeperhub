@@ -79,9 +79,6 @@ const { state, dbStub } = vi.hoisted(() => {
     /** Counts returned to a dry run's count selects, in call order. */
     counts: [] as number[],
     countCalls: 0,
-    /** Oldest still-resumable run per drained slice, in call order. */
-    oldest: [] as Array<Date | null | Error>,
-    oldestCalls: 0,
     /** Instants handed to setPurgeWatermark, in call order. */
     watermarks: [] as unknown[],
     /** Organizations whose subscription changed inside the grace. */
@@ -92,8 +89,8 @@ const { state, dbStub } = vi.hoisted(() => {
     transactions: 0,
   };
 
-  // The aggregate selects -- countEligible and earliestResumableStartedAt --
-  // are answered from their own shape rather than from the page queue, so
+  // The aggregate selects -- countEligible and the plan-change lookup -- are
+  // answered from their own shape rather than from the page queue, so
   // adding one does not shift every page index in every test.
   function makeSelectBuilder(projection?: Record<string, unknown>) {
     const shape = projection ? Object.keys(projection) : [];
@@ -103,17 +100,6 @@ const { state, dbStub } = vi.hoisted(() => {
         const n = hoistedState.counts[hoistedState.countCalls] ?? 0;
         hoistedState.countCalls += 1;
         return [{ n }];
-      };
-    } else if (shape.includes("oldest")) {
-      aggregate = () => {
-        const oldest = hoistedState.oldest[hoistedState.oldestCalls] ?? null;
-        hoistedState.oldestCalls += 1;
-        // An Error stands for a statement the database refused, as it does in
-        // the page queue: this read runs under the same bound as the runs read.
-        if (oldest instanceof Error) {
-          throw oldest;
-        }
-        return [{ oldest }];
       };
     } else if (shape.includes("changedOrganizationId")) {
       aggregate = () =>
@@ -271,8 +257,6 @@ beforeEach(() => {
   state.selectCalls = 0;
   state.counts = [];
   state.countCalls = 0;
-  state.oldest = [];
-  state.oldestCalls = 0;
   state.watermarks = [];
   state.changed = [];
   state.writes = [];
@@ -306,19 +290,15 @@ function sliceReads(): [Date, Date][] {
     ]);
 }
 
-/** The [from, to) bounds of every skipped-run read, in call order. */
-function resumableReads(): [Date, Date][] {
+/** The run-id list of every step-log read, in call order. */
+function logReads(): string[][] {
   return state.wheres
-    .filter((where) =>
-      findMarkers(where, "inArray").some((marker) => {
-        const values = marker.args[1];
-        return Array.isArray(values) && values[0] === "pending";
-      })
-    )
-    .map((where) => [
-      findMarkers(where, "gte")[0].args[1] as Date,
-      findMarkers(where, "lt")[0].args[1] as Date,
-    ]);
+    .flatMap((where) => findMarkers(where, "inArray"))
+    .map((marker) => marker.args[1])
+    .filter(
+      (ids): ids is string[] =>
+        Array.isArray(ids) && String(ids[0]).startsWith("exec-")
+    );
 }
 
 /** How wide each of those reads was, in ms. */
@@ -393,9 +373,8 @@ describe("runRetentionPurge", () => {
       budgetExhausted: false,
       skipped: "disabled",
     });
-    // The one transaction is the plan-window pass reading its skipped run under
-    // the tighter timeout; the run-row pass opens none while its switch is off.
-    expect(state.transactions).toBe(1);
+    // The run-row pass opens no transaction while its switch is off.
+    expect(state.transactions).toBe(0);
   });
 
   it("deletes page by page, then stops when the next page is empty", async () => {
@@ -495,14 +474,19 @@ describe("runRetentionPurge", () => {
   });
 
   it("stops the watermark at the oldest run it had to skip", async () => {
-    // The drain query excludes runs that can still resume, so an empty page
-    // does not mean the range is empty. Advancing to the cutoff would move the
-    // lower bound past those rows and, because the bound is inclusive below,
-    // they would never be selected again -- a run that is phantom today and
-    // succeeds tomorrow would keep its step logs until the floor pass.
+    // A run that can still resume is skipped, not purged. Advancing to the
+    // cutoff would move the lower bound past it and, because the bound is
+    // inclusive below, it would never be selected again -- a run that is
+    // phantom today and succeeds tomorrow would keep its step logs until the
+    // floor pass.
     const skipped = new Date(FREE_CUTOFF.getTime() - SLICE_MS / 2);
-    state.selectPages = [ORG_ROWS, [], [watermarkRow(1)], []];
-    state.oldest = [skipped];
+    state.selectPages = [
+      ORG_ROWS,
+      [],
+      [watermarkRow(1)],
+      [{ id: "wf-1" }],
+      [{ id: "exec-live", status: "running", startedAt: skipped }],
+    ];
 
     await runRetentionPurge(enabledConfig(), NOW);
 
@@ -527,8 +511,15 @@ describe("runRetentionPurge", () => {
   });
 
   it("advances to the cutoff when it skipped nothing", async () => {
-    state.selectPages = [ORG_ROWS, [], [watermarkRow(1)], []];
-    state.oldest = [null];
+    const startedAt = new Date(FREE_CUTOFF.getTime() - SLICE_MS / 2);
+    state.selectPages = [
+      ORG_ROWS,
+      [],
+      [watermarkRow(1)],
+      [{ id: "wf-1" }],
+      [{ id: "exec-1", status: "success", startedAt }],
+      [{ id: "log-1" }],
+    ];
 
     await runRetentionPurge(enabledConfig(), NOW);
 
@@ -659,9 +650,8 @@ describe("runRetentionPurge", () => {
     );
 
     expect(executionPass?.rows).toBe(1);
-    // One for the run row and its children, one for the plan-window pass
-    // reading its skipped run under the tighter timeout.
-    expect(state.transactions).toBe(2);
+    // One for the run row and its children.
+    expect(state.transactions).toBe(1);
     // Children first: nothing cascades, so a parent delete with a surviving
     // child simply fails. The watermark write from the plan-window pass is not
     // part of that ordering.
@@ -675,12 +665,24 @@ describe("runRetentionPurge", () => {
   it("skips a run that can still resume in both short-window passes", async () => {
     // The plan window can be as short as 7 days, and a resumable run's step
     // logs carry the output_raw the executor reads to pick it back up. The
-    // floor and run-row passes deliberately carry no such guard. One workflow,
-    // so the plan-window pass reads its runs and applies the guard there.
-    state.selectPages = [ORG_ROWS, [], [], [{ id: "wf-1" }]];
+    // floor and run-row passes deliberately carry no such guard. The
+    // plan-window pass reads every run of the slice and leaves the resumable
+    // ones out of its step-log reads; the output_raw pass filters in SQL.
+    const startedAt = new Date(FREE_CUTOFF.getTime() - SLICE_MS / 2);
+    state.selectPages = [
+      ORG_ROWS,
+      [],
+      [watermarkRow(1)],
+      [{ id: "wf-1" }],
+      [
+        { id: "exec-live", status: "phantom", startedAt },
+        { id: "exec-done", status: "success", startedAt },
+      ],
+    ];
 
     await runRetentionPurge(enabledConfig(), NOW);
 
+    expect(logReads()).toEqual([["exec-done"]]);
     const statusGuards = state.wheres
       .flatMap((where) => findMarkers(where, "notInArray"))
       .filter(
@@ -688,14 +690,75 @@ describe("runRetentionPurge", () => {
           Array.isArray(guard.args[1]) &&
           (guard.args[1] as string[]).includes("running")
       );
-
-    expect(statusGuards.length).toBeGreaterThanOrEqual(2);
+    expect(statusGuards.length).toBeGreaterThanOrEqual(1);
     expect(statusGuards[0].args[1]).toEqual([
       "pending",
       "running",
       "phantom",
       "unconfirmed",
     ]);
+  });
+
+  it("never filters the plan-window reads on a resumable status", async () => {
+    // A status predicate lets the planner answer from the status index, which
+    // holds every organization's runs. Its cost then depends on how many dead
+    // entries the whole table has left since the last vacuum, not on the
+    // organization being drained.
+    state.selectPages = [
+      ORG_ROWS,
+      [],
+      [watermarkRow(2)],
+      [{ id: "wf-1" }],
+      [{ id: "exec-1" }],
+      [{ id: "log-1" }],
+    ];
+
+    await runRetentionPurge(enabledConfig(), NOW);
+
+    // Neither form: a NOT IN would hide the resumable runs the watermark has
+    // to stop at, which the stubbed reads here would not notice.
+    const runsReads = state.wheres.filter((where) =>
+      findMarkers(where, "inArray").some((marker) => {
+        const ids = marker.args[1];
+        return Array.isArray(ids) && String(ids[0]).startsWith("wf-");
+      })
+    );
+    expect(runsReads.length).toBeGreaterThan(0);
+    const statusFilters = runsReads
+      .flatMap((where) => [
+        ...findMarkers(where, "inArray"),
+        ...findMarkers(where, "notInArray"),
+      ])
+      .filter(
+        (marker) =>
+          Array.isArray(marker.args[1]) &&
+          (marker.args[1] as string[]).includes("pending")
+      );
+    expect(statusFilters).toEqual([]);
+  });
+
+  it("claims no further than a narrowed slice, even for a run an earlier chunk read past it", async () => {
+    // Chunk 0 reads the whole slice and sees a resumable run three quarters in.
+    // Chunk 1 overflows, so the slice halves; claiming that run's start would
+    // move the watermark past the half chunk 1 has not drained yet.
+    const workflowRows = Array.from(
+      { length: PLAN_WINDOW_WORKFLOW_CHUNK + 1 },
+      (_, index) => ({ id: `wf-${index}` })
+    );
+    const from = FREE_CUTOFF.getTime() - SLICE_MS;
+    const skipped = new Date(from + (3 * SLICE_MS) / 4);
+    state.selectPages = [
+      ORG_ROWS,
+      [],
+      [watermarkRow(1)],
+      workflowRows,
+      [{ id: "exec-live", status: "running", startedAt: skipped }],
+      OVERFLOW,
+    ];
+
+    await runRetentionPurge(enabledConfig(), NOW);
+
+    expect(state.watermarks).toEqual([new Date(from + SLICE_MS / 2), skipped]);
   });
 
   it("reads an organization's runs a small chunk of its workflows at a time", async () => {
@@ -732,17 +795,16 @@ describe("runRetentionPurge", () => {
       .map((write) => JSON.stringify(write.table))
       .filter((statement) => statement.includes("enable_seqscan"));
 
-    // The runs of the one workflow chunk, the page of step logs, the empty page
-    // that ends the drain, and the skipped-run read, each in a short
-    // transaction of its own.
-    expect(settings).toHaveLength(4);
-    expect(state.transactions).toBe(4);
-    // The two reads whose plan can leave the per-workflow index carry the
-    // tighter timeout, because a cancellation is how the drain learns its slice
-    // is too wide. The step-log reads are keyed by run id and do not.
+    // The runs of the one workflow chunk, the page of step logs and the empty
+    // page that ends the drain, each in a short transaction of its own.
+    expect(settings).toHaveLength(3);
+    expect(state.transactions).toBe(3);
+    // The runs read carries the tighter timeout, because a cancellation is how
+    // the drain learns its slice is too wide. The step-log reads are keyed by
+    // run id and do not.
     expect(
       settings.filter((statement) => statement.includes("statement_timeout"))
-    ).toHaveLength(2);
+    ).toHaveLength(1);
   });
 
   it("carries on past an organization that fails, then fails the run", async () => {
@@ -920,22 +982,25 @@ describe("runRetentionPurge", () => {
     expect(state.watermarks).toEqual([]);
   });
 
-  it("reads the oldest still-resumable run once per slice, anchored at the organization's lower bound", async () => {
-    // Per slice, and over [from, sliceEnd) rather than the slice: setPurgeWatermark
-    // upserts with GREATEST, so a slice looking only at its own window would find
-    // no skipped run, write its own sliceEnd, and carry the watermark past one an
-    // earlier slice stopped at.
-    state.selectPages = [ORG_ROWS, [], [watermarkRow(2)], [{ id: "wf-1" }]];
+  it("keeps the watermark at a run an earlier slice skipped, after a later slice skipped none", async () => {
+    // setPurgeWatermark upserts with GREATEST, so a claim made from the later
+    // slice alone would write its own sliceEnd and carry the watermark past
+    // the run the first slice stopped at.
+    const from = FREE_CUTOFF.getTime() - 2 * SLICE_MS;
+    const skipped = new Date(from + SLICE_MS / 4);
+    state.selectPages = [
+      ORG_ROWS,
+      [],
+      [watermarkRow(2)],
+      [{ id: "wf-1" }],
+      [{ id: "exec-live", status: "unconfirmed", startedAt: skipped }],
+      [],
+    ];
 
     await runRetentionPurge(enabledConfig(), NOW);
 
-    const reads = resumableReads();
-    const from = new Date(FREE_CUTOFF.getTime() - 2 * SLICE_MS);
-    expect(state.oldestCalls).toBe(2);
-    expect(reads).toEqual([
-      [from, new Date(from.getTime() + SLICE_MS)],
-      [from, FREE_CUTOFF],
-    ]);
+    expect(sliceSpans()).toEqual([SLICE_MS, SLICE_MS]);
+    expect(state.watermarks).toEqual([skipped, skipped]);
   });
 
   it("recovers the ceiling once enough slices drain with no cancellation", async () => {
@@ -960,72 +1025,6 @@ describe("runRetentionPurge", () => {
     );
     // Back at the cap, not past it.
     expect(spans[1 + PLAN_WINDOW_CEILING_RECOVERY_SLICES]).toBe(SLICE_MS);
-  });
-
-  it("ends the drain when the skipped-run read is cancelled after a slice has drained", async () => {
-    // Narrowing cannot answer this read: it covers [from, sliceEnd), so its
-    // width is dominated by (sliceStart - from), which the slice width does not
-    // change. Stopping does converge, because the next run starts at the last
-    // watermark this one wrote.
-    state.selectPages = [ORG_ROWS, [], [watermarkRow(3)], [{ id: "wf-1" }]];
-    state.oldest = [null, cancelledRead()];
-
-    const result = await runRetentionPurge(enabledConfig(), NOW);
-    const planPass = result.passes.find(
-      (pass) => pass.pass === "logs_plan_window"
-    );
-    const from = FREE_CUTOFF.getTime() - 3 * SLICE_MS;
-
-    // The first slice drained and kept its watermark; the second stopped the
-    // drain and claimed nothing.
-    expect(state.watermarks).toEqual([new Date(from + SLICE_MS)]);
-    // Progress was made, so this is not a failure.
-    expect(planPass?.failedOrganizationIds).toBeUndefined();
-    // And it did not re-walk the slice it had already drained.
-    expect(sliceSpans()).toEqual([SLICE_MS, SLICE_MS]);
-  });
-
-  it("fails an organization whose watermark was written but never moved", async () => {
-    // The write is not the progress. setPurgeWatermark upserts with GREATEST, and
-    // a run still in a resumable status pins the claim to its own started_at --
-    // which can be `from` itself, so the write lands and changes nothing. Both
-    // halves arrive together: the resumable runs that pin the claim are the same
-    // rows that make the skipped-run read expensive. Counting writes would read
-    // this as progress and stop quietly, and the organization would stop at the
-    // same slice on every run while the run reported success.
-    const from = new Date(FREE_CUTOFF.getTime() - 3 * SLICE_MS);
-    state.selectPages = [ORG_ROWS, [], [watermarkRow(3)], [{ id: "wf-1" }]];
-    state.oldest = [from, cancelledRead()];
-
-    const error = await runRetentionPurge(enabledConfig(), NOW).catch(
-      (caught: unknown) => caught
-    );
-
-    // Slice 1 claimed `from` again, so the lower bound never moved.
-    expect(state.watermarks).toEqual([from]);
-    expect(error).toBeInstanceOf(RetentionPurgeIncompleteError);
-    expect(
-      (error as RetentionPurgeIncompleteError).failedOrganizationIds
-    ).toEqual(["org-free"]);
-  });
-
-  it("fails an organization whose skipped-run read is cancelled before any slice drains", async () => {
-    // With nothing written, the next run would start in the same place and
-    // stall the same way. That read's cost does not depend on its range when the
-    // planner answers it from the status index, so this is the likely shape
-    // rather than a rare one, and it has to be reported rather than repeated.
-    state.selectPages = [ORG_ROWS, [], [watermarkRow(3)], [{ id: "wf-1" }]];
-    state.oldest = [cancelledRead()];
-
-    const error = await runRetentionPurge(enabledConfig(), NOW).catch(
-      (caught: unknown) => caught
-    );
-
-    expect(error).toBeInstanceOf(RetentionPurgeIncompleteError);
-    expect(
-      (error as RetentionPurgeIncompleteError).failedOrganizationIds
-    ).toEqual(["org-free"]);
-    expect(state.watermarks).toEqual([]);
   });
 
   it("skips every organization behind the one the budget stopped, and every later group", async () => {

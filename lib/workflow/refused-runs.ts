@@ -132,7 +132,8 @@ export function acceptedRunSql(
   return sql`(${runs.deletedAt} IS NULL
     AND ${runs.status} NOT IN ('phantom', 'pending', 'system_error')
     AND (${runs.status} <> 'error'
-      OR ${runs.errorType} IS DISTINCT FROM ${ExecutionErrorType.SYSTEM})
+      OR ${runs.errorType} IS NULL
+      OR ${runs.errorType} NOT IN (${ExecutionErrorType.SYSTEM}, ${ExecutionErrorType.PROVIDER}))
     AND ${automatedSql(runs)}
     AND NOT ${refusedSql(runs)})`;
 }

@@ -10,7 +10,11 @@ import {
   DURATION_PRESETS,
   type DurationPresetId,
 } from "@/lib/analytics/duration-presets";
-import { STATUS_DISPLAY } from "@/lib/analytics/status-display";
+import {
+  KEEPERHUB_ENDPOINT_LABEL,
+  REMOVED_CONFIG_LABEL,
+} from "@/lib/analytics/rpc-usage-shape";
+import { ERROR_KINDS, STATUS_DISPLAY } from "@/lib/analytics/status-display";
 import type {
   GasSpend,
   NormalizedStatus,
@@ -21,6 +25,7 @@ import {
   analyticsFacetsAtom,
   analyticsGasFiltersAtom,
   analyticsNetworkFiltersAtom,
+  analyticsRpcEndpointFiltersAtom,
   analyticsSearchAtom,
   analyticsSourceFiltersAtom,
   analyticsStatusFiltersAtom,
@@ -30,17 +35,23 @@ import {
   ChainDisplayProvider,
   useChainDisplay,
 } from "@/lib/hooks/use-chain-display";
+import { RpcOrigin } from "@/lib/rpc/engine/types";
 import { FilterCheckbox, FilterPopover, FilterRadio } from "./filter-popover";
 import { useLazyFacet } from "./use-lazy-facet";
 
 type StatusGroup = {
   key: string;
   label: string;
-  members: Array<{ value: NormalizedStatus; label: string }>;
+  members: Array<{
+    value: NormalizedStatus;
+    label: string;
+    hint?: string;
+    description?: string;
+  }>;
 };
 
 // Ordered by how often a reader reaches for them: the healthy case, then what
-// is still in flight, then the failures with their three subtypes nested under
+// is still in flight, then the failures with their kinds nested under
 // one parent so all of them can be selected in a single click.
 const STATUS_GROUPS: StatusGroup[] = [
   {
@@ -59,11 +70,7 @@ const STATUS_GROUPS: StatusGroup[] = [
   {
     key: "errors",
     label: "Errors",
-    members: [
-      { value: "error", label: "User" },
-      { value: "external_error", label: "External" },
-      { value: "system_error", label: "System" },
-    ],
+    members: [...ERROR_KINDS],
   },
   {
     key: "cancelled",
@@ -165,7 +172,9 @@ function StatusFilter(): ReactNode {
                 <FilterCheckbox
                   checked={statuses.includes(member.value)}
                   count={facets[member.value] ?? 0}
+                  description={member.description}
                   dot={STATUS_DISPLAY[member.value].dot}
+                  hint={member.hint}
                   indented
                   key={member.value}
                   label={member.label}
@@ -262,6 +271,73 @@ function NetworkFilter(): ReactNode {
           />
         ))
       )}
+    </FilterPopover>
+  );
+}
+
+const RPC_ORIGINS: ReadonlySet<string> = new Set(Object.values(RpcOrigin));
+
+/**
+ * Which endpoints served a run: any of the organization's, one of its configs
+ * nested under them, or KeeperHub's. A run that used both shows under both.
+ */
+function RpcEndpointFilter(): ReactNode {
+  const [endpoints, setEndpoints] = useAtom(analyticsRpcEndpointFiltersAtom);
+  const { rpcEndpointCounts: counts, rpcConfigNames: names } =
+    useAtomValue(analyticsFacetsAtom);
+  const loadCounts = useLazyFacet("rpc");
+  const clear = useCallback((): void => setEndpoints([]), [setEndpoints]);
+  const selectAll = useCallback(
+    (): void => setEndpoints([RpcOrigin.ORG, RpcOrigin.PLATFORM]),
+    [setEndpoints]
+  );
+
+  const configs = useMemo(
+    () =>
+      Object.entries(counts)
+        .filter(([endpoint]) => !RPC_ORIGINS.has(endpoint))
+        .map(([endpoint, count]) => ({
+          value: endpoint,
+          label: names[endpoint] ?? REMOVED_CONFIG_LABEL,
+          count,
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
+    [counts, names]
+  );
+
+  const toggleEndpoint = (value: string): void =>
+    setEndpoints((current) => toggle(current, value));
+
+  return (
+    <FilterPopover
+      label="RPC endpoint"
+      onClear={clear}
+      onOpen={loadCounts}
+      onSelectAll={selectAll}
+      selectedCount={endpoints.length}
+    >
+      <FilterCheckbox
+        checked={endpoints.includes(RpcOrigin.ORG)}
+        count={counts[RpcOrigin.ORG]}
+        label="Your endpoints"
+        onToggle={() => toggleEndpoint(RpcOrigin.ORG)}
+      />
+      {configs.map((config) => (
+        <FilterCheckbox
+          checked={endpoints.includes(config.value)}
+          count={config.count}
+          indented
+          key={config.value}
+          label={config.label}
+          onToggle={() => toggleEndpoint(config.value)}
+        />
+      ))}
+      <FilterCheckbox
+        checked={endpoints.includes(RpcOrigin.PLATFORM)}
+        count={counts[RpcOrigin.PLATFORM]}
+        label={KEEPERHUB_ENDPOINT_LABEL}
+        onToggle={() => toggleEndpoint(RpcOrigin.PLATFORM)}
+      />
     </FilterPopover>
   );
 }
@@ -436,6 +512,9 @@ function ClearAllButton(): ReactNode {
   const [statuses, setStatuses] = useAtom(analyticsStatusFiltersAtom);
   const [sources, setSources] = useAtom(analyticsSourceFiltersAtom);
   const [networks, setNetworks] = useAtom(analyticsNetworkFiltersAtom);
+  const [rpcEndpoints, setRpcEndpoints] = useAtom(
+    analyticsRpcEndpointFiltersAtom
+  );
   const [duration, setDuration] = useAtom(analyticsDurationFilterAtom);
   const [gas, setGas] = useAtom(analyticsGasFiltersAtom);
   const [search, setSearch] = useAtom(analyticsSearchAtom);
@@ -444,15 +523,25 @@ function ClearAllButton(): ReactNode {
     setStatuses([]);
     setSources([]);
     setNetworks([]);
+    setRpcEndpoints([]);
     setDuration(null);
     setGas([]);
     setSearch("");
-  }, [setStatuses, setSources, setNetworks, setDuration, setGas, setSearch]);
+  }, [
+    setStatuses,
+    setSources,
+    setNetworks,
+    setRpcEndpoints,
+    setDuration,
+    setGas,
+    setSearch,
+  ]);
 
   const active =
     statuses.length > 0 ||
     sources.length > 0 ||
     networks.length > 0 ||
+    rpcEndpoints.length > 0 ||
     duration !== null ||
     gas.length > 0 ||
     search.trim().length > 0;
@@ -483,6 +572,7 @@ export function RunsFilters(): ReactNode {
         <SourceFilter />
         <DurationFilter />
         <NetworkFilter />
+        <RpcEndpointFilter />
         <GasFilter />
         <ClearAllButton />
       </div>

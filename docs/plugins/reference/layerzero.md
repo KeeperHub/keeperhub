@@ -52,6 +52,7 @@ Quote the LayerZero messaging fee for sending an OFT to another chain. The nativ
 | `composeMsg` | `bytes` | No | `0x` |  | Compose Message (bytes). Optional bytes delivered to a composer contract on the destination. Use 0x for a plain transfer. |
 | `oftCmd` | `bytes` | No | `0x` |  | OFT Command (bytes). Implementation-specific command bytes. Unused by the standard OFT; use 0x. |
 | `payInLzToken` | `bool` | No | `false` |  | Pay In LZ Token (bool). false quotes the fee in the chain's native gas token, which is what the send pays as msg.value. true quotes in ZRO; only OFTs that enable ZRO payment accept it. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -85,6 +86,7 @@ Preview an OFT transfer: the transfer limits, the fee breakdown, and the exact a
 | `extraOptions` | `bytes` | No | `0x00030100110100000000000000000000000000030d40` |  | Extra Options (bytes). Encoded executor options for the destination. The default is a Type 3 blob with 200,000 gas for lzReceive, which is enough for a plain token receive; raise it when the receiver runs logic. An OFT that sets enforced options combines these with them rather than overriding or ignoring them, so the executor sums the lzReceive gas and this default adds to the fee the quote returns. |
 | `composeMsg` | `bytes` | No | `0x` |  | Compose Message (bytes). Optional bytes delivered to a composer contract on the destination. Use 0x for a plain transfer. |
 | `oftCmd` | `bytes` | No | `0x` |  | OFT Command (bytes). Implementation-specific command bytes. Unused by the standard OFT; use 0x. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -127,6 +129,7 @@ Send an OFT to another chain, paying the LayerZero messaging fee quoted by OFT Q
 | `lzTokenFee` | `uint256` | No | `0` |  | LZ Token Fee (uint256). Fee in ZRO, in its smallest unit. Leave at 0: this action pays in the native gas token. Paying in ZRO needs a quote with Pay In LZ Token set to true and a ZRO allowance, and is not supported here. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -153,6 +156,7 @@ Decide the approval step from this value alone. true means this OFT pulls the un
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `137`, `8453`, `42161`, `84532`, `11155111` | Network. |
 | `contractAddress` | `string` | Yes |  |  | OFT / OFT Adapter Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -176,6 +180,7 @@ The decimal precision shared across every chain this OFT lives on. Amounts below
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `137`, `8453`, `42161`, `84532`, `11155111` | Network. |
 | `contractAddress` | `string` | Yes |  |  | OFT / OFT Adapter Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -199,6 +204,7 @@ Do not infer approval from this address; use OFT Approval Required for that. Thi
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `137`, `8453`, `42161`, `84532`, `11155111` | Network. |
 | `contractAddress` | `string` | Yes |  |  | OFT / OFT Adapter Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -223,6 +229,7 @@ The OFT address registered on a destination chain, as bytes32. All zeros means t
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `137`, `8453`, `42161`, `84532`, `11155111` | Network. |
 | `contractAddress` | `string` | Yes |  |  | OFT / OFT Adapter Address. |
 | `eid` | `uint32` | Yes |  |  | Destination Endpoint ID (uint32). LayerZero endpoint ID of the destination chain, not the EVM chain ID. Ethereum 30101, Base 30184, Arbitrum One 30110, Optimism 30111, Polygon 30109, BNB Chain 30102, Avalanche 30106, Plasma 30383, 0G 30388, Tempo 30410, Robinhood Chain 30416, Arc 30417, Ethereum Sepolia 40161, Base Sepolia 40245, Arbitrum Sepolia 40231, Optimism Sepolia 40232, Polygon Amoy 40267, BNB Chain Testnet 40102, Avalanche Fuji 40106, Plasma Testnet 40417, 0G Galileo 40428, Tempo Testnet 40444, Robinhood Chain Testnet 40451, Arc Testnet 40434. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -251,6 +258,7 @@ Approve an OFT Adapter to pull the underlying token. Needed only when OFT Approv
 | `amount` | `uint256` | Yes |  |  | Amount (token smallest unit) (uint256). Allowance in the token's smallest unit. Must cover the amount you intend to send. |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -278,6 +286,7 @@ Balance of the underlying token for an address. Use before a send to catch an em
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `137`, `8453`, `42161`, `84532`, `11155111` | Network. |
 | `contractAddress` | `string` | Yes |  |  | OFT Underlying Token (ERC-20) Address. |
 | `account` | `address` | Yes |  |  | Account Address (address). The address whose token balance to read. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -303,6 +312,7 @@ How much of the underlying token an OFT Adapter may pull from an owner. Use to c
 | `contractAddress` | `string` | Yes |  |  | OFT Underlying Token (ERC-20) Address. |
 | `owner` | `address` | Yes |  |  | Token Owner (address). The address that granted the approval. |
 | `spender` | `address` | Yes |  |  | Spender (OFT Adapter) (address). The OFT Adapter address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -327,6 +337,7 @@ The message library an OFT will send through for a destination. Resolves to the 
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `137`, `8453`, `42161`, `84532`, `11155111` | Network. |
 | `sender` | `address` | Yes |  |  | OFT Address (address). The OFT (or any OApp) whose send library to look up. |
 | `dstEid` | `uint32` | Yes |  |  | Destination Endpoint ID (uint32). LayerZero endpoint ID of the destination chain, not the EVM chain ID. Ethereum 30101, Base 30184, Arbitrum One 30110, Optimism 30111, Polygon 30109, BNB Chain 30102, Avalanche 30106, Plasma 30383, 0G 30388, Tempo 30410, Robinhood Chain 30416, Arc 30417, Ethereum Sepolia 40161, Base Sepolia 40245, Arbitrum Sepolia 40231, Optimism Sepolia 40232, Polygon Amoy 40267, BNB Chain Testnet 40102, Avalanche Fuji 40106, Plasma Testnet 40417, 0G Galileo 40428, Tempo Testnet 40444, Robinhood Chain Testnet 40451, Arc Testnet 40434. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -353,6 +364,7 @@ The ABI-encoded configuration an OFT uses on a library for a destination: the DV
 | `lib` | `address` | Yes |  |  | Message Library Address (address). The send or receive library to read the configuration from. Use the Endpoint Get Send Library output for the send side. |
 | `eid` | `uint32` | Yes |  |  | Remote Endpoint ID (uint32). LayerZero endpoint ID of the remote chain, not the EVM chain ID. Ethereum 30101, Base 30184, Arbitrum One 30110, Optimism 30111, Polygon 30109, BNB Chain 30102, Avalanche 30106, Plasma 30383, 0G 30388, Tempo 30410, Robinhood Chain 30416, Arc 30417, Ethereum Sepolia 40161, Base Sepolia 40245, Arbitrum Sepolia 40231, Optimism Sepolia 40232, Polygon Amoy 40267, BNB Chain Testnet 40102, Avalanche Fuji 40106, Plasma Testnet 40417, 0G Galileo 40428, Tempo Testnet 40444, Robinhood Chain Testnet 40451, Arc Testnet 40434. |
 | `configType` | `uint32` | No | `2` |  | Config Type (uint32). 1 returns the executor config (maxMessageSize, executor). 2 returns the ULN config (confirmations, required and optional DVNs). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -376,6 +388,7 @@ Whether this endpoint supports the destination endpoint ID. It returns true only
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `10`, `137`, `8453`, `42161`, `84532`, `11155111` | Network. |
 | `eid` | `uint32` | Yes |  |  | Destination Endpoint ID (uint32). LayerZero endpoint ID of the destination chain, not the EVM chain ID. Ethereum 30101, Base 30184, Arbitrum One 30110, Optimism 30111, Polygon 30109, BNB Chain 30102, Avalanche 30106, Plasma 30383, 0G 30388, Tempo 30410, Robinhood Chain 30416, Arc 30417, Ethereum Sepolia 40161, Base Sepolia 40245, Arbitrum Sepolia 40231, Optimism Sepolia 40232, Polygon Amoy 40267, BNB Chain Testnet 40102, Avalanche Fuji 40106, Plasma Testnet 40417, 0G Galileo 40428, Tempo Testnet 40444, Robinhood Chain Testnet 40451, Arc Testnet 40434. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -402,6 +415,7 @@ Where an inbound message stands on this (the destination) chain: 0 not executabl
 | `sender` | `bytes32` | Yes |  |  | Sender (OApp on the source chain) (bytes32). The OApp that sent the message on the source chain, for example the source OFT. An EVM address is padded to the bytes32 the endpoint expects; a bytes32 value is passed as-is. |
 | `nonce` | `uint64` | Yes |  |  | Message Nonce (uint64). The nonce of the message on its sender, receiver and source endpoint path, as carried in the source chain's PacketSent event. |
 | `receiver` | `address` | Yes |  |  | Receiver (OApp on this chain) (address). The OApp the message is addressed to on this chain. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 

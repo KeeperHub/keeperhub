@@ -1,3 +1,7 @@
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { eq, inArray } from "drizzle-orm";
 import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
@@ -184,8 +188,11 @@ export async function PUT(
         : [];
     await recordAuditEvent({
       actor: buildActor(authContext),
-      action: mode === "public" ? "workflow.listed" : "workflow.listing_updated",
-      resourceType: "workflow",
+      action:
+        mode === "public"
+          ? AUDIT_ACTIONS.workflowListed
+          : AUDIT_ACTIONS.workflowListingUpdated,
+      resourceType: AUDIT_RESOURCE_TYPES.workflow,
       resourceId: workflowId,
       before: { visibility: workflow.visibility, name: workflow.name },
       after: {

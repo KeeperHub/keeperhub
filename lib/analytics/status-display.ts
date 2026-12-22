@@ -1,3 +1,4 @@
+import { FAILURE_KINDS, failureKindDescription } from "./failure-kinds";
 import type { NormalizedStatus } from "./types";
 
 /**
@@ -37,6 +38,12 @@ export const STATUS_DISPLAY: Record<NormalizedStatus, StatusDisplay> = {
     badge:
       "bg-purple-500/10 text-purple-700 dark:text-purple-400 border-purple-500/20",
     chartColor: "var(--color-purple-500)",
+  },
+  provider_error: {
+    label: "Provider",
+    dot: "bg-pink-500",
+    badge: "bg-pink-500/10 text-pink-700 dark:text-pink-400 border-pink-500/20",
+    chartColor: "var(--color-pink-500)",
   },
   system_error: {
     label: "System Error",
@@ -81,3 +88,16 @@ export const STATUS_DISPLAY: Record<NormalizedStatus, StatusDisplay> = {
     chartColor: "var(--color-gray-500)",
   },
 };
+
+/** The status filter's error rows, built from FAILURE_KINDS like the Alerts forms. */
+export const ERROR_KINDS: readonly {
+  value: NormalizedStatus;
+  label: string;
+  hint: string;
+  description: string;
+}[] = FAILURE_KINDS.map((kind) => ({
+  value: kind.status,
+  label: kind.label,
+  hint: kind.hint,
+  description: failureKindDescription(kind),
+}));

@@ -1,0 +1,14 @@
+-- @requires-db-prep
+-- Lets the runs RPC endpoint filter and its counts answer each run from this
+-- index alone instead of fetching every step row of the run.
+--
+-- DB-PREP. Run on its own, outside a transaction, after
+-- SET statement_timeout = 0 in that session:
+--   CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_exec_logs_rpc_execution
+--     ON workflow_execution_logs USING btree (execution_id, rpc_origin, rpc_config_id)
+--     WHERE rpc_origin IS NOT NULL;
+--
+-- Confirm it is valid before setting the db-prepped label:
+--   SELECT indisvalid FROM pg_index
+--   WHERE indexrelid = 'idx_exec_logs_rpc_execution'::regclass;
+CREATE INDEX IF NOT EXISTS "idx_exec_logs_rpc_execution" ON "workflow_execution_logs" USING btree ("execution_id","rpc_origin","rpc_config_id") WHERE "workflow_execution_logs"."rpc_origin" IS NOT NULL;

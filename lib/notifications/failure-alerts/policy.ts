@@ -1,6 +1,12 @@
 import "server-only";
 
 import { and, eq, inArray, isNull } from "drizzle-orm";
+import {
+  COUNT_SETTINGS,
+  type CountSetting,
+  mapCountSettings,
+  pickCountSettings,
+} from "@/lib/analytics/failure-kinds";
 import { db } from "@/lib/db";
 import {
   failureAlertChannels,
@@ -16,16 +22,21 @@ import {
   reachableEmails,
 } from "@/lib/notifications/org-recipients";
 import {
+  COUNT_ALL_FAILURES,
+  type CountedFailures,
+  countedFrom,
   DEFAULT_THRESHOLD,
   DEFAULT_TIME_LIMIT_MINUTES,
   isManagerRole,
   requiredManagers,
+  settingsOf,
 } from "./constants";
 
 /** The org-wide rule, as stored or as the default when no row exists. */
 type OrgPolicy = {
   threshold: number;
   timeLimitMinutes: number | null;
+  counted: CountedFailures;
   remindDaily: boolean;
   notifyRecovery: boolean;
   /** Null: the organization's owners. */
@@ -43,6 +54,7 @@ type OrgPolicy = {
 export const DEFAULT_ORG_POLICY: OrgPolicy = {
   threshold: DEFAULT_THRESHOLD,
   timeLimitMinutes: DEFAULT_TIME_LIMIT_MINUTES,
+  counted: COUNT_ALL_FAILURES,
   remindDaily: true,
   notifyRecovery: true,
   recipientUserIds: null,
@@ -70,6 +82,7 @@ type WorkflowOverride = typeof workflowFailureAlertOverrides.$inferSelect;
 export type EffectivePolicy = {
   threshold: number;
   timeLimitMinutes: number | null;
+  counted: CountedFailures;
   remindDaily: boolean;
   notifyRecovery: boolean;
   recipientUserIds: string[] | null;
@@ -95,11 +108,13 @@ export async function loadOrgPolicy(
     .where(eq(orgFailureAlertSettings.organizationId, organizationId))
     .limit(1);
   if (!row) {
+    // Migration 0186 gave every older org a row, so this org is newer: none of its failures predate the kinds.
     return DEFAULT_ORG_POLICY;
   }
   return {
     threshold: row.threshold,
     timeLimitMinutes: row.timeLimitMinutes,
+    counted: countedFrom(pickCountSettings(row), row.kindsCountedSince),
     remindDaily: row.remindDaily,
     notifyRecovery: row.notifyRecovery,
     recipientUserIds: row.recipientUserIds ?? null,
@@ -124,7 +139,7 @@ export async function ensureOrgSettings(
   const countingSince = new Date(now.getTime() - COUNTING_SLACK_MS);
   const inserted = await db
     .insert(orgFailureAlertSettings)
-    .values({ organizationId, countingSince })
+    .values({ organizationId, countingSince, kindsCountedSince: countingSince })
     .onConflictDoNothing()
     .returning({ organizationId: orgFailureAlertSettings.organizationId });
   if (inserted.length > 0) {
@@ -178,6 +193,18 @@ export async function loadOverride(
   return row ?? null;
 }
 
+/** A workflow's kinds over the org's: null follows the org. */
+export function mergeCounted(
+  org: CountedFailures,
+  override: Pick<WorkflowOverride, CountSetting> | null
+): CountedFailures {
+  const orgSettings = settingsOf(org);
+  return countedFrom(
+    mapCountSettings((setting) => override?.[setting] ?? orgSettings[setting]),
+    org.newKindsSince
+  );
+}
+
 /** Lay a workflow override over the org rule. Pure, so it is testable. */
 export function mergePolicy(
   org: OrgPolicy,
@@ -189,6 +216,7 @@ export function mergePolicy(
     override !== null &&
     (override.threshold !== null ||
       override.timeLimitMinutes !== null ||
+      COUNT_SETTINGS.some((setting) => override[setting] !== null) ||
       override.recipientUserIds !== null ||
       override.customChannels ||
       override.disableWorkflow);
@@ -210,6 +238,7 @@ export function mergePolicy(
   return {
     threshold: override?.threshold ?? org.threshold,
     timeLimitMinutes,
+    counted: mergeCounted(org.counted, override),
     remindDaily: org.remindDaily,
     notifyRecovery: org.notifyRecovery,
     recipientUserIds: override?.recipientUserIds ?? org.recipientUserIds,

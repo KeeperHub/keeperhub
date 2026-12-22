@@ -16,6 +16,95 @@ export function startOfCurrentMonthUtc(now: Date = new Date()): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 }
 
+export function startOfNextMonthUtc(now: Date = new Date()): Date {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+}
+
+/** The span an org's execution quota is counted over. `end` is exclusive. */
+export type UsageWindow = { start: Date; end: Date };
+
+export type UsageWindowSubscription = {
+  plan: string | null;
+  currentPeriodStart: Date | null;
+  currentPeriodEnd: Date | null;
+};
+
+// A monthly provider period is at most 31 days; the slack absorbs DST and
+// renewal-time drift. Anything longer is a yearly period.
+const MAX_MONTHLY_PERIOD_MS = 32 * 24 * 60 * 60 * 1000;
+
+/** `date` moved by whole months, clamped to the target month's last day. */
+function addMonthsClamped(date: Date, months: number): Date {
+  const target = new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, 1)
+  );
+  const lastDay = new Date(
+    Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)
+  ).getUTCDate();
+  return new Date(
+    Date.UTC(
+      target.getUTCFullYear(),
+      target.getUTCMonth(),
+      Math.min(date.getUTCDate(), lastDay),
+      date.getUTCHours(),
+      date.getUTCMinutes(),
+      date.getUTCSeconds(),
+      date.getUTCMilliseconds()
+    )
+  );
+}
+
+/** The month-long slice of a yearly provider period that `now` falls in. */
+function monthSliceOf(start: Date, end: Date, now: Date): UsageWindow {
+  let sliceStart = start;
+  for (let months = 1; months <= 12; months++) {
+    const next = addMonthsClamped(start, months);
+    if (next > now) {
+      return { start: sliceStart, end: next < end ? next : end };
+    }
+    sliceStart = next;
+  }
+  return { start: sliceStart, end };
+}
+
+/**
+ * The window an org's quota is counted over, so the figure shown, the figure
+ * admitted on and the figure billed are the same number.
+ *
+ * A paid org inside its provider period counts that period, which is what
+ * overage is billed on; a yearly period counts the month of it that `now` is
+ * in, since the limit is monthly. Everyone else counts the UTC calendar month,
+ * but from the end of the last paid period when that ended during the month:
+ * runs before it were covered by the paid plan.
+ */
+export function resolveUsageWindow(
+  sub: UsageWindowSubscription | null | undefined,
+  now: Date = new Date()
+): UsageWindow {
+  const periodStart = sub?.currentPeriodStart ?? null;
+  const periodEnd = sub?.currentPeriodEnd ?? null;
+
+  if (
+    sub?.plan &&
+    sub.plan !== "free" &&
+    periodStart &&
+    periodEnd &&
+    periodStart <= now &&
+    now < periodEnd
+  ) {
+    return periodEnd.getTime() - periodStart.getTime() > MAX_MONTHLY_PERIOD_MS
+      ? monthSliceOf(periodStart, periodEnd, now)
+      : { start: periodStart, end: periodEnd };
+  }
+
+  const monthStart = startOfCurrentMonthUtc(now);
+  const monthEnd = startOfNextMonthUtc(now);
+  if (periodEnd && periodEnd > monthStart && periodEnd <= now) {
+    return { start: periodEnd, end: monthEnd };
+  }
+  return { start: monthStart, end: monthEnd };
+}
+
 export function effectiveExecutionLimit(
   maxExecutionsPerMonth: number,
   debtExecutions: number

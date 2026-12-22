@@ -143,6 +143,9 @@ export interface BillingProvider {
 
   getBillingDetails(customerId: string): Promise<BillingDetails>;
 
+  /** Where the provider sends receipts and shows checkout as paying. */
+  updateCustomerEmail(customerId: string, email: string): Promise<void>;
+
   verifyWebhook(body: string, signature: string): Promise<BillingWebhookEvent>;
 
   getSubscriptionDetails(subscriptionId: string): Promise<SubscriptionDetails>;

@@ -64,6 +64,7 @@ Deposit assets into the ERC-4626 vault and receive shares
 | `receiver` | `address` | Yes |  |  | Receiver Address (address). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -93,6 +94,7 @@ Mint exact vault shares by depositing the required amount of assets
 | `receiver` | `address` | Yes |  |  | Receiver Address (address). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -123,6 +125,7 @@ Withdraw assets from the ERC-4626 vault by specifying asset amount
 | `owner` | `address` | Yes |  |  | Share Owner Address (address). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -153,6 +156,7 @@ Redeem shares from the ERC-4626 vault for underlying assets
 | `owner` | `address` | Yes |  |  | Share Owner Address (address). |
 | `gasLimitMultiplier` | `string` | No |  |  | Gas Limit. |
 | `sponsorGas` | `boolean` | No | `true` |  | Sponsor gas. When on, the transaction goes through gas sponsorship first and falls back to your own wallet if sponsorship is unavailable on this network or your credits are spent. Turn it off to always pay gas from your own wallet. Sponsorship is never used when Send as is not Normal transaction or the node signs through a Safe, and on Write Contract when Simulate at is set to Next block. Shown when the network supports gas sponsorship. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -177,6 +181,7 @@ Get the address of the underlying asset token for this vault
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -198,6 +203,7 @@ Get the total amount of underlying assets held by the vault
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -219,6 +225,7 @@ Get the total supply of vault shares
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -241,6 +248,7 @@ Get the vault share balance of an address
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
 | `account` | `address` | Yes |  |  | Wallet Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -263,6 +271,7 @@ Convert a vault share amount to its underlying asset value at the current rate
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
 | `shares` | `uint256` | Yes |  |  | Shares Amount (wei) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -285,6 +294,7 @@ Convert an asset amount to the equivalent vault shares at the current rate
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
 | `assets` | `uint256` | Yes |  |  | Asset Amount (wei) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -307,6 +317,7 @@ Preview how many shares a given asset deposit would yield
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
 | `assets` | `uint256` | Yes |  |  | Asset Amount (wei) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -329,6 +340,7 @@ Preview how many assets are needed to mint a given number of shares
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
 | `shares` | `uint256` | Yes |  |  | Shares Amount (wei) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -351,6 +363,7 @@ Preview how many shares must be burned to withdraw a given asset amount
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
 | `assets` | `uint256` | Yes |  |  | Asset Amount (wei) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -373,6 +386,7 @@ Preview how many assets a given share redemption would yield
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
 | `shares` | `uint256` | Yes |  |  | Shares Amount (wei) (uint256). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -395,6 +409,7 @@ Get the maximum amount of assets that can be deposited for a receiver
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
 | `receiver` | `address` | Yes |  |  | Receiver Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -417,6 +432,7 @@ Get the maximum number of shares that can be minted for a receiver
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
 | `receiver` | `address` | Yes |  |  | Receiver Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -439,6 +455,7 @@ Get the maximum amount of assets that can be withdrawn by an owner
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
 | `owner` | `address` | Yes |  |  | Owner Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -461,6 +478,7 @@ Get the maximum number of shares that can be redeemed by an owner
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
 | `owner` | `address` | Yes |  |  | Owner Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -482,6 +500,7 @@ Get the number of decimals the vault share token uses, which mirrors the underly
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -503,6 +522,7 @@ Get the amount of underlying asset held by the vault and available to withdraw o
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -524,6 +544,7 @@ Get the total amount of underlying asset currently borrowed from the vault
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -545,6 +566,7 @@ Get the current borrow interest rate as a yield per second, scaled by 10^27
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -566,6 +588,7 @@ Get the vault's monotonically increasing interest accumulator, used to derive re
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -587,6 +610,7 @@ Get the shares accrued to the protocol and vault governor as fees but not yet co
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -609,6 +633,7 @@ Get the amount of underlying asset an account currently owes the vault
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
 | `account` | `address` | Yes |  |  | Account Address (address). |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -630,6 +655,7 @@ Get the address of the price oracle this vault prices collateral and liabilities
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -651,6 +677,7 @@ Get the unit of account the vault denominates risk calculations in. Often a toke
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -672,6 +699,7 @@ Get the address of the Ethereum Vault Connector this vault is bound to
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 
@@ -693,6 +721,7 @@ Get the address that deployed this vault
 | --- | --- | --- | --- | --- | --- |
 | `network` | `string` | Yes |  | chain ids `1`, `8453` | Network. |
 | `contractAddress` | `string` | Yes |  |  | Euler V2 Vault Address. |
+| `rpcConfig` | `string` | No | `auto` |  | RPC endpoint. Which RPC endpoints this node uses on its network. Chain default follows the default endpoint set for the chain in organization settings, or KeeperHub's endpoints when the chain has none. |
 
 ### Outputs
 

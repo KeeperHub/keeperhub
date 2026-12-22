@@ -7,7 +7,7 @@
 
 import {
   effectiveExecutionLimit,
-  startOfCurrentMonthUtc,
+  type UsageWindow,
 } from "./execution-limit-core";
 import { isBillingEnabled } from "./feature-flag";
 import {
@@ -26,9 +26,9 @@ import {
  * from drifting: the cron reads it in bulk for every active org, the banner
  * endpoint reads it for one org, and both get the same percentage.
  *
- * The window is the UTC calendar month, matching admission
- * (execution-limit-core.startOfCurrentMonthUtc) rather than the Stripe billing
- * cycle, so an org is warned against the limit that will actually refuse it.
+ * The window is execution-limit-core.resolveUsageWindow, the same one admission
+ * counts and overage bills on, so an org is warned against the limit that will
+ * actually refuse or charge it.
  */
 
 /** Evaluated high to low; the first match is the threshold an org has reached. */
@@ -55,7 +55,7 @@ export type QuotaStatus = {
   organizationId: string;
   plan: PlanName;
   planLabel: string;
-  /** Billable executions counted in the current UTC month. */
+  /** Billable executions counted in the usage window. */
   used: number;
   /** Included limit reduced by active debt, the number that actually gates. */
   limit: number;
@@ -74,10 +74,6 @@ export type QuotaStatus = {
   overageRatePerThousand: number | null;
 };
 
-function startOfNextMonthUtc(now: Date): Date {
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
-}
-
 /**
  * Turn a counted usage figure into a quota status. No DB access, so both the
  * bulk cron path and the single-org path share the arithmetic.
@@ -91,9 +87,8 @@ export function buildQuotaStatus(params: {
   planOverrides: Partial<PlanLimits> | null | undefined;
   used: number;
   debtExecutions: number;
-  now?: Date;
+  window: UsageWindow;
 }): QuotaStatus | null {
-  const now = params.now ?? new Date();
   const limits = getPlanLimits(params.plan, params.tier, params.planOverrides);
   const includedLimit = limits.maxExecutionsPerMonth;
 
@@ -116,8 +111,8 @@ export function buildQuotaStatus(params: {
     debtExecutions: params.debtExecutions,
     usagePercent,
     threshold: crossedQuotaThreshold(usagePercent),
-    periodStart: startOfCurrentMonthUtc(now),
-    periodEnd: startOfNextMonthUtc(now),
+    periodStart: params.window.start,
+    periodEnd: params.window.end,
     paygEligible: params.plan === PAYG_PLAN_NAME && isBillingEnabled(),
     overageRatePerThousand: planDef.overage.enabled
       ? planDef.overage.ratePerThousand

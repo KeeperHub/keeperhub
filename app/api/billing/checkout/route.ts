@@ -26,6 +26,10 @@ import { organizationSubscriptions } from "@/lib/db/schema";
 import { HttpStatus } from "@/lib/http-status";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { applyRateLimitHeaders } from "@/lib/rate-limit-headers";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { checkBillingRateLimit } from "../_lib/rate-limit";
 
@@ -191,8 +195,8 @@ async function handleExistingSubscription(
       organizationId: activeOrgId,
       authMethod: "session",
     },
-    action: "subscription.change_requested",
-    resourceType: "subscription",
+    action: AUDIT_ACTIONS.subscriptionChangeRequested,
+    resourceType: AUDIT_RESOURCE_TYPES.subscription,
     resourceId: activeOrgId,
     before: { plan: currentSub.plan, tier: currentSub.tier },
     after: {
@@ -311,8 +315,8 @@ export async function POST(request: Request): Promise<NextResponse> {
     const target = resolvePriceId(priceId);
     await recordAuditEvent({
       actor: { userId, organizationId: activeOrgId, authMethod: "session" },
-      action: "subscription.checkout_started",
-      resourceType: "subscription",
+      action: AUDIT_ACTIONS.subscriptionCheckoutStarted,
+      resourceType: AUDIT_RESOURCE_TYPES.subscription,
       resourceId: activeOrgId,
       after: {
         plan: target?.plan ?? null,

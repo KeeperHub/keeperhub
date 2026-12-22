@@ -4,7 +4,13 @@ import { PAYG_OVERFLOW_REASON } from "../lib/billing/payg/constants";
 import { executionDebt, organizationSubscriptions } from "../lib/db/schema";
 import { checkExecutionLimitForExecutor } from "./billing-guard";
 
-type SubRow = { plan: string; tier: string | null; status: string };
+type SubRow = {
+  plan: string;
+  tier: string | null;
+  status: string;
+  currentPeriodStart?: Date | null;
+  currentPeriodEnd?: Date | null;
+};
 
 // The guard awaits `.where(...)` directly for debt and `.where(...).limit(1)`
 // for the subscription, so the fake resolves both shapes from one object.
@@ -124,5 +130,32 @@ describe("checkExecutionLimitForExecutor pay-as-you-go admission", () => {
 
     // Subscription plus debt only. A third select is the config lookup coming back.
     expect(db.select).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("checkExecutionLimitForExecutor usage window", () => {
+  it("counts a downgraded org from the end of its paid period", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-14T13:00:00.000Z") });
+    try {
+      const db = fakeDb({
+        sub: {
+          plan: "free",
+          tier: null,
+          status: "canceled",
+          currentPeriodStart: new Date("2026-11-06T11:19:44.000Z"),
+          currentPeriodEnd: new Date("2026-12-06T11:19:44.000Z"),
+        },
+        used: 1,
+        debt: 0,
+      });
+
+      await checkExecutionLimitForExecutor(asDb(db), "org_6");
+
+      const countQuery = JSON.stringify(db.execute.mock.calls[0]?.[0]);
+      expect(countQuery).toContain("2026-12-06T11:19:44.000Z");
+      expect(countQuery).not.toContain("2026-12-01T00:00:00.000Z");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

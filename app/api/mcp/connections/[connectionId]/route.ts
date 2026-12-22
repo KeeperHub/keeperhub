@@ -4,6 +4,10 @@ import { getConnection, revokeConnection } from "@/lib/mcp/connections";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { bumpScopeEpoch } from "@/lib/mcp/scope-policy";
 import { requireScope } from "@/lib/middleware/require-scope";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { resolveCaller } from "../_lib/guard";
 
@@ -53,7 +57,7 @@ export async function DELETE(
     await bumpScopeEpoch(connection.userId, caller.organizationId);
 
     await recordAuditEvent({
-      action: "mcp_connection.revoked",
+      action: AUDIT_ACTIONS.mcpConnectionRevoked,
       actor: {
         apiKeyId: caller.apiKeyId ?? null,
         authMethod: caller.authMethod,
@@ -67,7 +71,7 @@ export async function DELETE(
         subjectUserId: connection.userId,
       },
       resourceId: connectionId,
-      resourceType: "mcp_connection",
+      resourceType: AUDIT_RESOURCE_TYPES.mcpConnection,
     });
 
     return NextResponse.json({ success: true });

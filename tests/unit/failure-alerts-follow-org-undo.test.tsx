@@ -32,6 +32,11 @@ vi.mock("sonner", () => {
 });
 
 import { WorkflowFailureAlerts } from "@/components/failure-alerts/workflow-failure-alerts";
+import {
+  mapCountSettings,
+  OPTIONAL_FAILURE_KINDS,
+  type OptionalFailureKind,
+} from "@/lib/analytics/failure-kinds";
 import type {
   ChannelView,
   WorkflowAlertView,
@@ -82,6 +87,9 @@ function ownView(extra: Partial<Loaded> = {}): Loaded {
     org: {
       threshold: 3,
       timeLimitMinutes: null,
+      countExternal: true,
+      countSystem: true,
+      countProvider: true,
       remindDaily: false,
       notifyRecovery: true,
       recipientUserIds: ["u1", "u2"],
@@ -93,6 +101,9 @@ function ownView(extra: Partial<Loaded> = {}): Loaded {
     override: {
       threshold: 3,
       timeLimitMinutes: null,
+      countExternal: null,
+      countSystem: null,
+      countProvider: null,
       recipientUserIds: ["u1"],
       customChannels: true,
       channels: OWN,
@@ -106,6 +117,9 @@ function ownView(extra: Partial<Loaded> = {}): Loaded {
     effective: {
       threshold: 3,
       timeLimitMinutes: null,
+      countExternal: true,
+      countSystem: true,
+      countProvider: true,
       emails: ["ann@example.com"],
       channels: OWN,
       source: "custom",
@@ -651,6 +665,11 @@ describe("Undo of the switch to the org rules", () => {
     const undo = await switchToOrgRules();
     expect(puts).toHaveLength(1);
     expect(puts[0]).not.toHaveProperty("customChannels");
+    expect(puts[0]).toMatchObject({
+      countExternal: null,
+      countSystem: null,
+      countProvider: null,
+    });
     expect(document.activeElement?.getAttribute("data-testid")).toBe(
       "failure-alerts-tab-org"
     );
@@ -660,6 +679,11 @@ describe("Undo of the switch to the org rules", () => {
     expect(puts[1]?.recipientUserIds).toEqual(["u1"]);
     expect(puts[1]?.customChannels).toBe(true);
     expect(puts[1]?.channels).toEqual(RESTORED);
+    expect(puts[1]).toMatchObject({
+      countExternal: null,
+      countSystem: null,
+      countProvider: null,
+    });
     expect(messages().slice(-2)).toEqual([
       "Putting them back...",
       "This workflow's own people and methods are back",
@@ -911,6 +935,12 @@ describe("the Use org rules button", () => {
     act(() => button("Use org rules").click());
     await flush();
     expect(puts).toHaveLength(1);
+    // Left out, the server would keep the workflow's own kinds.
+    expect(puts[0]).toMatchObject({
+      countExternal: null,
+      countSystem: null,
+      countProvider: null,
+    });
     const shown = toasts.find((t) => t.message === "Back on the org rules");
     expect(shown).toBeDefined();
     expect(
@@ -1064,5 +1094,226 @@ describe("the nobody-reachable banner", () => {
       "Nobody can get this workflow's alerts right now. Ask an owner or admin to fix it."
     );
     expect(container.textContent).not.toContain("Custom rules,");
+  });
+});
+
+describe("which failed runs count: the workflow's own choice or the org's", () => {
+  const box = (kind: OptionalFailureKind): HTMLButtonElement => {
+    const found = container.querySelector<HTMLButtonElement>(
+      `#wf-failure-alerts-count-${kind}`
+    );
+    if (!found) {
+      throw new Error(`no ${kind} checkbox`);
+    }
+    return found;
+  };
+  const followText = (): string =>
+    container.querySelector('[data-testid="wf-kinds-follow"]')?.textContent ??
+    "";
+  /** The saved answer echoes the kinds it was sent. */
+  const echoKinds = (): void => {
+    putReplies.push(async () => {
+      const sent = puts.at(-1) as unknown as Record<string, boolean | null>;
+      const own = ownView();
+      return {
+        ...own,
+        version: own.version + puts.length,
+        override: {
+          ...own.override,
+          countExternal: sent.countExternal,
+          countSystem: sent.countSystem,
+          countProvider: sent.countProvider,
+        },
+      };
+    });
+  };
+  const lastKinds = (): unknown => {
+    const body = puts.at(-1) as unknown as Record<string, unknown>;
+    return {
+      countExternal: body.countExternal,
+      countSystem: body.countSystem,
+      countProvider: body.countProvider,
+    };
+  };
+
+  it("unchecking a kind saves the workflow's own choice; checking it back before the save follows the org again", async () => {
+    await render();
+    expect(followText()).toContain("The org's choice");
+    act(() => box("system").click());
+    expect(box("system").getAttribute("aria-checked")).toBe("false");
+    expect(followText()).toContain("This workflow's own choice");
+    act(() => box("system").click());
+    expect(followText()).toContain("The org's choice");
+    await autosave();
+    // Back where it started: nothing to save.
+    expect(puts).toHaveLength(0);
+  });
+
+  it("an own choice saves both kinds; once saved, matching the org keeps it its own until Use the org's choice", async () => {
+    await render();
+    echoKinds();
+    act(() => box("system").click());
+    await autosave();
+    expect(lastKinds()).toEqual({
+      countExternal: true,
+      countSystem: false,
+      countProvider: true,
+    });
+    // Saved as its own: checking System again matches the org but stays its own.
+    echoKinds();
+    act(() => box("system").click());
+    await autosave();
+    expect(lastKinds()).toEqual({
+      countExternal: true,
+      countSystem: true,
+      countProvider: true,
+    });
+    expect(followText()).toContain("This workflow's own choice");
+    echoKinds();
+    act(() => button("Use the org's choice").click());
+    await autosave();
+    expect(lastKinds()).toEqual({
+      countExternal: null,
+      countSystem: null,
+      countProvider: null,
+    });
+    expect(followText()).toContain("The org's choice");
+  });
+
+  it.each(OPTIONAL_FAILURE_KINDS.map((kind) => [kind.label, kind] as const))(
+    "unchecking %s saves it as the workflow's own",
+    async (_, kind) => {
+      await render();
+      echoKinds();
+      act(() => box(kind.key).click());
+      await autosave();
+      expect(lastKinds()).toEqual(
+        mapCountSettings((setting) => setting !== kind.setting)
+      );
+    }
+  );
+
+  it("names the kinds that still follow the org when a save set only some", async () => {
+    getView = () => {
+      const own = ownView();
+      return {
+        ...own,
+        override: {
+          ...own.override,
+          countExternal: null,
+          countSystem: null,
+          countProvider: false,
+        },
+      };
+    };
+    await render();
+    expect(followText()).toContain(
+      "This workflow's own choice for Provider. External and System follow the org's choice, so org changes reach them."
+    );
+    expect(followText()).not.toContain("Org changes do not reach it");
+  });
+
+  it("says the one kind that follows the org in the singular, and when the rest match the org", async () => {
+    getView = () => {
+      const own = ownView();
+      return {
+        ...own,
+        override: {
+          ...own.override,
+          countExternal: true,
+          countSystem: true,
+          countProvider: null,
+        },
+      };
+    };
+    await render();
+    expect(followText()).toContain(
+      "This workflow's own choice for External and System, the same as the org's today. Provider follows the org's choice, so org changes reach it."
+    );
+  });
+
+  it("while it follows the org, the boxes show the org's choice", async () => {
+    getView = () => {
+      const own = ownView();
+      return { ...own, org: { ...own.org, countSystem: false } };
+    };
+    await render();
+    expect(box("system").getAttribute("aria-checked")).toBe("false");
+    expect(box("external").getAttribute("aria-checked")).toBe("true");
+    expect(followText()).toContain("The org's choice");
+  });
+
+  it("names each box by its kind alone, with the hint as its description", async () => {
+    await render();
+    const system = box("system");
+    const name = document.getElementById(
+      system.getAttribute("aria-labelledby") ?? ""
+    );
+    expect(name?.textContent).toBe("System");
+    const hint = document.getElementById(
+      system.getAttribute("aria-describedby") ?? ""
+    );
+    expect(hint?.textContent).toBe("KeeperHub's side");
+  });
+});
+
+describe("an own choice that matches the org's", () => {
+  it.each([
+    [
+      "System",
+      { countExternal: true, countSystem: false, countProvider: true },
+    ],
+    [
+      "External",
+      { countExternal: false, countSystem: true, countProvider: true },
+    ],
+    [
+      "Provider",
+      { countExternal: true, countSystem: true, countProvider: false },
+    ],
+  ])(
+    "does not say the same as the org's when only %s differs",
+    async (_, kinds) => {
+      getView = () => {
+        const own = ownView();
+        return { ...own, override: { ...own.override, ...kinds } };
+      };
+      await render();
+      const follow =
+        container.querySelector('[data-testid="wf-kinds-follow"]')
+          ?.textContent ?? "";
+      expect(follow).toContain("This workflow's own choice.");
+      expect(follow).not.toContain("the same as the org's");
+    }
+  );
+
+  it("says it is the same as the org's today, and Use the org's choice keeps focus on the boxes", async () => {
+    getView = () => {
+      const own = ownView();
+      return {
+        ...own,
+        override: {
+          ...own.override,
+          countExternal: true,
+          countSystem: true,
+          countProvider: true,
+        },
+      };
+    };
+    await render();
+    const follow =
+      container.querySelector('[data-testid="wf-kinds-follow"]')?.textContent ??
+      "";
+    expect(follow).toContain(
+      "This workflow's own choice, the same as the org's today."
+    );
+    const reset = button("Use the org's choice");
+    reset.focus();
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 0;
+    });
+    act(() => reset.click());
+    expect(document.activeElement?.id).toBe("wf-failure-alerts-count-external");
   });
 });

@@ -5,6 +5,7 @@ import {
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { FUNDING_SHORTFALL_PATTERNS } from "@/lib/errors/funding-shortfall";
 import { ErrorCategory } from "@/lib/logging";
+import { ORG_RPC_FAILURE_PREFIX } from "@/lib/rpc/engine/org-rpc-error";
 
 export { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 
@@ -20,8 +21,11 @@ export { ExecutionErrorType } from "@/lib/errors/execution-error-type";
  *                    configured the workflow to call (HTTP request / webhook
  *                    transport failures such as timeouts, connection resets, DNS
  *                    failures) where neither the customer's config nor KeeperHub
- *                    is at fault. RPC endpoints are KeeperHub-managed, so an
- *                    `RPC failed ...` message stays "system" here. Two things
+ *                    is at fault. "provider" is a provider KeeperHub runs on
+ *                    failing on our own call: managed RPC endpoints, wallet
+ *                    custody and signing, gas sponsorship. RPC endpoints are
+ *                    KeeperHub-managed, so an `RPC failed ...` message is
+ *                    "provider" here, never "external". Two things
  *                    override that. The private-mempool relay a node opted
  *                    into is one we point at but do not operate: the RPC layer
  *                    tags it at the failure site and the step forwards it as
@@ -29,9 +33,9 @@ export { ExecutionErrorType } from "@/lib/errors/execution-error-type";
  *                    is a funding shortfall is not an endpoint failure at all:
  *                    every endpoint reads the same balance, so it stays with
  *                    the wallet that could not pay.
- *   - code:          a `PREFIX-NNNN` system error code for system failures, or
- *                    null for user and external failures (which surface their
- *                    raw message).
+ *   - code:          a `PREFIX-NNNN` system error code for system and
+ *                    provider failures, or null for user and external failures
+ *                    (which surface their raw message).
  *
  * The classifier is intentionally pattern-driven against real production
  * messages observed for managed clients (Sky/Ajna) so the resulting
@@ -345,29 +349,40 @@ const RULES: readonly Rule[] = [
     code: DEFAULT_SYSTEM_ERROR_CODE,
   })),
 
-  // User-config: the user's own RPC preference redirected (never followed).
+  // External: an organization's own RPC endpoints are its chosen provider,
+  // so their exhaustion is not a platform fault. Must precede the rules below.
+  {
+    pattern: new RegExp(
+      `${ORG_RPC_FAILURE_PREFIX} (Solana )?RPC failed on (both endpoints|primary endpoint)`,
+      "i"
+    ),
+    errorCategory: ErrorCategory.NETWORK_RPC,
+    errorType: ExecutionErrorType.EXTERNAL,
+    code: null,
+  },
+  // User-config: the organization's own RPC endpoint redirected (never followed).
   // Steps pass its errorClass; this is for paths that classify by text alone.
   // Anchored to the error or a known step wrapper, so quoted text cannot match.
   {
     pattern:
-      /^(?:(?:Failed to check (?:balance|token balance|allowance)|Failed to fetch transaction|Failed to read nonce|Failed to read token metadata(?: or balance)?|Event query failed|Multicall batch \d+\/\d+ failed):\s*)?Your RPC preference for .+ answered with a redirect/i,
+      /^(?:(?:Failed to check (?:balance|token balance|allowance)|Failed to fetch transaction|Failed to read nonce|Failed to read token metadata(?: or balance)?|Event query failed|Multicall batch \d+\/\d+ failed):\s*)?Your RPC endpoint for .+ answered with a redirect/i,
     errorCategory: ErrorCategory.CONFIGURATION,
     errorType: ExecutionErrorType.USER,
     code: null,
   },
-  // System: RPC endpoints are KeeperHub-managed infrastructure, so a failover
-  // exhaustion is a platform fault, not a third-party dependency failure.
+  // Provider: RPC endpoints are KeeperHub-managed, so a failover exhaustion is
+  // a provider we run on failing, not a third-party dependency failure.
   {
     pattern: /^Failed to check balance:\s*RPC failed/i,
     errorCategory: ErrorCategory.NETWORK_RPC,
-    errorType: ExecutionErrorType.SYSTEM,
+    errorType: ExecutionErrorType.PROVIDER,
     code: "N-0001",
   },
   // `primary endpoint` is the same exhaustion when no fallback is configured.
   {
     pattern: /RPC failed on (both endpoints|primary endpoint)/i,
     errorCategory: ErrorCategory.NETWORK_RPC,
-    errorType: ExecutionErrorType.SYSTEM,
+    errorType: ExecutionErrorType.PROVIDER,
     code: "N-0001",
   },
   // The RPC managers' per-attempt timeout wrapper produces this shape, so a
@@ -378,7 +393,7 @@ const RULES: readonly Rule[] = [
   {
     pattern: /^Timeout after \d+ms/i,
     errorCategory: ErrorCategory.NETWORK_RPC,
-    errorType: ExecutionErrorType.SYSTEM,
+    errorType: ExecutionErrorType.PROVIDER,
     code: "N-0001",
   },
   // KEEP-966: the execution finalize gate could not get a definitive
@@ -389,7 +404,7 @@ const RULES: readonly Rule[] = [
     pattern:
       /^On-chain verification failed.*\((receipt not found|RPC verification timed out)/i,
     errorCategory: ErrorCategory.NETWORK_RPC,
-    errorType: ExecutionErrorType.SYSTEM,
+    errorType: ExecutionErrorType.PROVIDER,
     code: "N-0001",
   },
   // User-config: missing or unrecognized network input. Unanchored so
@@ -563,10 +578,19 @@ const RULES: readonly Rule[] = [
     errorType: ExecutionErrorType.SYSTEM,
     code: "C-0003",
   },
+  // Provider: the wallet custody provider refused or failed a signing call.
+  {
+    pattern:
+      /Turnkey returned (status|unexpected)|Signature missing from Turnkey response/i,
+    errorCategory: ErrorCategory.INFRASTRUCTURE,
+    errorType: ExecutionErrorType.PROVIDER,
+    code: "C-0003",
+  },
+  // Provider: the org wallet could not be loaded from its custody provider.
   {
     pattern: /^Failed to initialize organization wallet/i,
     errorCategory: ErrorCategory.INFRASTRUCTURE,
-    errorType: ExecutionErrorType.SYSTEM,
+    errorType: ExecutionErrorType.PROVIDER,
     code: "C-0003",
   },
 ];
@@ -633,9 +657,14 @@ export function classifyExecutionError(
  * SYSTEM. A step uses it so failOnError=false never softens the failure.
  */
 export function userOrSystemErrorClass(message: string): ExecutionErrorType {
-  return classifyExecutionError(message).errorType === ExecutionErrorType.USER
-    ? ExecutionErrorType.USER
-    : ExecutionErrorType.SYSTEM;
+  const { errorType } = classifyExecutionError(message);
+  if (
+    errorType === ExecutionErrorType.USER ||
+    errorType === ExecutionErrorType.PROVIDER
+  ) {
+    return errorType;
+  }
+  return ExecutionErrorType.SYSTEM;
 }
 
 /**
@@ -692,9 +721,10 @@ export function applyErrorClassHint(
       code: null,
     };
   }
+  // System and provider are both platform-side: keep the code so it pages.
   return {
     errorCategory: classification.errorCategory,
-    errorType: ExecutionErrorType.SYSTEM,
+    errorType: hint,
     code: classification.code ?? DEFAULT_SYSTEM_ERROR_CODE,
   };
 }

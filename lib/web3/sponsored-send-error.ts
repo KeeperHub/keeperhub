@@ -94,7 +94,7 @@ export function resolveSponsoredSendError(
       // not confirm. Without it the transaction exists on-chain and nowhere in
       // our data, which leaves nothing to reconcile against.
       ...(error.txHash ? { transactionHash: error.txHash } : {}),
-      errorClass: ExecutionErrorType.SYSTEM,
+      errorClass: ExecutionErrorType.PROVIDER,
     };
   }
 

@@ -18,6 +18,10 @@ import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { applyRateLimitHeaders } from "@/lib/rate-limit-headers";
 import { sanitizeDescription } from "@/lib/sanitize-description";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { formatActionConfigValidationResponse } from "@/lib/workflow/validation/action-config";
 import { validateEoaExposureLock } from "@/lib/workflow/validation/eoa-workflow-lock";
@@ -311,8 +315,8 @@ export async function POST(
       authMethod: authContext.authMethod,
       apiKeyId: authContext.apiKeyId,
     },
-    action: "workflow.listed",
-    resourceType: "workflow",
+    action: AUDIT_ACTIONS.workflowListed,
+    resourceType: AUDIT_RESOURCE_TYPES.workflow,
     resourceId: workflowId,
     after: { slug: result.listing.listedSlug },
     metadata: buildAuditMetadata(request),
@@ -414,8 +418,8 @@ export async function PATCH(
       authMethod: authContext.authMethod,
       apiKeyId: authContext.apiKeyId,
     },
-    action: "workflow.listing_updated",
-    resourceType: "workflow",
+    action: AUDIT_ACTIONS.workflowListingUpdated,
+    resourceType: AUDIT_RESOURCE_TYPES.workflow,
     resourceId: workflowId,
     metadata: buildAuditMetadata(request),
   });
@@ -464,8 +468,8 @@ export async function DELETE(
       authMethod: authContext.authMethod,
       apiKeyId: authContext.apiKeyId,
     },
-    action: "workflow.unlisted",
-    resourceType: "workflow",
+    action: AUDIT_ACTIONS.workflowUnlisted,
+    resourceType: AUDIT_RESOURCE_TYPES.workflow,
     resourceId: workflowId,
     metadata: buildAuditMetadata(request),
   });

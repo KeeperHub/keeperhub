@@ -50,7 +50,10 @@ vi.mock("@/lib/notifications/failure-alerts/settings", () => ({
     status = 400;
   },
   loadOrgSettingsView: vi.fn(async () => ({ enabled: true })),
-  parseOrgSettings: vi.fn(async () => ({ channels: [] })),
+  parseOrgSettings: vi.fn(async () => ({
+    channels: [],
+    counted: { countExternal: null, countSystem: null, countProvider: null },
+  })),
   saveOrgSettings: mocks.saveOrgSettings,
   requeueForEvaluation: mocks.requeueForEvaluation,
   loadHistory: mocks.loadHistory,
@@ -419,5 +422,26 @@ describe("GET history page", () => {
       orgCtx()
     );
     expect(res.status).toBe(200);
+  });
+});
+
+describe("org PUT audit of the failed-run kinds", () => {
+  it("records each failed-run kind when sent, and leaves it out when kept", async () => {
+    const settingsModule = await import(
+      "@/lib/notifications/failure-alerts/settings"
+    );
+    const parse = vi.mocked(settingsModule.parseOrgSettings);
+    mocks.saveOrgSettings.mockResolvedValue({ rulesChanged: true });
+    parse.mockResolvedValueOnce({
+      channels: [],
+      counted: { countExternal: false, countSystem: null, countProvider: true },
+    } as never);
+    await orgRoute.PUT(req("PUT", { threshold: 3 }), orgCtx());
+    const call = mocks.recordAuditEvent.mock.calls.at(-1) ?? [];
+    const { after } = call[0] as { after: Record<string, unknown> };
+    expect(after.countExternal).toBe(false);
+    expect(after).not.toHaveProperty("countSystem", null);
+    expect(after.countSystem).toBeUndefined();
+    expect(after.countProvider).toBe(true);
   });
 });

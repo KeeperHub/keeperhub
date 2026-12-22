@@ -1,18 +1,21 @@
-import { getRpcProvider } from "@/lib/rpc/provider-factory";
+import { rpc } from "@/lib/rpc/engine";
+import type { RpcScope } from "@/lib/rpc/engine/types";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 
 /**
  * The manager for reads beside a send that carry no transaction data (token
  * decimals, symbol, balance; the trace of a mined transaction). A private
  * relay such as Flashbots Protect refuses eth_call and debug_traceTransaction,
- * so those go to the chain's public RPC; the transaction itself never does.
+ * so those go to the chain's public RPC on the same scope; the transaction
+ * itself never does.
  */
-export function readRpcFor(
+export async function readRpcFor(
   sendRpc: RpcProviderManager,
-  options: { chainId: number; userId?: string }
+  options: { chainId: number; scope: RpcScope }
 ): Promise<RpcProviderManager> {
   if (!sendRpc.hasPrivateRelayPrimary()) {
-    return Promise.resolve(sendRpc);
+    return sendRpc;
   }
-  return getRpcProvider({ chainId: options.chainId, userId: options.userId });
+  const client = await rpc.evm(options.scope, options.chainId);
+  return client.manager;
 }

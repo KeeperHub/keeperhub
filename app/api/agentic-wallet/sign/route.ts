@@ -49,6 +49,10 @@ import { verifyWorkflowBinding } from "@/lib/agentic-wallet/workflow-binding";
 import { db } from "@/lib/db";
 import { agenticWallets } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 export const dynamic = "force-dynamic";
@@ -542,8 +546,8 @@ export async function POST(request: Request): Promise<Response> {
     // an approval, which is audited separately on /approve.
     await recordAuditEvent({
       actor: { userId: null, organizationId: null, authMethod: "internal" },
-      action: "agentic_wallet.signed",
-      resourceType: "agentic_wallet",
+      action: AUDIT_ACTIONS.agenticWalletSigned,
+      resourceType: AUDIT_RESOURCE_TYPES.agenticWallet,
       resourceId: auth.subOrgId,
       after: {
         chain,

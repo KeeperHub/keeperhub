@@ -21,10 +21,11 @@ import type {
 } from "../errors/execution-status";
 import type { ErrorCategory } from "../logging";
 import type { PythSignal } from "../pyth/price-trigger";
+import type { RpcEndpointUsage, RpcOrigin } from "../rpc/engine/types";
 import type { IntegrationType } from "../types/integration";
 import { generateId } from "../utils/id";
 import type { RunOutcomeCode } from "../workflow/executor/run-outcome-keys";
-import { countedRunSql } from "./counted-runs";
+import { countedRunSql, legacyCountedRunSql } from "./counted-runs";
 
 // These enums are created by @workflow/world-postgres migrations in the public
 // schema and referenced by workflow.workflow_runs / workflow.workflow_steps.
@@ -900,19 +901,34 @@ export const workflowExecutions = pgTable(
     ),
     // Failure-alert streaks (loadStreakRuns): newest counted runs without walking refused rows.
     // Keyed on an expression so no other index can serve that ORDER BY.
-    index("idx_workflow_executions_workflow_started_counted")
+    index("idx_workflow_executions_workflow_started_counted_v2")
       .on(
         table.workflowId,
         sql`(CASE WHEN ${table.status} <> 'skipped' THEN ${table.startedAt} END) DESC`
       )
       .where(countedRunSql(table)),
     // The failure streak (loadStreakRuns without notLanded): same key, not landed runs left out.
-    index("idx_workflow_executions_workflow_started_landed")
+    index("idx_workflow_executions_workflow_started_landed_v2")
       .on(
         table.workflowId,
         sql`(CASE WHEN ${table.status} <> 'skipped' THEN ${table.startedAt} END) DESC`
       )
       .where(sql`${countedRunSql(table)} AND ${table.status} <> 'not_landed'`),
+    // Replaced by the _v2 pair (0186); dropped once that release is out everywhere (#3002).
+    index("idx_workflow_executions_workflow_started_counted")
+      .on(
+        table.workflowId,
+        sql`(CASE WHEN ${table.status} <> 'skipped' THEN ${table.startedAt} END) DESC`
+      )
+      .where(legacyCountedRunSql(table)),
+    index("idx_workflow_executions_workflow_started_landed")
+      .on(
+        table.workflowId,
+        sql`(CASE WHEN ${table.status} <> 'skipped' THEN ${table.startedAt} END) DESC`
+      )
+      .where(
+        sql`${legacyCountedRunSql(table)} AND ${table.status} <> 'not_landed'`
+      ),
     index("idx_workflow_executions_status").on(table.status),
     index("idx_workflow_executions_user_id").on(table.userId),
     // Backs the FK to organization: without it the RI check on an organization
@@ -1020,6 +1036,16 @@ export const workflowExecutionLogs = pgTable(
      * user their own steps filter on it.
      */
     deletedAt: timestamp("deleted_at"),
+    /**
+     * Which endpoint served the step's RPC calls: the organization's own
+     * (`rpcConfigId` names the config) or KeeperHub's. Null for steps that
+     * made no RPC call and for rows written before attribution existed.
+     */
+    rpcOrigin: text("rpc_origin").$type<RpcOrigin>(),
+    rpcConfigId: text("rpc_config_id"),
+    rpcFailedOver: boolean("rpc_failed_over"),
+    /** Every endpoint the RPC calls reached, with their counts. */
+    rpcEndpoints: jsonb("rpc_endpoints").$type<RpcEndpointUsage[]>(),
   },
   (table) => [
     index("idx_exec_logs_started_at").on(table.startedAt),
@@ -1041,6 +1067,11 @@ export const workflowExecutionLogs = pgTable(
     index("idx_exec_logs_sponsored_execution")
       .on(table.executionId)
       .where(sql`${table.output} ->> 'sponsored' = 'true'`),
+    // The runs RPC endpoint filter and its counts read only these columns per
+    // run. rpc_config_id is never set without rpc_origin.
+    index("idx_exec_logs_rpc_execution")
+      .on(table.executionId, table.rpcOrigin, table.rpcConfigId)
+      .where(sql`${table.rpcOrigin} IS NOT NULL`),
   ]
 );
 
@@ -1281,6 +1312,13 @@ export {
   workflowPayments,
 } from "./schema-payments";
 export { platformSwitches } from "./schema-platform-switches";
+export {
+  type OrganizationRpcConfigRow,
+  organizationRpcChainPolicy,
+  organizationRpcConfigs,
+  organizationRpcUsageHourly,
+  organizationRpcUsageReports,
+} from "./schema-rpc";
 export {
   type NewTempoHeldPayment,
   type TempoHeldPayment,

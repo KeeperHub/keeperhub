@@ -23,6 +23,9 @@ function override(
     organizationId: "org",
     threshold: null,
     timeLimitMinutes: null,
+    countExternal: null,
+    countSystem: null,
+    countProvider: null,
     recipientUserIds: null,
     customChannels: false,
     pausedUntil: null,
@@ -54,7 +57,56 @@ describe("mergePolicy", () => {
     expect(policy.threshold).toBe(3);
     expect(policy.timeLimitMinutes).toBe(360);
     expect(policy.recipientUserIds).toBeNull();
+    expect(policy.counted).toEqual({
+      external: true,
+      system: true,
+      provider: true,
+    });
     expect(policy.source).toBe("default");
+  });
+
+  it("counts the org's failure kinds until the workflow chooses its own, field by field", () => {
+    const org = {
+      ...DEFAULT_ORG_POLICY,
+      isDefault: false,
+      counted: { external: false, system: true, provider: true },
+    };
+    expect(mergePolicy(org, [], null, []).counted).toEqual({
+      external: false,
+      system: true,
+      provider: true,
+    });
+    const own = mergePolicy(org, [], override({ countSystem: false }), []);
+    expect(own.counted).toEqual({
+      external: false,
+      system: false,
+      provider: true,
+    });
+    const provider = mergePolicy(
+      org,
+      [],
+      override({ countProvider: false }),
+      []
+    );
+    expect(provider.counted).toEqual({
+      external: false,
+      system: true,
+      provider: false,
+    });
+    expect(provider.source).toBe("custom");
+    expect(own.source).toBe("custom");
+    const external = mergePolicy(
+      org,
+      [],
+      override({ countExternal: true }),
+      []
+    );
+    expect(external.counted).toEqual({
+      external: true,
+      system: true,
+      provider: true,
+    });
+    expect(external.source).toBe("custom");
   });
 
   it("keeps following the org for fields the override leaves alone", () => {

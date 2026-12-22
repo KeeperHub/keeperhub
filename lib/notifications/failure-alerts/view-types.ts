@@ -1,5 +1,9 @@
 // API response shapes, kept here so the browser can import them (builders are server-only).
 
+import type {
+  CountSetting,
+  CountSettings,
+} from "@/lib/analytics/failure-kinds";
 import { PAYG_BLOCK_MESSAGES } from "@/lib/billing/payg/errors";
 import type {
   FailureAlertChannelKind,
@@ -50,6 +54,7 @@ export type ConnectionView = {
   kind: FailureAlertChannelKind;
 };
 
+/** Which failed runs count is one field per FAILURE_KINDS setting; User errors always do. */
 export type OrgSettingsView = {
   enabled: boolean;
   isDefault: boolean;
@@ -64,8 +69,8 @@ export type OrgSettingsView = {
   channels: ChannelView[];
   connections: ConnectionView[];
   emailUsage: { used: number; limit: number } | null;
-  /** Workflows with their own settings, so pauses and overrides are visible to the team. */
-  customWorkflows: {
+  /** Workflows with their own settings, so pauses and overrides are visible to the team; null count settings follow the org. */
+  customWorkflows: ({
     id: string;
     name: string;
     pausedUntil: string | null;
@@ -78,7 +83,7 @@ export type OrgSettingsView = {
     disableWorkflow: boolean;
     /** Its own methods that stopped working or lost their connection. */
     brokenMethods: number;
-  }[];
+  } & CountSettings<boolean | null>)[];
   /** Last alert of any kind delivered to anyone, for "it works" proof. */
   lastAlertDeliveredAt: string | null;
   /** Send back on save; a stale one is refused with 409. */
@@ -123,7 +128,7 @@ export type OrgSettingsView = {
   unsharedConnections: ConnectionView[];
   /** Nobody can be emailed and no chat or PagerDuty channel works. */
   unreachable: boolean;
-};
+} & CountSettings;
 
 export type HistoryEntry = {
   id: string;
@@ -162,6 +167,7 @@ export type WorkflowAlertView = {
     OrgSettingsView,
     | "threshold"
     | "timeLimitMinutes"
+    | CountSetting
     | "remindDaily"
     | "notifyRecovery"
     | "recipientUserIds"
@@ -172,6 +178,7 @@ export type WorkflowAlertView = {
   >;
   /** Send back on save; a stale one is refused with 409. */
   version: number;
+  /** Count settings: null follows the org. */
   override: {
     threshold: number | null;
     timeLimitMinutes: number | null;
@@ -187,7 +194,7 @@ export type WorkflowAlertView = {
     pausedByAccount: string | null;
     /** Turn the workflow off when its alert goes out. Workflow-only. */
     disableWorkflow: boolean;
-  };
+  } & CountSettings<boolean | null>;
   effective: {
     threshold: number;
     timeLimitMinutes: number | null;
@@ -196,7 +203,7 @@ export type WorkflowAlertView = {
     source: "default" | "org" | "custom";
     /** Nobody this workflow's alerts go to can be reached: no uncapped email, no working method. */
     unreachable: boolean;
-  };
+  } & CountSettings;
   status: {
     failures: number;
     firstFailedAt: string | null;

@@ -42,7 +42,8 @@ export function getCustomerRunErrorMessage(run: RunErrorInput): string | null {
     return run.error ?? "The workflow failed. See the step details below.";
   }
 
-  // System failure: prefer the registry message keyed by the stable code.
+  // System or provider failure: prefer the registry message keyed by the
+  // stable code.
   const coded = getCustomerMessageForCode(run.errorCode ?? null);
   if (coded) {
     return coded;

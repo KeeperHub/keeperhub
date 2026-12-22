@@ -14,6 +14,10 @@ import {
 } from "@/lib/notifications/failure-alerts/route-auth";
 import { loadOrgSettingsView } from "@/lib/notifications/failure-alerts/settings";
 import { loadOrgMembers } from "@/lib/notifications/org-recipients";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 const ENDPOINT = "/api/organizations/[organizationId]/failure-alerts/pause";
@@ -57,9 +61,9 @@ async function handle(
       },
       action:
         request.method === "DELETE"
-          ? "org.failure_alerts_resumed"
-          : "org.failure_alerts_paused",
-      resourceType: "organization",
+          ? AUDIT_ACTIONS.orgFailureAlertsResumed
+          : AUDIT_ACTIONS.orgFailureAlertsPaused,
+      resourceType: AUDIT_RESOURCE_TYPES.organization,
       resourceId: organizationId,
       after,
       metadata: buildAuditMetadata(request),

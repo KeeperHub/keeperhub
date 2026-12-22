@@ -4,6 +4,7 @@ import {
   countMonthlyExecutionsForAdmission,
   countMonthlyExecutionsForDisplay,
   decideExecutionLimit,
+  resolveUsageWindow,
   statusAllowsOverage,
 } from "@/lib/billing/execution-limit-core";
 
@@ -485,5 +486,92 @@ describe("decideExecutionLimit", () => {
         statusAllowsOverage: statusAllowsOverage("trialing"),
       })
     ).toBe("blocked_debt");
+  });
+});
+
+describe("resolveUsageWindow", () => {
+  const NOW = new Date("2026-12-14T13:00:00.000Z");
+  const iso = (window: { start: Date; end: Date }): string[] => [
+    window.start.toISOString(),
+    window.end.toISOString(),
+  ];
+  const sub = (
+    plan: string,
+    start: string | null,
+    end: string | null
+  ): Parameters<typeof resolveUsageWindow>[0] => ({
+    plan,
+    currentPeriodStart: start ? new Date(start) : null,
+    currentPeriodEnd: end ? new Date(end) : null,
+  });
+
+  it("counts the calendar month for an org with no subscription", () => {
+    expect(iso(resolveUsageWindow(null, NOW))).toEqual([
+      "2026-12-01T00:00:00.000Z",
+      "2027-01-01T00:00:00.000Z",
+    ]);
+  });
+
+  it("counts the provider period a paid org is billed on", () => {
+    const window = resolveUsageWindow(
+      sub("pro", "2026-12-06T11:19:44.000Z", "2027-01-06T11:19:44.000Z"),
+      NOW
+    );
+    expect(iso(window)).toEqual([
+      "2026-12-06T11:19:44.000Z",
+      "2027-01-06T11:19:44.000Z",
+    ]);
+  });
+
+  it("starts a downgraded org's free count where its paid period ended", () => {
+    const window = resolveUsageWindow(
+      sub("free", "2026-11-06T11:19:44.000Z", "2026-12-06T11:19:44.000Z"),
+      NOW
+    );
+    expect(iso(window)).toEqual([
+      "2026-12-06T11:19:44.000Z",
+      "2027-01-01T00:00:00.000Z",
+    ]);
+  });
+
+  it("ignores a paid period that ended before this month", () => {
+    const window = resolveUsageWindow(
+      sub("free", "2026-10-06T11:19:44.000Z", "2026-11-06T11:19:44.000Z"),
+      NOW
+    );
+    expect(iso(window)).toEqual([
+      "2026-12-01T00:00:00.000Z",
+      "2027-01-01T00:00:00.000Z",
+    ]);
+  });
+
+  it("does not count a free org against a period that has not ended", () => {
+    const window = resolveUsageWindow(
+      sub("free", "2026-12-06T11:19:44.000Z", "2027-01-06T11:19:44.000Z"),
+      NOW
+    );
+    expect(iso(window)).toEqual([
+      "2026-12-01T00:00:00.000Z",
+      "2027-01-01T00:00:00.000Z",
+    ]);
+  });
+
+  it("counts from the renewal when a paid period lapsed before the provider rolled it", () => {
+    const window = resolveUsageWindow(
+      sub("pro", "2026-11-06T11:19:44.000Z", "2026-12-06T11:19:44.000Z"),
+      NOW
+    );
+    expect(window.start.toISOString()).toBe("2026-12-06T11:19:44.000Z");
+  });
+
+  it("counts one month of a yearly period, clamped to short months", () => {
+    const window = resolveUsageWindow(
+      sub("business", "2026-03-31T00:00:00.000Z", "2027-03-31T00:00:00.000Z"),
+      NOW
+    );
+    expect(iso(window)).toEqual([
+      "2026-11-30T00:00:00.000Z",
+      "2026-12-31T00:00:00.000Z",
+    ]);
   });
 });
