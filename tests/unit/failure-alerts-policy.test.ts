@@ -25,6 +25,7 @@ function override(
     timeLimitMinutes: null,
     countExternal: null,
     countSystem: null,
+    countProvider: null,
     recipientUserIds: null,
     customChannels: false,
     pausedUntil: null,
@@ -56,7 +57,11 @@ describe("mergePolicy", () => {
     expect(policy.threshold).toBe(3);
     expect(policy.timeLimitMinutes).toBe(360);
     expect(policy.recipientUserIds).toBeNull();
-    expect(policy.counted).toEqual({ external: true, system: true });
+    expect(policy.counted).toEqual({
+      external: true,
+      system: true,
+      provider: true,
+    });
     expect(policy.source).toBe("default");
   });
 
@@ -64,14 +69,31 @@ describe("mergePolicy", () => {
     const org = {
       ...DEFAULT_ORG_POLICY,
       isDefault: false,
-      counted: { external: false, system: true },
+      counted: { external: false, system: true, provider: true },
     };
     expect(mergePolicy(org, [], null, []).counted).toEqual({
       external: false,
       system: true,
+      provider: true,
     });
     const own = mergePolicy(org, [], override({ countSystem: false }), []);
-    expect(own.counted).toEqual({ external: false, system: false });
+    expect(own.counted).toEqual({
+      external: false,
+      system: false,
+      provider: true,
+    });
+    const provider = mergePolicy(
+      org,
+      [],
+      override({ countProvider: false }),
+      []
+    );
+    expect(provider.counted).toEqual({
+      external: false,
+      system: true,
+      provider: false,
+    });
+    expect(provider.source).toBe("custom");
     expect(own.source).toBe("custom");
     const external = mergePolicy(
       org,
@@ -79,7 +101,11 @@ describe("mergePolicy", () => {
       override({ countExternal: true }),
       []
     );
-    expect(external.counted).toEqual({ external: true, system: true });
+    expect(external.counted).toEqual({
+      external: true,
+      system: true,
+      provider: true,
+    });
     expect(external.source).toBe("custom");
   });
 

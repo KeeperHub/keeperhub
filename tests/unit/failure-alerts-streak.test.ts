@@ -21,8 +21,16 @@ import {
 } from "@/lib/workflow/executor/run-outcome-keys";
 
 const ALL = COUNT_ALL_FAILURES;
-const NO_SYSTEM: CountedFailures = { external: true, system: false };
-const NO_EXTERNAL: CountedFailures = { external: false, system: true };
+const NO_SYSTEM: CountedFailures = {
+  external: true,
+  system: false,
+  provider: true,
+};
+const NO_EXTERNAL: CountedFailures = {
+  external: false,
+  system: true,
+  provider: true,
+};
 
 const BASE = new Date("2026-10-28T12:00:00Z").getTime();
 
@@ -238,28 +246,45 @@ describe("summarizeStreak", () => {
       runs(["error", "error:external", "system_error", "error"]),
       null,
       10,
-      { external: false, system: false }
+      { external: false, system: false, provider: false }
     );
     expect(summary.failures).toBe(2);
   });
 
-  it("counts a provider failure as System, from either failure status", () => {
+  it("counts a provider failure as Provider, from either failure status, apart from System", () => {
     expect(failureKind({ status: "error", errorType: "provider" })).toBe(
-      "system"
+      "provider"
     );
     expect(failureKind({ status: "system_error", errorType: "provider" })).toBe(
-      "system"
+      "provider"
     );
     expect(isPlatformSide({ status: "error", errorType: "provider" })).toBe(
       true
     );
-    const summary = summarizeStreak(
-      runs(["error:provider", "system_error:provider", "error"]),
-      null,
-      10,
-      { external: true, system: false }
-    );
-    expect(summary.failures).toBe(1);
+    const spec = [
+      "error:provider",
+      "system_error:provider",
+      "system_error",
+      "error",
+    ];
+    const noProvider = summarizeStreak(runs(spec), null, 10, {
+      external: true,
+      system: true,
+      provider: false,
+    });
+    expect(noProvider.failures).toBe(2);
+    const noSystem = summarizeStreak(runs(spec), null, 10, {
+      external: true,
+      system: false,
+      provider: true,
+    });
+    expect(noSystem.failures).toBe(3);
+    const neither = summarizeStreak(runs(spec), null, 10, {
+      external: true,
+      system: false,
+      provider: false,
+    });
+    expect(neither.failures).toBe(1);
   });
 
   it("counts an error KeeperHub does not recognise (status error, type system) as User, as Analytics shows it", () => {
@@ -268,7 +293,7 @@ describe("summarizeStreak", () => {
       runs(["error:system", "error:system", "error:system"]),
       null,
       10,
-      { external: false, system: false }
+      { external: false, system: false, provider: false }
     );
     expect(summary.failures).toBe(3);
   });

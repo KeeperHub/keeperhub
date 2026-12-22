@@ -26,6 +26,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import {
+  FAILURE_KINDS,
+  failureKindDescription,
+} from "@/lib/analytics/failure-kinds";
 import { buildRunsQuery, runsPageCount } from "@/lib/analytics/runs-query";
 import {
   normalizeRunsResponse,
@@ -270,18 +274,14 @@ function formatTimeAgo(dateString: string): string {
 
 // The outcome badges a user cannot tell apart from the label alone. Each
 // one answers "whose fault is it and what do I do about it".
+// Failure kinds take theirs from FAILURE_KINDS, as the status filter does.
 export const STATUS_TOOLTIPS: Partial<Record<NormalizedStatus, string>> = {
   skipped: `The trigger fired but the run did not start (the monthly execution limit was reached, the workflow uses an action your plan does not include, or a pay-as-you-go charge could not be collected), a Block trigger set to skip while running found the previous run still going, a bundle step found an earlier run's bundle still in flight, or an earlier run's public copy not mined yet, and sent nothing (the run's other steps still ran, and may have sent transactions), or a bundle step is waiting because its Not before time is still too far ahead. Not a failure, and it does not count toward your success rate. ${SKIPPED_BILLING_TEXT}`,
   running: `The run is still going, or a transaction was sent and ${NOT_MINED_YET_TEXT}`,
   not_landed: `The run finished, but a bundle in it was not seen in any of its target blocks (or could not be checked), for example because no block builder picked it up or the call would have failed by then. ${NOT_LANDED_LATER} No gas is paid for a bundle that does not land. ${PUBLIC_COPY_DROPPED_NEXT_STEP} Not a failure and not a success, but it still counts toward your plan's runs.`,
-  error:
-    "The run started and failed on something in the workflow itself: bad input, a missing or invalid credential, or a 4xx from an endpoint you configured. Fix the workflow and run it again.",
-  external_error:
-    "The run failed on a third party it called, not on the workflow and not on KeeperHub. Typical causes are an API or endpoint that timed out, a webhook host that was down, or a provider that returned a 5xx. Retrying usually works once the provider recovers.",
-  system_error:
-    "The run failed inside KeeperHub: dispatch, the queue, or a run that was reaped after it timed out. There is nothing to fix in your workflow.",
-  provider_error:
-    "The run failed on a provider KeeperHub runs on, not on the workflow: a managed RPC endpoint, wallet signing, or gas sponsorship. There is nothing to fix in your workflow; we handle these.",
+  ...Object.fromEntries(
+    FAILURE_KINDS.map((kind) => [kind.status, failureKindDescription(kind)])
+  ),
 };
 
 function StatusBadge({ status }: { status: NormalizedStatus }): ReactNode {

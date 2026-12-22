@@ -1,12 +1,14 @@
 import {
+  type FailureKind,
+  failureKindOf,
+  isPlatformSideRun,
+} from "@/lib/analytics/failure-kinds";
+import {
   INSUFFICIENT_BALANCE_PATTERN,
   isWalletBusyFailure,
 } from "@/lib/errors/classify";
 import { getCustomerRunErrorMessage } from "@/lib/errors/customer-message";
-import {
-  ExecutionErrorType,
-  isPlatformErrorType,
-} from "@/lib/errors/execution-error-type";
+import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { isFundingShortfall } from "@/lib/errors/funding-shortfall";
 import { ErrorCategory } from "@/lib/logging";
 import {
@@ -34,25 +36,11 @@ export type StreakRun = {
   skipSwitchOff: boolean | null;
 };
 
-export type FailureKind = "user" | "external" | "system";
-
 /** The kind of failure a finished run is, as Analytics shows it; null when it did not fail. */
 export function failureKind(
   run: Pick<StreakRun, "status" | "errorType">
 ): FailureKind | null {
-  if (run.status === "system_error") {
-    return "system";
-  }
-  if (run.status !== "error") {
-    return null;
-  }
-  // A provider KeeperHub runs on is KeeperHub's side, even when only a step's
-  // hint named it and the status stayed error.
-  if (run.errorType === ExecutionErrorType.PROVIDER) {
-    return "system";
-  }
-  // An unrecognised message keeps status error (errorType system): Analytics shows it as User.
-  return run.errorType === ExecutionErrorType.EXTERNAL ? "external" : "user";
+  return failureKindOf(run.status, run.errorType)?.key ?? null;
 }
 
 type RunKindFields = Pick<
@@ -69,13 +57,10 @@ type RunKindFields = Pick<
 export function isPlatformSide(
   run: Pick<StreakRun, "status" | "errorType">
 ): boolean {
-  return (
-    run.status === "system_error" ||
-    (run.status === "error" && isPlatformErrorType(run.errorType))
-  );
+  return isPlatformSideRun(run.status, run.errorType);
 }
 
-/** A System or unrecognised failure from before its kinds counted, so stepped over. JS only, see loadStreakRuns. */
+/** A platform-side or unrecognised failure from before its kinds counted, so stepped over. JS only, see loadStreakRuns. */
 function predatesKindsCounting(
   run: RunKindFields,
   counted: CountedFailures
@@ -91,10 +76,9 @@ function isUncountedFailure(
   run: RunKindFields,
   counted: CountedFailures
 ): boolean {
-  const kind = failureKind(run);
+  const kind = failureKindOf(run.status, run.errorType);
   return (
-    (kind === "external" && !counted.external) ||
-    (kind === "system" && !counted.system) ||
+    (kind !== null && kind.setting !== null && !counted[kind.key]) ||
     predatesKindsCounting(run, counted)
   );
 }

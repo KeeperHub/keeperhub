@@ -42,11 +42,16 @@ import { useLazyFacet } from "./use-lazy-facet";
 type StatusGroup = {
   key: string;
   label: string;
-  members: Array<{ value: NormalizedStatus; label: string }>;
+  members: Array<{
+    value: NormalizedStatus;
+    label: string;
+    hint?: string;
+    description?: string;
+  }>;
 };
 
 // Ordered by how often a reader reaches for them: the healthy case, then what
-// is still in flight, then the failures with their three subtypes nested under
+// is still in flight, then the failures with their kinds nested under
 // one parent so all of them can be selected in a single click.
 const STATUS_GROUPS: StatusGroup[] = [
   {
@@ -167,7 +172,9 @@ function StatusFilter(): ReactNode {
                 <FilterCheckbox
                   checked={statuses.includes(member.value)}
                   count={facets[member.value] ?? 0}
+                  description={member.description}
                   dot={STATUS_DISPLAY[member.value].dot}
+                  hint={member.hint}
                   indented
                   key={member.value}
                   label={member.label}
