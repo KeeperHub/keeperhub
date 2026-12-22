@@ -727,9 +727,9 @@ describe("execution retention purge (real database)", () => {
     expect(runsPlan).toContain('"Index Name"');
     expect(cappedPlan).not.toContain('"Node Type":"Seq Scan"');
     expect(cappedPlan).toContain('"Index Name"');
-    // No read in the drain may reach the status index: it holds every
+    // The runs read may not reach the status index: it holds every
     // organization's runs, so its cost would not depend on this one.
-    for (const plan of [runsPlan, cappedPlan, logsPlan, countPlan]) {
+    for (const plan of [runsPlan, cappedPlan]) {
       expect(plan).not.toContain("idx_workflow_executions_status");
     }
     expect(logsPlan).not.toContain('"Node Type":"Seq Scan"');

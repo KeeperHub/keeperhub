@@ -511,7 +511,15 @@ describe("runRetentionPurge", () => {
   });
 
   it("advances to the cutoff when it skipped nothing", async () => {
-    state.selectPages = [ORG_ROWS, [], [watermarkRow(1)], []];
+    const startedAt = new Date(FREE_CUTOFF.getTime() - SLICE_MS / 2);
+    state.selectPages = [
+      ORG_ROWS,
+      [],
+      [watermarkRow(1)],
+      [{ id: "wf-1" }],
+      [{ id: "exec-1", status: "success", startedAt }],
+      [{ id: "log-1" }],
+    ];
 
     await runRetentionPurge(enabledConfig(), NOW);
 
@@ -707,14 +715,50 @@ describe("runRetentionPurge", () => {
 
     await runRetentionPurge(enabledConfig(), NOW);
 
-    const statusFilters = state.wheres
-      .flatMap((where) => findMarkers(where, "inArray"))
+    // Neither form: a NOT IN would hide the resumable runs the watermark has
+    // to stop at, which the stubbed reads here would not notice.
+    const runsReads = state.wheres.filter((where) =>
+      findMarkers(where, "inArray").some((marker) => {
+        const ids = marker.args[1];
+        return Array.isArray(ids) && String(ids[0]).startsWith("wf-");
+      })
+    );
+    expect(runsReads.length).toBeGreaterThan(0);
+    const statusFilters = runsReads
+      .flatMap((where) => [
+        ...findMarkers(where, "inArray"),
+        ...findMarkers(where, "notInArray"),
+      ])
       .filter(
         (marker) =>
           Array.isArray(marker.args[1]) &&
           (marker.args[1] as string[]).includes("pending")
       );
     expect(statusFilters).toEqual([]);
+  });
+
+  it("claims no further than a narrowed slice, even for a run an earlier chunk read past it", async () => {
+    // Chunk 0 reads the whole slice and sees a resumable run three quarters in.
+    // Chunk 1 overflows, so the slice halves; claiming that run's start would
+    // move the watermark past the half chunk 1 has not drained yet.
+    const workflowRows = Array.from(
+      { length: PLAN_WINDOW_WORKFLOW_CHUNK + 1 },
+      (_, index) => ({ id: `wf-${index}` })
+    );
+    const from = FREE_CUTOFF.getTime() - SLICE_MS;
+    const skipped = new Date(from + (3 * SLICE_MS) / 4);
+    state.selectPages = [
+      ORG_ROWS,
+      [],
+      [watermarkRow(1)],
+      workflowRows,
+      [{ id: "exec-live", status: "running", startedAt: skipped }],
+      OVERFLOW,
+    ];
+
+    await runRetentionPurge(enabledConfig(), NOW);
+
+    expect(state.watermarks).toEqual([new Date(from + SLICE_MS / 2), skipped]);
   });
 
   it("reads an organization's runs a small chunk of its workflows at a time", async () => {

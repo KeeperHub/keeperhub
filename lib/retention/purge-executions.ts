@@ -404,7 +404,7 @@ export function floorCountQuery(cutoff: Date) {
  * workflows it expects matches everywhere and answers that join with a
  * sequential scan of the whole step-log table, which outlives the statement
  * timeout and failed every run that reached the organization. So the drain
- * loads the organization's workflow ids, reads eligible runs for a small chunk
+ * loads the organization's workflow ids, reads the runs of a small chunk
  * of them within one time slice, and reads step logs for a bounded list of
  * those runs. Every statement is keyed by explicit ids on an indexed column and
  * runs with sequential scans priced out (see withIndexPlans), so the planner
@@ -627,7 +627,7 @@ function withIndexPlans<T>(
  * chunks before it were read in full over the larger range, so they are already
  * done for the smaller one:
  *
- * - a workflow chunk with more eligible runs in it than one read may return;
+ * - a workflow chunk with more runs in it than one read may return;
  * - a cancelled runs read, which is how a slice too wide for the planner to
  *   answer from (workflow_id, started_at) announces itself (KEEP-1360). That one
  *   lowers the ceiling as well as the slice.
@@ -723,13 +723,13 @@ async function drainPlanWindow(
         break;
       }
 
-      const split = splitResumableRuns(runs);
-      const { executionIds } = split;
+      const { executionIds, oldestResumable: chunkOldest } =
+        splitResumableRuns(runs);
       if (
-        split.oldestResumable !== null &&
-        (oldestResumable === null || split.oldestResumable < oldestResumable)
+        chunkOldest !== null &&
+        (oldestResumable === null || chunkOldest < oldestResumable)
       ) {
-        oldestResumable = split.oldestResumable;
+        oldestResumable = chunkOldest;
       }
 
       const drained = await drainLogsOfExecutions(
@@ -746,7 +746,7 @@ async function drainPlanWindow(
     if (cancelledAt !== null) {
       if (span <= PLAN_WINDOW_MIN_CEILING_MS) {
         throw new Error(
-          `Reading the eligible runs of one chunk of this organization's workflows took longer than ${PLAN_WINDOW_READ_TIMEOUT_MS} ms over a ${PLAN_WINDOW_MIN_CEILING_MS} ms slice`
+          `Reading the runs of one chunk of this organization's workflows took longer than ${PLAN_WINDOW_READ_TIMEOUT_MS} ms over a ${PLAN_WINDOW_MIN_CEILING_MS} ms slice`
         );
       }
       // Lowered for the whole organization, not just this slice: the doubling
@@ -766,7 +766,7 @@ async function drainPlanWindow(
     if (overflowAt !== null) {
       if (span <= PLAN_WINDOW_MIN_SLICE_MS) {
         throw new Error(
-          `More than ${PLAN_WINDOW_RUNS_PER_READ} eligible runs start within ${PLAN_WINDOW_MIN_SLICE_MS} ms in one chunk of this organization's workflows`
+          `More than ${PLAN_WINDOW_RUNS_PER_READ} runs start within ${PLAN_WINDOW_MIN_SLICE_MS} ms in one chunk of this organization's workflows`
         );
       }
       span = Math.max(Math.floor(span / 2), PLAN_WINDOW_MIN_SLICE_MS);
