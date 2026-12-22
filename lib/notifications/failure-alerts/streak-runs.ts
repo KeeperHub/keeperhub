@@ -11,11 +11,16 @@ import {
   type SQLWrapper,
   sql,
 } from "drizzle-orm";
+import { OPTIONAL_FAILURE_KINDS } from "@/lib/analytics/failure-kinds";
+import {
+  failureKindSql,
+  type KindColumns,
+  platformSideSql,
+} from "@/lib/analytics/failure-kinds-sql";
 import { db } from "@/lib/db";
 import { countedRunSql } from "@/lib/db/counted-runs";
 import { workflowExecutions } from "@/lib/db/schema";
 import { WALLET_BUSY_PATTERN } from "@/lib/errors/classify";
-import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { STATE_REFUSAL_PATTERN } from "@/lib/workflow/not-executable";
 import {
   acceptedRunBetween,
@@ -65,15 +70,6 @@ const STORED_REFUSALS_SQL = sql`CASE WHEN jsonb_typeof(${workflowExecutions.outp
 const REFUSALS_SQL = sql<number>`CASE WHEN ${SPANS_ACCEPTED_SQL} THEN 1
   ELSE greatest(coalesce(${STORED_REFUSALS_SQL}, 1), 1) END`;
 
-type KindColumns = Record<"status" | "errorType", SQLWrapper>;
-
-/** A System, Provider or unrecognised failure (streak.ts isPlatformSide). */
-function platformSideSql(runs: KindColumns): SQL {
-  return sql`(${runs.status} = 'system_error'
-  OR (${runs.status} = 'error'
-    AND (${runs.errorType} IS NOT DISTINCT FROM ${ExecutionErrorType.SYSTEM}
-      OR ${runs.errorType} IS NOT DISTINCT FROM ${ExecutionErrorType.PROVIDER})))`;
-}
 const PLATFORM_SIDE_SQL = platformSideSql(workflowExecutions);
 
 /** Finished automated attempts, expired signals left out; failures as `kinds` keeps them. */
@@ -238,15 +234,9 @@ function uncountedFailuresSql(
   runs: KindColumns = workflowExecutions
 ): SQL | undefined {
   return and(
-    counted.external
-      ? undefined
-      : sql`(${runs.status} <> 'error'
-          OR ${runs.errorType} IS DISTINCT FROM ${ExecutionErrorType.EXTERNAL})`,
-    counted.system
-      ? undefined
-      : sql`(${runs.status} <> 'system_error'
-          AND (${runs.status} <> 'error'
-            OR ${runs.errorType} IS DISTINCT FROM ${ExecutionErrorType.PROVIDER}))`
+    ...OPTIONAL_FAILURE_KINDS.map((kind) =>
+      counted[kind.key] ? undefined : sql`NOT ${failureKindSql(kind, runs)}`
+    )
   );
 }
 

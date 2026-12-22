@@ -312,7 +312,7 @@ test.describe("Failure alerts", () => {
     );
   });
 
-  test("When to alert counts User, External and System; only External and System can be unchecked", async ({
+  test("When to alert counts every kind Analytics lists; all but User can be unchecked", async ({
     page,
   }) => {
     await openAlerts(page);
@@ -324,7 +324,11 @@ test.describe("Failure alerts", () => {
       exact: true,
     });
     const system = kinds.getByRole("checkbox", { name: "System", exact: true });
-    for (const box of [user, external, system]) {
+    const provider = kinds.getByRole("checkbox", {
+      name: "Provider",
+      exact: true,
+    });
+    for (const box of [user, external, system, provider]) {
       await expect(box).toBeChecked();
     }
     await expect(user).toBeDisabled();
@@ -337,7 +341,11 @@ test.describe("Failure alerts", () => {
     );
     await expect
       .poll(() => readOrgKinds(fixture.orgId), SAVE_TIMEOUT)
-      .toEqual({ countExternal: false, countSystem: true });
+      .toEqual({
+        countExternal: false,
+        countSystem: true,
+        countProvider: true,
+      });
 
     // Kept across a reload, then put back.
     await openAlerts(page);
@@ -345,7 +353,21 @@ test.describe("Failure alerts", () => {
     await external.click();
     await expect
       .poll(() => readOrgKinds(fixture.orgId), SAVE_TIMEOUT)
-      .toEqual({ countExternal: true, countSystem: true });
+      .toEqual({ countExternal: true, countSystem: true, countProvider: true });
+
+    // Provider saves on its own, apart from System.
+    await provider.click();
+    await expect
+      .poll(() => readOrgKinds(fixture.orgId), SAVE_TIMEOUT)
+      .toEqual({
+        countExternal: true,
+        countSystem: true,
+        countProvider: false,
+      });
+    await provider.click();
+    await expect
+      .poll(() => readOrgKinds(fixture.orgId), SAVE_TIMEOUT)
+      .toEqual({ countExternal: true, countSystem: true, countProvider: true });
   });
 
   test("workflow Properties: Custom rules choose their own failed runs, then follow the org again", async ({
@@ -353,7 +375,7 @@ test.describe("Failure alerts", () => {
   }) => {
     const section = await openProperties(page, fixture.failingId);
     await expect(section.getByTestId("failure-alerts-kinds-view")).toHaveText(
-      "Counts User, External and System failed runs"
+      "Counts User, External, System and Provider failed runs"
     );
     await section.getByTestId("failure-alerts-tab-custom").click();
     await section.getByTestId("failure-alerts-use-custom").click();
@@ -367,13 +389,21 @@ test.describe("Failure alerts", () => {
     await custom.getByRole("checkbox", { name: "System", exact: true }).click();
     await expect
       .poll(() => readOverride(fixture.failingId), SAVE_TIMEOUT)
-      .toMatchObject({ countExternal: true, countSystem: false });
+      .toMatchObject({
+        countExternal: true,
+        countSystem: false,
+        countProvider: true,
+      });
     await expect(follow).toContainText("This workflow's own choice.");
 
     await follow.getByRole("button", { name: "Use the org's choice" }).click();
     await expect
       .poll(() => readOverride(fixture.failingId), SAVE_TIMEOUT)
-      .toMatchObject({ countExternal: null, countSystem: null });
+      .toMatchObject({
+        countExternal: null,
+        countSystem: null,
+        countProvider: null,
+      });
     await expect(
       custom.getByRole("checkbox", { name: "System", exact: true })
     ).toBeChecked();

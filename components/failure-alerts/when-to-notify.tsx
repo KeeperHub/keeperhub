@@ -13,6 +13,15 @@ import {
 } from "@/components/ui/select";
 import { useFeatures } from "@/hooks/use-features";
 import {
+  type CountSettings,
+  countSettingsDiffer,
+  FAILURE_KINDS,
+  type FailureKindEntry,
+  mapCountSettings,
+  PLATFORM_SIDE_NAMES,
+  pickCountSettings,
+} from "@/lib/analytics/failure-kinds";
+import {
   DEFAULT_TIME_LIMIT_MINUTES,
   MAX_REMINDERS,
   MAX_THRESHOLD,
@@ -28,11 +37,9 @@ import { timeLimitLabel } from "./format";
 export type RulesDraft = {
   threshold: string;
   timeLimitMinutes: number | null;
-  countExternal: boolean;
-  countSystem: boolean;
   remindDaily: boolean;
   notifyRecovery: boolean;
-};
+} & CountSettings;
 
 type SavedRules = Omit<RulesDraft, "threshold"> & { threshold: number };
 
@@ -40,8 +47,7 @@ export function rulesDraftFrom(rules: SavedRules): RulesDraft {
   return {
     threshold: String(rules.threshold),
     timeLimitMinutes: rules.timeLimitMinutes,
-    countExternal: rules.countExternal,
-    countSystem: rules.countSystem,
+    ...pickCountSettings(rules),
     remindDaily: rules.remindDaily,
     notifyRecovery: rules.notifyRecovery,
   };
@@ -61,8 +67,7 @@ export function rulesDirty(draft: RulesDraft, saved: SavedRules): boolean {
   return (
     draft.threshold.trim() !== String(saved.threshold) ||
     draft.timeLimitMinutes !== saved.timeLimitMinutes ||
-    draft.countExternal !== saved.countExternal ||
-    draft.countSystem !== saved.countSystem ||
+    countSettingsDiffer(draft, saved) ||
     draft.remindDaily !== saved.remindDaily ||
     draft.notifyRecovery !== saved.notifyRecovery
   );
@@ -85,14 +90,9 @@ export function rebaseRules(
       draft.timeLimitMinutes === old.timeLimitMinutes
         ? next.timeLimitMinutes
         : draft.timeLimitMinutes,
-    countExternal:
-      draft.countExternal === old.countExternal
-        ? next.countExternal
-        : draft.countExternal,
-    countSystem:
-      draft.countSystem === old.countSystem
-        ? next.countSystem
-        : draft.countSystem,
+    ...mapCountSettings((setting) =>
+      draft[setting] === old[setting] ? next[setting] : draft[setting]
+    ),
     remindDaily:
       draft.remindDaily === old.remindDaily
         ? next.remindDaily
@@ -107,6 +107,11 @@ export function rebaseRules(
     (key) => rebased[key] === draft[key]
   );
   return same ? draft : rebased;
+}
+
+/** A kind's line in "How failures are counted"; a kind with no setting always counts. */
+export function kindCountText(kind: FailureKindEntry): string {
+  return kind.setting === null ? `${kind.help} Always counted.` : kind.help;
 }
 
 /** The rules every method follows; the page saves them. */
@@ -244,27 +249,18 @@ export function WhenToNotify({
             </span>{" "}
             (named as in Analytics):
             <ul className="mt-1 list-disc space-y-1 pl-4">
-              <li>
-                User: the workflow's own, such as a revert, too little funds, a
-                nonce problem, bad input, or an error KeeperHub does not
-                recognise. Always counted.
-              </li>
-              <li>
-                External: a service the workflow calls, such as a webhook or API
-                that is down.
-              </li>
-              <li>
-                System: KeeperHub's side, such as a timeout, or an RPC endpoint
-                failing or rate-limiting (your own endpoint too, if you set
-                one).
-              </li>
+              {FAILURE_KINDS.map((kind) => (
+                <li key={kind.key}>
+                  {kind.label}: {kindCountText(kind)}
+                </li>
+              ))}
             </ul>
             <p className="mt-1">
               A checked kind counts toward "Alert after" and the time limit; an
               unchecked one neither counts nor ends a streak, so it never
-              alerts. System errors and errors KeeperHub does not recognise are
-              skipped when counting toward turning a workflow off. Late-schedule
-              and refused-run alerts are not affected.
+              alerts. {PLATFORM_SIDE_NAMES} errors, and errors KeeperHub does
+              not recognise, are skipped when counting toward turning a workflow
+              off. Late-schedule and refused-run alerts are not affected.
             </p>
           </li>
           <li>

@@ -1,9 +1,11 @@
+import { isError } from "ethers";
 import { isConnectionRefusal } from "@/lib/rpc/connection-refusal";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import {
   classifyRpcError,
   type Delivery,
   isDuplicateMessage,
+  parseJsonRpcAnswer,
 } from "@/lib/web3/json-rpc-answer";
 import { rpcErrorOf } from "@/lib/web3/revert-data";
 
@@ -17,7 +19,8 @@ export type SendReport = { route?: SendRoute; included?: boolean };
 export type Attempt = { route: SendRoute; delivery: Delivery };
 
 /**
- * How a managed endpoint's broadcast error reads, for the route only.
+ * How a managed endpoint's broadcast error reads: the route, and whether
+ * the send may have gone out (a run held unconfirmed) or was never sent.
  * `knownRefusal` is the caller's own verdict (refused connection, nonce
  * conflict), passed in so this module does not import the send helper.
  */
@@ -33,7 +36,39 @@ export function deliveryOfBroadcastError(
     return "refused";
   }
   const rpcError = rpcErrorOf(error);
-  return rpcError ? classifyRpcError(rpcError) : "unknown";
+  if (rpcError) {
+    return classifyRpcError(rpcError);
+  }
+  return httpClientErrorDelivery(error) ?? "unknown";
+}
+
+const HTTP_CLIENT_ERROR_FLOOR = 400;
+const HTTP_SERVER_ERROR_FLOOR = 500;
+
+/**
+ * An HTTP 4xx answer: the gateway turned the request down (auth, quota, rate
+ * limit) before any node took the bytes. A JSON-RPC error in its body still
+ * decides, so an internal error or a timeout stays unknown. Undefined for
+ * anything else, a 5xx included, as that can follow a forward.
+ */
+function httpClientErrorDelivery(error: unknown): Delivery | undefined {
+  if (!isError(error, "SERVER_ERROR")) {
+    return;
+  }
+  const status = error.response?.statusCode;
+  if (
+    status === undefined ||
+    status < HTTP_CLIENT_ERROR_FLOOR ||
+    status >= HTTP_SERVER_ERROR_FLOOR
+  ) {
+    return;
+  }
+  // ethers decodes the body into info.responseBody; reading it off the response can throw.
+  const body = (error.info as { responseBody?: unknown } | undefined)
+    ?.responseBody;
+  const answer =
+    typeof body === "string" ? parseJsonRpcAnswer(body) : undefined;
+  return answer?.error ? classifyRpcError(answer.error) : "refused";
 }
 
 /**

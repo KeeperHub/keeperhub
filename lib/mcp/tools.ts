@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import "@/protocols";
+import { RUN_FILTER_STATUSES } from "@/lib/analytics/parse-run-filters";
 import {
   describeCron,
   IntervalTooSmallError,
@@ -2098,9 +2099,7 @@ export function registerTools(
       status: z
         .string()
         .optional()
-        .describe(
-          "Filter by status: pending, running, success, error, system_error, external_error, provider_error, skipped, not_landed, cancelled"
-        ),
+        .describe(`Filter by status: ${RUN_FILTER_STATUSES.join(", ")}`),
       source: z
         .enum(["workflow", "direct"])
         .optional()

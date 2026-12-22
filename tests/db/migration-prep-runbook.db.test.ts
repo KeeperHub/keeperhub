@@ -3,19 +3,11 @@
 // with the same schema as a fresh migrate; a prep index left INVALID fails the migrate.
 
 import "dotenv/config";
-import {
-  cpSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import path from "node:path";
-import { drizzle } from "drizzle-orm/node-postgres";
-import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { migrateTo, skipMigrationTests, withClient } from "./utils/migrate-to";
 
 const HOT_TABLES = [
   "chains",
@@ -47,9 +39,6 @@ const SCHEMA_SQL = `
   ORDER BY 1`;
 
 type Journal = { entries: { idx: number; tag: string; when: number }[] };
-
-const skip =
-  !process.env.DATABASE_URL || process.env.SKIP_INFRA_TESTS === "true";
 
 /** The runbook's first sql block in Migrations. */
 function prepBlock(): string {
@@ -83,47 +72,6 @@ function definitionsCheck(): { query: string; expected: string[] } {
   return { query, expected };
 }
 
-function urlOf(database: string): string {
-  const url = new URL(process.env.DATABASE_URL ?? "");
-  url.pathname = `/${database}`;
-  return url.toString();
-}
-
-async function withClient<T>(
-  database: string,
-  work: (client: Client) => Promise<T>
-): Promise<T> {
-  const client = new Client({ connectionString: urlOf(database) });
-  await client.connect();
-  try {
-    return await work(client);
-  } finally {
-    await client.end();
-  }
-}
-
-/** A copy of drizzle/ whose journal stops at `maxIdx`. */
-function migrationsUpTo(maxIdx: number): string {
-  const dir = mkdtempSync(path.join(tmpdir(), "kh-prep-"));
-  cpSync(DRIZZLE_DIR, dir, { recursive: true });
-  const journalPath = path.join(dir, "meta/_journal.json");
-  const journal = JSON.parse(readFileSync(journalPath, "utf8")) as Journal;
-  journal.entries = journal.entries.filter((entry) => entry.idx <= maxIdx);
-  writeFileSync(journalPath, JSON.stringify(journal));
-  return dir;
-}
-
-async function migrateTo(database: string, maxIdx: number): Promise<void> {
-  const folder = migrationsUpTo(maxIdx);
-  try {
-    await withClient(database, (client) =>
-      migrate(drizzle(client), { migrationsFolder: folder })
-    );
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
-  }
-}
-
 /** The statements of every file after 0171, in order. */
 function pendingStatements(): string[] {
   const journal = JSON.parse(
@@ -139,7 +87,7 @@ function pendingStatements(): string[] {
     );
 }
 
-describe.skipIf(skip)("db-prep runbook for 0172 to 0181", () => {
+describe.skipIf(skipMigrationTests)("db-prep runbook for 0172 to 0181", () => {
   const suffix = `${process.pid}_${Date.now()}`;
   const prepped = `kh_prep_${suffix}`;
   const invalid = `kh_prep_invalid_${suffix}`;

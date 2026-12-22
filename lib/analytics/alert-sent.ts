@@ -6,14 +6,10 @@ import {
   failureAlertDeliveries,
   workflowFailureIncidents,
 } from "@/lib/db/schema";
+import { FAILURE_KINDS } from "./failure-kinds";
 import type { RunAlert, UnifiedRun } from "./types";
 
-const FAILED = new Set([
-  "error",
-  "system_error",
-  "external_error",
-  "provider_error",
-]);
+const FAILED = new Set<string>(FAILURE_KINDS.map((kind) => kind.status));
 const IN_FLIGHT = new Set(["pending", "sending", "retrying"]);
 
 function alertOf(states: string[], sentAt: Date, channels: string[]): RunAlert {

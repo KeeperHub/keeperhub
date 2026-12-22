@@ -1,6 +1,12 @@
 import "server-only";
 
 import { and, eq, inArray, isNull } from "drizzle-orm";
+import {
+  COUNT_SETTINGS,
+  type CountSetting,
+  mapCountSettings,
+  pickCountSettings,
+} from "@/lib/analytics/failure-kinds";
 import { db } from "@/lib/db";
 import {
   failureAlertChannels,
@@ -18,10 +24,12 @@ import {
 import {
   COUNT_ALL_FAILURES,
   type CountedFailures,
+  countedFrom,
   DEFAULT_THRESHOLD,
   DEFAULT_TIME_LIMIT_MINUTES,
   isManagerRole,
   requiredManagers,
+  settingsOf,
 } from "./constants";
 
 /** The org-wide rule, as stored or as the default when no row exists. */
@@ -106,11 +114,7 @@ export async function loadOrgPolicy(
   return {
     threshold: row.threshold,
     timeLimitMinutes: row.timeLimitMinutes,
-    counted: {
-      external: row.countExternal,
-      system: row.countSystem,
-      newKindsSince: row.kindsCountedSince,
-    },
+    counted: countedFrom(pickCountSettings(row), row.kindsCountedSince),
     remindDaily: row.remindDaily,
     notifyRecovery: row.notifyRecovery,
     recipientUserIds: row.recipientUserIds ?? null,
@@ -192,13 +196,13 @@ export async function loadOverride(
 /** A workflow's kinds over the org's: null follows the org. */
 export function mergeCounted(
   org: CountedFailures,
-  override: Pick<WorkflowOverride, "countExternal" | "countSystem"> | null
+  override: Pick<WorkflowOverride, CountSetting> | null
 ): CountedFailures {
-  return {
-    external: override?.countExternal ?? org.external,
-    system: override?.countSystem ?? org.system,
-    newKindsSince: org.newKindsSince,
-  };
+  const orgSettings = settingsOf(org);
+  return countedFrom(
+    mapCountSettings((setting) => override?.[setting] ?? orgSettings[setting]),
+    org.newKindsSince
+  );
 }
 
 /** Lay a workflow override over the org rule. Pure, so it is testable. */
@@ -212,8 +216,7 @@ export function mergePolicy(
     override !== null &&
     (override.threshold !== null ||
       override.timeLimitMinutes !== null ||
-      override.countExternal !== null ||
-      override.countSystem !== null ||
+      COUNT_SETTINGS.some((setting) => override[setting] !== null) ||
       override.recipientUserIds !== null ||
       override.customChannels ||
       override.disableWorkflow);

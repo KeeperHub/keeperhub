@@ -1359,6 +1359,13 @@
       "when": 1796992128785,
       "tag": "0193_rpc_usage_reverts",
       "breakpoints": true
+    },
+    {
+      "idx": 194,
+      "version": "7",
+      "when": 1797933342301,
+      "tag": "0194_alert_count_provider",
+      "breakpoints": true
     }
   ]
 }

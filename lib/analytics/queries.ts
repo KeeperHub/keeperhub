@@ -27,7 +27,6 @@ import {
   gasCreditUsage,
   organizationSpendCaps,
 } from "@/lib/db/schema-extensions";
-import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { ERROR_STATUSES } from "@/lib/errors/execution-status";
 import {
   getDefaultDailySolanaValueCapLamports,
@@ -48,6 +47,8 @@ import { skippedRefusalsSql } from "@/lib/workflow/refused-runs";
 import { executionLogNotDeleted } from "@/lib/workflow/soft-delete";
 import { attachAlertsSent } from "./alert-sent";
 import { analyticsCacheKey, cachedAnalytics } from "./cache";
+import { FAILURE_KINDS, failureKindOf } from "./failure-kinds";
+import { failureKindSql, failureStatusSql } from "./failure-kinds-sql";
 import { likePattern } from "./like-pattern";
 import { namedRpcEndpoints, rpcStepConfigIds } from "./rpc-usage-shape";
 import { MAX_RUN_LIMIT } from "./runs-query";
@@ -114,18 +115,11 @@ export function normalizeStatus(
   if (status === "phantom") {
     return "pending";
   }
-  // A provider failure is stored as 'system_error' when a rule matched it, or
-  // 'error' when only a step's hint named it; error_type tells it apart.
-  if (
-    (status === "error" || status === "system_error") &&
-    errorType === ExecutionErrorType.PROVIDER
-  ) {
-    return "provider_error";
-  }
-  // External-dependency failures are stored with DB status 'error' and are only
-  // distinguished by error_type, so lift them to their own normalized status.
-  if (status === "error" && errorType === ExecutionErrorType.EXTERNAL) {
-    return "external_error";
+  // A failed run takes its kind's status: error_type splits External and
+  // Provider out of the stored error and system_error.
+  const kind = failureKindOf(status, errorType);
+  if (kind) {
+    return kind.status;
   }
   return status as NormalizedStatus;
 }
@@ -158,41 +152,24 @@ export function workflowDbStatuses(status: NormalizedStatus): string[] {
   if (status === "running") {
     return ["running", "unconfirmed"];
   }
-  if (status === "error" || status === "external_error") {
-    return ["error"];
-  }
-  if (status === "provider_error") {
-    return ["error", "system_error"];
-  }
-  return [status];
+  const kind = FAILURE_KINDS.find((k) => k.status === status);
+  return kind ? [...kind.statuses] : [status];
 }
 
 /**
  * SQL predicate selecting workflow_executions rows for a normalized status.
- * External-dependency failures share DB status 'error' with user/config
- * failures and are split out only by error_type, so the "error" filter excludes
- * them and "external_error" selects exactly them. Provider failures are split
- * out of both 'error' and 'system_error' the same way.
+ * A failure kind's rows come from FAILURE_KINDS: External and Provider are
+ * split out of the stored error and system_error by error_type.
  */
 function workflowStatusCondition(status: NormalizedStatus): SQL {
-  const dbStatuses = workflowDbStatuses(status);
-  const inClause = sql`${workflowExecutions.status} IN (${sql.join(
-    dbStatuses.map((s) => sql`${s}`),
+  const kind = FAILURE_KINDS.find((k) => k.status === status);
+  if (kind) {
+    return failureKindSql(kind, workflowExecutions);
+  }
+  return sql`${workflowExecutions.status} IN (${sql.join(
+    workflowDbStatuses(status).map((s) => sql`${s}`),
     sql`, `
   )})`;
-  if (status === "external_error") {
-    return sql`${inClause} AND ${workflowExecutions.errorType} = ${ExecutionErrorType.EXTERNAL}`;
-  }
-  if (status === "provider_error") {
-    return sql`${inClause} AND ${workflowExecutions.errorType} = ${ExecutionErrorType.PROVIDER}`;
-  }
-  if (status === "error") {
-    return sql`${inClause} AND ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.EXTERNAL} AND ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.PROVIDER}`;
-  }
-  if (status === "system_error") {
-    return sql`${inClause} AND ${workflowExecutions.errorType} IS DISTINCT FROM ${ExecutionErrorType.PROVIDER}`;
-  }
-  return inClause;
 }
 
 /**
@@ -2008,13 +1985,9 @@ async function getDirectRunsTotal(
  * which bucket a run belongs to.
  */
 const workflowNormalizedStatus = sql<string>`CASE
-  WHEN ${workflowExecutions.status} IN ('error', 'system_error')
-   AND ${workflowExecutions.errorType} = ${ExecutionErrorType.PROVIDER} THEN 'provider_error'
-  WHEN ${workflowExecutions.status} = 'error'
-   AND ${workflowExecutions.errorType} = ${ExecutionErrorType.EXTERNAL} THEN 'external_error'
   WHEN ${workflowExecutions.status} = 'phantom' THEN 'pending'
   WHEN ${workflowExecutions.status} = 'unconfirmed' THEN 'running'
-  ELSE ${workflowExecutions.status}
+  ELSE coalesce(${failureStatusSql(workflowExecutions)}, ${workflowExecutions.status})
 END`;
 
 const directNormalizedStatus = sql<string>`CASE

@@ -11,7 +11,15 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+
+// Row tooltips wait, so a pointer moving down the list does not open each one.
+const ROW_TOOLTIP_DELAY_MS = 400;
 
 type FilterPopoverProps = {
   label: string;
@@ -70,7 +78,10 @@ export function FilterPopover({
         className="w-64 p-0"
         data-testid={`filter-${slug}-panel`}
       >
-        <div className="max-h-80 overflow-y-auto p-1.5">{children}</div>
+        {/* Grows to the screen, so rows with a hint line do not push others out of sight. */}
+        <div className="max-h-[min(28rem,calc(var(--radix-popover-content-available-height)-3rem))] overflow-y-auto p-1.5">
+          {children}
+        </div>
         <div className="flex items-center justify-between border-t px-2 py-1.5">
           <span className="text-[11px] text-muted-foreground">
             {selectedCount > 0 ? `${selectedCount} selected` : "Showing all"}
@@ -111,6 +122,10 @@ type FilterCheckboxProps = {
   /** Some but not all of a group's members are selected. */
   indeterminate?: boolean;
   indented?: boolean;
+  /** A few words under the label, so the row explains itself without hover (phones). */
+  hint?: string;
+  /** What the row means in full, shown on hover or focus. */
+  description?: string;
   onToggle: () => void;
 };
 
@@ -125,9 +140,11 @@ export function FilterCheckbox({
   checked,
   indeterminate = false,
   indented = false,
+  hint,
+  description,
   onToggle,
 }: FilterCheckboxProps): ReactNode {
-  return (
+  const row = (
     <button
       className={cn(FILTER_ROW_CLASS, "hover:bg-accent", indented && "pl-7")}
       onClick={onToggle}
@@ -141,13 +158,42 @@ export function FilterCheckbox({
       {dot ? (
         <span className={cn("size-2 shrink-0 rounded-full", dot)} />
       ) : null}
-      <span className={cn("flex-1", !indented && "font-medium")}>{label}</span>
+      {hint ? (
+        <span
+          className={cn(
+            "flex min-w-0 flex-1 flex-col",
+            !indented && "font-medium"
+          )}
+        >
+          {label}
+          <span className="text-[11px] text-muted-foreground">{hint}</span>
+        </span>
+      ) : (
+        <span className={cn("flex-1", !indented && "font-medium")}>
+          {label}
+        </span>
+      )}
       {count !== undefined && (
         <span className="text-[11px] text-muted-foreground tabular-nums">
           {count}
         </span>
       )}
     </button>
+  );
+  if (!description) {
+    return row;
+  }
+  return (
+    <Tooltip delayDuration={ROW_TOOLTIP_DELAY_MS}>
+      <TooltipTrigger asChild>{row}</TooltipTrigger>
+      <TooltipContent
+        className="min-w-[min(14rem,var(--radix-tooltip-content-available-width))] max-w-[min(20rem,var(--radix-tooltip-content-available-width))]"
+        collisionPadding={8}
+        side="right"
+      >
+        {description}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

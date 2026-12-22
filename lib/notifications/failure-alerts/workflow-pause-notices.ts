@@ -11,6 +11,7 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
+import { pickCountSettings } from "@/lib/analytics/failure-kinds";
 import { db } from "@/lib/db";
 import {
   organization,
@@ -199,8 +200,7 @@ export async function loadAlertsPausedWorkflows(
       pausedByUserId: workflowFailureAlertOverrides.pausedByUserId,
       pausedAt: workflowFailureAlertOverrides.pausedAt,
       updatedAt: workflowFailureAlertOverrides.updatedAt,
-      countExternal: workflowFailureAlertOverrides.countExternal,
-      countSystem: workflowFailureAlertOverrides.countSystem,
+      ...pickCountSettings(workflowFailureAlertOverrides),
     })
     .from(workflowFailureAlertOverrides)
     .innerJoin(
