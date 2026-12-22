@@ -830,6 +830,65 @@ describe("submitRawSignedWithFailover with a wallet that cannot pay", () => {
     expect(isOnChainPendingError(thrown)).toBe(true);
     expect(broadcastTransactionHash(thrown)).toBe(EXPECTED_HASH);
   });
+
+  // As ethers throws an HTTP error answer: the gateway's JSON-RPC body under info.responseBody.
+  const httpAnswer = (status: string, body: string) => (): Error =>
+    makeError(`server response ${status}`, "SERVER_ERROR", {
+      request: {} as ethers.FetchRequest,
+      response: {
+        statusCode: Number.parseInt(status, 10),
+      } as ethers.FetchResponse,
+      info: {
+        requestUrl: "http://127.0.0.1:2",
+        responseBody: body,
+        responseStatus: status,
+      },
+    });
+  const quotaBody = JSON.stringify({
+    id: 6,
+    jsonrpc: "2.0",
+    error: { message: "User balance exceeded", code: 10 },
+  });
+
+  it("ends as not sent when the other endpoint's gateway refused the request with a 4xx", async () => {
+    const thrown = await sendThroughFailover(
+      fundingShortfall,
+      httpAnswer("403 Forbidden", quotaBody)
+    );
+
+    expect(isPreBroadcastNetworkError(thrown)).toBe(true);
+    expect(isOnChainPendingError(thrown)).toBe(false);
+    expect(broadcastTransactionHash(thrown)).toBeUndefined();
+    expect((thrown as Error).message).toContain(
+      "insufficient funds for gas * price + value"
+    );
+  });
+
+  it("keeps the hash as pending when a 4xx body reports a timeout", async () => {
+    const thrown = await sendThroughFailover(
+      fundingShortfall,
+      httpAnswer(
+        "408 Request Timeout",
+        JSON.stringify({
+          error: { code: -32_000, message: "request timed out" },
+        })
+      )
+    );
+
+    expect(isOnChainPendingError(thrown)).toBe(true);
+    expect(broadcastTransactionHash(thrown)).toBe(EXPECTED_HASH);
+  });
+
+  it("keeps the hash as pending when the other endpoint answered with a 5xx", async () => {
+    const thrown = await sendThroughFailover(
+      fundingShortfall,
+      httpAnswer("502 Bad Gateway", quotaBody)
+    );
+
+    expect(isPreBroadcastNetworkError(thrown)).toBe(false);
+    expect(isOnChainPendingError(thrown)).toBe(true);
+    expect(broadcastTransactionHash(thrown)).toBe(EXPECTED_HASH);
+  });
 });
 
 describe("RpcProviderManager write-broadcast retry evidence", () => {
