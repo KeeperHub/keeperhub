@@ -1056,7 +1056,7 @@ export function WorkflowFailureAlerts({
   const effectiveKinds = mapCountSettings(
     (setting) => counted[setting] ?? view.org[setting]
   );
-  // An API save can set some kinds and leave the rest following the org.
+  // An API save can set some kinds and leave the rest following the org; a tick here pins them all.
   const ownKinds = OPTIONAL_FAILURE_KINDS.filter(
     (kind) => counted[kind.setting] !== null
   );
@@ -2031,7 +2031,7 @@ export function WorkflowFailureAlerts({
                               : ", the same as the org's today"}
                             .{" "}
                             {followedKinds.length > 0
-                              ? `${kindLabelsText(followedKinds)} ${followedKinds.length === 1 ? "follows" : "follow"} the org's.`
+                              ? `${kindLabelsText(followedKinds)} ${followedKinds.length === 1 ? "follows the org's choice, so org changes reach it." : "follow the org's choice, so org changes reach them."}`
                               : "Org changes do not reach it."}{" "}
                             <button
                               className={`underline underline-offset-4 ${TOUCH_TARGET}`}

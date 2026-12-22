@@ -1208,9 +1208,28 @@ describe("which failed runs count: the workflow's own choice or the org's", () =
     };
     await render();
     expect(followText()).toContain(
-      "This workflow's own choice for Provider. External and System follow the org's."
+      "This workflow's own choice for Provider. External and System follow the org's choice, so org changes reach them."
     );
     expect(followText()).not.toContain("Org changes do not reach it");
+  });
+
+  it("says the one kind that follows the org in the singular, and when the rest match the org", async () => {
+    getView = () => {
+      const own = ownView();
+      return {
+        ...own,
+        override: {
+          ...own.override,
+          countExternal: true,
+          countSystem: true,
+          countProvider: null,
+        },
+      };
+    };
+    await render();
+    expect(followText()).toContain(
+      "This workflow's own choice for External and System, the same as the org's today. Provider follows the org's choice, so org changes reach it."
+    );
   });
 
   it("while it follows the org, the boxes show the org's choice", async () => {

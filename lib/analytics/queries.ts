@@ -117,11 +117,9 @@ export function normalizeStatus(
   }
   // A failed run takes its kind's status: error_type splits External and
   // Provider out of the stored error and system_error.
-  if (source === "workflow") {
-    const kind = failureKindOf(status, errorType);
-    if (kind) {
-      return kind.status;
-    }
+  const kind = failureKindOf(status, errorType);
+  if (kind) {
+    return kind.status;
   }
   return status as NormalizedStatus;
 }

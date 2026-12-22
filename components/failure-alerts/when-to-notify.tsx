@@ -252,9 +252,9 @@ export function WhenToNotify({
             <p className="mt-1">
               A checked kind counts toward "Alert after" and the time limit; an
               unchecked one neither counts nor ends a streak, so it never
-              alerts. {PLATFORM_SIDE_NAMES} errors and errors KeeperHub does not
-              recognise are skipped when counting toward turning a workflow off.
-              Late-schedule and refused-run alerts are not affected.
+              alerts. {PLATFORM_SIDE_NAMES} errors, and errors KeeperHub does
+              not recognise, are skipped when counting toward turning a workflow
+              off. Late-schedule and refused-run alerts are not affected.
             </p>
           </li>
           <li>

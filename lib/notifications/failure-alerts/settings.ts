@@ -17,7 +17,6 @@ import {
   givenCountSettings,
   mapCountSettings,
   pickCountSettings,
-  readCountSettings,
 } from "@/lib/analytics/failure-kinds";
 import { likePattern } from "@/lib/analytics/like-pattern";
 import { getOrgPlan } from "@/lib/billing/plans-server";
@@ -912,11 +911,10 @@ export async function parseOrgSettings(
       "None of the people you chose can receive email yet. Choose someone with a verified email."
     );
   }
-  const sentCounted = readCountSettings(body, parseKind);
   return {
     threshold: parseThreshold(body.threshold),
     timeLimitMinutes: parseTimeLimit(body.timeLimitMinutes),
-    counted: mapCountSettings((setting) => sentCounted[setting] ?? null),
+    counted: mapCountSettings((setting) => parseKind(body[setting], setting)),
     remindDaily:
       typeof body.remindDaily === "boolean" ? body.remindDaily : null,
     notifyRecovery:

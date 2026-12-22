@@ -44,9 +44,7 @@ export function countedFrom(
 
 /** The count settings of CountedFailures. */
 export function settingsOf(counted: CountedFailures): CountSettings {
-  return mapCountSettings(
-    (_, kind) => counted[kind.key as OptionalFailureKind]
-  );
+  return mapCountSettings((_, kind) => counted[kind.key]);
 }
 /** A workflow's kind as saved: left out (undefined) keeps the stored one, null follows the org. */
 export function keptKind(

@@ -11,6 +11,11 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 type FilterPopoverProps = {
@@ -111,6 +116,8 @@ type FilterCheckboxProps = {
   /** Some but not all of a group's members are selected. */
   indeterminate?: boolean;
   indented?: boolean;
+  /** What the row means, shown on hover or focus. */
+  description?: string;
   onToggle: () => void;
 };
 
@@ -125,9 +132,10 @@ export function FilterCheckbox({
   checked,
   indeterminate = false,
   indented = false,
+  description,
   onToggle,
 }: FilterCheckboxProps): ReactNode {
-  return (
+  const row = (
     <button
       className={cn(FILTER_ROW_CLASS, "hover:bg-accent", indented && "pl-7")}
       onClick={onToggle}
@@ -148,6 +156,17 @@ export function FilterCheckbox({
         </span>
       )}
     </button>
+  );
+  if (!description) {
+    return row;
+  }
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{row}</TooltipTrigger>
+      <TooltipContent className="max-w-xs" side="right">
+        {description}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

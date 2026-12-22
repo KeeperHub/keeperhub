@@ -3707,7 +3707,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         countProvider: true,
       });
 
-      // An older client sends System alone: Provider, counted as System before, follows it.
+      // An older client sends System alone: Provider is left as it is.
       await settings.saveOrgSettings(
         org.orgId,
         await settings.parseOrgSettings(
@@ -3717,7 +3717,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         org.userId
       );
       view = await settings.loadOrgSettingsView(org.orgId, org.userId);
-      expect(view).toMatchObject({ countSystem: false, countProvider: false });
+      expect(view).toMatchObject({ countSystem: false, countProvider: true });
     });
 
     it("saves a workflow's own choice, shows it in effect, and follows the org again when cleared", async () => {
@@ -3777,12 +3777,17 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         countProvider: true,
       });
 
-      // Nothing of its own left (Provider follows the System sent): back on the org's rules.
+      // Nothing of its own left: back on the org's rules.
       const cleared = await workflowSettings.saveWorkflowOverride({
         workflowId: wf,
         organizationId: org.orgId,
         userId: org.userId,
-        body: { countExternal: null, countSystem: null, version: own.version },
+        body: {
+          countExternal: null,
+          countSystem: null,
+          countProvider: null,
+          version: own.version,
+        },
       });
       expect(cleared.reset).toBe(true);
       expect((await view()).effective).toMatchObject({
@@ -3822,7 +3827,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         threshold: 5,
         countExternal: null,
         countSystem: false,
-        countProvider: false,
+        countProvider: null,
       });
       // Only a version, as an API client resuming may send: the kept kind is still its own, so no reset.
       const kept = await workflowSettings.saveWorkflowOverride({
@@ -3835,7 +3840,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(await override()).toMatchObject({
         threshold: null,
         countSystem: false,
-        countProvider: false,
+        countProvider: null,
       });
       // Provider's own choice survives a save that leaves it out.
       await workflowSettings.saveWorkflowOverride({
@@ -3864,7 +3869,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(await override()).toMatchObject({
         threshold: 5,
         countSystem: null,
-        countProvider: null,
+        countProvider: true,
       });
     });
   });

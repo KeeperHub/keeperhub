@@ -89,8 +89,13 @@ export const STATUS_DISPLAY: Record<NormalizedStatus, StatusDisplay> = {
   },
 };
 
-/** The error statuses as the status filter names them; failure alerts use the same names. */
+/** The status filter's error rows, built from FAILURE_KINDS like the Alerts forms. */
 export const ERROR_KINDS: readonly {
   value: NormalizedStatus;
   label: string;
-}[] = FAILURE_KINDS.map((kind) => ({ value: kind.status, label: kind.label }));
+  description: string;
+}[] = FAILURE_KINDS.map((kind) => ({
+  value: kind.status,
+  label: kind.label,
+  description: kind.description,
+}));

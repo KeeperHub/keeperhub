@@ -42,7 +42,11 @@ import { useLazyFacet } from "./use-lazy-facet";
 type StatusGroup = {
   key: string;
   label: string;
-  members: Array<{ value: NormalizedStatus; label: string }>;
+  members: Array<{
+    value: NormalizedStatus;
+    label: string;
+    description?: string;
+  }>;
 };
 
 // Ordered by how often a reader reaches for them: the healthy case, then what
@@ -167,6 +171,7 @@ function StatusFilter(): ReactNode {
                 <FilterCheckbox
                   checked={statuses.includes(member.value)}
                   count={facets[member.value] ?? 0}
+                  description={member.description}
                   dot={STATUS_DISPLAY[member.value].dot}
                   indented
                   key={member.value}

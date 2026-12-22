@@ -13,22 +13,22 @@ type FailureKindDef = {
   errorType: ExecutionErrorType | null;
   /** Its Alerts setting; null for User, which always counts. */
   setting: `count${string}` | null;
-  /** The setting that covered it before it had its own: a body that sends only that one sets both. */
-  splitFrom?: `count${string}`;
   /** KeeperHub's side: never turns a workflow off, quoted as the run page words it. */
   platformSide: boolean;
   /** Beside its checkbox. */
   hint: string;
   /** "How failures are counted": what the kind covers. */
   help: string;
+  /** Analytics: shown on hover over its filter row and its run badge. */
+  description: string;
 };
 
 /**
  * Every kind of failed run, in the order Analytics and Alerts list them: the
  * status filter, both Alerts forms, the counting rules and the API read it.
  * A new kind also needs its NormalizedStatus, STATUS_DISPLAY entry and badge
- * tooltip (type-checked), a count_* column on both Alerts tables (copied from
- * splitFrom when it takes rows from an older kind), and its docs.
+ * (type-checked), a count_* column on both Alerts tables (copied from the
+ * kind it takes rows from, if any), and its docs.
  */
 export const FAILURE_KINDS = [
   {
@@ -41,6 +41,8 @@ export const FAILURE_KINDS = [
     platformSide: false,
     hint: "the workflow's own",
     help: "the workflow's own, such as a revert, too little funds, a nonce problem, bad input, or an error KeeperHub does not recognise. Always counted.",
+    description:
+      "The run failed on something in the workflow itself: a revert, too little funds, a nonce problem, bad input, a missing or invalid credential, a 4xx from an endpoint you configured, or an error KeeperHub does not recognise. Fix the workflow and run it again.",
   },
   {
     key: "external",
@@ -51,7 +53,9 @@ export const FAILURE_KINDS = [
     setting: "countExternal",
     platformSide: false,
     hint: "a service the workflow calls",
-    help: "a service the workflow calls, such as a webhook or API that is down, your own RPC endpoint or private relay, or a network base fee above the step's Max Fee.",
+    help: "a service the workflow calls, such as a webhook or API that is down, your own RPC endpoint or private relay, or block builders that refuse a bundle; or the network itself, such as a base fee above the step's Max Fee. A bundle step that sent nothing because an RPC lagged or an earlier transaction from the wallet is still waiting to be mined ends here too.",
+    description:
+      "The run failed on a third party it called, not on the workflow and not on KeeperHub: an API or webhook that was down or returned a 5xx, your own RPC endpoint or private relay, block builders that refused a bundle, or the network itself, such as a base fee above the step's Max Fee. A bundle step that sent nothing because an RPC lagged or an earlier transaction from the wallet is still waiting to be mined ends here too. Retrying usually works once the service recovers.",
   },
   {
     key: "system",
@@ -62,7 +66,9 @@ export const FAILURE_KINDS = [
     setting: "countSystem",
     platformSide: true,
     hint: "KeeperHub's side",
-    help: "KeeperHub's own side, such as a run stopped after it ran too long.",
+    help: "KeeperHub's own side, such as the run queue, the database, or a run stopped after it ran too long; or a write step that could not load its wallet, RPC or bundle setup, so sent nothing.",
+    description:
+      "The run failed inside KeeperHub: dispatch, the run queue, the database, or a run stopped after it ran too long. A write step that could not load its wallet, RPC or bundle setup also ends here, and sends nothing. There is nothing to fix in your workflow.",
   },
   {
     key: "provider",
@@ -71,10 +77,11 @@ export const FAILURE_KINDS = [
     statuses: ["error", "system_error"],
     errorType: ExecutionErrorType.PROVIDER,
     setting: "countProvider",
-    splitFrom: "countSystem",
     platformSide: true,
     hint: "a service KeeperHub runs on",
-    help: "a service KeeperHub runs on, such as an RPC endpoint KeeperHub reads or sends through failing or rate-limiting, wallet signing, gas sponsorship, or a sent transaction KeeperHub could not confirm in time (it may still land).",
+    help: "a service KeeperHub runs on, such as a KeeperHub-managed RPC endpoint that fails or rate-limits, wallet signing, gas sponsorship, or a sponsored or verified transaction KeeperHub could not confirm in time (it may still land). While it lasts, the workflow may send no transactions.",
+    description:
+      "The run failed on a provider KeeperHub runs on, not on the workflow: a KeeperHub-managed RPC endpoint that failed or rate-limited, wallet signing, gas sponsorship, or a sponsored or verified transaction KeeperHub could not confirm in time (it may still land). While it lasts, the workflow may send no transactions. There is nothing to fix in your workflow; we handle these.",
   },
 ] as const satisfies readonly FailureKindDef[];
 
@@ -82,18 +89,15 @@ export type FailureKindEntry = (typeof FAILURE_KINDS)[number];
 export type FailureKind = FailureKindEntry["key"];
 
 /** The kinds Alerts can leave out, and their settings. */
-export type OptionalFailureKind = Extract<
-  FailureKindEntry,
-  { setting: string }
->["key"];
+type OptionalKindEntry = Extract<FailureKindEntry, { setting: string }>;
+export type OptionalFailureKind = OptionalKindEntry["key"];
 export type CountSetting = NonNullable<FailureKindEntry["setting"]>;
 
 /** Which optional kinds count, by setting name, as the API and the tables hold them. */
 export type CountSettings<T = boolean> = Record<CountSetting, T>;
 
 export const OPTIONAL_FAILURE_KINDS = FAILURE_KINDS.filter(
-  (kind): kind is Extract<FailureKindEntry, { setting: string }> =>
-    kind.setting !== null
+  (kind): kind is OptionalKindEntry => kind.setting !== null
 );
 
 export const COUNT_SETTINGS: readonly CountSetting[] =
@@ -101,7 +105,7 @@ export const COUNT_SETTINGS: readonly CountSetting[] =
 
 /** One value per setting, built from its kind. */
 export function mapCountSettings<T>(
-  build: (setting: CountSetting, kind: FailureKindEntry) => T
+  build: (setting: CountSetting, kind: OptionalKindEntry) => T
 ): CountSettings<T> {
   return Object.fromEntries(
     OPTIONAL_FAILURE_KINDS.map((kind) => [
@@ -132,24 +136,6 @@ export function givenCountSettings(
     }
   }
   return given;
-}
-
-/**
- * The count settings a request body sends: undefined when left out, else what
- * `parse` makes of it. A kind left out takes the value sent for its splitFrom.
- */
-export function readCountSettings<T>(
-  body: Record<string, unknown>,
-  parse: (raw: unknown, setting: CountSetting) => T
-): CountSettings<T | undefined> {
-  return mapCountSettings((setting, kind) => {
-    const from = "splitFrom" in kind ? kind.splitFrom : undefined;
-    const sent =
-      body[setting] === undefined && from !== undefined
-        ? body[from]
-        : body[setting];
-    return sent === undefined ? undefined : parse(sent, setting);
-  });
 }
 
 /** Whether two sets of count settings differ anywhere. */
