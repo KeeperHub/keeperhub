@@ -12,6 +12,10 @@ import {
 } from "@/lib/mfa/dual-factor-rate-limit";
 import { STEP_UP_CODE } from "@/lib/mfa/step-up-policy";
 import { recordAcceptedTotp } from "@/lib/mfa/step-up-totp";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 type RequestBody = {
@@ -146,8 +150,8 @@ export async function POST(request: Request): Promise<NextResponse> {
 
     await recordAuditEvent({
       actor: { userId, organizationId: null, authMethod: "session" },
-      action: "backup_codes.regenerated",
-      resourceType: "user",
+      action: AUDIT_ACTIONS.backupCodesRegenerated,
+      resourceType: AUDIT_RESOURCE_TYPES.user,
       resourceId: userId,
       metadata: buildAuditMetadata(request),
     });

@@ -22,6 +22,10 @@ import {
   DIGEST_CADENCES,
   SUBSCRIBABLE_ROLES,
 } from "@/lib/notifications/execution-digest";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 const FEATURE_ID = "notifications.execution-digest" as const;
@@ -272,8 +276,8 @@ export async function PUT(
         authMethod: manager.authMethod,
         apiKeyId: manager.apiKeyId,
       },
-      action: "org.digest_settings_changed",
-      resourceType: "organization",
+      action: AUDIT_ACTIONS.orgDigestSettingsChanged,
+      resourceType: AUDIT_RESOURCE_TYPES.organization,
       resourceId: organizationId,
       after: {
         enabled,

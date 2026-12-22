@@ -67,6 +67,7 @@ import {
 } from "@/lib/org-wallets/fallback";
 import { takeStepWallet } from "@/lib/org-wallets/step-wallet-record";
 import type { SigningWallet, SpendNeed } from "@/lib/org-wallets/types";
+import { orgScope } from "@/lib/rpc/engine/scope";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { maxFeeForTips } from "@/lib/web3/bundles/plan";
 
@@ -185,6 +186,7 @@ function decide(
     organizationId: "org-1",
     chainId: 1,
     rpcManager: fakeRpc(balances),
+    rpcScope: orgScope("org-1"),
     chosen: own,
     need: () => Promise.resolve(need),
     ...overrides,

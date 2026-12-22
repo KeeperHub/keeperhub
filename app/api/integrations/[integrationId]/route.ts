@@ -18,6 +18,10 @@ import { SCOPE_MCP_READ, SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { listOrgWallets } from "@/lib/org-wallets/repository";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import type { IntegrationConfig } from "@/lib/types/integration";
 
@@ -252,8 +256,8 @@ export async function PUT(
         authMethod: authContext.authMethod,
         apiKeyId: authContext.apiKeyId,
       },
-      action: "integration.updated",
-      resourceType: "integration",
+      action: AUDIT_ACTIONS.integrationUpdated,
+      resourceType: AUDIT_RESOURCE_TYPES.integration,
       resourceId: integration.id,
       before: { name: existing.name },
       after: {
@@ -375,8 +379,8 @@ export async function DELETE(
         authMethod: authContext.authMethod,
         apiKeyId: authContext.apiKeyId,
       },
-      action: "integration.deleted",
-      resourceType: "integration",
+      action: AUDIT_ACTIONS.integrationDeleted,
+      resourceType: AUDIT_RESOURCE_TYPES.integration,
       resourceId: integrationId,
       before: { name: existing.name, type: existing.type },
       metadata: buildAuditMetadata(request),

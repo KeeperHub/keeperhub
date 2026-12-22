@@ -45,6 +45,21 @@ describe("normalizeStatus", () => {
     );
   });
 
+  it("lifts provider rows to provider_error from either failure status", () => {
+    expect(normalizeStatus("system_error", "workflow", "provider")).toBe(
+      "provider_error"
+    );
+    expect(normalizeStatus("error", "workflow", "provider")).toBe(
+      "provider_error"
+    );
+  });
+
+  it("keeps system rows as system_error", () => {
+    expect(normalizeStatus("system_error", "workflow", "system")).toBe(
+      "system_error"
+    );
+  });
+
   it("keeps user/system/null error rows as plain error", () => {
     expect(normalizeStatus("error", "workflow", "user")).toBe("error");
     expect(normalizeStatus("error", "workflow", "system")).toBe("error");
@@ -60,6 +75,13 @@ describe("workflowDbStatuses", () => {
   it("keeps error and system_error as distinct single-value filters", () => {
     expect(workflowDbStatuses("error")).toEqual(["error"]);
     expect(workflowDbStatuses("system_error")).toEqual(["system_error"]);
+  });
+
+  it("maps provider_error onto both failure DB statuses (split out by error_type)", () => {
+    expect(workflowDbStatuses("provider_error")).toEqual([
+      "error",
+      "system_error",
+    ]);
   });
 
   it("maps external_error onto the error DB status (split out by error_type)", () => {

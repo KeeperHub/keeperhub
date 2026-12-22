@@ -207,7 +207,7 @@ describe("transferFundsCore - fallback wallet", () => {
     expect(mocks.sessions).toEqual([
       [expect.objectContaining({ wallet: BACKUP_WALLET }), BACKUP],
     ]);
-    expect(vi.mocked(initializeWalletSigner).mock.calls[0]?.[3]).toEqual(
+    expect(vi.mocked(initializeWalletSigner).mock.calls[0]?.[2]).toEqual(
       BACKUP_WALLET
     );
     expect(sendTransaction.mock.calls[0]?.[0]).toBe(signer);

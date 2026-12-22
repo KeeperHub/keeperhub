@@ -10,6 +10,10 @@ import {
   listRoleAllowances,
   setRoleTokenAllowance,
 } from "@/lib/safe/roles-orchestrator";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 // Slugs that may key an allowance bucket: any known protocol plus the
@@ -178,8 +182,8 @@ export async function POST(
         organizationId: admin.organizationId,
         authMethod: "session",
       },
-      action: "safe_role_allowance.created",
-      resourceType: "safe",
+      action: AUDIT_ACTIONS.safeRoleAllowanceCreated,
+      resourceType: AUDIT_RESOURCE_TYPES.safe,
       resourceId: safe.id,
       after: {
         protocolSlug: body.protocolSlug,

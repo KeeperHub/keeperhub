@@ -8,6 +8,10 @@ import {
   DIRECT_RULE_PROTOCOL_SLUG,
   revokeRoleTokenAllowance,
 } from "@/lib/safe/roles-orchestrator";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 // Slugs that may key an allowance bucket: any known protocol plus the
@@ -99,8 +103,8 @@ export async function DELETE(
         organizationId: owner.organizationId,
         authMethod: "session",
       },
-      action: "safe_role_allowance.revoked",
-      resourceType: "safe",
+      action: AUDIT_ACTIONS.safeRoleAllowanceRevoked,
+      resourceType: AUDIT_RESOURCE_TYPES.safe,
       resourceId: safe.id,
       before: {
         protocolSlug,

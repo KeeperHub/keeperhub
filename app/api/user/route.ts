@@ -20,6 +20,10 @@ import {
   type DualAuthContext,
   getDualAuthContext,
 } from "@/lib/middleware/auth-helpers";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { getOrganizationWallet } from "@/lib/web3/wallet-helpers";
 
@@ -247,8 +251,8 @@ export async function PATCH(request: Request) {
           organizationId: null,
           authMethod: "session",
         },
-        action: "email.changed",
-        resourceType: "user",
+        action: AUDIT_ACTIONS.emailChanged,
+        resourceType: AUDIT_RESOURCE_TYPES.user,
         resourceId: session.user.id,
         before: { email: session.user.email },
         after: { email: updates.email },

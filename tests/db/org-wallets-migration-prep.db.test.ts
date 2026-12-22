@@ -20,7 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const LAST_BEFORE = 186;
 const DRIZZLE_DIR = path.join(process.cwd(), "drizzle");
-const FILE = path.join(DRIZZLE_DIR, "0187_org_wallets_primary_label.sql");
+const FILE = path.join(DRIZZLE_DIR, "0194_org_wallets_primary_label.sql");
 const BREAKPOINT = "--> statement-breakpoint";
 const TABLE_SCHEMA_SQL = `
   SELECT 'col ' || column_name || ' ' || data_type || ' ' || coalesce(column_default, '') || ' ' || is_nullable || ' ' || coalesce(generation_expression, '') AS v

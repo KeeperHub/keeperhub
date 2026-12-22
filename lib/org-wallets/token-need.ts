@@ -31,7 +31,8 @@ export async function tokenSpendNeed(input: {
     const multiplier = await resolveForWrite(
       (op) => input.readRpc.executeWithFailover(op),
       input.chainId,
-      input.tokenAddress
+      input.tokenAddress,
+      input.readRpc.cacheKey
     );
     if (!multiplier.ok) {
       return null;

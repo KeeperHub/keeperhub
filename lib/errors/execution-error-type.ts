@@ -26,7 +26,23 @@ export const ExecutionErrorType = {
    * a webhook host down, a 5xx from a provider.
    */
   EXTERNAL: "external",
+  /**
+   * A provider KeeperHub itself runs on failed on our own call: managed RPC
+   * endpoints, wallet custody and signing, gas sponsorship. A platform-side
+   * failure like SYSTEM, kept apart so a provider outage reads as one.
+   */
+  PROVIDER: "provider",
 } as const;
+
+/** Failures on KeeperHub's side: its own platform or a provider it runs on. */
+export function isPlatformErrorType(
+  errorType: string | null | undefined
+): boolean {
+  return (
+    errorType === ExecutionErrorType.SYSTEM ||
+    errorType === ExecutionErrorType.PROVIDER
+  );
+}
 
 export type ExecutionErrorType =
   (typeof ExecutionErrorType)[keyof typeof ExecutionErrorType];

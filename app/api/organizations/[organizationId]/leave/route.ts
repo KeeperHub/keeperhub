@@ -12,6 +12,10 @@ import {
   KEEPS_OWNER_MESSAGE,
 } from "@/lib/org/keeps-owner";
 import { OWNER_CANNOT_LEAVE } from "@/lib/org/leave-copy";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 type LeaveError = "NOT_MEMBER" | "OWNER_MUST_TRANSFER";
@@ -125,8 +129,8 @@ export async function POST(
         organizationId,
         authMethod: "session",
       },
-      action: "member.left",
-      resourceType: "member",
+      action: AUDIT_ACTIONS.memberLeft,
+      resourceType: AUDIT_RESOURCE_TYPES.member,
       resourceId: session.user.id,
       metadata: buildAuditMetadata(request),
     });

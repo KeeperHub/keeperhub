@@ -25,6 +25,8 @@ import {
 } from "@/lib/workflow/validation/action-config";
 import { validateSendModeForSave } from "@/lib/workflow/validation/send-mode";
 import { workflowNotDeleted } from "@/lib/workflow/soft-delete";
+import { stripOrgRpcSelection } from "@/lib/workflow/strip-org-rpc-selection";
+import { workflowCoverageResponse } from "@/lib/rpc/engine/org/http";
 import {
   isWorkflowRetired,
   orgDeactivatedColumn,
@@ -210,8 +212,9 @@ export async function POST(
       duplicatedNodes as Record<string, unknown>[],
       duplicatedEdges as Record<string, unknown>[]
     );
-    // Cross-org: no stray toggles or EOA pick, and a foreign Safe leaves no
-    // sender. Same-org keeps every value but still names steps with no sender.
+    // Cross-org: no stray toggles, EOA pick or pinned RPC config, as those
+    // belong to the source org, and a foreign Safe leaves no sender.
+    // Same-org keeps every value but still names steps with no sender.
     const { nodes: newNodes, needingSender: stepsNeedingSender } =
       sourceWorkflow.organizationId === organizationId
         ? {
@@ -219,7 +222,7 @@ export async function POST(
             needingSender: listStepsNeedingSender(sanitized.nodes),
           }
         : await releaseUnownedSafes(
-            clearStrayToggles(sanitized.nodes),
+            stripOrgRpcSelection(clearStrayToggles(sanitized.nodes)),
             organizationId
           );
     const newEdges = sanitized.edges;
@@ -277,6 +280,15 @@ export async function POST(
 
     // Create the duplicated workflow
     const newWorkflowId = generateId();
+    const rpcRefusal = await workflowCoverageResponse(organizationId, {
+      id: newWorkflowId,
+      name: workflowName,
+      nodes: newNodes,
+    });
+    if (rpcRefusal) {
+      return rpcRefusal;
+    }
+
     const [newWorkflow] = await db
       .insert(workflows)
       .values({

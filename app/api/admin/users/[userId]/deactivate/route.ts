@@ -10,6 +10,10 @@ import {
   invitationCancelledEvents,
 } from "@/lib/org/owned-orgs";
 import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
+import {
   type AuditActor,
   buildAuditMetadata,
   newCorrelationId,
@@ -127,8 +131,8 @@ export async function POST(
 
     await recordAuditEvent({
       actor: ADMIN_ACTOR,
-      action: "account.deactivated",
-      resourceType: "user",
+      action: AUDIT_ACTIONS.accountDeactivated,
+      resourceType: AUDIT_RESOURCE_TYPES.user,
       resourceId: result.userId,
       correlationId,
       after: { deactivatedAt: result.deactivatedAt.toISOString() },

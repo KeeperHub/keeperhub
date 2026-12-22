@@ -59,7 +59,7 @@ vi.mock("@/lib/logging", () => ({
 }));
 vi.mock("@/lib/db", async () => {
   const schema = await import("@/lib/db/schema");
-  // The chain row resolveRpcConfig reads; no user RPC preferences.
+  // The chain row the RPC engine reads; no organization RPC configs.
   const rowsFor = (table: unknown) =>
     table === schema.chains
       ? [
@@ -84,7 +84,10 @@ vi.mock("@/lib/db", async () => {
       },
       select: () => ({
         from: (table: unknown) => ({
-          where: () => ({ limit: () => Promise.resolve(rowsFor(table)) }),
+          where: () =>
+            Object.assign(Promise.resolve(rowsFor(table)), {
+              limit: () => Promise.resolve(rowsFor(table)),
+            }),
         }),
       }),
     },
@@ -106,12 +109,10 @@ vi.mock("@/lib/web3/resolve-org-context", () => ({
 }));
 vi.mock("@/lib/web3/wallet-helpers", () => ({
   getOrganizationWalletAddress: () => Promise.resolve(env.wallet.address),
-  initializeWalletSigner: (_org: string, rpcUrl: string) =>
-    Promise.resolve(
-      env.wallet.connect(
-        new ethers.JsonRpcProvider(rpcUrl, 31_337, { staticNetwork: true })
-      )
-    ),
+  initializeWalletSigner: (
+    _org: string,
+    rpcManager: { getProvider: () => ethers.Provider }
+  ) => Promise.resolve(env.wallet.connect(rpcManager.getProvider())),
 }));
 vi.mock("@/lib/safe/signer-resolver", () => ({
   SIGNER_MODE: { EOA: "eoa", SAFE: "safe", SAFE_ROLE: "safe-role" },
@@ -164,6 +165,7 @@ vi.mock("@/lib/web3/chain-adapter", async () => {
   };
 });
 
+import { platformRpcSource } from "@/lib/rpc/engine/runtime";
 import { approveTokenCore } from "@/plugins/web3/steps/approve-token-core";
 import { transferTokenCore } from "@/plugins/web3/steps/transfer-token-core";
 
@@ -275,6 +277,8 @@ async function freshRun(relayChainId?: string): Promise<string> {
     chainId: relayChainId,
   });
   env.public.url = await proxy(env.public.seen, { relay: false });
+  // Each run has new proxy URLs, so the cached chain row must not outlive it.
+  platformRpcSource.clear();
   env.wallet = ethers.Wallet.createRandom() as unknown as ethers.Wallet;
   await anvil("anvil_setBalance", [env.wallet.address, "0xDE0B6B3A7640000"]);
   const token = ethers.Wallet.createRandom().address;

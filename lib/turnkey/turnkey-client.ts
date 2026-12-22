@@ -11,8 +11,11 @@ export {
   createOrFindEvmSubOrg,
   createTurnkeyWallet,
   exportTurnkeyPrivateKey,
+  getTurnkeyRootUser,
   getTurnkeySignerConfig,
   TurnkeyCreateUnansweredError,
+  type TurnkeyRootUser,
   type TurnkeyWalletResult,
   turnkeySubOrgName,
+  updateTurnkeyUserEmail,
 } from "./turnkey-operations";

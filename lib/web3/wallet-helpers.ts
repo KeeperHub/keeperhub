@@ -8,7 +8,7 @@ import {
   hasPrimaryWallet,
 } from "@/lib/org-wallets/repository";
 import type { SigningWallet } from "@/lib/org-wallets/types";
-import { getRpcProviderFromUrls } from "@/lib/rpc/provider-factory";
+import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { ensureOrganizationSolanaAddress } from "@/lib/turnkey/ensure-solana-address";
 import { isSolanaWalletProvisioningEnabled } from "@/lib/turnkey/solana-provisioning-flag";
 import { TurnkeySolanaSigner } from "@/lib/turnkey/solana-signer";
@@ -28,11 +28,14 @@ export async function getOrganizationWallet(
   return wallet;
 }
 
-/** Signs as the run's wallet when given, else the org's primary wallet. */
+/**
+ * A signer bound to the endpoint the route's manager is serving from, signing
+ * as the run's wallet when given, else the org's primary wallet. Call
+ * `rpcManager.resolveActiveRpcUrl()` first so that endpoint is a live one.
+ */
 export async function initializeWalletSigner(
   organizationId: string,
-  rpcUrl: string,
-  chainId: number,
+  rpcManager: RpcProviderManager,
   runWallet?: SigningWallet
 ): Promise<ethers.Signer> {
   const wallet = runWallet
@@ -41,7 +44,6 @@ export async function initializeWalletSigner(
         walletAddress: runWallet.address,
       }
     : await getOrganizationWallet(organizationId);
-  const rpcManager = await getRpcProviderFromUrls(rpcUrl, undefined, chainId);
   const provider = rpcManager.getProvider();
 
   return initializeTurnkeySigner(wallet, provider);

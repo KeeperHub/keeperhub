@@ -21,6 +21,7 @@ import type {
 } from "../errors/execution-status";
 import type { ErrorCategory } from "../logging";
 import type { PythSignal } from "../pyth/price-trigger";
+import type { RpcEndpointUsage, RpcOrigin } from "../rpc/engine/types";
 import type { IntegrationType } from "../types/integration";
 import { generateId } from "../utils/id";
 import type { RunOutcomeCode } from "../workflow/executor/run-outcome-keys";
@@ -1060,6 +1061,16 @@ export const workflowExecutionLogs = pgTable(
      * user their own steps filter on it.
      */
     deletedAt: timestamp("deleted_at"),
+    /**
+     * Which endpoint served the step's RPC calls: the organization's own
+     * (`rpcConfigId` names the config) or KeeperHub's. Null for steps that
+     * made no RPC call and for rows written before attribution existed.
+     */
+    rpcOrigin: text("rpc_origin").$type<RpcOrigin>(),
+    rpcConfigId: text("rpc_config_id"),
+    rpcFailedOver: boolean("rpc_failed_over"),
+    /** Every endpoint the RPC calls reached, with their counts. */
+    rpcEndpoints: jsonb("rpc_endpoints").$type<RpcEndpointUsage[]>(),
   },
   (table) => [
     index("idx_exec_logs_started_at").on(table.startedAt),
@@ -1081,6 +1092,11 @@ export const workflowExecutionLogs = pgTable(
     index("idx_exec_logs_sponsored_execution")
       .on(table.executionId)
       .where(sql`${table.output} ->> 'sponsored' = 'true'`),
+    // The runs RPC endpoint filter and its counts read only these columns per
+    // run. rpc_config_id is never set without rpc_origin.
+    index("idx_exec_logs_rpc_execution")
+      .on(table.executionId, table.rpcOrigin, table.rpcConfigId)
+      .where(sql`${table.rpcOrigin} IS NOT NULL`),
   ]
 );
 
@@ -1328,6 +1344,13 @@ export {
   workflowPayments,
 } from "./schema-payments";
 export { platformSwitches } from "./schema-platform-switches";
+export {
+  type OrganizationRpcConfigRow,
+  organizationRpcChainPolicy,
+  organizationRpcConfigs,
+  organizationRpcUsageHourly,
+  organizationRpcUsageReports,
+} from "./schema-rpc";
 export {
   type NewTempoHeldPayment,
   type TempoHeldPayment,

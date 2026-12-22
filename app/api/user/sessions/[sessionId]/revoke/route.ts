@@ -6,6 +6,10 @@ import { sessions } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 type RequestBody = {
@@ -89,8 +93,8 @@ export async function POST(
         organizationId: null,
         authMethod: "session",
       },
-      action: "session.revoked",
-      resourceType: "session",
+      action: AUDIT_ACTIONS.sessionRevoked,
+      resourceType: AUDIT_RESOURCE_TYPES.session,
       resourceId: sessionId,
       metadata: buildAuditMetadata(request),
     });

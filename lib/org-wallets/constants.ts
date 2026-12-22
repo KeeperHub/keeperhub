@@ -1,4 +1,8 @@
 import type { FeatureId } from "@/lib/features/types";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 
 // Wallet engine constants. Compare and build with these, never bare strings.
 
@@ -109,14 +113,14 @@ export const WALLET_SOURCE = {
 /** Audit log actions for org wallets (lib/security/audit-actions.ts). */
 export const WALLET_AUDIT_ACTION = {
   /** The primary wallet, made at provisioning. */
-  CREATED: "org_wallet.created",
-  REQUESTED: "org_wallet.add_requested",
-  ADDED: "org_wallet.added",
-  RENAMED: "org_wallet.renamed",
-  WORKFLOW_WALLET_CHANGED: "org_wallet.workflow_wallet_changed",
+  CREATED: AUDIT_ACTIONS.orgWalletCreated,
+  REQUESTED: AUDIT_ACTIONS.orgWalletAddRequested,
+  ADDED: AUDIT_ACTIONS.orgWalletAdded,
+  RENAMED: AUDIT_ACTIONS.orgWalletRenamed,
+  WORKFLOW_WALLET_CHANGED: AUDIT_ACTIONS.orgWalletWorkflowWalletChanged,
 } as const;
 
-export const WALLET_AUDIT_RESOURCE = "org_wallet";
+export const WALLET_AUDIT_RESOURCE = AUDIT_RESOURCE_TYPES.orgWallet;
 
 /** Limits of the add-wallet email code and request. */
 export const WALLET_REQUEST_LIMITS = {

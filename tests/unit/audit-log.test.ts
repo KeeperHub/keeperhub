@@ -26,6 +26,7 @@ vi.mock("@/lib/security/audit-owner-alert", () => ({
   notifyOwnersOfHighRiskAction: mockNotifyOwners,
 }));
 
+import { AUDIT_ACTIONS } from "@/lib/security/audit-actions";
 import {
   type AuditExecutor,
   buildActor,
@@ -110,7 +111,7 @@ describe("recordAuditEvent", () => {
   });
 
   it("stores a null diff when there is nothing to diff", async () => {
-    await recordAuditEvent({ actor, action: "user.signed_in" });
+    await recordAuditEvent({ actor, action: AUDIT_ACTIONS.sessionCreated });
     expect(mockValues.mock.calls[0][0].diff).toBeNull();
   });
 
@@ -148,7 +149,7 @@ describe("recordAuditEvent", () => {
   });
 
   it("defaults outcome to succeeded and labels/correlation to null", async () => {
-    await recordAuditEvent({ actor, action: "user.signed_in" });
+    await recordAuditEvent({ actor, action: AUDIT_ACTIONS.sessionCreated });
     expect(mockValues.mock.calls[0][0]).toMatchObject({
       actorLabel: null,
       organizationLabel: null,

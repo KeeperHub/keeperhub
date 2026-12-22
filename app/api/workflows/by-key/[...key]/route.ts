@@ -1,3 +1,4 @@
+import { AUDIT_ACTIONS } from "@/lib/security/audit-actions";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
@@ -305,6 +306,7 @@ async function createNew(ctx: PutContext): Promise<NextResponse | typeof RACED> 
         tagId: definition.tagId,
         key,
         editorSession: principal.authMethod === "session",
+        name: definition.name,
       }),
       // A replace by key rejects a template token that does not parse; so does a create.
       { gate: "templateSyntax", nodes: definition.nodes },
@@ -345,7 +347,7 @@ async function createNew(ctx: PutContext): Promise<NextResponse | typeof RACED> 
     source: "create",
     before: null,
     audit: (created) => ({
-      action: "workflow.created",
+      action: AUDIT_ACTIONS.workflowCreated,
       after: { name: created.name, enabled: created.enabled },
       metadata: buildAuditMetadata(request),
     }),

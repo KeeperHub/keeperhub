@@ -5,6 +5,10 @@ import type { db } from "@/lib/db";
 import { invitation, member, organization, users } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
 import { includesOwner } from "@/lib/org/assignable-role";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import type {
   AuditActor,
   RecordAuditEventArgs,
@@ -146,8 +150,8 @@ export function invitationCancelledEvents(
 ): RecordAuditEventArgs[] {
   return cancelled.map((invite) => ({
     actor: { ...actor, organizationId: invite.organizationId },
-    action: "member.invitation_cancelled",
-    resourceType: "invitation",
+    action: AUDIT_ACTIONS.memberInvitationCancelled,
+    resourceType: AUDIT_RESOURCE_TYPES.invitation,
     resourceId: invite.id,
     correlationId,
     before: { email: invite.email, role: invite.role },

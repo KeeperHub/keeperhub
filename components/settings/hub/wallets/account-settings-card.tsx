@@ -86,7 +86,7 @@ export function AccountSettingsCard({
 
         {showKeyTools && email && (
           <Row
-            hint="The email the wallet was created with. Contact support to change it."
+            hint="Set when the wallet was created. It moves to the new Owner when ownership is transferred."
             label="Recovery email"
           >
             <span className="text-sm">{email}</span>

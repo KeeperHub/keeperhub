@@ -25,6 +25,7 @@ import { captureException, captureMessage } from "@sentry/nextjs";
 import { emitLogLine, type LogLevel, type LogPayload } from "@/lib/log/core";
 import { getMetricsCollector } from "@/lib/metrics";
 import { LabelKeys, MetricNames } from "@/lib/metrics/types";
+import { isOrgRpcError } from "@/lib/rpc/engine/org-rpc-error";
 import { scrubRpcUrls } from "@/lib/rpc/scrub-rpc-urls";
 import { getWorkflowErrorContext } from "@/lib/workflow/executor/error-context";
 
@@ -186,6 +187,10 @@ export const ErrorCategory = {
 
   // System-caused errors
   DATABASE: "database",
+  // A provider KeeperHub itself depends on (billing, wallet custody) failed on
+  // our own call. Ours to handle, unlike EXTERNAL_SERVICE, which is a
+  // workflow's or a user's third party.
+  PROVIDER: "provider",
   AUTH: "auth",
   INFRASTRUCTURE: "infrastructure",
   WORKFLOW_ENGINE: "workflow_engine",
@@ -216,6 +221,8 @@ function getMetricName(category: ErrorCategory): string {
       return MetricNames.TRANSACTION_BLOCKCHAIN_ERRORS;
     case ErrorCategory.DATABASE:
       return MetricNames.SYSTEM_DATABASE_ERRORS;
+    case ErrorCategory.PROVIDER:
+      return MetricNames.SYSTEM_PROVIDER_ERRORS;
     case ErrorCategory.AUTHORIZATION:
       return MetricNames.USER_AUTHORIZATION_ERRORS;
     case ErrorCategory.AUTH:
@@ -260,6 +267,10 @@ export function logUserError(
   error?: unknown,
   labels?: Record<string, string>
 ): void {
+  // An organization endpoint failure stays out of platform telemetry.
+  if (isOrgRpcError(error)) {
+    return;
+  }
   const metrics = getMetricsCollector();
   const context = extractContext(message);
 
@@ -326,6 +337,10 @@ export function logSystemError(
   error: unknown,
   labels?: Record<string, string>
 ): void {
+  // An organization endpoint failure stays out of platform telemetry.
+  if (isOrgRpcError(error)) {
+    return;
+  }
   const metrics = getMetricsCollector();
   const context = extractContext(message);
 
@@ -404,6 +419,10 @@ export function logSystemWarn(
   error: unknown,
   labels?: Record<string, string>
 ): void {
+  // An organization endpoint failure stays out of platform telemetry.
+  if (isOrgRpcError(error)) {
+    return;
+  }
   const context = extractContext(message);
   const fullLabels = mergeLabels(labels);
 

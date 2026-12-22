@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const LAST_BEFORE = 189;
 const DRIZZLE_DIR = path.join(process.cwd(), "drizzle");
-const FILE = path.join(DRIZZLE_DIR, "0190_signing_wallet.sql");
+const FILE = path.join(DRIZZLE_DIR, "0197_signing_wallet.sql");
 const BREAKPOINT = "--> statement-breakpoint";
 const TABLES = ["workflow_execution_logs"];
 const SCHEMA_SQL = `

@@ -14,6 +14,8 @@ import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { SCOPE_MCP_READ } from "@/lib/mcp/oauth-scopes";
 import { resolveOrganizationId } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
+import { RpcRouteError, rpcScopeForOrganization } from "@/lib/rpc/engine";
+import type { RpcScope } from "@/lib/rpc/engine/types";
 import {
   type RpcProviderManager,
   rpcRelayErrorClass,
@@ -126,7 +128,8 @@ type TransferToken = { address: string; decimals: number };
 async function readTransferToken(
   config: EstimateConfig,
   rpcManager: RpcProviderManager,
-  chainId: number
+  chainId: number,
+  scope: RpcScope
 ): Promise<TransferToken | NextResponse> {
   if (!config.recipientAddress) {
     return badRequest(
@@ -139,7 +142,7 @@ async function readTransferToken(
       "Valid token address is required for transfer-token estimation"
     );
   }
-  const readRpc = await readRpcFor(rpcManager, { chainId });
+  const readRpc = await readRpcFor(rpcManager, { chainId, scope });
   const decimals = await readRpc.executeWithFailover(async (provider) =>
     Number(await new ethers.Contract(address, ERC20_ABI, provider).decimals())
   );
@@ -441,10 +444,12 @@ export async function POST(request: Request): Promise<NextResponse> {
 
     // Through the private relay the calldata goes to the relay, as the send
     // will; only the token's decimals are read from the public RPC.
+    const scope = rpcScopeForOrganization(activeOrgId);
     let rpcManager: RpcProviderManager;
     try {
       ({ rpcManager } = await getSendRpcProvider(config, {
         chainId,
+        scope,
         relayRefusal: unsupportedSendMode(
           `web3/${actionSlug}`,
           SEND_MODE.PRIVATE_RELAY
@@ -462,7 +467,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     // never counted against (or retried with) the relay.
     const token =
       actionSlug === "transfer-token"
-        ? await readTransferToken(config, rpcManager, chainId)
+        ? await readTransferToken(config, rpcManager, chainId, scope)
         : undefined;
     if (token instanceof NextResponse) {
       return token;
@@ -507,6 +512,9 @@ export async function POST(request: Request): Promise<NextResponse> {
       },
     });
   } catch (error) {
+    if (error instanceof RpcRouteError) {
+      return apiError(error, "Failed to estimate gas", 400);
+    }
     return apiError(error, "Failed to estimate gas");
   }
 }

@@ -665,8 +665,23 @@ type OwnershipChangeData = {
   walletAccount?: boolean;
 };
 
+/** Which of the organization's emails an ownership transfer moved. */
+export type MovedEmails = { billing: boolean; wallet: boolean };
+
 const BILLING_STAYS =
   "Billing receipts keep going to the billing email already on file.";
+
+function movedEmailsText(moved: MovedEmails, who: string): string {
+  if (moved.billing && moved.wallet) {
+    return `Billing receipts and the organization wallet's email now go to ${who}.`;
+  }
+  if (moved.billing) {
+    return `Billing receipts now go to ${who}.`;
+  }
+  return moved.wallet
+    ? `${BILLING_STAYS} The organization wallet's email now goes to ${who}.`
+    : BILLING_STAYS;
+}
 const SETTINGS_LABEL = "Open organization settings";
 const OWNER_POWERS =
   "withdraw funds from the organization wallet, export its private key, release held payments, manage billing and plans, require two-factor for all members, export the audit trail, delete the organization, and make another Admin the Owner";
@@ -721,7 +736,7 @@ export function sendOwnershipDeclinedEmail(data: {
 
 /** Tell the admin who accepted that they are now the owner. */
 export function sendOwnershipTransferredEmail(
-  data: OwnershipChangeData & { previousOwnerName: string }
+  data: OwnershipChangeData & { previousOwnerName: string; moved: MovedEmails }
 ): Promise<boolean> {
   const { organizationName: org, previousOwnerName: from } = data;
   return sendOwnershipEmail({
@@ -734,7 +749,7 @@ export function sendOwnershipTransferredEmail(
       data.walletAccount
         ? "These actions ask you to sign with your wallet, plus any codes you turned on."
         : "These actions ask for two-factor authentication. If you have not set it up yet, do it under Account security.",
-      `Failure alerts now come to you unless people are picked under Settings > Organization > Alerts > Who gets alerts. ${BILLING_STAYS}`,
+      `Failure alerts now come to you unless people are picked under Settings > Organization > Alerts > Who gets alerts. ${movedEmailsText(data.moved, "you")}`,
     ],
     footer: data.walletAccount
       ? `If you did not accept this, sign out your other sessions under Account security and contact ${SUPPORT_EMAIL}.`
@@ -747,7 +762,7 @@ export function sendOwnershipTransferredEmail(
 
 /** Tell the previous owner their admin accepted and they are now an admin. */
 export function sendOwnershipHandedOverEmail(
-  data: OwnershipChangeData & { newOwnerName: string }
+  data: OwnershipChangeData & { newOwnerName: string; moved: MovedEmails }
 ): Promise<boolean> {
   const { organizationName: org, newOwnerName: to } = data;
   return sendOwnershipEmail({
@@ -756,7 +771,7 @@ export function sendOwnershipHandedOverEmail(
     title: `You are now an Admin of ${org}`,
     paragraphs: [
       `${to} accepted your request and is now the Owner of ${org}. You are now an Admin: you can still manage workflows and members, and API keys you created now act as an Admin. Withdrawing funds, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting the organization are now up to ${to}. Only ${to} can make you the Owner again.`,
-      `Failure alerts now go to ${to} unless people are picked under Settings > Organization > Alerts > Who gets alerts. ${BILLING_STAYS}`,
+      `Failure alerts now go to ${to} unless people are picked under Settings > Organization > Alerts > Who gets alerts. ${movedEmailsText(data.moved, to)}`,
     ],
     footer: data.walletAccount
       ? `If you did not send this request, sign out your other sessions under Account security and contact ${SUPPORT_EMAIL}.`

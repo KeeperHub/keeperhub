@@ -8,7 +8,9 @@ import {
   createOrFindEvmSubOrg,
   createTurnkeyWallet,
   fetchOrCreateSolanaWalletAddress,
+  getTurnkeyRootUser,
   TurnkeyCreateUnansweredError,
+  updateTurnkeyUserEmail,
 } from "@/lib/turnkey/turnkey-operations";
 
 const mockApiClientInstance = {
@@ -17,6 +19,9 @@ const mockApiClientInstance = {
   createWalletAccounts: vi.fn(),
   getSubOrgIds: vi.fn(),
   getWallets: vi.fn(),
+  getWhoami: vi.fn(),
+  getUser: vi.fn(),
+  updateUserEmail: vi.fn(),
 };
 
 vi.mock("@turnkey/sdk-server", () => {
@@ -557,5 +562,68 @@ describe("turnkey-operations - createOrFindEvmSubOrg", () => {
       createOrFindEvmSubOrg("a@x.test", "org-1-wallet-r3")
     ).rejects.toThrow("down");
     expect(mockApiClientInstance.createSubOrganization).not.toHaveBeenCalled();
+  });
+});
+
+describe("turnkey-operations - sub-org root user email", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.TURNKEY_API_PUBLIC_KEY = "mock-public-key";
+    process.env.TURNKEY_API_PRIVATE_KEY = "mock-private-key";
+  });
+
+  it("reads the user our key signs as in the sub-org", async () => {
+    mockApiClientInstance.getWhoami.mockResolvedValue({ userId: "tk_user" });
+    mockApiClientInstance.getUser.mockResolvedValue({
+      user: { userId: "tk_user", userEmail: "old@example.com" },
+    });
+
+    expect(await getTurnkeyRootUser("sub_1")).toEqual({
+      userId: "tk_user",
+      email: "old@example.com",
+    });
+    expect(mockApiClientInstance.getWhoami).toHaveBeenCalledWith({
+      organizationId: "sub_1",
+    });
+    expect(mockApiClientInstance.getUser).toHaveBeenCalledWith({
+      organizationId: "sub_1",
+      userId: "tk_user",
+    });
+  });
+
+  it("reads a user without an email as null", async () => {
+    mockApiClientInstance.getWhoami.mockResolvedValue({ userId: "tk_user" });
+    mockApiClientInstance.getUser.mockResolvedValue({
+      user: { userId: "tk_user" },
+    });
+
+    expect((await getTurnkeyRootUser("sub_1")).email).toBeNull();
+  });
+
+  it("gives up on an email update after 10 seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      mockApiClientInstance.updateUserEmail.mockReturnValue(
+        new Promise(() => undefined)
+      );
+      const pending = updateTurnkeyUserEmail("sub_1", "tk_user", "x@y.io");
+      const settled = expect(pending).rejects.toThrow("Timeout after 10000ms");
+      await vi.advanceTimersByTimeAsync(10_000);
+      await settled;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sets the user's email in the sub-org", async () => {
+    mockApiClientInstance.updateUserEmail.mockResolvedValue({});
+
+    await updateTurnkeyUserEmail("sub_1", "tk_user", "new@example.com");
+
+    expect(mockApiClientInstance.updateUserEmail).toHaveBeenCalledWith({
+      organizationId: "sub_1",
+      userId: "tk_user",
+      userEmail: "new@example.com",
+    });
   });
 });

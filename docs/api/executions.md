@@ -289,7 +289,12 @@ A step's `input`, `output` or `outputRaw` larger than 1 MiB is returned as `{ "_
       "startedAt": "2024-01-01T00:00:00Z",
       "completedAt": "2024-01-01T00:00:01Z",
       "iterationIndex": null,
-      "forEachNodeId": null
+      "forEachNodeId": null,
+      "rpcOrigin": "platform",
+      "rpcConfigId": null,
+      "rpcConfigName": null,
+      "rpcFailedOver": false,
+      "rpcEndpoints": []
     }
   ]
 }
@@ -314,6 +319,11 @@ A step's `input`, `output` or `outputRaw` larger than 1 MiB is returned as `{ "_
 | `iterationIndex` | number \| null | 0-based index when this log row was produced inside a For-Each iteration; `null` for top-level steps |
 | `forEachNodeId` | string \| null | Parent For-Each node id when this is a loop iteration row; `null` otherwise |
 | `signingWallet` | object \| null | On a step that chose a wallet to sign with: `{ walletId, address, source }`, with `source` `workflow`, `fallback` or `primary` (a Safe send). Set even when the step then failed before signing; `null` on other steps and on Solana steps. The address is checksummed; compare addresses without regard to case |
+| `rpcOrigin` | string \| null | Which endpoint served the step's RPC calls: `org` for one of the organization's own endpoints, `platform` for KeeperHub. `null` for steps that made no RPC call |
+| `rpcConfigId` | string \| null | The organization endpoint that served the step, when `rpcOrigin` is `org` |
+| `rpcConfigName` | string \| null | That endpoint's name; `null` when it has since been removed |
+| `rpcFailedOver` | boolean \| null | `true` when one of the step's calls moved from the primary endpoint to the fallback |
+| `rpcEndpoints` | array | Every endpoint the step's calls reached, the busiest first: `origin`, `configId`, `configName`, `position` (`primary` or `fallback`), `requests` and `errors`. Empty for steps that made no RPC call or were recorded before this field existed |
 
 ### Output shapes by node type
 

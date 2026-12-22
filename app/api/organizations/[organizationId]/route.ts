@@ -11,6 +11,10 @@ import {
 } from "@/lib/middleware/auth-helpers";
 import { isCrossOrgTokenCaller } from "@/lib/middleware/org-binding";
 import { requireScope } from "@/lib/middleware/require-scope";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 type UpdateOrganizationNameRequest = {
@@ -116,8 +120,8 @@ export async function PATCH(
         authMethod,
         apiKeyId: authContext.apiKeyId,
       },
-      action: "org.updated",
-      resourceType: "organization",
+      action: AUDIT_ACTIONS.orgUpdated,
+      resourceType: AUDIT_RESOURCE_TYPES.organization,
       resourceId: organizationId,
       before: { name: existing?.name },
       after: { name: updated.name },

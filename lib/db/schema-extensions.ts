@@ -45,6 +45,7 @@ import {
   WORKFLOW_WALLET_CHECK,
   WORKFLOW_WALLET_INDEX,
 } from "@/lib/org-wallets/constants";
+import type { RpcEndpointUsage, RpcOrigin } from "@/lib/rpc/engine/types";
 import { generateId } from "@/lib/utils/id";
 
 /**
@@ -947,6 +948,12 @@ export const directExecutions = pgTable(
     retryCount: integer("retry_count").notNull().default(0),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     completedAt: timestamp("completed_at"),
+    // Which endpoint served this execution's RPC calls; null when none ran.
+    rpcOrigin: text("rpc_origin").$type<RpcOrigin>(),
+    rpcConfigId: text("rpc_config_id"),
+    rpcFailedOver: boolean("rpc_failed_over"),
+    /** Every endpoint the RPC calls reached, with their counts. */
+    rpcEndpoints: jsonb("rpc_endpoints").$type<RpcEndpointUsage[]>(),
   },
   (table) => [
     index("idx_direct_executions_org").on(table.organizationId),

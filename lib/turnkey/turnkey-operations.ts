@@ -11,6 +11,7 @@ import { decryptExportBundle, generateP256KeyPair } from "@turnkey/crypto";
 import { Turnkey } from "@turnkey/sdk-server";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { isSolanaWalletProvisioningEnabled } from "@/lib/turnkey/solana-provisioning-flag";
+import { withTimeout } from "@/lib/utils/with-timeout";
 import { TURNKEY_API_BASE_URL } from "./api-base-url";
 
 let turnkeyInstance: Turnkey | undefined;
@@ -656,5 +657,38 @@ export async function fetchOrCreateSolanaWalletAddress(
   }
   throw new Error(
     "No Solana address available from Turnkey (create/getWalletAccounts)"
+  );
+}
+
+const USER_EMAIL_UPDATE_TIMEOUT_MS = 10_000;
+
+export type TurnkeyRootUser = { userId: string; email: string | null };
+
+/** The sub-org's root user: the one our server key signs as. */
+export async function getTurnkeyRootUser(
+  subOrgId: string
+): Promise<TurnkeyRootUser> {
+  const client = getTurnkeyClient().apiClient();
+  const { userId } = await client.getWhoami({ organizationId: subOrgId });
+  const { user } = await client.getUser({ organizationId: subOrgId, userId });
+  return { userId, email: user.userEmail ?? null };
+}
+
+/**
+ * Set a sub-org user's email; left unverified, since nothing signs in with it.
+ * Bounded, as the ownership transfer runs it while holding row locks.
+ */
+export async function updateTurnkeyUserEmail(
+  subOrgId: string,
+  userId: string,
+  email: string
+): Promise<void> {
+  await withTimeout(
+    getTurnkeyClient().apiClient().updateUserEmail({
+      organizationId: subOrgId,
+      userId,
+      userEmail: email,
+    }),
+    USER_EMAIL_UPDATE_TIMEOUT_MS
   );
 }

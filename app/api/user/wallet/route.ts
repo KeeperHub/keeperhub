@@ -11,14 +11,14 @@ import {
 } from "@/lib/middleware/auth-helpers";
 import { getActiveOrgId } from "@/lib/middleware/org-context";
 import {
-  WALLET_AUDIT_ACTION,
-  WALLET_AUDIT_RESOURCE,
-} from "@/lib/org-wallets/constants";
-import {
   findPrimaryWallet,
   hasPrimaryWallet,
   listOrgWallets,
 } from "@/lib/org-wallets/repository";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import {
   PrimaryWalletRaceError,
@@ -269,8 +269,8 @@ export async function POST(request: Request) {
 
     await recordAuditEvent({
       actor: { userId: user.id, organizationId, authMethod: "session" },
-      action: WALLET_AUDIT_ACTION.CREATED,
-      resourceType: WALLET_AUDIT_RESOURCE,
+      action: AUDIT_ACTIONS.orgWalletCreated,
+      resourceType: AUDIT_RESOURCE_TYPES.orgWallet,
       resourceId: result.subOrgId ?? organizationId,
       after: { walletAddress: result.walletAddress },
       metadata: buildAuditMetadata(request),

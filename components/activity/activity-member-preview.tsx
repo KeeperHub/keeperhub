@@ -4,6 +4,10 @@ import { Info } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 import { groupByDate } from "@/lib/activity/time-groups";
 import type { SecurityAuditEvent } from "@/lib/api-client";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { cn } from "@/lib/utils";
 import { DAY_MS, HOUR_MS } from "@/lib/utils/duration";
 import { ActivityRow } from "./activity-row";
@@ -21,8 +25,8 @@ function buildSampleEvents(now: number): SecurityAuditEvent[] {
   return [
     {
       id: "sample-1",
-      action: "workflow.updated",
-      resourceType: "workflow",
+      action: AUDIT_ACTIONS.workflowUpdated,
+      resourceType: AUDIT_RESOURCE_TYPES.workflow,
       resourceId: null,
       resourceName: "Treasury rebalance",
       version: 8,
@@ -41,8 +45,8 @@ function buildSampleEvents(now: number): SecurityAuditEvent[] {
     },
     {
       id: "sample-2",
-      action: "integration.created",
-      resourceType: "integration",
+      action: AUDIT_ACTIONS.integrationCreated,
+      resourceType: AUDIT_RESOURCE_TYPES.integration,
       resourceId: null,
       resourceName: "Discord",
       version: null,
@@ -59,8 +63,8 @@ function buildSampleEvents(now: number): SecurityAuditEvent[] {
     },
     {
       id: "sample-3",
-      action: "member.invited",
-      resourceType: "member",
+      action: AUDIT_ACTIONS.memberInvited,
+      resourceType: AUDIT_RESOURCE_TYPES.member,
       resourceId: null,
       resourceName: null,
       version: null,
@@ -77,8 +81,8 @@ function buildSampleEvents(now: number): SecurityAuditEvent[] {
     },
     {
       id: "sample-4",
-      action: "api_key.revoked",
-      resourceType: "api_key",
+      action: AUDIT_ACTIONS.apiKeyRevoked,
+      resourceType: AUDIT_RESOURCE_TYPES.apiKey,
       resourceId: null,
       resourceName: "CI deploy key",
       version: null,

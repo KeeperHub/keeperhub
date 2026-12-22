@@ -2,6 +2,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { db } from "@/lib/db";
 import { organizationApiKeys } from "@/lib/db/schema";
 import { notifyApiKeyChange } from "@/lib/security/api-key-notification";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { recordAuditEvent } from "@/lib/security/audit-log";
 
 /**
@@ -84,8 +88,8 @@ export async function issueCliDeviceApiKey(params: {
       organizationId: params.organizationId,
       authMethod: "session",
     },
-    action: "org_api_key.created",
-    resourceType: "org_api_key",
+    action: AUDIT_ACTIONS.orgApiKeyCreated,
+    resourceType: AUDIT_RESOURCE_TYPES.orgApiKey,
     resourceId: newKey.id,
     after: { name: newKey.name, keyPrefix: newKey.keyPrefix },
     metadata: params.auditMetadata,

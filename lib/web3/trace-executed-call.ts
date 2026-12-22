@@ -1,6 +1,6 @@
 /**
  * Shared helper that resolves the normalized executed call for a just-sent
- * transaction, with RPC failover.
+ * transaction, on the endpoint serving the route now.
  *
  * Web3 write actions (write-contract, approve-token, transfer-token, ...) all
  * face the same problem: a gas-sponsored send routes through a relayer/wrapper,
@@ -12,6 +12,9 @@
  * It is intentionally best-effort: when tracing is unavailable (RPC without
  * `debug_traceTransaction`, or no matching call found) it resolves to
  * `undefined` so callers degrade gracefully instead of failing the action.
+ * It never retries or fails over: an endpoint without tracing is healthy, and
+ * moving the route to its fallback for a decode would send the organization's
+ * later calls there too.
  */
 import "server-only";
 
@@ -42,7 +45,7 @@ function buildInterface(abi: unknown): ethers.Interface | null {
   }
 }
 
-export async function traceExecutedCallWithFailover(
+export async function traceExecutedCall(
   rpcManager: RpcProviderManager,
   txHash: string,
   options: TraceExecutedCallOptions
@@ -53,26 +56,14 @@ export async function traceExecutedCallWithFailover(
   }
 
   try {
-    const executed = await rpcManager.executeWithFailover(async (provider) => {
-      const result = await resolveExecutedCall(
-        provider as unknown as TraceProvider,
-        txHash,
-        {
-          target: options.target,
-          iface,
-          functionName: options.functionName,
-          filterArgs: options.filterArgs ?? null,
-        }
-      );
-      // resolveExecutedCall returns null when the provider doesn't support
-      // debug_traceTransaction or when no matching call is found. Throwing here
-      // lets executeWithFailover retry the next provider rather than treating
-      // null as a successful empty result and stopping immediately.
-      if (result === null) {
-        throw new Error("trace unavailable");
-      }
-      return result;
-    });
+    const executed = await rpcManager.executeOnActive((provider) =>
+      resolveExecutedCall(provider as unknown as TraceProvider, txHash, {
+        target: options.target,
+        iface,
+        functionName: options.functionName,
+        filterArgs: options.filterArgs ?? null,
+      })
+    );
     return executed ?? undefined;
   } catch {
     return;

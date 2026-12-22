@@ -68,17 +68,17 @@ vi.mock("@/lib/rpc/network-utils", () => ({
     mockGetChainIdFromNetwork(...args),
 }));
 
-const mockGetRpcProvider = vi.fn();
-vi.mock("@/lib/rpc/provider-factory", () => ({
-  getRpcProvider: (...args: unknown[]) => mockGetRpcProvider(...args),
-}));
-
-const { mockGetChainBuilderRpcUrls } = vi.hoisted(() => ({
-  mockGetChainBuilderRpcUrls: vi.fn(),
-}));
-vi.mock("@/lib/rpc/config-service", () => ({
-  getChainBuilderRpcUrls: (...args: unknown[]) =>
+const mockRpcEvm = vi.fn();
+const mockGetChainBuilderRpcUrls = vi.fn();
+vi.mock("@/lib/rpc/engine", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/rpc/engine")>()),
+  builderRpcUrlsFor: (...args: unknown[]) =>
     mockGetChainBuilderRpcUrls(...args),
+  rpc: {
+    evm: (...args: unknown[]) => mockRpcEvm(...args),
+    solana: vi.fn(),
+    route: vi.fn(),
+  },
 }));
 
 const mockRpcRelayErrorClass = vi.fn();
@@ -298,10 +298,17 @@ function revertReturn(): [boolean, string] {
 beforeEach(() => {
   vi.clearAllMocks();
   mockGetChainIdFromNetwork.mockReturnValue(1);
-  mockGetRpcProvider.mockResolvedValue({
-    resolveActiveRpcUrl: () => Promise.resolve("https://rpc.example.com"),
-    executeWithFailover: (fn: (provider: unknown) => unknown) => fn({}),
-    hasPrivateRelayPrimary: () => false,
+  mockRpcEvm.mockResolvedValue({
+    manager: {
+      resolveActiveRpcUrl: () => Promise.resolve("https://rpc.example.com"),
+      executeWithFailover: (fn: (provider: unknown) => unknown) => fn({}),
+      hasPrivateRelayPrimary: () => false,
+    },
+    route: {
+      chain: { chainId: 1, name: "Ethereum" },
+      primary: { role: "primary" },
+      ownRpcOnly: false,
+    },
   });
   mockResolveSignerForNode.mockResolvedValue({
     kind: "eoa",
@@ -403,14 +410,20 @@ describe("batch-write-contract - old (Flashbots) relay configs", () => {
       hasPrivateRelayPrimary: () => true,
       assertPrivateRelayChain: vi.fn().mockResolvedValue(undefined),
     };
-    mockGetRpcProvider.mockResolvedValueOnce(relay);
+    mockRpcEvm.mockResolvedValueOnce({
+      manager: relay,
+      route: {
+        chain: { chainId: 1, name: "Ethereum" },
+        primary: { role: "private" },
+        ownRpcOnly: false,
+      },
+    });
     mockStaticCall.mockResolvedValueOnce([SUCCESS_RETURN, SUCCESS_RETURN]);
     const result = await batchWriteContractCore(
       baseInput({ usePrivateMempool: true })
     );
-    expect(mockGetRpcProvider.mock.calls[0]?.[0]).toMatchObject({
-      usePrivateMempool: true,
-      relayOptional: true,
+    expect(mockRpcEvm.mock.calls[0]?.[2]).toMatchObject({
+      privateMempool: { strict: true },
     });
     expect(result.success).toBe(true);
     // The per-call check and the send both go through the relay manager.
@@ -426,9 +439,8 @@ describe("batch-write-contract - old (Flashbots) relay configs", () => {
     const result = await batchWriteContractCore(
       baseInput({ usePrivateMempool: true })
     );
-    expect(mockGetRpcProvider.mock.calls[0]?.[0]).toMatchObject({
-      usePrivateMempool: true,
-      relayOptional: true,
+    expect(mockRpcEvm.mock.calls[0]?.[2]).toMatchObject({
+      privateMempool: { strict: true },
     });
     expect(result.success).toBe(true);
   });
@@ -436,7 +448,7 @@ describe("batch-write-contract - old (Flashbots) relay configs", () => {
   it.each([{ sendMode: "private-relay" }])(
     "fails %j before any RPC, as a user error",
     async (relay) => {
-      mockGetRpcProvider.mockClear();
+      mockRpcEvm.mockClear();
       const { rpcRelayErrorClass } = await vi.importActual<
         typeof import("@/lib/rpc/providers")
       >("@/lib/rpc/providers");
@@ -449,21 +461,20 @@ describe("batch-write-contract - old (Flashbots) relay configs", () => {
       expect((result as { error: string }).error).toContain(
         "Batch Write Contract can't send through the private relay yet"
       );
-      expect(mockGetRpcProvider).not.toHaveBeenCalled();
+      expect(mockRpcEvm).not.toHaveBeenCalled();
     }
   );
 });
 
 describe("batch-write-contract - old non-boolean flag", () => {
   it("asks for the relay only where there is one, and sends when there is none", async () => {
-    mockGetRpcProvider.mockClear();
+    mockRpcEvm.mockClear();
     mockStaticCall.mockResolvedValueOnce([SUCCESS_RETURN, SUCCESS_RETURN]);
     const result = await batchWriteContractCore(
       baseInput({ usePrivateMempool: "false" as unknown as boolean })
     );
-    expect(mockGetRpcProvider.mock.calls[0]?.[0]).toMatchObject({
-      usePrivateMempool: true,
-      relayOptional: true,
+    expect(mockRpcEvm.mock.calls[0]?.[2]).toMatchObject({
+      privateMempool: { strict: true },
     });
     expect(result.success).toBe(true);
   });
@@ -768,7 +779,7 @@ describe("batch-write-contract - MAX_TOTAL_CALLS", () => {
     }
     expect(result.error).toContain("Too many calls");
     expect(result.errorClass).toBe(ExecutionErrorType.USER);
-    expect(mockGetRpcProvider).not.toHaveBeenCalled();
+    expect(mockRpcEvm).not.toHaveBeenCalled();
   });
 
   it("accepts a batch of exactly 200 calls", async () => {
@@ -973,7 +984,7 @@ describe("batch-write-contract - per-call ABI/function validation", () => {
     if (!result.success) {
       expect(result.error).toContain("index 1");
     }
-    expect(mockGetRpcProvider).not.toHaveBeenCalled();
+    expect(mockRpcEvm).not.toHaveBeenCalled();
   });
 });
 
@@ -989,7 +1000,7 @@ describe("batch-write-contract - per-call argument validation", () => {
     if (!result.success) {
       expect(result.error).toContain("index 1");
     }
-    expect(mockGetRpcProvider).not.toHaveBeenCalled();
+    expect(mockRpcEvm).not.toHaveBeenCalled();
   });
 });
 
@@ -1437,7 +1448,11 @@ describe("batch-write-contract - simulateAt next-block", () => {
       baseInput({ simulateAt: "next-block" })
     );
 
-    expect(mockGetChainBuilderRpcUrls).toHaveBeenCalledWith(1);
+    expect(mockGetChainBuilderRpcUrls).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chain: expect.objectContaining({ chainId: 1 }),
+      })
+    );
     const adapterOptions = mockExecuteContractCall.mock.calls[0]?.[3] as {
       builderRpcUrls?: unknown;
     };
@@ -1640,7 +1655,7 @@ describe("batch-write-contract - fallback wallet", () => {
     expect(nonceSessions).toEqual([
       [expect.objectContaining({ wallet: BACKUP_WALLET }), BACKUP],
     ]);
-    expect(vi.mocked(initializeWalletSigner).mock.calls[0]?.[3]).toEqual(
+    expect(vi.mocked(initializeWalletSigner).mock.calls[0]?.[2]).toEqual(
       BACKUP_WALLET
     );
     expect(mockExecuteContractCall).toHaveBeenCalledTimes(1);

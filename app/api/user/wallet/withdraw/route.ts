@@ -6,7 +6,7 @@ import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { chains } from "@/lib/db/schema";
 import { safeWallets } from "@/lib/db/schema-extensions";
-import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { ErrorCategory, logSystemError, logUserError } from "@/lib/logging";
 import { recordSafeWithdraw } from "@/lib/metrics/instrumentation/safe";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
@@ -16,12 +16,21 @@ import { findOrgWallet } from "@/lib/org-wallets/repository";
 import { walletNotFoundResponse } from "@/lib/org-wallets/responses";
 import { chosenSigningWallet } from "@/lib/org-wallets/run-wallet";
 import type { SigningWallet } from "@/lib/org-wallets/types";
-import { getRpcProvider } from "@/lib/rpc/provider-factory";
+import {
+  RpcPurpose,
+  RpcRouteError,
+  rpc,
+  rpcScopeForOrganization,
+} from "@/lib/rpc/engine";
 import {
   executeContractCallAsSafe,
   executeNativeTransferAsSafe,
 } from "@/lib/safe/execute-as-safe";
 import { withdrawSchema } from "@/lib/schemas/wallet";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { validateBody } from "@/lib/validate-request";
 import { getGasStrategy } from "@/lib/web3/gas-strategy";
@@ -218,20 +227,17 @@ export async function POST(request: Request) {
     // Generate a unique execution ID for this API call
     const executionId = `withdraw-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 
-    // KEEP-548: build an RPC manager via getRpcProvider so the withdraw
-    // honours per-user RPC preferences (private mempool / Flashbots Protect)
-    // AND gets failover between primary + fallback for gas estimation,
-    // gas-strategy reads, and receipt polling -- same surface the Safe
-    // executors already use via options.rpcManager. resolveActiveRpcUrl()
-    // probes once and returns whichever endpoint is live so the signer URL
-    // stays consistent with what the manager will dispatch to.
-    const rpcManager = await getRpcProvider({ chainId, userId: user.id });
-    const rpcUrl = await rpcManager.resolveActiveRpcUrl();
+    // The manager fails over for gas estimation, gas reads and receipt polling.
+    const { manager: rpcManager } = await rpc.evm(
+      rpcScopeForOrganization(organizationId),
+      chainId,
+      { purpose: RpcPurpose.WRITE }
+    );
+    await rpcManager.resolveActiveRpcUrl();
     const txContext: TransactionContext = {
       organizationId,
       executionId,
       chainId,
-      rpcUrl,
       rpcManager,
       wallet: sendingWallet,
     };
@@ -250,8 +256,7 @@ export async function POST(request: Request) {
         );
         const signer = await initializeWalletSigner(
           organizationId,
-          rpcUrl,
-          chainId,
+          rpcManager,
           sendingWallet
         );
         const provider = signer.provider;
@@ -309,7 +314,8 @@ export async function POST(request: Request) {
             const mult = await resolveForWrite(
               (op) => op(provider),
               chainId,
-              tokenAddress
+              tokenAddress,
+              rpcManager.cacheKey
             );
             if (!mult.ok) {
               throw mult.error;
@@ -409,7 +415,8 @@ export async function POST(request: Request) {
           const mult = await resolveForWrite(
             (op) => op(provider),
             chainId,
-            tokenAddress
+            tokenAddress,
+            rpcManager.cacheKey
           );
           if (!mult.ok) {
             throw mult.error;
@@ -439,7 +446,10 @@ export async function POST(request: Request) {
         const baseGasConfig = await gasStrategy.getGasConfig(
           provider,
           estimatedGas,
-          chainId
+          chainId,
+          undefined,
+          undefined,
+          rpcManager
         );
 
         // For native fromMax, resolve the actual value now that gasConfig is
@@ -535,8 +545,8 @@ export async function POST(request: Request) {
         organizationId,
         authMethod: "session",
       },
-      action: "wallet.funds_withdrawn",
-      resourceType: "wallet",
+      action: AUDIT_ACTIONS.walletFundsWithdrawn,
+      resourceType: AUDIT_RESOURCE_TYPES.wallet,
       resourceId: recipientAddr,
       after: {
         chainId,
@@ -560,10 +570,14 @@ export async function POST(request: Request) {
       recipient: recipientAddr,
     });
   } catch (error) {
-    logSystemError(ErrorCategory.EXTERNAL_SERVICE, "[Withdraw] Failed", error, {
+    const log = error instanceof RpcRouteError ? logUserError : logSystemError;
+    log(ErrorCategory.EXTERNAL_SERVICE, "[Withdraw] Failed", error, {
       endpoint: "/api/user/wallet/withdraw",
       operation: "post",
     });
+    if (error instanceof RpcRouteError) {
+      return apiError(error, "Failed to execute withdrawal", 400);
+    }
     const errorResponse = handleTransferError(error);
     return errorResponse ?? apiError(error, "Failed to execute withdrawal");
   }

@@ -16,6 +16,10 @@ import {
 import { sendOAuthPasswordResetEmail, sendVerificationOTP } from "@/lib/email";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { hashPassword } from "@/lib/password";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { resolveTrustedClientIp } from "@/lib/security/trusted-proxies";
 import { generateId } from "@/lib/utils/id";
@@ -344,8 +348,8 @@ async function handleReset(
 
   await recordAuditEvent({
     actor: { userId: user.id, organizationId: null, authMethod: "unknown" },
-    action: "password.reset",
-    resourceType: "user",
+    action: AUDIT_ACTIONS.passwordReset,
+    resourceType: AUDIT_RESOURCE_TYPES.user,
     resourceId: user.id,
     metadata: buildAuditMetadata(request),
   });

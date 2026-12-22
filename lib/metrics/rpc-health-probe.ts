@@ -15,6 +15,7 @@ import { Connection } from "@solana/web3.js";
 import { ErrorCategory, logSystemWarn } from "@/lib/logging";
 import { classifyRpcError } from "@/lib/rpc/providers";
 import { RPC_ENDPOINT, type RpcEndpoint } from "@/lib/rpc/rpc-endpoint";
+import { withTimeout } from "@/lib/utils/with-timeout";
 import { rpcProbeMetrics } from "./collectors/prometheus";
 import type { ProbeChainConfig } from "./db-metrics";
 
@@ -151,32 +152,13 @@ async function probeSolana(url: string): Promise<void> {
   await withTimeout(connection.getSlot(), PROBE_TIMEOUT_MS);
 }
 
+/** Metric label for a URL whose host cannot be parsed; never the URL itself. */
+const UNPARSEABLE_ENDPOINT = "unparseable";
+
 function extractHostname(url: string): string {
   try {
     return new URL(url).hostname;
   } catch {
-    return url;
+    return UNPARSEABLE_ENDPOINT;
   }
-}
-
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout>;
-  return Promise.race([
-    promise.then(
-      (v) => {
-        clearTimeout(timer);
-        return v;
-      },
-      (e: unknown) => {
-        clearTimeout(timer);
-        throw e;
-      }
-    ),
-    new Promise<T>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(`Timeout after ${timeoutMs}ms`)),
-        timeoutMs
-      );
-    }),
-  ]);
 }

@@ -8,6 +8,7 @@ import {
   getTableName,
   gte,
   inArray,
+  isNotNull,
   isNull,
   type SQL,
   sql,
@@ -214,6 +215,74 @@ export async function reassignWalletKeyHolder(
     }
   }
   return { hadWallets: true, previousKeyHolderIds: [...previous] };
+}
+
+/**
+ * Gives the primary wallet rows the new owner's address. Added wallets keep
+ * their own inbox, and so does the primary when an active added wallet already
+ * uses the address. Call after reassignWalletKeyHolder, which locks the rows.
+ */
+export async function movePrimaryWalletEmail(
+  tx: Tx,
+  organizationId: string,
+  email: string
+): Promise<{ previousEmails: string[]; movedTo: string | null }> {
+  const primaryOf = and(
+    eq(organizationWallets.organizationId, organizationId),
+    eq(organizationWallets.isPrimary, true)
+  );
+  const rows = await tx
+    .select({ email: organizationWallets.email })
+    .from(organizationWallets)
+    .where(primaryOf);
+  if (rows.length === 0) {
+    return { previousEmails: [], movedTo: null };
+  }
+  const previousEmails = [...new Set(rows.map((row) => row.email))];
+  if (await addedWalletUsesEmail(tx, organizationId, email)) {
+    return { previousEmails, movedTo: null };
+  }
+  await tx.update(organizationWallets).set({ email }).where(primaryOf);
+  return { previousEmails, movedTo: email };
+}
+
+/** The Turnkey sub-orgs of the org's primary wallet rows, one per row. */
+export async function primaryWalletSubOrgIds(
+  organizationId: string
+): Promise<string[]> {
+  const rows = await db
+    .select({ subOrgId: organizationWallets.turnkeySubOrgId })
+    .from(organizationWallets)
+    .where(
+      and(
+        eq(organizationWallets.organizationId, organizationId),
+        eq(organizationWallets.isPrimary, true),
+        isNotNull(organizationWallets.turnkeySubOrgId)
+      )
+    );
+  return rows
+    .map((row) => row.subOrgId)
+    .filter((id): id is string => Boolean(id));
+}
+
+/** An active added wallet of the org already uses this address. */
+export async function addedWalletUsesEmail(
+  executor: Tx | typeof db,
+  organizationId: string,
+  email: string
+): Promise<boolean> {
+  const [row] = await executor
+    .select({ id: organizationWallets.id })
+    .from(organizationWallets)
+    .where(
+      and(
+        activeOf(organizationId),
+        eq(organizationWallets.isPrimary, false),
+        eq(organizationWallets.emailNormalized, normalizedEmail(email))
+      )
+    )
+    .limit(1);
+  return row !== undefined;
 }
 
 function activeOf(organizationId: string): SQL | undefined {

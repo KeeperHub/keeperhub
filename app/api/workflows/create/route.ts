@@ -1,3 +1,4 @@
+import { AUDIT_ACTIONS } from "@/lib/security/audit-actions";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
@@ -182,6 +183,7 @@ export async function POST(request: Request) {
         tagId: body.tagId,
         key: body.key,
         editorSession: authContext.authMethod === "session",
+        name: body.name,
       }),
       persist: async () => {
         const workflowName = await generateWorkflowName(
@@ -214,7 +216,7 @@ export async function POST(request: Request) {
       source: "create",
       before: null,
       audit: (created) => ({
-        action: "workflow.created",
+        action: AUDIT_ACTIONS.workflowCreated,
         after: { name: created.name, enabled: created.enabled },
         metadata: buildAuditMetadata(request),
       }),

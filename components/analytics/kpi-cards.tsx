@@ -34,8 +34,9 @@ import {
   SKIPPED_BILLING_TEXT,
 } from "@/lib/errors/execution-status";
 import { cn } from "@/lib/utils";
+import { ExactFigure } from "./exact-figure";
 
-function formatDuration(ms: number | null): string {
+export function formatDuration(ms: number | null): string {
   if (ms === null) {
     return "-";
   }
@@ -128,7 +129,7 @@ const COMPARISON_LABELS: Record<TimeRange, string> = {
   custom: "the preceding period of equal length",
 };
 
-function SkeletonCard(): ReactNode {
+export function SkeletonCard(): ReactNode {
   return (
     <Card>
       <CardContent className="pt-0">
@@ -157,35 +158,18 @@ function BreakdownLine({ line }: { line: KpiBreakdownLine }): ReactNode {
     "text-xs font-medium",
     line.highlighted ? "text-green-600 dark:text-green-400" : "text-foreground"
   );
-  if (!line.exact) {
-    return (
-      <p className={className} data-kpi-line={line.key}>
-        {line.text}
-      </p>
-    );
-  }
-  // A button, not a <p> with tabIndex: Radix needs a focusable trigger, so the
-  // exact figure has to be reachable by keyboard and not only by hover.
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          className={cn(className, "block cursor-help text-left")}
-          data-exact={line.exact}
-          data-kpi-line={line.key}
-          type="button"
-        >
-          {line.text}
-        </button>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-xs font-mono text-xs">
-        {line.exact}
-      </TooltipContent>
-    </Tooltip>
+    <ExactFigure
+      as="p"
+      className={className}
+      data={{ "data-kpi-line": line.key }}
+      exact={line.exact}
+      text={line.text}
+    />
   );
 }
 
-type KpiCardProps = {
+export type KpiCardProps = {
   cardKey: string;
   icon: ReactNode;
   label: string;
@@ -200,7 +184,7 @@ type KpiCardProps = {
   exactValue?: string;
 };
 
-function KpiCard({
+export function KpiCard({
   cardKey,
   icon,
   label,

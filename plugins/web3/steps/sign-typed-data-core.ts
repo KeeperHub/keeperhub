@@ -29,6 +29,7 @@ import {
   TurnkeyUpstreamError,
 } from "@/lib/agentic-wallet/sign-typed-data";
 import { toChecksumAddress } from "@/lib/address-utils";
+import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { SUPPORTED_CHAIN_IDS } from "@/lib/rpc/types";
 import { stepOwnSigningWallet } from "@/lib/org-wallets/run-wallet";
 import { resolveOrganizationContext } from "@/lib/web3/resolve-org-context";
@@ -245,6 +246,7 @@ export type SignTypedDataResult =
         | "POLICY_BLOCKED"
         | "UPSTREAM"
         | "UNKNOWN";
+      errorClass?: ExecutionErrorType;
     };
 
 function validateTypedData(typedData: unknown): typedData is EIP712TypedData {
@@ -387,6 +389,7 @@ export async function signTypedDataCore(
         success: false,
         code: "UPSTREAM",
         error: err.message,
+        errorClass: ExecutionErrorType.PROVIDER,
       };
     }
     return {

@@ -7,6 +7,10 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
 import { notifyApiKeyChange } from "@/lib/security/api-key-notification";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 // DELETE - Delete an API key
@@ -72,8 +76,8 @@ export async function DELETE(
         organizationId: null,
         authMethod: "session",
       },
-      action: "api_key.revoked",
-      resourceType: "api_key",
+      action: AUDIT_ACTIONS.apiKeyRevoked,
+      resourceType: AUDIT_RESOURCE_TYPES.apiKey,
       resourceId: deleted.id,
       before: { name: deleted.name, keyPrefix: deleted.keyPrefix },
       metadata: buildAuditMetadata(request),

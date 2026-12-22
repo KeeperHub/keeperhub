@@ -29,6 +29,10 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  StepRpcEndpoint,
+  StepRpcEndpoints,
+} from "@/components/rpc/step-rpc-endpoint";
 import { toChecksumAddress } from "@/lib/address-utils";
 import { api, type ExecutionSummary } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
@@ -70,6 +74,8 @@ import {
   OUTPUT_DISPLAY_CONFIGS,
   type OutputDisplayConfig,
 } from "@/lib/output-display-configs";
+import type { RpcEndpointUsageView } from "@/lib/analytics/types";
+import type { RpcOrigin } from "@/lib/rpc/engine/types";
 import { cn } from "@/lib/utils";
 import { startSerialPoll } from "@/lib/utils/serial-poll";
 import {
@@ -143,6 +149,11 @@ type ExecutionLog = {
   error: string | null;
   iterationIndex: number | null;
   forEachNodeId: string | null;
+  rpcOrigin: RpcOrigin | null;
+  rpcConfigId: string | null;
+  rpcConfigName: string | null;
+  rpcFailedOver: boolean | null;
+  rpcEndpoints: RpcEndpointUsageView[];
   // A bundle step's shown outcome, from its output and its run.
   outcome?: NodeOutcome;
   // Another step of the run started after this one.
@@ -1122,6 +1133,7 @@ function ExecutionLogEntry({
                 {log.signingWallet?.source === "fallback" && (
                   <FallbackChip wallet={log.signingWallet} />
                 )}
+                <StepRpcEndpoint step={log} />
                 {isSponsoredOutput(log.output) && (
                   <span className="shrink-0 rounded-full border border-primary/20 bg-primary/10 px-2 py-0.5 font-medium text-primary text-xs">
                     Gas sponsored
@@ -1159,6 +1171,7 @@ function ExecutionLogEntry({
               )
             )}
             {middleContent}
+            <StepRpcEndpoints step={log} />
             {isTruncatedOutput(log.output) ? (
               <TruncatedDataNotice
                 bytes={log.output.originalSize}
@@ -1391,6 +1404,11 @@ export function WorkflowRuns({
         iterationIndex?: number | null;
         forEachNodeId?: string | null;
         signingWallet?: StepSigningWallet | null;
+        rpcOrigin?: RpcOrigin | null;
+        rpcConfigId?: string | null;
+        rpcConfigName?: string | null;
+        rpcFailedOver?: boolean | null;
+        rpcEndpoints?: RpcEndpointUsageView[];
       }>,
       run:
         | (NonNullable<Parameters<typeof nodeOutcomeOf>[1]> & {
@@ -1441,6 +1459,11 @@ export function WorkflowRuns({
           iterationIndex: log.iterationIndex ?? null,
           forEachNodeId: log.forEachNodeId ?? null,
           signingWallet: log.signingWallet ?? null,
+          rpcOrigin: log.rpcOrigin ?? null,
+          rpcConfigId: log.rpcConfigId ?? null,
+          rpcConfigName: log.rpcConfigName ?? null,
+          rpcFailedOver: log.rpcFailedOver ?? null,
+          rpcEndpoints: log.rpcEndpoints ?? [],
         };
       });
     },

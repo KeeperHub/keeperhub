@@ -4,6 +4,10 @@ import { securityAuditLog } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { getMetricsCollector } from "@/lib/metrics";
 import { MetricNames } from "@/lib/metrics/types";
+import type {
+  AuditAction,
+  AuditResourceType,
+} from "@/lib/security/audit-actions";
 import { alertHighRiskAudit } from "@/lib/security/audit-alerts";
 import { notifyOwnersOfHighRiskAction } from "@/lib/security/audit-owner-alert";
 import {
@@ -58,10 +62,8 @@ export type AuditActor = {
 
 export type RecordAuditEventArgs = {
   actor: AuditActor;
-  /** Dotted action name, e.g. "api_key.created", "api_key.revoked". */
-  action: string;
-  /** The kind of resource acted on, e.g. "api_key", "user", "workflow". */
-  resourceType?: string | null;
+  action: AuditAction;
+  resourceType?: AuditResourceType | null;
   resourceId?: string | null;
   /**
    * Prior state for a mutation; omit for pure create events.

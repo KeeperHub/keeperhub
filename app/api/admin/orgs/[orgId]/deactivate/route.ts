@@ -4,6 +4,10 @@ import { db } from "@/lib/db";
 import { organization, workflows } from "@/lib/db/schema";
 import { authenticateKhAdmin } from "@/lib/kh-admin-auth";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 
 export async function POST(
@@ -84,8 +88,8 @@ export async function POST(
         authMethod: "kh-admin",
         actorLabel: "KeeperHub admin",
       },
-      action: "org.deactivated",
-      resourceType: "organization",
+      action: AUDIT_ACTIONS.orgDeactivated,
+      resourceType: AUDIT_RESOURCE_TYPES.organization,
       resourceId: result.orgId,
       after: {
         deactivatedAt: result.deactivatedAt?.toISOString(),

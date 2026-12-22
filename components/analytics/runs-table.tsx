@@ -18,6 +18,10 @@ import {
   useOrgWalletLabels,
   WalletLabelsContext,
 } from "@/components/org-wallets/use-wallet-labels";
+import {
+  StepRpcEndpoint,
+  StepRpcEndpointsInline,
+} from "@/components/rpc/step-rpc-endpoint";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -47,6 +51,7 @@ import {
   analyticsNetworkFiltersAtom,
   analyticsProjectIdAtom,
   analyticsRangeAtom,
+  analyticsRpcEndpointFiltersAtom,
   analyticsRunsAtom,
   analyticsSearchAtom,
   analyticsSourceFiltersAtom,
@@ -280,6 +285,8 @@ export const STATUS_TOOLTIPS: Partial<Record<NormalizedStatus, string>> = {
     "The run failed on a third party it called, not on the workflow and not on KeeperHub. Typical causes are an API or endpoint that timed out, a webhook host that was down, or a provider that returned a 5xx. Retrying usually works once the provider recovers.",
   system_error:
     "The run failed inside KeeperHub: dispatch, the queue, or a run that was reaped after it timed out. There is nothing to fix in your workflow.",
+  provider_error:
+    "The run failed on a provider KeeperHub runs on, not on the workflow: a managed RPC endpoint, wallet signing, or gas sponsorship. There is nothing to fix in your workflow; we handle these.",
 };
 
 function StatusBadge({ status }: { status: NormalizedStatus }): ReactNode {
@@ -445,6 +452,8 @@ function StepLogRow({ step }: StepLogRowProps): ReactNode {
               ({step.nodeType})
             </span>
           </span>
+          <StepRpcEndpoint linked step={step} />
+          <StepRpcEndpointsInline step={step} />
           {step.error ? <StepErrorMessage message={step.error} /> : null}
         </div>
       </td>
@@ -1108,6 +1117,7 @@ export function RunsTable(): ReactNode {
   const statuses = useAtomValue(analyticsStatusFiltersAtom);
   const sources = useAtomValue(analyticsSourceFiltersAtom);
   const networks = useAtomValue(analyticsNetworkFiltersAtom);
+  const rpcEndpoints = useAtomValue(analyticsRpcEndpointFiltersAtom);
   const gas = useAtomValue(analyticsGasFiltersAtom);
   const duration = useAtomValue(analyticsDurationFilterAtom);
   const search = useAtomValue(analyticsSearchAtom);
@@ -1140,6 +1150,7 @@ export function RunsTable(): ReactNode {
           statuses,
           sources,
           networks,
+          rpcEndpoints,
           gas,
           duration,
           search,
@@ -1167,6 +1178,7 @@ export function RunsTable(): ReactNode {
       statuses,
       sources,
       networks,
+      rpcEndpoints,
       gas,
       duration,
       search,

@@ -5,6 +5,7 @@ import { checkGasCredits } from "@/lib/billing/gas-credits";
 import ERC20_ABI from "@/lib/contracts/abis/erc20.json";
 import { getNativeSymbol } from "@/lib/execute/native-balance";
 import { ErrorCategory, logSystemWarn } from "@/lib/logging";
+import type { RpcScope } from "@/lib/rpc/engine";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { readRpcFor } from "@/lib/rpc/read-provider";
 import {
@@ -274,6 +275,8 @@ type FallbackInput = {
   organizationId: string;
   chainId: number;
   rpcManager: RpcProviderManager;
+  /** The step's RPC scope, for the balance reads a private relay refuses. */
+  rpcScope: RpcScope;
   /** For balance reads; worked out from rpcManager when absent. */
   readRpc?: RpcProviderManager;
   /** The wallet the step would sign with, from resolveStepSigner. */
@@ -385,10 +388,11 @@ async function noteFallback(
 /** The manager for balance reads; null when it cannot be had (the step stays). */
 async function readManager(
   rpcManager: RpcProviderManager,
-  chainId: number
+  chainId: number,
+  scope: RpcScope
 ): Promise<RpcProviderManager | null> {
   try {
-    return await readRpcFor(rpcManager, { chainId });
+    return await readRpcFor(rpcManager, { chainId, scope });
   } catch (error) {
     logSystemWarn(
       ErrorCategory.NETWORK_RPC,
@@ -531,7 +535,9 @@ async function spendChoice(input: FallbackInput): Promise<SpendChoice> {
   );
   const deadline = checkDeadline();
   // A private relay refuses reads, so balances come from the public RPC.
-  const rpc = input.readRpc ?? (await readManager(input.rpcManager, chainId));
+  const rpc =
+    input.readRpc ??
+    (await readManager(input.rpcManager, chainId, input.rpcScope));
   if (!rpc) {
     return stay;
   }

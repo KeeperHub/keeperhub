@@ -1,6 +1,10 @@
 import { captureMessage } from "@sentry/nextjs";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
-import { WALLET_AUDIT_ACTION } from "@/lib/org-wallets/constants";
+import {
+  AUDIT_ACTIONS,
+  type AuditAction,
+  type AuditResourceType,
+} from "@/lib/security/audit-actions";
 
 /**
  * Audit actions that are irreversible or move funds/permissions and so warrant
@@ -9,20 +13,20 @@ import { WALLET_AUDIT_ACTION } from "@/lib/org-wallets/constants";
  * diff is deliberately NOT forwarded -- only identifiers -- so no secret or
  * payload leaves through the alert channel.
  */
-const HIGH_RISK_ACTIONS = new Set<string>([
-  "wallet.private_key_exported",
-  "wallet.funds_withdrawn",
-  "agentic_wallet.hmac_rotated",
-  "agentic_wallet.linked",
-  "safe_role.installed",
-  "safe_role.updated",
-  "safe_role_allowance.created",
-  "safe_role_allowance.revoked",
-  "org.deactivated",
-  "org.ownership_transferred",
-  "account.deactivated",
+const HIGH_RISK_ACTIONS: ReadonlySet<string> = new Set<AuditAction>([
+  AUDIT_ACTIONS.walletPrivateKeyExported,
+  AUDIT_ACTIONS.walletFundsWithdrawn,
+  AUDIT_ACTIONS.agenticWalletHmacRotated,
+  AUDIT_ACTIONS.agenticWalletLinked,
+  AUDIT_ACTIONS.safeRoleInstalled,
+  AUDIT_ACTIONS.safeRoleUpdated,
+  AUDIT_ACTIONS.safeRoleAllowanceCreated,
+  AUDIT_ACTIONS.safeRoleAllowanceRevoked,
+  AUDIT_ACTIONS.orgDeactivated,
+  AUDIT_ACTIONS.orgOwnershipTransferred,
+  AUDIT_ACTIONS.accountDeactivated,
   // An extra signing wallet: the owners' only signal of a taken-over session.
-  WALLET_AUDIT_ACTION.ADDED,
+  AUDIT_ACTIONS.orgWalletAdded,
 ]);
 
 export function isHighRiskAuditAction(action: string): boolean {
@@ -30,11 +34,11 @@ export function isHighRiskAuditAction(action: string): boolean {
 }
 
 export type HighRiskAlert = {
-  action: string;
+  action: AuditAction;
   actorUserId: string | null;
   actorLabel?: string | null;
   organizationId: string | null;
-  resourceType?: string | null;
+  resourceType?: AuditResourceType | null;
   resourceId?: string | null;
 };
 
