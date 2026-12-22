@@ -835,7 +835,9 @@ describe("submitRawSignedWithFailover with a wallet that cannot pay", () => {
   const httpAnswer = (status: string, body: string) => (): Error =>
     makeError(`server response ${status}`, "SERVER_ERROR", {
       request: {} as ethers.FetchRequest,
-      response: {} as ethers.FetchResponse,
+      response: {
+        statusCode: Number.parseInt(status, 10),
+      } as ethers.FetchResponse,
       info: {
         requestUrl: "http://127.0.0.1:2",
         responseBody: body,

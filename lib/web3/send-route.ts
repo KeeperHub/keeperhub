@@ -1,3 +1,4 @@
+import { isError } from "ethers";
 import { isConnectionRefusal } from "@/lib/rpc/connection-refusal";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import {
@@ -18,7 +19,8 @@ export type SendReport = { route?: SendRoute; included?: boolean };
 export type Attempt = { route: SendRoute; delivery: Delivery };
 
 /**
- * How a managed endpoint's broadcast error reads, for the route only.
+ * How a managed endpoint's broadcast error reads: the route, and whether
+ * the send may have gone out (a run held unconfirmed) or was never sent.
  * `knownRefusal` is the caller's own verdict (refused connection, nonce
  * conflict), passed in so this module does not import the send helper.
  */
@@ -40,8 +42,8 @@ export function deliveryOfBroadcastError(
   return httpClientErrorDelivery(error) ?? "unknown";
 }
 
-// ethers' SERVER_ERROR states the HTTP answer as `info.responseStatus`, e.g. "403 Forbidden".
-const HTTP_CLIENT_ERROR_STATUS = /^4\d\d\b/;
+const HTTP_CLIENT_ERROR_FLOOR = 400;
+const HTTP_SERVER_ERROR_FLOOR = 500;
 
 /**
  * An HTTP 4xx answer: the gateway turned the request down (auth, quota, rate
@@ -50,21 +52,22 @@ const HTTP_CLIENT_ERROR_STATUS = /^4\d\d\b/;
  * anything else, a 5xx included, as that can follow a forward.
  */
 function httpClientErrorDelivery(error: unknown): Delivery | undefined {
-  const info = (
-    error as {
-      info?: { responseStatus?: unknown; responseBody?: unknown };
-    } | null
-  )?.info;
+  if (!isError(error, "SERVER_ERROR")) {
+    return;
+  }
+  const status = error.response?.statusCode;
   if (
-    typeof info?.responseStatus !== "string" ||
-    !HTTP_CLIENT_ERROR_STATUS.test(info.responseStatus)
+    status === undefined ||
+    status < HTTP_CLIENT_ERROR_FLOOR ||
+    status >= HTTP_SERVER_ERROR_FLOOR
   ) {
     return;
   }
+  // ethers decodes the body into info.responseBody; reading it off the response can throw.
+  const body = (error.info as { responseBody?: unknown } | undefined)
+    ?.responseBody;
   const answer =
-    typeof info.responseBody === "string"
-      ? parseJsonRpcAnswer(info.responseBody)
-      : undefined;
+    typeof body === "string" ? parseJsonRpcAnswer(body) : undefined;
   return answer?.error ? classifyRpcError(answer.error) : "refused";
 }
 
