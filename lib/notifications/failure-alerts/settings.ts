@@ -17,6 +17,7 @@ import {
   givenCountSettings,
   mapCountSettings,
   pickCountSettings,
+  sentCountSetting,
 } from "@/lib/analytics/failure-kinds";
 import { likePattern } from "@/lib/analytics/like-pattern";
 import { getOrgPlan } from "@/lib/billing/plans-server";
@@ -914,7 +915,9 @@ export async function parseOrgSettings(
   return {
     threshold: parseThreshold(body.threshold),
     timeLimitMinutes: parseTimeLimit(body.timeLimitMinutes),
-    counted: mapCountSettings((setting) => parseKind(body[setting], setting)),
+    counted: mapCountSettings((setting, kind) =>
+      parseKind(sentCountSetting(body, kind), setting)
+    ),
     remindDaily:
       typeof body.remindDaily === "boolean" ? body.remindDaily : null,
     notifyRecovery:

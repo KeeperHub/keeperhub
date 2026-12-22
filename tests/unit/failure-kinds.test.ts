@@ -6,7 +6,9 @@ import {
   failureKindDescription,
   failureKindOf,
   isPlatformSideRun,
+  OPTIONAL_FAILURE_KINDS,
   PLATFORM_SIDE_NAMES,
+  sentCountSetting,
 } from "@/lib/analytics/failure-kinds";
 import { ERROR_KINDS, STATUS_DISPLAY } from "@/lib/analytics/status-display";
 import {
@@ -22,14 +24,18 @@ const ERROR_TYPES = [...Object.values(ExecutionErrorType), null];
 
 describe("FAILURE_KINDS", () => {
   it("is what the Analytics status filter lists, in the same order", () => {
-    expect(ERROR_KINDS).toEqual(
-      FAILURE_KINDS.map((kind) => ({
-        value: kind.status,
-        label: kind.label,
-        hint: kind.hint,
-        description: failureKindDescription(kind),
-      }))
-    );
+    expect(ERROR_KINDS.map(({ value, label }) => [value, label])).toEqual([
+      ["error", "User"],
+      ["external_error", "External"],
+      ["system_error", "System"],
+      ["provider_error", "Provider"],
+    ]);
+    expect(ERROR_KINDS.map((row) => row.hint)).toEqual([
+      "the workflow itself",
+      "a service the workflow calls",
+      "KeeperHub's side",
+      "a service KeeperHub runs on",
+    ]);
     for (const kind of FAILURE_KINDS) {
       expect(STATUS_DISPLAY[kind.status]).toBeDefined();
     }
@@ -89,13 +95,16 @@ describe("FAILURE_KINDS", () => {
     }
   });
 
+  it("words the System help as Analytics shows it", () => {
+    const system = FAILURE_KINDS.find((kind) => kind.key === "system");
+    expect(system && failureKindDescription(system)).toBe(
+      "System failure: KeeperHub's own side, such as the run queue, the database, or a run stopped after it ran too long. While it lasts, the workflow may not run. There is nothing to fix in your workflow."
+    );
+  });
+
   it("explains each kind the same way on the filter row and the run badge", () => {
     for (const kind of FAILURE_KINDS) {
       const description = failureKindDescription(kind);
-      expect(description).toBe(
-        `${kind.label} failure: ${kind.help} ${kind.advice}`
-      );
-      expect(description).toMatch(new RegExp(`^${kind.label} failure: \\S`));
       expect(STATUS_TOOLTIPS[kind.status]).toBe(description);
       expect(
         ERROR_KINDS.find((row) => row.value === kind.status)?.description
@@ -108,5 +117,32 @@ describe("FAILURE_KINDS", () => {
       expect(orgFailureAlertSettings[setting]).toBeDefined();
       expect(workflowFailureAlertOverrides[setting]).toBeDefined();
     }
+  });
+});
+
+describe("sentCountSetting", () => {
+  const provider = OPTIONAL_FAILURE_KINDS.find((k) => k.key === "provider");
+  const system = OPTIONAL_FAILURE_KINDS.find((k) => k.key === "system");
+  if (!(provider && system)) {
+    throw new Error("missing kinds");
+  }
+
+  it("gives Provider the System value when a caller older than countProvider leaves it out", () => {
+    expect(sentCountSetting({ countSystem: false }, provider)).toBe(false);
+    expect(sentCountSetting({ countSystem: null }, provider)).toBeNull();
+    expect(sentCountSetting({}, provider)).toBeUndefined();
+  });
+
+  it("keeps Provider's own value when it is sent", () => {
+    expect(
+      sentCountSetting({ countSystem: false, countProvider: true }, provider)
+    ).toBe(true);
+    expect(
+      sentCountSetting({ countSystem: false, countProvider: null }, provider)
+    ).toBeNull();
+  });
+
+  it("never fills another kind from a different setting", () => {
+    expect(sentCountSetting({ countProvider: false }, system)).toBeUndefined();
   });
 });

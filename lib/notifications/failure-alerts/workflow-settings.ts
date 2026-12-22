@@ -6,6 +6,7 @@ import {
   countSettingsDiffer,
   mapCountSettings,
   pickCountSettings,
+  sentCountSetting,
 } from "@/lib/analytics/failure-kinds";
 import { db } from "@/lib/db";
 import {
@@ -484,10 +485,11 @@ export async function saveWorkflowOverride(params: {
   ) {
     timeLimitMinutes = parseTimeLimit(body.timeLimitMinutes);
   }
-  // Null follows the org; left out keeps the stored choice (resolved below), so older clients never erase it.
-  const sentCounted = mapCountSettings((setting) =>
-    body[setting] === undefined ? undefined : parseKind(body[setting], setting)
-  );
+  // Null follows the org; left out keeps the stored choice (resolved below), except Provider takes a sent System.
+  const sentCounted = mapCountSettings((setting, kind) => {
+    const sent = sentCountSetting(body, kind);
+    return sent === undefined ? undefined : parseKind(sent, setting);
+  });
   let counted = mapCountSettings((): boolean | null => null);
 
   let recipientUserIds: string[] | null = null;

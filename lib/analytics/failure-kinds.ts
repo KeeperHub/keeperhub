@@ -13,6 +13,8 @@ type FailureKindDef = {
   errorType: ExecutionErrorType | null;
   /** Its Alerts setting; null for User, which always counts. */
   setting: `count${string}` | null;
+  /** The setting that covered it before it had its own: a save that sends that one and leaves this out sets both. */
+  splitFrom?: `count${string}`;
   /** KeeperHub's side: never turns a workflow off, quoted as the run page words it. */
   platformSide: boolean;
   /** A few words beside its Alerts checkbox and under its Analytics filter row. */
@@ -27,8 +29,8 @@ type FailureKindDef = {
  * Every kind of failed run, in the order Analytics and Alerts list them: the
  * status filter, both Alerts forms, the counting rules and the API read it.
  * A new kind also needs its NormalizedStatus and STATUS_DISPLAY entry
- * (type-checked), a count_* column on both Alerts tables (copied from the
- * kind it takes rows from, if any), and its docs.
+ * (type-checked), a count_* column on both Alerts tables (copied from its
+ * splitFrom, if it takes rows from an older kind), and its docs.
  */
 export const FAILURE_KINDS = [
   {
@@ -76,6 +78,7 @@ export const FAILURE_KINDS = [
     statuses: ["error", "system_error"],
     errorType: ExecutionErrorType.PROVIDER,
     setting: "countProvider",
+    splitFrom: "countSystem",
     platformSide: true,
     hint: "a service KeeperHub runs on",
     help: "a service KeeperHub runs on, such as a KeeperHub-managed RPC endpoint that fails or rate-limits on a read, wallet signing, or a sponsored or on-chain-checked transaction KeeperHub could not confirm in time (it may still land). While it lasts, the workflow may send nothing.",
@@ -127,6 +130,17 @@ export function pickCountSettings<S extends CountSettings<unknown>>(
   return Object.fromEntries(
     COUNT_SETTINGS.map((setting) => [setting, source[setting]])
   ) as Pick<S, CountSetting>;
+}
+
+/** What a save sends for a kind; left out, it takes what was sent for its splitFrom, so older callers still reach it. */
+export function sentCountSetting(
+  body: Record<string, unknown>,
+  kind: OptionalKindEntry
+): unknown {
+  const sent = body[kind.setting];
+  return sent === undefined && "splitFrom" in kind
+    ? body[kind.splitFrom]
+    : sent;
 }
 
 /** The settings that hold a value; null ones (left out) are dropped. */
