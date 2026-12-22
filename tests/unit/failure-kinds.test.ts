@@ -3,7 +3,9 @@ import {
   COUNT_SETTINGS,
   FAILURE_KINDS,
   failureKindOf,
+  isPlatformSideRun,
   PLATFORM_SIDE_NAMES,
+  readCountSettings,
 } from "@/lib/analytics/failure-kinds";
 import { ERROR_KINDS, STATUS_DISPLAY } from "@/lib/analytics/status-display";
 import {
@@ -27,9 +29,8 @@ describe("FAILURE_KINDS", () => {
     }
   });
 
-  it("gives every error type a kind, so a new type cannot go unlisted", () => {
+  it("has a kind for every error type, or reads it as User or System", () => {
     for (const errorType of Object.values(ExecutionErrorType)) {
-      const kind = failureKindOf("error", errorType);
       const claimed = FAILURE_KINDS.some((k) => k.errorType === errorType);
       // user and system read as the kinds without an error_type (an unrecognised error is User).
       expect(
@@ -37,7 +38,6 @@ describe("FAILURE_KINDS", () => {
           errorType === ExecutionErrorType.USER ||
           errorType === ExecutionErrorType.SYSTEM
       ).toBe(true);
-      expect(kind).not.toBeNull();
     }
   });
 
@@ -72,10 +72,50 @@ describe("FAILURE_KINDS", () => {
     expect(PLATFORM_SIDE_NAMES).toBe("System and Provider");
   });
 
+  it("treats as KeeperHub's side every system_error and error of type system or provider", () => {
+    for (const status of ["error", "system_error", "success", "skipped"]) {
+      for (const errorType of ERROR_TYPES) {
+        expect(isPlatformSideRun(status, errorType)).toBe(
+          status === "system_error" ||
+            (status === "error" && isPlatformErrorType(errorType))
+        );
+      }
+    }
+  });
+
   it("has a column on both Alerts tables for every setting", () => {
     for (const setting of COUNT_SETTINGS) {
       expect(orgFailureAlertSettings[setting]).toBeDefined();
       expect(workflowFailureAlertOverrides[setting]).toBeDefined();
     }
+  });
+
+  describe("readCountSettings", () => {
+    const parse = (raw: unknown): boolean | null => raw as boolean | null;
+
+    it("leaves out what the body leaves out", () => {
+      expect(readCountSettings({}, parse)).toEqual({
+        countExternal: undefined,
+        countSystem: undefined,
+        countProvider: undefined,
+      });
+    });
+
+    it("gives Provider the System value an older client sends", () => {
+      expect(readCountSettings({ countSystem: false }, parse)).toEqual({
+        countExternal: undefined,
+        countSystem: false,
+        countProvider: false,
+      });
+      expect(readCountSettings({ countSystem: null }, parse)).toMatchObject({
+        countProvider: null,
+      });
+    });
+
+    it("keeps Provider's own value when it is sent", () => {
+      expect(
+        readCountSettings({ countSystem: false, countProvider: true }, parse)
+      ).toMatchObject({ countSystem: false, countProvider: true });
+    });
   });
 });

@@ -1,13 +1,14 @@
-import { type FailureKind, failureKindOf } from "@/lib/analytics/failure-kinds";
+import {
+  type FailureKind,
+  failureKindOf,
+  isPlatformSideRun,
+} from "@/lib/analytics/failure-kinds";
 import {
   INSUFFICIENT_BALANCE_PATTERN,
   isWalletBusyFailure,
 } from "@/lib/errors/classify";
 import { getCustomerRunErrorMessage } from "@/lib/errors/customer-message";
-import {
-  type ExecutionErrorType,
-  isPlatformErrorType,
-} from "@/lib/errors/execution-error-type";
+import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { isFundingShortfall } from "@/lib/errors/funding-shortfall";
 import { ErrorCategory } from "@/lib/logging";
 import {
@@ -35,8 +36,6 @@ export type StreakRun = {
   skipSwitchOff: boolean | null;
 };
 
-export type { FailureKind } from "@/lib/analytics/failure-kinds";
-
 /** The kind of failure a finished run is, as Analytics shows it; null when it did not fail. */
 export function failureKind(
   run: Pick<StreakRun, "status" | "errorType">
@@ -58,10 +57,7 @@ type RunKindFields = Pick<
 export function isPlatformSide(
   run: Pick<StreakRun, "status" | "errorType">
 ): boolean {
-  return (
-    run.status === "system_error" ||
-    (run.status === "error" && isPlatformErrorType(run.errorType))
-  );
+  return isPlatformSideRun(run.status, run.errorType);
 }
 
 /** A platform-side or unrecognised failure from before its kinds counted, so stepped over. JS only, see loadStreakRuns. */

@@ -6,7 +6,8 @@ import type {
   RunSource,
 } from "./types";
 
-const VALID_STATUSES = new Set<NormalizedStatus>([
+/** The statuses a run list can be filtered by, failure kinds included. */
+export const RUN_FILTER_STATUSES: readonly NormalizedStatus[] = [
   "pending",
   "running",
   "success",
@@ -14,7 +15,9 @@ const VALID_STATUSES = new Set<NormalizedStatus>([
   "skipped",
   "not_landed",
   "cancelled",
-]);
+];
+
+const VALID_STATUSES = new Set<NormalizedStatus>(RUN_FILTER_STATUSES);
 
 const VALID_SOURCES = new Set<RunSource>(["workflow", "direct"]);
 

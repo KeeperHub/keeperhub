@@ -7,7 +7,7 @@ import {
   type CountSettings,
   FAILURE_KINDS,
   type FailureKindEntry,
-  failureKindsText as kindsText,
+  kindLabelsText,
   mapCountSettings,
 } from "@/lib/analytics/failure-kinds";
 import { STATUS_DISPLAY } from "@/lib/analytics/status-display";
@@ -104,5 +104,5 @@ export function FailureKindsField({
 
 /** "User, External and System", for read-only summaries. */
 export function failureKindsText(value: FailureKindsValue): string {
-  return kindsText(FAILURE_KINDS.filter((kind) => isOn(kind, value)));
+  return kindLabelsText(FAILURE_KINDS.filter((kind) => isOn(kind, value)));
 }

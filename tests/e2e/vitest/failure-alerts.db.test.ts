@@ -3621,6 +3621,14 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
           body: { countExternal: "false", version: 0 },
         })
       ).rejects.toThrow("countExternal must be true, false or null.");
+      await expect(
+        workflowSettings.saveWorkflowOverride({
+          workflowId: wf,
+          organizationId: org.orgId,
+          userId: org.userId,
+          body: { countProvider: "false", version: 0 },
+        })
+      ).rejects.toThrow("countProvider must be true, false or null.");
       // Null on the org keeps it as it is.
       const kept = await settings.parseOrgSettings(
         { ...body, countSystem: null },
@@ -3698,6 +3706,18 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         countSystem: false,
         countProvider: true,
       });
+
+      // An older client sends System alone: Provider, counted as System before, follows it.
+      await settings.saveOrgSettings(
+        org.orgId,
+        await settings.parseOrgSettings(
+          { ...body, countSystem: false },
+          org.orgId
+        ),
+        org.userId
+      );
+      view = await settings.loadOrgSettingsView(org.orgId, org.userId);
+      expect(view).toMatchObject({ countSystem: false, countProvider: false });
     });
 
     it("saves a workflow's own choice, shows it in effect, and follows the org again when cleared", async () => {
@@ -3730,26 +3750,34 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         workflowId: wf,
         organizationId: org.orgId,
         userId: org.userId,
-        body: { countExternal: true, countSystem: false, version: 0 },
+        body: {
+          countExternal: true,
+          countSystem: false,
+          countProvider: true,
+          version: 0,
+        },
       });
       expect(saved.rulesChanged).toBe(true);
       const own = await view();
       expect(own.override).toMatchObject({
         countExternal: true,
         countSystem: false,
+        countProvider: true,
       });
       expect(own.effective).toMatchObject({
         countExternal: true,
         countSystem: false,
+        countProvider: true,
         source: "custom",
       });
       const listed = await settings.loadOrgSettingsView(org.orgId, org.userId);
       expect(listed.customWorkflows.find((w) => w.id === wf)).toMatchObject({
         countExternal: true,
         countSystem: false,
+        countProvider: true,
       });
 
-      // Nothing of its own left: back on the org's rules.
+      // Nothing of its own left (Provider follows the System sent): back on the org's rules.
       const cleared = await workflowSettings.saveWorkflowOverride({
         workflowId: wf,
         organizationId: org.orgId,
@@ -3794,7 +3822,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         threshold: 5,
         countExternal: null,
         countSystem: false,
-        countProvider: null,
+        countProvider: false,
       });
       // Only a version, as an API client resuming may send: the kept kind is still its own, so no reset.
       const kept = await workflowSettings.saveWorkflowOverride({
@@ -3807,16 +3835,36 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect(await override()).toMatchObject({
         threshold: null,
         countSystem: false,
+        countProvider: false,
+      });
+      // Provider's own choice survives a save that leaves it out.
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: { countProvider: true, version: 3 },
       });
       await workflowSettings.saveWorkflowOverride({
         workflowId: wf,
         organizationId: org.orgId,
         userId: org.userId,
-        body: { threshold: 5, countSystem: null, version: 3 },
+        body: { threshold: 2, version: 4 },
+      });
+      expect(await override()).toMatchObject({
+        threshold: 2,
+        countSystem: false,
+        countProvider: true,
+      });
+      await workflowSettings.saveWorkflowOverride({
+        workflowId: wf,
+        organizationId: org.orgId,
+        userId: org.userId,
+        body: { threshold: 5, countSystem: null, version: 5 },
       });
       expect(await override()).toMatchObject({
         threshold: 5,
         countSystem: null,
+        countProvider: null,
       });
     });
   });

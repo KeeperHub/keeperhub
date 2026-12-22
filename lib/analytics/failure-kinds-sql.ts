@@ -1,5 +1,10 @@
 import { type SQL, type SQLWrapper, sql } from "drizzle-orm";
-import { FAILURE_KINDS, type FailureKindEntry } from "./failure-kinds";
+import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import {
+  FAILURE_KINDS,
+  type FailureKindEntry,
+  PLATFORM_SIDE_KINDS,
+} from "./failure-kinds";
 
 /** The workflow_executions columns a kind is read from. */
 export type KindColumns = Record<"status" | "errorType", SQLWrapper>;
@@ -29,6 +34,17 @@ export function failureKindSql(kind: FailureKindEntry, runs: KindColumns): SQL {
       )}) OR ${runs.errorType} IS DISTINCT FROM ${other.errorType})`
   );
   return sql`(${sql.join([inStatuses, ...unclaimed], sql` AND `)})`;
+}
+
+/** isPlatformSideRun in SQL, never NULL. */
+export function platformSideSql(runs: KindColumns): SQL {
+  return sql`(${sql.join(
+    [
+      ...PLATFORM_SIDE_KINDS.map((kind) => failureKindSql(kind, runs)),
+      sql`(${runs.status} = 'error' AND ${runs.errorType} IS NOT DISTINCT FROM ${ExecutionErrorType.SYSTEM})`,
+    ],
+    sql` OR `
+  )})`;
 }
 
 /** A row's kind as its Analytics status, or NULL when it did not fail. */

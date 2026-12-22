@@ -1,4 +1,5 @@
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import type { WorkflowExecutionStatus } from "@/lib/errors/execution-status";
 import type { NormalizedStatus } from "./types";
 
 type FailureKindDef = {
@@ -7,11 +8,13 @@ type FailureKindDef = {
   status: NormalizedStatus;
   label: string;
   /** Stored workflow_executions.status values it can have. */
-  statuses: readonly string[];
+  statuses: readonly WorkflowExecutionStatus[];
   /** The error_type that marks it; null takes the rows no other kind claims. */
   errorType: ExecutionErrorType | null;
   /** Its Alerts setting; null for User, which always counts. */
   setting: `count${string}` | null;
+  /** The setting that covered it before it had its own: a body that sends only that one sets both. */
+  splitFrom?: `count${string}`;
   /** KeeperHub's side: never turns a workflow off, quoted as the run page words it. */
   platformSide: boolean;
   /** Beside its checkbox. */
@@ -21,9 +24,11 @@ type FailureKindDef = {
 };
 
 /**
- * Every kind of failed run, in the order Analytics and Alerts list them. The
- * status filter, both Alerts forms and the counting rules all read this list,
- * so a new kind only needs an entry here (and its count_* column for Alerts).
+ * Every kind of failed run, in the order Analytics and Alerts list them: the
+ * status filter, both Alerts forms, the counting rules and the API read it.
+ * A new kind also needs its NormalizedStatus, STATUS_DISPLAY entry and badge
+ * tooltip (type-checked), a count_* column on both Alerts tables (copied from
+ * splitFrom when it takes rows from an older kind), and its docs.
  */
 export const FAILURE_KINDS = [
   {
@@ -46,7 +51,7 @@ export const FAILURE_KINDS = [
     setting: "countExternal",
     platformSide: false,
     hint: "a service the workflow calls",
-    help: "a service the workflow calls, such as a webhook or API that is down, or your own RPC endpoint if you set one.",
+    help: "a service the workflow calls, such as a webhook or API that is down, your own RPC endpoint or private relay, or a network base fee above the step's Max Fee.",
   },
   {
     key: "system",
@@ -57,7 +62,7 @@ export const FAILURE_KINDS = [
     setting: "countSystem",
     platformSide: true,
     hint: "KeeperHub's side",
-    help: "KeeperHub's own side, such as a timeout.",
+    help: "KeeperHub's own side, such as a run stopped after it ran too long.",
   },
   {
     key: "provider",
@@ -66,9 +71,10 @@ export const FAILURE_KINDS = [
     statuses: ["error", "system_error"],
     errorType: ExecutionErrorType.PROVIDER,
     setting: "countProvider",
+    splitFrom: "countSystem",
     platformSide: true,
     hint: "a service KeeperHub runs on",
-    help: "a service KeeperHub runs on, such as a KeeperHub-managed RPC endpoint failing or rate-limiting, wallet signing, or gas sponsorship.",
+    help: "a service KeeperHub runs on, such as an RPC endpoint KeeperHub reads or sends through failing or rate-limiting, wallet signing, gas sponsorship, or a sent transaction KeeperHub could not confirm in time (it may still land).",
   },
 ] as const satisfies readonly FailureKindDef[];
 
@@ -128,6 +134,24 @@ export function givenCountSettings(
   return given;
 }
 
+/**
+ * The count settings a request body sends: undefined when left out, else what
+ * `parse` makes of it. A kind left out takes the value sent for its splitFrom.
+ */
+export function readCountSettings<T>(
+  body: Record<string, unknown>,
+  parse: (raw: unknown, setting: CountSetting) => T
+): CountSettings<T | undefined> {
+  return mapCountSettings((setting, kind) => {
+    const from = "splitFrom" in kind ? kind.splitFrom : undefined;
+    const sent =
+      body[setting] === undefined && from !== undefined
+        ? body[from]
+        : body[setting];
+    return sent === undefined ? undefined : parse(sent, setting);
+  });
+}
+
 /** Whether two sets of count settings differ anywhere. */
 export function countSettingsDiffer(
   a: CountSettings<unknown>,
@@ -136,12 +160,16 @@ export function countSettingsDiffer(
   return COUNT_SETTINGS.some((setting) => a[setting] !== b[setting]);
 }
 
+function hasStatus(kind: FailureKindEntry, status: string): boolean {
+  return (kind.statuses as readonly string[]).includes(status);
+}
+
 function matches(
   kind: FailureKindEntry,
   status: string,
   errorType: string | null | undefined
 ): boolean {
-  if (!(kind.statuses as readonly string[]).includes(status)) {
+  if (!hasStatus(kind, status)) {
     return false;
   }
   if (kind.errorType !== null) {
@@ -151,7 +179,7 @@ function matches(
     (other) =>
       other.errorType !== null &&
       other.errorType === errorType &&
-      (other.statuses as readonly string[]).includes(status)
+      hasStatus(other, status)
   );
 }
 
@@ -163,13 +191,29 @@ export function failureKindOf(
   return FAILURE_KINDS.find((kind) => matches(kind, status, errorType)) ?? null;
 }
 
-/** "System and Provider": the kinds on KeeperHub's side, for help text. */
-export const PLATFORM_SIDE_NAMES = failureKindsText(
-  FAILURE_KINDS.filter((kind) => kind.platformSide)
+export const PLATFORM_SIDE_KINDS = FAILURE_KINDS.filter(
+  (kind) => kind.platformSide
 );
 
-/** "User, External and System": the labels of the kinds that are on. */
-export function failureKindsText(kinds: readonly FailureKindEntry[]): string {
+/**
+ * KeeperHub's side or unknown: a platform-side kind, or a message KeeperHub
+ * does not recognise (status error, type system; counted as User).
+ */
+export function isPlatformSideRun(
+  status: string,
+  errorType: string | null | undefined
+): boolean {
+  return (
+    failureKindOf(status, errorType)?.platformSide === true ||
+    (status === "error" && errorType === ExecutionErrorType.SYSTEM)
+  );
+}
+
+/** "System and Provider": the kinds on KeeperHub's side, for help text. */
+export const PLATFORM_SIDE_NAMES = kindLabelsText(PLATFORM_SIDE_KINDS);
+
+/** "User, External and System": the labels of `kinds`, joined. */
+export function kindLabelsText(kinds: readonly FailureKindEntry[]): string {
   const names = kinds.map((kind) => kind.label);
   return names.length <= 1
     ? (names[0] ?? "")

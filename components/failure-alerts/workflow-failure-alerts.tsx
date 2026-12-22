@@ -24,6 +24,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   type CountSettings,
   countSettingsDiffer,
+  kindLabelsText,
   mapCountSettings,
   OPTIONAL_FAILURE_KINDS,
   PLATFORM_SIDE_NAMES,
@@ -1052,6 +1053,16 @@ export function WorkflowFailureAlerts({
   };
   const draftKey = JSON.stringify(draftRules);
   const kindsFollow = followsOrgKinds(counted);
+  const effectiveKinds = mapCountSettings(
+    (setting) => counted[setting] ?? view.org[setting]
+  );
+  // An API save can set some kinds and leave the rest following the org.
+  const ownKinds = OPTIONAL_FAILURE_KINDS.filter(
+    (kind) => counted[kind.setting] !== null
+  );
+  const followedKinds = OPTIONAL_FAILURE_KINDS.filter(
+    (kind) => counted[kind.setting] === null
+  );
   /** A change back to the org's choice keeps following it, while the saved rules follow it too. */
   const changeKinds = (next: CountSettings): void => {
     const storedFollows = followsOrgKinds(view.override);
@@ -2000,9 +2011,7 @@ export function WorkflowFailureAlerts({
                     <FailureKindsField
                       idPrefix="wf-failure-alerts"
                       onChange={changeKinds}
-                      value={mapCountSettings(
-                        (setting) => counted[setting] ?? view.org[setting]
-                      )}
+                      value={effectiveKinds}
                     >
                       <div
                         aria-live="polite"
@@ -2014,10 +2023,16 @@ export function WorkflowFailureAlerts({
                         ) : (
                           <p>
                             This workflow's own choice
-                            {countSettingsDiffer(counted, view.org)
+                            {followedKinds.length > 0
+                              ? ` for ${kindLabelsText(ownKinds)}`
+                              : ""}
+                            {countSettingsDiffer(effectiveKinds, view.org)
                               ? ""
                               : ", the same as the org's today"}
-                            . Org changes do not reach it.{" "}
+                            .{" "}
+                            {followedKinds.length > 0
+                              ? `${kindLabelsText(followedKinds)} ${followedKinds.length === 1 ? "follows" : "follow"} the org's.`
+                              : "Org changes do not reach it."}{" "}
                             <button
                               className={`underline underline-offset-4 ${TOUCH_TARGET}`}
                               onClick={() => {
@@ -2063,10 +2078,9 @@ export function WorkflowFailureAlerts({
                         Disables it when it fails that many runs in a row or the
                         wallet runs out of funds; the time limit never disables
                         a workflow, and neither do {PLATFORM_SIDE_NAMES} errors
-                        (KeeperHub's side) or errors KeeperHub does not
-                        recognise, even when they count toward the alert. To
-                        start it again, fix the cause, then press Enable
-                        workflow.
+                        or errors KeeperHub does not recognise, even when they
+                        count toward the alert. To start it again, fix the
+                        cause, then press Enable workflow.
                       </p>
                     </div>
                     <OrgToggles

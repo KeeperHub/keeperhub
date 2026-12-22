@@ -46,7 +46,7 @@ type StatusGroup = {
 };
 
 // Ordered by how often a reader reaches for them: the healthy case, then what
-// is still in flight, then the failures with their three subtypes nested under
+// is still in flight, then the failures with their kinds nested under
 // one parent so all of them can be selected in a single click.
 const STATUS_GROUPS: StatusGroup[] = [
   {

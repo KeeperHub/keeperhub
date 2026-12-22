@@ -32,6 +32,11 @@ vi.mock("sonner", () => {
 });
 
 import { WorkflowFailureAlerts } from "@/components/failure-alerts/workflow-failure-alerts";
+import {
+  mapCountSettings,
+  OPTIONAL_FAILURE_KINDS,
+  type OptionalFailureKind,
+} from "@/lib/analytics/failure-kinds";
 import type {
   ChannelView,
   WorkflowAlertView,
@@ -1093,7 +1098,7 @@ describe("the nobody-reachable banner", () => {
 });
 
 describe("which failed runs count: the workflow's own choice or the org's", () => {
-  const box = (kind: "external" | "system"): HTMLButtonElement => {
+  const box = (kind: OptionalFailureKind): HTMLButtonElement => {
     const found = container.querySelector<HTMLButtonElement>(
       `#wf-failure-alerts-count-${kind}`
     );
@@ -1173,6 +1178,39 @@ describe("which failed runs count: the workflow's own choice or the org's", () =
       countProvider: null,
     });
     expect(followText()).toContain("The org's choice");
+  });
+
+  it.each(OPTIONAL_FAILURE_KINDS.map((kind) => [kind.label, kind] as const))(
+    "unchecking %s saves it as the workflow's own",
+    async (_, kind) => {
+      await render();
+      echoKinds();
+      act(() => box(kind.key).click());
+      await autosave();
+      expect(lastKinds()).toEqual(
+        mapCountSettings((setting) => setting !== kind.setting)
+      );
+    }
+  );
+
+  it("names the kinds that still follow the org when a save set only some", async () => {
+    getView = () => {
+      const own = ownView();
+      return {
+        ...own,
+        override: {
+          ...own.override,
+          countExternal: null,
+          countSystem: null,
+          countProvider: false,
+        },
+      };
+    };
+    await render();
+    expect(followText()).toContain(
+      "This workflow's own choice for Provider. External and System follow the org's."
+    );
+    expect(followText()).not.toContain("Org changes do not reach it");
   });
 
   it("while it follows the org, the boxes show the org's choice", async () => {
