@@ -409,7 +409,11 @@ describe("executeTransaction", () => {
       "Transaction 0xreverted reverted on-chain (execution reverted, status 0, block 500)"
     );
     expect(result.nonce).toBe(42);
-    expect(initializeWalletSigner).toHaveBeenCalledWith("org-1", rpcManager);
+    expect(initializeWalletSigner).toHaveBeenCalledWith(
+      "org-1",
+      rpcManager,
+      undefined
+    );
     expect(mockRecordTransaction).toHaveBeenCalledOnce();
     expect(mockConfirmTransaction).not.toHaveBeenCalled();
     expect(logUserError).toHaveBeenCalledOnce();

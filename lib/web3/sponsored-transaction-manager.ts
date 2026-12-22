@@ -15,6 +15,7 @@ import {
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { getMetricsCollector } from "@/lib/metrics";
 import { MetricNames } from "@/lib/metrics/types";
+import type { SigningWallet } from "@/lib/org-wallets/types";
 import {
   type EvmRpcClient,
   isPlatformOnlyRoute,
@@ -49,6 +50,8 @@ type SponsoredTransactionResult = {
 
 type SponsoredTxParams = {
   organizationId: string;
+  /** The run's wallet; the primary when absent. */
+  wallet?: SigningWallet;
   executionId: string;
   chainId: number;
   /** The route the caller signs against; receipts are read from it too. */
@@ -61,6 +64,8 @@ type SponsoredTxParams = {
 
 type SponsoredContractTxParams = {
   organizationId: string;
+  /** The run's wallet; the primary when absent. */
+  wallet?: SigningWallet;
   executionId: string;
   chainId: number;
   rpc: EvmRpcClient;
@@ -117,7 +122,8 @@ export async function executeSponsoredTransaction(
 
   const client = await createSponsoredClient(
     params.organizationId,
-    params.chainId
+    params.chainId,
+    params.wallet
   );
 
   if (client === null) {
@@ -181,7 +187,8 @@ export async function executeSponsoredContractTransaction(
 
   const client = await createSponsoredClient(
     params.organizationId,
-    params.chainId
+    params.chainId,
+    params.wallet
   );
 
   if (client === null) {

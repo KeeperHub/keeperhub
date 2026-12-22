@@ -1,10 +1,14 @@
 import "server-only";
 
-import { and, eq, isNotNull } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { organizationWallets, users } from "@/lib/db/schema";
+import { users } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { deliverableAddress } from "@/lib/notifications/deliverable-address";
+import {
+  addedWalletUsesEmail,
+  primaryWalletSubOrgIds,
+} from "@/lib/org-wallets/repository";
 import {
   getTurnkeyRootUser,
   updateTurnkeyUserEmail,
@@ -19,8 +23,9 @@ export type WalletEmailMove = {
 };
 
 /**
- * The Turnkey email changes an ownership transfer makes, one per wallet the
- * organization holds there. They match the wallet rows the transfer updates.
+ * The Turnkey email changes an ownership transfer makes, one per primary
+ * wallet the organization holds there. They match the wallet rows the
+ * transfer updates: added wallets keep their own inbox.
  * Reads only, and throws when Turnkey cannot be read so the transfer is
  * refused rather than left half done.
  */
@@ -40,24 +45,11 @@ export async function planWalletEmailMoves(params: {
     .where(eq(users.id, newOwnerUserId))
     .limit(1);
   const to = next ? deliverableAddress(next) : null;
-  if (!to) {
+  if (!to || (await addedWalletUsesEmail(db, organizationId, to))) {
     return [];
   }
 
-  const wallets = await db
-    .select({ subOrgId: organizationWallets.turnkeySubOrgId })
-    .from(organizationWallets)
-    .where(
-      and(
-        eq(organizationWallets.organizationId, organizationId),
-        isNotNull(organizationWallets.turnkeySubOrgId)
-      )
-    );
-  const subOrgIds = new Set(
-    wallets
-      .map((wallet) => wallet.subOrgId)
-      .filter((id): id is string => Boolean(id))
-  );
+  const subOrgIds = new Set(await primaryWalletSubOrgIds(organizationId));
 
   const roots = await Promise.all(
     [...subOrgIds].map(async (subOrgId) => ({

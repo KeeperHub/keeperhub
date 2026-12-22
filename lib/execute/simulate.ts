@@ -58,8 +58,8 @@ import { parseTokenAddress } from "@/plugins/web3/steps/transfer-token-core";
  * `originalError`, and revert data that failed to decode stays in
  * `undecodedRevertData`, so no failure is less informative than before.
  *
- * Known limitation: `from` is resolved via getOrganizationWalletAddress
- * (the org's EOA / smart account address). Orgs that route writes
+ * Known limitation: `from` is the given `fromAddress` (a workflow's wallet),
+ * else getOrganizationWalletAddress (the org's EOA / smart account address). Orgs that route writes
  * through a Safe will produce a simulation that reflects the EOA
  * sending the call, not the Safe. This still catches most config bugs
  * (bad ABI, bad args, allowance mismatches) but does not perfectly mirror
@@ -205,6 +205,8 @@ export type SimulateResult = SimulateSuccess | SimulateFailure;
 
 export type SimulateContractCallInput = {
   organizationId: string;
+  /** Simulate from this address instead of the org's primary wallet. */
+  fromAddress?: string;
   network: string;
   contractAddress: string;
   abi: string;
@@ -222,6 +224,8 @@ export type SimulateContractCallInput = {
 
 export type SimulateNativeTransferInput = {
   organizationId: string;
+  /** Simulate from this address instead of the org's primary wallet. */
+  fromAddress?: string;
   network: string;
   recipientAddress: string;
   /** Decimal ETH (or native unit). */
@@ -230,6 +234,8 @@ export type SimulateNativeTransferInput = {
 
 export type SimulateTokenTransferInput = {
   organizationId: string;
+  /** Simulate from this address instead of the org's primary wallet. */
+  fromAddress?: string;
   network: string;
   /**
    * Either a bare token address, or a `tokenConfig` payload (string or
@@ -643,8 +649,12 @@ function rpcResolutionFailure(
 export async function resolveSimulationWallet(
   organizationId: string,
   to: string,
-  value: bigint
+  value: bigint,
+  fromAddress?: string
 ): Promise<string | SimulateFailure> {
+  if (fromAddress) {
+    return fromAddress;
+  }
   try {
     return await getOrganizationWalletAddress(organizationId);
   } catch {
@@ -795,7 +805,8 @@ export async function simulateContractCall(
   const fromOrFailure = await resolveSimulationWallet(
     input.organizationId,
     to,
-    BigInt(0)
+    BigInt(0),
+    input.fromAddress
   );
   if (typeof fromOrFailure !== "string") {
     return fromOrFailure;
@@ -904,7 +915,8 @@ export async function simulateNativeTransfer(
   const fromOrFailure = await resolveSimulationWallet(
     input.organizationId,
     to,
-    BigInt(0)
+    BigInt(0),
+    input.fromAddress
   );
   if (typeof fromOrFailure !== "string") {
     return fromOrFailure;
@@ -983,7 +995,8 @@ export async function simulateTokenTransfer(
   const fromOrFailure = await resolveSimulationWallet(
     input.organizationId,
     initialTokenAddress,
-    BigInt(0)
+    BigInt(0),
+    input.fromAddress
   );
   if (typeof fromOrFailure !== "string") {
     return fromOrFailure;
@@ -1114,6 +1127,7 @@ export async function simulateTokenTransfer(
   // which applies it once for both entrances.
   return simulateContractCall({
     organizationId: input.organizationId,
+    fromAddress: input.fromAddress,
     network: input.network,
     contractAddress: resolvedTokenAddress,
     abi: ERC20_TRANSFER_ABI_JSON,

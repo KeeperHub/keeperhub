@@ -298,7 +298,14 @@ Returns a unified list of both workflow executions and direct executions with pa
       "error": null,
       "errorCode": null,
       "errorType": null,
-      "errorCategory": null
+      "errorCategory": null,
+      "wallet": {
+        "walletId": "wallet_...",
+        "address": "0x1111...",
+        "fallbackWalletId": "wallet_...",
+        "fallbackAddress": "0x2222...",
+        "fallbackChainIds": []
+      }
     }
   ],
   "nextCursor": null,
@@ -365,6 +372,15 @@ holds `sentAt` (ISO time the alert was queued), `channels` (the methods it went
 to, such as `email` or `slack`) and `state` (`delivered`, `sending` or
 `failed`). On every other run the field is left out rather than sent as `null`.
 
+`wallet` is the [workflow's wallet](/api/workflows#workflow-wallet) the run
+signed with, and its fallback: the ids, the checksummed addresses, and
+`fallbackChainIds`, the chains where the run moved to the fallback (empty when
+it never moved). The wallets are set when the run's first signing step runs,
+even if that step then fails. `wallet` is `null` on direct runs, before then,
+and on a run whose signing steps all name a Safe as their Web3 Connection or
+run on Solana. Default-connection steps the organization's Safe sends for
+still set it.
+
 ## Get Run Step Logs
 
 ```http
@@ -394,6 +410,7 @@ A bare array, with no envelope:
     "network": null,
     "gasCostWei": null,
     "sponsored": false,
+    "signingWallet": null,
     "rpcOrigin": null,
     "rpcConfigId": null,
     "rpcConfigName": null,
@@ -411,6 +428,13 @@ A step's input and output are not part of this response: the log carries what th
 run did (`nodeName`, `nodeType`, `status`, timings, `error`) and the on-chain
 detail where there was a write (`network`, `gasCostWei`, `sponsored`). Read a
 step's own data from the execution's stored output if you need it.
+
+`signingWallet` is set on a step that chose a wallet to sign with:
+`{ walletId, address, source }`, with a checksummed address, where `source` is
+`workflow` (the workflow's own wallet), `fallback` (its fallback, because the
+workflow's wallet was short) or `primary` (a send from a Safe, which the
+primary wallet signs for). It is set even when the step then failed before
+signing, and `null` on steps that do not sign and on Solana steps.
 
 `iterationIndex` and `forEachNodeId` are set on steps inside a For Each body, and
 `null` elsewhere. An empty array is the expected answer for a run whose step logs

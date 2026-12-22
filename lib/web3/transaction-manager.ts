@@ -21,6 +21,7 @@ import { db } from "@/lib/db";
 import { explorerConfigs } from "@/lib/db/schema";
 import { getTransactionUrl } from "@/lib/explorer";
 import { ErrorCategory, logUserError, logWarn } from "@/lib/logging";
+import type { SigningWallet } from "@/lib/org-wallets/types";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { initializeWalletSigner } from "@/lib/web3/wallet-helpers";
 import { getGasStrategy } from "./gas-strategy";
@@ -41,6 +42,8 @@ export type TransactionContext = {
   workflowId?: string;
   chainId: number;
   rpcManager: RpcProviderManager;
+  /** The run's wallet; the primary when absent. */
+  wallet?: SigningWallet;
 };
 
 export type TransactionResult = {
@@ -199,7 +202,8 @@ export async function executeTransaction(
 
     const signer = await initializeWalletSigner(
       context.organizationId,
-      context.rpcManager
+      context.rpcManager,
+      context.wallet
     );
     const provider = signer.provider;
 

@@ -5,6 +5,7 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import { authFailureResponse, getDualAuthContext } from "@/lib/middleware/auth-helpers";
 import { requireScope } from "@/lib/middleware/require-scope";
+import { runWalletOf } from "@/lib/org-wallets/run-wallet-view";
 import { db } from "@/lib/db";
 import { workflowExecutions, workflows } from "@/lib/db/schema";
 import { parsePageLimit } from "@/lib/pagination";
@@ -184,6 +185,8 @@ async function summaryResponse(
       waiting: waiting.get(execution.id) ?? null,
       // Sponsored gas from the gas ledger; null when it has none.
       gasCostWei: gasCost.get(execution.id) ?? null,
+      // The run's wallets, checksummed; null until a step signed.
+      wallet: runWalletOf(execution),
       totalSteps: parseIntOrNull(execution.totalSteps),
       completedSteps: parseIntOrNull(execution.completedSteps),
       ranVersion: resolveVersion(

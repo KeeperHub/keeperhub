@@ -3,15 +3,15 @@
 import {
   ArrowDownLeft,
   ArrowUpRight,
-  Check,
   ChevronDown,
-  Copy,
   Pin,
   ShieldCheck,
   Wallet,
 } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
+import { CopyAddress } from "@/components/org-wallets/copy-address";
 import { useOverlay } from "@/components/overlays/overlay-provider";
 import { ReceiveModal } from "@/components/overlays/receive-modal";
 import type { WalletAccountKind } from "@/components/overlays/wallet/account-row";
@@ -23,17 +23,19 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toChecksumAddress, truncateAddress } from "@/lib/address-utils";
 import { useActiveMember } from "@/lib/hooks/use-organization";
 import { cn } from "@/lib/utils";
-import { useDefaultAccount } from "@/lib/wallet/use-default-account";
+import { useOrgEvmWallets } from "@/lib/wallet/use-org-evm-wallets";
+import type { OpenWorkflowWallets } from "@/lib/wallet/use-open-workflow-wallet";
 import {
-  accountSlug,
-  accountTitle,
-} from "@/lib/wallet/use-wallet-accounts";
+  type WalletChoice,
+  workflowAssignmentsHref,
+} from "@/lib/wallet/wallet-api";
+import { useDefaultAccount } from "@/lib/wallet/use-default-account";
+import { accountSlug, accountTitle } from "@/lib/wallet/use-wallet-accounts";
 import {
   type DigestAsset,
   useWalletDigest,
   type WalletTotal,
 } from "@/lib/wallet/use-wallet-digest";
-import { useCopiedFlag } from "@/lib/hooks/use-copied-flag";
 
 const ASSETS_SHOWN = 5;
 const SKELETON_ROWS = ["a", "b", "c"] as const;
@@ -63,39 +65,12 @@ function isEvmAccount(account: WalletAccountKind): boolean {
  * "Ethereum" would both understate it and collide with the Ethereum row in the
  * asset list.
  */
-function shortTitle(account: WalletAccountKind): string {
+function shortTitle(account: WalletAccountKind, primaryLabel?: string): string {
   if (account.kind === "safe") {
     return `Safe · ${account.chainName}`;
   }
-  return account.family === "solana" ? "Solana" : "EVM";
-}
-
-function CopyButton({
-  value,
-  label,
-}: {
-  value: string;
-  label: string;
-}): React.ReactElement {
-  const [copied, markCopied] = useCopiedFlag();
-  return (
-    <button
-      aria-label={label}
-      className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        markCopied(value);
-      }}
-      type="button"
-    >
-      {copied ? (
-        <Check className="size-3.5" />
-      ) : (
-        <Copy className="size-3.5" />
-      )}
-    </button>
-  );
+  // Beside added wallets the primary goes by its own label.
+  return account.family === "solana" ? "Solana" : (primaryLabel ?? "EVM");
 }
 
 function AccountIcon({
@@ -115,11 +90,13 @@ function SwitcherRow({
   isDefault,
   onPin,
   striped,
+  primaryLabel,
 }: {
   account: WalletAccountKind;
   isDefault: boolean;
   onPin: () => void;
   striped: boolean;
+  primaryLabel?: string;
 }): React.ReactElement {
   const evm = isEvmAccount(account);
   const display = evm ? toChecksumAddress(account.address) : account.address;
@@ -132,20 +109,20 @@ function SwitcherRow({
       )}
     >
       <span className="min-w-0 flex-1 truncate text-sm">
-        {shortTitle(account)}
+        {shortTitle(account, primaryLabel)}
       </span>
       <span className="shrink-0 font-mono text-muted-foreground text-xs">
         {truncateAddress(display)}
       </span>
-      <CopyButton
-        label={`Copy ${shortTitle(account)} address`}
-        value={display}
+      <CopyAddress
+        address={display}
+        label={shortTitle(account, primaryLabel)}
       />
       <button
         aria-label={
           isDefault
-            ? `${shortTitle(account)} is shown by default`
-            : `Show ${shortTitle(account)} by default`
+            ? `${shortTitle(account, primaryLabel)} is shown by default`
+            : `Show ${shortTitle(account, primaryLabel)} by default`
         }
         aria-pressed={isDefault}
         className={cn(
@@ -159,6 +136,89 @@ function SwitcherRow({
       >
         <Pin className={cn("size-3.5", isDefault && "fill-current")} />
       </button>
+    </div>
+  );
+}
+
+/** One wallet of the org in the menu: label, role, short address, copy and Receive. */
+function OrgWalletRow({
+  wallet,
+  role,
+  onReceive,
+}: {
+  wallet: WalletChoice;
+  role?: string;
+  onReceive: (wallet: WalletChoice) => void;
+}): React.ReactElement {
+  const address = toChecksumAddress(wallet.address);
+  return (
+    <div className="flex items-center gap-2 py-1.5 pr-1 pl-2">
+      <Wallet className="size-4 shrink-0 text-muted-foreground" />
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate text-sm" title={wallet.label}>
+          {wallet.label}
+        </span>
+        {role && <span className="text-muted-foreground text-xs">{role}</span>}
+      </span>
+      <span className="ml-auto shrink-0 font-mono text-muted-foreground text-xs">
+        {truncateAddress(address)}
+      </span>
+      <CopyAddress address={address} label={wallet.label} />
+      <button
+        aria-label={`Receive to ${wallet.label}`}
+        className="-m-1 shrink-0 rounded p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        onClick={() => onReceive(wallet)}
+        title="Receive"
+        type="button"
+      >
+        <ArrowDownLeft className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
+/** The wallet the open workflow signs with, and its fallback. */
+function WorkflowWallets({
+  workflow,
+  organizationId,
+  onReceive,
+}: {
+  workflow: OpenWorkflowWallets;
+  organizationId: string | null;
+  onReceive: (wallet: WalletChoice) => void;
+}): React.ReactElement {
+  return (
+    <div
+      className="flex flex-col gap-0.5 px-2 pt-2 pb-1"
+      data-testid="menu-workflow-wallets"
+    >
+      <span className="px-2 text-muted-foreground text-xs">This workflow</span>
+      <OrgWalletRow
+        onReceive={onReceive}
+        role="Workflow wallet, signs its EVM steps"
+        wallet={workflow.wallet}
+      />
+      {workflow.fallback && (
+        <OrgWalletRow
+          onReceive={onReceive}
+          role="Fallback, sends when the wallet above is short"
+          wallet={workflow.fallback}
+        />
+      )}
+      <p className="px-2 pb-1 text-muted-foreground text-xs">
+        Owners and admins change these in an EVM signing step or under{" "}
+        {organizationId ? (
+          <Link
+            className="underline"
+            href={workflowAssignmentsHref(organizationId)}
+          >
+            Workflow assignments
+          </Link>
+        ) : (
+          "Workflow assignments"
+        )}
+        .
+      </p>
     </div>
   );
 }
@@ -232,15 +292,25 @@ function AssetRow({
 export function WalletDigestMenu({
   organizationId,
   onClose,
+  workflow,
 }: {
   organizationId: string | null;
   /** Anything that takes over the screen dismisses the menu behind it. */
   onClose: () => void;
+  /** The open workflow's wallets, in the editor of an org with several. */
+  workflow: OpenWorkflowWallets | null;
 }): React.ReactElement {
   const { push } = useOverlay();
   const { isOwner, isLoading: roleLoading } = useActiveMember();
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const digest = useWalletDigest(organizationId);
+  const orgWallets = useOrgEvmWallets(organizationId);
+  // The primary is the EVM row above; the added wallets follow it.
+  const addedWallets = orgWallets.wallets.filter((wallet) => !wallet.isPrimary);
+  const primaryLabel =
+    addedWallets.length > 0
+      ? orgWallets.wallets.find((wallet) => wallet.isPrimary)?.label
+      : undefined;
   const { account, isDefault, setDefault } = useDefaultAccount(
     organizationId,
     digest.accounts
@@ -272,6 +342,15 @@ export function WalletDigestMenu({
     });
   };
 
+  const receiveTo = (wallet: WalletChoice): void => {
+    onClose();
+    push(ReceiveModal, {
+      accountName: wallet.label,
+      address: toChecksumAddress(wallet.address),
+      isEvm: true,
+    });
+  };
+
   const receive = (): void => {
     if (!account) {
       return;
@@ -287,6 +366,16 @@ export function WalletDigestMenu({
 
   return (
     <div className="flex flex-col">
+      {workflow && (
+        <>
+          <WorkflowWallets
+            onReceive={receiveTo}
+            organizationId={organizationId}
+            workflow={workflow}
+          />
+          <DropdownMenuSeparator className="mx-0" />
+        </>
+      )}
       {/* The other addresses open inside this panel rather than flying out of
           it: the menu is pinned under the toolbar, and a side panel would
           swing across the page to reach the room it needs. */}
@@ -300,7 +389,7 @@ export function WalletDigestMenu({
           <>
             <AccountIcon account={account} className="text-muted-foreground" />
             <span className="min-w-0 flex-1 truncate font-medium text-sm">
-              {shortTitle(account)}
+              {shortTitle(account, primaryLabel)}
             </span>
             <span className="shrink-0 font-mono text-muted-foreground text-xs">
               {truncateAddress(display)}
@@ -325,7 +414,26 @@ export function WalletDigestMenu({
               isDefault={isDefault(row)}
               key={accountSlug(row)}
               onPin={() => setDefault(row)}
+              primaryLabel={primaryLabel}
               striped={index % 2 === 1}
+            />
+          ))}
+        </div>
+      )}
+
+      {switcherOpen && addedWallets.length > 0 && (
+        <div
+          className="flex flex-col gap-0.5 px-2 pb-2"
+          data-testid="menu-org-wallets"
+        >
+          <span className="px-2 pt-1 text-muted-foreground text-xs">
+            Added wallets
+          </span>
+          {addedWallets.map((wallet) => (
+            <OrgWalletRow
+              key={wallet.id}
+              onReceive={receiveTo}
+              wallet={wallet}
             />
           ))}
         </div>
@@ -390,7 +498,6 @@ export function WalletDigestMenu({
           </span>
         )}
       </div>
-
     </div>
   );
 }

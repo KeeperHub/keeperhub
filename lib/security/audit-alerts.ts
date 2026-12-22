@@ -25,6 +25,8 @@ const HIGH_RISK_ACTIONS: ReadonlySet<string> = new Set<AuditAction>([
   AUDIT_ACTIONS.orgDeactivated,
   AUDIT_ACTIONS.orgOwnershipTransferred,
   AUDIT_ACTIONS.accountDeactivated,
+  // An extra signing wallet: the owners' only signal of a taken-over session.
+  AUDIT_ACTIONS.orgWalletAdded,
 ]);
 
 export function isHighRiskAuditAction(action: string): boolean {

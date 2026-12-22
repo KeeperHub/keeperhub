@@ -93,6 +93,15 @@ vi.mock("@/lib/db/schema", () => ({
   workflowSchedules: { workflowId: "workflow_id" },
 }));
 
+vi.mock("@/lib/org-wallets/repository", () => ({
+  workflowWalletsOf: (_org: string, ids: string[]) =>
+    Promise.resolve(
+      new Map(
+        ids.map((id) => [id, { walletId: "w-1", fallbackWalletId: null }])
+      )
+    ),
+}));
+
 vi.mock("@/lib/logging", () => ({
   ErrorCategory: { DATABASE: "DATABASE" },
   logSystemError: vi.fn(),
@@ -1579,6 +1588,9 @@ describe("GET /api/workflows/[workflowId] — description sanitization", () => {
     expect(response.status).toBe(200);
     const data = await response.json();
     expect(data.description).toMatch(SANITIZED_PREFIX_RE);
+    // Another org never sees which wallet the workflow signs with.
+    expect(data).not.toHaveProperty("walletId");
+    expect(data).not.toHaveProperty("fallbackWalletId");
   });
 
   it("LIST-06 owner: owner GET on listed workflow receives raw description", async () => {
@@ -1601,6 +1613,8 @@ describe("GET /api/workflows/[workflowId] — description sanitization", () => {
     const data = await response.json();
     expect(data.description).toBe("## Hello **world**");
     expect(data.description).not.toMatch(SANITIZED_PREFIX_RE);
+    // Its own org's readers see the workflow's wallet.
+    expect(data).toMatchObject({ walletId: "w-1", fallbackWalletId: null });
   });
 });
 

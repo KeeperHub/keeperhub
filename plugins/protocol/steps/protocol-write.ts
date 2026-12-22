@@ -18,6 +18,7 @@ import { checkProtocolInputGuards } from "@/lib/protocol-input-guards";
 import { checkProtocolOnchainGuards } from "@/lib/protocol-input-guards-onchain";
 import { ErrorCategory, logUserError } from "@/lib/logging";
 import { getProtocol, resolveContractAddress } from "@/lib/protocol-registry";
+import { linkStepContext } from "@/lib/org-wallets/step-wallet-record";
 import { RPC_SELECTION_CONFIG_KEY } from "@/lib/rpc/engine";
 import { type StepInput, withStepLogging } from "@/lib/workflow/executor/step-handler";
 import { applyEncodeTransformsNamed } from "@/lib/protocol-encode-transforms";
@@ -59,6 +60,18 @@ const UNISWAP_PAYABLE_SWAP_FUNCTIONS: ReadonlySet<string> = new Set([
 type PreflightResult =
   | { ok: true }
   | { ok: false; error: string };
+
+/** The run's ids only, still recording the signing wallet on this step's log. */
+function narrowedContext(
+  context: NonNullable<StepInput["_context"]>
+): { executionId?: string; workflowId?: string } {
+  const narrowed = {
+    executionId: context.executionId,
+    workflowId: context.workflowId,
+  };
+  linkStepContext(narrowed, context);
+  return narrowed;
+}
 
 function resolveEthValue(
   rawEthValue: unknown,
@@ -386,11 +399,8 @@ export async function protocolWriteStep(
       strict: input.strict,
       [RPC_SELECTION_CONFIG_KEY]:
         typeof rpcSelection === "string" ? rpcSelection : undefined,
-      _context: input._context
-        ? {
-            executionId: input._context.executionId,
-          }
-        : undefined,
+      // workflowId marks a workflow run, which signs with the workflow's wallet.
+      _context: input._context ? narrowedContext(input._context) : undefined,
     };
 
     // Charge the payable value against the org's daily cap. `ethValue` is the

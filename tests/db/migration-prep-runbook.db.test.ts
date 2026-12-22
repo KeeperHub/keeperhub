@@ -33,6 +33,12 @@ const LATER_PREP = [
   "SET lock_timeout = '3s'; CREATE TRIGGER queue_alert_check_system_error AFTER INSERT OR UPDATE OF status ON workflow_executions FOR EACH ROW WHEN (NEW.status = 'system_error') EXECUTE FUNCTION public.queue_alert_check(); RESET lock_timeout",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_workflow_executions_workflow_started_counted_v2 ON workflow_executions USING btree (workflow_id, (CASE WHEN status <> 'skipped' THEN started_at END) DESC) WHERE (status <> 'skipped' AND completed_at IS NOT NULL AND deleted_at IS NULL AND (status <> 'error' OR error_category IS DISTINCT FROM 'billing' OR billable))",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_workflow_executions_workflow_started_landed_v2 ON workflow_executions USING btree (workflow_id, (CASE WHEN status <> 'skipped' THEN started_at END) DESC) WHERE (status <> 'skipped' AND completed_at IS NOT NULL AND deleted_at IS NULL AND (status <> 'error' OR error_category IS DISTINCT FROM 'billing' OR billable)) AND status <> 'not_landed'",
+  // 0189: the run's wallet columns, nullable with no default.
+  'ALTER TABLE "workflow_executions" ADD COLUMN IF NOT EXISTS "wallet_id" text',
+  'ALTER TABLE "workflow_executions" ADD COLUMN IF NOT EXISTS "wallet_address" text',
+  'ALTER TABLE "workflow_executions" ADD COLUMN IF NOT EXISTS "fallback_wallet_id" text',
+  'ALTER TABLE "workflow_executions" ADD COLUMN IF NOT EXISTS "fallback_wallet_address" text',
+  'ALTER TABLE "workflow_executions" ADD COLUMN IF NOT EXISTS "wallet_fallback_chain_ids" integer[]',
 ];
 const BREAKPOINT = "--> statement-breakpoint";
 const SQL_COMMENT_RE = /^\s*--.*$/gm;

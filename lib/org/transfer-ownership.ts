@@ -2,14 +2,13 @@ import "server-only";
 
 import { and, asc, eq, or } from "drizzle-orm";
 import type { db } from "@/lib/db";
-import {
-  integrations,
-  member,
-  organizationWallets,
-  users,
-} from "@/lib/db/schema";
+import { integrations, member, users } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
 import { deliverableAddress } from "@/lib/notifications/deliverable-address";
+import {
+  movePrimaryWalletEmail,
+  reassignWalletKeyHolder,
+} from "@/lib/org-wallets/repository";
 import { OrgRoles } from "@/lib/organization/role-label";
 
 export type TransferOwnershipError =
@@ -26,11 +25,13 @@ export type TransferOwnershipResult =
       previousOwnerMemberId: string;
       newOwnerMemberId: string;
       newOwnerUserId: string;
-      /** Every org wallet row's creator before the move; empty without a wallet. */
-      previousWalletCreatorIds: string[];
-      /** Every org wallet row's email before the move; empty without a wallet. */
+      /** Every org wallet row's key holder before the move; a deleted one is left out. */
+      previousWalletKeyHolderIds: string[];
+      /** The org had wallet rows, so the new owner now holds their export rights. */
+      walletsReassigned: boolean;
+      /** Every primary wallet row's email before the move; empty without a wallet. */
       previousWalletEmails: string[];
-      /** The email the wallet rows now carry; null when it did not change. */
+      /** The email the primary wallet rows now carry; null when it did not change. */
       walletEmail: string | null;
     }
   | { success: false; error: TransferOwnershipError };
@@ -126,11 +127,11 @@ export async function precheckTransfer(
 
 /**
  * Hand an organization from its owner to one of its admins: the owner becomes
- * an admin and the admin the owner. The org wallet's creator link (which gates
- * key export), its email and its web3 connection move with it. Member and user
- * rows are locked first, so a member removed, re-roled or deactivated
- * meanwhile is seen. The owner is demoted before the admin is promoted: one
- * owner row per organization.
+ * an admin and the admin the owner. The org wallet's key holder (which gates
+ * key export), the primary wallet's email and its web3 connection move with
+ * it. Member and user rows are locked first, so a member removed, re-roled or
+ * deactivated meanwhile is seen. The owner is demoted before the admin is
+ * promoted: one owner row per organization.
  */
 export async function transferOwnership(
   tx: Tx,
@@ -155,26 +156,21 @@ export async function transferOwnership(
     .set({ role: OrgRoles.OWNER })
     .where(eq(member.id, target.id));
 
-  const wallets = await tx
-    .select({
-      userId: organizationWallets.userId,
-      email: organizationWallets.email,
-    })
-    .from(organizationWallets)
-    .where(eq(organizationWallets.organizationId, params.organizationId))
-    .for("update");
-  // The wallet email follows the owner; kept when the new owner has no
-  // address to show.
-  const walletEmail = wallets.length > 0 ? deliverableAddress(target) : null;
-  if (wallets.length > 0) {
-    await tx
-      .update(organizationWallets)
-      .set({
-        userId: target.userId,
-        ...(walletEmail ? { email: walletEmail } : {}),
-      })
-      .where(eq(organizationWallets.organizationId, params.organizationId));
-    // The wallet's web3 connection too: a deactivated creator freezes it.
+  const reassigned = await reassignWalletKeyHolder(
+    tx,
+    params.organizationId,
+    target.userId
+  );
+  // The primary wallet's email follows the owner; kept when the new owner has
+  // no address to show.
+  const newOwnerAddress = reassigned.hadWallets
+    ? deliverableAddress(target)
+    : null;
+  const emailMove = newOwnerAddress
+    ? await movePrimaryWalletEmail(tx, params.organizationId, newOwnerAddress)
+    : { previousEmails: [], movedTo: null };
+  if (reassigned.hadWallets) {
+    // The wallet's web3 connection too: a deactivated key holder freezes it.
     await tx
       .update(integrations)
       .set({ createdBy: target.userId })
@@ -191,8 +187,9 @@ export async function transferOwnership(
     previousOwnerMemberId: caller.id,
     newOwnerMemberId: target.id,
     newOwnerUserId: target.userId,
-    previousWalletCreatorIds: [...new Set(wallets.map((row) => row.userId))],
-    previousWalletEmails: [...new Set(wallets.map((row) => row.email))],
-    walletEmail,
+    previousWalletKeyHolderIds: reassigned.previousKeyHolderIds,
+    walletsReassigned: reassigned.hadWallets,
+    previousWalletEmails: emailMove.previousEmails,
+    walletEmail: emailMove.movedTo,
   };
 }

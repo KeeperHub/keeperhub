@@ -66,6 +66,13 @@ export function pinnedSafeIds(nodes: readonly NodeLike[]): string[] {
   return [...ids];
 }
 
+/** Steps that send from a Safe, by label; the Safe signs with the primary wallet. */
+export function safeSenderStepLabels(nodes: readonly NodeLike[]): string[] {
+  return nodes
+    .filter((node) => pinnedSafeId(node) !== null)
+    .map((node) => cutText(stepLabel(node), NOTICE_LABEL_MAX_CHARS));
+}
+
 // The step's own label, else its action's name; never a raw id.
 function stepLabel(node: NodeLike): string {
   const data = isRecord(node.data) ? node.data : {};

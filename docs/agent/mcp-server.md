@@ -207,7 +207,7 @@ mid-flight.
 | `get_execution` | Get combined status and step-by-step logs for an execution in one response. Replaces the earlier `get_execution_status` + `get_execution_logs` pair. See [Get Execution](/agent/mcp-get-execution) for the full response shape, including `transactionHashes` (receipt objects, not plain hash strings), which fields are numbers versus strings, and the order log entries arrive in. |
 | `get_execution_status` | **Deprecated (v1.13)** — status only. Use `get_execution`. |
 | `get_execution_logs` | **Deprecated (v1.13)** — logs only. Use `get_execution`. |
-| `list_executions` | List workflow and direct executions with cursor pagination. |
+| `list_executions` | List workflow and direct executions with cursor pagination. Each workflow run carries the `wallet` it signed with. |
 
 ### Agent utilities
 
@@ -308,7 +308,7 @@ and the authoritative safe first-write sequence.
 | Tool | Description |
 |------|-------------|
 | `list_integrations` | List configured integrations (credentials) for the organization. |
-| `get_wallet_integration` | Get details for a wallet integration. Confirms the organization has a wallet configured; write action nodes never carry an integrationId of their own. |
+| `get_wallet_integration` | Get details for a wallet integration, with every active EVM wallet of the organization (`wallets`). Confirms the organization has a wallet configured; write action nodes never carry an integrationId of their own. |
 
 ### Documentation
 
@@ -458,7 +458,7 @@ drops it instead:
 
 - protocol write actions (Aave, Lido, Morpho, Uniswap and the rest) always send
   from the Default Sender under organization policy;
-- `web3/sign-typed-data` always signs with the organization's EOA;
+- `web3/sign-typed-data` always signs with the workflow's wallet (the primary unless the workflow has another);
 - the Solana write actions always use the organization's Solana wallet.
 
 Only someone in the editor can set or change a step that sends from the EOA.

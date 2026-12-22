@@ -585,6 +585,11 @@ app:
     NEXT_PUBLIC_GAS_SPONSORSHIP_ENABLED:
       type: kv
       value: "true"
+    # Most EVM wallets an org may hold, the primary included (Enterprise, billing
+    # on). 1 hides the feature. Read by lib/org-wallets/config.ts.
+    MAX_ORG_EVM_WALLETS:
+      type: kv
+      value: "1"
     # Workflow failure notifications rollout: off | all | orgs:<id>,<id> |
     # percent:<n>. Read by lib/notifications/failure-alerts/rollout.ts.
     # Comes from Parameter Store; create it before deploy (a missing SSM

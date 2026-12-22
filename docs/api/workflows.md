@@ -58,10 +58,14 @@ GET /api/workflows?projectId=proj_123&tagId=tag_456
     "nodes": [],
     "edges": [],
     "createdAt": "2024-01-01T00:00:00Z",
-    "updatedAt": "2024-01-01T00:00:00Z"
+    "updatedAt": "2024-01-01T00:00:00Z",
+    "walletId": "wallet_...",
+    "fallbackWalletId": null
   }
 ]
 ```
+
+`walletId` and `fallbackWalletId` are the [wallet the workflow signs with](#workflow-wallet) and its fallback: the primary and `null` until an owner or admin picks others, and both `null` while the organization has no wallet.
 
 ## Get Workflow
 
@@ -90,11 +94,13 @@ Returns a single workflow by ID.
   ],
   "createdAt": "2024-01-01T00:00:00Z",
   "updatedAt": "2024-01-01T00:00:00Z",
-  "isOwner": true
+  "isOwner": true,
+  "walletId": "wallet_...",
+  "fallbackWalletId": null
 }
 ```
 
-Public workflows include a `publicTags` array showing all assigned tags.
+Public workflows include a `publicTags` array showing all assigned tags. `walletId` and `fallbackWalletId` are given as in [List Workflows](#list-workflows) to members of the workflow's organization, and left out for other viewers.
 
 ## Create Workflow
 
@@ -195,7 +201,7 @@ Field-name gotchas the strict validator will reject:
 |---|---|---|
 | Function | `abiFunction` | Not `function`, `method`, or `functionName`. See the note below on `functionName`. |
 | Function Arguments | `functionArgs` | A JSON-encoded array **string** (`"[\"0x…\"]"`), not a raw array. Templates inside the string are resolved before `JSON.parse`. |
-| Web3 Connection | `web3Connection` | Sender routing: empty or `"default"` (org policy), `"eoa"` (force the Turnkey EOA), or `"safe:<safeWalletId>"`. A copy or import stores `"needs-sender"` where the step's Safe isn't in your organization's wallets (never on Batch Write Contract, which takes no Safe): that step does not run until you pick a sender. An import also keeps any `"needs-sender"` its file holds. A save keeps `"needs-sender"` only on a step that holds it as stored or held it in one of the workflow's saved versions (a restore, or an undo in the editor), and refuses any other with `INVALID_FIELD_VALUE`. Any other value is refused at save, and so is a template: the sender must be a fixed value. Only Write Contract, Batch Write Contract, Approve ERC20 Token, Transfer Native Token (on EVM networks), Transfer ERC20 Token and Robinhood Trade Stock Token read it. On any other action, and on Transfer Native Token on a Solana network, a stored value is dropped on save, and a new value other than empty or `"default"` from an API key or OAuth caller is refused with `INVALID_FIELD_VALUE` (the editor drops it). `"needs-sender"` is the exception: it stays on such a step and does nothing there, and the same holds on Batch Write Contract, which runs as if no sender were set, so switching the step back to an action that can send from a Safe still needs a sender. Only someone in the editor can set or change a step that sends from the EOA: an API key or OAuth caller gets `INVALID_FIELD_VALUE` for `"eoa"` on a new step, or on a stored EOA step whose config differs in any key or whose `enabled` flag changes. While a workflow has a step that sends from the EOA, an API key or OAuth caller cannot change it: every node (type, label, config, `enabled`) and edge (source, target, handles) must stay as stored; only node descriptions and positions, and edge ids and labels, may differ. It can send the workflow back exactly as stored, or, in a request of its own that changes nothing else, remove the EOA choice by setting those steps to `"default"` or a Safe (Batch Write Contract takes `"default"` only) or deleting them; later requests are then free. It also cannot turn the workflow on while it is off (`enabled: true`, through PATCH or the MCP tool `update_workflow`), because that restarts its schedule, event, block and webhook triggers; a manual run (`POST /api/workflows/{id}/execute`, or the MCP tool `execute_workflow`) still works while it is off. Nor can it list it (go-live, or the MCP tools `list_workflow` and `update_workflow_listing` at `/api/mcp/workflows/{id}/listing`), change `priceUsdcPerCall`, `inputSchema` or `outputMapping`, or make it more visible. Renaming the workflow, turning it off, sending `enabled: true` while it is already on, unlisting it, making it private, and changing tags or project stay free. Anything else gets `INVALID_FIELD_VALUE`. A step that sets `web3Connection` must not share its `id` with another step. A same-organization duplicate keeps `"eoa"`, the same as the original. Protocol actions always send from the Default Sender under organization policy, Sign Typed Data always signs with the organization's EOA, and the Solana writes use the organization's Solana wallet. Batch Write Contract sends from the EOA only: it refuses a Safe, and fails if the org's Default Sender is a Safe. In such an org an API or MCP caller cannot make a new Batch Write Contract step run: pick EOA in the editor, or use Write Contract steps. The signing wallet is your org's Turnkey wallet, resolved automatically. |
+| Web3 Connection | `web3Connection` | Sender routing: empty or `"default"` (org policy), `"eoa"` (force the Turnkey EOA), or `"safe:<safeWalletId>"`. A copy or import stores `"needs-sender"` where the step's Safe isn't in your organization's wallets (never on Batch Write Contract, which takes no Safe): that step does not run until you pick a sender. An import also keeps any `"needs-sender"` its file holds. A save keeps `"needs-sender"` only on a step that holds it as stored or held it in one of the workflow's saved versions (a restore, or an undo in the editor), and refuses any other with `INVALID_FIELD_VALUE`. Any other value is refused at save, and so is a template: the sender must be a fixed value. Only Write Contract, Batch Write Contract, Approve ERC20 Token, Transfer Native Token (on EVM networks), Transfer ERC20 Token and Robinhood Trade Stock Token read it. On any other action, and on Transfer Native Token on a Solana network, a stored value is dropped on save, and a new value other than empty or `"default"` from an API key or OAuth caller is refused with `INVALID_FIELD_VALUE` (the editor drops it). `"needs-sender"` is the exception: it stays on such a step and does nothing there, and the same holds on Batch Write Contract, which runs as if no sender were set, so switching the step back to an action that can send from a Safe still needs a sender. Only someone in the editor can set or change a step that sends from the EOA: an API key or OAuth caller gets `INVALID_FIELD_VALUE` for `"eoa"` on a new step, or on a stored EOA step whose config differs in any key or whose `enabled` flag changes. While a workflow has a step that sends from the EOA, an API key or OAuth caller cannot change it: every node (type, label, config, `enabled`) and edge (source, target, handles) must stay as stored; only node descriptions and positions, and edge ids and labels, may differ. It can send the workflow back exactly as stored, or, in a request of its own that changes nothing else, remove the EOA choice by setting those steps to `"default"` or a Safe (Batch Write Contract takes `"default"` only) or deleting them; later requests are then free. It also cannot turn the workflow on while it is off (`enabled: true`, through PATCH or the MCP tool `update_workflow`), because that restarts its schedule, event, block and webhook triggers; a manual run (`POST /api/workflows/{id}/execute`, or the MCP tool `execute_workflow`) still works while it is off. Nor can it list it (go-live, or the MCP tools `list_workflow` and `update_workflow_listing` at `/api/mcp/workflows/{id}/listing`), change `priceUsdcPerCall`, `inputSchema` or `outputMapping`, or make it more visible. Renaming the workflow, turning it off, sending `enabled: true` while it is already on, unlisting it, making it private, and changing tags or project stay free. Anything else gets `INVALID_FIELD_VALUE`. A step that sets `web3Connection` must not share its `id` with another step. A same-organization duplicate keeps `"eoa"`, the same as the original. Protocol actions always send from the Default Sender under organization policy, Sign Typed Data always signs with the workflow's wallet (the primary unless the workflow has another), and the Solana writes use the organization's Solana wallet. Batch Write Contract sends from the EOA only: it refuses a Safe, and fails if the org's Default Sender is a Safe. In such an org an API or MCP caller cannot make a new Batch Write Contract step run: pick EOA in the editor, or use Write Contract steps. The signing wallet is your org's Turnkey wallet, resolved automatically. |
 | Contract ABI | `abi` | JSON-encoded string, not a raw array — same shape convention as `functionArgs`. |
 
 A warning on `functionName` and `args`: the save-time validator accepts them, because workflows persisted before a field rename still carry that shape and have to stay re-savable. The runtime does not translate them. A workflow that uses `functionName` will therefore save without complaint and then fail at execution with ``Missing `abiFunction` in the step config``. Always send `abiFunction` and `functionArgs`.
@@ -273,6 +279,97 @@ A malformed key returns `400` with `INVALID_KEY`. A key already used by another 
 ```
 
 Use `GET /api/workflows?key=acme/new-workflow` to look a workflow up by its key.
+
+## Workflow Wallet
+
+Every workflow signs with one of the organization's EVM wallets: the primary, unless an owner or admin picks another. A workflow can also have a fallback wallet.
+
+When a workflow has a fallback, Transfer Native Token, Transfer ERC20 Token, Approve ERC20 Token, Write Contract, Batch Write Contract and the protocol actions (which run as Write Contract) check the balance before they send. Transfer ERC20 Token checks the token it sends; the others check only the native value they send and gas, not tokens a contract pulls. Gas counts when the wallet pays it: a send left to gas sponsorship counts it only once the organization's gas credits are used up, and a Send as Bundle step counts the higher fee its rising tips may reach.
+
+When the workflow's wallet is short for a send, the step sends from the fallback instead if the fallback can cover it, and the rest of that run signs with the fallback on that chain. When both wallets are short, nothing is signed and the step fails with an error that starts `Insufficient wallet balance:` and names both wallets and what each holds. If a balance cannot be read, the step signs with the workflow's own wallet. Tempo and Robinhood steps do not check for themselves: they sign with the fallback only once an earlier step of the run moved to it on that chain. Sign Typed Data always signs with the workflow's own wallet. The fallback needs the same onchain permissions as the workflow's wallet (roles, allowances, allowlists): a step that moves to it signs as the fallback. A send whose simulation reverts for a reason other than balance fails as usual and does not try the fallback.
+
+A run uses the wallets set when its first signing step runs, and keeps them for the rest of the run; a later change applies to runs that have not signed yet. Steps that send from a Safe, including default-connection steps the organization's Safe sends for, always sign with the primary wallet, which owns the Safe, and never move to the fallback. On a workflow that signs with another wallet, a step whose Web3 Connection is the default sends from that wallet, not from the organization's default Safe. Direct execution through the API always signs with the primary wallet. The editor's [preflight simulation](/api/direct-execution#workflow-run-preflight-simulation) sends from the wallet a new run would sign with; on a workflow that signs with another wallet, default-connection steps are simulated from that wallet rather than skipped as Safe sends. Each step's log records the wallet it chose (`signingWallet`, see [Get Execution Logs](/api/executions#get-execution-logs)).
+
+The first time a workflow moves to its fallback because a wallet ran short of an asset on a chain, the people and chat methods on the organization's Alerts settings (not PagerDuty) are told, with every workflow that moved and the fallback each one used. While the wallet stays short they are reminded at most once a day, when another send moves, with the latest amounts. They are told again once the wallet covers a checked send of that asset on that chain at least as large as the one it could not cover (only steps of workflows with a fallback are checked). Nothing is sent while the organization's alerts are paused; the first message goes out with the next move after the pause ends. A shortfall with no move for a week is closed without a message, and the next move starts a new one.
+
+### Get the Workflow's Wallet
+
+```http
+GET /api/workflows/{workflowId}/wallet
+```
+
+Any member of the workflow's organization, with a session, an API key or an MCP OAuth token of that organization. With a session, the workflow must belong to your active organization; otherwise the answer is `404 workflow_not_found`. An organization with no wallet yet answers `409 no_primary`.
+
+```json
+{
+  "workflowId": "wf_...",
+  "walletId": "wallet_...",
+  "fallbackWalletId": null,
+  "canChange": true,
+  "walletChoices": ["wallet_...", "wallet_..."],
+  "fallbackChoices": ["wallet_...", "wallet_..."],
+  "wallets": [
+    {
+      "id": "wallet_...",
+      "label": "Primary",
+      "address": "0x...",
+      "isPrimary": true,
+      "emailMasked": "wa***@example.com",
+      "email": null,
+      "canSend": true,
+      "createdAt": "2026-01-01T00:00:00.000Z"
+    }
+  ],
+  "planState": "open",
+  "safeSender": false
+}
+```
+
+`canChange` is `true` for owners and admins signed in with a session. Each wallet's `canSend` says whether the app's withdraw dialog offers it; it does not limit which wallet a workflow signs with. `walletChoices` and `fallbackChoices` are the wallet ids each setting may take now; a change can still be refused with `safe_sender`, or with `plan_unknown` while the plan cannot be checked. Off the Enterprise plan, or while the plan cannot be checked, they are only the primary and the wallet already set. The fallback must differ from the chosen wallet, so leave that one out of the fallback list when showing it. `planState` is `open` when any wallet may be chosen, `locked` off the Enterprise plan (or where this installation allows only one wallet), and `unknown` while the plan cannot be checked. `safeSender` is `true` when the organization sends default writes from a Safe on some chain, which is when a change comes with a `notice` (see below).
+
+### Set the Workflow's Wallet
+
+```http
+PUT /api/workflows/{workflowId}/wallet
+```
+
+**Owners and admins, signed-in session only.** The workflow must belong to your active organization. Needs an authenticator app; wallet accounts also sign a challenge, as when [adding a wallet](/api/organizations#confirm-and-create-the-wallet).
+
+```json
+{
+  "walletId": "wallet_...",
+  "fallbackWalletId": "wallet_...",
+  "code": "123456",
+  "signature": "0x..."
+}
+```
+
+- `walletId`: an active wallet of the organization.
+- `fallbackWalletId`: another active wallet, or `null` for none.
+- `code`, `signature`: as for adding a wallet. A request that changes nothing answers at once with `"changed": false`, without checking them.
+- `check`: optional. With `true`, nothing is saved and `code` and `signature` are not checked. The answer is the refusal a save would give before checking them (`mfa_not_enrolled` included), `"changed": false` when the workflow already uses these wallets, or `"changed": true, "checked": true` with any `notice`, so a form can show these before asking for the code.
+
+Returns `{ "workflowId": "wf_...", "walletId": "wallet_...", "fallbackWalletId": "wallet_...", "changed": true }`. When the organization sends from a Safe, the answer also has a `notice` saying what that means for steps on the default Web3 Connection: off the primary they send from the workflow's wallet, not the Safe; on the primary with a fallback they keep sending from the Safe and never use the fallback.
+
+Off the Enterprise plan, a workflow can keep the wallets it has, move to the primary, or drop its fallback, but not take another added wallet.
+
+| Status | `code` | When |
+|--------|--------|------|
+| 400 | `invalid_body` | `walletId` is missing, or `fallbackWalletId` is neither a wallet id nor `null` |
+| 400 | `fallback_same_wallet` | The fallback is the workflow's own wallet |
+| 401 | `unauthorized` | Not signed in |
+| 403 | `not_manager` | You are not an owner or admin of the organization |
+| 403 | `viewer_read_only` | You are a viewer, who cannot change anything |
+| 403 | `mfa_pending` | Your session has not finished two-factor sign-in; this comes before any other check of the change |
+| 403 | `mfa_not_enrolled` | Set up an authenticator app first |
+| 403 | `wallet_locked` | Off the Enterprise plan, or where this installation allows only one wallet, the workflow cannot take that wallet |
+| 404 | `workflow_not_found` | No such workflow in your active organization |
+| 404 | `wallet_not_found` | A wallet is not an active wallet of the organization |
+| 409 | `safe_sender` | A step sends from a Safe, which only the primary wallet signs for; change that step's Web3 Connection first |
+| 409 | `no_primary` | The organization has no wallet yet |
+| 503 | `plan_unknown` | The plan could not be checked; try again |
+
+The authenticator and signature refusals are the same as for [adding a wallet](/api/organizations#wallet-errors).
 
 ## Delete Workflow
 

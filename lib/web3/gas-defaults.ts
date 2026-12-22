@@ -165,6 +165,8 @@ export function resolveGasLimitOverrides(
 
 export const MAX_PRIORITY_FEE_GWEI = 10_000;
 export const MAX_FEE_GWEI = 10_000;
+/** MAX_FEE_GWEI in wei: the most a raised fee cap may reach. */
+export const MAX_FEE_WEI = BigInt(MAX_FEE_GWEI) * BigInt(1_000_000_000);
 
 const GWEI_DECIMAL_RE = /^(\d+)(?:\.(\d{1,9}))?$/;
 const WEI_PER_GWEI = BigInt(1_000_000_000);

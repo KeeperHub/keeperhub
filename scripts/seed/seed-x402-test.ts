@@ -144,7 +144,13 @@ async function ensureWallet(
   const existing = await db
     .select()
     .from(organizationWallets)
-    .where(eq(organizationWallets.organizationId, orgId))
+    .where(
+      and(
+        eq(organizationWallets.organizationId, orgId),
+        eq(organizationWallets.isActive, true),
+        eq(organizationWallets.isPrimary, true)
+      )
+    )
     .limit(1);
 
   if (existing.length > 0) {

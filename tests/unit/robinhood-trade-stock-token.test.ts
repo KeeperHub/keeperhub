@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/org-wallets/run-wallet", async () =>
+  (await import("../mocks/step-mocks")).primaryRunWallet()
+);
+vi.mock("@/lib/org-wallets/fallback", async () =>
+  (await import("../mocks/step-mocks")).noWalletFallback()
+);
 
 // Only Contract is stubbed. The encoder uses the real AbiCoder, getAddress and
 // parseUnits, and mocking those would hide encoding mistakes rather than

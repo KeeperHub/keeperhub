@@ -100,6 +100,19 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
     });
   }
 
+  async function addAddedWallet(id: string, email: string): Promise<void> {
+    await seedDb.insert(organizationWallets).values({
+      id: `${PREFIX}${id}`,
+      userId: OWNER,
+      organizationId: ORG,
+      email,
+      walletAddress: `0x${id.padStart(40, "0")}`,
+      isActive: true,
+      isPrimary: false,
+      label: `Added ${id}`,
+    });
+  }
+
   async function addConnection(
     id: string,
     createdBy: string,
@@ -192,7 +205,8 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
       previousOwnerMemberId: memberId(OWNER),
       newOwnerMemberId: memberId(ADMIN),
       newOwnerUserId: ADMIN,
-      previousWalletCreatorIds: [],
+      previousWalletKeyHolderIds: [],
+      walletsReassigned: false,
       previousWalletEmails: [],
       walletEmail: null,
     });
@@ -204,7 +218,22 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
     });
   });
 
-  it("moves the wallet's creator link, which gates key export, to the new owner", async () => {
+  it("gives the new owner export rights when the old key holder was deleted", async () => {
+    await addWallet("d4", OWNER, true);
+    // What ON DELETE SET NULL leaves when the key holder's user is deleted.
+    await queryClient`UPDATE organization_wallets SET user_id = NULL WHERE organization_id = ${ORG}`;
+
+    const result = await transfer(OWNER, memberId(ADMIN));
+
+    expect(result).toMatchObject({
+      success: true,
+      previousWalletKeyHolderIds: [],
+      walletsReassigned: true,
+    });
+    expect(await walletCreators(ORG)).toEqual([ADMIN]);
+  });
+
+  it("moves the wallet's key holder, which gates key export, to the new owner", async () => {
     // An old inactive wallet made by someone else, and the active one.
     await addWallet("a1", ADMIN_2, false);
     await addWallet("b2", OWNER, true);
@@ -218,7 +247,7 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
 
     expect(result.success).toBe(true);
     expect(
-      result.success && [...result.previousWalletCreatorIds].sort()
+      result.success && [...result.previousWalletKeyHolderIds].sort()
     ).toEqual([ADMIN_2, OWNER].sort());
     expect(await walletCreators(ORG)).toEqual([ADMIN, ADMIN]);
     expect(await walletCreators(OTHER_ORG)).toEqual([OUTSIDER]);
@@ -239,6 +268,34 @@ describe.skipIf(SKIP)("transferOwnership (db-backed)", () => {
     expect(await walletEmails(ORG)).toEqual([`${ADMIN}@transfer-owner.test`]);
     expect(await walletEmails(OTHER_ORG)).toEqual([
       `${OUTSIDER}@transfer-owner.test`,
+    ]);
+  });
+
+  it("moves only the primary wallet's email; added wallets keep theirs", async () => {
+    await addWallet("b2", OWNER, true);
+    await addAddedWallet("d4", "ops@transfer-owner.test");
+
+    const result = await transfer(OWNER, memberId(ADMIN));
+    expect(result).toMatchObject({
+      success: true,
+      previousWalletEmails: [`${OWNER}@transfer-owner.test`],
+      walletEmail: `${ADMIN}@transfer-owner.test`,
+    });
+    expect(await walletEmails(ORG)).toEqual([
+      `${ADMIN}@transfer-owner.test`,
+      "ops@transfer-owner.test",
+    ]);
+  });
+
+  it("keeps the primary's email when an added wallet already uses the new owner's", async () => {
+    await addWallet("b2", OWNER, true);
+    await addAddedWallet("d4", `${ADMIN}@transfer-owner.test`);
+
+    const result = await transfer(OWNER, memberId(ADMIN));
+    expect(result).toMatchObject({ success: true, walletEmail: null });
+    expect(await walletEmails(ORG)).toEqual([
+      `${OWNER}@transfer-owner.test`,
+      `${ADMIN}@transfer-owner.test`,
     ]);
   });
 

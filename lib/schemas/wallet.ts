@@ -29,12 +29,21 @@ export const withdrawSchema = z
     amount: z.string().optional(),
     fromMax: z.boolean().optional(),
     safeId: z.string().min(1).optional(),
+    // An added org wallet to send from; the primary when absent.
+    walletId: z.string().min(1).optional(),
     code: z.string().optional(),
     emailOtp: z.string().optional(),
     signature: z.string().optional(),
   })
   .strict()
   .superRefine((data, ctx) => {
+    if (data.walletId && data.safeId) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["walletId"],
+        message: "Send walletId or safeId, not both.",
+      });
+    }
     if (data.fromMax && data.tokenAddress) {
       ctx.addIssue({
         code: "custom",
@@ -79,6 +88,8 @@ export const exportKeyVerifySchema = z
     emailOtp: z.string().optional(),
     signature: z.string().optional(),
     keyType: z.enum(["evm", "solana"]).optional(),
+    // An added org wallet's key (EVM only); the primary when absent.
+    walletId: z.string().min(1).optional(),
   })
   .strict();
 

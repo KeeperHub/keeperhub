@@ -42,6 +42,8 @@ export type SimulateSequenceCall = {
 
 export type SimulateSequenceInput = {
   organizationId: string;
+  /** Simulate from this address instead of the org's primary wallet. */
+  fromAddress?: string;
   network: string;
   calls: SimulateSequenceCall[];
 };
@@ -406,7 +408,8 @@ export async function simulateCallSequence(
   const fromOrFailure = await resolveSimulationWallet(
     input.organizationId,
     firstTarget,
-    BigInt(0)
+    BigInt(0),
+    input.fromAddress
   );
   if (typeof fromOrFailure !== "string") {
     return {

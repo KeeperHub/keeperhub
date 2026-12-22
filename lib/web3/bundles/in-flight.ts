@@ -22,6 +22,7 @@ import {
 
 type InFlightRow = {
   executionId: string;
+  walletAddress: string;
   nonce: number;
   txHash: string;
   lastTargetBlock: number | null;
@@ -175,8 +176,8 @@ export async function bundleInFlight(options: {
   walletAddress: string;
   step: BundleStep;
   readLatestBlock: () => Promise<number>;
-  // The wallet's mined transaction count, read once when a public copy row blocks.
-  readMinedCount?: () => Promise<number>;
+  // A wallet's mined transaction count, read once per wallet with a public copy row.
+  readMinedCount?: (walletAddress: string) => Promise<number>;
 }): Promise<InFlight> {
   const replay = await replayOf({
     walletAddress: options.walletAddress.toLowerCase(),
@@ -190,6 +191,7 @@ export async function bundleInFlight(options: {
   const rows: InFlightRow[] = await db
     .select({
       executionId: pendingTransactions.executionId,
+      walletAddress: pendingTransactions.walletAddress,
       nonce: pendingTransactions.nonce,
       txHash: pendingTransactions.txHash,
       lastTargetBlock: pendingTransactions.lastTargetBlock,
@@ -247,25 +249,38 @@ export async function bundleInFlight(options: {
   };
 }
 
-/** The hash of a public copy whose nonce the wallet has not mined yet; an unreadable count blocks. */
+/**
+ * The hash of a public copy whose nonce its wallet has not mined yet, reading
+ * each wallet's count once (a run may send from its fallback). Unreadable blocks.
+ */
 async function publicCopyBlocking(
   rows: readonly InFlightRow[],
-  readMinedCount: (() => Promise<number>) | undefined
+  readMinedCount: ((walletAddress: string) => Promise<number>) | undefined
 ): Promise<string | undefined> {
   const copies = rows.flatMap((row) => {
     const copy = livePublicCopy(row);
-    return copy ? [{ nonce: row.nonce, hash: copy.hash }] : [];
+    return copy
+      ? [
+          {
+            nonce: row.nonce,
+            hash: copy.hash,
+            wallet: row.walletAddress.toLowerCase(),
+          },
+        ]
+      : [];
   });
-  if (copies.length === 0) {
-    return;
-  }
-  let mined: number | undefined;
-  try {
-    mined = await readMinedCount?.();
-  } catch {
-    // Unreadable: every copy counts as in flight.
+  const mined = new Map<string, number | undefined>();
+  for (const wallet of new Set(copies.map((copy) => copy.wallet))) {
+    try {
+      mined.set(wallet, await readMinedCount?.(wallet));
+    } catch {
+      // Unreadable: every copy of this wallet counts as in flight.
+      mined.set(wallet, undefined);
+    }
   }
   // A mined nonce is not in flight: the next session confirms its row.
-  return copies.find((copy) => mined === undefined || copy.nonce >= mined)
-    ?.hash;
+  return copies.find((copy) => {
+    const count = mined.get(copy.wallet);
+    return count === undefined || copy.nonce >= count;
+  })?.hash;
 }

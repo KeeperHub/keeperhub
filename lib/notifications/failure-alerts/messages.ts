@@ -7,6 +7,11 @@ import {
   formatChat,
   oneLine,
 } from "@/lib/notifications/chat-text";
+import type {
+  ShortfallWorkflow,
+  WalletShortfallAlert,
+} from "@/lib/org-wallets/alert-view";
+import { readableShortfall } from "@/lib/org-wallets/amount";
 import { redactErrorSecrets } from "@/lib/utils/redact";
 import {
   NOT_INCLUDED_REASON_TEXT,
@@ -195,6 +200,12 @@ export type MessageInput =
       kind: "test";
       channelLabel: string;
       sample?: SampleKind;
+    })
+  | (OrgFields & {
+      kind: "wallet_fallback" | "wallet_funded";
+      shortfall: WalletShortfallAlert;
+      /** A daily reminder for a shortfall still open. */
+      reminder?: boolean;
     });
 
 /** Example messages for the preview and the Test buttons. */
@@ -591,6 +602,19 @@ function cleanInput(input: MessageInput): MessageInput {
   if ("removed" in input && Array.isArray(input.removed)) {
     out.removed = input.removed.map(oneLine);
   }
+  if ("shortfall" in input) {
+    out.shortfall = {
+      ...input.shortfall,
+      walletLabel: oneLine(input.shortfall.walletLabel),
+      symbol: oneLine(input.shortfall.symbol),
+      workflows: input.shortfall.workflows.map((workflow) => ({
+        ...named(workflow),
+        fallback: workflow.fallback
+          ? { ...workflow.fallback, label: oneLine(workflow.fallback.label) }
+          : null,
+      })),
+    };
+  }
   return out as MessageInput;
 }
 
@@ -627,6 +651,9 @@ function renderCleaned(input: MessageInput, now: Date): RenderedMessage {
       return renderRecipientsRemoved(input);
     case "cap_warning":
       return renderCapWarning(input);
+    case "wallet_fallback":
+    case "wallet_funded":
+      return renderWalletShortfall(input);
     default:
       return renderTest(input);
   }
@@ -1368,6 +1395,129 @@ function renderCapWarning(
     ),
     ...chatOf([
       [...orgTag(input.orgName), ...headlineParts, `. ${detail}\n${link}`],
+    ]),
+    summary: summaryOf(`${input.orgName}: ${headline}`),
+  };
+}
+
+function amountOf(shortfall: WalletShortfallAlert, shown: string): ChatPart[] {
+  return [`${shown} `, user(shortfall.symbol)];
+}
+
+function shortfallWorkflowItem(workflow: ShortfallWorkflow): ChatText {
+  return workflow.fallback
+    ? [
+        user(workflow.name),
+        " (fallback ",
+        user(workflow.fallback.label),
+        ` ${workflow.fallback.address})`,
+      ]
+    : [user(workflow.name)];
+}
+
+function shortfallDetail(
+  shortfall: WalletShortfallAlert,
+  funded: boolean
+): ChatPart[] {
+  const wallet = user(shortfall.walletLabel);
+  const shown = readableShortfall(
+    BigInt(shortfall.balanceWei),
+    BigInt(shortfall.neededWei),
+    shortfall.decimals
+  );
+  if (funded) {
+    return [
+      "It covered a send needing at least ",
+      ...amountOf(shortfall, shown.needed),
+      ", so workflows no longer need their fallback for sends that size.",
+    ];
+  }
+  const count = shortfall.workflows.length;
+  let who = "its workflows";
+  if (count === 1) {
+    who = "this workflow";
+  } else if (count > 1) {
+    who = `these ${count} workflows`;
+  }
+  return [
+    "It held ",
+    ...amountOf(shortfall, shown.held),
+    " and a send needed ",
+    ...amountOf(shortfall, shown.needed),
+    `, so ${who} sent from ${count === 1 ? "its" : "their"} fallback wallet instead, for the rest of each run on that chain. Add funds to `,
+    wallet,
+    "; you will be told when a workflow with a fallback next finds it holding enough for a send at least that size.",
+  ];
+}
+
+function renderWalletShortfall(
+  input: Extract<MessageInput, { kind: "wallet_fallback" | "wallet_funded" }>
+): RenderedMessage {
+  const { shortfall } = input;
+  const funded = input.kind === "wallet_funded";
+  const wallet = user(shortfall.walletLabel);
+  const asset = user(shortfall.symbol);
+  let state = " ran short of ";
+  if (funded) {
+    state = " is funded again with ";
+  } else if (input.reminder) {
+    state = " is still short of ";
+  }
+  const headlineParts: ChatText = [
+    "Wallet ",
+    wallet,
+    state,
+    asset,
+    ` on ${shortfall.chainName}`,
+  ];
+  const headline = plain(headlineParts);
+  const detailParts = shortfallDetail(shortfall, funded);
+  const detail = plain(detailParts);
+  const addressParts: ChatText = [
+    wallet,
+    ` address: ${shortfall.walletAddress}`,
+  ];
+  const items = funded ? [] : shortfall.workflows.map(shortfallWorkflowItem);
+  const link = walletsUrl(input.appUrl, input.organizationId);
+  const foot = footer(input);
+  return {
+    subject: `[${input.orgName}] ${headline}`,
+    text: [
+      `${headline}.`,
+      detail,
+      plain(addressParts),
+      items.map((item) => `- ${plain(item)}`).join("\n"),
+      `Wallets: ${link}`,
+      foot.text,
+    ]
+      .filter((part) => part !== "")
+      .join("\n\n"),
+    html: emailLayout(
+      escapeHtml(headline),
+      [
+        `<p>${escapeHtml(detail)}</p>`,
+        `<p>${escapeHtml(plain(addressParts))}</p>`,
+        items.length > 0
+          ? `<ul>${items.map((item) => `<li>${escapeHtml(plain(item))}</li>`).join("")}</ul>`
+          : "",
+        `<p>${emailButton(link, "Wallets")}</p>`,
+      ].join(""),
+      foot.html
+    ),
+    ...chatOf([
+      joinLines([
+        [...orgTag(input.orgName), ...headlineParts, ". ", ...detailParts],
+        addressParts,
+        ...items.map((item): ChatText => ["- ", ...item]),
+        link,
+      ]),
+      [
+        ...orgTag(input.orgName),
+        ...headlineParts,
+        ". ",
+        ...detailParts,
+        `\n${link}`,
+      ],
     ]),
     summary: summaryOf(`${input.orgName}: ${headline}`),
   };

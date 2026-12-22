@@ -1359,6 +1359,34 @@
       "when": 1796992128785,
       "tag": "0193_rpc_usage_reverts",
       "breakpoints": true
+    },
+    {
+      "idx": 194,
+      "version": "7",
+      "when": 1797000000000,
+      "tag": "0194_org_wallets_primary_label",
+      "breakpoints": true
+    },
+    {
+      "idx": 195,
+      "version": "7",
+      "when": 1797015823476,
+      "tag": "0195_wallet_creation_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 196,
+      "version": "7",
+      "when": 1797062072206,
+      "tag": "0196_org_wallets_workflow",
+      "breakpoints": true
+    },
+    {
+      "idx": 197,
+      "version": "7",
+      "when": 1797096238731,
+      "tag": "0197_signing_wallet",
+      "breakpoints": true
     }
   ]
 }

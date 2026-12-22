@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { ChainNames } from "@/components/org-wallets/chain-names";
 import { Button } from "@/components/ui/button";
 import { STATUS_DISPLAY } from "@/lib/analytics/status-display";
 import { api } from "@/lib/api-client";
@@ -53,7 +54,48 @@ type StatusResponse = {
     currentNodeName: string | null;
   };
   transactionHashes?: TransactionHashEntry[];
+  /** Addresses only on this page; ids are not shown. */
+  wallet?: {
+    address: string;
+    fallbackAddress: string | null;
+    fallbackChainIds: number[];
+  } | null;
 };
+
+type ShownRunWallet = NonNullable<StatusResponse["wallet"]>;
+
+/** The run's wallet, and its fallback only on the chains where it sent. */
+export function RunWalletList({
+  wallet,
+}: {
+  wallet: ShownRunWallet;
+}): React.ReactElement {
+  const moved =
+    wallet.fallbackAddress !== null && wallet.fallbackChainIds.length > 0;
+  return (
+    <dl
+      className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs"
+      data-testid="public-run-wallet"
+    >
+      <dt className="text-muted-foreground">Wallet</dt>
+      <dd className="break-all font-mono">{wallet.address}</dd>
+      {moved && (
+        <>
+          <dt className="text-muted-foreground">Fallback</dt>
+          <dd>
+            <span className="break-all font-mono">
+              {wallet.fallbackAddress}
+            </span>
+            <span className="block text-muted-foreground">
+              Sent on <ChainNames chainIds={wallet.fallbackChainIds} />, where
+              the run&apos;s wallet was short
+            </span>
+          </dd>
+        </>
+      )}
+    </dl>
+  );
+}
 
 function getStatusLabel(status: string): string {
   switch (status) {
@@ -280,6 +322,8 @@ export function ExecutionShareView({
               )}
             </div>
           )}
+
+          {statusData.wallet && <RunWalletList wallet={statusData.wallet} />}
 
           {loadError && (
             <p className="text-destructive text-sm">

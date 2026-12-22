@@ -1,25 +1,29 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getTurnkeyRootUser, updateTurnkeyUserEmail, logSystemError, rows } =
-  vi.hoisted(() => ({
-    getTurnkeyRootUser: vi.fn(),
-    updateTurnkeyUserEmail: vi.fn(),
-    logSystemError: vi.fn(),
-    rows: {
-      users: [] as Record<string, unknown>[],
-      wallets: [] as Record<string, unknown>[],
-    },
-  }));
+const {
+  getTurnkeyRootUser,
+  updateTurnkeyUserEmail,
+  logSystemError,
+  addedWalletUsesEmail,
+  rows,
+} = vi.hoisted(() => ({
+  getTurnkeyRootUser: vi.fn(),
+  updateTurnkeyUserEmail: vi.fn(),
+  logSystemError: vi.fn(),
+  addedWalletUsesEmail: vi.fn(),
+  rows: {
+    users: [] as Record<string, unknown>[],
+    wallets: [] as Record<string, unknown>[],
+  },
+}));
 
 vi.mock("server-only", () => ({}));
 vi.mock("drizzle-orm", () => ({
   and: () => undefined,
   eq: () => undefined,
-  isNotNull: () => undefined,
 }));
 vi.mock("@/lib/db/schema", () => ({
   users: { table: "users" },
-  organizationWallets: { table: "wallets" },
 }));
 vi.mock("@/lib/db", () => ({
   db: {
@@ -34,6 +38,11 @@ vi.mock("@/lib/db", () => ({
       }),
     }),
   },
+}));
+vi.mock("@/lib/org-wallets/repository", () => ({
+  addedWalletUsesEmail,
+  primaryWalletSubOrgIds: () =>
+    Promise.resolve(rows.wallets.map((wallet) => wallet.subOrgId)),
 }));
 vi.mock("@/lib/turnkey/turnkey-client", () => ({
   getTurnkeyRootUser,
@@ -62,6 +71,7 @@ const ADMIN = {
 beforeEach(() => {
   vi.clearAllMocks();
   updateTurnkeyUserEmail.mockResolvedValue(undefined);
+  addedWalletUsesEmail.mockResolvedValue(false);
   rows.users = [ADMIN];
   rows.wallets = [{ subOrgId: "sub_1" }];
   getTurnkeyRootUser.mockResolvedValue({
@@ -118,6 +128,18 @@ describe("planWalletEmailMoves", () => {
     rows.users = [{ ...ADMIN, emailVerified: false }];
 
     expect(await planWalletEmailMoves(PARAMS)).toEqual([]);
+    expect(getTurnkeyRootUser).not.toHaveBeenCalled();
+  });
+
+  it("moves nothing when an added wallet already uses the new owner's email", async () => {
+    addedWalletUsesEmail.mockResolvedValue(true);
+
+    expect(await planWalletEmailMoves(PARAMS)).toEqual([]);
+    expect(addedWalletUsesEmail).toHaveBeenCalledWith(
+      expect.anything(),
+      ORG,
+      "sam@example.com"
+    );
     expect(getTurnkeyRootUser).not.toHaveBeenCalled();
   });
 

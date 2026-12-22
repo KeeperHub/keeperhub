@@ -11,6 +11,11 @@ import {
   getDualAuthContext,
   hasResolvedPrincipal,
 } from "@/lib/middleware/auth-helpers";
+import {
+  type PublicRunWallet,
+  publicRunWallet,
+  type RunWallet,
+} from "@/lib/org-wallets/run-wallet-view";
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import { boundedJsonb } from "@/lib/workflow/bounded-jsonb";
 import type { NodeOutcome } from "@/lib/workflow/executor/run-outcome-keys";
@@ -74,6 +79,8 @@ export type ExecutionStatusPayload = {
     error?: string | null;
   } | null;
   transactionHashes: TransactionHashEntry[];
+  /** The wallets the run signed with; null before it signed. */
+  wallet: RunWallet | PublicRunWallet | null;
   pollIntervalHint: number;
 };
 
@@ -168,6 +175,8 @@ export function redactExecutionStatusForPublicView(
       nodeId: "",
       nodeName: "",
     })),
+    // Addresses only (owner decision); no wallet ids.
+    wallet: publicRunWallet(payload.wallet),
   };
 }
 

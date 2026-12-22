@@ -4,6 +4,7 @@ import { type AccountKind, classifyAccountKind } from "@/lib/auth/account-kind";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { checkWalletOrgMfaCompliance } from "@/lib/mfa/org-mfa-enforcement";
+import { STEP_UP_CODE } from "@/lib/mfa/step-up-policy";
 import { requireStepUp, stepUpErrorResponse } from "@/lib/mfa/wallet-step-up";
 import { getOrgRole } from "@/lib/security/org-role";
 
@@ -41,6 +42,11 @@ type AuthorizeArgs = {
   organizationId?: string | null;
   body: { code?: string; emailOtp?: string; signature?: string };
   headers: Headers;
+  /** Lines the wallet signature also covers (wallet accounts). */
+  details?: readonly string[];
+  /** A refusal the route already knows (wrong id, not allowed for this
+   * wallet): answered after the role and MFA checks, before the challenge. */
+  refusal?: NextResponse;
 };
 
 export type AuthorizeResult =
@@ -60,7 +66,7 @@ function deny(
   };
 }
 
-async function hasTwoFactor(userId: string): Promise<boolean> {
+export async function hasTwoFactor(userId: string): Promise<boolean> {
   const [row] = await db
     .select({ twoFactorEnabled: users.twoFactorEnabled })
     .from(users)
@@ -93,6 +99,19 @@ function roleFloorDenial(roleFloor: RoleFloor): {
     "You do not have permission to perform this action"
   );
 }
+
+/** A session still waiting on its second factor: refused before a route's
+ * own change checks. Null once fully signed in. */
+export function secondFactorPending(
+  session: AuthorizeSession
+): NextResponse | null {
+  const sess = session.session as { requiresMfa?: boolean | null };
+  return sess.requiresMfa === true
+    ? deny(403, "mfa_pending", MFA_PENDING_MESSAGE).response
+    : null;
+}
+
+const MFA_PENDING_MESSAGE = "Complete step-up verification before this action";
 
 export async function authorizeAction(
   args: AuthorizeArgs
@@ -131,21 +150,16 @@ export async function authorizeAction(
       return roleFloorDenial(roleFloor);
     }
   }
-
   // Stage 3: non-wallet enrollment + session step-up. Wallet accounts are
   // exempt -- their signature is the factor, enforced in stage 5.
   if (accountKind !== "wallet") {
     if (sess.requiresMfa === true) {
-      return deny(
-        403,
-        "mfa_pending",
-        "Complete step-up verification before this action"
-      );
+      return deny(403, "mfa_pending", MFA_PENDING_MESSAGE);
     }
     if (!(await hasTwoFactor(user.id))) {
       return deny(
         403,
-        "mfa_not_enrolled",
+        STEP_UP_CODE.MFA_NOT_ENROLLED,
         "Enable two-factor authentication on your account before this action"
       );
     }
@@ -166,6 +180,12 @@ export async function authorizeAction(
     }
   }
 
+  // The session is fully signed in: the route's known refusal, before any
+  // code or signature is used up.
+  if (args.refusal) {
+    return { ok: false, response: args.refusal };
+  }
+
   // Stage 5: the action step-up challenge, surfaced unchanged.
   const stepUp = await requireStepUp({
     userId: user.id,
@@ -175,6 +195,7 @@ export async function authorizeAction(
     emailOtp: body.emailOtp,
     signature: body.signature,
     headers,
+    details: args.details,
   });
   if (!stepUp.ok) {
     return { ok: false, response: stepUpErrorResponse(stepUp) };

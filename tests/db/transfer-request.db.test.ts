@@ -488,7 +488,8 @@ describe.skipIf(SKIP)("transfer requests (db-backed)", () => {
         previousOwnerMemberId: memberId(OWNER),
         newOwnerMemberId: memberId(ADMIN),
         newOwnerUserId: ADMIN,
-        previousWalletCreatorIds: [],
+        previousWalletKeyHolderIds: [],
+        walletsReassigned: false,
         previousWalletEmails: [],
         walletEmail: null,
       });

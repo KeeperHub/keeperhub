@@ -14,6 +14,7 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
+import { toChecksumAddress } from "@/lib/address-utils";
 import { db } from "@/lib/db";
 import { logInputField, logOutputWei } from "@/lib/db/execution-log-fields";
 import type { TransactionHashEntry } from "@/lib/db/schema";
@@ -37,6 +38,7 @@ import {
   sumOrgSolanaValueTodayLamports,
   sumOrgValueTodayWei,
 } from "@/lib/execute/value-ledger";
+import { runWalletOf } from "@/lib/org-wallets/run-wallet-view";
 import { getRetentionConfig } from "@/lib/retention/config";
 import { getOrgLogRetentionCutoff } from "@/lib/retention/progress";
 import { rpcConfigNamesOf } from "@/lib/rpc/engine/org/config-names";
@@ -1817,6 +1819,11 @@ async function fetchWorkflowRuns(
       errorType: workflowExecutions.errorType,
       errorCategory: workflowExecutions.errorCategory,
       refusals: skippedRefusalsSql(),
+      walletId: workflowExecutions.walletId,
+      walletAddress: workflowExecutions.walletAddress,
+      fallbackWalletId: workflowExecutions.fallbackWalletId,
+      fallbackWalletAddress: workflowExecutions.fallbackWalletAddress,
+      walletFallbackChainIds: workflowExecutions.walletFallbackChainIds,
     })
     .from(workflowExecutions)
     .leftJoin(workflows, eq(workflowExecutions.workflowId, workflows.id))
@@ -1868,6 +1875,7 @@ async function fetchWorkflowRuns(
     errorCategory: row.errorCategory ?? null,
     skipReason: skipReasonOf(row),
     refusals: row.refusals ?? null,
+    wallet: runWalletOf(row),
   }));
 }
 
@@ -1922,6 +1930,8 @@ async function fetchDirectRuns(
     networks: row.network ? [row.network] : [],
     gasNetworks: row.network && row.gasUsedWei ? [row.network] : [],
     gasCostWei: row.gasUsedWei,
+    // Direct runs sign with the primary and carry no run wallet.
+    wallet: null,
     // Direct executions are genuinely single-tx. Synthesize the entry so
     // consumers can render workflow + direct runs through the same array
     // shape; nodeId/nodeName carry sentinel values since direct executions
@@ -2486,6 +2496,7 @@ export async function getStepLogs(
         AND ${gasCreditUsage.chainId}::text = ${stepNetwork}
       )`,
       stepGasWei: sql<string | null>`${stepOwnGasWei}::text`,
+      signingWallet: workflowExecutionLogs.signingWallet,
       rpcOrigin: workflowExecutionLogs.rpcOrigin,
       rpcConfigId: workflowExecutionLogs.rpcConfigId,
       rpcFailedOver: workflowExecutionLogs.rpcFailedOver,
@@ -2531,6 +2542,12 @@ export async function getStepLogs(
     // Only ledger-backed gas is sponsored; a step's own receipt means the
     // organization's wallet paid for it.
     sponsored: row.sponsoredGasWei !== null,
+    signingWallet: row.signingWallet
+      ? {
+          ...row.signingWallet,
+          address: toChecksumAddress(row.signingWallet.address),
+        }
+      : null,
     rpcOrigin: row.rpcOrigin,
     rpcConfigId: row.rpcConfigId,
     rpcConfigName: row.rpcConfigId

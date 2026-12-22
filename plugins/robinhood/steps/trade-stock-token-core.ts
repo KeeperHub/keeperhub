@@ -18,7 +18,11 @@ import {
   executeContractCallAsSafe,
 } from "@/lib/safe/execute-as-safe";
 import { web3ConnectionFailure } from "@/lib/safe/sender-not-chosen";
-import { resolveSignerForNode, SIGNER_MODE } from "@/lib/safe/signer-resolver";
+import { SIGNER_MODE } from "@/lib/safe/signer-resolver";
+import {
+  resolveStepSigner,
+  type StepSignerResult,
+} from "@/lib/org-wallets/run-wallet";
 import { getErrorMessage } from "@/lib/utils";
 import { getChainAdapter } from "@/lib/web3/chain-adapter";
 import { resolveGasLimitOverrides } from "@/lib/web3/gas-defaults";
@@ -33,7 +37,6 @@ import {
   resolveForWrite,
 } from "@/lib/web3/ui-multiplier";
 import {
-  getOrganizationWalletAddress,
   initializeWalletSigner,
 } from "@/lib/web3/wallet-helpers";
 import {
@@ -333,9 +336,11 @@ async function tradeStockTokenCoreImpl(
     return refuse(getErrorMessage(error));
   }
 
-  let signerMode: Awaited<ReturnType<typeof resolveSignerForNode>>;
+  // The run's wallet signs, unless the step sends from a Safe (the primary's).
+  let stepSigner: StepSignerResult;
   try {
-    signerMode = await resolveSignerForNode({
+    stepSigner = await resolveStepSigner({
+      context: input._context ?? {},
       organizationId,
       chainId,
       web3Connection: input.web3Connection,
@@ -343,12 +348,19 @@ async function tradeStockTokenCoreImpl(
   } catch (error) {
     return web3ConnectionFailure(error);
   }
+  if (!stepSigner.ok) {
+    return refuse(stepSigner.message);
+  }
+  const { wallet: signingWallet, signerMode } = stepSigner;
 
   let signer: Awaited<ReturnType<typeof initializeWalletSigner>>;
-  let signerAddress: string;
+  const signerAddress = signingWallet.address;
   try {
-    signer = await initializeWalletSigner(organizationId, rpcManager);
-    signerAddress = await getOrganizationWalletAddress(organizationId);
+    signer = await initializeWalletSigner(
+      organizationId,
+      rpcManager,
+      signingWallet
+    );
   } catch (error) {
     return refuse(
       `Failed to initialize organization wallet: ${getErrorMessage(error)}`
@@ -397,6 +409,7 @@ async function tradeStockTokenCoreImpl(
       workflowId: input._context?.workflowId,
       chainId,
       rpcManager,
+      wallet: signingWallet,
     };
 
     // Keyed on the EOA, not on `spender`. In Safe mode `spender` is the Safe,

@@ -1,10 +1,13 @@
 import "server-only";
 import { TurnkeySigner } from "@turnkey/ethers";
-import { and, eq } from "drizzle-orm";
 import type { ethers } from "ethers";
 import { toChecksumAddress } from "@/lib/address-utils";
-import { db } from "@/lib/db";
-import { type OrganizationWallet, organizationWallets } from "@/lib/db/schema";
+import type { OrganizationWallet } from "@/lib/db/schema";
+import {
+  findPrimaryWallet,
+  hasPrimaryWallet,
+} from "@/lib/org-wallets/repository";
+import type { SigningWallet } from "@/lib/org-wallets/types";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { ensureOrganizationSolanaAddress } from "@/lib/turnkey/ensure-solana-address";
 import { isSolanaWalletProvisioningEnabled } from "@/lib/turnkey/solana-provisioning-flag";
@@ -13,38 +16,34 @@ import { getTurnkeySignerConfig } from "@/lib/turnkey/turnkey-client";
 import type { SolanaTransactionSigner } from "@/lib/web3/chain-adapter/types";
 
 /**
- * Get organization's active wallet from database.
+ * Get the organization's primary wallet.
  */
 export async function getOrganizationWallet(
   organizationId: string
 ): Promise<OrganizationWallet> {
-  const wallet = await db
-    .select()
-    .from(organizationWallets)
-    .where(
-      and(
-        eq(organizationWallets.organizationId, organizationId),
-        eq(organizationWallets.isActive, true)
-      )
-    )
-    .limit(1);
-
-  if (wallet.length === 0) {
+  const wallet = await findPrimaryWallet(organizationId);
+  if (!wallet) {
     throw new Error("No wallet found for organization");
   }
-
-  return wallet[0];
+  return wallet;
 }
 
 /**
- * A signer bound to the endpoint the route's manager is serving from. Call
+ * A signer bound to the endpoint the route's manager is serving from, signing
+ * as the run's wallet when given, else the org's primary wallet. Call
  * `rpcManager.resolveActiveRpcUrl()` first so that endpoint is a live one.
  */
 export async function initializeWalletSigner(
   organizationId: string,
-  rpcManager: RpcProviderManager
+  rpcManager: RpcProviderManager,
+  runWallet?: SigningWallet
 ): Promise<ethers.Signer> {
-  const wallet = await getOrganizationWallet(organizationId);
+  const wallet = runWallet
+    ? {
+        turnkeySubOrgId: runWallet.turnkeySubOrgId,
+        walletAddress: runWallet.address,
+      }
+    : await getOrganizationWallet(organizationId);
   const provider = rpcManager.getProvider();
 
   return initializeTurnkeySigner(wallet, provider);
@@ -89,21 +88,10 @@ export async function getOrganizationWalletAddress(
   return wallet.walletAddress;
 }
 
-export async function organizationHasWallet(
+export function organizationHasWallet(
   organizationId: string
 ): Promise<boolean> {
-  const wallet = await db
-    .select()
-    .from(organizationWallets)
-    .where(
-      and(
-        eq(organizationWallets.organizationId, organizationId),
-        eq(organizationWallets.isActive, true)
-      )
-    )
-    .limit(1);
-
-  return wallet.length > 0;
+  return hasPrimaryWallet(organizationId);
 }
 
 export function buildSolanaSignerFromWallet(

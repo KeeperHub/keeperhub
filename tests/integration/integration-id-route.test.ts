@@ -15,13 +15,13 @@
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockGetIntegration, mockToChecksumAddress, mockWalletResult } =
+const { mockGetIntegration, mockToChecksumAddress, mockListOrgWallets } =
   vi.hoisted(() => ({
     mockGetIntegration: vi.fn(),
     mockToChecksumAddress: vi.fn(
       (addr: string) => `0xChecksummed_${addr.slice(2)}`
     ),
-    mockWalletResult: { current: [] as unknown[] },
+    mockListOrgWallets: vi.fn(),
   }));
 
 vi.mock("server-only", () => ({}));
@@ -45,16 +45,8 @@ vi.mock("@/lib/address-utils", () => ({
   toChecksumAddress: mockToChecksumAddress,
 }));
 
-vi.mock("@/lib/db", () => ({
-  db: {
-    select: vi.fn(() => ({
-      from: vi.fn(() => ({
-        where: vi.fn(() => ({
-          limit: vi.fn(() => Promise.resolve(mockWalletResult.current)),
-        })),
-      })),
-    })),
-  },
+vi.mock("@/lib/org-wallets/repository", () => ({
+  listOrgWallets: mockListOrgWallets,
 }));
 
 vi.mock("@/lib/logging", () => ({
@@ -88,9 +80,7 @@ const mockDatabaseIntegration = {
   updatedAt: new Date("2026-01-01"),
 };
 
-const mockWalletRow = {
-  walletAddress: "0x6f1079a15eaf5e2fbb3a29d3c9e6e24e11a6f3d9",
-};
+const WALLET_ADDRESS = "0x6f1079a15eaf5e2fbb3a29d3c9e6e24e11a6f3d9";
 
 function createRequest(path: string): NextRequest {
   return new NextRequest(new URL(path, "http://localhost:3000"));
@@ -99,12 +89,23 @@ function createRequest(path: string): NextRequest {
 describe("GET /api/integrations/[integrationId]", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockWalletResult.current = [];
+    mockListOrgWallets.mockResolvedValue([]);
   });
 
   it("returns walletAddress for web3 integration", async () => {
     mockGetIntegration.mockResolvedValue(mockWeb3Integration);
-    mockWalletResult.current = [mockWalletRow];
+    mockListOrgWallets.mockResolvedValue([
+      {
+        id: "w-1",
+        label: "Primary",
+        address: WALLET_ADDRESS,
+        isPrimary: true,
+        emailMasked: null,
+        email: null,
+        canSend: true,
+        createdAt: new Date(),
+      },
+    ]);
 
     const response = await GET(createRequest("/api/integrations/int-1"), {
       params: Promise.resolve({ integrationId: "int-1" }),
@@ -115,6 +116,52 @@ describe("GET /api/integrations/[integrationId]", () => {
     expect(data.walletAddress).toBeDefined();
     expect(data.walletAddress).toContain("0xChecksummed_");
     expect(data.name).toBe("0x6F10...f3D9");
+    expect(mockListOrgWallets).toHaveBeenCalledWith("org-1");
+  });
+
+  it("lists every wallet of the org for a web3 integration, without emails", async () => {
+    mockGetIntegration.mockResolvedValue(mockWeb3Integration);
+    mockListOrgWallets.mockResolvedValue([
+      {
+        id: "w-1",
+        label: "Primary",
+        address: "0xaaaa",
+        isPrimary: true,
+        emailMasked: "a***@x.test",
+        email: null,
+        canSend: true,
+        createdAt: new Date(0),
+      },
+      {
+        id: "w-2",
+        label: "Payroll",
+        address: "0xbbbb",
+        isPrimary: false,
+        emailMasked: "b***@x.test",
+        email: null,
+        canSend: false,
+        createdAt: new Date(0),
+      },
+    ]);
+
+    const response = await GET(createRequest("/api/integrations/int-1"), {
+      params: Promise.resolve({ integrationId: "int-1" }),
+    });
+
+    expect((await response.json()).wallets).toEqual([
+      {
+        id: "w-1",
+        label: "Primary",
+        address: "0xChecksummed_aaaa",
+        isPrimary: true,
+      },
+      {
+        id: "w-2",
+        label: "Payroll",
+        address: "0xChecksummed_bbbb",
+        isPrimary: false,
+      },
+    ]);
   });
 
   it("omits walletAddress for non-web3 integration", async () => {
@@ -132,7 +179,6 @@ describe("GET /api/integrations/[integrationId]", () => {
 
   it("omits walletAddress when wallet row not found", async () => {
     mockGetIntegration.mockResolvedValue(mockWeb3Integration);
-    mockWalletResult.current = [];
 
     const response = await GET(createRequest("/api/integrations/int-1"), {
       params: Promise.resolve({ integrationId: "int-1" }),
@@ -175,7 +221,18 @@ describe("GET /api/integrations/[integrationId]", () => {
 
   it("walletAddress is checksummed from lowercase storage form", async () => {
     mockGetIntegration.mockResolvedValue(mockWeb3Integration);
-    mockWalletResult.current = [mockWalletRow];
+    mockListOrgWallets.mockResolvedValue([
+      {
+        id: "w-1",
+        label: "Primary",
+        address: WALLET_ADDRESS,
+        isPrimary: true,
+        emailMasked: null,
+        email: null,
+        canSend: true,
+        createdAt: new Date(),
+      },
+    ]);
 
     const response = await GET(createRequest("/api/integrations/int-1"), {
       params: Promise.resolve({ integrationId: "int-1" }),

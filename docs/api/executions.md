@@ -13,7 +13,7 @@ Monitor and manage workflow executions.
 GET /api/workflows/{workflowId}/executions
 ```
 
-Returns execution history for a workflow.
+Returns execution history for a workflow. Each row also carries the run's wallets as stored: `walletId`, `walletAddress`, `fallbackWalletId`, `fallbackWalletAddress` and `walletFallbackChainIds` (see [Get Execution Logs](#get-execution-logs)).
 
 ### Response
 
@@ -127,9 +127,18 @@ Returns real-time execution status with progress tracking.
       "chainId": 1,
       "network": "mainnet"
     }
-  ]
+  ],
+  "wallet": {
+    "walletId": "wallet_...",
+    "address": "0x1111...",
+    "fallbackWalletId": null,
+    "fallbackAddress": null,
+    "fallbackChainIds": []
+  }
 }
 ```
+
+`wallet` is the [workflow's wallet](/api/workflows#workflow-wallet) the run signed with and its fallback, with checksummed addresses; `fallbackChainIds` lists the chains where the run moved to the fallback. The wallets are set when the run's first signing step runs, even if that step then fails; `wallet` is `null` before then, and on a run whose signing steps all name a Safe as their Web3 Connection or run on Solana. Default-connection steps the organization's Safe sends for still set it. A viewer of a shared run who is not in the organization gets the addresses only: `walletId` and `fallbackWalletId` are `null`, and `fallbackAddress` is `null` and `fallbackChainIds` empty unless the run moved to the fallback.
 
 A `nodeStatuses` entry for a Write Contract step sent with Send as Bundle can also carry `outcome`: `"not-included"` when the step succeeded but its bundle was not included in any of its blocks (its `notIncludedReason` says why), `"skipped-in-flight"` when it sent nothing because an earlier bundle from the workflow could still land, `"landed-late"` when its bundle was missed but its transaction was mined later and the run re-settled (the run's `transactionHashes` then list it), and `"landed-late-reverted"` when that late transaction reverted (the run is then `error`), `"public-pending"` when a Bundle and public step's public copy was sent and is not mined yet (the run is then `unconfirmed`), and `"waiting"` when it sent nothing because its Not before time was still too far ahead, because KeeperHub had paused bundle sends (its output then has `paused: true`), or because KeeperHub could not check whether bundle sends are on (its output then has `switchUnread: true`); the run is then `skipped`, unless another bundle step in it sent a bundle. For a step that ran more than once through a loop back, `"landed-late"` has exceptions (see [Status Values](#status-values)). Once a late revert has made the run `error`, later late landings of its other steps are still recorded (the run's `transactionHashes` and fee) and those steps show `"landed-late"`; the run stays `error`. Its `status` stays `success`; the editor shows such a step as Not included, Skipped, Landed late, Reverted late (in red), Unconfirmed, Waiting, Bundles paused (when KeeperHub had paused bundle sends) or Not sent (when it could not check whether they are on) rather than plain green. More values may be added. The public read-only view carries `outcome` too.
 
@@ -231,6 +240,8 @@ Returns detailed per-node logs for an execution along with the execution row its
 
 `logs` is ordered by `timestamp` descending (most recent first).
 
+The execution's `walletId`, `walletAddress`, `fallbackWalletId` and `fallbackWalletAddress` are the run's wallets as stored, with lowercase addresses: set when its first signing step runs, `null` before. `walletFallbackChainIds` stays `null` until the run moves to its fallback. The [status](#get-execution-status) response gives the same as `wallet`, checksummed, with `fallbackChainIds` `[]` before a move. The [list](#list-executions) rows carry the same five fields.
+
 A step's `input`, `output` or `outputRaw` larger than 1 MiB is returned as `{ "_truncated": true, "originalSize": <bytes>, "preview": "<first 1024 characters>" }` in place of the value; the same limit applies when the step runs, so a step whose result would exceed it fails with an error naming the size.
 
 `error` is redacted when you read it here, on the execution and on each log entry. An http(s) or ws(s) URL is replaced whole with `[REDACTED-URL]` when it holds a user name or password, a query string, a fragment with a parameter (`#access_token=...`), an RPC provider host or a key-shaped path segment; in a log entry from a `web3/` step every http(s) and ws(s) URL is replaced. In other schemes the user name and password are masked and the host is kept (`postgres://[REDACTED]@host/...`). Other URLs, such as `https://docs.vendor.com/errors#rate-limit`, are returned unchanged.
@@ -249,7 +260,12 @@ A step's `input`, `output` or `outputRaw` larger than 1 MiB is returned as `{ "_
     "startedAt": "2024-01-01T00:00:00Z",
     "completedAt": "2024-01-01T00:00:05Z",
     "duration": "5000",
-    "transactionHashes": [...]
+    "transactionHashes": [...],
+    "walletId": "wallet_...",
+    "walletAddress": "0x1111...",
+    "fallbackWalletId": null,
+    "fallbackWalletAddress": null,
+    "walletFallbackChainIds": null
   },
   "logs": [
     {
@@ -302,6 +318,7 @@ A step's `input`, `output` or `outputRaw` larger than 1 MiB is returned as `{ "_
 | `completedAt` | timestamp | When the step finished (null while running) |
 | `iterationIndex` | number \| null | 0-based index when this log row was produced inside a For-Each iteration; `null` for top-level steps |
 | `forEachNodeId` | string \| null | Parent For-Each node id when this is a loop iteration row; `null` otherwise |
+| `signingWallet` | object \| null | On a step that chose a wallet to sign with: `{ walletId, address, source }`, with `source` `workflow`, `fallback` or `primary` (a Safe send). Set even when the step then failed before signing; `null` on other steps and on Solana steps. The address is checksummed; compare addresses without regard to case |
 | `rpcOrigin` | string \| null | Which endpoint served the step's RPC calls: `org` for one of the organization's own endpoints, `platform` for KeeperHub. `null` for steps that made no RPC call |
 | `rpcConfigId` | string \| null | The organization endpoint that served the step, when `rpcOrigin` is `org` |
 | `rpcConfigName` | string \| null | That endpoint's name; `null` when it has since been removed |

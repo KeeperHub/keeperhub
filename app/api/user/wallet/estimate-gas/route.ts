@@ -8,6 +8,8 @@ import { db } from "@/lib/db";
 import { chains } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError, logUserError } from "@/lib/logging";
 import { getActiveOrgId } from "@/lib/middleware/org-context";
+import { findOrgWallet } from "@/lib/org-wallets/repository";
+import { walletNotFoundResponse } from "@/lib/org-wallets/responses";
 import { RpcRouteError, rpc, rpcScopeForOrganization } from "@/lib/rpc/engine";
 import { getGasStrategy } from "@/lib/web3/gas-strategy";
 import {
@@ -109,7 +111,17 @@ export async function POST(request: Request) {
     }
 
     const chain = chainResult[0];
-    const walletAddress = await getOrganizationWalletAddress(organizationId);
+    // An added wallet when walletId is sent, else the primary.
+    let walletAddress: string;
+    if (typeof body.walletId === "string" && body.walletId !== "") {
+      const wallet = await findOrgWallet(organizationId, body.walletId);
+      if (!wallet) {
+        return walletNotFoundResponse();
+      }
+      walletAddress = wallet.address;
+    } else {
+      walletAddress = await getOrganizationWalletAddress(organizationId);
+    }
     const { manager: rpcManager } = await rpc.evm(
       rpcScopeForOrganization(organizationId),
       chainId

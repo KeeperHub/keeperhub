@@ -46,7 +46,11 @@ export const AUDIT_ACTIONS = {
   orgUpdated: "org.updated",
   orgApiKeyCreated: "org_api_key.created",
   orgApiKeyRevoked: "org_api_key.revoked",
+  orgWalletAddRequested: "org_wallet.add_requested",
+  orgWalletAdded: "org_wallet.added",
   orgWalletCreated: "org_wallet.created",
+  orgWalletRenamed: "org_wallet.renamed",
+  orgWalletWorkflowWalletChanged: "org_wallet.workflow_wallet_changed",
   passwordChanged: "password.changed",
   passwordReset: "password.reset",
   paygCapsUpdated: "payg.caps_updated",
@@ -281,6 +285,22 @@ const ACTION_MAP: Partial<Record<AuditAction, AuditActionDescription>> = {
   [AUDIT_ACTIONS.orgWalletCreated]: {
     phrase: "created an org wallet",
     kind: "add",
+  },
+  [AUDIT_ACTIONS.orgWalletAddRequested]: {
+    phrase: "started adding an org wallet",
+    kind: "add",
+  },
+  [AUDIT_ACTIONS.orgWalletAdded]: {
+    phrase: "added an org wallet",
+    kind: "add",
+  },
+  [AUDIT_ACTIONS.orgWalletRenamed]: {
+    phrase: "renamed an org wallet",
+    kind: "change",
+  },
+  [AUDIT_ACTIONS.orgWalletWorkflowWalletChanged]: {
+    phrase: "changed a workflow's wallet",
+    kind: "change",
   },
   [AUDIT_ACTIONS.agenticWalletHmacRotated]: {
     phrase: "rotated a wallet signing key",

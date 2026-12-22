@@ -8,7 +8,7 @@
  *   npx tsx scripts/backfill-wallet-address-book.ts --apply  # apply changes
  */
 
-import { isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import * as schema from "../lib/db/schema";
@@ -36,7 +36,8 @@ async function main(): Promise<void> {
   }
 
   // Legacy `organization_wallets` rows can have a null organization_id
-  // (pre-org schema migration); skip those - no org means no address book.
+  // (pre-org schema migration); skip those. Added wallets cannot send yet,
+  // so only the primary goes in the address book.
   const orgWallets = await db
     .select({
       organizationId: schema.organizationWallets.organizationId,
@@ -44,7 +45,13 @@ async function main(): Promise<void> {
       userId: schema.organizationWallets.userId,
     })
     .from(schema.organizationWallets)
-    .where(isNotNull(schema.organizationWallets.organizationId));
+    .where(
+      and(
+        isNotNull(schema.organizationWallets.organizationId),
+        eq(schema.organizationWallets.isPrimary, true),
+        eq(schema.organizationWallets.isActive, true)
+      )
+    );
 
   const safes = await db
     .select({
