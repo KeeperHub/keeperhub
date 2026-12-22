@@ -84,6 +84,7 @@ function ownView(extra: Partial<Loaded> = {}): Loaded {
       timeLimitMinutes: null,
       countExternal: true,
       countSystem: true,
+      countProvider: true,
       remindDaily: false,
       notifyRecovery: true,
       recipientUserIds: ["u1", "u2"],
@@ -97,6 +98,7 @@ function ownView(extra: Partial<Loaded> = {}): Loaded {
       timeLimitMinutes: null,
       countExternal: null,
       countSystem: null,
+      countProvider: null,
       recipientUserIds: ["u1"],
       customChannels: true,
       channels: OWN,
@@ -112,6 +114,7 @@ function ownView(extra: Partial<Loaded> = {}): Loaded {
       timeLimitMinutes: null,
       countExternal: true,
       countSystem: true,
+      countProvider: true,
       emails: ["ann@example.com"],
       channels: OWN,
       source: "custom",
@@ -657,7 +660,11 @@ describe("Undo of the switch to the org rules", () => {
     const undo = await switchToOrgRules();
     expect(puts).toHaveLength(1);
     expect(puts[0]).not.toHaveProperty("customChannels");
-    expect(puts[0]).toMatchObject({ countExternal: null, countSystem: null });
+    expect(puts[0]).toMatchObject({
+      countExternal: null,
+      countSystem: null,
+      countProvider: null,
+    });
     expect(document.activeElement?.getAttribute("data-testid")).toBe(
       "failure-alerts-tab-org"
     );
@@ -667,7 +674,11 @@ describe("Undo of the switch to the org rules", () => {
     expect(puts[1]?.recipientUserIds).toEqual(["u1"]);
     expect(puts[1]?.customChannels).toBe(true);
     expect(puts[1]?.channels).toEqual(RESTORED);
-    expect(puts[1]).toMatchObject({ countExternal: null, countSystem: null });
+    expect(puts[1]).toMatchObject({
+      countExternal: null,
+      countSystem: null,
+      countProvider: null,
+    });
     expect(messages().slice(-2)).toEqual([
       "Putting them back...",
       "This workflow's own people and methods are back",
@@ -920,7 +931,11 @@ describe("the Use org rules button", () => {
     await flush();
     expect(puts).toHaveLength(1);
     // Left out, the server would keep the workflow's own kinds.
-    expect(puts[0]).toMatchObject({ countExternal: null, countSystem: null });
+    expect(puts[0]).toMatchObject({
+      countExternal: null,
+      countSystem: null,
+      countProvider: null,
+    });
     const shown = toasts.find((t) => t.message === "Back on the org rules");
     expect(shown).toBeDefined();
     expect(
@@ -1093,10 +1108,7 @@ describe("which failed runs count: the workflow's own choice or the org's", () =
   /** The saved answer echoes the kinds it was sent. */
   const echoKinds = (): void => {
     putReplies.push(async () => {
-      const sent = puts.at(-1) as unknown as {
-        countExternal: boolean | null;
-        countSystem: boolean | null;
-      };
+      const sent = puts.at(-1) as unknown as Record<string, boolean | null>;
       const own = ownView();
       return {
         ...own,
@@ -1105,13 +1117,18 @@ describe("which failed runs count: the workflow's own choice or the org's", () =
           ...own.override,
           countExternal: sent.countExternal,
           countSystem: sent.countSystem,
+          countProvider: sent.countProvider,
         },
       };
     });
   };
   const lastKinds = (): unknown => {
     const body = puts.at(-1) as unknown as Record<string, unknown>;
-    return { countExternal: body.countExternal, countSystem: body.countSystem };
+    return {
+      countExternal: body.countExternal,
+      countSystem: body.countSystem,
+      countProvider: body.countProvider,
+    };
   };
 
   it("unchecking a kind saves the workflow's own choice; checking it back before the save follows the org again", async () => {
@@ -1132,17 +1149,29 @@ describe("which failed runs count: the workflow's own choice or the org's", () =
     echoKinds();
     act(() => box("system").click());
     await autosave();
-    expect(lastKinds()).toEqual({ countExternal: true, countSystem: false });
+    expect(lastKinds()).toEqual({
+      countExternal: true,
+      countSystem: false,
+      countProvider: true,
+    });
     // Saved as its own: checking System again matches the org but stays its own.
     echoKinds();
     act(() => box("system").click());
     await autosave();
-    expect(lastKinds()).toEqual({ countExternal: true, countSystem: true });
+    expect(lastKinds()).toEqual({
+      countExternal: true,
+      countSystem: true,
+      countProvider: true,
+    });
     expect(followText()).toContain("This workflow's own choice");
     echoKinds();
     act(() => button("Use the org's choice").click());
     await autosave();
-    expect(lastKinds()).toEqual({ countExternal: null, countSystem: null });
+    expect(lastKinds()).toEqual({
+      countExternal: null,
+      countSystem: null,
+      countProvider: null,
+    });
     expect(followText()).toContain("The org's choice");
   });
 
@@ -1173,8 +1202,18 @@ describe("which failed runs count: the workflow's own choice or the org's", () =
 
 describe("an own choice that matches the org's", () => {
   it.each([
-    ["System", { countExternal: true, countSystem: false }],
-    ["External", { countExternal: false, countSystem: true }],
+    [
+      "System",
+      { countExternal: true, countSystem: false, countProvider: true },
+    ],
+    [
+      "External",
+      { countExternal: false, countSystem: true, countProvider: true },
+    ],
+    [
+      "Provider",
+      { countExternal: true, countSystem: true, countProvider: false },
+    ],
   ])(
     "does not say the same as the org's when only %s differs",
     async (_, kinds) => {
@@ -1196,7 +1235,12 @@ describe("an own choice that matches the org's", () => {
       const own = ownView();
       return {
         ...own,
-        override: { ...own.override, countExternal: true, countSystem: true },
+        override: {
+          ...own.override,
+          countExternal: true,
+          countSystem: true,
+          countProvider: true,
+        },
       };
     };
     await render();

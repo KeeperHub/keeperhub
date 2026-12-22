@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { givenCountSettings } from "@/lib/analytics/failure-kinds";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import {
   readJsonObject,
@@ -93,8 +94,7 @@ export async function PUT(
         threshold: input.threshold,
         timeLimitMinutes: input.timeLimitMinutes,
         // Left out means kept, so it is left out of the audit too.
-        countExternal: input.countExternal ?? undefined,
-        countSystem: input.countSystem ?? undefined,
+        ...givenCountSettings(input.counted),
         remindDaily: input.remindDaily ?? undefined,
         notifyRecovery: input.notifyRecovery ?? undefined,
         recipientUserIds: input.recipientUserIds,

@@ -1,3 +1,4 @@
+import { FAILURE_KINDS } from "./failure-kinds";
 import type {
   GasSpend,
   NormalizedStatus,
@@ -9,10 +10,7 @@ const VALID_STATUSES = new Set<NormalizedStatus>([
   "pending",
   "running",
   "success",
-  "error",
-  "system_error",
-  "external_error",
-  "provider_error",
+  ...FAILURE_KINDS.map((kind) => kind.status),
   "skipped",
   "not_landed",
   "cancelled",

@@ -1,3 +1,4 @@
+import { pickCountSettings } from "@/lib/analytics/failure-kinds";
 import { invalidateNotificationStatus } from "@/lib/hooks/use-notifications";
 import type { PauseChange } from "@/lib/notifications/failure-alerts/pause-copy";
 import type {
@@ -90,8 +91,7 @@ export async function resumeWorkflowAlerts(
         threshold: o.threshold,
         timeLimitMinutes: o.timeLimitMinutes,
         // Its own choice sent back as stored (null follows the org).
-        countExternal: o.countExternal,
-        countSystem: o.countSystem,
+        ...pickCountSettings(o),
         recipientUserIds: o.recipientUserIds,
         customChannels: o.customChannels,
         channels: channelsPayload(draftsFromViews(o.channels)),

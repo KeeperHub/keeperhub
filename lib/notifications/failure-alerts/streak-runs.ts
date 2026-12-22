@@ -11,6 +11,11 @@ import {
   type SQLWrapper,
   sql,
 } from "drizzle-orm";
+import { OPTIONAL_FAILURE_KINDS } from "@/lib/analytics/failure-kinds";
+import {
+  failureKindSql,
+  type KindColumns,
+} from "@/lib/analytics/failure-kinds-sql";
 import { db } from "@/lib/db";
 import { countedRunSql } from "@/lib/db/counted-runs";
 import { workflowExecutions } from "@/lib/db/schema";
@@ -64,8 +69,6 @@ const STORED_REFUSALS_SQL = sql`CASE WHEN jsonb_typeof(${workflowExecutions.outp
 /** Refusals a row stands for: one if an accepted run split it (only the later one counts); old rows hold one. */
 const REFUSALS_SQL = sql<number>`CASE WHEN ${SPANS_ACCEPTED_SQL} THEN 1
   ELSE greatest(coalesce(${STORED_REFUSALS_SQL}, 1), 1) END`;
-
-type KindColumns = Record<"status" | "errorType", SQLWrapper>;
 
 /** A System, Provider or unrecognised failure (streak.ts isPlatformSide). */
 function platformSideSql(runs: KindColumns): SQL {
@@ -238,15 +241,9 @@ function uncountedFailuresSql(
   runs: KindColumns = workflowExecutions
 ): SQL | undefined {
   return and(
-    counted.external
-      ? undefined
-      : sql`(${runs.status} <> 'error'
-          OR ${runs.errorType} IS DISTINCT FROM ${ExecutionErrorType.EXTERNAL})`,
-    counted.system
-      ? undefined
-      : sql`(${runs.status} <> 'system_error'
-          AND (${runs.status} <> 'error'
-            OR ${runs.errorType} IS DISTINCT FROM ${ExecutionErrorType.PROVIDER}))`
+    ...OPTIONAL_FAILURE_KINDS.map((kind) =>
+      counted[kind.key] ? undefined : sql`NOT ${failureKindSql(kind, runs)}`
+    )
   );
 }
 

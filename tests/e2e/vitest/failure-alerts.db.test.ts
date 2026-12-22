@@ -391,7 +391,7 @@ async function addRun(
     at?: Date;
     source?: string;
     credential?: string;
-    errorType?: "system" | "user" | "external";
+    errorType?: ExecutionErrorType;
   } = {}
 ): Promise<void> {
   const startedAt = options.at ?? new Date();
@@ -3199,6 +3199,37 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       expect((await openIncident(wf))?.failureCount).toBe(3);
     });
 
+    it("counts Provider failures by their own setting, apart from System", async () => {
+      const addFailures = async (org: Org, wf: string): Promise<void> => {
+        await addRun(org, wf, "system_error", {
+          at: at(-5),
+          errorType: "system",
+        });
+        await addRun(org, wf, "system_error", {
+          at: at(-4),
+          errorType: "provider",
+        });
+        await addRun(org, wf, "error", { at: at(-3), errorType: "provider" });
+        await addRun(org, wf, "system_error", {
+          at: at(-2),
+          errorType: "provider",
+        });
+      };
+      const noProvider = await makeOrg("kindsnoprovider");
+      await settle(noProvider, { countProvider: false });
+      const quiet = await makeWorkflow(noProvider, "Provider left out");
+      await addFailures(noProvider, quiet);
+      const noSystem = await makeOrg("kindsnosystem");
+      await settle(noSystem, { countSystem: false });
+      const loud = await makeWorkflow(noSystem, "System left out");
+      await addFailures(noSystem, loud);
+      await runCycle();
+      // Only the System failure counts: below the limit of 3.
+      expect(await openIncident(quiet)).toBeUndefined();
+      // The three Provider failures count; the System one is stepped over.
+      expect((await openIncident(loud))?.failureCount).toBe(3);
+    });
+
     it("steps over System and unrecognised failures from before the release that counts them", async () => {
       const org = await makeOrg("kindsrelease");
       await settle(org, { kindsCountedSince: at(-10) });
@@ -3323,7 +3354,12 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       const { newestCountedAttemptFailed } = await import(
         "@/lib/notifications/failure-alerts/streak-runs"
       );
-      const noExternal = { external: false, system: true, newKindsSince: null };
+      const noExternal = {
+        external: false,
+        system: true,
+        provider: true,
+        newKindsSince: null,
+      };
       await addExternal(STREAK_SCAN_ROWS - 3, 0);
       expect(await loadStreakRuns(wf, 10, noExternal)).toHaveLength(3);
       expect(await newestCountedAttemptFailed(wf, noExternal)).toBe(true);
@@ -3590,7 +3626,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         { ...body, countSystem: null },
         org.orgId
       );
-      expect(kept.countSystem).toBeNull();
+      expect(kept.counted.countSystem).toBeNull();
     });
 
     it("saves the org's choice, keeps it when left out, and says the rules changed", async () => {
@@ -3599,14 +3635,23 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       const first = await settings.saveOrgSettings(
         org.orgId,
         await settings.parseOrgSettings(
-          { ...body, countExternal: false, countSystem: true },
+          {
+            ...body,
+            countExternal: false,
+            countSystem: true,
+            countProvider: false,
+          },
           org.orgId
         ),
         org.userId
       );
       expect(first.rulesChanged).toBe(true);
       let view = await settings.loadOrgSettingsView(org.orgId, org.userId);
-      expect(view).toMatchObject({ countExternal: false, countSystem: true });
+      expect(view).toMatchObject({
+        countExternal: false,
+        countSystem: true,
+        countProvider: false,
+      });
 
       // Left out: stays as it is, and nothing the evaluator reads changed.
       const same = await settings.saveOrgSettings(
@@ -3616,7 +3661,11 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       );
       expect(same.rulesChanged).toBe(false);
       view = await settings.loadOrgSettingsView(org.orgId, org.userId);
-      expect(view).toMatchObject({ countExternal: false, countSystem: true });
+      expect(view).toMatchObject({
+        countExternal: false,
+        countSystem: true,
+        countProvider: false,
+      });
 
       const changed = await settings.saveOrgSettings(
         org.orgId,
@@ -3628,7 +3677,27 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
       );
       expect(changed.rulesChanged).toBe(true);
       view = await settings.loadOrgSettingsView(org.orgId, org.userId);
-      expect(view).toMatchObject({ countExternal: false, countSystem: false });
+      expect(view).toMatchObject({
+        countExternal: false,
+        countSystem: false,
+        countProvider: false,
+      });
+
+      const provider = await settings.saveOrgSettings(
+        org.orgId,
+        await settings.parseOrgSettings(
+          { ...body, countProvider: true },
+          org.orgId
+        ),
+        org.userId
+      );
+      expect(provider.rulesChanged).toBe(true);
+      view = await settings.loadOrgSettingsView(org.orgId, org.userId);
+      expect(view).toMatchObject({
+        countExternal: false,
+        countSystem: false,
+        countProvider: true,
+      });
     });
 
     it("saves a workflow's own choice, shows it in effect, and follows the org again when cleared", async () => {
@@ -3725,6 +3794,7 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         threshold: 5,
         countExternal: null,
         countSystem: false,
+        countProvider: null,
       });
       // Only a version, as an API client resuming may send: the kept kind is still its own, so no reset.
       const kept = await workflowSettings.saveWorkflowOverride({

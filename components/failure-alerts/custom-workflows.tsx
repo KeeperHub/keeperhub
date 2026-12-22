@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { OPTIONAL_FAILURE_KINDS } from "@/lib/analytics/failure-kinds";
 import type { OrgSettingsView } from "@/lib/notifications/failure-alerts/view-types";
 import { TextWithEmails } from "./email-text";
 import { failedRuns, timeLimitLabel } from "./format";
@@ -37,12 +38,10 @@ function differences(
   } else if (w.timeLimitMinutes) {
     parts.push(`time limit ${timeLimitLabel(w.timeLimitMinutes)}`);
   }
-  for (const [on, label] of [
-    [w.countExternal, "External"],
-    [w.countSystem, "System"],
-  ] as const) {
+  for (const kind of OPTIONAL_FAILURE_KINDS) {
+    const on = w[kind.setting];
     if (on !== null) {
-      parts.push(`${on ? "counts" : "skips"} ${label} failed runs`);
+      parts.push(`${on ? "counts" : "skips"} ${kind.label} failed runs`);
     }
   }
   if (w.customRecipients) {

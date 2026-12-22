@@ -1,5 +1,12 @@
 // Shared numbers, so the API, evaluator, UI and tests cannot drift apart.
 
+import {
+  type CountSettings,
+  mapCountSettings,
+  OPTIONAL_FAILURE_KINDS,
+  type OptionalFailureKind,
+} from "@/lib/analytics/failure-kinds";
+
 /** Owners and admins can fix alerts, so one who can get email always receives them. */
 export function isManagerRole(role: string): boolean {
   return role === "owner" || role === "admin";
@@ -19,12 +26,28 @@ export function requiredManagers<T extends { role: string }>(
 export const DEFAULT_THRESHOLD = 3;
 
 /** Which failed runs count toward a streak; User errors always do. */
-export type CountedFailures = {
-  external: boolean;
-  system: boolean;
-  /** System and unrecognised failures that finished before this are stepped over (they count from this release on). */
+export type CountedFailures = Record<OptionalFailureKind, boolean> & {
+  /** Platform-side and unrecognised failures that finished before this are stepped over (they count from this release on). */
   newKindsSince?: Date | null;
 };
+
+/** CountedFailures from count settings, as the tables and the API hold them. */
+export function countedFrom(
+  settings: CountSettings,
+  newKindsSince?: Date | null
+): CountedFailures {
+  const counted = Object.fromEntries(
+    OPTIONAL_FAILURE_KINDS.map((kind) => [kind.key, settings[kind.setting]])
+  ) as Record<OptionalFailureKind, boolean>;
+  return newKindsSince === undefined ? counted : { ...counted, newKindsSince };
+}
+
+/** The count settings of CountedFailures. */
+export function settingsOf(counted: CountedFailures): CountSettings {
+  return mapCountSettings(
+    (_, kind) => counted[kind.key as OptionalFailureKind]
+  );
+}
 /** A workflow's kind as saved: left out (undefined) keeps the stored one, null follows the org. */
 export function keptKind(
   sent: boolean | null | undefined,
@@ -33,10 +56,9 @@ export function keptKind(
   return sent === undefined ? (stored ?? null) : sent;
 }
 
-export const COUNT_ALL_FAILURES: CountedFailures = {
-  external: true,
-  system: true,
-};
+export const COUNT_ALL_FAILURES: CountedFailures = countedFrom(
+  mapCountSettings(() => true)
+);
 export const MIN_THRESHOLD = 1;
 export const MAX_THRESHOLD = 20;
 

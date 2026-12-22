@@ -1,3 +1,4 @@
+import { FAILURE_KINDS } from "./failure-kinds";
 import type { NormalizedStatus } from "./types";
 
 /**
@@ -89,9 +90,7 @@ export const STATUS_DISPLAY: Record<NormalizedStatus, StatusDisplay> = {
 };
 
 /** The error statuses as the status filter names them; failure alerts use the same names. */
-export const ERROR_KINDS = [
-  { value: "error", label: "User" },
-  { value: "external_error", label: "External" },
-  { value: "system_error", label: "System" },
-  { value: "provider_error", label: "Provider" },
-] as const satisfies readonly { value: NormalizedStatus; label: string }[];
+export const ERROR_KINDS: readonly {
+  value: NormalizedStatus;
+  label: string;
+}[] = FAILURE_KINDS.map((kind) => ({ value: kind.status, label: kind.label }));
