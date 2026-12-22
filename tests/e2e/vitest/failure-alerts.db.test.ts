@@ -3707,7 +3707,19 @@ describe.skipIf(SKIP)("workflow failure alerts (real Postgres)", () => {
         countProvider: true,
       });
 
-      // An older client changes System alone: Provider is left as it is.
+      // An older client sends System alone: Provider keeps its stored true.
+      await settings.saveOrgSettings(
+        org.orgId,
+        await settings.parseOrgSettings(
+          { ...body, countSystem: false },
+          org.orgId
+        ),
+        org.userId
+      );
+      view = await settings.loadOrgSettingsView(org.orgId, org.userId);
+      expect(view).toMatchObject({ countSystem: false, countProvider: true });
+
+      // Provider off, then System changed alone: Provider keeps its stored false.
       await settings.saveOrgSettings(
         org.orgId,
         await settings.parseOrgSettings(

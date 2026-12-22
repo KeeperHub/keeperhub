@@ -8,11 +8,12 @@ import {
   failureKindsText,
 } from "@/components/failure-alerts/failure-kinds";
 import {
+  kindCountText,
   rebaseRules,
   rulesDirty,
   rulesDraftFrom,
 } from "@/components/failure-alerts/when-to-notify";
-import type { FailureKind } from "@/lib/analytics/failure-kinds";
+import { FAILURE_KINDS, type FailureKind } from "@/lib/analytics/failure-kinds";
 import { ERROR_KINDS } from "@/lib/analytics/status-display";
 
 let container: HTMLDivElement;
@@ -174,4 +175,15 @@ describe("org rules draft", () => {
       countProvider: false,
     });
   });
+});
+
+describe("kindCountText", () => {
+  it.each(FAILURE_KINDS.map((kind) => [kind.label, kind] as const))(
+    "says %s always counts only when it has no setting",
+    (_, kind) => {
+      expect(kindCountText(kind).endsWith(" Always counted.")).toBe(
+        kind.setting === null
+      );
+    }
+  );
 });

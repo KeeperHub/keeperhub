@@ -16,6 +16,7 @@ import {
   type CountSettings,
   countSettingsDiffer,
   FAILURE_KINDS,
+  type FailureKindEntry,
   mapCountSettings,
   PLATFORM_SIDE_NAMES,
   pickCountSettings,
@@ -106,6 +107,11 @@ export function rebaseRules(
     (key) => rebased[key] === draft[key]
   );
   return same ? draft : rebased;
+}
+
+/** A kind's line in "How failures are counted"; a kind with no setting always counts. */
+export function kindCountText(kind: FailureKindEntry): string {
+  return kind.setting === null ? `${kind.help} Always counted.` : kind.help;
 }
 
 /** The rules every method follows; the page saves them. */
@@ -245,8 +251,7 @@ export function WhenToNotify({
             <ul className="mt-1 list-disc space-y-1 pl-4">
               {FAILURE_KINDS.map((kind) => (
                 <li key={kind.key}>
-                  {kind.label}: {kind.help}
-                  {kind.setting === null ? " Always counted." : ""}
+                  {kind.label}: {kindCountText(kind)}
                 </li>
               ))}
             </ul>

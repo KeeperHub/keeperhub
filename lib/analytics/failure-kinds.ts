@@ -15,7 +15,7 @@ type FailureKindDef = {
   setting: `count${string}` | null;
   /** KeeperHub's side: never turns a workflow off, quoted as the run page words it. */
   platformSide: boolean;
-  /** Beside its checkbox. */
+  /** A few words beside its Alerts checkbox and under its Analytics filter row. */
   hint: string;
   /** What the kind covers, after "Label: "; Alerts and Analytics both show it. */
   help: string;
@@ -39,8 +39,8 @@ export const FAILURE_KINDS = [
     errorType: null,
     setting: null,
     platformSide: false,
-    hint: "the workflow's own",
-    help: "the workflow's own, such as a revert, too little funds, a nonce problem, bad input, a missing or invalid credential, a 4xx from an endpoint you set, or an error KeeperHub does not recognise.",
+    hint: "the workflow itself",
+    help: "the workflow itself, such as a revert, too little funds, a nonce problem, bad input, a missing or invalid credential, a 4xx from an endpoint you set, or an error KeeperHub does not recognise.",
     advice:
       "Fix the workflow and run it again. An error KeeperHub does not recognise may be on KeeperHub's side.",
   },
@@ -53,8 +53,9 @@ export const FAILURE_KINDS = [
     setting: "countExternal",
     platformSide: false,
     hint: "a service the workflow calls",
-    help: "a service the workflow calls or the network, such as an API or webhook that is down, your own RPC endpoint or relay, block builders that refuse a bundle, a base fee above the step's Max Fee, or a bundle step that sent nothing because an RPC (KeeperHub's too) lagged or an earlier transaction from the wallet is still waiting.",
-    advice: "It often works on a later run.",
+    help: "a service the workflow calls or the network, such as an API or webhook that is down, your own RPC endpoint or relay, block builders that refuse a bundle, or a base fee above the step's Max Fee. A bundle step that sent nothing because an RPC, KeeperHub's included, was behind or an earlier transaction from the wallet is still waiting counts here too.",
+    advice:
+      "It often works on a later run; if it keeps failing, check your own endpoint, RPC or relay, or the step's Max Fee.",
   },
   {
     key: "system",
@@ -77,7 +78,7 @@ export const FAILURE_KINDS = [
     setting: "countProvider",
     platformSide: true,
     hint: "a service KeeperHub runs on",
-    help: "a service KeeperHub runs on, such as a KeeperHub-managed RPC endpoint that fails or rate-limits on a read, wallet signing, gas sponsorship, or a sponsored or on-chain-checked transaction KeeperHub could not confirm in time (it may still land). While it lasts, the workflow may send nothing.",
+    help: "a service KeeperHub runs on, such as a KeeperHub-managed RPC endpoint that fails or rate-limits on a read, wallet signing, or a sponsored or on-chain-checked transaction KeeperHub could not confirm in time (it may still land). While it lasts, the workflow may send nothing.",
     advice:
       "There is nothing to fix in your workflow. If a transaction was sent, check it before running again.",
   },
@@ -85,16 +86,17 @@ export const FAILURE_KINDS = [
 
 export type FailureKindEntry = (typeof FAILURE_KINDS)[number];
 
-/** Analytics hover text for a kind: what it covers, then what to do. */
-export function failureKindDescription(kind: FailureKindEntry): string {
-  return `${kind.label}: ${kind.help} ${kind.advice}`;
-}
 export type FailureKind = FailureKindEntry["key"];
 
 /** The kinds Alerts can leave out, and their settings. */
 type OptionalKindEntry = Extract<FailureKindEntry, { setting: string }>;
 export type OptionalFailureKind = OptionalKindEntry["key"];
 export type CountSetting = NonNullable<FailureKindEntry["setting"]>;
+
+/** Analytics hover text for a kind: what it covers, then what to do. */
+export function failureKindDescription(kind: FailureKindEntry): string {
+  return `${kind.label} failure: ${kind.help} ${kind.advice}`;
+}
 
 /** Which optional kinds count, by setting name, as the API and the tables hold them. */
 export type CountSettings<T = boolean> = Record<CountSetting, T>;

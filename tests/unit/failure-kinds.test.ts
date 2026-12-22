@@ -92,7 +92,9 @@ describe("FAILURE_KINDS", () => {
   it("explains each kind the same way on the filter row and the run badge", () => {
     for (const kind of FAILURE_KINDS) {
       const description = failureKindDescription(kind);
-      expect(description).toBe(`${kind.label}: ${kind.help} ${kind.advice}`);
+      expect(description).toBe(
+        `${kind.label} failure: ${kind.help} ${kind.advice}`
+      );
       expect(STATUS_TOOLTIPS[kind.status]).toBe(description);
       expect(
         ERROR_KINDS.find((row) => row.value === kind.status)?.description

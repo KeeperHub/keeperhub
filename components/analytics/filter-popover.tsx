@@ -16,6 +16,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { TOOLTIP_DELAY_MS } from "@/components/workflow-trigger-status";
 import { cn } from "@/lib/utils";
 
 type FilterPopoverProps = {
@@ -75,7 +76,10 @@ export function FilterPopover({
         className="w-64 p-0"
         data-testid={`filter-${slug}-panel`}
       >
-        <div className="max-h-80 overflow-y-auto p-1.5">{children}</div>
+        {/* Grows to the screen, so rows with a hint line do not push others out of sight. */}
+        <div className="max-h-[min(28rem,calc(var(--radix-popover-content-available-height)-3rem))] overflow-y-auto p-1.5">
+          {children}
+        </div>
         <div className="flex items-center justify-between border-t px-2 py-1.5">
           <span className="text-[11px] text-muted-foreground">
             {selectedCount > 0 ? `${selectedCount} selected` : "Showing all"}
@@ -152,17 +156,21 @@ export function FilterCheckbox({
       {dot ? (
         <span className={cn("size-2 shrink-0 rounded-full", dot)} />
       ) : null}
-      <span
-        className={cn(
-          "flex min-w-0 flex-1 flex-col",
-          !indented && "font-medium"
-        )}
-      >
-        {label}
-        {hint ? (
+      {hint ? (
+        <span
+          className={cn(
+            "flex min-w-0 flex-1 flex-col",
+            !indented && "font-medium"
+          )}
+        >
+          {label}
           <span className="text-[11px] text-muted-foreground">{hint}</span>
-        ) : null}
-      </span>
+        </span>
+      ) : (
+        <span className={cn("flex-1", !indented && "font-medium")}>
+          {label}
+        </span>
+      )}
       {count !== undefined && (
         <span className="text-[11px] text-muted-foreground tabular-nums">
           {count}
@@ -174,10 +182,10 @@ export function FilterCheckbox({
     return row;
   }
   return (
-    <Tooltip delayDuration={400}>
+    <Tooltip delayDuration={TOOLTIP_DELAY_MS}>
       <TooltipTrigger asChild>{row}</TooltipTrigger>
       <TooltipContent
-        className="max-w-[min(20rem,var(--radix-tooltip-content-available-width))]"
+        className="min-w-56 max-w-[min(20rem,var(--radix-tooltip-content-available-width))]"
         collisionPadding={8}
         side="right"
       >
