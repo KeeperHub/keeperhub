@@ -41,20 +41,8 @@ import {
 } from "@/lib/org/transfer-billing";
 
 const ORG = "org_1";
-const PARAMS = {
-  organizationId: ORG,
-  previousOwnerUserId: "u_owner",
-  newOwnerUserId: "u_admin",
-};
-const OWNER = {
-  id: "u_owner",
-  email: "alex@example.com",
-  emailVerified: true,
-  stepUpEmail: null,
-  name: "Alex Rivera",
-};
+const PARAMS = { organizationId: ORG, newOwnerUserId: "u_admin" };
 const ADMIN = {
-  id: "u_admin",
   email: "sam@example.com",
   emailVerified: true,
   stepUpEmail: null,
@@ -70,11 +58,11 @@ beforeEach(() => {
     paymentMethod: null,
     billingEmail: "alex@example.com",
   });
-  people.rows = [OWNER, ADMIN];
+  people.rows = [ADMIN];
 });
 
 describe("planBillingEmailMove", () => {
-  it("moves an email still on the previous owner's address", async () => {
+  it("moves the billing email to the new owner", async () => {
     expect(await planBillingEmailMove(PARAMS)).toEqual({
       organizationId: ORG,
       customerId: "cus_1",
@@ -83,43 +71,40 @@ describe("planBillingEmailMove", () => {
     });
   });
 
-  it("matches the previous owner's address in any case", async () => {
-    getBillingDetails.mockResolvedValue({ billingEmail: "Alex@Example.com" });
+  it("moves an email left by an earlier owner", async () => {
+    getBillingDetails.mockResolvedValue({ billingEmail: "first@acme.io" });
 
-    expect((await planBillingEmailMove(PARAMS))?.from).toBe("Alex@Example.com");
+    expect(await planBillingEmailMove(PARAMS)).toMatchObject({
+      from: "first@acme.io",
+      to: "sam@example.com",
+    });
   });
 
-  it("matches a wallet owner's step-up email", async () => {
+  it("sends to a wallet owner's step-up email", async () => {
     people.rows = [
-      { ...OWNER, email: "0xabc@wallet.keeperhub.com", stepUpEmail: "a@x.io" },
-      ADMIN,
+      { ...ADMIN, email: "0xabc@wallet.keeperhub.com", stepUpEmail: "s@x.io" },
     ];
-    getBillingDetails.mockResolvedValue({ billingEmail: "a@x.io" });
 
-    expect((await planBillingEmailMove(PARAMS))?.to).toBe("sam@example.com");
+    expect((await planBillingEmailMove(PARAMS))?.to).toBe("s@x.io");
   });
 
-  it("keeps an email set on purpose", async () => {
-    getBillingDetails.mockResolvedValue({ billingEmail: "finance@acme.io" });
-
-    expect(await planBillingEmailMove(PARAMS)).toBeNull();
-  });
-
-  it("keeps the email when it already is the new owner's", async () => {
-    people.rows = [
-      { ...OWNER, email: "team@acme.io" },
-      { ...ADMIN, email: "team@acme.io" },
-    ];
-    getBillingDetails.mockResolvedValue({ billingEmail: "team@acme.io" });
+  it("keeps the email when it already is the new owner's, in any case", async () => {
+    getBillingDetails.mockResolvedValue({ billingEmail: "Sam@Example.com" });
 
     expect(await planBillingEmailMove(PARAMS)).toBeNull();
   });
 
   it("keeps the email when the new owner has no address to send to", async () => {
-    people.rows = [OWNER, { ...ADMIN, emailVerified: false }];
+    people.rows = [{ ...ADMIN, emailVerified: false }];
 
     expect(await planBillingEmailMove(PARAMS)).toBeNull();
     expect(getBillingDetails).not.toHaveBeenCalled();
+  });
+
+  it("does nothing when the customer has no email", async () => {
+    getBillingDetails.mockResolvedValue({ billingEmail: null });
+
+    expect(await planBillingEmailMove(PARAMS)).toBeNull();
   });
 
   it("does nothing without a billing customer", async () => {
@@ -166,7 +151,7 @@ describe("apply and revert", () => {
     await expect(applyBillingEmailMove(MOVE)).rejects.toThrow("stripe timeout");
   });
 
-  it("reverts to the previous owner's email", async () => {
+  it("reverts to the previous billing email", async () => {
     await revertBillingEmailMove(MOVE);
 
     expect(updateCustomerEmail).toHaveBeenCalledWith(

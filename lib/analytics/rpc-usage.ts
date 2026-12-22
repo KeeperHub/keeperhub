@@ -48,6 +48,7 @@ type RawRpcUsageRow = {
   chainName: string | null;
   requests: string | number | null;
   errors: string | number | null;
+  reverts: string | number | null;
   timeouts: string | number | null;
   rateLimited: string | number | null;
   failovers: string | number | null;
@@ -73,6 +74,7 @@ export function parseRpcUsageRow(row: RawRpcUsageRow): RpcUsageRow {
     chainName: row.chainName,
     requests: toCount(row.requests),
     errors: toCount(row.errors),
+    reverts: toCount(row.reverts),
     timeouts: toCount(row.timeouts),
     rateLimited: toCount(row.rateLimited),
     failovers: toCount(row.failovers),
@@ -121,6 +123,7 @@ async function loadRpcUsageRows(
       chainName: chains.name,
       requests: sql<string>`SUM(${usage.requests})`,
       errors: sql<string>`SUM(${usage.errors})`,
+      reverts: sql<string>`SUM(${usage.reverts})`,
       timeouts: sql<string>`SUM(${usage.timeouts})`,
       rateLimited: sql<string>`SUM(${usage.rateLimited})`,
       failovers: sql<string>`SUM(${usage.failovers})`,

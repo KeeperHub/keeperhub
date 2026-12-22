@@ -1,6 +1,6 @@
 import "server-only";
 
-import { inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { isBillingEnabled } from "@/lib/billing/feature-flag";
 import { getBillingProvider } from "@/lib/billing/providers";
 import { getOrgSubscription } from "@/lib/billing/subscription-read";
@@ -18,16 +18,15 @@ export type BillingEmailMove = {
 
 /**
  * The billing email change an ownership transfer makes, or null when it stays.
- * Only an email still on the previous owner's address moves; one set on
- * purpose stays. Reads only, and throws when the provider cannot be read so
- * the transfer is refused rather than left half done.
+ * Billing receipts follow the owner, so the email moves to the new owner's
+ * address whatever it was. Reads only, and throws when the provider cannot be
+ * read so the transfer is refused rather than left half done.
  */
 export async function planBillingEmailMove(params: {
   organizationId: string;
-  previousOwnerUserId: string;
   newOwnerUserId: string;
 }): Promise<BillingEmailMove | null> {
-  const { organizationId, previousOwnerUserId, newOwnerUserId } = params;
+  const { organizationId, newOwnerUserId } = params;
   if (!isBillingEnabled()) {
     return null;
   }
@@ -36,33 +35,23 @@ export async function planBillingEmailMove(params: {
   if (!customerId) {
     return null;
   }
-  const people = await db
+  const [next] = await db
     .select({
-      id: users.id,
       email: users.email,
       emailVerified: users.emailVerified,
       stepUpEmail: users.stepUpEmail,
       name: users.name,
     })
     .from(users)
-    .where(inArray(users.id, [previousOwnerUserId, newOwnerUserId]));
-  const previous = people.find((person) => person.id === previousOwnerUserId);
-  const next = people.find((person) => person.id === newOwnerUserId);
+    .where(eq(users.id, newOwnerUserId));
   const to = next ? deliverableAddress(next) : null;
-  if (!(previous && to)) {
+  if (!to) {
     return null;
   }
 
   const { billingEmail } =
     await getBillingProvider().getBillingDetails(customerId);
-  const previousAddresses = [previous.email, previous.stepUpEmail]
-    .filter((address): address is string => Boolean(address))
-    .map((address) => address.toLowerCase());
-  if (
-    !billingEmail ||
-    billingEmail.toLowerCase() === to.toLowerCase() ||
-    !previousAddresses.includes(billingEmail.toLowerCase())
-  ) {
+  if (!billingEmail || billingEmail.toLowerCase() === to.toLowerCase()) {
     return null;
   }
   return { organizationId, customerId, from: billingEmail, to };
@@ -74,7 +63,7 @@ export async function applyBillingEmailMove(
   await getBillingProvider().updateCustomerEmail(move.customerId, move.to);
 }
 
-/** Put the previous owner's email back after the transfer failed. */
+/** Put the previous billing email back after the transfer failed. */
 export async function revertBillingEmailMove(
   move: BillingEmailMove
 ): Promise<void> {

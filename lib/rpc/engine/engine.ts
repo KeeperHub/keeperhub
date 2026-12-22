@@ -18,6 +18,7 @@ import type { PlatformRpcSource } from "./sources/platform-source";
 import {
   noteRpcCall,
   noteRpcCallFailure,
+  noteRpcCallRevert,
   noteRpcClient,
   noteRpcFailover,
 } from "./step-attribution";
@@ -25,7 +26,11 @@ import { collectorFromSink } from "./telemetry/collector-adapter";
 import { composeFailoverCallbacks } from "./telemetry/platform-collectors";
 import { createPlatformSink } from "./telemetry/platform-sink";
 import { createRouteSink, isPlatformOnlyRoute } from "./telemetry/route-sink";
-import type { RpcOperationType, RpcTelemetrySink } from "./telemetry/sink";
+import {
+  RpcErrorType,
+  type RpcOperationType,
+  type RpcTelemetrySink,
+} from "./telemetry/sink";
 import type { RpcUsageRecorder } from "./telemetry/usage";
 import {
   PlatformRpcPurpose,
@@ -180,9 +185,19 @@ function attributedSink(
       noteRpcCall(endpointAt(route, position), position);
       sink.attempt(position, operation);
     },
-    failure(position: RpcRoutePosition, operation: RpcOperationType): void {
-      noteRpcCallFailure(endpointAt(route, position), position);
-      sink.failure(position, operation);
+    // Noted with the error type, the only call that tells a revert apart.
+    errorType(
+      position: RpcRoutePosition,
+      errorType: RpcErrorType,
+      operation: RpcOperationType
+    ): void {
+      const endpoint = endpointAt(route, position);
+      if (errorType === RpcErrorType.REVERT) {
+        noteRpcCallRevert(endpoint, position);
+      } else {
+        noteRpcCallFailure(endpoint, position);
+      }
+      sink.errorType(position, errorType, operation);
     },
     failover(): void {
       noteRpcFailover();

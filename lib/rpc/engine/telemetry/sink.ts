@@ -5,6 +5,8 @@ export const RpcErrorType = {
   RATE_LIMIT: "rate_limit",
   CONNECTION: "connection",
   RPC_ERROR: "rpc_error",
+  /** The endpoint answered: the contract call reverted. */
+  REVERT: "revert",
 } as const;
 export type RpcErrorType = (typeof RpcErrorType)[keyof typeof RpcErrorType];
 

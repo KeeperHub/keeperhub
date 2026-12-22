@@ -8,6 +8,8 @@ import {
   rpcUsageWindowStart,
 } from "@/lib/analytics/rpc-usage";
 import {
+  formatSharePercent,
+  formatSharePercentExact,
   KEEPERHUB_ENDPOINT_LABEL,
   namedRpcEndpoints,
   REMOVED_CONFIG_LABEL,
@@ -38,6 +40,7 @@ function row(overrides: Partial<RpcUsageRow>): RpcUsageRow {
     chainName: "Ethereum",
     requests: 0,
     errors: 0,
+    reverts: 0,
     timeouts: 0,
     rateLimited: 0,
     failovers: 0,
@@ -51,7 +54,13 @@ function row(overrides: Partial<RpcUsageRow>): RpcUsageRow {
 }
 
 const rows: RpcUsageRow[] = [
-  row({ requests: 10, errors: 1, latencyMsSum: 500, latencyMsMax: 90 }),
+  row({
+    requests: 10,
+    errors: 1,
+    reverts: 4,
+    latencyMsSum: 500,
+    latencyMsMax: 90,
+  }),
   row({ bucket: H1, requests: 30, latencyMsSum: 1500, latencyMsMax: 200 }),
   row({
     origin: RpcOrigin.PLATFORM,
@@ -82,6 +91,7 @@ describe("summarizeRpcUsage", () => {
       ownRequests: 45,
       platformRequests: 10,
       errors: 3,
+      reverts: 4,
       timeouts: 1,
       failovers: 1,
       avgLatencyMs: Math.round(3000 / 55),
@@ -242,6 +252,9 @@ describe("labels", () => {
       rpcStepDetail({ ...step, rpcEndpoints: [{ ...own, errors: 1 }] }).kind
     ).toBe("list");
     expect(
+      rpcStepDetail({ ...step, rpcEndpoints: [{ ...own, reverts: 1 }] }).kind
+    ).toBe("list");
+    expect(
       rpcStepDetail({
         ...step,
         rpcEndpoints: [
@@ -294,6 +307,41 @@ describe("labels", () => {
     expect(shareOf(1, 4)).toBe(0.25);
     expect(shareOf(0, 0)).toBeNull();
   });
+
+  it.each([
+    [null, "-"],
+    [0, "0%"],
+    [1, "100%"],
+    [1 / 135_066, "<0.1%"],
+    [0.0004, "<0.1%"],
+    [0.001, "0.1%"],
+    [1381 / 135_066, "1.0%"],
+    [0.5, "50.0%"],
+    [0.999, "99.9%"],
+    [0.9996, ">99.9%"],
+    [135_065 / 135_066, ">99.9%"],
+  ])(
+    "formats share %s as %s, never rounding to an end it has not reached",
+    (share, text) => {
+      expect(formatSharePercent(share)).toBe(text);
+    }
+  );
+});
+
+describe("formatSharePercentExact", () => {
+  it.each([
+    [0, "0%"],
+    [1, "100%"],
+    [1381 / 135_066, "1.02%"],
+    [3 / 135_066, "0.002%"],
+    [135_065 / 135_066, "99.999%"],
+    [1 / 1e9, "0.0000001%"],
+  ])(
+    "formats share %s as %s, with only the decimals it needs",
+    (share, text) => {
+      expect(formatSharePercentExact(share)).toBe(text);
+    }
+  );
 });
 
 describe("rpc usage query helpers", () => {
@@ -318,6 +366,7 @@ describe("rpc usage query helpers", () => {
       chainName: null,
       requests: "12",
       errors: null,
+      reverts: "5",
       timeouts: "0",
       rateLimited: "1",
       failovers: "0",
@@ -331,6 +380,7 @@ describe("rpc usage query helpers", () => {
       bucket: H0,
       requests: 12,
       errors: 0,
+      reverts: 5,
       rateLimited: 1,
       latencyMsSum: 300,
       latencyMsMax: 40,

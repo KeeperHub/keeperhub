@@ -12,6 +12,8 @@ import {
   YAxis,
 } from "recharts";
 import {
+  formatSharePercent,
+  formatSharePercentExact,
   KEEPERHUB_ENDPOINT_LABEL,
   shareOf,
 } from "@/lib/analytics/rpc-usage-shape";
@@ -27,6 +29,7 @@ import {
   analyticsRpcUsageAtom,
 } from "@/lib/atoms/analytics";
 import { cn } from "@/lib/utils";
+import { ExactFigure } from "./exact-figure";
 import { formatDuration } from "./kpi-cards";
 import {
   ChartSkeleton,
@@ -49,18 +52,65 @@ function formatCount(value: number): string {
   return value.toLocaleString();
 }
 
-function formatShare(share: number | null): string {
-  return share === null ? "-" : `${(share * 100).toFixed(1)}%`;
+type SummaryPart = { key: string; text: string; exact?: string };
+
+/** "12 of 345 requests (3.48%)": the count behind a rounded share. */
+function shareExact(part: number, total: number): string | undefined {
+  const share = shareOf(part, total);
+  return share === null
+    ? undefined
+    : `${formatCount(part)} of ${formatCount(total)} requests (${formatSharePercentExact(share)})`;
+}
+
+function sharePart(
+  key: string,
+  part: number,
+  total: number,
+  label: string
+): SummaryPart {
+  return {
+    key,
+    text: `${formatSharePercent(shareOf(part, total))} ${label}`,
+    exact: shareExact(part, total),
+  };
 }
 
 /** The range's RPC figures on one line, above the chart. */
-function summaryParts(summary: RpcUsageSummary): string[] {
+function summaryParts(summary: RpcUsageSummary): SummaryPart[] {
+  const errors = sharePart(
+    "errors",
+    summary.errors,
+    summary.requests,
+    "errors"
+  );
   return [
-    `${formatCount(summary.requests)} requests`,
-    `${formatShare(shareOf(summary.ownRequests, summary.requests))} on your endpoints`,
-    `${formatShare(shareOf(summary.errors, summary.requests))} errors (${formatCount(summary.timeouts)} timeouts, ${formatCount(summary.rateLimited)} rate limited)`,
-    `${formatCount(summary.failovers)} ${summary.failovers === 1 ? "failover" : "failovers"}`,
-    `avg latency ${formatDuration(summary.avgLatencyMs)}, max ${formatDuration(summary.maxLatencyMs)}`,
+    { key: "requests", text: `${formatCount(summary.requests)} requests` },
+    sharePart(
+      "own",
+      summary.ownRequests,
+      summary.requests,
+      "on your endpoints"
+    ),
+    {
+      ...errors,
+      text: `${errors.text} (${formatCount(summary.timeouts)} timeouts, ${formatCount(summary.rateLimited)} rate limited)`,
+    },
+    ...(summary.reverts > 0
+      ? [
+          {
+            key: "reverts",
+            text: `${formatCount(summary.reverts)} reverted ${summary.reverts === 1 ? "call" : "calls"}`,
+          },
+        ]
+      : []),
+    {
+      key: "failovers",
+      text: `${formatCount(summary.failovers)} ${summary.failovers === 1 ? "failover" : "failovers"}`,
+    },
+    {
+      key: "latency",
+      text: `avg latency ${formatDuration(summary.avgLatencyMs)}, max ${formatDuration(summary.maxLatencyMs)}`,
+    },
   ];
 }
 
@@ -71,7 +121,12 @@ function RpcSummaryLine({ summary }: { summary: RpcUsageSummary }): ReactNode {
       data-testid="rpc-usage-summary"
     >
       {summaryParts(summary).map((part) => (
-        <span key={part}>{part}</span>
+        <ExactFigure
+          data={{ "data-rpc-summary": part.key }}
+          exact={part.exact}
+          key={part.key}
+          text={part.text}
+        />
       ))}
     </p>
   );

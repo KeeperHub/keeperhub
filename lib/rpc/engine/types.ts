@@ -40,6 +40,8 @@ export type RpcEndpointUsage = {
   position: RpcRoutePosition;
   requests: number;
   errors: number;
+  /** Calls answered with a contract revert; absent on steps logged before. */
+  reverts?: number;
 };
 
 export const RpcChainType = {
