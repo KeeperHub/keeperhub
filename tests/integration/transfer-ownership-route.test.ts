@@ -33,7 +33,15 @@ const {
   logSystemError: vi.fn(),
 }));
 
+const policyRefusalFor = vi.fn(() => Promise.resolve(null));
+
 vi.mock("server-only", () => ({}));
+
+// This route asks the policy gate itself now. Stubbed to a pass: this file is
+// about the route's own rules, and policy has its own suites.
+vi.mock("@/lib/middleware/policy-gate", () => ({
+  policyRefusalFor: () => policyRefusalFor(),
+}));
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession } } }));
 vi.mock("@/lib/middleware/authorize-action", () => ({ authorizeAction }));
 vi.mock("@/lib/org/transfer-ownership", () => ({
@@ -154,6 +162,23 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
 
     expect(response.status).toBe(401);
     expect(saveRequest).not.toHaveBeenCalled();
+  });
+
+  it("does not start a transfer an organization policy refuses", async () => {
+    // Handing the organization to somebody else is the largest membership
+    // change there is, so a rule that forbids it has to stop it.
+    policyRefusalFor.mockResolvedValueOnce({
+      error: "Blocked by an organization policy",
+      code: "policy_denied",
+      status: 403,
+    } as never);
+
+    const response = await post({ newOwnerMemberId: "m_admin" });
+
+    expect(response.status).toBe(403);
+    expect((await response.json()).code).toBe("policy_denied");
+    expect(saveRequest).not.toHaveBeenCalled();
+    expect(authorizeAction).not.toHaveBeenCalled();
   });
 
   it.each([

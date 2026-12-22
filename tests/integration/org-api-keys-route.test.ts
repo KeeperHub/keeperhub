@@ -25,6 +25,15 @@ const {
   mockAuthorizeAction: vi.fn(),
 }));
 
+const policyRefusalFor = vi.fn(() => Promise.resolve(null));
+
+vi.mock("server-only", () => ({}));
+
+// This route asks the policy gate itself now. Stubbed to a pass: this file is
+// about the route's own rules, and policy has its own suites.
+vi.mock("@/lib/middleware/policy-gate", () => ({
+  policyRefusalFor: () => policyRefusalFor(),
+}));
 vi.mock("@/lib/middleware/auth-helpers", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/lib/middleware/auth-helpers")>();
@@ -258,6 +267,25 @@ describe("POST /api/keys", () => {
     expect(response.status).toBe(400);
     const data = await response.json();
     expect(data.error).toBe("No active organization");
+  });
+
+  it("does not mint a key an organization policy refuses", async () => {
+    // Minting a credential changes what the organization can be made to do, so
+    // a rule that forbids it has to stop it.
+    mockGetSession.mockResolvedValue({
+      user: { id: USER_ID, name: "Test User", email: "test@test.com" },
+    });
+    mockGetOrgContext.mockResolvedValue({ organization: { id: ORG_ID } });
+    policyRefusalFor.mockResolvedValueOnce({
+      error: "Blocked by an organization policy",
+      code: "policy_denied",
+      status: 403,
+    } as never);
+
+    const response = await POST(createRequest("POST", { name: "Test" }));
+
+    expect(response.status).toBe(403);
+    expect((await response.json()).code).toBe("policy_denied");
   });
 
   it("should return 403 for anonymous user by name", async () => {

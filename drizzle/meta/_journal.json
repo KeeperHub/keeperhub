@@ -1359,6 +1359,34 @@
       "when": 1796992128785,
       "tag": "0193_rpc_usage_reverts",
       "breakpoints": true
+    },
+    {
+      "idx": 194,
+      "version": "7",
+      "when": 1796992129785,
+      "tag": "0194_keep_1080_organization_policies",
+      "breakpoints": true
+    },
+    {
+      "idx": 195,
+      "version": "7",
+      "when": 1796992130785,
+      "tag": "0195_keep_1080_policy_pending_document",
+      "breakpoints": true
+    },
+    {
+      "idx": 196,
+      "version": "7",
+      "when": 1796992131785,
+      "tag": "0196_policy_limit_usage_org_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 197,
+      "version": "7",
+      "when": 1796992132785,
+      "tag": "0197_organization_wallets_address_unique",
+      "breakpoints": true
     }
   ]
 }

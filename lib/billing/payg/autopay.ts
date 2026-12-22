@@ -11,6 +11,7 @@ import {
 } from "@/lib/agentic-wallet/sign-typed-data";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { facilitatorClient } from "@/lib/payments/x402/server";
+import { assertSigningAllowed } from "@/lib/policy/signing-guard";
 import { getOrganizationWallet } from "@/lib/web3/wallet-helpers";
 import { hasSufficientUsdc } from "./balance";
 import { getPaygSettings } from "./config-store";
@@ -240,6 +241,25 @@ export async function autopayForExecution(params: {
   if (funded === false) {
     await releasePaygClaim(organizationId, executionId);
     return { ok: false, reason: "insufficient_funds" };
+  }
+
+  // This signs an EIP-3009 authorization that moves the organization's own USDC
+  // to the treasury. It is a transfer from the organization's wallet like any
+  // other, so the rules that govern that wallet are asked here too, rather than
+  // the charge being the one spend nothing checks.
+  try {
+    await assertSigningAllowed(
+      { organizationId, chainId: config.chainId },
+      {
+        from: toChecksumAddress(wallet.walletAddress),
+        to: treasury,
+        value: priceRaw,
+        data: null,
+      }
+    );
+  } catch {
+    await releasePaygClaim(organizationId, executionId);
+    return { ok: false, reason: "policy_denied" };
   }
 
   const settlement = await settleViaFacilitator({

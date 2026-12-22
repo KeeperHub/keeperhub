@@ -2,6 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
+// This step asks the signing check on its payload now. Stubbed to a pass: this
+// file is about the typed-data rules, and policy has its own suites.
+vi.mock("@/lib/policy/signing-guard", () => ({
+  assertSigningAllowed: () => Promise.resolve(),
+  assertSigningAllowedForPayload: () => Promise.resolve(),
+}));
+
 const mockSign = vi.fn();
 const mockGetOrgWallet = vi.fn();
 

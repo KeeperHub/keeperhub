@@ -30,6 +30,7 @@
  * URL can carry the signed bytes of a refused send.
  */
 
+import { isOwnAppUrl } from "@/lib/app-origin";
 import { redactOrganizationEndpoints } from "./engine/organization-hosts";
 import { scrubSignedTransactions } from "./scrub-signed-transactions";
 
@@ -259,7 +260,9 @@ function replaceAllUrls(text: string): string {
   if (!text) {
     return text;
   }
-  return maskUserinfo(text).replace(URL_RE, URL_PLACEHOLDER);
+  return maskUserinfo(text).replace(URL_RE, (match) =>
+    isOwnAppUrl(match) ? match : URL_PLACEHOLDER
+  );
 }
 
 /**

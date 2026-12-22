@@ -37,6 +37,13 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/organizations/{organizationId}/policies/{policyId}",
+      "route_file": "app/api/organizations/[organizationId]/policies/[policyId]/route.ts",
+      "source": "docs/api/policies.md",
+      "line": 318
+    },
+    {
+      "method": "DELETE",
       "path": "/api/organizations/{organizationId}/transfer-ownership",
       "route_file": "app/api/organizations/[organizationId]/transfer-ownership/route.ts",
       "source": "docs/api/organizations.md",
@@ -167,7 +174,7 @@
       "path": "/api/execute/{executionId}/status",
       "route_file": "app/api/execute/[executionId]/status/route.ts",
       "source": "docs/api/direct-execution.md",
-      "line": 1194
+      "line": 1197
     },
     {
       "method": "GET",
@@ -224,6 +231,27 @@
       "route_file": "app/api/organizations/[organizationId]/failure-alerts/preview/route.ts",
       "source": "docs/api/failure-alerts.md",
       "line": 139
+    },
+    {
+      "method": "GET",
+      "path": "/api/organizations/{organizationId}/policies",
+      "route_file": "app/api/organizations/[organizationId]/policies/route.ts",
+      "source": "docs/api/policies.md",
+      "line": 271
+    },
+    {
+      "method": "GET",
+      "path": "/api/organizations/{organizationId}/policies/catalog",
+      "route_file": "app/api/organizations/[organizationId]/policies/catalog/route.ts",
+      "source": "docs/api/policies.md",
+      "line": 335
+    },
+    {
+      "method": "GET",
+      "path": "/api/organizations/{organizationId}/policy-decisions",
+      "route_file": "app/api/organizations/[organizationId]/policy-decisions/route.ts",
+      "source": "docs/api/policies.md",
+      "line": 345
     },
     {
       "method": "GET",
@@ -388,6 +416,13 @@
     },
     {
       "method": "PATCH",
+      "path": "/api/organizations/{organizationId}/policies/{policyId}",
+      "route_file": "app/api/organizations/[organizationId]/policies/[policyId]/route.ts",
+      "source": "docs/api/policies.md",
+      "line": 317
+    },
+    {
+      "method": "PATCH",
       "path": "/api/projects/{projectId}",
       "route_file": "app/api/projects/[projectId]/route.ts",
       "source": "docs/api/projects.md",
@@ -433,28 +468,28 @@
       "path": "/api/execute/check-and-execute",
       "route_file": "app/api/execute/check-and-execute/route.ts",
       "source": "docs/api/direct-execution.md",
-      "line": 696
+      "line": 699
     },
     {
       "method": "POST",
       "path": "/api/execute/contract-call",
       "route_file": "app/api/execute/contract-call/route.ts",
       "source": "docs/api/direct-execution.md",
-      "line": 489
+      "line": 492
     },
     {
       "method": "POST",
       "path": "/api/execute/gas-top-up",
       "route_file": "app/api/execute/gas-top-up/route.ts",
       "source": "docs/api/direct-execution.md",
-      "line": 787
+      "line": 790
     },
     {
       "method": "POST",
       "path": "/api/execute/transfer",
       "route_file": "app/api/execute/transfer/route.ts",
       "source": "docs/api/direct-execution.md",
-      "line": 421
+      "line": 424
     },
     {
       "method": "POST",
@@ -511,6 +546,20 @@
       "route_file": "app/api/organizations/[organizationId]/leave/route.ts",
       "source": "docs/api/organizations.md",
       "line": 13
+    },
+    {
+      "method": "POST",
+      "path": "/api/organizations/{organizationId}/policies",
+      "route_file": "app/api/organizations/[organizationId]/policies/route.ts",
+      "source": "docs/api/policies.md",
+      "line": 296
+    },
+    {
+      "method": "POST",
+      "path": "/api/organizations/{organizationId}/policies/simulate",
+      "route_file": "app/api/organizations/[organizationId]/policies/simulate/route.ts",
+      "source": "docs/api/policies.md",
+      "line": 324
     },
     {
       "method": "POST",
@@ -636,7 +685,7 @@
       "path": "/api/workflows/{workflowId}/simulate",
       "route_file": "app/api/workflows/[workflowId]/simulate/route.ts",
       "source": "docs/api/direct-execution.md",
-      "line": 1390
+      "line": 1393
     },
     {
       "method": "POST",

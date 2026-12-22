@@ -7,7 +7,9 @@ import { NextResponse } from "next/server";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import type { PauseChange } from "@/lib/notifications/failure-alerts/pause-copy";
 import {
+  type Authenticated,
   authenticate,
+  type OrgAccess,
   orgAccess,
   readJsonObject,
   requireManager,
@@ -32,6 +34,24 @@ function pauseAction(change: PauseChange): AuditAction {
     : AUDIT_ACTIONS.workflowFailureAlertsChanged;
 }
 
+/**
+ * Access to one workflow's alert settings.
+ *
+ * orgAccess asks only whether the caller belongs to the organization. Every
+ * other workflow route also requires them to be acting in it, so that an
+ * integrator naming one organization cannot read another's member list and
+ * notification connections through this route. Same rule here.
+ */
+async function alertsAccess(
+  auth: Authenticated,
+  workflowOrganizationId: string
+): Promise<OrgAccess | NextResponse> {
+  if (auth.organizationId !== workflowOrganizationId) {
+    return NextResponse.json({ error: "Workflow not found" }, { status: 404 });
+  }
+  return await orgAccess(auth, workflowOrganizationId);
+}
+
 /** The workflow's failure notifications: org default, its override, its state. */
 export async function GET(
   request: Request,
@@ -46,7 +66,7 @@ export async function GET(
     }
     const workflow = await loadWorkflowForAlerts(workflowId);
     const access = workflow
-      ? await orgAccess(auth, workflow.organizationId)
+      ? await alertsAccess(auth, workflow.organizationId)
       : null;
     if (!(workflow && access) || access instanceof NextResponse) {
       return NextResponse.json({ error: "Workflow not found" }, { status: 404 });
@@ -78,7 +98,7 @@ export async function PUT(
     }
     const workflow = await loadWorkflowForAlerts(workflowId);
     const access = workflow
-      ? await orgAccess(auth, workflow.organizationId)
+      ? await alertsAccess(auth, workflow.organizationId)
       : null;
     if (!(workflow && access) || access instanceof NextResponse) {
       return NextResponse.json({ error: "Workflow not found" }, { status: 404 });
