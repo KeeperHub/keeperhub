@@ -109,7 +109,7 @@ describe("execution retention purge (real database)", () => {
   let queryClient: ReturnType<typeof postgres>;
   let db: ReturnType<typeof drizzle>;
   let runRetentionPurge: Purge["runRetentionPurge"];
-  let planWindowExecutionIdsQuery: Purge["planWindowExecutionIdsQuery"];
+  let planWindowRunsQuery: Purge["planWindowRunsQuery"];
   let planWindowLogIdsQuery: Purge["planWindowLogIdsQuery"];
   let planWindowLogCountQuery: Purge["planWindowLogCountQuery"];
   let floorPageQuery: Purge["floorPageQuery"];
@@ -119,7 +119,6 @@ describe("execution retention purge (real database)", () => {
   let softDeletedCountQuery: Purge["softDeletedCountQuery"];
   let workflowChunk: Purge["PLAN_WINDOW_WORKFLOW_CHUNK"];
   let runsPerRead: Purge["PLAN_WINDOW_RUNS_PER_READ"];
-  let resumableStartedAtQuery: Purge["resumableStartedAtQuery"];
   let getOrgLogRetentionCutoff: Progress["getOrgLogRetentionCutoff"];
 
   async function cleanup(): Promise<void> {
@@ -323,7 +322,7 @@ describe("execution retention purge (real database)", () => {
     db = drizzle(queryClient);
     ({
       runRetentionPurge,
-      planWindowExecutionIdsQuery,
+      planWindowRunsQuery,
       planWindowLogIdsQuery,
       planWindowLogCountQuery,
       floorPageQuery,
@@ -333,7 +332,6 @@ describe("execution retention purge (real database)", () => {
       softDeletedCountQuery,
       PLAN_WINDOW_WORKFLOW_CHUNK: workflowChunk,
       PLAN_WINDOW_RUNS_PER_READ: runsPerRead,
-      resumableStartedAtQuery,
     } = await import("@/lib/retention/purge-executions"));
     ({ getOrgLogRetentionCutoff } = await import("@/lib/retention/progress"));
   });
@@ -701,7 +699,7 @@ describe("execution retention purge (real database)", () => {
     const explain = explainWithIndexPlans;
 
     const runsPlan = await explain(
-      planWindowExecutionIdsQuery(
+      planWindowRunsQuery(
         [`${ORG_NONE}_wf`],
         daysAgo(400),
         daysAgo(7),
@@ -711,7 +709,7 @@ describe("execution retention purge (real database)", () => {
     // The width a slice actually starts at since KEEP-1360, which is the one
     // that has to stay off the global started_at index on a full table.
     const cappedPlan = await explain(
-      planWindowExecutionIdsQuery(
+      planWindowRunsQuery(
         [`${ORG_NONE}_wf`],
         daysAgo(400),
         new Date(daysAgo(400).getTime() + PRODUCTION_SLICE_MS),
@@ -729,17 +727,11 @@ describe("execution retention purge (real database)", () => {
     expect(runsPlan).toContain('"Index Name"');
     expect(cappedPlan).not.toContain('"Node Type":"Seq Scan"');
     expect(cappedPlan).toContain('"Index Name"');
-    // The skipped-run read is the only one here that crosses a join, so
-    // enable_seqscan = off reaches both tables. Neither side may fall back.
-    const resumablePlan = await explain(
-      resumableStartedAtQuery(
-        ORG_NONE,
-        daysAgo(400),
-        new Date(daysAgo(400).getTime() + PRODUCTION_SLICE_MS)
-      ).toSQL()
-    );
-    expect(resumablePlan).not.toContain('"Node Type":"Seq Scan"');
-    expect(resumablePlan).toContain('"Index Name"');
+    // No read in the drain may reach the status index: it holds every
+    // organization's runs, so its cost would not depend on this one.
+    for (const plan of [runsPlan, cappedPlan, logsPlan, countPlan]) {
+      expect(plan).not.toContain("idx_workflow_executions_status");
+    }
     expect(logsPlan).not.toContain('"Node Type":"Seq Scan"');
     expect(logsPlan).toContain("idx_exec_logs_execution_id");
     expect(countPlan).not.toContain('"Node Type":"Seq Scan"');
