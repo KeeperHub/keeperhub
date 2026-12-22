@@ -1,5 +1,5 @@
-// The db-prep runbook for 0187, end to end on scratch databases: a database at
-// 0186 with wallet rows takes the whole file in one transaction (twice), keeps
+// The db-prep runbook for 0194, end to end on scratch databases: a database at
+// 0193 with wallet rows takes the whole file in one transaction (twice), keeps
 // working for the old app, then deploys with no table lock and ends with the
 // same organization_wallets schema as a fresh migrate.
 
@@ -18,7 +18,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-const LAST_BEFORE = 186;
+const LAST_BEFORE = 193;
 const DRIZZLE_DIR = path.join(process.cwd(), "drizzle");
 const FILE = path.join(DRIZZLE_DIR, "0194_org_wallets_primary_label.sql");
 const BREAKPOINT = "--> statement-breakpoint";
@@ -82,7 +82,7 @@ async function tableSchema(database: string): Promise<string[]> {
   });
 }
 
-describe.skipIf(skip)("db-prep runbook for 0187", () => {
+describe.skipIf(skip)("db-prep runbook for 0194", () => {
   const suffix = `${process.pid}_${Date.now()}`;
   const prepped = `kh_orgw_prep_${suffix}`;
   const fresh = `kh_orgw_fresh_${suffix}`;

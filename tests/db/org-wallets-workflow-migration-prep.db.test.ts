@@ -1,4 +1,4 @@
-// The db-prep runbook for 0189 on scratch databases: a database at 0188 takes
+// The db-prep runbook for 0196 on scratch databases: a database at 0195 takes
 // the whole file in one transaction (twice), keeps the old app's runs working,
 // then deploys with no table lock and matches a fresh migrate.
 
@@ -17,7 +17,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-const LAST_BEFORE = 188;
+const LAST_BEFORE = 195;
 const DRIZZLE_DIR = path.join(process.cwd(), "drizzle");
 const FILE = path.join(DRIZZLE_DIR, "0196_org_wallets_workflow.sql");
 const BREAKPOINT = "--> statement-breakpoint";
@@ -85,7 +85,7 @@ async function schemaOf(database: string): Promise<string[]> {
   });
 }
 
-describe.skipIf(skip)("db-prep runbook for 0189", () => {
+describe.skipIf(skip)("db-prep runbook for 0196", () => {
   const suffix = `${process.pid}_${Date.now()}`;
   const prepped = `kh_orgw_wf_prep_${suffix}`;
   const fresh = `kh_orgw_wf_fresh_${suffix}`;
