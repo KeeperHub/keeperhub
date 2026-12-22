@@ -16,8 +16,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { TOOLTIP_DELAY_MS } from "@/components/workflow-trigger-status";
 import { cn } from "@/lib/utils";
+
+// Row tooltips wait, so a pointer moving down the list does not open each one.
+const ROW_TOOLTIP_DELAY_MS = 400;
 
 type FilterPopoverProps = {
   label: string;
@@ -182,10 +184,10 @@ export function FilterCheckbox({
     return row;
   }
   return (
-    <Tooltip delayDuration={TOOLTIP_DELAY_MS}>
+    <Tooltip delayDuration={ROW_TOOLTIP_DELAY_MS}>
       <TooltipTrigger asChild>{row}</TooltipTrigger>
       <TooltipContent
-        className="min-w-56 max-w-[min(20rem,var(--radix-tooltip-content-available-width))]"
+        className="min-w-[min(14rem,var(--radix-tooltip-content-available-width))] max-w-[min(20rem,var(--radix-tooltip-content-available-width))]"
         collisionPadding={8}
         side="right"
       >

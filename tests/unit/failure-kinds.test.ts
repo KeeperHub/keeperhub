@@ -95,6 +95,7 @@ describe("FAILURE_KINDS", () => {
       expect(description).toBe(
         `${kind.label} failure: ${kind.help} ${kind.advice}`
       );
+      expect(description).toMatch(new RegExp(`^${kind.label} failure: \\S`));
       expect(STATUS_TOOLTIPS[kind.status]).toBe(description);
       expect(
         ERROR_KINDS.find((row) => row.value === kind.status)?.description

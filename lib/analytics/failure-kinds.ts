@@ -53,7 +53,7 @@ export const FAILURE_KINDS = [
     setting: "countExternal",
     platformSide: false,
     hint: "a service the workflow calls",
-    help: "a service the workflow calls or the network, such as an API or webhook that is down, your own RPC endpoint or relay, block builders that refuse a bundle, or a base fee above the step's Max Fee. A bundle step that sent nothing because an RPC, KeeperHub's included, was behind or an earlier transaction from the wallet is still waiting counts here too.",
+    help: "a service the workflow calls or the network, such as an API or webhook that is down, your own RPC endpoint or relay, block builders that refuse a bundle, or a base fee above the step's Max Fee. A bundle step that sent nothing because an RPC or the signer, KeeperHub's included, was slow or behind, or an earlier transaction from the wallet is still waiting counts here too.",
     advice:
       "It often works on a later run; if it keeps failing, check your own endpoint, RPC or relay, or the step's Max Fee.",
   },
