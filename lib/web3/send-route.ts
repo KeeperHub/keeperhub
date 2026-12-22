@@ -4,6 +4,7 @@ import {
   classifyRpcError,
   type Delivery,
   isDuplicateMessage,
+  parseJsonRpcAnswer,
 } from "@/lib/web3/json-rpc-answer";
 import { rpcErrorOf } from "@/lib/web3/revert-data";
 
@@ -33,7 +34,38 @@ export function deliveryOfBroadcastError(
     return "refused";
   }
   const rpcError = rpcErrorOf(error);
-  return rpcError ? classifyRpcError(rpcError) : "unknown";
+  if (rpcError) {
+    return classifyRpcError(rpcError);
+  }
+  return httpClientErrorDelivery(error) ?? "unknown";
+}
+
+// ethers' SERVER_ERROR states the HTTP answer as `info.responseStatus`, e.g. "403 Forbidden".
+const HTTP_CLIENT_ERROR_STATUS = /^4\d\d\b/;
+
+/**
+ * An HTTP 4xx answer: the gateway turned the request down (auth, quota, rate
+ * limit) before any node took the bytes. A JSON-RPC error in its body still
+ * decides, so an internal error or a timeout stays unknown. Undefined for
+ * anything else, a 5xx included, as that can follow a forward.
+ */
+function httpClientErrorDelivery(error: unknown): Delivery | undefined {
+  const info = (
+    error as {
+      info?: { responseStatus?: unknown; responseBody?: unknown };
+    } | null
+  )?.info;
+  if (
+    typeof info?.responseStatus !== "string" ||
+    !HTTP_CLIENT_ERROR_STATUS.test(info.responseStatus)
+  ) {
+    return;
+  }
+  const answer =
+    typeof info.responseBody === "string"
+      ? parseJsonRpcAnswer(info.responseBody)
+      : undefined;
+  return answer?.error ? classifyRpcError(answer.error) : "refused";
 }
 
 /**
