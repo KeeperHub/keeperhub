@@ -8,7 +8,6 @@ import {
   inArray,
   isNotNull,
   lt,
-  min,
   notInArray,
   type SQL,
   sql,
@@ -67,6 +66,10 @@ const RESUMABLE_EXECUTION_STATUSES: readonly WorkflowExecutionStatus[] = [
   "phantom",
   "unconfirmed",
 ];
+
+const RESUMABLE_STATUS_SET: ReadonlySet<string> = new Set(
+  RESUMABLE_EXECUTION_STATUSES
+);
 
 /**
  * Executions scanned per statement in the run-row pass. One execution carries
@@ -401,7 +404,7 @@ export function floorCountQuery(cutoff: Date) {
  * workflows it expects matches everywhere and answers that join with a
  * sequential scan of the whole step-log table, which outlives the statement
  * timeout and failed every run that reached the organization. So the drain
- * loads the organization's workflow ids, reads eligible runs for a small chunk
+ * loads the organization's workflow ids, reads the runs of a small chunk
  * of them within one time slice, and reads step logs for a bounded list of
  * those runs. Every statement is keyed by explicit ids on an indexed column and
  * runs with sequential scans priced out (see withIndexPlans), so the planner
@@ -502,11 +505,18 @@ type Querier = Pick<typeof db, "select">;
 type DrainProgress = { rows: number };
 
 /**
- * Eligible runs of one chunk of an organization's workflows inside one time
- * slice, at most `limit` of them. Exported so a test can EXPLAIN the SQL the
- * pass really sends.
+ * Runs of one chunk of an organization's workflows inside one time slice, at
+ * most `limit` of them, resumable ones included. Exported so a test can
+ * EXPLAIN the SQL the pass really sends.
+ *
+ * The drain sorts out the resumable runs itself (splitResumableRuns) rather
+ * than in a status predicate, so this one read also finds the runs the
+ * watermark has to stop at. A separate read for those, filtered on status, was
+ * answered from idx_workflow_executions_status: every organization's runs,
+ * full of dead entries between vacuums, so its cost had nothing to do with the
+ * organization being drained.
  */
-export function planWindowExecutionIdsQuery(
+export function planWindowRunsQuery(
   workflowIds: string[],
   from: Date,
   to: Date,
@@ -514,17 +524,42 @@ export function planWindowExecutionIdsQuery(
   querier: Querier = db
 ) {
   return querier
-    .select({ id: workflowExecutions.id })
+    .select({
+      id: workflowExecutions.id,
+      status: workflowExecutions.status,
+      startedAt: workflowExecutions.startedAt,
+    })
     .from(workflowExecutions)
     .where(
       and(
         inArray(workflowExecutions.workflowId, workflowIds),
         gte(workflowExecutions.startedAt, from),
-        lt(workflowExecutions.startedAt, to),
-        notInArray(workflowExecutions.status, [...RESUMABLE_EXECUTION_STATUSES])
+        lt(workflowExecutions.startedAt, to)
       )
     )
     .limit(limit);
+}
+
+/**
+ * Split one runs read into the runs whose step logs may go and the start of
+ * the oldest run that can still resume, or null when there is none.
+ */
+function splitResumableRuns(
+  runs: Array<{ id: string; status: string; startedAt: Date }>
+): { executionIds: string[]; oldestResumable: number | null } {
+  const executionIds: string[] = [];
+  let oldestResumable: number | null = null;
+  for (const run of runs) {
+    if (!RESUMABLE_STATUS_SET.has(run.status)) {
+      executionIds.push(run.id);
+      continue;
+    }
+    const startedAt = run.startedAt.getTime();
+    if (oldestResumable === null || startedAt < oldestResumable) {
+      oldestResumable = startedAt;
+    }
+  }
+  return { executionIds, oldestResumable };
 }
 
 /**
@@ -563,10 +598,7 @@ export function planWindowLogCountQuery(
  * explicit ids on an indexed column, optionally under a tighter
  * statement_timeout than the pool's. Both settings are local to the
  * transaction, so nothing leaks to the next query that borrows the pooled
- * connection. Most reads here touch one table; the resumable-run read joins
- * workflow_executions to workflows, so for that one enable_seqscan reaches
- * both -- which is the intent, since either side falling back to a sequential
- * scan is the plan this bound exists to catch.
+ * connection.
  *
  * `set_config(..., true)` rather than two `SET LOCAL` statements: it is the
  * same local scope in one round trip, and the plan-window pass issues one of
@@ -595,16 +627,10 @@ function withIndexPlans<T>(
  * chunks before it were read in full over the larger range, so they are already
  * done for the smaller one:
  *
- * - a workflow chunk with more eligible runs in it than one read may return;
+ * - a workflow chunk with more runs in it than one read may return;
  * - a cancelled runs read, which is how a slice too wide for the planner to
  *   answer from (workflow_id, started_at) announces itself (KEEP-1360). That one
  *   lowers the ceiling as well as the slice.
- *
- * Narrowing works for those two because each reads exactly the slice. The
- * skipped-run read does not: it is anchored at `from`, so the slice width is not
- * what makes it expensive, and a cancellation there ends the organization's
- * drain instead. See the branch itself for why that converges and narrowing
- * would not.
  *
  * The ceiling is not a one-way ratchet. A cancelled read is not proof of a
  * planner flip -- contention or a cold cache produces one too -- so after
@@ -647,12 +673,11 @@ async function drainPlanWindow(
   let spanCeiling = cap;
   let span = cap;
   let cleanSlices = 0;
-  // The last watermark this drain claimed, so a stop can tell progress from a
-  // standstill. Counting writes would not: setPurgeWatermark upserts with
-  // GREATEST, and a run still sitting in a resumable status pins the claim to its
-  // own started_at, which can be `from` itself -- so the write happens, changes
-  // nothing, and the next run begins in the same place.
-  let claimed: Date | null = null;
+  // Oldest resumable run any read of this drain has seen, so it covers
+  // [from, sliceEnd) rather than one slice: setPurgeWatermark upserts with
+  // GREATEST, so a claim made from one slice alone would carry the watermark
+  // past a run an earlier slice had to skip.
+  let oldestResumable: number | null = null;
   let firstChunk = 0;
 
   while (sliceStart < end) {
@@ -672,21 +697,19 @@ async function drainPlanWindow(
         i,
         i + PLAN_WINDOW_WORKFLOW_CHUNK
       );
-      let executionIds: string[];
+      let runs: Array<{ id: string; status: string; startedAt: Date }>;
       try {
-        executionIds = (
-          await withIndexPlans(
-            (tx) =>
-              planWindowExecutionIdsQuery(
-                workflowChunk,
-                new Date(sliceStart),
-                new Date(sliceEnd),
-                PLAN_WINDOW_RUNS_PER_READ + 1,
-                tx
-              ),
-            PLAN_WINDOW_READ_TIMEOUT_MS
-          )
-        ).map((row) => row.id);
+        runs = await withIndexPlans(
+          (tx) =>
+            planWindowRunsQuery(
+              workflowChunk,
+              new Date(sliceStart),
+              new Date(sliceEnd),
+              PLAN_WINDOW_RUNS_PER_READ + 1,
+              tx
+            ),
+          PLAN_WINDOW_READ_TIMEOUT_MS
+        );
       } catch (error) {
         if (!isStatementTimeout(error)) {
           throw error;
@@ -695,9 +718,18 @@ async function drainPlanWindow(
         break;
       }
 
-      if (executionIds.length > PLAN_WINDOW_RUNS_PER_READ) {
+      if (runs.length > PLAN_WINDOW_RUNS_PER_READ) {
         overflowAt = i;
         break;
+      }
+
+      const { executionIds, oldestResumable: chunkOldest } =
+        splitResumableRuns(runs);
+      if (
+        chunkOldest !== null &&
+        (oldestResumable === null || chunkOldest < oldestResumable)
+      ) {
+        oldestResumable = chunkOldest;
       }
 
       const drained = await drainLogsOfExecutions(
@@ -714,7 +746,7 @@ async function drainPlanWindow(
     if (cancelledAt !== null) {
       if (span <= PLAN_WINDOW_MIN_CEILING_MS) {
         throw new Error(
-          `Reading the eligible runs of one chunk of this organization's workflows took longer than ${PLAN_WINDOW_READ_TIMEOUT_MS} ms over a ${PLAN_WINDOW_MIN_CEILING_MS} ms slice`
+          `Reading the runs of one chunk of this organization's workflows took longer than ${PLAN_WINDOW_READ_TIMEOUT_MS} ms over a ${PLAN_WINDOW_MIN_CEILING_MS} ms slice`
         );
       }
       // Lowered for the whole organization, not just this slice: the doubling
@@ -734,7 +766,7 @@ async function drainPlanWindow(
     if (overflowAt !== null) {
       if (span <= PLAN_WINDOW_MIN_SLICE_MS) {
         throw new Error(
-          `More than ${PLAN_WINDOW_RUNS_PER_READ} eligible runs start within ${PLAN_WINDOW_MIN_SLICE_MS} ms in one chunk of this organization's workflows`
+          `More than ${PLAN_WINDOW_RUNS_PER_READ} runs start within ${PLAN_WINDOW_MIN_SLICE_MS} ms in one chunk of this organization's workflows`
         );
       }
       span = Math.max(Math.floor(span / 2), PLAN_WINDOW_MIN_SLICE_MS);
@@ -742,70 +774,19 @@ async function drainPlanWindow(
       continue;
     }
 
-    // Drained -- but "drained" means every read came back without the runs
-    // that can still resume. Advancing past one would move the lower bound
-    // beyond it, and since the bound is inclusive-below it would never be
-    // selected again: a run that is phantom today and succeeds tomorrow would
-    // keep its step logs until the floor pass, hundreds of days past the window
-    // its plan sells. So the watermark stops at the oldest run this pass had to
-    // skip. A dry run must not claim anything at all, since it deleted nothing.
+    // Drained -- but the runs that can still resume were skipped, not purged.
+    // Advancing past one would move the lower bound beyond it, and since the
+    // bound is inclusive-below it would never be selected again: a run that is
+    // phantom today and succeeds tomorrow would keep its step logs until the
+    // floor pass, hundreds of days past the window its plan sells. So the
+    // watermark stops at the oldest run this drain had to skip. A dry run must
+    // not claim anything at all, since it deleted nothing.
     if (!config.dryRun) {
-      // Bounded and cancellable like every other read in the drain. The range
-      // is [from, sliceEnd), not the slice: setPurgeWatermark upserts with
-      // GREATEST, so a slice that looked only at its own window would find no
-      // skipped run and carry the watermark past one an earlier slice stopped
-      // at.
-      let skipped: Date | null;
-      try {
-        skipped = await withIndexPlans(
-          (tx) =>
-            earliestResumableStartedAt(
-              organizationId,
-              from,
-              new Date(sliceEnd),
-              tx
-            ),
-          PLAN_WINDOW_READ_TIMEOUT_MS
-        );
-      } catch (error) {
-        if (!isStatementTimeout(error)) {
-          throw error;
-        }
-        // Narrowing the slice cannot answer this one, unlike a cancelled runs
-        // read. That read covers exactly [sliceStart, sliceEnd), so halving the
-        // slice halves what it scans; this one covers [from, sliceEnd), whose
-        // width is (sliceStart - from) + span, and halving span leaves the first
-        // term untouched -- hundreds of slices in, a halving moves the range by
-        // less than a percent. Retrying would also re-walk a slice that has
-        // already drained, probing the step logs of every run in it for nothing.
-        //
-        // Ending the drain here does converge: the next run starts at the last
-        // watermark this one wrote, so `from` itself moves up and the range
-        // really does shrink. Everything already deleted stands.
-        logWarn(
-          "[Retention] Ending a plan-window drain: the skipped-run read timed out",
-          {
-            organization_id: organizationId,
-            claimed_through: claimed?.toISOString() ?? "nothing",
-          }
-        );
-        if (!claimed || claimed.getTime() <= from.getTime()) {
-          // The lower bound did not move, so the next run starts here and stops
-          // in the same place, for good. Both halves of that arrive together: an
-          // inflated status index is what makes this read expensive AND what pins
-          // the claim, because the runs pinning it are the ones in a resumable
-          // status. Silence there would leave every log past this slice waiting
-          // for the floor pass while the run reported success.
-          throw new Error(
-            "Reading the oldest still-resumable run of this organization timed out without moving its watermark"
-          );
-        }
-        return { budgetExhausted: false };
-      }
       const claim =
-        skipped && skipped.getTime() < sliceEnd ? skipped : new Date(sliceEnd);
-      await setPurgeWatermark(organizationId, claim);
-      claimed = claim;
+        oldestResumable !== null && oldestResumable < sliceEnd
+          ? oldestResumable
+          : sliceEnd;
+      await setPurgeWatermark(organizationId, new Date(claim));
     }
 
     sliceStart = sliceEnd;
@@ -883,56 +864,6 @@ function describeError(error: unknown): string {
     typeof cause?.message === "string" ? cause.message : error.message;
   const code = typeof cause?.code === "string" ? ` (${cause.code})` : "";
   return `${reason.split("\n")[0].slice(0, 200)}${code}`;
-}
-
-/**
- * The oldest run in `[from, cutoff)` that the plan-window pass had to skip
- * because it can still resume, or null when it skipped nothing.
- *
- * Same join and the same range as the drain query, minus the step-log side: the
- * question is which run held the pass up, not how many logs it carries. The
- * range bound is inclusive below, so writing this instant as the watermark
- * re-selects that run on the next pass with no epsilon needed.
- */
-async function earliestResumableStartedAt(
-  organizationId: string,
-  from: Date,
-  cutoff: Date,
-  querier: Querier = db
-): Promise<Date | null> {
-  const rows = await resumableStartedAtQuery(
-    organizationId,
-    from,
-    cutoff,
-    querier
-  );
-  return rows[0]?.oldest ?? null;
-}
-
-/**
- * The oldest still-resumable run of one organization in `[from, cutoff)`.
- * Exported so a test can EXPLAIN the SQL the pass really sends -- this is the
- * only read in the drain that crosses a join, and since KEEP-1360 it runs under
- * the same tighter statement_timeout as the runs read.
- */
-export function resumableStartedAtQuery(
-  organizationId: string,
-  from: Date,
-  cutoff: Date,
-  querier: Querier = db
-) {
-  return querier
-    .select({ oldest: min(workflowExecutions.startedAt) })
-    .from(workflowExecutions)
-    .innerJoin(workflows, eq(workflows.id, workflowExecutions.workflowId))
-    .where(
-      and(
-        eq(workflows.organizationId, organizationId),
-        gte(workflowExecutions.startedAt, from),
-        lt(workflowExecutions.startedAt, cutoff),
-        inArray(workflowExecutions.status, [...RESUMABLE_EXECUTION_STATUSES])
-      )
-    );
 }
 
 /**
