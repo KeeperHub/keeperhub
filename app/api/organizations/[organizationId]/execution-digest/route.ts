@@ -2,7 +2,6 @@ import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { member, workflowExecutionDigestSettings } from "@/lib/db/schema";
-import type { Tx } from "@/lib/db/tx";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import type { AuthMethod } from "@/lib/middleware/auth-helpers";
@@ -15,6 +14,7 @@ import {
 } from "@/lib/notifications/digest-messages";
 import {
   digestPeople,
+  digestSettings,
   planIncludesDigest,
 } from "@/lib/notifications/digest-recipients";
 import type { DigestCadence } from "@/lib/notifications/execution-digest";
@@ -84,16 +84,6 @@ const NO_SETTINGS = {
   subscriberUserIds: [] as string[],
 };
 
-const settingsQuery = (executor: typeof db | Tx, organizationId: string) =>
-  executor
-    .select({
-      enabled: workflowExecutionDigestSettings.enabled,
-      cadences: workflowExecutionDigestSettings.cadences,
-      subscriberUserIds: workflowExecutionDigestSettings.subscriberUserIds,
-    })
-    .from(workflowExecutionDigestSettings)
-    .where(eq(workflowExecutionDigestSettings.organizationId, organizationId));
-
 export async function GET(
   request: Request,
   context: { params: Promise<{ organizationId: string }> }
@@ -109,7 +99,7 @@ export async function GET(
     }
 
     const [[stored], eligible] = await Promise.all([
-      settingsQuery(db, organizationId),
+      digestSettings(db, organizationId),
       planIncludesDigest(organizationId),
     ]);
     const settings = stored ?? NO_SETTINGS;
@@ -205,10 +195,6 @@ export async function PUT(
     // Keep only ids that can receive it now.
     const { recipients } = await digestPeople(organizationId, requested);
     const reachable = new Set(recipients.map((m) => m.userId));
-    // In the order sent, so the audit trail shows only real changes.
-    const subscriberUserIds = [...new Set(requested)].filter((id) =>
-      reachable.has(id)
-    );
 
     // A digest with no frequency would never send; require at least one when
     // enabling.
@@ -221,7 +207,7 @@ export async function PUT(
 
     // A digest with no recipients would send to nobody; require at least one
     // valid subscriber when enabling.
-    if (enabled && subscriberUserIds.length === 0) {
+    if (enabled && reachable.size === 0) {
       return NextResponse.json(
         { error: DIGEST_REQUIRES_SUBSCRIBER_ERROR },
         { status: 400 }
@@ -234,14 +220,18 @@ export async function PUT(
       cadences.length > 0 ? cadences : ["weekly"];
 
     const now = new Date();
-    const after = {
-      enabled,
-      cadences: persistedCadences,
-      subscriberUserIds,
-    };
     // Locked, so `before` is what this save really replaces.
-    const before = await db.transaction(async (tx) => {
-      const [previous] = await settingsQuery(tx, organizationId).for("update");
+    const { before, after } = await db.transaction(async (tx) => {
+      const [previous] = await digestSettings(tx, organizationId).for("update");
+      const before = previous ?? NO_SETTINGS;
+      const after = {
+        enabled,
+        cadences: persistedCadences,
+        // Keep the stored order, so the audit trail shows only real changes.
+        subscriberUserIds: [
+          ...new Set([...before.subscriberUserIds, ...reachable]),
+        ].filter((id) => reachable.has(id)),
+      };
       await tx
         .insert(workflowExecutionDigestSettings)
         .values({ organizationId, ...after, createdAt: now, updatedAt: now })
@@ -249,7 +239,7 @@ export async function PUT(
           target: workflowExecutionDigestSettings.organizationId,
           set: { ...after, updatedAt: now },
         });
-      return previous ?? NO_SETTINGS;
+      return { before, after };
     });
 
     await recordAuditEvent({

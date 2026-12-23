@@ -7,6 +7,7 @@ import type { Tx } from "@/lib/db/tx";
 import type { DigestOutcome } from "@/lib/email";
 import {
   digestPeople,
+  digestSettings,
   planIncludesDigest,
 } from "@/lib/notifications/digest-recipients";
 import type { DigestCadence } from "@/lib/notifications/execution-digest";
@@ -28,16 +29,6 @@ type DigestChange = {
   /** Absent when the choice no longer applied and nothing changed. */
   audit?: { before: Settings; after: Settings };
 };
-
-const settingsOf = (executor: typeof db | Tx, organizationId: string) =>
-  executor
-    .select({
-      enabled: workflowExecutionDigestSettings.enabled,
-      cadences: workflowExecutionDigestSettings.cadences,
-      subscriberUserIds: workflowExecutionDigestSettings.subscriberUserIds,
-    })
-    .from(workflowExecutionDigestSettings)
-    .where(eq(workflowExecutionDigestSettings.organizationId, organizationId));
 
 /**
  * The other people who get the digest, when the new Owner can take the
@@ -71,7 +62,7 @@ async function otherRecipients(
 
 /** Whether the accept page asks the new Owner about the digest. */
 export async function offersDigest(people: People): Promise<boolean> {
-  const [settings] = await settingsOf(db, people.organizationId);
+  const [settings] = await digestSettings(db, people.organizationId);
   return (
     (await otherRecipients(settings, people, db)) !== null &&
     (await planIncludesDigest(people.organizationId))
@@ -86,7 +77,7 @@ export async function applyDigestChoice(
   const { organizationId, previousOwnerUserId, newOwnerUserId, takeOver } =
     params;
   const [before] = params.planIncluded
-    ? await settingsOf(tx, organizationId).for("update")
+    ? await digestSettings(tx, organizationId).for("update")
     : [];
   const others = await otherRecipients(before, params, tx);
   if (!before || others === null) {

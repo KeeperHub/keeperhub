@@ -51,3 +51,24 @@ it.each([
 it("has no note when the subscribers did not change", () => {
   expect(shown([SWITCH])).not.toContain("Subscribers updated");
 });
+
+it.each([
+  [
+    "added",
+    {
+      kind: "A",
+      path: ["cadences"],
+      index: 1,
+      item: { kind: "N", rhs: "weekly" },
+    },
+  ],
+  [
+    "swapped",
+    { kind: "E", path: ["cadences", 0], lhs: "weekly", rhs: "daily" },
+  ],
+])("notes an %s frequency without a list position", (_name, change) => {
+  const html = shown([SWITCH, change]);
+  expect(html).toContain("Frequency updated");
+  expect(html).not.toContain("weekly");
+  expect(html).not.toContain("Subscribers updated");
+});

@@ -52,7 +52,11 @@ type DiffEntry = { label: string; from: string | null; to: string | null };
 // Opaque machine values that read as noise in a human feed (e.g. a definition
 // content hash). The change is still recorded; we just don't print the value.
 const HIDDEN_FIELDS = new Set(["contentHash"]);
-const SUBSCRIBERS_FIELD = "subscriberUserIds";
+// Lists are compared by position, which reads wrong; the row says this instead.
+const LIST_NOTES: Record<string, string> = {
+  subscriberUserIds: "Subscribers updated",
+  cadences: "Frequency updated",
+};
 
 function humanizeField(path: Array<string | number>): string {
   const key = String(path.at(-1) ?? "");
@@ -132,8 +136,7 @@ function diffEntries(diff: unknown, resourceType: string | null): DiffEntry[] {
     if (path.length === 0) {
       continue;
     }
-    // A list of user ids; the row says "Subscribers updated" instead.
-    if (path[0] === SUBSCRIBERS_FIELD) {
+    if (path[0] in LIST_NOTES) {
       continue;
     }
     const fieldKey = String(path.at(-1) ?? "");
@@ -237,8 +240,10 @@ const definitionChanged = (diff: unknown): boolean =>
     (path) => String(path.at(-1) ?? "") === "contentHash"
   );
 
-const subscribersChanged = (diff: unknown): boolean =>
-  changedPaths(diff).some((path) => path[0] === SUBSCRIBERS_FIELD);
+const listNotes = (diff: unknown): string[] =>
+  Object.keys(LIST_NOTES)
+    .filter((field) => changedPaths(diff).some((path) => path[0] === field))
+    .map((field) => LIST_NOTES[field]);
 
 // Resource types a feed row can open: workflows go to their editor's version
 // History; integrations and API keys open their management modal. Types with no
@@ -357,11 +362,11 @@ export function ActivityRow({
                 Definition updated
               </p>
             )}
-            {subscribersChanged(event.diff) && (
-              <p className="mt-1 text-muted-foreground text-xs">
-                Subscribers updated
+            {listNotes(event.diff).map((note) => (
+              <p className="mt-1 text-muted-foreground text-xs" key={note}>
+                {note}
               </p>
-            )}
+            ))}
             {email && (
               <p className="truncate text-muted-foreground text-xs">{email}</p>
             )}

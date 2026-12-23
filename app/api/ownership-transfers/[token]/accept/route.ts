@@ -55,6 +55,10 @@ export async function POST(
     if (takeOverDigest !== undefined && typeof takeOverDigest !== "boolean") {
       return refusal("INVALID_TAKE_OVER_DIGEST");
     }
+    // Before the step-up: a failed read must not cost the person their codes.
+    const digestPlan =
+      takeOverDigest !== undefined &&
+      (await planIncludesDigest(organizationId));
     const authorized = await authorizeAction({
       session,
       action: STEP_UP_ACTIONS.orgOwnershipAccept,
@@ -80,9 +84,6 @@ export async function POST(
     const billingMove = moves.find(
       (move) => move.kind === TRANSFER_MOVE_KINDS.billingEmail
     );
-    const digestPlan =
-      takeOverDigest !== undefined &&
-      (await planIncludesDigest(organizationId));
     const started: TransferMove[] = [];
     const result = await db
       .transaction(async (tx) => {

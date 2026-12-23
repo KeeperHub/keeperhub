@@ -263,16 +263,16 @@ describe("ownership emails", () => {
     [
       "left_to_others",
       "You chose not to get the execution digest. Alex Rivera no longer gets it either. Its other subscribers still do.",
-      "Sam Lee chose not to get the execution digest in your place, so you no longer get it. Its other subscribers still do.",
+      "Sam Lee chose not to get the execution digest in your place, so you no longer get it. Its other subscribers still do. You can subscribe again under Settings > Organization > Notifications.",
     ],
     [
       "turned_off",
       "You chose not to get the execution digest and nobody else gets it, so it is turned off. You can turn it on under Settings > Organization > Notifications.",
-      "Sam Lee chose not to get the execution digest in your place and nobody else gets it, so it is turned off.",
+      "Sam Lee chose not to get the execution digest in your place and nobody else gets it, so it is turned off. You can turn it on again under Settings > Organization > Notifications.",
     ],
     [
       "ignored",
-      "Your choice about the execution digest was not used, because it no longer applied when you accepted.",
+      "Your choice about the execution digest was not used, because it no longer applied when you accepted. Check the digest under Settings > Organization > Notifications.",
       null,
     ],
   ];

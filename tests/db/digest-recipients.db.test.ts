@@ -257,6 +257,24 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
       );
     });
 
+    it("does not record a new order as a change", async () => {
+      await store([ADMIN_2, OWNER]);
+      const { subscriberUserIds } = await read();
+      await save({
+        enabled: true,
+        cadences: ["weekly"],
+        subscriberUserIds: [...subscriberUserIds].reverse(),
+      });
+      await save({
+        enabled: true,
+        cadences: ["weekly"],
+        subscriberUserIds: [OWNER, ADMIN_2],
+      });
+      for (const [event] of audit.mock.calls) {
+        expect(event.after.subscriberUserIds).toEqual([ADMIN_2, OWNER]);
+      }
+    });
+
     it("refuses to turn it on when none of them can", async () => {
       const res = await save({
         enabled: true,
@@ -316,8 +334,8 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
         enabled: false,
         cadences: ["daily"],
         subscriberUserIds: [PLAIN],
-        lastSent: {},
       });
+      expect((await stored()).lastSent).toEqual({});
       const kept = { cadences: ["daily"], subscriberUserIds: [PLAIN] };
       expect(audit).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
@@ -534,6 +552,7 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
       expect(result.audit?.before.subscriberUserIds).toContain(OWNER);
       expect(await stored()).toMatchObject({
         enabled: true,
+        cadences: ["daily"],
         subscriberUserIds: [ADMIN, ADMIN_2, PLAIN],
       });
     });
@@ -543,6 +562,7 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
       expect((await choose(false)).outcome).toBe("left_to_others");
       expect(await stored()).toMatchObject({
         enabled: true,
+        cadences: ["daily"],
         subscriberUserIds: [ADMIN_2],
       });
     });
@@ -552,6 +572,7 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
       expect((await choose(false)).outcome).toBe("turned_off");
       expect(await stored()).toMatchObject({
         enabled: false,
+        cadences: ["daily"],
         subscriberUserIds: [PLAIN],
       });
     });
