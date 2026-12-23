@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // lib/auth pulls in lib/redis (via login-risk) which imports ioredis.
+vi.mock("server-only", () => ({}));
 vi.mock("ioredis", () => ({ Redis: class {} }));
 const { hasActiveOwner } = vi.hoisted(() => ({ hasActiveOwner: vi.fn() }));
 vi.mock("@/lib/org/active-owner", () => ({

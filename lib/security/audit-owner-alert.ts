@@ -1,7 +1,11 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { member, users } from "@/lib/db/schema";
+import { users } from "@/lib/db/schema";
 import { sendSecurityAlertEmail } from "@/lib/email";
+import {
+  loadOrgMembers,
+  reachableEmails,
+} from "@/lib/notifications/org-recipients";
 import { describeAuditAction } from "@/lib/security/audit-actions";
 import { isHighRiskAuditAction } from "@/lib/security/audit-alerts";
 
@@ -14,15 +18,9 @@ export type OwnerAlertInput = {
   when: Date;
 };
 
+/** Active owners only, at an address that reaches them (a wallet login is not an inbox). */
 async function resolveOwnerEmails(organizationId: string): Promise<string[]> {
-  const rows = await db
-    .select({ email: users.email })
-    .from(member)
-    .innerJoin(users, eq(users.id, member.userId))
-    .where(
-      and(eq(member.organizationId, organizationId), eq(member.role, "owner"))
-    );
-  return rows.map((r) => r.email).filter((e): e is string => Boolean(e));
+  return reachableEmails(await loadOrgMembers(organizationId, ["owner"]));
 }
 
 async function resolveActorLabel(

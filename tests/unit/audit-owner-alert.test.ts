@@ -1,21 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Chainable drizzle-query stubs. resolveOwnerEmails ends on `.where()`;
-// resolveActorLabel ends on `.limit()`. The terminal method returns the
-// resolved rows so the builder never needs a `then` property. The query shape
-// is picked by the selection: resolveActorLabel selects `{ name, email }`,
-// resolveOwnerEmails selects `{ email }`.
-const OWNER_ROWS = [{ email: "owner@example.com" }];
 const ACTOR_ROWS = [{ name: "Ada Lovelace", email: "actor@example.com" }];
 
-function ownerBuilder() {
-  const builder = {
-    from: () => builder,
-    innerJoin: () => builder,
-    where: () => Promise.resolve(OWNER_ROWS),
-  };
-  return builder;
-}
+const owner = (deliverable: string | null) => ({
+  userId: `user-${deliverable}`,
+  role: "owner",
+  email: "login@example.com",
+  name: null,
+  deliverable,
+});
 
 function actorBuilder() {
   const builder = {
@@ -26,21 +19,20 @@ function actorBuilder() {
   return builder;
 }
 
-const { sendSecurityAlertEmail } = vi.hoisted(() => ({
+const { sendSecurityAlertEmail, loadOrgMembers } = vi.hoisted(() => ({
   sendSecurityAlertEmail: vi.fn().mockResolvedValue(true),
+  loadOrgMembers: vi.fn(),
 }));
 
-vi.mock("@/lib/db", () => ({
-  db: {
-    select: (selection: Record<string, unknown>) =>
-      "name" in selection ? actorBuilder() : ownerBuilder(),
-  },
-}));
-vi.mock("@/lib/db/schema", () => ({
-  member: { organizationId: {}, role: {}, userId: {} },
-  users: { id: {}, email: {}, name: {} },
-}));
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/db", () => ({ db: { select: () => actorBuilder() } }));
 vi.mock("@/lib/email", () => ({ sendSecurityAlertEmail }));
+vi.mock("@/lib/notifications/org-recipients", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/lib/notifications/org-recipients")
+  >()),
+  loadOrgMembers,
+}));
 
 import { notifyOwnersOfHighRiskAction } from "@/lib/security/audit-owner-alert";
 
@@ -60,6 +52,7 @@ const baseInput = {
 
 beforeEach(() => {
   sendSecurityAlertEmail.mockClear();
+  loadOrgMembers.mockReset().mockResolvedValue([owner("owner@example.com")]);
 });
 
 describe("notifyOwnersOfHighRiskAction", () => {
@@ -75,6 +68,22 @@ describe("notifyOwnersOfHighRiskAction", () => {
       when: baseInput.when,
       resourceType: "wallet",
     });
+  });
+
+  it("emails the address that reaches each owner, once, and skips the unreachable", async () => {
+    loadOrgMembers.mockResolvedValue([
+      owner("confirmed@example.com"),
+      owner("confirmed@example.com"),
+      owner(null),
+    ]);
+    notifyOwnersOfHighRiskAction(baseInput);
+    await flush();
+
+    // loadOrgMembers leaves out deactivated accounts.
+    expect(loadOrgMembers).toHaveBeenCalledWith("org-1", ["owner"]);
+    expect(
+      sendSecurityAlertEmail.mock.calls.map(([mail]) => mail.email)
+    ).toEqual(["confirmed@example.com"]);
   });
 
   it("prefers a denormalized actorLabel over a user lookup", async () => {
