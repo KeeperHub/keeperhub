@@ -1,6 +1,7 @@
 import type { DirectExecutionReceiptEntry } from "@/lib/db/schema";
 import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import type { RevertKind } from "@/lib/web3/decode-revert-error";
+import type { RequestedCall } from "./requested-call";
 
 /**
  * `unconfirmed` is non-terminal and means a transaction was broadcast but the
@@ -54,6 +55,8 @@ export type ExecutionStatusResponse = {
   estimatedCostUsd: string | null;
   retryCount: number;
   network: string | null;
+  // The requested call, allowlisted; null for every type but contract-call and transfer.
+  requestedCall: RequestedCall | null;
   createdAt: string;
   completedAt: string | null;
   pollIntervalHint: number;

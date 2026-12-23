@@ -1853,6 +1853,147 @@ describe("Direct Execution API", () => {
       expect(data.receipts[0].receiptStatus).toBe("reverted");
     });
 
+    describe("requestedCall", () => {
+      function statusRow(
+        type: string,
+        input: unknown
+      ): Record<string, unknown> {
+        const now = new Date();
+        return {
+          id: "exec_requested",
+          organizationId: "org_test",
+          apiKeyId: "key_test",
+          type,
+          network: "11155111",
+          status: "completed",
+          transactionHash: "0xabc",
+          receipts: [],
+          gasUsedWei: null,
+          gasPriceWei: null,
+          estimatedCostUsd: null,
+          retryCount: 0,
+          input,
+          output: {},
+          error: null,
+          createdAt: now,
+          completedAt: now,
+        };
+      }
+
+      async function readStatus(): Promise<{
+        status: number;
+        data: Record<string, unknown>;
+        raw: string;
+      }> {
+        const response = await statusGET(getRequest("/exec_requested/status"), {
+          params: Promise.resolve({ executionId: "exec_requested" }),
+        });
+        const raw = await response.text();
+        return {
+          status: response.status,
+          data: JSON.parse(raw) as Record<string, unknown>,
+          raw,
+        };
+      }
+
+      it("returns the requested contract call, allowlisted", async () => {
+        setupPassingGuards();
+        mocks.statusDbResult = [
+          statusRow("contract-call", {
+            chainId: 11_155_111,
+            network: "11155111",
+            contractAddress: OWNER_ADDRESS,
+            functionName: "transfer",
+            functionArgs: `["${OWNER_ADDRESS}","1000"]`,
+            value: "0",
+            abi: `${WRITE_ABI.slice(0, 100)}... (truncated)`,
+            _rejectedConfig: { web3Connection: "eoa" },
+          }),
+        ];
+
+        const { status, data } = await readStatus();
+
+        expect(status).toBe(200);
+        expect(data.requestedCall).toEqual({
+          chainId: 11_155_111,
+          network: "11155111",
+          contractAddress: OWNER_ADDRESS,
+          functionName: "transfer",
+          functionArgs: `["${OWNER_ADDRESS}","1000"]`,
+          value: "0",
+        });
+      });
+
+      it("returns the requested transfer, allowlisted", async () => {
+        setupPassingGuards();
+        mocks.statusDbResult = [
+          statusRow("transfer", {
+            chainId: 11_155_111,
+            recipientAddress: OWNER_ADDRESS,
+            tokenAddress: "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+            amount: "1.5",
+            tokenConfig: { decimals: 6 },
+          }),
+        ];
+
+        const { data } = await readStatus();
+
+        expect(data.requestedCall).toEqual({
+          chainId: 11_155_111,
+          network: null,
+          recipientAddress: OWNER_ADDRESS,
+          tokenAddress: "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+          amount: "1.5",
+        });
+      });
+
+      it("returns null for a node execution whose config carries an Authorization header", async () => {
+        // /api/execute/node stores { actionType, ...config }, and the status
+        // route only needs mcp:read. The header must not reach a reader.
+        setupPassingGuards();
+        mocks.statusDbResult = [
+          statusRow("webhook/send-webhook", {
+            actionType: "webhook/send-webhook",
+            webhookUrl: "https://example.com/hook",
+            webhookHeaders:
+              '{"Authorization":"Bearer kh_node_secret_token","Content-Type":"application/json"}',
+          }),
+        ];
+
+        const { status, data, raw } = await readStatus();
+
+        expect(status).toBe(200);
+        expect(data).toHaveProperty("requestedCall", null);
+        expect(raw).not.toContain("kh_node_secret_token");
+        expect(raw).not.toContain("webhookHeaders");
+      });
+
+      it("returns null for direct execution types outside the allowlist", async () => {
+        setupPassingGuards();
+        for (const type of ["check-and-execute", "protocol-action"]) {
+          mocks.statusDbResult = [
+            statusRow(type, {
+              contractAddress: OWNER_ADDRESS,
+              functionName: "transfer",
+            }),
+          ];
+
+          const { data } = await readStatus();
+
+          expect(data).toHaveProperty("requestedCall", null);
+        }
+      });
+
+      it("returns null for a row with no stored input", async () => {
+        setupPassingGuards();
+        mocks.statusDbResult = [statusRow("transfer", null)];
+
+        const { data } = await readStatus();
+
+        expect(data).toHaveProperty("requestedCall", null);
+      });
+    });
+
     it("route exports GET only -- non-GET methods are intentionally 405 (Next.js auto-handler)", async () => {
       // Locks in the route's GET-only design. If a future change adds POST
       // (e.g. to "fix" 405s reported from upstream), this test forces the
