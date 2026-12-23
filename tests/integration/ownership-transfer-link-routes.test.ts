@@ -56,6 +56,8 @@ vi.mock("@/lib/org/transfer-request", () => ({
 vi.mock("@/lib/org/transfer-digest", () => ({
   offersDigest,
   applyDigestChoice,
+}));
+vi.mock("@/lib/notifications/digest-recipients", () => ({
   planIncludesDigest,
 }));
 vi.mock("@/lib/org/transfer-notices", () => ({
@@ -812,6 +814,24 @@ describe("the execution digest choice", () => {
       );
     }
   );
+
+  it("passes on that the plan no longer includes the digest", async () => {
+    planIncludesDigest.mockResolvedValue(false);
+    applyDigestChoice.mockResolvedValue({ outcome: "ignored" });
+    await accept({ takeOverDigest: true });
+    expect(applyDigestChoice).toHaveBeenCalledWith(
+      TX,
+      expect.objectContaining({ planIncluded: false })
+    );
+  });
+
+  it("still opens the link when the digest cannot be read", async () => {
+    offersDigest.mockRejectedValue(new Error("db down"));
+    const res = await view();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ offerDigest: false });
+    expect(logSystemError).toHaveBeenCalledOnce();
+  });
 
   it("adds no audit event when the choice no longer applied", async () => {
     applyDigestChoice.mockResolvedValue({ outcome: "ignored" });

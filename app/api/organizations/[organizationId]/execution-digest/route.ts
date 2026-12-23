@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { member, workflowExecutionDigestSettings } from "@/lib/db/schema";
-import { isFeatureEnabledForOrg } from "@/lib/features/server";
+import type { Tx } from "@/lib/db/tx";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
 import type { AuthMethod } from "@/lib/middleware/auth-helpers";
@@ -14,8 +14,8 @@ import {
   DIGEST_REQUIRES_SUBSCRIBER_ERROR,
 } from "@/lib/notifications/digest-messages";
 import {
-  DIGEST_FEATURE_ID,
   digestPeople,
+  planIncludesDigest,
 } from "@/lib/notifications/digest-recipients";
 import type { DigestCadence } from "@/lib/notifications/execution-digest";
 import { DIGEST_CADENCES } from "@/lib/notifications/execution-digest";
@@ -77,18 +77,22 @@ async function requireOrgManager(
   };
 }
 
-async function loadSettings(organizationId: string) {
-  const [row] = await db
+/** What an organization has until its first save. */
+const NO_SETTINGS = {
+  enabled: false,
+  cadences: ["weekly"] as DigestCadence[],
+  subscriberUserIds: [] as string[],
+};
+
+const settingsQuery = (executor: typeof db | Tx, organizationId: string) =>
+  executor
     .select({
       enabled: workflowExecutionDigestSettings.enabled,
       cadences: workflowExecutionDigestSettings.cadences,
       subscriberUserIds: workflowExecutionDigestSettings.subscriberUserIds,
     })
     .from(workflowExecutionDigestSettings)
-    .where(eq(workflowExecutionDigestSettings.organizationId, organizationId))
-    .limit(1);
-  return row;
-}
+    .where(eq(workflowExecutionDigestSettings.organizationId, organizationId));
 
 export async function GET(
   request: Request,
@@ -104,20 +108,20 @@ export async function GET(
       );
     }
 
-    const [settings, eligible] = await Promise.all([
-      loadSettings(organizationId),
-      isFeatureEnabledForOrg(DIGEST_FEATURE_ID, organizationId),
+    const [[stored], eligible] = await Promise.all([
+      settingsQuery(db, organizationId),
+      planIncludesDigest(organizationId),
     ]);
+    const settings = stored ?? NO_SETTINGS;
     const { members, recipients } = await digestPeople(
       organizationId,
-      settings?.subscriberUserIds ?? []
+      settings.subscriberUserIds
     );
-    const storedOn = settings?.enabled ?? false;
-    const noRecipients = storedOn && recipients.length === 0;
+    const noRecipients = settings.enabled && recipients.length === 0;
 
     return NextResponse.json({
-      enabled: storedOn && !noRecipients,
-      cadences: settings?.cadences ?? ["weekly"],
+      enabled: settings.enabled && !noRecipients,
+      cadences: settings.cadences,
       subscriberUserIds: recipients.map((m) => m.userId),
       noRecipients,
       eligible,
@@ -179,7 +183,7 @@ export async function PUT(
       return scopeError;
     }
 
-    if (!(await isFeatureEnabledForOrg(DIGEST_FEATURE_ID, organizationId))) {
+    if (!(await planIncludesDigest(organizationId))) {
       return NextResponse.json(
         {
           error: "Execution digests require a paid plan.",
@@ -200,7 +204,11 @@ export async function PUT(
 
     // Keep only ids that can receive it now.
     const { recipients } = await digestPeople(organizationId, requested);
-    const subscriberUserIds = recipients.map((m) => m.userId);
+    const reachable = new Set(recipients.map((m) => m.userId));
+    // In the order sent, so the audit trail shows only real changes.
+    const subscriberUserIds = [...new Set(requested)].filter((id) =>
+      reachable.has(id)
+    );
 
     // A digest with no frequency would never send; require at least one when
     // enabling.
@@ -226,25 +234,23 @@ export async function PUT(
       cadences.length > 0 ? cadences : ["weekly"];
 
     const now = new Date();
-    await db
-      .insert(workflowExecutionDigestSettings)
-      .values({
-        organizationId,
-        enabled,
-        cadences: persistedCadences,
-        subscriberUserIds,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: workflowExecutionDigestSettings.organizationId,
-        set: {
-          enabled,
-          cadences: persistedCadences,
-          subscriberUserIds,
-          updatedAt: now,
-        },
-      });
+    const after = {
+      enabled,
+      cadences: persistedCadences,
+      subscriberUserIds,
+    };
+    // Locked, so `before` is what this save really replaces.
+    const before = await db.transaction(async (tx) => {
+      const [previous] = await settingsQuery(tx, organizationId).for("update");
+      await tx
+        .insert(workflowExecutionDigestSettings)
+        .values({ organizationId, ...after, createdAt: now, updatedAt: now })
+        .onConflictDoUpdate({
+          target: workflowExecutionDigestSettings.organizationId,
+          set: { ...after, updatedAt: now },
+        });
+      return previous ?? NO_SETTINGS;
+    });
 
     await recordAuditEvent({
       actor: {
@@ -256,19 +262,12 @@ export async function PUT(
       action: AUDIT_ACTIONS.orgDigestSettingsChanged,
       resourceType: AUDIT_RESOURCE_TYPES.organization,
       resourceId: organizationId,
-      after: {
-        enabled,
-        cadences: persistedCadences,
-        subscriberUserIds,
-      },
+      before,
+      after,
       metadata: buildAuditMetadata(request),
     });
 
-    return NextResponse.json({
-      enabled,
-      cadences: persistedCadences,
-      subscriberUserIds,
-    });
+    return NextResponse.json(after);
   } catch (error) {
     logSystemError(
       ErrorCategory.DATABASE,

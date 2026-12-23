@@ -117,10 +117,10 @@ const save = (body: unknown): Promise<Response> =>
     new Request(url, { method: "PUT", body: JSON.stringify(body) }),
     context
   );
-// Other rows in a shared database do not matter here; look only at this org.
-const job = async (): Promise<void> => {
-  await runJob(new Request("http://localhost/api/internal/execution-digest"));
-};
+const job = async () =>
+  (
+    await runJob(new Request("http://localhost/api/internal/execution-digest"))
+  ).json();
 const digestSentTo = (): string[] =>
   sendDigest.mock.calls
     .map(([data]) => data)
@@ -143,7 +143,11 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
-    eligible.mockResolvedValue(true);
+    // The job goes through the whole database: only this org has the plan, so
+    // it leaves every other one alone.
+    eligible.mockImplementation((_feature, org) =>
+      Promise.resolve(org === ORG)
+    );
     sendOff.mockResolvedValue(true);
     getDigest.mockResolvedValue({ total: 3, skipped: 0 });
     caller.userId = OWNER;
@@ -230,6 +234,29 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
       expect((await stored()).subscriberUserIds).toEqual([ADMIN]);
     });
 
+    it("records what a save replaced", async () => {
+      await store([ADMIN_2, OWNER]);
+      await save({
+        enabled: true,
+        cadences: ["daily"],
+        subscriberUserIds: [OWNER, ADMIN],
+      });
+      expect(audit).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          before: {
+            enabled: true,
+            cadences: ["daily"],
+            subscriberUserIds: [ADMIN_2, OWNER],
+          },
+          after: {
+            enabled: true,
+            cadences: ["daily"],
+            subscriberUserIds: [OWNER, ADMIN],
+          },
+        })
+      );
+    });
+
     it("refuses to turn it on when none of them can", async () => {
       const res = await save({
         enabled: true,
@@ -243,19 +270,38 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
 
   describe("send job", () => {
     it("emails only the subscribers who can get it", async () => {
-      await store([OWNER, PLAIN, WALLET]);
+      await setUser(ADMIN, { deactivatedAt: new Date() });
+      await store([OWNER, PLAIN, WALLET, ADMIN]);
       await job();
       expect(digestSentTo()).toEqual([mail(OWNER)]);
       expect(sendOff).not.toHaveBeenCalled();
       expect((await stored()).lastSent.daily).toBeDefined();
     });
 
+    it("emails a wallet account at its confirmed address, one email per address", async () => {
+      await setUser(WALLET, { stepUpEmail: "confirmed@digest.test" });
+      await store([WALLET]);
+      await job();
+      expect(digestSentTo()).toEqual(["confirmed@digest.test"]);
+
+      sendDigest.mockClear();
+      await setUser(WALLET, { stepUpEmail: mail(OWNER) });
+      await db
+        .update(settings)
+        .set({ subscriberUserIds: [OWNER, WALLET], lastSent: {} })
+        .where(eq(settings.organizationId, ORG));
+      await job();
+      expect(digestSentTo()).toEqual([mail(OWNER)]);
+    });
+
     it("turns off a digest nobody can get and tells the owner, even with no runs", async () => {
       getDigest.mockResolvedValue({ total: 0, skipped: 0 });
       await store([PLAIN]);
 
-      await job();
+      const answer = await job();
 
+      expect(answer).toMatchObject({ sent: 0, errors: 0, notified: [] });
+      expect(answer.skipped).toBe(answer.orgsProcessed);
       expect(digestSentTo()).toEqual([]);
       expect(sendOff).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
@@ -279,8 +325,11 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
           actor: expect.objectContaining({
             userId: null,
             organizationId: ORG,
+            authMethod: "internal",
             actorLabel: "Execution digest",
           }),
+          // In the same transaction as the change.
+          executor: expect.objectContaining({ rollback: expect.anything() }),
           before: { enabled: true, ...kept },
           after: { enabled: false, ...kept },
         })
@@ -289,6 +338,47 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
       // Off now, so the next run does not email again.
       await job();
       expect(sendOff).toHaveBeenCalledTimes(1);
+    });
+
+    it("turns it off and emails once when two jobs run together", async () => {
+      await store([PLAIN]);
+      await Promise.all([job(), job()]);
+      expect(sendOff).toHaveBeenCalledTimes(1);
+      expect(audit).toHaveBeenCalledTimes(1);
+    });
+
+    it("turns off every frequency with the first one that is due", async () => {
+      await store([PLAIN]);
+      await db
+        .update(settings)
+        .set({
+          cadences: ["daily", "weekly"],
+          lastSent: { weekly: new Date().toISOString() },
+        })
+        .where(eq(settings.organizationId, ORG));
+      await job();
+      expect(await stored()).toMatchObject({
+        enabled: false,
+        cadences: ["daily", "weekly"],
+      });
+    });
+
+    it("stays off when the email fails", async () => {
+      sendOff.mockResolvedValue(false);
+      await store([PLAIN]);
+      expect((await job()).errors).toBe(0);
+      expect((await stored()).enabled).toBe(false);
+    });
+
+    it("only records it when nobody can be emailed", async () => {
+      for (const userId of [OWNER, ADMIN, ADMIN_2]) {
+        await setUser(userId, { emailVerified: false });
+      }
+      await store([PLAIN]);
+      expect((await job()).errors).toBe(0);
+      expect(sendOff).not.toHaveBeenCalled();
+      expect(audit).toHaveBeenCalledTimes(1);
+      expect((await stored()).enabled).toBe(false);
     });
 
     it("tells each admin on their own when the owner cannot be emailed", async () => {
@@ -327,6 +417,21 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
       await job();
       expect(sendOff).not.toHaveBeenCalled();
       expect(audit).not.toHaveBeenCalled();
+    });
+
+    it("does nothing when another run already sent it at that moment", async () => {
+      await store([PLAIN]);
+      const transaction = db.transaction.bind(db);
+      vi.spyOn(db, "transaction").mockImplementationOnce(async (...args) => {
+        await db
+          .update(settings)
+          .set({ lastSent: { daily: new Date().toISOString() } })
+          .where(eq(settings.organizationId, ORG));
+        return transaction(...args);
+      });
+      await job();
+      expect((await stored()).enabled).toBe(true);
+      expect(sendOff).not.toHaveBeenCalled();
     });
 
     it("leaves it on when the plan does not include it", async () => {
@@ -447,6 +552,22 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
         enabled: false,
         subscriberUserIds: [PLAIN],
       });
+    });
+
+    it("goes back when the transfer fails after it", async () => {
+      await store([OWNER, ADMIN_2]);
+      await expect(
+        db.transaction(async (tx) => {
+          const { outcome } = await applyDigestChoice(tx, {
+            ...people,
+            takeOver: true,
+            planIncluded: true,
+          });
+          expect(outcome).toBe("taken_over");
+          throw new Error("the billing provider failed");
+        })
+      ).rejects.toThrow("the billing provider failed");
+      expect((await stored()).subscriberUserIds).toEqual([OWNER, ADMIN_2]);
     });
 
     it("ignores the choice when it no longer applies", async () => {

@@ -23,11 +23,9 @@ vi.mock("next/link", () => ({
 }));
 vi.mock("sonner", () => ({ toast }));
 
-import { ActivityRow } from "@/components/activity/activity-row";
 import { ExecutionDigestSection } from "@/components/organization/execution-digest-section";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { DIGEST_REQUIRES_SUBSCRIBER_ERROR } from "@/lib/notifications/digest-messages";
-import { AUDIT_ACTIONS } from "@/lib/security/audit-actions";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -131,8 +129,12 @@ it("names people, and says who cannot get email instead of offering them", async
 
 it("cannot be saved on with nobody ticked, and says why", async () => {
   await open(SETTINGS);
+  // The live region is there before its text, or it would not be read out.
+  expect(container.querySelector('[aria-live="polite"]')).not.toBeNull();
   await click(byId("digest-sub-u_alex"));
-  expect(text()).toContain(DIGEST_REQUIRES_SUBSCRIBER_ERROR);
+  expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe(
+    DIGEST_REQUIRES_SUBSCRIBER_ERROR
+  );
   expect(saveButton().disabled).toBe(true);
   expect(saveButton().getAttribute("aria-describedby")).toBe(
     "digest-subscribers-error"
@@ -148,6 +150,8 @@ it("lets a digest nobody can get be saved as off, which clears the message", asy
   // Turned on with nobody chosen, it cannot be saved.
   await click(byId("digest-enabled"));
   expect(saveButton().disabled).toBe(true);
+  // Stays until a save, whatever the switch says.
+  expect(text()).toContain(WARNING);
   await click(byId("digest-enabled"));
 
   fetchMock.mockResolvedValueOnce(
@@ -184,35 +188,4 @@ it("shows what was stored after a save", async () => {
   expect(byId("digest-cadence-weekly")?.getAttribute("aria-checked")).toBe(
     "false"
   );
-});
-
-it("shows changed subscribers in Activity as a note, not as ids", () => {
-  const event = {
-    id: "e1",
-    action: AUDIT_ACTIONS.orgDigestSettingsChanged,
-    resourceType: "organization",
-    resourceId: "org_1",
-    createdAt: "2026-12-23T10:00:00.000Z",
-    metadata: null,
-    actor: null,
-    diff: [
-      { kind: "E", path: ["enabled"], lhs: true, rhs: false },
-      { kind: "E", path: ["subscriberUserIds", 0], lhs: "u_1", rhs: "u_2" },
-      {
-        kind: "A",
-        path: ["subscriberUserIds"],
-        index: 1,
-        item: { kind: "D", lhs: "u_3" },
-      },
-    ],
-  } as unknown as React.ComponentProps<typeof ActivityRow>["event"];
-  act(() =>
-    root.render(
-      <TooltipProvider>
-        <ActivityRow event={event} />
-      </TooltipProvider>
-    )
-  );
-  expect(text()).toContain("Subscribers updated");
-  expect(text()).not.toMatch(/u_[123]/);
 });

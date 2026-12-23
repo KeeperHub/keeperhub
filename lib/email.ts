@@ -16,6 +16,7 @@ import {
   logUserError,
   logWarn,
 } from "@/lib/logging";
+import { DIGEST_UNREACHABLE_REASON } from "@/lib/notifications/digest-messages";
 import { requestExpiry } from "@/lib/org/request-expiry";
 import { SUPPORT_EMAIL } from "@/lib/social-links";
 
@@ -829,7 +830,7 @@ export function sendDigestOffEmail(data: {
     subject: `The execution digest for ${org} is off`,
     title: "The execution digest is off",
     paragraphs: [
-      `The execution digest is the scheduled email summary of workflow runs, failures and gas spend. The people chosen to get it for ${org} cannot receive it: they are no longer an owner or admin, their account is deactivated, or they have no verified email. So it was turned off, and no summary was sent this time. This does not stop or change your workflows. You can see their runs under Analytics.`,
+      `The execution digest is the scheduled email summary of workflow runs, failures and gas spend. The people chosen to get it for ${org} cannot receive it: ${DIGEST_UNREACHABLE_REASON}. So it was turned off, and no summary was sent this time. This does not stop or change your workflows. You can see their runs under Analytics.`,
       `To send it again, turn it on ${DIGEST_SETTINGS} and choose at least one subscriber.`,
     ],
     footer: `You get this because you are an owner or admin of ${org}.`,

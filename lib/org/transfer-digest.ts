@@ -5,10 +5,9 @@ import { db } from "@/lib/db";
 import { workflowExecutionDigestSettings } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
 import type { DigestOutcome } from "@/lib/email";
-import { isFeatureEnabledForOrg } from "@/lib/features/server";
 import {
-  DIGEST_FEATURE_ID,
   digestPeople,
+  planIncludesDigest,
 } from "@/lib/notifications/digest-recipients";
 import type { DigestCadence } from "@/lib/notifications/execution-digest";
 
@@ -69,9 +68,6 @@ async function otherRecipients(
     ? ids.filter((id) => id !== previousOwnerUserId)
     : null;
 }
-
-export const planIncludesDigest = (organizationId: string): Promise<boolean> =>
-  isFeatureEnabledForOrg(DIGEST_FEATURE_ID, organizationId);
 
 /** Whether the accept page asks the new Owner about the digest. */
 export async function offersDigest(people: People): Promise<boolean> {

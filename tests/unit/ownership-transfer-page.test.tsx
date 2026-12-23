@@ -697,4 +697,44 @@ describe("the execution digest checkbox", () => {
       takeOverDigest: false,
     });
   });
+
+  async function untick(): Promise<void> {
+    await act(async () => {
+      digestBox()?.click();
+      await settle();
+    });
+  }
+
+  it("cannot be changed while the request is being sent", async () => {
+    await openWithDigest();
+    acceptOwnershipLink.mockReturnValueOnce(new Promise(() => undefined));
+    await click("Accept");
+    expect(digestBox()?.disabled).toBe(true);
+  });
+
+  it("keeps an unticked choice for a wallet account that has to sign again", async () => {
+    session.email = WALLET_EMAIL;
+    await openWithDigest();
+    await untick();
+    const challenge = (id: string): Response =>
+      answer(401, {
+        code: "signature_required",
+        challenge: id,
+        required: ["wallet"],
+      });
+    signStepUpChallenge.mockRejectedValueOnce(new Error("rejected"));
+    acceptOwnershipLink.mockResolvedValueOnce(challenge("c1"));
+    await click("Accept");
+    expect(digestBox()?.getAttribute("aria-checked")).toBe("false");
+
+    signStepUpChallenge.mockResolvedValueOnce("0xsig");
+    acceptOwnershipLink
+      .mockResolvedValueOnce(challenge("c2"))
+      .mockResolvedValueOnce(answer(200, { organizationId: "org_1" }));
+    await click("Accept");
+    expect(acceptOwnershipLink).toHaveBeenLastCalledWith("tok_1", {
+      signature: "0xsig",
+      takeOverDigest: false,
+    });
+  });
 });

@@ -7,7 +7,7 @@ import { member, users } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
 import { deliverableAddress } from "@/lib/notifications/deliverable-address";
 
-// Which org members can be emailed, shared by quota warnings and failure alerts.
+// Which org members can be emailed, shared by everything that emails an org.
 
 export type OrgMember = {
   userId: string;

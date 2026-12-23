@@ -20,6 +20,7 @@ import { isBillingEnabled } from "@/lib/billing/feature-flag";
 import {
   DIGEST_REQUIRES_CADENCE_ERROR,
   DIGEST_REQUIRES_SUBSCRIBER_ERROR,
+  DIGEST_UNREACHABLE_REASON,
 } from "@/lib/notifications/digest-messages";
 
 type Cadence = "daily" | "weekly" | "monthly";
@@ -262,11 +263,10 @@ export function ExecutionDigestSection({
       {heading}
       {noRecipients && (
         <Notice role="status" tone="warning">
-          The people chosen for this digest cannot receive it: they are no
-          longer an owner or admin, their account is deactivated, or they have
-          no verified email. So it is not being sent. To send it again, turn it
-          on and choose at least one subscriber. To keep it off, leave the
-          switch off and press Save changes.
+          The people chosen for this digest cannot receive it:{" "}
+          {DIGEST_UNREACHABLE_REASON}. So it is not being sent. To send it
+          again, turn it on and choose at least one subscriber. To keep it off,
+          leave the switch off and press Save changes.
         </Notice>
       )}
       <div className="flex items-center justify-between gap-2">
@@ -343,7 +343,7 @@ export function ExecutionDigestSection({
                   htmlFor={`digest-sub-${m.userId}`}
                 >
                   {memberLabel(m)}
-                  <span className="ml-1 text-muted-foreground text-xs">
+                  <span className="text-muted-foreground text-xs">
                     ({m.role})
                   </span>
                 </Label>

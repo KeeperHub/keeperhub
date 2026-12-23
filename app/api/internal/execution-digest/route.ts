@@ -19,12 +19,11 @@ import {
   sendDigestOffEmail,
   sendWorkflowExecutionDigestEmail,
 } from "@/lib/email";
-import { isFeatureEnabledForOrg } from "@/lib/features/server";
 import { authenticateInternalService } from "@/lib/internal-service-auth";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import {
-  DIGEST_FEATURE_ID,
   digestPeople,
+  planIncludesDigest,
 } from "@/lib/notifications/digest-recipients";
 import type { DigestCadence } from "@/lib/notifications/execution-digest";
 import {
@@ -166,7 +165,7 @@ async function processOrg(
     return null;
   }
   // Re-check plan at send time so a downgraded org stops receiving digests.
-  if (!(await isFeatureEnabledForOrg(DIGEST_FEATURE_ID, organizationId))) {
+  if (!(await planIncludesDigest(organizationId))) {
     return null;
   }
 

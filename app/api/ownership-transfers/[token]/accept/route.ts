@@ -4,11 +4,9 @@ import { isDeadlock } from "@/lib/db/errors";
 import { ErrorCategory, logSystemError, logSystemWarn } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
+import { planIncludesDigest } from "@/lib/notifications/digest-recipients";
 import { readFields } from "@/lib/org/transfer-body";
-import {
-  applyDigestChoice,
-  planIncludesDigest,
-} from "@/lib/org/transfer-digest";
+import { applyDigestChoice } from "@/lib/org/transfer-digest";
 import { refusal } from "@/lib/org/transfer-errors";
 import { closed, openLink } from "@/lib/org/transfer-link";
 import {

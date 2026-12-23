@@ -258,7 +258,7 @@ describe("ownership emails", () => {
     [
       "taken_over",
       "The execution digest now comes to you instead of Alex Rivera.",
-      "The execution digest now goes to Sam Lee instead of you.",
+      "The execution digest now goes to Sam Lee instead of you. You can subscribe again under Settings > Organization > Notifications.",
     ],
     [
       "left_to_others",
@@ -267,7 +267,7 @@ describe("ownership emails", () => {
     ],
     [
       "turned_off",
-      "You chose not to get the execution digest and nobody else gets it, so it is turned off.",
+      "You chose not to get the execution digest and nobody else gets it, so it is turned off. You can turn it on under Settings > Organization > Notifications.",
       "Sam Lee chose not to get the execution digest in your place and nobody else gets it, so it is turned off.",
     ],
     [

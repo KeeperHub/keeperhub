@@ -22,6 +22,20 @@ export async function GET(
       return opened.response;
     }
     const { request: found } = opened;
+    // Optional extra: when it cannot be read, the link still opens without it.
+    const offerDigest = await offersDigest({
+      organizationId: found.organizationId,
+      previousOwnerUserId: found.fromUserId,
+      newOwnerUserId: found.toUserId,
+    }).catch((error: unknown) => {
+      logSystemError(
+        ErrorCategory.DATABASE,
+        "[Transfer ownership] Digest lookup failed",
+        error,
+        { endpoint: "/api/ownership-transfers/[token]", operation: "digest" }
+      );
+      return false;
+    });
     return NextResponse.json({
       organizationId: found.organizationId,
       organizationName: found.organizationName,
@@ -29,11 +43,7 @@ export async function GET(
       // Shown beside the name, which anyone can set; wallet logins are not mail.
       fromEmail: isWalletEmail(found.fromEmail) ? null : found.fromEmail,
       expiresAt: found.expiresAt.toISOString(),
-      offerDigest: await offersDigest({
-        organizationId: found.organizationId,
-        previousOwnerUserId: found.fromUserId,
-        newOwnerUserId: found.toUserId,
-      }),
+      offerDigest,
     });
   } catch (error) {
     logSystemError(

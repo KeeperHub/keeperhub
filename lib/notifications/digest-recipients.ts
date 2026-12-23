@@ -2,15 +2,18 @@ import "server-only";
 
 import { db } from "@/lib/db";
 import type { Tx } from "@/lib/db/tx";
+import { isFeatureEnabledForOrg } from "@/lib/features/server";
 import { SUBSCRIBABLE_ROLES } from "@/lib/notifications/execution-digest";
 import { loadOrgMembers, type OrgMember } from "./org-recipients";
 
-export const DIGEST_FEATURE_ID = "notifications.execution-digest" as const;
+export const planIncludesDigest = (organizationId: string): Promise<boolean> =>
+  isFeatureEnabledForOrg("notifications.execution-digest", organizationId);
 
 /**
  * Who can get the organization's digest now, and which of the stored
  * subscribers still can: an active owner or admin with an address we can email.
- * Stored ids are never cleaned up, so every reader and sender goes through here.
+ * Stored ids stay when a role or account changes, so every reader and sender
+ * goes through here.
  */
 export async function digestPeople(
   organizationId: string,
