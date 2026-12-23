@@ -1,11 +1,7 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import {
-  member,
-  users,
-  workflowExecutionDigestSettings,
-} from "@/lib/db/schema";
+import { member, workflowExecutionDigestSettings } from "@/lib/db/schema";
 import { isFeatureEnabledForOrg } from "@/lib/features/server";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { SCOPE_MCP_WRITE } from "@/lib/mcp/oauth-scopes";
@@ -17,18 +13,17 @@ import {
   DIGEST_REQUIRES_CADENCE_ERROR,
   DIGEST_REQUIRES_SUBSCRIBER_ERROR,
 } from "@/lib/notifications/digest-messages";
-import type { DigestCadence } from "@/lib/notifications/execution-digest";
 import {
-  DIGEST_CADENCES,
-  SUBSCRIBABLE_ROLES,
-} from "@/lib/notifications/execution-digest";
+  DIGEST_FEATURE_ID,
+  digestPeople,
+} from "@/lib/notifications/digest-recipients";
+import type { DigestCadence } from "@/lib/notifications/execution-digest";
+import { DIGEST_CADENCES } from "@/lib/notifications/execution-digest";
 import {
   AUDIT_ACTIONS,
   AUDIT_RESOURCE_TYPES,
 } from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
-
-const FEATURE_ID = "notifications.execution-digest" as const;
 
 type ManagerOk = {
   ok: true;
@@ -95,24 +90,6 @@ async function loadSettings(organizationId: string) {
   return row;
 }
 
-async function loadSubscribableMembers(organizationId: string) {
-  return await db
-    .select({
-      userId: member.userId,
-      role: member.role,
-      email: users.email,
-      name: users.name,
-    })
-    .from(member)
-    .innerJoin(users, eq(users.id, member.userId))
-    .where(
-      and(
-        eq(member.organizationId, organizationId),
-        inArray(member.role, SUBSCRIBABLE_ROLES)
-      )
-    );
-}
-
 export async function GET(
   request: Request,
   context: { params: Promise<{ organizationId: string }> }
@@ -127,18 +104,31 @@ export async function GET(
       );
     }
 
-    const [settings, members, eligible] = await Promise.all([
+    const [settings, eligible] = await Promise.all([
       loadSettings(organizationId),
-      loadSubscribableMembers(organizationId),
-      isFeatureEnabledForOrg(FEATURE_ID, organizationId),
+      isFeatureEnabledForOrg(DIGEST_FEATURE_ID, organizationId),
     ]);
+    const { members, recipients } = await digestPeople(
+      organizationId,
+      settings?.subscriberUserIds ?? []
+    );
+    const storedOn = settings?.enabled ?? false;
+    const noRecipients = storedOn && recipients.length === 0;
 
     return NextResponse.json({
-      enabled: settings?.enabled ?? false,
+      enabled: storedOn && !noRecipients,
       cadences: settings?.cadences ?? ["weekly"],
-      subscriberUserIds: settings?.subscriberUserIds ?? [],
+      subscriberUserIds: recipients.map((m) => m.userId),
+      noRecipients,
       eligible,
-      members,
+      // `deliverable` stays here: a wallet account's confirmed email is private.
+      members: members.map(({ userId, role, email, name, deliverable }) => ({
+        userId,
+        role,
+        email,
+        name,
+        reachable: deliverable !== null,
+      })),
     });
   } catch (error) {
     logSystemError(
@@ -189,7 +179,7 @@ export async function PUT(
       return scopeError;
     }
 
-    if (!(await isFeatureEnabledForOrg(FEATURE_ID, organizationId))) {
+    if (!(await isFeatureEnabledForOrg(DIGEST_FEATURE_ID, organizationId))) {
       return NextResponse.json(
         {
           error: "Execution digests require a paid plan.",
@@ -208,22 +198,9 @@ export async function PUT(
         )
       : [];
 
-    // Keep only ids that are current owners/admins of this org.
-    let subscriberUserIds: string[] = [];
-    if (requested.length > 0) {
-      const validRows = await db
-        .select({ userId: member.userId })
-        .from(member)
-        .where(
-          and(
-            eq(member.organizationId, organizationId),
-            inArray(member.role, SUBSCRIBABLE_ROLES),
-            inArray(member.userId, requested)
-          )
-        );
-      const validSet = new Set(validRows.map((r) => r.userId));
-      subscriberUserIds = requested.filter((id) => validSet.has(id));
-    }
+    // Keep only ids that can receive it now.
+    const { recipients } = await digestPeople(organizationId, requested);
+    const subscriberUserIds = recipients.map((m) => m.userId);
 
     // A digest with no frequency would never send; require at least one when
     // enabling.

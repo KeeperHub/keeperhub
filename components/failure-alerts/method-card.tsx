@@ -2,7 +2,6 @@
 
 import { useSetAtom } from "jotai";
 import { Loader2, Mail, Plus } from "lucide-react";
-import Link from "next/link";
 import {
   type ReactNode,
   type RefObject,
@@ -75,6 +74,7 @@ import {
   useSaveState,
 } from "./save-state";
 import { TestResultLine } from "./test-result-line";
+import { UnreachableMember } from "./unreachable-member";
 
 const TRAILING_DOTS = /\.+$/;
 const FOCUSABLE =
@@ -1213,11 +1213,7 @@ export function EmailMethodCard({
                       className="break-words pl-6 text-muted-foreground text-sm"
                       key={m.userId}
                     >
-                      {memberLabel(m)} cannot get email yet. They can add one in{" "}
-                      <Link className="underline" href="/settings/security">
-                        Account security
-                      </Link>
-                      .
+                      <UnreachableMember member={m} />
                     </li>
                   );
                 }

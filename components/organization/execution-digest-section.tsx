@@ -4,9 +4,12 @@ import { Gem, Info } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { memberLabel } from "@/components/failure-alerts/member-label";
+import { UnreachableMember } from "@/components/failure-alerts/unreachable-member";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
+import { Notice } from "@/components/ui/notice";
 import { Switch } from "@/components/ui/switch";
 import {
   Tooltip,
@@ -40,12 +43,19 @@ type DigestMember = {
   role: string;
   email: string | null;
   name: string | null;
+  /** Whether KeeperHub can email them. */
+  reachable: boolean;
 };
 
-type DigestSettingsResponse = {
+type DigestSettings = {
   enabled: boolean;
   cadences: Cadence[];
   subscriberUserIds: string[];
+};
+
+type DigestSettingsResponse = DigestSettings & {
+  /** Stored as on, but nobody chosen can get it: shown as off. */
+  noRecipients: boolean;
   eligible: boolean;
   members: DigestMember[];
 };
@@ -53,6 +63,8 @@ type DigestSettingsResponse = {
 type ExecutionDigestSectionProps = {
   organizationId: string;
   canManageBilling: boolean;
+  /** Called when a link leads away, e.g. to close the dialog around it. */
+  onNavigate?: () => void;
 };
 
 /** Stable shape for comparing the form against what is persisted. */
@@ -71,6 +83,7 @@ function serialiseDigest(
 export function ExecutionDigestSection({
   organizationId,
   canManageBilling,
+  onNavigate,
 }: ExecutionDigestSectionProps): React.ReactElement {
   const router = useRouter();
 
@@ -86,6 +99,16 @@ export function ExecutionDigestSection({
   // Snapshot of the persisted values, so the form can tell you when it is
   // holding changes you have not saved yet.
   const [saved, setSaved] = useState<string | null>(null);
+  const [noRecipients, setNoRecipients] = useState(false);
+
+  const showSettings = useCallback((data: DigestSettings) => {
+    const nextCadences = new Set(data.cadences);
+    const nextSubscribers = new Set(data.subscriberUserIds);
+    setEnabled(data.enabled);
+    setCadences(nextCadences);
+    setSubscribers(nextSubscribers);
+    setSaved(serialiseDigest(data.enabled, nextCadences, nextSubscribers));
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -96,18 +119,10 @@ export function ExecutionDigestSection({
         if (!(active && data)) {
           return;
         }
-        setEnabled(data.enabled);
-        setCadences(new Set(data.cadences));
-        setSubscribers(new Set(data.subscriberUserIds));
+        showSettings(data);
+        setNoRecipients(data.noRecipients);
         setMembers(data.members);
         setEligible(data.eligible);
-        setSaved(
-          serialiseDigest(
-            data.enabled,
-            new Set(data.cadences),
-            new Set(data.subscriberUserIds)
-          )
-        );
       })
       .finally(() => {
         if (active) {
@@ -117,7 +132,7 @@ export function ExecutionDigestSection({
     return () => {
       active = false;
     };
-  }, [organizationId]);
+  }, [organizationId, showSettings]);
 
   const toggleSubscriber = useCallback((userId: string, checked: boolean) => {
     setSubscribers((prev) => {
@@ -146,6 +161,10 @@ export function ExecutionDigestSection({
   const dirty =
     saved !== null && serialiseDigest(enabled, cadences, subscribers) !== saved;
 
+  const nobodyTicked = !loading && enabled && subscribers.size === 0;
+  // Saving as is turns off a digest nobody can get.
+  const canSave = (dirty || (noRecipients && !enabled)) && !nobodyTicked;
+
   const handleReset = useCallback(() => {
     if (!saved) {
       return;
@@ -165,10 +184,6 @@ export function ExecutionDigestSection({
       toast.error(DIGEST_REQUIRES_CADENCE_ERROR);
       return;
     }
-    if (enabled && subscribers.size === 0) {
-      toast.error(DIGEST_REQUIRES_SUBSCRIBER_ERROR);
-      return;
-    }
     setSaving(true);
     try {
       const res = await fetch(
@@ -184,10 +199,14 @@ export function ExecutionDigestSection({
         }
       );
       if (res.ok) {
-        setSaved(serialiseDigest(enabled, cadences, subscribers));
+        showSettings((await res.json()) as DigestSettings);
+        setNoRecipients(false);
         toast.success("Digest settings saved");
       } else if (res.status === 402) {
         toast.error("Execution digests require a paid plan");
+      } else if (res.status === 400) {
+        const { error } = (await res.json()) as { error?: string };
+        toast.error(error ?? "Could not save settings");
       } else {
         toast.error("Could not save settings");
       }
@@ -196,7 +215,7 @@ export function ExecutionDigestSection({
     } finally {
       setSaving(false);
     }
-  }, [organizationId, enabled, cadences, subscribers]);
+  }, [organizationId, enabled, cadences, subscribers, showSettings]);
 
   const heading = (
     <h4 className="font-medium text-muted-foreground text-sm">
@@ -241,6 +260,15 @@ export function ExecutionDigestSection({
   return (
     <div className="space-y-3">
       {heading}
+      {noRecipients && (
+        <Notice role="status" tone="warning">
+          The people chosen for this digest cannot receive it: they are no
+          longer an owner or admin, their account is deactivated, or they have
+          no verified email. So it is not being sent. To send it again, turn it
+          on and choose at least one subscriber. To keep it off, leave the
+          switch off and press Save changes.
+        </Notice>
+      )}
       <div className="flex items-center justify-between gap-2">
         <Label className="cursor-pointer text-sm" htmlFor="digest-enabled">
           Email an execution summary on a schedule
@@ -286,8 +314,10 @@ export function ExecutionDigestSection({
         </div>
       </div>
 
-      <div className="space-y-2">
-        <Label className="text-sm">Subscribers</Label>
+      <fieldset className="min-w-0 space-y-2">
+        <legend className="font-medium text-sm leading-none">
+          Subscribers
+        </legend>
         <p className="text-muted-foreground text-xs">
           Choose which owners and admins receive the digest.
         </p>
@@ -296,30 +326,49 @@ export function ExecutionDigestSection({
             No owners or admins to notify yet.
           </p>
         )}
-        <div className="space-y-2">
-          {members.map((m) => (
-            <div className="flex items-center gap-2" key={m.userId}>
-              <Checkbox
-                checked={subscribers.has(m.userId)}
-                disabled={!enabled || loading || saving}
-                id={`digest-sub-${m.userId}`}
-                onCheckedChange={(checked) =>
-                  toggleSubscriber(m.userId, checked === true)
-                }
-              />
-              <Label
-                className="cursor-pointer text-sm"
-                htmlFor={`digest-sub-${m.userId}`}
+        <ul className="space-y-2">
+          {members.map((m) =>
+            m.reachable ? (
+              <li className="flex items-start gap-2" key={m.userId}>
+                <Checkbox
+                  checked={subscribers.has(m.userId)}
+                  disabled={!enabled || loading || saving}
+                  id={`digest-sub-${m.userId}`}
+                  onCheckedChange={(checked) =>
+                    toggleSubscriber(m.userId, checked === true)
+                  }
+                />
+                <Label
+                  className="min-w-0 cursor-pointer flex-wrap gap-y-0 text-sm leading-4 [overflow-wrap:anywhere]"
+                  htmlFor={`digest-sub-${m.userId}`}
+                >
+                  {memberLabel(m)}
+                  <span className="ml-1 text-muted-foreground text-xs">
+                    ({m.role})
+                  </span>
+                </Label>
+              </li>
+            ) : (
+              <li
+                className="break-words pl-6 text-muted-foreground text-sm"
+                key={m.userId}
               >
-                {m.email ?? m.name ?? m.userId}
-                <span className="ml-1 text-muted-foreground text-xs">
-                  ({m.role})
-                </span>
-              </Label>
-            </div>
-          ))}
+                <UnreachableMember member={m} onNavigate={onNavigate} />
+              </li>
+            )
+          )}
+        </ul>
+        <div aria-live="polite">
+          {nobodyTicked && (
+            <p
+              className="text-destructive text-xs"
+              id="digest-subscribers-error"
+            >
+              {DIGEST_REQUIRES_SUBSCRIBER_ERROR}
+            </p>
+          )}
         </div>
-      </div>
+      </fieldset>
 
       <div className="flex items-center justify-end gap-2">
         {dirty && !saving && (
@@ -336,7 +385,10 @@ export function ExecutionDigestSection({
           Cancel
         </Button>
         <Button
-          disabled={loading || saving || !dirty}
+          aria-describedby={
+            nobodyTicked ? "digest-subscribers-error" : undefined
+          }
+          disabled={loading || saving || !canSave}
           onClick={handleSave}
           size="sm"
         >

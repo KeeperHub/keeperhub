@@ -10,28 +10,39 @@
  * calendar month) -- so weekly digests land Tuesday 14:00 UTC and monthly
  * digests land the 1st at 14:00 UTC.
  */
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { organization, workflowExecutionDigestSettings } from "@/lib/db/schema";
+import type { Tx } from "@/lib/db/tx";
 import {
-  member,
-  organization,
-  users,
-  workflowExecutionDigestSettings,
-} from "@/lib/db/schema";
-import { sendWorkflowExecutionDigestEmail } from "@/lib/email";
+  sendDigestOffEmail,
+  sendWorkflowExecutionDigestEmail,
+} from "@/lib/email";
 import { isFeatureEnabledForOrg } from "@/lib/features/server";
 import { authenticateInternalService } from "@/lib/internal-service-auth";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import {
+  DIGEST_FEATURE_ID,
+  digestPeople,
+} from "@/lib/notifications/digest-recipients";
 import type { DigestCadence } from "@/lib/notifications/execution-digest";
 import {
   digestWindow,
   getOrgExecutionDigest,
   isDigestDue,
-  SUBSCRIBABLE_ROLES,
 } from "@/lib/notifications/execution-digest";
-
-const FEATURE_ID = "notifications.execution-digest" as const;
+import { fallbackManagers } from "@/lib/notifications/failure-alerts/policy";
+import {
+  type OrgMember,
+  reachableEmails,
+} from "@/lib/notifications/org-recipients";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+} from "@/lib/security/audit-actions";
+import { recordAuditEvent } from "@/lib/security/audit-log";
+import { appUrl } from "@/lib/site/identity";
 
 type DigestRow = {
   organizationId: string;
@@ -48,55 +59,135 @@ type NotifiedOrg = {
   recipients: number;
 };
 
-async function resolveSubscriberEmails(
-  organizationId: string,
-  subscriberUserIds: string[]
-): Promise<string[]> {
-  if (subscriberUserIds.length === 0) {
-    return [];
-  }
-  // Re-check the role at send time: a subscriber downgraded to member after
-  // being saved must stop receiving the digest.
-  const rows = await db
-    .select({ email: users.email })
-    .from(member)
-    .innerJoin(users, eq(users.id, member.userId))
-    .where(
-      and(
-        eq(member.organizationId, organizationId),
-        inArray(member.role, SUBSCRIBABLE_ROLES),
-        inArray(member.userId, subscriberUserIds)
-      )
-    );
-  return rows.map((r) => r.email).filter((e): e is string => Boolean(e));
-}
-
-async function processOrg(
-  row: DigestRow,
-  now: Date
-): Promise<NotifiedOrg | null> {
-  const dueCadences = row.cadences.filter((cadence) => {
+const dueCadences = (row: DigestRow, now: Date): DigestCadence[] =>
+  row.cadences.filter((cadence) => {
     const last = row.lastSent[cadence];
     return isDigestDue(cadence, last ? new Date(last) : null, now);
   });
-  if (dueCadences.length === 0) {
+
+/** The org's digest as stored now; none when it is off or the org is deactivated. */
+const currentDigest = (executor: typeof db | Tx, organizationId: string) =>
+  executor
+    .select({
+      organizationId: workflowExecutionDigestSettings.organizationId,
+      orgName: organization.name,
+      cadences: workflowExecutionDigestSettings.cadences,
+      subscriberUserIds: workflowExecutionDigestSettings.subscriberUserIds,
+      lastSent: workflowExecutionDigestSettings.lastSent,
+    })
+    .from(workflowExecutionDigestSettings)
+    .innerJoin(
+      organization,
+      eq(organization.id, workflowExecutionDigestSettings.organizationId)
+    )
+    .where(
+      and(
+        eq(workflowExecutionDigestSettings.organizationId, organizationId),
+        eq(workflowExecutionDigestSettings.enabled, true),
+        isNull(organization.deactivatedAt)
+      )
+    );
+
+type Sendable = { row: DigestRow; recipients: OrgMember[] };
+
+/**
+ * Turns off a due digest that nobody can receive, and tells the owner (or the
+ * admins). Checked again under lock: a save may have fixed it or turned it off
+ * meanwhile, so it can also answer with the digest to send after all.
+ */
+async function turnOffUnlessFixed(
+  organizationId: string,
+  now: Date
+): Promise<Sendable | null> {
+  const result = await db.transaction(async (tx) => {
+    const [row] = await currentDigest(tx, organizationId).for("update", {
+      of: workflowExecutionDigestSettings,
+    });
+    if (!row || dueCadences(row, now).length === 0) {
+      return null;
+    }
+    const { members, recipients } = await digestPeople(
+      organizationId,
+      row.subscriberUserIds,
+      tx
+    );
+    if (recipients.length > 0) {
+      return { off: false as const, row, recipients };
+    }
+    await tx
+      .update(workflowExecutionDigestSettings)
+      .set({ enabled: false, updatedAt: now })
+      .where(
+        eq(workflowExecutionDigestSettings.organizationId, organizationId)
+      );
+    const kept = {
+      cadences: row.cadences,
+      subscriberUserIds: row.subscriberUserIds,
+    };
+    await recordAuditEvent({
+      actor: {
+        userId: null,
+        organizationId,
+        authMethod: "internal",
+        actorLabel: "Execution digest",
+      },
+      action: AUDIT_ACTIONS.orgDigestSettingsChanged,
+      resourceType: AUDIT_RESOURCE_TYPES.organization,
+      resourceId: organizationId,
+      before: { enabled: true, ...kept },
+      after: { enabled: false, ...kept },
+      executor: tx,
+    });
+    return { off: true as const, row, members };
+  });
+  if (!result?.off) {
+    return result;
+  }
+  // One email each, so nobody sees another person's address.
+  await Promise.all(
+    reachableEmails(fallbackManagers(result.members)).map((email) =>
+      sendDigestOffEmail({
+        email,
+        organizationName: result.row.orgName,
+        settingsUrl: `${appUrl()}/settings/${encodeURIComponent(organizationId)}/notifications`,
+      })
+    )
+  );
+  return null;
+}
+
+async function processOrg(
+  organizationId: string,
+  now: Date
+): Promise<NotifiedOrg | null> {
+  // Read here, not with the list: earlier orgs may have taken a while.
+  const [current] = await currentDigest(db, organizationId);
+  if (!current || dueCadences(current, now).length === 0) {
     return null;
   }
   // Re-check plan at send time so a downgraded org stops receiving digests.
-  if (!(await isFeatureEnabledForOrg(FEATURE_ID, row.organizationId))) {
+  if (!(await isFeatureEnabledForOrg(DIGEST_FEATURE_ID, organizationId))) {
     return null;
   }
 
-  const emails = await resolveSubscriberEmails(
-    row.organizationId,
-    row.subscriberUserIds
+  const { recipients: found } = await digestPeople(
+    organizationId,
+    current.subscriberUserIds
   );
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://app.keeperhub.com";
+  const sendable =
+    found.length > 0
+      ? { row: current, recipients: found }
+      : await turnOffUnlessFixed(organizationId, now);
+  if (!sendable) {
+    return null;
+  }
+  const { row } = sendable;
+  const emails = reachableEmails(sendable.recipients);
 
   const nextLastSent = { ...row.lastSent };
   const sentCadences: DigestCadence[] = [];
 
-  for (const cadence of dueCadences) {
+  for (const cadence of dueCadences(row, now)) {
     const { since, until } = digestWindow(cadence, now);
     const digest = await getOrgExecutionDigest(
       row.organizationId,
@@ -120,7 +211,7 @@ async function processOrg(
         cadence,
         since,
         until,
-        appUrl,
+        appUrl: appUrl(),
         stats: {
           total: digest.total,
           success: digest.success,
@@ -180,22 +271,14 @@ export async function GET(request: Request): Promise<NextResponse> {
     const rows = await db
       .select({
         organizationId: workflowExecutionDigestSettings.organizationId,
-        orgName: organization.name,
-        cadences: workflowExecutionDigestSettings.cadences,
-        subscriberUserIds: workflowExecutionDigestSettings.subscriberUserIds,
-        lastSent: workflowExecutionDigestSettings.lastSent,
       })
       .from(workflowExecutionDigestSettings)
-      .innerJoin(
-        organization,
-        eq(organization.id, workflowExecutionDigestSettings.organizationId)
-      )
       .where(eq(workflowExecutionDigestSettings.enabled, true));
 
     for (const row of rows) {
       orgsProcessed++;
       try {
-        const result = await processOrg(row, now);
+        const result = await processOrg(row.organizationId, now);
         if (result) {
           notified.push(result);
         } else {

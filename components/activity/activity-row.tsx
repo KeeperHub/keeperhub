@@ -52,6 +52,7 @@ type DiffEntry = { label: string; from: string | null; to: string | null };
 // Opaque machine values that read as noise in a human feed (e.g. a definition
 // content hash). The change is still recorded; we just don't print the value.
 const HIDDEN_FIELDS = new Set(["contentHash"]);
+const SUBSCRIBERS_FIELD = "subscriberUserIds";
 
 function humanizeField(path: Array<string | number>): string {
   const key = String(path.at(-1) ?? "");
@@ -129,6 +130,10 @@ function diffEntries(diff: unknown, resourceType: string | null): DiffEntry[] {
     // the action phrase ("created a project") already says it, so skip them
     // rather than printing "Value: [changed]".
     if (path.length === 0) {
+      continue;
+    }
+    // A list of user ids; the row says "Subscribers updated" instead.
+    if (path[0] === SUBSCRIBERS_FIELD) {
       continue;
     }
     const fieldKey = String(path.at(-1) ?? "");
@@ -218,19 +223,22 @@ function DiffLines({
   );
 }
 
+const changedPaths = (diff: unknown): Array<string | number>[] =>
+  Array.isArray(diff)
+    ? diff.map((c) => (c as { path?: Array<string | number> })?.path ?? [])
+    : [];
+
 // The workflow definition (nodes/edges/config) is audited as a content hash;
 // when it appears in the diff the build itself changed, even if no scalar field
 // did. We don't print the hash (it's a HIDDEN_FIELD), so surface a plain note
 // instead so the row says what kind of update happened.
-function definitionChanged(diff: unknown): boolean {
-  if (!Array.isArray(diff)) {
-    return false;
-  }
-  return diff.some((c) => {
-    const path = (c as { path?: Array<string | number> })?.path ?? [];
-    return String(path.at(-1) ?? "") === "contentHash";
-  });
-}
+const definitionChanged = (diff: unknown): boolean =>
+  changedPaths(diff).some(
+    (path) => String(path.at(-1) ?? "") === "contentHash"
+  );
+
+const subscribersChanged = (diff: unknown): boolean =>
+  changedPaths(diff).some((path) => path[0] === SUBSCRIBERS_FIELD);
 
 // Resource types a feed row can open: workflows go to their editor's version
 // History; integrations and API keys open their management modal. Types with no
@@ -347,6 +355,11 @@ export function ActivityRow({
             {definitionChanged(event.diff) && (
               <p className="mt-1 text-muted-foreground text-xs">
                 Definition updated
+              </p>
+            )}
+            {subscribersChanged(event.diff) && (
+              <p className="mt-1 text-muted-foreground text-xs">
+                Subscribers updated
               </p>
             )}
             {email && (

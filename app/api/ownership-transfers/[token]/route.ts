@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { personLabel } from "@/lib/org/person-label";
+import { offersDigest } from "@/lib/org/transfer-digest";
 import { openLink } from "@/lib/org/transfer-link";
 
 /**
@@ -28,6 +29,11 @@ export async function GET(
       // Shown beside the name, which anyone can set; wallet logins are not mail.
       fromEmail: isWalletEmail(found.fromEmail) ? null : found.fromEmail,
       expiresAt: found.expiresAt.toISOString(),
+      offerDigest: await offersDigest({
+        organizationId: found.organizationId,
+        previousOwnerUserId: found.fromUserId,
+        newOwnerUserId: found.toUserId,
+      }),
     });
   } catch (error) {
     logSystemError(

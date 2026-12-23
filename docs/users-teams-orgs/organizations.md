@@ -66,6 +66,19 @@ Workflows created within an organization are automatically shared with everyone 
 - Members, admins, and owners can edit, run, enable, and disable workflows
 - Viewers see workflows in a read-only editor
 
+## Execution Digest
+
+On paid plans, owners and admins can have an email summary of the organization's workflow runs, failures and gas spend sent on a schedule:
+
+1. Go to Settings > Organization > Notifications
+2. Turn on **Email an execution summary on a schedule**
+3. Pick one or more frequencies: daily, weekly (Tuesdays) or monthly (on the 1st), all at 14:00 UTC
+4. Tick at least one subscriber and click **Save changes**
+
+Only an owner or admin with an active account and an email address we can send to can get it. Wallet accounts add one under Account security. Someone who stops being an owner or admin stops getting it, and the other subscribers still do.
+
+If nobody chosen can get it when it is next due, the digest is turned off, and the owner gets an email saying so (the admins do if the owner has no address we can send to). Your workflows keep running as before. To send it again, turn it on and tick at least one subscriber.
+
 ## Leaving an Organization
 
 Admins, members, and viewers can leave an organization at any time:
@@ -114,7 +127,7 @@ When they accept, they become the owner and you become an admin. Only the new ow
 
 To leave the organization, transfer ownership first and wait for the admin to accept: you are then an admin and can leave it (see [Leaving an Organization](#leaving-an-organization)).
 
-The organization wallet, if there is one, moves to the new owner with the transfer: they become the one who can export its key, and its email changes to their verified email. KeeperHub does not use the wallet's email to sign in or to approve key exports; those use the owner's own codes. If the wallet's private key was exported before the transfer, whoever has that copy can still use it. The billing email moves to the new owner's verified email, so billing receipts go to them. Cards saved for billing belong to the organization and stay with it, so the new owner can charge them for plan changes, renewals and overage. Once they accept, you can no longer change them; if you do not want that, replace your card under Settings > Organization > Billing > Manage Billing, or cancel the plan, before you send the request. Failure alerts go to the owner unless people are picked under Settings > Organization > Alerts > Who gets alerts, so they go to the new owner from then on.
+The organization wallet, if there is one, moves to the new owner with the transfer: they become the one who can export its key, and its email changes to their verified email. KeeperHub does not use the wallet's email to sign in or to approve key exports; those use the owner's own codes. If the wallet's private key was exported before the transfer, whoever has that copy can still use it. The billing email moves to the new owner's verified email, so billing receipts go to them. Cards saved for billing belong to the organization and stay with it, so the new owner can charge them for plan changes, renewals and overage. Once they accept, you can no longer change them; if you do not want that, replace your card under Settings > Organization > Billing > Manage Billing, or cancel the plan, before you send the request. Failure alerts go to the owner unless people are picked under Settings > Organization > Alerts > Who gets alerts, so they go to the new owner from then on. If you get the [execution digest](#execution-digest) and the new owner does not, they choose on the accept page whether to get it in your place. You stop getting it either way; its other subscribers still do, and it is turned off when there are none. You can subscribe again later.
 
 API keys keep working after the transfer, and each acts with its creator's current role: keys the previous owner created now have admin access, so owner-only calls such as held payments fail with them, and keys the new owner created gain those calls. A key stops working when its creator leaves the organization, is removed from it or is deactivated, so create the keys your integrations need under another account before that happens.
 

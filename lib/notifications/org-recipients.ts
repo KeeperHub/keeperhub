@@ -4,6 +4,7 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { db } from "@/lib/db";
 import { member, users } from "@/lib/db/schema";
+import type { Tx } from "@/lib/db/tx";
 import { deliverableAddress } from "@/lib/notifications/deliverable-address";
 
 // Which org members can be emailed, shared by quota warnings and failure alerts.
@@ -20,9 +21,10 @@ export type OrgMember = {
 /** Active members of the org (deactivated accounts keep member rows), optionally by role. */
 export async function loadOrgMembers(
   organizationId: string,
-  roles?: string[]
+  roles?: string[],
+  executor: typeof db | Tx = db
 ): Promise<OrgMember[]> {
-  const rows = await db
+  const rows = await executor
     .select({
       userId: member.userId,
       role: member.role,

@@ -531,14 +531,14 @@
       "path": "/api/ownership-transfers/{token}/accept",
       "route_file": "app/api/ownership-transfers/[token]/accept/route.ts",
       "source": "docs/api/organizations.md",
-      "line": 167
+      "line": 170
     },
     {
       "method": "POST",
       "path": "/api/ownership-transfers/{token}/decline",
       "route_file": "app/api/ownership-transfers/[token]/decline/route.ts",
       "source": "docs/api/organizations.md",
-      "line": 173
+      "line": 178
     },
     {
       "method": "POST",

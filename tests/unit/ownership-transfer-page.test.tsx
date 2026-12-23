@@ -631,3 +631,70 @@ describe("ownership transfer page accept", () => {
     expect(buttonNamed("Accept").disabled).toBe(false);
   });
 });
+
+describe("the execution digest checkbox", () => {
+  const digestBox = (): HTMLButtonElement | null =>
+    container.querySelector('button[role="checkbox"]');
+
+  async function openWithDigest(): Promise<void> {
+    getOwnershipLink.mockResolvedValue(
+      answer(200, { ...REQUEST, offerDigest: true })
+    );
+    await render();
+  }
+
+  it("is not shown when there is nothing to take over", async () => {
+    await openRequest();
+    expect(digestBox()).toBeNull();
+    expect(text()).not.toContain("execution digest");
+  });
+
+  it("is ticked, named and described", async () => {
+    await openWithDigest();
+    const box = digestBox();
+    expect(box?.getAttribute("aria-checked")).toBe("true");
+    expect(
+      container.querySelector(`label[for="${box?.id}"]`)?.textContent
+    ).toBe("Get the execution digest instead of Alex Rivera");
+    expect(
+      document.getElementById(box?.getAttribute("aria-describedby") ?? "")
+        ?.textContent
+    ).toContain("Alex Rivera stops getting it either way.");
+  });
+
+  it("sends the choice with every try", async () => {
+    await openWithDigest();
+    acceptOwnershipLink.mockResolvedValueOnce(
+      answer(401, { code: "factors_required", error: "Codes required" })
+    );
+    await click("Accept");
+    expect(acceptOwnershipLink).toHaveBeenLastCalledWith("tok_1", {
+      takeOverDigest: true,
+    });
+
+    type("111111", field("email-code"));
+    type("222222", field("totp-code"));
+    acceptOwnershipLink.mockResolvedValueOnce(
+      answer(200, { organizationId: "org_1" })
+    );
+    await click("Accept and become Owner");
+    expect(acceptOwnershipLink).toHaveBeenLastCalledWith("tok_1", {
+      code: "222222",
+      emailOtp: "111111",
+      takeOverDigest: true,
+    });
+  });
+
+  it("sends false when unticked", async () => {
+    await openWithDigest();
+    await act(async () => {
+      digestBox()?.click();
+      await settle();
+    });
+    acceptOwnershipLink.mockResolvedValueOnce(answer(500));
+    await click("Accept");
+    expect(acceptOwnershipLink).toHaveBeenLastCalledWith("tok_1", {
+      takeOverDigest: false,
+    });
+  });
+});

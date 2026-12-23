@@ -5,6 +5,7 @@ import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { db } from "@/lib/db";
 import { member, organization, users } from "@/lib/db/schema";
 import {
+  type DigestOutcome,
   type MovedEmails,
   sendOwnershipDeclinedEmail,
   sendOwnershipHandedOverEmail,
@@ -145,8 +146,10 @@ export async function sendTransferredNotices(params: {
   previousOwnerUserId: string;
   newOwnerUserId: string;
   moved: MovedEmails;
+  digest?: DigestOutcome;
 }): Promise<void> {
-  const { organizationId, previousOwnerUserId, newOwnerUserId, moved } = params;
+  const { organizationId, previousOwnerUserId, newOwnerUserId, moved, digest } =
+    params;
   try {
     const { org, find } = await load(organizationId, [
       previousOwnerUserId,
@@ -169,6 +172,7 @@ export async function sendTransferredNotices(params: {
           settingsUrl: link,
           walletAccount: isWalletEmail(next.email),
           moved,
+          digest,
         }),
       toPrevious &&
         sendOwnershipHandedOverEmail({
@@ -178,6 +182,7 @@ export async function sendTransferredNotices(params: {
           settingsUrl: link,
           walletAccount: isWalletEmail(previous.email),
           moved,
+          digest,
         }),
     ]);
   } catch (error) {

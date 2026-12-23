@@ -14,6 +14,8 @@ import { useAuthPrompt } from "@/components/auth/provider";
 import { StepUpPhases, useStepUpFlow } from "@/components/auth/step-up-flow";
 import { KeeperHubLogo } from "@/components/icons/keeperhub-logo";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
 import { Spinner } from "@/components/ui/spinner";
 import {
@@ -32,6 +34,8 @@ type Request = {
   fromName: string;
   fromEmail?: string | null;
   expiresAt: string;
+  /** The new Owner can get the digest in the previous Owner's place. */
+  offerDigest: boolean;
 };
 
 type View =
@@ -95,12 +99,14 @@ export default function OwnershipTransferPage(): React.ReactElement {
   const { openAuthPrompt } = useAuthPrompt();
   const [view, setView] = useState<View>({ kind: "loading" });
   const [declining, setDeclining] = useState(false);
+  const [takeOverDigest, setTakeOverDigest] = useState(true);
   const [confirmDecline, setConfirmDecline] = useState(false);
   const [declineError, setDeclineError] = useState<string>();
   const keepRef = useRef<HTMLButtonElement>(null);
   const declineRef = useRef<HTMLButtonElement>(null);
   const askedDecline = useRef(false);
   const confirmId = useId();
+  const digestId = useId();
   const userId = session?.user?.id;
   const user = session?.user as
     | { email?: string | null; twoFactorEnabled?: boolean | null }
@@ -144,7 +150,11 @@ export default function OwnershipTransferPage(): React.ReactElement {
 
   const request = view.kind === "open" ? view.request : null;
   const flow = useStepUpFlow({
-    send: (factors) => acceptOwnershipLink(token, factors),
+    send: (factors) =>
+      acceptOwnershipLink(token, {
+        ...factors,
+        ...(request?.offerDigest && { takeOverDigest }),
+      }),
     isWallet,
     finalCodes: FINAL_CODES,
     unconfirmed: UNCONFIRMED,
@@ -303,7 +313,8 @@ export default function OwnershipTransferPage(): React.ReactElement {
   if (view.kind !== "open") {
     return <Shell>{null}</Shell>;
   }
-  const { organizationName, fromName, fromEmail, expiresAt } = view.request;
+  const { organizationName, fromName, fromEmail, expiresAt, offerDigest } =
+    view.request;
   const busy = flow.busy || declining;
 
   return (
@@ -386,6 +397,35 @@ export default function OwnershipTransferPage(): React.ReactElement {
               , then come back to this link. It stays open until{" "}
               {requestExpiry(expiresAt)}.
             </Notice>
+          )}
+          {offerDigest && (
+            <div className="space-y-1">
+              <div className="flex items-start gap-2">
+                <Checkbox
+                  aria-describedby={`${digestId}-help`}
+                  checked={takeOverDigest}
+                  disabled={busy}
+                  id={digestId}
+                  onCheckedChange={(next) => setTakeOverDigest(next === true)}
+                />
+                <Label
+                  className="cursor-pointer leading-snug"
+                  htmlFor={digestId}
+                >
+                  Get the execution digest instead of {fromName}
+                </Label>
+              </div>
+              <p
+                className="pl-6 text-muted-foreground text-xs"
+                id={`${digestId}-help`}
+              >
+                The scheduled email summary of workflow runs, failures and gas
+                spend. {fromName} stops getting it either way. If you untick
+                this, it still goes to its other subscribers. If there are none,
+                it is turned off. You can change this later under Settings &gt;
+                Organization &gt; Notifications.
+              </p>
+            </div>
           )}
           <p className="text-muted-foreground text-xs">
             This request expires on {requestExpiry(expiresAt)}.

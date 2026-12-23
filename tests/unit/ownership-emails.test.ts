@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  type DigestOutcome,
+  sendDigestOffEmail,
   sendOwnershipDeclinedEmail,
   sendOwnershipHandedOverEmail,
   sendOwnershipRequestEmail,
@@ -250,5 +252,83 @@ describe("ownership emails", () => {
     expect(sent.html).not.toContain("<img src=x");
     expect(sent.html).not.toContain("<b>Org</b>");
     expect(sent.html).toContain("&lt;b&gt;Org&lt;/b&gt;");
+  });
+
+  const DIGEST: [DigestOutcome, string, string | null][] = [
+    [
+      "taken_over",
+      "The execution digest now comes to you instead of Alex Rivera.",
+      "The execution digest now goes to Sam Lee instead of you.",
+    ],
+    [
+      "left_to_others",
+      "You chose not to get the execution digest. Alex Rivera no longer gets it either. Its other subscribers still do.",
+      "Sam Lee chose not to get the execution digest in your place, so you no longer get it. Its other subscribers still do.",
+    ],
+    [
+      "turned_off",
+      "You chose not to get the execution digest and nobody else gets it, so it is turned off.",
+      "Sam Lee chose not to get the execution digest in your place and nobody else gets it, so it is turned off.",
+    ],
+    [
+      "ignored",
+      "Your choice about the execution digest was not used, because it no longer applied when you accepted.",
+      null,
+    ],
+  ];
+
+  it.each(DIGEST)(
+    "tells both people what happened to the digest: %s",
+    async (digest, toNew, toPrevious) => {
+      const shared = {
+        ...BASE,
+        organizationName: "Acme Ops",
+        moved: MOVED_ALL,
+        digest,
+      };
+      await sendOwnershipTransferredEmail({
+        ...shared,
+        previousOwnerName: "Alex Rivera",
+      });
+      expect(lastSent().text).toContain(toNew);
+      await sendOwnershipHandedOverEmail({
+        ...shared,
+        newOwnerName: "Sam Lee",
+      });
+      if (toPrevious) {
+        expect(lastSent().text).toContain(toPrevious);
+      } else {
+        expect(lastSent().text).not.toContain("execution digest");
+      }
+    }
+  );
+
+  it("does not mention the digest when there was no choice", async () => {
+    const shared = { ...BASE, organizationName: "Acme Ops", moved: MOVED_ALL };
+    await sendOwnershipTransferredEmail({
+      ...shared,
+      previousOwnerName: "Alex Rivera",
+    });
+    expect(lastSent().text).not.toContain("execution digest");
+    await sendOwnershipHandedOverEmail({ ...shared, newOwnerName: "Sam Lee" });
+    expect(lastSent().text).not.toContain("execution digest");
+  });
+
+  it("says the digest was turned off, and how to turn it on", async () => {
+    await sendDigestOffEmail({
+      email: "sam@example.com",
+      organizationName: "Acme <Ops>",
+      settingsUrl: "https://app.example/settings/org_1/notifications",
+    });
+    const sent = lastSent();
+    expect(sent.subject).toBe("The execution digest for Acme <Ops> is off");
+    expect(sent.html).toContain("Acme &lt;Ops&gt;");
+    expect(sent.text).toContain("This does not stop or change your workflows.");
+    expect(sent.text).toContain(
+      "Open notification settings: https://app.example/settings/org_1/notifications"
+    );
+    expect(sent.text).toContain(
+      "You get this because you are an owner or admin of Acme <Ops>."
+    );
   });
 });

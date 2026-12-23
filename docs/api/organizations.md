@@ -159,15 +159,20 @@ What the request asks. `fromEmail` is `null` for wallet accounts:
   "organizationName": "Acme Ops",
   "fromName": "Alex Rivera",
   "fromEmail": "alex@example.com",
-  "expiresAt": "2026-12-10T12:00:00.000Z"
+  "expiresAt": "2026-12-10T12:00:00.000Z",
+  "offerDigest": true
 }
 ```
+
+`offerDigest` is `true` when the owner gets the execution digest and the admin can take their place in it.
 
 ```http
 POST /api/ownership-transfers/{token}/accept
 ```
 
 The admin confirms it is them with the same step-up as above, for their own account (`org_ownership_accept`): send `code` and `emailOtp`, or `signature` (and any codes their wallet account turned on). On success the roles swap at once, the organization wallet moves to the new owner (key export and the wallet's email), the billing email moves to the new owner, both people are emailed, and the answer is `{ "success": true, "organizationId": "org_123" }`. If the wallet or billing email cannot be updated, the accept fails with `500` and nothing changes, so it can be retried. From then on only the new owner can make the previous owner the owner again.
+
+When `offerDigest` is `true`, you can also send `takeOverDigest`: `true` gives the new owner the previous owner's place in the execution digest. `false` only takes the previous owner out of it, and turns the digest off when nobody else can get it. Leave it out to change nothing. If the digest changed in the meantime and the choice no longer applies, it is ignored and the transfer still goes through.
 
 ```http
 POST /api/ownership-transfers/{token}/decline
@@ -177,6 +182,7 @@ Nothing changes and the owner is emailed. Returns `{ "declined": true }`.
 
 | Status | `code` | When |
 |--------|--------|------|
+| 400 | `invalid_take_over_digest` | Accept only: `takeOverDigest` is not `true` or `false` |
 | 401 | `session_required` | Not signed in |
 | 401 | `factors_required`, `signature_required`, `mfa_code_invalid`, `email_code_invalid`, `wallet_signature_invalid` | Accept only: the step-up codes or signature are missing or wrong |
 | 401 | `wallet_not_linked` | Accept only: a wallet account has no wallet linked to sign with |
