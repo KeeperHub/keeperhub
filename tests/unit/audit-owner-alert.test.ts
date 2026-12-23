@@ -19,12 +19,19 @@ function actorBuilder() {
   return builder;
 }
 
-const { sendSecurityAlertEmail, loadOrgMembers } = vi.hoisted(() => ({
-  sendSecurityAlertEmail: vi.fn().mockResolvedValue(true),
-  loadOrgMembers: vi.fn(),
-}));
+const { sendSecurityAlertEmail, loadOrgMembers, logSystemWarn } = vi.hoisted(
+  () => ({
+    logSystemWarn: vi.fn(),
+    sendSecurityAlertEmail: vi.fn().mockResolvedValue(true),
+    loadOrgMembers: vi.fn(),
+  })
+);
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/logging", () => ({
+  ErrorCategory: { EXTERNAL_SERVICE: "external_service" },
+  logSystemWarn,
+}));
 vi.mock("@/lib/db", () => ({ db: { select: () => actorBuilder() } }));
 vi.mock("@/lib/email", () => ({ sendSecurityAlertEmail }));
 vi.mock("@/lib/notifications/org-recipients", async (importOriginal) => ({
@@ -84,6 +91,16 @@ describe("notifyOwnersOfHighRiskAction", () => {
     expect(
       sendSecurityAlertEmail.mock.calls.map(([mail]) => mail.email)
     ).toEqual(["confirmed@example.com"]);
+  });
+
+  it("logs it, without an address, when no owner can be emailed", async () => {
+    loadOrgMembers.mockResolvedValue([owner(null)]);
+    notifyOwnersOfHighRiskAction(baseInput);
+    await flush();
+
+    expect(sendSecurityAlertEmail).not.toHaveBeenCalled();
+    expect(logSystemWarn).toHaveBeenCalledOnce();
+    expect(JSON.stringify(logSystemWarn.mock.calls)).not.toContain("@example");
   });
 
   it("prefers a denormalized actorLabel over a user lookup", async () => {

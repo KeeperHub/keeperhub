@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { sendSecurityAlertEmail } from "@/lib/email";
+import { ErrorCategory, logSystemWarn } from "@/lib/logging";
 import {
   loadOrgMembers,
   reachableEmails,
@@ -49,6 +50,15 @@ async function emailOwners(
     resolveOwnerEmails(orgId),
     resolveActorLabel(input.actorUserId, input.actorLabel),
   ]);
+  if (emails.length === 0) {
+    logSystemWarn(
+      ErrorCategory.EXTERNAL_SERVICE,
+      "[Security alert] No owner can be emailed",
+      new Error("No active owner with a verified address"),
+      { organization_id: orgId, action: input.action }
+    );
+    return;
+  }
   const { phrase } = describeAuditAction(input.action);
   await Promise.all(
     emails.map((email) =>

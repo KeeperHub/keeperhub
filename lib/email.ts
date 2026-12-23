@@ -1475,8 +1475,8 @@ KeeperHub - Blockchain Workflow Automation
     <p>A high-risk security action was just performed on your KeeperHub organization.</p>
 
     <div style="background: #f5f5f5; border-radius: 8px; padding: 20px; margin: 20px 0; font-size: 14px;">
-      <div><strong>What:</strong> ${summary}</div>
-      ${resourceType ? `<div><strong>Resource:</strong> ${resourceType}</div>` : ""}
+      <div><strong>What:</strong> ${escapeHtml(summary)}</div>
+      ${resourceType ? `<div><strong>Resource:</strong> ${escapeHtml(resourceType)}</div>` : ""}
       <div><strong>When:</strong> ${whenFormatted}</div>
     </div>
 
