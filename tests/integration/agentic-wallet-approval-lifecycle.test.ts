@@ -119,6 +119,7 @@ const {
 // deriveApprovalBinding is a pure helper -- re-export the real implementation
 // so routes that import it alongside the mocked DB helpers still get the
 // production derivation rules.
+vi.mock("server-only", () => ({}));
 vi.mock("@/lib/agentic-wallet/approval", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/lib/agentic-wallet/approval")>();

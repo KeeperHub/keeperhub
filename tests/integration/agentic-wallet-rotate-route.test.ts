@@ -51,6 +51,7 @@ const { mockVerifyHmacRequest, hmacRows, dbState, lastInsert } = vi.hoisted(
   })
 );
 
+vi.mock("server-only", () => ({}));
 vi.mock("@/lib/agentic-wallet/hmac", () => ({
   verifyHmacRequest: mockVerifyHmacRequest,
 }));

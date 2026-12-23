@@ -1505,7 +1505,7 @@ KeeperHub - Blockchain Workflow Automation
   if (!(success || isTestEnv)) {
     logUserError(
       ErrorCategory.EXTERNAL_SERVICE,
-      `[Email] Failed to send security alert to ${email}`,
+      "[Email] Failed to send security alert",
       new Error("Failed to send security alert notification"),
       { service: "sendgrid" }
     );
