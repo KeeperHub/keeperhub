@@ -136,7 +136,7 @@ function diffEntries(diff: unknown, resourceType: string | null): DiffEntry[] {
     if (path.length === 0) {
       continue;
     }
-    if (path[0] in LIST_NOTES) {
+    if (Object.hasOwn(LIST_NOTES, path[0] ?? "")) {
       continue;
     }
     const fieldKey = String(path.at(-1) ?? "");
