@@ -43,9 +43,19 @@ vi.mock("@/lib/notifications/org-recipients", async (importOriginal) => ({
 
 import { notifyOwnersOfHighRiskAction } from "@/lib/security/audit-owner-alert";
 
-// Let the fire-and-forget promise chain settle.
-function flush(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
+// The alert is fire-and-forget, so wait for what it should do.
+const done = (mock: ReturnType<typeof vi.fn>): Promise<void> =>
+  vi.waitFor(() => expect(mock).toHaveBeenCalled());
+
+/** An ignored event sends nothing by the time a later, real one is sent. */
+async function expectIgnored(
+  input: Parameters<typeof notifyOwnersOfHighRiskAction>[0]
+): Promise<void> {
+  notifyOwnersOfHighRiskAction(input);
+  notifyOwnersOfHighRiskAction(baseInput);
+  await done(sendSecurityAlertEmail);
+  expect(sendSecurityAlertEmail).toHaveBeenCalledOnce();
+  expect(loadOrgMembers).toHaveBeenCalledOnce();
 }
 
 const baseInput = {
@@ -59,13 +69,14 @@ const baseInput = {
 
 beforeEach(() => {
   sendSecurityAlertEmail.mockClear();
+  logSystemWarn.mockClear();
   loadOrgMembers.mockReset().mockResolvedValue([owner("owner@example.com")]);
 });
 
 describe("notifyOwnersOfHighRiskAction", () => {
   it("emails each owner for a high-risk action, resolving the actor's name", async () => {
     notifyOwnersOfHighRiskAction(baseInput);
-    await flush();
+    await done(sendSecurityAlertEmail);
 
     expect(sendSecurityAlertEmail).toHaveBeenCalledTimes(1);
     expect(sendSecurityAlertEmail).toHaveBeenCalledWith({
@@ -84,7 +95,7 @@ describe("notifyOwnersOfHighRiskAction", () => {
       owner(null),
     ]);
     notifyOwnersOfHighRiskAction(baseInput);
-    await flush();
+    await done(sendSecurityAlertEmail);
 
     // loadOrgMembers leaves out deactivated accounts.
     expect(loadOrgMembers).toHaveBeenCalledWith("org-1", ["owner"]);
@@ -96,7 +107,7 @@ describe("notifyOwnersOfHighRiskAction", () => {
   it("logs it, without an address, when no owner can be emailed", async () => {
     loadOrgMembers.mockResolvedValue([owner(null)]);
     notifyOwnersOfHighRiskAction(baseInput);
-    await flush();
+    await done(logSystemWarn);
 
     expect(sendSecurityAlertEmail).not.toHaveBeenCalled();
     expect(logSystemWarn).toHaveBeenCalledOnce();
@@ -108,7 +119,7 @@ describe("notifyOwnersOfHighRiskAction", () => {
       ...baseInput,
       actorLabel: "KeeperHub admin",
     });
-    await flush();
+    await done(sendSecurityAlertEmail);
 
     expect(sendSecurityAlertEmail).toHaveBeenCalledWith(
       expect.objectContaining({ actorLabel: "KeeperHub admin" })
@@ -116,14 +127,10 @@ describe("notifyOwnersOfHighRiskAction", () => {
   });
 
   it("is a no-op for a non-high-risk action", async () => {
-    notifyOwnersOfHighRiskAction({ ...baseInput, action: "project.created" });
-    await flush();
-    expect(sendSecurityAlertEmail).not.toHaveBeenCalled();
+    await expectIgnored({ ...baseInput, action: "project.created" });
   });
 
   it("is a no-op when there is no organization context", async () => {
-    notifyOwnersOfHighRiskAction({ ...baseInput, organizationId: null });
-    await flush();
-    expect(sendSecurityAlertEmail).not.toHaveBeenCalled();
+    await expectIgnored({ ...baseInput, organizationId: null });
   });
 });
