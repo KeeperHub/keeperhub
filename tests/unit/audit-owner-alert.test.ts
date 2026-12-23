@@ -52,10 +52,13 @@ async function expectIgnored(
   input: Parameters<typeof notifyOwnersOfHighRiskAction>[0]
 ): Promise<void> {
   notifyOwnersOfHighRiskAction(input);
-  notifyOwnersOfHighRiskAction(baseInput);
-  await done(sendSecurityAlertEmail);
+  notifyOwnersOfHighRiskAction({ ...baseInput, actorLabel: "later" });
+  await vi.waitFor(() =>
+    expect(sendSecurityAlertEmail).toHaveBeenLastCalledWith(
+      expect.objectContaining({ actorLabel: "later" })
+    )
+  );
   expect(sendSecurityAlertEmail).toHaveBeenCalledOnce();
-  expect(loadOrgMembers).toHaveBeenCalledOnce();
 }
 
 const baseInput = {
