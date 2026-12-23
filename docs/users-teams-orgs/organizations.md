@@ -75,7 +75,7 @@ On paid plans, owners and admins can have an email summary of the organization's
 3. Pick one or more frequencies: daily, weekly (Tuesdays) or monthly (on the 1st), all at 14:00 UTC
 4. Tick at least one subscriber and click **Save changes**
 
-Nothing is sent for a period without any runs, not even skipped ones.
+Nothing is sent for a period without runs. Skipped runs count as runs here.
 
 Only an owner or admin with an active account and a verified email can get it. Wallet accounts add an email under Account security. Someone who stops being an owner or admin, is deactivated or has no verified email stops getting it, and the other subscribers still do. If they become an owner or admin again, are reactivated or verify an email, they get it again, unless the digest was turned off or its settings were saved in between.
 

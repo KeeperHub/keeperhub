@@ -270,6 +270,7 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
         cadences: ["weekly"],
         subscriberUserIds: [OWNER, ADMIN_2],
       });
+      expect(audit).toHaveBeenCalledTimes(2);
       for (const [event] of audit.mock.calls) {
         expect(event.after.subscriberUserIds).toEqual([ADMIN_2, OWNER]);
       }
