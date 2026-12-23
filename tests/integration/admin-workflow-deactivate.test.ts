@@ -11,7 +11,6 @@ let mockWorkflowForSelect: MockWorkflow;
 let mockDeactivatedWorkflow: { id: string; deactivatedAt: Date } | undefined;
 let mockShouldThrow = false;
 
-vi.mock("server-only", () => ({}));
 vi.mock("@/lib/db", () => {
   const txMock = {
     select: vi.fn(() => ({

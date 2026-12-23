@@ -9,7 +9,6 @@ const { mockValues, mockInsert, mockIncrementCounter } = vi.hoisted(() => {
   };
 });
 
-vi.mock("server-only", () => ({}));
 vi.mock("@/lib/db", () => ({ db: { insert: mockInsert } }));
 vi.mock("@/lib/db/schema", () => ({
   securityAuditLog: { __table: "security_audit_log" },

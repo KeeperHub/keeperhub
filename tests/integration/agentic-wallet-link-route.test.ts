@@ -47,7 +47,6 @@ const {
   };
 });
 
-vi.mock("server-only", () => ({}));
 vi.mock("@/lib/agentic-wallet/hmac-secret-store", () => ({
   lookupHmacSecret: mockLookupSecret,
   listActiveHmacSecrets: async (

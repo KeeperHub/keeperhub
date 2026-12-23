@@ -3,10 +3,6 @@ import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { sendSecurityAlertEmail } from "@/lib/email";
 import { ErrorCategory, logSystemWarn } from "@/lib/logging";
-import {
-  loadOrgMembers,
-  reachableEmails,
-} from "@/lib/notifications/org-recipients";
 import { describeAuditAction } from "@/lib/security/audit-actions";
 import { isHighRiskAuditAction } from "@/lib/security/audit-alerts";
 
@@ -21,6 +17,11 @@ export type OwnerAlertInput = {
 
 /** Active owners only, at an address that reaches them (a wallet login is not an inbox). */
 async function resolveOwnerEmails(organizationId: string): Promise<string[]> {
+  // Loaded when needed: it is server-only, and everything that writes the audit
+  // log would otherwise pull it in.
+  const { loadOrgMembers, reachableEmails } = await import(
+    "@/lib/notifications/org-recipients"
+  );
   return reachableEmails(await loadOrgMembers(organizationId, ["owner"]));
 }
 

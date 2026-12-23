@@ -11,7 +11,6 @@ let mockUpdateOrgReturning: MockOrg;
 let mockWorkflowsDeactivated: MockWorkflows = [];
 let mockShouldThrow = false;
 
-vi.mock("server-only", () => ({}));
 vi.mock("@/lib/db", () => {
   const txMock = {
     update: vi.fn(() => ({

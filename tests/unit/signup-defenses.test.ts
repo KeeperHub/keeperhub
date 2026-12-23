@@ -1,7 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("server-only", () => ({}));
-
 type RateLimitRule = { window: number; max: number };
 type RateLimitRuleFn = (
   req: Request,

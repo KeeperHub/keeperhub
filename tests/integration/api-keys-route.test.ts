@@ -28,7 +28,6 @@ const {
   mockIsOrgViewer: vi.fn(),
 }));
 
-vi.mock("server-only", () => ({}));
 vi.mock("@/lib/security/org-role", () => ({ isOrgViewer: mockIsOrgViewer }));
 
 vi.mock("@/lib/auth", () => ({
