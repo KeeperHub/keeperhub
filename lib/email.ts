@@ -523,7 +523,11 @@ export async function sendInvitationEmail(
 
   const logoUrl = EMAIL_LOGO_URL;
 
-  const subject = `You've been invited to join ${organizationName} on KeeperHub`;
+  const subject =
+    `You've been invited to join ${organizationName} on KeeperHub`.replace(
+      SUBJECT_LINE_BREAKS,
+      " "
+    );
 
   const text = `
 Hi there,
@@ -557,14 +561,14 @@ KeeperHub - Blockchain Workflow Automation
   <div style="background: #ffffff; padding: 30px; border: 1px solid #e5e5e5; border-top: none; border-radius: 0 0 12px 12px;">
     <h2 style="color: #1a1a2e; margin-top: 0;">You're Invited!</h2>
 
-    <p><strong>${inviterName}</strong> has invited you to join <strong>${organizationName}</strong> organization as a <strong>${role}</strong> on KeeperHub.</p>
+    <p><strong>${escapeHtml(inviterName)}</strong> has invited you to join <strong>${escapeHtml(organizationName)}</strong> organization as a <strong>${escapeHtml(role)}</strong> on KeeperHub.</p>
 
     <div style="text-align: center; margin: 30px 0;">
-      <a href="${inviteLink}" style="display: inline-block; background: #3b82f6; color: #ffffff; padding: 14px 28px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 16px;">Accept Invitation</a>
+      <a href="${escapeHtml(inviteLink)}" style="display: inline-block; background: #3b82f6; color: #ffffff; padding: 14px 28px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 16px;">Accept Invitation</a>
     </div>
 
     <p style="color: #666; font-size: 14px;">Or copy and paste this link into your browser:</p>
-    <p style="color: #3b82f6; font-size: 14px; word-break: break-all;">${inviteLink}</p>
+    <p style="color: #3b82f6; font-size: 14px; word-break: break-all;">${escapeHtml(inviteLink)}</p>
 
     <hr style="border: none; border-top: 1px solid #e5e5e5; margin: 30px 0;">
 
@@ -838,9 +842,9 @@ KeeperHub - Blockchain Workflow Automation
     <p>A device we have not seen on your KeeperHub account before just signed in.</p>
 
     <div style="background: #f5f5f5; border-radius: 8px; padding: 20px; margin: 20px 0; font-family: monospace; font-size: 14px;">
-      <div><strong>Device:</strong> ${device}</div>
-      <div><strong>Country:</strong> ${countryLabel}</div>
-      <div><strong>IP:</strong> ${ipLabel}</div>
+      <div><strong>Device:</strong> ${escapeHtml(device)}</div>
+      <div><strong>Country:</strong> ${escapeHtml(countryLabel)}</div>
+      <div><strong>IP:</strong> ${escapeHtml(ipLabel)}</div>
       <div><strong>When:</strong> ${whenFormatted}</div>
     </div>
 
@@ -1368,8 +1372,8 @@ KeeperHub - Blockchain Workflow Automation
     <p>${lead}</p>
 
     <div style="background: #f5f5f5; border-radius: 8px; padding: 20px; margin: 20px 0; font-family: monospace; font-size: 14px;">
-      <div><strong>Name:</strong> ${nameLabel}</div>
-      <div><strong>Key:</strong> ${keyPrefix}...</div>
+      <div><strong>Name:</strong> ${escapeHtml(nameLabel)}</div>
+      <div><strong>Key:</strong> ${escapeHtml(keyPrefix)}...</div>
       <div><strong>When:</strong> ${whenFormatted}</div>
     </div>
 
