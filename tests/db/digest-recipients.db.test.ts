@@ -404,17 +404,19 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
       expect(sendOff).not.toHaveBeenCalled();
     });
 
-    it("does nothing when it was turned off at that moment", async () => {
+    it("waits for a save under way, and does nothing when it turned it off", async () => {
       await store([PLAIN]);
-      const transaction = db.transaction.bind(db);
-      vi.spyOn(db, "transaction").mockImplementationOnce(async (...args) => {
-        await db
+      let running: Promise<unknown> = Promise.resolve();
+      await db.transaction(async (tx) => {
+        await tx
           .update(settings)
           .set({ enabled: false })
           .where(eq(settings.organizationId, ORG));
-        return transaction(...args);
+        // The job still reads it as on, then has to wait for this commit.
+        running = job();
+        await new Promise((resolve) => setTimeout(resolve, 400));
       });
-      await job();
+      await running;
       expect(sendOff).not.toHaveBeenCalled();
       expect(audit).not.toHaveBeenCalled();
     });
