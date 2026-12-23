@@ -204,9 +204,9 @@ These differ from `POST /api/organizations/{organizationId}/leave` above, which 
 
 | Endpoint | Status | `code` | When | What to do |
 |----------|--------|--------|------|------------|
-| `/api/auth/organization/remove-member`, `/api/auth/organization/leave` | 400 | `YOU_CANNOT_LEAVE_THE_ORGANIZATION_AS_THE_ONLY_OWNER` | The member removed, or leaving, is the owner | Transfer ownership to an admin first (see [Transfer Ownership](#transfer-ownership)) |
+| `/api/auth/organization/remove-member` | 400 | `YOU_CANNOT_LEAVE_THE_ORGANIZATION_AS_THE_ONLY_OWNER` | The member removed is the owner | Transfer ownership to an admin first (see [Transfer Ownership](#transfer-ownership)) |
 | `/api/auth/organization/update-member-role` | 400 | `YOU_CANNOT_LEAVE_THE_ORGANIZATION_WITHOUT_AN_OWNER` | The owner changes their own role | Transfer ownership to an admin instead |
-| `/api/auth/organization/update-member-role`, `/api/auth/organization/remove-member`, `/api/auth/organization/leave` | 409 | `ORGANIZATION_MUST_KEEP_OWNER` | The change raced an ownership transfer; nothing changed | List the members, check who is the owner, then try again |
+| `/api/auth/organization/update-member-role`, `/api/auth/organization/remove-member` | 409 | `ORGANIZATION_MUST_KEEP_OWNER` | The change raced an ownership transfer; nothing changed | List the members, check who is the owner, then try again |
 | `/api/auth/organization/accept-invitation` | 409 | `NO_ACTIVE_OWNER` | The organization's owner is deactivated. If this is found only after joining, the join is undone and the invitation cancelled | Contact the organization; nobody can join until it has an active owner. If accepting again answers `INVITATION_NOT_FOUND`, ask for a new one |
 | `/api/auth/organization/accept-invitation` | 400 | `INVALID_INVITATION_ROLE` | The invitation's role can no longer be given (for example, an old invitation to be the owner) | Ask the organization for a new invitation |
 | `/api/auth/organization/accept-invitation` | 400 | `INVITATION_NOT_FOUND` | The invitation was cancelled, replaced, declined, expired or already used | Ask the organization for a new invitation |

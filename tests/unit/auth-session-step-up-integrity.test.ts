@@ -40,6 +40,21 @@ describe("session step-up integrity", () => {
     expect(options.disabledPaths).toContain("/update-session");
   });
 
+  it("answers 404 on better-auth's own leave endpoint", async () => {
+    const { auth } = await import("@/lib/auth");
+    const response = await auth.handler(
+      new Request("http://localhost:3000/api/auth/organization/leave", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "http://localhost:3000",
+        },
+        body: JSON.stringify({ organizationId: "org_1" }),
+      })
+    );
+    expect(response.status).toBe(404);
+  });
+
   it("disables id token sign-in for google", async () => {
     const options = await loadOptions();
     const google = options.socialProviders?.google as

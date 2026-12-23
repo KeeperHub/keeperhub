@@ -1362,8 +1362,9 @@ export const auth = betterAuth({
       riskFlagsJson: { type: "string", required: false, input: false },
     },
   },
-  // Session fields are only written by server code, never by clients.
-  disabledPaths: ["/update-session"],
+  // Session fields are only written by server code, never by clients. Leaving
+  // goes through our own route, which audits it and revokes the user's tokens.
+  disabledPaths: ["/update-session", "/organization/leave"],
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: true,
