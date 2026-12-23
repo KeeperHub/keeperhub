@@ -102,6 +102,23 @@ const store = async (
 const stored = async () =>
   (await db.select().from(settings).where(eq(settings.organizationId, ORG)))[0];
 
+/** Runs `work` while another save of the subscribers is not committed yet. */
+const duringSave = async <T>(
+  subscriberUserIds: string[],
+  work: () => Promise<T>
+): Promise<T> => {
+  let running: Promise<T> | undefined;
+  await db.transaction(async (tx) => {
+    await tx
+      .update(settings)
+      .set({ subscriberUserIds })
+      .where(eq(settings.organizationId, ORG));
+    running = work();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  });
+  return running as Promise<T>;
+};
+
 const setUser = async (
   userId: string,
   values: Partial<typeof users.$inferInsert>
@@ -255,6 +272,16 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
           },
         })
       );
+    });
+
+    it("records what it replaced when another save was under way", async () => {
+      await store([OWNER]);
+      await duringSave([ADMIN_2], () =>
+        save({ enabled: true, cadences: ["daily"], subscriberUserIds: [ADMIN] })
+      );
+      expect(audit.mock.calls[0][0].before.subscriberUserIds).toEqual([
+        ADMIN_2,
+      ]);
     });
 
     it("does not record a new order as a change", async () => {
@@ -576,6 +603,12 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
         cadences: ["daily"],
         subscriberUserIds: [PLAIN],
       });
+    });
+
+    it("keeps what a save under way changed", async () => {
+      await store([OWNER]);
+      await duringSave([OWNER, ADMIN_2], () => choose(true));
+      expect((await stored()).subscriberUserIds).toEqual([ADMIN, ADMIN_2]);
     });
 
     it("goes back when the transfer fails after it", async () => {

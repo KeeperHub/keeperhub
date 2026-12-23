@@ -825,6 +825,12 @@ describe("the execution digest choice", () => {
     );
   });
 
+  it("reads the plan before the step-up, so a failure costs no codes", async () => {
+    planIncludesDigest.mockRejectedValue(new Error("db down"));
+    expect((await accept({ takeOverDigest: true })).status).toBe(500);
+    expect(authorizeAction).not.toHaveBeenCalled();
+  });
+
   it("still opens the link when the digest cannot be read", async () => {
     offersDigest.mockRejectedValue(new Error("db down"));
     const res = await view();
