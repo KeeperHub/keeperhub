@@ -1,18 +1,6 @@
 /**
- * #2503: the call a direct execution was asked to make, returned on the status
- * response so a caller can compare what executed against what it requested.
- *
- * This is an allowlist, not a redaction. The stored `input` column is a
- * denylist copy (`redactInput` masks four top-level key names and nothing
- * else), `/api/execute/node` stores whatever config its action took, and
- * webhook and HTTP Request actions carry their headers inside that config. The
- * status route only needs `mcp:read` and scopes the row to the organization,
- * not to the key that created it, so returning `input` as stored would let a
- * read-only key read a bearer token another key sent. Only the fields named
- * below ever leave the row, and every other execution type returns `null`.
- *
- * `abi` is left out on purpose: past 100 characters the stored value is a
- * truncated string, not a usable ABI.
+ * An allowlist, not a pass-through: the stored `input` of a node execution can
+ * carry request headers. `abi` is left out because the stored copy is truncated.
  */
 
 export type RequestedContractCall = {

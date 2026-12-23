@@ -1853,7 +1853,7 @@ describe("Direct Execution API", () => {
       expect(data.receipts[0].receiptStatus).toBe("reverted");
     });
 
-    describe("requestedCall (#2503)", () => {
+    describe("requestedCall", () => {
       function statusRow(
         type: string,
         input: unknown

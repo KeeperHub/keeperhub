@@ -55,9 +55,7 @@ export type ExecutionStatusResponse = {
   estimatedCostUsd: string | null;
   retryCount: number;
   network: string | null;
-  // #2503: the call this execution was asked to make, from an allowlist of
-  // the stored request (see requested-call.ts). `null` for every type other
-  // than contract-call and transfer, /api/execute/node included.
+  // The requested call, allowlisted; null for every type but contract-call and transfer.
   requestedCall: RequestedCall | null;
   createdAt: string;
   completedAt: string | null;
