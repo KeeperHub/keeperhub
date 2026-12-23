@@ -298,23 +298,35 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
       expect(offSentTo().sort()).toEqual([mail(ADMIN), mail(ADMIN_2)].sort());
     });
 
-    it("sends after all when a subscriber was added at that moment", async () => {
+    it("sends after all when a subscriber became an admin at that moment", async () => {
       await store([PLAIN]);
-      // The save lands after the first look and before the lock.
-      eligible.mockImplementation(async (_feature: string, org: string) => {
-        if (org === ORG) {
-          await db.transaction(async (tx) => {
-            await tx
-              .update(member)
-              .set({ role: "admin" })
-              .where(eq(member.userId, PLAIN));
-          });
-        }
-        return true;
+      // The change lands after the first look and before the lock.
+      const transaction = db.transaction.bind(db);
+      vi.spyOn(db, "transaction").mockImplementationOnce(async (...args) => {
+        await db
+          .update(member)
+          .set({ role: "admin" })
+          .where(eq(member.userId, PLAIN));
+        return transaction(...args);
       });
       await job();
       expect(digestSentTo()).toEqual([mail(PLAIN)]);
       expect(sendOff).not.toHaveBeenCalled();
+    });
+
+    it("does nothing when it was turned off at that moment", async () => {
+      await store([PLAIN]);
+      const transaction = db.transaction.bind(db);
+      vi.spyOn(db, "transaction").mockImplementationOnce(async (...args) => {
+        await db
+          .update(settings)
+          .set({ enabled: false })
+          .where(eq(settings.organizationId, ORG));
+        return transaction(...args);
+      });
+      await job();
+      expect(sendOff).not.toHaveBeenCalled();
+      expect(audit).not.toHaveBeenCalled();
     });
 
     it("leaves it on when the plan does not include it", async () => {

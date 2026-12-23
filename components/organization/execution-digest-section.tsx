@@ -163,7 +163,7 @@ export function ExecutionDigestSection({
 
   const nobodyTicked = !loading && enabled && subscribers.size === 0;
   // Saving as is turns off a digest nobody can get.
-  const canSave = (dirty || (noRecipients && !enabled)) && !nobodyTicked;
+  const canSave = (dirty || noRecipients) && !nobodyTicked;
 
   const handleReset = useCallback(() => {
     if (!saved) {
