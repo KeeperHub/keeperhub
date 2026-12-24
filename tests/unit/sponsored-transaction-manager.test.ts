@@ -194,6 +194,12 @@ const baseContractParams = {
 // One rotation, no waiting: the receipt wait budget is wall-clock, so a test
 // that expects it to give up would otherwise sit through the full five minutes.
 const SINGLE_ROTATION = { budgetMs: 0, perEndpointMs: 50, roundDelayMs: 0 };
+// Room for one real attempt, then stop.
+const SINGLE_ROTATION_WITH_TIME = {
+  budgetMs: 40,
+  perEndpointMs: 20,
+  roundDelayMs: 50,
+};
 
 const blockedRpcUrls: [string, string][] = [
   ["loopback hostname", "http://localhost:8548"],
@@ -520,9 +526,15 @@ describe("failures after the sponsored transaction is broadcast", () => {
     const askedUrls = mockWaitForTransactionReceipt.mock.calls.map(
       ([args]) => (args as { url: string }).url
     );
-    // The route's own endpoints decide the outcome; billing then asks
-    // KeeperHub's, which never stood in for the route's read.
-    expect(askedUrls).toEqual([orgPrimary, orgFallback, PLATFORM_BILLING_URL]);
+    // The route's own endpoints decide the outcome. KeeperHub's is asked once,
+    // for billing, and never stands in for the route's read.
+    expect(askedUrls.filter((url) => url !== PLATFORM_BILLING_URL)).toEqual([
+      orgPrimary,
+      orgFallback,
+    ]);
+    expect(
+      askedUrls.filter((url) => url === PLATFORM_BILLING_URL)
+    ).toHaveLength(1);
   });
 
   it("bills an organization route's gas from KeeperHub's receipt, not the route's", async () => {
@@ -573,6 +585,117 @@ describe("failures after the sponsored transaction is broadcast", () => {
     expect(mockRecordGasUsage).toHaveBeenCalledWith(
       expect.objectContaining({ gasUsed: BigInt(21_000) })
     );
+  });
+
+  it("bills the gas when an organization route never returns a receipt", async () => {
+    setupSuccessfulSponsorship();
+    const orgUrl = "https://org-proxy.example.org";
+    mockWaitForTransactionReceipt.mockImplementation(
+      ({ url }: { url: string }) =>
+        url === orgUrl
+          ? Promise.reject(new Error("receipt not found"))
+          : Promise.resolve({
+              status: "success",
+              gasUsed: BigInt(21_000),
+              effectiveGasPrice: BigInt(1_000_000_000),
+            })
+    );
+
+    const error = await executeSponsoredTransaction(
+      { ...baseTxParams, rpc: evmClient(orgUrl, undefined, RpcOrigin.ORG) },
+      SINGLE_ROTATION_WITH_TIME
+    ).catch((e: unknown) => e);
+
+    expect(isSponsoredTxPendingError(error)).toBe(true);
+    expect(mockRecordGasUsage).toHaveBeenCalledTimes(1);
+    expect(mockRecordGasUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ gasUsed: BigInt(21_000) })
+    );
+  });
+
+  it("bills nothing when only the organization route calls a reverted send a success", async () => {
+    setupSuccessfulSponsorship();
+    const orgUrl = "https://org-proxy.example.org";
+    mockWaitForTransactionReceipt.mockImplementation(
+      ({ url }: { url: string }) =>
+        Promise.resolve({
+          status: url === orgUrl ? "success" : "reverted",
+          gasUsed: BigInt(21_000),
+          effectiveGasPrice: BigInt(1_000_000_000),
+        })
+    );
+
+    await executeSponsoredTransaction({
+      ...baseTxParams,
+      rpc: evmClient(orgUrl, undefined, RpcOrigin.ORG),
+    });
+
+    expect(mockRecordGasUsage).not.toHaveBeenCalled();
+  });
+
+  it("does not end the run before the gas is billed", async () => {
+    setupSuccessfulSponsorship();
+    const orgUrl = "https://org-proxy.example.org";
+    mockWaitForTransactionReceipt.mockImplementation(
+      ({ url }: { url: string }) =>
+        url === orgUrl
+          ? Promise.reject(new Error("receipt not found"))
+          : new Promise((resolve) => {
+              setTimeout(resolve, 300, {
+                status: "success",
+                gasUsed: BigInt(21_000),
+                effectiveGasPrice: BigInt(1_000_000_000),
+              });
+            })
+    );
+
+    await executeSponsoredTransaction(
+      { ...baseTxParams, rpc: evmClient(orgUrl, undefined, RpcOrigin.ORG) },
+      { ...SINGLE_ROTATION_WITH_TIME, perEndpointMs: 1000, budgetMs: 1 }
+    ).catch(() => undefined);
+
+    expect(mockRecordGasUsage).toHaveBeenCalledTimes(1);
+  });
+
+  it("bills the gas while the organization route is still being waited for", async () => {
+    setupSuccessfulSponsorship();
+    const orgUrl = "https://org-proxy.example.org";
+    let answerRoute: (receipt: unknown) => void = () => undefined;
+    const receipt = {
+      status: "success",
+      gasUsed: BigInt(21_000),
+      effectiveGasPrice: BigInt(1_000_000_000),
+    };
+    mockWaitForTransactionReceipt.mockImplementation(
+      ({ url }: { url: string }) =>
+        url === orgUrl
+          ? new Promise((resolve) => {
+              answerRoute = resolve;
+            })
+          : Promise.resolve(receipt)
+    );
+
+    const running = executeSponsoredTransaction({
+      ...baseTxParams,
+      rpc: evmClient(orgUrl, undefined, RpcOrigin.ORG),
+    });
+    await vi.waitFor(() => expect(mockRecordGasUsage).toHaveBeenCalledTimes(1));
+    answerRoute(receipt);
+    await running;
+    expect(mockRecordGasUsage).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to the route's receipt when KeeperHub's endpoints cannot answer", async () => {
+    setupSuccessfulSponsorship();
+    mockPlatformEvm.mockRejectedValue(new Error("no endpoint"));
+
+    const result = await executeSponsoredTransaction({
+      ...baseTxParams,
+      rpc: evmClient("https://org.example.org", undefined, RpcOrigin.ORG),
+    });
+
+    expect(result?.success).toBe(true);
+    expect(mockRecordGasUsage).toHaveBeenCalledTimes(1);
   });
 
   it("reuses a KeeperHub route's receipt for billing", async () => {
