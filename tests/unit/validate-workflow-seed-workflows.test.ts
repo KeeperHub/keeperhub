@@ -13,7 +13,9 @@ import { validateWorkflow } from "@/lib/mcp/validate-workflow";
  * against one of them is a false positive in the validator, not a defect in
  * the template. The one warning they are expected to raise is the approve-side
  * hint, pinned by name below: every seed that approves does so without an
- * allowance read, and all but sky/stusds-leverage-loop.json approve unlimited.
+ * allowance read. The stablecoin seeds approve the exact amount the next step
+ * spends, sky/stusds-leverage-loop.json carries a decimal MaxUint256, and the
+ * rest approve unlimited.
  *
  * This pins that contract. It is the cheapest guard against a widened check
  * regressing on real node shapes: seed nodes are created by the seeder rather
@@ -40,20 +42,21 @@ type HintShape = "unlimited" | "exact amount" | "no claim";
 
 // Seeds that approve with no check-allowance node upstream, with the wording
 // the hint gives each, so a failure says which seed moved and how its amount
-// now reads. All but sky/stusds-leverage-loop.json approve "max", the one
-// spelling the Approve Token node sends as unlimited; that one carries a
-// decimal MaxUint256 the action cannot send as written.
+// now reads. Stablecoin seeds approve an exact amount, because an approval
+// above the stablecoin limit is refused. sky/stusds-leverage-loop.json carries
+// a decimal MaxUint256 the action cannot send as written. The rest approve
+// "max", the one spelling the Approve Token node sends as unlimited.
 const SEEDS_THAT_APPROVE_BLIND: Record<string, HintShape> = {
   "aave-v3/mcp-test-supply-weth.json": "unlimited",
   "aerodrome/mcp-test-swap-weth-usdc.json": "unlimited",
   "compound/mcp-test-supply-weth.json": "unlimited",
-  "morpho/mcp-test-vault-deposit.json": "unlimited",
-  "sky/mcp-test-convert-dai-usds.json": "unlimited",
-  "sky/mcp-test-convert-usds-dai.json": "unlimited",
+  "morpho/mcp-test-vault-deposit.json": "exact amount",
+  "sky/mcp-test-convert-dai-usds.json": "exact amount",
+  "sky/mcp-test-convert-usds-dai.json": "exact amount",
   "sky/stusds-leverage-loop.json": "no claim",
-  "spark/mcp-test-deposit-sdai.json": "unlimited",
-  "uniswap/mcp-test-swap-dai-usdc.json": "unlimited",
-  "uniswap/mcp-test-swap-usdc-usde.json": "unlimited",
+  "spark/mcp-test-deposit-sdai.json": "exact amount",
+  "uniswap/mcp-test-swap-dai-usdc.json": "exact amount",
+  "uniswap/mcp-test-swap-usdc-usde.json": "exact amount",
   "uniswap/mcp-test-swap.json": "unlimited",
   "yearn/mcp-test-deposit-yvweth.json": "unlimited",
 };

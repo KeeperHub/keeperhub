@@ -856,7 +856,6 @@ export async function simulateContractCall(
     functionName: abiFn.name ?? input.functionName,
     inputTypes: (abiFn.inputs ?? []).map((i) => i.type),
     args: argsOrError,
-    calldata: encodedData,
     context: "simulate",
   });
   if (stablecoinCap.kind !== "allowed") {

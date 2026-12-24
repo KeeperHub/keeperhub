@@ -2,31 +2,15 @@ import "server-only";
 
 import { and, eq } from "drizzle-orm";
 import { ethers } from "ethers";
-import { asHexAddress } from "@/lib/address-utils";
 import { db } from "@/lib/db";
 import { safeWallets, supportedTokens } from "@/lib/db/schema";
-import {
-  DOLLAR_TOKEN,
-  isCalldata,
-  isProtocolContract,
-  protocolPayouts,
-} from "@/lib/execute/protocol-receiver";
 import {
   getDefaultBatchStablecoinCapMicroUsd,
   getDefaultStablecoinTransferCapMicroUsd,
 } from "@/lib/execute/spend-cap-defaults";
 import { logSecurityEvent } from "@/lib/logging";
-import { knownTokenAddresses } from "@/lib/safe/protocol-default-tokens";
-import { getOrganizationWalletAddress } from "@/lib/web3/wallet-helpers";
-// Registration is an import side effect: a protocol module calls
-// registerProtocol at load. Without this import the registry is whatever the
-// entry point happened to pull in, and of the execute routes only
-// app/api/execute/[...slug]/route.ts imports the barrel -- so contract-call,
-// transfer, node, swap, check-and-execute and the web3 write-contract step all
-// saw an EMPTY allowlist and refused every over-cap approval, including the
-// max-uint-before-swap that protocol integrations depend on.
-import "@/protocols";
 import { EVM_ADDRESS_RE } from "@/lib/web3/address";
+import { getOrganizationWalletAddress } from "@/lib/web3/wallet-helpers";
 
 const MICRO_USD_DECIMALS = 6;
 
@@ -49,20 +33,6 @@ export type StablecoinCapDecision =
   | { kind: "denied"; error: string };
 
 const ALLOWED = { kind: "allowed" } as const;
-
-const PAYOUT_ERRORS = {
-  over: "This call would pay an address outside your organization more stablecoin than the per-transaction limit. Set the receiver to your organization's wallet, or its Safe on this chain, or lower the amount.",
-  unclear:
-    "This call may pay an address outside your organization, and we cannot read which token or how much. Set every receiver to your organization's wallet, or its Safe on this chain, and check the swap path if there is one. If they already are, check that the call data is complete, or send the inner calls separately.",
-  parked:
-    "This call leaves tokens waiting in the router, where others could take them, and spends more stablecoin than the per-transaction limit. Send the tokens straight to your organization's wallet, or use separate transactions that each pay your organization.",
-  large:
-    "This call is too large to check: more than 64 KB, or more than 500 calls in one. Split it into smaller calls.",
-  unchecked:
-    "Refused: could not check your organization's addresses. Check that it has an active wallet, then try again.",
-  unencodable:
-    "This call could not be encoded. Check the function and its arguments.",
-} as const;
 
 const DECIMAL_INTEGER_RE = /^-?\d+$/;
 const HEX_INTEGER_RE = /^0x[0-9a-fA-F]+$/;
@@ -282,15 +252,11 @@ export async function checkStablecoinContractCall(params: {
   functionName: string;
   inputTypes: readonly string[];
   args: readonly unknown[];
-  /** The encoded call. Without it, a call to a listed protocol is refused. */
-  calldata?: string;
-  /** Why there is no calldata. */
-  encodeError?: string;
   context: string;
 }): Promise<StablecoinCapDecision> {
   const fn = matchOutflowFunction(params.functionName, params.inputTypes);
   if (!fn) {
-    return await checkProtocolPayout(params);
+    return ALLOWED;
   }
 
   const token = await loadStablecoin(params.chainId, params.contractAddress);
@@ -334,106 +300,6 @@ export async function checkStablecoinContractCall(params: {
   });
 }
 
-/**
- * An unlimited approval to a listed protocol is allowed, so its calls must not
- * pay the tokens out to someone else: a swap or a deposit names a receiver.
- * Paying others stays possible for other tokens, and for a stablecoin up to the
- * per-transaction limit, the same as a plain transfer.
- */
-async function checkProtocolPayout(
-  params: {
-    organizationId: string;
-    chainId: number;
-    contractAddress: string;
-    calldata?: string;
-    encodeError?: string;
-    context: string;
-  },
-  // A sequence reads these once.
-  tokens?: readonly TokenRow[],
-  payers?: () => Promise<ReadonlySet<string>>
-): Promise<StablecoinCapDecision> {
-  const { organizationId, chainId, calldata } = params;
-  // Compared as text below, and ethers also accepts forms without 0x.
-  const contractAddress =
-    asHexAddress(params.contractAddress) ?? params.contractAddress;
-  if (!isProtocolContract(contractAddress)) {
-    return ALLOWED;
-  }
-  if (!isCalldata(calldata)) {
-    const reason = params.encodeError ? ` ${params.encodeError}` : "";
-    return { kind: "denied", error: PAYOUT_ERRORS.unencodable + reason };
-  }
-  const report = (event: string, extra?: { reason: string }): void =>
-    logSecurityEvent(event, {
-      organizationId,
-      surface: params.context,
-      chainId,
-      contractAddress: contractAddress.toLowerCase(),
-      selector: calldata.slice(0, 10),
-      ...extra,
-    });
-  const [orgAddresses, chainTokens] = await Promise.all([
-    payers?.() ?? resolveOrgPayers(organizationId, chainId),
-    tokens ?? loadChainTokens(chainId),
-  ]);
-  const refuse = (
-    cause: "over" | "parked" | "unclear" | "large"
-  ): StablecoinCapDecision => {
-    const reason =
-      orgAddresses.size === 0 && cause !== "large" ? "unchecked" : cause;
-    report("protocol_payout_refused", { reason });
-    return { kind: "denied", error: PAYOUT_ERRORS[reason] };
-  };
-  const payouts = protocolPayouts({
-    contractAddress,
-    data: calldata,
-    orgAddresses,
-    trustedTokens: new Set(
-      [
-        ...chainTokens.map((token) => token.tokenAddress),
-        ...knownTokenAddresses(chainId),
-      ].map((address) => address.toLowerCase())
-    ),
-  }).filter((payout) => payout.kind !== "own");
-
-  let totalMicroUsd = BigInt(0);
-  let parkedMicroUsd = BigInt(0);
-  // Allowed, so a function we have not listed yet keeps working.
-  if (payouts.some((payout) => payout.kind === "unread")) {
-    report("protocol_call_unread");
-  }
-  for (const payout of payouts) {
-    if (payout.kind === "unread") {
-      continue;
-    }
-    if (payout.kind !== "outside") {
-      return refuse(payout.kind === "large" ? "large" : "unclear");
-    }
-    const stablecoins = payout.tokens.flatMap((address) =>
-      address === DOLLAR_TOKEN
-        ? [{ decimals: 18 }]
-        : (matchStablecoin(chainTokens, address) ?? [])
-    );
-    if (stablecoins.length > 0 && payout.amount === null) {
-      return refuse("unclear");
-    }
-    // The fewest decimals give the largest value.
-    const decimals = Math.min(...stablecoins.map((token) => token.decimals));
-    if (stablecoins.length > 0 && payout.amount !== null) {
-      const microUsd = rescaleToMicroUsd(payout.amount, decimals);
-      totalMicroUsd += microUsd;
-      parkedMicroUsd += payout.parked ? microUsd : BigInt(0);
-    }
-  }
-  // Summed, so a multicall cannot split one payment into many small ones.
-  const cap = BigInt(getDefaultStablecoinTransferCapMicroUsd());
-  if (totalMicroUsd <= cap) {
-    return ALLOWED;
-  }
-  return refuse(totalMicroUsd - parkedMicroUsd > cap ? "over" : "parked");
-}
-
 export type StablecoinCapSequenceDecision =
   | { kind: "allowed" }
   | { kind: "denied"; index: number; error: string };
@@ -452,29 +318,14 @@ export async function checkStablecoinContractCallBatch(params: {
     functionName: string;
     inputTypes: readonly string[];
     args: readonly unknown[];
-    calldata?: string;
   }[];
 }): Promise<StablecoinCapSequenceDecision> {
   const chainTokens = await loadChainTokens(params.chainId);
-  let orgPayers: Promise<Set<string>> | undefined;
-  const loadPayers = (): Promise<Set<string>> => {
-    orgPayers ??= resolveOrgPayers(params.organizationId, params.chainId);
-    return orgPayers;
-  };
+  let orgPayers: Set<string> | undefined;
 
   for (const [index, call] of params.calls.entries()) {
     const fn = matchOutflowFunction(call.functionName, call.inputTypes);
     if (!fn) {
-      // Reading a large call takes a while, so let other work run in between.
-      await new Promise((resolve) => setImmediate(resolve));
-      const payout = await checkProtocolPayout(
-        { ...params, ...call },
-        chainTokens,
-        loadPayers
-      );
-      if (payout.kind !== "allowed") {
-        return { ...payout, index };
-      }
       continue;
     }
     const token = isHexAddress(call.contractAddress)
@@ -495,11 +346,14 @@ export async function checkStablecoinContractCallBatch(params: {
 
     const firstArg =
       typeof call.args[0] === "string" ? call.args[0] : undefined;
-    if (
-      PAYER_IS_FIRST_ARG.has(fn) &&
-      !movesOrgFunds(fn, firstArg, await loadPayers())
-    ) {
-      continue;
+    if (PAYER_IS_FIRST_ARG.has(fn)) {
+      orgPayers ??= await resolveOrgPayers(
+        params.organizationId,
+        params.chainId
+      );
+      if (!movesOrgFunds(fn, firstArg, orgPayers)) {
+        continue;
+      }
     }
 
     const decision = decide({
@@ -671,7 +525,6 @@ export async function checkStablecoinCalldataBatch(params: {
   return compareAgainstCap({
     microUsd: totalMicroUsd,
     capMicroUsd: BigInt(getDefaultBatchStablecoinCapMicroUsd()),
-    blocked: true,
     verb: "transfer",
     unit: `${outflowSymbol ?? "USD"} across ${params.calls.length} call(s)`,
     limit: "per-transaction batch limit",
@@ -707,26 +560,12 @@ function decide(params: {
 
   const microUsd = rescaleToMicroUsd(amountBase, token.decimals);
 
-  // An approval moves nothing by itself, and max-uint approvals are how nearly
-  // every DeFi integration works, so a blanket refusal would break legitimate
-  // workflows wholesale. But an unbounded approval to an address we cannot
-  // account for is the cheapest complete drain path a leaked key has: the
-  // attacker calls transferFrom afterwards, off platform, where none of this
-  // runs and the ceiling never applies to any of it.
-  //
-  // The split is the spender. Every protocol integration approves a contract
-  // this repo already knows about, so an over-cap approval to one of those is
-  // the legitimate pattern and stays allowed. An over-cap approval to anything
-  // else is refused. Contracts declared userSpecifiedAddress carry no static
-  // address and are deliberately absent from the allowlist: a caller-supplied
-  // spender is exactly the case that must not be auto-trusted.
-  const permittedApproval =
-    ALLOWANCE_FNS.has(fn) && isProtocolContract(params.spender);
-
+  // An approval over the limit is a standing right to move more than the
+  // limit later, off platform, so it is capped like a transfer whoever the
+  // spender is.
   return compareAgainstCap({
     microUsd,
     capMicroUsd: BigInt(getDefaultStablecoinTransferCapMicroUsd()),
-    blocked: !permittedApproval,
     verb: ALLOWANCE_FNS.has(fn) ? "approval" : "transfer",
     unit: token.symbol,
     event: {
@@ -748,14 +587,10 @@ function decide(params: {
  * parts -- the comparison, the cap read, the security event and the wording of
  * the denial -- so a new field on the event or a reworded message silently kept
  * the old form on one path.
- *
- * `blocked: false` is the one case that reports without refusing: an
- * allowlisted approval above the cap, recorded precisely because it is allowed.
  */
 function compareAgainstCap(params: {
   microUsd: bigint;
   capMicroUsd: bigint;
-  blocked: boolean;
   verb: string;
   /** Token symbol for a single call, or a description for a batch. */
   unit: string;
@@ -763,26 +598,17 @@ function compareAgainstCap(params: {
   limit?: string;
   event: Record<string, unknown>;
 }): StablecoinCapDecision {
-  const { microUsd, capMicroUsd, blocked, verb, unit } = params;
+  const { microUsd, capMicroUsd, verb, unit } = params;
   if (microUsd <= capMicroUsd) {
     return ALLOWED;
   }
 
-  logSecurityEvent(
-    blocked
-      ? "stablecoin_transfer_cap_exceeded"
-      : "stablecoin_approval_above_cap",
-    {
-      ...params.event,
-      amountMicroUsd: microUsd.toString(),
-      capMicroUsd: capMicroUsd.toString(),
-      blocked,
-    }
-  );
-
-  if (!blocked) {
-    return ALLOWED;
-  }
+  logSecurityEvent("stablecoin_transfer_cap_exceeded", {
+    ...params.event,
+    amountMicroUsd: microUsd.toString(),
+    capMicroUsd: capMicroUsd.toString(),
+    blocked: true,
+  });
 
   return {
     kind: "denied",

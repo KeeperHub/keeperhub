@@ -501,7 +501,6 @@ export async function simulateCallSequence(
       functionName: one.abiFn.name ?? input.calls[i].functionName,
       inputTypes: (one.abiFn.inputs ?? []).map((arg) => arg.type),
       args: one.args,
-      calldata: one.data,
     })),
   });
   if (cap.kind !== "allowed") {

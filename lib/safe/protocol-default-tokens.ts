@@ -278,16 +278,6 @@ export function defaultAmountForSymbol(symbol: string): string {
 }
 
 /**
- * Every token in the address book above, for one chain. The stablecoin limit
- * trusts their code, so add only tokens that call nobody during a transfer.
- */
-export function knownTokenAddresses(chainId: number): string[] {
-  return Object.values(KNOWN_TOKENS_BY_CHAIN[chainId] ?? {}).map(
-    ({ address }) => address
-  );
-}
-
-/**
  * Resolve a protocol's default token symbols against the chain address book.
  * Returns the matched tokens in the order declared in
  * `PROTOCOL_DEFAULT_TOKEN_SYMBOLS`. Symbols missing from the chain are

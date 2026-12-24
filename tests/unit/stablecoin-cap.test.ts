@@ -1,9 +1,8 @@
 import { ethers } from "ethers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const KNOWN_ROUTER = "0x1111111111111111111111111111111111111111";
+const PROTOCOL_ROUTER = "0x1111111111111111111111111111111111111111";
 const UNKNOWN_SPENDER = "0x2222222222222222222222222222222222222222";
-const USER_SUPPLIED = "0x3333333333333333333333333333333333333333";
 
 const ORG_WALLET = "0x4444444444444444444444444444444444444444";
 const COUNTERPARTY = "0x5555555555555555555555555555555555555555";
@@ -15,24 +14,6 @@ const { mockGetOrgWallet } = vi.hoisted(() => ({
 
 vi.mock("@/lib/web3/wallet-helpers", () => ({
   getOrganizationWalletAddress: mockGetOrgWallet,
-}));
-
-vi.mock("@/lib/protocol-registry", () => ({
-  getRegisteredProtocols: () => [
-    {
-      slug: "test-protocol",
-      contracts: {
-        router: { label: "Router", addresses: { mainnet: KNOWN_ROUTER } },
-        // userSpecifiedAddress contracts take their address from the caller at
-        // run time, so they must not seed the allowlist.
-        custom: {
-          label: "Custom",
-          addresses: { mainnet: USER_SUPPLIED },
-          userSpecifiedAddress: true,
-        },
-      },
-    },
-  ],
 }));
 
 vi.mock("server-only", () => ({}));
@@ -47,6 +28,7 @@ const state = vi.hoisted(() => ({
   }>,
   selectCalls: 0,
   safeRows: [] as { safeAddress: string }[],
+  safeLookupFails: false,
 }));
 
 // Fake db serving two reads: the chain's supported_tokens list, which the cap
@@ -62,8 +44,14 @@ vi.mock("@/lib/db", () => ({
       }
       return {
         from: () => ({
-          where: () =>
-            Promise.resolve(isSafeQuery ? state.safeRows : state.tokenRows),
+          where: () => {
+            if (isSafeQuery && state.safeLookupFails) {
+              return Promise.reject(new Error("safe lookup failed"));
+            }
+            return Promise.resolve(
+              isSafeQuery ? state.safeRows : state.tokenRows
+            );
+          },
         }),
       };
     },
@@ -134,6 +122,7 @@ beforeEach(() => {
   state.tokenRows = [];
   state.selectCalls = 0;
   state.safeRows = [];
+  state.safeLookupFails = false;
   mockGetOrgWallet.mockReset();
   mockGetOrgWallet.mockResolvedValue(ORG_WALLET);
 });
@@ -376,6 +365,20 @@ describe("checkStablecoinContractCall", () => {
     expect(result.kind).toBe("denied");
   });
 
+  it("still applies the ceiling to a Safe payer when the Safe lookup fails", async () => {
+    state.tokenRows = [USDC];
+    state.safeLookupFails = true;
+
+    const result = await checkStablecoinContractCall({
+      ...callParams,
+      functionName: "transferFrom",
+      inputTypes: ["address", "address", "uint256"],
+      args: [SAFE_WALLET, RECIPIENT, units(CAP_USD + BigInt(1), 6)],
+    });
+
+    expect(result.kind).toBe("denied");
+  });
+
   it("still exempts a counterparty payer when the org has Safes", async () => {
     state.tokenRows = [USDC];
     state.safeRows = [{ safeAddress: SAFE_WALLET }];
@@ -451,46 +454,19 @@ describe("checkStablecoinContractCall", () => {
     expect(result.kind).toBe("denied");
   });
 
-  // Approving max uint before a swap is how nearly every protocol integration
-  // works, so the spender is what separates the legitimate case from the drain.
-  it("allows an over-cap approval to a contract a protocol already uses", async () => {
+  // An over-cap allowance is a standing right to move more than the limit
+  // later, off platform, whoever holds it.
+  it.each([
+    ["a protocol contract", PROTOCOL_ROUTER],
+    ["an unknown spender", UNKNOWN_SPENDER],
+  ])("refuses an over-cap approval to %s", async (_name, spender) => {
     state.tokenRows = [USDC];
 
     const result = await checkStablecoinContractCall({
       ...callParams,
       functionName: "approve",
       inputTypes: ["address", "uint256"],
-      args: [KNOWN_ROUTER, ethers.MaxUint256.toString()],
-    });
-
-    expect(result).toEqual({ kind: "allowed" });
-  });
-
-  // The complete drain path for a leaked key: grant an unbounded allowance,
-  // then call transferFrom off platform where none of this code runs.
-  it("refuses an over-cap approval to a spender nothing accounts for", async () => {
-    state.tokenRows = [USDC];
-
-    const result = await checkStablecoinContractCall({
-      ...callParams,
-      functionName: "approve",
-      inputTypes: ["address", "uint256"],
-      args: [UNKNOWN_SPENDER, ethers.MaxUint256.toString()],
-    });
-
-    expect(result.kind).toBe("denied");
-  });
-
-  // A userSpecifiedAddress contract resolves to whatever the caller passed, so
-  // allowlisting it would trust exactly the input this control exists to check.
-  it("does not trust a spender drawn from a user-specified contract", async () => {
-    state.tokenRows = [USDC];
-
-    const result = await checkStablecoinContractCall({
-      ...callParams,
-      functionName: "approve",
-      inputTypes: ["address", "uint256"],
-      args: [USER_SUPPLIED, ethers.MaxUint256.toString()],
+      args: [spender, ethers.MaxUint256.toString()],
     });
 
     expect(result.kind).toBe("denied");
@@ -853,15 +829,15 @@ describe.each(["increaseAllowance", "increaseApproval"])(
       expect(result).toEqual({ kind: "allowed" });
     });
 
-    it("allows an over-cap grant to a known protocol spender", async () => {
+    it("refuses an over-cap grant to a protocol contract", async () => {
       state.tokenRows = [USDC];
       const result = await checkStablecoinContractCall({
         ...callParams,
         functionName: fnName,
         inputTypes: types,
-        args: [KNOWN_ROUTER, ethers.MaxUint256.toString()],
+        args: [PROTOCOL_ROUTER, ethers.MaxUint256.toString()],
       });
-      expect(result).toEqual({ kind: "allowed" });
+      expect(result.kind).toBe("denied");
     });
 
     it("refuses an over-cap grant in batch calldata to an unknown spender", async () => {
@@ -881,7 +857,7 @@ describe.each(["increaseAllowance", "increaseApproval"])(
       expect(result.kind).toBe("denied");
     });
 
-    it("allows an over-cap grant in batch calldata to a known protocol spender", async () => {
+    it("refuses an over-cap grant in batch calldata to a protocol contract", async () => {
       state.tokenRows = [USDC];
       const result = await checkStablecoinCalldataBatch({
         ...batchParams,
@@ -889,13 +865,13 @@ describe.each(["increaseAllowance", "increaseApproval"])(
           {
             to: USDC_ADDRESS,
             data: erc20.encodeFunctionData(fnName, [
-              KNOWN_ROUTER,
+              PROTOCOL_ROUTER,
               ethers.MaxUint256.toString(),
             ]),
           },
         ],
       });
-      expect(result).toEqual({ kind: "allowed" });
+      expect(result.kind).toBe("denied");
     });
   }
 );
