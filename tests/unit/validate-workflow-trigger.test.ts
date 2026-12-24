@@ -132,6 +132,16 @@ describe("Event trigger registration", () => {
     expect(err?.parameterPath).toBe("nodes[0].config.contractAddress");
   });
 
+  it("reports a template as the contract address, which a trigger never resolves", () => {
+    const result = validateTrigger({
+      contractAddress: "{{@step-1:Read.address}}",
+    });
+    const err = result.errors.find(
+      (e) => e.code === "trigger-missing-contract-address"
+    );
+    expect(err?.parameterPath).toBe("nodes[0].config.contractAddress");
+  });
+
   it("allows a missing address the events route resolves from a protocol slug", () => {
     // The Hub's create-from-protocol-event path builds a trigger with no
     // contractAddress; app/api/workflows/events/route.ts fills it in from

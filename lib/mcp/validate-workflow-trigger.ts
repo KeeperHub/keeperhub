@@ -42,6 +42,7 @@ import {
   VALIDATION_ERROR_CODES,
   type ValidationErrorCode,
 } from "@/lib/mcp/validate-workflow-codes";
+import { isTemplateReference } from "@/lib/mcp/validate-workflow-web3";
 import { isSolanaChain } from "@/lib/rpc/solana-chains";
 import { WorkflowTriggerEnum } from "@/lib/workflow/store";
 
@@ -179,7 +180,17 @@ function checkContractAddress(
 ): TriggerIssue[] {
   const address = readStringConfig(node, "contractAddress");
   if (address !== null && address !== "") {
-    return [];
+    // A malformed address is reported by tokenAddressFormat, which skips
+    // templates because a step can resolve one. A trigger never does.
+    return isTemplateReference(address)
+      ? [
+          issue(
+            VALIDATION_ERROR_CODES.TRIGGER_MISSING_CONTRACT_ADDRESS,
+            "Event trigger needs a fixed contractAddress. A template is never resolved here, so the event tracker skips this workflow and it never runs.",
+            `nodes[${index}].config.contractAddress`
+          ),
+        ]
+      : [];
   }
 
   // Truthiness, not null checks: the route gates on `protocolSlug &&
