@@ -107,7 +107,11 @@ vi.mock("@/lib/security/totp-verify", () => ({
 }));
 
 import { POST } from "@/app/api/user/totp/enroll/route";
-import { resetDualFactorRateLimitState } from "@/lib/mfa/dual-factor-rate-limit";
+import {
+  checkDualFactorRateLimit,
+  resetDualFactorRateLimitState,
+  TOTP_ONLY_ACTION,
+} from "@/lib/mfa/dual-factor-rate-limit";
 import { verifyUserTotp } from "@/lib/security/totp-verify";
 
 function buildRequest(code = "123456"): Request {
@@ -283,6 +287,13 @@ describe("POST /api/user/totp/enroll (guess limit)", () => {
       email: "user-2@example.com",
     });
     expect(await statuses(1)).toEqual([401]);
+  });
+
+  it("shares its count with backup codes", async () => {
+    for (let i = 0; i < 10; i++) {
+      checkDualFactorRateLimit(USER_ID, TOTP_ONLY_ACTION);
+    }
+    expect(await statuses(1)).toEqual([429]);
   });
 
   it("starts over after a right code", async () => {
