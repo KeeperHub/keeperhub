@@ -55,6 +55,14 @@ describe("session step-up integrity", () => {
     expect(options.disabledPaths).toContain("/update-session");
   });
 
+  it("drops unproven sign-in methods on every email verification", async () => {
+    const options = await loadOptions();
+    expect(options.emailVerification?.beforeEmailVerification?.name).toBe(
+      "dropUnprovenSignInMethods"
+    );
+    expect(options.disabledPaths).toContain("/email-otp/verify-email");
+  });
+
   it.each([
     "/two-factor/enable",
     "/two-factor/disable",

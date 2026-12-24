@@ -2,6 +2,7 @@ import { toNextJsHandler } from "better-auth/next-js";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { UNVERIFIED_EMAIL_NOTICE } from "@/lib/auth/unverified-email-notice";
 import { hashSessionToken } from "@/lib/auth-session-token-hash";
 import { takeCliLoginOrganization } from "@/lib/cli-login-organization";
 import { db } from "@/lib/db";
@@ -202,6 +203,7 @@ async function interceptOauthCallback(
     .select({
       id: users.id,
       email: users.email,
+      emailVerified: users.emailVerified,
       twoFactorEnabled: users.twoFactorEnabled,
     })
     .from(users)
@@ -280,6 +282,18 @@ async function interceptOauthCallback(
       provider,
       user_id: user.id,
     });
+    return response;
+  }
+
+  // The provider did not prove the address, so it may be someone else's. A
+  // cookie given now would still work after its owner confirms it.
+  if (!user.emailVerified) {
+    const welcome = new URL("/welcome", publicOrigin);
+    welcome.searchParams.set("notice", UNVERIFIED_EMAIL_NOTICE);
+    const response = NextResponse.redirect(welcome);
+    for (const clear of clearSessionCookies) {
+      response.headers.append("Set-Cookie", clear);
+    }
     return response;
   }
 
