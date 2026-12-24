@@ -284,8 +284,8 @@ const plugins = [
   // sendOTP callback because email OTP is already our primary login factor;
   // using it as the "second" factor would collapse both factors onto the
   // same channel. The /two-factor/send-otp endpoint is therefore inert
-  // (would fail at call time) but our UI never invokes it. Backup codes
-  // provide the recovery path. Enrollment is handled by a custom
+  // (would fail at call time) and it is switched off (DISABLED_AUTH_PATHS). No screen
+  // takes a backup code yet. Enrollment is handled by a custom
   // passwordless endpoint (see app/api/user/totp/setup) because the
   // plugin's /two-factor/enable requires a password and most of our users
   // sign in via OAuth or email OTP.
@@ -890,6 +890,38 @@ async function sendSignupCode(user: {
   }
 }
 
+/**
+ * better-auth endpoints the app has its own route for, or never uses. They
+ * answer 404 over HTTP; `auth.api.*` calls from server code are unaffected.
+ * `/two-factor/verify-backup-code` stays: nothing else takes a backup code. The
+ * session it gives still has to pass our own second factor.
+ */
+const DISABLED_AUTH_PATHS = [
+  // Session fields are only written by server code, never by clients.
+  "/update-session",
+  // Two-factor set-up and sign-in: /api/user/totp/* and /api/auth/strict-signin.
+  "/two-factor/enable",
+  "/two-factor/disable",
+  "/two-factor/get-totp-uri",
+  "/two-factor/generate-backup-codes",
+  "/two-factor/verify-totp",
+  "/two-factor/send-otp",
+  "/two-factor/verify-otp",
+  // Passwords: /api/user/password and /api/user/forgot-password.
+  "/change-password",
+  "/request-password-reset",
+  "/reset-password",
+  "/forget-password/email-otp",
+  "/email-otp/request-password-reset",
+  "/email-otp/reset-password",
+  // /api/auth/verify-signup-email takes the password together with the code.
+  "/email-otp/verify-email",
+  // Sessions: /api/user/sessions.
+  "/revoke-session",
+  "/revoke-sessions",
+  "/revoke-other-sessions",
+];
+
 export const auth = betterAuth({
   baseURL: getBaseURL(),
   database: wrapWithSessionTokenHash(
@@ -1371,12 +1403,7 @@ export const auth = betterAuth({
       riskFlagsJson: { type: "string", required: false, input: false },
     },
   },
-  disabledPaths: [
-    // Session fields are only written by server code, never by clients.
-    "/update-session",
-    // /api/auth/verify-signup-email takes the password together with the code.
-    "/email-otp/verify-email",
-  ],
+  disabledPaths: DISABLED_AUTH_PATHS,
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: true,

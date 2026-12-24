@@ -35,9 +35,8 @@ export type DigestCadence = "daily" | "weekly" | "monthly";
 
 export const DIGEST_CADENCES: DigestCadence[] = ["daily", "weekly", "monthly"];
 
-// Only owners and admins may subscribe to / receive the digest. Enforced both
-// at save time (settings API) and at send time (cron) so a member who was
-// subscribed and later downgraded stops receiving emails.
+// Only owners and admins may subscribe to / receive the digest. Read through
+// digestPeople(), which also checks the account and its address.
 export const SUBSCRIBABLE_ROLES: string[] = ["owner", "admin"];
 
 const HOUR_MS = 3_600_000;
