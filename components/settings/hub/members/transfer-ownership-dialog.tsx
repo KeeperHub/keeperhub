@@ -213,9 +213,10 @@ export function TransferOwnershipDialog({
               </li>
               <li>
                 If you get the execution digest (the scheduled email summary of
-                runs) and they do not, they choose whether to get it instead of
-                you. You then stop getting it either way, and can subscribe
-                again later.
+                runs) and they do not, and they have a verified email, they
+                choose whether to get it instead of you. Whatever they choose,
+                you stop getting it, and can subscribe again later. If they are
+                not asked, you keep getting it.
               </li>
               <li>
                 They have 7 days to accept. Until then you can resend the email
