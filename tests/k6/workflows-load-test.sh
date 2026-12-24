@@ -161,8 +161,8 @@ create_user() {
   # Verify with retries
   for attempt in $(seq 1 $max_retries); do
     local verify_res
-    verify_res=$(api_call POST "/api/auth/email-otp/verify-email" "$jar" \
-      "{\"email\":\"$email\",\"otp\":\"$otp\"}")
+    verify_res=$(api_call POST "/api/auth/verify-signup-email" "$jar" \
+      "{\"email\":\"$email\",\"otp\":\"$otp\",\"password\":\"$PASSWORD\"}")
     local verify_status
     verify_status=$(echo "$verify_res" | tail -1)
 

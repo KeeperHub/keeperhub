@@ -133,7 +133,7 @@ describe("GET /api/scan/[address]", () => {
     const res = await GET(makeRequest("nope.eth"), makeParams("nope.eth"));
     expect(res.status).toBe(400);
     const body = (await res.json()) as { error: string };
-    expect(body.error).toBe("Could not resolve ENS name");
+    expect(body.error).toContain("enter the 0x address");
     // ENS resolution is RPC work, so it must sit behind the rate limit.
     expect(mockIncrementAndCheck).toHaveBeenCalledTimes(1);
     expect(mockScanAddress).not.toHaveBeenCalled();

@@ -21,7 +21,7 @@
  * Anything else gets rejected by Turnkey with CONSENSUS_NEEDED -- we surface
  * that as PolicyBlockedError, never leaking the policy text upstream.
  */
-import { createPublicClient, type Hex, parseTransaction } from "viem";
+import { type Hex, parseTransaction } from "viem";
 import { mainnet } from "viem/chains";
 import { PlatformRpcPurpose, platformScope, rpc } from "@/lib/rpc/engine";
 import { viemTransportOf } from "@/lib/rpc/engine/viem";
@@ -31,6 +31,7 @@ import {
   type TurnkeySignTransactionActivityResult,
 } from "@/lib/turnkey/activity";
 import { getTurnkeyClientForOrg } from "@/lib/turnkey/agentic-wallet";
+import { onChainPublicClient } from "@/lib/web3/public-client";
 import { PolicyBlockedError, TurnkeyUpstreamError } from "./sign";
 
 const SIGN_ACTIVITY_ERRORS: TurnkeyActivityErrorSpec = {
@@ -106,7 +107,7 @@ export async function broadcastSignedTransaction(args: {
   // Mainnet only today; if/when we sign on more chains, extend the chain
   // selection here. viem's mainnet chain is sufficient for serialization
   // checks regardless of the actual chain since we only need the transport.
-  const client = createPublicClient({
+  const client = onChainPublicClient({
     chain: mainnet,
     transport: viemTransportOf(rpcClient),
   });

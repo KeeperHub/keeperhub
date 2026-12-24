@@ -25,6 +25,10 @@ import type {
   ThresholdComparator,
 } from "./state-threshold";
 
+// Stricter than ethers.isAddress, which also takes ICAP and unprefixed hex, and
+// looser on checksum, which nodes ignore.
+const CONTRACT_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+
 /**
  * Maps the KeeperHub API workflow response shape into a WorkflowRegistration
  * suitable for ListenerRegistry.add(). Returns null for workflows that are
@@ -100,10 +104,20 @@ export function buildRegistration(
   const { wssUrl, fallbackWssUrl } = connection;
 
   const contractAddress =
-    typeof config.contractAddress === "string" ? config.contractAddress : null;
+    typeof config.contractAddress === "string"
+      ? config.contractAddress.trim()
+      : null;
   if (!contractAddress) {
     logger.warn(
       `[workflow-mapper] workflow ${workflowId} missing contractAddress; skipping`,
+    );
+    return null;
+  }
+  // Every workflow on a chain shares one eth_getLogs query, so a single bad
+  // address would fail it for all of them.
+  if (!CONTRACT_ADDRESS_RE.test(contractAddress)) {
+    logger.warn(
+      `[workflow-mapper] workflow ${workflowId} contractAddress is not a 20-byte hex address; skipping`,
     );
     return null;
   }

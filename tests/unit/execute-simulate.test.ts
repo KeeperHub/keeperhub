@@ -22,6 +22,11 @@ import { ethers } from "ethers";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+const mockOwnSafe = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/safe/own-safe-target", () => ({
+  ownSafeTargetRefusal: (...args: unknown[]) =>
+    Promise.resolve(mockOwnSafe(...args)),
+}));
 
 const FROM_ADDRESS = "0xaa0000000000000000000000000000000000aa00";
 const CONTRACT_ADDRESS = "0xbb0000000000000000000000000000000000bb00";
@@ -270,6 +275,32 @@ describe("simulateContractCall", () => {
       expect(result.error).toContain("per-transaction limit");
     }
     // Refused before any RPC work: the answer is knowable without simulating.
+    expect(executeWithFailover).not.toHaveBeenCalled();
+  });
+
+  it("reports a call at the organization's own Safe as refused, before any RPC work", async () => {
+    resetSpies();
+    executeWithFailover.mockClear();
+    mockOwnSafe.mockReturnValueOnce({
+      error: "own safe",
+      errorClass: "user",
+      index: 0,
+    });
+    const result = await simulateContractCall({
+      organizationId: "org_test",
+      network: "1",
+      contractAddress: CONTRACT_ADDRESS,
+      abi: READ_ABI,
+      functionName: "balanceOf",
+      functionArgs: JSON.stringify([FROM_ADDRESS]),
+    });
+    expect(result.success).toBe(false);
+    expect(mockOwnSafe).toHaveBeenLastCalledWith({
+      organizationId: "org_test",
+      chainId: 1,
+      targets: [CONTRACT_ADDRESS],
+    });
+    expect(JSON.stringify(result)).toContain("own safe");
     expect(executeWithFailover).not.toHaveBeenCalled();
   });
 
@@ -1266,7 +1297,7 @@ describe("prepareSimulationCall argument order", () => {
       },
     ];
     const prepared = prepareSimulationCall({
-      contractAddress: "0x00000000000000000000000000000000000000aB",
+      contractAddress: "0x00000000000000000000000000000000000000ab",
       abi: JSON.stringify(abi),
       functionName: "setCfg",
       functionArgs: JSON.stringify(["1", "false"]),
