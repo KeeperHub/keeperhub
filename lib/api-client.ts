@@ -816,12 +816,12 @@ export function getOwnershipLink(token: string): Promise<Response> {
 /** Accept returns the raw Response for the same step-up branching. */
 export function acceptOwnershipLink(
   token: string,
-  body: StepUpExtra & { takeOverDigest?: boolean }
+  factors: StepUpExtra
 ): Promise<Response> {
   return fetch(`${linkPath(token)}/accept`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    body: JSON.stringify(factors),
   });
 }
 

@@ -16,9 +16,6 @@ const {
   logSystemError,
   logSystemWarn,
   planTransferMoves,
-  offersDigest,
-  applyDigestChoice,
-  planIncludesDigest,
   commit,
   order,
 } = vi.hoisted(() => ({
@@ -36,9 +33,6 @@ const {
   logSystemError: vi.fn(),
   logSystemWarn: vi.fn(),
   planTransferMoves: vi.fn(),
-  offersDigest: vi.fn(),
-  applyDigestChoice: vi.fn(),
-  planIncludesDigest: vi.fn(),
   commit: { error: null as Error | null },
   order: [] as string[],
 }));
@@ -52,13 +46,6 @@ vi.mock("@/lib/org/transfer-request", () => ({
   openRequest,
   acceptRequest,
   closeRequest,
-}));
-vi.mock("@/lib/org/transfer-digest", () => ({
-  offersDigest,
-  applyDigestChoice,
-}));
-vi.mock("@/lib/notifications/digest-recipients", () => ({
-  planIncludesDigest,
 }));
 vi.mock("@/lib/org/transfer-notices", () => ({
   sendTransferredNotices,
@@ -103,7 +90,6 @@ import {
   TransferMoveError,
   type TransferMoveKind,
 } from "@/lib/org/transfer-moves";
-import { AUDIT_ACTIONS } from "@/lib/security/audit-actions";
 
 const TOKEN = "tok_1";
 const ORG = "org_1";
@@ -186,8 +172,6 @@ beforeEach(() => {
   sendDeclinedNotice.mockResolvedValue(undefined);
   commit.error = null;
   planTransferMoves.mockResolvedValue([]);
-  offersDigest.mockResolvedValue(false);
-  planIncludesDigest.mockResolvedValue(true);
 });
 
 // Every route goes through the same link check.
@@ -308,7 +292,6 @@ describe("GET /api/ownership-transfers/:token", () => {
       fromName: "Alex Rivera",
       fromEmail: "alex@example.com",
       expiresAt: EXPIRES.toISOString(),
-      offerDigest: false,
     });
   });
 
@@ -733,124 +716,5 @@ describe("POST /api/ownership-transfers/:token/decline", () => {
 
     expect((await decline()).status).toBe(500);
     expect(logSystemError).toHaveBeenCalled();
-  });
-});
-
-describe("the execution digest choice", () => {
-  const CHANGE = {
-    before: { enabled: true, cadences: ["daily"], subscriberUserIds: ["a"] },
-    after: { enabled: true, cadences: ["daily"], subscriberUserIds: ["b"] },
-  };
-
-  it("says when there is a digest to take over", async () => {
-    offersDigest.mockResolvedValue(true);
-    expect(await (await view()).json()).toMatchObject({ offerDigest: true });
-    expect(offersDigest).toHaveBeenCalledWith({
-      organizationId: ORG,
-      previousOwnerUserId: OWNER_ID,
-      newOwnerUserId: ADMIN_ID,
-    });
-  });
-
-  it.each([null, "true", 1, {}])(
-    "refuses %j before the step-up",
-    async (takeOverDigest) => {
-      const res = await accept({ takeOverDigest });
-      expect(res.status).toBe(400);
-      expect(await res.json()).toMatchObject({
-        code: "invalid_take_over_digest",
-      });
-      expect(authorizeAction).not.toHaveBeenCalled();
-      expect(acceptRequest).not.toHaveBeenCalled();
-    }
-  );
-
-  it("leaves the digest alone when the choice is left out", async () => {
-    expect((await accept()).status).toBe(200);
-    expect(planIncludesDigest).not.toHaveBeenCalled();
-    expect(applyDigestChoice).not.toHaveBeenCalled();
-  });
-
-  it.each([true, false])(
-    "applies %s in the transaction, audits it and tells both people",
-    async (takeOverDigest) => {
-      const move = {
-        kind: "billing_email",
-        from: "a",
-        to: "b",
-        apply: vi.fn(),
-        revert: vi.fn(),
-      };
-      planTransferMoves.mockResolvedValue([move]);
-      applyDigestChoice.mockResolvedValue({
-        outcome: "taken_over",
-        audit: CHANGE,
-      });
-
-      expect((await accept({ takeOverDigest })).status).toBe(200);
-
-      expect(applyDigestChoice).toHaveBeenCalledWith(TX, {
-        organizationId: ORG,
-        previousOwnerUserId: OWNER_ID,
-        newOwnerUserId: ADMIN_ID,
-        takeOver: takeOverDigest,
-        planIncluded: true,
-      });
-      const [events, executor] = recordAuditEvents.mock.calls[0];
-      expect(executor).toBe(TX);
-      expect(events).toHaveLength(4);
-      expect(events[3]).toMatchObject({
-        ...CHANGE,
-        action: AUDIT_ACTIONS.orgDigestSettingsChanged,
-        correlationId: "corr_1",
-        actor: { userId: ADMIN_ID },
-      });
-      // The providers are changed last: only they need undoing by hand.
-      expect(applyDigestChoice.mock.invocationCallOrder[0]).toBeLessThan(
-        move.apply.mock.invocationCallOrder[0]
-      );
-      expect(sendTransferredNotices).toHaveBeenCalledWith(
-        expect.objectContaining({ digest: "taken_over" })
-      );
-    }
-  );
-
-  it("passes on that the plan no longer includes the digest", async () => {
-    planIncludesDigest.mockResolvedValue(false);
-    applyDigestChoice.mockResolvedValue({ outcome: "ignored" });
-    await accept({ takeOverDigest: true });
-    expect(applyDigestChoice).toHaveBeenCalledWith(
-      TX,
-      expect.objectContaining({ planIncluded: false })
-    );
-  });
-
-  it("reads the plan before the step-up, so a failure costs no codes", async () => {
-    planIncludesDigest.mockRejectedValue(new Error("db down"));
-    expect((await accept({ takeOverDigest: true })).status).toBe(500);
-    expect(authorizeAction).not.toHaveBeenCalled();
-  });
-
-  it("still opens the link when the digest cannot be read", async () => {
-    offersDigest.mockRejectedValue(new Error("db down"));
-    const res = await view();
-    expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ offerDigest: false });
-    expect(logSystemError).toHaveBeenCalledOnce();
-  });
-
-  it("adds no audit event when the choice no longer applied", async () => {
-    applyDigestChoice.mockResolvedValue({ outcome: "ignored" });
-    expect((await accept({ takeOverDigest: true })).status).toBe(200);
-    expect(recordAuditEvents.mock.calls[0][0]).toHaveLength(3);
-    expect(sendTransferredNotices).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: "ignored" })
-    );
-  });
-
-  it("does not touch the digest when the request is closed", async () => {
-    acceptRequest.mockResolvedValue({ success: false });
-    expect((await accept({ takeOverDigest: true })).status).toBe(404);
-    expect(applyDigestChoice).not.toHaveBeenCalled();
   });
 });

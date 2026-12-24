@@ -4,10 +4,7 @@ import { isDeadlock } from "@/lib/db/errors";
 import { ErrorCategory, logSystemError, logSystemWarn } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
-import { planIncludesDigest } from "@/lib/notifications/digest-recipients";
 import { readFields } from "@/lib/org/transfer-body";
-import { applyDigestChoice } from "@/lib/org/transfer-digest";
-import { refusal } from "@/lib/org/transfer-errors";
 import { closed, openLink } from "@/lib/org/transfer-link";
 import {
   planTransferMoves,
@@ -49,16 +46,7 @@ export async function POST(
     const { session, request: found } = opened;
     const { organizationId } = found;
 
-    const { factors, fields } = await readFields(request);
-    // Left out by an old page or a caller that does not know it: no change.
-    const { takeOverDigest } = fields;
-    if (takeOverDigest !== undefined && typeof takeOverDigest !== "boolean") {
-      return refusal("INVALID_TAKE_OVER_DIGEST");
-    }
-    // Before the step-up: a failed read must not cost the person their codes.
-    const digestPlan =
-      takeOverDigest !== undefined &&
-      (await planIncludesDigest(organizationId));
+    const { factors } = await readFields(request);
     const authorized = await authorizeAction({
       session,
       action: STEP_UP_ACTIONS.orgOwnershipAccept,
@@ -73,7 +61,7 @@ export async function POST(
 
     const userId = session.user.id;
     const metadata = buildAuditMetadata(request);
-    // One id ties the events together in the trail.
+    // One id ties the three events together in the trail.
     const correlationId = newCorrelationId();
     // Read before the row locks; applied last in the transaction.
     const moves = await planTransferMoves({
@@ -92,85 +80,63 @@ export async function POST(
           token,
           userId,
         });
-        if (!outcome.success) {
-          return outcome;
-        }
-        const digest =
-          takeOverDigest === undefined
-            ? undefined
-            : await applyDigestChoice(tx, {
-                organizationId,
-                previousOwnerUserId: found.fromUserId,
-                newOwnerUserId: userId,
-                takeOver: takeOverDigest,
-                planIncluded: digestPlan,
-              });
-        const shared = {
-          actor: { userId, organizationId, authMethod: "session" as const },
-          metadata,
-          correlationId,
-        };
-        await recordAuditEvents(
-          [
-            {
-              ...shared,
-              action: AUDIT_ACTIONS.orgOwnershipTransferred,
-              resourceType: AUDIT_RESOURCE_TYPES.organization,
-              resourceId: organizationId,
-              before: {
-                ownerMemberId: outcome.previousOwnerMemberId,
-                walletCreatorIds: outcome.previousWalletCreatorIds,
-                walletEmails: outcome.previousWalletEmails,
-                ...(billingMove ? { billingEmail: billingMove.from } : {}),
+        if (outcome.success) {
+          const shared = {
+            actor: { userId, organizationId, authMethod: "session" as const },
+            metadata,
+            correlationId,
+          };
+          await recordAuditEvents(
+            [
+              {
+                ...shared,
+                action: AUDIT_ACTIONS.orgOwnershipTransferred,
+                resourceType: AUDIT_RESOURCE_TYPES.organization,
+                resourceId: organizationId,
+                before: {
+                  ownerMemberId: outcome.previousOwnerMemberId,
+                  walletCreatorIds: outcome.previousWalletCreatorIds,
+                  walletEmails: outcome.previousWalletEmails,
+                  ...(billingMove ? { billingEmail: billingMove.from } : {}),
+                },
+                after: {
+                  ownerMemberId: outcome.newOwnerMemberId,
+                  requestedBy: found.fromUserId,
+                  walletCreatorIds:
+                    outcome.previousWalletCreatorIds.length > 0
+                      ? [outcome.newOwnerUserId]
+                      : [],
+                  walletEmails: outcome.walletEmail
+                    ? [outcome.walletEmail]
+                    : outcome.previousWalletEmails,
+                  ...(billingMove ? { billingEmail: billingMove.to } : {}),
+                },
               },
-              after: {
-                ownerMemberId: outcome.newOwnerMemberId,
-                requestedBy: found.fromUserId,
-                walletCreatorIds:
-                  outcome.previousWalletCreatorIds.length > 0
-                    ? [outcome.newOwnerUserId]
-                    : [],
-                walletEmails: outcome.walletEmail
-                  ? [outcome.walletEmail]
-                  : outcome.previousWalletEmails,
-                ...(billingMove ? { billingEmail: billingMove.to } : {}),
+              {
+                ...shared,
+                action: AUDIT_ACTIONS.memberRoleChanged,
+                resourceType: AUDIT_RESOURCE_TYPES.member,
+                resourceId: outcome.previousOwnerMemberId,
+                before: { role: OrgRoles.OWNER },
+                after: { role: OrgRoles.ADMIN },
               },
-            },
-            {
-              ...shared,
-              action: AUDIT_ACTIONS.memberRoleChanged,
-              resourceType: AUDIT_RESOURCE_TYPES.member,
-              resourceId: outcome.previousOwnerMemberId,
-              before: { role: OrgRoles.OWNER },
-              after: { role: OrgRoles.ADMIN },
-            },
-            {
-              ...shared,
-              action: AUDIT_ACTIONS.memberRoleChanged,
-              resourceType: AUDIT_RESOURCE_TYPES.member,
-              resourceId: outcome.newOwnerMemberId,
-              before: { role: OrgRoles.ADMIN },
-              after: { role: OrgRoles.OWNER },
-            },
-            ...(digest?.audit
-              ? [
-                  {
-                    ...shared,
-                    ...digest.audit,
-                    action: AUDIT_ACTIONS.orgDigestSettingsChanged,
-                    resourceType: AUDIT_RESOURCE_TYPES.organization,
-                    resourceId: organizationId,
-                  },
-                ]
-              : []),
-          ],
-          tx
-        );
-        for (const move of moves) {
-          started.push(move);
-          await move.apply();
+              {
+                ...shared,
+                action: AUDIT_ACTIONS.memberRoleChanged,
+                resourceType: AUDIT_RESOURCE_TYPES.member,
+                resourceId: outcome.newOwnerMemberId,
+                before: { role: OrgRoles.ADMIN },
+                after: { role: OrgRoles.OWNER },
+              },
+            ],
+            tx
+          );
+          for (const move of moves) {
+            started.push(move);
+            await move.apply();
+          }
         }
-        return { ...outcome, digest: digest?.outcome };
+        return outcome;
       })
       .catch(async (error: unknown) => {
         // A provider may have applied a change even when its call threw.
@@ -203,7 +169,6 @@ export async function POST(
         billing: billingMove !== undefined,
         wallet: result.walletEmail !== null,
       },
-      digest: result.digest,
     }).catch(() => undefined);
 
     return NextResponse.json({ success: true, organizationId });
