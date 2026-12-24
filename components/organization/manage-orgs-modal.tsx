@@ -1731,6 +1731,7 @@ export function ManageOrgsModal({
                   <ExecutionDigestSection
                     canManageBilling={isActiveOrgOwner}
                     key={organization.id}
+                    onNavigate={() => handleDialogOpenChange(false)}
                     organizationId={organization.id}
                   />
                 </>

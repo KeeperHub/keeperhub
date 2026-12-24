@@ -22,6 +22,11 @@ import { ethers } from "ethers";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+const mockOwnSafe = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/safe/own-safe-target", () => ({
+  ownSafeTargetRefusal: (...args: unknown[]) =>
+    Promise.resolve(mockOwnSafe(...args)),
+}));
 
 const FROM_ADDRESS = "0xaa0000000000000000000000000000000000aa00";
 const CONTRACT_ADDRESS = "0xbb0000000000000000000000000000000000bb00";
@@ -107,7 +112,6 @@ vi.mock("@/lib/db", () => ({
 // loads). If native-balance.ts ever reads a second table, Vitest fails this
 // file with "No X export is defined on the mock" — add the table here.
 vi.mock("@/lib/db/schema", () => ({
-  safeWallets: { organizationId: "organizationId", chainId: "chainId" },
   chains: { chainId: "chain_id", symbol: "symbol" },
   // Read by loadStablecoin, which the ceiling calls on the simulate path so a
   // dry run reports the same refusal a broadcast would.
@@ -274,27 +278,30 @@ describe("simulateContractCall", () => {
     expect(executeWithFailover).not.toHaveBeenCalled();
   });
 
-  // Without the calldata, every call to a listed protocol would be refused.
-  it("hands the encoded protocol call to the stablecoin ceiling", async () => {
+  it("reports a call at the organization's own Safe as refused, before any RPC work", async () => {
     resetSpies();
-    await simulateContractCall({
+    executeWithFailover.mockClear();
+    mockOwnSafe.mockReturnValueOnce({
+      error: "own safe",
+      errorClass: "user",
+      index: 0,
+    });
+    const result = await simulateContractCall({
       organizationId: "org_test",
       network: "1",
-      contractAddress: "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2",
-      abi: JSON.stringify([
-        {
-          name: "setUserEMode",
-          type: "function",
-          stateMutability: "nonpayable",
-          inputs: [{ name: "categoryId", type: "uint8" }],
-          outputs: [],
-        },
-      ]),
-      functionName: "setUserEMode",
-      functionArgs: JSON.stringify(["1"]),
+      contractAddress: CONTRACT_ADDRESS,
+      abi: READ_ABI,
+      functionName: "balanceOf",
+      functionArgs: JSON.stringify([FROM_ADDRESS]),
     });
-
-    expect(executeWithFailover).toHaveBeenCalled();
+    expect(result.success).toBe(false);
+    expect(mockOwnSafe).toHaveBeenLastCalledWith({
+      organizationId: "org_test",
+      chainId: 1,
+      targets: [CONTRACT_ADDRESS],
+    });
+    expect(JSON.stringify(result)).toContain("own safe");
+    expect(executeWithFailover).not.toHaveBeenCalled();
   });
 
   it("returns gas + decoded return value when the call succeeds", async () => {
@@ -1290,7 +1297,7 @@ describe("prepareSimulationCall argument order", () => {
       },
     ];
     const prepared = prepareSimulationCall({
-      contractAddress: "0x00000000000000000000000000000000000000aB",
+      contractAddress: "0x00000000000000000000000000000000000000ab",
       abi: JSON.stringify(abi),
       functionName: "setCfg",
       functionArgs: JSON.stringify(["1", "false"]),

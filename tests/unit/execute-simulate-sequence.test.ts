@@ -2,6 +2,11 @@ import { ethers } from "ethers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+const mockOwnSafe = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/safe/own-safe-target", () => ({
+  ownSafeTargetRefusal: (...args: unknown[]) =>
+    Promise.resolve(mockOwnSafe(...args)),
+}));
 
 const FROM = "0xaa0000000000000000000000000000000000aa00";
 const TOKEN = "0xbb0000000000000000000000000000000000bb00";
@@ -201,6 +206,23 @@ describe("simulateCallSequence over eth_simulateV1", () => {
       success: true,
       simulatedReturnValue: "7",
     });
+  });
+
+  it("refuses the sequence when one call targets the organization's own Safe", async () => {
+    mockOwnSafe.mockReturnValueOnce({
+      error: "own safe",
+      errorClass: "user",
+      index: 1,
+    });
+    const result = await run();
+    expect(result.success).toBe(false);
+    expect(mockOwnSafe).toHaveBeenLastCalledWith({
+      organizationId: "org_test",
+      chainId: 84_532,
+      targets: [TOKEN, VAULT],
+    });
+    expect(JSON.stringify(result.results[1])).toContain("own safe");
+    expect(spies.send).not.toHaveBeenCalled();
   });
 
   it("says the sequence is not atomic", async () => {

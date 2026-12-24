@@ -120,6 +120,10 @@ At threshold 1 the role is **policy, not boundary**. The Turnkey EOA is both the
 
 KeeperHub itself only ever routes workflows through path (1) when the signer toggle is on. The bypass property matters because a compromised Turnkey EOA could drain the Safe via path (2). Treat policies as a workflow-scoping tool, not as an absolute spending boundary. Multi-owner Safes with `threshold > 1` close this gap; the schema already supports that configuration even though the deploy wizard sets `threshold = 1`.
 
+### Contract calls at the Safe itself
+
+A Write Contract or Batch Write Contract step cannot target your organization's own Safe or its role contract: the step is refused before anything is sent. Such a call could move funds or change owners outside your spending limits. Withdraw and change policies from the wallet page. To send from the Safe, pick it in **Web3 Connection**. A Safe your organization only co-signs can still be called. Owners and the threshold cannot be changed in KeeperHub.
+
 ## Refresh from chain
 
 On-chain state (allowance buckets, role membership, modifier installation status) is the source of truth. The role permissions card has a **Refresh from chain** button that:

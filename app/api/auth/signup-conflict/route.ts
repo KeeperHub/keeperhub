@@ -16,7 +16,8 @@ import { checkSignupConflictRateLimit } from "../_lib/signup-conflict-rate-limit
  * verification flow the dialog used to start can never complete: the user
  * verifies an OTP, then /api/auth/finish-credential-signup finds no credential
  * password and rejects them. Proving control of the address cannot unblock
- * them; only signing in with their original provider can.
+ * them; only signing in with their original provider can. An address nobody
+ * confirmed yet is the exception and gets a code.
  *
  * Disclosure posture. The response collapses "no account" and "has a credential
  * account" into the same `oauthOnly: false` answer, so this endpoint never
@@ -71,11 +72,13 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   const [user] = await db
-    .select({ id: users.id })
+    .select({ id: users.id, emailVerified: users.emailVerified })
     .from(users)
     .where(eq(users.email, email))
     .limit(1);
-  if (!user) {
+  // Nobody confirmed this address yet, so proving it does help: the code drops
+  // the linked provider and sets the typed password.
+  if (!user?.emailVerified) {
     return NextResponse.json({ oauthOnly: false });
   }
 

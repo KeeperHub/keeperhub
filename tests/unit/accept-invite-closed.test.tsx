@@ -8,7 +8,6 @@ const mocks = vi.hoisted(() => ({
   acceptWalletInvite: vi.fn(),
   signUp: vi.fn(),
   signIn: vi.fn(),
-  verifyEmail: vi.fn(),
   push: vi.fn(),
   email: "joiner@example.com",
   signedIn: true,
@@ -38,7 +37,6 @@ vi.mock("@/lib/wallet/invite-accept-client", async (importOriginal) => ({
 vi.mock("@/lib/auth-client", () => ({
   authClient: {
     organization: { acceptInvitation: mocks.acceptInvitation },
-    emailOtp: { verifyEmail: mocks.verifyEmail },
     getSession: vi.fn(),
   },
   signIn: { email: mocks.signIn },
@@ -338,7 +336,6 @@ describe("other ways in end on the same screen", () => {
   it("a new account refused after its email code", async () => {
     mocks.signedIn = false;
     mocks.signUp.mockResolvedValue({ data: {} });
-    mocks.verifyEmail.mockResolvedValue({ data: {} });
     mocks.signIn.mockResolvedValue({ data: {} });
     mocks.acceptInvitation.mockResolvedValue({
       error: { code: "NO_ACTIVE_OWNER", message: NO_OWNER, status: 409 },
@@ -362,6 +359,14 @@ describe("other ways in end on the same screen", () => {
       await flush();
     });
 
+    const verification = vi
+      .mocked(fetch)
+      .mock.calls.find(([url]) => url === "/api/auth/verify-signup-email");
+    expect(JSON.parse(String(verification?.[1]?.body))).toEqual({
+      email: "joiner@example.com",
+      otp: "123456",
+      password: "longpassword",
+    });
     expect(mocks.acceptInvitation).toHaveBeenCalledWith({
       invitationId: "inv_1",
     });
@@ -372,7 +377,6 @@ describe("other ways in end on the same screen", () => {
   it("a new account signed in elsewhere reloads quietly after its email code", async () => {
     mocks.signedIn = false;
     mocks.signUp.mockResolvedValue({ data: {} });
-    mocks.verifyEmail.mockResolvedValue({ data: {} });
     mocks.signIn.mockResolvedValue({ data: {} });
     const reload = vi.fn();
     vi.spyOn(window, "location", "get").mockReturnValue({

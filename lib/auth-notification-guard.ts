@@ -2,7 +2,7 @@
 // for users who are not actually freshly created. The notification call
 // sites live in better-auth hooks that, under some flows, can receive a
 // User object for a row that already existed long before the hook ran -
-// `afterEmailVerification` for instance fires when an `/email-otp/verify-email`
+// `afterEmailVerification` for instance fires when an `/api/auth/verify-signup-email`
 // completes against an existing user, not only on a brand-new signup
 // (see KEEP-634 for the underlying flow defect). Treat anything older
 // than the window as a re-event rather than a new signup.

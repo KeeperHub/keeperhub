@@ -17,6 +17,7 @@ import { MAX_SEQUENCE_CALLS } from "@/lib/execute/simulate-sequence-limits";
 import { checkStablecoinContractCallBatch } from "@/lib/execute/stablecoin-cap";
 import { ErrorCategory, logSystemWarn } from "@/lib/logging";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
+import { ownSafeTargetRefusal } from "@/lib/safe/own-safe-target";
 import { getErrorMessage } from "@/lib/utils";
 import { decodeRevertReason } from "@/lib/web3/decode-revert-error";
 
@@ -468,6 +469,24 @@ export async function simulateCallSequence(
       iface: one.iface,
       canonicalKey: one.canonicalKey,
     });
+  }
+
+  const ownSafe = await ownSafeTargetRefusal({
+    organizationId: input.organizationId,
+    chainId,
+    targets: prepared.map((one) => one.to),
+  });
+  if (ownSafe) {
+    if (ownSafe.index === undefined) {
+      return sequenceUnavailable(from, encoded, ownSafe.error);
+    }
+    return abortBefore(
+      from,
+      input,
+      ownSafe.index,
+      ownSafe.error,
+      encoded[ownSafe.index].value
+    );
   }
 
   // Per call, as the single-call path checks it: each is its own transaction

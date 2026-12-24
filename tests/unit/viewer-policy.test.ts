@@ -73,6 +73,7 @@ const EXPECTED_VIEWER_EXEMPT = [
   "app/api/api-keys/[keyId]/route.ts",
   "app/api/auth/[...all]/route.ts",
   "app/api/auth/finish-credential-signup/route.ts",
+  "app/api/auth/verify-signup-email/route.ts",
   "app/api/auth/oauth-mfa-finalize/route.ts",
   "app/api/auth/scan-intent/route.ts",
   "app/api/auth/signup-conflict/route.ts",
@@ -97,6 +98,8 @@ const EXPECTED_VIEWER_EXEMPT = [
   "app/api/organizations/invitations/[invitationId]/wallet-accept/route.ts",
   "app/api/ownership-transfers/[token]/accept/route.ts",
   "app/api/ownership-transfers/[token]/decline/route.ts",
+  "app/api/user/agent-access/route.ts",
+  "app/api/user/cli-login/route.ts",
   "app/api/user/delete/route.ts",
   "app/api/user/display-name/route.ts",
   "app/api/user/forgot-password/route.ts",
@@ -167,8 +170,8 @@ describe("viewer policy: request classification", () => {
     expect(requiresViewerCheck("POST", "/workflows/x")).toBe(false);
   });
 
-  it("leaves CLI device approval to the token step's role check", () => {
-    expect(requiresViewerCheck("POST", "/api/auth/device/approve")).toBe(false);
+  it("leaves CLI login to the route's own role check", () => {
+    expect(requiresViewerCheck("POST", "/api/user/cli-login")).toBe(false);
     expect(requiresViewerCheck("POST", "/api/auth/sign-out")).toBe(false);
   });
 
