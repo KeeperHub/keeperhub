@@ -74,7 +74,7 @@ re-authorize it with `/mcp` or `/keeperhub:login`.
 
 ### `/keeperhub:login`
 
-Setup guide for connecting to KeeperHub MCP. Walks you through running `/mcp` to authorize via browser, or setting up `KH_API_KEY` for headless/CI environments.
+Setup guide for connecting to KeeperHub MCP. Walks you through running `/mcp` to authorize via browser (access above read-only asks for your two-factor codes), or setting up `KH_API_KEY` for headless/CI environments.
 
 ### `/keeperhub:status`
 
