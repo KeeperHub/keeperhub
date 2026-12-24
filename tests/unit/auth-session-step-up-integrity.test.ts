@@ -82,6 +82,20 @@ describe("session step-up integrity", () => {
     expect(await postStatus("/two-factor/verify-backup-code")).not.toBe(404);
   });
 
+  it("closes the built-in CLI approval to requests, not to our own route", async () => {
+    const { auth } = await import("@/lib/auth");
+    for (const path of ["/device/approve", "/device/approve/"]) {
+      expect(await postStatus(path)).toBe(404);
+    }
+    // Called in code it runs, and here refuses because nobody is signed in.
+    await expect(
+      auth.api.deviceApprove({
+        body: { userCode: "ABCD1234" },
+        headers: new Headers(),
+      })
+    ).rejects.toMatchObject({ statusCode: 401 });
+  });
+
   it("disables id token sign-in for google", async () => {
     const options = await loadOptions();
     const google = options.socialProviders?.google as

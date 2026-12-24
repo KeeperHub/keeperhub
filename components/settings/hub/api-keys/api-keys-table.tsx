@@ -15,6 +15,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { SCOPE_MCP_ADMIN, scopeLabel } from "@/lib/mcp/oauth-scopes";
 import { roleLabel } from "@/lib/organization/role-label";
 import { cn } from "@/lib/utils";
 import {
@@ -35,6 +36,9 @@ function formatDate(value: string | null): string {
     year: "numeric",
   });
 }
+
+const isExpired = (value: string): boolean =>
+  new Date(value).getTime() <= Date.now();
 
 type DeleteFn = (
   keyId: string,
@@ -89,6 +93,19 @@ export function ApiKeysTable({
                 <span className="truncate font-mono text-muted-foreground text-xs">
                   {key.keyPrefix}...
                 </span>
+                {key.expiresAt && (
+                  <span
+                    className={cn(
+                      "text-xs",
+                      isExpired(key.expiresAt)
+                        ? "text-destructive"
+                        : "text-muted-foreground"
+                    )}
+                  >
+                    {isExpired(key.expiresAt) ? "Expired" : "Expires"}{" "}
+                    {formatDate(key.expiresAt)}
+                  </span>
+                )}
               </div>
             </TableCell>
             {showScope && (
@@ -100,17 +117,17 @@ export function ApiKeysTable({
                     .filter(Boolean)
                     .map((scope) => (
                       <span
-                        className="rounded-full border px-2 py-0.5 font-mono text-[0.6875rem]"
+                        className="rounded-full border px-2 py-0.5 text-[0.6875rem]"
                         key={scope}
                       >
-                        {scope}
+                        {scopeLabel(scope)}
                       </span>
                     ))}
                   {/* A null scope column is full access, not none. "--" read as
                       "no permissions" -- the opposite of what it means. */}
                   {!key.scope && (
                     <span className="text-muted-foreground text-xs">
-                      unrestricted
+                      {scopeLabel(SCOPE_MCP_ADMIN)}
                     </span>
                   )}
                 </div>

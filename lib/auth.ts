@@ -11,7 +11,7 @@ import {
   siwe,
   twoFactor,
 } from "better-auth/plugins";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { generateSiweNonce } from "viem/siwe";
 import { recordWalletInAddressBook } from "@/lib/address-book/record-wallet";
@@ -60,7 +60,8 @@ import {
 import { keepJoinIfOwnerActive } from "@/lib/org/join-guard";
 import { noteKeepsOwnerRefusal } from "@/lib/org/keeps-owner";
 import { revokeMcpGrantsOnViewerDowngrade } from "@/lib/org/viewer-downgrade";
-import { isViewerRole, VIEWER_ROLE } from "@/lib/organization/role-label";
+import { defaultMembership } from "@/lib/organization/default-membership";
+import { isViewerRole } from "@/lib/organization/role-label";
 import {
   AUDIT_ACTIONS,
   AUDIT_RESOURCE_TYPES,
@@ -872,6 +873,8 @@ async function backstopProvisionWallet(
 const DISABLED_AUTH_PATHS = [
   // Session fields are only written by server code, never by clients.
   "/update-session",
+  // CLI login is approved at /api/user/cli-login, which asks for codes first.
+  "/device/approve",
   // Two-factor set-up and sign-in: /api/user/totp/* and /api/auth/strict-signin.
   "/two-factor/enable",
   "/two-factor/disable",
@@ -1244,17 +1247,7 @@ export const auth = betterAuth({
           // Backfill the active org for sessions that don't carry one yet.
           if (!orgId) {
             try {
-              // Prefer an org the user can act in, then the oldest; the CLI
-              // device grant mints its key for this org.
-              const [member] = await db
-                .select()
-                .from(memberTable)
-                .where(eq(memberTable.userId, session.userId))
-                .orderBy(
-                  sql`case when ${memberTable.role} = ${VIEWER_ROLE} then 1 else 0 end`,
-                  asc(memberTable.createdAt)
-                )
-                .limit(1);
+              const member = await defaultMembership(session.userId);
 
               if (member) {
                 orgId = member.organizationId;
