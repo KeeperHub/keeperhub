@@ -415,6 +415,8 @@ export class RpcProviderManager {
         pollingInterval: RECEIPT_POLL_INTERVAL_MS,
       }
     );
+    // A contract's off-chain lookup reply names URLs that ethers would fetch from this server.
+    provider.disableCcipRead = true;
 
     return provider;
   }

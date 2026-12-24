@@ -269,6 +269,7 @@ describe("getGasTokenPriceUsd", () => {
     expect(mockViemTransportOf).toHaveBeenCalledWith(RPC_CLIENT);
     expect(mockCreatePublicClient).toHaveBeenCalledWith({
       transport: ROUTE_TRANSPORT,
+      ccipRead: false,
     });
   });
 
