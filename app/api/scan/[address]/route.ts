@@ -116,7 +116,10 @@ export async function GET(
       recordScanRequest("ens_unresolved");
       return applyRateLimitHeaders(
         Response.json(
-          { error: "Could not resolve ENS name" },
+          {
+            error:
+              "Could not find this name on chain. Check it, or enter the 0x address; names stored off chain, such as .base.eth, are not supported.",
+          },
           { status: HttpStatus.BAD_REQUEST }
         ),
         rate

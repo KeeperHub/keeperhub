@@ -52,6 +52,11 @@ type DiffEntry = { label: string; from: string | null; to: string | null };
 // Opaque machine values that read as noise in a human feed (e.g. a definition
 // content hash). The change is still recorded; we just don't print the value.
 const HIDDEN_FIELDS = new Set(["contentHash"]);
+// Lists are compared by position, which reads wrong; the row says this instead.
+const LIST_NOTES: Record<string, string> = {
+  subscriberUserIds: "Subscribers updated",
+  cadences: "Frequency updated",
+};
 
 function humanizeField(path: Array<string | number>): string {
   const key = String(path.at(-1) ?? "");
@@ -129,6 +134,9 @@ function diffEntries(diff: unknown, resourceType: string | null): DiffEntry[] {
     // the action phrase ("created a project") already says it, so skip them
     // rather than printing "Value: [changed]".
     if (path.length === 0) {
+      continue;
+    }
+    if (Object.hasOwn(LIST_NOTES, path[0] ?? "")) {
       continue;
     }
     const fieldKey = String(path.at(-1) ?? "");
@@ -218,19 +226,24 @@ function DiffLines({
   );
 }
 
+const changedPaths = (diff: unknown): Array<string | number>[] =>
+  Array.isArray(diff)
+    ? diff.map((c) => (c as { path?: Array<string | number> })?.path ?? [])
+    : [];
+
 // The workflow definition (nodes/edges/config) is audited as a content hash;
 // when it appears in the diff the build itself changed, even if no scalar field
 // did. We don't print the hash (it's a HIDDEN_FIELD), so surface a plain note
 // instead so the row says what kind of update happened.
-function definitionChanged(diff: unknown): boolean {
-  if (!Array.isArray(diff)) {
-    return false;
-  }
-  return diff.some((c) => {
-    const path = (c as { path?: Array<string | number> })?.path ?? [];
-    return String(path.at(-1) ?? "") === "contentHash";
-  });
-}
+const definitionChanged = (diff: unknown): boolean =>
+  changedPaths(diff).some(
+    (path) => String(path.at(-1) ?? "") === "contentHash"
+  );
+
+const listNotes = (diff: unknown): string[] =>
+  Object.keys(LIST_NOTES)
+    .filter((field) => changedPaths(diff).some((path) => path[0] === field))
+    .map((field) => LIST_NOTES[field]);
 
 // Resource types a feed row can open: workflows go to their editor's version
 // History; integrations and API keys open their management modal. Types with no
@@ -349,6 +362,11 @@ export function ActivityRow({
                 Definition updated
               </p>
             )}
+            {listNotes(event.diff).map((note) => (
+              <p className="mt-1 text-muted-foreground text-xs" key={note}>
+                {note}
+              </p>
+            ))}
             {email && (
               <p className="truncate text-muted-foreground text-xs">{email}</p>
             )}

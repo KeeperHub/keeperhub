@@ -16,6 +16,7 @@ import { isSponsoredTxRevertError } from "@/lib/web3/turnkey-revert";
 
 import { and, eq, inArray } from "drizzle-orm";
 import { ethers } from "ethers";
+import { asHexAddress } from "@/lib/address-utils";
 import ERC20_ABI from "@/lib/contracts/abis/erc20.json";
 import { db } from "@/lib/db";
 import {
@@ -24,7 +25,10 @@ import {
   workflowExecutions,
 } from "@/lib/db/schema";
 import { orgHaltRefusal } from "@/lib/execute/org-halt-gate";
-import { checkStablecoinTransferAmount } from "@/lib/execute/stablecoin-cap";
+import {
+  checkStablecoinContractCall,
+  checkStablecoinTransferAmount,
+} from "@/lib/execute/stablecoin-cap";
 import { getTransactionUrl } from "@/lib/explorer";
 import { ErrorCategory, logUserError } from "@/lib/logging";
 import {
@@ -307,14 +311,15 @@ async function transferTokenCoreImpl(
   }
 
   // Parse token address from config
-  const tokenAddress = await parseTokenAddress(input, chainId);
+  const givenToken = await parseTokenAddress(input, chainId);
+  const tokenAddress = givenToken && asHexAddress(givenToken);
 
   // Validate token address
-  if (!(tokenAddress && ethers.isAddress(tokenAddress))) {
+  if (!tokenAddress) {
     return {
       success: false,
-      error: tokenAddress
-        ? `Invalid token address: ${tokenAddress}`
+      error: givenToken
+        ? `Invalid token address: ${givenToken}`
         : "No token selected",
     };
   }
@@ -373,6 +378,30 @@ async function transferTokenCoreImpl(
       errorClass: ExecutionErrorType.USER,
     };
   }
+
+  // The check above used our own decimals; the send uses the endpoint's. An
+  // endpoint that overstates them would send more than was checked.
+  const rawAmountRefusal = async (
+    amountRaw: bigint
+  ): Promise<Extract<TransferTokenResult, { success: false }> | undefined> => {
+    const cap = await checkStablecoinContractCall({
+      organizationId,
+      chainId,
+      contractAddress: tokenAddress,
+      functionName: TRANSFER_FUNCTION,
+      inputTypes: ["address", "uint256"],
+      args: [recipientAddress, amountRaw],
+      context: "transfer-token",
+    });
+    if (cap.kind === "allowed") {
+      return;
+    }
+    return {
+      success: false,
+      error: cap.error,
+      errorClass: ExecutionErrorType.USER,
+    };
+  };
 
   const resolved = await resolveWriteRpc(input, {
     chainId,
@@ -481,6 +510,10 @@ async function transferTokenCoreImpl(
         return { success: false, error: converted.error };
       }
       const amountRaw = converted.raw;
+      const refusal = await rawAmountRefusal(amountRaw);
+      if (refusal) {
+        return refusal;
+      }
 
       const halted = await orgHaltRefusal(organizationId, "transfer-token");
       if (halted) {
@@ -666,6 +699,11 @@ async function transferTokenCoreImpl(
           success: false,
           error: `Invalid amount format: ${getErrorMessage(error)}`,
         };
+      }
+
+      const refusal = await rawAmountRefusal(amountRaw);
+      if (refusal) {
+        return refusal;
       }
 
       // Check balance before transfer

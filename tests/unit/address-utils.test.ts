@@ -1,12 +1,33 @@
+import { ethers } from "ethers";
 import { describe, expect, it } from "vitest";
 
 import {
+  asHexAddress,
   normalizeAddressForStorage,
   toChecksumAddress,
   truncateAddress,
 } from "@/lib/address-utils";
 
 describe("address-utils", () => {
+  describe("asHexAddress", () => {
+    const HEX = "0xae3636D5a5c7C2Fdb1dCaF5C08A6d5dC2DfB71A9".toLowerCase();
+
+    it("keeps 0x hex as written and adds a missing 0x", () => {
+      expect(asHexAddress(HEX)).toBe(HEX);
+      expect(asHexAddress(HEX.slice(2))?.toLowerCase()).toBe(HEX);
+    });
+
+    it("turns the ICAP form into hex", () => {
+      const icap = ethers.getIcapAddress(HEX);
+      expect(asHexAddress(icap)?.toLowerCase()).toBe(HEX);
+    });
+
+    it("is null for a name or anything else", () => {
+      expect(asHexAddress("vitalik.eth")).toBeNull();
+      expect(asHexAddress("")).toBeNull();
+    });
+  });
+
   const lowercaseAddress = "0xae36bc35098e24bbaed3dee86ec4653eb88a71a9";
   const checksummedAddress = "0xae36bc35098E24bbaeD3deE86EC4653Eb88A71a9";
 

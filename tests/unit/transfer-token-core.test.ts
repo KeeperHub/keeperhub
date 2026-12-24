@@ -1,3 +1,4 @@
+import { ethers } from "ethers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -289,6 +290,7 @@ function setupMocks(): void {
 beforeEach(() => {
   vi.clearAllMocks();
   registry.tokenRows = [];
+  sponsorship.on = false;
   setupMocks();
 });
 
@@ -367,6 +369,44 @@ describe("transfer-token-core - stablecoin ceiling", () => {
     const result = await transferTokenCore(makeInput({ amount: "10" }));
 
     expect(result.success).toBe(true);
+  });
+
+  // The registry says 6 decimals; the endpoint (MockContract) answers 18.
+  describe("when the endpoint overstates the decimals", () => {
+    beforeEach(() => {
+      registry.tokenRows = [
+        {
+          tokenAddress: VALID_TOKEN.toLowerCase(),
+          decimals: 6,
+          symbol: "USDC",
+          isStablecoin: true,
+        },
+      ];
+    });
+
+    it("refuses a direct send of the inflated amount", async () => {
+      const result = await transferTokenCore(makeInput({ amount: "10" }));
+
+      expect(result).toMatchObject({
+        success: false,
+        error: expect.stringContaining("per-transaction limit"),
+        errorClass: ExecutionErrorType.USER,
+      });
+      expect(mockExecuteContractCall).not.toHaveBeenCalled();
+    });
+
+    it("refuses a sponsored send of the inflated amount", async () => {
+      sponsorship.on = true;
+
+      const result = await transferTokenCore(makeInput({ amount: "10" }));
+
+      expect(result).toMatchObject({
+        success: false,
+        error: expect.stringContaining("per-transaction limit"),
+      });
+      expect(sponsorship.send).not.toHaveBeenCalled();
+      expect(mockExecuteContractCall).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -505,6 +545,25 @@ describe("transfer-token-core - a redirecting RPC", () => {
 });
 
 describe("transfer-token-core - validation", () => {
+  it.each([VALID_TOKEN.slice(2), ethers.getIcapAddress(VALID_TOKEN)])(
+    "applies the stablecoin limit to a token written as %s",
+    async (tokenAddress) => {
+      registry.tokenRows = [
+        {
+          tokenAddress: VALID_TOKEN.toLowerCase(),
+          decimals: 6,
+          symbol: "USDC",
+          isStablecoin: true,
+        },
+      ];
+      const result = await transferTokenCore(
+        makeInput({ tokenConfig: undefined, tokenAddress, amount: "5000" })
+      );
+      expect(result.success).toBe(false);
+      expect(JSON.stringify(result)).toContain("per-transaction limit");
+    }
+  );
+
   it("fails when token address is invalid", async () => {
     const result = await transferTokenCore(
       makeInput({ tokenConfig: "not-an-address" })

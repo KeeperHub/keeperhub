@@ -16,6 +16,7 @@ import {
   logUserError,
   logWarn,
 } from "@/lib/logging";
+import { DIGEST_UNREACHABLE_REASON } from "@/lib/notifications/digest-messages";
 import { requestExpiry } from "@/lib/org/request-expiry";
 import { SUPPORT_EMAIL } from "@/lib/social-links";
 
@@ -523,7 +524,11 @@ export async function sendInvitationEmail(
 
   const logoUrl = EMAIL_LOGO_URL;
 
-  const subject = `You've been invited to join ${organizationName} on KeeperHub`;
+  const subject =
+    `You've been invited to join ${organizationName} on KeeperHub`.replace(
+      SUBJECT_LINE_BREAKS,
+      " "
+    );
 
   const text = `
 Hi there,
@@ -557,14 +562,14 @@ KeeperHub - Blockchain Workflow Automation
   <div style="background: #ffffff; padding: 30px; border: 1px solid #e5e5e5; border-top: none; border-radius: 0 0 12px 12px;">
     <h2 style="color: #1a1a2e; margin-top: 0;">You're Invited!</h2>
 
-    <p><strong>${inviterName}</strong> has invited you to join <strong>${organizationName}</strong> organization as a <strong>${role}</strong> on KeeperHub.</p>
+    <p><strong>${escapeHtml(inviterName)}</strong> has invited you to join <strong>${escapeHtml(organizationName)}</strong> organization as a <strong>${escapeHtml(role)}</strong> on KeeperHub.</p>
 
     <div style="text-align: center; margin: 30px 0;">
-      <a href="${inviteLink}" style="display: inline-block; background: #3b82f6; color: #ffffff; padding: 14px 28px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 16px;">Accept Invitation</a>
+      <a href="${escapeHtml(inviteLink)}" style="display: inline-block; background: #3b82f6; color: #ffffff; padding: 14px 28px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 16px;">Accept Invitation</a>
     </div>
 
     <p style="color: #666; font-size: 14px;">Or copy and paste this link into your browser:</p>
-    <p style="color: #3b82f6; font-size: 14px; word-break: break-all;">${inviteLink}</p>
+    <p style="color: #3b82f6; font-size: 14px; word-break: break-all;">${escapeHtml(inviteLink)}</p>
 
     <hr style="border: none; border-top: 1px solid #e5e5e5; margin: 30px 0;">
 
@@ -610,7 +615,7 @@ KeeperHub - Blockchain Workflow Automation
 // Line breaks would let a crafted name add lines to the subject.
 const SUBJECT_LINE_BREAKS = /[\r\n]+/g;
 
-type OwnershipEmail = {
+type NoticeEmail = {
   email: string;
   subject: string;
   title: string;
@@ -622,7 +627,7 @@ type OwnershipEmail = {
 };
 
 // Paragraphs and footer are plain text; they are escaped for the HTML part.
-async function sendOwnershipEmail(mail: OwnershipEmail): Promise<boolean> {
+async function sendNoticeEmail(mail: NoticeEmail): Promise<boolean> {
   const subject = mail.subject.replace(SUBJECT_LINE_BREAKS, " ");
   const text = [
     "Hi,",
@@ -692,7 +697,7 @@ export function sendOwnershipRequestEmail(data: {
   walletAccount?: boolean;
 }): Promise<boolean> {
   const { organizationName: org, requesterName: from } = data;
-  return sendOwnershipEmail({
+  return sendNoticeEmail({
     email: data.email,
     subject: `${from} wants to make you the Owner of ${org}`,
     title: `Become the Owner of ${org}?`,
@@ -716,7 +721,7 @@ export function sendOwnershipDeclinedEmail(data: {
   settingsUrl: string;
 }): Promise<boolean> {
   const { organizationName: org, adminName: who } = data;
-  return sendOwnershipEmail({
+  return sendNoticeEmail({
     email: data.email,
     subject: `${who} declined to become the Owner of ${org}`,
     title: `${who} declined`,
@@ -735,7 +740,7 @@ export function sendOwnershipTransferredEmail(
   data: OwnershipChangeData & { previousOwnerName: string; moved: MovedEmails }
 ): Promise<boolean> {
   const { organizationName: org, previousOwnerName: from } = data;
-  return sendOwnershipEmail({
+  return sendNoticeEmail({
     email: data.email,
     subject: `You are now the Owner of ${org} on KeeperHub`,
     title: `You are now the Owner of ${org}`,
@@ -761,7 +766,7 @@ export function sendOwnershipHandedOverEmail(
   data: OwnershipChangeData & { newOwnerName: string; moved: MovedEmails }
 ): Promise<boolean> {
   const { organizationName: org, newOwnerName: to } = data;
-  return sendOwnershipEmail({
+  return sendNoticeEmail({
     email: data.email,
     subject: `You are now an Admin of ${org} on KeeperHub`,
     title: `You are now an Admin of ${org}`,
@@ -775,6 +780,28 @@ export function sendOwnershipHandedOverEmail(
     link: data.settingsUrl,
     linkLabel: SETTINGS_LABEL,
     failure: "previous owner notice",
+  });
+}
+
+/** Tell the owner (or admins) that the digest was turned off because nobody could get it. */
+export function sendDigestOffEmail(data: {
+  email: string;
+  organizationName: string;
+  settingsUrl: string;
+}): Promise<boolean> {
+  const { organizationName: org } = data;
+  return sendNoticeEmail({
+    email: data.email,
+    subject: `The execution digest for ${org} is off`,
+    title: "The execution digest is off",
+    paragraphs: [
+      `The execution digest is the scheduled email summary of workflow runs, failures and gas spend. The people chosen to get it for ${org} cannot receive it: ${DIGEST_UNREACHABLE_REASON}. So it was turned off, and no summary was sent this time. This does not stop or change your workflows. You can see their runs under Analytics.`,
+      "To send it again, turn it on under Settings > Organization > Notifications and choose at least one subscriber.",
+    ],
+    footer: `You get this because you are an owner or admin of ${org}.`,
+    link: data.settingsUrl,
+    linkLabel: "Open notification settings",
+    failure: "execution digest off notice",
   });
 }
 
@@ -838,9 +865,9 @@ KeeperHub - Blockchain Workflow Automation
     <p>A device we have not seen on your KeeperHub account before just signed in.</p>
 
     <div style="background: #f5f5f5; border-radius: 8px; padding: 20px; margin: 20px 0; font-family: monospace; font-size: 14px;">
-      <div><strong>Device:</strong> ${device}</div>
-      <div><strong>Country:</strong> ${countryLabel}</div>
-      <div><strong>IP:</strong> ${ipLabel}</div>
+      <div><strong>Device:</strong> ${escapeHtml(device)}</div>
+      <div><strong>Country:</strong> ${escapeHtml(countryLabel)}</div>
+      <div><strong>IP:</strong> ${escapeHtml(ipLabel)}</div>
       <div><strong>When:</strong> ${whenFormatted}</div>
     </div>
 
@@ -1368,8 +1395,8 @@ KeeperHub - Blockchain Workflow Automation
     <p>${lead}</p>
 
     <div style="background: #f5f5f5; border-radius: 8px; padding: 20px; margin: 20px 0; font-family: monospace; font-size: 14px;">
-      <div><strong>Name:</strong> ${nameLabel}</div>
-      <div><strong>Key:</strong> ${keyPrefix}...</div>
+      <div><strong>Name:</strong> ${escapeHtml(nameLabel)}</div>
+      <div><strong>Key:</strong> ${escapeHtml(keyPrefix)}...</div>
       <div><strong>When:</strong> ${whenFormatted}</div>
     </div>
 
@@ -1475,8 +1502,8 @@ KeeperHub - Blockchain Workflow Automation
     <p>A high-risk security action was just performed on your KeeperHub organization.</p>
 
     <div style="background: #f5f5f5; border-radius: 8px; padding: 20px; margin: 20px 0; font-size: 14px;">
-      <div><strong>What:</strong> ${summary}</div>
-      ${resourceType ? `<div><strong>Resource:</strong> ${resourceType}</div>` : ""}
+      <div><strong>What:</strong> ${escapeHtml(summary)}</div>
+      ${resourceType ? `<div><strong>Resource:</strong> ${escapeHtml(resourceType)}</div>` : ""}
       <div><strong>When:</strong> ${whenFormatted}</div>
     </div>
 
@@ -1505,7 +1532,7 @@ KeeperHub - Blockchain Workflow Automation
   if (!(success || isTestEnv)) {
     logUserError(
       ErrorCategory.EXTERNAL_SERVICE,
-      `[Email] Failed to send security alert to ${email}`,
+      "[Email] Failed to send security alert",
       new Error("Failed to send security alert notification"),
       { service: "sendgrid" }
     );

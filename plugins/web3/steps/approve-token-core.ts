@@ -17,6 +17,7 @@ import { isSponsoredTxRevertError } from "@/lib/web3/turnkey-revert";
 import { eq } from "drizzle-orm";
 import { ethers } from "ethers";
 import { orgHaltRefusal } from "@/lib/execute/org-halt-gate";
+import { asHexAddress } from "@/lib/address-utils";
 import { checkStablecoinContractCall } from "@/lib/execute/stablecoin-cap";
 import ERC20_ABI from "@/lib/contracts/abis/erc20.json";
 import { db } from "@/lib/db";
@@ -203,14 +204,15 @@ async function approveTokenCoreImpl(
   }
 
   // Parse token address from config
-  const tokenAddress = await parseTokenAddress(input, chainId);
+  const givenToken = await parseTokenAddress(input, chainId);
+  const tokenAddress = givenToken && asHexAddress(givenToken);
 
   // Validate token address
-  if (!(tokenAddress && ethers.isAddress(tokenAddress))) {
+  if (!tokenAddress) {
     return {
       success: false,
-      error: tokenAddress
-        ? `Invalid token address: ${tokenAddress}`
+      error: givenToken
+        ? `Invalid token address: ${givenToken}`
         : "No token selected",
     };
   }

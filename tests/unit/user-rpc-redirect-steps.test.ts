@@ -6,6 +6,9 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/execute/org-halt-gate", () => ({
   orgHaltRefusal: () => Promise.resolve(undefined),
 }));
+vi.mock("@/lib/safe/own-safe-target", () => ({
+  ownSafeTargetRefusal: () => Promise.resolve(undefined),
+}));
 vi.mock("@/lib/sleep", () => ({ sleep: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/logging", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/logging")>()),

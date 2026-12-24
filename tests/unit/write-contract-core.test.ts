@@ -7,6 +7,11 @@ const mockOrgHalt = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/execute/org-halt-gate", () => ({
   orgHaltRefusal: (...args: unknown[]) => Promise.resolve(mockOrgHalt(...args)),
 }));
+const mockOwnSafe = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/safe/own-safe-target", () => ({
+  ownSafeTargetRefusal: (...args: unknown[]) =>
+    Promise.resolve(mockOwnSafe(...args)),
+}));
 
 // supported_tokens rows the stablecoin ceiling reads, set per test.
 const registry = vi.hoisted(() => ({
@@ -164,6 +169,8 @@ vi.mock("@/lib/rpc/engine", async (importOriginal) => ({
 vi.mock("ethers", () => ({
   ethers: {
     isAddress: vi.fn().mockReturnValue(true),
+    getAddress: (address: string) =>
+      address.startsWith("0x") ? address : `0x${address}`,
     Interface: vi.fn().mockImplementation(() => ({})),
     Contract: vi.fn().mockImplementation(() => ({})),
     JsonRpcProvider: vi.fn().mockImplementation(() => ({})),
@@ -1820,6 +1827,56 @@ describe("writeContractCore Sponsor gas toggle", () => {
     });
     expect(mockExecuteContractCall).not.toHaveBeenCalled();
     expect(heldAtCheck).toBe(true);
+  });
+
+  it("checks and sends to the 0x form of an address typed without it", async () => {
+    mockOwnSafe.mockClear();
+    await writeContractCore({
+      contractAddress: "1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      sponsorGas: false,
+      _context: { organizationId: "org-1" },
+    });
+    const hex = "0x1234567890123456789012345678901234567890";
+    expect(mockOwnSafe.mock.calls[0][0].targets).toEqual([hex]);
+    expect(mockExecuteContractCall).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ contractAddress: hex }),
+      expect.anything(),
+      expect.anything()
+    );
+  });
+
+  it("sends nothing at the organization's own Safe, sponsored or not", async () => {
+    for (const sponsorGas of [undefined, false]) {
+      mockOwnSafe.mockReturnValueOnce({
+        error: "own safe",
+        errorClass: "user",
+        index: 0,
+      });
+      const result = await writeContractCore({
+        contractAddress: "0x1234567890123456789012345678901234567890",
+        network: "ethereum",
+        abi: VALID_ABI,
+        abiFunction: "transfer",
+        sponsorGas,
+        _context: { organizationId: "org-1" },
+      });
+      expect(result).toMatchObject({
+        success: false,
+        error: "own safe",
+        errorClass: "user",
+      });
+    }
+    expect(mockOwnSafe).toHaveBeenCalledWith({
+      organizationId: "org-1",
+      chainId: 1,
+      targets: ["0x1234567890123456789012345678901234567890"],
+    });
+    expect(mockExecuteSponsoredContractTransaction).not.toHaveBeenCalled();
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
   });
 
   it("signs directly when the node simulates at the next block", async () => {

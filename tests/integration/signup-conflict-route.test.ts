@@ -26,7 +26,7 @@ vi.mock("@/lib/db", () => ({
 }));
 
 vi.mock("@/lib/db/schema", () => ({
-  users: { id: "id", email: "email" },
+  users: { id: "id", email: "email", emailVerified: "emailVerified" },
   accounts: { userId: "userId", providerId: "providerId" },
 }));
 
@@ -65,7 +65,10 @@ describe("POST /api/auth/signup-conflict", () => {
   });
 
   it("reports the provider for an OAuth-only account", async () => {
-    queue.push([{ id: "user-1" }], [{ providerId: "github" }]);
+    queue.push(
+      [{ id: "user-1", emailVerified: true }],
+      [{ providerId: "github" }]
+    );
 
     const response = await post("oauth@example.com");
     expect(response.status).toBe(200);
@@ -74,9 +77,20 @@ describe("POST /api/auth/signup-conflict", () => {
     expect(body.providers).toEqual(["github"]);
   });
 
+  it("lets the owner of an unconfirmed address sign up by email", async () => {
+    // Left by a provider sign-in that was refused.
+    queue.push(
+      [{ id: "user-1", emailVerified: false }],
+      [{ providerId: "github" }]
+    );
+
+    const response = await post("oauth@example.com");
+    expect(await response.json()).toEqual({ oauthOnly: false });
+  });
+
   it("deduplicates and keeps every linked OAuth provider", async () => {
     queue.push(
-      [{ id: "user-1" }],
+      [{ id: "user-1", emailVerified: true }],
       [
         { providerId: "github" },
         { providerId: "google" },
@@ -92,7 +106,7 @@ describe("POST /api/auth/signup-conflict", () => {
 
   it("does not flag an account that has a credential password", async () => {
     queue.push(
-      [{ id: "user-1" }],
+      [{ id: "user-1", emailVerified: true }],
       [{ providerId: "credential" }, { providerId: "github" }]
     );
 
@@ -105,7 +119,10 @@ describe("POST /api/auth/signup-conflict", () => {
   it("names only providers a signup form can route to", async () => {
     // Wallet (SIWE) accounts are MFA-exempt on a different axis and carry a
     // synthetic address, so there is nothing to send the user to here.
-    queue.push([{ id: "user-1" }], [{ providerId: "siwe" }]);
+    queue.push(
+      [{ id: "user-1", emailVerified: true }],
+      [{ providerId: "siwe" }]
+    );
 
     const response = await post("wallet@example.com");
     const body = (await response.json()) as ConflictBody;
@@ -118,7 +135,10 @@ describe("POST /api/auth/signup-conflict", () => {
       await post("nobody@example.com")
     ).json()) as ConflictBody;
 
-    queue.push([{ id: "user-1" }], [{ providerId: "credential" }]);
+    queue.push(
+      [{ id: "user-1", emailVerified: true }],
+      [{ providerId: "credential" }]
+    );
     const credential = (await (
       await post("known@example.com")
     ).json()) as ConflictBody;
