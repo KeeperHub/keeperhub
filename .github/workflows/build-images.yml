@@ -177,7 +177,8 @@ jobs:
 
       - name: Free runner disk space
         if: steps.skip.outputs.skip_build != 'true' && steps.check-image.outputs.exists != 'true'
-        uses: jlumbroso/free-disk-space@main
+        # Pinned: this job holds AWS credentials, so a moving branch must not run here.
+        uses: jlumbroso/free-disk-space@cf1e78c50ca91e757bab3edc229027eebfc07871 # main, 2026-11-04
         with:
           tool-cache: false
           android: true
