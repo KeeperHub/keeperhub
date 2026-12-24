@@ -1,11 +1,6 @@
 "use client";
 
 import { useRef, useState } from "react";
-import {
-  type MfaRefusal,
-  MfaRefusalNotice,
-  mfaRefusalOf,
-} from "@/components/auth/mfa-refusal";
 import { StepUpPhases, useStepUpFlow } from "@/components/auth/step-up-flow";
 import { Notice } from "@/components/ui/notice";
 import { truncateAddress } from "@/lib/address-utils";
@@ -81,10 +76,8 @@ export function ConsentForm({
   const walletAddress = walletAddressFromEmail(userEmail);
   const redirectTo = useRef<string>(undefined);
   const [approved, setApproved] = useState(false);
-  const [mfaRefusal, setMfaRefusal] = useState<MfaRefusal>();
   const flow = useStepUpFlow({
     send: async (factors) => {
-      setMfaRefusal(undefined);
       const response = await fetch("/api/user/agent-access", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -100,12 +93,6 @@ export function ConsentForm({
           organizationId: consentOrgId,
         }),
       });
-      setMfaRefusal(
-        await mfaRefusalOf(
-          response,
-          `${window.location.pathname}${window.location.search}`
-        )
-      );
       if (response.ok) {
         const data = (await response.clone().json()) as { redirectTo: string };
         redirectTo.current = data.redirectTo;
@@ -150,15 +137,10 @@ export function ConsentForm({
     );
   }
 
-  const problems = (
-    <>
-      {flow.error && !mfaRefusal && (
-        <Notice role="alert" tone="danger">
-          {flow.error.message}
-        </Notice>
-      )}
-      {mfaRefusal && <MfaRefusalNotice refusal={mfaRefusal} />}
-    </>
+  const problems = flow.error && (
+    <Notice role="alert" tone="danger">
+      {flow.error.message}
+    </Notice>
   );
 
   if (flow.phase !== "intro") {
