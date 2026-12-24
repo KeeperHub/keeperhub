@@ -97,8 +97,8 @@ function buildTotpUri(secret: string, account: string): string {
  * cookie itself is sufficient first-factor proof to bootstrap
  * enrollment (it required either OAuth or an email OTP to obtain).
  *
- * users.two_factor_enabled is flipped to true by the plugin's
- * /api/auth/two-factor/verify-totp endpoint on first successful code
+ * users.two_factor_enabled is flipped to true by the plugin's verifyTOTP,
+ * which /api/user/totp/enroll calls on first successful code
  * verification, not here. That keeps the "is the secret good?" check
  * coupled to the user actually proving they can read the QR.
  *
