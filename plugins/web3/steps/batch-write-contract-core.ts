@@ -12,6 +12,7 @@
  * confirmed payable (not view) in lib/contracts/abis/multicall3.json.
  */
 import "server-only";
+import { asHexAddress } from "@/lib/address-utils";
 import { broadcastAttemptedOf } from "@/lib/web3/pre-send";
 import {
   type BroadcastInfo,
@@ -34,6 +35,7 @@ import { getAbiFunctionKey } from "@/lib/abi/function-key";
 import { db } from "@/lib/db";
 import { workflowExecutions } from "@/lib/db/schema";
 import { MULTICALL3_ABI, MULTICALL3_ADDRESS } from "@/lib/contracts/multicall3";
+import { orgHaltRefusal } from "@/lib/execute/org-halt-gate";
 import { getErrorMessage, resolveFailOnError } from "@/lib/utils";
 import { redactAllUrls } from "@/lib/rpc/scrub-rpc-urls";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
@@ -50,6 +52,7 @@ import {
   getOrganizationWalletAddress,
   initializeWalletSigner,
 } from "@/lib/web3/wallet-helpers";
+import { ownSafeTargetRefusal } from "@/lib/safe/own-safe-target";
 import { web3ConnectionFailure } from "@/lib/safe/sender-not-chosen";
 import { resolveSignerForNode, SIGNER_MODE } from "@/lib/safe/signer-resolver";
 import { signerWeb3Connection } from "@/lib/workflow/web3-connection";
@@ -403,14 +406,15 @@ function validateCallEntry(entry: unknown, index: number): CallEntryResult {
   }
   const typedEntry = entry as Record<string, unknown>;
 
-  const contractAddress = typedEntry.contractAddress;
-  if (typeof contractAddress !== "string" || !contractAddress) {
+  const givenAddress = typedEntry.contractAddress;
+  if (typeof givenAddress !== "string" || !givenAddress) {
     return { ok: false, error: `Call at index ${index} missing contractAddress` };
   }
-  if (!ethers.isAddress(contractAddress)) {
+  const contractAddress = asHexAddress(givenAddress);
+  if (!contractAddress) {
     return {
       ok: false,
-      error: `Call at index ${index} has invalid address: ${contractAddress}`,
+      error: `Call at index ${index} has invalid address: ${givenAddress}`,
     };
   }
 
@@ -661,6 +665,21 @@ async function batchWriteContractCoreImpl(
           : ExecutionErrorType.SYSTEM,
     };
   }
+  const ownSafe = await ownSafeTargetRefusal({
+    organizationId,
+    chainId,
+    targets: call3Array.map(({ target }) => target),
+  });
+  if (ownSafe) {
+    return {
+      success: false,
+      error:
+        ownSafe.index === undefined
+          ? ownSafe.error
+          : `Call at index ${ownSafe.index}: ${ownSafe.error}`,
+      errorClass: ownSafe.errorClass,
+    };
+  }
   // sendMode "private-relay" is refused before sending. The old flag alone runs as
   // before Send as: the relay where the chain has one (its eth_call check can then
   // fail, as the editor warns), else public.
@@ -831,6 +850,10 @@ async function batchWriteContractCoreImpl(
       : undefined;
 
   return withNonceSession(txContext, walletAddress, async (session) => {
+    const halted = await orgHaltRefusal(organizationId, "batch-write-contract");
+    if (halted) {
+      return halted;
+    }
     let signer: Awaited<ReturnType<typeof initializeWalletSigner>>;
     try {
       signer = await initializeWalletSigner(organizationId, rpcManager);

@@ -9,17 +9,8 @@ import {
   getDefaultStablecoinTransferCapMicroUsd,
 } from "@/lib/execute/spend-cap-defaults";
 import { logSecurityEvent } from "@/lib/logging";
-import { getRegisteredProtocols } from "@/lib/protocol-registry";
-import { getOrganizationWalletAddress } from "@/lib/web3/wallet-helpers";
-// Registration is an import side effect: a protocol module calls
-// registerProtocol at load. Without this import the registry is whatever the
-// entry point happened to pull in, and of the execute routes only
-// app/api/execute/[...slug]/route.ts imports the barrel -- so contract-call,
-// transfer, node, swap, check-and-execute and the web3 write-contract step all
-// saw an EMPTY allowlist and refused every over-cap approval, including the
-// max-uint-before-swap that protocol integrations depend on.
-import "@/protocols";
 import { EVM_ADDRESS_RE } from "@/lib/web3/address";
+import { getOrganizationWalletAddress } from "@/lib/web3/wallet-helpers";
 
 const MICRO_USD_DECIMALS = 6;
 
@@ -143,7 +134,7 @@ const PAYER_IS_FIRST_ARG: ReadonlySet<OutflowFn> = new Set([
  * otherwise rests on a fact about allowances rather than on anything this
  * module checks. Cheaper to include the Safes than to depend on that.
  *
- * Returns an empty set if neither lookup succeeds, which callers treat as
+ * Returns an empty set if either lookup fails, which callers treat as
  * fail-closed: an unattributable payer stays subject to the ceiling.
  */
 async function resolveOrgPayers(
@@ -161,13 +152,14 @@ async function resolveOrgPayers(
           eq(safeWallets.chainId, chainId)
         )
       )
-      .catch(() => [] as { safeAddress: string }[]),
+      .catch(() => null),
   ]);
 
   const payers = new Set<string>();
-  if (wallet) {
-    payers.add(wallet.toLowerCase());
+  if (!(wallet && safes)) {
+    return payers;
   }
+  payers.add(wallet.toLowerCase());
   for (const safe of safes) {
     payers.add(safe.safeAddress.toLowerCase());
   }
@@ -182,7 +174,7 @@ async function resolveOrgPayers(
  * outflow refused legitimate collections above the ceiling -- a 500 USDC
  * invoice settlement read as a 500 USDC drain.
  *
- * Fails closed: an empty payer set means neither lookup resolved, and the call
+ * Fails closed: an empty payer set means a lookup failed, and the call
  * stays subject to the ceiling rather than being waved through on a db error.
  */
 function movesOrgFunds(
@@ -533,7 +525,6 @@ export async function checkStablecoinCalldataBatch(params: {
   return compareAgainstCap({
     microUsd: totalMicroUsd,
     capMicroUsd: BigInt(getDefaultBatchStablecoinCapMicroUsd()),
-    blocked: true,
     verb: "transfer",
     unit: `${outflowSymbol ?? "USD"} across ${params.calls.length} call(s)`,
     limit: "per-transaction batch limit",
@@ -569,26 +560,12 @@ function decide(params: {
 
   const microUsd = rescaleToMicroUsd(amountBase, token.decimals);
 
-  // An approval moves nothing by itself, and max-uint approvals are how nearly
-  // every DeFi integration works, so a blanket refusal would break legitimate
-  // workflows wholesale. But an unbounded approval to an address we cannot
-  // account for is the cheapest complete drain path a leaked key has: the
-  // attacker calls transferFrom afterwards, off platform, where none of this
-  // runs and the ceiling never applies to any of it.
-  //
-  // The split is the spender. Every protocol integration approves a contract
-  // this repo already knows about, so an over-cap approval to one of those is
-  // the legitimate pattern and stays allowed. An over-cap approval to anything
-  // else is refused. Contracts declared userSpecifiedAddress carry no static
-  // address and are deliberately absent from the allowlist: a caller-supplied
-  // spender is exactly the case that must not be auto-trusted.
-  const permittedApproval =
-    ALLOWANCE_FNS.has(fn) && isKnownProtocolSpender(params.spender);
-
+  // An approval over the limit is a standing right to move more than the
+  // limit later, off platform, so it is capped like a transfer whoever the
+  // spender is.
   return compareAgainstCap({
     microUsd,
     capMicroUsd: BigInt(getDefaultStablecoinTransferCapMicroUsd()),
-    blocked: !permittedApproval,
     verb: ALLOWANCE_FNS.has(fn) ? "approval" : "transfer",
     unit: token.symbol,
     event: {
@@ -610,14 +587,10 @@ function decide(params: {
  * parts -- the comparison, the cap read, the security event and the wording of
  * the denial -- so a new field on the event or a reworded message silently kept
  * the old form on one path.
- *
- * `blocked: false` is the one case that reports without refusing: an
- * allowlisted approval above the cap, recorded precisely because it is allowed.
  */
 function compareAgainstCap(params: {
   microUsd: bigint;
   capMicroUsd: bigint;
-  blocked: boolean;
   verb: string;
   /** Token symbol for a single call, or a description for a batch. */
   unit: string;
@@ -625,82 +598,22 @@ function compareAgainstCap(params: {
   limit?: string;
   event: Record<string, unknown>;
 }): StablecoinCapDecision {
-  const { microUsd, capMicroUsd, blocked, verb, unit } = params;
+  const { microUsd, capMicroUsd, verb, unit } = params;
   if (microUsd <= capMicroUsd) {
     return ALLOWED;
   }
 
-  logSecurityEvent(
-    blocked
-      ? "stablecoin_transfer_cap_exceeded"
-      : "stablecoin_approval_above_cap",
-    {
-      ...params.event,
-      amountMicroUsd: microUsd.toString(),
-      capMicroUsd: capMicroUsd.toString(),
-      blocked,
-    }
-  );
-
-  if (!blocked) {
-    return ALLOWED;
-  }
+  logSecurityEvent("stablecoin_transfer_cap_exceeded", {
+    ...params.event,
+    amountMicroUsd: microUsd.toString(),
+    capMicroUsd: capMicroUsd.toString(),
+    blocked: true,
+  });
 
   return {
     kind: "denied",
     error: `Stablecoin ${verb} of ${formatMicroUsd(microUsd)} ${unit} exceeds the ${formatMicroUsd(capMicroUsd)} USD ${params.limit ?? "per-transaction limit"}`,
   };
-}
-
-/**
- * Addresses this repo already directs value at: every contract declared by a
- * registered protocol, across every network it lists.
- *
- * Built once and cached. getRegisteredProtocols() is populated by protocol
- * modules at import time, and the set only grows as protocols register, so a
- * miss can only ever be conservative -- it refuses an approval, never admits
- * one it should not have.
- *
- * Contracts flagged userSpecifiedAddress are skipped: their address comes from
- * the caller at run time, so including them would allowlist whatever the
- * caller passed, which is the case this control exists to catch.
- */
-let knownSpenders: Set<string> | null = null;
-let knownSpendersFrom = -1;
-
-function getKnownProtocolSpenders(): Set<string> {
-  // Keyed on registry size rather than memoised outright. A protocol that
-  // registers after the first call -- a lazily imported module, a different
-  // entry point warming a different subset -- would otherwise be locked out
-  // for the life of the process, making the verdict depend on which traffic
-  // arrived first.
-  const protocols = getRegisteredProtocols();
-  if (knownSpenders && knownSpendersFrom === protocols.length) {
-    return knownSpenders;
-  }
-  const addresses = new Set<string>();
-  for (const protocol of protocols) {
-    for (const contract of Object.values(protocol.contracts ?? {})) {
-      if (contract.userSpecifiedAddress) {
-        continue;
-      }
-      for (const address of Object.values(contract.addresses ?? {})) {
-        if (typeof address === "string" && address.length > 0) {
-          addresses.add(address.toLowerCase());
-        }
-      }
-    }
-  }
-  knownSpenders = addresses;
-  knownSpendersFrom = protocols.length;
-  return addresses;
-}
-
-function isKnownProtocolSpender(spender: string | undefined): boolean {
-  if (!spender) {
-    return false;
-  }
-  return getKnownProtocolSpenders().has(spender.toLowerCase());
 }
 
 /**

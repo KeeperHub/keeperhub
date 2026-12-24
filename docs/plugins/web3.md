@@ -1117,6 +1117,8 @@ Grant spending permission to a spender contract, allowing it to transfer ERC20 t
 - Exact amount (e.g., "100.50") - approve only the specified amount
 - "max" or "unlimited" - approve unlimited spending (max uint256)
 
+An approval of a stablecoin above the per-transaction stablecoin limit is refused, whoever the spender is, so "max" works only for other tokens. For a stablecoin, approve the amount the next step spends.
+
 **Gas Configuration:** Optionally set a custom Gas Limit Multiplier in the Advanced section to override the chain default. See [Gas Management](/wallet-management/gas) for details.
 
 **Note:** The `gasUsed` output represents the total transaction cost in wei (gas units × effective gas price), not just the number of gas units consumed.

@@ -15,7 +15,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { api, ApiError } from "@/lib/api-client";
+import {
+  api,
+  ApiError,
+  WORKFLOW_SAVE_ERROR_TOAST,
+  workflowSaveErrorMessage,
+} from "@/lib/api-client";
 import { canShareExecutionStatus } from "@/lib/workflow/share-execution-status";
 import type {
   WorkflowNode,
@@ -452,9 +457,9 @@ export function ListingOverlay({
     } catch (error) {
       const message =
         error instanceof ApiError
-          ? error.message
+          ? workflowSaveErrorMessage(error, error.message)
           : "Failed to save listing settings. Please try again.";
-      toast.error(message);
+      toast.error(message, WORKFLOW_SAVE_ERROR_TOAST);
     } finally {
       setIsSaving(false);
     }

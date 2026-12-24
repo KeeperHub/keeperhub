@@ -44,6 +44,12 @@ const RELAY_ALLOWED = new Set([
 ]);
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/execute/org-halt-gate", () => ({
+  orgHaltRefusal: () => Promise.resolve(undefined),
+}));
+vi.mock("@/lib/safe/own-safe-target", () => ({
+  ownSafeTargetRefusal: () => Promise.resolve(undefined),
+}));
 vi.mock("@/keeperhub-executor/lib/broadcast-marker", () => ({
   markBroadcast: vi.fn(),
 }));

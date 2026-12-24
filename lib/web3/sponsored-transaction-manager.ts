@@ -1,11 +1,6 @@
 import "server-only";
 import type { Hex, TransactionReceipt } from "viem";
-import {
-  BaseError,
-  createPublicClient,
-  encodeFunctionData,
-  type PublicClient,
-} from "viem";
+import { BaseError, encodeFunctionData, type PublicClient } from "viem";
 import { markBroadcast } from "@/keeperhub-executor/lib/broadcast-marker";
 import {
   checkGasCredits,
@@ -26,6 +21,7 @@ import { viemTransportOf, viemTransportsOf } from "@/lib/rpc/engine/viem";
 import { isBlockedHost, isBlockedIp } from "@/lib/safe-fetch";
 import { sleep } from "@/lib/sleep";
 import { isTestnetChain } from "@/lib/web3/chainlink-feeds";
+import { onChainPublicClient } from "@/lib/web3/public-client";
 import { createSponsoredClient } from "@/lib/web3/sponsored-client";
 import { isGasSponsorshipEnabled } from "@/lib/web3/sponsorship-feature-flag";
 import {
@@ -338,7 +334,7 @@ async function waitForSponsoredReceipt(
         break;
       }
       try {
-        return await createPublicClient({
+        return await onChainPublicClient({
           transport,
         }).waitForTransactionReceipt({
           hash: txHash,
@@ -375,45 +371,6 @@ async function waitForSponsoredReceipt(
   });
 }
 
-/**
- * The receipt sponsored gas is billed from. KeeperHub pays the gas, so its own
- * endpoints say what was used: an organization's endpoint could report any
- * gas figure or a revert. A KeeperHub route's receipt is reused as is. If
- * KeeperHub's endpoints cannot read it, the route's receipt is used and the
- * gap is reported, since an organization cannot cause that on purpose.
- */
-async function readBillingReceipt(
-  txHash: Hex,
-  sendTransactionStatusId: string,
-  rpc: EvmRpcClient,
-  routeReceipt: TransactionReceipt,
-  receiptWait?: ReceiptWaitOptions
-): Promise<TransactionReceipt> {
-  if (isPlatformOnlyRoute(rpc.route)) {
-    return routeReceipt;
-  }
-  try {
-    const platform = await rpcEngine.evm(
-      platformScope(PlatformRpcPurpose.BILLING),
-      rpc.route.chain.chainId
-    );
-    return await waitForSponsoredReceipt(
-      txHash,
-      sendTransactionStatusId,
-      platform,
-      receiptWait
-    );
-  } catch (error) {
-    logSystemError(
-      ErrorCategory.BILLING,
-      "[Sponsorship] Could not read a sponsored receipt from KeeperHub endpoints for billing",
-      error instanceof Error ? error : new Error(String(error)),
-      { chainId: String(rpc.route.chain.chainId), txHash }
-    );
-    return routeReceipt;
-  }
-}
-
 type SponsoredGasTarget = {
   organizationId: string;
   chainId: number;
@@ -427,6 +384,18 @@ type MeteredGas = {
   gasCostWei: bigint;
 };
 
+function gasOf({ gasUsed, effectiveGasPrice }: TransactionReceipt): MeteredGas {
+  // `gasUsed` on the receipt is a unit count; the fee is units * price. Callers
+  // put this in `output.gasUsed`, which finalize sums into
+  // `workflow_executions.gas_used_wei`, so it has to be the fee like the
+  // direct-signing path returns.
+  return {
+    gasUsed,
+    effectiveGasPrice,
+    gasCostWei: gasUsed * effectiveGasPrice,
+  };
+}
+
 /**
  * Count a sponsored transaction's gas in metrics and against the
  * organization's gas credits. Billing is skipped on testnets.
@@ -436,13 +405,7 @@ async function meterSponsoredGas(
   target: SponsoredGasTarget
 ): Promise<MeteredGas> {
   const { organizationId, chainId, txHash, executionId } = target;
-  const gasUsed = billed.gasUsed;
-  const effectiveGasPrice = billed.effectiveGasPrice;
-  // `gasUsed` on the receipt is a unit count; the fee is units * price. Callers
-  // put this in `output.gasUsed`, which finalize sums into
-  // `workflow_executions.gas_used_wei`, so it has to be the fee like the
-  // direct-signing path returns.
-  const gasCostWei = gasUsed * effectiveGasPrice;
+  const { gasUsed, effectiveGasPrice, gasCostWei } = gasOf(billed);
 
   const metrics = getMetricsCollector();
   const labels = {
@@ -499,6 +462,47 @@ async function meterSponsoredGas(
 }
 
 /**
+ * Bill an organization route's gas from KeeperHub's own endpoints. KeeperHub
+ * pays the gas, and an organization's endpoint could report any figure or no
+ * receipt at all. Null when those endpoints cannot answer, "reverted" when they
+ * say there is nothing to bill. Never rejects.
+ */
+async function billFromPlatformReceipt(
+  target: SponsoredGasTarget,
+  sendTransactionStatusId: string,
+  receiptWait?: ReceiptWaitOptions
+): Promise<MeteredGas | "reverted" | null> {
+  try {
+    const platform = await rpcEngine.evm(
+      platformScope(PlatformRpcPurpose.BILLING),
+      target.chainId
+    );
+    const receipt = await waitForSponsoredReceipt(
+      target.txHash,
+      sendTransactionStatusId,
+      platform,
+      receiptWait
+    );
+    // A reverted send is not billed on any route.
+    return receipt.status === "success"
+      ? await meterSponsoredGas(receipt, target)
+      : "reverted";
+  } catch (error) {
+    logSystemError(
+      ErrorCategory.BILLING,
+      "[Sponsorship] Could not bill a sponsored transaction from KeeperHub endpoints",
+      error instanceof Error ? error : new Error(String(error)),
+      {
+        organizationId: target.organizationId,
+        chainId: String(target.chainId),
+        txHash: target.txHash,
+      }
+    );
+    return null;
+  }
+}
+
+/**
  * Wait for receipt, record gas usage, and build the result.
  *
  * Turnkey pays the gas, so the org's wallet is never charged for the
@@ -519,42 +523,31 @@ async function finalizeSponsoredTx(
   executionId: string,
   receiptWait?: ReceiptWaitOptions
 ): Promise<SponsoredTransactionResult> {
-  const publicClient = createPublicClient({
+  const publicClient = onChainPublicClient({
     transport: viemTransportOf(rpc),
   });
 
-  const receipt = await waitForSponsoredReceipt(
-    txHash,
-    sendTransactionStatusId,
-    rpc,
-    receiptWait
-  );
-  const billed = await readBillingReceipt(
-    txHash,
-    sendTransactionStatusId,
-    rpc,
-    receipt,
-    receiptWait
-  );
+  const target = { organizationId, chainId, txHash, executionId };
 
-  // Billing follows KeeperHub's receipt, so a route reporting a revert for a
-  // transaction that succeeded still pays for its gas.
+  // Started before the route is asked, so a route that hides the receipt, or a
+  // run stopped while waiting for it, does not leave the gas unbilled.
+  const platformBilling = isPlatformOnlyRoute(rpc.route)
+    ? Promise.resolve(null)
+    : billFromPlatformReceipt(target, sendTransactionStatusId, receiptWait);
+
+  let receipt: TransactionReceipt;
+  try {
+    receipt = await waitForSponsoredReceipt(
+      txHash,
+      sendTransactionStatusId,
+      rpc,
+      receiptWait
+    );
+  } finally {
+    await platformBilling;
+  }
+
   if (receipt.status !== "success") {
-    if (billed.status === "success") {
-      await meterSponsoredGas(billed, {
-        organizationId,
-        chainId,
-        txHash,
-        executionId,
-      }).catch((error: unknown) => {
-        logSystemError(
-          ErrorCategory.BILLING,
-          "[Sponsorship] Failed to meter a sponsored transaction its route reported as reverted",
-          error instanceof Error ? error : new Error(String(error)),
-          { organizationId, chainId: chainId.toString(), txHash }
-        );
-      });
-    }
     // The sponsored tx is on-chain and reverted. Read-only replay to recover
     // the reason (Turnkey's early hash meant we never saw its FAILED status),
     // then raise the typed revert error -- not a generic Error -- so the caller
@@ -572,10 +565,12 @@ async function finalizeSponsoredTx(
     });
   }
 
-  const { gasUsed, effectiveGasPrice, gasCostWei } = await meterSponsoredGas(
-    billed,
-    { organizationId, chainId, txHash, executionId }
-  );
+  // The route's receipt is used when it is KeeperHub's own, or as a fallback.
+  const billed = await platformBilling;
+  const { gasUsed, effectiveGasPrice, gasCostWei } =
+    billed === "reverted"
+      ? gasOf(receipt)
+      : (billed ?? (await meterSponsoredGas(receipt, target)));
 
   return {
     success: true,

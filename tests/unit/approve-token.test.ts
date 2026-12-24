@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+const mockOrgHalt = vi.hoisted(() => vi.fn());
+const sponsorship = vi.hoisted(() => ({
+  on: false,
+  send: vi.fn().mockResolvedValue(null),
+}));
+vi.mock("@/lib/execute/org-halt-gate", () => ({
+  orgHaltRefusal: (...args: unknown[]) => Promise.resolve(mockOrgHalt(...args)),
+}));
 
 vi.mock("@/lib/workflow/executor/step-handler", async () =>
   (await import("../mocks/step-mocks")).stepHandlerPassthrough()
@@ -196,7 +204,7 @@ vi.mock("@/lib/web3/transaction-manager", () => ({
 
 // Mock sponsorship (disabled by default so tests exercise the direct signing path)
 vi.mock("@/lib/web3/turnkey-sponsorship-config", () => ({
-  isSponsorshipSupported: () => false,
+  isSponsorshipSupported: () => sponsorship.on,
 }));
 
 vi.mock("@/lib/safe/signer-resolver", () => ({
@@ -216,8 +224,16 @@ vi.mock("@/lib/safe/execute-as-safe", () => ({
   executeNativeTransferAsSafe: vi.fn(),
 }));
 
+vi.mock("@/lib/web3/sponsorship-feature-flag", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/lib/web3/sponsorship-feature-flag")
+  >()),
+  isGasSponsorshipEnabled: () => sponsorship.on,
+}));
+
 vi.mock("@/lib/web3/sponsored-transaction-manager", () => ({
-  executeSponsoredContractTransaction: vi.fn().mockResolvedValue(null),
+  executeSponsoredContractTransaction: (...args: unknown[]) =>
+    sponsorship.send(...args),
 }));
 
 const mockTraceExecutedCall = vi.fn();
@@ -372,6 +388,32 @@ describe("approve-token - validation", () => {
     }
   });
 
+  it("applies the stablecoin limit to a token written without 0x", async () => {
+    setupMocks();
+    tokenRegistry.rows = [
+      {
+        tokenAddress: VALID_TOKEN.toLowerCase(),
+        decimals: 18,
+        symbol: "DAI",
+        isStablecoin: true,
+      },
+    ];
+    try {
+      const result = await approveTokenCore(
+        makeInput({
+          tokenConfig: undefined,
+          tokenAddress: VALID_TOKEN.slice(2),
+          spenderAddress: "0x1111111111111111111111111111111111111111",
+          amount: "5000",
+        })
+      );
+      expect(result.success).toBe(false);
+      expect(JSON.stringify(result)).toContain("per-transaction limit");
+    } finally {
+      tokenRegistry.rows = [];
+    }
+  });
+
   it("fails when spender address is invalid", async () => {
     setupMocks();
     const result = await approveTokenCore(
@@ -458,6 +500,68 @@ describe("approve-token - Send as", () => {
 });
 
 describe("approve-token - successful approval", () => {
+  it("sends nothing while the organization is halted", async () => {
+    setupMocks();
+    mockExecuteContractCall.mockClear();
+    mockOrgHalt.mockReturnValueOnce({
+      success: false,
+      error: "halted",
+      errorClass: "user",
+      broadcastAttempted: false,
+    });
+    const result = await approveTokenCore(makeInput({ amount: "100" }));
+    expect(result).toMatchObject({
+      success: false,
+      error: "halted",
+      broadcastAttempted: false,
+    });
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
+  it("sets an approval to 0 without reading the halt: it takes access away", async () => {
+    setupMocks();
+    mockOrgHalt.mockClear();
+    const result = await approveTokenCore(makeInput({ amount: "0" }));
+    expect(result.success).toBe(true);
+    expect(mockOrgHalt).not.toHaveBeenCalled();
+  });
+
+  it("a sponsored send stops at the halt too", async () => {
+    setupMocks();
+    sponsorship.on = true;
+    sponsorship.send.mockClear();
+    try {
+      await approveTokenCore(makeInput({}));
+      expect(sponsorship.send).toHaveBeenCalledTimes(1);
+      sponsorship.send.mockClear();
+      mockOrgHalt.mockReturnValueOnce({
+        success: false,
+        error: "halted",
+        errorClass: "user",
+        broadcastAttempted: false,
+      });
+      const result = await approveTokenCore(makeInput({}));
+      expect(result).toMatchObject({ success: false, error: "halted" });
+      expect(sponsorship.send).not.toHaveBeenCalled();
+    } finally {
+      sponsorship.on = false;
+    }
+  });
+
+  it("a sponsored approval to 0 goes out during a halt", async () => {
+    setupMocks();
+    sponsorship.on = true;
+    sponsorship.send.mockClear();
+    mockOrgHalt.mockReturnValue({ success: false, error: "halted" });
+    try {
+      await approveTokenCore(makeInput({ amount: "0" }));
+      expect(sponsorship.send).toHaveBeenCalledTimes(1);
+    } finally {
+      sponsorship.on = false;
+      mockOrgHalt.mockReset();
+    }
+  });
+
   it("approves a specific amount", async () => {
     setupMocks();
     const result = await approveTokenCore(makeInput({ amount: "100" }));
@@ -650,8 +754,8 @@ describe("approve-token stablecoin ceiling", () => {
     tokenRegistry.rows = [
       {
         tokenAddress: VALID_TOKEN,
-        decimals: 6,
-        symbol: "USDC",
+        decimals: 18,
+        symbol: "DAI",
         isStablecoin: true,
       },
     ];
@@ -692,18 +796,15 @@ describe("approve-token stablecoin ceiling", () => {
     expect(result.success).toBe(true);
   });
 
-  // The case the allowlist exists to preserve, exercised against the REAL
-  // protocol registry rather than a mock: approving max uint to a router the
-  // platform already directs value at is how nearly every DeFi integration
-  // works, and must keep working. VALID_SPENDER is one such contract.
-  it("allows an unlimited approval to a contract a protocol already uses", async () => {
+  // VALID_SPENDER is a contract a protocol integration uses.
+  it("refuses an unlimited approval to a protocol contract too", async () => {
     setupMocks();
 
     const result = await approveTokenCore(
       makeInput({ amount: "max", spenderAddress: VALID_SPENDER })
     );
 
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(false);
   });
 
   it("does not engage for a token that is not a recognised stablecoin", async () => {

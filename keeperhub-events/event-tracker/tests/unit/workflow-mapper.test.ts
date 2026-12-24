@@ -70,6 +70,38 @@ function makeWorkflow(
 }
 
 describe("buildRegistration", () => {
+  // One bad address in the chain's shared log query fails it for every
+  // workflow on that chain.
+  it.each([
+    ["text", "not-an-address"],
+    ["too short", "0x1234"],
+    ["one character too long", `0x${"1".repeat(41)}`],
+    ["no 0x prefix", "1".repeat(40)],
+    ["a non-hex character", `0x${"1".repeat(39)}g`],
+    ["a template", "{{@step:Step.address}}"],
+    ["ICAP", "XE7338O073KYGTWWZN0F2WZ0R8PX5ZPPZS"],
+  ])("skips a contract address that is %s", (_name, contractAddress) => {
+    expect(
+      buildRegistration(makeWorkflow({}, { contractAddress }), NETWORKS),
+    ).toBeNull();
+    expect(
+      buildRegistration(
+        makeWorkflow({}, { contractAddress, triggerType: "stateThreshold" }),
+        NETWORKS,
+      ),
+    ).toBeNull();
+  });
+
+  it("keeps an address with a wrong checksum and trims spaces", () => {
+    const address = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB4a";
+    expect(
+      buildRegistration(
+        makeWorkflow({}, { contractAddress: ` ${address}\n` }),
+        NETWORKS,
+      ),
+    ).toMatchObject({ contractAddress: address });
+  });
+
   it("maps a valid workflow into a WorkflowRegistration", () => {
     const reg = buildRegistration(makeWorkflow(), NETWORKS);
     expect(reg).not.toBeNull();

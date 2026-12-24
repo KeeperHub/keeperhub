@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+const mockOrgHalt = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/execute/org-halt-gate", () => ({
+  orgHaltRefusal: (...args: unknown[]) => Promise.resolve(mockOrgHalt(...args)),
+}));
 
 // Only Contract is stubbed. The encoder uses the real AbiCoder, getAddress and
 // parseUnits, and mocking those would hide encoding mistakes rather than
@@ -260,6 +264,24 @@ describe("Permit2 allowances", () => {
 });
 
 describe("a clean trade", () => {
+  it("sends nothing while the organization is halted", async () => {
+    allowancesOk();
+    mockExecute.mockClear();
+    mockOrgHalt.mockReturnValueOnce({
+      success: false,
+      error: "halted",
+      errorClass: "user",
+      broadcastAttempted: false,
+    });
+    const result = await tradeStockTokenCore(baseInput());
+    expect(result).toMatchObject({
+      success: false,
+      error: "halted",
+      broadcastAttempted: false,
+    });
+    expect(mockExecute).not.toHaveBeenCalled();
+  });
+
   it("broadcasts and reports the pool it used", async () => {
     allowancesOk();
     const r = await tradeStockTokenCore(baseInput());

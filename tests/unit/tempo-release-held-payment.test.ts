@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+const mockOrgHalt = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/execute/org-halt-gate", () => ({
+  orgHaltRefusal: (...args: unknown[]) => Promise.resolve(mockOrgHalt(...args)),
+}));
 
 const broker = {
   getHeldPaymentForOrg: vi.fn(),
@@ -57,6 +61,48 @@ beforeEach(() => {
 });
 
 describe("releaseHeldPaymentNow broadcast evidence", () => {
+  it("leaves the payment pending while the organization is halted", async () => {
+    mockOrgHalt.mockReturnValueOnce({
+      success: false,
+      error: "halted",
+      errorClass: "user",
+      broadcastAttempted: false,
+    });
+    const result = await releaseHeldPaymentNow({
+      paymentId: "payment-1",
+      organizationId: "org-1",
+    });
+    expect(result).toEqual({
+      ok: false,
+      reason: "halted",
+      error: "halted",
+      status: "pending",
+    });
+    expect(broker.claimHeldPayment).not.toHaveBeenCalled();
+    expect(mockBroadcast).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["user", "halted"],
+    ["system", "halt-unknown"],
+  ])(
+    "a halt between the check and the claim (%s) says %s, not already released",
+    async (errorClass, reason) => {
+      mockOrgHalt.mockReturnValueOnce(undefined).mockReturnValueOnce({
+        success: false,
+        error: "stopped",
+        errorClass,
+      });
+      broker.claimHeldPayment.mockResolvedValue(null);
+      const result = await releaseHeldPaymentNow({
+        paymentId: "payment-1",
+        organizationId: "org-1",
+      });
+      expect(result).toMatchObject({ ok: false, reason, status: "pending" });
+      expect(mockBroadcast).not.toHaveBeenCalled();
+    }
+  );
+
   it("keeps a pending broadcast reconcilable instead of marking it failed", async () => {
     mockBroadcast.mockRejectedValue(
       new OnChainPendingError({

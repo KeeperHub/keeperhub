@@ -532,6 +532,7 @@ export const FALLBACK_NOT_SENT_REASONS = [
   "refused",
   "nonce-used",
   "gas-limit-too-high",
+  "organization-halted",
 ] as const;
 
 export type FallbackNotSentReason = (typeof FALLBACK_NOT_SENT_REASONS)[number];
@@ -564,6 +565,8 @@ export const FALLBACK_NOT_SENT_TEXT: Readonly<
     "The public fallback was not sent: another transaction holds this nonce.",
   "gas-limit-too-high":
     "The public fallback was not sent: the signed gas limit is above the network's limit for one transaction, so it could never be mined. Lower Gas Limit or leave it empty.",
+  "organization-halted":
+    "The public fallback was not sent: the organization's circuit breaker was engaged, or could not be read.",
 };
 
 /** The plain sentence for a step output's fallbackNotSentReason, if it has a known one. */

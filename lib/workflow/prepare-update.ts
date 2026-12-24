@@ -10,6 +10,7 @@ import {
   findBareAtLiterals,
   isInputSchemaPresent,
 } from "@/lib/mcp/listing-validators";
+import { hasWalletStep, walletStepReason } from "@/lib/mcp/wallet-steps";
 import type { ResolvedAuthContext } from "@/lib/middleware/auth-helpers";
 import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
 import {
@@ -581,6 +582,25 @@ export async function prepareUpdate(
           error: "MISSING_WRITE_ACTION",
           message:
             "Workflows listed as workflowType='write' must contain at least one write-contract, protocol-write, or batch-write-contract action node. Add the action back, or unlist the workflow before saving these changes.",
+        },
+        { status: 422 }
+      );
+    }
+
+    // Callers run a "read" listing with the owner's wallet.
+    if (
+      checkNodes &&
+      resolvedWorkflowType !== "write" &&
+      hasWalletStep(finalNodes)
+    ) {
+      return NextResponse.json(
+        {
+          error: "WALLET_STEP_IN_READ_LISTING",
+          message: `${walletStepReason(finalNodes)} ${
+            isTransitioningToListed
+              ? "Remove that step before listing the workflow."
+              : "Remove that step, or unlist the workflow before saving these changes."
+          }`,
         },
         { status: 422 }
       );

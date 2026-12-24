@@ -2,6 +2,8 @@ import "server-only";
 
 import { ethers } from "ethers";
 import type { Hex } from "viem";
+import { OrgHaltedError } from "@/lib/execute/org-halted-error";
+import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { createHeldPayment } from "@/lib/tempo/held-payments";
 import { ErrorCategory, logUserError } from "@/lib/logging";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
@@ -48,7 +50,10 @@ export type HoldPaymentCoreInput = {
   executionId?: string;
 };
 
-export type HoldPaymentFailureKind = "validation" | "infrastructure";
+export type HoldPaymentFailureKind =
+  | "validation"
+  | "halted"
+  | "infrastructure";
 
 export type HoldPaymentCoreResult =
   | {
@@ -69,6 +74,7 @@ export type HoldPaymentCoreResult =
       success: false;
       error: string;
       failureKind: HoldPaymentFailureKind;
+      errorClass?: ExecutionErrorType;
     };
 
 type ResolvedWindow =
@@ -258,6 +264,14 @@ export async function executeHoldPayment(
       chainId,
     };
   } catch (error) {
+    if (error instanceof OrgHaltedError) {
+      return {
+        success: false,
+        error: error.message,
+        errorClass: error.errorClass,
+        failureKind: "halted",
+      };
+    }
     logUserError(
       ErrorCategory.TRANSACTION,
       "[Tempo Hold Payment] hold-payment failed",

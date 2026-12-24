@@ -29,7 +29,7 @@
           "network": "1",
           "tokenConfig": "{\"mode\":\"custom\",\"customToken\":{\"address\":\"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48\",\"symbol\":\"USDC\"}}",
           "spenderAddress": "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45",
-          "amount": "max"
+          "amount": "3"
         },
         "status": "idle"
       }

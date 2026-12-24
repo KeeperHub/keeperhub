@@ -11,7 +11,7 @@ import {
   siwe,
   twoFactor,
 } from "better-auth/plugins";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { generateSiweNonce } from "viem/siwe";
 import { recordWalletInAddressBook } from "@/lib/address-book/record-wallet";
@@ -21,6 +21,7 @@ import {
   signupEmailRefusal,
 } from "@/lib/auth/signup-email-policy";
 import { verifySiweSignature } from "@/lib/auth/siwe-verify";
+import { dropUnprovenSignInMethods } from "@/lib/auth/unproven-signup";
 import {
   isWalletEmail,
   WALLET_EMAIL_DOMAIN,
@@ -60,7 +61,8 @@ import {
 import { keepJoinIfOwnerActive } from "@/lib/org/join-guard";
 import { noteKeepsOwnerRefusal } from "@/lib/org/keeps-owner";
 import { revokeMcpGrantsOnViewerDowngrade } from "@/lib/org/viewer-downgrade";
-import { isViewerRole, VIEWER_ROLE } from "@/lib/organization/role-label";
+import { defaultMembership } from "@/lib/organization/default-membership";
+import { isViewerRole } from "@/lib/organization/role-label";
 import {
   AUDIT_ACTIONS,
   AUDIT_RESOURCE_TYPES,
@@ -283,8 +285,8 @@ const plugins = [
   // sendOTP callback because email OTP is already our primary login factor;
   // using it as the "second" factor would collapse both factors onto the
   // same channel. The /two-factor/send-otp endpoint is therefore inert
-  // (would fail at call time) but our UI never invokes it. Backup codes
-  // provide the recovery path. Enrollment is handled by a custom
+  // (would fail at call time) and it is switched off (DISABLED_AUTH_PATHS). No screen
+  // takes a backup code yet. Enrollment is handled by a custom
   // passwordless endpoint (see app/api/user/totp/setup) because the
   // plugin's /two-factor/enable requires a password and most of our users
   // sign in via OAuth or email OTP.
@@ -863,6 +865,68 @@ async function backstopProvisionWallet(
   }
 }
 
+/** Email the sign-up code to an address nobody confirmed yet. */
+async function sendSignupCode(user: {
+  id: string;
+  email: string;
+  emailVerified: boolean;
+}): Promise<void> {
+  if (user.emailVerified || !user.email) {
+    return;
+  }
+  try {
+    await auth.api.sendVerificationOTP({
+      body: { email: user.email, type: "email-verification" },
+      headers: new Headers(),
+    });
+  } catch (error) {
+    logSystemError(
+      ErrorCategory.AUTH,
+      "[Auth] Failed to dispatch signup verification OTP",
+      error,
+      // No email label - PII. userId is enough to investigate; the
+      // email is derivable from it if needed.
+      { userId: user.id }
+    );
+  }
+}
+
+/**
+ * better-auth endpoints the app has its own route for, or never uses. They
+ * answer 404 over HTTP; `auth.api.*` calls from server code are unaffected.
+ * `/two-factor/verify-backup-code` stays: nothing else takes a backup code. The
+ * session it gives still has to pass our own second factor.
+ */
+const DISABLED_AUTH_PATHS = [
+  // Session fields are only written by server code, never by clients.
+  "/update-session",
+  // CLI login is approved at /api/user/cli-login, which asks for codes first.
+  "/device/approve",
+  // Two-factor set-up and sign-in: /api/user/totp/* and /api/auth/strict-signin.
+  "/two-factor/enable",
+  "/two-factor/disable",
+  "/two-factor/get-totp-uri",
+  "/two-factor/generate-backup-codes",
+  "/two-factor/verify-totp",
+  "/two-factor/send-otp",
+  "/two-factor/verify-otp",
+  // Passwords: /api/user/password and /api/user/forgot-password.
+  "/change-password",
+  "/request-password-reset",
+  "/reset-password",
+  "/forget-password/email-otp",
+  "/email-otp/request-password-reset",
+  "/email-otp/reset-password",
+  // /api/auth/verify-signup-email takes the password together with the code.
+  "/email-otp/verify-email",
+  // Sessions: /api/user/sessions.
+  "/revoke-session",
+  "/revoke-sessions",
+  "/revoke-other-sessions",
+  // Leaving goes through our own route, which audits it and revokes the user's tokens.
+  "/organization/leave",
+];
+
 export const auth = betterAuth({
   baseURL: getBaseURL(),
   database: wrapWithSessionTokenHash(
@@ -1041,28 +1105,10 @@ export const auth = betterAuth({
           // Credential signup: dispatch the verification OTP here
           // rather than via emailOTP.sendVerificationOnSignUp. This
           // hook only runs on a real user-row insert, so the OTP
-          // can never reach the inbox of a pre-existing account
+          // can never reach the inbox of a confirmed account
           // when an attacker POSTs /sign-up/email with that email.
-          // OAuth users come pre-verified (provider attested), so
-          // skip them. The `!user.emailVerified` guard separates
-          // the two paths cleanly.
-          if (!user.emailVerified && user.email) {
-            try {
-              await auth.api.sendVerificationOTP({
-                body: { email: user.email, type: "email-verification" },
-                headers: new Headers(),
-              });
-            } catch (error) {
-              logSystemError(
-                ErrorCategory.AUTH,
-                "[Auth] Failed to dispatch signup verification OTP",
-                error,
-                // No email label - PII. userId is enough to investigate; the
-                // email is derivable from it if needed.
-                { userId: user.id }
-              );
-            }
-          }
+          // Users their provider already confirmed get none.
+          await sendSignupCode(user);
         },
       },
     },
@@ -1214,17 +1260,7 @@ export const auth = betterAuth({
           // Backfill the active org for sessions that don't carry one yet.
           if (!orgId) {
             try {
-              // Prefer an org the user can act in, then the oldest; the CLI
-              // device grant mints its key for this org.
-              const [member] = await db
-                .select()
-                .from(memberTable)
-                .where(eq(memberTable.userId, session.userId))
-                .orderBy(
-                  sql`case when ${memberTable.role} = ${VIEWER_ROLE} then 1 else 0 end`,
-                  asc(memberTable.createdAt)
-                )
-                .limit(1);
+              const member = await defaultMembership(session.userId);
 
               if (member) {
                 orgId = member.organizationId;
@@ -1362,13 +1398,15 @@ export const auth = betterAuth({
       riskFlagsJson: { type: "string", required: false, input: false },
     },
   },
-  // Session fields are only written by server code, never by clients.
-  disabledPaths: ["/update-session"],
+  disabledPaths: DISABLED_AUTH_PATHS,
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: true,
+    // A second sign-up creates no user, so the code above is not sent for it.
+    onExistingUserSignUp: ({ user }) => sendSignupCode(user),
   },
   emailVerification: {
+    beforeEmailVerification: dropUnprovenSignInMethods,
     afterEmailVerification: async (user) => {
       // This fires on every verifyEmail, not only the first, so freshness
       // alone let a user who re-verified inside the window announce themselves

@@ -29,7 +29,7 @@
           "network": "1",
           "tokenConfig": "{\"mode\":\"custom\",\"customToken\":{\"address\":\"0xdC035D45d973E3EC169d2276DDab16f1e407384F\",\"symbol\":\"USDS\"}}",
           "spenderAddress": "0x3225737a9Bbb6473CB4a45b7244ACa2BeFdB276A",
-          "amount": "max"
+          "amount": "5"
         },
         "status": "idle"
       }

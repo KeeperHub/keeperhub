@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+const mockOrgHalt = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/execute/org-halt-gate", () => ({
+  orgHaltRefusal: (...args: unknown[]) => Promise.resolve(mockOrgHalt(...args)),
+}));
 
 import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { RpcRouteError, RpcRouteErrorCode } from "@/lib/rpc/engine";
@@ -83,6 +87,22 @@ describe("sendRawSolanaInstructionCore", () => {
       signer: { getPublicKey: vi.fn(), signTransaction: vi.fn() },
       address: WALLET.toBase58(),
     } as never);
+  });
+
+  it("sends nothing while the organization is halted", async () => {
+    mockOrgHalt.mockReturnValueOnce({
+      success: false,
+      error: "halted",
+      errorClass: "user",
+      broadcastAttempted: false,
+    });
+    const result = await sendRawSolanaInstructionCore(validInput);
+    expect(result).toMatchObject({
+      success: false,
+      error: "halted",
+      broadcastAttempted: false,
+    });
+    expect(mockAdapter.sendTransaction).not.toHaveBeenCalled();
   });
 
   it("builds and submits a single instruction", async () => {

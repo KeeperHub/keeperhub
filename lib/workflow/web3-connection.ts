@@ -32,7 +32,7 @@ const WEB3_CONNECTION_ACTION_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 // Legacy ids ("Write Contract", "Transfer Funds") still run the same steps.
-function canonicalActionType(actionType: unknown): string | undefined {
+export function canonicalActionType(actionType: unknown): string | undefined {
   if (typeof actionType !== "string") {
     return;
   }

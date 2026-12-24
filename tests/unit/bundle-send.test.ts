@@ -426,6 +426,7 @@ function input(overrides: Partial<BundleSendInput> = {}): BundleSendInput {
     gas: {},
     blocks: 3,
     tipIncreasePercent: 20,
+    isHalted: () => Promise.resolve(false),
     builders: [{ name: "alpha", url: "https://alpha.example" }],
     unknownBuilders: [],
     searcher: wallet,

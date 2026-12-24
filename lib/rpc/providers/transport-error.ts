@@ -1,4 +1,5 @@
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { OrgHaltedError } from "@/lib/execute/org-halted-error";
 import { isOrgRpcError } from "../engine/org-rpc-error";
 
 /**
@@ -61,7 +62,8 @@ export function rpcRelayErrorClass(
     error instanceof RpcRelayTransportError ||
     error instanceof PrivateRelayUnavailableError ||
     error instanceof InvalidSendModeError ||
-    error instanceof RpcUserEndpointError
+    error instanceof RpcUserEndpointError ||
+    error instanceof OrgHaltedError
   ) {
     return error.errorClass;
   }

@@ -17,7 +17,7 @@ Connect directly to KeeperHub's hosted MCP server. No local process or CLI insta
 claude mcp add --transport http --scope user keeperhub https://app.keeperhub.com/mcp
 ```
 
-Then run `/mcp` inside Claude Code to complete the OAuth authorization via browser. The consent screen shows the client name and the host that approval sends you to, so check that the host is the app you expect before approving. Once you approve, the token is stored automatically.
+Then run `/mcp` inside Claude Code to complete the OAuth authorization via browser. The consent screen shows the client name and the host that approval sends you to, so check that the host is the app you expect before approving. Access that can change things or send funds also asks for your two-factor codes, or a wallet signature; read-only access does not. Once you approve, the token is stored automatically.
 
 For headless or CI environments where browser auth is not available, pass an API key:
 
@@ -298,7 +298,7 @@ and the authoritative safe first-write sequence.
 |------|-------------|
 | `search_workflows` | Search listed workflows callable by external agents. Returns slug, description, input schema, and price. |
 | `call_workflow` | Invoke a listed workflow. Read workflows execute and return a result; write workflows return unsigned calldata. Paid listings return an x402 challenge (this tool does not auto-pay). |
-| `list_workflow` | Publish a workflow to the marketplace catalog. Idempotent. Refused for API key and OAuth callers while the workflow has a step that sends from the EOA. |
+| `list_workflow` | Publish a workflow to the marketplace catalog. Idempotent. A read workflow with a step that sends or signs from the organization's wallet is refused with `WALLET_STEP_IN_READ_LISTING`, because anyone who calls it would run that step. Refused for API key and OAuth callers while the workflow has a step that sends from the EOA. |
 | `unlist_workflow` | Remove a workflow from the catalog. The slug is preserved for re-listing. |
 | `update_workflow_listing` | Edit listing metadata (description, tags, category, chain, schemas). Changing the price or schemas is refused for API key and OAuth callers while the workflow has a step that sends from the EOA. |
 | `get_workflow_listing` | Read a workflow's public listing metadata by slug. No auth required. |

@@ -234,6 +234,13 @@ export const WORKFLOW_SAVE_ERROR_TOAST = {
   duration: 10_000,
 } as const;
 
+const EXPLAINED_SAVE_ERRORS = new Set([
+  "INVALID_ACTION_CONFIG",
+  "MISSING_WRITE_ACTION",
+  "WALLET_STEP_IN_READ_LISTING",
+  "WORKFLOW_TYPE_FROZEN",
+]);
+
 // A refused workflow save says which node and setting to fix; show that
 // rather than a generic "try again".
 export function workflowSaveErrorMessage(
@@ -244,7 +251,7 @@ export function workflowSaveErrorMessage(
     return coverageRefusalMessage(error);
   }
   return error instanceof ApiError &&
-    error.message === "INVALID_ACTION_CONFIG" &&
+    EXPLAINED_SAVE_ERRORS.has(error.message) &&
     error.detail
     ? error.detail
     : fallback;

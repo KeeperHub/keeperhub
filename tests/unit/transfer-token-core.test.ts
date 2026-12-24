@@ -1,6 +1,15 @@
+import { ethers } from "ethers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+const mockOrgHalt = vi.hoisted(() => vi.fn());
+const sponsorship = vi.hoisted(() => ({
+  on: false,
+  send: vi.fn().mockResolvedValue(null),
+}));
+vi.mock("@/lib/execute/org-halt-gate", () => ({
+  orgHaltRefusal: (...args: unknown[]) => Promise.resolve(mockOrgHalt(...args)),
+}));
 
 // supported_tokens rows the stablecoin ceiling reads, set per test.
 const registry = vi.hoisted(() => ({
@@ -147,14 +156,14 @@ vi.mock("@/lib/web3/decode-revert-error", () => ({
 }));
 
 vi.mock("@/lib/web3/turnkey-sponsorship-config", () => ({
-  isSponsorshipSupported: () => false,
+  isSponsorshipSupported: () => sponsorship.on,
 }));
 
 vi.mock("@/lib/web3/sponsorship-feature-flag", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("@/lib/web3/sponsorship-feature-flag")
   >()),
-  isGasSponsorshipEnabled: vi.fn().mockReturnValue(false),
+  isGasSponsorshipEnabled: () => sponsorship.on,
 }));
 
 vi.mock("@/lib/web3/turnkey-revert", () => ({
@@ -162,7 +171,8 @@ vi.mock("@/lib/web3/turnkey-revert", () => ({
 }));
 
 vi.mock("@/lib/web3/sponsored-transaction-manager", () => ({
-  executeSponsoredContractTransaction: vi.fn().mockResolvedValue(null),
+  executeSponsoredContractTransaction: (...args: unknown[]) =>
+    sponsorship.send(...args),
 }));
 
 vi.mock("@/lib/safe/signer-resolver", () => ({
@@ -280,6 +290,7 @@ function setupMocks(): void {
 beforeEach(() => {
   vi.clearAllMocks();
   registry.tokenRows = [];
+  sponsorship.on = false;
   setupMocks();
 });
 
@@ -305,6 +316,46 @@ describe("transfer-token-core - stablecoin ceiling", () => {
     expect(mockExecuteContractCall).not.toHaveBeenCalled();
   });
 
+  it("sends nothing while the organization is halted", async () => {
+    registry.tokenRows = [];
+    mockExecuteContractCall.mockClear();
+    mockOrgHalt.mockReturnValueOnce({
+      success: false,
+      error: "halted",
+      errorClass: "user",
+      broadcastAttempted: false,
+    });
+    const result = await transferTokenCore(makeInput());
+    expect(result).toMatchObject({
+      success: false,
+      error: "halted",
+      broadcastAttempted: false,
+    });
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
+  it("a sponsored send stops at the halt too", async () => {
+    registry.tokenRows = [];
+    sponsorship.on = true;
+    sponsorship.send.mockClear();
+    try {
+      await transferTokenCore(makeInput());
+      expect(sponsorship.send).toHaveBeenCalledTimes(1);
+      sponsorship.send.mockClear();
+      mockOrgHalt.mockReturnValueOnce({
+        success: false,
+        error: "halted",
+        errorClass: "user",
+        broadcastAttempted: false,
+      });
+      const result = await transferTokenCore(makeInput());
+      expect(result).toMatchObject({ success: false, error: "halted" });
+      expect(sponsorship.send).not.toHaveBeenCalled();
+    } finally {
+      sponsorship.on = false;
+    }
+  });
+
   it("allows an under-cap stablecoin transfer", async () => {
     registry.tokenRows = [
       {
@@ -318,6 +369,44 @@ describe("transfer-token-core - stablecoin ceiling", () => {
     const result = await transferTokenCore(makeInput({ amount: "10" }));
 
     expect(result.success).toBe(true);
+  });
+
+  // The registry says 6 decimals; the endpoint (MockContract) answers 18.
+  describe("when the endpoint overstates the decimals", () => {
+    beforeEach(() => {
+      registry.tokenRows = [
+        {
+          tokenAddress: VALID_TOKEN.toLowerCase(),
+          decimals: 6,
+          symbol: "USDC",
+          isStablecoin: true,
+        },
+      ];
+    });
+
+    it("refuses a direct send of the inflated amount", async () => {
+      const result = await transferTokenCore(makeInput({ amount: "10" }));
+
+      expect(result).toMatchObject({
+        success: false,
+        error: expect.stringContaining("per-transaction limit"),
+        errorClass: ExecutionErrorType.USER,
+      });
+      expect(mockExecuteContractCall).not.toHaveBeenCalled();
+    });
+
+    it("refuses a sponsored send of the inflated amount", async () => {
+      sponsorship.on = true;
+
+      const result = await transferTokenCore(makeInput({ amount: "10" }));
+
+      expect(result).toMatchObject({
+        success: false,
+        error: expect.stringContaining("per-transaction limit"),
+      });
+      expect(sponsorship.send).not.toHaveBeenCalled();
+      expect(mockExecuteContractCall).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -456,6 +545,25 @@ describe("transfer-token-core - a redirecting RPC", () => {
 });
 
 describe("transfer-token-core - validation", () => {
+  it.each([VALID_TOKEN.slice(2), ethers.getIcapAddress(VALID_TOKEN)])(
+    "applies the stablecoin limit to a token written as %s",
+    async (tokenAddress) => {
+      registry.tokenRows = [
+        {
+          tokenAddress: VALID_TOKEN.toLowerCase(),
+          decimals: 6,
+          symbol: "USDC",
+          isStablecoin: true,
+        },
+      ];
+      const result = await transferTokenCore(
+        makeInput({ tokenConfig: undefined, tokenAddress, amount: "5000" })
+      );
+      expect(result.success).toBe(false);
+      expect(JSON.stringify(result)).toContain("per-transaction limit");
+    }
+  );
+
   it("fails when token address is invalid", async () => {
     const result = await transferTokenCore(
       makeInput({ tokenConfig: "not-an-address" })

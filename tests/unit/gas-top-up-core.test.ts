@@ -116,6 +116,10 @@ vi.mock("@/lib/db/schema", () => ({
 
 vi.mock("drizzle-orm", () => ({ eq: () => ({}), and: () => ({}) }));
 
+const mockOrgHalt = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/execute/org-halt-gate", () => ({
+  orgHaltRefusal: (...args: unknown[]) => Promise.resolve(mockOrgHalt(...args)),
+}));
 vi.mock("@/lib/explorer", () => ({
   getTransactionUrl: (_config: unknown, hash: string) =>
     `https://basescan.org/tx/${hash}`,
@@ -666,6 +670,37 @@ describe("prepareGasTopUp", () => {
 });
 
 describe("executeGasTopUp", () => {
+  it("sends nothing while the organization is halted", async () => {
+    const plan = await preparedPlan("5");
+    mockOrgHalt.mockReturnValueOnce({
+      success: false,
+      error: "halted",
+      errorClass: "user",
+      broadcastAttempted: false,
+    });
+    const result = await executeGasTopUp({ plan, executionId: "exec-1" });
+    expect(result.success).toBe(false);
+    expect(mockSponsoredSend).not.toHaveBeenCalled();
+  });
+
+  it("does not swap when the halt lands after the approval, and takes the approval back", async () => {
+    const plan = await preparedPlan("5");
+    mockOrgHalt.mockReturnValueOnce(undefined).mockReturnValueOnce({
+      success: false,
+      error: "halted",
+      errorClass: "user",
+      broadcastAttempted: false,
+    });
+    const result = await executeGasTopUp({ plan, executionId: "exec-1" });
+    expect(result.success).toBe(false);
+    const sent = mockSponsoredSend.mock.calls.map((call) => call[0]);
+    expect(sent.map((call) => call.functionName)).toEqual([
+      "approve",
+      "approve",
+    ]);
+    expect(sent[1].args).toEqual([ROUTER, BigInt(0)]);
+  });
+
   it("approves exactly amountIn, swaps to the wallet with the quoted floor, and unwraps what arrived", async () => {
     const plan = await preparedPlan("5");
 

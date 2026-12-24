@@ -28,6 +28,7 @@ import {
   signTypedDataWithTurnkey,
   TurnkeyUpstreamError,
 } from "@/lib/agentic-wallet/sign-typed-data";
+import { orgHaltRefusal } from "@/lib/execute/org-halt-gate";
 import { toChecksumAddress } from "@/lib/address-utils";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { SUPPORTED_CHAIN_IDS } from "@/lib/rpc/types";
@@ -332,6 +333,17 @@ export async function signTypedDataCore(
     };
   }
   const { organizationId } = ctx;
+
+  // A signed order can move tokens on its own once someone else submits it.
+  const halted = await orgHaltRefusal(organizationId, "sign-typed-data");
+  if (halted) {
+    return {
+      success: false,
+      code: "POLICY_BLOCKED",
+      error: halted.error,
+      errorClass: halted.errorClass,
+    };
+  }
 
   let wallet: { walletAddress: string; turnkeySubOrgId: string | null };
   try {

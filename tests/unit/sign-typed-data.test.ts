@@ -19,6 +19,10 @@ vi.mock("@/lib/agentic-wallet/sign-typed-data", () => {
   };
 });
 
+const mockOrgHalt = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/execute/org-halt-gate", () => ({
+  orgHaltRefusal: (...args: unknown[]) => Promise.resolve(mockOrgHalt(...args)),
+}));
 vi.mock("@/lib/web3/wallet-helpers", () => ({
   getOrganizationWallet: (...args: unknown[]) => mockGetOrgWallet(...args),
 }));
@@ -90,6 +94,28 @@ describe("signTypedDataCore (KEEP-473)", () => {
       WALLET.walletAddress,
       VALID_TYPED_DATA
     );
+  });
+
+  it("signs nothing while the organization is halted", async () => {
+    mockGetOrgWallet.mockResolvedValue(WALLET);
+    mockSign.mockClear();
+    mockOrgHalt.mockReturnValueOnce({
+      success: false,
+      error: "halted",
+      errorClass: "user",
+      broadcastAttempted: false,
+    });
+    const result = await signTypedDataCore({
+      typedData: VALID_TYPED_DATA,
+      _context: { organizationId: "org-1" },
+    });
+    expect(result).toMatchObject({
+      success: false,
+      code: "POLICY_BLOCKED",
+      error: "halted",
+    });
+    expect(mockOrgHalt).toHaveBeenCalledWith("org-1", "sign-typed-data");
+    expect(mockSign).not.toHaveBeenCalled();
   });
 
   it("rejects payloads missing domain/types/primaryType/message", async () => {

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { orgHaltRefusal } from "@/lib/execute/org-halt-gate";
 import { ErrorCategory, logUserError } from "@/lib/logging";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
 import {
@@ -199,6 +200,11 @@ async function callSolanaProgramCoreImpl(
       success: false,
       error: `Transaction too large: ${sizeBytes} bytes (max ${MAX_TX_SIZE_BYTES})`,
     };
+  }
+
+  const halted = await orgHaltRefusal(orgCtx.organizationId, "call-solana-program");
+  if (halted) {
+    return halted;
   }
 
   try {

@@ -6,6 +6,7 @@
  * exporting functions from "use step" files (which breaks the workflow bundler).
  */
 import "server-only";
+import { asHexAddress } from "@/lib/address-utils";
 import { broadcastAttemptedOf } from "@/lib/web3/pre-send";
 import {
   type SendReport,
@@ -45,8 +46,10 @@ import {
 import { validateArgsForAbi } from "@/lib/abi/validate-args";
 import { db } from "@/lib/db";
 import { explorerConfigs, workflowExecutions } from "@/lib/db/schema";
+import { orgHaltRefusal } from "@/lib/execute/org-halt-gate";
 import { checkStablecoinContractCall } from "@/lib/execute/stablecoin-cap";
 import type { ValueLease } from "@/lib/execute/value-ledger";
+import { ownSafeTargetRefusal } from "@/lib/safe/own-safe-target";
 import { getTransactionUrl } from "@/lib/explorer";
 import {
   ErrorCategory,
@@ -383,7 +386,6 @@ async function writeContractCoreImpl(
   input: WriteContractCoreInput
 ): Promise<WriteContractResult> {
   const {
-    contractAddress,
     network,
     abi,
     abiFunction,
@@ -441,10 +443,11 @@ async function writeContractCoreImpl(
   const simulation = simulationSettings?.options;
 
   // Validate contract address
-  if (!ethers.isAddress(contractAddress)) {
+  const contractAddress = asHexAddress(input.contractAddress);
+  if (!contractAddress) {
     return {
       success: false,
-      error: `Invalid contract address: ${contractAddress}`,
+      error: `Invalid contract address: ${input.contractAddress}`,
       errorClass: ExecutionErrorType.USER,
     };
   }
@@ -685,6 +688,19 @@ async function writeContractCoreImpl(
     }
   }
 
+  const ownSafe = await ownSafeTargetRefusal({
+    organizationId,
+    chainId,
+    targets: [contractAddress],
+  });
+  if (ownSafe) {
+    return {
+      success: false,
+      error: ownSafe.error,
+      errorClass: ownSafe.errorClass,
+    };
+  }
+
   // Stablecoin ceiling. An ERC-20 call carries no native value, so the daily
   // value cap reserves 0 for it: a `transfer` on a USDC contract is invisible
   // to it. Checked here rather than in any one route because every write
@@ -885,6 +901,10 @@ async function writeContractCoreImpl(
         priorityFeeOverride !== undefined || maxFeeOverride !== undefined,
     })
   ) {
+    const halted = await orgHaltRefusal(organizationId, "write-contract");
+    if (halted) {
+      return halted;
+    }
     try {
       const sponsoredResult = await executeSponsoredContractTransaction({
         organizationId,
@@ -1009,6 +1029,11 @@ async function writeContractCoreImpl(
       : undefined;
 
   const sent = await withNonceSession(txContext, walletAddress, async (session): Promise<WriteContractResult | MinedSend<Extract<WriteContractResult, { success: true }>>> => {
+    const halted = await orgHaltRefusal(organizationId, "write-contract");
+    if (halted) {
+      return halted;
+    }
+
     // Initialize wallet signer
     let signer: Awaited<ReturnType<typeof initializeWalletSigner>>;
     try {

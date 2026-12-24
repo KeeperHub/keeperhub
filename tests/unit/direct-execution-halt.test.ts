@@ -5,12 +5,16 @@ vi.mock("server-only", () => ({}));
 // PAYG settlement runs after a successful reservation; make it a no-op so the
 // zero-value (read) case does not touch billing.
 vi.mock("@/lib/billing/payg/charge", () => ({
-  chargePaygIfBillable: () => Promise.resolve({ applicable: false }),
+  chargePaygIfBillable: () => {
+    state.charges += 1;
+    return Promise.resolve({ applicable: false });
+  },
 }));
 
 const state = vi.hoisted(() => ({
   orgHaltedAt: null as Date | null,
   inserted: [] as Record<string, unknown>[],
+  charges: 0,
 }));
 
 // Fake db: the halted read is a select whose columns include "haltedAt"; the
@@ -59,6 +63,7 @@ const BASE = {
 beforeEach(() => {
   state.orgHaltedAt = null;
   state.inserted = [];
+  state.charges = 0;
 });
 
 describe("checkAndReserveExecution circuit breaker", () => {
@@ -96,5 +101,7 @@ describe("checkAndReserveExecution circuit breaker", () => {
 
     expect(result).toMatchObject({ allowed: true });
     expect(state.inserted).toHaveLength(1);
+    // A halt does not make reads free.
+    expect(state.charges).toBe(1);
   });
 });

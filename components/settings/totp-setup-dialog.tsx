@@ -295,7 +295,6 @@ export function TotpSetupDialog({
                 disabled={busy || !setupData}
                 id="totp-verify-code"
                 inputMode="numeric"
-                maxLength={6}
                 onChange={(event) =>
                   setCode(event.target.value.replace(/\D/g, "").slice(0, 6))
                 }

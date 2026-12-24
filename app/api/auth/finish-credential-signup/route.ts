@@ -12,7 +12,7 @@ import { resolveClientIpFromHeaders } from "@/lib/security/login-risk";
 import { checkCredentialAttemptRateLimit } from "../_lib/credential-attempt-rate-limit";
 
 /**
- * Bridges credential signup (signUp.email + emailOtp.verifyEmail) to
+ * Bridges credential signup (signUp.email + verify-signup-email) to
  * TOTP enrollment without ever minting a session. Called from the
  * auth dialog after the user types the signup OTP and Better Auth
  * flips users.email_verified = true. We do NOT call signIn.email

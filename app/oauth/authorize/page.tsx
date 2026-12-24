@@ -1,28 +1,18 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
+import { isAnonymousUserShape } from "@/lib/auth-anonymous-guard";
 import {
-  isAnonymousUserShape,
-  logAnonymousExecutionBlock,
-} from "@/lib/auth-anonymous-guard";
-import {
-  clampScope,
-  normalizeScope,
   parseScopes,
   roleScopeCeiling,
   SUPPORTED_SCOPES,
   scopeExceeds,
 } from "@/lib/mcp/oauth-scopes";
-import {
-  AUTH_CODE_TTL_MS,
-  getOAuthClient,
-  storeAuthCode,
-} from "@/lib/mcp/oauth-store";
+import { getOAuthClient } from "@/lib/mcp/oauth-store";
 import { isAllowedRedirectUri } from "@/lib/mcp/redirect-uri";
 import { getScopePolicyForMint, policyCeiling } from "@/lib/mcp/scope-policy";
 import { getOrgContext } from "@/lib/middleware/org-context";
 import { ConsentForm } from "./_components/consent-form";
-import { isConsentOrgMismatch } from "./_lib/consent-binding";
 import { getRedirectDisplayHost } from "./_lib/redirect-host";
 
 type AuthorizeSearchParams = {
@@ -50,93 +40,6 @@ function errorRedirect(
     url.searchParams.set("state", state);
   }
   redirect(url.toString());
-}
-
-async function handleApprove(formData: FormData): Promise<void> {
-  "use server";
-  const clientId = formData.get("client_id") as string;
-  const redirectUri = formData.get("redirect_uri") as string;
-  // The permissions section renders one checkbox per scope, so the granted
-  // scope is whatever the user left checked -- not a fixed value bound into a
-  // hidden field. normalizeScope drops anything unknown and falls back to
-  // mcp:read if every box was unchecked, so a token can never carry a bogus or
-  // empty scope.
-  const scope = normalizeScope(
-    formData
-      .getAll("scope")
-      .map((value) => value.toString())
-      .join(" ")
-  );
-  const state = formData.get("state") as string | null;
-  const codeChallenge = formData.get("code_challenge") as string;
-  const codeChallengeMethod = formData.get("code_challenge_method") as string;
-
-  const client = await getOAuthClient(clientId);
-  if (
-    !(
-      client?.redirectUris.includes(redirectUri) &&
-      isAllowedRedirectUri(redirectUri)
-    )
-  ) {
-    redirect("/oauth/authorize?error=invalid_request");
-  }
-
-  const requestHeaders = await headers();
-  const session = await auth.api.getSession({ headers: requestHeaders });
-  if (!session?.user) {
-    redirect(`/?returnTo=${encodeURIComponent("/oauth/authorize")}`);
-  }
-
-  // Anonymous accounts must never be issued an mcp token.
-  if (isAnonymousUserShape(session.user)) {
-    logAnonymousExecutionBlock("oauth_consent", session.user.id);
-    errorRedirect(redirectUri, "access_denied", state ?? undefined);
-  }
-
-  const orgContext = await getOrgContext();
-  const organizationId = orgContext.organization?.id ?? session.user.id;
-
-  // F-022 / KEEP-747: the consent page rendered (and showed the user) a
-  // specific org and bound its id into the form. If the active org changed
-  // between viewing the page and approving (e.g. switched in another tab), the
-  // org resolved here no longer matches what the user consented to -- refuse
-  // rather than silently scope the token to a different org.
-  const consentedOrgId = formData.get("organization_id") as string | null;
-  if (isConsentOrgMismatch(consentedOrgId, organizationId)) {
-    errorRedirect(redirectUri, "access_denied", state ?? undefined);
-  }
-
-  // The organization's ceiling and the person's role apply at consent, not
-  // only afterwards. Without this a member could tick every box and connect
-  // above the limit, leaving it to be enforced only on existing connections.
-  // A viewer's role ceiling is read, the lowest level, so it binds first.
-  const grantedScope = clampScope(
-    scope,
-    roleScopeCeiling(orgContext.member?.role) ??
-      policyCeiling(
-        await getScopePolicyForMint(session.user.id, organizationId)
-      )
-  );
-
-  const code = crypto.randomUUID().replace(/-/g, "");
-  await storeAuthCode({
-    code,
-    clientId,
-    redirectUri,
-    scope: grantedScope,
-    userId: session.user.id,
-    organizationId,
-    codeChallenge,
-    codeChallengeMethod,
-    expiresAt: Date.now() + AUTH_CODE_TTL_MS,
-  });
-
-  const callbackUrl = new URL(redirectUri);
-  callbackUrl.searchParams.set("code", code);
-  if (state) {
-    callbackUrl.searchParams.set("state", state);
-  }
-  redirect(callbackUrl.toString());
 }
 
 async function handleDeny(formData: FormData): Promise<void> {
@@ -284,8 +187,8 @@ export default async function AuthorizePage({
   }
 
   // F-022 / KEEP-747: resolve the org the token will be scoped to and show it,
-  // then bind its id into the approve form so the user explicitly consents to
-  // this specific org and handleApprove can reject a mid-flow org switch.
+  // then send its id with the approval so the user explicitly consents to this
+  // specific org and the approval route can reject a mid-flow org switch.
   const consentOrgContext = await getOrgContext();
   const consentOrgId = consentOrgContext.organization?.id ?? session.user.id;
   const consentOrgName =
@@ -298,8 +201,10 @@ export default async function AuthorizePage({
 
   const scopeDescriptions: Record<string, string> = {
     "mcp:read": "Read your workflows, executions, and plugin schemas",
-    "mcp:write": "Write your workflows, executions, and integrations",
-    "mcp:admin": "Full access to all existing and future actions",
+    "mcp:write":
+      "Change and run your workflows and integrations, and send funds from your organization's wallet",
+    "mcp:admin":
+      "Full access to all existing and future actions, including sending funds",
   };
 
   // An organization can cap what its agents may do, and a viewer's agents only
@@ -324,36 +229,35 @@ export default async function AuthorizePage({
   }));
 
   return (
-    <main className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/60">
-      <div className="flex w-full max-w-lg flex-col rounded-xl border bg-background shadow-2xl ring-1 ring-black/5">
-        {/* Header */}
-        <div className="relative flex flex-col gap-2 p-8 pb-0">
-          <h2 className="font-semibold text-lg leading-none tracking-tight">
-            Authorize Access
-          </h2>
-          <p className="text-muted-foreground text-sm">
-            <span className="break-words font-medium text-foreground">
-              {client.clientName}
-            </span>{" "}
-            is requesting access to your account.
-          </p>
-          <p className="text-muted-foreground text-sm">
-            Approving will send you to{" "}
-            <span className="break-all font-medium text-foreground">
-              {getRedirectDisplayHost(redirectUri)}
-            </span>
-            . Only continue if you trust this app.
-          </p>
-        </div>
-
+    <main className="pointer-events-auto fixed inset-0 z-50 flex flex-col items-center overflow-y-auto bg-black/60 p-4">
+      <div className="my-auto flex w-full max-w-lg flex-col rounded-xl border bg-background shadow-2xl ring-1 ring-black/5">
         <ConsentForm
-          approveAction={handleApprove}
           clientId={clientId}
           codeChallenge={codeChallenge}
           codeChallengeMethod={codeChallengeMethod}
           consentOrgId={consentOrgId}
           consentOrgName={consentOrgName}
           denyAction={handleDeny}
+          header={
+            <div className="relative flex flex-col gap-2 p-6 pb-0 sm:p-8 sm:pb-0">
+              <h2 className="font-semibold text-lg leading-none tracking-tight">
+                Authorize Access
+              </h2>
+              <p className="text-muted-foreground text-sm">
+                <span className="break-words font-medium text-foreground">
+                  {client.clientName}
+                </span>{" "}
+                is requesting access to your account.
+              </p>
+              <p className="text-muted-foreground text-sm">
+                Approving will send you to{" "}
+                <span className="break-all font-medium text-foreground">
+                  {getRedirectDisplayHost(redirectUri)}
+                </span>
+                . Only continue if you trust this app.
+              </p>
+            </div>
+          }
           redirectUri={redirectUri}
           requestedScopes={requestedScopes}
           scopeOptions={scopeOptions}

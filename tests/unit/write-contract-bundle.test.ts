@@ -10,6 +10,10 @@ import { platformScope } from "@/lib/rpc/engine/scope";
 import { PlatformRpcPurpose } from "@/lib/rpc/engine/types";
 
 vi.mock("server-only", () => ({}));
+const mockOrgHalt = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/execute/org-halt-gate", () => ({
+  orgHaltRefusal: (...args: unknown[]) => Promise.resolve(mockOrgHalt(...args)),
+}));
 vi.mock("@/lib/logging", () => ({
   ErrorCategory: {
     CONFIGURATION: "configuration",
@@ -850,6 +854,24 @@ describe("writeAsBundle", () => {
     expect(h.send).not.toHaveBeenCalled();
     expect(h.signs).toBe(0);
     expect(h.sends).toEqual([[1, "refused"]]);
+  });
+
+  it("reads the halt inside the session, after the wallet wait: nothing signed", async () => {
+    mockOrgHalt.mockReturnValueOnce({
+      success: false,
+      error: "halted",
+      errorClass: "user",
+      broadcastAttempted: false,
+    });
+    const result = await write();
+    expect(result).toMatchObject({
+      success: false,
+      error: "halted",
+      broadcastAttempted: false,
+    });
+    expect(h.sessions).toBe(1);
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.signs).toBe(0);
   });
 
   it("when the switch could not be read yet, sends nothing too, but with its own code: billed, not paused", async () => {

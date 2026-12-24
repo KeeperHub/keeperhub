@@ -27,6 +27,7 @@ import {
   type GasTopUpChainId,
   isGasTopUpChain,
 } from "@/lib/execute/gas-top-up-chains";
+import { orgHaltRefusal } from "@/lib/execute/org-halt-gate";
 import {
   checkStablecoinTransferAmount,
   loadStablecoin,
@@ -500,6 +501,20 @@ async function transactionLinkFor(
   }
 }
 
+async function sendUnlessHalted(
+  params: Parameters<typeof sendSponsored>[0]
+): Promise<SendOutcome> {
+  const halted = await orgHaltRefusal(params.plan.organizationId, "gas-top-up");
+  return halted
+    ? {
+        kind: "failed",
+        error: halted.error,
+        errorClass: halted.errorClass,
+        broadcastAttempted: false,
+      }
+    : await sendSponsored(params);
+}
+
 /**
  * One sponsored send, never retried and never re-signed directly.
  *
@@ -911,7 +926,7 @@ export async function executeGasTopUp(params: {
     };
   };
 
-  const approve = await sendSponsored({
+  const approve = await sendUnlessHalted({
     plan,
     executionId,
     rpc: rpcClient,
@@ -1031,7 +1046,7 @@ export async function executeGasTopUp(params: {
       },
     ],
   });
-  const swap = await sendSponsored({
+  const swap = await sendUnlessHalted({
     plan,
     executionId,
     rpc: rpcClient,
