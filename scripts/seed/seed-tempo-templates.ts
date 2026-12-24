@@ -1,10 +1,10 @@
 #!/usr/bin/env tsx
 
 /**
- * Seed the Tempo demo workflow templates as public, deployable workflows,
- * listed for callers only when they send nothing from the wallet (invoice reconciliation, batch payroll, treasury
- * sweep). They surface automatically through /api/workflows/public and MCP
- * deploy_template.
+ * Seed the Tempo demo workflow templates (invoice reconciliation, batch
+ * payroll, treasury sweep) as public, deployable workflows, listed for
+ * callers only when they send nothing from the wallet. They surface
+ * automatically through /api/workflows/public and MCP deploy_template.
  *
  * Templates are seeded with `enabled: false`: they are clone targets, not
  * live workflows. A cloner configures their copy (deposit address, payee API,

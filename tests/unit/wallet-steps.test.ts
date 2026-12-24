@@ -4,6 +4,10 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
+import {
+  hasIrreversibleEffect,
+  isMutatingActionType,
+} from "@/lib/mcp/action-type";
 import { hasWalletStep, walletStepReason } from "@/lib/mcp/wallet-steps";
 import { LEGACY_ACTION_MAPPINGS } from "@/plugins/legacy-mappings";
 import { getAllActions } from "@/plugins/registry";
@@ -57,6 +61,14 @@ describe("hasWalletStep", () => {
     expect(hasWalletStep([node("uniswap/swap-exact-input")])).toBe(true);
     expect(hasWalletStep([node("sky/approve-usds")])).toBe(true);
     expect(hasWalletStep([node("aave-v3/get-user-account-data")])).toBe(false);
+  });
+
+  it("counts a signature as a wallet step but not as a chain write", () => {
+    for (const id of ["web3/sign-typed-data", "agent-gateway/sign-payment"]) {
+      expect([id, hasWalletStep([node(id)])]).toEqual([id, true]);
+      expect([id, isMutatingActionType(id)]).toEqual([id, false]);
+      expect([id, hasIrreversibleEffect(id)]).toEqual([id, true]);
+    }
   });
 
   it("finds one wallet step among others", () => {

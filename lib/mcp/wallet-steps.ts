@@ -1,4 +1,7 @@
-import { isMutatingActionType } from "@/lib/mcp/action-type";
+import {
+  isMutatingActionType,
+  isWalletSigningActionType,
+} from "@/lib/mcp/action-type";
 import { canonicalActionType } from "@/lib/workflow/web3-connection";
 import { resolveProtocolMeta } from "@/plugins/protocol/steps/resolve-protocol-meta";
 // Registers every protocol. Without it the registry is empty and a protocol
@@ -66,7 +69,11 @@ export function isProtocolWriteNode({
 
 function usesWallet(node: unknown): boolean {
   const action = getNodeAction(node);
-  return isMutatingActionType(action.actionType) || isProtocolWriteNode(action);
+  return (
+    isMutatingActionType(action.actionType) ||
+    isWalletSigningActionType(action.actionType) ||
+    isProtocolWriteNode(action)
+  );
 }
 
 /**

@@ -515,6 +515,14 @@ export async function updateWorkflowListing(
         details: { literals },
       };
     }
+    // Callers run a "read" listing with the owner's wallet.
+    if (resolvedWorkflowType !== "write" && hasWalletStep(current.nodes)) {
+      return {
+        ok: false,
+        error: "WALLET_STEP_IN_READ_LISTING",
+        details: { reason: walletStepReason(current.nodes) },
+      };
+    }
     const finalInputSchema =
       patch.inputSchema === undefined ? current.inputSchema : patch.inputSchema;
     if (!isInputSchemaPresent(finalInputSchema)) {

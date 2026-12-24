@@ -37,9 +37,6 @@ const NON_CALLDATA_MUTATING_ACTION_TYPES = new Set([
   "web3/transfer-spl-token",
   "web3/send-raw-solana-instruction",
   "web3/call-solana-program-anchor",
-  // A signature can be a permit or an order, so it can move funds too.
-  "web3/sign-typed-data",
-  "agent-gateway/sign-payment",
   "robinhood/trade-stock-token",
   // Tempo is a stablecoin chain with no native gas token, so none of its
   // writes carry native value and the daily value cap never sees them. Every
@@ -65,6 +62,21 @@ const OUTBOUND_MESSAGE_ACTION_TYPES = new Set([
   "sendgrid/send-email",
   "resend/send-email",
 ]);
+
+// Steps that sign from the org wallet without sending. A signature can be a
+// permit or an order, so it can move funds too.
+const WALLET_SIGNING_ACTION_TYPES = new Set([
+  "web3/sign-typed-data",
+  "agent-gateway/sign-payment",
+]);
+
+/** True for a step that signs from the org wallet without sending. */
+export function isWalletSigningActionType(actionType: unknown): boolean {
+  return (
+    typeof actionType === "string" &&
+    WALLET_SIGNING_ACTION_TYPES.has(actionType)
+  );
+}
 
 /**
  * Broader than isWriteActionType: true for any action type that mutates
@@ -105,6 +117,7 @@ export function hasIrreversibleEffect(actionType: unknown): boolean {
   }
   return (
     isMutatingActionType(actionType) ||
+    WALLET_SIGNING_ACTION_TYPES.has(actionType) ||
     OUTBOUND_MESSAGE_ACTION_TYPES.has(actionType)
   );
 }

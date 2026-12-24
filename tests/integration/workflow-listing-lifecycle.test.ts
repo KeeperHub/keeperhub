@@ -631,6 +631,31 @@ describe("workflow listing lifecycle", () => {
     expect(workflowState.isListed).not.toBe(true);
   });
 
+  it("update: refuses a listed read workflow that holds a wallet step", async () => {
+    workflowState.isListed = true;
+    workflowState.workflowType = "read";
+    workflowState.nodes = [
+      {
+        id: "transfer-1",
+        data: {
+          actionType: "web3/transfer-token",
+          config: { network: "11155111" },
+        },
+      },
+    ];
+    const before = { ...workflowState };
+
+    const result = await updateWorkflowListing(WORKFLOW_ID, ORG_ID, {
+      category: "test",
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: "WALLET_STEP_IN_READ_LISTING",
+    });
+    expect(workflowState).toEqual(before);
+  });
+
   // ──────────────────────────────────────────────────────────────────────
   // Public projection: the unauthenticated GET path must never return workflow
   // nodes (contract addresses, webhook URLs, calldata). The authenticated
