@@ -40,6 +40,14 @@ describe("session step-up integrity", () => {
     expect(options.disabledPaths).toContain("/update-session");
   });
 
+  it("drops unproven sign-in methods on every email verification", async () => {
+    const options = await loadOptions();
+    expect(options.emailVerification?.beforeEmailVerification?.name).toBe(
+      "dropUnprovenSignInMethods"
+    );
+    expect(options.disabledPaths).toContain("/email-otp/verify-email");
+  });
+
   it("disables id token sign-in for google", async () => {
     const options = await loadOptions();
     const google = options.socialProviders?.google as

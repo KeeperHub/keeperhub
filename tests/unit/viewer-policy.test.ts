@@ -73,6 +73,7 @@ const EXPECTED_VIEWER_EXEMPT = [
   "app/api/api-keys/[keyId]/route.ts",
   "app/api/auth/[...all]/route.ts",
   "app/api/auth/finish-credential-signup/route.ts",
+  "app/api/auth/verify-signup-email/route.ts",
   "app/api/auth/oauth-mfa-finalize/route.ts",
   "app/api/auth/scan-intent/route.ts",
   "app/api/auth/signup-conflict/route.ts",

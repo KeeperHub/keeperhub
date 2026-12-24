@@ -17,6 +17,7 @@ import {
   authErrorCode,
   authErrorMessage,
 } from "@/lib/auth/auth-error-envelope-client";
+import { verifySignupEmail } from "@/lib/auth/verify-signup-email";
 import { authClient, signIn, signUp } from "@/lib/auth-client";
 import { DISPOSABLE_EMAIL_REJECTION_MESSAGE } from "@/lib/auth-disposable-emails-message";
 import { AUTH_SUCCESS_EVENT } from "@/lib/auth-events";
@@ -284,8 +285,8 @@ export function ConnectAuthPanel({
         if (msg === DISPOSABLE_EMAIL_REJECTION_MESSAGE) {
           setError(DISPOSABLE_EMAIL_REJECTION_MESSAGE);
         } else if (EXISTING_ACCOUNT.test(msg)) {
-          // An OAuth-only address cannot be unblocked by verifying email, so
-          // send it to its provider instead of into the verification flow.
+          // Verifying the email cannot unblock a confirmed OAuth-only address,
+          // so send it to its provider instead.
           const oauthProviders = await resolveOauthOnlyProviders(email);
           if (oauthProviders.length > 0) {
             setOauthOnlyProviders(oauthProviders);
@@ -331,12 +332,9 @@ export function ConnectAuthPanel({
     setError("");
     setLoading(true);
     try {
-      const verifyResult = await authClient.emailOtp.verifyEmail({
-        email,
-        otp,
-      });
-      if (verifyResult.error) {
-        setError(verifyResult.error.message ?? "Verification failed");
+      const verified = await verifySignupEmail({ email, otp, password });
+      if (!verified.ok) {
+        setError(verified.error);
         return;
       }
       const finish = await fetch("/api/auth/finish-credential-signup", {

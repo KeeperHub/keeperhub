@@ -21,6 +21,7 @@ import {
   signupEmailRefusal,
 } from "@/lib/auth/signup-email-policy";
 import { verifySiweSignature } from "@/lib/auth/siwe-verify";
+import { dropUnprovenSignInMethods } from "@/lib/auth/unproven-signup";
 import {
   isWalletEmail,
   WALLET_EMAIL_DOMAIN,
@@ -863,6 +864,32 @@ async function backstopProvisionWallet(
   }
 }
 
+/** Email the sign-up code to an address nobody confirmed yet. */
+async function sendSignupCode(user: {
+  id: string;
+  email: string;
+  emailVerified: boolean;
+}): Promise<void> {
+  if (user.emailVerified || !user.email) {
+    return;
+  }
+  try {
+    await auth.api.sendVerificationOTP({
+      body: { email: user.email, type: "email-verification" },
+      headers: new Headers(),
+    });
+  } catch (error) {
+    logSystemError(
+      ErrorCategory.AUTH,
+      "[Auth] Failed to dispatch signup verification OTP",
+      error,
+      // No email label - PII. userId is enough to investigate; the
+      // email is derivable from it if needed.
+      { userId: user.id }
+    );
+  }
+}
+
 export const auth = betterAuth({
   baseURL: getBaseURL(),
   database: wrapWithSessionTokenHash(
@@ -1041,28 +1068,10 @@ export const auth = betterAuth({
           // Credential signup: dispatch the verification OTP here
           // rather than via emailOTP.sendVerificationOnSignUp. This
           // hook only runs on a real user-row insert, so the OTP
-          // can never reach the inbox of a pre-existing account
+          // can never reach the inbox of a confirmed account
           // when an attacker POSTs /sign-up/email with that email.
-          // OAuth users come pre-verified (provider attested), so
-          // skip them. The `!user.emailVerified` guard separates
-          // the two paths cleanly.
-          if (!user.emailVerified && user.email) {
-            try {
-              await auth.api.sendVerificationOTP({
-                body: { email: user.email, type: "email-verification" },
-                headers: new Headers(),
-              });
-            } catch (error) {
-              logSystemError(
-                ErrorCategory.AUTH,
-                "[Auth] Failed to dispatch signup verification OTP",
-                error,
-                // No email label - PII. userId is enough to investigate; the
-                // email is derivable from it if needed.
-                { userId: user.id }
-              );
-            }
-          }
+          // Users their provider already confirmed get none.
+          await sendSignupCode(user);
         },
       },
     },
@@ -1362,13 +1371,20 @@ export const auth = betterAuth({
       riskFlagsJson: { type: "string", required: false, input: false },
     },
   },
-  // Session fields are only written by server code, never by clients.
-  disabledPaths: ["/update-session"],
+  disabledPaths: [
+    // Session fields are only written by server code, never by clients.
+    "/update-session",
+    // /api/auth/verify-signup-email takes the password together with the code.
+    "/email-otp/verify-email",
+  ],
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: true,
+    // A second sign-up creates no user, so the code above is not sent for it.
+    onExistingUserSignUp: ({ user }) => sendSignupCode(user),
   },
   emailVerification: {
+    beforeEmailVerification: dropUnprovenSignInMethods,
     afterEmailVerification: async (user) => {
       // This fires on every verifyEmail, not only the first, so freshness
       // alone let a user who re-verified inside the window announce themselves
