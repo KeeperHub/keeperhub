@@ -3,6 +3,9 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/execute/org-halt-gate", () => ({
+  orgHaltRefusal: () => Promise.resolve(undefined),
+}));
 vi.mock("@/lib/sleep", () => ({ sleep: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/logging", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/logging")>()),

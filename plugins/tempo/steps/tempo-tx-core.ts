@@ -34,6 +34,8 @@ import { TxEnvelopeTempo } from "ox/tempo";
 import { encodeFunctionData, type Hex, toFunctionSelector } from "viem";
 import { Abis } from "viem/tempo";
 import { toChecksumAddress } from "@/lib/address-utils";
+import { orgHaltRefusal } from "@/lib/execute/org-halt-gate";
+import { OrgHaltedError } from "@/lib/execute/org-halted-error";
 import { checkStablecoinCalldataBatch } from "@/lib/execute/stablecoin-cap";
 import { isFundingShortfall } from "@/lib/errors/funding-shortfall";
 import { ErrorCategory, logSystemError, logUserError } from "@/lib/logging";
@@ -439,6 +441,12 @@ export async function signTempoTx(
     throw new Error(stablecoinDecision.error);
   }
 
+  // Tempo carries no native value, so no reservation reads the breaker for it.
+  const halted = await orgHaltRefusal(organizationId, "tempo");
+  if (halted) {
+    throw new OrgHaltedError(halted);
+  }
+
   const wallet = await getOrganizationWallet(organizationId);
   if (!wallet.turnkeySubOrgId) {
     throw new Error("Organization wallet is missing its Turnkey sub-org id");
@@ -703,6 +711,11 @@ export async function signAndBroadcastTempoTx(
   params: SignAndBroadcastParams
 ): Promise<SignAndBroadcastResult> {
   const signed = await signTempoTx(params);
+  // Again: the reads, the gas estimate and the signature took time.
+  const halted = await orgHaltRefusal(params.organizationId, "tempo");
+  if (halted) {
+    throw new OrgHaltedError(halted);
+  }
   const { hash } = await broadcastStoredTempoTx({
     chainId: params.chainId,
     rpcScope: params.rpcScope,

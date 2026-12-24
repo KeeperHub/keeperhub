@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+const mockOrgHalt = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/execute/org-halt-gate", () => ({
+  orgHaltRefusal: (...args: unknown[]) => Promise.resolve(mockOrgHalt(...args)),
+}));
 
 vi.mock("@/lib/workflow/executor/step-handler", async () =>
   (await import("../mocks/step-mocks")).stepHandlerPassthrough()
@@ -308,6 +312,23 @@ beforeEach(() => {
 });
 
 describe("batch-write-contract - happy path", () => {
+  it("sends nothing while the organization is halted", async () => {
+    mockStaticCall.mockResolvedValueOnce([SUCCESS_RETURN, SUCCESS_RETURN]);
+    mockOrgHalt.mockReturnValueOnce({
+      success: false,
+      error: "halted",
+      errorClass: "user",
+      broadcastAttempted: false,
+    });
+    const result = await batchWriteContractCore(baseInput({}));
+    expect(result).toMatchObject({
+      success: false,
+      error: "halted",
+      broadcastAttempted: false,
+    });
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
   it("broadcasts one atomic transaction for N calls, all succeed", async () => {
     mockStaticCall.mockResolvedValueOnce([SUCCESS_RETURN, SUCCESS_RETURN]);
 

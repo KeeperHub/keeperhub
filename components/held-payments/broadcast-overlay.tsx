@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { DualFactorSteps } from "@/components/auth/dual-factor-steps";
 import { Overlay } from "@/components/overlays/overlay";
 import { useOverlay } from "@/components/overlays/overlay-provider";
+import { Notice } from "@/components/ui/notice";
 import { postHeldPaymentBroadcast } from "@/lib/api-client";
 import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { useSession } from "@/lib/auth-client";
@@ -53,6 +54,7 @@ export function BroadcastHeldPaymentOverlay({
   const session = useSession();
   const isWallet = isWalletEmail(session.data?.user?.email);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [refusal, setRefusal] = useState<string>();
   const [step, setStep] = useState<"confirm" | "mfa">("confirm");
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
@@ -78,7 +80,23 @@ export function BroadcastHeldPaymentOverlay({
     signature?: string;
   }): Promise<Response> => postHeldPaymentBroadcast(payment.id, extra);
 
+  // The first request emails the code. A refusal there (say, the circuit
+  // breaker) goes back to the first step with its reason.
+  const requestCode = async (): Promise<Response> => {
+    const res = await post({});
+    if (!res.ok && res.status !== 401) {
+      const data = (await res
+        .clone()
+        .json()
+        .catch(() => ({}))) as { error?: string };
+      setRefusal(data.error ?? "The payment could not be released. Try again.");
+      setStep("confirm");
+    }
+    return res;
+  };
+
   const startMfa = (): void => {
+    setRefusal(undefined);
     dual.reset();
     setStep("mfa");
   };
@@ -154,8 +172,8 @@ export function BroadcastHeldPaymentOverlay({
           }
           dual={dual}
           onBack={() => setStep("confirm")}
-          onPrefetchEmail={() => dual.prefetchEmail(() => post({}))}
-          onResendEmail={() => dual.resendEmail(() => post({}))}
+          onPrefetchEmail={() => dual.prefetchEmail(requestCode)}
+          onResendEmail={() => dual.resendEmail(requestCode)}
           onSubmit={handleSubmit}
           submitLabel="Broadcast"
         />
@@ -229,6 +247,11 @@ export function BroadcastHeldPaymentOverlay({
       overlayId={overlayId}
       title="Broadcast held payment"
     >
+      {refusal && (
+        <Notice role="alert" tone="danger">
+          {refusal}
+        </Notice>
+      )}
       {body}
     </Overlay>
   );

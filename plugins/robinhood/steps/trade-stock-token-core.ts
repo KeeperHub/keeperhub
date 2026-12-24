@@ -4,6 +4,7 @@ import { broadcastAttemptedOf } from "@/lib/web3/pre-send";
 
 import { ethers } from "ethers";
 import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { type OrgHaltRefusal, orgHaltRefusal } from "@/lib/execute/org-halt-gate";
 import { ErrorCategory, logUserError } from "@/lib/logging";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
 import {
@@ -406,10 +407,14 @@ async function tradeStockTokenCoreImpl(
     // lock on the wrong key, leaving a concurrent transfer on the same EOA
     // unserialised. `spender` stays the Permit2 owner, where it is correct:
     // in Safe mode the Safe is msgSender() to the router.
-    const hash: string = await withNonceSession(
+    const sent: string | OrgHaltRefusal = await withNonceSession(
       txContext,
       signerAddress,
-      async (session) => {
+      async (session): Promise<string | OrgHaltRefusal> => {
+        const halted = await orgHaltRefusal(organizationId, "trade-stock-token");
+        if (halted) {
+          return halted;
+        }
         const { multiplierOverride, gasLimitOverride } =
           resolveGasLimitOverrides(undefined);
         const workflowId = input._context?.workflowId;
@@ -469,9 +474,13 @@ async function tradeStockTokenCoreImpl(
       }
     );
 
+    if (typeof sent !== "string") {
+      return sent;
+    }
+
     return {
       success: true,
-      transactionHash: hash,
+      transactionHash: sent,
       chainId,
       symbol: token.symbol,
       side: input.side,

@@ -191,6 +191,8 @@ export type BundleSendInput = {
   node: NonNullable<BundleRun["node"]>;
   // The step's value reservation, asked once at the signing key; the record stores it. A refusal sends nothing.
   valueLease?: ValueLease;
+  // Read again before the public fallback: minutes may have passed since the bundle was signed.
+  isHalted: () => Promise<boolean>;
   // When the run is stopped (epoch ms), if known: the hold must end before it.
   runDeadline?: number;
   // Set once signed bytes may leave the platform, with what was sent.
@@ -1414,6 +1416,9 @@ async function missWithFallback(
     return await endNotSent(
       fee === "below" ? "max-fee-below-base-fee" : "check-failed"
     );
+  }
+  if (await input.isHalted()) {
+    return await endNotSent("organization-halted");
   }
   // Safe before the miss is confirmed: every target is signed at this one nonce, so a landed bundle leaves the copy none.
   const copy = await sendPublicCopy(input, recorded, "fallback", first, {

@@ -3,6 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const DIRECT_ID_PREFIX_REGEX = /^direct-/;
 
 vi.mock("server-only", () => ({}));
+const mockOrgHalt = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/execute/org-halt-gate", () => ({
+  orgHaltRefusal: (...args: unknown[]) => Promise.resolve(mockOrgHalt(...args)),
+}));
 
 // supported_tokens rows the stablecoin ceiling reads, set per test.
 const registry = vi.hoisted(() => ({
@@ -1765,6 +1769,57 @@ describe("writeContractCore Sponsor gas toggle", () => {
     }
     expect(mockExecuteSponsoredContractTransaction).not.toHaveBeenCalled();
     expect(mockExecuteContractCall).toHaveBeenCalled();
+  });
+
+  it("sends nothing, sponsored or not, while the organization is halted", async () => {
+    mockOrgHalt.mockReturnValueOnce({
+      success: false,
+      error: "halted",
+      errorClass: "user",
+      broadcastAttempted: false,
+    });
+    const result = await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      _context: { organizationId: "org-1" },
+    });
+    expect(result).toMatchObject({
+      success: false,
+      error: "halted",
+      broadcastAttempted: false,
+    });
+    expect(mockExecuteSponsoredContractTransaction).not.toHaveBeenCalled();
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
+  it("reads the halt once the wallet is free, before a direct send", async () => {
+    let heldAtCheck = false;
+    mockOrgHalt.mockImplementationOnce(() => {
+      heldAtCheck = walletLock.held;
+      return {
+        success: false,
+        error: "halted",
+        errorClass: "user",
+        broadcastAttempted: false,
+      };
+    });
+    const result = await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      sponsorGas: false,
+      _context: { organizationId: "org-1" },
+    });
+    expect(result).toMatchObject({
+      success: false,
+      error: "halted",
+      broadcastAttempted: false,
+    });
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+    expect(heldAtCheck).toBe(true);
   });
 
   it("signs directly when the node simulates at the next block", async () => {

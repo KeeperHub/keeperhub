@@ -22,6 +22,7 @@ import {
   describeNativeShortfall,
   getNativeSymbol,
 } from "@/lib/execute/native-balance";
+import { orgHaltRefusal } from "@/lib/execute/org-halt-gate";
 import { getTransactionUrl } from "@/lib/explorer";
 import { ErrorCategory, logUserError } from "@/lib/logging";
 import {
@@ -339,6 +340,10 @@ async function transferFundsCoreImpl(
     })
   ) {
     try {
+      const halted = await orgHaltRefusal(organizationId, "transfer-funds");
+      if (halted) {
+        return halted;
+      }
       const sponsoredResult = await executeSponsoredTransaction({
         organizationId,
         executionId: _context.executionId ?? "direct-execution",
@@ -425,6 +430,10 @@ async function transferFundsCoreImpl(
   }
 
   return withNonceSession(txContext, walletAddress, async (session) => {
+    const halted = await orgHaltRefusal(organizationId, "transfer-funds");
+    if (halted) {
+      return halted;
+    }
     let signer: Awaited<ReturnType<typeof initializeWalletSigner>>;
     try {
       signer = await initializeWalletSigner(organizationId, rpcManager);
@@ -684,6 +693,11 @@ async function transferFundsSolana(args: {
 
   // 8. Resolve gas overrides (multiplierOverride is a no-op on Solana path)
   const { gasLimitOverride } = resolveGasLimitOverrides(gasLimitMultiplier);
+
+  const halted = await orgHaltRefusal(organizationId, "transfer-funds");
+  if (halted) {
+    return halted;
+  }
 
   // 9. Call adapter.sendTransaction
   try {

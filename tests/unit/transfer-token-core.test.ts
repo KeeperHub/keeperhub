@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+const mockOrgHalt = vi.hoisted(() => vi.fn());
+const sponsorship = vi.hoisted(() => ({
+  on: false,
+  send: vi.fn().mockResolvedValue(null),
+}));
+vi.mock("@/lib/execute/org-halt-gate", () => ({
+  orgHaltRefusal: (...args: unknown[]) => Promise.resolve(mockOrgHalt(...args)),
+}));
 
 // supported_tokens rows the stablecoin ceiling reads, set per test.
 const registry = vi.hoisted(() => ({
@@ -147,14 +155,14 @@ vi.mock("@/lib/web3/decode-revert-error", () => ({
 }));
 
 vi.mock("@/lib/web3/turnkey-sponsorship-config", () => ({
-  isSponsorshipSupported: () => false,
+  isSponsorshipSupported: () => sponsorship.on,
 }));
 
 vi.mock("@/lib/web3/sponsorship-feature-flag", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("@/lib/web3/sponsorship-feature-flag")
   >()),
-  isGasSponsorshipEnabled: vi.fn().mockReturnValue(false),
+  isGasSponsorshipEnabled: () => sponsorship.on,
 }));
 
 vi.mock("@/lib/web3/turnkey-revert", () => ({
@@ -162,7 +170,8 @@ vi.mock("@/lib/web3/turnkey-revert", () => ({
 }));
 
 vi.mock("@/lib/web3/sponsored-transaction-manager", () => ({
-  executeSponsoredContractTransaction: vi.fn().mockResolvedValue(null),
+  executeSponsoredContractTransaction: (...args: unknown[]) =>
+    sponsorship.send(...args),
 }));
 
 vi.mock("@/lib/safe/signer-resolver", () => ({
@@ -303,6 +312,46 @@ describe("transfer-token-core - stablecoin ceiling", () => {
       expect(result.error).toContain("per-transaction limit");
     }
     expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing while the organization is halted", async () => {
+    registry.tokenRows = [];
+    mockExecuteContractCall.mockClear();
+    mockOrgHalt.mockReturnValueOnce({
+      success: false,
+      error: "halted",
+      errorClass: "user",
+      broadcastAttempted: false,
+    });
+    const result = await transferTokenCore(makeInput());
+    expect(result).toMatchObject({
+      success: false,
+      error: "halted",
+      broadcastAttempted: false,
+    });
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
+  it("a sponsored send stops at the halt too", async () => {
+    registry.tokenRows = [];
+    sponsorship.on = true;
+    sponsorship.send.mockClear();
+    try {
+      await transferTokenCore(makeInput());
+      expect(sponsorship.send).toHaveBeenCalledTimes(1);
+      sponsorship.send.mockClear();
+      mockOrgHalt.mockReturnValueOnce({
+        success: false,
+        error: "halted",
+        errorClass: "user",
+        broadcastAttempted: false,
+      });
+      const result = await transferTokenCore(makeInput());
+      expect(result).toMatchObject({ success: false, error: "halted" });
+      expect(sponsorship.send).not.toHaveBeenCalled();
+    } finally {
+      sponsorship.on = false;
+    }
   });
 
   it("allows an under-cap stablecoin transfer", async () => {

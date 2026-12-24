@@ -10,6 +10,8 @@
  */
 import "server-only";
 
+import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { orgHaltRefusal } from "@/lib/execute/org-halt-gate";
 import { onHeldPaymentRoute } from "@/lib/tempo/held-payment-route";
 import {
   claimHeldPayment,
@@ -37,6 +39,8 @@ export type ReleaseHeldPaymentResult =
         | "not-found"
         | "expired"
         | "not-pending"
+        | "halted"
+        | "halt-unknown"
         | "broadcast-failed"
         | "broadcast-pending";
       error: string;
@@ -44,6 +48,24 @@ export type ReleaseHeldPaymentResult =
       status?: string;
       transactionHash?: string;
     };
+
+async function haltedRelease(
+  organizationId: string,
+  status: string
+): Promise<ReleaseHeldPaymentResult | undefined> {
+  const halted = await orgHaltRefusal(organizationId, "held-payment-release");
+  return (
+    halted && {
+      ok: false,
+      reason:
+        halted.errorClass === ExecutionErrorType.USER
+          ? "halted"
+          : "halt-unknown",
+      error: halted.error,
+      status,
+    }
+  );
+}
 
 export async function releaseHeldPaymentNow(params: {
   paymentId: string;
@@ -69,8 +91,19 @@ export async function releaseHeldPaymentNow(params: {
     };
   }
 
+  // The claim refuses a halted organization too; this names the reason.
+  const halted = await haltedRelease(organizationId, existing.status);
+  if (halted) {
+    return halted;
+  }
+
   const claimed = await claimHeldPayment(paymentId, organizationId);
   if (!claimed) {
+    // Halted between the check and the claim: the payment is still pending.
+    const late = await haltedRelease(organizationId, existing.status);
+    if (late) {
+      return late;
+    }
     return {
       ok: false,
       reason: "not-pending",

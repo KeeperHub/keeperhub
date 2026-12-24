@@ -122,6 +122,29 @@ describe("POST /api/tempo/held-payments", () => {
     );
   });
 
+  it.each([
+    ["user", 403, "halted"],
+    ["system", 503, "halt-unknown"],
+  ])(
+    "a hold stopped by the breaker (%s) answers %i %s",
+    async (errorClass, status, code) => {
+      mockExecuteHoldPayment.mockResolvedValue({
+        success: false,
+        error: "stopped",
+        errorClass,
+        failureKind: "halted",
+      });
+      const res = await post({
+        network: "tempo-testnet",
+        tokenConfig: "usdc",
+        amount: "1",
+        recipientAddress: "0x1111111111111111111111111111111111111111",
+      });
+      expect(res.status).toBe(status);
+      expect(await res.json()).toEqual({ error: "stopped", code });
+    }
+  );
+
   it("returns a generic 500 for infrastructure failures", async () => {
     mockExecuteHoldPayment.mockResolvedValue({
       success: false,

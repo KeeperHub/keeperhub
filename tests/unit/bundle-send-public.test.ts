@@ -309,6 +309,7 @@ function input(overrides: Partial<BundleSendInput> = {}): BundleSendInput {
     gas: {},
     blocks: 3,
     tipIncreasePercent: 20,
+    isHalted: () => Promise.resolve(false),
     builders: [{ name: "alpha", url: "https://alpha.example" }],
     unknownBuilders: [],
     searcher: wallet,
@@ -1130,6 +1131,20 @@ describe('Bundle with "Send publicly if still needed"', () => {
     expect(h.rawSend).not.toHaveBeenCalled();
     // Dropped with no decided miss: a replay says not-checked too.
     expect(h.events).toContain("dropped:undefined");
+  });
+
+  it("is not sent once the organization is halted", async () => {
+    const outcome = expectKind(
+      await sendBundleInSession(
+        withFallback({ isHalted: () => Promise.resolve(true) })
+      ),
+      "not-included"
+    );
+    expect(outcome.report).toMatchObject({
+      fallbackSent: false,
+      fallbackNotSentReason: "organization-halted",
+    });
+    expect(h.rawSend).not.toHaveBeenCalled();
   });
 
   it("is not sent with fewer than two slots of the window left", async () => {

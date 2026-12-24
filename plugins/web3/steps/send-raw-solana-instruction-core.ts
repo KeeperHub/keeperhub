@@ -5,6 +5,7 @@ import {
   type PublicKey,
   TransactionInstruction,
 } from "@solana/web3.js";
+import { orgHaltRefusal } from "@/lib/execute/org-halt-gate";
 import { ErrorCategory, logUserError } from "@/lib/logging";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
 import {
@@ -358,6 +359,11 @@ async function sendRawSolanaInstructionCoreImpl(
       success: false,
       error: `Transaction too large to serialize (Solana's single-packet limit is ${MAX_TX_SIZE_BYTES} bytes): ${getErrorMessage(error)}`,
     };
+  }
+
+  const halted = await orgHaltRefusal(orgCtx.organizationId, "send-raw-solana-instruction");
+  if (halted) {
+    return halted;
   }
 
   try {

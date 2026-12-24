@@ -21,12 +21,17 @@ import {
   inArray,
   isNotNull,
   lte,
+  notExists,
   or,
   type SQL,
   sql,
 } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { type TempoHeldPayment, tempoHeldPayments } from "@/lib/db/schema";
+import {
+  organization,
+  type TempoHeldPayment,
+  tempoHeldPayments,
+} from "@/lib/db/schema";
 import type { HeldPaymentView } from "@/lib/tempo/held-payment-view";
 
 export type CreateHeldPaymentArgs = {
@@ -182,10 +187,25 @@ export async function countHeldPayments(
   return row?.count ?? 0;
 }
 
+/** The breaker, read in the claim itself: a held payment waits while its organization is halted. */
+function orgNotHalted(): SQL {
+  return notExists(
+    db
+      .select({ id: organization.id })
+      .from(organization)
+      .where(
+        and(
+          eq(organization.id, tempoHeldPayments.organizationId),
+          isNotNull(organization.haltedAt)
+        )
+      )
+  );
+}
+
 /**
  * Guarded claim: flip a pending row to `broadcasting` and return it. Returns
- * null when the row is missing, already claimed/terminal, or (when
- * organizationId is passed) owned by another org. The single choke point every
+ * null when the row is missing, already claimed/terminal, its organization is
+ * halted, or (when organizationId is passed) it belongs to another org. The single choke point every
  * broadcast path funnels through, so a double-broadcast is structurally
  * impossible.
  */
@@ -196,6 +216,7 @@ export async function claimHeldPayment(
   const predicates = [
     eq(tempoHeldPayments.id, id),
     eq(tempoHeldPayments.status, "pending"),
+    orgNotHalted(),
   ];
   if (organizationId) {
     predicates.push(eq(tempoHeldPayments.organizationId, organizationId));
@@ -348,7 +369,8 @@ export async function selectBroadcastToReconcile(
 }
 
 /** Scheduled payments whose target time has arrived and whose window is still
- *  open. The poller claims each individually before broadcasting. */
+ *  open. The poller claims each individually before broadcasting. Halted
+ *  organizations are left out, so their rows cannot fill the batch. */
 export async function selectDueHeldPayments(
   limit: number
 ): Promise<TempoHeldPayment[]> {
@@ -362,7 +384,8 @@ export async function selectDueHeldPayments(
         eq(tempoHeldPayments.status, "pending"),
         isNotNull(tempoHeldPayments.broadcastAt),
         lte(tempoHeldPayments.broadcastAt, now),
-        gt(tempoHeldPayments.validBefore, nowSec)
+        gt(tempoHeldPayments.validBefore, nowSec),
+        orgNotHalted()
       )
     )
     .orderBy(tempoHeldPayments.broadcastAt)
