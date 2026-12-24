@@ -6,12 +6,14 @@ import { ErrorCategory, logSystemWarn } from "@/lib/logging";
 /**
  * Switches an operator flips in SQL, no restart (rows in platform_switches):
  * bundle_send stops new bundle sends, skip_if_running dispatches every block
- * as if the option were off, missed_slot_runs stops missed-slot runs.
+ * as if the option were off, missed_slot_runs stops missed-slot runs,
+ * run_times stops recording when runs were caused, picked up and started.
  */
 export const PLATFORM_SWITCHES = [
   "bundle_send",
   "skip_if_running",
   "missed_slot_runs",
+  "run_times",
 ] as const;
 
 type PlatformSwitch = (typeof PLATFORM_SWITCHES)[number];

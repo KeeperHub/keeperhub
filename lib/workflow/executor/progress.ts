@@ -112,3 +112,19 @@ export function getExecutableNodeIds(
 
   return result;
 }
+
+/** The progress columns of a run whose engine is about to start. */
+export function initialProgressFields(
+  nodes: WorkflowNode[],
+  edges: WorkflowEdge[]
+) {
+  return {
+    totalSteps: calculateTotalSteps(nodes, edges).toString(),
+    completedSteps: "0",
+    executionTrace: [],
+    currentNodeId: null,
+    currentNodeName: null,
+    lastSuccessfulNodeId: null,
+    lastSuccessfulNodeName: null,
+  };
+}

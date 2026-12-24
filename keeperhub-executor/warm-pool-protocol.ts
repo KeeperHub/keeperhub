@@ -1,4 +1,9 @@
 import { z } from "zod";
+import type { RunStart } from "../lib/workflow/run-times";
+import {
+  readStartFallbackReason,
+  readStartType,
+} from "../lib/workflow/start-type";
 import {
   isSafeCorrelationId,
   MAX_DATE_EPOCH_MS,
@@ -62,7 +67,33 @@ export const warmAssignmentSchema = z.object({
   correlationId: z.string().regex(SAFE_CORRELATION_ID).optional(),
   receivedAt: z.number().safe().gte(0).lte(MAX_DATE_EPOCH_MS).optional(),
   observedAt: z.number().safe().gte(0).lte(MAX_DATE_EPOCH_MS).optional(),
+  // Display only, so an unknown value is ignored instead of refusing the run.
+  start: z.unknown().transform(readRunStart).optional(),
 });
+
+/** The recorded start, or undefined when it is absent or not a known one. */
+function readRunStart(value: unknown): RunStart | undefined {
+  const start = (value ?? {}) as Record<string, unknown>;
+  const type = readStartType(start.type);
+  return (
+    type && {
+      type,
+      fallbackReason: readStartFallbackReason(start.fallbackReason) ?? null,
+    }
+  );
+}
+
+/** What a runner was told about its start; null when times are not recorded. */
+export function runStartFromEnv(
+  env: Record<string, string | undefined>
+): RunStart | null {
+  return (
+    readRunStart({
+      type: env.KH_START_TYPE,
+      fallbackReason: env.KH_START_FALLBACK_REASON,
+    }) ?? null
+  );
+}
 
 export type WarmAssignment = z.infer<typeof warmAssignmentSchema>;
 
@@ -80,6 +111,8 @@ export function buildRunAssignment(params: {
   correlationId?: string;
   receivedAt?: number;
   observedAt?: number;
+  /** Set when the run's times are recorded. */
+  start?: RunStart;
 }): WarmAssignment {
   const { correlationId, ...rest } = params;
   return {
@@ -119,6 +152,12 @@ export function assignmentToRunnerEnv(
   }
   if (assignment.observedAt !== undefined) {
     env.KH_OBSERVED_AT = String(assignment.observedAt);
+  }
+  if (assignment.start) {
+    env.KH_START_TYPE = assignment.start.type;
+    if (assignment.start.fallbackReason) {
+      env.KH_START_FALLBACK_REASON = assignment.start.fallbackReason;
+    }
   }
   if (assignment.scheduleId) {
     env.SCHEDULE_ID = assignment.scheduleId;

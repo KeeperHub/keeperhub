@@ -529,9 +529,33 @@ describe("ChainProviderManager", () => {
       await provider.emitBlock(101);
 
       expect(handlerA).toHaveBeenCalledTimes(1);
-      expect(handlerA).toHaveBeenCalledWith(logA);
+      expect(handlerA).toHaveBeenCalledWith(logA, undefined);
       expect(handlerB).toHaveBeenCalledTimes(1);
-      expect(handlerB).toHaveBeenCalledWith(logB);
+      expect(handlerB).toHaveBeenCalledWith(logB, undefined);
+    });
+
+    it("hands each log the time its block was announced", async () => {
+      const handler = vi.fn();
+      await manager.subscribeToLogs({
+        chainId: CHAIN_A,
+        wssUrl: "ws://a",
+        address: ADDR_A,
+        topic0: TOPIC_EMITTED,
+        handler,
+      });
+      const log = {
+        address: ADDR_A.toLowerCase(),
+        topics: [TOPIC_EMITTED],
+        blockNumber: "0x65",
+      };
+      const provider = factoryBundle.created[0];
+      provider.sendResponses = [[log]];
+      const before = Date.now();
+      await provider.emitBlock(101);
+
+      const arrivedAt = handler.mock.calls[0][1];
+      expect(arrivedAt).toBeGreaterThanOrEqual(before);
+      expect(arrivedAt).toBeLessThanOrEqual(Date.now());
     });
 
     it("dispatches one log to multiple subscribers when they share (address, topic0)", async () => {

@@ -66,6 +66,8 @@ const eventMessageSchema = z.object({
   // field is never the reason a transaction fails.
   correlationId: z.string().regex(SAFE_CORRELATION_ID).optional(),
   observedAt: z.number().safe().gte(0).lte(MAX_DATE_EPOCH_MS).optional(),
+  // Display only and checked when read (source-time.ts): never a reason to drop a message.
+  sourceAt: z.unknown().optional(),
 });
 
 const upstreamMessageSchema = z.object({

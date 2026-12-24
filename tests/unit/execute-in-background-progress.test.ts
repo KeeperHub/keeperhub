@@ -32,6 +32,10 @@ vi.mock("@aws-sdk/client-sqs", () => ({
   },
 }));
 
+vi.mock("@/lib/platform-switches", () => ({
+  isSwitchedOff: vi.fn().mockResolvedValue(false),
+}));
+
 vi.mock("@/lib/db/schema", () => ({
   workflowExecutions: { id: "id", status: "status" },
 }));
@@ -122,6 +126,11 @@ describe("executeWorkflowInBackground - progress initialization", () => {
     expect(mockDbUpdateSet).toHaveBeenCalledWith(
       expect.objectContaining({ totalSteps: "2", completedSteps: "0" })
     );
+    expect(mockDbUpdateSet).toHaveBeenCalledWith({
+      status: "running",
+      startType: "in-process",
+      startFallbackReason: null,
+    });
     expect(mockStart).toHaveBeenCalled();
 
     const progressIdx = callOrder.indexOf("initializeProgress");

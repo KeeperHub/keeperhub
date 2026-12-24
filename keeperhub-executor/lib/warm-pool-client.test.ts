@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { assignmentToRunnerEnv } from "../warm-pool-protocol";
+import {
+  assignmentToRunnerEnv,
+  runStartFromEnv,
+  warmAssignmentSchema,
+} from "../warm-pool-protocol";
 import {
   acknowledgeAssignment,
   waitForAssignment,
@@ -14,6 +18,7 @@ const assignment = {
   correlationId: "abc123",
   receivedAt: 1000,
   observedAt: 900,
+  start: { type: "low-latency" as const, fallbackReason: null },
 };
 
 function response(status: number, body?: unknown): Response {
@@ -170,6 +175,7 @@ describe("assignmentToRunnerEnv", () => {
       KH_RECEIVED_AT: "1000",
       KH_OBSERVED_AT: "900",
       KH_DISPATCH_TARGET: "warm-pool",
+      KH_START_TYPE: "low-latency",
     });
   });
 
@@ -201,6 +207,37 @@ describe("assignmentToRunnerEnv for a per-run Job", () => {
     expect(env.KH_DISPATCH_TARGET).toBeUndefined();
     expect(env.WORKFLOW_ID).toBe("wf-1");
     expect(env.KH_CORRELATION_ID).toBe("abc123");
+  });
+});
+
+describe("run start in the runner env", () => {
+  it("survives the env round trip, with its reason", () => {
+    const start = { type: "standard", fallbackReason: "none_free" } as const;
+    const env = assignmentToRunnerEnv({ ...assignment, start }, "k8s-job");
+    expect(runStartFromEnv(env)).toEqual(start);
+  });
+
+  it.each([
+    ["absent", {}],
+    ["unknown", { KH_START_TYPE: "teleport" }],
+  ])("is null when the type is %s", (_label, env) => {
+    expect(runStartFromEnv(env)).toBeNull();
+  });
+
+  it("drops an unknown reason and keeps the type", () => {
+    expect(
+      runStartFromEnv({
+        KH_START_TYPE: "standard",
+        KH_START_FALLBACK_REASON: "tired",
+      })
+    ).toEqual({ type: "standard", fallbackReason: null });
+  });
+
+  it("never rejects an assignment over a start it does not know", () => {
+    expect(
+      warmAssignmentSchema.parse({ ...assignment, start: { type: "new" } })
+        .start
+    ).toBeUndefined();
   });
 });
 

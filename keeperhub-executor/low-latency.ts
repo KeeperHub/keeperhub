@@ -2,6 +2,7 @@ import {
   getWorkflowExecutionPriority,
   lowLatencyAppliesTo,
 } from "../lib/workflow/execution-priority";
+import type { StartFallbackReason } from "../lib/workflow/start-type";
 import type { WarmAssignResult } from "./warm-pool";
 import type { WarmAssignment } from "./warm-pool-protocol";
 
@@ -23,6 +24,29 @@ export type LowLatencyStart = {
   triggerType: string;
 };
 
+/** The standard start, and why Low latency was not used (null: it does not apply). */
+export type StandardStart = { standard: StartFallbackReason | null };
+
+/**
+ * Why a run got a standard start: the warm pool's answer when it was asked
+ * (`warmResult`), else what the routing decided.
+ */
+export function standardStartReason(
+  start: LowLatencyStart | StandardStart,
+  warmResult: Exclude<WarmAssignResult, "claimed"> | undefined
+): StartFallbackReason | null {
+  switch (warmResult) {
+    case undefined:
+      return "standard" in start ? start.standard : "unavailable";
+    case "miss":
+      return "none_free";
+    case "org_limited":
+      return "org_limited";
+    default:
+      return "other";
+  }
+}
+
 /**
  * A run may try the warm pool only when all of these hold; anything else is
  * the standard start, and none of them can block or fail the run:
@@ -42,16 +66,20 @@ export async function resolveLowLatencyStart(params: {
   isEntitled: (organizationId: string) => Promise<boolean>;
   recordClaim: (result: ClaimOutcome, triggerType: string) => void;
   onEntitlementError: (error: unknown) => void;
-}): Promise<LowLatencyStart | undefined> {
+}): Promise<LowLatencyStart | StandardStart> {
   const { organizationId, triggerType } = params;
   if (
     params.target !== "k8s-job" ||
-    !params.poolEnabled ||
     !organizationId ||
-    !lowLatencyAppliesTo(params.nodes, triggerType) ||
-    getWorkflowExecutionPriority(params.nodes) !== "low-latency"
+    !lowLatencyAppliesTo(params.nodes, triggerType)
   ) {
-    return undefined;
+    return { standard: null };
+  }
+  if (getWorkflowExecutionPriority(params.nodes) !== "low-latency") {
+    return { standard: params.poolEnabled ? "not_requested" : null };
+  }
+  if (!params.poolEnabled) {
+    return { standard: "unavailable" };
   }
 
   let entitled: boolean;
@@ -59,11 +87,11 @@ export async function resolveLowLatencyStart(params: {
     entitled = await params.isEntitled(organizationId);
   } catch (error) {
     params.onEntitlementError(error);
-    return undefined;
+    return { standard: "other" };
   }
   if (!entitled) {
     params.recordClaim("not_entitled", triggerType);
-    return undefined;
+    return { standard: "not_entitled" };
   }
   return { organizationId, triggerType };
 }

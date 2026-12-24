@@ -15,13 +15,19 @@ import {
   isErrorStatus,
   statusForErrorType,
 } from "../../lib/errors/execution-status";
-import { calculateTotalSteps } from "../../lib/workflow/executor/progress";
+import { initialProgressFields } from "../../lib/workflow/executor/progress";
 import { SOLANA_CHAIN_ID_LIST } from "../../lib/rpc/solana-chains";
 import type { NotExecutableReason } from "../../lib/workflow/not-executable";
 import {
   markRunRefused,
   type RefusalCategory,
 } from "../../lib/workflow/refused-runs";
+import {
+  type ClaimTimes,
+  claimTimeFields,
+  type RunStart,
+  runStartFields,
+} from "../../lib/workflow/run-times";
 import type { WorkflowEdge, WorkflowNode } from "../../lib/workflow/store";
 import type { executeWorkflow } from "../../lib/workflow/executor/executor.workflow";
 import { toJsonSafe } from "./serialize";
@@ -380,7 +386,8 @@ export async function claimPhantomForExecution(
   db: PostgresJsDatabase<DbSchema>,
   executionId: string,
   input: Record<string, unknown>,
-  executedWorkflowHash: string
+  executedWorkflowHash: string,
+  times: { claim: ClaimTimes | null; lowLatencySetting: boolean | null }
 ): Promise<ClaimOutcome> {
   const result = await runClaimWithRetry(
     () =>
@@ -399,6 +406,8 @@ export async function claimPhantomForExecution(
           error: null,
           errorCode: null,
           completedAt: null,
+          lowLatencySetting: times.lowLatencySetting,
+          ...claimTimeFields(times.claim),
         })
         .where(
           and(
@@ -435,7 +444,8 @@ export async function claimPhantomForExecution(
  */
 export async function claimPendingForExecution(
   db: PostgresJsDatabase<DbSchema>,
-  executionId: string
+  executionId: string,
+  times: ClaimTimes | null
 ): Promise<ClaimOutcome> {
   const result = await runClaimWithRetry(
     () =>
@@ -447,6 +457,7 @@ export async function claimPendingForExecution(
           error: null,
           errorCode: null,
           completedAt: null,
+          ...claimTimeFields(times),
         })
         .where(
           and(
@@ -594,20 +605,12 @@ export async function initializeExecutionProgress(
   db: PostgresJsDatabase<DbSchema>,
   executionId: string,
   nodes: WorkflowNode[],
-  edges: WorkflowEdge[]
+  edges: WorkflowEdge[],
+  start: RunStart | null
 ): Promise<void> {
-  const totalSteps = calculateTotalSteps(nodes, edges);
   await db
     .update(workflowExecutions)
-    .set({
-      totalSteps: totalSteps.toString(),
-      completedSteps: "0",
-      executionTrace: [],
-      currentNodeId: null,
-      currentNodeName: null,
-      lastSuccessfulNodeId: null,
-      lastSuccessfulNodeName: null,
-    })
+    .set({ ...initialProgressFields(nodes, edges), ...runStartFields(start) })
     .where(eq(workflowExecutions.id, executionId));
 }
 

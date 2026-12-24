@@ -21,6 +21,7 @@ import {
   loadWaitingRunInfo,
 } from "@/lib/workflow/executor/waiting-runs";
 import { skippedRefusalsSql } from "@/lib/workflow/refused-runs";
+import { RUN_TIME_COLUMNS_HIDDEN } from "@/lib/workflow/run-times";
 import {
   decodeExecutionsCursor,
   encodeExecutionsCursor,
@@ -144,7 +145,12 @@ async function summaryResponse(
   const [rows, [{ total: countedTotal }]] = await Promise.all([
     db.query.workflowExecutions.findMany({
       where,
-      columns: { input: false, output: false, executionTrace: false },
+      columns: {
+        input: false,
+        output: false,
+        executionTrace: false,
+        ...RUN_TIME_COLUMNS_HIDDEN,
+      },
       extras: {
         // A fixed rendering with the microseconds a JS Date would round away;
         // the cursor is built from it, not from startedAt. to_char rather than
@@ -269,7 +275,7 @@ export async function GET(
         eq(workflowExecutions.workflowId, workflowId),
         isNull(workflowExecutions.deletedAt)
       ),
-      columns: { input: false, output: false },
+      columns: { input: false, output: false, ...RUN_TIME_COLUMNS_HIDDEN },
       extras: {
         input: boundedJsonb(workflowExecutions.input).as("input"),
         output: boundedJsonb(workflowExecutions.output).as("output"),

@@ -12,6 +12,12 @@ import { ErrorCategory } from "@/lib/logging";
 import { buildAttribution } from "@/lib/security/request-attribution";
 import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
 import { getWorkflowExecutability } from "@/lib/workflow/executable";
+import {
+  lowLatencySettingFor,
+  newRunSourceAt,
+  recordsRunTimes,
+  sourceTimeFromSeconds,
+} from "@/lib/workflow/run-times";
 import { evaluatePythPrice, type PythPriceUpdate } from "./price-trigger";
 import { findPythConfig, hashPythConfig } from "./trigger-config";
 
@@ -244,6 +250,7 @@ async function observeInTransaction(
       }
       const refusal = admission;
       const dispatchKey = `${evaluated.signal.sourceUpdateId}:${workflow.id}:${command.configHash}`;
+      const recordTimes = await recordsRunTimes();
       const [execution] = await tx
         .insert(workflowExecutions)
         .values({
@@ -254,6 +261,15 @@ async function observeInTransaction(
           billable: false,
           input: { ...evaluated.signal, configHash: command.configHash },
           dispatchKey,
+          sourceAt: recordTimes
+            ? newRunSourceAt(
+                sourceTimeFromSeconds(evaluated.signal.publishTime)
+              )
+            : null,
+          lowLatencySetting: lowLatencySettingFor(
+            workflow.nodes as unknown[],
+            "upstream"
+          ),
           // Same refused shape as recordRefusedRun; one row per signal here.
           ...(refusal
             ? {

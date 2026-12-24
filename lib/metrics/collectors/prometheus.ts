@@ -1338,7 +1338,7 @@ export const bundleSearcherKeyProblemsTotal = getOrCreateCounter(
 const platformSwitchOff = getOrCreateGauge(
   dbRegistry,
   "keeperhub_platform_switch_off",
-  "1 while a platform switch is turned off in platform_switches (bundle_send, skip_if_running, missed_slot_runs), else 0",
+  "1 while a platform switch is turned off in platform_switches (bundle_send, skip_if_running, missed_slot_runs, run_times), else 0",
   ["switch"]
 );
 

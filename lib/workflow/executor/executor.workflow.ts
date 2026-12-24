@@ -4205,6 +4205,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
           nodeId: node.id,
           nodeName: getNodeName(node),
           nodeType: node.data.type,
+          engineStartedAt: workflowStartTime,
         };
 
         // Execute trigger step (handles logging internally)
@@ -4612,9 +4613,9 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
   }
 
   // Execute from each trigger node in parallel
+  const workflowStartTime = Date.now();
   try {
     console.log("[Workflow Executor] Starting execution from trigger nodes");
-    const workflowStartTime = Date.now();
 
     if (unsupportedBackEdges.length > 0) {
       const [{ source, target }] = unsupportedBackEdges;
@@ -4844,7 +4845,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
       workflowId,
       executionId,
       triggerType: detectTriggerType(nodes),
-      durationMs: 0, // Unknown duration on fatal error
+      durationMs: Date.now() - workflowStartTime,
       success: false,
       error: errorMessage,
     });
@@ -4859,7 +4860,7 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
             executionId,
             status: "error",
             error: errorMessage,
-            startTime: Date.now(),
+            startTime: workflowStartTime,
           },
         });
       } catch (logError) {

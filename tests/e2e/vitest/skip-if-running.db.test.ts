@@ -759,7 +759,8 @@ describe.skipIf(SKIP)("skip if still running (real Postgres)", () => {
         db as unknown as Parameters<Claims["claimPhantomForExecution"]>[0],
         id,
         {},
-        "hash"
+        "hash",
+        { claim: null, lowLatencySetting: null }
       );
 
     async function reapedPhantom(nodes: unknown[]): Promise<string> {

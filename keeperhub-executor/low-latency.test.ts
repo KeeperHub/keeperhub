@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   buildWarmAssignment,
   resolveLowLatencyStart,
+  standardStartReason,
   tryWarmStart,
 } from "./low-latency";
 
@@ -66,7 +67,7 @@ describe("resolveLowLatencyStart", () => {
     const { result, isEntitled, recordClaim } = resolve({
       nodes: nodesWith(value),
     });
-    await expect(result).resolves.toBeUndefined();
+    await expect(result).resolves.toEqual({ standard: "not_requested" });
     expect(isEntitled).not.toHaveBeenCalled();
     expect(recordClaim).not.toHaveBeenCalled();
   });
@@ -74,13 +75,19 @@ describe("resolveLowLatencyStart", () => {
   it.each([
     ["an in-process target", { target: "in-process" }],
     ["an api target", { target: "api" }],
-    ["a stopped or disabled pool", { poolEnabled: false }],
     ["a manual run", { triggerType: "manual" }],
     ["an upstream run", { triggerType: "upstream" }],
     ["no organization", { organizationId: null }],
-  ])("does not use the pool for %s", async (_label, override) => {
+    ["the setting off and no pool", { nodes: nodesWith(), poolEnabled: false }],
+  ])("does not use the pool for %s, with no reason", async (_label, override) => {
     const { result, isEntitled } = resolve(override);
-    await expect(result).resolves.toBeUndefined();
+    await expect(result).resolves.toEqual({ standard: null });
+    expect(isEntitled).not.toHaveBeenCalled();
+  });
+
+  it("says the pool is unavailable when it is stopped or disabled", async () => {
+    const { result, isEntitled } = resolve({ poolEnabled: false });
+    await expect(result).resolves.toEqual({ standard: "unavailable" });
     expect(isEntitled).not.toHaveBeenCalled();
   });
 
@@ -117,7 +124,7 @@ describe("resolveLowLatencyStart", () => {
         nodes: nodesWith("low-latency", editorType),
         triggerType,
       });
-      await expect(result).resolves.toBeUndefined();
+      await expect(result).resolves.toEqual({ standard: null });
       expect(isEntitled).not.toHaveBeenCalled();
     }
   );
@@ -126,7 +133,7 @@ describe("resolveLowLatencyStart", () => {
     const { result, recordClaim } = resolve({
       isEntitled: vi.fn(() => Promise.resolve(false)),
     });
-    await expect(result).resolves.toBeUndefined();
+    await expect(result).resolves.toEqual({ standard: "not_entitled" });
     expect(recordClaim).toHaveBeenCalledWith("not_entitled", "block");
   });
 
@@ -135,10 +142,31 @@ describe("resolveLowLatencyStart", () => {
     const { result, onEntitlementError, recordClaim } = resolve({
       isEntitled: vi.fn(() => Promise.reject(error)),
     });
-    await expect(result).resolves.toBeUndefined();
+    await expect(result).resolves.toEqual({ standard: "other" });
     expect(onEntitlementError).toHaveBeenCalledWith(error);
     expect(recordClaim).not.toHaveBeenCalled();
   });
+});
+
+describe("standardStartReason", () => {
+  it.each([
+    ["miss", "none_free"],
+    ["org_limited", "org_limited"],
+    ["invalid", "other"],
+    ["refused", "other"],
+    ["unacknowledged", "other"],
+  ] as const)("records %s as %s", (result, reason) => {
+    expect(
+      standardStartReason({ organizationId: "o", triggerType: "block" }, result)
+    ).toBe(reason);
+  });
+
+  it.each(["not_entitled", "not_requested", null] as const)(
+    "keeps the routing's %s when the pool was not asked",
+    (reason) => {
+      expect(standardStartReason({ standard: reason }, undefined)).toBe(reason);
+    }
+  );
 });
 
 describe("tryWarmStart", () => {

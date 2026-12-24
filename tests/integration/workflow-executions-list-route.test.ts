@@ -66,6 +66,7 @@ import {
 import { workflowExecutionLogs, workflowExecutions } from "@/lib/db/schema";
 import { stepCountExtra } from "@/lib/workflow/execution-step-count";
 import { decodeExecutionsCursor } from "@/lib/workflow/executions-cursor";
+import { RUN_TIME_COLUMNS_HIDDEN } from "@/lib/workflow/run-times";
 
 const WORKFLOW_ID = "wf_1";
 // The gas ledger's sum for one run of the page; the others have none.
@@ -235,7 +236,11 @@ describe("GET /api/workflows/[workflowId]/executions", () => {
       return call().then(() => {
         const [args] = mockFindMany.mock.calls[0] as [Record<string, unknown>];
         expect(args.limit).toBe(50);
-        expect(args.columns).toEqual({ input: false, output: false });
+        expect(args.columns).toEqual({
+          ...RUN_TIME_COLUMNS_HIDDEN,
+          input: false,
+          output: false,
+        });
         expect(Object.keys(args.extras as object).sort()).toEqual([
           "input",
           "output",
@@ -307,6 +312,7 @@ describe("GET /api/workflows/[workflowId]/executions", () => {
       await call("?view=summary");
       const [args] = mockFindMany.mock.calls[0] as [Record<string, unknown>];
       expect(args.columns).toEqual({
+        ...RUN_TIME_COLUMNS_HIDDEN,
         input: false,
         output: false,
         executionTrace: false,

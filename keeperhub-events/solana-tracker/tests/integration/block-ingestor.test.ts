@@ -69,6 +69,8 @@ function registration(): ChainRegistration {
   };
 }
 
+const BLOCK_ISO = new Date(1_700_000_000_000).toISOString();
+
 function block(tx: Partial<NormalizedTx> = {}): NormalizedBlock {
   return {
     slot: 100,
@@ -150,6 +152,7 @@ describe("BlockIngestor end-to-end fan-out", () => {
       "event",
       "events",
       "event:wf-event:101:sig-1",
+      BLOCK_ISO,
     );
     expect(mocks.createPhantom).toHaveBeenCalledWith(
       "wf-block",
@@ -157,12 +160,15 @@ describe("BlockIngestor end-to-end fan-out", () => {
       "block",
       "scheduler",
       "block:wf-block:101:100",
+      BLOCK_ISO,
     );
 
     const eventArg = mocks.enqueueEvent.mock.calls[0][2] as {
       workflowId: string;
       triggerData: { chainType: string; programId: string };
+      sourceAt?: string;
     };
+    expect(eventArg.sourceAt).toBe(BLOCK_ISO);
     expect(eventArg.workflowId).toBe("wf-event");
     expect(eventArg.triggerData.chainType).toBe("solana");
     expect(eventArg.triggerData.programId).toBe(PROGRAM);

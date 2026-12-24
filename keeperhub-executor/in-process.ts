@@ -5,6 +5,7 @@ import { getMetricsCollector } from "../lib/metrics";
 import { LabelKeys, MetricNames } from "../lib/metrics/types";
 import { buildExecutorInput } from "../lib/workflow/executor/build-executor-input";
 import { executeWorkflow } from "../lib/workflow/executor/executor.workflow";
+import type { RunStart } from "../lib/workflow/run-times";
 import type { WorkflowEdge, WorkflowNode } from "../lib/workflow/store";
 import { scrubErrorText } from "../lib/rpc/scrub-rpc-urls";
 import { loadWorkflowForExecution } from "../lib/workflow/load-for-execution";
@@ -43,6 +44,8 @@ export async function executeInProcess(params: {
    * second, unrelated one. Same shape the k8s-job branch passes.
    */
   latencyEpochs?: { receivedAt?: number; observedAt?: number };
+  /** Set when the run's times are recorded. */
+  start?: RunStart;
 }): Promise<void> {
   const { workflowId, executionId, input, triggerType, scheduleId, db } =
     params;
@@ -114,7 +117,13 @@ export async function executeInProcess(params: {
       );
     }
 
-    await initializeExecutionProgress(db, executionId, nodes, edges);
+    await initializeExecutionProgress(
+      db,
+      executionId,
+      nodes,
+      edges,
+      params.start ?? null
+    );
 
     console.log("[Executor:InProcess] Executing workflow...");
     // Intentional direct call (not start() from workflow/api): the executor and

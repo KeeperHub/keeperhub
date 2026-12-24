@@ -7,6 +7,7 @@ import {
   type V1Job,
 } from "@kubernetes/client-node";
 import { RUN_DEADLINE_AT_ENV } from "../lib/workflow/executor/runner-constants";
+import type { RunStart } from "../lib/workflow/run-times";
 import { CONFIG } from "./config";
 import { getRunnerSystemEnvVars } from "./runner-env";
 import {
@@ -113,8 +114,10 @@ export async function createWorkflowJob(params: {
   correlationId?: string;
   /** Latency observation anchors (issue #2289): stage timestamps for the pod. */
   latencyEpochs?: { receivedAt?: number; observedAt?: number };
+  /** How the run started, recorded by the runner. */
+  start?: RunStart;
 }): Promise<V1Job> {
-  const { workflowId, executionId, input, triggerType, scheduleId, correlationId, latencyEpochs } =
+  const { workflowId, executionId, input, triggerType, scheduleId, correlationId, latencyEpochs, start } =
     params;
   // The run env comes from the same builder a warm pod uses, so the two start
   // paths cannot drift apart. buildRunAssignment also drops a correlation id
@@ -141,6 +144,7 @@ export async function createWorkflowJob(params: {
     correlationId,
     receivedAt: latencyEpochs?.receivedAt,
     observedAt: latencyEpochs?.observedAt,
+    start,
   });
   const jobCorrelationId = assignment.correlationId;
   // Prefix with "keeperhub-" so the runner pod is captured by the Loki

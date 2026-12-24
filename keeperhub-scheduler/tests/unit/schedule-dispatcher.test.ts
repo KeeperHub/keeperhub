@@ -777,6 +777,7 @@ describe("dispatch", () => {
       "schedule",
       undefined,
       expect.stringMatching(/^schedule:sched-1:2024-01-15T09:00:00/),
+      { sourceAt: new Date("2024-01-15T09:00:00Z") },
     );
     const command = mockedSqsSend.mock.calls[0][0] as SendMessageCommand;
     expect(JSON.parse(command.input.MessageBody ?? "")).toMatchObject({

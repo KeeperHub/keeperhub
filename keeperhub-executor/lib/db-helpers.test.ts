@@ -248,7 +248,7 @@ describe("execution-claim CAS retry", () => {
       () => Promise.resolve([{ id: "e1" }]),
     ]);
 
-    await expect(claimPendingForExecution(db, "e1")).resolves.toBe("claimed");
+    await expect(claimPendingForExecution(db, "e1", null)).resolves.toBe("claimed");
     expect(updateCalls()).toBe(2);
   });
 
@@ -259,7 +259,10 @@ describe("execution-claim CAS retry", () => {
     ]);
 
     await expect(
-      claimPhantomForExecution(db, "e1", { field: 1 }, "hash")
+      claimPhantomForExecution(db, "e1", { field: 1 }, "hash", {
+        claim: null,
+        lowLatencySetting: null,
+      })
     ).resolves.toBe("claimed");
     expect(updateCalls()).toBe(2);
   });
@@ -269,7 +272,7 @@ describe("execution-claim CAS retry", () => {
       () => Promise.reject(transientDbError("ECONNRESET")),
     ]);
 
-    await expect(claimPendingForExecution(db, "e1")).rejects.toMatchObject({
+    await expect(claimPendingForExecution(db, "e1", null)).rejects.toMatchObject({
       code: "ECONNRESET",
     });
     expect(updateCalls()).toBe(3);
@@ -280,7 +283,7 @@ describe("execution-claim CAS retry", () => {
       () => Promise.reject(new Error("syntax error at or near")),
     ]);
 
-    await expect(claimPendingForExecution(db, "e1")).rejects.toThrow(
+    await expect(claimPendingForExecution(db, "e1", null)).rejects.toThrow(
       "syntax error"
     );
     expect(updateCalls()).toBe(1);
@@ -289,7 +292,7 @@ describe("execution-claim CAS retry", () => {
   it("classifies a clean zero-row CAS miss without retrying", async () => {
     const { db, updateCalls } = makeClaimDb([() => Promise.resolve([])], []);
 
-    await expect(claimPendingForExecution(db, "e1")).resolves.toBe("not_found");
+    await expect(claimPendingForExecution(db, "e1", null)).resolves.toBe("not_found");
     expect(updateCalls()).toBe(1);
   });
 });

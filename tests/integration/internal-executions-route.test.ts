@@ -259,6 +259,58 @@ describe("POST /api/internal/executions", () => {
     expect(enforceExecutionLimit).toHaveBeenCalledTimes(1);
   });
 
+  describe("when the run was caused", () => {
+    const blockNodes = (executionPriority?: string) => [
+      {
+        id: "t",
+        data: {
+          type: "trigger",
+          config: { triggerType: "Block", executionPriority },
+        },
+      },
+    ];
+    const create = (body: Record<string, unknown> = {}) =>
+      POST(
+        postRequest({
+          workflowId: "wf_1",
+          userId: "user_1",
+          status: "phantom",
+          triggerSource: "block",
+          sourceAt: new Date(Date.now() - 5000).toISOString(),
+          ...body,
+        })
+      );
+
+    it("stores the dispatcher's time and the Low latency setting", async () => {
+      if (mockWorkflow) {
+        mockWorkflow.nodes = blockNodes("low-latency");
+      }
+      expect((await create()).status).toBe(201);
+      expect(insertedValues?.sourceAt).not.toBeNull();
+      expect(insertedValues?.lowLatencySetting).toBe(true);
+    });
+
+    it.each([
+      ["no time", undefined],
+      ["a bad time", "soon"],
+      ["a number", 5],
+      ["a far-off time", "2001-01-01T00:00:00Z"],
+    ])("creates the run without a time for %s", async (_label, sourceAt) => {
+      expect((await create({ sourceAt })).status).toBe(201);
+      expect(insertedValues?.sourceAt).toBeNull();
+    });
+
+    it("stores no time while the switch is off, but keeps the setting", async () => {
+      switchesOff.add("run_times");
+      if (mockWorkflow) {
+        mockWorkflow.nodes = blockNodes();
+      }
+      expect((await create()).status).toBe(201);
+      expect(insertedValues?.sourceAt).toBeNull();
+      expect(insertedValues?.lowLatencySetting).toBe(false);
+    });
+  });
+
   it("creates a phantom row and skips the running-row guards", async () => {
     const response = await POST(
       postRequest({ workflowId: "wf_1", userId: "user_1", status: "phantom" })

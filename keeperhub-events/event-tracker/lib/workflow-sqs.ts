@@ -26,6 +26,8 @@ export interface WorkflowEventTrigger {
   correlationId?: string;
   /** Epoch ms when the event was first observed by the tracker. */
   observedAt?: number;
+  /** When the block was produced, or reached the tracker (ISO). */
+  sourceAt?: string;
 }
 
 export async function enqueueWorkflowEventTrigger(
@@ -44,6 +46,7 @@ export async function enqueueWorkflowEventTrigger(
     // older tracker versions, so the executor falls back to minting its own.
     correlationId: trigger.correlationId,
     observedAt: trigger.observedAt,
+    sourceAt: trigger.sourceAt,
   };
   const body = JSON.stringify(payload);
   await client.send(

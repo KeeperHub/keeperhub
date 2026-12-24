@@ -77,6 +77,8 @@ export type StepContext = {
   workflowId?: string;
   // Set on block-scheduler runs; read by next-block simulation.
   triggerBlock?: TriggerBlock;
+  // Set on the trigger step only: when the engine started (epoch ms).
+  engineStartedAt?: number;
 };
 
 /**
@@ -497,6 +499,7 @@ async function withStepLoggingInner<TInput extends StepInput, TOutput>(
         executionId: context.executionId,
         currentNodeId: context.nodeId,
         currentNodeName: context.nodeName,
+        engineStartedAt: context.engineStartedAt,
       });
     } catch (err) {
       logSystemError(
