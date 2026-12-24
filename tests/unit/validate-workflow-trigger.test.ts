@@ -142,6 +142,24 @@ describe("Event trigger registration", () => {
     expect(err?.parameterPath).toBe("nodes[0].config.contractAddress");
   });
 
+  it.each([
+    ["hex without 0x", "a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"],
+    ["ICAP", "XE13IRV0IUGXSX10RF2SY6TSTE576PN624O"],
+  ])("reports an address the tracker skips: %s", (_label, contractAddress) => {
+    const result = validateTrigger({ contractAddress });
+    const err = result.errors.find(
+      (e) => e.code === "trigger-missing-contract-address"
+    );
+    expect(err?.parameterPath).toBe("nodes[0].config.contractAddress");
+  });
+
+  it("allows an address the tracker keeps", () => {
+    const result = validateTrigger({
+      contractAddress: " 0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48 ",
+    });
+    expect(codes(result)).not.toContain("trigger-missing-contract-address");
+  });
+
   it("allows a missing address the events route resolves from a protocol slug", () => {
     // The Hub's create-from-protocol-event path builds a trigger with no
     // contractAddress; app/api/workflows/events/route.ts fills it in from

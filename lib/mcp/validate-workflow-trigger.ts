@@ -44,6 +44,7 @@ import {
 } from "@/lib/mcp/validate-workflow-codes";
 import { isTemplateReference } from "@/lib/mcp/validate-workflow-web3";
 import { isSolanaChain } from "@/lib/rpc/solana-chains";
+import { EVM_ADDRESS_RE } from "@/lib/web3/address";
 import { WorkflowTriggerEnum } from "@/lib/workflow/store";
 
 type TriggerIssue = {
@@ -182,15 +183,26 @@ function checkContractAddress(
   if (address !== null && address !== "") {
     // A malformed address is reported by tokenAddressFormat, which skips
     // templates because a step can resolve one. A trigger never does.
-    return isTemplateReference(address)
-      ? [
-          issue(
-            VALIDATION_ERROR_CODES.TRIGGER_MISSING_CONTRACT_ADDRESS,
-            "Event trigger needs a fixed contractAddress. A template is never resolved here, so the event tracker skips this workflow and it never runs.",
-            `nodes[${index}].config.contractAddress`
-          ),
-        ]
-      : [];
+    if (isTemplateReference(address)) {
+      return [
+        issue(
+          VALIDATION_ERROR_CODES.TRIGGER_MISSING_CONTRACT_ADDRESS,
+          "Event trigger needs a fixed contractAddress. A template is never resolved here, so the event tracker skips this workflow and it never runs.",
+          `nodes[${index}].config.contractAddress`
+        ),
+      ];
+    }
+    // ethers accepts hex without 0x and ICAP, which the tracker skips.
+    if (ethers.isAddress(address) && !EVM_ADDRESS_RE.test(address.trim())) {
+      return [
+        issue(
+          VALIDATION_ERROR_CODES.TRIGGER_MISSING_CONTRACT_ADDRESS,
+          "Event trigger contractAddress must be 0x followed by 40 hex characters, so the event tracker skips this workflow and it never runs.",
+          `nodes[${index}].config.contractAddress`
+        ),
+      ];
+    }
+    return [];
   }
 
   // Truthiness, not null checks: the route gates on `protocolSlug &&
