@@ -66,7 +66,6 @@ import {
 import { workflowExecutionLogs, workflowExecutions } from "@/lib/db/schema";
 import { stepCountExtra } from "@/lib/workflow/execution-step-count";
 import { decodeExecutionsCursor } from "@/lib/workflow/executions-cursor";
-import { RUN_TIME_COLUMNS_HIDDEN } from "@/lib/workflow/run-times";
 
 const WORKFLOW_ID = "wf_1";
 // The gas ledger's sum for one run of the page; the others have none.
@@ -189,6 +188,16 @@ function selectChain(fields: Record<string, unknown>) {
   }
   return { from: () => ({ where: () => Promise.resolve(HISTORY_ROWS) }) };
 }
+
+// Written out: no answer may start to return these.
+const RUN_TIME_COLUMNS_HIDDEN = {
+  sourceAt: false,
+  pickedUpAt: false,
+  executionStartedAt: false,
+  startType: false,
+  startFallbackReason: false,
+  lowLatencySetting: false,
+};
 
 describe("GET /api/workflows/[workflowId]/executions", () => {
   beforeEach(() => {

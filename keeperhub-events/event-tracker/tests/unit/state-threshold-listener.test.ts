@@ -77,7 +77,11 @@ function makeListener(
   overrides: Partial<StateThresholdSubscription> = {},
 ): {
   listener: StateThresholdListener;
-  sample: (result: Aggregate3Result, block: number) => Promise<void>;
+  sample: (
+    result: Aggregate3Result,
+    block: number,
+    arrivedAt?: number,
+  ) => Promise<void>;
   unsubscribe: ReturnType<typeof vi.fn>;
 } {
   let handler: StateCallHandler | null = null;
@@ -104,11 +108,11 @@ function makeListener(
 
   return {
     listener,
-    sample: async (result, block) => {
+    sample: async (result, block, arrivedAt) => {
       if (!handler) {
         throw new Error("listener not started");
       }
-      await handler(result, block);
+      await handler(result, block, arrivedAt);
     },
     unsubscribe: unsubscribe as unknown as ReturnType<typeof vi.fn>,
   };
@@ -143,6 +147,20 @@ describe("StateThresholdListener", () => {
       phase: "FIRED",
       armGeneration: 100,
       lastFiredBlock: 100,
+    });
+  });
+
+  it("sends the time the crossing's block was announced", async () => {
+    const { listener, sample } = makeListener(makeArmStore().store);
+    await listener.start();
+    const arrivedAt = Date.now() - 2000;
+    const sourceAt = new Date(arrivedAt).toISOString();
+
+    await sample(uint(50n), 100, arrivedAt);
+
+    expect(createPhantomExecution.mock.calls[0][3]).toBe(sourceAt);
+    expect(enqueueWorkflowEventTrigger.mock.calls[0][2]).toMatchObject({
+      sourceAt,
     });
   });
 

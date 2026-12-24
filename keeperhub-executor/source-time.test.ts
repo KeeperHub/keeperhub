@@ -74,6 +74,8 @@ describe("messageSourceTime", () => {
       { triggerType: "block", triggerData: { blockTimestamp: seconds + 120 } },
     ],
     ["text", { triggerType: "event", triggerData: {}, sourceAt: "yesterday" }],
+    ["a block without data", { triggerType: "block" }],
+    ["a price update without data", { triggerType: "upstream" }],
   ])("is null for %s", (_label, message) => {
     expect(sourceTime(message)).toBeNull();
   });

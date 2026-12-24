@@ -549,6 +549,8 @@ interface ChainEntry {
   headBlock: number | null;
   /** When recent blocks were announced. Survives a reconnect, like the mark. */
   arrivals: BlockArrivals;
+  /** Highest block ever served. Unlike the mark, a rewind does not lower it. */
+  highestServed: number;
   /** When the last `eth_getLogs` request for this chain was issued. */
   lastRequestAt: number | null;
   /** Armed when blocks are owed but the minimum interval has not elapsed. */
@@ -1084,6 +1086,7 @@ export class ChainProviderManager {
       lastProcessedBlock: null,
       headBlock: null,
       arrivals: new BlockArrivals(GETLOGS_MAX_CATCHUP_BLOCKS),
+      highestServed: Number.NEGATIVE_INFINITY,
       lastRequestAt: null,
       catchUpTimer: null,
       draining: false,
@@ -1287,7 +1290,11 @@ export class ChainProviderManager {
       entry.arrivals.record(
         blockNumber,
         now,
-        blockNumber <= (coveredBlock(entry) ?? Number.NEGATIVE_INFINITY),
+        blockNumber <=
+          Math.max(
+            coveredBlock(entry) ?? Number.NEGATIVE_INFINITY,
+            entry.highestServed,
+          ),
       );
       if (entry.headBlock === null || blockNumber > entry.headBlock) {
         entry.headBlock = blockNumber;
@@ -1492,6 +1499,7 @@ export class ChainProviderManager {
           : await this.processBlockRange(entry, from, to);
       if (served) {
         entry.lastProcessedBlock = to;
+        entry.highestServed = Math.max(entry.highestServed, to);
       }
       // Sampled at the head rather than at `to`: `to` can trail the head on a
       // chain that is catching up, and a state trigger wants the current

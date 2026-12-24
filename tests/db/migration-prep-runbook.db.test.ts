@@ -26,6 +26,7 @@ const LATER_PREP = [
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_workflow_executions_workflow_started_counted_v2 ON workflow_executions USING btree (workflow_id, (CASE WHEN status <> 'skipped' THEN started_at END) DESC) WHERE (status <> 'skipped' AND completed_at IS NOT NULL AND deleted_at IS NULL AND (status <> 'error' OR error_category IS DISTINCT FROM 'billing' OR billable))",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_workflow_executions_workflow_started_landed_v2 ON workflow_executions USING btree (workflow_id, (CASE WHEN status <> 'skipped' THEN started_at END) DESC) WHERE (status <> 'skipped' AND completed_at IS NOT NULL AND deleted_at IS NULL AND (status <> 'error' OR error_category IS DISTINCT FROM 'billing' OR billable)) AND status <> 'not_landed'",
   "SET lock_timeout = '3s'; ALTER TABLE workflow_executions ADD COLUMN IF NOT EXISTS source_at timestamp, ADD COLUMN IF NOT EXISTS picked_up_at timestamp, ADD COLUMN IF NOT EXISTS execution_started_at timestamp, ADD COLUMN IF NOT EXISTS start_type text, ADD COLUMN IF NOT EXISTS start_fallback_reason text, ADD COLUMN IF NOT EXISTS low_latency_setting boolean; RESET lock_timeout",
+  "SET lock_timeout = '3s'; ALTER TABLE IF EXISTS platform_switches DROP CONSTRAINT IF EXISTS platform_switches_name_check, ADD CONSTRAINT platform_switches_name_check CHECK (name IN ('bundle_send', 'skip_if_running', 'missed_slot_runs', 'run_times')); RESET lock_timeout",
 ];
 const BREAKPOINT = "--> statement-breakpoint";
 const SQL_COMMENT_RE = /^\s*--.*$/gm;

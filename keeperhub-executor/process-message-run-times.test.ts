@@ -9,9 +9,18 @@ const h = vi.hoisted(() => ({
   inProcess: vi.fn(),
   claimPhantom: vi.fn(),
   claimPending: vi.fn(),
+  insertRun: vi.fn(),
+  warmStart: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
+vi.mock("drizzle-orm/postgres-js", () => ({
+  drizzle: () => ({ insert: () => ({ values: h.insertRun }) }),
+}));
+vi.mock("./low-latency", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./low-latency")>()),
+  tryWarmStart: h.warmStart,
+}));
 vi.mock("./in-process", () => ({ executeInProcess: h.inProcess }));
 vi.mock("./k8s-job", () => ({ createWorkflowJob: h.createJob }));
 vi.mock("./api-execute", () => ({ executeViaApi: vi.fn() }));
@@ -100,6 +109,8 @@ describe("run times, from the message to the runner", () => {
     h.target = "k8s-job";
     h.claimPhantom.mockResolvedValue("claimed");
     h.claimPending.mockResolvedValue("claimed");
+    h.warmStart.mockResolvedValue(undefined);
+    h.insertRun.mockResolvedValue(undefined);
     h.createJob.mockResolvedValue({ metadata: { name: "job" } });
   });
 
@@ -117,6 +128,45 @@ describe("run times, from the message to the runner", () => {
       // No warm pool runs in this process.
       fallbackReason: "unavailable",
     });
+  });
+
+  it.each([
+    ["miss", "none_free"],
+    ["org_limited", "org_limited"],
+  ])("tells the Job why the pool gave no runner: %s", async (result, reason) => {
+    h.warmStart.mockResolvedValue(result);
+    await send(BLOCK);
+    expect(h.createJob.mock.calls[0][0].start).toEqual({
+      type: "standard",
+      fallbackReason: reason,
+    });
+  });
+
+  it("tells a warm runner how the run starts, and makes no Job", async () => {
+    h.warmStart.mockResolvedValue("claimed");
+    await send(BLOCK);
+    expect(h.warmStart.mock.calls[0][0].assignment.start).toEqual({
+      type: "low-latency",
+      fallbackReason: null,
+    });
+    expect(h.createJob).not.toHaveBeenCalled();
+  });
+
+  it("records the times of a run that has no row yet", async () => {
+    const { executionId: _none, ...idless } = BLOCK;
+    await send(idless);
+    expect(h.insertRun.mock.calls[0][0]).toMatchObject({
+      status: "pending",
+      sourceAt: expect.anything(),
+      pickedUpAt: expect.anything(),
+      lowLatencySetting: true,
+    });
+
+    h.switchesOff.add("run_times");
+    await send(idless);
+    const off = h.insertRun.mock.calls[1][0];
+    expect(off.sourceAt).toBeUndefined();
+    expect(off.pickedUpAt).toBeUndefined();
   });
 
   it("gives a manual run no source time and no reason", async () => {

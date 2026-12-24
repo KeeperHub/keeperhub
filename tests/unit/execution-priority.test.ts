@@ -59,6 +59,8 @@ describe("execution priority", () => {
     // Not offered in the editor, so never honoured by the executor.
     expect(lowLatencyAppliesTo(nodesFor("Webhook"), "webhook")).toBe(false);
     expect(lowLatencyAppliesTo(nodesFor("Manual"), "manual")).toBe(false);
+    // An author can save any text here.
+    expect(lowLatencyAppliesTo(nodesFor("constructor"), "block")).toBe(false);
     // A manual run of an eligible workflow does not count.
     expect(lowLatencyAppliesTo(nodesFor("Block"), "manual")).toBe(false);
   });

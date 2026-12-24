@@ -61,8 +61,8 @@ export class PythAdmissionRequired extends Error {
  * A lost HTTP reply or SQS acknowledgement leaves the same pending execution
  * available for redelivery; only the executor's existing CAS starts it.
  *
- * Admission reads plan and usage through the default pool, so it must not run
- * while the transaction holds a connection and the workflow row lock. Only a
+ * Admission and the run_times switch read through the default pool, so they
+ * must not run while the transaction holds a connection and the workflow row lock. Only a
  * crossing needs it, so ordinary ticks skip it: a crossing rolls the
  * transaction back, admission resolves outside it, and the observation is
  * replayed once with the answer. The executor re-runs admission before it
@@ -79,11 +79,17 @@ export async function observePythPrice(
     if (!(error instanceof PythAdmissionRequired)) {
       throw error;
     }
-    const refusal = await checkDispatchAdmission({
-      organizationId: error.organizationId,
-      nodes: error.nodes,
+    const [refusal, recordTimes] = await Promise.all([
+      checkDispatchAdmission({
+        organizationId: error.organizationId,
+        nodes: error.nodes,
+      }),
+      recordsRunTimes(),
+    ]);
+    return await observeInTransaction(command, request, database, {
+      refusal,
+      recordTimes,
     });
-    return await observeInTransaction(command, request, database, refusal);
   }
 }
 
@@ -91,7 +97,7 @@ async function observeInTransaction(
   command: PythObservationRequest,
   request: Request,
   database: typeof db,
-  admission?: DispatchRefusal | null
+  admission?: { refusal: DispatchRefusal | null; recordTimes: boolean }
 ): Promise<PythObservationResult> {
   return await database.transaction(async (tx) => {
     const [workflow] = await tx
@@ -248,9 +254,8 @@ async function observeInTransaction(
           workflow.nodes as unknown[]
         );
       }
-      const refusal = admission;
+      const { refusal, recordTimes } = admission;
       const dispatchKey = `${evaluated.signal.sourceUpdateId}:${workflow.id}:${command.configHash}`;
-      const recordTimes = await recordsRunTimes();
       const [execution] = await tx
         .insert(workflowExecutions)
         .values({
