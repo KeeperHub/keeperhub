@@ -38,9 +38,13 @@ go install github.com/keeperhub/cli/cmd/kh@latest
 kh auth login
 ```
 
-This uses the **device code flow**: it prints a URL and a short code. Open the URL in any browser (including on a different machine) and enter the code to complete sign-in. On headless or remote boxes the browser will not open automatically — copy the URL from the terminal. Codes expire after 15 minutes; re-run `kh auth login` if yours expires. If your account uses two-factor authentication, complete the two-factor verification in the browser before approving the code. Your token is stored in the OS keyring.
+This uses the **device code flow**: it prints a URL and a short code. Open the URL in any browser (including on a different machine) and check that the code on the page matches the one in your terminal. On headless or remote boxes the browser will not open automatically — copy the URL from the terminal. Codes expire after 15 minutes; re-run `kh auth login` if yours expires. The page shows the organization and the access the CLI gets, and asks for your two-factor codes (or a wallet signature) before it approves the login. Your token is stored in the OS keyring.
 
-To authenticate non-interactively (CI/CD), set `KH_API_KEY` instead.
+The login lasts 30 days; run `kh auth login` again after that. Admins and Owners get full access, Members get read and write, and the organization's agent limits apply to both. Approve only a login you started yourself.
+
+The key is made for the organization shown on the page: your oldest one where you are at least a Member. Viewers cannot log in. It is listed as **kh CLI** under **API Keys**, with its end date. Keys from logins made before this limit do not end by themselves; an Admin or the Owner can revoke them there.
+
+For scripts that run unattended (CI/CD), set `KH_API_KEY` instead, so a login ending does not stop them. Only an Admin or the Owner can create that key.
 
 ## Common Commands
 

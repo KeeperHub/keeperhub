@@ -37,6 +37,7 @@ export type ApiKey = {
   keyPrefix: string;
   createdAt: string;
   lastUsedAt: string | null;
+  expiresAt?: string | null;
   scope?: string | null;
   createdByName?: string | null;
   createdByEmail?: string | null;

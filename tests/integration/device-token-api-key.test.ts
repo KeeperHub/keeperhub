@@ -15,6 +15,7 @@ const {
   mockIssueCliDeviceApiKey,
   mockHashSessionToken,
   mockGetOrgRole,
+  mockReadOrganization,
   sessionRows,
   userRows,
   selectCalls,
@@ -24,10 +25,8 @@ const {
   mockIssueCliDeviceApiKey: vi.fn(),
   mockHashSessionToken: vi.fn((token: string) => `hashed:${token}`),
   mockGetOrgRole: vi.fn(),
-  sessionRows: [] as Array<{
-    userId: string;
-    activeOrganizationId: string | null;
-  }>,
+  mockReadOrganization: vi.fn(),
+  sessionRows: [] as Array<{ userId: string }>,
   userRows: [] as Array<{ email: string | null }>,
   selectCalls: [] as unknown[],
 }));
@@ -36,10 +35,10 @@ vi.mock("drizzle-orm", () => ({
   eq: (column: unknown, value: unknown) => ({ column, value }),
 }));
 
-const { mockGetSession } = vi.hoisted(() => ({ mockGetSession: vi.fn() }));
+vi.mock("@/lib/auth", () => ({ auth: {} }));
 
-vi.mock("@/lib/auth", () => ({
-  auth: { api: { getSession: mockGetSession } },
+vi.mock("@/lib/cli-login-organization", () => ({
+  readCliLoginOrganization: mockReadOrganization,
 }));
 
 vi.mock("better-auth/next-js", () => ({
@@ -51,6 +50,7 @@ vi.mock("@/lib/auth-session-token-hash", () => ({
 }));
 
 vi.mock("@/lib/organization-api-key", () => ({
+  CLI_KEY_DAYS: 30,
   issueCliDeviceApiKey: mockIssueCliDeviceApiKey,
 }));
 
@@ -80,7 +80,6 @@ vi.mock("@/lib/db/schema", () => ({
   sessions: {
     token: "sessions.token",
     userId: "sessions.userId",
-    activeOrganizationId: "sessions.activeOrganizationId",
   },
   users: { id: "users.id", email: "users.email" },
 }));
@@ -118,7 +117,7 @@ function postRequest(url: string): Request {
   return new Request(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ grant_type: "device_code" }),
+    body: JSON.stringify({ grant_type: "device_code", device_code: "dev-1" }),
   });
 }
 
@@ -134,11 +133,11 @@ beforeEach(() => {
   selectCalls.length = 0;
   sessionRows.length = 0;
   userRows.length = 0;
-  mockGetSession.mockReset();
-  mockGetSession.mockResolvedValue({ session: { requiresMfa: false } });
   mockHandlerPost.mockReset();
   mockIssueCliDeviceApiKey.mockReset();
   mockIssueCliDeviceApiKey.mockResolvedValue("kh_generated_key");
+  mockReadOrganization.mockReset();
+  mockReadOrganization.mockResolvedValue("org-1");
   mockGetOrgRole.mockReset();
   mockGetOrgRole.mockResolvedValue("member");
   mockHandlerPost.mockResolvedValue(jsonResponse({ success: true }));
@@ -146,7 +145,7 @@ beforeEach(() => {
 
 describe("device token - API key issuance", () => {
   it("returns an org API key instead of the session token", async () => {
-    sessionRows.push({ userId: "user-1", activeOrganizationId: "org-1" });
+    sessionRows.push({ userId: "user-1" });
     userRows.push({ email: "dev@example.com" });
     mockHandlerPost.mockResolvedValue(
       jsonResponse({
@@ -166,10 +165,11 @@ describe("device token - API key issuance", () => {
     // Unrelated fields from the grant response survive the swap.
     expect(body.scope).toBe("");
     expect(body.token_type).toBe("Bearer");
+    expect(body.expires_in).toBe(30 * 24 * 60 * 60);
   });
 
-  it("mints the key against the approving user and their active org", async () => {
-    sessionRows.push({ userId: "user-1", activeOrganizationId: "org-1" });
+  it("mints the key for the organization that was approved", async () => {
+    sessionRows.push({ userId: "user-1" });
     userRows.push({ email: "dev@example.com" });
     mockHandlerPost.mockResolvedValue(
       jsonResponse({ access_token: "raw-session-token" })
@@ -181,14 +181,20 @@ describe("device token - API key issuance", () => {
       userId: "user-1",
       userEmail: "dev@example.com",
       organizationId: "org-1",
+      role: "member",
       auditMetadata: { ip: "203.0.113.1" },
     });
+    // Read before the grant, which deletes the code.
+    expect(mockReadOrganization).toHaveBeenCalledWith("dev-1");
+    expect(mockReadOrganization.mock.invocationCallOrder[0]).toBeLessThan(
+      mockHandlerPost.mock.invocationCallOrder[0]
+    );
     // The session is found by hashed token, since that is how sessions are stored.
     expect(mockHashSessionToken).toHaveBeenCalledWith("raw-session-token");
   });
 
   it("refuses the grant for a viewer, minting no key and leaking no session token", async () => {
-    sessionRows.push({ userId: "user-1", activeOrganizationId: "org-1" });
+    sessionRows.push({ userId: "user-1" });
     mockGetOrgRole.mockResolvedValue("viewer");
     mockHandlerPost.mockResolvedValue(
       jsonResponse({ access_token: "raw-session-token" })
@@ -204,8 +210,23 @@ describe("device token - API key issuance", () => {
     expect(JSON.stringify(body)).not.toContain("raw-session-token");
   });
 
-  it("fails the grant when the account has no active organization", async () => {
-    sessionRows.push({ userId: "user-1", activeOrganizationId: null });
+  it("refuses the grant for someone who left the organization after approving", async () => {
+    sessionRows.push({ userId: "user-1" });
+    mockGetOrgRole.mockResolvedValue(null);
+    mockHandlerPost.mockResolvedValue(
+      jsonResponse({ access_token: "raw-session-token" })
+    );
+
+    const res = await POST(postRequest(TOKEN_URL));
+
+    expect(res.status).toBe(403);
+    expect(mockIssueCliDeviceApiKey).not.toHaveBeenCalled();
+    expect(JSON.stringify(await res.json())).not.toContain("raw-session-token");
+  });
+
+  it("fails the grant when no organization was approved for it", async () => {
+    mockReadOrganization.mockResolvedValue(null);
+    sessionRows.push({ userId: "user-1" });
     mockHandlerPost.mockResolvedValue(
       jsonResponse({ access_token: "raw-session-token" })
     );
@@ -220,7 +241,7 @@ describe("device token - API key issuance", () => {
   });
 
   it("fails the grant when key issuance throws, leaking no session token", async () => {
-    sessionRows.push({ userId: "user-1", activeOrganizationId: "org-1" });
+    sessionRows.push({ userId: "user-1" });
     userRows.push({ email: "dev@example.com" });
     mockIssueCliDeviceApiKey.mockRejectedValue(new Error("insert failed"));
     mockHandlerPost.mockResolvedValue(
@@ -256,33 +277,5 @@ describe("device token - API key issuance", () => {
 
     expect(mockIssueCliDeviceApiKey).not.toHaveBeenCalled();
     expect((await res.json()).access_token).toBe("some-other-token");
-  });
-});
-
-describe("device approve - step-up gate", () => {
-  const APPROVE_URL = "https://app.example.com/api/auth/device/approve";
-
-  it("refuses approval for a session that still requires MFA", async () => {
-    mockGetSession.mockResolvedValue({ session: { requiresMfa: true } });
-
-    const res = await POST(postRequest(APPROVE_URL));
-    const body = (await res.json()) as Record<string, unknown>;
-
-    expect(res.status).toBe(403);
-    expect(body.error).toBe("access_denied");
-    expect(mockHandlerPost).not.toHaveBeenCalled();
-  });
-
-  it("allows approval for a step-up verified session", async () => {
-    const res = await POST(postRequest(APPROVE_URL));
-
-    expect(res.status).toBe(200);
-    expect(mockHandlerPost).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not look up the session for other endpoints", async () => {
-    await POST(postRequest(TOKEN_URL));
-
-    expect(mockGetSession).not.toHaveBeenCalled();
   });
 });

@@ -17,6 +17,7 @@ const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 const VIEWER_EXEMPT_EXACT_PATHS = new Set<string>([
   "/api/user",
+  "/api/user/cli-login",
   "/api/user/delete",
   "/api/user/display-name",
   "/api/user/forgot-password",

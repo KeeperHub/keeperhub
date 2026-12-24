@@ -22,6 +22,8 @@ export const STEP_UP_ACTIONS = {
   // sensitive capability from the user's perspective.
   apiKeyManage: "user_api_key_manage",
   orgApiKeyManage: "org_api_key_manage",
+  // Approving a CLI login mints an organization API key.
+  cliLogin: "cli_login",
   emailChange: "email_change",
   passwordChange: "password_change",
   accountDeactivate: "account_deactivate",
