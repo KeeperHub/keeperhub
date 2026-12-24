@@ -1,7 +1,8 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { member, users } from "@/lib/db/schema";
+import { users } from "@/lib/db/schema";
 import { sendSecurityAlertEmail } from "@/lib/email";
+import { ErrorCategory, logSystemWarn } from "@/lib/logging";
 import { describeAuditAction } from "@/lib/security/audit-actions";
 import { isHighRiskAuditAction } from "@/lib/security/audit-alerts";
 
@@ -14,15 +15,14 @@ export type OwnerAlertInput = {
   when: Date;
 };
 
+/** Active owners only, at an address that reaches them (a wallet login is not an inbox). */
 async function resolveOwnerEmails(organizationId: string): Promise<string[]> {
-  const rows = await db
-    .select({ email: users.email })
-    .from(member)
-    .innerJoin(users, eq(users.id, member.userId))
-    .where(
-      and(eq(member.organizationId, organizationId), eq(member.role, "owner"))
-    );
-  return rows.map((r) => r.email).filter((e): e is string => Boolean(e));
+  // Loaded when needed: it is server-only, and everything that writes the audit
+  // log would otherwise pull it in.
+  const { loadOrgMembers, reachableEmails } = await import(
+    "@/lib/notifications/org-recipients"
+  );
+  return reachableEmails(await loadOrgMembers(organizationId, ["owner"]));
 }
 
 async function resolveActorLabel(
@@ -51,6 +51,15 @@ async function emailOwners(
     resolveOwnerEmails(orgId),
     resolveActorLabel(input.actorUserId, input.actorLabel),
   ]);
+  if (emails.length === 0) {
+    logSystemWarn(
+      ErrorCategory.EXTERNAL_SERVICE,
+      "[Security alert] No owner can be emailed",
+      new Error("No active owner with a verified address"),
+      { organization_id: orgId, action: input.action }
+    );
+    return;
+  }
   const { phrase } = describeAuditAction(input.action);
   await Promise.all(
     emails.map((email) =>
