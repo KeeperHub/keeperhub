@@ -205,9 +205,7 @@ export async function checkAndReserveExecution(
     // daily charge is value the native caps cannot see, so it does not qualify.
     if (reserved === BigInt(0) && !params.stablecoinDaily) {
       await insertReservation();
-      // Not charged while halted: if it is a send, its step refuses it.
-      const uncharged = await isOrgHalted(tx, params.organizationId);
-      return { allowed: true, executionId: id, uncharged } as const;
+      return { allowed: true, executionId: id } as const;
     }
 
     // Org incident circuit breaker: fail every value-moving direct execution
@@ -255,15 +253,11 @@ export async function checkAndReserveExecution(
 
     await insertReservation();
 
-    return { allowed: true, executionId: id, uncharged: false } as const;
+    return { allowed: true, executionId: id } as const;
   });
 
   if (!reserve.allowed) {
     return reserve;
-  }
-  const admitted = { allowed: true, executionId: reserve.executionId } as const;
-  if (reserve.uncharged) {
-    return admitted;
   }
 
   // PAYG: settle the per-execution price now that the row is reserved, outside
@@ -284,5 +278,5 @@ export async function checkAndReserveExecution(
     return { allowed: false, reason: charge.message };
   }
 
-  return admitted;
+  return reserve;
 }

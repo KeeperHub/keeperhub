@@ -101,14 +101,7 @@ describe("checkAndReserveExecution circuit breaker", () => {
 
     expect(result).toMatchObject({ allowed: true });
     expect(state.inserted).toHaveLength(1);
-    // The step may be a send that is about to be refused.
-    expect(state.charges).toBe(0);
-
-    state.orgHaltedAt = null;
-    await checkAndReserveExecution({
-      ...BASE,
-      reserved: { kind: "evm", valueWei: "0" },
-    });
+    // A halt does not make reads free.
     expect(state.charges).toBe(1);
   });
 });

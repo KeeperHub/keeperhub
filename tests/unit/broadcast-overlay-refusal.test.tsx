@@ -82,21 +82,6 @@ it("a refusal of the first request goes back with its reason instead of waiting 
     (button) => button.textContent === "Continue"
   );
   await act(async () => next?.click());
-  // Some versions of the codes step ask for the email only once a code is typed.
-  if (post.mock.calls.length === 0) {
-    const input = container.querySelector("input") as HTMLInputElement;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        "value"
-      )?.set?.call(input, "123456");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    const go = [...container.querySelectorAll("button")].find((button) =>
-      ["Continue", "Next"].includes(button.textContent ?? "")
-    );
-    await act(async () => go?.click());
-  }
   expect(post).toHaveBeenCalledTimes(1);
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
     "breaker is engaged"
