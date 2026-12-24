@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   checkDualFactorRateLimit,
+  refuseTooManyAttempts,
   resetDualFactor,
   resetDualFactorRateLimitState,
 } from "@/lib/mfa/dual-factor-rate-limit";
@@ -8,6 +9,7 @@ import {
 describe("dual-factor rate limit", () => {
   afterEach(() => {
     resetDualFactorRateLimitState();
+    vi.useRealTimers();
   });
 
   it("allows the first attempts and blocks after the limit", () => {
@@ -46,5 +48,19 @@ describe("dual-factor rate limit", () => {
     resetDualFactor(userId, action);
 
     expect(checkDualFactorRateLimit(userId, action).allowed).toBe(true);
+  });
+
+  it("refuses for 15 minutes, saying how long is left", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const attempt = () => refuseTooManyAttempts("user_1", "totp_only");
+    for (const _ of Array.from({ length: 10 })) {
+      expect(attempt()).toBeNull();
+    }
+    const message = async () => (await attempt()?.json())?.error;
+    expect(await message()).toBe("Too many attempts. Try again in 15 minutes.");
+    vi.setSystemTime(14 * 60_000 + 1);
+    expect(await message()).toBe("Too many attempts. Try again in 1 minute.");
+    vi.setSystemTime(15 * 60_000);
+    expect(attempt()).toBeNull();
   });
 });
