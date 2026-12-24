@@ -16,6 +16,7 @@ import {
   logUserError,
   logWarn,
 } from "@/lib/logging";
+import { DIGEST_UNREACHABLE_REASON } from "@/lib/notifications/digest-messages";
 import { requestExpiry } from "@/lib/org/request-expiry";
 import { SUPPORT_EMAIL } from "@/lib/social-links";
 
@@ -610,7 +611,7 @@ KeeperHub - Blockchain Workflow Automation
 // Line breaks would let a crafted name add lines to the subject.
 const SUBJECT_LINE_BREAKS = /[\r\n]+/g;
 
-type OwnershipEmail = {
+type NoticeEmail = {
   email: string;
   subject: string;
   title: string;
@@ -622,7 +623,7 @@ type OwnershipEmail = {
 };
 
 // Paragraphs and footer are plain text; they are escaped for the HTML part.
-async function sendOwnershipEmail(mail: OwnershipEmail): Promise<boolean> {
+async function sendNoticeEmail(mail: NoticeEmail): Promise<boolean> {
   const subject = mail.subject.replace(SUBJECT_LINE_BREAKS, " ");
   const text = [
     "Hi,",
@@ -692,7 +693,7 @@ export function sendOwnershipRequestEmail(data: {
   walletAccount?: boolean;
 }): Promise<boolean> {
   const { organizationName: org, requesterName: from } = data;
-  return sendOwnershipEmail({
+  return sendNoticeEmail({
     email: data.email,
     subject: `${from} wants to make you the Owner of ${org}`,
     title: `Become the Owner of ${org}?`,
@@ -716,7 +717,7 @@ export function sendOwnershipDeclinedEmail(data: {
   settingsUrl: string;
 }): Promise<boolean> {
   const { organizationName: org, adminName: who } = data;
-  return sendOwnershipEmail({
+  return sendNoticeEmail({
     email: data.email,
     subject: `${who} declined to become the Owner of ${org}`,
     title: `${who} declined`,
@@ -735,7 +736,7 @@ export function sendOwnershipTransferredEmail(
   data: OwnershipChangeData & { previousOwnerName: string; moved: MovedEmails }
 ): Promise<boolean> {
   const { organizationName: org, previousOwnerName: from } = data;
-  return sendOwnershipEmail({
+  return sendNoticeEmail({
     email: data.email,
     subject: `You are now the Owner of ${org} on KeeperHub`,
     title: `You are now the Owner of ${org}`,
@@ -761,7 +762,7 @@ export function sendOwnershipHandedOverEmail(
   data: OwnershipChangeData & { newOwnerName: string; moved: MovedEmails }
 ): Promise<boolean> {
   const { organizationName: org, newOwnerName: to } = data;
-  return sendOwnershipEmail({
+  return sendNoticeEmail({
     email: data.email,
     subject: `You are now an Admin of ${org} on KeeperHub`,
     title: `You are now an Admin of ${org}`,
@@ -775,6 +776,28 @@ export function sendOwnershipHandedOverEmail(
     link: data.settingsUrl,
     linkLabel: SETTINGS_LABEL,
     failure: "previous owner notice",
+  });
+}
+
+/** Tell the owner (or admins) that the digest was turned off because nobody could get it. */
+export function sendDigestOffEmail(data: {
+  email: string;
+  organizationName: string;
+  settingsUrl: string;
+}): Promise<boolean> {
+  const { organizationName: org } = data;
+  return sendNoticeEmail({
+    email: data.email,
+    subject: `The execution digest for ${org} is off`,
+    title: "The execution digest is off",
+    paragraphs: [
+      `The execution digest is the scheduled email summary of workflow runs, failures and gas spend. The people chosen to get it for ${org} cannot receive it: ${DIGEST_UNREACHABLE_REASON}. So it was turned off, and no summary was sent this time. This does not stop or change your workflows. You can see their runs under Analytics.`,
+      "To send it again, turn it on under Settings > Organization > Notifications and choose at least one subscriber.",
+    ],
+    footer: `You get this because you are an owner or admin of ${org}.`,
+    link: data.settingsUrl,
+    linkLabel: "Open notification settings",
+    failure: "execution digest off notice",
   });
 }
 

@@ -48,10 +48,14 @@ vi.mock("sonner", () => ({
 vi.mock("@/components/organization/use-digest-deep-link", () => ({
   useDigestSettingsOpener: () => undefined,
 }));
-// The other tabs' sections are not under test.
 vi.mock("@/components/organization/execution-digest-section", () => ({
-  ExecutionDigestSection: () => null,
+  ExecutionDigestSection: ({ onNavigate }: { onNavigate: () => void }) => (
+    <button onClick={onNavigate} type="button">
+      digest link
+    </button>
+  ),
 }));
+// The other tabs' sections are not under test.
 vi.mock("@/components/organization/mfa-enforcement-section", () => ({
   MfaEnforcementSection: () => null,
 }));
@@ -263,6 +267,13 @@ describe("ManageOrgsModal leave", () => {
     expect(mocks.listMembers.mock.calls.length).toBeGreaterThan(loads);
     expect(refetchOrganizations).toHaveBeenCalled();
   });
+});
+
+it("closes when a link in the digest settings is followed", async () => {
+  mocks.role = "owner";
+  await openManagedOrg();
+  act(() => buttonNamed("digest link")?.click());
+  expect(mocks.onOpenChange).toHaveBeenCalledWith(false);
 });
 
 describe("ManageOrgsModal member changes", () => {

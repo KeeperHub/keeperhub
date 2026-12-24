@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  sendDigestOffEmail,
   sendOwnershipDeclinedEmail,
   sendOwnershipHandedOverEmail,
   sendOwnershipRequestEmail,
@@ -250,5 +251,23 @@ describe("ownership emails", () => {
     expect(sent.html).not.toContain("<img src=x");
     expect(sent.html).not.toContain("<b>Org</b>");
     expect(sent.html).toContain("&lt;b&gt;Org&lt;/b&gt;");
+  });
+
+  it("says the digest was turned off, and how to turn it on", async () => {
+    await sendDigestOffEmail({
+      email: "sam@example.com",
+      organizationName: "Acme <Ops>",
+      settingsUrl: "https://app.example/settings/org_1/notifications",
+    });
+    const sent = lastSent();
+    expect(sent.subject).toBe("The execution digest for Acme <Ops> is off");
+    expect(sent.html).toContain("Acme &lt;Ops&gt;");
+    expect(sent.text).toContain("This does not stop or change your workflows.");
+    expect(sent.text).toContain(
+      "Open notification settings: https://app.example/settings/org_1/notifications"
+    );
+    expect(sent.text).toContain(
+      "You get this because you are an owner or admin of Acme <Ops>."
+    );
   });
 });

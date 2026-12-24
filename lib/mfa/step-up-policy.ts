@@ -24,6 +24,8 @@ export const STEP_UP_ACTIONS = {
   orgApiKeyManage: "org_api_key_manage",
   // Approving an app that may do more than read hands out access like a key.
   agentAccess: "agent_access",
+  // Approving a CLI login mints an organization API key.
+  cliLogin: "cli_login",
   emailChange: "email_change",
   passwordChange: "password_change",
   accountDeactivate: "account_deactivate",

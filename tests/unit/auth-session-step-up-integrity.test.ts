@@ -17,6 +17,21 @@ function contextWithSession(session: Record<string, unknown>): unknown {
   return { context: { session: { session } } };
 }
 
+async function postStatus(path: string): Promise<number> {
+  const { auth } = await import("@/lib/auth");
+  const response = await auth.handler(
+    new Request(`http://localhost:3000/api/auth${path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "http://localhost:3000",
+      },
+      body: "{}",
+    })
+  );
+  return response.status;
+}
+
 describe("session step-up integrity", () => {
   beforeAll(async () => {
     await loadOptions();
@@ -38,6 +53,47 @@ describe("session step-up integrity", () => {
   it("disables the update-session endpoint", async () => {
     const options = await loadOptions();
     expect(options.disabledPaths).toContain("/update-session");
+  });
+
+  it.each([
+    "/two-factor/enable",
+    "/two-factor/disable",
+    "/two-factor/get-totp-uri",
+    "/two-factor/generate-backup-codes",
+    "/two-factor/verify-totp",
+    "/two-factor/send-otp",
+    "/two-factor/verify-otp",
+    "/change-password",
+    "/request-password-reset",
+    "/reset-password",
+    "/forget-password/email-otp",
+    "/email-otp/request-password-reset",
+    "/email-otp/reset-password",
+    "/revoke-session",
+    "/revoke-sessions",
+    "/revoke-other-sessions",
+  ])("answers 404 on better-auth's own %s", async (path) => {
+    for (const suffix of ["", "/"]) {
+      expect(await postStatus(`${path}${suffix}`)).toBe(404);
+    }
+  });
+
+  it("keeps the backup code endpoint: nothing else takes one", async () => {
+    expect(await postStatus("/two-factor/verify-backup-code")).not.toBe(404);
+  });
+
+  it("closes the built-in CLI approval to requests, not to our own route", async () => {
+    const { auth } = await import("@/lib/auth");
+    for (const path of ["/device/approve", "/device/approve/"]) {
+      expect(await postStatus(path)).toBe(404);
+    }
+    // Called in code it runs, and here refuses because nobody is signed in.
+    await expect(
+      auth.api.deviceApprove({
+        body: { userCode: "ABCD1234" },
+        headers: new Headers(),
+      })
+    ).rejects.toMatchObject({ statusCode: 401 });
   });
 
   it("disables id token sign-in for google", async () => {

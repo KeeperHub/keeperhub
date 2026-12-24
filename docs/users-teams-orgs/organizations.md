@@ -66,6 +66,21 @@ Workflows created within an organization are automatically shared with everyone 
 - Members, admins, and owners can edit, run, enable, and disable workflows
 - Viewers see workflows in a read-only editor
 
+## Execution Digest
+
+On paid plans, owners and admins can have an email summary of the organization's workflow runs, failures and gas spend sent on a schedule:
+
+1. Go to Settings > Organization > Notifications
+2. Turn on **Email an execution summary on a schedule**
+3. Pick one or more frequencies: daily, weekly (Tuesdays) or monthly (on the 1st), all at 14:00 UTC
+4. Tick at least one subscriber and click **Save changes**
+
+Nothing is sent for a period without runs. Skipped runs count as runs here.
+
+Only an owner or admin with an active account and a verified email can get it. Wallet accounts add an email under Account security. Someone who stops being an owner or admin, is deactivated or has no verified email stops getting it, and the other subscribers still do. If they become an owner or admin again, are reactivated or verify an email, they get it again, unless the digest was turned off or its settings were saved in between.
+
+If nobody chosen can get it when it is next due, the digest is turned off, and the owner gets an email saying so (the admins do if the owner has no verified email). Your workflows keep running as before. To send it again, turn it on and tick at least one subscriber.
+
 ## Leaving an Organization
 
 Admins, members, and viewers can leave an organization at any time:

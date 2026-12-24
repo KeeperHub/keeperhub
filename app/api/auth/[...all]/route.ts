@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { hashSessionToken } from "@/lib/auth-session-token-hash";
+import { takeCliLoginOrganization } from "@/lib/cli-login-organization";
 import { db } from "@/lib/db";
 import { sessions, users } from "@/lib/db/schema";
 import { HttpStatus } from "@/lib/http-status";
@@ -12,8 +13,8 @@ import {
   encodePendingOauthMfaCookie,
 } from "@/lib/oauth-mfa-cookie";
 import { withKeepsOwnerReply } from "@/lib/org/keeps-owner";
-import { isViewerRole } from "@/lib/organization/role-label";
-import { issueCliDeviceApiKey } from "@/lib/organization-api-key";
+import { canEditOrg, isViewerRole } from "@/lib/organization/role-label";
+import { CLI_KEY_DAYS, issueCliDeviceApiKey } from "@/lib/organization-api-key";
 import {
   buildPendingSignupSetCookie,
   encodePendingSignupCookie,
@@ -21,6 +22,7 @@ import {
 import { sanitizeNextPath } from "@/lib/sanitize-next-path";
 import { buildAuditMetadata } from "@/lib/security/audit-log";
 import { getOrgRole } from "@/lib/security/org-role";
+import { DAY_MS } from "@/lib/utils/duration";
 
 const handlers = toNextJsHandler(auth);
 
@@ -307,6 +309,21 @@ async function interceptOauthCallback(
   return response;
 }
 
+const isDeviceTokenRequest = (req: Request): boolean =>
+  new URL(req.url).pathname.endsWith("/device/token");
+
+/** Read before the grant consumes the request body. */
+async function deviceCodeOf(req: Request): Promise<string | null> {
+  if (!isDeviceTokenRequest(req)) {
+    return null;
+  }
+  const body = (await req
+    .clone()
+    .json()
+    .catch(() => null)) as { device_code?: unknown } | null;
+  return typeof body?.device_code === "string" ? body.device_code : null;
+}
+
 /**
  * Swap the device grant's session token for an organization API key.
  *
@@ -326,10 +343,10 @@ async function interceptOauthCallback(
  */
 async function issueApiKeyForDeviceGrant(
   req: Request,
-  res: Response
+  res: Response,
+  code: string | null
 ): Promise<Response> {
-  const url = new URL(req.url);
-  if (!(url.pathname.endsWith("/device/token") && res.ok)) {
+  if (!(isDeviceTokenRequest(req) && res.ok)) {
     return res;
   }
 
@@ -345,46 +362,40 @@ async function issueApiKeyForDeviceGrant(
   }
 
   try {
-    // The session row carries both the approving user and the org the
-    // session.create.after hook resolved for them.
+    const organizationId = code ? await takeCliLoginOrganization(code) : null;
     const [sessionRow] = await db
-      .select({
-        userId: sessions.userId,
-        activeOrganizationId: sessions.activeOrganizationId,
-      })
+      .select({ userId: sessions.userId })
       .from(sessions)
       .where(eq(sessions.token, hashSessionToken(accessToken)))
       .limit(1);
 
-    if (!sessionRow?.activeOrganizationId) {
-      // Without an org there is no key to mint. Fail the grant rather than
-      // hand back a session token that authenticates nothing.
+    if (!(sessionRow && organizationId)) {
+      // Fail the grant rather than guess an organization or hand back a
+      // session token that authenticates nothing.
       logSystemError(
         ErrorCategory.AUTH,
-        "[Device] No active organization for device grant; cannot issue API key",
-        new Error("device_grant_no_active_org"),
+        "[Device] No approved organization for device grant; cannot issue API key",
+        new Error("device_grant_no_approved_org"),
         { endpoint: "/api/auth/device/token" }
       );
       return NextResponse.json(
         {
           error: "server_error",
           error_description:
-            "No active organization for this account; cannot complete device login.",
+            "Could not complete this login. Run kh auth login again.",
         },
         { status: HttpStatus.INTERNAL_SERVER_ERROR }
       );
     }
 
-    const role = await getOrgRole(
-      sessionRow.userId,
-      sessionRow.activeOrganizationId
-    );
-    if (isViewerRole(role)) {
+    const role = await getOrgRole(sessionRow.userId, organizationId);
+    if (!canEditOrg(role)) {
       return NextResponse.json(
         {
           error: "access_denied",
-          error_description:
-            "Viewers have UI-only access to this organization; CLI login is not available.",
+          error_description: isViewerRole(role)
+            ? "Viewers have UI-only access to this organization; CLI login is not available."
+            : "This account is no longer in the organization; CLI login is not available.",
         },
         {
           status: HttpStatus.FORBIDDEN,
@@ -402,12 +413,18 @@ async function issueApiKeyForDeviceGrant(
     const apiKey = await issueCliDeviceApiKey({
       userId: sessionRow.userId,
       userEmail: user?.email ?? null,
-      organizationId: sessionRow.activeOrganizationId,
+      organizationId,
+      role,
       auditMetadata: buildAuditMetadata(req),
     });
 
     return NextResponse.json(
-      { ...body, access_token: apiKey, token_type: "Bearer" },
+      {
+        ...body,
+        access_token: apiKey,
+        token_type: "Bearer",
+        expires_in: (CLI_KEY_DAYS * DAY_MS) / 1000,
+      },
       { status: res.status, headers: { "Cache-Control": "no-store" } }
     );
   } catch (error) {
@@ -425,33 +442,6 @@ async function issueApiKeyForDeviceGrant(
       { status: HttpStatus.INTERNAL_SERVER_ERROR }
     );
   }
-}
-
-/** Refuse /device/approve while the session still needs MFA step-up. */
-async function blockDeviceApprovalPendingMfa(
-  req: Request
-): Promise<NextResponse | null> {
-  if (!new URL(req.url).pathname.endsWith("/device/approve")) {
-    return null;
-  }
-  const session = await auth.api.getSession({ headers: req.headers });
-  const sessionRow = session?.session as
-    | { requiresMfa?: boolean | null }
-    | undefined;
-  if (sessionRow?.requiresMfa !== true) {
-    return null;
-  }
-  return NextResponse.json(
-    {
-      error: "access_denied",
-      error_description:
-        "Complete two-factor verification in the browser before approving CLI login.",
-    },
-    {
-      status: HttpStatus.FORBIDDEN,
-      headers: { "Cache-Control": "no-store" },
-    }
-  );
 }
 
 /**
@@ -515,13 +505,10 @@ export async function POST(req: Request) {
     if (blocked) {
       return blocked;
     }
-    const mfaPending = await blockDeviceApprovalPendingMfa(req);
-    if (mfaPending) {
-      return mfaPending;
-    }
+    const code = await deviceCodeOf(req);
     const res = await withKeepsOwnerReply(() => handlers.POST(req));
     return normalizeRateLimitRetryAfter(
-      await issueApiKeyForDeviceGrant(req, res)
+      await issueApiKeyForDeviceGrant(req, res, code)
     );
   } catch (error) {
     logSystemError(ErrorCategory.AUTH, "[Auth POST] Handler error:", error, {
