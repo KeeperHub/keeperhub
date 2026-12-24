@@ -338,8 +338,11 @@ describe("shared error module keeps the per-workflow route graph clean", () => {
     );
   });
 
-  it("workflow-server still carries the barrel import it needs for itself", () => {
+  it("workflow-server gets the barrel import it needs from wallet-steps", () => {
     expect(sourceOf("lib/mcp/workflow-server.ts")).toMatch(
+      /from\s+["']@\/lib\/mcp\/wallet-steps["']/
+    );
+    expect(sourceOf("lib/mcp/wallet-steps.ts")).toMatch(
       /^import\s+["']@\/protocols["'];$/m
     );
   });

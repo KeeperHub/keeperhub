@@ -81,6 +81,25 @@ describe("mcp curator tools — org-scope and auth enforcement", () => {
     expect(body.error).toBe("Workflow not found");
   });
 
+  it("POST names the wallet step that blocks a read listing", async () => {
+    mockAuth();
+    vi.mocked(listWorkflow).mockResolvedValue({
+      ok: false,
+      error: "WALLET_STEP_IN_READ_LISTING",
+      details: { reason: 'The step "Pay out" sends.' },
+    });
+
+    const res = await POST(
+      makePostRequest({ slug: "my-workflow" }),
+      makeParams()
+    );
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({
+      error: "WALLET_STEP_IN_READ_LISTING",
+      message: expect.stringContaining('The step "Pay out"'),
+    });
+  });
+
   it("org-scope 404: DELETE returns 404 when unlist helper returns NOT_FOUND", async () => {
     mockAuth();
     vi.mocked(unlistWorkflow).mockResolvedValue({

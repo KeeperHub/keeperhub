@@ -1303,6 +1303,44 @@ describe("PATCH /api/workflows/[workflowId] — listing fields", () => {
     expect(response.status).toBe(200);
   });
 
+  it.each([
+    ["listing it", { isListed: false }, { isListed: true }],
+    ["adding it to a listing", { isListed: true }, { nodes: "wallet" }],
+  ])("LIST-VALIDATE wallet step: refuses %s", async (_name, row, patch) => {
+    const walletNode = {
+      ...goodNode,
+      id: "send",
+      data: {
+        ...goodNode.data,
+        label: "Pay out",
+        config: { actionType: "web3/transfer-token" },
+      },
+    };
+    mockWorkflowsFindFirst.mockResolvedValue(
+      makeWorkflow({
+        ...row,
+        listedSlug: "live-wf",
+        inputSchema: { type: "object" },
+        nodes: row.isListed ? [goodNode] : [walletNode],
+      })
+    );
+
+    const response = await PATCH(
+      createRequest(
+        "PATCH",
+        "nodes" in patch ? { nodes: [walletNode], edges: [] } : patch
+      ),
+      { params: mockParams }
+    );
+
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({
+      error: "WALLET_STEP_IN_READ_LISTING",
+      message: expect.stringContaining('The step "Pay out"'),
+    });
+    expect(mockUpdateReturning).not.toHaveBeenCalled();
+  });
+
   it("LIST-VALIDATE transition to listed write workflow with read-only nodes: rejects MISSING_WRITE_ACTION", async () => {
     // Covers the isTransitioningToListed branch of the write-action gate —
     // the previous PATCH-route tests only exercised the already-listed branch.

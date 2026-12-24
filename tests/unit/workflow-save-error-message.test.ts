@@ -29,6 +29,17 @@ describe("workflowSaveErrorMessage", () => {
     expect(workflowSaveErrorMessage(error, "Failed to save")).toBe(SUMMARY);
   });
 
+  it("shows why an edit to a listed workflow is refused", () => {
+    for (const code of [
+      "WALLET_STEP_IN_READ_LISTING",
+      "WORKFLOW_TYPE_FROZEN",
+      "MISSING_WRITE_ACTION",
+    ]) {
+      const error = new ApiError(422, code, "Remove it");
+      expect(workflowSaveErrorMessage(error, "Failed")).toBe("Remove it");
+    }
+  });
+
   it("keeps the fallback for any other failure", () => {
     expect(
       workflowSaveErrorMessage(

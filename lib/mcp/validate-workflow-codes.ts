@@ -12,6 +12,8 @@ export const VALIDATION_ERROR_CODES = {
   UNKNOWN_OUTPUT_MAPPING_NODE: "unknown-output-mapping-node",
   MISSING_WRITE_ACTION_FOR_WRITE_WORKFLOW:
     "missing-write-action-for-write-workflow",
+  // Listed as "read", so any caller would run it from the owner's wallet.
+  WALLET_STEP_IN_READ_LISTING: "wallet-step-in-read-listing",
   // Web3 codes added in Plan 48-02:
   UNKNOWN_CHAIN_ID: "unknown-chain-id",
   INVALID_TOKEN_ADDRESS: "invalid-token-address",

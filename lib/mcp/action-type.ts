@@ -34,6 +34,13 @@ const NON_CALLDATA_MUTATING_ACTION_TYPES = new Set([
   "web3/approve-token",
   "web3/transfer-funds",
   "web3/transfer-token",
+  "web3/transfer-spl-token",
+  "web3/send-raw-solana-instruction",
+  "web3/call-solana-program-anchor",
+  // A signature can be a permit or an order, so it can move funds too.
+  "web3/sign-typed-data",
+  "agent-gateway/sign-payment",
+  "robinhood/trade-stock-token",
   // Tempo is a stablecoin chain with no native gas token, so none of its
   // writes carry native value and the daily value cap never sees them. Every
   // one broadcasts a signed TIP-20 transaction from the org wallet, and none

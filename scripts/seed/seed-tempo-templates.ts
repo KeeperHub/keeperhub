@@ -1,8 +1,8 @@
 #!/usr/bin/env tsx
 
 /**
- * Seed the three Tempo demo workflow templates as listed, public,
- * deployable workflows (invoice reconciliation, batch payroll, treasury
+ * Seed the Tempo demo workflow templates as public, deployable workflows,
+ * listed for callers only when they send nothing from the wallet (invoice reconciliation, batch payroll, treasury
  * sweep). They surface automatically through /api/workflows/public and MCP
  * deploy_template.
  *
@@ -27,6 +27,7 @@ import postgres from "postgres";
 
 import { getDatabaseUrl } from "../../lib/db/connection-utils";
 import { member, users, workflows } from "../../lib/db/schema";
+import { hasWalletStep } from "../../lib/mcp/wallet-steps";
 import { TEMPO_TEMPLATE_FIXTURES } from "./fixtures/tempo-templates";
 
 /** Gap in ms between seededAt and updatedAt that indicates a user edit. */
@@ -53,7 +54,8 @@ export async function seedTempoTemplates(
       visibility: "public" as const,
       enabled: false,
       featured: false,
-      isListed: true,
+      // Callers of a listing run it from its owner's wallet.
+      isListed: !hasWalletStep(fixture.nodes),
       listedSlug: fixture.listedSlug,
       listedAt: now,
       inputSchema: fixture.inputSchema,

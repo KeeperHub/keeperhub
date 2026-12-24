@@ -608,7 +608,7 @@ describe("workflow listing lifecycle", () => {
     expect(result.listing.workflowType).toBe("write");
   });
 
-  it("list: does NOT classify a transfer-token node as 'write' (not calldata-generatable)", async () => {
+  it("list: refuses a transfer-token node, which callers would run from the owner's wallet", async () => {
     workflowState.workflowType = "read";
     workflowState.nodes = [
       {
@@ -624,11 +624,11 @@ describe("workflow listing lifecycle", () => {
       slug: "transfer-only",
     });
 
-    expect(result.ok).toBe(true);
-    if (!result.ok) {
-      return;
-    }
-    expect(result.listing.workflowType).toBe("read");
+    expect(result).toMatchObject({
+      ok: false,
+      error: "WALLET_STEP_IN_READ_LISTING",
+    });
+    expect(workflowState.isListed).not.toBe(true);
   });
 
   // ──────────────────────────────────────────────────────────────────────

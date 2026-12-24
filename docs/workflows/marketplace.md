@@ -17,11 +17,12 @@ Payments settle in USDC on Base (via x402) or USDC.e on Tempo (via MPP). Agents 
 
 ## Before you list
 
-Run through three checks before you hit publish:
+Run through four checks before you hit publish:
 
 1. **It actually works.** Test it manually with the Run button. The execution should complete and the output should include the fields you plan to expose. If it errors out for you, it'll error out for callers.
 2. **Inputs come from the trigger, not from hardcoded values.** Anything caller-supplied (a wallet address, a token, an amount) has to flow in through the Manual trigger and be pulled into downstream nodes via a field reference. Hardcoded values are baked in at build time and ignore whatever the caller sends.
 3. **The workflow is active.** Inactive workflows reject calls. Toggle it on before listing.
+4. **A read workflow does not use your wallet.** Anyone can call a listed workflow, and a read workflow runs in full. One with a step that sends or signs from your organization's wallet cannot be listed, and calls to one listed earlier are refused. To offer an on-chain action, build it with a Write Contract step and list it as a write workflow: callers get the transaction data and send it from their own wallet.
 
 To wire up a caller-supplied input: add a Manual trigger node, then in the downstream node click the field you want to make dynamic, choose "Add" from the type selector, and pick the matching trigger output. The field now reads from the caller's input on every call.
 

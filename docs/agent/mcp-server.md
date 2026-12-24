@@ -298,7 +298,7 @@ and the authoritative safe first-write sequence.
 |------|-------------|
 | `search_workflows` | Search listed workflows callable by external agents. Returns slug, description, input schema, and price. |
 | `call_workflow` | Invoke a listed workflow. Read workflows execute and return a result; write workflows return unsigned calldata. Paid listings return an x402 challenge (this tool does not auto-pay). |
-| `list_workflow` | Publish a workflow to the marketplace catalog. Idempotent. Refused for API key and OAuth callers while the workflow has a step that sends from the EOA. |
+| `list_workflow` | Publish a workflow to the marketplace catalog. Idempotent. A read workflow with a step that sends or signs from the organization's wallet is refused with `WALLET_STEP_IN_READ_LISTING`, because anyone who calls it would run that step. Refused for API key and OAuth callers while the workflow has a step that sends from the EOA. |
 | `unlist_workflow` | Remove a workflow from the catalog. The slug is preserved for re-listing. |
 | `update_workflow_listing` | Edit listing metadata (description, tags, category, chain, schemas). Changing the price or schemas is refused for API key and OAuth callers while the workflow has a step that sends from the EOA. |
 | `get_workflow_listing` | Read a workflow's public listing metadata by slug. No auth required. |

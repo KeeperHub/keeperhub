@@ -25,6 +25,7 @@ import {
   chainExists,
   tokenAddressFormat,
 } from "@/lib/mcp/validate-workflow-web3";
+import { hasWalletStep, walletStepReason } from "@/lib/mcp/wallet-steps";
 import { parsePythTriggerConfig } from "@/lib/pyth/price-trigger";
 import { findPythTriggerNode } from "@/lib/pyth/trigger-config";
 import { executionPriorityWarning } from "@/lib/workflow/execution-priority";
@@ -114,6 +115,13 @@ export function validateWorkflow(
   // VALID-03 listing-eligibility (only when isListed)
   if (workflow.isListed) {
     runInputSchemaCheck(workflow, errors);
+    if (workflow.workflowType !== "write" && hasWalletStep(workflow.nodes)) {
+      errors.push({
+        code: VALIDATION_ERROR_CODES.WALLET_STEP_IN_READ_LISTING,
+        message: `${walletStepReason(workflow.nodes)} Calls to it are refused. Remove that step, or unlist the workflow.`,
+        parameterPath: "nodes",
+      });
+    }
   }
   runOutputMappingCheck(workflow, nodeIds, errors);
 
