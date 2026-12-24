@@ -24,6 +24,8 @@
  * callers here only ever need allowed/retryAfter.
  */
 
+import { NextResponse } from "next/server";
+import { HttpStatus } from "@/lib/http-status";
 import { createSlidingWindowLimiter } from "@/lib/rate-limit/sliding-window";
 import { MINUTE_MS } from "@/lib/utils/duration";
 
@@ -50,6 +52,28 @@ export function checkDualFactorRateLimit(
   return result.allowed
     ? { allowed: true }
     : { allowed: false, retryAfter: result.retryAfter };
+}
+
+/** Counts an attempt; the 429 to answer with once there are too many. */
+export function refuseTooManyAttempts(
+  userId: string,
+  action: string
+): NextResponse | null {
+  const rate = checkDualFactorRateLimit(userId, action);
+  if (rate.allowed) {
+    return null;
+  }
+  return NextResponse.json(
+    {
+      error: "Too many attempts. Wait and try again.",
+      code: "rate_limited",
+      retryAfter: rate.retryAfter,
+    },
+    {
+      status: HttpStatus.TOO_MANY_REQUESTS,
+      headers: { "Retry-After": String(rate.retryAfter) },
+    }
+  );
 }
 
 export function resetDualFactor(userId: string, action: string): void {

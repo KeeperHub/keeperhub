@@ -15,7 +15,7 @@ import { resolveEnrollMfaCaller } from "@/lib/enroll-mfa-caller";
 import { HttpStatus } from "@/lib/http-status";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import {
-  checkDualFactorRateLimit,
+  refuseTooManyAttempts,
   resetDualFactor,
 } from "@/lib/mfa/dual-factor-rate-limit";
 import { buildPendingSignupClearCookie } from "@/lib/pending-signup-cookie";
@@ -40,6 +40,7 @@ type EnrollResponse = {
   redirect?: string;
 };
 
+const RATE_LIMIT_ACTION = "totp_enroll";
 const BACKUP_CODE_COUNT = 10;
 const BACKUP_CODE_LENGTH = 10;
 
@@ -158,6 +159,13 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   const userId = caller.userId;
 
+  // Better Auth's own limiter covers neither path below, so without this a
+  // stolen session or pending_signup_mfa cookie could guess codes freely.
+  const refused = refuseTooManyAttempts(userId, RATE_LIMIT_ACTION);
+  if (refused) {
+    return refused;
+  }
+
   // Sessioned path: route through Better Auth so its rotation +
   // two_factor_enabled flip stay atomic with the plugin's state.
   if (caller.kind === "session") {
@@ -175,6 +183,8 @@ export async function POST(request: Request): Promise<NextResponse> {
         { status: HttpStatus.UNAUTHORIZED }
       );
     }
+
+    resetDualFactor(userId, RATE_LIMIT_ACTION);
 
     try {
       const backupCodes = generatePlainBackupCodes();
@@ -268,29 +278,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     }
   }
 
-  // Pending-signup path: no session yet. Sliding-window rate limit
-  // on the TOTP verify because the caller is unauthenticated by
-  // session and Better Auth's per-route plugin rate limiter does not
-  // wrap this code path. Without this, an attacker holding a stolen
-  // pending_signup_mfa cookie could brute the 6-digit code for the
-  // entire 30-min cookie TTL. Same sliding-window primitive used by
-  // requireDualFactor; the counter is wiped on a successful verify
-  // so a typo burst does not lock out a legitimate user.
-  const rate = checkDualFactorRateLimit(userId, "totp_enroll");
-  if (!rate.allowed) {
-    return NextResponse.json(
-      {
-        error: "Too many attempts. Wait and try again.",
-        code: "rate_limited",
-        retryAfter: rate.retryAfter,
-      },
-      {
-        status: HttpStatus.TOO_MANY_REQUESTS,
-        headers: { "Retry-After": String(rate.retryAfter) },
-      }
-    );
-  }
-
+  // Pending-signup path: no session yet.
   const [enrollment] = await db
     .select({ secret: twoFactorTable.secret })
     .from(twoFactorTable)
@@ -310,7 +298,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     );
   }
 
-  resetDualFactor(userId, "totp_enroll");
+  resetDualFactor(userId, RATE_LIMIT_ACTION);
 
   try {
     const backupCodes = generatePlainBackupCodes();

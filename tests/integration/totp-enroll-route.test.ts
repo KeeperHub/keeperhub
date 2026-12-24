@@ -47,6 +47,13 @@ vi.mock("@/lib/auth-session-token-hash", () => ({
 
 vi.mock("@/lib/db", () => ({
   db: {
+    transaction: (run: (tx: unknown) => Promise<void>) => {
+      const where = () => Promise.resolve();
+      return run({
+        update: () => ({ set: () => ({ where }) }),
+        insert: () => ({ values: where }),
+      });
+    },
     update: vi.fn((table: unknown) => ({
       set: vi.fn((value: unknown) => ({
         where: vi.fn((where: { column: unknown; value: unknown }) => {
@@ -98,12 +105,10 @@ vi.mock("@/lib/security/login-risk", () => ({
 vi.mock("@/lib/security/totp-verify", () => ({
   verifyUserTotp: vi.fn(async () => true),
 }));
-vi.mock("@/lib/mfa/dual-factor-rate-limit", () => ({
-  checkDualFactorRateLimit: vi.fn(() => ({ allowed: true })),
-  resetDualFactor: vi.fn(),
-}));
 
 import { POST } from "@/app/api/user/totp/enroll/route";
+import { resetDualFactorRateLimitState } from "@/lib/mfa/dual-factor-rate-limit";
+import { verifyUserTotp } from "@/lib/security/totp-verify";
 
 function buildRequest(): Request {
   return new Request("http://localhost/api/user/totp/enroll", {
@@ -129,6 +134,7 @@ function isSessionsUpdate(call: { where: { column: unknown } }): boolean {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetDualFactorRateLimitState();
   updateCalls.length = 0;
   selectRows.length = 0;
   selectRows.push({ twoFactorEnabled: true });
@@ -213,5 +219,62 @@ describe("POST /api/user/totp/enroll (session path requires_mfa scope)", () => {
     const response = await POST(buildRequest());
 
     expect(response.status).toBe(500);
+  });
+});
+
+describe("POST /api/user/totp/enroll (guess limit)", () => {
+  const wrongCode = () => mockVerifyTOTP.mockRejectedValue(new Error("no"));
+
+  async function statuses(count: number): Promise<number[]> {
+    const seen: number[] = [];
+    for (let i = 0; i < count; i++) {
+      seen.push((await POST(buildRequest())).status);
+    }
+    return seen;
+  }
+
+  it("stops a signed-in caller after 10 wrong codes, without checking the next", async () => {
+    wrongCode();
+    expect(await statuses(10)).toEqual(new Array(10).fill(401));
+
+    mockVerifyTOTP.mockResolvedValue({ headers: new Headers() });
+    const response = await POST(buildRequest());
+    expect(response.status).toBe(429);
+    expect(Number(response.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(await response.json()).toMatchObject({ code: "rate_limited" });
+    expect(mockVerifyTOTP).toHaveBeenCalledTimes(10);
+  });
+
+  it("stops a pending sign-up after 10 wrong codes", async () => {
+    mockResolveCaller.mockResolvedValue({
+      kind: "pending",
+      userId: USER_ID,
+      email: USER_EMAIL,
+    });
+    vi.mocked(verifyUserTotp).mockResolvedValue(false);
+    expect(await statuses(11)).toEqual([...new Array(10).fill(401), 429]);
+    expect(verifyUserTotp).toHaveBeenCalledTimes(10);
+  });
+
+  it("starts over after a pending sign-up enters the right code", async () => {
+    mockResolveCaller.mockResolvedValue({
+      kind: "pending",
+      userId: USER_ID,
+      email: USER_EMAIL,
+    });
+    vi.mocked(verifyUserTotp).mockResolvedValue(false);
+    await statuses(9);
+    vi.mocked(verifyUserTotp).mockResolvedValueOnce(true);
+    expect(await statuses(1)).toEqual([200]);
+    expect(await statuses(10)).toEqual(new Array(10).fill(401));
+  });
+
+  it("starts over after a right code", async () => {
+    wrongCode();
+    await statuses(9);
+    mockVerifyTOTP.mockResolvedValueOnce({ headers: new Headers() });
+    mockGetSession.mockResolvedValue({ session: { id: "sess-xyz" } });
+    expect(await statuses(1)).toEqual([200]);
+    expect(await statuses(10)).toEqual(new Array(10).fill(401));
   });
 });
