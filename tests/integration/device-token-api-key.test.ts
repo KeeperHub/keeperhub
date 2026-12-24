@@ -15,7 +15,7 @@ const {
   mockIssueCliDeviceApiKey,
   mockHashSessionToken,
   mockGetOrgRole,
-  mockReadOrganization,
+  mockTakeOrganization,
   sessionRows,
   userRows,
   selectCalls,
@@ -25,7 +25,7 @@ const {
   mockIssueCliDeviceApiKey: vi.fn(),
   mockHashSessionToken: vi.fn((token: string) => `hashed:${token}`),
   mockGetOrgRole: vi.fn(),
-  mockReadOrganization: vi.fn(),
+  mockTakeOrganization: vi.fn(),
   sessionRows: [] as Array<{ userId: string }>,
   userRows: [] as Array<{ email: string | null }>,
   selectCalls: [] as unknown[],
@@ -38,7 +38,7 @@ vi.mock("drizzle-orm", () => ({
 vi.mock("@/lib/auth", () => ({ auth: {} }));
 
 vi.mock("@/lib/cli-login-organization", () => ({
-  readCliLoginOrganization: mockReadOrganization,
+  takeCliLoginOrganization: mockTakeOrganization,
 }));
 
 vi.mock("better-auth/next-js", () => ({
@@ -136,8 +136,8 @@ beforeEach(() => {
   mockHandlerPost.mockReset();
   mockIssueCliDeviceApiKey.mockReset();
   mockIssueCliDeviceApiKey.mockResolvedValue("kh_generated_key");
-  mockReadOrganization.mockReset();
-  mockReadOrganization.mockResolvedValue("org-1");
+  mockTakeOrganization.mockReset();
+  mockTakeOrganization.mockResolvedValue("org-1");
   mockGetOrgRole.mockReset();
   mockGetOrgRole.mockResolvedValue("member");
   mockHandlerPost.mockResolvedValue(jsonResponse({ success: true }));
@@ -184,9 +184,9 @@ describe("device token - API key issuance", () => {
       role: "member",
       auditMetadata: { ip: "203.0.113.1" },
     });
-    // Read before the grant, which deletes the code.
-    expect(mockReadOrganization).toHaveBeenCalledWith("dev-1");
-    expect(mockReadOrganization.mock.invocationCallOrder[0]).toBeLessThan(
+    // Taken only once the grant succeeded.
+    expect(mockTakeOrganization).toHaveBeenCalledWith("dev-1");
+    expect(mockTakeOrganization.mock.invocationCallOrder[0]).toBeGreaterThan(
       mockHandlerPost.mock.invocationCallOrder[0]
     );
     // The session is found by hashed token, since that is how sessions are stored.
@@ -225,7 +225,7 @@ describe("device token - API key issuance", () => {
   });
 
   it("fails the grant when no organization was approved for it", async () => {
-    mockReadOrganization.mockResolvedValue(null);
+    mockTakeOrganization.mockResolvedValue(null);
     sessionRows.push({ userId: "user-1" });
     mockHandlerPost.mockResolvedValue(
       jsonResponse({ access_token: "raw-session-token" })

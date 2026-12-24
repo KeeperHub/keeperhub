@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { hashSessionToken } from "@/lib/auth-session-token-hash";
-import { readCliLoginOrganization } from "@/lib/cli-login-organization";
+import { takeCliLoginOrganization } from "@/lib/cli-login-organization";
 import { db } from "@/lib/db";
 import { sessions, users } from "@/lib/db/schema";
 import { HttpStatus } from "@/lib/http-status";
@@ -312,8 +312,8 @@ async function interceptOauthCallback(
 const isDeviceTokenRequest = (req: Request): boolean =>
   new URL(req.url).pathname.endsWith("/device/token");
 
-/** Read before the grant, which deletes the code. */
-async function approvedCliOrganization(req: Request): Promise<string | null> {
+/** Read before the grant consumes the request body. */
+async function deviceCodeOf(req: Request): Promise<string | null> {
   if (!isDeviceTokenRequest(req)) {
     return null;
   }
@@ -321,9 +321,7 @@ async function approvedCliOrganization(req: Request): Promise<string | null> {
     .clone()
     .json()
     .catch(() => null)) as { device_code?: unknown } | null;
-  return typeof body?.device_code === "string"
-    ? await readCliLoginOrganization(body.device_code)
-    : null;
+  return typeof body?.device_code === "string" ? body.device_code : null;
 }
 
 /**
@@ -346,7 +344,7 @@ async function approvedCliOrganization(req: Request): Promise<string | null> {
 async function issueApiKeyForDeviceGrant(
   req: Request,
   res: Response,
-  organizationId: string | null
+  code: string | null
 ): Promise<Response> {
   if (!(isDeviceTokenRequest(req) && res.ok)) {
     return res;
@@ -364,6 +362,7 @@ async function issueApiKeyForDeviceGrant(
   }
 
   try {
+    const organizationId = code ? await takeCliLoginOrganization(code) : null;
     const [sessionRow] = await db
       .select({ userId: sessions.userId })
       .from(sessions)
@@ -506,10 +505,10 @@ export async function POST(req: Request) {
     if (blocked) {
       return blocked;
     }
-    const cliOrganizationId = await approvedCliOrganization(req);
+    const code = await deviceCodeOf(req);
     const res = await withKeepsOwnerReply(() => handlers.POST(req));
     return normalizeRateLimitRetryAfter(
-      await issueApiKeyForDeviceGrant(req, res, cliOrganizationId)
+      await issueApiKeyForDeviceGrant(req, res, code)
     );
   } catch (error) {
     logSystemError(ErrorCategory.AUTH, "[Auth POST] Handler error:", error, {
