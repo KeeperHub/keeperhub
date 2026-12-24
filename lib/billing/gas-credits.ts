@@ -1,6 +1,6 @@
 import "server-only";
 import { and, eq, gt, gte, sql } from "drizzle-orm";
-import { type Address, createPublicClient } from "viem";
+import type { Address } from "viem";
 import { db } from "@/lib/db";
 import {
   gasCreditAllocations,
@@ -19,6 +19,7 @@ import {
   AGGREGATOR_V3_ABI,
   getGasTokenUsdFeedAddress,
 } from "@/lib/web3/chainlink-feeds";
+import { onChainPublicClient } from "@/lib/web3/public-client";
 import { isBillingEnabled } from "./feature-flag";
 import {
   getPlanLimits,
@@ -341,7 +342,7 @@ async function readOraclePriceUsd(
   // Billing prices gas on KeeperHub's endpoints whatever route the billed
   // transaction took; only an own-RPC-only organization's check passes its own.
   const rpcClient = await rpc.evm(scope, chainId);
-  const client = createPublicClient({ transport: viemTransportOf(rpcClient) });
+  const client = onChainPublicClient({ transport: viemTransportOf(rpcClient) });
 
   const result = await client.readContract({
     address: feedAddress,

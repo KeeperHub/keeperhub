@@ -87,6 +87,7 @@ const {
   }
 );
 
+vi.mock("server-only", () => ({}));
 vi.mock("@turnkey/sdk-server", () => ({
   // Named function expression so `new Turnkey(...)` is constructable under
   // vitest 4.x. Arrow fns lack [[Construct]] and throw "is not a constructor".

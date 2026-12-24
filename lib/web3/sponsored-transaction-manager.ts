@@ -1,11 +1,6 @@
 import "server-only";
 import type { Hex, TransactionReceipt } from "viem";
-import {
-  BaseError,
-  createPublicClient,
-  encodeFunctionData,
-  type PublicClient,
-} from "viem";
+import { BaseError, encodeFunctionData, type PublicClient } from "viem";
 import { markBroadcast } from "@/keeperhub-executor/lib/broadcast-marker";
 import {
   checkGasCredits,
@@ -26,6 +21,7 @@ import { viemTransportOf, viemTransportsOf } from "@/lib/rpc/engine/viem";
 import { isBlockedHost, isBlockedIp } from "@/lib/safe-fetch";
 import { sleep } from "@/lib/sleep";
 import { isTestnetChain } from "@/lib/web3/chainlink-feeds";
+import { onChainPublicClient } from "@/lib/web3/public-client";
 import { createSponsoredClient } from "@/lib/web3/sponsored-client";
 import { isGasSponsorshipEnabled } from "@/lib/web3/sponsorship-feature-flag";
 import {
@@ -338,7 +334,7 @@ async function waitForSponsoredReceipt(
         break;
       }
       try {
-        return await createPublicClient({
+        return await onChainPublicClient({
           transport,
         }).waitForTransactionReceipt({
           hash: txHash,
@@ -519,7 +515,7 @@ async function finalizeSponsoredTx(
   executionId: string,
   receiptWait?: ReceiptWaitOptions
 ): Promise<SponsoredTransactionResult> {
-  const publicClient = createPublicClient({
+  const publicClient = onChainPublicClient({
     transport: viemTransportOf(rpc),
   });
 
