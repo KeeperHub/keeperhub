@@ -108,6 +108,16 @@ function mapListingError(
       { status: HttpStatus.UNPROCESSABLE_ENTITY }
     );
   }
+  if (error === "WALLET_STEP_IN_READ_LISTING") {
+    return NextResponse.json(
+      {
+        error: "WALLET_STEP_IN_READ_LISTING",
+        message:
+          `${details?.reason ?? ""} Remove that step before listing the workflow.`.trim(),
+      },
+      { status: HttpStatus.UNPROCESSABLE_ENTITY }
+    );
+  }
   if (error === "INVALID_TEMPLATE_LITERALS") {
     return NextResponse.json(
       {

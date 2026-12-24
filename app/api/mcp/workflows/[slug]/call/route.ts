@@ -33,6 +33,7 @@ import {
   getClientIp,
   type RateLimitResult,
 } from "@/lib/mcp/rate-limit";
+import { hasWalletStep } from "@/lib/mcp/wallet-steps";
 import type { PaymentProtocol } from "@/lib/payments/rails";
 import {
   detectProtocol,
@@ -880,6 +881,18 @@ export async function POST(
       return applyRateLimitHeaders(
         await handleWriteWorkflow(request, workflow),
         rateLimit
+      );
+    }
+
+    // Listed before the publish check existed. Refused before any payment.
+    if (hasWalletStep(workflow.nodes)) {
+      return NextResponse.json(
+        {
+          error: "WALLET_STEP_IN_READ_LISTING",
+          message:
+            "This workflow sends or signs from its owner's wallet, so it cannot be called. Ask the owner to remove that step.",
+        },
+        { status: HttpStatus.FORBIDDEN, headers: corsHeaders }
       );
     }
 

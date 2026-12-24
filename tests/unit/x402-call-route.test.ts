@@ -408,6 +408,35 @@ describe("POST /api/mcp/workflows/[slug]/call", () => {
     mockAuthenticateApiKey.mockResolvedValue({ authenticated: false });
   }
 
+  it.each([
+    ["a free listing", "0"],
+    ["a paid listing", "1.50"],
+  ])("never runs or charges for a wallet step in %s", async (_name, price) => {
+    setupDbSelectWorkflow({
+      ...LISTED_WORKFLOW,
+      priceUsdcPerCall: price,
+      nodes: [
+        {
+          id: "send",
+          data: { config: { actionType: "web3/transfer-token" } },
+        },
+      ],
+    });
+
+    const { POST } = await import("@/app/api/mcp/workflows/[slug]/call/route");
+    const response = await POST(makeRequest("test-workflow"), {
+      params: Promise.resolve({ slug: "test-workflow" }),
+    });
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({
+      error: "WALLET_STEP_IN_READ_LISTING",
+    });
+    expect(mockGatePayment).not.toHaveBeenCalled();
+    expect(mockDbInsert).not.toHaveBeenCalled();
+    expect(mockStart).not.toHaveBeenCalled();
+  });
+
   it("Test 1: returns 404 for unknown slug", async () => {
     setupDbSelectWorkflow(null);
     const { POST } = await import("@/app/api/mcp/workflows/[slug]/call/route");

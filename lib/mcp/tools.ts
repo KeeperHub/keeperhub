@@ -2667,7 +2667,7 @@ export function registerMetaTools(
   // Curator tool 1: Publish a workflow to the marketplace catalog
   server.tool(
     "list_workflow",
-    "Publish a workflow to the KeeperHub marketplace catalog. Sets isListed=true, assigns or preserves listedSlug, refreshes listedAt. Other agents discover the listing via search_workflows and invoke it via call_workflow. Use this after creating a workflow with create_workflow. Idempotent: re-publishing preserves the original slug.",
+    "Publish a workflow to the KeeperHub marketplace catalog. Sets isListed=true, assigns or preserves listedSlug, refreshes listedAt. Other agents discover the listing via search_workflows and invoke it via call_workflow. Use this after creating a workflow with create_workflow. Idempotent: re-publishing preserves the original slug. A read workflow with a step that sends or signs from the organization's wallet is refused with WALLET_STEP_IN_READ_LISTING.",
     {
       workflowId: z
         .string()

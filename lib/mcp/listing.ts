@@ -11,6 +11,7 @@ import {
   isInputSchemaPresent,
   isValidListingPrice,
 } from "@/lib/mcp/listing-validators";
+import { hasWalletStep, walletStepReason } from "@/lib/mcp/wallet-steps";
 import { workflowNotRetiredConditions } from "@/lib/workflow/executable";
 import {
   canShareExecutionStatus,
@@ -28,6 +29,7 @@ export type ListingErrorCode =
   | "INVALID_INPUT"
   | "SLUG_REQUIRED"
   | "MISSING_WRITE_ACTION"
+  | "WALLET_STEP_IN_READ_LISTING"
   | "INVALID_TEMPLATE_LITERALS"
   | "INPUT_SCHEMA_REQUIRED"
   | "INVALID_CHAIN"
@@ -40,6 +42,8 @@ export interface ListingErrorDetails {
   literals?: string[];
   // The unrecognised chain value, for INVALID_CHAIN.
   chain?: string;
+  // Names the step, for WALLET_STEP_IN_READ_LISTING.
+  reason?: string;
 }
 
 /**
@@ -300,6 +304,15 @@ export async function listWorkflow(
     return { ok: false, error: "MISSING_WRITE_ACTION" };
   }
 
+  // Callers run a "read" listing with the owner's wallet.
+  if (resolvedWorkflowType !== "write" && hasWalletStep(current.nodes)) {
+    return {
+      ok: false,
+      error: "WALLET_STEP_IN_READ_LISTING",
+      details: { reason: walletStepReason(current.nodes) },
+    };
+  }
+
   // Reject bare-@ literals in node configs. These are the trapped state of the
   // editor's `@` autocomplete (user typed `@40` and dismissed the picker before
   // it wrapped the reference into `{{@nodeId:Label.field}}`). The executor only
@@ -500,6 +513,14 @@ export async function updateWorkflowListing(
         ok: false,
         error: "INVALID_TEMPLATE_LITERALS",
         details: { literals },
+      };
+    }
+    // Callers run a "read" listing with the owner's wallet.
+    if (resolvedWorkflowType !== "write" && hasWalletStep(current.nodes)) {
+      return {
+        ok: false,
+        error: "WALLET_STEP_IN_READ_LISTING",
+        details: { reason: walletStepReason(current.nodes) },
       };
     }
     const finalInputSchema =
