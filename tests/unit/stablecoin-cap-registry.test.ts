@@ -28,6 +28,10 @@ const CAP_SOURCE = readFileSync(
   join(process.cwd(), "lib/execute/stablecoin-cap.ts"),
   "utf8"
 );
+const RECEIVER_SOURCE = readFileSync(
+  join(process.cwd(), "lib/execute/protocol-receiver.ts"),
+  "utf8"
+);
 
 describe("approve allowlist registry population", () => {
   it("imports the protocol barrel for its side effect", () => {
@@ -39,9 +43,8 @@ describe("approve allowlist registry population", () => {
   // The other half of the fix. Memoising outright meant a protocol registering
   // after the first call was locked out for the life of the process, so the
   // verdict depended on which traffic warmed the module first.
-  it("keys the spender cache on registry size rather than memoising once", () => {
-    expect(CAP_SOURCE).toContain("knownSpendersFrom");
-    expect(CAP_SOURCE).toMatch(/knownSpendersFrom\s*===\s*protocols\.length/);
+  it("keys the address cache on registry size rather than memoising once", () => {
+    expect(RECEIVER_SOURCE).toMatch(/contractsFrom\s*===\s*protocols\.length/);
   });
 
   // Sanity check on the premise: the allowlist is only meaningful if

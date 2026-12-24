@@ -2,14 +2,21 @@ import "server-only";
 
 import { and, eq } from "drizzle-orm";
 import { ethers } from "ethers";
+import { asHexAddress } from "@/lib/address-utils";
 import { db } from "@/lib/db";
 import { safeWallets, supportedTokens } from "@/lib/db/schema";
+import {
+  DOLLAR_TOKEN,
+  isCalldata,
+  isProtocolContract,
+  protocolPayouts,
+} from "@/lib/execute/protocol-receiver";
 import {
   getDefaultBatchStablecoinCapMicroUsd,
   getDefaultStablecoinTransferCapMicroUsd,
 } from "@/lib/execute/spend-cap-defaults";
 import { logSecurityEvent } from "@/lib/logging";
-import { getRegisteredProtocols } from "@/lib/protocol-registry";
+import { knownTokenAddresses } from "@/lib/safe/protocol-default-tokens";
 import { getOrganizationWalletAddress } from "@/lib/web3/wallet-helpers";
 // Registration is an import side effect: a protocol module calls
 // registerProtocol at load. Without this import the registry is whatever the
@@ -42,6 +49,20 @@ export type StablecoinCapDecision =
   | { kind: "denied"; error: string };
 
 const ALLOWED = { kind: "allowed" } as const;
+
+const PAYOUT_ERRORS = {
+  over: "This call would pay an address outside your organization more stablecoin than the per-transaction limit. Set the receiver to your organization's wallet, or its Safe on this chain, or lower the amount.",
+  unclear:
+    "This call may pay an address outside your organization, and we cannot read which token or how much. Set every receiver to your organization's wallet, or its Safe on this chain, and check the swap path if there is one. If they already are, check that the call data is complete, or send the inner calls separately.",
+  parked:
+    "This call leaves tokens waiting in the router, where others could take them, and spends more stablecoin than the per-transaction limit. Send the tokens straight to your organization's wallet, or use separate transactions that each pay your organization.",
+  large:
+    "This call is too large to check: more than 64 KB, or more than 500 calls in one. Split it into smaller calls.",
+  unchecked:
+    "Refused: could not check your organization's addresses. Check that it has an active wallet, then try again.",
+  unencodable:
+    "This call could not be encoded. Check the function and its arguments.",
+} as const;
 
 const DECIMAL_INTEGER_RE = /^-?\d+$/;
 const HEX_INTEGER_RE = /^0x[0-9a-fA-F]+$/;
@@ -143,7 +164,7 @@ const PAYER_IS_FIRST_ARG: ReadonlySet<OutflowFn> = new Set([
  * otherwise rests on a fact about allowances rather than on anything this
  * module checks. Cheaper to include the Safes than to depend on that.
  *
- * Returns an empty set if neither lookup succeeds, which callers treat as
+ * Returns an empty set if either lookup fails, which callers treat as
  * fail-closed: an unattributable payer stays subject to the ceiling.
  */
 async function resolveOrgPayers(
@@ -161,13 +182,14 @@ async function resolveOrgPayers(
           eq(safeWallets.chainId, chainId)
         )
       )
-      .catch(() => [] as { safeAddress: string }[]),
+      .catch(() => null),
   ]);
 
   const payers = new Set<string>();
-  if (wallet) {
-    payers.add(wallet.toLowerCase());
+  if (!(wallet && safes)) {
+    return payers;
   }
+  payers.add(wallet.toLowerCase());
   for (const safe of safes) {
     payers.add(safe.safeAddress.toLowerCase());
   }
@@ -182,7 +204,7 @@ async function resolveOrgPayers(
  * outflow refused legitimate collections above the ceiling -- a 500 USDC
  * invoice settlement read as a 500 USDC drain.
  *
- * Fails closed: an empty payer set means neither lookup resolved, and the call
+ * Fails closed: an empty payer set means a lookup failed, and the call
  * stays subject to the ceiling rather than being waved through on a db error.
  */
 function movesOrgFunds(
@@ -260,11 +282,15 @@ export async function checkStablecoinContractCall(params: {
   functionName: string;
   inputTypes: readonly string[];
   args: readonly unknown[];
+  /** The encoded call. Without it, a call to a listed protocol is refused. */
+  calldata?: string;
+  /** Why there is no calldata. */
+  encodeError?: string;
   context: string;
 }): Promise<StablecoinCapDecision> {
   const fn = matchOutflowFunction(params.functionName, params.inputTypes);
   if (!fn) {
-    return ALLOWED;
+    return await checkProtocolPayout(params);
   }
 
   const token = await loadStablecoin(params.chainId, params.contractAddress);
@@ -308,6 +334,106 @@ export async function checkStablecoinContractCall(params: {
   });
 }
 
+/**
+ * An unlimited approval to a listed protocol is allowed, so its calls must not
+ * pay the tokens out to someone else: a swap or a deposit names a receiver.
+ * Paying others stays possible for other tokens, and for a stablecoin up to the
+ * per-transaction limit, the same as a plain transfer.
+ */
+async function checkProtocolPayout(
+  params: {
+    organizationId: string;
+    chainId: number;
+    contractAddress: string;
+    calldata?: string;
+    encodeError?: string;
+    context: string;
+  },
+  // A sequence reads these once.
+  tokens?: readonly TokenRow[],
+  payers?: () => Promise<ReadonlySet<string>>
+): Promise<StablecoinCapDecision> {
+  const { organizationId, chainId, calldata } = params;
+  // Compared as text below, and ethers also accepts forms without 0x.
+  const contractAddress =
+    asHexAddress(params.contractAddress) ?? params.contractAddress;
+  if (!isProtocolContract(contractAddress)) {
+    return ALLOWED;
+  }
+  if (!isCalldata(calldata)) {
+    const reason = params.encodeError ? ` ${params.encodeError}` : "";
+    return { kind: "denied", error: PAYOUT_ERRORS.unencodable + reason };
+  }
+  const report = (event: string, extra?: { reason: string }): void =>
+    logSecurityEvent(event, {
+      organizationId,
+      surface: params.context,
+      chainId,
+      contractAddress: contractAddress.toLowerCase(),
+      selector: calldata.slice(0, 10),
+      ...extra,
+    });
+  const [orgAddresses, chainTokens] = await Promise.all([
+    payers?.() ?? resolveOrgPayers(organizationId, chainId),
+    tokens ?? loadChainTokens(chainId),
+  ]);
+  const refuse = (
+    cause: "over" | "parked" | "unclear" | "large"
+  ): StablecoinCapDecision => {
+    const reason =
+      orgAddresses.size === 0 && cause !== "large" ? "unchecked" : cause;
+    report("protocol_payout_refused", { reason });
+    return { kind: "denied", error: PAYOUT_ERRORS[reason] };
+  };
+  const payouts = protocolPayouts({
+    contractAddress,
+    data: calldata,
+    orgAddresses,
+    trustedTokens: new Set(
+      [
+        ...chainTokens.map((token) => token.tokenAddress),
+        ...knownTokenAddresses(chainId),
+      ].map((address) => address.toLowerCase())
+    ),
+  }).filter((payout) => payout.kind !== "own");
+
+  let totalMicroUsd = BigInt(0);
+  let parkedMicroUsd = BigInt(0);
+  // Allowed, so a function we have not listed yet keeps working.
+  if (payouts.some((payout) => payout.kind === "unread")) {
+    report("protocol_call_unread");
+  }
+  for (const payout of payouts) {
+    if (payout.kind === "unread") {
+      continue;
+    }
+    if (payout.kind !== "outside") {
+      return refuse(payout.kind === "large" ? "large" : "unclear");
+    }
+    const stablecoins = payout.tokens.flatMap((address) =>
+      address === DOLLAR_TOKEN
+        ? [{ decimals: 18 }]
+        : (matchStablecoin(chainTokens, address) ?? [])
+    );
+    if (stablecoins.length > 0 && payout.amount === null) {
+      return refuse("unclear");
+    }
+    // The fewest decimals give the largest value.
+    const decimals = Math.min(...stablecoins.map((token) => token.decimals));
+    if (stablecoins.length > 0 && payout.amount !== null) {
+      const microUsd = rescaleToMicroUsd(payout.amount, decimals);
+      totalMicroUsd += microUsd;
+      parkedMicroUsd += payout.parked ? microUsd : BigInt(0);
+    }
+  }
+  // Summed, so a multicall cannot split one payment into many small ones.
+  const cap = BigInt(getDefaultStablecoinTransferCapMicroUsd());
+  if (totalMicroUsd <= cap) {
+    return ALLOWED;
+  }
+  return refuse(totalMicroUsd - parkedMicroUsd > cap ? "over" : "parked");
+}
+
 export type StablecoinCapSequenceDecision =
   | { kind: "allowed" }
   | { kind: "denied"; index: number; error: string };
@@ -326,14 +452,29 @@ export async function checkStablecoinContractCallBatch(params: {
     functionName: string;
     inputTypes: readonly string[];
     args: readonly unknown[];
+    calldata?: string;
   }[];
 }): Promise<StablecoinCapSequenceDecision> {
   const chainTokens = await loadChainTokens(params.chainId);
-  let orgPayers: Set<string> | undefined;
+  let orgPayers: Promise<Set<string>> | undefined;
+  const loadPayers = (): Promise<Set<string>> => {
+    orgPayers ??= resolveOrgPayers(params.organizationId, params.chainId);
+    return orgPayers;
+  };
 
   for (const [index, call] of params.calls.entries()) {
     const fn = matchOutflowFunction(call.functionName, call.inputTypes);
     if (!fn) {
+      // Reading a large call takes a while, so let other work run in between.
+      await new Promise((resolve) => setImmediate(resolve));
+      const payout = await checkProtocolPayout(
+        { ...params, ...call },
+        chainTokens,
+        loadPayers
+      );
+      if (payout.kind !== "allowed") {
+        return { ...payout, index };
+      }
       continue;
     }
     const token = isHexAddress(call.contractAddress)
@@ -354,14 +495,11 @@ export async function checkStablecoinContractCallBatch(params: {
 
     const firstArg =
       typeof call.args[0] === "string" ? call.args[0] : undefined;
-    if (PAYER_IS_FIRST_ARG.has(fn)) {
-      orgPayers ??= await resolveOrgPayers(
-        params.organizationId,
-        params.chainId
-      );
-      if (!movesOrgFunds(fn, firstArg, orgPayers)) {
-        continue;
-      }
+    if (
+      PAYER_IS_FIRST_ARG.has(fn) &&
+      !movesOrgFunds(fn, firstArg, await loadPayers())
+    ) {
+      continue;
     }
 
     const decision = decide({
@@ -583,7 +721,7 @@ function decide(params: {
   // address and are deliberately absent from the allowlist: a caller-supplied
   // spender is exactly the case that must not be auto-trusted.
   const permittedApproval =
-    ALLOWANCE_FNS.has(fn) && isKnownProtocolSpender(params.spender);
+    ALLOWANCE_FNS.has(fn) && isProtocolContract(params.spender);
 
   return compareAgainstCap({
     microUsd,
@@ -650,57 +788,6 @@ function compareAgainstCap(params: {
     kind: "denied",
     error: `Stablecoin ${verb} of ${formatMicroUsd(microUsd)} ${unit} exceeds the ${formatMicroUsd(capMicroUsd)} USD ${params.limit ?? "per-transaction limit"}`,
   };
-}
-
-/**
- * Addresses this repo already directs value at: every contract declared by a
- * registered protocol, across every network it lists.
- *
- * Built once and cached. getRegisteredProtocols() is populated by protocol
- * modules at import time, and the set only grows as protocols register, so a
- * miss can only ever be conservative -- it refuses an approval, never admits
- * one it should not have.
- *
- * Contracts flagged userSpecifiedAddress are skipped: their address comes from
- * the caller at run time, so including them would allowlist whatever the
- * caller passed, which is the case this control exists to catch.
- */
-let knownSpenders: Set<string> | null = null;
-let knownSpendersFrom = -1;
-
-function getKnownProtocolSpenders(): Set<string> {
-  // Keyed on registry size rather than memoised outright. A protocol that
-  // registers after the first call -- a lazily imported module, a different
-  // entry point warming a different subset -- would otherwise be locked out
-  // for the life of the process, making the verdict depend on which traffic
-  // arrived first.
-  const protocols = getRegisteredProtocols();
-  if (knownSpenders && knownSpendersFrom === protocols.length) {
-    return knownSpenders;
-  }
-  const addresses = new Set<string>();
-  for (const protocol of protocols) {
-    for (const contract of Object.values(protocol.contracts ?? {})) {
-      if (contract.userSpecifiedAddress) {
-        continue;
-      }
-      for (const address of Object.values(contract.addresses ?? {})) {
-        if (typeof address === "string" && address.length > 0) {
-          addresses.add(address.toLowerCase());
-        }
-      }
-    }
-  }
-  knownSpenders = addresses;
-  knownSpendersFrom = protocols.length;
-  return addresses;
-}
-
-function isKnownProtocolSpender(spender: string | undefined): boolean {
-  if (!spender) {
-    return false;
-  }
-  return getKnownProtocolSpenders().has(spender.toLowerCase());
 }
 
 /**

@@ -48,6 +48,8 @@ On the three endpoints that accept `simulate` a dry run reports the same refusal
 
 `approve`, `increaseAllowance` and `increaseApproval` are bounded by the same figure, with one exception. Approving or increasing an allowance by more than the limit is allowed when the spender is a contract belonging to a protocol integration, which is what makes the usual approve-then-swap pattern work. Approving more than the limit to any other address is refused, because an unbounded allowance to an address outside that set is a standing right to move the balance that no later check can see. An approval at or under the limit is always allowed.
 
+A call to a protocol integration's contract can also pay someone else: a swap or deposit names its receiver. When that receiver is not your organization's wallet, or its Safe on the chain you send from, the call counts as a payment. It is refused when it spends more stablecoin than the limit, or when the token or amount cannot be read from the call, whatever its size. Calls inside a multicall are added up. Tokens left in a router count as paid out unless a later call in the same multicall sends them to your organization, and no call in between pays someone else, cannot be read, or uses a token KeeperHub does not know. Otherwise, use separate transactions that each pay your organization. A call to such a contract that is larger than 64 KB, or has more than 500 calls inside, is refused even when it pays your organization: split it into smaller ones.
+
 Two things this does **not** do: it does not price non-stablecoin ERC-20s, which are not bounded at all, and it does not cover Solana. SPL token transfers are outside the ceiling, and the daily Solana cap counts native SOL only.
 
 ## Safe First-Write Sequence

@@ -45,6 +45,7 @@ import {
 import { validateArgsForAbi } from "@/lib/abi/validate-args";
 import { db } from "@/lib/db";
 import { explorerConfigs, workflowExecutions } from "@/lib/db/schema";
+import { encodedCall } from "@/lib/execute/protocol-receiver";
 import { checkStablecoinContractCall } from "@/lib/execute/stablecoin-cap";
 import type { ValueLease } from "@/lib/execute/value-ledger";
 import { getTransactionUrl } from "@/lib/explorer";
@@ -706,6 +707,7 @@ async function writeContractCoreImpl(
       functionName: functionAbi.name,
       inputTypes: (functionAbi.inputs ?? []).map((i) => i.type),
       args,
+      ...encodedCall(functionAbi, args),
       context: "write-contract",
     });
     if (stablecoinCap.kind === "allowed") {

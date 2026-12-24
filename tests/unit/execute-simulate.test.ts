@@ -107,6 +107,7 @@ vi.mock("@/lib/db", () => ({
 // loads). If native-balance.ts ever reads a second table, Vitest fails this
 // file with "No X export is defined on the mock" — add the table here.
 vi.mock("@/lib/db/schema", () => ({
+  safeWallets: { organizationId: "organizationId", chainId: "chainId" },
   chains: { chainId: "chain_id", symbol: "symbol" },
   // Read by loadStablecoin, which the ceiling calls on the simulate path so a
   // dry run reports the same refusal a broadcast would.
@@ -271,6 +272,29 @@ describe("simulateContractCall", () => {
     }
     // Refused before any RPC work: the answer is knowable without simulating.
     expect(executeWithFailover).not.toHaveBeenCalled();
+  });
+
+  // Without the calldata, every call to a listed protocol would be refused.
+  it("hands the encoded protocol call to the stablecoin ceiling", async () => {
+    resetSpies();
+    await simulateContractCall({
+      organizationId: "org_test",
+      network: "1",
+      contractAddress: "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2",
+      abi: JSON.stringify([
+        {
+          name: "setUserEMode",
+          type: "function",
+          stateMutability: "nonpayable",
+          inputs: [{ name: "categoryId", type: "uint8" }],
+          outputs: [],
+        },
+      ]),
+      functionName: "setUserEMode",
+      functionArgs: JSON.stringify(["1"]),
+    });
+
+    expect(executeWithFailover).toHaveBeenCalled();
   });
 
   it("returns gas + decoded return value when the call succeeds", async () => {

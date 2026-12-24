@@ -68,6 +68,7 @@ vi.mock("@/lib/db", () => ({
 }));
 
 vi.mock("@/lib/db/schema", () => ({
+  safeWallets: { organizationId: "organizationId", chainId: "chainId" },
   chains: { chainId: "chain_id", symbol: "symbol" },
   supportedTokens: {
     chainId: "chain_id",
@@ -809,6 +810,44 @@ describe("simulateCallSequence validation", () => {
     expect(spies.send).not.toHaveBeenCalled();
     expect(result.success).toBe(false);
     expect(result.error).toContain("USDC");
+  });
+
+  // Without the calldata, every call to a listed protocol would be refused.
+  it("hands the encoded protocol call to the stablecoin ceiling", async () => {
+    await run([
+      {
+        contractAddress: "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2",
+        abi: JSON.stringify([
+          {
+            name: "setUserEMode",
+            type: "function",
+            stateMutability: "nonpayable",
+            inputs: [{ name: "categoryId", type: "uint8" }],
+            outputs: [],
+          },
+        ]),
+        functionName: "setUserEMode",
+        functionArgs: JSON.stringify(["1"]),
+      },
+    ]);
+
+    expect(spies.send).toHaveBeenCalled();
+  });
+
+  it("lets other work run between the calls it checks", async () => {
+    let turns = 0;
+    let running = true;
+    const other = (): void => {
+      turns += 1;
+      if (running) {
+        setImmediate(other);
+      }
+    };
+    setImmediate(other);
+    const calls = 5;
+    await run(new Array(calls).fill(APPROVE_THEN_DEPOSIT[1]));
+    running = false;
+    expect(turns).toBeGreaterThanOrEqual(calls);
   });
 
   it("reads the chain's token list once for the whole sequence", async () => {

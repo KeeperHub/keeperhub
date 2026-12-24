@@ -1,3 +1,4 @@
+import { ethers } from "ethers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const DIRECT_ID_PREFIX_REGEX = /^direct-/;
@@ -194,6 +195,7 @@ vi.mock("@/lib/abi/function-key", () => ({
 // nothing about ordering. The check itself stays real so the token-rows
 // cases still exercise the real matcher.
 let stablecoinCeilingArgsAtCall: unknown[] | undefined;
+let stablecoinCeilingCalldata: string | undefined;
 vi.mock("@/lib/execute/stablecoin-cap", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/lib/execute/stablecoin-cap")>();
@@ -203,6 +205,7 @@ vi.mock("@/lib/execute/stablecoin-cap", async (importOriginal) => {
       params: Parameters<typeof actual.checkStablecoinContractCall>[0]
     ) => {
       stablecoinCeilingArgsAtCall = [...params.args];
+      stablecoinCeilingCalldata = params.calldata;
       return actual.checkStablecoinContractCall(params);
     },
   };
@@ -396,6 +399,7 @@ import {
   SenderNotChosenError,
 } from "@/lib/safe/sender-not-chosen";
 import { resolveSignerForNode } from "@/lib/safe/signer-resolver";
+// Import SUT after all mocks
 import { GasLimitTooLowError } from "@/lib/web3/gas-limit-error";
 import {
   NextBlockSimulationUnsupportedError,
@@ -405,7 +409,6 @@ import { OnChainPendingError } from "@/lib/web3/onchain-revert";
 import { PreBroadcastNetworkError } from "@/lib/web3/submit-signed";
 // Import mocks for assertion
 import { initializeWalletSigner } from "@/lib/web3/wallet-helpers";
-// Import SUT after all mocks
 import {
   applyFailOnError,
   writeContractCore,
@@ -475,9 +478,56 @@ describe("writeContractCore stablecoin ceiling", () => {
     expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.error).toContain("per-transaction limit");
+      // The encoding reason belongs to another refusal.
+      expect(result.error).not.toContain("contract error");
     }
     // Refused before the nonce session, so nothing is signed.
     expect(initializeWalletSigner).not.toHaveBeenCalled();
+  });
+
+  it("hands the encoded call to the ceiling", async () => {
+    vi.mocked(ethers.Interface).mockImplementation(function encoder() {
+      return { encodeFunctionData: () => "0x12345678" } as never;
+    });
+    await writeContractCore({
+      contractAddress: USDC_CONTRACT,
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      functionArgs: JSON.stringify([
+        "0x1111111111111111111111111111111111111111",
+        "1000000",
+      ]),
+      _context: { organizationId: "org-1" },
+    });
+    vi.mocked(ethers.Interface).mockImplementation(() => ({}) as never);
+
+    expect(stablecoinCeilingCalldata).toBe("0x12345678");
+  });
+
+  // Ethers is a stub here, so every call fails to encode.
+  it("adds the reason to a protocol call that cannot be encoded", async () => {
+    const result = await writeContractCore({
+      contractAddress: "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2",
+      network: "ethereum",
+      abi: JSON.stringify([
+        {
+          type: "function",
+          name: "setUserEMode",
+          stateMutability: "nonpayable",
+          inputs: [{ name: "categoryId", type: "uint8" }],
+          outputs: [],
+        },
+      ]),
+      abiFunction: "setUserEMode",
+      functionArgs: JSON.stringify(["999"]),
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(result).toMatchObject({
+      success: false,
+      error: expect.stringMatching(/could not be encoded.*contract error/),
+    });
   });
 
   it("allows an under-cap USDC transfer through the same path", async () => {
