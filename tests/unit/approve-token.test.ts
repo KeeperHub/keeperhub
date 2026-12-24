@@ -372,6 +372,32 @@ describe("approve-token - validation", () => {
     }
   });
 
+  it("applies the stablecoin limit to a token written without 0x", async () => {
+    setupMocks();
+    tokenRegistry.rows = [
+      {
+        tokenAddress: VALID_TOKEN.toLowerCase(),
+        decimals: 18,
+        symbol: "DAI",
+        isStablecoin: true,
+      },
+    ];
+    try {
+      const result = await approveTokenCore(
+        makeInput({
+          tokenConfig: undefined,
+          tokenAddress: VALID_TOKEN.slice(2),
+          spenderAddress: "0x1111111111111111111111111111111111111111",
+          amount: "5000",
+        })
+      );
+      expect(result.success).toBe(false);
+      expect(JSON.stringify(result)).toContain("per-transaction limit");
+    } finally {
+      tokenRegistry.rows = [];
+    }
+  });
+
   it("fails when spender address is invalid", async () => {
     setupMocks();
     const result = await approveTokenCore(
