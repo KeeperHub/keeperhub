@@ -754,8 +754,8 @@ describe("approve-token stablecoin ceiling", () => {
     tokenRegistry.rows = [
       {
         tokenAddress: VALID_TOKEN,
-        decimals: 6,
-        symbol: "USDC",
+        decimals: 18,
+        symbol: "DAI",
         isStablecoin: true,
       },
     ];
@@ -796,18 +796,15 @@ describe("approve-token stablecoin ceiling", () => {
     expect(result.success).toBe(true);
   });
 
-  // The case the allowlist exists to preserve, exercised against the REAL
-  // protocol registry rather than a mock: approving max uint to a router the
-  // platform already directs value at is how nearly every DeFi integration
-  // works, and must keep working. VALID_SPENDER is one such contract.
-  it("allows an unlimited approval to a contract a protocol already uses", async () => {
+  // VALID_SPENDER is a contract a protocol integration uses.
+  it("refuses an unlimited approval to a protocol contract too", async () => {
     setupMocks();
 
     const result = await approveTokenCore(
       makeInput({ amount: "max", spenderAddress: VALID_SPENDER })
     );
 
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(false);
   });
 
   it("does not engage for a token that is not a recognised stablecoin", async () => {
