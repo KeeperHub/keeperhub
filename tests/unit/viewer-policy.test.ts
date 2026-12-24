@@ -97,6 +97,7 @@ const EXPECTED_VIEWER_EXEMPT = [
   "app/api/organizations/invitations/[invitationId]/wallet-accept/route.ts",
   "app/api/ownership-transfers/[token]/accept/route.ts",
   "app/api/ownership-transfers/[token]/decline/route.ts",
+  "app/api/user/agent-access/route.ts",
   "app/api/user/delete/route.ts",
   "app/api/user/display-name/route.ts",
   "app/api/user/forgot-password/route.ts",
