@@ -151,9 +151,13 @@ export const TEST_DATA: ProtocolTestData = {
       ],
       approvals: [
         { token: "WSTETH", spender: contract("morpho"), human: "0.15" },
-        { token: "USDC", spender: contract("morpho"), human: "150" },
         // MetaMorpho vault deposits pull USDC from the wallet directly.
         { token: "USDC", spender: MAINNET_TEST_METAMORPHO, human: "60" },
+      ],
+      // Written to storage: an approval through the app above the
+      // stablecoin limit is refused.
+      fabricatedApprovals: [
+        { token: "USDC", spender: contract("morpho"), human: "150" },
       ],
     },
     skipped: {

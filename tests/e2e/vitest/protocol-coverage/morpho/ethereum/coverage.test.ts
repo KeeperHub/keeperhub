@@ -17,7 +17,7 @@ import { cleanupAll, createSharedCtx, runSetup } from "../../_shared/setup";
 const PROTOCOL = "morpho";
 const CHAIN_ID = "1";
 // morpho has the registry's longest setup write chain (two token
-// provisions, three approvals, vault interactions), so it only fits the
+// provisions, two approvals, vault interactions), so it only fits the
 // shard budget against a warmed, pinned fork cache (PROTOCOL_FORK_CACHED,
 // so reads are served locally). The sibling chain-1 suites tolerate a cold
 // fork and gate on ANVIL_FORK_MAINNET_URL alone.
