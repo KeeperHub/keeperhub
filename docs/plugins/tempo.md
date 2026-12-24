@@ -98,7 +98,7 @@ Sign a stablecoin payment now and hold the signed transaction to broadcast later
 - Amount - Required
 - Recipient Address - Required
 - Memo - Optional. Plain text (up to 31 bytes) is encoded to a 32-byte memo; a `0x` + 64-hex value is used verbatim (for example, a receipt hash).
-- Release - Required. `Manually` releases the payment from the Held Payments page (organization owner only); `At a scheduled time` broadcasts it automatically at the broadcast time.
+- Release - Required. `Manually` releases the payment from the Held Payments page (organization owner only); `At a scheduled time` broadcasts it automatically at the broadcast time. While the organization's circuit breaker is engaged, held payments wait. After a reset, scheduled payments that are due and still valid go out on their own, so review the Held Payments page and cancel any you do not want before resetting.
 - Broadcast At - Required when Release is scheduled (Scheduling group). A fixed date and timezone, a relative offset (for example `+2h` from the run), or a value from another step.
 - Valid Before - Optional (Scheduling group). The on-chain deadline after which the payment can no longer settle. Defaults to 24 hours from now for manual holds, or 1 hour past the broadcast time for scheduled holds.
 

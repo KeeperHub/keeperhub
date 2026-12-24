@@ -11,8 +11,11 @@ import { restartOrgScheduleCounting } from "@/lib/schedule-service";
  * A tripped org (`organization.halted_at` set) fails every value-moving
  * workflow/protocol step closed at the value-ledger reservation gate
  * (`reserveOrgValue` / `reserveOrgSolanaValue`) and dispatches no new runs
- * (`workflowReachableConditions`). Read-only steps never reserve value, so they
- * keep running. The switch is reversible: an org admin/owner clears it to resume.
+ * (`workflowReachableConditions`). Sends that reserve nothing (tokens, approvals,
+ * plain contract writes) and every other send read it before sending
+ * (`orgHaltRefusal`), and held Tempo payments wait. Read-only steps keep
+ * running, and so do owner withdrawals, which are how funds leave during an
+ * incident. The switch is reversible: an org admin/owner clears it to resume.
  *
  * `halted_at` is read fresh inside the reservation transaction rather than from a
  * TTL cache. A cached "not halted" would let value keep moving through the very
@@ -25,7 +28,7 @@ import { restartOrgScheduleCounting } from "@/lib/schedule-service";
 // is halted. Distinct from the cap-exceeded reason so callers and logs can tell
 // an incident halt from an ordinary spend-cap rejection.
 export const ORG_HALTED_REASON =
-  "Organization circuit breaker is engaged; value-moving actions are halted";
+  "Refused: your organization's circuit breaker is engaged. An Admin or the Owner can reset it.";
 
 const RESET_ROLE_RANK: Record<string, number> = {
   member: 1,

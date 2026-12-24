@@ -3,6 +3,9 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/execute/org-halt-gate", () => ({
+  orgHaltRefusal: () => Promise.resolve(undefined),
+}));
 vi.mock("@/lib/safe/own-safe-target", () => ({
   ownSafeTargetRefusal: () => Promise.resolve(undefined),
 }));

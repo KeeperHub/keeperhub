@@ -845,7 +845,7 @@ Checked before an execution is reserved or anything is sent:
 | Status | When |
 |---|---|
 | `400` | Unsupported chain, invalid amount, unknown field, or `simulate` present |
-| `403` | Organization circuit breaker engaged |
+| `403` | Organization circuit breaker engaged. An Admin or the Owner resets it with a signed-in `POST /api/organizations/circuit-breaker/reset`; API keys cannot |
 | `403` | `amountUsdc` above the per-call stablecoin cap (100 USD by default) |
 | `403` | `amountUsdc` would take the organization past its daily gas top-up limit (200 USD per UTC day by default). The error gives the amount used today, the amount requested, and the limit |
 | `422` | Gas sponsorship unavailable: not enabled on the chain, credits exhausted, or no Turnkey wallet. The route never falls back to self-paid gas |

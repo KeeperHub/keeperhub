@@ -24,6 +24,7 @@ import {
   supportedTokens,
   workflowExecutions,
 } from "@/lib/db/schema";
+import { orgHaltRefusal } from "@/lib/execute/org-halt-gate";
 import {
   checkStablecoinContractCall,
   checkStablecoinTransferAmount,
@@ -514,6 +515,10 @@ async function transferTokenCoreImpl(
         return refusal;
       }
 
+      const halted = await orgHaltRefusal(organizationId, "transfer-token");
+      if (halted) {
+        return halted;
+      }
       const sponsoredResult = await executeSponsoredContractTransaction({
         organizationId,
         executionId: _context.executionId ?? "direct-execution",
@@ -611,6 +616,11 @@ async function transferTokenCoreImpl(
   }
 
   const sent = await withNonceSession(txContext, walletAddress, async (session): Promise<TransferTokenResult | MinedSend<Extract<TransferTokenResult, { success: true }>>> => {
+    const halted = await orgHaltRefusal(organizationId, "transfer-token");
+    if (halted) {
+      return halted;
+    }
+
     // Initialize wallet signer
     let signer: Awaited<ReturnType<typeof initializeWalletSigner>>;
     let signerAddress: string;

@@ -76,6 +76,8 @@ vi.mock("@/lib/tempo/held-payments", () => ({
   createHeldPayment: (...args: unknown[]) => mockCreateHeldPayment(...args),
 }));
 
+import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { OrgHaltedError } from "@/lib/execute/org-halted-error";
 import {
   RpcRouteError,
   RpcRouteErrorCode,
@@ -401,6 +403,30 @@ describe("executeHoldPayment - validation vs infrastructure", () => {
     }
     expect(mockResolveTempoToken).not.toHaveBeenCalled();
     expect(mockSignTempoTx).not.toHaveBeenCalled();
+  });
+
+  it("says halted, not a platform failure, when the breaker stops the signature", async () => {
+    mockSignTempoTx.mockRejectedValue(
+      new OrgHaltedError({
+        error: "halted",
+        errorClass: ExecutionErrorType.USER,
+      })
+    );
+    const res = await executeHoldPayment({
+      organizationId: "org1",
+      rpcScope: ORG_SCOPE,
+      network: "tempo-testnet",
+      tokenConfig: { supportedTokenId: "usdc" },
+      amount: "1",
+      recipientAddress: RECIPIENT,
+    });
+    expect(res).toEqual({
+      success: false,
+      error: "halted",
+      errorClass: "user",
+      failureKind: "halted",
+    });
+    expect(mockCreateHeldPayment).not.toHaveBeenCalled();
   });
 
   it("returns infrastructure failureKind when signing fails", async () => {

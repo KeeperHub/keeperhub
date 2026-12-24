@@ -16,6 +16,7 @@ import { isSponsoredTxRevertError } from "@/lib/web3/turnkey-revert";
 
 import { eq } from "drizzle-orm";
 import { ethers } from "ethers";
+import { orgHaltRefusal } from "@/lib/execute/org-halt-gate";
 import { asHexAddress } from "@/lib/address-utils";
 import { checkStablecoinContractCall } from "@/lib/execute/stablecoin-cap";
 import ERC20_ABI from "@/lib/contracts/abis/erc20.json";
@@ -366,6 +367,15 @@ async function approveTokenCoreImpl(
         approvedAmountDisplay = amount;
       }
 
+      // Setting an allowance to 0 stays possible: it takes access away.
+      const halted =
+        amountRaw === BigInt(0)
+          ? undefined
+          : await orgHaltRefusal(organizationId, "approve-token");
+      if (halted) {
+        return halted;
+      }
+
       // Stablecoin ceiling. This step calls ERC-20 approve directly, so it
       // never passes through writeContractCore where the ceiling is applied --
       // it was the one unbounded-allowance path the cap did not cover, and the
@@ -555,6 +565,15 @@ async function approveTokenCoreImpl(
             error: `Invalid amount format: ${getErrorMessage(error)}`,
           };
         }
+      }
+
+      // Setting an allowance to 0 stays possible: it takes access away.
+      const halted =
+        amountRaw === BigInt(0)
+          ? undefined
+          : await orgHaltRefusal(organizationId, "approve-token");
+      if (halted) {
+        return halted;
       }
 
       // Same ceiling as the sponsored branch above. Both reach ERC-20 approve

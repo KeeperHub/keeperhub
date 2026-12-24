@@ -46,6 +46,7 @@ import {
 import { validateArgsForAbi } from "@/lib/abi/validate-args";
 import { db } from "@/lib/db";
 import { explorerConfigs, workflowExecutions } from "@/lib/db/schema";
+import { orgHaltRefusal } from "@/lib/execute/org-halt-gate";
 import { checkStablecoinContractCall } from "@/lib/execute/stablecoin-cap";
 import type { ValueLease } from "@/lib/execute/value-ledger";
 import { ownSafeTargetRefusal } from "@/lib/safe/own-safe-target";
@@ -900,6 +901,10 @@ async function writeContractCoreImpl(
         priorityFeeOverride !== undefined || maxFeeOverride !== undefined,
     })
   ) {
+    const halted = await orgHaltRefusal(organizationId, "write-contract");
+    if (halted) {
+      return halted;
+    }
     try {
       const sponsoredResult = await executeSponsoredContractTransaction({
         organizationId,
@@ -1024,6 +1029,11 @@ async function writeContractCoreImpl(
       : undefined;
 
   const sent = await withNonceSession(txContext, walletAddress, async (session): Promise<WriteContractResult | MinedSend<Extract<WriteContractResult, { success: true }>>> => {
+    const halted = await orgHaltRefusal(organizationId, "write-contract");
+    if (halted) {
+      return halted;
+    }
+
     // Initialize wallet signer
     let signer: Awaited<ReturnType<typeof initializeWalletSigner>>;
     try {

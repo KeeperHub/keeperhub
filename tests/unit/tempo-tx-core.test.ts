@@ -3,6 +3,10 @@ import { Abis } from "viem/tempo";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+const mockOrgHalt = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/execute/org-halt-gate", () => ({
+  orgHaltRefusal: (...args: unknown[]) => Promise.resolve(mockOrgHalt(...args)),
+}));
 
 // supported_tokens rows the stablecoin ceiling reads, set per test.
 const registry = vi.hoisted(() => ({
@@ -216,6 +220,33 @@ describe("signTempoTx stablecoin ceiling", () => {
       })
     ).rejects.toThrow(/per-transaction limit/);
 
+    expect(getOrganizationWallet).not.toHaveBeenCalled();
+  });
+
+  it("signs nothing while the organization is halted", async () => {
+    vi.mocked(getOrganizationWallet).mockClear();
+    mockOrgHalt.mockReturnValueOnce({
+      success: false,
+      error: "halted",
+      errorClass: "user",
+      broadcastAttempted: false,
+    });
+    await expect(
+      signTempoTx({
+        organizationId: "org-1",
+        rpcScope: rpcScopeForOrganization("org-1"),
+        chainId: 4217,
+        feeToken: USDC,
+        calls: [
+          buildTransferWithMemoCall(
+            USDC,
+            RECIPIENT,
+            BigInt(1_000_000),
+            normalizeMemo("invoice-1")
+          ),
+        ],
+      })
+    ).rejects.toThrow("halted");
     expect(getOrganizationWallet).not.toHaveBeenCalled();
   });
 

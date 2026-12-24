@@ -35,6 +35,7 @@ import { getAbiFunctionKey } from "@/lib/abi/function-key";
 import { db } from "@/lib/db";
 import { workflowExecutions } from "@/lib/db/schema";
 import { MULTICALL3_ABI, MULTICALL3_ADDRESS } from "@/lib/contracts/multicall3";
+import { orgHaltRefusal } from "@/lib/execute/org-halt-gate";
 import { getErrorMessage, resolveFailOnError } from "@/lib/utils";
 import { redactAllUrls } from "@/lib/rpc/scrub-rpc-urls";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
@@ -849,6 +850,10 @@ async function batchWriteContractCoreImpl(
       : undefined;
 
   return withNonceSession(txContext, walletAddress, async (session) => {
+    const halted = await orgHaltRefusal(organizationId, "batch-write-contract");
+    if (halted) {
+      return halted;
+    }
     let signer: Awaited<ReturnType<typeof initializeWalletSigner>>;
     try {
       signer = await initializeWalletSigner(organizationId, rpcManager);

@@ -21,6 +21,7 @@ import {
 import type { AccountInfo } from "@solana/web3.js";
 import { PublicKey, Transaction } from "@solana/web3.js";
 import { ethers } from "ethers";
+import { orgHaltRefusal } from "@/lib/execute/org-halt-gate";
 import { ErrorCategory, logUserError } from "@/lib/logging";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
 import { RPC_SELECTION_CONFIG_KEY, rpcScopeFromStep } from "@/lib/rpc/engine";
@@ -102,6 +103,7 @@ export type TransferSplTokenResult =
 type SolanaAccount = AccountInfo<Buffer> | null;
 
 type TransferContext = {
+  organizationId: string;
   adapter: SolanaChainAdapter;
   chainId: number;
   ownerPk: PublicKey;
@@ -494,6 +496,11 @@ async function executeTransfer(
     needsRecipientAta: preflight.needsRecipientAta,
   });
 
+  const halted = await orgHaltRefusal(ctx.organizationId, "transfer-spl-token");
+  if (halted) {
+    return halted;
+  }
+
   try {
     // gasOverrides is deliberately empty. With an override set,
     // normalizeSolanaTransaction takes its decompile/compileToV0Message branch
@@ -616,6 +623,7 @@ async function transferSplTokenCoreImpl(
   }
 
   return await executeTransfer({
+    organizationId: orgCtx.organizationId,
     adapter: getChainAdapter(
       chainId,
       rpcScopeFromStep(input, orgCtx.organizationId)

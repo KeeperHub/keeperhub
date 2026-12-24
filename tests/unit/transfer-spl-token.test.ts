@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+const mockOrgHalt = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/execute/org-halt-gate", () => ({
+  orgHaltRefusal: (...args: unknown[]) => Promise.resolve(mockOrgHalt(...args)),
+}));
 
 import {
   ACCOUNT_SIZE,
@@ -215,6 +219,22 @@ describe("transferSplTokenCore", () => {
     expect(isSplTransferPath(103)).toBe(true); // Solana Devnet
     expect(isSplTransferPath(1)).toBe(false); // EVM Ethereum
     expect(isSplTransferPath(8453)).toBe(false); // EVM Base
+  });
+
+  it("sends nothing while the organization is halted", async () => {
+    mockOrgHalt.mockReturnValueOnce({
+      success: false,
+      error: "halted",
+      errorClass: "user",
+      broadcastAttempted: false,
+    });
+    const result = await transferSplTokenCore(validInput);
+    expect(result).toMatchObject({
+      success: false,
+      error: "halted",
+      broadcastAttempted: false,
+    });
+    expect(mockAdapter.sendTransaction).not.toHaveBeenCalled();
   });
 
   it("transfers when the recipient token account already exists", async () => {

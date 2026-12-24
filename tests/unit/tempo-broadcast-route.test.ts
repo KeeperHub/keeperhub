@@ -5,6 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // clear step-up before releaseHeldPaymentNow.
 
 vi.mock("server-only", () => ({}));
+const mockOrgHalt = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/execute/org-halt-gate", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/execute/org-halt-gate")>()),
+  orgHaltRefusal: (...args: unknown[]) => Promise.resolve(mockOrgHalt(...args)),
+}));
 
 const {
   mockResolveCreatorContext,
@@ -134,6 +139,30 @@ describe("POST /api/tempo/held-payments/[id]/broadcast authorization", () => {
       paymentId: "hp-1",
       organizationId: "org-1",
     });
+  });
+
+  it("refuses while the organization is halted, before asking for codes", async () => {
+    mockOrgHalt.mockReturnValueOnce({
+      success: false,
+      error: "halted",
+      errorClass: "user",
+      broadcastAttempted: false,
+    });
+    const res = await post();
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "halted", code: "halted" });
+    expect(mockAuthorizeAction).not.toHaveBeenCalled();
+    expect(mockReleaseHeldPaymentNow).not.toHaveBeenCalled();
+  });
+
+  it("answers 403 when the halt starts after the codes", async () => {
+    mockReleaseHeldPaymentNow.mockResolvedValue({
+      ok: false,
+      reason: "halted",
+      error: "halted",
+      status: "pending",
+    });
+    expect((await post()).status).toBe(403);
   });
 
   it("rejects a non-owner org member with 403", async () => {

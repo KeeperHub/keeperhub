@@ -152,7 +152,7 @@ export const SYSTEM_ACTIONS = {
     actionType: "Trip Circuit Breaker",
     label: "Trip Circuit Breaker",
     description:
-      "Engage the organization's incident circuit breaker. Once tripped, every value-moving workflow and protocol step in the organization fails closed (per write, including runs already in progress) and no new runs start, until an admin or owner resets it. Read-only actions keep running. Use this as an incident kill switch: have a monitoring workflow trip it when it detects a problem. Always affects the organization that owns the running workflow - there is no target field.",
+      "Engage the organization's incident circuit breaker. Once tripped, every value-moving workflow and protocol step in the organization fails closed (per write, including runs already in progress) and no new runs start, until an admin or owner resets it. Token transfers, approvals and contract writes are covered as well as native transfers. Held Tempo payments wait and are sent after the reset, unless their validity window closes first. Read-only actions keep running, and so do setting a token approval to 0 with Approve ERC20 Token (in runs already in progress) and an owner withdrawing funds. Sign Typed Data is refused too, since a signed order can move tokens. Use this as an incident kill switch: have a monitoring workflow trip it when it detects a problem. Always affects the organization that owns the running workflow - there is no target field.",
     category: "System",
     requiredFields: {},
     optionalFields: {
@@ -170,7 +170,7 @@ export const SYSTEM_ACTIONS = {
     actionType: "Reset Circuit Breaker",
     label: "Reset Circuit Breaker",
     description:
-      "Clear the organization's incident circuit breaker so runs resume. Privileged: only succeeds when the workflow's creator is a current admin or owner of the organization; otherwise the step fails. Always affects the organization that owns the running workflow - there is no target field.",
+      "Clear the organization's incident circuit breaker so runs resume. No new runs start while the breaker is engaged, so this step only helps in a run that is already going; otherwise an Admin or the Owner resets it with a signed-in `POST /api/organizations/circuit-breaker/reset` (API keys cannot). Privileged: only succeeds when the workflow's creator is a current admin or owner of the organization; otherwise the step fails. Always affects the organization that owns the running workflow - there is no target field.",
     category: "System",
     requiredFields: {},
     optionalFields: {},

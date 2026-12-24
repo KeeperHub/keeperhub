@@ -10,6 +10,7 @@
  */
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { orgHaltAnswer, orgHaltRefusal } from "@/lib/execute/org-halt-gate";
 import {
   beginIdempotentFromRequest,
   idempotencyEarlyResponse,
@@ -95,6 +96,13 @@ export async function POST(
       },
       { status: 410 }
     );
+  }
+  const halted = await orgHaltRefusal(
+    resolved.organizationId,
+    "held-payment-release"
+  );
+  if (halted) {
+    return orgHaltAnswer(halted);
   }
 
   // Interactive session callers still clear step-up MFA. Token callers skip it.
@@ -205,16 +213,22 @@ function mapReleaseFailureStatus(
     | "not-found"
     | "expired"
     | "not-pending"
+    | "halted"
+    | "halt-unknown"
     | "broadcast-failed"
     | "broadcast-pending"
 ): number {
   switch (reason) {
+    case "halt-unknown":
+      return 503;
     case "not-found":
       return 404;
     case "expired":
       return 410;
     case "not-pending":
       return 409;
+    case "halted":
+      return 403;
     case "broadcast-pending":
       return 504;
     default:

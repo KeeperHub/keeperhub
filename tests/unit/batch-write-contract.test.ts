@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+const mockOrgHalt = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/execute/org-halt-gate", () => ({
+  orgHaltRefusal: (...args: unknown[]) => Promise.resolve(mockOrgHalt(...args)),
+}));
 const mockOwnSafe = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/safe/own-safe-target", () => ({
   ownSafeTargetRefusal: (...args: unknown[]) =>
@@ -313,6 +317,23 @@ beforeEach(() => {
 });
 
 describe("batch-write-contract - happy path", () => {
+  it("sends nothing while the organization is halted", async () => {
+    mockStaticCall.mockResolvedValueOnce([SUCCESS_RETURN, SUCCESS_RETURN]);
+    mockOrgHalt.mockReturnValueOnce({
+      success: false,
+      error: "halted",
+      errorClass: "user",
+      broadcastAttempted: false,
+    });
+    const result = await batchWriteContractCore(baseInput({}));
+    expect(result).toMatchObject({
+      success: false,
+      error: "halted",
+      broadcastAttempted: false,
+    });
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
   it("refuses the whole batch when one call targets the organization's own Safe", async () => {
     mockOwnSafe.mockClear();
     mockOwnSafe.mockReturnValueOnce({

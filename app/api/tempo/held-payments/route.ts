@@ -11,6 +11,7 @@
  */
 import { NextResponse } from "next/server";
 import { tempoHeldPaymentStatus } from "@/lib/db/schema";
+import { orgHaltAnswer } from "@/lib/execute/org-halt-gate";
 import {
   beginIdempotentFromRequest,
   idempotencyEarlyResponse,
@@ -240,6 +241,13 @@ export async function POST(request: Request): Promise<NextResponse> {
   });
 
   if (!result.success) {
+    if (result.failureKind === "halted" && result.errorClass) {
+      return recordIdempotentResponse(
+        idem,
+        orgHaltAnswer({ error: result.error, errorClass: result.errorClass }),
+        "release"
+      );
+    }
     if (result.failureKind === "infrastructure") {
       logSystemError(
         ErrorCategory.TRANSACTION,

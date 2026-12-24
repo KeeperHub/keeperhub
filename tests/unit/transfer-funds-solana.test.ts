@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+const mockOrgHalt = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/execute/org-halt-gate", () => ({
+  orgHaltRefusal: (...args: unknown[]) => Promise.resolve(mockOrgHalt(...args)),
+}));
 
 import { getChainAdapter } from "@/lib/web3/chain-adapter";
 import { resolveOrganizationContext } from "@/lib/web3/resolve-org-context";
@@ -97,6 +101,36 @@ describe("transferFundsCore - Solana early branch", () => {
       undefined,
       expect.objectContaining({ solanaSigner: mockSigner })
     );
+  });
+
+  it("sends nothing while the organization is halted", async () => {
+    vi.mocked(resolveOrganizationContext).mockResolvedValue({
+      success: true,
+      organizationId: "mock-org-id",
+    } as any);
+    vi.mocked(initializeSolanaWallet).mockResolvedValue({
+      signer: { getPublicKey: vi.fn(), signTransaction: vi.fn() },
+      address: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+    } as any);
+    mockAdapter.getBalance.mockResolvedValue(BigInt(2_000_000_000));
+    mockOrgHalt.mockReturnValueOnce({
+      success: false,
+      error: "halted",
+      errorClass: "user",
+      broadcastAttempted: false,
+    });
+    const result = await transferFundsCore({
+      network: "solana-devnet",
+      amount: "1.5",
+      recipientAddress: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+      _context: { organizationId: "mock-org-id" },
+    });
+    expect(result).toMatchObject({
+      success: false,
+      error: "halted",
+      broadcastAttempted: false,
+    });
+    expect(mockAdapter.sendTransaction).not.toHaveBeenCalled();
   });
 
   it("fails early when recipient address is invalid", async () => {

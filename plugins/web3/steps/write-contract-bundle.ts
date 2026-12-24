@@ -12,6 +12,7 @@ import {
   workflowExecutionLogs,
   workflowExecutions,
 } from "@/lib/db/schema";
+import { orgHaltRefusal } from "@/lib/execute/org-halt-gate";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { getNativeSymbol } from "@/lib/execute/native-balance";
 import type { ValueLease } from "@/lib/execute/value-ledger";
@@ -1430,6 +1431,10 @@ async function sendInSession(
       if (off) {
         return { done: off };
       }
+      const halted = await orgHaltRefusal(write.organizationId, "write-contract-bundle");
+      if (halted) {
+        return { done: halted };
+      }
       const overQuota = await quotaRefusal(write);
       if (overQuota) {
         return { done: overQuota };
@@ -1442,6 +1447,9 @@ async function sendInSession(
           session,
           signer,
           rpcManager: write.rpcManager,
+          isHalted: async () =>
+            (await orgHaltRefusal(write.organizationId, "bundle-fallback")) !==
+            undefined,
           ...(verdictRpc && { verdictRpc }),
           chainId: write.chainId,
           triggerBlock: write.triggerBlock,
