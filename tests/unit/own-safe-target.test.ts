@@ -80,9 +80,8 @@ describe("ownSafeTargetRefusal", () => {
 
   it("refuses when the Safes cannot be read", async () => {
     query.mockRejectedValue(new Error("db down"));
-    expect(await check([OTHER])).toMatchObject({
-      errorClass: "system",
-      index: 0,
-    });
+    const refusal = await check([OTHER]);
+    expect(refusal).toMatchObject({ errorClass: "system" });
+    expect(refusal?.index).toBeUndefined();
   });
 });

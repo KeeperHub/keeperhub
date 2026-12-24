@@ -7,11 +7,11 @@ import { safeRoles, safeWallets } from "@/lib/db/schema-extensions";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 
-export type OwnSafeRefusal = {
+type OwnSafeRefusal = {
   error: string;
   errorClass: ExecutionErrorType;
-  /** Position in `targets` of the call refused. */
-  index: number;
+  /** Position in `targets` of the call refused; absent when no call is at fault. */
+  index?: number;
 };
 
 /**
@@ -53,7 +53,6 @@ export async function ownSafeTargetRefusal(params: {
       error:
         "Could not check the contract address. Nothing was sent; try again.",
       errorClass: ExecutionErrorType.SYSTEM,
-      index: 0,
     };
   }
 

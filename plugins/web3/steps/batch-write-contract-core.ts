@@ -672,7 +672,10 @@ async function batchWriteContractCoreImpl(
   if (ownSafe) {
     return {
       success: false,
-      error: `Call at index ${ownSafe.index}: ${ownSafe.error}`,
+      error:
+        ownSafe.index === undefined
+          ? ownSafe.error
+          : `Call at index ${ownSafe.index}: ${ownSafe.error}`,
       errorClass: ownSafe.errorClass,
     };
   }

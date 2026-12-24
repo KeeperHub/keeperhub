@@ -477,6 +477,9 @@ export async function simulateCallSequence(
     targets: prepared.map((one) => one.to),
   });
   if (ownSafe) {
+    if (ownSafe.index === undefined) {
+      return sequenceUnavailable(from, encoded, ownSafe.error);
+    }
     return abortBefore(
       from,
       input,
