@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+const mockOwnSafe = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/safe/own-safe-target", () => ({
+  ownSafeTargetRefusal: (...args: unknown[]) =>
+    Promise.resolve(mockOwnSafe(...args)),
+}));
 
 vi.mock("@/lib/workflow/executor/step-handler", async () =>
   (await import("../mocks/step-mocks")).stepHandlerPassthrough()
@@ -308,6 +313,30 @@ beforeEach(() => {
 });
 
 describe("batch-write-contract - happy path", () => {
+  it("refuses the whole batch when one call targets the organization's own Safe", async () => {
+    mockOwnSafe.mockClear();
+    mockOwnSafe.mockReturnValueOnce({
+      error: "own safe",
+      errorClass: "user",
+      index: 1,
+    });
+    const result = await batchWriteContractCore(baseInput({}));
+    expect(result).toMatchObject({
+      success: false,
+      error: "Call at index 1: own safe",
+      errorClass: "user",
+    });
+    expect(mockOwnSafe.mock.calls[0][0]).toEqual({
+      organizationId: "org-1",
+      chainId: 1,
+      targets: [
+        "0x1111111111111111111111111111111111111111",
+        "0x2222222222222222222222222222222222222222",
+      ],
+    });
+    expect(mockExecuteContractCall).not.toHaveBeenCalled();
+  });
+
   it("broadcasts one atomic transaction for N calls, all succeed", async () => {
     mockStaticCall.mockResolvedValueOnce([SUCCESS_RETURN, SUCCESS_RETURN]);
 

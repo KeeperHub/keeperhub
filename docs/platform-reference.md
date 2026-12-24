@@ -19,7 +19,8 @@ The hosted MCP server is the fastest way to drive KeeperHub from an AI agent.
 claude mcp add --transport http --scope user keeperhub https://app.keeperhub.com/mcp
 ```
 
-Run `/mcp` in Claude Code to complete OAuth in the browser. For headless or CI
+Run `/mcp` in Claude Code to complete OAuth in the browser. Access above
+read-only asks for your two-factor codes. For headless or CI
 environments, pass an organization API key instead:
 
 ```bash

@@ -27,7 +27,7 @@ The CLI supports three authentication methods, checked in this order:
 2. **OS keyring token** -- stored by `kh auth login` browser flow
 3. **hosts.yml token** -- fallback for environments without a keyring
 
-Run `kh auth login` to authenticate via browser OAuth. For headless environments, create an API key in the KeeperHub web UI and set `KH_API_KEY`.
+Run `kh auth login` to authenticate via browser OAuth. That login lasts 30 days. For headless environments, an Admin or the Owner creates an API key in the KeeperHub web UI; set it as `KH_API_KEY`.
 
 Run `kh auth status` to see which method is active and whether your token is valid.
 

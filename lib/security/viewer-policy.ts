@@ -17,6 +17,9 @@ const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 const VIEWER_EXEMPT_EXACT_PATHS = new Set<string>([
   "/api/user",
+  // A viewer may connect a read-only app; the route limits it to that.
+  "/api/user/agent-access",
+  "/api/user/cli-login",
   "/api/user/delete",
   "/api/user/display-name",
   "/api/user/forgot-password",

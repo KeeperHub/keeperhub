@@ -6,6 +6,7 @@
  * exporting functions from "use step" files (which breaks the workflow bundler).
  */
 import "server-only";
+import { asHexAddress } from "@/lib/address-utils";
 import { broadcastAttemptedOf } from "@/lib/web3/pre-send";
 import {
   type SendReport,
@@ -47,6 +48,7 @@ import { db } from "@/lib/db";
 import { explorerConfigs, workflowExecutions } from "@/lib/db/schema";
 import { checkStablecoinContractCall } from "@/lib/execute/stablecoin-cap";
 import type { ValueLease } from "@/lib/execute/value-ledger";
+import { ownSafeTargetRefusal } from "@/lib/safe/own-safe-target";
 import { getTransactionUrl } from "@/lib/explorer";
 import {
   ErrorCategory,
@@ -383,7 +385,6 @@ async function writeContractCoreImpl(
   input: WriteContractCoreInput
 ): Promise<WriteContractResult> {
   const {
-    contractAddress,
     network,
     abi,
     abiFunction,
@@ -441,10 +442,11 @@ async function writeContractCoreImpl(
   const simulation = simulationSettings?.options;
 
   // Validate contract address
-  if (!ethers.isAddress(contractAddress)) {
+  const contractAddress = asHexAddress(input.contractAddress);
+  if (!contractAddress) {
     return {
       success: false,
-      error: `Invalid contract address: ${contractAddress}`,
+      error: `Invalid contract address: ${input.contractAddress}`,
       errorClass: ExecutionErrorType.USER,
     };
   }
@@ -683,6 +685,19 @@ async function writeContractCoreImpl(
     if (capFailure) {
       return capFailure;
     }
+  }
+
+  const ownSafe = await ownSafeTargetRefusal({
+    organizationId,
+    chainId,
+    targets: [contractAddress],
+  });
+  if (ownSafe) {
+    return {
+      success: false,
+      error: ownSafe.error,
+      errorClass: ownSafe.errorClass,
+    };
   }
 
   // Stablecoin ceiling. An ERC-20 call carries no native value, so the daily

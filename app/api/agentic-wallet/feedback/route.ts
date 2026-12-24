@@ -37,7 +37,7 @@
  */
 import { and, eq } from "drizzle-orm";
 import { type NextRequest, NextResponse } from "next/server";
-import { createPublicClient, type Hex, serializeTransaction } from "viem";
+import { type Hex, serializeTransaction } from "viem";
 import { mainnet } from "viem/chains";
 import {
   ERC_8004_REPUTATION_REGISTRY_ADDRESS,
@@ -75,6 +75,7 @@ import {
 } from "@/lib/rpc/engine";
 import { viemTransportOf } from "@/lib/rpc/engine/viem";
 import { scrubErrorText } from "@/lib/rpc/scrub-rpc-urls";
+import { onChainPublicClient } from "@/lib/web3/public-client";
 
 export const dynamic = "force-dynamic";
 
@@ -356,7 +357,7 @@ async function buildAndSignTx(args: {
     platformScope(PlatformRpcPurpose.AGENTIC_WALLET),
     args.agentChainId
   );
-  const publicClient = createPublicClient({
+  const publicClient = onChainPublicClient({
     chain: mainnet,
     transport: viemTransportOf(rpcClient),
   });

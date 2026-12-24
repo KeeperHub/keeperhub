@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
+import { verifySignupEmail } from "@/lib/auth/verify-signup-email";
 import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import {
   authClient,
@@ -474,15 +475,14 @@ function VerificationFormState({
     setSubmitting(true);
 
     try {
-      const verifyResponse = await authClient.emailOtp.verifyEmail({
+      const verified = await verifySignupEmail({
         email: invitation.email,
         otp,
+        password: storedPassword,
       });
 
-      if (verifyResponse.error) {
-        setFormError(
-          verifyResponse.error.message || "Invalid verification code"
-        );
+      if (!verified.ok) {
+        setFormError(verified.error);
         setSubmitting(false);
         return;
       }

@@ -7,6 +7,7 @@ import {
   describeAmbiguousKey,
   resolveAbiFunction,
 } from "@/lib/abi/utils";
+import { asHexAddress } from "@/lib/address-utils";
 import {
   describeNativeShortfall,
   getNativeSymbol,
@@ -22,6 +23,7 @@ import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { isNonRetryableError } from "@/lib/rpc/providers/error-classification";
 import { isSolanaChain } from "@/lib/rpc/solana-chains";
+import { ownSafeTargetRefusal } from "@/lib/safe/own-safe-target";
 import { getErrorMessage } from "@/lib/utils";
 import {
   classifyRevert,
@@ -732,7 +734,13 @@ export function prepareSimulationCall(input: {
   functionArgs?: string;
   value?: string;
 }): PreparedSimulationCall | { error: string; value: bigint } {
-  const to = input.contractAddress;
+  const to = asHexAddress(input.contractAddress);
+  if (!to) {
+    return {
+      error: `Invalid contract address: ${input.contractAddress}`,
+      value: BigInt(0),
+    };
+  }
 
   const valueOrError = parseValue(input.value);
   if (typeof valueOrError === "string") {
@@ -791,7 +799,7 @@ export function prepareSimulationCall(input: {
 export async function simulateContractCall(
   input: SimulateContractCallInput
 ): Promise<SimulateResult> {
-  const to = input.contractAddress;
+  const to = asHexAddress(input.contractAddress) ?? input.contractAddress;
   const fromOrFailure = await resolveSimulationWallet(
     input.organizationId,
     to,
@@ -817,6 +825,15 @@ export async function simulateContractCall(
     return rpcResolutionFailure(rpcResolution, from, to, value);
   }
   const { rpc, chainId } = rpcResolution;
+
+  const ownSafe = await ownSafeTargetRefusal({
+    organizationId: input.organizationId,
+    chainId,
+    targets: [to],
+  });
+  if (ownSafe) {
+    return simulationFailure(from, to, value, ownSafe.error);
+  }
 
   // The ceiling applies to the broadcast, so a simulation that ignored it
   // would report a clean dry run for a call that then fails at send. Agents
