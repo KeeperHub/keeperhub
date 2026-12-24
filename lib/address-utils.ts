@@ -35,6 +35,18 @@ export function toChecksumAddress(address: string): string {
 }
 
 /**
+ * The address as 0x hex, or null when it is not one. `ethers.isAddress` also
+ * accepts it without 0x and in ICAP form; those get past a text comparison,
+ * and ethers looks them up as names when sending.
+ */
+export function asHexAddress(address: string): string | null {
+  if (!ethers.isAddress(address)) {
+    return null;
+  }
+  return address.startsWith("0x") ? address : ethers.getAddress(address);
+}
+
+/**
  * Normalizes an EVM address for storage: validates and returns lowercase.
  * Call only after validation (e.g. ethers.isAddress(address)).
  */
