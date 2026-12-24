@@ -9,6 +9,7 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import {
   refuseTooManyAttempts,
   resetDualFactor,
+  TOTP_ONLY_ACTION,
 } from "@/lib/mfa/dual-factor-rate-limit";
 import {
   AUDIT_ACTIONS,
@@ -24,7 +25,6 @@ type Response = {
   backupCodes: string[];
 };
 
-const RATE_LIMIT_ACTION = "backup_codes";
 const BACKUP_CODE_COUNT = 10;
 const BACKUP_CODE_LENGTH = 10;
 
@@ -89,7 +89,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json({ error: "Code is required" }, { status: 400 });
   }
 
-  const refused = refuseTooManyAttempts(userId, RATE_LIMIT_ACTION);
+  const refused = refuseTooManyAttempts(userId, TOTP_ONLY_ACTION);
   if (refused) {
     return refused;
   }
@@ -105,7 +105,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       { status: 401 }
     );
   }
-  resetDualFactor(userId, RATE_LIMIT_ACTION);
+  resetDualFactor(userId, TOTP_ONLY_ACTION);
 
   const secret = process.env.BETTER_AUTH_SECRET;
   if (!secret) {

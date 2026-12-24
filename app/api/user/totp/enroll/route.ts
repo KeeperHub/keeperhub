@@ -17,6 +17,7 @@ import { ErrorCategory, logSystemError } from "@/lib/logging";
 import {
   refuseTooManyAttempts,
   resetDualFactor,
+  TOTP_ONLY_ACTION,
 } from "@/lib/mfa/dual-factor-rate-limit";
 import { buildPendingSignupClearCookie } from "@/lib/pending-signup-cookie";
 import {
@@ -40,7 +41,6 @@ type EnrollResponse = {
   redirect?: string;
 };
 
-const RATE_LIMIT_ACTION = "totp_enroll";
 const BACKUP_CODE_COUNT = 10;
 const BACKUP_CODE_LENGTH = 10;
 
@@ -161,7 +161,7 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   // Better Auth's own limiter covers neither path below, so without this a
   // stolen session or pending_signup_mfa cookie could guess codes freely.
-  const refused = refuseTooManyAttempts(userId, RATE_LIMIT_ACTION);
+  const refused = refuseTooManyAttempts(userId, TOTP_ONLY_ACTION);
   if (refused) {
     return refused;
   }
@@ -184,7 +184,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       );
     }
 
-    resetDualFactor(userId, RATE_LIMIT_ACTION);
+    resetDualFactor(userId, TOTP_ONLY_ACTION);
 
     try {
       const backupCodes = generatePlainBackupCodes();
@@ -298,7 +298,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     );
   }
 
-  resetDualFactor(userId, RATE_LIMIT_ACTION);
+  resetDualFactor(userId, TOTP_ONLY_ACTION);
 
   try {
     const backupCodes = generatePlainBackupCodes();

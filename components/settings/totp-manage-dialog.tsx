@@ -269,8 +269,9 @@ export function TotpManageDialog({
                 autoFocus
                 id="manage-code"
                 inputMode="numeric"
-                maxLength={6}
-                onChange={(event) => setCode(event.target.value)}
+                onChange={(event) =>
+                  setCode(event.target.value.replace(/\D/g, "").slice(0, 6))
+                }
                 placeholder="123456"
                 value={code}
               />

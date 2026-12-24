@@ -110,11 +110,11 @@ import { POST } from "@/app/api/user/totp/enroll/route";
 import { resetDualFactorRateLimitState } from "@/lib/mfa/dual-factor-rate-limit";
 import { verifyUserTotp } from "@/lib/security/totp-verify";
 
-function buildRequest(): Request {
+function buildRequest(code = "123456"): Request {
   return new Request("http://localhost/api/user/totp/enroll", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code: "123456" }),
+    body: JSON.stringify({ code }),
   });
 }
 
@@ -267,6 +267,22 @@ describe("POST /api/user/totp/enroll (guess limit)", () => {
     vi.mocked(verifyUserTotp).mockResolvedValueOnce(true);
     expect(await statuses(1)).toEqual([200]);
     expect(await statuses(10)).toEqual(new Array(10).fill(401));
+  });
+
+  it("limits each user on their own, and does not count an empty code", async () => {
+    wrongCode();
+    await statuses(9);
+    for (let i = 0; i < 3; i++) {
+      expect((await POST(buildRequest(" "))).status).toBe(400);
+    }
+    expect(await statuses(2)).toEqual([401, 429]);
+
+    mockResolveCaller.mockResolvedValue({
+      kind: "session",
+      userId: "user-2",
+      email: "user-2@example.com",
+    });
+    expect(await statuses(1)).toEqual([401]);
   });
 
   it("starts over after a right code", async () => {

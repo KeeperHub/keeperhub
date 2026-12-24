@@ -29,7 +29,11 @@ vi.mock("@/lib/security/audit-log", () => ({
 }));
 
 import { POST } from "@/app/api/user/totp/backup-codes/route";
-import { resetDualFactorRateLimitState } from "@/lib/mfa/dual-factor-rate-limit";
+import {
+  checkDualFactorRateLimit,
+  resetDualFactorRateLimitState,
+  TOTP_ONLY_ACTION,
+} from "@/lib/mfa/dual-factor-rate-limit";
 
 const signIn = (id: string) =>
   mockGetSession.mockResolvedValue({
@@ -75,6 +79,13 @@ describe("POST /api/user/totp/backup-codes (guess limit)", () => {
     expect(Number(response.headers.get("Retry-After"))).toBeGreaterThan(0);
     expect(mockVerifyTOTP).toHaveBeenCalledTimes(10);
     expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it("shares its count with enrolment", async () => {
+    for (let i = 0; i < 10; i++) {
+      checkDualFactorRateLimit("user-1", TOTP_ONLY_ACTION);
+    }
+    expect(await statuses(1)).toEqual([429]);
   });
 
   it("limits each user on their own", async () => {

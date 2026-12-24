@@ -1,5 +1,5 @@
 /**
- * Per-(user, action) sliding-window counter for requireDualFactor.
+ * Per-(user, action) sliding-window counter for second-factor checks.
  *
  * Each POST to a dual-factor-guarded endpoint registers an attempt
  * for the same (userId, action) key, regardless of whether codes are
@@ -9,6 +9,9 @@
  *     with no codes to force fresh email OTPs at the victim's inbox.
  *   - Brute-force guesses: attacker has stolen one factor and tries
  *     to guess the other across a live verifications row.
+ *
+ * Routes that take only an authenticator code count under TOTP_ONLY_ACTION,
+ * and refuse an empty code before counting.
  *
  * In-memory per pod, on the shared sliding window in
  * lib/rate-limit/sliding-window.ts. In a multi-replica deployment each pod
@@ -37,6 +40,9 @@ const limiter = createSlidingWindowLimiter({
   windowMs: WINDOW_MS,
 });
 
+/** One count for enrolment and backup codes: both check the same secret. */
+export const TOTP_ONLY_ACTION = "totp_only";
+
 const keyFor = (userId: string, action: string): string =>
   `${userId}:${action}`;
 
@@ -63,9 +69,10 @@ export function refuseTooManyAttempts(
   if (rate.allowed) {
     return null;
   }
+  const minutes = Math.ceil(rate.retryAfter / 60);
   return NextResponse.json(
     {
-      error: "Too many attempts. Wait and try again.",
+      error: `Too many attempts. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
       code: "rate_limited",
       retryAfter: rate.retryAfter,
     },
