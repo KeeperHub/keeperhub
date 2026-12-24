@@ -923,6 +923,8 @@ const DISABLED_AUTH_PATHS = [
   "/revoke-session",
   "/revoke-sessions",
   "/revoke-other-sessions",
+  // Leaving goes through our own route, which audits it and revokes the user's tokens.
+  "/organization/leave",
 ];
 
 export const auth = betterAuth({

@@ -55,6 +55,21 @@ describe("session step-up integrity", () => {
     expect(options.disabledPaths).toContain("/update-session");
   });
 
+  it("answers 404 on better-auth's own leave endpoint", async () => {
+    const { auth } = await import("@/lib/auth");
+    const response = await auth.handler(
+      new Request("http://localhost:3000/api/auth/organization/leave", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "http://localhost:3000",
+        },
+        body: JSON.stringify({ organizationId: "org_1" }),
+      })
+    );
+    expect(response.status).toBe(404);
+  });
+
   it("drops unproven sign-in methods on every email verification", async () => {
     const options = await loadOptions();
     expect(options.emailVerification?.beforeEmailVerification?.name).toBe(
