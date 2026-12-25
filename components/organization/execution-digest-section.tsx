@@ -4,6 +4,7 @@ import { Gem, Info } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { BillingOwnerButton } from "@/components/billing/billing-owner-button";
 import { memberLabel } from "@/components/failure-alerts/member-label";
 import { UnreachableMember } from "@/components/failure-alerts/unreachable-member";
 import { Button } from "@/components/ui/button";
@@ -234,25 +235,15 @@ export function ExecutionDigestSection({
             Get a scheduled email summary of your workflow runs: total
             executions, successes, and failures. Available on paid plans.
           </p>
-          {isBillingEnabled() &&
-            (canManageBilling ? (
-              <Button onClick={() => router.push("/settings")} size="sm">
-                Upgrade
-              </Button>
-            ) : (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span>
-                    <Button disabled size="sm">
-                      Upgrade
-                    </Button>
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent>
-                  Only organization owners can upgrade the plan.
-                </TooltipContent>
-              </Tooltip>
-            ))}
+          {isBillingEnabled() && (
+            <BillingOwnerButton
+              canManageBilling={canManageBilling}
+              onClick={() => router.push("/settings")}
+              size="sm"
+            >
+              Upgrade
+            </BillingOwnerButton>
+          )}
         </div>
       </div>
     );

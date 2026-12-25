@@ -1,9 +1,13 @@
 "use client";
 
-import { Copy, ExternalLink, Gem } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useAtom } from "jotai";
+import { Copy, ExternalLink } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { FeatureUpgradeDialog } from "@/components/billing/feature-upgrade-dialog";
+import {
+  LowLatencyUpgradeButton,
+  LowLatencyUpgradeDialog,
+} from "@/components/billing/low-latency-upgrade";
 import { PlanRequiredBadge } from "@/components/hub/plan-required-badge";
 import { Button } from "@/components/ui/button";
 import { CodeEditor } from "@/components/ui/code-editor";
@@ -18,10 +22,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { TimezoneSelect } from "@/components/ui/timezone-select";
+import { StartTypeLabel } from "@/components/workflow/start-type-label";
 import { getTriggerIcon } from "@/components/workflow-trigger-icons";
-import { useFeature, useFeatures } from "@/hooks/use-features";
+import { useFeatureLock, useFeatures } from "@/hooks/use-features";
+import { useActiveMember } from "@/lib/hooks/use-organization";
 import { parseIntervalSeconds } from "@/lib/cron-utils";
-import { PLANS } from "@/lib/billing/plans";
 import { parseSchemaFields } from "@/lib/schema-fields";
 import {
   EXECUTION_PRIORITY_FIELD,
@@ -29,6 +34,7 @@ import {
   LOW_LATENCY_TRIGGER_TYPES,
   readExecutionPriority,
 } from "@/lib/workflow/execution-priority";
+import { focusStartupPriorityAtom } from "@/lib/workflow/store";
 import { rpcSelectionFieldGroup } from "@/lib/workflow/rpc-selection-field";
 import type { ActionConfigField } from "@/plugins/registry";
 import { ActionConfigRenderer } from "./action-config-renderer";
@@ -341,7 +347,7 @@ export function TriggerConfig({
         />
       )}
       {LOW_LATENCY_TRIGGER_TYPES.includes(String(config?.triggerType)) && (
-        <StartPriorityField
+        <StartupPriorityField
           disabled={disabled}
           onUpdateConfig={onUpdateConfig}
           value={config?.[EXECUTION_PRIORITY_FIELD]}
@@ -351,47 +357,51 @@ export function TriggerConfig({
   );
 }
 
-type StartPriorityFieldProps = {
+type StartupPriorityFieldProps = {
   value: unknown;
   disabled: boolean;
   onUpdateConfig: (key: string, value: string) => void;
 };
 
-function StartPriorityField({
+function StartupPriorityField({
   value,
   disabled,
   onUpdateConfig,
-}: StartPriorityFieldProps): React.ReactNode {
-  const { enabled, loading, feature } = useFeature(
-    LOW_LATENCY_START_FEATURE_ID
-  );
+}: StartupPriorityFieldProps): React.ReactNode {
+  const { locked, feature } = useFeatureLock(LOW_LATENCY_START_FEATURE_ID);
+  const { isOwner } = useActiveMember();
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const priority = readExecutionPriority(value);
-  const locked = Boolean(feature) && !(enabled || loading);
 
-  // Same gate as a paid action in the action picker (action-config.tsx): the
-  // locked option stays listed with its gem, and choosing it opens the
-  // upgrade dialog instead of saving. A value already saved is kept so it can
-  // be switched back; the executor ignores it while the plan lacks the feature.
+  // "Turn on Low latency" in a run brings the reader here.
+  const [focusWanted, setFocusWanted] = useAtom(focusStartupPriorityAtom);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (focusWanted) {
+      setFocusWanted(false);
+      triggerRef.current?.scrollIntoView({ block: "center" });
+      triggerRef.current?.focus();
+    }
+  }, [focusWanted, setFocusWanted]);
+
+  // The locked option stays listed with its gem. Choosing it opens the upgrade
+  // dialog instead of saving. A value already saved is kept so it can be
+  // switched back; the executor ignores it while the plan lacks the feature.
   const handleChange = (next: string): void => {
     if (next === "low-latency" && locked) {
-      setUpgradeOpen(true);
+      setUpgradeOpen(isOwner);
       return;
     }
     onUpdateConfig(EXECUTION_PRIORITY_FIELD, next);
   };
 
-  // A value saved while the plan included it, kept so it can be seen and
-  // switched back; the executor ignores it until the plan includes it again.
-  const inactive = locked && priority === "low-latency";
+  const isOn = priority === "low-latency";
   const helpId = `${EXECUTION_PRIORITY_FIELD}-help`;
-  const noteId = `${EXECUTION_PRIORITY_FIELD}-plan-note`;
-  const planName = feature ? PLANS[feature.requiredPlan].name : "a paid";
 
   return (
     <div className="space-y-2">
       <Label className="ml-1" htmlFor={EXECUTION_PRIORITY_FIELD}>
-        Start Priority
+        Startup Priority
       </Label>
       <Select
         disabled={disabled}
@@ -399,65 +409,69 @@ function StartPriorityField({
         value={priority}
       >
         <SelectTrigger
-          aria-describedby={locked ? `${helpId} ${noteId}` : helpId}
+          aria-describedby={locked || isOn ? helpId : undefined}
           className="w-full"
           id={EXECUTION_PRIORITY_FIELD}
+          ref={triggerRef}
         >
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="standard">Standard</SelectItem>
+        <SelectContent className="w-(--radix-select-trigger-width)">
           <SelectItem
+            description={
+              <span className="block pl-5 text-foreground/70">
+                Starts a new runner, usually ready in 10-20s
+              </span>
+            }
+            value="standard"
+          >
+            <StartTypeLabel latency="standard" />
+          </SelectItem>
+          <SelectItem
+            aside={
+              locked &&
+              feature && (
+                <PlanRequiredBadge
+                  label="Paid plan"
+                  plan={feature.requiredPlan}
+                />
+              )
+            }
             data-locked={locked ? "true" : undefined}
+            description={
+              <span className="block pl-5 text-foreground/70">
+                Uses a runner that is already running (a warm runner), usually
+                ready in under 1s
+                {locked && (
+                  <span className="sr-only">. Requires a paid plan.</span>
+                )}
+              </span>
+            }
             value="low-latency"
           >
-            <span className="flex items-center gap-1.5">
-              {locked && (
-                <Gem
-                  aria-hidden="true"
-                  className="size-3 text-[var(--color-text-accent)]"
-                />
-              )}
-              <span className={locked ? "opacity-70" : undefined}>
-                Low latency
-              </span>
-              {locked && (
-                <span className="sr-only">(requires {planName} plan)</span>
-              )}
-            </span>
+            <StartTypeLabel latency="low" />
           </SelectItem>
         </SelectContent>
       </Select>
-      <p className="text-muted-foreground text-xs" id={helpId}>
-        {inactive ? "When available, low" : "Low"} latency starts runs on a
-        pre-warmed runner, typically in under a second instead of 10-20
-        seconds. Runs start the standard way when none is free or the
-        environment has none.
-      </p>
-      {locked && feature && (
-        <div
-          className="flex flex-wrap items-center gap-x-2 gap-y-1"
-          id={noteId}
-        >
-          <PlanRequiredBadge plan={feature.requiredPlan} />
-          <span className="text-muted-foreground text-xs">
-            {inactive
-              ? "Your plan doesn't include low latency, so runs start the standard way."
-              : `Low latency requires the ${planName} plan.`}
-          </span>
-          <Button
-            aria-label="Upgrade to use low latency"
-            className="h-auto p-0 text-xs"
-            onClick={() => setUpgradeOpen(true)}
-            type="button"
-            variant="link"
-          >
-            Upgrade
-          </Button>
+      {locked ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-foreground/70 text-xs" id={helpId}>
+            {isOn
+              ? "Your plan does not include Low latency, so runs use Standard latency."
+              : "Low latency comes with every paid plan."}
+          </p>
+          <LowLatencyUpgradeButton label={isOn ? "Upgrade" : "Get Low latency"} />
         </div>
+      ) : (
+        isOn && (
+          <p className="text-foreground/70 text-xs" id={helpId}>
+            If no warm runner is available, or your organization has used all
+            its Low latency runs for that minute, the run uses Standard latency.
+            Runs started by hand, webhook or API do not use a runner.
+          </p>
+        )
       )}
-      <FeatureUpgradeDialog
-        feature={feature ?? null}
+      <LowLatencyUpgradeDialog
         onOpenChange={setUpgradeOpen}
         open={upgradeOpen}
       />

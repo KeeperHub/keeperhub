@@ -4,27 +4,41 @@ import {
   RunCardHeader,
   runCardStepCount,
 } from "@/components/workflow/run-card-header";
+import type { RunLine } from "@/lib/workflow/run-line";
 
 const STARTED_AT = new Date(Date.now() - 52 * 60 * 1000).toISOString();
 
-function render(
-  overrides: Partial<Parameters<typeof RunCardHeader>[0]> = {}
-): string {
+type Overrides = Partial<Parameters<typeof RunCardHeader>[0]>;
+
+function lineOf(overrides: Partial<Overrides["line"]> = {}): RunLine {
+  return {
+    startedAt: STARTED_AT,
+    causedAt: STARTED_AT,
+    state: "started",
+    startupMs: 33_000,
+    executionMs: 900,
+    stepCount: 3,
+    ...overrides,
+  };
+}
+
+function render(overrides: Overrides = {}): string {
   return renderToStaticMarkup(
     <RunCardHeader
-      durationMs={40_000}
       isExpanded={false}
+      latency={null}
+      latencySentence={null}
+      line={lineOf()}
+      onOpenStartup={() => undefined}
       onOpenVersion={() => undefined}
       onSelect={() => undefined}
       onToggle={() => undefined}
       ranVersion={null}
       runNumber={2}
-      startedAt={STARTED_AT}
       status="error"
       statusDotClass="bg-red-600"
       statusIcon={null}
       statusTitle="Failed - expand for the error"
-      stepCount={3}
       {...overrides}
     />
   );
@@ -44,7 +58,7 @@ describe("RunCardHeader", () => {
   });
 
   it("hides the step part when the run has none", () => {
-    const html = render({ stepCount: 0 });
+    const html = render({ line: lineOf({ stepCount: 0 }) });
     expect(html).not.toContain("run-step-count");
     expect(html).not.toContain("0 steps");
   });
@@ -80,7 +94,7 @@ describe("RunCardHeader", () => {
 
   it("gives screen readers the line in words", () => {
     expect(render()).toContain(
-      '<span class="sr-only">52 minutes ago, ran 40 seconds, 3 steps</span>'
+      '<span class="sr-only">52 minutes ago, startup 33 seconds, execution 900 milliseconds, 3 steps</span>'
     );
   });
 
@@ -129,10 +143,39 @@ describe("version pill", () => {
   });
 });
 
+describe("latency pill", () => {
+  it("shows no times on the card, only in its hover text", () => {
+    const html = render();
+    expect(html).not.toContain(">33s<");
+    expect(html).not.toContain(">900ms<");
+    expect(html).toContain("Startup 33s · Execution 900ms · 3 steps");
+  });
+
+  it("stands left of the version pill and names the run", () => {
+    const html = render({ latency: "standard", ranVersion: 7 });
+    const pill = html.indexOf(
+      'aria-label="Standard latency, show startup of run #2"'
+    );
+    expect(pill).toBeGreaterThan(-1);
+    expect(pill).toBeLessThan(html.indexOf('aria-label="v7:'));
+  });
+
+  it("is filled only for Low latency", () => {
+    expect(render({ latency: "low" })).toContain("fill-current");
+    expect(render({ latency: "standard" })).not.toContain("fill-current");
+  });
+
+  it("is not there when nothing is known", () => {
+    expect(render()).not.toContain("show startup of run");
+  });
+});
+
 describe("time ago on the info line", () => {
   it("keeps 11mo whole and lets only ago wrap out of sight", () => {
     const html = render({
-      startedAt: new Date(Date.now() - 330 * 24 * 60 * 60 * 1000).toISOString(),
+      line: lineOf({
+        startedAt: new Date(Date.now() - 330 * 24 * 60 * 60 * 1000),
+      }),
     });
     const ago = tagWith(html, 'data-testid="run-time-ago"');
     expect(ago).toContain("h-4");
@@ -146,17 +189,16 @@ describe("time ago on the info line", () => {
     );
   });
 
-  it("lets the step count truncate, not the time ago or the duration", () => {
-    const html = render({ stepCount: 120, durationMs: 100 * 60 * 60 * 1000 });
+  it("lets the step count truncate, not the time ago", () => {
+    const html = render({ line: lineOf({ stepCount: 120 }) });
     expect(tagWith(html, 'data-testid="run-step-count"')).toContain(
       'class="min-w-0 truncate"'
     );
-    expect(html).toContain(">100h 00m<");
     expect(html).toContain(">120 steps<");
   });
 
   it("shows just now alone", () => {
-    const html = render({ startedAt: new Date().toISOString() });
+    const html = render({ line: lineOf({ startedAt: new Date() }) });
     expect(html).toContain(
       'data-testid="run-time-ago"><span>just now</span></span>'
     );

@@ -11,7 +11,7 @@
 
 ## Overview
 
-Panel showing workflow execution history and real-time logs. Displays a list of past runs with their status, duration, and step-by-step results.
+Panel showing workflow execution history and real-time logs. Displays a list of past runs with their status and latency; an opened run shows what caused it, its Startup and its Execution with the steps.
 
 **When to use**: Inside the workflow editor, toggled via the toolbar.
 
@@ -20,11 +20,12 @@ Panel showing workflow execution history and real-time logs. Displays a list of 
 ## Anatomy
 
 1. **Runs List** -- scrollable list of execution runs
-2. **Run Item** -- individual run with timestamp, status badge, duration
-3. **Step Results** -- expandable section showing each step's outcome
-4. **Log Output** -- raw log text for each step
-5. **Status Badge** -- success/error/running/cancelled indicator
-6. **Auto-refresh Indicator** -- polling state for active runs
+2. **Run Item** -- run number, status dot, latency pill, version pill, time ago and step count; its times are only in the hover text and the opened run
+3. **Opened run** -- the cause and its time, then two groups: Startup (closed at first; open for a run that waits or never started) and Execution (open)
+4. **Step Results** -- expandable section showing each step's outcome
+5. **Log Output** -- raw log text for each step
+6. **Status Badge** -- success/error/running/cancelled indicator
+7. **Auto-refresh Indicator** -- polling state for active runs
 
 ## Tokens Used
 
@@ -34,7 +35,9 @@ Panel showing workflow execution history and real-time logs. Displays a list of 
 | `--card` | Run item background |
 | `--border` | Dividers between runs |
 | `--foreground` | Primary text |
-| `--muted-foreground` | Timestamps, metadata |
+| `text-foreground/70` | Secondary text and the outlined latency icon |
+| `bg-foreground/50`, `bg-foreground/10` | A Startup part's bar and its empty rest |
+| `--muted-foreground` | Neutral status dots |
 | `--keeperhub-green` | Success status |
 | `--destructive` | Error status |
 | `--accent` | Running/active state |
@@ -42,12 +45,21 @@ Panel showing workflow execution history and real-time logs. Displays a list of 
 | `text-xs` | Metadata/timestamps |
 | `font-mono` | Log output text |
 
+## Rules
+
+- **Latency icon**: `Zap`, filled for Low latency, outlined for Standard latency, never in a status colour. 14px in the pill, 12px elsewhere.
+- **Positions** from the left edge of the body: arrows at 0, content of both groups at 22px, step circle at 22px, step name at 50px. A loop's steps move in once (circle 50px, name 78px), however deep they are.
+- **Explained text** (`ExplainedText`): a dotted underline, `decoration-foreground/45`; opens on hover, focus and tap.
+- **Lengths**: milliseconds under a second (Startup and its parts: seconds, `0.1s` at least), one decimal under 10 seconds, then whole seconds, always rounded down.
+
 ## States
 
 | State | Appearance |
 |---|---|
 | Empty | "No runs yet" placeholder |
 | Loading | Skeleton items |
+| Run waiting | Status Pending; Startup and its current part count up; Execution reads "Not yet", grey, without an arrow |
+| Run never started | Startup open; the part it stopped in reads "stopped" with a bar in the status colour; Execution reads "Never started" |
 | Run idle | Neutral border, timestamp shown |
 | Run active | Blue/pulsing indicator, auto-polling |
 | Run success | Green badge, all steps green |

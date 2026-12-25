@@ -15,6 +15,7 @@ import type { Page } from "@/lib/pagination";
 import { refetchSidebarIfTriggerChanged } from "@/lib/refetch-sidebar";
 import type { RpcOrigin } from "@/lib/rpc/engine/types";
 import type { ActorCredential } from "@/lib/security/credential-label";
+import { noteServerDate } from "@/lib/server-clock";
 import type { HeldPaymentView } from "@/lib/tempo/held-payment-view";
 import type { StepUpExtra } from "@/lib/wallet/step-up-client";
 import type { StepNeedingSender } from "@/lib/workflow/copy-safe-connections";
@@ -26,6 +27,7 @@ import type {
 } from "@/lib/workflow/executor/run-outcome-keys";
 import type { WaitingRunInfo } from "@/lib/workflow/executor/waiting-runs";
 import type { WorkflowExportV1 } from "@/lib/workflow/export-schema";
+import type { RunTimes } from "@/lib/workflow/startup-times";
 import type { WorkflowEdge, WorkflowNode } from "@/lib/workflow/store";
 import type { IntegrationConfig, IntegrationType } from "./types/integration";
 
@@ -163,7 +165,7 @@ export type ExecutionSummary = {
   gasCostWei?: string | null;
   /** Distinct steps the run has logged so far (a loop's passes count once). */
   stepCount: number;
-};
+} & Partial<RunTimes>;
 
 export type ExecutionSummaryPage = {
   executions: ExecutionSummary[];
@@ -282,6 +284,7 @@ async function apiCall<T>(endpoint: string, options?: RequestInit): Promise<T> {
       ...options?.headers,
     },
   });
+  noteServerDate(response.headers?.get("date") ?? null);
 
   if (!response.ok) {
     const error = await response

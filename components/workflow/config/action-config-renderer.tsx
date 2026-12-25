@@ -54,6 +54,7 @@ import { summariseGroup } from "@/lib/workflow/editor/group-summary";
 import { parseAddressBookSelection } from "@/lib/address-book-selection";
 import { toChecksumAddress } from "@/lib/address-utils";
 import { isToggleValue } from "@/lib/utils";
+import { tzOffsetMinutes } from "@/lib/web3/unix-time-display";
 import { parseSchemaFields } from "@/lib/schema-fields";
 import { getCustomFieldRenderer } from "@/lib/workflow/editor/extension-registry";
 import { isIgnoredFee } from "@/lib/workflow/editor/sponsorship-conflict";
@@ -222,31 +223,6 @@ function NumberInputField({ field, value, onChange, disabled }: FieldProps) {
       value={value}
     />
   );
-}
-
-// Minutes the IANA `timeZone` is ahead of UTC at a given instant (handles DST).
-function tzOffsetMinutes(instant: Date, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).formatToParts(instant);
-  const get = (type: string): number =>
-    Number(parts.find((p) => p.type === type)?.value ?? "0");
-  const asUtc = Date.UTC(
-    get("year"),
-    get("month") - 1,
-    get("day"),
-    get("hour"),
-    get("minute"),
-    get("second")
-  );
-  return (asUtc - instant.getTime()) / 60_000;
 }
 
 // Stored UTC instant -> the "YYYY-MM-DDTHH:MM" wall-clock the picker shows for

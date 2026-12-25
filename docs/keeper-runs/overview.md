@@ -16,17 +16,27 @@ The Runs panel is located on the right side of the workflow editor. It displays 
 Each run entry in the list displays:
 
 - **Run Number**: Sequential identifier (e.g., "Run #50")
-- **Timestamp**: When the run occurred (e.g., "just now", "2 minutes ago")
-- **Total Duration**: End-to-end execution time (e.g., "572ms")
-- **Step Count**: Number of nodes executed (e.g., "3 steps")
-- **Status Indicator**: Green checkmark for successful runs
+- **Status Indicator**: How the run went, for example a green checkmark for a successful run. A run that has not started yet is Pending
+- **Latency**: An outlined lightning icon for Standard latency, a filled one for Low latency. Hover over it for the reason, or click it to open the run's [Startup](/keeper-runs/startup)
+- **Version**: The workflow version that ran. Click it to open that version in History
+- **Time and steps**: How long ago the run was created and how many steps it has (e.g., "5m ago · 3 steps")
+
+Hover over the line for the exact time and the run's Startup and Execution.
 
 ## Run Details
 
-Click on any run to expand and view node-by-node execution details. Each step shows:
+Click on any run to open it. The first line says what caused the run and when, in your browser's time zone. If a schedule was set in a time zone with a different clock, hover over or tap the line for the schedule's own time.
+
+Below it are two groups:
+
+- **Startup**: The time from that moment until the first step could begin. See [Startup and Execution](/keeper-runs/startup)
+- **Execution**: The time the steps took. It holds the steps
+
+Each step shows:
 
 - **Node Name**: The trigger, action, or condition that executed
-- **Execution Time**: Time spent on that specific node (e.g., "Scheduled Trigger 0ms", "Check Balance 199ms")
+- **Start**: The time the step began
+- **Execution Time**: Time spent on that specific node (e.g., "Check Balance 199ms")
 - **INPUT Section**: Expandable view of the data received by the node
 - **OUTPUT Section**: Expandable view of the data produced by the node
 

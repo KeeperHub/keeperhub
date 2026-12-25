@@ -1,0 +1,430 @@
+import {
+  formatDateTimeWithZone,
+  formatShortTime,
+  tzOffsetMinutes,
+} from "@/lib/web3/unix-time-display";
+import { type RunLine, shortDuration } from "./run-line";
+import type { RunTimes, RunTrigger } from "./startup-times";
+
+/**
+ * What an opened run says about its Startup and Execution: names, sentences,
+ * parts and lengths. The API's values come from startup-times.ts.
+ */
+
+const SECOND_MS = 1000;
+/** From here a length is the difference of two clock times in whole seconds. */
+const WHOLE_SECONDS_FROM_MS = 10 * SECOND_MS;
+
+/** Partial: a server from before these fields can still answer during a deploy. */
+export type RunWithTimes = Partial<RunTimes> & {
+  status: string;
+  startedAt: string | Date;
+  completedAt: string | Date | null;
+};
+
+function msOf(date: string | Date): number {
+  return new Date(date).getTime();
+}
+
+/** The status a run is shown with: Pending until it starts, whatever is stored. */
+export function shownRunStatus(run: RunWithTimes): string {
+  return run.startState === "waiting" ? "pending" : run.status;
+}
+
+/** Refused or skipped: it was never going to start, so it has no Startup. */
+function isRefused(run: RunWithTimes): boolean {
+  return (
+    run.startState === "never_started" &&
+    run.startupMs == null &&
+    (run.status === "skipped" || run.completedAt !== null)
+  );
+}
+
+export function hasStartup(run: RunWithTimes): boolean {
+  return (
+    run.startState === "waiting" ||
+    run.startState === "started" ||
+    (run.startState === "never_started" && !isRefused(run))
+  );
+}
+
+export type Latency = "standard" | "low";
+
+/** What the run used; before a start, and when it never started, what was set. */
+export function latencyOf(run: RunWithTimes): Latency | null {
+  if (run.startState === "started") {
+    if (run.startType === "low-latency") {
+      return "low";
+    }
+    return run.startType === "standard" ? "standard" : null;
+  }
+  if (!hasStartup(run) || run.lowLatencySetting == null) {
+    return null;
+  }
+  return run.lowLatencySetting ? "low" : "standard";
+}
+
+export const LATENCY_NAMES: Record<Latency, string> = {
+  standard: "Standard latency",
+  low: "Low latency",
+};
+
+const FALLBACK_SENTENCES = {
+  none_free: "Used instead of Low latency: no warm runner was available.",
+  org_limited:
+    "Used instead of Low latency: your organization used all its Low latency runs for that minute.",
+  not_entitled: "Used instead of Low latency: not included in your plan.",
+  unavailable:
+    "Used instead of Low latency: this KeeperHub has no warm runners.",
+  other: "Used instead of Low latency: not possible for this run.",
+  not_requested: "Used a new runner, usually ready in 10-20s.",
+} as const;
+
+/** The sentence under the latency name; null when nothing is known. */
+export function startupSentence(
+  run: RunWithTimes,
+  planLacksIt: boolean
+): string | null {
+  if (run.startState === "started") {
+    if (run.startType === "low-latency") {
+      return "Used a warm runner, usually ready in under 1s.";
+    }
+    if (run.startType === "in-process") {
+      return "Started inside KeeperHub, without a runner.";
+    }
+    return run.startType === "standard"
+      ? FALLBACK_SENTENCES[run.lowLatencyFallbackReason ?? "not_requested"]
+      : null;
+  }
+  const latency = latencyOf(run);
+  if (latency === null) {
+    return null;
+  }
+  if (run.startState === "never_started") {
+    return `Low latency was ${latency === "low" ? "on" : "off"}.`;
+  }
+  if (latency === "standard") {
+    return "Uses a new runner, usually ready in 10-20s.";
+  }
+  return planLacksIt
+    ? "Low latency is on, but your plan does not include it."
+    : "Low latency is on. It is used when a warm runner is available.";
+}
+
+export type StartupAction = "turn-on" | "get" | "upgrade" | "learn-more";
+
+/** The one button beside the latency name, or null when nothing can be done. */
+export function startupAction(
+  run: RunWithTimes,
+  context: {
+    /** Billing is on and the plan is known; until then nothing is offered. */
+    canOffer: boolean;
+    planLacksIt: boolean;
+    /** The reader may change the workflow, and its trigger has the setting, still off. */
+    canTurnOn: boolean;
+    canEdit: boolean;
+  }
+): StartupAction | null {
+  const { canOffer, planLacksIt, canTurnOn, canEdit } = context;
+  const waiting = run.startState === "waiting";
+  const reason =
+    run.startState === "started" ? run.lowLatencyFallbackReason : null;
+  if (
+    reason === "not_requested" ||
+    (waiting && run.lowLatencySetting === false)
+  ) {
+    if (!(canOffer && canTurnOn)) {
+      return null;
+    }
+    return planLacksIt ? "get" : "turn-on";
+  }
+  if (
+    reason === "not_entitled" ||
+    (waiting && run.lowLatencySetting === true)
+  ) {
+    return canOffer && planLacksIt && canEdit ? "upgrade" : null;
+  }
+  return reason === "none_free" ||
+    reason === "org_limited" ||
+    reason === "other"
+    ? "learn-more"
+    : null;
+}
+
+const CAUSES: Record<RunTrigger, string> = {
+  schedule: "Triggered by schedule",
+  block: "Triggered by block",
+  slot: "Triggered by slot",
+  "missed-slot": "Triggered by missed block",
+  event: "Triggered by event",
+  price: "Triggered by price update",
+  webhook: "Triggered by webhook",
+  api: "Triggered by API",
+  manual: "Triggered manually",
+};
+
+/** "Triggered by block 26,688,466". */
+export function runCause(run: RunWithTimes): string {
+  if (!run.trigger) {
+    return "Triggered";
+  }
+  const cause = CAUSES[run.trigger] ?? "Triggered";
+  return run.blockNumber == null || run.trigger === "missed-slot"
+    ? cause
+    : `${cause} ${run.blockNumber.toLocaleString("en-US")}`;
+}
+
+/** The moment that caused the run; its creation when that is not known. */
+export function causedAt(run: RunWithTimes): number {
+  return msOf(run.sourceAt ?? run.startedAt);
+}
+
+/** "Dec 22, 2026, 23:00:00 GMT+2", in the reader's zone. */
+export function causedAtText(
+  run: RunWithTimes,
+  options?: { timeZone?: string }
+): string {
+  return formatDateTimeWithZone(causedAt(run) / SECOND_MS, {
+    ...options,
+    locale: "en-US",
+  });
+}
+
+/** "23:00:33", in the reader's zone. */
+export function clockTime(ms: number): string {
+  return formatShortTime(ms / SECOND_MS, {
+    now: new Date(ms),
+    withSeconds: true,
+  });
+}
+
+/**
+ * "Schedule time: 16:00:00, New York" when the schedule was set in a zone whose
+ * clock differed from the reader's at that moment; null otherwise.
+ */
+export function scheduleTimeNote(
+  run: RunWithTimes,
+  triggerConfig: Record<string, unknown> | undefined,
+  readerZone: string = Intl.DateTimeFormat().resolvedOptions().timeZone
+): string | null {
+  // An interval ("every 5 minutes") has no cron and does not use its zone.
+  if (
+    run.trigger !== "schedule" ||
+    triggerConfig?.triggerType !== "Schedule" ||
+    !triggerConfig.scheduleCron
+  ) {
+    return null;
+  }
+  const zone = String(triggerConfig.scheduleTimezone || "UTC");
+  const at = new Date(Math.floor(causedAt(run) / SECOND_MS) * SECOND_MS);
+  try {
+    if (tzOffsetMinutes(at, zone) === tzOffsetMinutes(at, readerZone)) {
+      return null;
+    }
+    const day = (timeZone: string): string =>
+      new Intl.DateTimeFormat("en-US", {
+        month: "short",
+        day: "numeric",
+        timeZone,
+      }).format(at);
+    const time = formatShortTime(at.getTime() / SECOND_MS, {
+      now: at,
+      withSeconds: true,
+      timeZone: zone,
+    });
+    const date = day(zone) === day(readerZone) ? "" : `${day(zone)}, `;
+    const city = zone.split("/").at(-1)?.replaceAll("_", " ");
+    return `Schedule time: ${date}${time}, ${city}`;
+  } catch {
+    // A zone this browser does not know.
+    return null;
+  }
+}
+
+type Moments = {
+  source: number;
+  created: number;
+  /** Null while in the queue, or when it was not recorded. */
+  picked: number | null;
+  end: number | null;
+};
+
+function momentsOf(run: RunWithTimes, now: number): Moments {
+  const created = msOf(run.startedAt);
+  const source = created - (run.triggerDelayMs ?? 0);
+  const picked = run.queueMs == null ? null : created + run.queueMs;
+  if (run.startState === "waiting") {
+    return {
+      source,
+      created,
+      picked,
+      end: Math.max(now, picked ?? created),
+    };
+  }
+  return {
+    source,
+    created,
+    picked,
+    end: run.startupMs == null ? null : source + run.startupMs,
+  };
+}
+
+/**
+ * The length to show between two moments of a Startup. From 10 seconds on,
+ * both are first cut to the second, so the parts add up to the total and match
+ * the clock times beside them.
+ */
+function shownMs(from: number, to: number, whole: boolean): number {
+  return whole
+    ? (Math.floor(to / SECOND_MS) - Math.floor(from / SECOND_MS)) * SECOND_MS
+    : to - from;
+}
+
+/** The Startup every screen shows, in milliseconds; null when it is not known. */
+export function shownStartupMs(run: RunWithTimes, now: number): number | null {
+  const { source, end } = momentsOf(run, now);
+  if (!hasStartup(run) || end === null) {
+    return null;
+  }
+  return shownMs(source, end, end - source >= WHOLE_SECONDS_FROM_MS);
+}
+
+export type StartupPartName = "Trigger delay" | "Queue" | "Runner start";
+
+export const STARTUP_PART_HELP: Record<StartupPartName, string> = {
+  "Trigger delay": "Time until KeeperHub created the run.",
+  Queue: "Time until KeeperHub picked the run up.",
+  "Runner start": "Time until the runner was ready to work.",
+};
+
+export type StartupPart = {
+  name: StartupPartName;
+} & (
+  | {
+      /** When it began, its length and its place in the whole, from 0 to 1. */
+      at: number;
+      lengthMs: number;
+      from: number;
+      to: number;
+      state: "done" | "counting" | "stopped";
+    }
+  | { word: string }
+);
+
+const CALLED: readonly (RunTrigger | null | undefined)[] = [
+  "manual",
+  "webhook",
+  "api",
+];
+
+/** Trigger delay, Queue and Runner start: always all three, in this order. */
+export function startupParts(run: RunWithTimes, now: number): StartupPart[] {
+  const { source, created, picked, end } = momentsOf(run, now);
+  const whole = end !== null && end - source >= WHOLE_SECONDS_FROM_MS;
+  const part = (
+    name: StartupPartName,
+    from: number,
+    to: number,
+    state: "done" | "counting" | "stopped"
+  ): StartupPart => {
+    const total = Math.max(1, (end ?? to) - source);
+    return {
+      name,
+      at: from,
+      lengthMs: shownMs(from, to, whole),
+      from: (from - source) / total,
+      to: Math.min(1, (to - source) / total),
+      state,
+    };
+  };
+  const word = (name: StartupPartName, text: string): StartupPart => ({
+    name,
+    word: text,
+  });
+  const waiting = run.startState === "waiting";
+  const neverStarted = run.startState === "never_started";
+  const wasPicked = run.pickedUpAt != null;
+  const called = CALLED.includes(run.trigger);
+
+  let delay = word("Trigger delay", called ? "None" : "Not recorded");
+  if (run.triggerDelayMs != null) {
+    delay = part("Trigger delay", source, created, "done");
+  }
+
+  let queue = word("Queue", "Not recorded");
+  if (picked !== null) {
+    const stopped = neverStarted && !wasPicked;
+    queue = part("Queue", created, picked, stopped ? "stopped" : "done");
+  } else if (waiting && end !== null) {
+    queue = part("Queue", created, end, "counting");
+  }
+
+  const noRunner =
+    run.startType === "in-process" || (called && run.startType == null);
+  let runner = word("Runner start", "Not recorded");
+  if (noRunner) {
+    runner = word("Runner start", "Not needed");
+  } else if (picked !== null && wasPicked && end !== null) {
+    let state: "done" | "counting" | "stopped" = "done";
+    if (waiting) {
+      state = "counting";
+    } else if (neverStarted) {
+      state = "stopped";
+    }
+    runner = part("Runner start", picked, end, state);
+  } else if (waiting) {
+    runner = word("Runner start", "Not yet");
+  } else if (neverStarted && picked !== null) {
+    runner = word("Runner start", "Never started");
+  }
+  return [delay, queue, runner];
+}
+
+/** The time beside the Execution heading, in words or as a length. */
+export function executionValue(run: RunWithTimes, now: number): string {
+  if (run.startState === "waiting") {
+    return "Not yet";
+  }
+  if (run.startState === "never_started") {
+    return "Never started";
+  }
+  if (run.executionMs != null) {
+    return shortDuration(run.executionMs);
+  }
+  return isExecuting(run) && run.executionStartedAt
+    ? shortDuration(now - msOf(run.executionStartedAt))
+    : "-";
+}
+
+function isExecuting(run: RunWithTimes): boolean {
+  return (
+    run.startState === "started" &&
+    run.status === "running" &&
+    run.executionMs == null
+  );
+}
+
+/** Whether a time of this run still counts up. */
+export function isCounting(run: RunWithTimes): boolean {
+  return run.startState === "waiting" || isExecuting(run);
+}
+
+const LINE_STATES: Partial<Record<string, RunLine["state"]>> = {
+  started: "started",
+  waiting: "waiting",
+  never_started: "never_started",
+};
+
+/** The run as its card's line, tooltip and spoken text describe it. */
+export function runLineOf(run: RunWithTimes, stepCount: number): RunLine {
+  const known = hasStartup(run);
+  return {
+    startedAt: run.startedAt,
+    causedAt: known ? new Date(causedAt(run)) : null,
+    state: (known && LINE_STATES[run.startState ?? ""]) || "unknown",
+    startupMs:
+      run.startState === "waiting" ? null : shownStartupMs(run, Date.now()),
+    executionMs: run.executionMs ?? null,
+    stepCount,
+  };
+}

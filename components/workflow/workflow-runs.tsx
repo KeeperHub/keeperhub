@@ -10,7 +10,6 @@ import {
   Clock,
   Copy,
   ExternalLink,
-  GitBranch,
   Hourglass,
   Loader2,
   Play,
@@ -22,7 +21,6 @@ import Image from "next/image";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { JSX } from "react";
 import {
-  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -112,21 +110,43 @@ import {
 import {
   exactDuration,
   parseDurationMs,
-  runLineTitleParts,
   shortDuration,
 } from "@/lib/workflow/run-line";
+import {
+  EXECUTION_PRIORITY_FIELD,
+  LOW_LATENCY_START_FEATURE_ID,
+  LOW_LATENCY_TRIGGER_TYPES,
+  readExecutionPriority,
+} from "@/lib/workflow/execution-priority";
+import {
+  clockTime,
+  latencyOf,
+  runLineOf,
+  shownRunStatus,
+  startupSentence,
+} from "@/lib/workflow/run-startup";
 import {
   currentWorkflowIdAtom,
   type ExecutionLogEntry,
   executionLogsAtom,
+  focusStartupPriorityAtom,
+  isWorkflowOwnerAtom,
+  nodesAtom,
   propertiesPanelActiveTabAtom,
   runsRefreshTriggerAtom,
+  selectedEdgeAtom,
   selectedExecutionIdAtom,
+  selectedNodeAtom,
+  workflowDeletedAtAtom,
 } from "@/lib/workflow/store";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
+import { useFeatureLock } from "@/hooks/use-features";
+import { GroupArrow } from "./group-heading";
+import { OpenedRunTimes, RunCause } from "./opened-run-times";
 import { RunCardHeader, runCardStepCount } from "./run-card-header";
+import { VersionPill } from "./run-pill";
 
 type ExecutionLog = {
   id: string;
@@ -686,40 +706,53 @@ function computeIterationDuration(
   return total;
 }
 
+// Where a step's circle, its line and its text begin: arrows are at the left
+// edge at every level, and a loop's steps move in once, however deep they are.
+const STEP_INSET = {
+  top: { circle: "left-5.5", line: "left-8", text: "pl-12.5" },
+  nested: { circle: "left-12.5", line: "left-15", text: "pl-19.5" },
+} as const;
+
 /** Expand/collapse button for a single iteration with duration and error indicator. */
 function IterationHeader({
   iterationIndex,
   isExpanded,
   hasError,
   durationMs,
+  nested,
   onToggle,
 }: {
   iterationIndex: number;
   isExpanded: boolean;
   hasError: boolean;
   durationMs: number;
+  /** In a loop inside a loop. */
+  nested: boolean;
   onToggle: () => void;
 }) {
   return (
     <button
-      className="group flex w-full items-center gap-2 rounded-lg py-1.5 text-left transition-colors hover:bg-muted/50"
+      aria-expanded={isExpanded}
+      className={cn(
+        "relative flex min-h-8 w-full items-center gap-2 text-left text-xs transition-colors hover:bg-muted/50",
+        STEP_INSET[nested ? "nested" : "top"].text
+      )}
       onClick={onToggle}
       type="button"
     >
-      {isExpanded ? (
-        <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
-      ) : (
-        <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-      )}
-      <span className="font-medium text-muted-foreground text-xs">
-        Iteration {iterationIndex + 1}
+      <span className="absolute left-0">
+        <GroupArrow isOpen={isExpanded} />
       </span>
+      <span className="text-foreground/70">Iteration {iterationIndex + 1}</span>
       {hasError && (
-        <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
+        <>
+          <X aria-hidden="true" className="size-3 text-destructive" />
+          <span className="sr-only">failed</span>
+        </>
       )}
       {durationMs > 0 && (
         <span
-          className="ml-auto shrink-0 text-muted-foreground text-xs tabular-nums"
+          className="ml-auto shrink-0 tabular-nums"
           title={exactDuration(durationMs)}
         >
           {shortDuration(durationMs)}
@@ -743,6 +776,7 @@ function ForEachLogGroup({
   getStatusDotClass,
   isFirst,
   isLast,
+  nested = false,
 }: {
   forEachLog: ExecutionLog;
   iterations: IterationGroup<ExecutionLog>[];
@@ -754,6 +788,7 @@ function ForEachLogGroup({
   getStatusDotClass: (status: string) => string;
   isFirst: boolean;
   isLast: boolean;
+  nested?: boolean;
 }) {
   const [expandedIterations, setExpandedIterations] = useState<Set<number>>(
     new Set()
@@ -783,7 +818,7 @@ function ForEachLogGroup({
 
   const iterationsContent =
     iterations.length > 0 ? (
-      <div className="space-y-1">
+      <div>
         {iterations.map((iteration) => {
           const isIterExpanded = expandedIterations.has(iteration.iterationIndex);
           return (
@@ -793,10 +828,11 @@ function ForEachLogGroup({
                 hasError={iteration.logs.some((l) => l.status === "error")}
                 isExpanded={isIterExpanded}
                 iterationIndex={iteration.iterationIndex}
+                nested={nested}
                 onToggle={() => toggleIteration(iteration.iterationIndex)}
               />
               {isIterExpanded && (
-                <div className="ml-4 border-border border-l pl-2">
+                <div>
                   {groupLogsByIteration(iteration.logs, lookup).map(
                     (subEntry, subIdx, subEntries) => {
                       if (subEntry.type === FOR_EACH_GROUP_TYPE) {
@@ -812,6 +848,7 @@ function ForEachLogGroup({
                             iterations={subEntry.iterations}
                             key={subEntry.forEachLog.id}
                             lookup={lookup}
+                            nested
                             onToggleLog={onToggleLog}
                           />
                         );
@@ -825,6 +862,7 @@ function ForEachLogGroup({
                           isLast={subIdx === subEntries.length - 1}
                           key={subEntry.log.id}
                           log={subEntry.log}
+                          nested
                           onToggle={() => onToggleLog(subEntry.log.id)}
                         />
                       );
@@ -839,13 +877,7 @@ function ForEachLogGroup({
     ) : null;
 
   return (
-    <div className="relative">
-      {collectLog !== null && (
-        <div
-          className="absolute w-px bg-border"
-          style={{ left: "9px", top: "calc(0.5rem + 1.25rem)", bottom: 0 }}
-        />
-      )}
+    <div>
       <ExecutionLogEntry
         getStatusDotClass={getStatusDotClass}
         getStatusIcon={getStatusIcon}
@@ -854,6 +886,7 @@ function ForEachLogGroup({
         isLast={isLast && collectLog === null}
         log={displayLog}
         middleContent={iterationsContent}
+        nested={nested}
         onToggle={() => onToggleLog(forEachLog.id)}
       />
 
@@ -865,6 +898,7 @@ function ForEachLogGroup({
           isFirst={false}
           isLast={isLast}
           log={collectLog}
+          nested={nested}
           onToggle={() => onToggleLog(collectLog.id)}
         />
       )}
@@ -1044,6 +1078,7 @@ function ExecutionLogEntry({
   getStatusDotClass,
   isFirst,
   isLast,
+  nested = false,
   middleContent,
 }: {
   log: ExecutionLog;
@@ -1053,96 +1088,98 @@ function ExecutionLogEntry({
   getStatusDotClass: (status: string) => string;
   isFirst: boolean;
   isLast: boolean;
+  /** In a loop. */
+  nested?: boolean;
   middleContent?: React.ReactNode;
 }) {
   const shown = stepDisplay(log);
   const stepDurationMs = log.duration ? parseDurationMs(log.duration) : null;
+  const inset = STEP_INSET[nested ? "nested" : "top"];
   return (
-    <div className="relative flex gap-3" key={log.id}>
+    <div className="relative" key={log.id}>
       {/* Timeline connector */}
-      <div className="-ml-px relative flex flex-col items-center pt-2">
-        {!isFirst && (
-          <div className="absolute bottom-full h-2 w-px bg-border" />
-        )}
+      {!isFirst && (
+        <div className={cn("absolute top-0 h-1.5 w-px bg-border", inset.line)} />
+      )}
+      {!isLast && (
         <div
+          className={cn("absolute top-6.5 bottom-0 w-px bg-border", inset.line)}
+        />
+      )}
+      <button
+        aria-expanded={isExpanded}
+        className={cn(
+          "group relative w-full py-2 text-left text-xs transition-colors hover:bg-muted/50",
+          inset.text
+        )}
+        onClick={onToggle}
+        type="button"
+      >
+        <span className="absolute top-2.25 left-0">
+          <GroupArrow isOpen={isExpanded} />
+        </span>
+        <span
           className={cn(
-            "z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-0",
+            "absolute top-1.5 flex size-5 items-center justify-center rounded-full",
+            inset.circle,
             getStatusDotClass(shown.status)
           )}
           title={shown.title}
         >
           {getStatusIcon(shown.status)}
-        </div>
-        {!isLast && (
-          <div className="absolute top-[calc(0.5rem+1.25rem)] bottom-0 w-px bg-border" />
-        )}
-      </div>
-
-      {/* Step content */}
-      <div className="min-w-0 flex-1">
-        <button
-          className="group w-full rounded-lg py-2 text-left transition-colors hover:bg-muted/50"
-          onClick={onToggle}
-          type="button"
-        >
-          <div className="flex items-center gap-3">
-            {/* Step content */}
-            <div className="min-w-0 flex-1">
-              {/* Chips wrap under the name in a narrow panel instead of cutting it short. */}
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className="flex min-w-0 items-center gap-2">
-                  {isExpanded ? (
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  )}
-                  {/* Opened, the full name shows, touch screens included. */}
-                  <span
-                    className={cn(
-                      "min-w-0 break-words font-medium text-sm transition-colors group-hover:text-foreground",
-                      !isExpanded && "line-clamp-2"
-                    )}
-                    title={log.nodeName || log.nodeType}
-                  >
-                    {log.nodeName || log.nodeType}
-                  </span>
-                </span>
-                {shown.chip && (
-                  <span
-                    className={cn(
-                      "shrink-0 rounded-full border px-2 py-0.5 font-medium text-xs",
-                      shown.chip.error
-                        ? "border-destructive/60 bg-destructive/10 text-foreground"
-                        : "border-muted-foreground/50 bg-muted text-foreground"
-                    )}
-                    data-testid={shown.chip.testId}
-                    title={shown.title}
-                  >
-                    {shown.chip.label}
-                  </span>
-                )}
-                <StepRpcEndpoint step={log} />
-                {isSponsoredOutput(log.output) && (
-                  <span className="shrink-0 rounded-full border border-primary/20 bg-primary/10 px-2 py-0.5 font-medium text-primary text-xs">
-                    Gas sponsored
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {stepDurationMs !== null && (
-              <span
-                className="shrink-0 text-muted-foreground text-xs tabular-nums"
-                title={exactDuration(stepDurationMs)}
-              >
-                {shortDuration(stepDurationMs)}
-              </span>
+        </span>
+        <span className="flex items-start gap-2 tabular-nums">
+          {/* Opened, the full name shows, touch screens included. */}
+          <span
+            className={cn(
+              "min-w-0 flex-1 wrap-anywhere",
+              !isExpanded && "line-clamp-2"
             )}
-          </div>
-        </button>
+            title={log.nodeName || log.nodeType}
+          >
+            {log.nodeName || log.nodeType}
+          </span>
+          <span className="shrink-0 text-foreground/70">
+            {clockTime(new Date(log.startedAt).getTime())}
+          </span>
+          <span
+            className="min-w-12 shrink-0 text-right"
+            title={
+              stepDurationMs === null
+                ? undefined
+                : exactDuration(stepDurationMs)
+            }
+          >
+            {stepDurationMs === null ? "" : shortDuration(stepDurationMs)}
+          </span>
+        </span>
+        <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
+          {shown.chip && (
+            <span
+              className={cn(
+                "shrink-0 rounded-full border px-2 py-0.5 font-medium text-xs",
+                shown.chip.error
+                  ? "border-destructive/60 bg-destructive/10 text-foreground"
+                  : "border-muted-foreground/50 bg-muted text-foreground"
+              )}
+              data-testid={shown.chip.testId}
+              title={shown.title}
+            >
+              {shown.chip.label}
+            </span>
+          )}
+          <StepRpcEndpoint step={log} />
+          {isSponsoredOutput(log.output) && (
+            <span className="shrink-0 rounded-full border border-primary/20 bg-primary/10 px-2 py-0.5 font-medium text-primary text-xs">
+              Gas sponsored
+            </span>
+          )}
+        </span>
+      </button>
 
         {isExpanded && (
-          <div className="mt-2 mb-2 space-y-3 px-3">
+          <div className="space-y-3 pt-1 pb-3">
+            <div className={cn("space-y-3 empty:hidden", inset.text)}>
             {isTruncatedOutput(log.input) ? (
               <TruncatedDataNotice
                 bytes={log.input.originalSize}
@@ -1158,7 +1195,9 @@ function ExecutionLogEntry({
                 </CollapsibleSection>
               )
             )}
+            </div>
             {middleContent}
+            <div className={cn("space-y-3 empty:hidden", inset.text)}>
             <StepRpcEndpoints step={log} />
             {isTruncatedOutput(log.output) ? (
               <TruncatedDataNotice
@@ -1188,9 +1227,9 @@ function ExecutionLogEntry({
                 No data recorded
               </div>
             )}
+            </div>
           </div>
         )}
-      </div>
     </div>
   );
 }
@@ -1229,6 +1268,15 @@ export function WorkflowRuns({
   const [, setExecutionLogs] = useAtom(executionLogsAtom);
   const runsRefreshTrigger = useAtomValue(runsRefreshTriggerAtom);
   const setActiveTab = useSetAtom(propertiesPanelActiveTabAtom);
+  const [nodes, setNodes] = useAtom(nodesAtom);
+  const setSelectedNode = useSetAtom(selectedNodeAtom);
+  const setSelectedEdge = useSetAtom(selectedEdgeAtom);
+  const setFocusStartupPriority = useSetAtom(focusStartupPriorityAtom);
+  const isWorkflowOwner = useAtomValue(isWorkflowOwnerAtom);
+  const isDeleted = useAtomValue(workflowDeletedAtAtom) !== null;
+  const { locked: planLacksLowLatency } = useFeatureLock(
+    LOW_LATENCY_START_FEATURE_ID
+  );
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -1268,6 +1316,8 @@ export function WorkflowRuns({
   const [logs, setLogs] = useState<Record<string, ExecutionLog[]>>({});
   const [expandedRuns, setExpandedRuns] = useState<Set<string>>(new Set());
   const [expandedLogs, setExpandedLogs] = useState<Set<string>>(new Set());
+  // Startups the reader opened or closed, while their run is open.
+  const [startupOpen, setStartupOpen] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
 
@@ -1624,10 +1674,39 @@ export function WorkflowRuns({
     };
   }, [isActive, currentWorkflowId, expandedRuns, refreshExecutionLogs]);
 
+  const triggerNode = nodes.find((node) => node.data.type === "trigger");
+  const triggerConfig = triggerNode?.data.config;
+  const isLowLatencyOff =
+    LOW_LATENCY_TRIGGER_TYPES.includes(String(triggerConfig?.triggerType)) &&
+    readExecutionPriority(triggerConfig?.[EXECUTION_PRIORITY_FIELD]) ===
+      "standard";
+
+  /** The trigger's settings, with Startup Priority in focus. */
+  const showStartupPriority = (): void => {
+    if (!triggerNode) {
+      return;
+    }
+    setNodes(
+      nodes.map((node) => ({ ...node, selected: node.id === triggerNode.id }))
+    );
+    setSelectedEdge(null);
+    setSelectedNode(triggerNode.id);
+    setFocusStartupPriority(true);
+    setActiveTab("properties");
+  };
+
+  const openStartup = (executionId: string): void => {
+    setStartupOpen((current) => ({ ...current, [executionId]: true }));
+    if (!expandedRuns.has(executionId)) {
+      toggleRun(executionId);
+    }
+  };
+
   const toggleRun = async (executionId: string) => {
     const newExpanded = new Set(expandedRuns);
     if (newExpanded.has(executionId)) {
       newExpanded.delete(executionId);
+      setStartupOpen(({ [executionId]: _closed, ...others }) => others);
     } else {
       newExpanded.add(executionId);
       // Load logs when expanding
@@ -1740,7 +1819,7 @@ export function WorkflowRuns({
     const lookup = buildChildLogsLookup(executionLogs);
     const grouped = groupLogsByIteration(executionLogs, lookup);
     return (
-      <div className="p-4">
+      <div>
         {grouped.map((entry, entryIndex, entries) => {
           if (entry.type === FOR_EACH_GROUP_TYPE) {
             return (
@@ -1775,18 +1854,6 @@ export function WorkflowRuns({
       </div>
     );
   };
-
-  const renderVersionPill = (ranVersion: number | null) =>
-    ranVersion === null ? null : (
-      <button
-        className="flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 font-medium text-muted-foreground text-xs transition-colors hover:bg-muted hover:text-foreground"
-        onClick={() => openRanVersion(ranVersion)}
-        title={`Ran version ${ranVersion} — open in History`}
-        type="button"
-      >
-        <GitBranch className="size-3" />v{ranVersion}
-      </button>
-    );
 
   // One row for back-to-back runs that waited for the same Not before.
   const renderWaitingGroup = (group: WaitingGroup<WorkflowExecution>) => {
@@ -1845,7 +1912,9 @@ export function WorkflowRuns({
               {waitingRowLine(group, textOptions)}
             </div>
           </button>
-          {renderVersionPill(latest.ranVersion)}
+          {latest.ranVersion !== null && (
+            <VersionPill onOpen={openRanVersion} version={latest.ranVersion} />
+          )}
           <button
             aria-expanded={isExpanded}
             aria-label={isExpanded ? "Collapse" : "Expand"}
@@ -1881,7 +1950,7 @@ export function WorkflowRuns({
                 <div className="px-4 pt-4 font-mono text-muted-foreground text-xs">
                   {WAITING_STEPS_HEADING}
                 </div>
-                {renderSteps(latestLogs)}
+                <div className="px-4 pb-4">{renderSteps(latestLogs)}</div>
               </>
             )}
           </div>
@@ -1973,18 +2042,31 @@ export function WorkflowRuns({
           refused && organizationId ? refusalFixLink(execution.error) : null;
         const refusedLine = refusalSummary(execution);
         const showSkipped = Boolean(skippedReason || refusedLine);
-        const durationMs = parseDurationMs(execution.duration);
         // From the runs list, so a closed run has it too.
         const stepCount = runCardStepCount(
           execution.stepCount,
           isExpanded,
           executionLogs
         );
-        const runLine = {
-          startedAt: execution.startedAt,
-          durationMs,
-          stepCount,
-        };
+        const status = shownRunStatus(execution);
+        const latency = latencyOf(execution);
+        const hasNotice = showRunErrorBox || showSkipped;
+        let steps: React.ReactNode = null;
+        // Steps can load a moment before the list knows that the run started.
+        if (executionLogs.length > 0 && status !== "pending") {
+          steps = renderSteps(executionLogs);
+        } else if (
+          !hasNotice &&
+          status !== "pending" &&
+          status !== "running" &&
+          execution.startState !== "never_started"
+        ) {
+          steps = (
+            <div className="py-4 text-center text-foreground/70 text-xs">
+              No steps recorded
+            </div>
+          );
+        }
 
         return (
           <div
@@ -1992,8 +2074,11 @@ export function WorkflowRuns({
             key={execution.id}
           >
             <RunCardHeader
-              durationMs={durationMs}
               isExpanded={isExpanded}
+              latency={latency}
+              latencySentence={startupSentence(execution, planLacksLowLatency)}
+              line={runLineOf(execution, stepCount)}
+              onOpenStartup={() => openStartup(execution.id)}
               onOpenVersion={openRanVersion}
               onSelect={() => {
                 selectRun(execution.id);
@@ -2002,28 +2087,17 @@ export function WorkflowRuns({
               onToggle={() => toggleRun(execution.id)}
               ranVersion={execution.ranVersion}
               runNumber={number}
-              startedAt={execution.startedAt}
-              status={execution.status}
-              statusDotClass={getStatusDotClass(execution.status)}
-              statusIcon={getStatusIcon(execution.status)}
-              statusTitle={getStatusLabel(execution.status)}
-              stepCount={stepCount}
+              status={status}
+              statusDotClass={getStatusDotClass(status)}
+              statusIcon={getStatusIcon(status)}
+              statusTitle={getStatusLabel(status)}
             />
 
             {isExpanded && (
-              <div className="border-t bg-muted/20">
-                {/* The tooltip's exact details, for touch screens; each part
-                    wraps whole. */}
-                <p className="px-4 pt-3 text-muted-foreground text-xs tabular-nums">
-                  {runLineTitleParts(runLine).map((part, partIndex) => (
-                    <Fragment key={part}>
-                      {partIndex > 0 && " · "}
-                      <span className="whitespace-nowrap">{part}</span>
-                    </Fragment>
-                  ))}
-                </p>
+              <div className="space-y-3 border-t bg-muted/20 p-4">
+                <RunCause run={execution} triggerConfig={triggerConfig} />
                 {showRunErrorBox && (
-                  <div className={cn("p-4", executionLogs.length > 0 && "pb-0")}>
+                  <div>
                     <Alert
                       className="border-destructive/30 bg-destructive/10"
                       data-testid="run-error"
@@ -2057,7 +2131,7 @@ export function WorkflowRuns({
                   </div>
                 )}
                 {showSkipped && (
-                  <div className={cn("p-4", executionLogs.length > 0 && "pb-0")}>
+                  <div>
                     <Alert>
                       {execution.status === "not_landed" && <CircleOff />}
                       {execution.status === "unconfirmed" && <Hourglass />}
@@ -2097,15 +2171,21 @@ export function WorkflowRuns({
                     </Alert>
                   </div>
                 )}
-                {executionLogs.length === 0 ? (
-                  showRunErrorBox || showSkipped ? null : (
-                    <div className="py-8 text-center text-muted-foreground text-xs">
-                      No steps recorded
-                    </div>
-                  )
-                ) : (
-                  renderSteps(executionLogs)
-                )}
+                <OpenedRunTimes
+                  canEdit={isWorkflowOwner && !isDeleted}
+                  isOffToday={isLowLatencyOff}
+                  onStartupOpenChange={(open) =>
+                    setStartupOpen((current) => ({
+                      ...current,
+                      [execution.id]: open,
+                    }))
+                  }
+                  onTurnOn={showStartupPriority}
+                  run={execution}
+                  startupOpen={startupOpen[execution.id]}
+                  steps={steps}
+                  stoppedBarClass={getStatusDotClass(status)}
+                />
               </div>
             )}
           </div>

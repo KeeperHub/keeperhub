@@ -179,6 +179,24 @@ export function useFeature(featureId: FeatureId): UseFeatureResult {
   };
 }
 
+type FeatureLock = {
+  /** The plan is known and billing is on: only then may a screen offer an upgrade. */
+  canOffer: boolean;
+  /** The plan lacks the feature. False while loading and after a failed request. */
+  locked: boolean;
+  feature: FeatureDefinition | undefined;
+};
+
+export function useFeatureLock(featureId: FeatureId): FeatureLock {
+  const { snapshot } = useFeatures();
+  const canOffer = snapshot?.billingEnabled === true;
+  return {
+    canOffer,
+    locked: canOffer && !snapshot.enabledFeatureIds.includes(featureId),
+    feature: snapshot?.features.find((f) => f.id === featureId),
+  };
+}
+
 // Convenience for the action picker: look up gating by the actionType string
 // stored on a workflow node. Returns `{ feature: undefined }` for non-gated
 // actions (most of them) so the caller can render normally.

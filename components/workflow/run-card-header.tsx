@@ -1,15 +1,20 @@
 "use client";
 
-import { ChevronDown, ChevronRight, GitBranch } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
+import { TOOLTIP_SURFACE } from "@/components/ui/explained-text";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import {
+  type RunLine,
   runLineSpoken,
   runLineTitle,
-  shortDuration,
   shortTimeAgo,
   stepCountLabel,
 } from "@/lib/workflow/run-line";
+import { LATENCY_NAMES, type Latency } from "@/lib/workflow/run-startup";
+import { RunPill, VersionPill } from "./run-pill";
+import { LatencyIcon } from "./start-type-label";
 
 // A run's status in a word or two, for the status button's name.
 const SPOKEN_STATUS: Record<string, string> = {
@@ -46,12 +51,15 @@ type RunCardHeaderProps = {
   statusDotClass: string;
   statusIcon: ReactNode;
   isExpanded: boolean;
-  startedAt: string | Date;
-  durationMs: number | null;
-  stepCount: number;
+  line: RunLine;
+  /** Null when nothing is known about how it started. */
+  latency: Latency | null;
+  latencySentence: string | null;
   ranVersion: number | null;
   onToggle: () => void;
   onSelect: () => void;
+  /** Opens the run with its Startup open. */
+  onOpenStartup: () => void;
   onOpenVersion: (version: number) => void;
 };
 
@@ -62,15 +70,16 @@ export function RunCardHeader({
   statusDotClass,
   statusIcon,
   isExpanded,
-  startedAt,
-  durationMs,
-  stepCount,
+  line,
+  latency,
+  latencySentence,
   ranVersion,
   onToggle,
   onSelect,
+  onOpenStartup,
   onOpenVersion,
-}: RunCardHeaderProps) {
-  const runLine = { startedAt, durationMs, stepCount };
+}: RunCardHeaderProps): ReactNode {
+  const { startedAt, stepCount } = line;
   const stepsName = `Steps of run #${runNumber}`;
   return (
     <div className="flex w-full items-center gap-3 p-4">
@@ -93,7 +102,7 @@ export function RunCardHeader({
         </div>
       </button>
 
-      {/* The version pill sits on the title row, so the info line has the full width. */}
+      {/* The pills sit on the title row, so the info line has the full width. */}
       <div className="relative min-w-0 flex-1">
         {/* Selecting a run also opens or closes it. */}
         <button
@@ -106,11 +115,11 @@ export function RunCardHeader({
             <span className="font-semibold text-sm">Run #{runNumber}</span>
           </div>
           <div
-            className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-muted-foreground text-xs tabular-nums"
+            className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-foreground/70 text-xs tabular-nums"
             data-testid="run-line"
-            title={runLineTitle(runLine)}
+            title={runLineTitle(line)}
           >
-            <span className="sr-only">{runLineSpoken(runLine)}</span>
+            <span className="sr-only">{runLineSpoken(line)}</span>
             {/* Shrinks first ("ago" wraps out of sight), never below "11mo"; then the step count truncates. */}
             <span
               aria-hidden="true"
@@ -121,14 +130,6 @@ export function RunCardHeader({
                 part === "" ? null : <span key={part}>{part}</span>
               )}
             </span>
-            {durationMs !== null && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span aria-hidden="true" className="shrink-0">
-                  {shortDuration(durationMs)}
-                </span>
-              </>
-            )}
             {stepCount > 0 && (
               <>
                 <span aria-hidden="true">·</span>
@@ -144,18 +145,29 @@ export function RunCardHeader({
           </div>
         </button>
 
-        {ranVersion !== null && (
-          // On touch its target grows up into the card padding, never onto the info line.
-          <button
-            aria-label={`v${ranVersion}: ran version ${ranVersion}, open in History`}
-            className="absolute top-0 right-0 flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 font-medium text-muted-foreground text-xs transition-colors hover:bg-muted hover:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-top-2.75 pointer-coarse:after:right-0 pointer-coarse:after:bottom-0 pointer-coarse:after:-left-1"
-            onClick={() => onOpenVersion(ranVersion)}
-            title={`Ran version ${ranVersion}: open in History`}
-            type="button"
-          >
-            <GitBranch aria-hidden="true" className="size-3" />v{ranVersion}
-          </button>
-        )}
+        <div className="absolute top-0 right-0 flex items-center gap-1.5">
+          {latency !== null && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <RunPill
+                  aria-label={`${LATENCY_NAMES[latency]}, show startup of run #${runNumber}`}
+                  onClick={onOpenStartup}
+                >
+                  <LatencyIcon className="size-3.5" latency={latency} />
+                </RunPill>
+              </TooltipTrigger>
+              <TooltipContent className={cn(TOOLTIP_SURFACE, "max-w-xs")}>
+                <div className="font-medium">{LATENCY_NAMES[latency]}</div>
+                {latencySentence && (
+                  <div className="text-foreground/70">{latencySentence}</div>
+                )}
+              </TooltipContent>
+            </Tooltip>
+          )}
+          {ranVersion !== null && (
+            <VersionPill onOpen={onOpenVersion} version={ranVersion} />
+          )}
+        </div>
       </div>
 
       <button
@@ -166,9 +178,9 @@ export function RunCardHeader({
         type="button"
       >
         {isExpanded ? (
-          <ChevronDown className="h-4 w-4 text-muted-foreground" />
+          <ChevronDown className="size-4 text-foreground/70" />
         ) : (
-          <ChevronRight className="h-4 w-4 text-muted-foreground" />
+          <ChevronRight className="size-4 text-foreground/70" />
         )}
       </button>
     </div>

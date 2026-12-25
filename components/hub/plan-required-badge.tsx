@@ -10,16 +10,26 @@ function formatPlanLabel(plan: PlanName): string {
 
 type PlanRequiredBadgeProps = {
   plan: PlanName;
+  /** Replaces the plan's name, for a feature every paid plan has. */
+  label?: string;
   className?: string;
 };
 
 export function PlanRequiredBadge({
   plan,
+  label: ownLabel,
   className = "inline-flex h-[20px] shrink-0 items-center gap-1 rounded-full bg-[var(--color-bg-accent)] px-2",
 }: PlanRequiredBadgeProps): React.ReactElement {
-  const label = formatPlanLabel(plan);
+  const label = ownLabel ?? formatPlanLabel(plan);
   return (
-    <span className={className} title={`Requires ${label} plan on free tier`}>
+    <span
+      className={className}
+      title={
+        ownLabel
+          ? "Requires a paid plan"
+          : `Requires ${label} plan on free tier`
+      }
+    >
       <Gem className="size-2.5 text-[var(--color-text-accent)]" />
       <span className="text-[0.625rem] text-[var(--color-text-accent)]">
         {label}

@@ -3,11 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   exactDuration,
   parseDurationMs,
+  type RunLine,
   runLineSpoken,
   runLineTitle,
-  runLineTitleParts,
   shortDuration,
   shortTimeAgo,
+  startupLength,
   stepCountLabel,
 } from "@/lib/workflow/run-line";
 
@@ -74,6 +75,10 @@ describe("shortDuration", () => {
     [850, "850ms"],
     [999, "999ms"],
     [SECOND, "1s"],
+    [2 * SECOND + 390, "2.3s"],
+    [2 * SECOND, "2s"],
+    [9 * SECOND + 999, "9.9s"],
+    [10 * SECOND + 900, "10s"],
     [40 * SECOND, "40s"],
     [59 * SECOND + 999, "59s"],
     [MINUTE, "1m 00s"],
@@ -88,6 +93,19 @@ describe("shortDuration", () => {
 
   it("never shows a negative duration", () => {
     expect(shortDuration(-5)).toBe("0ms");
+  });
+});
+
+describe("startupLength", () => {
+  it.each([
+    [0, "0.1s"],
+    [99, "0.1s"],
+    [250, "0.2s"],
+    [999, "0.9s"],
+    [2300, "2.3s"],
+    [340 * SECOND, "5m 40s"],
+  ])("%i ms reads %s, never in milliseconds", (ms, expected) => {
+    expect(startupLength(ms)).toBe(expected);
   });
 });
 
@@ -129,49 +147,61 @@ describe("parseDurationMs", () => {
   });
 });
 
+const STARTED_AT = "2026-12-22T21:00:02.000Z";
+
+function line(overrides: Partial<RunLine> = {}): RunLine {
+  return {
+    startedAt: STARTED_AT,
+    causedAt: "2026-12-22T21:00:00.000Z",
+    state: "started",
+    startupMs: 33 * SECOND,
+    executionMs: 900,
+    stepCount: 3,
+    ...overrides,
+  };
+}
+
+const UNKNOWN: Partial<RunLine> = {
+  causedAt: null,
+  state: "unknown",
+  startupMs: null,
+  executionMs: null,
+  stepCount: 0,
+};
+
 describe("runLineTitle", () => {
-  const startedAt = "2026-11-27T08:54:00.000Z";
   const GB_UTC = { locale: "en-GB", timeZone: "UTC" };
 
-  it("writes the date in the viewer's locale and names the time zone", () => {
-    const title = runLineTitle(
-      { startedAt, durationMs: null, stepCount: 0 },
-      { locale: "en-US", timeZone: "America/New_York" }
-    );
-    // ICU may put a narrow no-break space before AM.
+  it("writes the date in the reader's locale and names the time zone", () => {
+    const title = runLineTitle(line(UNKNOWN), {
+      locale: "en-US",
+      timeZone: "America/New_York",
+    });
+    // ICU may put a narrow no-break space before PM.
     expect(title.replace(WHITESPACE, " ")).toBe(
-      "Started Nov 27, 2026, 03:54 AM EST"
+      "Created Dec 22, 2026, 04:00 PM EST"
     );
   });
 
-  it("gives an hour-long run's exact duration in hours, minutes and seconds", () => {
-    expect(
-      runLineTitle(
-        { startedAt, durationMs: HOUR + 5 * MINUTE, stepCount: 3 },
-        GB_UTC
-      )
-    ).toBe("Started 27 Nov 2026, 08:54 UTC · ran 1h 05m 00s · 3 steps");
-  });
-
-  it("gives the full date, the exact duration and the step count", () => {
-    expect(
-      runLineTitle({ startedAt, durationMs: 40_000, stepCount: 2 }, GB_UTC)
-    ).toBe("Started 27 Nov 2026, 08:54 UTC · ran 40.00s · 2 steps");
-  });
-
-  it("splits into the parts the opened run keeps whole on wrap", () => {
-    expect(
-      runLineTitleParts({ startedAt, durationMs: 40_000, stepCount: 2 }, GB_UTC)
-    ).toEqual(["Started 27 Nov 2026, 08:54 UTC", "ran 40.00s", "2 steps"]);
-  });
-
-  it("leaves out what a run does not have yet", () => {
-    expect(
-      runLineTitle({ startedAt, durationMs: null, stepCount: 0 }, GB_UTC)
-    ).toBe("Started 27 Nov 2026, 08:54 UTC");
-    expect(
-      runLineTitle({ startedAt, durationMs: 850, stepCount: 1 }, GB_UTC)
-    ).toBe("Started 27 Nov 2026, 08:54 UTC · ran 850ms · 1 step");
+  it.each([
+    [
+      {},
+      "Triggered 22 Dec 2026, 21:00 UTC · Startup 33s · Execution 900ms · 3 steps",
+    ],
+    [
+      { state: "waiting", startupMs: null, executionMs: null, stepCount: 0 },
+      "Triggered 22 Dec 2026, 21:00 UTC · waiting to start",
+    ],
+    [
+      { state: "never_started", startupMs: 340 * SECOND, stepCount: 0 },
+      "Triggered 22 Dec 2026, 21:00 UTC · never started, stopped after 5m 40s",
+    ],
+    [
+      { ...UNKNOWN, executionMs: 900, stepCount: 1 },
+      "Created 22 Dec 2026, 21:00 UTC · Execution 900ms · 1 step",
+    ],
+  ] satisfies [Partial<RunLine>, string][])("%o", (overrides, expected) => {
+    expect(runLineTitle(line(overrides), GB_UTC)).toBe(expected);
   });
 });
 
@@ -186,9 +216,9 @@ describe("spoken forms", () => {
     [60 * DAY, "2 months ago"],
     [800 * DAY, "2 years ago"],
   ])("%i ms ago is said %s", (ms, expected) => {
-    expect(
-      runLineSpoken({ startedAt: ago(ms), durationMs: null, stepCount: 0 }, NOW)
-    ).toBe(expected);
+    expect(runLineSpoken(line({ ...UNKNOWN, startedAt: ago(ms) }), NOW)).toBe(
+      expected
+    );
   });
 
   it.each([
@@ -201,19 +231,18 @@ describe("spoken forms", () => {
     [HOUR + MINUTE, "1 hour 1 minute"],
   ])("%i ms is said %s", (ms, expected) => {
     expect(
-      runLineSpoken({ startedAt: NOW, durationMs: ms, stepCount: 0 }, NOW)
-    ).toBe(`just now, ran ${expected}`);
+      runLineSpoken(line({ ...UNKNOWN, startedAt: NOW, executionMs: ms }), NOW)
+    ).toBe(`just now, execution ${expected}`);
   });
 
   it("says the whole line without abbreviations", () => {
     expect(
-      runLineSpoken(
-        { startedAt: ago(52 * MINUTE), durationMs: 40_000, stepCount: 2 },
-        NOW
-      )
-    ).toBe("52 minutes ago, ran 40 seconds, 2 steps");
+      runLineSpoken(line({ startedAt: ago(52 * MINUTE), startupMs: 300 }), NOW)
+    ).toBe(
+      "52 minutes ago, startup 0.3 seconds, execution 900 milliseconds, 3 steps"
+    );
     expect(
-      runLineSpoken({ startedAt: ago(0), durationMs: null, stepCount: 0 }, NOW)
-    ).toBe("just now");
+      runLineSpoken(line({ startedAt: ago(0), state: "waiting" }), NOW)
+    ).toBe("just now, waiting to start");
   });
 });

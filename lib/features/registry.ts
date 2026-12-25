@@ -87,18 +87,18 @@ export const FEATURES: Record<FeatureId, FeatureDefinition> = {
       "Upgrade to get scheduled email digests of your workflow executions.",
   },
   // Not an action gate: read from the trigger node's executionPriority by the
-  // executor, which falls back to the standard start for an ineligible plan
+  // executor, which falls back to Standard latency for an ineligible plan
   // instead of refusing the run (see lib/workflow/execution-priority.ts).
   "automation.low-latency-start": {
     id: "automation.low-latency-start",
-    name: "Low-latency start",
+    name: "Low latency",
     description:
-      "Start time-critical workflows on a pre-warmed runner when one is available, typically in under a second instead of 10-20 seconds.",
+      "Start time-critical workflows on a warm runner when one is available, usually ready in under 1 second instead of 10-20 seconds.",
     category: "automation",
     enabled: true,
     requiredPlan: "pro",
     upgradeCta:
-      "Upgrade to start time-critical workflows on a pre-warmed runner when one is available, typically in under a second instead of 10-20 seconds.",
+      "Upgrade to start time-critical workflows on a warm runner when one is available, usually ready in under 1 second instead of 10-20 seconds.",
   },
 } as const;
 
