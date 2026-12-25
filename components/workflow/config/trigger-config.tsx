@@ -38,6 +38,7 @@ import {
 import {
   focusStartupPriorityAtom,
   isWorkflowOwnerAtom,
+  isWorkflowViewerAtom,
 } from "@/lib/workflow/store";
 import { rpcSelectionFieldGroup } from "@/lib/workflow/rpc-selection-field";
 import type { ActionConfigField } from "@/plugins/registry";
@@ -374,7 +375,9 @@ function StartupPriorityField({
 }: StartupPriorityFieldProps): React.ReactNode {
   const lock = useFeatureLock(LOW_LATENCY_START_FEATURE_ID);
   // The reader's plan says nothing about another organization's workflow.
-  const locked = useAtomValue(isWorkflowOwnerAtom) && lock.locked;
+  const canEdit = useAtomValue(isWorkflowOwnerAtom);
+  const isViewer = useAtomValue(isWorkflowViewerAtom);
+  const locked = (canEdit || isViewer) && lock.locked;
   const { feature } = lock;
   const { isOwner } = useActiveMember();
   const [upgradeOpen, setUpgradeOpen] = useState(false);
@@ -470,7 +473,11 @@ function StartupPriorityField({
               ? "Your plan does not include Low latency, so runs use Standard latency."
               : "Low latency comes with every paid plan."}
           </p>
-          <LowLatencyUpgradeButton label={isOn ? "Upgrade" : "Get Low latency"} />
+          {canEdit && (
+            <LowLatencyUpgradeButton
+              label={isOn ? "Upgrade" : "Get Low latency"}
+            />
+          )}
         </div>
       ) : (
         isOn && (

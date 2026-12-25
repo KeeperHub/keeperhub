@@ -144,6 +144,20 @@ describe("the sentence", () => {
     }
   );
 
+  it.each([
+    [
+      "org_limited",
+      "your organization used all its Low latency runs for that minute.",
+    ],
+    ["not_entitled", "not included in your plan."],
+    ["unavailable", "this KeeperHub has no warm runners."],
+    ["other", "not possible for this run."],
+  ] as const)("says why Low latency was not used: %s", (reason, expected) => {
+    expect(
+      startupSentence(run({ lowLatencyFallbackReason: reason }), false)
+    ).toBe(`Used instead of Low latency: ${expected}`);
+  });
+
   it("says when the plan does not include a setting that is on", () => {
     expect(
       startupSentence(run({ ...WAITING, lowLatencySetting: true }), true)
@@ -338,6 +352,11 @@ describe("the first line", () => {
     ],
     [{ trigger: "block" }, "Triggered by block"],
     [{ trigger: "missed-slot", blockNumber: 7 }, "Triggered by missed block"],
+    [{ trigger: "slot", blockNumber: 1234 }, "Triggered by slot 1,234"],
+    [{ trigger: "event" }, "Triggered by event"],
+    [{ trigger: "price" }, "Triggered by price update"],
+    [{ trigger: "webhook" }, "Triggered by webhook"],
+    [{ trigger: "api" }, "Triggered by API"],
     [{ trigger: "manual" }, "Triggered manually"],
     [{ trigger: null }, "Triggered"],
   ] satisfies [Partial<RunWithTimes>, string][])(

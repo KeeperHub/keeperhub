@@ -67,6 +67,7 @@ import { TriggerConfig } from "@/components/workflow/config/trigger-config";
 import {
   focusStartupPriorityAtom,
   isWorkflowOwnerAtom,
+  isWorkflowViewerAtom,
 } from "@/lib/workflow/store";
 
 let container: HTMLDivElement;
@@ -167,6 +168,17 @@ describe("Startup Priority", () => {
     store.set(isWorkflowOwnerAtom, false);
     show("low-latency");
     expect(container.textContent).not.toContain("Your plan");
+    expect(container.textContent).not.toContain("Upgrade");
+  });
+
+  it("tells a viewer what the plan lacks, without a button", () => {
+    lock.locked = true;
+    store.set(isWorkflowOwnerAtom, false);
+    store.set(isWorkflowViewerAtom, true);
+    show("low-latency");
+    expect(container.textContent).toContain(
+      "Your plan does not include Low latency"
+    );
     expect(container.textContent).not.toContain("Upgrade");
   });
 

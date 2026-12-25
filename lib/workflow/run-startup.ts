@@ -296,7 +296,7 @@ export function shownStartupMs(run: RunWithTimes, now: number): number | null {
   return shownMs(source, end, end - source >= WHOLE_SECONDS_FROM_MS);
 }
 
-export type StartupPartName = "Trigger delay" | "Queue" | "Runner start";
+type StartupPartName = "Trigger delay" | "Queue" | "Runner start";
 
 export const STARTUP_PART_HELP: Record<StartupPartName, string> = {
   "Trigger delay": "Time until KeeperHub created the run.",
