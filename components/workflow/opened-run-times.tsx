@@ -28,7 +28,7 @@ export function RunCause({
   const note = scheduleTimeNote(run, triggerConfig);
   // Each half wraps whole; a dot at the start of a line is cut off.
   const text = (
-    <span className="block overflow-hidden">
+    <span className="-mb-1 block overflow-hidden pb-1">
       <span className="-ml-3 flex flex-wrap">
         <span className="whitespace-nowrap pl-3">{runCause(run)}</span>
         <span className="relative whitespace-nowrap pl-3">
