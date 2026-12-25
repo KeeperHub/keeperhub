@@ -261,6 +261,37 @@ describe("the three parts", () => {
     ).toEqual(["Queue: Not recorded", "Runner start: Not recorded"]);
   });
 
+  it("does not say when a picked-up run stopped without an end time", () => {
+    const parts = partTexts(
+      run({ ...NEVER, status: "cancelled", completedAt: null, startupMs: null })
+    );
+    expect(parts[2]).toBe("Runner start: Not recorded");
+  });
+
+  it("counts and stops a run by hand that a runner took", () => {
+    const byHand = { trigger: "manual", sourceAt: null, triggerDelayMs: null };
+    expect(
+      partTexts(
+        run({ ...WAITING, ...byHand } as Partial<RunWithTimes>),
+        SOURCE + 12_000
+      )
+    ).toEqual([
+      "Trigger delay: None",
+      "Queue: 1000",
+      "Runner start: 9000 counting",
+    ]);
+  });
+
+  it("stops an in-process run in the queue", () => {
+    expect(
+      partTexts(run({ ...NEVER, startType: "in-process", queueMs: 338_000 }))
+    ).toEqual([
+      "Trigger delay: 2000",
+      "Queue: 338000 stopped",
+      "Runner start: Not needed",
+    ]);
+  });
+
   it("needs no trigger delay and no runner by hand", () => {
     expect(
       partTexts(
@@ -352,6 +383,10 @@ describe("the schedule's own time", () => {
   it("is not there for an interval, another trigger or an unknown zone", () => {
     const interval = { ...cron("Asia/Tokyo"), scheduleCron: "" };
     expect(scheduleTimeNote(run(), interval, READER)).toBeNull();
+    const both = { ...cron("Asia/Tokyo"), scheduleIntervalSeconds: 300 };
+    expect(scheduleTimeNote(run(), both, READER)).toBeNull();
+    const broken = { ...cron(""), scheduleTimezone: { toString: 1 } };
+    expect(scheduleTimeNote(run(), broken, READER)).toBeNull();
     expect(
       scheduleTimeNote(run({ trigger: "manual" }), cron("Asia/Tokyo"), READER)
     ).toBeNull();

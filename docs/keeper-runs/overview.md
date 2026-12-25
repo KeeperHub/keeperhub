@@ -17,7 +17,7 @@ Each run entry in the list displays:
 
 - **Run Number**: Sequential identifier (e.g., "Run #50")
 - **Status Indicator**: How the run went, for example a green checkmark for a successful run. A run that has not started yet is Pending
-- **Latency**: An outlined lightning icon for Standard latency, a filled one for Low latency. Hover over it for the reason, or click it to open the run's [Startup](/keeper-runs/startup)
+- **Latency**: An outlined lightning icon for Standard latency, a filled one for Low latency. Runs started by hand, by a webhook or through the API usually have none, and neither do older runs. Hover over it for the reason, or click it to open the run's [Startup](/keeper-runs/startup)
 - **Version**: The workflow version that ran. Click it to open that version in History
 - **Time and steps**: How long ago the run was created and how many steps it has (e.g., "5m ago · 3 steps")
 

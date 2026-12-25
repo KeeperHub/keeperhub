@@ -93,6 +93,8 @@ endpoint configured, which no Event trigger can fire on. The codes are prefixed
 
 **Symptoms**: Runs complete but take longer than expected.
 
+Open the run first. If its Startup is the long part, the run started late: see [What to do about a slow Startup](/keeper-runs/startup#what-to-do-about-a-slow-startup). The causes below are about a long Execution.
+
 **Possible Causes**:
 - Network congestion affecting blockchain calls
 - External API latency (webhooks, notifications)

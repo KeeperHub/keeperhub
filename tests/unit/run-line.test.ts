@@ -224,6 +224,7 @@ describe("spoken forms", () => {
   it.each([
     [850, "850 milliseconds"],
     [SECOND, "1 second"],
+    [9990, "9.9 seconds"],
     [40 * SECOND, "40 seconds"],
     [MINUTE, "1 minute"],
     [2 * MINUTE + 5 * SECOND, "2 minutes 5 seconds"],

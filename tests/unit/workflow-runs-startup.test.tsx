@@ -207,6 +207,13 @@ describe("an opened run", () => {
     expect(container.textContent).not.toContain("Check balance");
   });
 
+  it("keeps the Execution heading of a failed run without step details", async () => {
+    await show({ status: "error", error: "Reverted" }, []);
+    await press("Steps of run #1");
+    expect(button("Execution")?.getAttribute("aria-expanded")).toBe("true");
+    expect(container.textContent).toContain("No steps recorded");
+  });
+
   it("opens Startup from the latency pill, and closes it with the run", async () => {
     await show();
     await press("Standard latency, show startup of run #1");

@@ -1,3 +1,4 @@
+import { parseIntervalSeconds } from "@/lib/cron-utils";
 import {
   formatDateTimeWithZone,
   formatShortTime,
@@ -111,7 +112,7 @@ export function startupSentence(
     : "Low latency is on. It is used when a warm runner is available.";
 }
 
-export type StartupAction = "turn-on" | "get" | "upgrade" | "learn-more";
+type StartupAction = "turn-on" | "get" | "upgrade" | "learn-more";
 
 /** The one button beside the latency name, or null when nothing can be done. */
 export function startupAction(
@@ -207,7 +208,6 @@ export function scheduleTimeNote(
   triggerConfig: Record<string, unknown> | undefined,
   readerZone: string = Intl.DateTimeFormat().resolvedOptions().timeZone
 ): string | null {
-  // An interval ("every 5 minutes") has no cron and does not use its zone.
   if (
     run.trigger !== "schedule" ||
     triggerConfig?.triggerType !== "Schedule" ||
@@ -215,9 +215,16 @@ export function scheduleTimeNote(
   ) {
     return null;
   }
-  const zone = String(triggerConfig.scheduleTimezone || "UTC");
+  const zone = triggerConfig.scheduleTimezone || "UTC";
+  if (typeof zone !== "string") {
+    return null;
+  }
   const at = new Date(Math.floor(causedAt(run) / SECOND_MS) * SECOND_MS);
   try {
+    // An interval ("every 5 minutes") wins over a cron and has no zone.
+    if (parseIntervalSeconds(triggerConfig.scheduleIntervalSeconds) !== null) {
+      return null;
+    }
     if (tzOffsetMinutes(at, zone) === tzOffsetMinutes(at, readerZone)) {
       return null;
     }
@@ -353,14 +360,17 @@ export function startupParts(run: RunWithTimes, now: number): StartupPart[] {
 
   let queue = word("Queue", "Not recorded");
   if (picked !== null) {
-    const stopped = neverStarted && !wasPicked;
+    // In-process, the queue lasts until the start.
+    const stopped =
+      neverStarted && (!wasPicked || run.startType === "in-process");
     queue = part("Queue", created, picked, stopped ? "stopped" : "done");
   } else if (waiting && end !== null) {
     queue = part("Queue", created, end, "counting");
   }
 
   const noRunner =
-    run.startType === "in-process" || (called && run.startType == null);
+    run.startType === "in-process" ||
+    (called && run.startType == null && !wasPicked);
   let runner = word("Runner start", "Not recorded");
   if (noRunner) {
     runner = word("Runner start", "Not needed");
@@ -374,7 +384,7 @@ export function startupParts(run: RunWithTimes, now: number): StartupPart[] {
     runner = part("Runner start", picked, end, state);
   } else if (waiting) {
     runner = word("Runner start", "Not yet");
-  } else if (neverStarted && picked !== null) {
+  } else if (neverStarted && picked !== null && !wasPicked) {
     runner = word("Runner start", "Never started");
   }
   return [delay, queue, runner];

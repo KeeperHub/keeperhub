@@ -93,11 +93,14 @@ export function shortDuration(ms: number): string {
   return `${Math.floor(whole / HOUR_MS)}h ${twoDigits(minutes)}m`;
 }
 
-/** "850 milliseconds", "40 seconds", "2 minutes 5 seconds", "1 hour 5 minutes". */
+/** "850 milliseconds", "2.3 seconds", "40 seconds", "2 minutes 5 seconds", "1 hour 5 minutes". */
 function spokenDuration(ms: number): string {
   const whole = Math.max(0, Math.floor(ms));
   if (whole < SECOND_MS) {
     return plural(whole, "millisecond");
+  }
+  if (whole < 10 * SECOND_MS) {
+    return plural(tenthsOfSecond(whole), "second");
   }
   if (whole < MINUTE_MS) {
     return plural(Math.floor(whole / SECOND_MS), "second");

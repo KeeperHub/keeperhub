@@ -15,15 +15,10 @@ type TapTooltipProps = {
   text: ReactNode;
   /** One focusable element. */
   children: ReactNode;
-  contentClassName?: string;
 };
 
 /** A tooltip that also opens by tap: the app's Tooltip closes on a press. */
-export function TapTooltip({
-  text,
-  children,
-  contentClassName,
-}: TapTooltipProps): ReactNode {
+export function TapTooltip({ text, children }: TapTooltipProps): ReactNode {
   const [open, setOpen] = useState(false);
   return (
     <Tooltip onOpenChange={setOpen} open={open}>
@@ -37,9 +32,7 @@ export function TapTooltip({
       >
         {children}
       </TooltipTrigger>
-      <TooltipContent
-        className={cn(TOOLTIP_SURFACE, "max-w-xs", contentClassName)}
-      >
+      <TooltipContent className={cn(TOOLTIP_SURFACE, "max-w-xs")}>
         {text}
       </TooltipContent>
     </Tooltip>

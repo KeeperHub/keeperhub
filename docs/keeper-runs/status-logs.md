@@ -82,9 +82,9 @@ Example OUTPUT from a Check Balance action:
 
 ## Log Timestamps
 
-- **Run timestamp**: When the workflow started
+- **Run timestamp**: The moment that caused the run, such as the schedule's time or the block
+- **Startup and Execution**: How long the run took to start, and how long its steps took. See [Startup and Execution](/keeper-runs/startup)
 - **Node execution time**: Duration of each individual node
-- **Total duration**: Sum of all node execution times plus overhead
 
 ## Data Flow Visualization
 

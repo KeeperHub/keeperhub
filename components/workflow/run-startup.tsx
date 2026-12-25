@@ -4,7 +4,8 @@ import { ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
 import { LowLatencyUpgradeButton } from "@/components/billing/low-latency-upgrade";
 import { Button } from "@/components/ui/button";
-import { ExplainedText } from "@/components/ui/explained-text";
+import { ExplainedText, TOOLTIP_SURFACE } from "@/components/ui/explained-text";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useFeatureLock } from "@/hooks/use-features";
 import { cn } from "@/lib/utils";
 import { LOW_LATENCY_START_FEATURE_ID } from "@/lib/workflow/execution-priority";
@@ -21,10 +22,8 @@ import {
 } from "@/lib/workflow/run-startup";
 import { StartTypeLabel } from "./start-type-label";
 
-export const LOW_LATENCY_DOCS_URL =
+const LOW_LATENCY_DOCS_URL =
   "https://docs.keeperhub.com/keeper-runs/startup#why-no-warm-runner-was-available";
-
-
 
 function PartRow({
   part,
@@ -58,9 +57,7 @@ function PartRow({
               {startupLength(timed.lengthMs)}
             </span>
             {isCounting && (
-              <span className="sr-only">
-                still running
-              </span>
+              <span className="sr-only">not finished yet</span>
             )}
           </>
         ) : (
@@ -126,16 +123,21 @@ export function RunStartup({
         <div className="flex min-h-6 flex-wrap items-center justify-between gap-2 text-xs">
           <StartTypeLabel latency={latency} />
           {action === "turn-on" && (
-            <Button
-              aria-label="Turn on Low latency. Opens the setting. Applies to future runs."
-              onClick={onTurnOn}
-              size="xs"
-              title="Opens the setting. Applies to future runs."
-              type="button"
-              variant="outline"
-            >
-              Turn on Low latency
-            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  onClick={onTurnOn}
+                  size="xs"
+                  type="button"
+                  variant="outline"
+                >
+                  Turn on Low latency
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent className={cn(TOOLTIP_SURFACE, "max-w-xs")}>
+                Opens the setting. Applies to future runs.
+              </TooltipContent>
+            </Tooltip>
           )}
           {action === "get" && (
             <LowLatencyUpgradeButton label="Get Low latency" />

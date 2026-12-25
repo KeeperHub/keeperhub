@@ -161,24 +161,6 @@ export function useFeatures(): UseFeaturesResult {
   return { snapshot, loading, error };
 }
 
-type UseFeatureResult = {
-  enabled: boolean;
-  loading: boolean;
-  feature: FeatureDefinition | undefined;
-};
-
-export function useFeature(featureId: FeatureId): UseFeatureResult {
-  const { snapshot, loading } = useFeatures();
-  if (!snapshot) {
-    return { enabled: false, loading, feature: undefined };
-  }
-  return {
-    enabled: snapshot.enabledFeatureIds.includes(featureId),
-    loading,
-    feature: snapshot.features.find((f) => f.id === featureId),
-  };
-}
-
 type FeatureLock = {
   /** The plan is known and billing is on: only then may a screen offer an upgrade. */
   canOffer: boolean;

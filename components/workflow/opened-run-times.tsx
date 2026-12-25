@@ -26,13 +26,17 @@ export function RunCause({
   triggerConfig: Record<string, unknown> | undefined;
 }): ReactNode {
   const note = scheduleTimeNote(run, triggerConfig);
-  // Each half wraps whole.
+  // Each half wraps whole; a dot at the start of a line is cut off.
   const text = (
-    <>
-      <span className="whitespace-nowrap">{runCause(run)}</span>
-      {" · "}
-      <span className="whitespace-nowrap">{causedAtText(run)}</span>
-    </>
+    <span className="block overflow-hidden">
+      <span className="-ml-3 flex flex-wrap">
+        <span className="whitespace-nowrap pl-3">{runCause(run)}</span>
+        <span className="relative whitespace-nowrap pl-3">
+          <span className="absolute left-0 w-3 text-center">{" · "}</span>
+          {causedAtText(run)}
+        </span>
+      </span>
+    </span>
   );
   return (
     <div
@@ -84,7 +88,7 @@ export function OpenedRunTimes({
             isOpen={isStartupOpen}
             name="Startup"
             onToggle={() => onStartupOpenChange(!isStartupOpen)}
-            spokenValue={waiting ? "still starting" : undefined}
+            spokenValue={waiting ? "waiting to start" : undefined}
             value={startupMs === null ? "-" : startupLength(startupMs)}
           />
           {isStartupOpen && (

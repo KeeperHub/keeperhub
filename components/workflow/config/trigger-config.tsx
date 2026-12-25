@@ -1,9 +1,10 @@
 "use client";
 
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import { Copy, ExternalLink } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { BILLING_OWNER_ONLY } from "@/components/billing/billing-owner-button";
 import {
   LowLatencyUpgradeButton,
   LowLatencyUpgradeDialog,
@@ -34,7 +35,10 @@ import {
   LOW_LATENCY_TRIGGER_TYPES,
   readExecutionPriority,
 } from "@/lib/workflow/execution-priority";
-import { focusStartupPriorityAtom } from "@/lib/workflow/store";
+import {
+  focusStartupPriorityAtom,
+  isWorkflowOwnerAtom,
+} from "@/lib/workflow/store";
 import { rpcSelectionFieldGroup } from "@/lib/workflow/rpc-selection-field";
 import type { ActionConfigField } from "@/plugins/registry";
 import { ActionConfigRenderer } from "./action-config-renderer";
@@ -368,7 +372,10 @@ function StartupPriorityField({
   disabled,
   onUpdateConfig,
 }: StartupPriorityFieldProps): React.ReactNode {
-  const { locked, feature } = useFeatureLock(LOW_LATENCY_START_FEATURE_ID);
+  const lock = useFeatureLock(LOW_LATENCY_START_FEATURE_ID);
+  // The reader's plan says nothing about another organization's workflow.
+  const locked = useAtomValue(isWorkflowOwnerAtom) && lock.locked;
+  const { feature } = lock;
   const { isOwner } = useActiveMember();
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const priority = readExecutionPriority(value);
@@ -444,6 +451,9 @@ function StartupPriorityField({
                 ready in under 1s
                 {locked && (
                   <span className="sr-only">. Requires a paid plan.</span>
+                )}
+                {locked && !isOwner && (
+                  <span className="block">{BILLING_OWNER_ONLY}</span>
                 )}
               </span>
             }

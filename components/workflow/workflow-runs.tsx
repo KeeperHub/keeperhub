@@ -1180,53 +1180,53 @@ function ExecutionLogEntry({
         {isExpanded && (
           <div className="space-y-3 pt-1 pb-3">
             <div className={cn("space-y-3 empty:hidden", inset.text)}>
-            {isTruncatedOutput(log.input) ? (
-              <TruncatedDataNotice
-                bytes={log.input.originalSize}
-                title="Input"
-              />
-            ) : (
-              log.input !== null &&
-              log.input !== undefined && (
-                <CollapsibleSection copyData={log.input} title="Input">
-                  <pre className="overflow-auto rounded-lg border bg-muted/50 p-3 font-mono text-xs leading-relaxed">
-                    <JsonWithLinks data={log.input} />
-                  </pre>
-                </CollapsibleSection>
-              )
-            )}
+              {isTruncatedOutput(log.input) ? (
+                <TruncatedDataNotice
+                  bytes={log.input.originalSize}
+                  title="Input"
+                />
+              ) : (
+                log.input !== null &&
+                log.input !== undefined && (
+                  <CollapsibleSection copyData={log.input} title="Input">
+                    <pre className="overflow-auto rounded-lg border bg-muted/50 p-3 font-mono text-xs leading-relaxed">
+                      <JsonWithLinks data={log.input} />
+                    </pre>
+                  </CollapsibleSection>
+                )
+              )}
             </div>
             {middleContent}
             <div className={cn("space-y-3 empty:hidden", inset.text)}>
-            <StepRpcEndpoints step={log} />
-            {isTruncatedOutput(log.output) ? (
-              <TruncatedDataNotice
-                bytes={log.output.originalSize}
-                title="Output"
-              />
-            ) : (
-              log.output !== null &&
-              log.output !== undefined && (
-                <OutputDisplay input={log.input} output={log.output} />
-              )
-            )}
-            {log.error && (
-              <CollapsibleSection
-                copyData={log.error}
-                defaultExpanded
-                isError
-                title="Error"
-              >
-                <pre className="overflow-auto rounded-lg border border-red-500/20 bg-red-500/5 p-3 font-mono text-red-600 text-xs leading-relaxed">
-                  {log.error}
-                </pre>
-              </CollapsibleSection>
-            )}
-            {!(log.input || log.output || log.error || middleContent) && (
-              <div className="rounded-lg border bg-muted/30 py-4 text-center text-muted-foreground text-xs">
-                No data recorded
-              </div>
-            )}
+              <StepRpcEndpoints step={log} />
+              {isTruncatedOutput(log.output) ? (
+                <TruncatedDataNotice
+                  bytes={log.output.originalSize}
+                  title="Output"
+                />
+              ) : (
+                log.output !== null &&
+                log.output !== undefined && (
+                  <OutputDisplay input={log.input} output={log.output} />
+                )
+              )}
+              {log.error && (
+                <CollapsibleSection
+                  copyData={log.error}
+                  defaultExpanded
+                  isError
+                  title="Error"
+                >
+                  <pre className="overflow-auto rounded-lg border border-red-500/20 bg-red-500/5 p-3 font-mono text-red-600 text-xs leading-relaxed">
+                    {log.error}
+                  </pre>
+                </CollapsibleSection>
+              )}
+              {!(log.input || log.output || log.error || middleContent) && (
+                <div className="rounded-lg border bg-muted/30 py-4 text-center text-muted-foreground text-xs">
+                  No data recorded
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -2056,7 +2056,8 @@ export function WorkflowRuns({
         if (executionLogs.length > 0 && status !== "pending") {
           steps = renderSteps(executionLogs);
         } else if (
-          !hasNotice &&
+          // A notice explains a run without steps, unless it did start.
+          (!hasNotice || execution.startState === "started") &&
           status !== "pending" &&
           status !== "running" &&
           execution.startState !== "never_started"

@@ -64,7 +64,10 @@ vi.mock("@/components/ui/select", () => ({
 }));
 
 import { TriggerConfig } from "@/components/workflow/config/trigger-config";
-import { focusStartupPriorityAtom } from "@/lib/workflow/store";
+import {
+  focusStartupPriorityAtom,
+  isWorkflowOwnerAtom,
+} from "@/lib/workflow/store";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -141,6 +144,9 @@ describe("Startup Priority", () => {
     lock.locked = true;
     member.isOwner = false;
     show();
+    expect(container.textContent).toContain(
+      "Only organization owners can upgrade the plan."
+    );
     chooseLow();
     expect(onUpdateConfig).not.toHaveBeenCalled();
     expect(document.body.textContent).not.toContain(
@@ -154,6 +160,14 @@ describe("Startup Priority", () => {
     expect(container.textContent).toContain(
       "Your plan does not include Low latency, so runs use Standard latency."
     );
+  });
+
+  it("says nothing about the reader's plan on another organization's workflow", () => {
+    lock.locked = true;
+    store.set(isWorkflowOwnerAtom, false);
+    show("low-latency");
+    expect(container.textContent).not.toContain("Your plan");
+    expect(container.textContent).not.toContain("Upgrade");
   });
 
   it("takes the focus when a run sent the reader here, once", () => {

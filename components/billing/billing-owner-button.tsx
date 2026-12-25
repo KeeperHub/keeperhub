@@ -5,6 +5,9 @@ import { Button } from "@/components/ui/button";
 import { TapTooltip } from "@/components/ui/explained-text";
 import { cn } from "@/lib/utils";
 
+export const BILLING_OWNER_ONLY =
+  "Only organization owners can upgrade the plan.";
+
 /** A button only people who manage billing can use; others are told why not. */
 export function BillingOwnerButton({
   canManageBilling,
@@ -18,7 +21,7 @@ export function BillingOwnerButton({
   }
   // Not `disabled`: it has to take focus and taps to explain itself.
   return (
-    <TapTooltip text="Only organization owners can upgrade the plan.">
+    <TapTooltip text={BILLING_OWNER_ONLY}>
       <Button
         {...props}
         aria-disabled="true"

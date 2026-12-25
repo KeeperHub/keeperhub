@@ -14,7 +14,7 @@ Execution includes the time a transaction waits to be mined. Only new runs have 
 
 All times are in your browser's time zone.
 
-A run that never started has a Startup too: the time until it stopped. It can still count toward your plan's runs.
+A run that never started has a Startup too: the time until it stopped. It can still count toward your plan's runs. A run that was refused or skipped before it started has none.
 
 ## Where Startup begins
 
@@ -23,7 +23,6 @@ A run that never started has a Startup too: the time until it stopped. It can st
 | Schedule | The time the run was due |
 | Block, Event, Transfer | The time of the block. It includes the time the block needed to reach KeeperHub. When an event's block has no usable time, Startup counts from the block's arrival instead |
 | Block, for a missed slot | The start of the empty slot, so it always includes the 4 seconds KeeperHub waits for the block |
-| State threshold | The time the block reached KeeperHub |
 | Solana block or event | The block's time, which Solana estimates |
 | Pyth Price | The time of the price update |
 | Manual, Webhook, API | The creation of the run |
@@ -50,6 +49,14 @@ A part can also show a word instead of a time:
 
 "stopped" after a part's name means that the run ended in this part and never started.
 
+## What to do about a slow Startup
+
+Look at its longest part:
+
+- **Trigger delay**: The block, event or price reached KeeperHub late, or the schedule was checked late. If a Block or Event trigger uses your own RPC endpoint, a slow endpoint adds to it. A missed-slot run always has at least 4 seconds here.
+- **Queue**: Usually KeeperHub was starting many runs at that moment, which is common at a full hour. Move schedules that can run at any time a few minutes away from it.
+- **Runner start**: With Standard latency a new runner had to start. Turn on Low latency for this workflow. If it was already on, the run says [why it was not used](#why-no-warm-runner-was-available).
+
 ## Standard latency and Low latency
 
 Runs from Schedule, Event, Block, Transfer and Pyth Price triggers work on a runner. **Startup Priority** in the trigger's settings decides which one:
@@ -59,7 +66,7 @@ Runs from Schedule, Event, Block, Transfer and Pyth Price triggers work on a run
 
 Low latency shortens only the Runner start, not the Trigger delay or the Queue. It comes with every paid plan. Runs started by hand, by a webhook or through the API do not use a runner, so the setting does not change them.
 
-The lightning icon of a run shows what it used: filled for Low latency, outlined for Standard latency. Until a run starts, the icon shows what is set.
+The lightning icon of a run shows what it used: filled for Low latency, outlined for Standard latency. Until a run starts, the icon shows what is set. Runs that did not use a runner and older runs have no icon.
 
 ## Why no warm runner was available
 
@@ -67,10 +74,12 @@ Low latency is best effort. When it is not possible, the run is not lost: it use
 
 - **No warm runner was available.** All warm runners were in use at that moment. Many runs start at the same time, for example at a full hour, and it takes a moment until new warm runners are ready.
 - **Your organization used all its Low latency runs for that minute.** The warm runners are shared, so each organization can use only a part of them each minute.
+- **Not included in your plan.** Low latency was on, but your organization's plan does not have it.
+- **This KeeperHub has no warm runners.** This can happen when you host KeeperHub yourself.
 - **Not possible for this run.** A warm runner could not take this run.
 
 To get a warm runner more often:
 
-- Spread your schedules out. Move them away from full hours and full minutes such as :00, :15 and :30, and do not let many workflows start in the same minute.
+- Spread your schedules out. Move them away from full hours and round minutes such as :00, :15 and :30, and do not let many workflows start in the same minute.
 - Turn Low latency on only for the workflows that need it, so that the others do not use up the organization's runs for that minute.
-- For block triggers, raise the Block Interval if you do not need every block.
+- For block triggers, raise the Block Interval if you do not need every block. With an interval above 1, "Also run when a slot is missed" has no effect.
