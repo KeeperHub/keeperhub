@@ -872,13 +872,14 @@ export function RunsTable(): ReactNode {
       return;
     }
     lastFilterKey.current = filterKey;
+    setRunsError((current) => (current ? { ...current, page: 1 } : null));
     const url = new URL(window.location.href);
     if (!url.searchParams.has("page")) {
       return;
     }
     url.searchParams.delete("page");
     router.replace(url.pathname + url.search, { scroll: false });
-  }, [filterKey, router]);
+  }, [filterKey, router, setRunsError]);
 
   // Restore page from URL ?page= param once after initial data load
   const urlPage = Number(searchParams.get("page")) || 1;

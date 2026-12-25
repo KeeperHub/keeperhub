@@ -348,6 +348,23 @@ describe("a list that took too long", () => {
   });
 });
 
+describe("a new filter after a list that took too long", () => {
+  it("starts at the first page, also for Retry", async () => {
+    store.set(analyticsLoadingAtom, false);
+    store.set(analyticsRunsErrorAtom, { message: "Too long", page: 3 });
+    await show();
+    await act(async () => store.set(analyticsStartupFilterAtom, "over1s"));
+    vi.mocked(fetch).mockClear();
+    await act(async () =>
+      [...container.querySelectorAll("button")]
+        .find((button) => button.textContent === "Retry")
+        ?.click()
+    );
+    expect(asked("/runs?")).toHaveLength(1);
+    expect(asked("/runs?")[0]).not.toContain("page=3");
+  });
+});
+
 describe("a reload without the total", () => {
   it("keeps the one it had", () => {
     const answer = { ...page([run("a")]), total: null };
