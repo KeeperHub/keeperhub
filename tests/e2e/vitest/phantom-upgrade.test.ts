@@ -3,6 +3,9 @@ import { eq } from "drizzle-orm";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+
 import {
   claimPendingForExecution,
   claimPhantomForExecution,
@@ -37,6 +40,7 @@ const PREFIX = "test_keep693_phantom_";
 // Content hash the executor stamps when it claims the phantom; the test passes
 // a fixed value since it drives the helper directly without loading a workflow.
 const HASH = "test_executed_workflow_hash";
+const NO_TIMES = { claim: null, lowLatencySetting: null };
 
 type ExecutionStatus =
   | "pending"
@@ -133,7 +137,8 @@ describe.skipIf(SKIP)("consume-path claim helpers", () => {
       execDb,
       id,
       { triggered: 1 },
-      HASH
+      HASH,
+      NO_TIMES
     );
 
     expect(outcome).toBe("claimed");
@@ -151,7 +156,8 @@ describe.skipIf(SKIP)("consume-path claim helpers", () => {
       execDb,
       id,
       { stamped: 2 },
-      HASH
+      HASH,
+      NO_TIMES
     );
 
     expect(outcome).toBe("already_advanced");
@@ -170,9 +176,9 @@ describe.skipIf(SKIP)("consume-path claim helpers", () => {
     ] as const) {
       const id = `${PREFIX}term_${status}`;
       await seedExecution(id, status);
-      expect(await claimPhantomForExecution(execDb, id, {}, HASH)).toBe(
-        "already_advanced"
-      );
+      expect(
+        await claimPhantomForExecution(execDb, id, {}, HASH, NO_TIMES)
+      ).toBe("already_advanced");
     }
   });
 
@@ -181,7 +187,8 @@ describe.skipIf(SKIP)("consume-path claim helpers", () => {
       execDb,
       `${PREFIX}missing`,
       {},
-      HASH
+      HASH,
+      NO_TIMES
     );
     expect(outcome).toBe("not_found");
   });
@@ -190,8 +197,20 @@ describe.skipIf(SKIP)("consume-path claim helpers", () => {
     const id = `${PREFIX}dup`;
     await seedExecution(id, "phantom");
 
-    const first = await claimPhantomForExecution(execDb, id, { n: 1 }, HASH);
-    const second = await claimPhantomForExecution(execDb, id, { n: 2 }, HASH);
+    const first = await claimPhantomForExecution(
+      execDb,
+      id,
+      { n: 1 },
+      HASH,
+      NO_TIMES
+    );
+    const second = await claimPhantomForExecution(
+      execDb,
+      id,
+      { n: 2 },
+      HASH,
+      NO_TIMES
+    );
 
     expect(first).toBe("claimed");
     expect(second).toBe("already_advanced");
@@ -211,7 +230,13 @@ describe.skipIf(SKIP)("consume-path claim helpers", () => {
       billable: false,
     });
 
-    const outcome = await claimPhantomForExecution(execDb, id, {}, HASH);
+    const outcome = await claimPhantomForExecution(
+      execDb,
+      id,
+      {},
+      HASH,
+      NO_TIMES
+    );
 
     expect(outcome).toBe("claimed");
     const row = await readExecution(id);
@@ -235,7 +260,8 @@ describe.skipIf(SKIP)("consume-path claim helpers", () => {
       execDb,
       id,
       { retry: 1 },
-      HASH
+      HASH,
+      NO_TIMES
     );
 
     expect(outcome).toBe("claimed");
@@ -257,7 +283,7 @@ describe.skipIf(SKIP)("consume-path claim helpers", () => {
       errorCode: "E-0001",
     });
 
-    expect(await claimPhantomForExecution(execDb, id, {}, HASH)).toBe(
+    expect(await claimPhantomForExecution(execDb, id, {}, HASH, NO_TIMES)).toBe(
       "already_advanced"
     );
     expect((await readExecution(id)).status).toBe("system_error");
@@ -267,7 +293,7 @@ describe.skipIf(SKIP)("consume-path claim helpers", () => {
     const id = `${PREFIX}pending_claim`;
     await seedExecution(id, "pending");
 
-    const outcome = await claimPendingForExecution(execDb, id);
+    const outcome = await claimPendingForExecution(execDb, id, null);
 
     expect(outcome).toBe("claimed");
     expect((await readExecution(id)).status).toBe("running");
@@ -283,7 +309,7 @@ describe.skipIf(SKIP)("consume-path claim helpers", () => {
       errorCode: "P-0001",
     });
 
-    expect(await claimPendingForExecution(execDb, id)).toBe("claimed");
+    expect(await claimPendingForExecution(execDb, id, null)).toBe("claimed");
     expect((await readExecution(id)).status).toBe("running");
   });
 
@@ -291,14 +317,16 @@ describe.skipIf(SKIP)("consume-path claim helpers", () => {
     const id = `${PREFIX}pending_dup`;
     await seedExecution(id, "running");
 
-    expect(await claimPendingForExecution(execDb, id)).toBe("already_advanced");
+    expect(await claimPendingForExecution(execDb, id, null)).toBe(
+      "already_advanced"
+    );
     // Second delivery of an already-claimed manual/webhook row.
     expect((await readExecution(id)).status).toBe("running");
   });
 
   it("claimPendingForExecution returns not_found for a missing row", async () => {
     expect(
-      await claimPendingForExecution(execDb, `${PREFIX}pending_missing`)
+      await claimPendingForExecution(execDb, `${PREFIX}pending_missing`, null)
     ).toBe("not_found");
   });
 

@@ -90,6 +90,7 @@ import {
   toHashEntry,
 } from "@/lib/workflow/executor/success-log-facts";
 import { computeTrulyFailedNodes } from "@/lib/workflow/executor/truly-failed-nodes";
+import { engineStartedAt } from "@/lib/workflow/run-times";
 import { freeRunBilling } from "@/lib/workflow/switch-off-billing";
 
 // Statuses a late step write must never resurrect: the user stopped the run,
@@ -1449,6 +1450,8 @@ export type UpdateCurrentStepParams = {
   executionId: string;
   currentNodeId: string;
   currentNodeName: string;
+  /** When the engine started; set by the trigger step only. */
+  engineStartedAt?: number;
 };
 
 /**
@@ -1463,6 +1466,9 @@ export async function updateCurrentStep(
     .set({
       currentNodeId: params.currentNodeId,
       currentNodeName: params.currentNodeName,
+      ...(params.engineStartedAt !== undefined && {
+        executionStartedAt: engineStartedAt(params.engineStartedAt),
+      }),
     })
     .where(
       and(

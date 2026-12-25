@@ -29,6 +29,8 @@ export type BlockMessage = {
     slotTimestamp?: number;
     targetSlot?: number;
     targetSlotTimestamp?: number;
+    // Solana blocks send this instead of blockTimestamp.
+    blockTime?: number | null;
   };
 };
 
@@ -52,6 +54,8 @@ export type EventMessage = {
   // trackers, in which case the executor mints its own.
   correlationId?: string;
   observedAt?: number;
+  /** When the event's block was produced, or reached the tracker (ISO). */
+  sourceAt?: string;
 };
 
 export type ManualMessage = {

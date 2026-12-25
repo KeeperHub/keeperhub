@@ -901,6 +901,10 @@ describe("POST /api/mcp/workflows/[slug]/call: write workflow returns calldata",
     authenticateOAuthToken: mockAuthenticateOAuthToken,
   }));
 
+  vi.mock("@/lib/platform-switches", () => ({
+    isSwitchedOff: vi.fn().mockResolvedValue(false),
+  }));
+
   vi.mock("@/lib/db/schema", () => ({
     workflows: {
       id: "id",

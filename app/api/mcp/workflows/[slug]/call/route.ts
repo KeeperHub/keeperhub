@@ -56,8 +56,9 @@ import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
 import { workflowReachableConditions } from "@/lib/workflow/executable";
 import { buildExecutorInput } from "@/lib/workflow/executor/build-executor-input";
 import { executeWorkflow } from "@/lib/workflow/executor/executor.workflow";
-import { calculateTotalSteps } from "@/lib/workflow/executor/progress";
+import { initialProgressFields } from "@/lib/workflow/executor/progress";
 import { markRunRefused } from "@/lib/workflow/refused-runs";
+import { appRunStart, runStartFields } from "@/lib/workflow/run-times";
 import type { WorkflowEdge, WorkflowNode } from "@/lib/workflow/store";
 
 const corsHeaders = {
@@ -329,16 +330,11 @@ async function startExecutionInBackground(
   await db
     .update(workflowExecutions)
     .set({
-      totalSteps: calculateTotalSteps(
+      ...initialProgressFields(
         workflow.nodes as WorkflowNode[],
         workflow.edges as WorkflowEdge[]
-      ).toString(),
-      completedSteps: "0",
-      executionTrace: [],
-      currentNodeId: null,
-      currentNodeName: null,
-      lastSuccessfulNodeId: null,
-      lastSuccessfulNodeName: null,
+      ),
+      ...runStartFields(await appRunStart()),
     })
     .where(eq(workflowExecutions.id, executionId))
     .catch((err: unknown) => {

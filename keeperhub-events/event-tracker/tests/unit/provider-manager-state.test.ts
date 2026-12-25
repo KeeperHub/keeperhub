@@ -164,7 +164,7 @@ describe("ChainProviderManager state sampling", () => {
 
   async function subscribeState(
     count: number,
-    onSample?: (value: string, block: number) => void,
+    onSample?: (value: string, block: number, arrivedAt?: number) => void,
   ): Promise<MockProvider> {
     for (let i = 0; i < count; i += 1) {
       await manager.subscribeToState({
@@ -172,8 +172,8 @@ describe("ChainProviderManager state sampling", () => {
         wssUrl: WSS_URL,
         contractAddress: CONTRACT,
         callData: `${CALLDATA}${i.toString(16).padStart(2, "0")}`,
-        handler: (result, blockNumber) => {
-          onSample?.(result.returnData, blockNumber);
+        handler: (result, blockNumber, arrivedAt) => {
+          onSample?.(result.returnData, blockNumber, arrivedAt);
         },
       });
     }
@@ -192,6 +192,16 @@ describe("ChainProviderManager state sampling", () => {
     expect(samples).toEqual([100, 100, 100, 100, 100]);
     // One additional RPC call for the chain, not one per subscription.
     expect(ethCalls(provider)).toHaveLength(1);
+  });
+
+  it("hands each sample the time its block was announced", async () => {
+    const arrivals: (number | undefined)[] = [];
+    const provider = await subscribeState(1, (_v, _block, arrivedAt) => {
+      arrivals.push(arrivedAt);
+    });
+    const announcedAt = Date.now();
+    await provider.emitBlock(100);
+    expect(arrivals).toEqual([announcedAt]);
   });
 
   it("probes Multicall3 once and pins the block tag to the sampled height", async () => {

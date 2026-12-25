@@ -96,7 +96,9 @@ export function lowLatencyAppliesTo(
   const editorType = triggerConfig(nodes)?.triggerType;
   return (
     typeof editorType === "string" &&
-    (LOW_LATENCY_TRIGGERS[editorType] ?? []).includes(messageTriggerType)
+    // The author picks this value; "constructor" must not reach the prototype.
+    Object.hasOwn(LOW_LATENCY_TRIGGERS, editorType) &&
+    LOW_LATENCY_TRIGGERS[editorType].includes(messageTriggerType)
   );
 }
 

@@ -272,19 +272,26 @@ describe("EventListener", () => {
       await listener.start();
 
       const txHash = `0x${"a".repeat(64)}`;
+      const arrivedAt = Date.now() - 2000;
+      const sourceAt = new Date(arrivedAt).toISOString();
       await providerMock.capturedHandler!(
         makeLog({ txHash, sender: SENDER, value: 7n }),
+        arrivedAt,
       );
 
       expect(createPhantomExecution).toHaveBeenCalledWith(
         WORKFLOW_ID,
         USER_ID,
         `event:${WORKFLOW_ID}:31337:${txHash}:0`,
+        sourceAt,
       );
       const command = sqs.send.mock.calls[0][0] as {
         input: { MessageBody: string };
       };
-      expect(JSON.parse(command.input.MessageBody).executionId).toBe("exec_ph");
+      expect(JSON.parse(command.input.MessageBody)).toMatchObject({
+        executionId: "exec_ph",
+        sourceAt,
+      });
     });
 
     // A replayed log whose Redis dedup entry was missed (or never written, when

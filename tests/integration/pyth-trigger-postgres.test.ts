@@ -187,7 +187,8 @@ describe.skipIf(!process.env.PYTH_TEST_DATABASE_URL)(
               executorDb,
               dispatch.executionId,
               { ...dispatch.triggerData, configHash },
-              "test-workflow-hash"
+              "test-workflow-hash",
+              { claim: null, lowLatencySetting: null }
             )
           )
         );

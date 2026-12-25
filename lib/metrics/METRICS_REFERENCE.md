@@ -82,6 +82,7 @@ Counter/Gauge metrics tracking request/event counts.
 | `executor.warm_pool.ready` | Warm runner pods holding an open claim request on this executor replica | - | gauge | Executor |
 | `executor.warm_pool.starting` | Warm runner Jobs created whose pod has not polled yet | - | gauge | Executor |
 | `executor.warm_pool.claims.total` | Low-latency dispatches by outcome: `claimed` (ran on a warm pod); `miss` (none ready), `org_limited` (organization used its per-minute share), `invalid` (assignment a pod would reject), `refused` (pod checked the execution and declined it) or `unacknowledged` (no ack within 3 s), each falling back to a per-run Job; `not_entitled` (plan lacks low-latency start) | `claim_result`, `trigger_type` | count | Executor |
+| `keeperhub_run_source_time_dropped_total` | Source times of runs that failed their check (a valid time, from 7 days ago to 1 minute ahead) and were ignored. The run is not affected. Counted per check, so one run can count twice (when it is created and when it is claimed). A missing value, and a time the event trackers replaced before sending, are not counted. No log line | `field` (`source_at`, `trigger_time`, `block_time`, `publish_time`), `reason` (`not_a_time`, `too_old`, `too_far_ahead`) | count | Executor, API |
 
 ### Scan Funnel Metrics (scan-to-automate landing)
 
@@ -404,7 +405,7 @@ Send as Bundle / Bundle and public. The counters are recorded where the step run
 | `keeperhub_bundle_builder_answers_total` | One per builder per target block. `rate_limited`: the builder throttled us (HTTP 429, JSON-RPC -32005 or rate-limit text), read as unknown so the nonce is kept. `not_sent`: over this process's `BUNDLE_BUILDER_RPS` budget, nothing left the process. | `chain_id`, `builder` (operator label), `answer` (`accepted`, `refused`, `unknown`, `rate_limited`, `not_sent`) |
 | `keeperhub_bundle_paid_reverts_total` | Bundle transactions mined although they revert (not the public copy): a builder broke the bundle rules or the signed transaction was mined outside the bundle. The wallet paid their gas. Counted only when the platform's endpoints show the revert; one seen only on an organization's own RPC is logged with `source: user-rpc` and not counted, so it may under-count on user-RPC sends when the platform's receipt is more than 5 s behind that RPC. | `chain_id` |
 | `keeperhub_bundle_searcher_key_problems_total` | Bundle steps that found `BUNDLE_SEARCHER_PRIVATE_KEY` unusable (the step fails as a system error). | `reason` (`missing`, `invalid`) |
-| `keeperhub_platform_switch_off` | 1 while an operator has the switch off in `platform_switches`, else 0. DB gauge. | `switch` (`bundle_send`, `skip_if_running`, `missed_slot_runs`) |
+| `keeperhub_platform_switch_off` | 1 while an operator has the switch off in `platform_switches`, else 0. DB gauge. | `switch` (`bundle_send`, `skip_if_running`, `missed_slot_runs`, `run_times`) |
 | `keeperhub_builder_coverage_measured_age_seconds` | Seconds since the chain's newest accepted builder block-share measurement. DB gauge; a chain never measured has no series (the job itself alerts, once a day, on a chain still never measured 2 days after its first run). | `chain_id` |
 
 Suggested alert rules (the rules themselves live in the infra repo):

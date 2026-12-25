@@ -52,6 +52,15 @@ import { verifySqsMessageSignature } from "../lib/sqs-message-auth";
 import { generateId } from "../lib/utils/id";
 import { ErrorCategory, logSystemError } from "../lib/logging";
 import { isSwitchedOff } from "../lib/platform-switches";
+import {
+  type ClaimTimes,
+  lowLatencySettingFor,
+  newRunSourceAt,
+  pickedUpAt,
+  type RunStart,
+  recordsRunTimes,
+  runStartFields,
+} from "../lib/workflow/run-times";
 import { checkConcurrencyLimit } from "../lib/workflow/concurrency";
 import { hashWorkflowDefinition } from "../lib/workflow/content-hash";
 import {
@@ -140,8 +149,11 @@ import {
   type ClaimOutcome,
   type LowLatencyStart,
   resolveLowLatencyStart,
+  type StandardStart,
+  standardStartReason,
   tryWarmStart,
 } from "./low-latency";
+import { messageSourceTime } from "./source-time";
 
 const INGEST_MAX_BODY_BYTES = 256 * 1024;
 
@@ -329,7 +341,7 @@ function lowLatencyStartFor(params: {
   triggerType: string;
   /** The plan the feature guard already read for this message. */
   plan: PlanName | undefined;
-}): Promise<LowLatencyStart | undefined> {
+}): Promise<LowLatencyStart | StandardStart> {
   return resolveLowLatencyStart({
     nodes: params.workflow.nodes,
     organizationId: params.workflow.organizationId,
@@ -362,8 +374,10 @@ async function dispatchExecution(params: {
   triggerType: ApiExecuteTriggerType;
   scheduleId?: string;
   latency?: ExecutionLatency;
-  /** Set when the run is cleared to try a pre-started runner first. */
-  lowLatency?: LowLatencyStart;
+  /** Whether to try a pre-started runner first, or why not. */
+  lowLatency: LowLatencyStart | StandardStart;
+  /** False while the run_times switch is off: the runner is told no start. */
+  recordTimes: boolean;
 }): Promise<void> {
   const {
     target,
@@ -374,6 +388,7 @@ async function dispatchExecution(params: {
     scheduleId,
     latency,
     lowLatency,
+    recordTimes,
   } = params;
   // What actually ran the hand-off, for the latency labels below: a warm pod
   // claim reports "warm-pool" so it can be compared with per-run Jobs.
@@ -383,7 +398,7 @@ async function dispatchExecution(params: {
     case "k8s-job": {
       const warmResult = await tryWarmStart({
         pool: warmPool,
-        start: lowLatency,
+        start: "standard" in lowLatency ? undefined : lowLatency,
         assignment: buildWarmAssignment({
           workflowId,
           executionId,
@@ -393,6 +408,9 @@ async function dispatchExecution(params: {
           correlationId: latency?.correlationId,
           receivedAt: latency?.at("received"),
           observedAt: latency?.at("observed"),
+          start: recordTimes
+            ? { type: "low-latency", fallbackReason: null }
+            : undefined,
         }),
         recordClaim: recordWarmPoolClaim,
       });
@@ -405,6 +423,12 @@ async function dispatchExecution(params: {
           `[Executor] Warm pool ${warmResult} for execution ${executionId}; starting a per-run Job`
         );
       }
+      const start: RunStart | undefined = recordTimes
+        ? {
+            type: "standard",
+            fallbackReason: standardStartReason(lowLatency, warmResult),
+          }
+        : undefined;
       try {
         const job = await createWorkflowJob({
           workflowId,
@@ -417,6 +441,7 @@ async function dispatchExecution(params: {
             receivedAt: latency?.at("received"),
             observedAt: latency?.at("observed"),
           },
+          start,
         });
 
         console.log(
@@ -437,6 +462,8 @@ async function dispatchExecution(params: {
             errorType: "system",
             errorCategory: "infrastructure",
             completedAt: new Date(),
+            // No runner will write how this run was meant to start.
+            ...(start && runStartFields(start)),
           })
           .where(eq(workflowExecutions.id, executionId));
 
@@ -482,6 +509,9 @@ async function dispatchExecution(params: {
           receivedAt: latency?.at("received"),
           observedAt: latency?.at("observed"),
         },
+        start: recordTimes
+          ? { type: "in-process", fallbackReason: null }
+          : undefined,
       });
       break;
     }
@@ -753,6 +783,14 @@ async function processExecutorMessage(
     );
   }
 
+  const recordTimes = await recordsRunTimes();
+  const claimTimes: ClaimTimes | null = recordTimes
+    ? {
+        sourceAt: messageSourceTime(message),
+        receivedAt: latency?.at("received") ?? Date.now(),
+      }
+    : null;
+
   // Manual and webhook triggers: the API pre-created the execution row as
   // 'pending' before enqueueing. Skip phantom handling entirely and dispatch
   // directly. All billing/feature/concurrency guards above still run.
@@ -782,7 +820,11 @@ async function processExecutorMessage(
     // manual/webhook rows as 'phantom' (like the scheduler) so a single
     // phantom->pending claim serves every trigger type; deferred as it touches
     // the app execute/webhook routes (and their immediate-visibility UX).
-    const claim = await claimPendingForExecution(db, message.executionId);
+    const claim = await claimPendingForExecution(
+      db,
+      message.executionId,
+      claimTimes
+    );
     if (claim !== "claimed") {
       dropDuplicateDelivery(claim, triggerType, message.executionId);
       return;
@@ -817,6 +859,7 @@ async function processExecutorMessage(
         triggerType: "manual",
         scheduleId: undefined,
         latency,
+        recordTimes,
         lowLatency: await lowLatencyStartFor({
           workflow,
           target,
@@ -859,13 +902,16 @@ async function processExecutorMessage(
     workflow.edges
   );
 
+  const lowLatencySetting = lowLatencySettingFor(workflow.nodes, triggerType);
+
   let executionId = generateId();
   if (message.executionId) {
     const claim = await claimPhantomForExecution(
       db,
       message.executionId,
       serializedInput,
-      executedWorkflowHash
+      executedWorkflowHash,
+      { claim: claimTimes, lowLatencySetting }
     );
     if (claim !== "claimed") {
       // Duplicate delivery: the phantom was already claimed/advanced (a
@@ -902,6 +948,11 @@ async function processExecutorMessage(
         input: serializedInput,
         ...attribution,
         executedWorkflowHash,
+        lowLatencySetting,
+        ...(claimTimes && {
+          sourceAt: newRunSourceAt(claimTimes.sourceAt),
+          pickedUpAt: pickedUpAt(claimTimes.receivedAt),
+        }),
       })
     );
     recordConsumeClaim("idless_insert", triggerType);
@@ -952,6 +1003,7 @@ async function processExecutorMessage(
       triggerType,
       scheduleId: getScheduleId(message),
       latency,
+      recordTimes,
       lowLatency: await lowLatencyStartFor({
         workflow,
         target,

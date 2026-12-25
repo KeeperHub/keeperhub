@@ -23,6 +23,7 @@ import { formatError } from "./format-error";
 import type { InFlightTracker } from "./in-flight";
 import type { TokenBucketPacer } from "./pacer";
 import { abortableSleep } from "./shutdown";
+import { eventSourceAt } from "./source-time";
 
 /**
  * EventListener encapsulates a single workflow's contract-event listener.
@@ -177,8 +178,8 @@ export class EventListener {
       topic0: eventFragment.topicHash,
       // Registered with the tracker so shutdown can wait for it. `onLog`
       // swallows its own errors, so the tracked promise never rejects.
-      handler: (log) => {
-        const dispatch = this.onLog(log);
+      handler: (log, arrivedAt) => {
+        const dispatch = this.onLog(log, arrivedAt);
         return this.opts.inFlight
           ? this.opts.inFlight.track(dispatch)
           : dispatch;
@@ -213,7 +214,7 @@ export class EventListener {
     });
   }
 
-  private async onLog(log: ethers.Log): Promise<void> {
+  private async onLog(log: ethers.Log, arrivedAt?: number): Promise<void> {
     try {
       const parsed = parseEventLog(this.opts.eventsAbiStrings, log);
       if (!parsed || parsed.name !== this.opts.eventName) {
@@ -288,7 +289,13 @@ export class EventListener {
       // across a reconnect replay, a reorg re-emit and a crash between the
       // send and the mark below; the Redis dedup is best-effort and per tx.
       const dispatchKey = `event:${this.opts.workflowId}:${this.opts.chainId}:${txHash}:${log.index}`;
-      await this.sendToSqs(payload, dispatchKey, correlationId, observedAt);
+      await this.sendToSqs(
+        payload,
+        dispatchKey,
+        correlationId,
+        observedAt,
+        eventSourceAt(log, arrivedAt, observedAt),
+      );
 
       // Mark after the send, and after a refusal too: a refused event is
       // settled, and leaving it unmarked only buys another admission
@@ -315,6 +322,7 @@ export class EventListener {
     dispatchKey: string,
     correlationId?: string,
     observedAt?: number,
+    sourceAt?: string,
   ): Promise<void> {
     // KEEP-693: pre-create a phantom row (best-effort) so the run is visible
     // even if it never reaches the executor, and carry its id so the executor
@@ -324,6 +332,7 @@ export class EventListener {
         this.opts.workflowId,
         this.opts.userId,
         dispatchKey,
+        sourceAt,
       );
 
     // Refused on plan grounds: the executor would refuse the same run, and a
@@ -354,6 +363,7 @@ export class EventListener {
         triggerData: payload,
         correlationId,
         observedAt,
+        sourceAt,
       });
     } catch (err) {
       if (executionId) {

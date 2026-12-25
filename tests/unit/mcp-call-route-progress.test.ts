@@ -69,6 +69,10 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 
+vi.mock("@/lib/platform-switches", () => ({
+  isSwitchedOff: vi.fn().mockResolvedValue(false),
+}));
+
 vi.mock("@/lib/db/schema", () => ({
   workflows: {
     id: "id",
@@ -294,7 +298,11 @@ describe("startExecutionInBackground (MCP call route) - progress initialization"
     expect(response.status).toBe(200);
     // Two nodes reachable from the trigger -> totalSteps === "2".
     expect(mockDbUpdateSet).toHaveBeenCalledWith(
-      expect.objectContaining({ totalSteps: "2", completedSteps: "0" })
+      expect.objectContaining({
+        totalSteps: "2",
+        completedSteps: "0",
+        startType: "in-process",
+      })
     );
     expect(mockStart).toHaveBeenCalled();
 

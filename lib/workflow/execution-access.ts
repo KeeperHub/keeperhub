@@ -14,6 +14,7 @@ import {
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import { boundedJsonb } from "@/lib/workflow/bounded-jsonb";
 import type { NodeOutcome } from "@/lib/workflow/executor/run-outcome-keys";
+import { RUN_TIME_COLUMNS_HIDDEN } from "@/lib/workflow/run-times";
 import { canShareExecutionStatus } from "@/lib/workflow/share-execution-status";
 
 type AuthenticatedContext = Exclude<DualAuthContext, { error: string }>;
@@ -24,7 +25,7 @@ type AuthenticatedContext = Exclude<DualAuthContext, { error: string }>;
 function loadExecutionWithWorkflow(executionId: string) {
   return db.query.workflowExecutions.findFirst({
     where: eq(workflowExecutions.id, executionId),
-    columns: { input: false, output: false },
+    columns: { input: false, output: false, ...RUN_TIME_COLUMNS_HIDDEN },
     extras: {
       input: boundedJsonb(workflowExecutions.input).as("input"),
       output: boundedJsonb(workflowExecutions.output).as("output"),

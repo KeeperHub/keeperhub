@@ -529,9 +529,33 @@ describe("ChainProviderManager", () => {
       await provider.emitBlock(101);
 
       expect(handlerA).toHaveBeenCalledTimes(1);
-      expect(handlerA).toHaveBeenCalledWith(logA);
+      expect(handlerA).toHaveBeenCalledWith(logA, undefined);
       expect(handlerB).toHaveBeenCalledTimes(1);
-      expect(handlerB).toHaveBeenCalledWith(logB);
+      expect(handlerB).toHaveBeenCalledWith(logB, undefined);
+    });
+
+    it("hands each log the time its block was announced", async () => {
+      const handler = vi.fn();
+      await manager.subscribeToLogs({
+        chainId: CHAIN_A,
+        wssUrl: "ws://a",
+        address: ADDR_A,
+        topic0: TOPIC_EMITTED,
+        handler,
+      });
+      const log = {
+        address: ADDR_A.toLowerCase(),
+        topics: [TOPIC_EMITTED],
+        blockNumber: "0x65",
+      };
+      const provider = factoryBundle.created[0];
+      provider.sendResponses = [[log]];
+      const before = Date.now();
+      await provider.emitBlock(101);
+
+      const arrivedAt = handler.mock.calls[0][1];
+      expect(arrivedAt).toBeGreaterThanOrEqual(before);
+      expect(arrivedAt).toBeLessThanOrEqual(Date.now());
     });
 
     it("dispatches one log to multiple subscribers when they share (address, topic0)", async () => {
@@ -1627,6 +1651,39 @@ describe("ChainProviderManager", () => {
         const served = ranges(provider).slice(before);
         expect(served[0].from).toBe(201);
         expect(served[served.length - 1].to).toBeGreaterThanOrEqual(203);
+      });
+
+      it("gives every block of a reorg burst its new arrival time", async () => {
+        const handler = vi.fn();
+        await manager.subscribeToLogs({
+          chainId: CHAIN_A,
+          wssUrl: "ws://a",
+          address: ADDR_A,
+          topic0: TOPIC_EMITTED,
+          handler,
+        });
+        const provider = factoryBundle.created[0];
+        await emitBlocks(provider, 202, 3, GETLOGS_MIN_INTERVAL_MS * 2);
+        // One served block just before, so the re-fetch has to wait its turn.
+        await provider.emitBlock(205);
+        const reorgAt = Date.now();
+        provider.sendResponses = [
+          [202, 203, 204].map((block) => ({
+            address: ADDR_A.toLowerCase(),
+            topics: [TOPIC_EMITTED],
+            blockNumber: `0x${block.toString(16)}`,
+          })),
+        ];
+        for (const block of [202, 203, 204]) {
+          await provider.emitBlock(block);
+        }
+        await vi.advanceTimersByTimeAsync(GETLOGS_MIN_INTERVAL_MS * 2);
+
+        expect(handler.mock.calls.map((call) => call[1])).toEqual([
+          reorgAt,
+          reorgAt,
+          reorgAt,
+        ]);
       });
 
       it("refuses a rewind deeper than the bound", async () => {

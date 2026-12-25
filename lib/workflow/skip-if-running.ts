@@ -1,4 +1,5 @@
 import { and, asc, eq, gt, isNull, lte, type SQL, sql } from "drizzle-orm";
+import type { PgInsertValue } from "drizzle-orm/pg-core";
 import type { db as appDb } from "@/lib/db";
 import { workflowExecutions } from "@/lib/db/schema";
 import { ACTIVE_RUN_STATUSES } from "@/lib/errors/execution-status";
@@ -20,7 +21,7 @@ const SKIPPED_WHILE_RUNNING = SKIPPED_WHILE_RUNNING_REASON;
 
 type Database = typeof appDb;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
-type NewRun = typeof workflowExecutions.$inferInsert;
+type NewRun = PgInsertValue<typeof workflowExecutions>;
 
 type SkipCheckedInsert = {
   id: string;
@@ -210,6 +211,8 @@ export function insertPhantomUnlessRunning(
       .insert(workflowExecutions)
       .values({
         ...values,
+        // One row counts many skips, so it has no one source time.
+        sourceAt: null,
         status: "skipped",
         billable: false,
         error: SKIPPED_WHILE_RUNNING,

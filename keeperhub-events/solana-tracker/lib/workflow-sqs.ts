@@ -15,6 +15,8 @@ export interface WorkflowTrigger {
   workflowId: string;
   userId: string;
   triggerData: unknown;
+  /** When the block was produced (ISO). Events only: a block carries blockTime. */
+  sourceAt?: string;
 }
 
 export async function enqueueWorkflowEventTrigger(
@@ -28,6 +30,7 @@ export async function enqueueWorkflowEventTrigger(
     userId: trigger.userId,
     triggerType: "event" as const,
     triggerData: trigger.triggerData,
+    sourceAt: trigger.sourceAt,
   });
   await client.send(
     new SendMessageCommand({
