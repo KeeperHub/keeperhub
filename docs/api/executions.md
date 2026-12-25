@@ -107,7 +107,7 @@ Every run also says how long it waited before it started and how long it then wo
 What the longest part of a slow startup tells you:
 
 - **`triggerDelayMs`:** the block, event or price reached KeeperHub late, or the schedule was checked late. For a Block or Event trigger on your own RPC endpoint, a slow endpoint adds to it. A missed-slot run always has at least 4 seconds here.
-- **`queueMs`:** Usually KeeperHub was starting many runs at that moment, which is common on the full hour. Move schedules that can run at any time a few minutes away from it.
+- **`queueMs`:** usually KeeperHub was starting many runs at that moment, which is common on the full hour. Move schedules that can run at any time a few minutes away from it.
 - **`runnerStartMs`:** for a `standard` run, a new runner had to start. For Schedule, Block, Event, Transfer and Pyth Price triggers you can turn on Low latency in the trigger's settings (`executionPriority` in the [trigger reference](/plugins/reference/triggers)), a paid plan feature. When it was already on, `lowLatencyFallbackReason` says why this run did not use it.
 
 ### Summary view and pagination
