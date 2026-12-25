@@ -192,6 +192,7 @@ vi.mock("@/lib/errors/finalize-error", () => ({
 vi.mock("@/lib/metrics/collectors/prometheus", () => ({
   recordWorkflowExecutionFinished: vi.fn(),
   recordWorkflowExecutionSkipped,
+  recordSourceTimeDropped: vi.fn(),
 }));
 vi.mock("@/lib/metrics/org-slug.server", () => ({
   resolveOrgSlugForCounter: vi.fn(async () => "acme"),

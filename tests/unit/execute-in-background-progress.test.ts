@@ -13,6 +13,7 @@ const { mockDbUpdate, mockDbUpdateSet, mockStart, mockSqsSend } = vi.hoisted(
   })
 );
 
+vi.mock("server-only", () => ({}));
 vi.mock("@/lib/db", () => ({
   db: { update: mockDbUpdate },
 }));

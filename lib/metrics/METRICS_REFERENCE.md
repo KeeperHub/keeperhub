@@ -82,7 +82,7 @@ Counter/Gauge metrics tracking request/event counts.
 | `executor.warm_pool.ready` | Warm runner pods holding an open claim request on this executor replica | - | gauge | Executor |
 | `executor.warm_pool.starting` | Warm runner Jobs created whose pod has not polled yet | - | gauge | Executor |
 | `executor.warm_pool.claims.total` | Low-latency dispatches by outcome: `claimed` (ran on a warm pod); `miss` (none ready), `org_limited` (organization used its per-minute share), `invalid` (assignment a pod would reject), `refused` (pod checked the execution and declined it) or `unacknowledged` (no ack within 3 s), each falling back to a per-run Job; `not_entitled` (plan lacks low-latency start) | `claim_result`, `trigger_type` | count | Executor |
-| `workflow.run.source_time.dropped.total` | Source times of runs that failed their check (a valid time, from 7 days ago to 1 minute ahead) and were stored as null. The run is not affected. Counted per check, so one run can count twice (when it is created and when it is claimed). A missing value is not counted | `field` (`source_at`, `trigger_time`, `block_time`, `publish_time`), `reason` (`not_a_time`, `too_old`, `too_far_ahead`) | counter | Executor, API |
+| `keeperhub_run_source_time_dropped_total` | Source times of runs that failed their check (a valid time, from 7 days ago to 1 minute ahead) and were ignored. The run is not affected. Counted per check, so one run can count twice (when it is created and when it is claimed). A missing value, and a time the event trackers replaced before sending, are not counted. No log line | `field` (`source_at`, `trigger_time`, `block_time`, `publish_time`), `reason` (`not_a_time`, `too_old`, `too_far_ahead`) | count | Executor, API |
 
 ### Scan Funnel Metrics (scan-to-automate landing)
 
@@ -755,7 +755,6 @@ Prometheus metrics are prefixed with `keeperhub_` and use snake_case:
 | `executor.warm_pool.ready` | `keeperhub_executor_warm_pool_ready` | gauge |
 | `executor.warm_pool.starting` | `keeperhub_executor_warm_pool_starting` | gauge |
 | `executor.warm_pool.claims.total` | `keeperhub_executor_warm_pool_claims_total` | counter |
-| `workflow.run.source_time.dropped.total` | `keeperhub_run_source_time_dropped_total` | counter |
 | `plugin.invocations.total` | `keeperhub_plugin_invocations_total` | counter |
 | `plugin.action.errors` | `keeperhub_plugin_action_errors_total` | counter |
 | `api.errors.total` | `keeperhub_api_errors_total` | counter |

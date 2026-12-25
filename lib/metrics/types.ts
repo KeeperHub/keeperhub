@@ -130,8 +130,6 @@ export const MetricNames = {
   EXECUTOR_WARM_POOL_READY: "executor.warm_pool.ready",
   EXECUTOR_WARM_POOL_STARTING: "executor.warm_pool.starting",
   EXECUTOR_WARM_POOL_CLAIMS: "executor.warm_pool.claims.total",
-  // A run's source time that failed its check and was stored as null.
-  RUN_SOURCE_TIME_DROPPED: "workflow.run.source_time.dropped.total",
 
   // Traffic metrics
   WORKFLOW_EXECUTIONS_TOTAL: "workflow.executions.total",

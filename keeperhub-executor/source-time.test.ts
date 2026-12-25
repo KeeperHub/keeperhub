@@ -1,13 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-const count = vi.hoisted(() => vi.fn());
-
 vi.mock("server-only", () => ({}));
-vi.mock("../lib/metrics", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../lib/metrics")>()),
-  getMetricsCollector: () => ({ incrementCounter: count }),
-}));
 
+import { getApiProcessMetrics } from "../lib/metrics/collectors/prometheus";
 import { messageSourceTime } from "./source-time";
 import type { ExecutorMessage } from "./types";
 
@@ -16,6 +11,13 @@ const iso = new Date(seconds * 1000).toISOString();
 
 function sourceTime(message: Record<string, unknown>): Date | null {
   return messageSourceTime(message as unknown as ExecutorMessage);
+}
+
+/** The counter's lines, e.g. `{field="source_at",reason="too_old"} 1`. */
+async function droppedTimes(): Promise<string[]> {
+  return (await getApiProcessMetrics())
+    .split("\n")
+    .filter((line) => line.startsWith("keeperhub_run_source_time_dropped_total{"));
 }
 
 describe("messageSourceTime", () => {
@@ -107,19 +109,23 @@ describe("messageSourceTime", () => {
       "not_a_time",
       { triggerType: "schedule", triggerTime: "soon" },
     ],
-  ])("counts a dropped %s as %s", (field, reason, message) => {
-    count.mockClear();
+  ])("counts a dropped %s as %s, without a log line", async (field, reason, message) => {
+    const before = await droppedTimes();
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     sourceTime(message);
-    expect(count.mock.calls).toEqual([
-      ["workflow.run.source_time.dropped.total", { field, reason }],
-    ]);
+    expect(log).not.toHaveBeenCalled();
+    log.mockRestore();
+    const changed = (await droppedTimes()).filter((l) => !before.includes(l));
+    expect(changed).toHaveLength(1);
+    expect(changed[0]).toContain(`field="${field}"`);
+    expect(changed[0]).toContain(`reason="${reason}"`);
   });
 
-  it("does not count a missing or a good time", () => {
-    count.mockClear();
+  it("does not count a missing or a good time", async () => {
+    const before = await droppedTimes();
     sourceTime({ triggerType: "event", triggerData: {} });
     sourceTime({ triggerType: "block", triggerData: { blockTime: null } });
     sourceTime({ triggerType: "event", triggerData: {}, sourceAt: iso });
-    expect(count).not.toHaveBeenCalled();
+    expect(await droppedTimes()).toEqual(before);
   });
 });

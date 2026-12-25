@@ -8,6 +8,7 @@ const { checkDispatchAdmission, isSwitchedOff } = vi.hoisted(() => ({
   checkDispatchAdmission: vi.fn(),
   isSwitchedOff: vi.fn(async () => false),
 }));
+vi.mock("server-only", () => ({}));
 vi.mock("@/lib/billing/dispatch-admission", () => ({ checkDispatchAdmission }));
 vi.mock("@/lib/platform-switches", () => ({ isSwitchedOff }));
 

@@ -559,6 +559,7 @@ describe("createWorkflowJob", () => {
       triggerType: "event",
       correlationId: "abcd1234efgh5678",
       latencyEpochs: { receivedAt: 1_000, observedAt: 500 },
+      start: { type: "standard", fallbackReason: "none_free" },
     });
 
     const job = getSubmittedJob();
@@ -567,6 +568,8 @@ describe("createWorkflowJob", () => {
     expect(getEnvVar(envVars, "KH_CORRELATION_ID")).toBe("abcd1234efgh5678");
     expect(getEnvVar(envVars, "KH_RECEIVED_AT")).toBe("1000");
     expect(getEnvVar(envVars, "KH_OBSERVED_AT")).toBe("500");
+    expect(getEnvVar(envVars, "KH_START_TYPE")).toBe("standard");
+    expect(getEnvVar(envVars, "KH_START_FALLBACK_REASON")).toBe("none_free");
   });
 
   it("never puts a label-unsafe correlation id on the Job", async () => {

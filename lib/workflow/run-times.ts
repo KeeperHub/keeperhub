@@ -1,7 +1,6 @@
 import { type SQL, sql } from "drizzle-orm";
 import { workflowExecutions } from "@/lib/db/schema";
-import { getMetricsCollector } from "@/lib/metrics";
-import { MetricNames } from "@/lib/metrics/types";
+import { recordSourceTimeDropped } from "@/lib/metrics/collectors/prometheus";
 import { isSwitchedOff } from "@/lib/platform-switches";
 import {
   getWorkflowExecutionPriority,
@@ -35,15 +34,11 @@ export type SourceTimeField =
   | "block_time"
   | "publish_time";
 
-/** Counted and never logged: a broken sender would repeat it on every run. */
 function dropped(
   field: SourceTimeField,
   reason: "not_a_time" | "too_old" | "too_far_ahead"
 ): null {
-  getMetricsCollector().incrementCounter(MetricNames.RUN_SOURCE_TIME_DROPPED, {
-    field,
-    reason,
-  });
+  recordSourceTimeDropped({ field, reason });
   return null;
 }
 

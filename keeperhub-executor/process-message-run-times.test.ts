@@ -199,6 +199,20 @@ describe("run times, from the message to the runner", () => {
     expect(off.pickedUpAt).toBeUndefined();
   });
 
+  it("starts a run whose source time is bad, with and without a run id", async () => {
+    const { executionId: _none, ...idless } = BLOCK;
+    const bad = {
+      triggerType: "event",
+      triggerData: {},
+      sourceAt: { not: "a time" },
+    };
+    await send({ ...BLOCK, ...bad });
+    await send({ ...idless, ...bad });
+    expect(h.claimPhantom.mock.calls[0][4].claim.sourceAt).toBeNull();
+    expect(h.insertRun.mock.calls[0][0].sourceAt).toBeNull();
+    expect(h.createJob).toHaveBeenCalledTimes(2);
+  });
+
   it("gives a manual run no source time and no reason", async () => {
     await send(MANUAL);
     expect(h.claimPending.mock.calls[0][2]).toMatchObject({ sourceAt: null });
