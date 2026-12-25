@@ -4,14 +4,16 @@ import { useRouter, useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
 import { useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   ANALYTICS_CHART_VIEWS,
   AnalyticsChartView,
   CHART_VIEW_PARAM,
   parseChartView,
+  RUN_TIMES_METRICS,
 } from "@/lib/analytics/chart-view";
+import { ChartTabs } from "./chart-tabs";
 import { RpcUsageView } from "./rpc-usage-view";
+import { RunTimesView } from "./run-times-view";
 import { ExecutionTimeline } from "./time-series-chart";
 
 /**
@@ -25,6 +27,7 @@ export function AnalyticsChart(): ReactNode {
   const current =
     ANALYTICS_CHART_VIEWS.find((option) => option.value === view) ??
     ANALYTICS_CHART_VIEWS[0];
+  const metric = RUN_TIMES_METRICS[view];
 
   const select = useCallback(
     (next: string): void => {
@@ -43,22 +46,12 @@ export function AnalyticsChart(): ReactNode {
     <Card data-chart-view={view} data-testid="analytics-chart">
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
         <CardTitle>{current.title}</CardTitle>
-        <Tabs onValueChange={select} value={view}>
-          <TabsList aria-label="Chart">
-            {ANALYTICS_CHART_VIEWS.map((option) => (
-              <TabsTrigger key={option.value} value={option.value}>
-                {option.label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+        <ChartTabs onSelect={select} view={view} />
       </CardHeader>
       <CardContent>
-        {view === AnalyticsChartView.RPC ? (
-          <RpcUsageView />
-        ) : (
-          <ExecutionTimeline />
-        )}
+        {metric ? <RunTimesView metric={metric} /> : null}
+        {view === AnalyticsChartView.RPC ? <RpcUsageView /> : null}
+        {view === AnalyticsChartView.EXECUTIONS ? <ExecutionTimeline /> : null}
       </CardContent>
     </Card>
   );

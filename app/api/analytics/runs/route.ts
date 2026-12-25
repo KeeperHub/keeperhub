@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { parseRunFilters } from "@/lib/analytics/parse-run-filters";
 import { getUnifiedRuns } from "@/lib/analytics/queries";
 import { MAX_PAGE, MAX_RUN_LIMIT } from "@/lib/analytics/runs-query";
+import { timeLimitResponse } from "@/lib/analytics/time-limit";
 import { parseTimeRange } from "@/lib/analytics/time-range";
 import { apiError } from "@/lib/api-error";
 import { SCOPE_MCP_READ } from "@/lib/mcp/oauth-scopes";
@@ -69,10 +70,12 @@ function parsePaginationParam(
 
 /**
  * The exact form `Date#toISOString` produces for a four-digit year, which is
- * every cursor this listing mints and the only one it accepts. Year 0000 is
- * excluded: JavaScript has one, Postgres does not.
+ * every cursor this listing mints and the only one it accepts. With a Startup
+ * filter the run's id follows it. Year 0000 is excluded: JavaScript has one,
+ * Postgres does not.
  */
-const MINTED_CURSOR = /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const MINTED_CURSOR =
+  /^((?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)(?:_[\w-]{1,64})?$/;
 
 /**
  * A cursor is the ISO `startedAt` of the last row of the previous page, minted
@@ -91,12 +94,13 @@ const MINTED_CURSOR = /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
  * row and the rows and the total still describe the same window.
  */
 function parseCursor(raw: string | null): string | undefined {
-  if (raw === null || !MINTED_CURSOR.test(raw)) {
+  const time = raw === null ? undefined : MINTED_CURSOR.exec(raw)?.[1];
+  if (raw === null || time === undefined) {
     return undefined;
   }
-  const parsed = new Date(raw);
+  const parsed = new Date(time);
   // "2026-02-31T00:00:00.000Z" has the shape but is not a real instant.
-  if (Number.isNaN(parsed.getTime()) || parsed.toISOString() !== raw) {
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString() !== time) {
     return undefined;
   }
   return raw;
@@ -142,11 +146,15 @@ export async function GET(req: NextRequest): Promise<Response> {
       customStart,
       customEnd,
       projectId,
+      withTotal: params.get("total") !== "false",
       ...parseRunFilters(params),
     });
 
     return NextResponse.json(result);
   } catch (error: unknown) {
-    return apiError(error, "Failed to fetch analytics runs");
+    return (
+      timeLimitResponse(error) ??
+      apiError(error, "Failed to fetch analytics runs")
+    );
   }
 }

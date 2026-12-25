@@ -1,0 +1,212 @@
+import { describe, expect, it } from "vitest";
+import {
+  averageText,
+  axisText,
+  axisTicks,
+  lowLatencyNote,
+  lowLatencyUseText,
+  previousAverageText,
+  recordedSinceText,
+  shownAverages,
+  showsLowLatencyUse,
+  slowestRunText,
+  workflowAverageText,
+} from "@/lib/analytics/run-times-view";
+import type {
+  RunTimesResponse,
+  SlowestRun,
+  SlowestWorkflow,
+} from "@/lib/analytics/types";
+
+const NOW = Date.parse("2026-12-24T12:00:00.000Z");
+
+function response(extra: Partial<RunTimesResponse> = {}): RunTimesResponse {
+  return {
+    metric: "startup",
+    recordedSince: null,
+    runCount: 40,
+    averageMs: 12_650,
+    averageStartupMs: 12_650,
+    averageExecutionMs: 1950,
+    previousAverageMs: null,
+    slowestRun: null,
+    intervalMs: 86_400_000,
+    buckets: [],
+    slowestWorkflows: [],
+    couldUseLowLatency: { runCount: 20, averageRunnerStartMs: 10_230 },
+    neverStartedCount: 0,
+    lowLatencyRequestedCount: 0,
+    lowLatencyUsedCount: 0,
+    ...extra,
+  };
+}
+
+function slowest(extra: Partial<SlowestRun> = {}): SlowestRun {
+  return {
+    executionId: "e1",
+    workflowId: "wf-1",
+    workflowName: "Price check",
+    createdAt: "2026-12-21T10:00:00.800Z",
+    sourceAt: null,
+    executionStartedAt: "2026-12-21T10:00:34.300Z",
+    ms: 33_500,
+    ...extra,
+  };
+}
+
+describe("shown averages", () => {
+  it.each([
+    [12_650, 1950, "12.6s", "1.9s", "14.5s"],
+    [40, 1950, "0.1s", "1.9s", "2.0s"],
+    [40, 40, "0.1s", "0.1s", "0.2s"],
+    [200, 75_000, "0.2s", "1m 15s", "1m 15s"],
+    [59_645, 707, "59.6s", "0.7s", "1m 00s"],
+  ])(
+    "cuts %i and %i, and adds up what is shown",
+    (startup, execution, ...texts) => {
+      const shown = shownAverages({
+        averageStartupMs: startup,
+        averageExecutionMs: execution,
+      });
+      expect(shown).not.toBeNull();
+      expect([
+        averageText(shown?.startup ?? 0),
+        averageText(shown?.execution ?? 0),
+        averageText(shown?.total ?? 0),
+      ]).toEqual(texts);
+    }
+  );
+
+  it("has none without runs", () => {
+    expect(
+      shownAverages({ averageStartupMs: null, averageExecutionMs: null })
+    ).toBeNull();
+  });
+});
+
+describe("the averages of a slowest workflow", () => {
+  const workflow = {
+    averageMs: 14_760,
+    averageStartupMs: 12_680,
+    averageExecutionMs: 2080,
+    previousAverageMs: 14_760,
+    previousAverageStartupMs: 12_680,
+    previousAverageExecutionMs: 2080,
+  } as SlowestWorkflow;
+
+  it("adds up the shown parts on Total, also for the period before", () => {
+    expect(workflowAverageText(workflow, "startup")).toBe("12.6s");
+    expect(workflowAverageText(workflow, "execution")).toBe("2.0s");
+    expect(workflowAverageText(workflow, "total")).toBe("14.6s");
+    expect(previousAverageText(workflow, "total")).toBe("14.6s");
+  });
+
+  it("has a dash without a period before", () => {
+    const first = {
+      ...workflow,
+      previousAverageStartupMs: null,
+      previousAverageExecutionMs: null,
+    };
+    expect(previousAverageText(first, "startup")).toBe("-");
+  });
+});
+
+describe("slowest run", () => {
+  it("shows the Startup its opened row shows", () => {
+    expect(slowestRunText(slowest(), "startup")).toBe("34s");
+  });
+
+  it("adds Execution to that Startup on Total", () => {
+    expect(slowestRunText(slowest({ ms: 43_500 }), "total")).toBe("44s");
+  });
+
+  it("shows Execution as it is", () => {
+    expect(slowestRunText(slowest({ ms: 900 }), "execution")).toBe("900ms");
+  });
+});
+
+describe("Recorded since", () => {
+  it("shows only while the range starts before the first recorded run", () => {
+    const since = "2026-12-12T12:00:00.000Z";
+    expect(recordedSinceText(since, "30d", null, NOW)).toContain("12");
+    expect(recordedSinceText(since, "7d", null, NOW)).toBeNull();
+    expect(
+      recordedSinceText(since, "custom", "2026-12-01T00:00:00.000Z", NOW)
+    ).not.toBeNull();
+    expect(recordedSinceText(null, "30d", null, NOW)).toBeNull();
+  });
+});
+
+describe("the Low latency note", () => {
+  const free = { canOffer: true, planLacksIt: true };
+  const paid = { canOffer: true, planLacksIt: false };
+
+  it("gives the number from 20 runs and over 5 seconds", () => {
+    expect(lowLatencyNote(response(), free)).toEqual({
+      averageRunnerStart: "10.2s",
+      action: "get",
+    });
+    expect(lowLatencyNote(response(), paid)?.action).toBe("turn-on");
+  });
+
+  it.each([
+    { runCount: 19, averageRunnerStartMs: 10_230 },
+    { runCount: 20, averageRunnerStartMs: 5000 },
+  ])("leaves the number out for %o", (couldUseLowLatency) => {
+    expect(lowLatencyNote(response({ couldUseLowLatency }), free)).toEqual({
+      averageRunnerStart: null,
+      action: "get",
+    });
+  });
+
+  it("is not there when no run could have used it, or nothing can be offered", () => {
+    const none = { runCount: 0, averageRunnerStartMs: null };
+    expect(
+      lowLatencyNote(response({ couldUseLowLatency: none }), free)
+    ).toBeNull();
+    expect(
+      lowLatencyNote(response(), { canOffer: false, planLacksIt: false })
+    ).toBeNull();
+    expect(lowLatencyNote(response({ metric: "total" }), free)).toBeNull();
+  });
+
+  it("gives way to the column once Low latency was asked for", () => {
+    const missed = response({ lowLatencyRequestedCount: 12 });
+    expect(lowLatencyNote(missed, paid)).toBeNull();
+    expect(showsLowLatencyUse(missed, false)).toBe(true);
+    // Without the plan nobody reads "0 of 12".
+    expect(lowLatencyNote(missed, free)).not.toBeNull();
+    expect(showsLowLatencyUse(missed, true)).toBe(false);
+    const used = { ...missed, lowLatencyUsedCount: 1 };
+    expect(lowLatencyNote(used, free)).toBeNull();
+    expect(showsLowLatencyUse(used, true)).toBe(true);
+  });
+});
+
+describe("small texts", () => {
+  it("counts how often Low latency was used", () => {
+    const workflow = {
+      lowLatencyRequestedCount: 1249,
+      lowLatencyUsedCount: 214,
+    } as SlowestWorkflow;
+    expect(lowLatencyUseText(workflow)).toBe("214 of 1,249");
+    expect(
+      lowLatencyUseText({ ...workflow, lowLatencyRequestedCount: 0 })
+    ).toBe("-");
+  });
+
+  it("marks the axis with at most four round steps", () => {
+    expect(axisTicks(14_500)).toEqual([0, 5000, 10_000, 15_000]);
+    expect(axisTicks(200)).toEqual([0, 100, 200]);
+    expect(axisTicks(0)).toEqual([0, 100]);
+    expect(axisTicks(10 * 86_400_000).length).toBeLessThanOrEqual(5);
+    expect([0, 500, 15_000, 90_000, 120_000, 5_400_000].map(axisText)).toEqual([
+      "0s",
+      "0.5s",
+      "15s",
+      "1m 30s",
+      "2m",
+      "1h 30m",
+    ]);
+  });
+});

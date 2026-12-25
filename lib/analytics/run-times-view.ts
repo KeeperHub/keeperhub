@@ -1,0 +1,244 @@
+import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from "@/lib/utils/duration";
+import { shortDuration, startupLength } from "@/lib/workflow/run-line";
+import { shownStartupMs } from "@/lib/workflow/run-startup";
+import type {
+  RunTimesMetric,
+  RunTimesResponse,
+  SlowestRun,
+  SlowestWorkflow,
+  TimeRange,
+} from "./types";
+
+/** What the run times graphs write: averages, slowest runs, notes and ticks. */
+
+const TENTH_MS = 100;
+
+/** An average is cut to 0.1s, and anything under that counts as 0.1s. */
+function cutAverage(ms: number): number {
+  return Math.max(TENTH_MS, Math.floor(ms / TENTH_MS) * TENTH_MS);
+}
+
+/** "12.6s" with one decimal up to a minute, then "1m 15s". */
+export function averageText(ms: number): string {
+  const cut = cutAverage(ms);
+  return cut < MINUTE_MS
+    ? `${(cut / SECOND_MS).toFixed(1)}s`
+    : shortDuration(cut);
+}
+
+export type ShownAverages = {
+  startup: number;
+  execution: number;
+  /** The sum of the two shown values, so they add up on the screen. */
+  total: number;
+};
+
+/** The averages of a range or of one bar; null when no run is in it. */
+export function shownAverages(of: {
+  averageStartupMs: number | null;
+  averageExecutionMs: number | null;
+}): ShownAverages | null {
+  if (of.averageStartupMs === null || of.averageExecutionMs === null) {
+    return null;
+  }
+  const startup = cutAverage(of.averageStartupMs);
+  const execution = cutAverage(of.averageExecutionMs);
+  return { startup, execution, total: startup + execution };
+}
+
+/** A workflow's average as the list writes it: Total from its two shown parts. */
+export function workflowAverageText(
+  workflow: SlowestWorkflow,
+  metric: RunTimesMetric
+): string {
+  return averageText(shownAverages(workflow)?.[metric] ?? workflow.averageMs);
+}
+
+/** The same for the period before; a dash when there is none. */
+export function previousAverageText(
+  workflow: SlowestWorkflow,
+  metric: RunTimesMetric
+): string {
+  const before = shownAverages({
+    averageStartupMs: workflow.previousAverageStartupMs,
+    averageExecutionMs: workflow.previousAverageExecutionMs,
+  });
+  return before ? averageText(before[metric]) : "-";
+}
+
+/** A slowest run's time, as its opened row writes it. */
+export function slowestRunText(
+  run: SlowestRun,
+  metric: RunTimesMetric
+): string {
+  if (metric === "execution") {
+    return shortDuration(run.ms);
+  }
+  const created = Date.parse(run.createdAt);
+  const source = Math.min(
+    run.sourceAt ? Date.parse(run.sourceAt) : created,
+    created
+  );
+  const exactMs =
+    Math.max(Date.parse(run.executionStartedAt), created) - source;
+  const startupMs =
+    shownStartupMs(
+      {
+        status: "success",
+        startState: "started",
+        startedAt: run.createdAt,
+        completedAt: null,
+        triggerDelayMs: created - source,
+        startupMs: exactMs,
+      },
+      0
+    ) ?? exactMs;
+  return startupLength(
+    metric === "startup" ? startupMs : startupMs + run.ms - exactMs
+  );
+}
+
+/** "Dec 21", in the reader's zone and order, like the axis. */
+export function shortDay(date: string): string {
+  return new Date(date).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+}
+
+/** The period the change compares with; the short form is for phones. */
+export const PREVIOUS_PERIOD: Record<
+  TimeRange,
+  { long: string; short: string }
+> = {
+  "1h": { long: "previous hour", short: "previous 1h" },
+  "24h": { long: "previous 24 hours", short: "previous 24h" },
+  "7d": { long: "previous 7 days", short: "previous 7d" },
+  "30d": { long: "previous 30 days", short: "previous 30d" },
+  custom: { long: "previous period", short: "previous period" },
+};
+
+const RANGE_MS: Record<Exclude<TimeRange, "custom">, number> = {
+  "1h": HOUR_MS,
+  "24h": DAY_MS,
+  "7d": 7 * DAY_MS,
+  "30d": 30 * DAY_MS,
+};
+
+/** "Jan 12" while the range starts before the first recorded run. */
+export function recordedSinceText(
+  recordedSince: string | null,
+  range: TimeRange,
+  customStart: string | null,
+  now: number
+): string | null {
+  if (recordedSince === null) {
+    return null;
+  }
+  const start =
+    range === "custom" ? Date.parse(customStart ?? "") : now - RANGE_MS[range];
+  return start < Date.parse(recordedSince) ? shortDay(recordedSince) : null;
+}
+
+/** Where a slowest run opens. */
+export function slowestRunHref(run: SlowestRun): string {
+  return `/workflows/${encodeURIComponent(run.workflowId)}?tab=runs`;
+}
+
+/** "214 of 249", or a dash when no run had Low latency on. */
+export function lowLatencyUseText(workflow: SlowestWorkflow): string {
+  return workflow.lowLatencyRequestedCount === 0
+    ? "-"
+    : `${workflow.lowLatencyUsedCount.toLocaleString("en-US")} of ${workflow.lowLatencyRequestedCount.toLocaleString("en-US")}`;
+}
+
+type PlanState = {
+  /** Billing is on and the plan is known. */
+  canOffer: boolean;
+  planLacksIt: boolean;
+};
+
+/** Nobody asked for Low latency here, or the plan lacks it and nobody got it. */
+function isLowLatencyUnused(
+  data: RunTimesResponse,
+  planLacksIt: boolean
+): boolean {
+  return (
+    (data.lowLatencyRequestedCount ?? 0) === 0 ||
+    (planLacksIt && (data.lowLatencyUsedCount ?? 0) === 0)
+  );
+}
+
+export function showsLowLatencyUse(
+  data: RunTimesResponse,
+  planLacksIt: boolean
+): boolean {
+  return data.metric === "startup" && !isLowLatencyUnused(data, planLacksIt);
+}
+
+const NOTE_MIN_RUNS = 20;
+const NOTE_MIN_RUNNER_START_MS = 5 * SECOND_MS;
+
+export type LowLatencyNote = {
+  /** Null when there are too few runs, or the runners started fast. */
+  averageRunnerStart: string | null;
+  action: "get" | "turn-on";
+};
+
+/** The note under Startup times, or null when there is nothing to gain. */
+export function lowLatencyNote(
+  data: RunTimesResponse,
+  { canOffer, planLacksIt }: PlanState
+): LowLatencyNote | null {
+  const runCount = data.couldUseLowLatency?.runCount ?? 0;
+  const averageMs = data.couldUseLowLatency?.averageRunnerStartMs ?? null;
+  if (
+    !canOffer ||
+    data.metric !== "startup" ||
+    runCount === 0 ||
+    !isLowLatencyUnused(data, planLacksIt)
+  ) {
+    return null;
+  }
+  const isWorthNumbers =
+    runCount >= NOTE_MIN_RUNS &&
+    averageMs !== null &&
+    averageMs > NOTE_MIN_RUNNER_START_MS;
+  return {
+    averageRunnerStart: isWorthNumbers ? averageText(averageMs) : null,
+    action: planLacksIt ? "get" : "turn-on",
+  };
+}
+
+const TICK_STEPS_MS = [
+  100,
+  200,
+  500,
+  ...[1, 2, 5, 10, 15, 30].map((seconds) => seconds * SECOND_MS),
+  ...[1, 2, 5, 10, 15, 30].map((minutes) => minutes * MINUTE_MS),
+  ...[1, 2, 3, 6, 12, 24].map((hours) => hours * HOUR_MS),
+];
+const MAX_TICKS = 4;
+
+/** Round marks from 0 to just above the highest bar, at most four steps. */
+export function axisTicks(maxMs: number): number[] {
+  const step =
+    TICK_STEPS_MS.find((candidate) => maxMs <= candidate * MAX_TICKS) ??
+    Math.ceil(maxMs / MAX_TICKS / DAY_MS) * DAY_MS;
+  const count = Math.max(1, Math.ceil(maxMs / step));
+  return Array.from({ length: count + 1 }, (_, index) => index * step);
+}
+
+/** "0s", "0.5s", "15s", "2m", "1m 30s", "3h". */
+export function axisText(ms: number): string {
+  if (ms < MINUTE_MS) {
+    return `${ms / SECOND_MS}s`;
+  }
+  const [big, small, bigUnit, smallUnit] =
+    ms < HOUR_MS
+      ? [MINUTE_MS, SECOND_MS, "m", "s"]
+      : ([HOUR_MS, MINUTE_MS, "h", "m"] as const);
+  const rest = (ms % big) / small;
+  const head = `${Math.floor(ms / big)}${bigUnit}`;
+  return rest === 0 ? head : `${head} ${rest}${smallUnit}`;
+}

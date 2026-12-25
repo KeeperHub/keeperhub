@@ -2,7 +2,6 @@
 
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import {
-  Ban,
   Check,
   ChevronDown,
   ChevronRight,
@@ -11,11 +10,9 @@ import {
   Copy,
   ExternalLink,
   Hourglass,
-  Loader2,
   Play,
   SkipForward,
   TriangleAlert,
-  X,
 } from "lucide-react";
 import Image from "next/image";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -108,9 +105,7 @@ import {
   waitingRowTitle,
 } from "@/lib/workflow/waiting-run-groups";
 import {
-  exactDuration,
   parseDurationMs,
-  shortDuration,
 } from "@/lib/workflow/run-line";
 import {
   EXECUTION_PRIORITY_FIELD,
@@ -119,7 +114,6 @@ import {
   readExecutionPriority,
 } from "@/lib/workflow/execution-priority";
 import {
-  clockTime,
   latencyOf,
   runLineOf,
   shownRunStatus,
@@ -145,6 +139,15 @@ import { Spinner } from "../ui/spinner";
 import { useFeatureLock } from "@/hooks/use-features";
 import { GroupArrow } from "./group-heading";
 import { OpenedRunTimes, RunCause } from "./opened-run-times";
+import {
+  getStatusDotClass,
+  getStatusIcon,
+  STEP_NOT_INCLUDED,
+  STEP_PUBLIC_PENDING,
+  STEP_SKIPPED_IN_FLIGHT,
+  STEP_WAITING,
+} from "./status-circle";
+import { IterationHeader, STEP_INSET, StepLine, StepRail } from "./step-line";
 import { RunCardHeader, runCardStepCount } from "./run-card-header";
 import { VersionPill } from "./run-pill";
 
@@ -706,62 +709,6 @@ function computeIterationDuration(
   return total;
 }
 
-// Where a step's circle, its line and its text begin: arrows are at the left
-// edge at every level, and a loop's steps move in once, however deep they are.
-const STEP_INSET = {
-  top: { circle: "left-5.5", line: "left-8", text: "pl-12.5" },
-  nested: { circle: "left-12.5", line: "left-15", text: "pl-19.5" },
-} as const;
-
-/** Expand/collapse button for a single iteration with duration and error indicator. */
-function IterationHeader({
-  iterationIndex,
-  isExpanded,
-  hasError,
-  durationMs,
-  nested,
-  onToggle,
-}: {
-  iterationIndex: number;
-  isExpanded: boolean;
-  hasError: boolean;
-  durationMs: number;
-  /** In a loop inside a loop. */
-  nested: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      aria-expanded={isExpanded}
-      className={cn(
-        "relative flex min-h-8 w-full items-center gap-2 text-left text-xs transition-colors hover:bg-muted/50",
-        STEP_INSET[nested ? "nested" : "top"].text
-      )}
-      onClick={onToggle}
-      type="button"
-    >
-      <span className="absolute left-0">
-        <GroupArrow isOpen={isExpanded} />
-      </span>
-      <span className="text-foreground/70">Iteration {iterationIndex + 1}</span>
-      {hasError && (
-        <>
-          <X aria-hidden="true" className="size-3 text-destructive" />
-          <span className="sr-only">failed</span>
-        </>
-      )}
-      {durationMs > 0 && (
-        <span
-          className="ml-auto shrink-0 tabular-nums"
-          title={exactDuration(durationMs)}
-        >
-          {shortDuration(durationMs)}
-        </span>
-      )}
-    </button>
-  );
-}
-
 /**
  * Render a For Each node with its iterations grouped and collapsible.
  */
@@ -932,12 +879,6 @@ function getStatusLabel(status: string): string {
 
 const UNCONFIRMED_TEXT = `a transaction was sent and ${NOT_MINED_YET_TEXT}`;
 
-// A successful bundle step that did not land, or sent nothing: shown neutral.
-const STEP_NOT_INCLUDED = "not_included";
-const STEP_PUBLIC_PENDING = "public_pending";
-const STEP_SKIPPED_IN_FLIGHT = "skipped_in_flight";
-const STEP_WAITING = "waiting_not_before";
-
 type StepDisplay = {
   status: string;
   title: string;
@@ -1097,15 +1038,7 @@ function ExecutionLogEntry({
   const inset = STEP_INSET[nested ? "nested" : "top"];
   return (
     <div className="relative" key={log.id}>
-      {/* Timeline connector */}
-      {!isFirst && (
-        <div className={cn("absolute top-0 h-1.5 w-px bg-border", inset.line)} />
-      )}
-      {!isLast && (
-        <div
-          className={cn("absolute top-6.5 bottom-0 w-px bg-border", inset.line)}
-        />
-      )}
+      <StepRail isFirst={isFirst} isLast={isLast} nested={nested} />
       <button
         aria-expanded={isExpanded}
         className={cn(
@@ -1118,41 +1051,16 @@ function ExecutionLogEntry({
         <span className="absolute top-2.25 left-0">
           <GroupArrow isOpen={isExpanded} />
         </span>
-        <span
-          className={cn(
-            "absolute top-1.5 flex size-5 items-center justify-center rounded-full",
-            inset.circle,
-            getStatusDotClass(shown.status)
-          )}
-          title={shown.title}
-        >
-          {getStatusIcon(shown.status)}
-        </span>
-        <span className="flex items-start gap-2 tabular-nums">
-          {/* Opened, the full name shows, touch screens included. */}
-          <span
-            className={cn(
-              "min-w-0 flex-1 wrap-anywhere",
-              !isExpanded && "line-clamp-2"
-            )}
-            title={log.nodeName || log.nodeType}
-          >
-            {log.nodeName || log.nodeType}
-          </span>
-          <span className="shrink-0 text-foreground/70">
-            {clockTime(new Date(log.startedAt).getTime())}
-          </span>
-          <span
-            className="min-w-12 shrink-0 text-right"
-            title={
-              stepDurationMs === null
-                ? undefined
-                : exactDuration(stepDurationMs)
-            }
-          >
-            {stepDurationMs === null ? "" : shortDuration(stepDurationMs)}
-          </span>
-        </span>
+        <StepLine
+          durationMs={stepDurationMs}
+          icon={getStatusIcon(shown.status)}
+          iconClass={getStatusDotClass(shown.status)}
+          iconTitle={shown.title}
+          name={log.nodeName || log.nodeType}
+          nested={nested}
+          showFullName={isExpanded}
+          startedAt={log.startedAt}
+        />
         <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
           {shown.chip && (
             <span
@@ -1751,62 +1659,6 @@ export function WorkflowRuns({
       newExpanded.add(logId);
     }
     setExpandedLogs(newExpanded);
-  };
-
-  const getStatusIcon = (status: string) => {
-    switch (status) {
-      case "success":
-        return <Check className="h-3 w-3 text-white" />;
-      case "error":
-      case "system_error":
-        return <X className="h-3 w-3 text-white" />;
-      case "running":
-        return <Loader2 className="h-3 w-3 animate-spin text-white" />;
-      case "cancelled":
-        return <Ban className="h-3 w-3 text-white" />;
-      case "skipped":
-        return <SkipForward className="h-3 w-3 text-white" />;
-      case "not_landed":
-      case STEP_NOT_INCLUDED:
-        return <CircleOff className="h-3 w-3 text-white" />;
-      case "unconfirmed":
-      case STEP_PUBLIC_PENDING:
-        return <Hourglass className="h-3 w-3 text-white" />;
-      case STEP_SKIPPED_IN_FLIGHT:
-        return <SkipForward className="h-3 w-3 text-white" />;
-      case STEP_WAITING:
-        return <Clock className="h-3 w-3 text-white" />;
-      default:
-        return <Clock className="h-3 w-3 text-white" />;
-    }
-  };
-
-  const getStatusDotClass = (status: string) => {
-    switch (status) {
-      case "success":
-        return "bg-green-600";
-      case "error":
-        return "bg-red-600";
-      case "system_error":
-        return "bg-amber-600";
-      case "running":
-        return "bg-blue-600";
-      case "cancelled":
-        return "bg-orange-500";
-      // Neutral: sent nothing (refused or skipped) or not included, not a failure.
-      case "skipped":
-      case "unconfirmed":
-      case STEP_NOT_INCLUDED:
-      case STEP_SKIPPED_IN_FLIGHT:
-      case STEP_WAITING:
-      case STEP_PUBLIC_PENDING:
-        return "bg-muted-foreground";
-      // One shade darker than the swatch, like the other dots: the white icon needs 3:1.
-      case "not_landed":
-        return "bg-teal-600";
-      default:
-        return "bg-muted-foreground";
-    }
   };
 
   const sortedLogsOf = (executionId: string): ExecutionLog[] =>

@@ -1,7 +1,12 @@
 import { atom } from "jotai";
-import type { DurationPresetId } from "@/lib/analytics/duration-presets";
+import type {
+  ExecutionPresetId,
+  StartupPresetId,
+} from "@/lib/analytics/duration-presets";
+import type { LatencyFilter, RunsQueryInput } from "@/lib/analytics/runs-query";
 import type {
   AnalyticsSummary,
+  FacetDimension,
   GasSpend,
   NetworkBreakdown,
   NormalizedStatus,
@@ -9,6 +14,7 @@ import type {
   RunsResponse,
   RunFacets,
   RpcUsageResponse,
+  StepLog,
   TimeRange,
   TimeSeriesBucket,
 } from "@/lib/analytics/types";
@@ -39,9 +45,11 @@ export const analyticsNetworkFiltersAtom = atom<string[]>([]);
 export const analyticsRpcEndpointFiltersAtom = atom<string[]>([]);
 export const analyticsGasFiltersAtom = atom<GasSpend[]>([]);
 
-// Duration is the one dimension where overlapping choices would be confusing,
-// so it stays a single bucket.
-export const analyticsDurationFilterAtom = atom<DurationPresetId | null>(null);
+export const analyticsLatencyFiltersAtom = atom<LatencyFilter[]>([]);
+
+// Overlapping lengths would be confusing, so each of these is one choice.
+export const analyticsStartupFilterAtom = atom<StartupPresetId | null>(null);
+export const analyticsExecutionFilterAtom = atom<ExecutionPresetId | null>(null);
 
 // Run counts per status, for the counts beside each status option.
 export const analyticsFacetsAtom = atom<RunFacets>({
@@ -50,10 +58,83 @@ export const analyticsFacetsAtom = atom<RunFacets>({
   gasCounts: {},
   rpcEndpointCounts: {},
   rpcConfigNames: {},
+  startTypeCounts: {},
+  lowLatencyMissedCount: 0,
 });
+
+// Per filter: whether its counts are current, and the message when they failed.
+export const analyticsFacetStateAtom = atom<
+  Partial<Record<FacetDimension, { loaded: boolean; error: string | null }>>
+>({});
 
 export const analyticsSearchAtom = atom("");
 
 export const analyticsProjectIdAtom = atom<string | null>(null);
+
+/** Everything the runs list is narrowed by; one object until a filter changes. */
+export const analyticsRunsFiltersAtom = atom(
+  (get) =>
+    ({
+      range: get(analyticsRangeAtom),
+      statuses: get(analyticsStatusFiltersAtom),
+      sources: get(analyticsSourceFiltersAtom),
+      networks: get(analyticsNetworkFiltersAtom),
+      rpcEndpoints: get(analyticsRpcEndpointFiltersAtom),
+      gas: get(analyticsGasFiltersAtom),
+      latencies: get(analyticsLatencyFiltersAtom),
+      startup: get(analyticsStartupFilterAtom),
+      execution: get(analyticsExecutionFilterAtom),
+      search: get(analyticsSearchAtom),
+      projectId: get(analyticsProjectIdAtom),
+      customStart: get(analyticsCustomStartAtom),
+      customEnd: get(analyticsCustomEndAtom),
+    }) satisfies RunsQueryInput
+);
+
+/** Whether the filter bar narrows the list; the range and project do not count. */
+export const analyticsHasRunFiltersAtom = atom((get) => {
+  const filters = get(analyticsRunsFiltersAtom);
+  return (
+    filters.statuses.length > 0 ||
+    filters.sources.length > 0 ||
+    filters.networks.length > 0 ||
+    filters.rpcEndpoints.length > 0 ||
+    filters.gas.length > 0 ||
+    filters.latencies.length > 0 ||
+    filters.startup !== null ||
+    filters.execution !== null ||
+    filters.search.trim().length > 0
+  );
+});
+
+export const analyticsClearRunFiltersAtom = atom(null, (_get, set) => {
+  set(analyticsStatusFiltersAtom, []);
+  set(analyticsSourceFiltersAtom, []);
+  set(analyticsNetworkFiltersAtom, []);
+  set(analyticsRpcEndpointFiltersAtom, []);
+  set(analyticsGasFiltersAtom, []);
+  set(analyticsLatencyFiltersAtom, []);
+  set(analyticsStartupFilterAtom, null);
+  set(analyticsExecutionFilterAtom, null);
+  set(analyticsSearchAtom, "");
+});
+
+/** Set when the list could not be read in time; Retry asks for `page` again. */
+export const analyticsRunsErrorAtom = atom<{
+  message: string;
+  page: number;
+} | null>(null);
+
+/** True while the reader waits for another page. */
+export const analyticsPageLoadingAtom = atom(false);
+
+/** An opened row's steps. `final`: the run had ended when they were read. */
+export type OpenedRunSteps = { steps: StepLog[]; final: boolean };
+export const analyticsOpenedStepsAtom = atom<Record<string, OpenedRunSteps>>(
+  {}
+);
+
+/** Counts the presses of Refresh, which also reloads the run times graphs. */
+export const analyticsRefreshCountAtom = atom(0);
 
 export const analyticsLastUpdatedAtom = atom<Date | null>(null);

@@ -12,9 +12,36 @@ KeeperHub provides comprehensive performance monitoring and analytics for workfl
 The analytics dashboard provides real-time insights into:
 
 - **Success Rate Metrics**: Percentage of successful runs over time
-- **Execution Time Trends**: Average and peak execution durations
+- **Run Times**: How long runs take to start, how long their steps take, and both together
 - **Run Volume Statistics**: Number of executions per workflow
 - **Error Rate Tracking**: Failure patterns and frequencies
+
+## Startup, Execution and Total Run Times
+
+The chart at the top of the dashboard has five views: Runs, RPC requests, Startup times, Execution times and Total run times. See [Startup and Execution](/keeper-runs/startup) for what each time includes.
+
+| View | Question it answers |
+|---|---|
+| Startup times | Do my workflows start later than before? |
+| Execution times | Do their steps take longer than before? |
+| Total run times | How long from the trigger to the end, and which part is it? |
+
+- Each bar is the average per run for one time step. A step without runs is a gap.
+- Above the graph are the average, its change from the previous period and the slowest run. Startup times also shows how many runs never started.
+- The three graphs count workflow runs that started and ended. Direct runs, runs that never started and older runs without a recorded start are left out. The **Avg Execution** card counts all runs, so it can differ.
+- **Slowest workflows** under a graph lists the five workflows with the highest average.
+- While the time range starts before the first recorded run, the graph says since when times are recorded.
+
+## Runs Table
+
+Every run has a **Startup** and an **Execution** column. The icon before a Startup time shows whether the run used Low latency or Standard latency. Open a row to see the parts of Startup and every step.
+
+Each column has a filter. The **Startup** filter has two parts, and both must match:
+
+- **Latency**: Low latency, Standard latency, or only the runs where Standard latency was used instead of Low latency
+- **Time**: over 1 second, 5 seconds, 15 seconds, 30 seconds or 1 minute
+
+With a Startup filter the list ends at the newest 2,000 runs. Choose a shorter time range to see older ones.
 
 ## Gas Usage Analytics
 
@@ -32,6 +59,7 @@ Programmatic access to analytics data is available through the [Analytics API](/
 - **Summary Metrics**: Aggregated statistics for run counts, success rates, and gas usage
 - **Time Series Data**: Historical trends for charting execution volume
 - **Network Breakdown**: Per-network execution and gas usage statistics
+- **Run Times**: Average Startup, Execution and total times, slowest runs and slowest workflows
 - **Run Logs**: Unified list of workflow and direct executions with filtering
 - **Real-time Streaming**: Server-Sent Events for live analytics updates
 

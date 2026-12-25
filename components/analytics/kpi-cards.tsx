@@ -1,18 +1,11 @@
 "use client";
 
 import { useAtomValue } from "jotai";
-import {
-  Activity,
-  ArrowDown,
-  ArrowUp,
-  CheckCircle2,
-  Clock,
-  Fuel,
-  Info,
-} from "lucide-react";
+import { Activity, CheckCircle2, Clock, Fuel, Info } from "lucide-react";
 import type { ReactNode } from "react";
 import { useMemo } from "react";
 import { Card, CardContent } from "@/components/ui/card";
+import { ExplainedText } from "@/components/ui/explained-text";
 import {
   Tooltip,
   TooltipContent,
@@ -23,7 +16,6 @@ import {
   formatGasSplit,
   walletShareWei,
 } from "@/lib/analytics/format-gas";
-import type { TimeRange } from "@/lib/analytics/types";
 import {
   analyticsLoadingAtom,
   analyticsRangeAtom,
@@ -35,6 +27,11 @@ import {
 } from "@/lib/errors/execution-status";
 import { cn } from "@/lib/utils";
 import { ExactFigure } from "./exact-figure";
+import {
+  COMPARISON_LABELS,
+  computeDelta,
+  DeltaDisplay,
+} from "./period-comparison";
 
 export function formatDuration(ms: number | null): string {
   if (ms === null) {
@@ -51,83 +48,12 @@ export function formatDuration(ms: number | null): string {
   return `${minutes}m ${seconds}s`;
 }
 
-function computeDelta(current: number, previous: number): number | null {
-  if (previous === 0) {
-    return current > 0 ? 100 : null;
-  }
-  return ((current - previous) / previous) * 100;
-}
-
-type DeltaDisplayProps = {
-  delta: number | null;
-  invertColor?: boolean;
-  tooltip?: string;
-};
-
-function DeltaDisplay({
-  delta,
-  invertColor = false,
-  tooltip,
-}: DeltaDisplayProps): ReactNode {
-  if (delta === null) {
-    return null;
-  }
-
-  const isPositive = delta > 0;
-  const isNeutral = delta === 0;
-  const isGood = invertColor ? !isPositive : isPositive;
-  const Icon = isPositive ? ArrowUp : ArrowDown;
-
-  const content = isNeutral ? (
-    <span className="text-xs font-medium">0%</span>
-  ) : (
-    <span
-      className={cn(
-        "flex items-center gap-0.5 text-xs font-medium",
-        isGood
-          ? "text-green-600 dark:text-green-400"
-          : "text-red-600 dark:text-red-400"
-      )}
-    >
-      <Icon className="size-3" />
-      {Math.abs(delta).toFixed(2)}%
-    </span>
-  );
-
-  if (!tooltip) {
-    return content;
-  }
-
-  return (
-    <span className="flex items-center gap-1">
-      {content}
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            aria-label="About this percentage"
-            className="inline-flex items-center text-muted-foreground/70 transition-colors hover:text-foreground"
-            type="button"
-          >
-            <Info className="size-3" />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent className="max-w-xs">{tooltip}</TooltipContent>
-      </Tooltip>
-    </span>
-  );
-}
-
 // Shown on Total Runs, where a user notices runs are missing: skipped and not
 // landed runs are neither a success nor a failure, so they belong in no rate.
 export const SKIPPED_TOOLTIP = `Runs that finished, successfully or not, over this period. Runs still in flight, runs you cancelled, skipped runs and not landed runs are excluded. A skipped run is one where the trigger fired but the run did not start (the plan's monthly execution limit was reached, the workflow uses an action your plan does not include, a pay-as-you-go charge could not be collected, or the workflow cannot run, for example it was turned off or its schedule was removed), a Block trigger set to skip while running fired while the previous run was still going, a bundle step found an earlier run's bundle still in flight, or an earlier run's public copy not mined yet, and sent nothing (the run's other steps still ran, and may have sent transactions), or a bundle step is waiting: its Not before time was still too far ahead, so it sent nothing. Refusals of one workflow for the same reason share one skipped run per hour, and the skips behind one running run share one skipped run, so the skipped count can be lower than the number of refused or skipped triggers. They do not count toward your success rate. ${SKIPPED_BILLING_TEXT} A run marked Not landed finished, but a bundle in it was not seen in its target blocks: neither a success nor a failure, but it still counts toward your plan's runs. ${NOT_LANDED_LATER}`;
 
-const COMPARISON_LABELS: Record<TimeRange, string> = {
-  "1h": "the previous hour",
-  "24h": "the previous 24 hours",
-  "7d": "the previous 7 days",
-  "30d": "the previous 30 days",
-  custom: "the preceding period of equal length",
-};
+const AVERAGE_EXECUTION_HELP =
+  "Average Execution of all runs, also direct and older ones. It can differ from Execution times, which counts only runs with a recorded start.";
 
 export function SkeletonCard(): ReactNode {
   return (
@@ -180,6 +106,8 @@ export type KpiCardProps = {
   iconClassName?: string;
   breakdown?: readonly KpiBreakdownLine[];
   tooltip?: string;
+  /** What the label itself explains, with a dotted underline. */
+  labelHelp?: string;
   /** Shown on hover over the headline, for values the display rounds. */
   exactValue?: string;
 };
@@ -195,6 +123,7 @@ export function KpiCard({
   iconClassName,
   breakdown,
   tooltip,
+  labelHelp,
   exactValue,
 }: KpiCardProps): ReactNode {
   return (
@@ -203,7 +132,16 @@ export function KpiCard({
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
             <div className="flex items-center gap-1">
-              <p className="text-sm text-muted-foreground">{label}</p>
+              {labelHelp ? (
+                <ExplainedText
+                  className="-my-1 min-h-0 py-1 text-muted-foreground text-sm"
+                  text={labelHelp}
+                >
+                  {label}
+                </ExplainedText>
+              ) : (
+                <p className="text-sm text-muted-foreground">{label}</p>
+              )}
               {tooltip ? (
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -360,10 +298,11 @@ export function KpiCards(): ReactNode {
       {
         key: "avg-duration",
         icon: <Clock className="size-5" />,
-        label: "Avg Duration",
+        label: "Avg Execution",
+        labelHelp: AVERAGE_EXECUTION_HELP,
         value: formatDuration(summary.avgDurationMs),
         delta: durationDelta,
-        deltaTooltip: deltaTooltip("average run duration"),
+        deltaTooltip: deltaTooltip("average Execution"),
         invertDeltaColor: true,
         iconClassName: "bg-orange-500/10 text-orange-600 dark:text-orange-400",
       },
@@ -438,6 +377,7 @@ export function KpiCards(): ReactNode {
           invertDeltaColor={card.invertDeltaColor}
           key={card.key}
           label={card.label}
+          labelHelp={"labelHelp" in card ? card.labelHelp : undefined}
           tooltip={"tooltip" in card ? card.tooltip : undefined}
           value={card.value}
         />

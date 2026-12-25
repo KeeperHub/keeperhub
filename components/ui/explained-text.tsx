@@ -26,6 +26,8 @@ export function TapTooltip({ text, children }: TapTooltipProps): ReactNode {
         asChild
         onClick={(event) => {
           event.preventDefault();
+          // A row or card around it does not open too.
+          event.stopPropagation();
           setOpen(true);
         }}
         onPointerDown={(event) => event.preventDefault()}

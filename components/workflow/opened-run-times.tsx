@@ -53,7 +53,7 @@ type OpenedRunTimesProps = {
   stoppedBarClass: string;
   canEdit: boolean;
   isOffToday: boolean;
-  onTurnOn: () => void;
+  onTurnOn: (() => void) | { href: string };
   /** What the reader chose; undefined keeps how it was when the run was opened. */
   startupOpen: boolean | undefined;
   onStartupOpenChange: (open: boolean) => void;

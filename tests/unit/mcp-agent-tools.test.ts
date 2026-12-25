@@ -42,6 +42,39 @@ describe("MCP agent utility tool handlers", () => {
     );
   });
 
+  it.each([
+    [
+      "list_executions",
+      {
+        startType: ["low-latency", "standard"],
+        lowLatencyMissed: true,
+        startupMin: 0,
+        executionMax: 5000,
+      },
+      "/api/analytics/runs?startType=low-latency&startType=standard&lowLatencyMissed=true&startupMin=0&executionMax=5000",
+    ],
+    [
+      "get_run_times",
+      { metric: "startup", range: "7d", tz: "Europe/Berlin" },
+      "/api/analytics/run-times?metric=startup&range=7d&tz=Europe%2FBerlin",
+    ],
+  ])("%s forwards its run-times arguments", async (name, args, path) => {
+    const fetchMock = vi.fn(async () => Response.json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    const { server, tools } = makeMockServer();
+    const { registerTools } = await import("@/lib/mcp/tools");
+    registerTools(
+      server as unknown as McpServer,
+      "http://localhost:3000",
+      "Bearer oauth-token"
+    );
+    await tools.find((t) => t.name === name)?.handler(args);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `http://localhost:3000${path}`,
+      expect.anything()
+    );
+  });
+
   it("list_executions describes the limit default and statuses the route applies", async () => {
     const { server, tools } = makeMockServer();
     const { registerTools } = await import("@/lib/mcp/tools");

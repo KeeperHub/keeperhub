@@ -1,37 +1,31 @@
 "use client";
 
 import { useAtom, useAtomValue } from "jotai";
-import {
-  Bell,
-  Check,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  ExternalLink,
-} from "lucide-react";
+import { Bell, ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import type { MouseEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import {
-  StepRpcEndpoint,
-  StepRpcEndpointsInline,
-} from "@/components/rpc/step-rpc-endpoint";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { TOOLTIP_SURFACE } from "@/components/ui/explained-text";
+import { ExplainedText } from "@/components/ui/explained-text";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { GroupArrow } from "@/components/workflow/group-heading";
+import { tooLongMessage } from "@/lib/analytics/error-text";
 import {
   FAILURE_KINDS,
   failureKindDescription,
 } from "@/lib/analytics/failure-kinds";
-import { buildRunsQuery, runsPageCount } from "@/lib/analytics/runs-query";
+import {
+  buildRunsQuery,
+  runsPageCount,
+  STARTUP_FILTER_MAX_RUNS,
+} from "@/lib/analytics/runs-query";
 import {
   normalizeRunsResponse,
   type WireRunsResponse,
@@ -44,22 +38,13 @@ import type {
   UnifiedRun,
 } from "@/lib/analytics/types";
 import {
-  analyticsCustomEndAtom,
-  analyticsCustomStartAtom,
-  analyticsDurationFilterAtom,
-  analyticsGasFiltersAtom,
   analyticsLoadingAtom,
-  analyticsNetworkFiltersAtom,
-  analyticsProjectIdAtom,
-  analyticsRangeAtom,
-  analyticsRpcEndpointFiltersAtom,
+  analyticsPageLoadingAtom,
   analyticsRunsAtom,
-  analyticsSearchAtom,
-  analyticsSourceFiltersAtom,
-  analyticsStatusFiltersAtom,
+  analyticsRunsErrorAtom,
+  analyticsRunsFiltersAtom,
 } from "@/lib/atoms/analytics";
 import { authClient } from "@/lib/auth-client";
-import { getCustomerRunErrorMessage } from "@/lib/errors/customer-message";
 import {
   NOT_LANDED_LATER,
   SKIPPED_BILLING_TEXT,
@@ -70,13 +55,13 @@ import {
   FALLBACK_CHAIN_DISPLAY,
   useChainDisplay,
 } from "@/lib/hooks/use-chain-display";
-import { useCopiedFlag } from "@/lib/hooks/use-copied-flag";
 import { CHANNEL_LABEL } from "@/lib/notifications/failure-alerts/view-types";
 import { cn } from "@/lib/utils";
 import {
   NOT_MINED_YET_TEXT,
   PUBLIC_COPY_DROPPED_NEXT_STEP,
 } from "@/lib/workflow/executor/run-outcome-keys";
+import { shownRunStatus } from "@/lib/workflow/run-startup";
 import {
   groupWaitingRuns,
   WAITING_STEPS_HEADING,
@@ -86,14 +71,18 @@ import {
   waitingRowLine,
   waitingRowTitle,
 } from "@/lib/workflow/waiting-run-groups";
+import {
+  OpenedRun,
+  OpenedRunSteps,
+  STEP_LOGS_EXPIRED_MESSAGE,
+  stepLogsExpired,
+} from "./opened-run";
 import { ProjectDrawer } from "./project-drawer";
+import { ExecutionCell, NO_VALUE, StartupCell } from "./run-time-cells";
+import { useRunSteps } from "./use-run-steps";
 
-const LEADING_ZEROS_RE = /^0+(?=\d)/;
-const TRAILING_ZEROS_RE = /0+$/;
-const NON_DIGIT_RE = /\D/;
-
-/** Placeholder for a cell whose value does not apply to this row. */
-const NO_VALUE = "-";
+/** Every cell of a row, for those that span the table. */
+const COLUMN_COUNT = 9;
 
 const CHAIN_LIST = new Intl.ListFormat("en-US", {
   style: "long",
@@ -127,41 +116,6 @@ function formatGasNative(
     maximumFractionDigits: 6,
   }).format(value / 1e18);
   return `${amount} ${chains.gasSymbol(network)}`.trimEnd();
-}
-
-// Exact native amount from the wei integer string (no float rounding), for the
-// expanded per-step rows where we show the complete gas.
-function formatWeiToDecimal(wei: string): string {
-  const padded = wei.padStart(19, "0");
-  const intPart = padded.slice(0, -18).replace(LEADING_ZEROS_RE, "");
-  const frac = padded.slice(-18).replace(TRAILING_ZEROS_RE, "");
-  return frac ? `${intPart}.${frac}` : intPart;
-}
-
-function formatGasNativeExact(
-  wei: string | null,
-  network: string | null,
-  chains: ChainDisplay
-): string {
-  if (!wei || wei === "0" || NON_DIGIT_RE.test(wei)) {
-    return NO_VALUE;
-  }
-  return `${formatWeiToDecimal(wei)} ${chains.gasSymbol(network)}`.trimEnd();
-}
-
-function formatDuration(ms: number | null): string {
-  if (ms === null) {
-    return NO_VALUE;
-  }
-  if (ms < 1000) {
-    return `${Math.round(ms)}ms`;
-  }
-  if (ms < 60_000) {
-    return `${(ms / 1000).toFixed(1)}s`;
-  }
-  const minutes = Math.floor(ms / 60_000);
-  const seconds = Math.round((ms % 60_000) / 1000);
-  return `${minutes}m ${seconds}s`;
 }
 
 // Run-level gas: a run that spent on more than one chain can't sum into one
@@ -211,16 +165,11 @@ function ComposedGasCell({
 }): ReactNode {
   const names = CHAIN_LIST.format(composedGasNetworks(run).map(chains.name));
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span className="cursor-help underline decoration-dotted underline-offset-4">
-          Composed
-        </span>
-      </TooltipTrigger>
-      <TooltipContent className={cn(TOOLTIP_SURFACE, "max-w-xs text-left")}>
-        {`This run spent gas on ${names}. Those networks have different native tokens, so there is no single total to show. Expand the run for the amount on each.`}
-      </TooltipContent>
-    </Tooltip>
+    <ExplainedText
+      text={`This run spent gas on ${names}. Those networks have different native tokens, so there is no single total to show. Expand the run for the amount on each.`}
+    >
+      Composed
+    </ExplainedText>
   );
 }
 
@@ -354,246 +303,6 @@ function SourceBadge({ source }: { source: string }): ReactNode {
   );
 }
 
-function getStepStatusColor(status: string): string {
-  if (status === "completed" || status === "success") {
-    return "bg-green-500";
-  }
-  if (status === "failed" || status === "error") {
-    return "bg-red-500";
-  }
-  if (status === "running") {
-    return "bg-blue-500";
-  }
-  return "bg-gray-400";
-}
-
-function CopyErrorButton({ text }: { text: string }): ReactNode {
-  const [copied, markCopied] = useCopiedFlag();
-
-  const handleCopy = useCallback(
-    (event: MouseEvent): void => {
-      event.stopPropagation();
-      markCopied(text);
-    },
-    [markCopied, text]
-  );
-
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          aria-label="Copy error message"
-          className="shrink-0 rounded p-0.5 text-muted-foreground transition hover:text-foreground"
-          onClick={handleCopy}
-          type="button"
-        >
-          {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-        </button>
-      </TooltipTrigger>
-      <TooltipContent className={TOOLTIP_SURFACE}>
-        {copied ? "Copied" : "Copy error"}
-      </TooltipContent>
-    </Tooltip>
-  );
-}
-
-/** The clipped one-liner in the row; hovering it reveals the whole message. */
-function StepErrorMessage({ message }: { message: string }): ReactNode {
-  return (
-    <span className="flex min-w-0 shrink items-center gap-1">
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span className="min-w-0 max-w-md truncate rounded bg-red-500/10 px-1.5 py-0.5 text-[11px] text-red-700 leading-tight dark:text-red-400">
-            {message}
-          </span>
-        </TooltipTrigger>
-        <TooltipContent
-          className={cn(
-            TOOLTIP_SURFACE,
-            "max-w-sm text-left font-mono text-[11px] leading-relaxed wrap-anywhere"
-          )}
-        >
-          {message}
-        </TooltipContent>
-      </Tooltip>
-      <CopyErrorButton text={message} />
-    </span>
-  );
-}
-
-type StepLogRowProps = {
-  step: StepLog;
-};
-
-function StepLogRow({ step }: StepLogRowProps): ReactNode {
-  const chains = useChainDisplay();
-  return (
-    <tr className="border-t border-dashed border-muted">
-      <td colSpan={4}>
-        <div className="flex items-center gap-3 py-1.5 pl-10 pr-3">
-          <span
-            className={cn(
-              "inline-block size-1.5 shrink-0 rounded-full",
-              getStepStatusColor(step.status)
-            )}
-          />
-          <span className="min-w-0 truncate text-xs text-muted-foreground">
-            {step.nodeName}
-            <span className="ml-1.5 text-muted-foreground/60">
-              ({step.nodeType})
-            </span>
-          </span>
-          <StepRpcEndpoint linked step={step} />
-          <StepRpcEndpointsInline step={step} />
-          {step.error ? <StepErrorMessage message={step.error} /> : null}
-        </div>
-      </td>
-      <td className="whitespace-nowrap py-1.5 pr-3 text-xs text-muted-foreground">
-        {formatDuration(step.durationMs)}
-      </td>
-      <td className="whitespace-nowrap py-1.5 pr-3 text-xs text-muted-foreground">
-        {step.network ? chains.name(step.network) : NO_VALUE}
-      </td>
-      <td className="whitespace-nowrap py-1.5 pr-3 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5">
-          {formatGasNativeExact(step.gasCostWei, step.network, chains)}
-          {step.sponsored ? (
-            <span className="rounded bg-green-500/10 px-1 py-0.5 text-[10px] text-green-700 dark:text-green-400">
-              sponsored
-            </span>
-          ) : null}
-        </span>
-      </td>
-      <td />
-    </tr>
-  );
-}
-
-/**
- * KEEP-1042: whether retention has taken this run's step logs. The run row
- * lives far longer than its steps, so an empty step list is an expected state
- * for an old run and a real signal for a recent one - the UI has to tell those
- * apart rather than showing one blank for both.
- *
- * Only workflow runs have step logs. A direct execution carries its network and
- * gas on its own row, which retention never touches, so it can never be in this
- * state no matter how old it is.
- *
- * This explains an empty cell. It must never blank a populated one: the cutoff
- * says step logs are gone, and the cells below read more than step logs -
- * sponsored gas comes from the credit ledger, which no pass deletes.
- */
-function stepLogsExpired(run: UnifiedRun, cutoff?: string | null): boolean {
-  if (!cutoff || run.source !== "workflow") {
-    return false;
-  }
-  return new Date(run.startedAt).getTime() < new Date(cutoff).getTime();
-}
-
-const STEP_LOGS_EXPIRED_MESSAGE =
-  "Step details for this run are past your plan's log retention window and have been removed.";
-
-function ExpandedStepRows({
-  loadingSteps,
-  retentionCutoff,
-  run,
-  steps,
-}: {
-  loadingSteps: boolean;
-  retentionCutoff?: string | null;
-  run: UnifiedRun;
-  steps: StepLog[];
-}): ReactNode {
-  if (loadingSteps) {
-    return (
-      <>
-        {Array.from({ length: 3 }, (_, i) => `step-skeleton-${i}`).map(
-          (key) => (
-            <tr className="border-t border-dashed border-muted" key={key}>
-              <td colSpan={4}>
-                <div className="py-2 pl-10 pr-3">
-                  <div className="h-3 w-40 animate-pulse rounded bg-muted" />
-                </div>
-              </td>
-              <td className="py-2 pr-3">
-                <div className="h-3 w-12 animate-pulse rounded bg-muted" />
-              </td>
-              <td className="py-2 pr-3">
-                <div className="h-3 w-16 animate-pulse rounded bg-muted" />
-              </td>
-              <td className="py-2 pr-3">
-                <div className="h-3 w-14 animate-pulse rounded bg-muted" />
-              </td>
-              <td />
-            </tr>
-          )
-        )}
-      </>
-    );
-  }
-
-  // A skipped or not landed run says why in `error`; it is not a failure.
-  const outcomeNote =
-    (run.status === "skipped" || run.status === "not_landed") && run.error
-      ? run.error
-      : null;
-  if (steps.length > 0) {
-    return (
-      <>
-        {outcomeNote && (
-          <tr>
-            <td
-              className="py-2 pl-10 pr-3 text-xs text-muted-foreground"
-              colSpan={8}
-            >
-              <span className="wrap-anywhere" data-testid="run-outcome-note">
-                {outcomeNote}
-              </span>
-            </td>
-          </tr>
-        )}
-        {steps.map((step) => (
-          <StepLogRow key={step.id} step={step} />
-        ))}
-      </>
-    );
-  }
-
-  const errorMessage = getCustomerRunErrorMessage(run) ?? outcomeNote;
-  return (
-    <tr>
-      <td className="py-2 pl-10 pr-3 text-xs text-muted-foreground" colSpan={8}>
-        <div className="flex items-start gap-2">
-          {errorMessage ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="line-clamp-3 wrap-anywhere">
-                  {errorMessage}
-                </span>
-              </TooltipTrigger>
-              <TooltipContent
-                className={cn(
-                  TOOLTIP_SURFACE,
-                  "max-w-sm text-left font-mono text-[11px] leading-relaxed wrap-anywhere"
-                )}
-              >
-                {errorMessage}
-              </TooltipContent>
-            </Tooltip>
-          ) : (
-            <span>
-              {stepLogsExpired(run, retentionCutoff)
-                ? STEP_LOGS_EXPIRED_MESSAGE
-                : "No step logs available"}
-            </span>
-          )}
-          {errorMessage ? <CopyErrorButton text={errorMessage} /> : null}
-        </div>
-      </td>
-    </tr>
-  );
-}
-
 type ExpandableRunRowProps = {
   retentionCutoff?: string | null;
   run: UnifiedRun;
@@ -604,46 +313,18 @@ function ExpandableRunRow({
   run,
 }: ExpandableRunRowProps): ReactNode {
   const chains = useChainDisplay();
-  const [expanded, setExpanded] = useState(false);
-  const [steps, setSteps] = useState<StepLog[]>([]);
-  const [loadingSteps, setLoadingSteps] = useState(false);
+  const { isOpen: expanded, steps, loading, toggle } = useRunSteps(run);
   const stepsExpired = stepLogsExpired(run, retentionCutoff);
   // Per cell, because they empty out independently: a run can have kept its
   // sponsored gas in the credit ledger while its networks went with the steps.
   const networkExpired = stepsExpired && run.networks.length === 0;
   const gasExpired = stepsExpired && !(run.gasUsedWei ?? run.gasCostWei);
 
-  const handleToggleExpand = useCallback(async (): Promise<void> => {
-    if (expanded) {
-      setExpanded(false);
-      return;
-    }
-
-    setExpanded(true);
-
-    if (run.source === "direct" || steps.length > 0) {
-      return;
-    }
-
-    setLoadingSteps(true);
-    try {
-      const response = await fetch(`/api/analytics/runs/${run.id}/steps`);
-      if (response.ok) {
-        const data = (await response.json()) as StepLog[];
-        setSteps(data);
-      }
-    } finally {
-      setLoadingSteps(false);
-    }
-  }, [expanded, steps.length, run.id, run.source]);
-
   const isDeleted = isWorkflowDeleted(run);
   const runName =
     run.source === "workflow"
       ? (run.workflowName ?? "Unnamed Workflow")
       : (run.directType ?? "Direct Execution");
-
-  const ChevronIcon = expanded ? ChevronDown : ChevronRight;
 
   return (
     <>
@@ -652,14 +333,10 @@ function ExpandableRunRow({
           "group cursor-pointer transition-colors hover:bg-muted/50",
           expanded && "bg-muted/30"
         )}
-        onClick={() => {
-          handleToggleExpand().catch(() => {
-            /* noop - errors handled with toast in handlePageChange */
-          });
-        }}
+        onClick={toggle}
       >
-        <td className="w-8 py-3 pl-3">
-          <ChevronIcon className="size-4 text-muted-foreground" />
+        <td className="w-8.5 py-3 pl-3">
+          <GroupArrow isOpen={expanded} />
         </td>
         <WorkflowNameCell
           isDeleted={isDeleted}
@@ -669,7 +346,7 @@ function ExpandableRunRow({
         />
         <td className="py-3 pr-3">
           <div className="flex flex-wrap items-center gap-1.5">
-            <StatusBadge status={run.status} />
+            <StatusBadge status={shownRunStatus(run) as NormalizedStatus} />
             {run.alert && run.workflowId ? (
               <AlertSentChip alert={run.alert} workflowId={run.workflowId} />
             ) : null}
@@ -678,8 +355,17 @@ function ExpandableRunRow({
         <td className="py-3 pr-3">
           <SourceBadge source={run.source} />
         </td>
-        <td className="whitespace-nowrap py-3 pr-3 text-sm text-muted-foreground">
-          {formatDuration(run.durationMs)}
+        <td
+          className="whitespace-nowrap py-1.5 pr-3 text-sm tabular-nums"
+          data-testid="analytics-run-startup"
+        >
+          <StartupCell run={run} />
+        </td>
+        <td
+          className="whitespace-nowrap py-3 pr-3 text-sm text-foreground/70 tabular-nums"
+          data-testid="analytics-run-execution"
+        >
+          <ExecutionCell run={run} />
         </td>
         {/* Network and Gas are the two columns read off the step logs, so they
             are the two that empty out once retention has taken them. The
@@ -708,14 +394,28 @@ function ExpandableRunRow({
         </td>
       </tr>
       {expanded ? (
-        <ExpandedStepRows
-          loadingSteps={loadingSteps}
-          retentionCutoff={retentionCutoff}
-          run={run}
-          steps={steps}
-        />
+        <OpenedCell>
+          <OpenedRun
+            isDeleted={isDeleted}
+            loadingSteps={loading}
+            retentionCutoff={retentionCutoff}
+            run={run}
+            steps={steps}
+          />
+        </OpenedCell>
       ) : null}
     </>
+  );
+}
+
+/** Pinned to the visible width of the scrolling table, so it wraps on a phone. */
+function OpenedCell({ children }: { children: ReactNode }): ReactNode {
+  return (
+    <tr className="bg-muted/50">
+      <td className="p-0" colSpan={COLUMN_COUNT}>
+        <div className="sticky left-0 w-[100cqw] p-3">{children}</div>
+      </td>
+    </tr>
   );
 }
 
@@ -766,7 +466,6 @@ function WaitingGroupRow({
 
   const runName = latest.workflowName ?? "Unnamed Workflow";
   const isDeleted = isWorkflowDeleted(latest);
-  const ChevronIcon = expanded ? ChevronDown : ChevronRight;
   return (
     <>
       <tr
@@ -778,7 +477,7 @@ function WaitingGroupRow({
         onClick={onToggle}
         title={waitingRowTitle(group, textOptions)}
       >
-        <td className="w-8 py-3 pl-3">
+        <td className="w-8.5 py-3 pl-3">
           <button
             aria-expanded={expanded}
             aria-label={`${expanded ? "Collapse" : "Expand"} waiting runs of ${runName}`}
@@ -789,7 +488,7 @@ function WaitingGroupRow({
             }}
             type="button"
           >
-            <ChevronIcon className="size-4 text-muted-foreground" />
+            <GroupArrow isOpen={expanded} />
           </button>
         </td>
         <WorkflowNameCell
@@ -817,7 +516,8 @@ function WaitingGroupRow({
         <td className="py-3 pr-3">
           <SourceBadge source={latest.source} />
         </td>
-        <td className="py-3 pr-3 text-muted-foreground text-sm">{NO_VALUE}</td>
+        <td className="py-3 pr-3 text-sm">{NO_VALUE}</td>
+        <td className="py-3 pr-3 text-foreground/70 text-sm">{NO_VALUE}</td>
         <td
           className="whitespace-nowrap py-3 pr-3 text-muted-foreground text-sm"
           data-testid="analytics-waiting-network"
@@ -837,42 +537,33 @@ function WaitingGroupRow({
         </td>
       </tr>
       {expanded ? (
-        <>
-          <tr>
-            <td className="p-0" colSpan={8}>
-              {/* Pinned to the visible width of the scrolling table, so it wraps on a phone. */}
-              <div
-                className="sticky left-0 flex w-[100cqw] flex-col gap-1 py-2 pr-3 pl-10 text-muted-foreground text-xs"
-                data-testid="analytics-waiting-details"
-              >
-                {waitingDetails(group, textOptions).map((line) => (
-                  <span className="wrap-anywhere" key={line}>
-                    {line}
-                  </span>
-                ))}
-              </div>
-            </td>
-          </tr>
+        <OpenedCell>
+          <div
+            className="flex flex-col gap-1 pl-5.5 text-foreground/70 text-xs"
+            data-testid="analytics-waiting-details"
+          >
+            {waitingDetails(group, textOptions).map((line) => (
+              <span className="wrap-anywhere" key={line}>
+                {line}
+              </span>
+            ))}
+          </div>
           {/* Only over steps (or while they load), as in the Runs panel. */}
           {steps.length > 0 || loadingSteps ? (
-            <tr>
-              <td className="p-0" colSpan={8}>
-                <div
-                  className="sticky left-0 w-[100cqw] pt-2 pr-3 pl-10 font-mono text-muted-foreground text-xs"
-                  data-testid="analytics-waiting-steps-heading"
-                >
-                  {WAITING_STEPS_HEADING}
-                </div>
-              </td>
-            </tr>
+            <div
+              className="pt-3 pb-1 pl-5.5 text-foreground/70 text-xs"
+              data-testid="analytics-waiting-steps-heading"
+            >
+              {WAITING_STEPS_HEADING}
+            </div>
           ) : null}
-          <ExpandedStepRows
+          <OpenedRunSteps
             loadingSteps={loadingSteps}
             retentionCutoff={retentionCutoff}
             run={{ ...latest, error: null }}
             steps={steps}
           />
-        </>
+        </OpenedCell>
       ) : null}
     </>
   );
@@ -958,15 +649,17 @@ export function Pagination({
   total,
   onPageChange,
   loading,
+  withStartupFilter = false,
 }: {
   page: number;
   pageSize: number;
   total: number;
   onPageChange: (page: number) => void;
   loading: boolean;
+  withStartupFilter?: boolean;
 }): ReactNode {
   // Capped at the route's page ceiling, so Next stops where the server does.
-  const totalPages = runsPageCount(total, pageSize);
+  const totalPages = runsPageCount(total, pageSize, withStartupFilter);
   if (total <= pageSize) {
     return null;
   }
@@ -1056,14 +749,22 @@ export function RunsTableContent({
     <div
       className={cn("@container overflow-x-auto", pageLoading && "opacity-50")}
     >
-      <table className="min-w-[700px] w-full text-left">
+      <table className="min-w-200 w-full text-left">
         <thead>
           <tr className="border-b text-xs text-muted-foreground">
-            <th className="w-8 pb-2 pl-3" />
+            <th className="w-8.5 pb-2 pl-3" />
             <th className="pb-2 pr-3 font-medium">Name</th>
             <th className="pb-2 pr-3 font-medium">Status</th>
             <th className="pb-2 pr-3 font-medium">Source</th>
-            <th className="pb-2 pr-3 font-medium">Duration</th>
+            <th className="pb-2 pr-3 font-medium">
+              <ExplainedText
+                className="-my-1 min-h-0 py-1"
+                text="Trigger delay, queue and runner start together."
+              >
+                Startup
+              </ExplainedText>
+            </th>
+            <th className="pb-2 pr-3 font-medium">Execution</th>
             <th className="pb-2 pr-3 font-medium">Network</th>
             <th className="pb-2 pr-3 font-medium">Gas</th>
             <th className="pb-2 pr-3 text-right font-medium">Time</th>
@@ -1093,23 +794,34 @@ export function RunsTableContent({
   );
 }
 
+/** Shown in place of the rows when the server had to give up. */
+function RunsError({
+  message,
+  loading,
+  onRetry,
+}: {
+  message: string;
+  loading: boolean;
+  onRetry: () => void;
+}): ReactNode {
+  return (
+    <div className="flex flex-col items-center gap-3 py-8 text-center text-foreground/70 text-sm">
+      <p role="alert">{message}</p>
+      <Button disabled={loading} onClick={onRetry} size="sm" variant="outline">
+        Retry
+      </Button>
+    </div>
+  );
+}
+
 export function RunsTable(): ReactNode {
   const [runsData, setRunsData] = useAtom(analyticsRunsAtom);
   const loading = useAtomValue(analyticsLoadingAtom);
-  const range = useAtomValue(analyticsRangeAtom);
-  const statuses = useAtomValue(analyticsStatusFiltersAtom);
-  const sources = useAtomValue(analyticsSourceFiltersAtom);
-  const networks = useAtomValue(analyticsNetworkFiltersAtom);
-  const rpcEndpoints = useAtomValue(analyticsRpcEndpointFiltersAtom);
-  const gas = useAtomValue(analyticsGasFiltersAtom);
-  const duration = useAtomValue(analyticsDurationFilterAtom);
-  const search = useAtomValue(analyticsSearchAtom);
-  const projectId = useAtomValue(analyticsProjectIdAtom);
-  const customStart = useAtomValue(analyticsCustomStartAtom);
-  const customEnd = useAtomValue(analyticsCustomEndAtom);
+  const filters = useAtomValue(analyticsRunsFiltersAtom);
+  const [runsError, setRunsError] = useAtom(analyticsRunsErrorAtom);
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [pageLoading, setPageLoading] = useState(false);
+  const [pageLoading, setPageLoading] = useAtom(analyticsPageLoadingAtom);
 
   const currentPage = runsData?.page ?? 1;
   const pageSize = runsData?.pageSize ?? 50;
@@ -1128,27 +840,20 @@ export function RunsTable(): ReactNode {
       router.replace(url.pathname + url.search, { scroll: false });
 
       try {
-        const query = buildRunsQuery({
-          range,
-          statuses,
-          sources,
-          networks,
-          rpcEndpoints,
-          gas,
-          duration,
-          search,
-          projectId,
-          customStart,
-          customEnd,
-          page: newPage,
-        });
+        const query = buildRunsQuery({ ...filters, page: newPage });
 
         const response = await fetch(`/api/analytics/runs?${query}`);
         if (response.ok) {
           const data = (await response.json()) as WireRunsResponse;
           setRunsData(normalizeRunsResponse(data));
-        } else {
+          setRunsError(null);
+          return;
+        }
+        const message = await tooLongMessage(response);
+        if (message === null) {
           toast.error("Failed to load runs");
+        } else {
+          setRunsError({ message, page: newPage });
         }
       } catch {
         toast.error("Failed to load runs");
@@ -1156,39 +861,14 @@ export function RunsTable(): ReactNode {
         setPageLoading(false);
       }
     },
-    [
-      range,
-      statuses,
-      sources,
-      networks,
-      rpcEndpoints,
-      gas,
-      duration,
-      search,
-      projectId,
-      customStart,
-      customEnd,
-      setRunsData,
-      router,
-    ]
+    [filters, setRunsData, setRunsError, setPageLoading, router]
   );
 
   // A changed filter set restarts the listing at page 1 - useAnalytics refetches
   // without a page - so a ?page= left in the URL outlives the result it
   // described, and the restore below would replay it against a filter set that
   // never produced it. Dropping it keeps the URL and the rendered page in step.
-  const filterKey = JSON.stringify([
-    range,
-    statuses,
-    sources,
-    networks,
-    gas,
-    duration,
-    search,
-    projectId,
-    customStart,
-    customEnd,
-  ]);
+  const filterKey = JSON.stringify(filters);
   const lastFilterKey = useRef(filterKey);
   useEffect(() => {
     if (lastFilterKey.current === filterKey) {
@@ -1221,6 +901,14 @@ export function RunsTable(): ReactNode {
   // the row count disagree with the pagination total.
   const runs = runsData?.runs ?? [];
 
+  const withStartupFilter =
+    filters.latencies.length > 0 || filters.startup !== null;
+  const total = runsData?.total ?? 0;
+  const isLastStartupPage =
+    withStartupFilter &&
+    total > STARTUP_FILTER_MAX_RUNS &&
+    currentPage >= runsPageCount(total, pageSize, true);
+
   const isEmpty = runs.length === 0;
   const isReady = !(loading && isEmpty);
 
@@ -1250,19 +938,39 @@ export function RunsTable(): ReactNode {
                 }}
                 page={currentPage}
                 pageSize={pageSize}
-                total={runsData?.total ?? 0}
+                total={total}
+                withStartupFilter={withStartupFilter}
               />
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <RunsTableContent
-              isEmpty={isEmpty}
-              key={currentPage}
-              loading={loading}
-              pageLoading={pageLoading}
-              retentionCutoff={runsData?.stepLogRetentionCutoff}
-              runs={runs}
-            />
+            {runsError ? (
+              <RunsError
+                loading={pageLoading || loading}
+                message={runsError.message}
+                onRetry={() => {
+                  handlePageChange(runsError.page).catch(() => {
+                    /* noop - errors handled in handlePageChange */
+                  });
+                }}
+              />
+            ) : (
+              <RunsTableContent
+                isEmpty={isEmpty}
+                key={currentPage}
+                loading={loading}
+                pageLoading={pageLoading}
+                retentionCutoff={runsData?.stepLogRetentionCutoff}
+                runs={runs}
+              />
+            )}
+            {isLastStartupPage && !runsError ? (
+              <p className="pt-4 text-center text-foreground/70 text-xs">
+                Showing the newest{" "}
+                {STARTUP_FILTER_MAX_RUNS.toLocaleString("en-US")} runs. Choose a
+                shorter range to see older ones.
+              </p>
+            ) : null}
           </CardContent>
         </Card>
       </div>

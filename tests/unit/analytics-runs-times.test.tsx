@@ -1,0 +1,365 @@
+// @vitest-environment jsdom
+import { createStore, Provider } from "jotai";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+vi.mock("next/navigation", () => {
+  const router = { replace: vi.fn(), push: vi.fn() };
+  const params = new URLSearchParams();
+  return { useRouter: () => router, useSearchParams: () => params };
+});
+vi.mock("@/components/analytics/project-drawer", () => ({
+  ProjectDrawer: () => null,
+}));
+vi.mock("@/lib/auth-client", () => {
+  const organization = { data: { id: "org" } };
+  return { authClient: { useActiveOrganization: () => organization } };
+});
+vi.mock("@/hooks/use-features", () => ({
+  useFeatureLock: () => ({ locked: false, canOffer: true }),
+}));
+
+import { RunsTable } from "@/components/analytics/runs-table";
+import { useAnalytics } from "@/components/analytics/use-analytics";
+import { normalizeRunsResponse } from "@/lib/analytics/runs-response";
+import type { RunsResponse, UnifiedRun } from "@/lib/analytics/types";
+import {
+  analyticsLoadingAtom,
+  analyticsRunsAtom,
+  analyticsRunsErrorAtom,
+  analyticsStartupFilterAtom,
+} from "@/lib/atoms/analytics";
+
+const AT = Date.now() - 60_000;
+const at = (ms: number): string => new Date(AT + ms).toISOString();
+
+function run(id: string, extra: Partial<UnifiedRun> = {}): UnifiedRun {
+  return {
+    id,
+    source: "workflow",
+    status: "success",
+    startedAt: at(0),
+    completedAt: at(31_900),
+    durationMs: 900,
+    workflowId: "wf-a",
+    workflowName: id,
+    directType: null,
+    network: null,
+    networks: [],
+    gasNetworks: [],
+    gasCostWei: null,
+    transactionHashes: [],
+    gasUsedWei: null,
+    totalSteps: 1,
+    completedSteps: 1,
+    error: null,
+    errorCode: null,
+    errorType: null,
+    errorCategory: null,
+    startState: "started",
+    trigger: "schedule",
+    blockNumber: null,
+    sourceAt: at(-2000),
+    pickedUpAt: at(1000),
+    executionStartedAt: at(31_000),
+    startupMs: 33_000,
+    triggerDelayMs: 2000,
+    queueMs: 1000,
+    runnerStartMs: 30_000,
+    executionMs: 900,
+    startType: "standard",
+    lowLatencyFallbackReason: "not_requested",
+    lowLatencySetting: false,
+    ...extra,
+  } as UnifiedRun;
+}
+
+const PENDING: Partial<UnifiedRun> = {
+  status: "running",
+  startState: "waiting",
+  completedAt: null,
+  durationMs: null,
+  executionStartedAt: null,
+  startupMs: null,
+  runnerStartMs: null,
+  executionMs: null,
+  startType: null,
+  lowLatencyFallbackReason: null,
+};
+
+function page(runs: UnifiedRun[], extra: Partial<RunsResponse> = {}) {
+  return {
+    runs,
+    nextCursor: null,
+    total: 312,
+    page: 1,
+    pageSize: 50,
+    ...extra,
+  };
+}
+
+let container: HTMLDivElement;
+let root: Root;
+let store: ReturnType<typeof createStore>;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json([]))
+  );
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    }
+  );
+  store = createStore();
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function asked(part: string): string[] {
+  return vi
+    .mocked(fetch)
+    .mock.calls.map(([target]) => String(target))
+    .filter((target) => target.includes(part));
+}
+
+function show(): Promise<void> {
+  return act(async () =>
+    root.render(
+      <Provider store={store}>
+        <RunsTable />
+      </Provider>
+    )
+  );
+}
+
+function cell(name: string, column: "startup" | "execution"): string {
+  const row = [...container.querySelectorAll("tbody tr")].find((entry) =>
+    entry.textContent?.startsWith(name)
+  );
+  return (
+    row?.querySelector(`[data-testid="analytics-run-${column}"]`)
+      ?.textContent ?? "missing"
+  );
+}
+
+describe("the Startup and Execution columns", () => {
+  it("write each kind of run", async () => {
+    store.set(
+      analyticsRunsAtom,
+      page([
+        run("started"),
+        run("low", { startType: "low-latency", startupMs: 2300 }),
+        run("pending", PENDING),
+        run("never", {
+          ...PENDING,
+          status: "system_error",
+          startState: "never_started",
+          startupMs: 340_000,
+          completedAt: at(338_000),
+        }),
+        run("hand", { startType: "in-process", startupMs: 300 }),
+        run("old", {
+          startState: "not_recorded",
+          startupMs: null,
+          startType: null,
+        }),
+      ])
+    );
+    await show();
+    expect(cell("started", "startup")).toBe("Standard latency33s");
+    expect(cell("started", "execution")).toBe("900ms");
+    expect(cell("low", "startup")).toBe("Low latency2.3s");
+    expect(cell("pending", "startup")).toMatch(/^Standard latency1m 0\ds/);
+    expect(cell("pending", "execution")).toBe("-");
+    expect(cell("never", "startup")).toContain("5m 40s");
+    expect(cell("never", "execution")).toBe("-");
+    expect(cell("hand", "startup")).toBe("0.3s");
+    expect(cell("old", "startup")).toBe("-");
+    expect(container.textContent).toContain("Pending");
+  });
+
+  it("opens a row from its latency icon only as a tooltip", async () => {
+    store.set(analyticsRunsAtom, page([run("started")]));
+    await show();
+    await act(async () =>
+      container
+        .querySelector<HTMLElement>(
+          '[data-testid="analytics-run-startup"] button'
+        )
+        ?.click()
+    );
+    expect(asked("/steps")).toEqual([]);
+  });
+
+  it("links Turn on Low latency to the workflow in a new tab, unless it is deleted", async () => {
+    store.set(
+      analyticsRunsAtom,
+      page([
+        run("pending", PENDING),
+        run("gone", { ...PENDING, workflowDeleted: true }),
+      ])
+    );
+    await show();
+    for (const row of [
+      ...container.querySelectorAll<HTMLElement>("tbody tr"),
+    ]) {
+      await act(async () => row.click());
+    }
+    const links = [...container.querySelectorAll("a")].filter((link) =>
+      link.textContent?.startsWith("Turn on Low latency")
+    );
+    expect(links).toHaveLength(1);
+    expect(links[0].getAttribute("href")).toBe("/workflows/wf-a");
+    expect(links[0].target).toBe("_blank");
+  });
+});
+
+describe("the end of the list with a Startup filter", () => {
+  const NOTE = "Showing the newest 2,000 runs.";
+  const next = (): HTMLButtonElement | undefined =>
+    [...container.querySelectorAll("button")].find((button) =>
+      /next/i.test(button.getAttribute("aria-label") ?? "")
+    );
+
+  it.each([
+    [40, 5210, true, true],
+    [39, 5210, true, false],
+    [40, 2000, true, false],
+    [40, 5210, false, false],
+  ])(
+    "page %i of %i runs, filter %s: note %s",
+    async (number, total, filtered, noted) => {
+      store.set(analyticsStartupFilterAtom, filtered ? "over5s" : null);
+      store.set(analyticsRunsAtom, page([run("a")], { page: number, total }));
+      await show();
+      expect(container.textContent?.includes(NOTE)).toBe(noted);
+      expect(container.textContent).toContain(total.toLocaleString("en-US"));
+      if (noted) {
+        expect(next()?.disabled).toBe(true);
+      }
+    }
+  );
+});
+
+describe("a list that took too long", () => {
+  it("shows the message with Retry, which asks for the same page", async () => {
+    store.set(analyticsLoadingAtom, false);
+    store.set(analyticsRunsAtom, page([run("a")]));
+    store.set(analyticsRunsErrorAtom, {
+      message: "This took too long.",
+      page: 3,
+    });
+    await show();
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "This took too long."
+    );
+    vi.mocked(fetch).mockClear();
+    vi.mocked(fetch).mockResolvedValueOnce(
+      Response.json(page([run("b")], { page: 3 }))
+    );
+    await act(async () =>
+      [...container.querySelectorAll("button")]
+        .find((button) => button.textContent === "Retry")
+        ?.click()
+    );
+    expect(asked("/runs?")[0]).toContain("page=3");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+});
+
+describe("a reload without the total", () => {
+  it("keeps the one it had", () => {
+    const answer = { ...page([run("a")]), total: null };
+    expect(normalizeRunsResponse(answer, 312).total).toBe(312);
+  });
+});
+
+describe("rows that are not finished", () => {
+  let streams: { onerror?: () => void }[];
+  let rows: UnifiedRun[];
+
+  function Page(): null {
+    useAnalytics();
+    return null;
+  }
+
+  const calls = (): string[] => asked("/api/analytics/");
+
+  async function start(): Promise<void> {
+    vi.useFakeTimers();
+    streams = [];
+    vi.stubGlobal(
+      "EventSource",
+      class {
+        onerror?: () => void;
+        constructor() {
+          streams.push(this);
+        }
+        close = vi.fn();
+      }
+    );
+    vi.mocked(fetch).mockImplementation(async (target) => {
+      if (!String(target).includes("/runs?")) {
+        return Response.json({});
+      }
+      const total = String(target).includes("total=false") ? null : 312;
+      return Response.json({ ...page(rows), total });
+    });
+    await act(async () =>
+      root.render(
+        <Provider store={store}>
+          <Page />
+        </Provider>
+      )
+    );
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    vi.mocked(fetch).mockClear();
+  }
+  const wait = (): Promise<unknown> =>
+    act(() => vi.advanceTimersByTimeAsync(10_000));
+
+  it("reload alone while the stream works, and stop when all have ended", async () => {
+    rows = [run("a", PENDING)];
+    await start();
+    rows = [run("a")];
+    await wait();
+    expect(calls()).toHaveLength(1);
+    expect(calls()[0]).toContain("total=false");
+    expect(store.get(analyticsRunsAtom)?.total).toBe(312);
+    expect(store.get(analyticsRunsAtom)?.runs[0].status).toBe("success");
+    await wait();
+    expect(calls()).toHaveLength(1);
+  });
+
+  it("ask nothing when every run has ended", async () => {
+    rows = [run("a")];
+    await start();
+    await wait();
+    expect(calls()).toEqual([]);
+  });
+
+  it("come with everything else after the stream failed", async () => {
+    rows = [run("a")];
+    await start();
+    act(() => streams.at(-1)?.onerror?.());
+    await wait();
+    expect(calls()).toHaveLength(6);
+    expect(calls().join()).not.toContain("total=false");
+  });
+});

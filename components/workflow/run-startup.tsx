@@ -96,7 +96,8 @@ type RunStartupProps = {
   canEdit: boolean;
   /** The workflow's trigger has the setting, and it is off today. */
   isOffToday: boolean;
-  onTurnOn: () => void;
+  /** Opens the setting: here, or with a link in a new tab. */
+  onTurnOn: (() => void) | { href: string };
 };
 
 /** What the Startup group of an opened run shows. */
@@ -125,14 +126,28 @@ export function RunStartup({
           {action === "turn-on" && (
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button
-                  onClick={onTurnOn}
-                  size="xs"
-                  type="button"
-                  variant="outline"
-                >
-                  Turn on Low latency
-                </Button>
+                {typeof onTurnOn === "function" ? (
+                  <Button
+                    onClick={onTurnOn}
+                    size="xs"
+                    type="button"
+                    variant="outline"
+                  >
+                    Turn on Low latency
+                  </Button>
+                ) : (
+                  <Button asChild size="xs" variant="outline">
+                    <a
+                      aria-label="Turn on Low latency, opens in a new tab"
+                      href={onTurnOn.href}
+                      rel="noopener"
+                      target="_blank"
+                    >
+                      Turn on Low latency
+                      <ExternalLink aria-hidden="true" className="size-3" />
+                    </a>
+                  </Button>
+                )}
               </TooltipTrigger>
               <TooltipContent className={cn(TOOLTIP_SURFACE, "max-w-xs")}>
                 Opens the setting. Applies to future runs.

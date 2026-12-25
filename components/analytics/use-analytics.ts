@@ -1,7 +1,9 @@
 "use client";
 
-import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import { useCallback, useEffect, useRef } from "react";
+import { tooLongMessage } from "@/lib/analytics/error-text";
+import { type LivePoll, startLivePoll } from "@/lib/analytics/live-poll";
 import { buildRunsQuery } from "@/lib/analytics/runs-query";
 import {
   normalizeRunsResponse,
@@ -15,31 +17,26 @@ import type {
   TimeSeriesResponse,
 } from "@/lib/analytics/types";
 import {
-  analyticsCustomEndAtom,
-  analyticsCustomStartAtom,
-  analyticsDurationFilterAtom,
   analyticsErrorAtom,
+  analyticsFacetStateAtom,
   analyticsFacetsAtom,
-  analyticsGasFiltersAtom,
   analyticsLastUpdatedAtom,
   analyticsLoadingAtom,
-  analyticsNetworkFiltersAtom,
   analyticsNetworksAtom,
-  analyticsProjectIdAtom,
-  analyticsRangeAtom,
-  analyticsRpcEndpointFiltersAtom,
+  analyticsOpenedStepsAtom,
+  analyticsPageLoadingAtom,
   analyticsRpcUsageAtom,
   analyticsRunsAtom,
-  analyticsSearchAtom,
-  analyticsSourceFiltersAtom,
-  analyticsStatusFiltersAtom,
+  analyticsRunsErrorAtom,
+  analyticsRunsFiltersAtom,
   analyticsSummaryAtom,
   analyticsTimeSeriesAtom,
   analyticsTimeSeriesIntervalAtom,
 } from "@/lib/atoms/analytics";
 import { authClient } from "@/lib/auth-client";
-
-const POLL_INTERVAL_MS = 10_000;
+import { noteServerDate } from "@/lib/server-clock";
+import { fetchSteps, isUnfinished } from "./use-run-steps";
+import { viewerTimeZone } from "./viewer-time-zone";
 
 type UseAnalyticsReturn = {
   loading: boolean;
@@ -57,19 +54,14 @@ function buildQuery(params: Record<string, string | undefined>): string {
   return new URLSearchParams(entries).toString();
 }
 
-/**
- * The viewer's IANA zone, or UTC where the runtime will not name one.
- */
-function viewerTimeZone(): string {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-}
-
 function toErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : "Failed to fetch analytics";
 }
 
 type FetchContext = {
   aborted: boolean;
+  /** Whether a part could not be read. */
+  failed: boolean;
   onAbort: (message: string) => void;
   onError: (message: string) => void;
 };
@@ -78,7 +70,9 @@ async function processSection<T>(
   promise: Promise<Response>,
   label: string,
   ctx: FetchContext,
-  onSuccess: (data: T) => void
+  onSuccess: (data: T) => void,
+  /** Shows the server's message where the reader asked, instead of a toast. */
+  onTooLong?: (message: string) => void
 ): Promise<void> {
   if (ctx.aborted) {
     return;
@@ -111,9 +105,18 @@ async function processSection<T>(
       return;
     }
   }
+  const tooLong = onTooLong ? await tooLongMessage(res) : null;
+  if (tooLong !== null) {
+    ctx.failed = true;
+    if (!ctx.aborted) {
+      onTooLong?.(tooLong);
+    }
+    return;
+  }
   if (!res.ok) {
     throw new Error(`${label} fetch failed: ${res.status}`);
   }
+  noteServerDate(res.headers?.get("date") ?? null);
   const data = (await res.json()) as T;
   if (!ctx.aborted) {
     onSuccess(data);
@@ -124,17 +127,9 @@ export function useAnalytics(): UseAnalyticsReturn {
   const { data: activeOrg } = authClient.useActiveOrganization();
   const activeOrgId = activeOrg?.id ?? null;
 
-  const range = useAtomValue(analyticsRangeAtom);
-  const statusFilters = useAtomValue(analyticsStatusFiltersAtom);
-  const sourceFilters = useAtomValue(analyticsSourceFiltersAtom);
-  const networkFilters = useAtomValue(analyticsNetworkFiltersAtom);
-  const rpcEndpointFilters = useAtomValue(analyticsRpcEndpointFiltersAtom);
-  const gasFilters = useAtomValue(analyticsGasFiltersAtom);
-  const durationFilter = useAtomValue(analyticsDurationFilterAtom);
-  const search = useAtomValue(analyticsSearchAtom);
-  const projectId = useAtomValue(analyticsProjectIdAtom);
-  const customStart = useAtomValue(analyticsCustomStartAtom);
-  const customEnd = useAtomValue(analyticsCustomEndAtom);
+  const filters = useAtomValue(analyticsRunsFiltersAtom);
+  const { range, projectId, customStart, customEnd } = filters;
+  const store = useStore();
   const [loading, setLoading] = useAtom(analyticsLoadingAtom);
   const [error, setError] = useAtom(analyticsErrorAtom);
 
@@ -144,206 +139,322 @@ export function useAnalytics(): UseAnalyticsReturn {
   const setNetworks = useSetAtom(analyticsNetworksAtom);
   const setRpcUsage = useSetAtom(analyticsRpcUsageAtom);
   const setRuns = useSetAtom(analyticsRunsAtom);
+  const setRunsError = useSetAtom(analyticsRunsErrorAtom);
   const setFacets = useSetAtom(analyticsFacetsAtom);
+  const setFacetState = useSetAtom(analyticsFacetStateAtom);
   const setLastUpdated = useSetAtom(analyticsLastUpdatedAtom);
 
   const eventSourceRef = useRef<EventSource | null>(null);
-  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const streamFailedRef = useRef(false);
+  const signedOutRef = useRef(false);
+  const pollRef = useRef<LivePoll | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const fetchData = useCallback(async (): Promise<void> => {
-    if (!activeOrgId) {
-      return;
-    }
+  // Loads everything; false when a part of it could not be read.
+  const loadAll = useCallback(
+    async (page = 1): Promise<boolean> => {
+      if (!activeOrgId) {
+        return true;
+      }
 
-    abortControllerRef.current?.abort();
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
-    setLoading(true);
-    setError(null);
+      setLoading(true);
+      setError(null);
 
-    const baseQuery = buildQuery({
+      const baseQuery = buildQuery({
+        range,
+        projectId: projectId ?? undefined,
+        customStart: customStart ?? undefined,
+        customEnd: customEnd ?? undefined,
+        // The server truncates the chart buckets in this zone, so a day on the
+        // axis is the viewer's day rather than the server's.
+        tz: viewerTimeZone(),
+      });
+      const runsQuery = buildRunsQuery({ ...filters, page });
+      // The status counts sit under every filter except status itself, so the
+      // facets request carries the same query with that one dimension lifted.
+      // Status only. The network and gas counts read the step logs, and this
+      // request repeats every poll for every open dashboard, so they are fetched
+      // when their dropdown opens instead.
+      const facetsQuery = buildRunsQuery({
+        ...filters,
+        omitStatus: true,
+        dimensions: ["status"],
+      });
+
+      const { signal } = controller;
+
+      // Fire all fetches in parallel
+      const summaryPromise = fetch(`/api/analytics/summary?${baseQuery}`, {
+        signal,
+      });
+      const timeSeriesPromise = fetch(
+        `/api/analytics/time-series?${baseQuery}`,
+        {
+          signal,
+        }
+      );
+      const networksPromise = fetch(`/api/analytics/networks?${baseQuery}`, {
+        signal,
+      });
+      const rpcUsagePromise = fetch(`/api/analytics/rpc-usage?${baseQuery}`, {
+        signal,
+      });
+      const runsPromise = fetch(`/api/analytics/runs?${runsQuery}`, { signal });
+      const facetsPromise = fetch(`/api/analytics/facets?${facetsQuery}`, {
+        signal,
+      });
+
+      let pendingCount = 6;
+      signedOutRef.current = false;
+      const ctx: FetchContext = {
+        aborted: false,
+        failed: false,
+        onAbort: (message: string): void => {
+          ctx.aborted = true;
+          setError(message);
+          setLoading(false);
+          signedOutRef.current = true;
+          eventSourceRef.current?.close();
+          eventSourceRef.current = null;
+        },
+        onError: (message: string): void => {
+          ctx.failed = true;
+          if (!ctx.aborted) {
+            setError(message);
+          }
+        },
+      };
+
+      const onSectionDone = (): void => {
+        pendingCount -= 1;
+        if (pendingCount === 0) {
+          setLoading(false);
+        }
+      };
+
+      const wrapSection = async (task: Promise<void>): Promise<void> => {
+        try {
+          await task;
+        } catch (err: unknown) {
+          if (signal.aborted) {
+            return;
+          }
+          ctx.onError(toErrorMessage(err));
+        } finally {
+          if (!signal.aborted) {
+            onSectionDone();
+          }
+        }
+      };
+
+      // Process each fetch independently so atoms update as data arrives
+      await Promise.all([
+        wrapSection(
+          processSection<AnalyticsSummary>(
+            summaryPromise,
+            "Summary",
+            ctx,
+            (data) => {
+              setSummary(data);
+              setLastUpdated(new Date());
+            }
+          )
+        ),
+        wrapSection(
+          processSection<TimeSeriesResponse>(
+            timeSeriesPromise,
+            "Time series",
+            ctx,
+            (data) => {
+              setTimeSeries(data.buckets);
+              setTimeSeriesInterval(data.intervalMs);
+            }
+          )
+        ),
+        wrapSection(
+          processSection<{ networks: NetworkBreakdown[] }>(
+            networksPromise,
+            "Networks",
+            ctx,
+            (data) => {
+              setNetworks(data.networks);
+            }
+          )
+        ),
+        wrapSection(
+          processSection<RpcUsageResponse>(
+            rpcUsagePromise,
+            "RPC usage",
+            ctx,
+            (data) => {
+              setRpcUsage(data);
+            }
+          )
+        ),
+        wrapSection(
+          processSection<WireRunsResponse>(
+            runsPromise,
+            "Runs",
+            ctx,
+            (data) => {
+              setRuns(normalizeRunsResponse(data));
+              setRunsError(null);
+            },
+            (message) => setRunsError({ message, page })
+          )
+        ),
+        wrapSection(
+          processSection<RunFacets>(
+            facetsPromise,
+            "Facets",
+            ctx,
+            (data) => {
+              // Take the status counts alone. The response still carries the other
+              // keys, empty, because they were not computed - spreading the whole
+              // object would blank whichever step-log counts a dropdown had
+              // already loaded, on every poll tick.
+              setFacets((current) => ({
+                ...current,
+                statusCounts: data.statusCounts,
+              }));
+              setFacetState((current) => ({
+                ...current,
+                status: { loaded: true, error: null },
+              }));
+            },
+            (message) => {
+              setFacets((current) => ({ ...current, statusCounts: {} }));
+              setFacetState((current) => ({
+                ...current,
+                status: { loaded: false, error: message },
+              }));
+            }
+          )
+        ),
+      ]);
+      return !ctx.failed;
+    },
+    [
+      activeOrgId,
+      filters,
       range,
-      projectId: projectId ?? undefined,
-      customStart: customStart ?? undefined,
-      customEnd: customEnd ?? undefined,
-      // The server truncates the chart buckets in this zone, so a day on the
-      // axis is the viewer's day rather than the server's.
-      tz: viewerTimeZone(),
-    });
-    const filters = {
-      range,
-      statuses: statusFilters,
-      sources: sourceFilters,
-      networks: networkFilters,
-      rpcEndpoints: rpcEndpointFilters,
-      gas: gasFilters,
-      duration: durationFilter,
-      search,
       projectId,
       customStart,
       customEnd,
-    };
-    const runsQuery = buildRunsQuery(filters);
-    // The status counts sit under every filter except status itself, so the
-    // facets request carries the same query with that one dimension lifted.
-    // Status only. The network and gas counts read the step logs, and this
-    // request repeats every poll for every open dashboard, so they are fetched
-    // when their dropdown opens instead.
-    const facetsQuery = buildRunsQuery({
-      ...filters,
-      omitStatus: true,
-      dimensions: ["status"],
-    });
+      setLoading,
+      setError,
+      setSummary,
+      setTimeSeries,
+      setTimeSeriesInterval,
+      setNetworks,
+      setRpcUsage,
+      setRuns,
+      setRunsError,
+      setFacets,
+      setFacetState,
+      setLastUpdated,
+    ]
+  );
 
-    const { signal } = controller;
+  // The timer waits for every load, also one the reader asked for.
+  const fetchData = useCallback(
+    async (): Promise<void> =>
+      pollRef.current
+        ? pollRef.current.track(loadAll)
+        : loadAll().then(() => undefined),
+    [loadAll]
+  );
 
-    // Fire all fetches in parallel
-    const summaryPromise = fetch(`/api/analytics/summary?${baseQuery}`, {
-      signal,
-    });
-    const timeSeriesPromise = fetch(`/api/analytics/time-series?${baseQuery}`, {
-      signal,
-    });
-    const networksPromise = fetch(`/api/analytics/networks?${baseQuery}`, {
-      signal,
-    });
-    const rpcUsagePromise = fetch(`/api/analytics/rpc-usage?${baseQuery}`, {
-      signal,
-    });
-    const runsPromise = fetch(`/api/analytics/runs?${runsQuery}`, { signal });
-    const facetsPromise = fetch(`/api/analytics/facets?${facetsQuery}`, {
-      signal,
-    });
-
-    let pendingCount = 6;
-    const ctx: FetchContext = {
-      aborted: false,
-      onAbort: (message: string): void => {
-        ctx.aborted = true;
-        setError(message);
-        setLoading(false);
-        clearInterval(pollIntervalRef.current ?? undefined);
-        pollIntervalRef.current = null;
-        eventSourceRef.current?.close();
-        eventSourceRef.current = null;
-      },
-      onError: (message: string): void => {
-        if (!ctx.aborted) {
-          setError(message);
-        }
-      },
-    };
-
-    const onSectionDone = (): void => {
-      pendingCount -= 1;
-      if (pendingCount === 0) {
-        setLoading(false);
+  // The steps of opened rows, until they were read after the run's end.
+  const reloadOpenedSteps = useCallback(async (): Promise<boolean> => {
+    const rows = new Map(
+      (store.get(analyticsRunsAtom)?.runs ?? []).map((run) => [run.id, run])
+    );
+    for (const [id, opened] of Object.entries(
+      store.get(analyticsOpenedStepsAtom)
+    )) {
+      const run = rows.get(id);
+      if (opened.final || !run) {
+        continue;
       }
-    };
-
-    const wrapSection = async (task: Promise<void>): Promise<void> => {
-      try {
-        await task;
-      } catch (err: unknown) {
-        if (signal.aborted) {
-          return;
-        }
-        ctx.onError(toErrorMessage(err));
-      } finally {
-        if (!signal.aborted) {
-          onSectionDone();
-        }
+      const steps = await fetchSteps(id);
+      if (steps === null) {
+        return false;
       }
-    };
+      store.set(analyticsOpenedStepsAtom, (current) =>
+        current[id]
+          ? { ...current, [id]: { steps, final: !isUnfinished(run) } }
+          : current
+      );
+    }
+    return true;
+  }, [store]);
 
-    // Process each fetch independently so atoms update as data arrives
-    await Promise.all([
-      wrapSection(
-        processSection<AnalyticsSummary>(
-          summaryPromise,
-          "Summary",
-          ctx,
-          (data) => {
-            setSummary(data);
-            setLastUpdated(new Date());
-          }
-        )
-      ),
-      wrapSection(
-        processSection<TimeSeriesResponse>(
-          timeSeriesPromise,
-          "Time series",
-          ctx,
-          (data) => {
-            setTimeSeries(data.buckets);
-            setTimeSeriesInterval(data.intervalMs);
-          }
-        )
-      ),
-      wrapSection(
-        processSection<{ networks: NetworkBreakdown[] }>(
-          networksPromise,
-          "Networks",
-          ctx,
-          (data) => {
-            setNetworks(data.networks);
-          }
-        )
-      ),
-      wrapSection(
-        processSection<RpcUsageResponse>(
-          rpcUsagePromise,
-          "RPC usage",
-          ctx,
-          (data) => {
-            setRpcUsage(data);
-          }
-        )
-      ),
-      wrapSection(
-        processSection<WireRunsResponse>(runsPromise, "Runs", ctx, (data) => {
-          setRuns(normalizeRunsResponse(data));
-        })
-      ),
-      wrapSection(
-        processSection<RunFacets>(facetsPromise, "Facets", ctx, (data) => {
-          // Take the status counts alone. The response still carries the other
-          // two keys, empty, because they were not computed - spreading the
-          // whole object would blank whichever step-log counts a dropdown had
-          // already loaded, on every poll tick.
-          setFacets((current) => ({
-            ...current,
-            statusCounts: data.statusCounts,
-          }));
-        })
-      ),
-    ]);
-  }, [
-    activeOrgId,
-    range,
-    statusFilters,
-    sourceFilters,
-    networkFilters,
-    rpcEndpointFilters,
-    gasFilters,
-    durationFilter,
-    search,
-    projectId,
-    customStart,
-    customEnd,
-    setLoading,
-    setError,
-    setSummary,
-    setTimeSeries,
-    setTimeSeriesInterval,
-    setNetworks,
-    setRpcUsage,
-    setRuns,
-    setFacets,
-    setLastUpdated,
-  ]);
+  // Only the rows of the shown page, without the total and the facets.
+  const reloadRows = useCallback(async (): Promise<boolean> => {
+    const shown = store.get(analyticsRunsAtom);
+    if (!shown) {
+      return true;
+    }
+    const query = buildRunsQuery({
+      ...store.get(analyticsRunsFiltersAtom),
+      page: shown.page,
+      withoutTotal: true,
+    });
+    const signal = abortControllerRef.current?.signal;
+    try {
+      const response = await fetch(`/api/analytics/runs?${query}`, { signal });
+      if (!response.ok) {
+        return false;
+      }
+      noteServerDate(response.headers?.get("date") ?? null);
+      const rows = (await response.json()) as WireRunsResponse;
+      // Another page or filter was chosen meanwhile: this answer is not its.
+      if (store.get(analyticsRunsAtom) !== shown || signal?.aborted) {
+        return true;
+      }
+      store.set(analyticsRunsAtom, normalizeRunsResponse(rows, shown.total));
+      return await reloadOpenedSteps();
+    } catch {
+      return signal?.aborted ?? false;
+    }
+  }, [store, reloadOpenedSteps]);
+
+  // What the timer asks: everything without the stream, else unfinished rows.
+  const nextRequest = (): (() => Promise<boolean>) | null => {
+    if (signedOutRef.current || store.get(analyticsPageLoadingAtom)) {
+      return null;
+    }
+    if (streamFailedRef.current) {
+      const page = store.get(analyticsRunsAtom)?.page;
+      return async () => (await loadAll(page)) && (await reloadOpenedSteps());
+    }
+    const hasUnfinished =
+      store.get(analyticsRunsErrorAtom) === null &&
+      (store.get(analyticsRunsAtom)?.runs.some(isUnfinished) ||
+        Object.values(store.get(analyticsOpenedStepsAtom)).some(
+          (opened) => !opened.final
+        ));
+    return hasUnfinished ? reloadRows : null;
+  };
+  const nextRequestRef = useRef(nextRequest);
+  useEffect(() => {
+    nextRequestRef.current = nextRequest;
+  });
+
+  // Before the first load, so that the timer knows about it.
+  useEffect(() => {
+    const poll = startLivePoll(() => nextRequestRef.current());
+    pollRef.current = poll;
+    return (): void => {
+      poll.stop();
+      pollRef.current = null;
+    };
+  }, []);
 
   const cleanupSSE = useCallback((): void => {
     if (eventSourceRef.current) {
@@ -352,24 +463,9 @@ export function useAnalytics(): UseAnalyticsReturn {
     }
   }, []);
 
-  const cleanupPolling = useCallback((): void => {
-    if (pollIntervalRef.current) {
-      clearInterval(pollIntervalRef.current);
-      pollIntervalRef.current = null;
-    }
-  }, []);
-
-  const startPolling = useCallback((): void => {
-    cleanupPolling();
-    pollIntervalRef.current = setInterval(() => {
-      fetchData().catch(() => {
-        /* polling errors handled in fetchData */
-      });
-    }, POLL_INTERVAL_MS);
-  }, [cleanupPolling, fetchData]);
-
   const startSSE = useCallback((): void => {
     cleanupSSE();
+    streamFailedRef.current = false;
 
     const query = buildQuery({
       range,
@@ -401,7 +497,7 @@ export function useAnalytics(): UseAnalyticsReturn {
 
     source.onerror = (): void => {
       cleanupSSE();
-      startPolling();
+      streamFailedRef.current = true;
     };
 
     eventSourceRef.current = source;
@@ -413,7 +509,6 @@ export function useAnalytics(): UseAnalyticsReturn {
     cleanupSSE,
     setSummary,
     setLastUpdated,
-    startPolling,
     fetchData,
   ]);
 
@@ -441,15 +536,12 @@ export function useAnalytics(): UseAnalyticsReturn {
     });
   }, [activeOrgId, fetchData]);
 
-  // SSE for real-time updates, falls back to polling on error
+  // SSE for real-time updates; without it the timer reloads everything
   useEffect(() => {
     startSSE();
 
-    return (): void => {
-      cleanupSSE();
-      cleanupPolling();
-    };
-  }, [startSSE, cleanupSSE, cleanupPolling]);
+    return cleanupSSE;
+  }, [startSSE, cleanupSSE]);
 
   return { loading, error, refetch: fetchData };
 }

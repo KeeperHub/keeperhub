@@ -49,6 +49,10 @@ A part can also show a word instead of a time:
 
 "stopped" after a part's name means that the run ended in this part and never started.
 
+## Compare many runs
+
+[Analytics](/keeper-runs/monitoring) shows Startup and Execution for all workflows: as graphs over time, as columns in the runs table, and as filters.
+
 ## What to do about a slow Startup
 
 Look at its longest part:

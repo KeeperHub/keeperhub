@@ -15,6 +15,7 @@ import {
   analyticsCustomStartAtom,
   analyticsLastUpdatedAtom,
   analyticsRangeAtom,
+  analyticsRefreshCountAtom,
 } from "@/lib/atoms/analytics";
 import { cn } from "@/lib/utils";
 import { DateRangeFilter } from "./date-range-filter";
@@ -56,6 +57,7 @@ export function AnalyticsHeader({
   const setCustomStart = useSetAtom(analyticsCustomStartAtom);
   const setCustomEnd = useSetAtom(analyticsCustomEndAtom);
   const lastUpdated = useAtomValue(analyticsLastUpdatedAtom);
+  const countRefresh = useSetAtom(analyticsRefreshCountAtom);
   const [timeAgo, setTimeAgo] = useState<string>("");
   const [refreshing, setRefreshing] = useState(false);
   // State rather than a ref so the Custom popover re-renders once it exists.
@@ -83,12 +85,13 @@ export function AnalyticsHeader({
       return;
     }
     setRefreshing(true);
+    countRefresh((count) => count + 1);
     try {
       await onRefetch();
     } finally {
       setRefreshing(false);
     }
-  }, [onRefetch]);
+  }, [onRefetch, countRefresh]);
 
   const handleRangeChange = useCallback(
     (value: TimeRange): void => {

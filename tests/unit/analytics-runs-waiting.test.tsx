@@ -253,8 +253,7 @@ describe("waiting runs in the Analytics runs table", () => {
     const details = container.querySelector(
       '[data-testid="analytics-waiting-details"]'
     );
-    expect(details?.className).toContain("sticky");
-    expect(details?.className).toContain("w-[100cqw]");
+    expect(details?.closest(".sticky")?.className).toContain("w-[100cqw]");
     expect(details?.closest(".overflow-x-auto")?.className).toContain(
       "@container"
     );
