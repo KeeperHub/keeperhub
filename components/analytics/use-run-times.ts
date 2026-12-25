@@ -20,7 +20,7 @@ type Loaded = {
   error: string | null;
 };
 
-export type RunTimesState = {
+type RunTimesState = {
   data: RunTimesResponse | null;
   error: string | null;
   loading: boolean;

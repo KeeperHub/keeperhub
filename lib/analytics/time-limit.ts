@@ -28,6 +28,8 @@ class TimeLimitError extends Error {
 /**
  * Runs `work` in one read-only transaction that stops after 5 seconds, counted
  * over all its queries. They run one after the other, also under Promise.all.
+ * `work` must send every query through `run`: one on `db` would take a second
+ * connection while holding the first, and enough requests would block the pool.
  */
 export async function withTimeLimit<T>(
   name: string,

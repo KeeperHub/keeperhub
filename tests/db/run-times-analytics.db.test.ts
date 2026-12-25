@@ -26,10 +26,12 @@ vi.mock("@/lib/logging", async (importOriginal) => ({
 
 import { eq, inArray } from "drizzle-orm";
 import { NextRequest } from "next/server";
+import type { Sql } from "postgres";
 import { GET as getFacets } from "@/app/api/analytics/facets/route";
 import { GET as getRunTimesRoute } from "@/app/api/analytics/run-times/route";
 import { GET as listRuns } from "@/app/api/analytics/runs/route";
 import { __resetAnalyticsCacheForTest } from "@/lib/analytics/cache";
+import { bucketSkeleton } from "@/lib/analytics/queries";
 import {
   __resetRecordedSinceForTest,
   getRunTimes,
@@ -238,6 +240,8 @@ beforeAll(async () => {
     type: "transfer",
     network: "1",
     status: "completed",
+    rpcOrigin: "org",
+    rpcConfigId: `${ID}_config`,
     input: {},
     createdAt: new Date(NOW - HOUR),
     completedAt: new Date(NOW - HOUR + 2000),
@@ -597,6 +601,33 @@ describe("run times", () => {
     ]);
   });
 
+  it("starts its time steps on the reader's clock", async () => {
+    const answer = await runTimes("metric=total&range=24h&tz=Asia%2FKathmandu");
+    // Kathmandu is 5:45 ahead of UTC.
+    expect(answer.buckets.map((b) => b.timestamp.slice(14, 16))).toEqual(
+      answer.buckets.map(() => "15")
+    );
+    const inBuckets = answer.buckets.reduce((sum, b) => sum + b.runCount, 0);
+    expect(inBuckets).toBe(answer.runCount);
+  });
+
+  it("has every hour once on the days a clock changes", async () => {
+    for (const [from, to] of [
+      ["2026-10-03T06:00:00.000Z", "2026-10-04T06:00:00.000Z"],
+      ["2026-04-04T06:00:00.000Z", "2026-04-05T06:00:00.000Z"],
+    ]) {
+      const steps = await bucketSkeleton(
+        new Date(from),
+        new Date(to),
+        HOUR,
+        "1 hour",
+        "Australia/Sydney"
+      );
+      expect(new Set(steps).size).toBe(steps.length);
+      expect(steps).toEqual(steps.toSorted());
+    }
+  });
+
   it("refuses an unknown metric", async () => {
     expect((await get(getRunTimesRoute, "metric=speed")).status).toBe(400);
   });
@@ -616,13 +647,51 @@ describe("run times", () => {
     await getRunTimes(query);
     expect(transaction).toHaveBeenCalledTimes(2);
     await getRunTimes({ ...query, range: "24h", customStart: undefined });
-    await getRunTimes({ ...query, range: "24h", customStart: undefined });
+    await getRunTimes({
+      ...query,
+      range: "24h",
+      customStart: undefined,
+      timeZone: "utc",
+    });
     expect(transaction).toHaveBeenCalledTimes(3);
     transaction.mockRestore();
   });
 });
 
 describe("the time limit", () => {
+  // A request that needs a second connection waits here until the test ends it.
+  it("needs one connection for every count, list and graph", async () => {
+    const pool = (db as unknown as { $client: Sql }).$client;
+    const held = await Promise.all(
+      Array.from({ length: (pool.options.max as number) - 1 }, () =>
+        pool.reserve()
+      )
+    );
+    const all = ["startup", "status", "network", "gas", "rpc"]
+      .map((dimension) => `dimension=${dimension}`)
+      .join("&");
+    const requests = (async () => [
+      await get(getFacets, `range=24h&${all}`),
+      await get(getFacets, `range=24h&${all}&startType=standard`),
+      await get(listRuns, "range=24h&startType=standard"),
+      await get(getRunTimesRoute, "metric=startup&range=24h"),
+    ])();
+    const answers = await Promise.race([
+      requests,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 8000)),
+    ]);
+    for (const connection of held) {
+      connection.release();
+    }
+    await requests;
+    expect(answers?.map((answer) => answer.status)).toEqual([
+      200, 200, 200, 200,
+    ]);
+    const counts = await answers?.[0]?.json();
+    expect(counts.networkCounts).toEqual({ "1": 1 });
+    expect(counts.rpcEndpointCounts).toMatchObject({ org: 1 });
+  }, 20_000);
+
   it("counts all queries together, and logs once", async () => {
     const started = performance.now();
     const error = await withTimeLimit(

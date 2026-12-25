@@ -24,7 +24,7 @@ export function TotalsLine({
   );
 }
 
-export type LegendEntry = {
+type LegendEntry = {
   name: string;
   color: string;
   /** The series' own figure, after its name. */

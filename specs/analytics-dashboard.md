@@ -54,7 +54,7 @@ Normalizes `workflow_executions` and `direct_executions` into a single shape:
 
 ```
 [Date Range: 1h | 24h | 7d | 30d | custom]  [Live indicator]
-[Total Runs] [Success %] [Avg Duration] [Gas Spent]     <- KPI cards
+[Total Runs] [Success %] [Avg Execution] [Gas Spent]     <- KPI cards
 [Execution Timeline - stacked area chart by status]      <- Primary chart
 [Gas by Network - bar chart] | [Error Rate - line chart] <- Side-by-side
 [Unified Runs Table - filterable, paginated, expandable] <- Main table

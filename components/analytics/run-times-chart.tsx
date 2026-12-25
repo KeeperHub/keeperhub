@@ -71,7 +71,7 @@ function TooltipLine({
 }
 
 /** The day, its runs and averages, and the slowest run with its workflow. */
-export function RunTimesTooltip({
+function RunTimesTooltip({
   bucket,
   metric,
   intervalMs,

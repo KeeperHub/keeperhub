@@ -24,22 +24,24 @@ The chart at the top of the dashboard has five views: Runs, RPC requests, Startu
 |---|---|
 | Startup times | Do my workflows start later than before? |
 | Execution times | Do their steps take longer than before? |
-| Total run times | How long from the trigger to the end, and which part is it? |
+| Total run times | How long from the trigger until the last step ended, and which part is it? |
 
 - Each bar is the average per run for one time step. A step without runs is a gap.
 - Above the graph are the average, its change from the previous period and the slowest run. Startup times also shows how many runs never started.
-- The three graphs count workflow runs that started and ended. Direct runs, runs that never started and older runs without a recorded start are left out. The **Avg Execution** card counts all runs, so it can differ.
+- The three graphs count workflow runs that started and ended. Direct runs, runs that never started and older runs without a recorded start are left out. A run that a condition stopped after its first step counts with the short time it took, so many of them lower the average. The **Avg Execution** card counts all runs, so it can differ.
 - **Slowest workflows** under a graph lists the five workflows with the highest average.
 - While the time range starts before the first recorded run, the graph says since when times are recorded.
 
 ## Runs Table
 
-Every run has a **Startup** and an **Execution** column. The icon before a Startup time shows whether the run used Low latency or Standard latency. Open a row to see the parts of Startup and every step.
+Every run has a **Startup** and an **Execution** column. The icon before a Startup time shows whether the run used Low latency or Standard latency. A time without an icon means that this was not recorded, or that the run did not need a runner. "-" means there is no time to show, as for direct runs and older runs. Open a row to see the parts of Startup and every step.
 
-Each column has a filter. The **Startup** filter has two parts, and both must match:
+You can filter by status, source, startup, execution, network, RPC endpoint and gas, and search by name or run ID. The **Startup** filter has two parts, and both must match:
 
 - **Latency**: Low latency, Standard latency, or only the runs where Standard latency was used instead of Low latency
 - **Time**: over 1 second, 5 seconds, 15 seconds, 30 seconds or 1 minute
+
+The **Execution** filter finds runs by how long their steps took. A run that is still going is not found until it ends.
 
 With a Startup filter the list ends at the newest 2,000 runs. Choose a shorter time range to see older ones.
 

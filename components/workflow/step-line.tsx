@@ -84,7 +84,7 @@ export function StepLine({
         >
           {name}
         </span>
-        <span className="flex shrink-0 gap-2">
+        <span className="flex flex-wrap justify-end gap-x-2">
           <span className="text-foreground/70">
             {clockTime(new Date(startedAt).getTime())}
           </span>

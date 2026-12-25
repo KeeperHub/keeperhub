@@ -35,6 +35,7 @@ import {
   useChainDisplay,
 } from "@/lib/hooks/use-chain-display";
 import { useCopiedFlag } from "@/lib/hooks/use-copied-flag";
+import { useOrgAccess } from "@/lib/hooks/use-org-access";
 import { cn } from "@/lib/utils";
 import {
   buildChildLogsLookup,
@@ -396,6 +397,7 @@ export function OpenedRun({
   ...props
 }: OpenedRunStepsProps & { isDeleted: boolean }): ReactNode {
   const { run, steps, loadingSteps } = props;
+  const { canEdit } = useOrgAccess();
   const [startupOpen, setStartupOpen] = useState<boolean>();
   if (run.source === "direct") {
     return (
@@ -419,7 +421,7 @@ export function OpenedRun({
       {showMessage && <RunMessage run={run} />}
       <div className="max-w-140">
         <OpenedRunTimes
-          canEdit={!isDeleted}
+          canEdit={canEdit && !isDeleted}
           isOffToday
           onStartupOpenChange={setStartupOpen}
           onTurnOn={{ href: `/workflows/${run.workflowId}` }}

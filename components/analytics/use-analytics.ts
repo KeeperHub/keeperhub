@@ -304,7 +304,11 @@ export function useAnalytics(): UseAnalyticsReturn {
               setRuns(normalizeRunsResponse(data));
               setRunsError(null);
             },
-            (message) => setRunsError({ message, page })
+            (message) => {
+              // The old list's page and total are not this request's.
+              setRuns(null);
+              setRunsError({ message, page });
+            }
           )
         ),
         wrapSection(

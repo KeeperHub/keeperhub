@@ -444,7 +444,8 @@ export async function getRunTimes(
     metric,
     range,
     projectId,
-    timeZone,
+    // Zone names ignore case, so each spelling must not fill its own entry.
+    timeZone.toLowerCase(),
     customStart,
     customEnd,
   ]);

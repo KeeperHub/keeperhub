@@ -79,7 +79,7 @@ import {
 } from "./opened-run";
 import { ProjectDrawer } from "./project-drawer";
 import { ExecutionCell, NO_VALUE, StartupCell } from "./run-time-cells";
-import { useRunSteps } from "./use-run-steps";
+import { fetchSteps, useRunSteps } from "./use-run-steps";
 
 /** Every cell of a row, for those that span the table. */
 const COLUMN_COUNT = 9;
@@ -447,14 +447,11 @@ function WaitingGroupRow({
     }
     let cancelled = false;
     setLoadingSteps(true);
-    fetch(`/api/analytics/runs/${latest.id}/steps`)
-      .then(async (response) =>
-        response.ok ? ((await response.json()) as StepLog[]) : []
-      )
-      .catch(() => [] as StepLog[])
+    fetchSteps(latest.id)
+      .catch(() => null)
       .then((loaded) => {
         if (!cancelled) {
-          setSteps(loaded);
+          setSteps(loaded ?? []);
           setLoadedFor(latest.id);
           setLoadingSteps(false);
         }

@@ -4,8 +4,8 @@
  * after each error.
  */
 
-export const LIVE_POLL_PAUSE_MS = 10_000;
-export const LIVE_POLL_MAX_PAUSE_MS = 60_000;
+const PAUSE_MS = 10_000;
+const MAX_PAUSE_MS = 60_000;
 
 /** Resolves to false when the server could not answer. */
 type LiveRequest = () => Promise<boolean>;
@@ -32,10 +32,7 @@ export function startLivePoll(next: () => LiveRequest | null): LivePoll {
     if (stopped || running > 0 || document.hidden) {
       return;
     }
-    const pause = Math.min(
-      LIVE_POLL_PAUSE_MS * 2 ** failures,
-      LIVE_POLL_MAX_PAUSE_MS
-    );
+    const pause = Math.min(PAUSE_MS * 2 ** failures, MAX_PAUSE_MS);
     timer = setTimeout(fire, Math.max(0, lastAnswerAt + pause - Date.now()));
   };
 

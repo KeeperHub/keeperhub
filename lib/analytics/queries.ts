@@ -1335,7 +1335,8 @@ export async function bucketSkeleton(
   `)
   );
 
-  return rows.map((row) => new Date(row.bucket).toISOString());
+  // The hour a clock skips falls on the next one, which must not come twice.
+  return [...new Set(rows.map((row) => new Date(row.bucket).toISOString()))];
 }
 
 /**
@@ -2253,7 +2254,8 @@ async function getDirectRunsTotal(
   organizationId: string,
   rangeStart: Date,
   rangeEnd: Date,
-  filters: RunQueryFilters
+  filters: RunQueryFilters,
+  run: QueryRunner
 ): Promise<number> {
   const conditions = [
     eq(directExecutions.organizationId, organizationId),
@@ -2261,10 +2263,12 @@ async function getDirectRunsTotal(
     lt(directExecutions.createdAt, rangeEnd),
     ...directFilterConditions(filters),
   ];
-  const result = await db
-    .select({ count: count() })
-    .from(directExecutions)
-    .where(and(...conditions));
+  const result = await run((client) =>
+    client
+      .select({ count: count() })
+      .from(directExecutions)
+      .where(and(...conditions))
+  );
   return Number(result[0]?.count) || 0;
 }
 
@@ -2500,18 +2504,20 @@ async function loadRunFacets(
 
   const directRows =
     wanted.direct && dimensions.has("status")
-      ? await db
-          .select({ status: directNormalizedStatus, value: count() })
-          .from(directExecutions)
-          .where(
-            and(
-              eq(directExecutions.organizationId, organizationId),
-              gte(directExecutions.createdAt, rangeStart),
-              lt(directExecutions.createdAt, rangeEnd),
-              ...directFilterConditions(filters, true)
+      ? await run((client) =>
+          client
+            .select({ status: directNormalizedStatus, value: count() })
+            .from(directExecutions)
+            .where(
+              and(
+                eq(directExecutions.organizationId, organizationId),
+                gte(directExecutions.createdAt, rangeStart),
+                lt(directExecutions.createdAt, rangeEnd),
+                ...directFilterConditions(filters, true)
+              )
             )
-          )
-          .groupBy(sql`1`)
+            .groupBy(sql`1`)
+        )
       : [];
 
   const statusCounts: StatusFacets = {};
@@ -2590,23 +2596,25 @@ async function computeRpcEndpointFacets(
   // counts once under each.
   const directRows = wanted.direct
     ? (
-        await db
-          .select({
-            origin: directExecutions.rpcOrigin,
-            configId: directExecutions.rpcConfigId,
-            value: count(),
-          })
-          .from(directExecutions)
-          .where(
-            and(
-              eq(directExecutions.organizationId, organizationId),
-              gte(directExecutions.createdAt, rangeStart),
-              lt(directExecutions.createdAt, rangeEnd),
-              isNotNull(directExecutions.rpcOrigin),
-              ...directFilterConditions(withoutEndpoints)
+        await run((client) =>
+          client
+            .select({
+              origin: directExecutions.rpcOrigin,
+              configId: directExecutions.rpcConfigId,
+              value: count(),
+            })
+            .from(directExecutions)
+            .where(
+              and(
+                eq(directExecutions.organizationId, organizationId),
+                gte(directExecutions.createdAt, rangeStart),
+                lt(directExecutions.createdAt, rangeEnd),
+                isNotNull(directExecutions.rpcOrigin),
+                ...directFilterConditions(withoutEndpoints)
+              )
             )
-          )
-          .groupBy(directExecutions.rpcOrigin, directExecutions.rpcConfigId)
+            .groupBy(directExecutions.rpcOrigin, directExecutions.rpcConfigId)
+        )
       ).flatMap((row) =>
         [row.origin, row.configId].flatMap((endpoint) =>
           endpoint ? [{ endpoint, value: Number(row.value) }] : []
@@ -2620,10 +2628,13 @@ async function computeRpcEndpointFacets(
       (rpcEndpointCounts[row.endpoint] ?? 0) + (Number(row.value) || 0);
   }
 
-  const names = await rpcConfigNamesOf(
-    organizationId,
-    Object.keys(rpcEndpointCounts).filter(
-      (endpoint) => !RPC_ORIGINS.has(endpoint)
+  const names = await run((client) =>
+    rpcConfigNamesOf(
+      organizationId,
+      Object.keys(rpcEndpointCounts).filter(
+        (endpoint) => !RPC_ORIGINS.has(endpoint)
+      ),
+      client
     )
   );
   return { rpcEndpointCounts, rpcConfigNames: Object.fromEntries(names) };
@@ -2690,19 +2701,21 @@ async function computeNetworkFacets(
     : [];
 
   const directRows = wanted.direct
-    ? await db
-        .select({ network: directExecutions.network, value: count() })
-        .from(directExecutions)
-        .where(
-          and(
-            eq(directExecutions.organizationId, organizationId),
-            gte(directExecutions.createdAt, rangeStart),
-            lt(directExecutions.createdAt, rangeEnd),
-            isNotNull(directExecutions.network),
-            ...directFilterConditions(withoutNetworks)
+    ? await run((client) =>
+        client
+          .select({ network: directExecutions.network, value: count() })
+          .from(directExecutions)
+          .where(
+            and(
+              eq(directExecutions.organizationId, organizationId),
+              gte(directExecutions.createdAt, rangeStart),
+              lt(directExecutions.createdAt, rangeEnd),
+              isNotNull(directExecutions.network),
+              ...directFilterConditions(withoutNetworks)
+            )
           )
-        )
-        .groupBy(directExecutions.network)
+          .groupBy(directExecutions.network)
+      )
     : [];
 
   const counts: Record<string, number> = {};
@@ -2773,7 +2786,7 @@ async function getUnifiedRunsTotal(
         )
       : 0,
     wanted.direct
-      ? getDirectRunsTotal(organizationId, rangeStart, rangeEnd, filters)
+      ? getDirectRunsTotal(organizationId, rangeStart, rangeEnd, filters, run)
       : 0,
   ]);
 

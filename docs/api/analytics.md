@@ -28,8 +28,8 @@ Returns aggregated analytics for the organization including run counts, success 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `range` | string | Time range: `1h`, `24h`, `7d`, `30d`, `custom` (default: `24h`). An unrecognised value is not rejected: `?range=90d` falls through to the `24h` offset |
-| `customStart` | string | ISO timestamp for custom range start |
-| `customEnd` | string | ISO timestamp for custom range end |
+| `customStart` | string | ISO timestamp for custom range start. Without it the range is the last 24 hours |
+| `customEnd` | string | ISO timestamp for custom range end (default: now) |
 | `projectId` | string | Restrict the figures to one workflow project. It also removes direct executions from the response entirely, so `totalRuns` and `totalGasWei` lose their direct half. `sponsoredGasWei` is workflow-only on every request and has no direct half to lose: the parameter narrows it to the project rather than halving it |
 
 ### Response
@@ -170,8 +170,8 @@ Usage is recorded per hour, so buckets are never narrower than one hour, and a w
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `range` | string | Time range: `1h`, `24h`, `7d`, `30d`, `custom` (default: `24h`) |
-| `customStart` | string | ISO timestamp for custom range start |
-| `customEnd` | string | ISO timestamp for custom range end |
+| `customStart` | string | ISO timestamp for custom range start. Without it the range is the last 24 hours |
+| `customEnd` | string | ISO timestamp for custom range end (default: now) |
 | `tz` | string | IANA time zone the buckets are truncated in (default: `UTC`) |
 
 ### Response
@@ -249,8 +249,8 @@ It counts workflow runs created in the range that started and have ended. Direct
 |-----------|------|-------------|
 | `metric` | string | Required. `startup`, `execution` or `total`. Any other value is answered with `400` |
 | `range` | string | Time range: `1h`, `24h`, `7d`, `30d`, `custom` (default: `24h`) |
-| `customStart` | string | ISO timestamp for custom range start |
-| `customEnd` | string | ISO timestamp for custom range end |
+| `customStart` | string | ISO timestamp for custom range start. Without it the range is the last 24 hours |
+| `customEnd` | string | ISO timestamp for custom range end (default: now) |
 | `tz` | string | IANA time zone the buckets are truncated in (default: `UTC`) |
 | `projectId` | string | Restrict the answer to one workflow project. An unknown project gives an empty answer |
 
@@ -324,7 +324,7 @@ All lengths are in milliseconds, and averages can have decimals. `averageMs` and
 | `buckets` | The same time steps as the time series endpoint. A step without runs has `null` averages |
 | `slowestWorkflows` | Up to five workflows with the highest average |
 | `couldUseLowLatency` | Only for `startup`. Runs that would have been able to use Low latency but did not have it on, or not in their plan, and how long their runner took to start |
-| `neverStartedCount` | Only for `startup`. Runs that failed or were cancelled before their first step. Refused and skipped runs are not counted |
+| `neverStartedCount` | Only for `startup`. Runs that failed or were cancelled before their first step. Refused and skipped runs are not counted, nor are runs before `recordedSince` |
 | `lowLatencyRequestedCount`, `lowLatencyUsedCount` | Runs with Low latency on, and how many of them used it. On the whole answer only for `startup` |
 
 A request that takes longer than 5 seconds is stopped and answered with `503` and `This took too long. Choose a shorter range.`
@@ -342,8 +342,8 @@ Returns a unified list of both workflow executions and direct executions with pa
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `range` | string | Time range filter (same as summary) |
-| `customStart` | string | ISO timestamp for custom range start |
-| `customEnd` | string | ISO timestamp for custom range end |
+| `customStart` | string | ISO timestamp for custom range start. Without it the range is the last 24 hours |
+| `customEnd` | string | ISO timestamp for custom range end (default: now) |
 | `status` | string | Filter by status. Repeatable. One of `pending`, `running`, `success`, `error`, `system_error`, `external_error`, `provider_error`, `skipped`, `not_landed`, `cancelled` |
 | `source` | string | Filter by source: `workflow`, `direct`. Repeatable |
 | `network` | string | Restrict to these networks. Repeatable |
@@ -355,7 +355,7 @@ Returns a unified list of both workflow executions and direct executions with pa
 | `lowLatencyMissed` | string | `true`: only runs that had Low latency on but got Standard latency. Runs whose `startType` is not known are not found. Together with `startType`, runs that match either |
 | `startupMin` | number | Only runs whose startup took at least this, in milliseconds. For a run that has not started, the time until now or until it stopped |
 | `startupMax` | number | Only runs whose startup took less than this, in milliseconds |
-| `executionMin` | number | Only runs whose `executionMs` is at or above this. It differs from `durationMin`, whose stored duration can include the wait of a run that timed out or was cancelled |
+| `executionMin` | number | Only runs whose `executionMs` is at or above this. A run that has not ended has no `executionMs` and is not found. It differs from `durationMin`, whose stored duration can include the wait of a run that timed out or was cancelled |
 | `executionMax` | number | Only runs whose `executionMs` is below this |
 | `total` | string | `false` leaves the runs uncounted: `total` is then `null` |
 | `search` | string | Match on the run id and the workflow name for workflow runs, and the run id, type and network for direct runs. No column holding an error message is searched, so searching an error string returns an empty page. Truncated to 128 characters |

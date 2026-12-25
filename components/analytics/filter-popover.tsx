@@ -203,14 +203,14 @@ export function FilterCheckbox({
           )}
         >
           {name}
-          <span className="text-[11px] text-muted-foreground">{hint}</span>
+          <span className="text-[11px] text-foreground/70">{hint}</span>
         </span>
       ) : (
         <span className={cn("flex-1", !indented && "font-medium")}>{name}</span>
       )}
       {lockedBadge}
       {count !== undefined && !lockedBadge && (
-        <span className="text-[11px] text-muted-foreground tabular-nums">
+        <span className="text-[11px] text-foreground/70 tabular-nums">
           {count.toLocaleString("en-US")}
         </span>
       )}

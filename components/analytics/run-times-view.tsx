@@ -40,11 +40,11 @@ import { useRunTimes } from "./use-run-times";
 
 const HELP = {
   average:
-    "All times added up, divided by the number of workflow runs that started and ended. Direct runs, and older runs without a recorded start, are left out of this average.",
+    "All times added up, divided by the number of workflow runs that started and ended. Direct runs, and older runs without a recorded start, are left out of this average. A run that a condition stopped after its first step counts with the time it took.",
   slowestRun:
     "The slowest of the workflow runs that started and ended. Opens in a new tab.",
   neverStarted:
-    "Runs that stopped before their first step. They have no Execution time, so this average leaves them out. They can still count toward your plan. To find them, filter by Status: System error, Failed or Cancelled. In that list they have a Startup time and no Execution time.",
+    "Runs that stopped before their first step. They have no Execution time, so this average leaves them out. They can still count toward your plan. To find them, filter by Status: System Error, Error or Cancelled. In that list they have a Startup time and no Execution time.",
 } as const;
 
 const EMPTY_TEXT: Record<RunTimesMetric, string> = {

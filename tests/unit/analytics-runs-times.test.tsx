@@ -4,7 +4,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const { access } = vi.hoisted(() => ({ access: { canEdit: true } }));
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/hooks/use-org-access", () => ({ useOrgAccess: () => access }));
 vi.mock("next/navigation", () => {
   const router = { replace: vi.fn(), push: vi.fn() };
   const params = new URLSearchParams();
@@ -207,6 +209,18 @@ describe("the Startup and Execution columns", () => {
     expect(asked("/steps")).toEqual([]);
   });
 
+  it("offers a viewer nothing to turn on", async () => {
+    access.canEdit = false;
+    store.set(analyticsRunsAtom, page([run("pending", PENDING)]));
+    await show();
+    await act(async () =>
+      container.querySelector<HTMLElement>("tbody tr")?.click()
+    );
+    access.canEdit = true;
+    expect(container.textContent).toContain("Runner start");
+    expect(container.textContent).not.toContain("Turn on Low latency");
+  });
+
   it("links Turn on Low latency to the workflow in a new tab, unless it is deleted", async () => {
     store.set(
       analyticsRunsAtom,
@@ -345,6 +359,25 @@ describe("rows that are not finished", () => {
     expect(store.get(analyticsRunsAtom)?.runs[0].status).toBe("success");
     await wait();
     expect(calls()).toHaveLength(1);
+  });
+
+  it("leave with their total when a full reload took too long", async () => {
+    rows = [run("a")];
+    await start();
+    vi.mocked(fetch).mockImplementation(async (target) =>
+      String(target).includes("/runs?")
+        ? Response.json({ error: "This took too long." }, { status: 503 })
+        : Response.json({})
+    );
+    await act(async () => {
+      store.set(analyticsStartupFilterAtom, "over1s");
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(store.get(analyticsRunsAtom)).toBeNull();
+    expect(store.get(analyticsRunsErrorAtom)).toEqual({
+      message: "This took too long.",
+      page: 1,
+    });
   });
 
   it("ask nothing when every run has ended", async () => {
