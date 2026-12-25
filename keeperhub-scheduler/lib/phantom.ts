@@ -15,8 +15,8 @@
  * dispatch whose phantom fails is skipped rather than run unchecked.
  */
 
-import type { BlockMessage } from "./types.js";
 import { ApiError, apiRequest, apiRequestWithAttempts } from "./http-client.js";
+import type { BlockMessage } from "./types.js";
 
 /** Trigger sources the scheduler reports for phantom attribution. */
 export type PhantomTriggerSource = "schedule" | "block";

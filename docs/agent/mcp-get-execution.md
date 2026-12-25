@@ -96,7 +96,7 @@ Because the two objects are fetched concurrently rather than from one snapshot, 
 
 ### `status` says how long the run waited
 
-`status` also carries the [run times](/api/executions#run-times): `startupMs` and its parts (how long the run waited before it started), `executionMs` (how long it worked), and `startType` with `lowLatencyFallbackReason` (whether it used Low latency, and why not). `logs.execution` carries the same fields. They are numbers of milliseconds or `null`, unlike `duration`. While `startState` is `waiting`, the run has not started, also when its status is already `running`.
+`status` also carries the [run times](/api/executions#run-times): `startupMs` and its parts (how long the run waited before it started), `executionMs` (how long it worked), and `startType` with `lowLatencyFallbackReason` (whether it used Low latency, and why not). `logs.execution` carries the same fields. The fields ending in `Ms` are numbers of milliseconds or `null`, unlike `duration`, which is a string. While `startState` is `waiting`, the run has not started, also when its status is already `running`.
 
 ### `logs.logs` arrives newest-first, not in execution order
 
@@ -153,6 +153,7 @@ The `note`'s "node identifiers omitted" understates what is removed. The redacti
 | `nodeStatuses[].status` | unchanged |
 | `progress.currentNodeId` / `currentNodeName` | `null` |
 | `progress.*Steps` / `percentage` | unchanged |
+| the [run times](/api/executions#run-times) | absent |
 | `errorContext` | rebuilt as `{ failedNodeId: null, lastSuccessfulNodeId: null, lastSuccessfulNodeName: null }` — `executionTrace` and `error` are absent entirely |
 | `transactionHashes[]` | rebuilt from `hash` and `chainId` only, plus `nodeId: ""` and `nodeName: ""`. `verified`, `receiptStatus`, `network`, `blockNumber`, `gasUsed`, `verifiedAt` and `iterationIndex` are absent |
 

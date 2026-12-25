@@ -309,7 +309,7 @@ Returns a unified list of both workflow executions and direct executions with pa
 }
 ```
 
-`startedAt`, not `createdAt`: a run is dated from when it started, and a run that
+`startedAt`, not `createdAt`: a run is dated from when it was created, and a run that
 has not finished carries `completedAt: null` and `durationMs: null`. `directType`
 is set on direct executions and `null` on workflow runs, where `source`,
 `workflowId` and `workflowName` carry the identity instead. It is not an enum and
@@ -368,8 +368,8 @@ to, such as `email` or `slack`) and `state` (`delivered`, `sending` or
 Every run also has the [run times](/api/executions#run-times): how long it waited
 before it started, how long it worked, and why it did not use Low latency. On a
 direct execution `startState` is `not_applicable`, `executionMs` equals
-`durationMs`, and the other run times are `null`. `status` is the stored status,
-so a run that has not started yet can be `running`: `startState` `waiting` marks it.
+`durationMs`, and the other run times are `null`. A run that has not started yet
+can already have the `status` `running`: `startState` `waiting` marks it.
 
 ## Get Run Step Logs
 

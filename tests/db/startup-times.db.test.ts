@@ -96,6 +96,13 @@ beforeAll(async () => {
       input: { blockNumber: 122, missedSlot: true },
     },
     {
+      ...run,
+      id: `${ID}_solana`,
+      status: "pending",
+      triggerSource: "block",
+      input: { chainType: "solana", slot: 99, blockHeight: 98 },
+    },
+    {
       ...started,
       id: `${ID}_caller`,
       triggerSource: "block",
@@ -159,6 +166,11 @@ it("gives the same times in every list, from the stored row", async () => {
       blockNumber: null,
       startupMs: null,
       lowLatencySetting: false,
+    });
+    expect(byId(runs, "solana")).toMatchObject({
+      startState: "waiting",
+      trigger: "slot",
+      blockNumber: 99,
     });
     expect(byId(runs, "caller")).toMatchObject({
       trigger: "api",

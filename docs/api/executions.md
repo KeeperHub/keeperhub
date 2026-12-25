@@ -73,25 +73,25 @@ Every run also says how long it waited before it started and how long it then wo
 | Field | Meaning |
 |-------|---------|
 | `startState` | `started`; `waiting` (not started yet); `never_started` (it ended before its first step); `not_recorded` (no start time, for example a run from before these fields existed); `not_applicable` (a direct execution) |
-| `trigger` | What started the run: `schedule`, `block`, `slot` (a Solana block), `missed-slot`, `event`, `price`, `webhook`, `manual`, `api` (also MCP), or `null` when not known |
-| `blockNumber` | The block of a `block` run, or the slot of a `slot` run. `null` for every other run |
+| `trigger` | What started the run: `schedule`, `block`, `slot` (a Solana block), `missed-slot`, `event` (also a Transfer or State threshold trigger), `price`, `webhook`, `manual`, `api` (also MCP), or `null` when not known |
+| `blockNumber` | The block of a `block` run, or the slot of a `slot` run. `null` for every other run. A row that stands for many refused or skipped blocks has no number, and its `trigger` is always `block` |
 | `sourceAt` | When the thing that caused the run happened. See the table below |
 | `pickedUpAt` | When KeeperHub took the run from the queue |
 | `executionStartedAt` | When the run began to work |
-| `startupMs` | The whole wait, from `sourceAt` (or `startedAt` without one) to `executionStartedAt`. For a run that never started, until it ended. `null` while it waits |
+| `startupMs` | The whole wait, from `sourceAt` (or `startedAt` without one) to `executionStartedAt`. For a run that never started, until it ended. `null` while it waits, and when `startState` is `not_recorded` |
 | `triggerDelayMs` | The first part of the wait: until the run was created (`startedAt`) |
-| `queueMs` | The second part: until the run was picked up. For an `in-process` run, until it started |
+| `queueMs` | The second part: until the run was picked up. For an `in-process` run, until it started. For a run that never started, `null` when it is not known whether it was picked up |
 | `runnerStartMs` | The third part: until its own runner was ready |
-| `executionMs` | How long the run worked, including the time its transactions waited to be mined. `null` while it waits and when it never started |
+| `executionMs` | How long the run worked, including the time it waited for its transactions. `null` until it ends, and when it never started |
 | `startType` | `low-latency` (a warm runner), `standard` (a new runner), or `in-process` (no runner of its own). `null` means not known |
 | `lowLatencyFallbackReason` | Why a `standard` run did not use Low latency: `none_free` (no warm runner was available), `org_limited` (your organization had used its share for that minute), `not_entitled` (the plan does not include it), `unavailable` (no warm runners at that time), `other`, or `not_requested` (it could have used it, but the setting is off). `null` when it does not apply |
-| `lowLatencySetting` | Whether Low latency was on in the version the run belongs to. `null` when the trigger has no such setting. The list endpoints also return `null` once the run has started, because `startType` then says what it used |
+| `lowLatencySetting` | Whether Low latency was on in the version the run belongs to. `null` when the trigger has no such setting, and on older runs. The list endpoints also return `null` once the run has started, because `startType` then says what it used |
 
 `null` always means missing, never 0. A run refused or skipped before it started has no `startupMs` and no parts. More values may be added to `trigger`, `startType` and `lowLatencyFallbackReason`.
 
-`status` stays the stored status. A run that has not started can already be `running`; `startState` `waiting` marks it. `duration` also keeps its meaning: for a run that was cancelled or timed out it includes the wait, and `executionMs` does not.
+`status` stays the stored status. A run that has not started can already be `running`; `startState` `waiting` marks it. `duration` also keeps its meaning: for a run that was cancelled or timed out it includes the wait, and `executionMs` does not. Only when `startState` is `not_recorded` is `executionMs` the stored duration, which can then include the wait.
 
-`sourceAt` depends on the trigger:
+`sourceAt` depends on the trigger. It is `null` when no usable time was available:
 
 | Trigger | `sourceAt` |
 |---------|------------|
@@ -103,6 +103,12 @@ Every run also says how long it waited before it started and how long it then wo
 | State threshold | The time the block arrived |
 | Pyth Price | The publish time of the price |
 | Manual, webhook, API, MCP | `null`. The wait counts from `startedAt` |
+
+What the longest part of a slow startup tells you:
+
+- **`triggerDelayMs`:** the block, event or price reached KeeperHub late, or the schedule was checked late. No setting of the workflow changes this.
+- **`queueMs`:** KeeperHub was starting many runs at that moment, which is common on the full hour. Move schedules that can run at any time a few minutes away from it.
+- **`runnerStartMs`:** a new runner had to start. Turn on Low latency in the trigger's settings (`executionPriority` in the [trigger reference](/plugins/reference/triggers)), a paid plan feature. When it is on, `lowLatencyFallbackReason` says why this run did not use it.
 
 ### Summary view and pagination
 

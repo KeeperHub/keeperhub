@@ -19,6 +19,7 @@ const STARTED: RunTimesRow = {
   currentNodeId: "a",
   completedSteps: "3",
   errorCategory: null,
+  errorCode: null,
   billable: true,
   triggerSource: "schedule",
   triggeredByCredentialType: null,
@@ -112,6 +113,40 @@ describe("runTimesOf", () => {
       { ...QUEUED, status: "system_error", completedAt: at(9000) },
       [9000, 2000, 7000, null],
     ],
+    [
+      "stopped in the queue, started by hand",
+      {
+        ...QUEUED,
+        status: "cancelled",
+        sourceAt: null,
+        triggeredByCredentialType: "session",
+        completedAt: at(9000),
+      },
+      [7000, null, 7000, null],
+    ],
+    [
+      "never started, from before the times were recorded",
+      {
+        ...QUEUED,
+        status: "system_error",
+        errorCode: "P-0005",
+        sourceAt: null,
+        completedAt: at(9000),
+      },
+      [7000, null, null, null],
+    ],
+    ...["P-0001", "P-0002", "P-0004"].map(
+      (errorCode): [string, Partial<RunTimesRow>, (number | null)[]] => [
+        `picked up without a recorded time (${errorCode})`,
+        {
+          ...QUEUED,
+          status: "system_error",
+          errorCode,
+          completedAt: at(9000),
+        },
+        [9000, 2000, null, null],
+      ]
+    ),
     [
       "stopped while its runner started",
       {
@@ -243,6 +278,11 @@ describe("runTimesOf", () => {
     expect(
       runTimesOf({ ...STARTED, ...QUEUED }, "list").lowLatencySetting
     ).toBe(true);
+    // It ran, only its start was not recorded.
+    expect(
+      runTimesOf({ ...STARTED, executionStartedAt: null }, "list")
+        .lowLatencySetting
+    ).toBeNull();
   });
 });
 

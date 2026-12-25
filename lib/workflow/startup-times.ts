@@ -54,6 +54,7 @@ export type RunTimesRow = {
   currentNodeId: string | null;
   completedSteps: string | null;
   errorCategory: string | null;
+  errorCode: string | null;
   billable: boolean;
   triggerSource: string | null;
   triggeredByCredentialType: string | null;
@@ -131,9 +132,8 @@ function startupPartsOf(run: RunTimesRow, state: StartState): StartupParts {
     return { startupMs, triggerDelayMs, queueMs, runnerStartMs: null };
   }
   if (!run.pickedUpAt) {
-    // It stopped while it was still in the queue.
     const queueMs =
-      state === "never_started" && end !== null ? end - created : null;
+      end !== null && stoppedInQueue(run, state) ? end - created : null;
     return { startupMs, triggerDelayMs, queueMs, runnerStartMs: null };
   }
   const picked = Math.min(
@@ -146,6 +146,22 @@ function startupPartsOf(run: RunTimesRow, state: StartState): StartupParts {
     queueMs: picked - created,
     runnerStartMs: end === null ? null : end - picked,
   };
+}
+
+/** Codes of a run that was picked up and then failed to start. */
+const PICKED_UP_CODES = ["P-0001", "P-0002", "P-0004"];
+const CALLED_TRIGGERS: (RunTrigger | null)[] = ["manual", "webhook", "api"];
+
+/**
+ * Whether a run without a pickup time really ended in the queue. Not known
+ * when its times were not recorded: an older run, or the run_times switch.
+ */
+function stoppedInQueue(run: RunTimesRow, state: StartState): boolean {
+  return (
+    state === "never_started" &&
+    !PICKED_UP_CODES.includes(run.errorCode ?? "") &&
+    (run.sourceAt !== null || CALLED_TRIGGERS.includes(triggerOf(run).trigger))
+  );
 }
 
 /** The stored duration of a cancelled or timed-out run includes its wait, so it is capped. */
@@ -210,8 +226,8 @@ export function blockTriggerOf(blockRunInput: unknown): RunBlock {
 }
 
 /**
- * A run's API fields. A `list` shows what a started run really used, so it
- * leaves out the setting; one run by itself always has it.
+ * A run's API fields. A `list` has the setting only until the run starts: then
+ * it shows what the run really used. One run by itself always has it.
  */
 export function runTimesOf(run: RunTimesRow, view: "list" | "run"): RunTimes {
   const startState = startStateOf(run);
@@ -226,9 +242,11 @@ export function runTimesOf(run: RunTimesRow, view: "list" | "run"): RunTimes {
     startType: run.startType,
     lowLatencyFallbackReason: run.startFallbackReason,
     lowLatencySetting:
-      view === "list" && startState === "started"
-        ? null
-        : run.lowLatencySetting,
+      view === "run" ||
+      startState === "waiting" ||
+      startState === "never_started"
+        ? run.lowLatencySetting
+        : null,
   };
 }
 
