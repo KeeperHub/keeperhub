@@ -1,0 +1,277 @@
+import type { WorkflowExecutionStatus } from "@/lib/errors/execution-status";
+import { isRefusedRun } from "@/lib/notifications/failure-alerts/streak";
+import type { StartFallbackReason, StartType } from "@/lib/workflow/start-type";
+
+/**
+ * How long a run waited before it started and how long it then worked, as the
+ * API, the MCP tools and the screens show it.
+ */
+
+export type StartState =
+  | "started"
+  | "waiting"
+  | "never_started"
+  | "not_recorded"
+  | "not_applicable";
+
+export type RunTrigger =
+  | "schedule"
+  | "block"
+  | "slot"
+  | "missed-slot"
+  | "event"
+  | "price"
+  | "webhook"
+  | "manual"
+  | "api";
+
+/** The fields every run gets in the API. */
+export type RunTimes = {
+  startState: StartState;
+  trigger: RunTrigger | null;
+  blockNumber: number | null;
+  sourceAt: string | null;
+  pickedUpAt: string | null;
+  executionStartedAt: string | null;
+  startupMs: number | null;
+  triggerDelayMs: number | null;
+  queueMs: number | null;
+  runnerStartMs: number | null;
+  executionMs: number | null;
+  startType: StartType | null;
+  lowLatencyFallbackReason: StartFallbackReason | null;
+  lowLatencySetting: boolean | null;
+};
+
+type RunBlock = Pick<RunTimes, "trigger" | "blockNumber">;
+
+/** The columns of a run its times are read from. */
+export type RunTimesRow = {
+  status: WorkflowExecutionStatus;
+  startedAt: Date;
+  completedAt: Date | null;
+  duration: string | null;
+  currentNodeId: string | null;
+  completedSteps: string | null;
+  errorCategory: string | null;
+  billable: boolean;
+  triggerSource: string | null;
+  triggeredByCredentialType: string | null;
+  sourceAt: Date | null;
+  pickedUpAt: Date | null;
+  executionStartedAt: Date | null;
+  startType: StartType | null;
+  startFallbackReason: StartFallbackReason | null;
+  lowLatencySetting: boolean | null;
+  /** blockRunInputSql: the few input values of a block run that say what started it. */
+  blockRunInput: unknown;
+};
+
+const WAITING_STATUSES: readonly WorkflowExecutionStatus[] = [
+  "phantom",
+  "pending",
+  "running",
+];
+const NEVER_STARTED_STATUSES: readonly WorkflowExecutionStatus[] = [
+  "error",
+  "system_error",
+  "cancelled",
+  "skipped",
+];
+
+function startStateOf(run: RunTimesRow): StartState {
+  if (run.executionStartedAt) {
+    return "started";
+  }
+  if (run.currentNodeId || Number(run.completedSteps ?? 0) > 0) {
+    return "not_recorded";
+  }
+  if (WAITING_STATUSES.includes(run.status)) {
+    return "waiting";
+  }
+  return NEVER_STARTED_STATUSES.includes(run.status)
+    ? "never_started"
+    : "not_recorded";
+}
+
+type StartupParts = Pick<
+  RunTimes,
+  "startupMs" | "triggerDelayMs" | "queueMs" | "runnerStartMs"
+>;
+
+const NO_STARTUP: StartupParts = {
+  startupMs: null,
+  triggerDelayMs: null,
+  queueMs: null,
+  runnerStartMs: null,
+};
+
+/**
+ * Puts the times in order first, so clocks that disagree never give a negative
+ * part or a wrong sum. Null for a part that has not ended or was not recorded.
+ */
+function startupPartsOf(run: RunTimesRow, state: StartState): StartupParts {
+  if (state === "not_recorded" || state === "not_applicable") {
+    return NO_STARTUP;
+  }
+  // Refused or skipped: such a run was never going to start.
+  if (state === "never_started" && isRefusedRun(run)) {
+    return NO_STARTUP;
+  }
+  const created = run.startedAt.getTime();
+  const source = Math.min(run.sourceAt?.getTime() ?? created, created);
+  const stopped =
+    state === "never_started" ? run.completedAt : run.executionStartedAt;
+  const end = stopped && Math.max(stopped.getTime(), created);
+  const triggerDelayMs = run.sourceAt ? created - source : null;
+  const startupMs = end === null ? null : end - source;
+
+  if (run.startType === "in-process") {
+    const queueMs = end === null ? null : end - created;
+    return { startupMs, triggerDelayMs, queueMs, runnerStartMs: null };
+  }
+  if (!run.pickedUpAt) {
+    // It stopped while it was still in the queue.
+    const queueMs =
+      state === "never_started" && end !== null ? end - created : null;
+    return { startupMs, triggerDelayMs, queueMs, runnerStartMs: null };
+  }
+  const picked = Math.min(
+    Math.max(run.pickedUpAt.getTime(), created),
+    end ?? Number.POSITIVE_INFINITY
+  );
+  return {
+    startupMs,
+    triggerDelayMs,
+    queueMs: picked - created,
+    runnerStartMs: end === null ? null : end - picked,
+  };
+}
+
+/** The stored duration of a cancelled or timed-out run includes its wait, so it is capped. */
+function executionMsOf(run: RunTimesRow, state: StartState): number | null {
+  if (state === "waiting" || state === "never_started") {
+    return null;
+  }
+  const stored = run.duration === null ? Number.NaN : Number(run.duration);
+  const duration = Number.isFinite(stored) ? stored : null;
+  if (!(run.executionStartedAt && run.completedAt)) {
+    return duration;
+  }
+  const measured = run.completedAt.getTime() - run.executionStartedAt.getTime();
+  if (measured < 0) {
+    return null;
+  }
+  return duration === null ? measured : Math.min(duration, measured);
+}
+
+/** A run with one of these was started by a caller, whatever its trigger says. */
+export const CALLER_TRIGGERS = new Map<string | null, RunTrigger>([
+  ["session", "manual"],
+  ["org_api_key", "api"],
+  ["oauth", "api"],
+]);
+
+const SOURCE_TRIGGERS = new Map<string | null, RunTrigger>([
+  ["schedule", "schedule"],
+  ["scheduled", "schedule"],
+  ["block", "block"],
+  ["event", "event"],
+  ["webhook", "webhook"],
+  ["manual", "manual"],
+  ["upstream", "price"],
+  ["mcp", "api"],
+]);
+
+function wholeNumber(value: unknown): number | null {
+  return Number.isSafeInteger(value) ? (value as number) : null;
+}
+
+/** Nothing a caller sends can change it: input counts only for a block run. */
+function triggerOf(run: RunTimesRow): RunBlock {
+  const trigger =
+    CALLER_TRIGGERS.get(run.triggeredByCredentialType) ??
+    SOURCE_TRIGGERS.get(run.triggerSource) ??
+    null;
+  return trigger === "block"
+    ? blockTriggerOf(run.blockRunInput)
+    : { trigger, blockNumber: null };
+}
+
+/** What started a block run, from blockRunInputSql. */
+export function blockTriggerOf(blockRunInput: unknown): RunBlock {
+  const input = (blockRunInput ?? {}) as Record<string, unknown>;
+  if (input.missedSlot === true) {
+    return { trigger: "missed-slot", blockNumber: null };
+  }
+  return input.chainType === "solana"
+    ? { trigger: "slot", blockNumber: wholeNumber(input.slot) }
+    : { trigger: "block", blockNumber: wholeNumber(input.blockNumber) };
+}
+
+/**
+ * A run's API fields. A `list` shows what a started run really used, so it
+ * leaves out the setting; one run by itself always has it.
+ */
+export function runTimesOf(run: RunTimesRow, view: "list" | "run"): RunTimes {
+  const startState = startStateOf(run);
+  return {
+    startState,
+    ...triggerOf(run),
+    sourceAt: run.sourceAt?.toISOString() ?? null,
+    pickedUpAt: run.pickedUpAt?.toISOString() ?? null,
+    executionStartedAt: run.executionStartedAt?.toISOString() ?? null,
+    ...startupPartsOf(run, startState),
+    executionMs: executionMsOf(run, startState),
+    startType: run.startType,
+    lowLatencyFallbackReason: run.startFallbackReason,
+    lowLatencySetting:
+      view === "list" && startState === "started"
+        ? null
+        : run.lowLatencySetting,
+  };
+}
+
+type StoredTimes =
+  | "sourceAt"
+  | "pickedUpAt"
+  | "executionStartedAt"
+  | "startType"
+  | "startFallbackReason"
+  | "lowLatencySetting"
+  | "blockRunInput";
+
+/** The same row with its times as API fields instead of the stored columns. */
+export function withRunTimes<T extends RunTimesRow>(
+  run: T,
+  view: "list" | "run"
+): Omit<T, StoredTimes> & RunTimes {
+  const {
+    sourceAt: _sourceAt,
+    pickedUpAt: _pickedUpAt,
+    executionStartedAt: _executionStartedAt,
+    startType: _startType,
+    startFallbackReason: _startFallbackReason,
+    lowLatencySetting: _lowLatencySetting,
+    blockRunInput: _blockRunInput,
+    ...rest
+  } = run;
+  return { ...rest, ...runTimesOf(run, view) };
+}
+
+/** A direct execution has no queue and no runner. */
+export function directRunTimes(executionMs: number | null): RunTimes {
+  return {
+    startState: "not_applicable",
+    trigger: null,
+    blockNumber: null,
+    sourceAt: null,
+    pickedUpAt: null,
+    executionStartedAt: null,
+    ...NO_STARTUP,
+    executionMs,
+    startType: null,
+    lowLatencyFallbackReason: null,
+    lowLatencySetting: null,
+  };
+}

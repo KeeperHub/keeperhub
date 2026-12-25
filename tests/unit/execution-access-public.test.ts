@@ -47,6 +47,7 @@ import {
   redactExecutionStatusForPublicView,
   resolveExecutionViewAccess,
 } from "@/lib/workflow/execution-access";
+import { directRunTimes } from "@/lib/workflow/startup-times";
 
 const mockGetWorkflowAccess = vi.mocked(getWorkflowAccess);
 
@@ -138,21 +139,6 @@ describe("resolveExecutionViewAccess", () => {
     );
 
     expect(result).toEqual({ mode: "full", execution });
-  });
-
-  it("loads the run without the run time columns", async () => {
-    mockFindFirst.mockResolvedValue(makeExecution());
-    await resolveExecutionViewAccess(makeRequest(), EXECUTION_ID);
-    expect(mockFindFirst.mock.calls[0][0].columns).toEqual({
-      input: false,
-      output: false,
-      sourceAt: false,
-      pickedUpAt: false,
-      executionStartedAt: false,
-      startType: false,
-      startFallbackReason: false,
-      lowLatencySetting: false,
-    });
   });
 
   it("returns notFound for an anonymous session with no access", async () => {
@@ -524,6 +510,7 @@ describe("resolveExecutionViewAccess", () => {
 describe("redactExecutionStatusForPublicView", () => {
   it("strips node-identifying fields from public payloads", () => {
     const payload = {
+      ...directRunTimes(900),
       status: "error",
       pollIntervalHint: 0,
       nodeStatuses: [{ nodeId: "n1", status: "error" as const }],
@@ -534,6 +521,7 @@ describe("redactExecutionStatusForPublicView", () => {
         currentNodeId: "n1",
         currentNodeName: "Step",
         percentage: 0,
+        addedLater: "private",
       },
       errorContext: {
         failedNodeId: "n1",
@@ -558,10 +546,25 @@ describe("redactExecutionStatusForPublicView", () => {
 
     const redacted = redactExecutionStatusForPublicView(payload);
 
+    // Compared whole: a field nobody named here must not reach the public.
+    expect(Object.keys(redacted).sort()).toEqual([
+      "errorContext",
+      "nodeStatuses",
+      "pollIntervalHint",
+      "progress",
+      "status",
+      "transactionHashes",
+    ]);
     expect(redacted.pollIntervalHint).toBe(0);
     expect(redacted.nodeStatuses).toEqual([{ nodeId: "", status: "error" }]);
-    expect(redacted.progress.currentNodeId).toBeNull();
-    expect(redacted.progress.currentNodeName).toBeNull();
+    expect(redacted.progress).toEqual({
+      totalSteps: 1,
+      completedSteps: 0,
+      runningSteps: 0,
+      currentNodeId: null,
+      currentNodeName: null,
+      percentage: 0,
+    });
     expect(redacted.errorContext).toEqual({
       failedNodeId: null,
       lastSuccessfulNodeId: null,

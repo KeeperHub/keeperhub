@@ -365,6 +365,12 @@ holds `sentAt` (ISO time the alert was queued), `channels` (the methods it went
 to, such as `email` or `slack`) and `state` (`delivered`, `sending` or
 `failed`). On every other run the field is left out rather than sent as `null`.
 
+Every run also has the [run times](/api/executions#run-times): how long it waited
+before it started, how long it worked, and why it did not use Low latency. On a
+direct execution `startState` is `not_applicable`, `executionMs` equals
+`durationMs`, and the other run times are `null`. `status` is the stored status,
+so a run that has not started yet can be `running`: `startState` `waiting` marks it.
+
 ## Get Run Step Logs
 
 ```http

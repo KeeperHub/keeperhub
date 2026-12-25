@@ -291,7 +291,11 @@ describe("ChainMonitor", () => {
         "block",
         "user-1",
         expect.stringMatching(/^block:wf-1:\d+:10$/),
-        { skipIfRunning: false, sourceAt: expect.any(Date) },
+        {
+          skipIfRunning: false,
+          sourceAt: expect.any(Date),
+          input: { blockNumber: 10 },
+        },
       );
       expect(enqueueBlockTrigger).toHaveBeenCalledWith(
         expect.objectContaining({ executionId: "exec_ph" }),
@@ -1427,7 +1431,11 @@ describe("ChainMonitor", () => {
         "block",
         "user-1",
         expect.stringMatching(/^block:wf-1:1:10$/),
-        { skipIfRunning: true, sourceAt: expect.any(Date) },
+        {
+          skipIfRunning: true,
+          sourceAt: expect.any(Date),
+          input: { blockNumber: 10 },
+        },
       );
       expect(enqueueBlockTrigger).not.toHaveBeenCalled();
       await monitor.stop();
@@ -1657,6 +1665,7 @@ describe("ChainMonitor", () => {
         missedSlot: true,
         // The empty slot, not the block before it.
         sourceAt: new Date(slotStart(S0 + 1) * 1000),
+        input: { blockNumber: 500, missedSlot: true },
       });
       await monitor.stop();
     });

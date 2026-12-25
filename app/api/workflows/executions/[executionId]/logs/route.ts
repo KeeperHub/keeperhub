@@ -14,6 +14,7 @@ import { boundedJsonb } from "@/lib/workflow/bounded-jsonb";
 import { resolveAuthorizedExecution } from "@/lib/workflow/execution-access";
 import { isTruncatedOutput } from "@/lib/workflow/output-limits";
 import { executionLogNotDeleted } from "@/lib/workflow/soft-delete";
+import { withRunTimes } from "@/lib/workflow/startup-times";
 
 type TruncatedMarker = {
   _truncated: true;
@@ -82,7 +83,7 @@ export async function GET(
     // provider URLs, so drop every URL there; other steps may legitimately
     // reference user-owned URLs.
     const scrubbedExecution = {
-      ...execution,
+      ...withRunTimes(execution, "run"),
       error:
         execution.error === null ? null : redactSecretUrls(execution.error),
     };

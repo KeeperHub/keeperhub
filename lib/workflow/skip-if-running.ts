@@ -211,8 +211,9 @@ export function insertPhantomUnlessRunning(
       .insert(workflowExecutions)
       .values({
         ...values,
-        // One row counts many skips, so it has no one source time.
+        // One row counts many skips, so it has no one source time or block.
         sourceAt: null,
+        input: {},
         status: "skipped",
         billable: false,
         error: SKIPPED_WHILE_RUNNING,

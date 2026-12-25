@@ -1130,6 +1130,10 @@ export class ChainMonitor {
             ? triggerData.slotTimestamp
             : triggerData.blockTimestamp,
         ),
+        input: {
+          blockNumber: triggerData.blockNumber,
+          missedSlot: triggerData.missedSlot,
+        },
       });
 
     // Refused on plan grounds: the executor would refuse the same run. Skipping

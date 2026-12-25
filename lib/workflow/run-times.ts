@@ -7,6 +7,7 @@ import {
   lowLatencyAppliesTo,
 } from "@/lib/workflow/execution-priority";
 import type { StartFallbackReason, StartType } from "@/lib/workflow/start-type";
+import { CALLER_TRIGGERS } from "@/lib/workflow/startup-times";
 
 /**
  * When a run was caused, picked up and started, on its workflow_executions
@@ -17,15 +18,19 @@ const SOURCE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const SOURCE_MAX_AHEAD_MS = 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 
-/** Left out of answers that return the whole run row. */
-export const RUN_TIME_COLUMNS_HIDDEN = {
-  sourceAt: false,
-  pickedUpAt: false,
-  executionStartedAt: false,
-  startType: false,
-  startFallbackReason: false,
-  lowLatencySetting: false,
-} as const;
+/**
+ * The input values that say which block started a run (RunTimesRow.blockRunInput).
+ * Null for any other run, so a caller's own input is never read here.
+ */
+export function blockRunInputSql(): SQL<unknown> {
+  const { input, triggerSource, triggeredByCredentialType } =
+    workflowExecutions;
+  const callers = sql.join(
+    [...CALLER_TRIGGERS.keys()].map((type) => sql`${type}`),
+    sql`, `
+  );
+  return sql`CASE WHEN ${triggerSource} = 'block' AND COALESCE(${triggeredByCredentialType}, '') NOT IN (${callers}) THEN jsonb_build_object('blockNumber', ${input}->'blockNumber', 'missedSlot', ${input}->'missedSlot', 'chainType', ${input}->'chainType', 'slot', ${input}->'slot') END`;
+}
 
 /** The message field a source time was read from. */
 export type SourceTimeField =

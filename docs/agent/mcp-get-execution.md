@@ -94,6 +94,10 @@ Because the two objects are fetched concurrently rather than from one snapshot, 
 
 `duration` has no equivalent on `status.progress`, but it is not a single field: `logs.execution.duration` is the run total and each entry in `logs.logs` carries its own `duration` for that step. Both are Postgres `numeric` columns, which serialize as strings to avoid precision loss. Per-step durations survive `nodeIds` filtering, so you can get step timings without requesting any input/output data.
 
+### `status` says how long the run waited
+
+`status` also carries the [run times](/api/executions#run-times): `startupMs` and its parts (how long the run waited before it started), `executionMs` (how long it worked), and `startType` with `lowLatencyFallbackReason` (whether it used Low latency, and why not). `logs.execution` carries the same fields. They are numbers of milliseconds or `null`, unlike `duration`. While `startState` is `waiting`, the run has not started, also when its status is already `running`.
+
 ### `logs.logs` arrives newest-first, not in execution order
 
 The per-node entries in `logs.logs` are ordered by `timestamp` descending — the most recently completed node first. That is reverse-chronological, not the order the workflow actually ran in. If you need execution order:
