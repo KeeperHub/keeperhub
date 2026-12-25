@@ -117,12 +117,23 @@ describe("runTimesOf", () => {
       "stopped in the queue, started by hand",
       {
         ...QUEUED,
-        status: "cancelled",
+        status: "error",
         sourceAt: null,
         triggeredByCredentialType: "session",
         completedAt: at(9000),
       },
       [7000, null, 7000, null],
+    ],
+    [
+      "cancelled without a recorded pickup",
+      {
+        ...QUEUED,
+        status: "cancelled",
+        sourceAt: null,
+        triggeredByCredentialType: "session",
+        completedAt: at(9000),
+      },
+      [7000, null, null, null],
     ],
     [
       "never started, from before the times were recorded",
@@ -135,7 +146,7 @@ describe("runTimesOf", () => {
       },
       [7000, null, null, null],
     ],
-    ...["P-0001", "P-0002", "P-0004"].map(
+    ...["P-0001", "P-0002", "P-0003", "P-0004"].map(
       (errorCode): [string, Partial<RunTimesRow>, (number | null)[]] => [
         `picked up without a recorded time (${errorCode})`,
         {

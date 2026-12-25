@@ -85,7 +85,7 @@ Every run also says how long it waited before it started and how long it then wo
 | `executionMs` | How long the run worked, including the time it waited for its transactions. `null` until it ends, and when it never started |
 | `startType` | `low-latency` (a warm runner), `standard` (a new runner), or `in-process` (no runner of its own). `null` means not known |
 | `lowLatencyFallbackReason` | Why a `standard` run did not use Low latency: `none_free` (no warm runner was available), `org_limited` (your organization had used its share for that minute), `not_entitled` (the plan does not include it), `unavailable` (no warm runners at that time), `other`, or `not_requested` (it could have used it, but the setting is off). `null` when it does not apply |
-| `lowLatencySetting` | Whether Low latency was on in the version the run belongs to. `null` when the trigger has no such setting, and on older runs. The list endpoints also return `null` once the run has started, because `startType` then says what it used |
+| `lowLatencySetting` | Whether Low latency was on in the version the run belongs to. `null` when the trigger has no such setting, when the run did not come from its trigger, and on older runs. The list endpoints also return `null` once the run has started, because `startType` then says what it used |
 
 `null` always means missing, never 0. A run refused or skipped before it started has no `startupMs` and no parts. More values may be added to `trigger`, `startType` and `lowLatencyFallbackReason`.
 
@@ -106,9 +106,9 @@ Every run also says how long it waited before it started and how long it then wo
 
 What the longest part of a slow startup tells you:
 
-- **`triggerDelayMs`:** the block, event or price reached KeeperHub late, or the schedule was checked late. No setting of the workflow changes this.
-- **`queueMs`:** KeeperHub was starting many runs at that moment, which is common on the full hour. Move schedules that can run at any time a few minutes away from it.
-- **`runnerStartMs`:** a new runner had to start. Turn on Low latency in the trigger's settings (`executionPriority` in the [trigger reference](/plugins/reference/triggers)), a paid plan feature. When it is on, `lowLatencyFallbackReason` says why this run did not use it.
+- **`triggerDelayMs`:** the block, event or price reached KeeperHub late, or the schedule was checked late. For a Block or Event trigger on your own RPC endpoint, a slow endpoint adds to it. A missed-slot run always has at least 4 seconds here.
+- **`queueMs`:** Usually KeeperHub was starting many runs at that moment, which is common on the full hour. Move schedules that can run at any time a few minutes away from it.
+- **`runnerStartMs`:** for a `standard` run, a new runner had to start. For Schedule, Block, Event, Transfer and Pyth Price triggers you can turn on Low latency in the trigger's settings (`executionPriority` in the [trigger reference](/plugins/reference/triggers)), a paid plan feature. When it was already on, `lowLatencyFallbackReason` says why this run did not use it.
 
 ### Summary view and pagination
 

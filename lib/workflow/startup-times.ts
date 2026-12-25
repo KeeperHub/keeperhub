@@ -148,17 +148,19 @@ function startupPartsOf(run: RunTimesRow, state: StartState): StartupParts {
   };
 }
 
-/** Codes of a run that was picked up and then failed to start. */
-const PICKED_UP_CODES = ["P-0001", "P-0002", "P-0004"];
+/** Codes of a run that may have been picked up before it failed to start. */
+const PICKED_UP_CODES = ["P-0001", "P-0002", "P-0003", "P-0004"];
 const CALLED_TRIGGERS: (RunTrigger | null)[] = ["manual", "webhook", "api"];
 
 /**
  * Whether a run without a pickup time really ended in the queue. Not known
  * when its times were not recorded: an older run, or the run_times switch.
+ * Only a run that left the queue can be cancelled.
  */
 function stoppedInQueue(run: RunTimesRow, state: StartState): boolean {
   return (
     state === "never_started" &&
+    run.status !== "cancelled" &&
     !PICKED_UP_CODES.includes(run.errorCode ?? "") &&
     (run.sourceAt !== null || CALLED_TRIGGERS.includes(triggerOf(run).trigger))
   );
