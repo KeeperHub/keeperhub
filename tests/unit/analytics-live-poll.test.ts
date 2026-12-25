@@ -85,6 +85,8 @@ describe("the timer of the Analytics page", () => {
 
   it("keeps looking when there was nothing to ask, and ends on stop", async () => {
     const next = vi.fn(() => null);
+    const add = vi.spyOn(document, "addEventListener");
+    const remove = vi.spyOn(document, "removeEventListener");
     poll = startLivePoll(next);
     await seconds(30);
     expect(next).toHaveBeenCalledTimes(3);
@@ -92,5 +94,6 @@ describe("the timer of the Analytics page", () => {
     await seconds(30);
     expect(next).toHaveBeenCalledTimes(3);
     expect(vi.getTimerCount()).toBe(0);
+    expect(remove.mock.calls).toEqual(add.mock.calls);
   });
 });

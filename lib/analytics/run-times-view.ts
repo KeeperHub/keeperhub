@@ -156,6 +156,8 @@ type PlanState = {
   /** Billing is on and the plan is known. */
   canOffer: boolean;
   planLacksIt: boolean;
+  /** Whether the reader may change a workflow. */
+  canEdit: boolean;
 };
 
 /** Nobody asked for Low latency here, or the plan lacks it and nobody got it. */
@@ -188,12 +190,12 @@ export type LowLatencyNote = {
 /** The note under Startup times, or null when there is nothing to gain. */
 export function lowLatencyNote(
   data: RunTimesResponse,
-  { canOffer, planLacksIt }: PlanState
+  { canOffer, planLacksIt, canEdit }: PlanState
 ): LowLatencyNote | null {
   const runCount = data.couldUseLowLatency?.runCount ?? 0;
   const averageMs = data.couldUseLowLatency?.averageRunnerStartMs ?? null;
   if (
-    !canOffer ||
+    !(canOffer && (planLacksIt || canEdit)) ||
     data.metric !== "startup" ||
     runCount === 0 ||
     !isLowLatencyUnused(data, planLacksIt)

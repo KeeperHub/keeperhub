@@ -679,10 +679,11 @@ describe("the time limit", () => {
     const answers = await Promise.race([
       requests,
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 8000)),
-    ]);
-    for (const connection of held) {
-      connection.release();
-    }
+    ]).finally(() => {
+      for (const connection of held) {
+        connection.release();
+      }
+    });
     await requests;
     expect(answers?.map((answer) => answer.status)).toEqual([
       200, 200, 200, 200,

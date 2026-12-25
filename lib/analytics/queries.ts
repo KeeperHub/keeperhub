@@ -1199,7 +1199,7 @@ export function getTimeSeries(
       organizationId,
       range,
       projectId,
-      timeZone,
+      timeZone.toLowerCase(),
     ]),
     compute
   );

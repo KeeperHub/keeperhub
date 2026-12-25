@@ -28,7 +28,7 @@ Returns aggregated analytics for the organization including run counts, success 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `range` | string | Time range: `1h`, `24h`, `7d`, `30d`, `custom` (default: `24h`). An unrecognised value is not rejected: `?range=90d` falls through to the `24h` offset |
-| `customStart` | string | ISO timestamp for custom range start. Without it the range is the last 24 hours |
+| `customStart` | string | ISO timestamp for custom range start. Without it the range starts 24 hours ago |
 | `customEnd` | string | ISO timestamp for custom range end (default: now) |
 | `projectId` | string | Restrict the figures to one workflow project. It also removes direct executions from the response entirely, so `totalRuns` and `totalGasWei` lose their direct half. `sponsoredGasWei` is workflow-only on every request and has no direct half to lose: the parameter narrows it to the project rather than halving it |
 
@@ -170,7 +170,7 @@ Usage is recorded per hour, so buckets are never narrower than one hour, and a w
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `range` | string | Time range: `1h`, `24h`, `7d`, `30d`, `custom` (default: `24h`) |
-| `customStart` | string | ISO timestamp for custom range start. Without it the range is the last 24 hours |
+| `customStart` | string | ISO timestamp for custom range start. Without it the range starts 24 hours ago |
 | `customEnd` | string | ISO timestamp for custom range end (default: now) |
 | `tz` | string | IANA time zone the buckets are truncated in (default: `UTC`) |
 
@@ -249,7 +249,7 @@ It counts workflow runs created in the range that started and have ended. Direct
 |-----------|------|-------------|
 | `metric` | string | Required. `startup`, `execution` or `total`. Any other value is answered with `400` |
 | `range` | string | Time range: `1h`, `24h`, `7d`, `30d`, `custom` (default: `24h`) |
-| `customStart` | string | ISO timestamp for custom range start. Without it the range is the last 24 hours |
+| `customStart` | string | ISO timestamp for custom range start. Without it the range starts 24 hours ago |
 | `customEnd` | string | ISO timestamp for custom range end (default: now) |
 | `tz` | string | IANA time zone the buckets are truncated in (default: `UTC`) |
 | `projectId` | string | Restrict the answer to one workflow project. An unknown project gives an empty answer |
@@ -342,7 +342,7 @@ Returns a unified list of both workflow executions and direct executions with pa
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `range` | string | Time range filter (same as summary) |
-| `customStart` | string | ISO timestamp for custom range start. Without it the range is the last 24 hours |
+| `customStart` | string | ISO timestamp for custom range start. Without it the range starts 24 hours ago |
 | `customEnd` | string | ISO timestamp for custom range end (default: now) |
 | `status` | string | Filter by status. Repeatable. One of `pending`, `running`, `success`, `error`, `system_error`, `external_error`, `provider_error`, `skipped`, `not_landed`, `cancelled` |
 | `source` | string | Filter by source: `workflow`, `direct`. Repeatable |

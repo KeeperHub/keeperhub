@@ -434,7 +434,10 @@ export function useAnalytics(): UseAnalyticsReturn {
       return null;
     }
     if (streamFailedRef.current) {
-      const page = store.get(analyticsRunsAtom)?.page;
+      // After an error there may be no list, only the page that was asked for.
+      const page =
+        store.get(analyticsRunsErrorAtom)?.page ??
+        store.get(analyticsRunsAtom)?.page;
       return async () => (await loadAll(page)) && (await reloadOpenedSteps());
     }
     const hasUnfinished =

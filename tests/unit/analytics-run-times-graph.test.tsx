@@ -13,6 +13,9 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/auth-client", () => ({
   authClient: { useActiveOrganization: () => ({ data: { id: "org" } }) },
 }));
+vi.mock("@/lib/hooks/use-org-access", () => ({
+  useOrgAccess: () => ({ canEdit: true }),
+}));
 vi.mock("@/hooks/use-features", () => ({
   useFeatureLock: () => ({ locked: false, canOffer: false }),
 }));
@@ -153,6 +156,15 @@ describe("the run times graphs", () => {
     expect(asked()[1]).toContain("range=7d");
     await act(async () => store.set(analyticsRefreshCountAtom, 1));
     expect(asked()).toHaveLength(3);
+  });
+
+  it("show nothing of the old range while the new one loads", async () => {
+    url.chart = "startup-times";
+    await render();
+    expect(text()).toContain("12.6s");
+    vi.mocked(fetch).mockReturnValue(new Promise(() => undefined));
+    await act(async () => store.set(analyticsRangeAtom, "7d"));
+    expect(text()).not.toContain("12.6s");
   });
 
   it("show the average, the change and the runs that never started", async () => {

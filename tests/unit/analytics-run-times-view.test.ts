@@ -138,8 +138,8 @@ describe("Recorded since", () => {
 });
 
 describe("the Low latency note", () => {
-  const free = { canOffer: true, planLacksIt: true };
-  const paid = { canOffer: true, planLacksIt: false };
+  const free = { canOffer: true, planLacksIt: true, canEdit: true };
+  const paid = { canOffer: true, planLacksIt: false, canEdit: true };
 
   it("gives the number from 20 runs and over 5 seconds", () => {
     expect(lowLatencyNote(response(), free)).toEqual({
@@ -164,10 +164,12 @@ describe("the Low latency note", () => {
     expect(
       lowLatencyNote(response({ couldUseLowLatency: none }), free)
     ).toBeNull();
-    expect(
-      lowLatencyNote(response(), { canOffer: false, planLacksIt: false })
-    ).toBeNull();
+    expect(lowLatencyNote(response(), { ...paid, canOffer: false })).toBeNull();
     expect(lowLatencyNote(response({ metric: "total" }), free)).toBeNull();
+    expect(lowLatencyNote(response(), { ...paid, canEdit: false })).toBeNull();
+    expect(
+      lowLatencyNote(response(), { ...free, canEdit: false })
+    ).not.toBeNull();
   });
 
   it("gives way to the column once Low latency was asked for", () => {

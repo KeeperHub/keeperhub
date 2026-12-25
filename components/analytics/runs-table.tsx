@@ -820,7 +820,7 @@ export function RunsTable(): ReactNode {
   const searchParams = useSearchParams();
   const [pageLoading, setPageLoading] = useAtom(analyticsPageLoadingAtom);
 
-  const currentPage = runsData?.page ?? 1;
+  const currentPage = runsError?.page ?? runsData?.page ?? 1;
   const pageSize = runsData?.pageSize ?? 50;
 
   const handlePageChange = useCallback(

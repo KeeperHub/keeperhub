@@ -29,6 +29,7 @@ import {
   analyticsCustomStartAtom,
   analyticsRangeAtom,
 } from "@/lib/atoms/analytics";
+import { useOrgAccess } from "@/lib/hooks/use-org-access";
 import { cn } from "@/lib/utils";
 import { LOW_LATENCY_START_FEATURE_ID } from "@/lib/workflow/execution-priority";
 import { ChartLegend, TotalsLine } from "./chart-parts";
@@ -234,7 +235,12 @@ function LoadedTimes({
   const range = useAtomValue(analyticsRangeAtom);
   const { canOffer, locked } = useFeatureLock(LOW_LATENCY_START_FEATURE_ID);
   const averages = shownAverages(data);
-  const note = lowLatencyNote(data, { canOffer, planLacksIt: locked });
+  const { canEdit } = useOrgAccess();
+  const note = lowLatencyNote(data, {
+    canOffer,
+    planLacksIt: locked,
+    canEdit,
+  });
   if (!averages) {
     return (
       <>

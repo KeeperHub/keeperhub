@@ -29,6 +29,7 @@ import { normalizeRunsResponse } from "@/lib/analytics/runs-response";
 import type { RunsResponse, UnifiedRun } from "@/lib/analytics/types";
 import {
   analyticsLoadingAtom,
+  analyticsOpenedStepsAtom,
   analyticsRunsAtom,
   analyticsRunsErrorAtom,
   analyticsStartupFilterAtom,
@@ -176,6 +177,11 @@ describe("the Startup and Execution columns", () => {
           completedAt: at(338_000),
         }),
         run("hand", { startType: "in-process", startupMs: 300 }),
+        run("before", {
+          startState: undefined,
+          executionMs: undefined,
+          durationMs: 4200,
+        }),
         run("old", {
           startState: "not_recorded",
           startupMs: null,
@@ -192,6 +198,7 @@ describe("the Startup and Execution columns", () => {
     expect(cell("never", "startup")).toContain("5m 40s");
     expect(cell("never", "execution")).toBe("-");
     expect(cell("hand", "startup")).toBe("0.3s");
+    expect(cell("before", "execution")).toBe("4.2s");
     expect(cell("old", "startup")).toBe("-");
     expect(container.textContent).toContain("Pending");
   });
@@ -244,6 +251,36 @@ describe("the Startup and Execution columns", () => {
   });
 });
 
+describe("the steps of an opened row", () => {
+  const click = (): Promise<void> =>
+    act(async () => container.querySelector<HTMLElement>("tbody tr")?.click());
+  const kept = (): string[] => Object.keys(store.get(analyticsOpenedStepsAtom));
+
+  it("are not kept when the row closed before they came", async () => {
+    store.set(analyticsRunsAtom, page([run("a")]));
+    await show();
+    let answer: (response: Response) => void = () => undefined;
+    vi.mocked(fetch).mockReturnValue(
+      new Promise<Response>((resolve) => {
+        answer = resolve;
+      })
+    );
+    await click();
+    await click();
+    await act(async () => answer(Response.json([])));
+    expect(kept()).toEqual([]);
+  });
+
+  it("go when the row leaves the list", async () => {
+    store.set(analyticsRunsAtom, page([run("a")]));
+    await show();
+    await click();
+    expect(kept()).toEqual(["a"]);
+    await act(async () => store.set(analyticsRunsAtom, page([run("b")])));
+    expect(kept()).toEqual([]);
+  });
+});
+
 describe("the end of the list with a Startup filter", () => {
   const NOTE = "Showing the newest 2,000 runs.";
   const next = (): HTMLButtonElement | undefined =>
@@ -283,6 +320,20 @@ describe("a list that took too long", () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
       "This took too long."
     );
+    // The arrows belong to the page that was asked for.
+    expect(container.textContent).toContain("101\u2013150 of 312");
+    vi.mocked(fetch).mockClear();
+    await act(async () =>
+      container
+        .querySelector<HTMLElement>('[aria-label="Previous page"]')
+        ?.click()
+    );
+    expect(asked("/runs?")[0]).toContain("page=2");
+    store.set(analyticsRunsErrorAtom, {
+      message: "This took too long.",
+      page: 3,
+    });
+    await act(async () => undefined);
     vi.mocked(fetch).mockClear();
     vi.mocked(fetch).mockResolvedValueOnce(
       Response.json(page([run("b")], { page: 3 }))
@@ -378,6 +429,16 @@ describe("rows that are not finished", () => {
       message: "This took too long.",
       page: 1,
     });
+  });
+
+  it("ask for the page that took too long, not for the first", async () => {
+    rows = [run("a")];
+    await start();
+    act(() => streams.at(-1)?.onerror?.());
+    store.set(analyticsRunsAtom, null);
+    store.set(analyticsRunsErrorAtom, { message: "Too long", page: 3 });
+    await wait();
+    expect(asked("/runs?")[0]).toContain("page=3");
   });
 
   it("ask nothing when every run has ended", async () => {
