@@ -268,7 +268,10 @@ async function observeInTransaction(
           dispatchKey,
           sourceAt: recordTimes
             ? newRunSourceAt(
-                sourceTimeFromSeconds(evaluated.signal.publishTime)
+                sourceTimeFromSeconds(
+                  evaluated.signal.publishTime,
+                  "publish_time"
+                )
               )
             : null,
           lowLatencySetting: lowLatencySettingFor(

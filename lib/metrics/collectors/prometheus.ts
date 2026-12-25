@@ -865,6 +865,13 @@ const executorWarmPoolClaimsTotal = getOrCreateCounter(
   ["claim_result", "trigger_type"]
 );
 
+const runSourceTimeDroppedTotal = getOrCreateCounter(
+  apiRegistry,
+  "keeperhub_run_source_time_dropped_total",
+  "Source times of runs that failed their check and were stored as null, by message field and reason. The run itself is not affected",
+  ["field", "reason"]
+);
+
 // Broadcast attempts, bumped by the process that performed the broadcast and
 // merged into the executor's registry via the counter-delta ingest. The
 // workflow.executions counters on Job pods use the same channel; the delta
@@ -1778,6 +1785,7 @@ const counterMap: Record<string, Counter> = {
   "ratelimit.mcp.degraded.total": mcpRateLimitDegraded,
   "protocol.alias.redirect.total": protocolAliasRedirects,
   "executor.warm_pool.claims.total": executorWarmPoolClaimsTotal,
+  "workflow.run.source_time.dropped.total": runSourceTimeDroppedTotal,
 };
 
 const errorCounterMap: Record<string, Counter> = {

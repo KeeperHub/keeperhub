@@ -10,12 +10,21 @@ const h = vi.hoisted(() => ({
   claimPhantom: vi.fn(),
   claimPending: vi.fn(),
   insertRun: vi.fn(),
+  updateRun: vi.fn(),
   warmStart: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
 vi.mock("drizzle-orm/postgres-js", () => ({
-  drizzle: () => ({ insert: () => ({ values: h.insertRun }) }),
+  drizzle: () => ({
+    insert: () => ({ values: h.insertRun }),
+    update: () => ({
+      set: (fields: unknown) => {
+        h.updateRun(fields);
+        return { where: () => Promise.resolve() };
+      },
+    }),
+  }),
 }));
 vi.mock("./low-latency", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./low-latency")>()),
@@ -71,6 +80,7 @@ vi.mock("./lib/db-helpers", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./lib/db-helpers")>()),
   claimPhantomForExecution: h.claimPhantom,
   claimPendingForExecution: h.claimPending,
+  failExecutionAsSystemError: async () => false,
 }));
 
 import { processMessage } from "./index";
@@ -140,6 +150,26 @@ describe("run times, from the message to the runner", () => {
       type: "standard",
       fallbackReason: reason,
     });
+  });
+
+  it("keeps the start and its reason when the Job cannot be created", async () => {
+    h.warmStart.mockResolvedValue("miss");
+    h.createJob.mockRejectedValue(new Error("no quota"));
+    await send(BLOCK).catch(() => undefined);
+    expect(h.updateRun).toHaveBeenCalledTimes(1);
+    expect(h.updateRun.mock.calls[0][0]).toMatchObject({
+      status: "system_error",
+      errorCode: "P-0002",
+      errorType: "system",
+      errorCategory: "infrastructure",
+      error: "Failed to create job: no quota",
+      startType: "standard",
+      startFallbackReason: "none_free",
+    });
+
+    h.switchesOff.add("run_times");
+    await send(BLOCK).catch(() => undefined);
+    expect(h.updateRun.mock.calls[1][0]).not.toHaveProperty("startType");
   });
 
   it("tells a warm runner how the run starts, and makes no Job", async () => {

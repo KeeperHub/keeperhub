@@ -9,7 +9,7 @@ import type { ExecutorMessage } from "./types";
 export function messageSourceTime(message: ExecutorMessage): Date | null {
   switch (message.triggerType) {
     case "schedule":
-      return scheduleSourceTime(message.triggerTime);
+      return scheduleSourceTime(message.triggerTime, "trigger_time");
     case "block": {
       // Messages that fail the schema still arrive while HMAC mode only warns.
       const data = message.triggerData as
@@ -19,13 +19,17 @@ export function messageSourceTime(message: ExecutorMessage): Date | null {
       return sourceTimeFromSeconds(
         data?.missedSlot === true
           ? data.slotTimestamp
-          : (data?.blockTimestamp ?? data?.blockTime)
+          : (data?.blockTimestamp ?? data?.blockTime),
+        "block_time"
       );
     }
     case "event":
-      return sourceTimeFromIso(message.sourceAt);
+      return sourceTimeFromIso(message.sourceAt, "source_at");
     case "upstream":
-      return sourceTimeFromSeconds(message.triggerData?.publishTime);
+      return sourceTimeFromSeconds(
+        message.triggerData?.publishTime,
+        "publish_time"
+      );
     default:
       return null;
   }

@@ -57,7 +57,9 @@ import {
   lowLatencySettingFor,
   newRunSourceAt,
   pickedUpAt,
+  type RunStart,
   recordsRunTimes,
+  runStartFields,
 } from "../lib/workflow/run-times";
 import { checkConcurrencyLimit } from "../lib/workflow/concurrency";
 import { hashWorkflowDefinition } from "../lib/workflow/content-hash";
@@ -421,6 +423,12 @@ async function dispatchExecution(params: {
           `[Executor] Warm pool ${warmResult} for execution ${executionId}; starting a per-run Job`
         );
       }
+      const start: RunStart | undefined = recordTimes
+        ? {
+            type: "standard",
+            fallbackReason: standardStartReason(lowLatency, warmResult),
+          }
+        : undefined;
       try {
         const job = await createWorkflowJob({
           workflowId,
@@ -433,12 +441,7 @@ async function dispatchExecution(params: {
             receivedAt: latency?.at("received"),
             observedAt: latency?.at("observed"),
           },
-          start: recordTimes
-            ? {
-                type: "standard",
-                fallbackReason: standardStartReason(lowLatency, warmResult),
-              }
-            : undefined,
+          start,
         });
 
         console.log(
@@ -459,6 +462,8 @@ async function dispatchExecution(params: {
             errorType: "system",
             errorCategory: "infrastructure",
             completedAt: new Date(),
+            // No runner will write how this run was meant to start.
+            ...(start && runStartFields(start)),
           })
           .where(eq(workflowExecutions.id, executionId));
 

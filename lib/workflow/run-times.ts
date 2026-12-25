@@ -1,5 +1,7 @@
 import { type SQL, sql } from "drizzle-orm";
 import { workflowExecutions } from "@/lib/db/schema";
+import { getMetricsCollector } from "@/lib/metrics";
+import { MetricNames } from "@/lib/metrics/types";
 import { isSwitchedOff } from "@/lib/platform-switches";
 import {
   getWorkflowExecutionPriority,
@@ -26,33 +28,81 @@ export const RUN_TIME_COLUMNS_HIDDEN = {
   lowLatencySetting: false,
 } as const;
 
-/** The time, or null when it is not a time from 7 days ago to 1 minute ahead. */
-function plausible(ms: number, now: number): Date | null {
-  return ms >= now - SOURCE_MAX_AGE_MS && ms <= now + SOURCE_MAX_AHEAD_MS
-    ? new Date(ms)
-    : null;
+/** The message field a source time was read from. */
+export type SourceTimeField =
+  | "source_at"
+  | "trigger_time"
+  | "block_time"
+  | "publish_time";
+
+/** Counted and never logged: a broken sender would repeat it on every run. */
+function dropped(
+  field: SourceTimeField,
+  reason: "not_a_time" | "too_old" | "too_far_ahead"
+): null {
+  getMetricsCollector().incrementCounter(MetricNames.RUN_SOURCE_TIME_DROPPED, {
+    field,
+    reason,
+  });
+  return null;
 }
 
+/** The time, or null when it is not a time from 7 days ago to 1 minute ahead. */
+function plausible(
+  ms: number,
+  field: SourceTimeField,
+  now: number
+): Date | null {
+  if (!Number.isFinite(ms)) {
+    return dropped(field, "not_a_time");
+  }
+  if (ms < now - SOURCE_MAX_AGE_MS) {
+    return dropped(field, "too_old");
+  }
+  if (ms > now + SOURCE_MAX_AHEAD_MS) {
+    return dropped(field, "too_far_ahead");
+  }
+  return new Date(ms);
+}
+
+/** Null for a missing value too, which is not counted as dropped. */
 export function sourceTimeFromSeconds(
   value: unknown,
+  field: SourceTimeField,
   now: number = Date.now()
 ): Date | null {
-  return typeof value === "number" ? plausible(value * 1000, now) : null;
+  if (value === undefined || value === null) {
+    return null;
+  }
+  return plausible(
+    typeof value === "number" ? value * 1000 : Number.NaN,
+    field,
+    now
+  );
 }
 
 export function sourceTimeFromIso(
   value: unknown,
+  field: SourceTimeField,
   now: number = Date.now()
 ): Date | null {
-  return typeof value === "string" ? plausible(Date.parse(value), now) : null;
+  if (value === undefined || value === null) {
+    return null;
+  }
+  return plausible(
+    typeof value === "string" ? Date.parse(value) : Number.NaN,
+    field,
+    now
+  );
 }
 
 /** Schedules run at minute precision, so a schedule's time is its next full minute. */
 export function scheduleSourceTime(
   value: unknown,
+  field: SourceTimeField,
   now: number = Date.now()
 ): Date | null {
-  const time = sourceTimeFromIso(value, now);
+  const time = sourceTimeFromIso(value, field, now);
   return time && new Date(Math.ceil(time.getTime() / MINUTE_MS) * MINUTE_MS);
 }
 

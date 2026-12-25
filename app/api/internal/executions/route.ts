@@ -285,8 +285,8 @@ export async function POST(request: Request): Promise<NextResponse> {
   const sourceAt = (await recordsRunTimes())
     ? newRunSourceAt(
         source === "schedule"
-          ? scheduleSourceTime(body.sourceAt)
-          : sourceTimeFromIso(body.sourceAt)
+          ? scheduleSourceTime(body.sourceAt, "source_at")
+          : sourceTimeFromIso(body.sourceAt, "source_at")
       )
     : null;
 
