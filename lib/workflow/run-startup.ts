@@ -325,7 +325,7 @@ export function startupPartHelp(
       : `${help} It is not known when this run was triggered, so Startup counts from its creation.`;
   }
   return run.trigger === "schedule"
-    ? `${help} A schedule set to "Every N minutes" is checked once a minute.`
+    ? `${help} A schedule set to "Every N minutes" can wait up to a minute.`
     : help;
 }
 

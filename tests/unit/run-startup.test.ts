@@ -354,7 +354,7 @@ describe("the three parts", () => {
 
 describe("the help of a part", () => {
   it.each([
-    [{}, "once a minute"],
+    [{}, "up to a minute"],
     [{ trigger: "event", sourceAt: null, triggerDelayMs: null }, "not known"],
   ] satisfies [Partial<RunWithTimes>, string][])(
     "explains the Trigger delay of %o",
