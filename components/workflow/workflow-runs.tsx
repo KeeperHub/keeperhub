@@ -38,7 +38,6 @@ import { api, type ExecutionSummary } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
 import { getCustomerRunErrorMessage } from "@/lib/errors/customer-message";
 import {
-  NOT_LANDED_LATER,
   type NodeExecutionStatus,
 } from "@/lib/errors/execution-status";
 import {
@@ -53,7 +52,6 @@ import {
   loopPassEntryOf,
   loopPassPaidRunText,
   NOT_LANDED_STEP_POINTER,
-  NOT_MINED_YET_TEXT,
   type NodeOutcome,
   nodeOutcomeOf,
   notIncludedReasonText,
