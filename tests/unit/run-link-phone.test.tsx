@@ -56,6 +56,7 @@ vi.mock("@/components/workflow/config/action-config", () => ({
 }));
 
 import { ConfigurationOverlay } from "@/components/overlays/configuration-overlay";
+import { PanelInner } from "@/components/workflow/node-config-panel";
 import { useRunLink } from "@/components/workflow/use-run-link";
 import {
   currentWorkflowIdAtom,
@@ -110,9 +111,12 @@ function Page({ workflowId }: { workflowId: string }) {
   return Shown && <Shown overlayId="o1" />;
 }
 
-async function show(workflowId: string | null): Promise<void> {
+async function show(
+  workflowId: string | null,
+  loadedId = workflowId
+): Promise<void> {
   page.query = workflowId === "wf-1" ? "tab=runs&run=old-1" : "";
-  store.set(currentWorkflowIdAtom, workflowId);
+  store.set(currentWorkflowIdAtom, loadedId);
   await act(async () => {
     root.render(
       <Provider store={store}>
@@ -120,6 +124,10 @@ async function show(workflowId: string | null): Promise<void> {
       </Provider>
     );
   });
+  await settle();
+}
+
+async function settle(): Promise<void> {
   for (let i = 0; i < 8; i += 1) {
     await act(async () => {
       await Promise.resolve();
@@ -168,6 +176,11 @@ describe("a link to one run on a phone", () => {
     expect(overlay.open).not.toHaveBeenCalled();
   });
 
+  it("opens no overlay while another workflow is still loaded", async () => {
+    await show("wf-1", "wf-2");
+    expect(overlay.open).not.toHaveBeenCalled();
+  });
+
   it("opens no second overlay when the phone is turned and back", async () => {
     await show("wf-1");
     page.isMobile = false;
@@ -189,6 +202,37 @@ describe("a link to one run on a phone", () => {
     await act(async () => {
       await overlay.push.mock.calls[0][1].onConfirm();
     });
+    expect(deleteExecutions).toHaveBeenCalledWith("wf-1");
+    expect(container.textContent).toContain("This run was not found");
+  });
+});
+
+describe("a link to one run on a wide screen", () => {
+  it("goes away when the panel's Clear All deletes the runs", async () => {
+    page.query = "tab=runs&run=old-1";
+    store.set(currentWorkflowIdAtom, "wf-1");
+    await act(async () => {
+      root.render(
+        <Provider store={store}>
+          <PanelInner />
+        </Provider>
+      );
+    });
+    await settle();
+    expect(container.textContent).toContain("Step of old-1");
+    getExecutionLogs.mockResolvedValue({
+      execution: { ...RUN, deletedAt: AT },
+      logs: [],
+    });
+    const click = (text: string) =>
+      act(async () => {
+        [...document.querySelectorAll("button")]
+          .findLast((button) => button.textContent?.trim() === text)
+          ?.click();
+      });
+    await click("Clear All");
+    await click("Delete");
+    await settle();
     expect(deleteExecutions).toHaveBeenCalledWith("wf-1");
     expect(container.textContent).toContain("This run was not found");
   });
