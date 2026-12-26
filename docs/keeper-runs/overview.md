@@ -30,6 +30,8 @@ Click on any run to expand and view node-by-node execution details. Each step sh
 - **INPUT Section**: Expandable view of the data received by the node
 - **OUTPUT Section**: Expandable view of the data produced by the node
 
+When all steps have finished but the run still shows as running, KeeperHub is reading the receipts of its transactions once more before it saves the result. The run then shows "Checking transactions" under its steps. This is usually quick, and can take a minute or more when a network is slow to answer.
+
 ## Working with Run Data
 
 ### Viewing Input and Output

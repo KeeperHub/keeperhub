@@ -98,6 +98,7 @@ import {
   isTruncatedOutput,
   MAX_STORED_OUTPUT_BYTES,
 } from "@/lib/workflow/output-limits";
+import { stepsDoneAt } from "@/lib/workflow/checking-transactions";
 import { refusalSummary } from "@/lib/workflow/refusal-summary";
 import { runLogsDue } from "@/lib/workflow/run-polling";
 import {
@@ -126,6 +127,7 @@ import {
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
+import { CheckingTransactions } from "./checking-transactions";
 import { RunCardHeader, runCardStepCount } from "./run-card-header";
 
 type ExecutionLog = {
@@ -1973,6 +1975,7 @@ export function WorkflowRuns({
           refused && organizationId ? refusalFixLink(execution.error) : null;
         const refusedLine = refusalSummary(execution);
         const showSkipped = Boolean(skippedReason || refusedLine);
+        const doneAt = stepsDoneAt(execution.status, executionLogs);
         const durationMs = parseDurationMs(execution.duration);
         // From the runs list, so a closed run has it too.
         const stepCount = runCardStepCount(
@@ -2106,6 +2109,7 @@ export function WorkflowRuns({
                 ) : (
                   renderSteps(executionLogs)
                 )}
+                {doneAt !== null && <CheckingTransactions key={doneAt} />}
               </div>
             )}
           </div>
