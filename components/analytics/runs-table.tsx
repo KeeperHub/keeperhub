@@ -26,16 +26,17 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import {
-  FAILURE_KINDS,
-  failureKindDescription,
-} from "@/lib/analytics/failure-kinds";
+import { TOOLTIP_SURFACE } from "@/components/workflow/status-tooltip";
+import { FAILURE_KINDS } from "@/lib/analytics/failure-kinds";
 import { buildRunsQuery, runsPageCount } from "@/lib/analytics/runs-query";
 import {
   normalizeRunsResponse,
   type WireRunsResponse,
 } from "@/lib/analytics/runs-response";
-import { STATUS_DISPLAY } from "@/lib/analytics/status-display";
+import {
+  failureKindDescription,
+  STATUS_DISPLAY,
+} from "@/lib/analytics/status-display";
 import type {
   NormalizedStatus,
   RunAlert,
@@ -95,11 +96,6 @@ const NON_DIGIT_RE = /\D/;
 
 /** Placeholder for a cell whose value does not apply to this row. */
 const NO_VALUE = "-";
-
-// The default tooltip surface inverts the page; run details read better on the
-// same panel the rest of the table uses. The arrow goes with it.
-const TOOLTIP_SURFACE =
-  "border bg-popover text-popover-foreground shadow-md [&>span]:hidden";
 
 const CHAIN_LIST = new Intl.ListFormat("en-US", {
   style: "long",

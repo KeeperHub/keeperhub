@@ -101,7 +101,7 @@ describe("opening rows of the Analytics runs table with the keyboard", () => {
     ]);
     expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
       "Run of Keeper, Success, 5m ago",
-      "Run of Payer, Error, 5m ago",
+      "Run of Payer, Failed, 5m ago",
       "Run of transfer, Success, 5m ago",
     ]);
   });

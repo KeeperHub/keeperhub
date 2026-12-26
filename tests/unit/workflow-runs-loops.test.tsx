@@ -139,7 +139,7 @@ describe("a loop in the Runs panel", () => {
       logs: [step("loop", [0, 0], null), step("read", [1, 1], 0)],
     });
     await openRun();
-    expect(row("loop")?.textContent).toBe("loop<1ms");
+    expect(row("loop")?.textContent).toBe("loopSuccess<1ms");
     expect(row("loop")?.querySelector(TITLE)).not.toBeNull();
   });
 
@@ -160,7 +160,7 @@ describe("a loop in the Runs panel", () => {
     }
     expect(row("Iteration 1")?.textContent).toBe("Iteration 1<1ms");
     expect(row("Iteration 1")?.querySelector(TITLE)).not.toBeNull();
-    expect(row("read")?.textContent).toBe("read<1ms");
+    expect(row("read")?.textContent).toBe("readSuccess<1ms");
     expect(row("read")?.querySelector(TITLE)).not.toBeNull();
     expect(row("Iteration 2")?.textContent).toBe("Iteration 23s");
   });
@@ -213,8 +213,8 @@ describe("a loop in the Runs panel", () => {
   });
 
   it.each([
-    ["parallel", "Iteration 1", "inner loop", "Iteration 1"],
-    ["sequential", "Iteration 12s", "inner loop1s", "Iteration 11s"],
+    ["parallel", "Iteration 1", "inner loopSuccess", "Iteration 1"],
+    ["sequential", "Iteration 12s", "inner loopSuccess1s", "Iteration 11s"],
   ])(
     "with %s iterations and a loop inside, shows only times it knows",
     async (concurrency, iteration, innerLoop, innerIteration) => {
