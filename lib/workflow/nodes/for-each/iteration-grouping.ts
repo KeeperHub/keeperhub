@@ -230,38 +230,27 @@ function withInnerSteps<T extends IterationLogFields>(
   );
 }
 
-/** How many iterations a For Each step was about to run, from its output. */
-function plannedIterations(output: unknown): number {
-  const { arrayLength, maxIterations } = (output ?? {}) as {
-    arrayLength?: unknown;
-    maxIterations?: unknown;
-  };
-  return Math.min(
-    typeof arrayLength === "number" ? arrayLength : Number.POSITIVE_INFINITY,
-    typeof maxIterations === "number" ? maxIterations : Number.POSITIVE_INFINITY
-  );
-}
-
 /**
- * Whether steps of a loop inside are under the wrong iteration. They are
- * placed by start time alone, so iterations that ran at the same time mix
- * them up. It shows when a step is twice in an inner iteration, or when a
- * loop has more iterations than it was about to run.
+ * Whether steps of the loops inside can be under the wrong iteration. They are
+ * placed by start time alone, which fails when iterations ran at the same time.
+ * A For Each step's input is its settings.
  */
-export function hasMixedInnerSteps<
-  T extends IterationLogFields & { output?: unknown },
->(iterations: IterationGroup<T>[], lookup: ChildLogsLookup<T>): boolean {
-  return iterations.some(({ logs }) =>
-    groupLogsByIteration(logs, lookup).some(
-      (entry) =>
-        entry.type === FOR_EACH_GROUP_TYPE &&
-        (entry.iterations.length > plannedIterations(entry.forEachLog.output) ||
-          entry.iterations.some(
-            (inner) =>
-              new Set(inner.logs.map((log) => log.nodeId)).size <
-              inner.logs.length
-          ) ||
-          hasMixedInnerSteps(entry.iterations, lookup))
+export function hasMixedInnerSteps<T extends IterationLogFields>(
+  forEachLog: T & { input?: unknown },
+  iterations: IterationGroup<T>[]
+): boolean {
+  const { concurrency, concurrencyLimit } = (forEachLog.input ?? {}) as {
+    concurrency?: unknown;
+    concurrencyLimit?: unknown;
+  };
+  const ranAtOnce =
+    concurrency === "parallel" ||
+    (concurrency === "custom" && Number(concurrencyLimit) > 1);
+  return (
+    ranAtOnce &&
+    iterations.length > 1 &&
+    iterations.some(({ logs }) =>
+      logs.some((log) => log.nodeType === "For Each")
     )
   );
 }

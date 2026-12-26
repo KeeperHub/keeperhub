@@ -875,47 +875,32 @@ describe("iterationsLengthMs", () => {
     expect(iterationsLengthMs([], lookup)).toBeNull();
   });
 
-  it("knows when iterations at the same time mix up the steps of a loop inside", () => {
-    const inner = (iteration: number, start: number) =>
-      loop("inner", start, {
-        forEachNodeId: "outer",
-        iterationIndex: iteration,
-      });
-    const body = (index: number, time: [number, number]) =>
-      step("inner", index, time, { nodeId: "body" });
-    const parallel = loopOf([
-      loop("outer", 0),
-      inner(0, 1),
-      inner(1, 2),
-      body(0, [3, 13]),
-      body(0, [4, 9]),
-    ]);
-    expect(hasMixedInnerSteps(parallel.iterations, parallel.lookup)).toBe(true);
-    // The second list was empty, so no step is there twice.
-    const planned = (
-      iteration: number,
-      start: number,
-      arrayLength: number
-    ) => ({
-      ...inner(iteration, start),
-      output: { arrayLength, maxIterations: 5 },
-    });
-    const oneEmpty = loopOf([
-      loop("outer", 0),
-      planned(0, 1, 1),
-      planned(1, 2, 0),
-      body(0, [3, 13]),
-    ]);
-    expect(hasMixedInnerSteps(oneEmpty.iterations, oneEmpty.lookup)).toBe(true);
-    const inTurn = loopOf([
-      loop("outer", 0),
-      inner(0, 1),
-      body(0, [2, 3]),
-      body(1, [3, 4]),
-      inner(1, 5),
-      body(0, [6, 7]),
-      body(1, [7, 9]),
-    ]);
-    expect(hasMixedInnerSteps(inTurn.iterations, inTurn.lookup)).toBe(false);
-  });
+  it.each([
+    [{ concurrency: "parallel" }, true],
+    [{ concurrency: "custom", concurrencyLimit: "3" }, true],
+    [{ concurrency: "custom", concurrencyLimit: "1" }, false],
+    [{ concurrency: "sequential" }, false],
+    [{}, false],
+    [null, false],
+  ])(
+    "with the settings %j, steps of a loop inside can be mixed up: %s",
+    (input, expected) => {
+      const inner = (iteration: number, start: number) =>
+        loop("inner", start, {
+          forEachNodeId: "outer",
+          iterationIndex: iteration,
+        });
+      const outer = { ...loop("outer", 0), input };
+      const { iterations } = loopOf([outer, inner(0, 1), inner(1, 2)]);
+      expect(hasMixedInnerSteps(outer, iterations)).toBe(expected);
+      // One iteration, or none with a loop inside, has nothing to mix up.
+      expect(hasMixedInnerSteps(outer, iterations.slice(0, 1))).toBe(false);
+      const plain = loopOf([
+        outer,
+        step("outer", 0, [1, 2]),
+        step("outer", 1, [1, 3]),
+      ]);
+      expect(hasMixedInnerSteps(outer, plain.iterations)).toBe(false);
+    }
+  );
 });

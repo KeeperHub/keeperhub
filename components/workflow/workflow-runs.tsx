@@ -726,6 +726,7 @@ function ForEachLogGroup({
   iterations,
   collectLog,
   lookup,
+  isInsideMixed = false,
   expandedLogs,
   onToggleLog,
   getStatusIcon,
@@ -737,6 +738,8 @@ function ForEachLogGroup({
   iterations: IterationGroup<ExecutionLog>[];
   collectLog: ExecutionLog | null;
   lookup: ChildLogsLookup<ExecutionLog>;
+  /** Its steps may belong to another iteration of the loop around it. */
+  isInsideMixed?: boolean;
   expandedLogs: Set<string>;
   onToggleLog: (id: string) => void;
   getStatusIcon: (status: string) => JSX.Element;
@@ -767,7 +770,7 @@ function ForEachLogGroup({
   );
   // The loop's own step ends at once, so its length is that of its iterations.
   const loopMs = iterationsLengthMs(iterations, lookup);
-  const isMixed = hasMixedInnerSteps(iterations, lookup);
+  const isMixed = isInsideMixed || hasMixedInnerSteps(forEachLog, iterations);
   const displayLog: ExecutionLog = {
     ...forEachLog,
     status: hasAnyIterationError ? "error" : forEachLog.status,
@@ -775,6 +778,7 @@ function ForEachLogGroup({
       iterations.length > 0
         ? (loopMs?.toString() ?? null)
         : forEachLog.duration,
+    ...(isInsideMixed && { duration: null }),
   };
 
   const iterationsContent =
@@ -806,6 +810,7 @@ function ForEachLogGroup({
                             getStatusDotClass={getStatusDotClass}
                             getStatusIcon={getStatusIcon}
                             isFirst={subIdx === 0}
+                            isInsideMixed={isMixed}
                             isLast={subIdx === subEntries.length - 1}
                             iterations={subEntry.iterations}
                             key={subEntry.forEachLog.id}

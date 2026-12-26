@@ -133,23 +133,32 @@ describe("a loop in the Runs panel", () => {
     expect(row("Iteration 2")?.textContent).toContain("23s");
   });
 
-  it("shows no iteration time when the steps of a loop inside are mixed up", async () => {
-    getExecutionLogs.mockResolvedValue({
-      execution: { id: "r1", status: "error", transactionHashes: [] },
-      logs: [
-        step("loop", [0, 0], null),
-        { ...step("inner loop", [1, 1], 0), id: "inner-0" },
-        { ...step("inner loop", [2, 2], 1), id: "inner-1" },
-        { ...step("read", [3, 13], 0, "inner loop"), id: "read-0" },
-        { ...step("read", [4, 9], 0, "inner loop"), id: "read-1" },
-      ],
-    });
-    await openRun();
-    expect(row("loop")?.textContent).toContain("12s");
-    await act(async () => {
-      row("loop")?.click();
-    });
-    expect(row("Iteration 1")?.textContent).toBe("Iteration 1");
-    expect(row("Iteration 2")?.textContent).toBe("Iteration 2");
-  });
+  it.each([
+    ["parallel", "Iteration 1", "inner loop"],
+    ["sequential", "Iteration 12s", "inner loop1s"],
+  ])(
+    "with %s iterations and a loop inside, shows only times it knows",
+    async (concurrency, iteration, innerLoop) => {
+      getExecutionLogs.mockResolvedValue({
+        execution: { id: "r1", status: "error", transactionHashes: [] },
+        logs: [
+          { ...step("loop", [0, 0], null), input: { concurrency } },
+          { ...step("inner loop", [1, 1], 0), id: "inner-0" },
+          { ...step("read", [2, 3], 0, "inner loop"), id: "read-0" },
+          { ...step("inner loop", [4, 4], 1), id: "inner-1" },
+          { ...step("read", [5, 13], 0, "inner loop"), id: "read-1" },
+        ],
+      });
+      await openRun();
+      expect(row("loop")?.textContent).toContain("12s");
+      await act(async () => {
+        row("loop")?.click();
+      });
+      expect(row("Iteration 1")?.textContent).toBe(iteration);
+      await act(async () => {
+        row("Iteration 1")?.click();
+      });
+      expect(row("inner loop")?.textContent).toBe(innerLoop);
+    }
+  );
 });
