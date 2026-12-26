@@ -494,7 +494,7 @@ function SearchBox(): ReactNode {
     <div className="relative w-56">
       <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-foreground/70" />
       <Input
-        className="h-8 pl-9 text-sm"
+        className="h-8 pl-9 text-sm placeholder:text-foreground/70"
         onChange={(e) => setDraft(e.target.value)}
         placeholder="Search name or run id..."
         value={draft}

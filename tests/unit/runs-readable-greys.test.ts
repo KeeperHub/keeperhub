@@ -25,6 +25,13 @@ describe("text of the run screens", () => {
     expect(faint).toEqual([]);
   });
 
+  // The input has the faint grey of its own too.
+  it("overrides the grey of the search box's placeholder", () => {
+    expect(
+      readFileSync("components/analytics/runs-filters.tsx", "utf8")
+    ).toMatch(/<Input\n\s+className="[^"]*placeholder:text-foreground\/70/);
+  });
+
   // The alert has the faint grey of its own; only the red error box does not use it.
   it("overrides the grey of every neutral alert in the Runs panel", () => {
     const alerts = readFileSync("components/workflow/workflow-runs.tsx", "utf8")
