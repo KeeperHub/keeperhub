@@ -20,26 +20,29 @@ export function useRunLink(workflowId: string): void {
   const setOpenedRunLink = useSetAtom(openedRunLinkAtom);
   const runId = useSearchParams()?.get(RUN_LINK_PARAM) ?? null;
 
-  // On phones the panel is an overlay, so the link opens it.
-  const overlayRunIdRef = useRef<string | null>(null);
+  // On phones the panel is an overlay, so the link opens it, once per visit to the workflow.
+  const openedOverlayRef = useRef<{
+    workflowId: string;
+    runId: string;
+  } | null>(null);
   useEffect(() => {
+    if (openedOverlayRef.current?.workflowId !== workflowId) {
+      openedOverlayRef.current = null;
+    }
     if (
       isMobile &&
       runId &&
       currentWorkflowId === workflowId &&
-      overlayRunIdRef.current !== runId
+      openedOverlayRef.current?.runId !== runId
     ) {
-      overlayRunIdRef.current = runId;
+      openedOverlayRef.current = { workflowId, runId };
       open(ConfigurationOverlay, {}, CONFIGURATION_OVERLAY_OPTIONS);
     }
   }, [isMobile, runId, currentWorkflowId, workflowId, open]);
 
-  // Leaving the workflow forgets the link, so that going back opens the run again.
+  // The atom outlives this page, so leaving the workflow forgets the link: going back opens the run again.
   useEffect(
-    () => () => {
-      overlayRunIdRef.current = null;
-      setOpenedRunLink(null);
-    },
+    () => () => setOpenedRunLink(null),
     [workflowId, setOpenedRunLink]
   );
 }

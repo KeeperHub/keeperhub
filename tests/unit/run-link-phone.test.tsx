@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // A link to one run on the workflow page: the phone overlay, and going back to it.
 import { createStore, Provider } from "jotai";
-import { act, type ComponentType, useState } from "react";
+import { act, type ComponentType, Fragment, StrictMode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -100,6 +100,8 @@ const STEP = {
 let container: HTMLDivElement;
 let root: Root;
 let store: ReturnType<typeof createStore>;
+/** StrictMode runs every effect twice, as in development. */
+let Mode: typeof StrictMode | typeof Fragment;
 
 /** The workflow page, with the overlay it opened. */
 function Page({ workflowId }: { workflowId: string }) {
@@ -119,9 +121,11 @@ async function show(
   store.set(currentWorkflowIdAtom, loadedId);
   await act(async () => {
     root.render(
-      <Provider store={store}>
-        {workflowId && <Page workflowId={workflowId} />}
-      </Provider>
+      <Mode>
+        <Provider store={store}>
+          {workflowId && <Page workflowId={workflowId} />}
+        </Provider>
+      </Mode>
     );
   });
   await settle();
@@ -139,6 +143,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   Element.prototype.scrollIntoView = vi.fn();
   page.isMobile = true;
+  Mode = Fragment;
   getExecutions.mockResolvedValue({
     executions: [],
     nextCursor: null,
@@ -168,6 +173,13 @@ describe("a link to one run on a phone", () => {
     expect(container.textContent).toContain("Step of old-1");
     await show("wf-1");
     expect(overlay.open).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the overlay once in development", async () => {
+    Mode = StrictMode;
+    await show("wf-1");
+    expect(overlay.open).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("Step of old-1");
   });
 
   it("opens no overlay on a wide screen", async () => {
@@ -240,9 +252,12 @@ describe("a link to one run on a wide screen", () => {
 
 describe("leaving the workflow", () => {
   it.each([
-    ["another page", null],
-    ["another workflow", "wf-2"],
-  ])("to %s and going back opens the run again", async (_, other) => {
+    ["another page", null, Fragment],
+    ["another workflow", "wf-2", Fragment],
+    ["another page, in development,", null, StrictMode],
+    ["another workflow, in development,", "wf-2", StrictMode],
+  ])("to %s and going back opens the run again", async (_, other, mode) => {
+    Mode = mode;
     await show("wf-1");
     expect(store.get(openedRunLinkAtom)).toBe("old-1");
     await show(other);
