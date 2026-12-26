@@ -251,8 +251,8 @@ describe("recordTransactionHashIfPresent (KEEP-470)", () => {
     clearExecution(executionId);
   });
 
-  // The Solana steps that report no chainId (transfer-spl-token,
-  // call-solana-program-anchor, send-raw-solana-instruction) stay dropped:
+  // The Solana steps that report no chainId (call-solana-program-anchor,
+  // send-raw-solana-instruction) stay dropped:
   // reconcileTransactionHashes fails a batch conclusively for a hash it cannot
   // attribute to a chain, so recording theirs would fail runs that succeeded.
   it("ignores a base58 signature from a step that reported no chainId", () => {

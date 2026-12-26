@@ -50,11 +50,10 @@ import type { StepContext } from "./step-handler";
  * A hash with no chainId keeps the 0x test on purpose. reconcileTransactionHashes
  * fails the whole batch conclusively for a hash it cannot attribute to a chain,
  * so admitting a base58 hash from a step that reports no chainId
- * (transfer-spl-token-core, call-solana-program-core,
- * send-raw-solana-instruction-core) would settle runs that actually succeeded
- * as failed. Those steps not reporting chainId is a separate defect; dropping
- * their hash is what happens today and is the lesser of the two errors until
- * it is fixed.
+ * (call-solana-program-core, send-raw-solana-instruction-core) would settle
+ * runs that actually succeeded as failed. Those steps not reporting chainId is
+ * a separate defect; dropping their hash is what happens today and is the
+ * lesser of the two errors until it is fixed.
  *
  * Both helpers are imported from leaf modules rather than provider-factory /
  * validate-chain-address: this file is reachable from executor.workflow.ts,
