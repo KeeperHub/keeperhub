@@ -21,7 +21,7 @@ type Journal = { entries: { idx: number; tag: string; when: number }[] };
 export const skipMigrationTests =
   !process.env.DATABASE_URL || process.env.SKIP_INFRA_TESTS === "true";
 
-function urlOf(database: string): string {
+export function urlOf(database: string): string {
   const url = new URL(process.env.DATABASE_URL ?? "");
   url.pathname = `/${database}`;
   return url.toString();

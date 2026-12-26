@@ -327,7 +327,8 @@ cmd_up() {
     -e CI=true \
     -e TEST_API_KEY=protocol-local-api-key \
     -e INTEGRATION_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000 \
-    -e WORKFLOW_TARGET_WORLD=@workflow/world-postgres \
+    -e WORKFLOW_TARGET_WORLD=./lib/workflow/signed-world.mjs \
+    -e WORKFLOW_DELIVERY_HMAC_SECRET=protocol-local-workflow-delivery-secret \
     -e AWS_ENDPOINT_URL=http://localhost:4566 -e AWS_ACCESS_KEY_ID=test -e AWS_SECRET_ACCESS_KEY=test -e AWS_REGION=us-east-1 \
     -e SAFE_FETCH_SHADOW=true \
     -e SANDBOX_BACKEND=remote -e SANDBOX_URL=http://localhost:8787 \
