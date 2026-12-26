@@ -87,7 +87,7 @@ Every run also says how long it waited before it started and how long it then wo
 | `lowLatencyFallbackReason` | Why a `standard` run did not use Low latency: `none_free` (no warm runner was available), `org_limited` (your organization had used its share for that minute), `not_entitled` (the plan does not include it), `unavailable` (no warm runners at that time), `other`, or `not_requested` (it could have used it, but the setting is off). `null` when it does not apply |
 | `lowLatencySetting` | Whether Low latency was on in the version the run belongs to. `null` when the trigger has no such setting, when the run did not come from its trigger, and on older runs. The list endpoints also return `null` once the run has started, because `startType` then says what it used |
 
-`null` always means missing, never 0. A run refused or skipped before it started has no `startupMs` and no parts. More values may be added to `trigger`, `startType` and `lowLatencyFallbackReason`.
+`null` always means missing, never 0. A run refused or skipped before it started has no `startupMs` and no parts. A refused run, and the row that counts many skipped blocks, also have no `sourceAt`, `pickedUpAt`, `startType` or `lowLatencySetting`. An expired price signal is `skipped` too, but keeps its times. More values may be added to `trigger`, `startType` and `lowLatencyFallbackReason`.
 
 `status` stays the stored status. A run that has not started can already be `running`; `startState` `waiting` marks it. `duration` also keeps its meaning: for a run that was cancelled or timed out it includes the wait, and `executionMs` does not. Only when `startState` is `not_recorded` is `executionMs` the stored duration, which can then include the wait.
 
@@ -95,7 +95,7 @@ Every run also says how long it waited before it started and how long it then wo
 
 | Trigger | `sourceAt` |
 |---------|------------|
-| Schedule | The time the run was due. KeeperHub checks schedules once a minute, so an interval such as "every 5 minutes" can wait up to a minute for that check |
+| Schedule | The time the run was due. A schedule set to "Every N minutes" is checked once a minute, so its runs can wait up to a minute for the check. A preset such as "Every 15 minutes" or a cron expression hardly waits |
 | Block | The block's timestamp. The wait therefore includes the time the block needed to reach KeeperHub |
 | Block, for a missed slot | The start of the empty slot. The wait includes at least 4 seconds, in which KeeperHub waits for a late block |
 | Event, Transfer | The timestamp of the event's block. `null` when the node returns no usable one, as on Avalanche |
@@ -105,7 +105,7 @@ Every run also says how long it waited before it started and how long it then wo
 
 What the longest part of a slow startup tells you:
 
-- **`triggerDelayMs`:** the block, event or price reached KeeperHub late, or the schedule waited for the check that runs once a minute. For a Block or Event trigger on your own RPC endpoint, a slow endpoint adds to it. A missed-slot run always has at least 4 seconds here.
+- **`triggerDelayMs`:** the block, event or price reached KeeperHub late, or the schedule waited for its check. A cron expression such as `*/5 * * * *` waits less than "Every N minutes". For a Block or Event trigger on your own RPC endpoint, a slow endpoint adds to it. A missed-slot run always has at least 4 seconds here.
 - **`queueMs`:** usually KeeperHub was starting many runs at that moment, which is common on the full hour. Move schedules that can run at any time a few minutes away from it.
 - **`runnerStartMs`:** for a `standard` run, a new runner had to start. For Schedule, Block, Event, Transfer and Pyth Price triggers you can turn on Low latency in the trigger's settings (`executionPriority` in the [trigger reference](/plugins/reference/triggers)), a paid plan feature. When it was already on, `lowLatencyFallbackReason` says why this run did not use it.
 
