@@ -14,9 +14,9 @@ import {
   clockTime,
   latencyOf,
   type RunWithTimes,
-  STARTUP_PART_HELP,
   type StartupPart,
   startupAction,
+  startupPartHelp,
   startupParts,
   startupSentence,
 } from "@/lib/workflow/run-startup";
@@ -27,9 +27,11 @@ const LOW_LATENCY_DOCS_URL =
 
 function PartRow({
   part,
+  help,
   stoppedBarClass,
 }: {
   part: StartupPart;
+  help: string;
   /** The colour of the run's status, for the part it stopped in. */
   stoppedBarClass: string;
 }): ReactNode {
@@ -40,7 +42,7 @@ function PartRow({
       <div className="flex items-baseline gap-2 text-xs tabular-nums">
         <ExplainedText
           className={timed ? undefined : "text-foreground/70"}
-          text={STARTUP_PART_HELP[part.name]}
+          text={help}
         >
           {part.name}
         </ExplainedText>
@@ -162,6 +164,7 @@ export function RunStartup({
       <ul className="space-y-2">
         {startupParts(run, now).map((part) => (
           <PartRow
+            help={startupPartHelp(part.name, run)}
             key={part.name}
             part={part}
             stoppedBarClass={stoppedBarClass}
