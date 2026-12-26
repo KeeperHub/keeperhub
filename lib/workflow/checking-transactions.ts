@@ -1,17 +1,23 @@
+import { isRecordableTransactionHash } from "@/lib/workflow/executor/step-success-tracker";
+
 type StepFields = {
   nodeType: string;
   completedAt: Date | string | null;
   output?: unknown;
 };
 
-/** A trigger's hash is of the transaction it saw, not of one the run sent. */
+/** A transaction the server reads again; a trigger's is one it saw, not one the run sent. */
 function sentTransaction({ nodeType, output }: StepFields): boolean {
+  if (nodeType === "trigger" || typeof output !== "object" || output === null) {
+    return false;
+  }
+  const { transactionHash, chainId } = output as {
+    transactionHash?: unknown;
+    chainId?: unknown;
+  };
   return (
-    nodeType !== "trigger" &&
-    typeof output === "object" &&
-    output !== null &&
-    typeof (output as { transactionHash?: unknown }).transactionHash ===
-      "string"
+    typeof transactionHash === "string" &&
+    isRecordableTransactionHash(transactionHash, chainId)
   );
 }
 

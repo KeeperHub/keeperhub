@@ -28,6 +28,8 @@ import { stepsDoneAt } from "@/lib/workflow/checking-transactions";
 import { currentWorkflowIdAtom } from "@/lib/workflow/store";
 
 const HASH = `0x${"ab".repeat(32)}`;
+const SIGNATURE =
+  "5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW";
 const at = (second: number): string =>
   new Date(1_796_000_000_000 + second * 1000).toISOString();
 
@@ -56,6 +58,11 @@ describe("stepsDoneAt", () => {
     expect(stepsDoneAt("running", [step("a", 5), step("b", 3)])).toBe(
       Date.parse(at(5))
     );
+    expect(
+      stepsDoneAt("running", [
+        step("a", 5, { output: { transactionHash: SIGNATURE, chainId: 101 } }),
+      ])
+    ).toBe(Date.parse(at(5)));
     // A later step that sent nothing does not change that.
     expect(
       stepsDoneAt("running", [step("a", 5), step("b", 9, { output: {} })])
@@ -68,6 +75,11 @@ describe("stepsDoneAt", () => {
     ["a step still runs", "running", [step("a", 5), step("b", null)]],
     ["no step sent a transaction", "running", [step("a", 5, { output: {} })]],
     ["there are no steps", "running", []],
+    [
+      "the server does not check it, as for a Solana step without its chain",
+      "running",
+      [step("a", 5, { output: { transactionHash: SIGNATURE } })],
+    ],
     [
       "only the trigger names a transaction",
       "running",
