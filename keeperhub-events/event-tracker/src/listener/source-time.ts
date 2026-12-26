@@ -3,12 +3,11 @@ const MAX_AHEAD_MS = 60 * 1000;
 
 /**
  * When an event's block was produced: the log's own time (raw JSON-RPC, hex
- * seconds) when it is plausible, else when the block reached this tracker.
- * Some nodes send no time, or 0, so it is checked for each log.
+ * seconds). Undefined when it is missing or not plausible: some nodes send no
+ * time, or 0.
  */
 export function eventSourceAt(
   log: object,
-  arrivedAt: number | undefined,
   now: number = Date.now(),
 ): string | undefined {
   const { blockTimestamp } = log as { blockTimestamp?: unknown };
@@ -17,9 +16,5 @@ export function eventSourceAt(
       ? Number(blockTimestamp) * 1000
       : Number.NaN;
   const plausible = logged >= now - MAX_AGE_MS && logged <= now + MAX_AHEAD_MS;
-  return isoTime(plausible ? logged : arrivedAt);
-}
-
-export function isoTime(epochMs: number | undefined): string | undefined {
-  return epochMs === undefined ? undefined : new Date(epochMs).toISOString();
+  return plausible ? new Date(logged).toISOString() : undefined;
 }

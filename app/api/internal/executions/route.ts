@@ -25,7 +25,6 @@ import {
   lowLatencySettingFor,
   newRunSourceAt,
   recordsRunTimes,
-  scheduleSourceTime,
   sourceTimeFromIso,
 } from "@/lib/workflow/run-times";
 import { insertPhantomUnlessRunning } from "@/lib/workflow/skip-if-running";
@@ -283,11 +282,7 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   const attribution = buildAttribution({ request, source });
   const sourceAt = (await recordsRunTimes())
-    ? newRunSourceAt(
-        source === "schedule"
-          ? scheduleSourceTime(body.sourceAt, "source_at")
-          : sourceTimeFromIso(body.sourceAt, "source_at")
-      )
+    ? newRunSourceAt(sourceTimeFromIso(body.sourceAt, "source_at"))
     : null;
 
   const values = {

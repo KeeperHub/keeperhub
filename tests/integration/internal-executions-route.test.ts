@@ -1,3 +1,5 @@
+import type { SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -289,6 +291,16 @@ describe("POST /api/internal/executions", () => {
       expect((await create()).status).toBe(201);
       expect(insertedValues?.sourceAt).not.toBeNull();
       expect(insertedValues?.lowLatencySetting).toBe(true);
+    });
+
+    it("stores a schedule's time as sent, not rounded to a minute", async () => {
+      const minute = Math.floor(Date.now() / 60_000) * 60_000;
+      const sourceAt = new Date(minute - 42_000).toISOString();
+      await create({ triggerSource: "schedule", sourceAt });
+      const { params } = new PgDialect().sqlToQuery(
+        insertedValues?.sourceAt as SQL
+      );
+      expect(params).toEqual([sourceAt]);
     });
 
     it.each([

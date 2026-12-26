@@ -14,7 +14,6 @@ import type { ArmStateStore } from "./arm-state";
 import { formatError } from "./format-error";
 import type { InFlightTracker } from "./in-flight";
 import type { TokenBucketPacer } from "./pacer";
-import { isoTime } from "./source-time";
 import {
   type ArmState,
   type StateThresholdSubscription,
@@ -103,8 +102,8 @@ export class StateThresholdListener {
       fallbackWssUrl: this.opts.fallbackWssUrl,
       contractAddress: sub.contractAddress,
       callData: sub.callData,
-      handler: (result, blockNumber, arrivedAt) => {
-        const dispatch = this.onSample(result, blockNumber, arrivedAt);
+      handler: (result, blockNumber) => {
+        const dispatch = this.onSample(result, blockNumber);
         return this.opts.inFlight
           ? this.opts.inFlight.track(dispatch)
           : dispatch;
@@ -138,7 +137,6 @@ export class StateThresholdListener {
   private async onSample(
     result: Aggregate3Result,
     blockNumber: number,
-    arrivedAt?: number,
   ): Promise<void> {
     try {
       const sub = this.opts.subscription;
@@ -179,7 +177,7 @@ export class StateThresholdListener {
           await this.opts.pacer.take();
         }
         try {
-          const payload = {
+          await this.sendToSqs(fired.dispatchKey, {
             triggerType: "stateThreshold",
             chainId: sub.chainId,
             contractAddress: sub.contractAddress,
@@ -187,8 +185,7 @@ export class StateThresholdListener {
             comparator: sub.comparator,
             threshold: sub.threshold.toString(),
             observedValue: value.toString(),
-          };
-          await this.sendToSqs(fired.dispatchKey, payload, isoTime(arrivedAt));
+          });
         } catch (err) {
           // The state still advances to FIRED. The phantom row created above
           // records the failure, and a retry under the same generation would
@@ -245,14 +242,12 @@ export class StateThresholdListener {
   private async sendToSqs(
     dispatchKey: string,
     payload: unknown,
-    sourceAt?: string,
   ): Promise<void> {
     const { executionId, alreadyExisted, refused } =
       await createPhantomExecution(
         this.opts.workflowId,
         this.opts.userId,
         dispatchKey,
-        sourceAt,
       );
 
     if (refused) {
@@ -277,7 +272,6 @@ export class StateThresholdListener {
         workflowId: this.opts.workflowId,
         userId: this.opts.userId,
         triggerData: payload,
-        sourceAt,
       });
     } catch (err) {
       if (executionId) {
