@@ -151,6 +151,7 @@ describe("a loop in the Runs panel", () => {
       row("Iteration 1")?.click();
     });
     expect(row("send")?.textContent).toBe("send<1ms");
+    expect(row("send")?.querySelector('[title="<1ms"]')).not.toBeNull();
     await act(async () => {
       [...container.querySelectorAll("button")]
         .find((button) => button.textContent?.startsWith("loop"))
