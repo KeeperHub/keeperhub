@@ -106,7 +106,7 @@ export function ChartTooltip({
 
   return (
     <div className="rounded-lg border bg-background px-3 py-2 shadow-md">
-      <p className="mb-1 text-xs text-muted-foreground">
+      <p className="mb-1 text-xs text-foreground/70">
         {formatTooltipTimestamp(label, intervalMs)}
       </p>
       {payload
@@ -177,7 +177,7 @@ function TimeSeriesContent({
 
   if (isEmpty) {
     return (
-      <div className="flex h-[300px] items-center justify-center text-sm text-muted-foreground">
+      <div className="flex h-[300px] items-center justify-center text-sm text-foreground/70">
         No execution data for this period
       </div>
     );
@@ -192,7 +192,11 @@ function TimeSeriesContent({
           className="text-xs"
           dataKey="timestamp"
           minTickGap={24}
-          tick={{ fill: "var(--color-muted-foreground)", fontSize: 12 }}
+          tick={{
+            fill: "var(--color-foreground)",
+            fillOpacity: 0.7,
+            fontSize: 12,
+          }}
           tickFormatter={(value: string) => formatTimestamp(value, intervalMs)}
           tickLine={false}
         />
@@ -200,7 +204,11 @@ function TimeSeriesContent({
           allowDecimals={false}
           axisLine={false}
           className="text-xs"
-          tick={{ fill: "var(--color-muted-foreground)", fontSize: 12 }}
+          tick={{
+            fill: "var(--color-foreground)",
+            fillOpacity: 0.7,
+            fontSize: 12,
+          }}
           tickLine={false}
           width={40}
         />

@@ -34,7 +34,8 @@ Panel showing workflow execution history and real-time logs. Displays a list of 
 | `--card` | Run item background |
 | `--border` | Dividers between runs |
 | `--foreground` | Primary text |
-| `--muted-foreground` | Timestamps, metadata |
+| `text-foreground/70` | Timestamps, metadata: `text-muted-foreground` is too faint for small text on a card |
+| `--muted-foreground` | Neutral status dots |
 | `--keeperhub-green` | Success status |
 | `--destructive` | Error status |
 | `--accent` | Running/active state |
