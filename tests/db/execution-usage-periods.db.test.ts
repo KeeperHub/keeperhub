@@ -114,7 +114,8 @@ async function seed(plan = "pro", tier: string | null = "25k"): Promise<void> {
 async function addRun(
   id: string,
   startedAt: Date,
-  billable = true
+  billable = true,
+  sourceAt: Date | null = null
 ): Promise<void> {
   await testDb.insert(workflowExecutions).values({
     id: `${PREFIX}${id}`,
@@ -124,6 +125,7 @@ async function addRun(
     status: "success",
     startedAt,
     billable,
+    sourceAt,
   });
 }
 
@@ -216,6 +218,21 @@ describe("execution usage periods (real database)", () => {
     expect(counts.workflowExecutions).toBe(2);
     expect(counts.directExecutions).toBe(1);
     expect(counts.total).toBe(3);
+  });
+
+  it("counts a run by its start, not by when it was caused", async () => {
+    const { countExecutionsForPeriod } = await import(
+      "../../lib/billing/execution-usage-periods"
+    );
+    await addRun("caused_before", INSIDE, true, BEFORE);
+    await addRun("caused_inside", ON_END, true, INSIDE);
+
+    const counts = await countExecutionsForPeriod(
+      ORG,
+      PERIOD_START,
+      PERIOD_END
+    );
+    expect(counts.workflowExecutions).toBe(1);
   });
 
   it("freezes the period, and a second call writes nothing", async () => {

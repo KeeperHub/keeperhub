@@ -6,6 +6,7 @@ export const PLATFORM_SWITCH_NAMES = [
   "bundle_send",
   "skip_if_running",
   "missed_slot_runs",
+  "run_times",
 ] as const;
 
 // Platform switches operators flip in SQL, read by the app with a short cache.

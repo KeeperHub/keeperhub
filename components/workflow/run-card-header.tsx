@@ -26,7 +26,8 @@ export function runCardStepCount(
 }
 
 type RunCardHeaderProps = {
-  runNumber: number;
+  /** Null for a linked run outside the loaded list, whose number is not known. */
+  runNumber: number | null;
   status: string;
   statusDotClass: string;
   statusIcon: ReactNode;
@@ -56,7 +57,8 @@ export function RunCardHeader({
 }: RunCardHeaderProps) {
   const runLine = { startedAt, durationMs, stepCount };
   const { word, sentence } = statusText(status);
-  const stepsName = `Steps of run #${runNumber}`;
+  const isLinked = runNumber === null;
+  const stepsName = `Steps of ${isLinked ? "the linked run" : `run #${runNumber}`}`;
   return (
     <div className="flex w-full items-center gap-3 p-4">
       {/* Grows to 44px on touch without moving the card's content. */}
@@ -95,7 +97,7 @@ export function RunCardHeader({
               ranVersion !== null && "pr-16"
             )}
           >
-            <span className="font-semibold text-sm">Run #{runNumber}</span>
+            <span className="font-semibold text-sm">{isLinked ? "Linked run" : `Run #${runNumber}`}</span>
             <span className="whitespace-nowrap text-foreground/70 text-xs">
               {word}
             </span>

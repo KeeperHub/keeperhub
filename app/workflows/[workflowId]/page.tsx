@@ -18,6 +18,7 @@ import { ViewOnlyTooltip } from "@/components/organization/view-only-tooltip";
 import { Button } from "@/components/ui/button";
 import { DeletedWorkflowBanner } from "@/components/workflow/deleted-workflow-banner";
 import { NodeConfigPanel } from "@/components/workflow/node-config-panel";
+import { useRunLink } from "@/components/workflow/use-run-link";
 import { useGatedWorkflowWarning } from "@/hooks/use-features";
 import {
   BELOW_LG_QUERY,
@@ -53,6 +54,7 @@ import {
   rootTokenPx,
   sidePanelCookieName,
 } from "@/lib/workflow/editor/side-panel-state";
+import { RUN_LINK_PARAM } from "@/lib/workflow/run-links";
 import {
   RUNNING_POLL_MS,
   selectedRunPollMs,
@@ -922,6 +924,8 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     setActiveTab,
   ]);
 
+  useRunLink(workflowId);
+
   // KEEP-323: Rehydrate the Run/Stop button when the page loads while an
   // execution is still in-flight. The toolbar's polling lives in component
   // memory, so a refresh mid-run leaves isExecutingAtom at its default
@@ -990,7 +994,10 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
         }
         setCurrentExecutionId(inFlight.id);
         setIsExecuting(true);
-        setSelectedExecutionId(inFlight.id);
+        // A link to a run shows that run instead.
+        if (!new URLSearchParams(window.location.search).has(RUN_LINK_PARAM)) {
+          setSelectedExecutionId(inFlight.id);
+        }
         pollResumedExecution(inFlight.id);
       } catch (error) {
         console.error("Failed to rehydrate execution state:", error);

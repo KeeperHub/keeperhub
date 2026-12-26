@@ -26,9 +26,14 @@ Each run entry in the list displays:
 Click on any run to expand and view node-by-node execution details. Each step shows:
 
 - **Node Name**: The trigger, action, or condition that executed
-- **Execution Time**: Time spent on that specific node (e.g., "Scheduled Trigger 0ms", "Check Balance 199ms")
+- **Execution Time**: Time spent on that specific node (e.g., "Scheduled Trigger `<1ms`", "Check Balance 199ms")
+- **Loop Time**: For a For Each step and each of its iterations, the time from its first step's start to its last step's end. While it still runs, the time up to the last step that ended. When iterations run at the same time and have a loop inside, those iterations and inner loops show no time, because their steps cannot be told apart. The whole loop still shows its time
 - **INPUT Section**: Expandable view of the data received by the node
 - **OUTPUT Section**: Expandable view of the data produced by the node
+
+## Linking to One Run
+
+A link of the form `/workflows/<workflow id>?tab=runs&run=<run id>` opens the Runs panel with that run open. The arrow beside a run's name in Analytics uses it. Only people who can see the workflow's runs can open the link. A run that was deleted, or that belongs to another workflow, shows "This run was not found".
 
 ## Working with Run Data
 

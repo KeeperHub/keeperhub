@@ -70,7 +70,7 @@ import {
   parsePreloadPrefixes,
   preloadStepModules,
 } from "./lib/warm-preload";
-import { WARM_POOL_ENV } from "./warm-pool-protocol";
+import { runStartFromEnv, WARM_POOL_ENV } from "./warm-pool-protocol";
 // Register the async-local workflow error context: this process has no Next
 // instrumentation.ts (the Dockerfile does not copy it), so without this the
 // engine's enterWorkflowErrorContext() is a no-op and markBroadcast() cannot
@@ -311,7 +311,13 @@ async function main(): Promise<void> {
       );
     }
 
-    await initializeExecutionProgress(db, executionId, nodes, edges);
+    await initializeExecutionProgress(
+      db,
+      executionId,
+      nodes,
+      edges,
+      runStartFromEnv(process.env)
+    );
     console.log(`[Runner] Initialized execution progress`);
 
     if (isShuttingDown) {
