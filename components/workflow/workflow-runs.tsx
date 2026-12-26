@@ -284,7 +284,7 @@ function InlineCopyButton({ text }: { text: string }) {
 
   return (
     <button
-      className="ml-1 inline-flex align-middle text-muted-foreground hover:text-foreground"
+      className="ml-1 inline-flex align-middle text-foreground/70 hover:text-foreground"
       onClick={async (e) => {
         e.stopPropagation();
         await navigator.clipboard.writeText(text);
@@ -382,7 +382,7 @@ function JsonWithLinks({ data }: { data: unknown }) {
                 </a>
                 <InlineCopyButton text={innerValue} />
                 <a
-                  className="ml-1 inline-flex align-middle text-muted-foreground hover:text-foreground"
+                  className="ml-1 inline-flex align-middle text-foreground/70 hover:text-foreground"
                   href={innerValue}
                   rel="noopener noreferrer"
                   target="_blank"
@@ -412,7 +412,7 @@ function JsonWithLinks({ data }: { data: unknown }) {
                 <InlineCopyButton text={displayValue} />
                 {explorerUrl && (
                   <a
-                    className="ml-1 inline-flex align-middle text-muted-foreground hover:text-foreground"
+                    className="ml-1 inline-flex align-middle text-foreground/70 hover:text-foreground"
                     href={explorerUrl}
                     rel="noopener noreferrer"
                     target="_blank"
@@ -440,7 +440,7 @@ function JsonWithLinks({ data }: { data: unknown }) {
                 <InlineCopyButton text={innerValue} />
                 {explorerUrl && (
                   <a
-                    className="ml-1 inline-flex align-middle text-muted-foreground hover:text-foreground"
+                    className="ml-1 inline-flex align-middle text-foreground/70 hover:text-foreground"
                     href={explorerUrl}
                     rel="noopener noreferrer"
                     target="_blank"
@@ -525,11 +525,11 @@ function CollapsibleSection({
           type="button"
         >
           {isOpen ? (
-            <ChevronDown className="h-3 w-3 text-muted-foreground" />
+            <ChevronDown className="h-3 w-3 text-foreground/70" />
           ) : (
-            <ChevronRight className="h-3 w-3 text-muted-foreground" />
+            <ChevronRight className="h-3 w-3 text-foreground/70" />
           )}
-          <span className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
+          <span className="font-medium text-foreground/70 text-xs uppercase tracking-wide">
             {title}
           </span>
         </button>
@@ -562,7 +562,7 @@ function TruncatedDataNotice({
   bytes: number;
 }) {
   return (
-    <div className="rounded-lg border bg-muted/30 px-3 py-2 text-muted-foreground text-xs">
+    <div className="rounded-lg border bg-muted/30 px-3 py-2 text-foreground/70 text-xs">
       {title} too large to display ({formatStoredBytes(bytes)}). The step
       output limit is {formatStoredBytes(MAX_STORED_OUTPUT_BYTES)}.
     </div>
@@ -701,7 +701,7 @@ function StepLength({
   return (
     <span
       className={cn(
-        "shrink-0 text-muted-foreground text-xs tabular-nums",
+        "shrink-0 text-foreground/70 text-xs tabular-nums",
         className
       )}
       title={ms === 0 ? "<1ms" : exactDuration(ms)}
@@ -732,11 +732,11 @@ function IterationHeader({
       type="button"
     >
       {isExpanded ? (
-        <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+        <ChevronDown className="h-3 w-3 shrink-0 text-foreground/70" />
       ) : (
-        <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+        <ChevronRight className="h-3 w-3 shrink-0 text-foreground/70" />
       )}
-      <span className="font-medium text-muted-foreground text-xs">
+      <span className="font-medium text-foreground/70 text-xs">
         Iteration {iterationIndex + 1}
       </span>
       {hasError && (
@@ -1177,9 +1177,9 @@ function ExecutionLogEntry({
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="flex min-w-0 items-center gap-2">
                   {isExpanded ? (
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-foreground/70" />
                   ) : (
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-foreground/70" />
                   )}
                   {/* Opened, the full name shows, touch screens included. */}
                   <span
@@ -1262,7 +1262,7 @@ function ExecutionLogEntry({
               </CollapsibleSection>
             )}
             {!(log.input || log.output || log.error || middleContent) && (
-              <div className="rounded-lg border bg-muted/30 py-4 text-center text-muted-foreground text-xs">
+              <div className="rounded-lg border bg-muted/30 py-4 text-center text-foreground/70 text-xs">
                 No data recorded
               </div>
             )}
@@ -1959,7 +1959,7 @@ export function WorkflowRuns({
   const renderVersionPill = (ranVersion: number | null) =>
     ranVersion === null ? null : (
       <button
-        className="flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 font-medium text-muted-foreground text-xs transition-colors hover:bg-muted hover:text-foreground"
+        className="flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 font-medium text-foreground/70 text-xs transition-colors hover:bg-muted hover:text-foreground"
         onClick={() => openRanVersion(ranVersion)}
         title={`Ran version ${ranVersion} — open in History`}
         type="button"
@@ -2020,7 +2020,7 @@ export function WorkflowRuns({
               </span>
             </div>
             <div
-              className="truncate font-mono text-muted-foreground text-xs"
+              className="truncate font-mono text-foreground/70 text-xs"
               data-testid="waiting-run-line"
             >
               {waitingRowLine(group, textOptions)}
@@ -2036,9 +2036,9 @@ export function WorkflowRuns({
             type="button"
           >
             {isExpanded ? (
-              <ChevronDown className="h-4 w-4 text-muted-foreground" />
+              <ChevronDown className="h-4 w-4 text-foreground/70" />
             ) : (
-              <ChevronRight className="h-4 w-4 text-muted-foreground" />
+              <ChevronRight className="h-4 w-4 text-foreground/70" />
             )}
           </button>
         </div>
@@ -2048,7 +2048,7 @@ export function WorkflowRuns({
               <Alert>
                 <Clock />
                 <AlertDescription
-                  className="flex flex-col items-start gap-1.5"
+                  className="flex flex-col items-start gap-1.5 text-foreground/70"
                   data-testid="waiting-run-details"
                 >
                   {waitingDetails(group, textOptions).map((line) => (
@@ -2059,7 +2059,7 @@ export function WorkflowRuns({
             </div>
             {latestLogs.length > 0 && (
               <>
-                <div className="px-4 pt-4 font-mono text-muted-foreground text-xs">
+                <div className="px-4 pt-4 font-mono text-foreground/70 text-xs">
                   {WAITING_STEPS_HEADING}
                 </div>
                 {renderSteps(latest.id)}
@@ -2124,10 +2124,10 @@ export function WorkflowRuns({
         {linkNotice}
         <div className="flex flex-col items-center justify-center py-16">
         <div className="mb-3 rounded-lg border border-dashed p-4">
-          <Play className="h-6 w-6 text-muted-foreground" />
+          <Play className="h-6 w-6 text-foreground/70" />
         </div>
         <div className="font-medium text-foreground text-sm">No runs yet</div>
-        <div className="mt-1 text-muted-foreground text-xs">
+        <div className="mt-1 text-foreground/70 text-xs">
           Execute your workflow to see runs here
         </div>
         </div>
@@ -2237,7 +2237,7 @@ export function WorkflowRuns({
               <div className="border-t bg-muted/20">
                 {/* The tooltip's exact details, for touch screens; each part
                     wraps whole. */}
-                <p className="px-4 pt-3 text-muted-foreground text-xs tabular-nums">
+                <p className="px-4 pt-3 text-foreground/70 text-xs tabular-nums">
                   {runLineTitleParts(runLine).map((part, partIndex) => (
                     <Fragment key={part}>
                       {partIndex > 0 && " · "}
@@ -2286,7 +2286,7 @@ export function WorkflowRuns({
                       {execution.status === "unconfirmed" && <Hourglass />}
                       {execution.status !== "not_landed" &&
                         execution.status !== "unconfirmed" && <SkipForward />}
-                      <AlertDescription className="flex flex-col items-start gap-1.5">
+                      <AlertDescription className="flex flex-col items-start gap-1.5 text-foreground/70">
                         {skippedReason && (
                           // A transaction hash has no break points of its own.
                           <span
@@ -2322,7 +2322,7 @@ export function WorkflowRuns({
                 )}
                 {executionLogs.length === 0 ? (
                   showRunErrorBox || showSkipped ? null : (
-                    <div className="py-8 text-center text-muted-foreground text-xs">
+                    <div className="py-8 text-center text-foreground/70 text-xs">
                       No steps recorded
                     </div>
                   )

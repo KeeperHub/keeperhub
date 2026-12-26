@@ -322,7 +322,7 @@ function AlertSentChip({
   return (
     <a
       className={cn(
-        "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-muted-foreground text-xs hover:bg-muted hover:text-foreground",
+        "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-foreground/70 text-xs hover:bg-muted hover:text-foreground",
         alert.state === "failed" && "border-destructive/50 text-destructive"
       )}
       data-state={alert.state}
@@ -374,7 +374,7 @@ function CopyErrorButton({ text }: { text: string }): ReactNode {
       <TooltipTrigger asChild>
         <button
           aria-label="Copy error message"
-          className="shrink-0 rounded p-0.5 text-muted-foreground transition hover:text-foreground"
+          className="shrink-0 rounded p-0.5 text-foreground/70 transition hover:text-foreground"
           onClick={handleCopy}
           type="button"
         >
@@ -428,24 +428,22 @@ function StepLogRow({ step }: StepLogRowProps): ReactNode {
               getStepStatusColor(step.status)
             )}
           />
-          <span className="min-w-0 truncate text-xs text-muted-foreground">
+          <span className="min-w-0 truncate text-xs text-foreground/70">
             {step.nodeName}
-            <span className="ml-1.5 text-muted-foreground/60">
-              ({step.nodeType})
-            </span>
+            <span className="ml-1.5 text-foreground/60">({step.nodeType})</span>
           </span>
           <StepRpcEndpoint linked step={step} />
           <StepRpcEndpointsInline step={step} />
           {step.error ? <StepErrorMessage message={step.error} /> : null}
         </div>
       </td>
-      <td className="whitespace-nowrap py-1.5 pr-3 text-xs text-muted-foreground">
+      <td className="whitespace-nowrap py-1.5 pr-3 text-xs text-foreground/70">
         {formatDuration(step.durationMs)}
       </td>
-      <td className="whitespace-nowrap py-1.5 pr-3 text-xs text-muted-foreground">
+      <td className="whitespace-nowrap py-1.5 pr-3 text-xs text-foreground/70">
         {step.network ? chains.name(step.network) : NO_VALUE}
       </td>
-      <td className="whitespace-nowrap py-1.5 pr-3 text-xs text-muted-foreground">
+      <td className="whitespace-nowrap py-1.5 pr-3 text-xs text-foreground/70">
         <span className="inline-flex items-center gap-1.5">
           {formatGasNativeExact(step.gasCostWei, step.network, chains)}
           {step.sponsored ? (
@@ -534,7 +532,7 @@ function ExpandedStepRows({
         {outcomeNote && (
           <tr>
             <td
-              className="py-2 pl-10 pr-3 text-xs text-muted-foreground"
+              className="py-2 pl-10 pr-3 text-xs text-foreground/70"
               colSpan={8}
             >
               <span className="wrap-anywhere" data-testid="run-outcome-note">
@@ -553,7 +551,7 @@ function ExpandedStepRows({
   const errorMessage = getCustomerRunErrorMessage(run) ?? outcomeNote;
   return (
     <tr>
-      <td className="py-2 pl-10 pr-3 text-xs text-muted-foreground" colSpan={8}>
+      <td className="py-2 pl-10 pr-3 text-xs text-foreground/70" colSpan={8}>
         <div className="flex items-start gap-2">
           {errorMessage ? (
             <Tooltip>
@@ -609,7 +607,7 @@ function RowToggle({
       }}
       type="button"
     >
-      <ChevronIcon className="size-4 text-muted-foreground" />
+      <ChevronIcon className="size-4 text-foreground/70" />
     </button>
   );
 }
@@ -703,7 +701,7 @@ function ExpandableRunRow({
         <td className="py-3 pr-3">
           <SourceBadge source={run.source} />
         </td>
-        <td className="whitespace-nowrap py-3 pr-3 text-sm text-muted-foreground">
+        <td className="whitespace-nowrap py-3 pr-3 text-sm text-foreground/70">
           {formatDuration(run.durationMs)}
         </td>
         {/* Network and Gas are the two columns read off the step logs, so they
@@ -713,7 +711,7 @@ function ExpandableRunRow({
             Sponsored gas comes from the credit ledger, which no pass deletes,
             and blanking it on age would hide a number that is still there. */}
         <td
-          className="whitespace-nowrap py-3 pr-3 text-sm text-muted-foreground"
+          className="whitespace-nowrap py-3 pr-3 text-sm text-foreground/70"
           title={
             networkExpired
               ? STEP_LOGS_EXPIRED_MESSAGE
@@ -723,12 +721,12 @@ function ExpandableRunRow({
           {networkExpired ? "—" : formatNetworks(run.networks, chains)}
         </td>
         <td
-          className="whitespace-nowrap py-3 pr-3 text-sm text-muted-foreground"
+          className="whitespace-nowrap py-3 pr-3 text-sm text-foreground/70"
           title={gasExpired ? STEP_LOGS_EXPIRED_MESSAGE : undefined}
         >
           {gasExpired ? "—" : runGasDisplay(run, chains)}
         </td>
-        <td className="whitespace-nowrap py-3 pr-3 text-right text-sm text-muted-foreground">
+        <td className="whitespace-nowrap py-3 pr-3 text-right text-sm text-foreground/70">
           {timeAgo}
         </td>
       </tr>
@@ -817,7 +815,7 @@ function WaitingGroupRow({
           source={latest.source}
           workflowId={latest.workflowId}
         >
-          <div className="font-mono text-muted-foreground text-xs">
+          <div className="font-mono text-foreground/70 text-xs">
             {waitingRowLine(group, textOptions)}
           </div>
         </WorkflowNameCell>
@@ -835,22 +833,22 @@ function WaitingGroupRow({
         <td className="py-3 pr-3">
           <SourceBadge source={latest.source} />
         </td>
-        <td className="py-3 pr-3 text-muted-foreground text-sm">{NO_VALUE}</td>
+        <td className="py-3 pr-3 text-foreground/70 text-sm">{NO_VALUE}</td>
         <td
-          className="whitespace-nowrap py-3 pr-3 text-muted-foreground text-sm"
+          className="whitespace-nowrap py-3 pr-3 text-foreground/70 text-sm"
           data-testid="analytics-waiting-network"
           title={latest.networks.map(chains.name).join(", ")}
         >
           {formatNetworks(latest.networks, chains)}
         </td>
         <td
-          className="whitespace-nowrap py-3 pr-3 text-muted-foreground text-sm"
+          className="whitespace-nowrap py-3 pr-3 text-foreground/70 text-sm"
           data-testid="analytics-waiting-gas"
         >
           {/* A run that paid gas has its own row, never a waiting one. */}
           {NO_VALUE}
         </td>
-        <td className="whitespace-nowrap py-3 pr-3 text-right text-muted-foreground text-sm">
+        <td className="whitespace-nowrap py-3 pr-3 text-right text-foreground/70 text-sm">
           {formatTimeAgo(latest.startedAt)}
         </td>
       </tr>
@@ -860,7 +858,7 @@ function WaitingGroupRow({
             <td className="p-0" colSpan={8}>
               {/* Pinned to the visible width of the scrolling table, so it wraps on a phone. */}
               <div
-                className="sticky left-0 flex w-[100cqw] flex-col gap-1 py-2 pr-3 pl-10 text-muted-foreground text-xs"
+                className="sticky left-0 flex w-[100cqw] flex-col gap-1 py-2 pr-3 pl-10 text-foreground/70 text-xs"
                 data-testid="analytics-waiting-details"
               >
                 {waitingDetails(group, textOptions).map((line) => (
@@ -876,7 +874,7 @@ function WaitingGroupRow({
             <tr>
               <td className="p-0" colSpan={8}>
                 <div
-                  className="sticky left-0 w-[100cqw] pt-2 pr-3 pl-10 font-mono text-muted-foreground text-xs"
+                  className="sticky left-0 w-[100cqw] pt-2 pr-3 pl-10 font-mono text-foreground/70 text-xs"
                   data-testid="analytics-waiting-steps-heading"
                 >
                   {WAITING_STEPS_HEADING}
@@ -927,14 +925,14 @@ function WorkflowNameCell({
         <span
           className={cn(
             "font-medium text-sm capitalize",
-            isDeleted && "text-muted-foreground italic line-through"
+            isDeleted && "text-foreground/70 italic line-through"
           )}
         >
           {name}
         </span>
         {source === "workflow" && isDeleted ? (
           <Badge
-            className="text-muted-foreground"
+            className="text-foreground/70"
             data-testid="analytics-run-deleted-badge"
             title="This workflow was deleted. The run history is kept."
             variant="outline"
@@ -952,7 +950,7 @@ function WorkflowNameCell({
             rel="noopener"
             target="_blank"
           >
-            <ExternalLink className="size-3.5 text-muted-foreground" />
+            <ExternalLink className="size-3.5 text-foreground/70" />
           </a>
         ) : null}
       </div>
@@ -999,7 +997,7 @@ export function Pagination({
       aria-label="Pagination"
       className="flex flex-wrap items-center gap-x-2 gap-y-1"
     >
-      <span className="whitespace-nowrap font-medium text-muted-foreground text-xs tabular-nums">
+      <span className="whitespace-nowrap font-medium text-foreground/70 text-xs tabular-nums">
         {rangeStart.toLocaleString()}&ndash;{rangeEnd.toLocaleString()} of{" "}
         {total.toLocaleString()}
       </span>
@@ -1066,7 +1064,7 @@ export function RunsTableContent({
 
   if (isEmpty) {
     return (
-      <div className="py-8 text-center text-sm text-muted-foreground">
+      <div className="py-8 text-center text-sm text-foreground/70">
         No runs found for the selected filters
       </div>
     );
@@ -1078,7 +1076,7 @@ export function RunsTableContent({
     >
       <table className="min-w-[700px] w-full text-left">
         <thead>
-          <tr className="border-b text-xs text-muted-foreground">
+          <tr className="border-b text-xs text-foreground/70">
             <th className="w-8 pb-2 pl-3" />
             <th className="pb-2 pr-3 font-medium">Name</th>
             <th className="pb-2 pr-3 font-medium">Status</th>

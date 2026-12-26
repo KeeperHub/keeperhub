@@ -117,7 +117,7 @@ function summaryParts(summary: RpcUsageSummary): SummaryPart[] {
 function RpcSummaryLine({ summary }: { summary: RpcUsageSummary }): ReactNode {
   return (
     <p
-      className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground text-xs"
+      className="flex flex-wrap gap-x-3 gap-y-1 text-foreground/70 text-xs"
       data-testid="rpc-usage-summary"
     >
       {summaryParts(summary).map((part) => (
@@ -138,7 +138,7 @@ function OwnRpcOnlyLine({ chain }: { chain: RpcOwnOnlyChainUsage }): ReactNode {
     <li
       className={cn(
         "text-sm",
-        count > 0 ? "font-medium text-destructive" : "text-muted-foreground"
+        count > 0 ? "font-medium text-destructive" : "text-foreground/70"
       )}
       data-chain-id={chain.chainId}
       data-platform-requests={count}
@@ -165,14 +165,22 @@ function RequestsChart({
           axisLine={false}
           dataKey="timestamp"
           minTickGap={24}
-          tick={{ fill: "var(--color-muted-foreground)", fontSize: 12 }}
+          tick={{
+            fill: "var(--color-foreground)",
+            fillOpacity: 0.7,
+            fontSize: 12,
+          }}
           tickFormatter={(value: string) => formatTimestamp(value, intervalMs)}
           tickLine={false}
         />
         <YAxis
           allowDecimals={false}
           axisLine={false}
-          tick={{ fill: "var(--color-muted-foreground)", fontSize: 12 }}
+          tick={{
+            fill: "var(--color-foreground)",
+            fillOpacity: 0.7,
+            fontSize: 12,
+          }}
           tickLine={false}
           width={48}
         />
@@ -199,7 +207,7 @@ function RequestsChart({
 
 function ChartLegend(): ReactNode {
   return (
-    <div className="flex items-center gap-4 text-xs text-muted-foreground">
+    <div className="flex items-center gap-4 text-xs text-foreground/70">
       {SERIES.map((series) => (
         <span className="flex items-center gap-1.5" key={series.key}>
           <span
@@ -237,7 +245,7 @@ export function RpcUsageView(): ReactNode {
         <ChartLegend />
       </div>
       {projectId ? (
-        <p className="text-muted-foreground text-xs">
+        <p className="text-foreground/70 text-xs">
           These figures cover the whole organization: RPC usage is not split by
           project.
         </p>
@@ -261,7 +269,7 @@ export function RpcUsageView(): ReactNode {
 function RpcUsageEmpty(): ReactNode {
   return (
     <div
-      className="flex h-75 items-center justify-center text-muted-foreground text-sm"
+      className="flex h-75 items-center justify-center text-foreground/70 text-sm"
       data-testid="rpc-usage-empty"
     >
       No RPC requests in this range

@@ -22,7 +22,7 @@ type StepRpc = {
 
 // text-[0.625rem] is --ds-text-2xs, the badge size.
 const BADGE_CLASS =
-  "rounded bg-muted px-1 py-0.5 text-[0.625rem] text-muted-foreground";
+  "rounded bg-muted px-1 py-0.5 text-[0.625rem] text-foreground/70";
 
 /** The settings page of a config that still exists, for the active organization. */
 function useConfigHref(endpoint: {
@@ -173,7 +173,7 @@ function UsageRow({ usage }: { usage: RpcEndpointUsageView }): ReactNode {
         className={
           usage.errors > 0
             ? "shrink-0 text-destructive tabular-nums"
-            : "shrink-0 text-muted-foreground tabular-nums"
+            : "shrink-0 text-foreground/70 tabular-nums"
         }
       >
         {usageCounts(usage)}
@@ -193,10 +193,7 @@ function SingleEndpoint({
     position: RpcRoutePosition.PRIMARY,
   });
   return (
-    <p
-      className="text-muted-foreground text-xs"
-      data-testid="step-rpc-endpoints"
-    >
+    <p className="text-foreground/70 text-xs" data-testid="step-rpc-endpoints">
       RPC endpoint:{" "}
       <span className="text-foreground">
         <EndpointName href={href} label={label} />
@@ -220,7 +217,7 @@ export function StepRpcEndpoints({ step }: { step: StepRpc }): ReactNode {
   }
   return (
     <div className="space-y-1" data-testid="step-rpc-endpoints">
-      <div className="font-medium text-muted-foreground text-xs">
+      <div className="font-medium text-foreground/70 text-xs">
         RPC endpoints
       </div>
       <ul className="divide-y divide-border rounded-lg border">
