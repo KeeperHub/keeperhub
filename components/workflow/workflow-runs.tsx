@@ -1867,7 +1867,7 @@ export function WorkflowRuns({
               <Alert>
                 <Clock />
                 <AlertDescription
-                  className="flex flex-col items-start gap-1.5"
+                  className="flex flex-col items-start gap-1.5 text-foreground/70"
                   data-testid="waiting-run-details"
                 >
                   {waitingDetails(group, textOptions).map((line) => (
@@ -2063,7 +2063,7 @@ export function WorkflowRuns({
                       {execution.status === "unconfirmed" && <Hourglass />}
                       {execution.status !== "not_landed" &&
                         execution.status !== "unconfirmed" && <SkipForward />}
-                      <AlertDescription className="flex flex-col items-start gap-1.5">
+                      <AlertDescription className="flex flex-col items-start gap-1.5 text-foreground/70">
                         {skippedReason && (
                           // A transaction hash has no break points of its own.
                           <span

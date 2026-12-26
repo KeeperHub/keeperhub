@@ -8,6 +8,7 @@ const FILES = [
   "components/workflow/run-card-header.tsx",
   "components/analytics/runs-table.tsx",
   "components/analytics/filter-popover.tsx",
+  "components/analytics/runs-filters.tsx",
   "components/analytics/time-series-chart.tsx",
   "components/analytics/gas-breakdown-chart.tsx",
   "components/analytics/rpc-usage-view.tsx",
@@ -22,5 +23,18 @@ describe("text of the run screens", () => {
       .split("\n")
       .filter((line) => FAINT_TEXT.test(line));
     expect(faint).toEqual([]);
+  });
+
+  // The alert has the faint grey of its own; only the red error box does not use it.
+  it("overrides the grey of every neutral alert in the Runs panel", () => {
+    const alerts = readFileSync("components/workflow/workflow-runs.tsx", "utf8")
+      .split("<Alert\n")
+      .flatMap((part) => part.split("<Alert>"))
+      .slice(1)
+      .filter((alert) => !alert.includes('variant="destructive"'));
+    expect(alerts.length).toBeGreaterThan(1);
+    for (const alert of alerts) {
+      expect(alert).toMatch(/<AlertDescription[^>]*text-foreground\/70/);
+    }
   });
 });
