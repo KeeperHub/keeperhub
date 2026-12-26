@@ -22,8 +22,26 @@ vi.mock("@/lib/api-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api-client")>()),
   api: { workflow: { getExecutions, getExecutionLogs } },
 }));
+vi.mock(
+  "@/lib/workflow/nodes/for-each/iteration-grouping",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("@/lib/workflow/nodes/for-each/iteration-grouping")
+      >();
+    return {
+      ...actual,
+      iterationsLengthMs: vi.fn(actual.iterationsLengthMs),
+      groupLogsByIteration: vi.fn(actual.groupLogsByIteration),
+    };
+  }
+);
 
 import { WorkflowRuns } from "@/components/workflow/workflow-runs";
+import {
+  groupLogsByIteration,
+  iterationsLengthMs,
+} from "@/lib/workflow/nodes/for-each/iteration-grouping";
 import { currentWorkflowIdAtom } from "@/lib/workflow/store";
 
 const at = (second: number): string =>
@@ -87,7 +105,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
-  vi.restoreAllMocks();
+  vi.clearAllMocks();
 });
 
 async function openRun(): Promise<void> {
@@ -113,6 +131,50 @@ const row = (name: string): HTMLButtonElement | undefined =>
   );
 
 describe("a loop in the Runs panel", () => {
+  it("shows no time for an iteration that took none", async () => {
+    getExecutionLogs.mockResolvedValue({
+      execution: { id: "r1", status: "error", transactionHashes: [] },
+      logs: [
+        step("loop", [0, 0], null),
+        step("read", [1, 1], 0),
+        step("read", [2, 5], 1),
+      ],
+    });
+    await openRun();
+    await act(async () => {
+      row("loop")?.click();
+    });
+    expect(row("Iteration 1")?.textContent).toBe("Iteration 1");
+    expect(row("Iteration 2")?.textContent).toBe("Iteration 23s");
+  });
+
+  it("does not measure the loop again when the panel only renders again", async () => {
+    getExecutionLogs.mockResolvedValue({
+      execution: { id: "r1", status: "error", transactionHashes: [] },
+      logs: [
+        step("loop", [0, 0], null),
+        step("inner loop", [1, 1], 0),
+        { ...step("read", [2, 5], 0, "inner loop"), id: "read-0" },
+      ],
+    });
+    await openRun();
+    for (const name of ["loop", "Iteration 1", "inner loop"]) {
+      await act(async () => {
+        row(name)?.click();
+      });
+    }
+    vi.mocked(iterationsLengthMs).mockClear();
+    vi.mocked(groupLogsByIteration).mockClear();
+    // Opens the step itself, which renders the whole panel again.
+    const before = container.textContent;
+    await act(async () => {
+      row("inner loop")?.click();
+    });
+    expect(container.textContent).not.toBe(before);
+    expect(iterationsLengthMs).not.toHaveBeenCalled();
+    expect(groupLogsByIteration).not.toHaveBeenCalled();
+  });
+
   it("shows the time from its first step's start to its last step's end", async () => {
     getExecutionLogs.mockResolvedValue({
       execution: { id: "r1", status: "error", transactionHashes: [] },

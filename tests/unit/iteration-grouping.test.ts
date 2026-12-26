@@ -615,6 +615,36 @@ describe("groupLogsByIteration", () => {
       }
     }
   });
+
+  it("does not give a loop the Collect of the same loop's next run", () => {
+    const at = (second: number) => new Date(1_735_689_600_000 + second * 1000);
+    const inner = [0, 1].map((iterationIndex) =>
+      makeLog({
+        nodeId: "fe-inner",
+        nodeType: "For Each",
+        forEachNodeId: "fe-outer",
+        iterationIndex,
+        startedAt: at(iterationIndex * 10),
+      })
+    );
+    const body = [1, 11].map((second) =>
+      makeLog({
+        forEachNodeId: "fe-inner",
+        iterationIndex: 0,
+        startedAt: at(second),
+      })
+    );
+    const collect = makeLog({
+      nodeType: "Collect",
+      forEachNodeId: "fe-inner",
+      iterationIndex: null,
+      startedAt: at(12),
+    });
+    const lookup = buildChildLogsLookup([...inner, ...body, collect]);
+    const [first, second] = groupLogsByIteration(inner, lookup);
+    expect(first).toMatchObject({ collectLog: null });
+    expect(second).toMatchObject({ collectLog: collect });
+  });
 });
 
 // ---------------------------------------------------------------------------

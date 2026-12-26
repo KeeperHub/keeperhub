@@ -23,6 +23,10 @@ export type IterationLogFields = {
   forEachNodeId: string | null;
 };
 
+type TimedLogFields = IterationLogFields & {
+  completedAt: Date | string | null;
+};
+
 export type IterationGroup<T extends IterationLogFields> = {
   iterationIndex: number;
   logs: T[];
@@ -43,10 +47,30 @@ export type ChildLogsLookup<T extends IterationLogFields> = {
   collectLogs: Map<string, T[]>;
   /** For Each nodeId -> sorted invocation logs (multiple when nested). */
   invocations: Map<string, T[]>;
+  /** For Each log -> when the same node starts again; not set for its last one. */
+  nextStarts: Map<T, number>;
 };
 
+const startOf = (log: IterationLogFields): number =>
+  new Date(log.startedAt).getTime();
+
 const sortByStartedAt = <T extends IterationLogFields>(a: T, b: T): number =>
-  new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime();
+  startOf(a) - startOf(b);
+
+/** The first index of logs sorted by start that starts at `time` or later. */
+function indexFrom(logs: IterationLogFields[], time: number): number {
+  let low = 0;
+  let high = logs.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (startOf(logs[middle]) < time) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  return low;
+}
 
 /**
  * Build lookup maps from a flat log array. Call once on the full log set
@@ -82,15 +106,19 @@ export function buildChildLogsLookup<T extends IterationLogFields>(
     }
   }
 
-  // Sort invocations and collects by startedAt for time-window partitioning
+  // Sorted by startedAt, so that a loop's time window is found without a scan.
+  const nextStarts = new Map<T, number>();
   for (const arr of invocations.values()) {
     arr.sort(sortByStartedAt);
+    for (let i = 1; i < arr.length; i++) {
+      nextStarts.set(arr[i - 1], startOf(arr[i]));
+    }
   }
-  for (const arr of collectLogs.values()) {
+  for (const arr of [...collectLogs.values(), ...childLogs.values()]) {
     arr.sort(sortByStartedAt);
   }
 
-  return { childLogs, collectLogs, invocations };
+  return { childLogs, collectLogs, invocations, nextStarts };
 }
 
 /**
@@ -134,6 +162,7 @@ export function groupLogsByIteration<T extends IterationLogFields>(
     childLogs: forEachChildLogs,
     collectLogs: forEachCollectLogs,
     invocations: forEachInvocations,
+    nextStarts,
   } = lookup ?? buildChildLogsLookup(logs);
 
   // Track which node IDs are present in the current logs array so we only
@@ -178,22 +207,14 @@ export function groupLogsByIteration<T extends IterationLogFields>(
 
       if (invocs.length > 1) {
         // Multi-invocation (nested For Each): filter by time window
-        const thisStart = new Date(log.startedAt).getTime();
-        const thisIdx = invocs.indexOf(log);
-        const nextStart =
-          thisIdx >= 0 && thisIdx < invocs.length - 1
-            ? new Date(invocs[thisIdx + 1].startedAt).getTime()
-            : Number.POSITIVE_INFINITY;
-
-        children = allChildren.filter((c) => {
-          const t = new Date(c.startedAt).getTime();
-          return t >= thisStart && t < nextStart;
-        });
-        collectLog =
-          allCollects.find((c) => {
-            const t = new Date(c.startedAt).getTime();
-            return t >= thisStart && t < nextStart;
-          }) ?? null;
+        const thisStart = startOf(log);
+        const nextStart = nextStarts.get(log) ?? Number.POSITIVE_INFINITY;
+        children = allChildren.slice(
+          indexFrom(allChildren, thisStart),
+          indexFrom(allChildren, nextStart)
+        );
+        const collect = allCollects[indexFrom(allCollects, thisStart)];
+        collectLog = collect && startOf(collect) < nextStart ? collect : null;
       } else {
         children = allChildren;
         collectLog = allCollects[0] ?? null;
@@ -212,24 +233,6 @@ export function groupLogsByIteration<T extends IterationLogFields>(
   }
 
   return result;
-}
-
-/** The steps of an iteration, with those of the loops inside it. */
-function withInnerSteps<T extends IterationLogFields>(
-  logs: T[],
-  lookup: ChildLogsLookup<T>
-): T[] {
-  return groupLogsByIteration(logs, lookup).flatMap((entry) =>
-    entry.type === FOR_EACH_GROUP_TYPE
-      ? [
-          entry.forEachLog,
-          ...entry.iterations.flatMap((inner) =>
-            withInnerSteps(inner.logs, lookup)
-          ),
-          ...(entry.collectLog ? [entry.collectLog] : []),
-        ]
-      : [entry.log]
-  );
 }
 
 /**
@@ -260,18 +263,39 @@ export function hasMixedInnerSteps<T extends IterationLogFields>(
  * to its last step's end, so steps that ran at the same time count once. A
  * step without an end is left out; null when none has ended.
  */
-export function iterationsLengthMs<
-  T extends IterationLogFields & { completedAt: Date | string | null },
->(iterations: IterationGroup<T>[], lookup: ChildLogsLookup<T>): number | null {
-  let start = Number.POSITIVE_INFINITY;
-  let end = Number.NEGATIVE_INFINITY;
+export function iterationsLengthMs<T extends TimedLogFields>(
+  iterations: IterationGroup<T>[],
+  lookup: ChildLogsLookup<T>
+): number | null {
+  const span = {
+    start: Number.POSITIVE_INFINITY,
+    end: Number.NEGATIVE_INFINITY,
+  };
   for (const { logs } of iterations) {
-    for (const log of withInnerSteps(logs, lookup)) {
-      start = Math.min(start, new Date(log.startedAt).getTime());
-      if (log.completedAt !== null) {
-        end = Math.max(end, new Date(log.completedAt).getTime());
+    stretch(span, logs, lookup);
+  }
+  return span.end >= span.start ? span.end - span.start : null;
+}
+
+/** Widens `span` to hold these steps and those of the loops inside. */
+function stretch<T extends TimedLogFields>(
+  span: { start: number; end: number },
+  logs: T[],
+  lookup: ChildLogsLookup<T>
+): void {
+  for (const entry of groupLogsByIteration(logs, lookup)) {
+    const isLoop = entry.type === FOR_EACH_GROUP_TYPE;
+    const own = isLoop ? [entry.forEachLog, entry.collectLog] : [entry.log];
+    for (const log of own) {
+      if (log) {
+        span.start = Math.min(span.start, startOf(log));
+      }
+      if (log?.completedAt) {
+        span.end = Math.max(span.end, new Date(log.completedAt).getTime());
       }
     }
+    for (const inner of isLoop ? entry.iterations : []) {
+      stretch(span, inner.logs, lookup);
+    }
   }
-  return end >= start ? end - start : null;
 }

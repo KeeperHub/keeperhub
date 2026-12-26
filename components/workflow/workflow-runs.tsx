@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import type { JSX } from "react";
+import type { JSX, ReactNode } from "react";
 import {
   Fragment,
   useCallback,
@@ -706,7 +706,7 @@ function IterationHeader({
       {hasError && (
         <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
       )}
-      {durationMs !== null && (
+      {durationMs !== null && durationMs > 0 && (
         <span
           className="ml-auto shrink-0 text-muted-foreground text-xs tabular-nums"
           title={exactDuration(durationMs)}
@@ -715,6 +715,78 @@ function IterationHeader({
         </span>
       )}
     </button>
+  );
+}
+
+type StepListProps = {
+  /** Sorted by start. */
+  logs: ExecutionLog[];
+  lookup: ChildLogsLookup<ExecutionLog>;
+  /** These steps may belong to another iteration of the loop around them. */
+  isInsideMixed?: boolean;
+  expandedLogs: Set<string>;
+  onToggleLog: (id: string) => void;
+  getStatusIcon: (status: string) => JSX.Element;
+  getStatusDotClass: (status: string) => string;
+};
+
+/** The steps of a run or of one iteration, with their loops grouped. */
+function StepList({
+  logs,
+  lookup,
+  isInsideMixed,
+  ...shared
+}: StepListProps): ReactNode {
+  const entries = useMemo(
+    () => groupLogsByIteration(logs, lookup),
+    [logs, lookup]
+  );
+  const { expandedLogs, onToggleLog, ...status } = shared;
+  return entries.map((entry, index) => {
+    const isFirst = index === 0;
+    const isLast = index === entries.length - 1;
+    return entry.type === FOR_EACH_GROUP_TYPE ? (
+      <ForEachLogGroup
+        {...shared}
+        collectLog={entry.collectLog}
+        forEachLog={entry.forEachLog}
+        isFirst={isFirst}
+        isInsideMixed={isInsideMixed}
+        isLast={isLast}
+        iterations={entry.iterations}
+        key={entry.forEachLog.id}
+        lookup={lookup}
+      />
+    ) : (
+      <ExecutionLogEntry
+        {...status}
+        isExpanded={expandedLogs.has(entry.log.id)}
+        isFirst={isFirst}
+        isLast={isLast}
+        key={entry.log.id}
+        log={entry.log}
+        onToggle={() => onToggleLog(entry.log.id)}
+      />
+    );
+  });
+}
+
+/** Every step of a run. Give it the loaded logs as they are, so that it groups them once. */
+function RunSteps({
+  logs,
+  ...shared
+}: Omit<StepListProps, "lookup" | "isInsideMixed">): ReactNode {
+  const { sorted, lookup } = useMemo(() => {
+    const byStart = [...logs].sort(
+      (a, b) =>
+        new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime()
+    );
+    return { sorted: byStart, lookup: buildChildLogsLookup(byStart) };
+  }, [logs]);
+  return (
+    <div className="p-4">
+      <StepList {...shared} logs={sorted} lookup={lookup} />
+    </div>
   );
 }
 
@@ -769,7 +841,13 @@ function ForEachLogGroup({
     iteration.logs.some((l) => l.status === "error")
   );
   // The loop's own step ends at once, so its length is that of its iterations.
-  const loopMs = iterationsLengthMs(iterations, lookup);
+  const { loopMs, iterationsMs } = useMemo(
+    () => ({
+      loopMs: iterationsLengthMs(iterations, lookup),
+      iterationsMs: iterations.map((one) => iterationsLengthMs([one], lookup)),
+    }),
+    [iterations, lookup]
+  );
   const isMixed = isInsideMixed || hasMixedInnerSteps(forEachLog, iterations);
   const displayLog: ExecutionLog = {
     ...forEachLog,
@@ -784,14 +862,12 @@ function ForEachLogGroup({
   const iterationsContent =
     iterations.length > 0 ? (
       <div className="space-y-1">
-        {iterations.map((iteration) => {
+        {iterations.map((iteration, position) => {
           const isIterExpanded = expandedIterations.has(iteration.iterationIndex);
           return (
             <div key={iteration.iterationIndex}>
               <IterationHeader
-                durationMs={
-                  isMixed ? null : iterationsLengthMs([iteration], lookup)
-                }
+                durationMs={isMixed ? null : iterationsMs[position]}
                 hasError={iteration.logs.some((l) => l.status === "error")}
                 isExpanded={isIterExpanded}
                 iterationIndex={iteration.iterationIndex}
@@ -799,40 +875,15 @@ function ForEachLogGroup({
               />
               {isIterExpanded && (
                 <div className="ml-4 border-border border-l pl-2">
-                  {groupLogsByIteration(iteration.logs, lookup).map(
-                    (subEntry, subIdx, subEntries) => {
-                      if (subEntry.type === FOR_EACH_GROUP_TYPE) {
-                        return (
-                          <ForEachLogGroup
-                            collectLog={subEntry.collectLog}
-                            expandedLogs={expandedLogs}
-                            forEachLog={subEntry.forEachLog}
-                            getStatusDotClass={getStatusDotClass}
-                            getStatusIcon={getStatusIcon}
-                            isFirst={subIdx === 0}
-                            isInsideMixed={isMixed}
-                            isLast={subIdx === subEntries.length - 1}
-                            iterations={subEntry.iterations}
-                            key={subEntry.forEachLog.id}
-                            lookup={lookup}
-                            onToggleLog={onToggleLog}
-                          />
-                        );
-                      }
-                      return (
-                        <ExecutionLogEntry
-                          getStatusDotClass={getStatusDotClass}
-                          getStatusIcon={getStatusIcon}
-                          isExpanded={expandedLogs.has(subEntry.log.id)}
-                          isFirst={subIdx === 0}
-                          isLast={subIdx === subEntries.length - 1}
-                          key={subEntry.log.id}
-                          log={subEntry.log}
-                          onToggle={() => onToggleLog(subEntry.log.id)}
-                        />
-                      );
-                    }
-                  )}
+                  <StepList
+                    expandedLogs={expandedLogs}
+                    getStatusDotClass={getStatusDotClass}
+                    getStatusIcon={getStatusIcon}
+                    isInsideMixed={isMixed}
+                    logs={iteration.logs}
+                    lookup={lookup}
+                    onToggleLog={onToggleLog}
+                  />
                 </div>
               )}
             </div>
@@ -1739,45 +1790,15 @@ export function WorkflowRuns({
         new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime()
     );
 
-  const renderSteps = (executionLogs: ExecutionLog[]) => {
-    const lookup = buildChildLogsLookup(executionLogs);
-    const grouped = groupLogsByIteration(executionLogs, lookup);
-    return (
-      <div className="p-4">
-        {grouped.map((entry, entryIndex, entries) => {
-          if (entry.type === FOR_EACH_GROUP_TYPE) {
-            return (
-              <ForEachLogGroup
-                collectLog={entry.collectLog}
-                expandedLogs={expandedLogs}
-                forEachLog={entry.forEachLog}
-                getStatusDotClass={getStatusDotClass}
-                getStatusIcon={getStatusIcon}
-                isFirst={entryIndex === 0}
-                isLast={entryIndex === entries.length - 1}
-                iterations={entry.iterations}
-                key={entry.forEachLog.id}
-                lookup={lookup}
-                onToggleLog={toggleLog}
-              />
-            );
-          }
-          return (
-            <ExecutionLogEntry
-              getStatusDotClass={getStatusDotClass}
-              getStatusIcon={getStatusIcon}
-              isExpanded={expandedLogs.has(entry.log.id)}
-              isFirst={entryIndex === 0}
-              isLast={entryIndex === entries.length - 1}
-              key={entry.log.id}
-              log={entry.log}
-              onToggle={() => toggleLog(entry.log.id)}
-            />
-          );
-        })}
-      </div>
-    );
-  };
+  const renderSteps = (executionId: string) => (
+    <RunSteps
+      expandedLogs={expandedLogs}
+      getStatusDotClass={getStatusDotClass}
+      getStatusIcon={getStatusIcon}
+      logs={logs[executionId] ?? []}
+      onToggleLog={toggleLog}
+    />
+  );
 
   const renderVersionPill = (ranVersion: number | null) =>
     ranVersion === null ? null : (
@@ -1884,7 +1905,7 @@ export function WorkflowRuns({
                 <div className="px-4 pt-4 font-mono text-muted-foreground text-xs">
                   {WAITING_STEPS_HEADING}
                 </div>
-                {renderSteps(latestLogs)}
+                {renderSteps(latest.id)}
               </>
             )}
           </div>
@@ -2107,7 +2128,7 @@ export function WorkflowRuns({
                     </div>
                   )
                 ) : (
-                  renderSteps(executionLogs)
+                  renderSteps(execution.id)
                 )}
               </div>
             )}
