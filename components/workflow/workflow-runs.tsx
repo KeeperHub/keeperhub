@@ -1584,6 +1584,7 @@ export function WorkflowRuns({
       )
     : undefined;
   const linkedAbove = linkedEntry ? null : linked;
+  const [isLinkRetried, setIsLinkRetried] = useState(false);
   const linkedCardRef = useRef<HTMLDivElement>(null);
   const scrollToLinkedRef = useRef(false);
 
@@ -1624,11 +1625,20 @@ export function WorkflowRuns({
   );
 
   const isListed = linkedEntry !== undefined;
+  // "Clear All" empties the list, and the linked run goes with it: read it again.
+  const isListEmpty = executions.length === 0;
   useEffect(() => {
     if (currentWorkflowId && linkedRunId && !loading && !isListed) {
       loadLinkedRun(linkedRunId, currentWorkflowId);
     }
-  }, [currentWorkflowId, linkedRunId, loading, isListed, loadLinkedRun]);
+  }, [
+    currentWorkflowId,
+    linkedRunId,
+    loading,
+    isListed,
+    isListEmpty,
+    loadLinkedRun,
+  ]);
 
   // Bring the opened run into view, once it is on screen.
   useEffect(() => {
@@ -1658,11 +1668,18 @@ export function WorkflowRuns({
         linkedEntry?.kind === "waiting" ? linkedEntry.stateKey : linkedRunId
       )
     );
-    loadExecutionLogs(linkedRunId);
+    if (linkedEntry) {
+      loadExecutionLogs(linkedRunId);
+    } else {
+      // Its steps came with it.
+      setExecutionLogs(createExecutionLogsMap(logs[linkedRunId] ?? []));
+    }
   }, [
     linkedRunId,
     openedRunLink,
     linkedEntry,
+    logs,
+    setExecutionLogs,
     linkedAbove,
     setOpenedRunLink,
     setSelectedExecutionId,
@@ -2035,16 +2052,19 @@ export function WorkflowRuns({
             <>
               This run could not be loaded
               <Button
-                onClick={() => {
+                disabled={isLinkRetried}
+                onClick={async () => {
                   if (currentWorkflowId) {
-                    loadLinkedRun(linkedAbove.id, currentWorkflowId);
+                    setIsLinkRetried(true);
+                    await loadLinkedRun(linkedAbove.id, currentWorkflowId);
+                    setIsLinkRetried(false);
                   }
                 }}
                 size="sm"
                 type="button"
                 variant="outline"
               >
-                Try again
+                {isLinkRetried ? "Loading..." : "Try again"}
               </Button>
             </>
           )}

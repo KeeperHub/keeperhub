@@ -30,6 +30,7 @@ import { RUN_OUTCOME_REASON } from "@/lib/workflow/executor/run-outcome-keys";
 import { runPath, runsPath } from "@/lib/workflow/run-links";
 import {
   currentWorkflowIdAtom,
+  executionLogsAtom,
   selectedExecutionIdAtom,
 } from "@/lib/workflow/store";
 
@@ -180,6 +181,26 @@ describe("a link to one run", () => {
     expect(store.get(selectedExecutionIdAtom)).toBe("old-1");
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(notice()).toBeUndefined();
+    // Its steps come with it: nothing asks for them twice.
+    expect(getExecutionLogs).toHaveBeenCalledTimes(1);
+    expect(store.get(executionLogsAtom)).toHaveProperty("n1");
+  });
+
+  it("goes away with the list when all runs are cleared", async () => {
+    vi.useFakeTimers();
+    await open("old-1", true);
+    expect(container.textContent).toContain("Linked run");
+    getExecutions.mockResolvedValue({
+      executions: [],
+      nextCursor: null,
+      total: 0,
+    });
+    getExecutionLogs.mockResolvedValue(logsOf("old-1", { deletedAt: AT }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100);
+    });
+    expect(notice()).toBe("This run was not found");
+    expect(container.textContent).not.toContain("Step of old-1");
   });
 
   it("opens the group of a run that waits", async () => {
@@ -256,9 +277,18 @@ describe("a link to one run", () => {
     const again = [...container.querySelectorAll("button")].find(
       (button) => button.textContent === "Try again"
     );
+    let answer: (value: unknown) => void = () => undefined;
+    getExecutionLogs.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+    );
     await act(async () => {
       again?.click();
     });
+    expect(again?.textContent).toBe("Loading...");
+    expect(again?.disabled).toBe(true);
+    answer(logsOf("old-1"));
     await flush();
     expect(notice()).toBeUndefined();
     expect(container.textContent).toContain("Step of old-1");
