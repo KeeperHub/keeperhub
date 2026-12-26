@@ -30,6 +30,10 @@ Click on any run to expand and view node-by-node execution details. Each step sh
 - **INPUT Section**: Expandable view of the data received by the node
 - **OUTPUT Section**: Expandable view of the data produced by the node
 
+## Linking to One Run
+
+A link of the form `/workflows/<workflow id>?tab=runs&run=<run id>` opens the Runs panel with that run open. The arrow beside a run's name in Analytics uses it. Only people who can see the workflow's runs can open the link. A run that was deleted, or that belongs to another workflow, shows "This run was not found".
+
 ## Working with Run Data
 
 ### Viewing Input and Output

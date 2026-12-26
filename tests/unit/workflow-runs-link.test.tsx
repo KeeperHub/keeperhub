@@ -1,0 +1,300 @@
+// @vitest-environment jsdom
+import { createStore, Provider } from "jotai";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { getExecutions, getExecutionLogs, search } = vi.hoisted(() => ({
+  getExecutions: vi.fn(),
+  getExecutionLogs: vi.fn(),
+  search: { value: "" },
+}));
+
+vi.mock("server-only", () => ({}));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn() }),
+  usePathname: () => "/workflows/wf-1",
+  useSearchParams: () => new URLSearchParams(search.value),
+}));
+vi.mock("@/lib/auth-client", () => ({
+  authClient: { useActiveOrganization: () => ({ data: { id: "org-1" } }) },
+}));
+vi.mock("@/lib/api-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api-client")>()),
+  api: { workflow: { getExecutions, getExecutionLogs } },
+}));
+
+import { WorkflowRuns } from "@/components/workflow/workflow-runs";
+import { ApiError } from "@/lib/api-client";
+import { RUN_OUTCOME_REASON } from "@/lib/workflow/executor/run-outcome-keys";
+import { runPath, runsPath } from "@/lib/workflow/run-links";
+import {
+  currentWorkflowIdAtom,
+  selectedExecutionIdAtom,
+} from "@/lib/workflow/store";
+
+const AT = new Date(Date.now() - 60_000).toISOString();
+
+function run(id: string, extra: Record<string, unknown> = {}) {
+  return {
+    id,
+    workflowId: "wf-1",
+    userId: "u-1",
+    status: "success",
+    error: null,
+    errorType: null,
+    errorCategory: null,
+    errorCode: null,
+    startedAt: AT,
+    completedAt: AT,
+    duration: "900",
+    stepCount: 1,
+    ranVersion: 12,
+    refusals: null,
+    skipReason: null,
+    waiting: null,
+    ...extra,
+  };
+}
+
+function logsOf(id: string, extra: Record<string, unknown> = {}) {
+  return {
+    execution: { ...run(id), transactionHashes: [], ...extra },
+    logs: [
+      {
+        id: `${id}-log`,
+        executionId: id,
+        nodeId: "n1",
+        nodeName: `Step of ${id}`,
+        nodeType: "web3/check-balance",
+        status: "success",
+        input: {},
+        output: {},
+        error: null,
+        startedAt: AT,
+        completedAt: AT,
+        duration: "120",
+        iterationIndex: null,
+        forEachNodeId: null,
+      },
+    ],
+  };
+}
+
+let container: HTMLDivElement;
+let root: Root;
+let store: ReturnType<typeof createStore>;
+const scrollIntoView = vi.fn();
+
+beforeEach(() => {
+  (
+    globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+  ).IS_REACT_ACT_ENVIRONMENT = true;
+  Element.prototype.scrollIntoView = function scroll(this: Element) {
+    scrollIntoView(this.textContent);
+  };
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  getExecutions.mockResolvedValue({
+    executions: [run("r2"), run("r1")],
+    nextCursor: "older",
+    total: 40,
+  });
+  getExecutionLogs.mockImplementation((id: string) =>
+    Promise.resolve(logsOf(id))
+  );
+  store = createStore();
+  store.set(currentWorkflowIdAtom, "wf-1");
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.restoreAllMocks();
+  getExecutions.mockReset();
+  getExecutionLogs.mockReset();
+  scrollIntoView.mockReset();
+  vi.useRealTimers();
+});
+
+async function flush(): Promise<void> {
+  for (let i = 0; i < 8; i += 1) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+}
+
+async function open(runId: string | null, isActive = false): Promise<void> {
+  search.value = runId === null ? "tab=runs" : `tab=runs&run=${runId}`;
+  await act(async () => {
+    root.render(
+      <Provider store={store}>
+        <WorkflowRuns isActive={isActive} />
+      </Provider>
+    );
+  });
+  await flush();
+}
+
+const notice = (): string | undefined =>
+  container.querySelector('[data-testid="linked-run-notice"]')?.textContent ??
+  undefined;
+
+describe("run links", () => {
+  it("adds the run to the address of the Runs panel, both encoded", () => {
+    expect(runsPath("a/b")).toBe("/workflows/a%2Fb?tab=runs");
+    expect(runPath("wf", "r&1")).toBe("/workflows/wf?tab=runs&run=r%261");
+  });
+});
+
+describe("a link to one run", () => {
+  it("opens the run in the list, selects it and scrolls to it once", async () => {
+    await open("r1");
+    expect(container.textContent).toContain("Step of r1");
+    expect(container.textContent).not.toContain("Step of r2");
+    expect(container.textContent).not.toContain("Linked run");
+    expect(store.get(selectedExecutionIdAtom)).toBe("r1");
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.calls[0][0]).toContain("Run #39");
+  });
+
+  it("stays selected when another run is still running", async () => {
+    getExecutions.mockResolvedValue({
+      executions: [run("r2", { status: "running" }), run("r1")],
+      nextCursor: null,
+      total: 2,
+    });
+    await open("r1");
+    expect(store.get(selectedExecutionIdAtom)).toBe("r1");
+  });
+
+  it("shows an older run above the list, opened", async () => {
+    await open("old-1");
+    const cards = container.textContent ?? "";
+    expect(cards.indexOf("Linked run")).toBeGreaterThanOrEqual(0);
+    expect(cards.indexOf("Linked run")).toBeLessThan(cards.indexOf("Run #40"));
+    expect(cards).toContain("Step of old-1");
+    expect(store.get(selectedExecutionIdAtom)).toBe("old-1");
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(notice()).toBeUndefined();
+  });
+
+  it("opens the group of a run that waits", async () => {
+    const waiting = {
+      status: "skipped",
+      error: RUN_OUTCOME_REASON.waiting,
+      skipReason: "bundle-waiting",
+      waiting: {
+        notBefore: 1_796_126_400,
+        firstAllowedBlock: 2,
+        latestBlock: 1,
+        sendAheadBlocks: 2,
+      },
+    };
+    getExecutions.mockResolvedValue({
+      executions: [run("w2", waiting), run("w1", waiting)],
+      nextCursor: null,
+      total: 2,
+    });
+    await open("w1");
+    expect(
+      container.querySelector('[data-testid="waiting-run-details"]')
+    ).not.toBeNull();
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [
+      "does not exist",
+      () => Promise.reject(new ApiError(404, "Execution not found")),
+    ],
+    [
+      "belongs to another workflow",
+      () => Promise.resolve(logsOf("x", { workflowId: "wf-2" })),
+    ],
+    ["was deleted", () => Promise.resolve(logsOf("x", { deletedAt: AT }))],
+  ])(
+    "says not found, and nothing about the run, when it %s",
+    async (_, answer) => {
+      getExecutionLogs.mockImplementation(answer);
+      await open("x");
+      expect(notice()).toBe("This run was not found");
+      expect(container.textContent).not.toContain("Step of x");
+      expect(container.textContent).not.toContain("Linked run");
+      expect(container.textContent).toContain("Run #40");
+      expect(store.get(selectedExecutionIdAtom)).toBeNull();
+    }
+  );
+
+  it("does not ask the server for an id that no run can have", async () => {
+    await open("..%2F..%2Fuser");
+    expect(notice()).toBe("This run was not found");
+    expect(getExecutionLogs).not.toHaveBeenCalled();
+  });
+
+  it("says so above an empty list too", async () => {
+    getExecutions.mockResolvedValue({
+      executions: [],
+      nextCursor: null,
+      total: 0,
+    });
+    getExecutionLogs.mockRejectedValue(
+      new ApiError(404, "Execution not found")
+    );
+    await open("x");
+    expect(notice()).toBe("This run was not found");
+    expect(container.textContent).toContain("No runs yet");
+  });
+
+  it("offers another try when loading fails", async () => {
+    getExecutionLogs.mockRejectedValueOnce(new ApiError(500, "down"));
+    await open("old-1");
+    expect(notice()).toContain("could not be loaded");
+    const again = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Try again"
+    );
+    await act(async () => {
+      again?.click();
+    });
+    await flush();
+    expect(notice()).toBeUndefined();
+    expect(container.textContent).toContain("Step of old-1");
+  });
+
+  it("does not open it again when the panel is shown again", async () => {
+    await open("r1");
+    act(() => root.unmount());
+    root = createRoot(container);
+    await open("r1");
+    expect(container.textContent).not.toContain("Step of r1");
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an older run that still runs current", async () => {
+    vi.useFakeTimers();
+    getExecutionLogs.mockResolvedValue(
+      logsOf("old-1", { status: "running", completedAt: null, duration: null })
+    );
+    await open("old-1", true);
+    getExecutionLogs.mockResolvedValue(logsOf("old-1"));
+    const before = getExecutionLogs.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100);
+    });
+    expect(getExecutionLogs.mock.calls.length).toBeGreaterThan(before);
+    const settled = getExecutionLogs.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000);
+    });
+    expect(getExecutionLogs.mock.calls.length).toBe(settled);
+  });
+
+  it("changes nothing without a link", async () => {
+    await open(null);
+    expect(getExecutionLogs).not.toHaveBeenCalled();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+});
