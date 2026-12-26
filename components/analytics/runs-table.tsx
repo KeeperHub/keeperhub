@@ -443,7 +443,7 @@ function StepLogRow({ step }: StepLogRowProps): ReactNode {
           />
           <span className="min-w-0 truncate text-xs text-foreground/70">
             {step.nodeName}
-            <span className="ml-1.5 text-foreground/70">({step.nodeType})</span>
+            <span className="ml-1.5 text-foreground/60">({step.nodeType})</span>
           </span>
           <StepRpcEndpoint linked step={step} />
           <StepRpcEndpointsInline step={step} />
