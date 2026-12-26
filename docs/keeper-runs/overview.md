@@ -31,6 +31,8 @@ Click on any run to expand and view node-by-node execution details. Each step sh
 - **INPUT Section**: Expandable view of the data received by the node
 - **OUTPUT Section**: Expandable view of the data produced by the node
 
+When all steps have finished but the run still shows as running, KeeperHub is reading the receipts of its transactions once more before it saves the result. The run then shows "Checking transactions" under its steps. This is usually quick, and can take a minute or more when a network is slow to answer. A long pause between two steps can show it too, until the next step starts. It goes away once the check should be over, 3 minutes for up to 20 transactions on one network, even if the run still shows as running.
+
 ## Linking to One Run
 
 A link of the form `/workflows/<workflow id>?tab=runs&run=<run id>` opens the Runs panel with that run open. The arrow beside a run's name in Analytics uses it. Only people who can see the workflow's runs can open the link. A run that was deleted, or that belongs to another workflow, shows "This run was not found".

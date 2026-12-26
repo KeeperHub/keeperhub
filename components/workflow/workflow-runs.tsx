@@ -98,6 +98,7 @@ import {
   isTruncatedOutput,
   MAX_STORED_OUTPUT_BYTES,
 } from "@/lib/workflow/output-limits";
+import { transactionCheckOf } from "@/lib/workflow/checking-transactions";
 import {
   isRunId,
   type LinkedRun,
@@ -135,6 +136,7 @@ import {
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
+import { CheckingTransactions } from "./checking-transactions";
 import { RunCardHeader, runCardStepCount } from "./run-card-header";
 import { StatusTooltip } from "./status-tooltip";
 
@@ -2201,6 +2203,7 @@ export function WorkflowRuns({
           refused && organizationId ? refusalFixLink(execution.error) : null;
         const refusedLine = refusalSummary(execution);
         const showSkipped = Boolean(skippedReason || refusedLine);
+        const check = transactionCheckOf(execution.status, executionLogs);
         const durationMs = parseDurationMs(execution.duration);
         // From the runs list, so a closed run has it too.
         const stepCount = runCardStepCount(
@@ -2334,6 +2337,7 @@ export function WorkflowRuns({
                 ) : (
                   renderSteps(execution.id)
                 )}
+                {check && <CheckingTransactions key={check.startedAt} {...check} />}
               </div>
             )}
           </div>

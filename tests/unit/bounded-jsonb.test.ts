@@ -1,7 +1,7 @@
 import { PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 import { workflowExecutionLogs, workflowExecutions } from "@/lib/db/schema";
-import { boundedJsonb } from "@/lib/workflow/bounded-jsonb";
+import { boundedJsonb, boundedStepOutput } from "@/lib/workflow/bounded-jsonb";
 import {
   MAX_STORED_OUTPUT_BYTES,
   TRUNCATED_PREVIEW_CHARS,
@@ -32,5 +32,22 @@ describe("boundedJsonb", () => {
     );
     expect(tight.params[0]).toBe(512);
     expect(tight.sql).toContain('"workflow_execution_logs"."output_raw"');
+  });
+
+  it("keeps the transaction of a step's output beside the marker, when short", () => {
+    const { sql, params } = dialect.sqlToQuery(
+      boundedStepOutput(workflowExecutionLogs.output)
+    );
+    expect(sql).toContain("|| jsonb_strip_nulls(jsonb_build_object(");
+    expect(params).toEqual([
+      MAX_STORED_OUTPUT_BYTES,
+      TRUNCATED_PREVIEW_CHARS,
+      "transactionHash",
+      256,
+      "transactionHash",
+      "chainId",
+      256,
+      "chainId",
+    ]);
   });
 });
