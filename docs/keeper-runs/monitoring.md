@@ -40,7 +40,7 @@ Every run has a **Startup** and an **Execution** column. The icon before a Start
 You can filter by status, source, startup, execution, network, RPC endpoint and gas, and search by name or run ID. The **Startup** filter has two parts, and both must match:
 
 - **Latency**: Low latency, Standard latency, or only the runs where Standard latency was used instead of Low latency
-- **Time**: over 1 second, 5 seconds, 15 seconds, 30 seconds or 1 minute
+- **Time**: over 1 second, 5 seconds, 15 seconds, 30 seconds or 1 minute. A run without a known Startup is not found
 
 The **Execution** filter finds runs by how long their steps took. A run that is still going is not found until it ends.
 

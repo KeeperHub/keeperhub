@@ -323,9 +323,9 @@ All lengths are in milliseconds, and averages can have decimals. `averageMs` and
 | `previousAverageMs` | The average of the period just before, or `null` while that period begins before `recordedSince` or has no runs |
 | `buckets` | The same time steps as the time series endpoint. A step without runs has `null` averages |
 | `slowestWorkflows` | Up to five workflows with the highest average |
-| `couldUseLowLatency` | Only for `startup`. Runs that would have been able to use Low latency but did not have it on, or not in their plan, and how long their runner took to start |
+| `couldUseLowLatency` | Only for `startup`. Runs that would have been able to use Low latency but did not have it on, or not in their plan, and how long their runner took to start. Like the graph, it counts only runs whose `startupMs` is known |
 | `neverStartedCount` | Only for `startup`. Runs that failed or were cancelled before their first step. Refused and skipped runs are not counted, nor are runs before `recordedSince` |
-| `lowLatencyRequestedCount`, `lowLatencyUsedCount` | Runs with Low latency on, and how many of them used it. On the whole answer only for `startup` |
+| `lowLatencyRequestedCount`, `lowLatencyUsedCount` | Runs with Low latency on, and how many of them used it. On the whole answer only for `startup`. For `startup` and `total` they count only runs whose `startupMs` is known |
 
 A request that takes longer than 5 seconds is stopped and answered with `503` and `This took too long. Choose a shorter range.`
 
@@ -353,8 +353,8 @@ Returns a unified list of both workflow executions and direct executions with pa
 | `durationMax` | number | Only runs strictly below this duration, in milliseconds. The bound is exclusive: a run of exactly this duration is not returned |
 | `startType` | string | How the run started: `low-latency`, `standard` or `in-process`. Repeatable. A run that has not started is matched by its setting |
 | `lowLatencyMissed` | string | `true`: only runs that had Low latency on but got Standard latency. Runs whose `startType` is not known are not found. Together with `startType`, runs that match either |
-| `startupMin` | number | Only runs whose startup took at least this, in milliseconds. For a run that has not started, the time until now or until it stopped |
-| `startupMax` | number | Only runs whose startup took less than this, in milliseconds |
+| `startupMin` | number | Only runs whose startup took at least this, in milliseconds. For a run that has not started, the time until now or until it stopped. A run whose startup is not known is not found |
+| `startupMax` | number | Only runs whose startup took less than this, in milliseconds. A run whose startup is not known is not found |
 | `executionMin` | number | Only runs whose `executionMs` is at or above this. A run that has not ended has no `executionMs` and is not found. It differs from `durationMin`, whose stored duration can include the wait of a run that timed out or was cancelled |
 | `executionMax` | number | Only runs whose `executionMs` is below this |
 | `total` | string | `false` leaves the runs uncounted: `total` is then `null` |

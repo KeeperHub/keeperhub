@@ -44,13 +44,13 @@ const HELP = {
   slowestRun:
     "The slowest of the workflow runs that started and ended. Opens in a new tab.",
   neverStarted:
-    "Runs that stopped before their first step. They have no Execution time, so this average leaves them out. They can still count toward your plan. To find them, filter by Status: System Error, Error or Cancelled. In that list they have a Startup time and no Execution time.",
+    "Runs that stopped before their first step. They have no Execution time, so this average leaves them out. They can still count toward your plan. To find them, filter by Status: System Error, Error or Cancelled. In that list they have no Execution time.",
 } as const;
 
 const EMPTY_TEXT: Record<RunTimesMetric, string> = {
-  startup: "No startup times recorded in this range",
+  startup: "No startup times recorded in this range. Runs whose trigger time is not known are left out.",
   execution: "No execution times recorded in this range",
-  total: "No total run times recorded in this range",
+  total: "No total run times recorded in this range. Runs whose trigger time is not known are left out.",
 };
 
 /** The change against the period before: faster is green, slower is red. */

@@ -176,7 +176,13 @@ describe("the Startup and Execution columns", () => {
           startupMs: 340_000,
           completedAt: at(338_000),
         }),
-        run("hand", { startType: "in-process", startupMs: 300 }),
+        run("hand", {
+          trigger: "manual",
+          sourceAt: null,
+          triggerDelayMs: null,
+          startType: "in-process",
+          startupMs: 300,
+        }),
         run("before", {
           startState: undefined,
           executionMs: undefined,
