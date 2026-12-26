@@ -5,6 +5,8 @@ import {
   TRUNCATED_PREVIEW_CHARS,
 } from "@/lib/workflow/output-limits";
 
+const KEPT_VALUE_MAX_BYTES = 256;
+
 /**
  * Select a JSONB column with a size guard applied by the database.
  *
@@ -22,5 +24,27 @@ export function boundedJsonb(
   column: PgColumn,
   maxBytes: number = MAX_STORED_OUTPUT_BYTES
 ): SQL<unknown> {
-  return sql`CASE WHEN octet_length(${column}::text) > ${maxBytes} THEN jsonb_build_object('_truncated', true, 'originalSize', octet_length(${column}::text), 'preview', left(${column}::text, ${TRUNCATED_PREVIEW_CHARS})) ELSE ${column} END`;
+  return boundedWith(column, maxBytes, sql.empty());
+}
+
+/**
+ * The same for a step's output, whose marker keeps the transaction it names.
+ * A longer value there is no hash or chain id, and would defeat the limit.
+ */
+export function boundedStepOutput(column: PgColumn): SQL<unknown> {
+  const kept = (key: string): SQL =>
+    sql`CASE WHEN octet_length((${column}->${key}::text)::text) <= ${KEPT_VALUE_MAX_BYTES} THEN ${column}->${key}::text END`;
+  return boundedWith(
+    column,
+    MAX_STORED_OUTPUT_BYTES,
+    sql` || jsonb_strip_nulls(jsonb_build_object('transactionHash', ${kept("transactionHash")}, 'chainId', ${kept("chainId")}))`
+  );
+}
+
+function boundedWith(
+  column: PgColumn,
+  maxBytes: number,
+  kept: SQL
+): SQL<unknown> {
+  return sql`CASE WHEN octet_length(${column}::text) > ${maxBytes} THEN jsonb_build_object('_truncated', true, 'originalSize', octet_length(${column}::text), 'preview', left(${column}::text, ${TRUNCATED_PREVIEW_CHARS}))${kept} ELSE ${column} END`;
 }

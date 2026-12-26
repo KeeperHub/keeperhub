@@ -1,5 +1,13 @@
 import { isRecordableTransactionHash } from "@/lib/web3/validate-chain-tx-hash";
 
+/**
+ * The longest one round of the check can take: about 104 s when no endpoint
+ * answers (see LOOKUP_BUDGET_MS in verify-receipt.ts). A round reads up to 20
+ * transactions of one chain, and the rounds follow each other.
+ */
+const ROUND_MAX_MS = 2 * 60 * 1000;
+const ROUND_SIZE = 20;
+
 type StepFields = {
   nodeType: string;
   completedAt: Date | string | null;
@@ -21,16 +29,20 @@ function sentTransaction({ nodeType, output }: StepFields): boolean {
   );
 }
 
+/** When a run's transaction check began, and the latest it can end (epoch ms). */
+export type TransactionCheck = { startedAt: number; endsBy: number };
+
 /**
- * When the last step ended of a run that has nothing left to run but its
- * transactions to check: it still runs, no step does, and a finished one sent
- * a transaction. Null for any other run.
+ * The check of a run that has nothing left to run but its transactions to
+ * check: it still runs, no step does, and a finished one sent a transaction.
+ * Null for any other run.
  */
-export function stepsDoneAt(
+export function transactionCheckOf(
   runStatus: string,
   steps: readonly StepFields[]
-): number | null {
-  if (runStatus !== "running" || !steps.some(sentTransaction)) {
+): TransactionCheck | null {
+  const sent = steps.filter(sentTransaction);
+  if (runStatus !== "running" || sent.length === 0) {
     return null;
   }
   let last = 0;
@@ -40,5 +52,20 @@ export function stepsDoneAt(
     }
     last = Math.max(last, new Date(completedAt).getTime());
   }
-  return last;
+  return {
+    startedAt: last,
+    endsBy: last + roundsOf(sent) * ROUND_MAX_MS,
+  };
+}
+
+function roundsOf(sent: readonly StepFields[]): number {
+  const perChain = new Map<unknown, number>();
+  for (const { output } of sent) {
+    const { chainId } = output as { chainId?: unknown };
+    perChain.set(chainId, (perChain.get(chainId) ?? 0) + 1);
+  }
+  return [...perChain.values()].reduce(
+    (rounds, count) => rounds + Math.ceil(count / ROUND_SIZE),
+    0
+  );
 }

@@ -64,6 +64,7 @@ vi.mock("@/lib/logging", () => ({
 // the rows this file feeds back is what is under test, not the guard.
 vi.mock("@/lib/workflow/bounded-jsonb", () => ({
   boundedJsonb: () => ({ as: () => ({}) }),
+  boundedStepOutput: () => ({ as: () => ({}) }),
 }));
 
 import { GET } from "@/app/api/workflows/executions/[executionId]/logs/route";
