@@ -120,9 +120,13 @@ describe("what a run used", () => {
     expect(latencyOf(run(OLD))).toBeNull();
     expect(hasStartup(run(REFUSED))).toBe(false);
     // An expired price signal keeps its times.
-    expect(hasStartup(run({ ...NEVER, ...NO_SOURCE, status: "skipped" }))).toBe(
-      false
-    );
+    const expired = {
+      ...REFUSED,
+      trigger: "price",
+      pickedUpAt: at(3000),
+      lowLatencySetting: true,
+    } satisfies Partial<RunWithTimes>;
+    expect(hasStartup(run(expired))).toBe(false);
     // Refused by the plan before such runs were stored as skipped.
     expect(hasStartup(run({ ...REFUSED, status: "error" }))).toBe(false);
     expect(hasStartup(run(OLD))).toBe(false);
@@ -306,6 +310,18 @@ describe("the three parts", () => {
       partTexts(run({ ...NEVER, pickedUpAt: null, queueMs: null })).slice(1)
     ).toEqual(["Queue: Not recorded", "Runner start: Not recorded"]);
   });
+
+  it.each(["manual", "webhook", "api"] as const)(
+    "gives a run started by %s a total, from its creation",
+    (trigger) => {
+      const called = { trigger, sourceAt: null, triggerDelayMs: null };
+      const now = SOURCE + 12_000;
+      expect(shownStartupMs(run({ ...WAITING, ...called }), now)).toBe(10_000);
+      expect(shownStartupMs(run({ ...called, startupMs: 31_000 }), now)).toBe(
+        31_000
+      );
+    }
+  );
 
   it("gives no total, only the other parts, without a source time", () => {
     const started = run(NO_SOURCE);
