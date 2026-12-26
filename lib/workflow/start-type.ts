@@ -1,5 +1,5 @@
 /** How a run got its runner (workflow_executions.start_type). */
-const START_TYPES = ["low-latency", "standard", "in-process"] as const;
+export const START_TYPES = ["low-latency", "standard", "in-process"] as const;
 export type StartType = (typeof START_TYPES)[number];
 
 /**
