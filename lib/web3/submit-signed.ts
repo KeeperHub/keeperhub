@@ -224,6 +224,11 @@ export async function submitRawSignedWithFailover(
     expectedHash,
     chainId
   );
+  // The fallback may be one of the extras: it then gets the bytes only once.
+  const fallbackUrl = fallbackRpcUrlOf(rpcManager);
+  const fallbackExtra = fallbackUrl
+    ? extras.deliveryOf(fallbackUrl)
+    : undefined;
   // Started before the regular broadcast so neither waits for the other.
   // Never beside a private relay send, whatever the caller passed.
   const builderSends =
@@ -259,6 +264,17 @@ export async function submitRawSignedWithFailover(
         // Started with the send on the same provider; caught and bounded, so
         // it can never fail the send.
         const blockRead = currentBlockNumber(provider);
+        if (
+          via === RPC_ENDPOINT.FALLBACK &&
+          (await fallbackExtra) === "accepted"
+        ) {
+          attempt.delivery = "accepted";
+          return {
+            response: responseFor(provider, signedHex, chainId),
+            route: attempt.route,
+            sentAtBlock: blockRead,
+          };
+        }
         try {
           const sent = await sendRawTransaction(
             provider,
@@ -523,12 +539,28 @@ async function sendRawTransaction(
     });
     throw new Error("The send was answered with another transaction hash");
   }
+  return responseFor(provider, signedHex, chainId);
+}
+
+// The response for bytes the provider's node holds, without asking it again.
+function responseFor(
+  provider: ethers.JsonRpcProvider,
+  signedHex: string,
+  chainId: number
+): ethers.TransactionResponse {
   return provider._wrapTransactionResponse(
     ethers.Transaction.from(
       signedHex
     ) as unknown as ethers.TransactionResponseParams,
     ethers.Network.from(chainId)
   );
+}
+
+// Partial managers (tests) may not expose the fallback URL.
+function fallbackRpcUrlOf(rpcManager: RpcProviderManager): string | undefined {
+  return typeof rpcManager.getFallbackRpcUrl === "function"
+    ? rpcManager.getFallbackRpcUrl()
+    : undefined;
 }
 
 // Partial managers (tests) may not expose the relay check.
