@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   exactDuration,
+  formatAverageDuration,
+  formatDuration,
   parseDurationMs,
   runLineSpoken,
   runLineTitle,
@@ -74,6 +76,9 @@ describe("shortDuration", () => {
     [850, "850ms"],
     [999, "999ms"],
     [SECOND, "1s"],
+    [2 * SECOND + 399, "2.3s"],
+    [9 * SECOND + 999, "9.9s"],
+    [10 * SECOND, "10s"],
     [40 * SECOND, "40s"],
     [59 * SECOND + 999, "59s"],
     [MINUTE, "1m 00s"],
@@ -88,6 +93,35 @@ describe("shortDuration", () => {
 
   it("never shows a negative duration", () => {
     expect(shortDuration(-5)).toBe("0ms");
+  });
+});
+
+describe("formatDuration", () => {
+  it("writes a dash without a length, else the short one", () => {
+    expect(formatDuration(null)).toBe("-");
+    expect(formatDuration(0)).toBe("0ms");
+    expect(formatDuration(2 * MINUTE + 5 * SECOND)).toBe("2m 05s");
+  });
+
+  it.each([
+    [999.6, "999ms"],
+    [59 * SECOND + 960, "59s"],
+    [MINUTE + 59_700, "1m 59s"],
+  ])("never rounds %d ms up into the next unit", (ms, expected) => {
+    expect(formatDuration(ms)).toBe(expected);
+  });
+});
+
+describe("formatAverageDuration", () => {
+  it.each([
+    [null, "-"],
+    [850.4, "850ms"],
+    [SECOND, "1.0s"],
+    [12_690, "12.6s"],
+    [59_990, "59.9s"],
+    [75 * SECOND, "1m 15s"],
+  ])("%s ms reads %s", (ms, expected) => {
+    expect(formatAverageDuration(ms)).toBe(expected);
   });
 });
 
@@ -194,6 +228,8 @@ describe("spoken forms", () => {
   it.each([
     [850, "850 milliseconds"],
     [SECOND, "1 second"],
+    [SECOND + 100, "1.1 seconds"],
+    [2 * SECOND + 399, "2.3 seconds"],
     [40 * SECOND, "40 seconds"],
     [MINUTE, "1 minute"],
     [2 * MINUTE + 5 * SECOND, "2 minutes 5 seconds"],
