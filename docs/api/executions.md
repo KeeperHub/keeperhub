@@ -80,14 +80,14 @@ Every run also says how long it waited before it started and how long it then wo
 | `executionStartedAt` | When the run began to work |
 | `startupMs` | The whole wait, from `sourceAt` to `executionStartedAt`. For a run that never started, until it ended. A manual, webhook, API or MCP run has no `sourceAt`, so its wait counts from `startedAt`. For any other run without a usable `sourceAt` it is `null`, as it is while the run waits and when `startState` is `not_recorded` |
 | `triggerDelayMs` | The first part of the wait: until the run was created (`startedAt`) |
-| `queueMs` | The second part: until the run was picked up. For an `in-process` run, until it started. For a run that never started, `null` when it is not known whether it was picked up |
+| `queueMs` | The second part: until the run was picked up. For an `in-process` run, until it started. It never counts past `executionStartedAt`. For a run that never started, `null` when it is not known whether it was picked up |
 | `runnerStartMs` | The third part: until its own runner was ready |
 | `executionMs` | How long the run worked, including the time it waited for its transactions. `null` until it ends, and when it never started |
 | `startType` | `low-latency` (a warm runner), `standard` (a new runner), or `in-process` (no runner of its own). `null` means not known |
 | `lowLatencyFallbackReason` | Why a `standard` run did not use Low latency: `none_free` (no warm runner was available), `org_limited` (your organization had used its share for that minute), `not_entitled` (the plan does not include it), `unavailable` (no warm runners at that time), `other`, or `not_requested` (it could have used it, but the setting is off). `null` when it does not apply |
 | `lowLatencySetting` | Whether Low latency was on in the version the run belongs to. `null` when the trigger has no such setting, when the run did not come from its trigger, and on older runs. The list endpoints also return `null` once the run has started, because `startType` then says what it used |
 
-`null` always means missing, never 0. A part is also `null` when its times are out of order, because clocks can differ a little. A run refused or skipped before it started has no `startupMs` and no parts. A refused run, and the row that counts many skipped blocks, also have no `sourceAt`, `pickedUpAt`, `startType` or `lowLatencySetting`. An expired price signal is `skipped` too, but keeps its times. More values may be added to `trigger`, `startType` and `lowLatencyFallbackReason`.
+`null` always means missing, never 0. `startupMs` or a part can also be `null` when its times are the same or out of order, for example because clocks differ a little, or because the run was created only when it was picked up. A run refused or skipped before it started has no `startupMs` and no parts. A refused run, and the row that counts many skipped blocks, also have no `sourceAt`, `pickedUpAt`, `startType` or `lowLatencySetting`. An expired price signal is `skipped` too, but keeps its times. More values may be added to `trigger`, `startType` and `lowLatencyFallbackReason`.
 
 `status` stays the stored status. A run that has not started can already be `running`; `startState` `waiting` marks it. `duration` also keeps its meaning: for a run that was cancelled or timed out it includes the wait, and `executionMs` does not. Only when `startState` is `not_recorded` is `executionMs` the stored duration, which can then include the wait.
 
@@ -98,7 +98,7 @@ Every run also says how long it waited before it started and how long it then wo
 | Schedule | The time the run was due. A schedule set to "Every N minutes" is checked once a minute, so its runs can wait up to a minute for the check. A preset such as "Every 15 minutes" or a five-field cron expression hardly waits |
 | Block | The block's timestamp. The wait therefore includes the time the block needed to reach KeeperHub |
 | Block, for a missed slot | The start of the empty slot. The wait includes at least 4 seconds, in which KeeperHub waits for a late block |
-| Event, Transfer | The timestamp of the event's block. `null` when the node returns no usable one, as on Avalanche |
+| Event, Transfer | The timestamp of the event's block. `null` when the node returns no usable one, as on Avalanche, and when the run started because a value crossed a limit |
 | Solana block and event | The block time the node returns, which is an estimate |
 | Pyth Price | The publish time of the price |
 | Manual, webhook, API, MCP | `null`. The wait counts from `startedAt` |

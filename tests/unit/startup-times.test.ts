@@ -89,6 +89,22 @@ describe("runTimesOf", () => {
       ]
     ),
     [
+      "called, yet with a source time",
+      { triggerSource: "manual" },
+      [33_000, 2000, 1000, 30_000],
+    ],
+    [
+      "called and started in the app within the same millisecond",
+      {
+        triggerSource: "manual",
+        startType: "in-process",
+        sourceAt: null,
+        pickedUpAt: null,
+        executionStartedAt: at(2000),
+      },
+      [0, null, 0, null],
+    ],
+    [
       "a source time stored as the run's own",
       { sourceAt: at(2000) },
       [null, null, 1000, 30_000],

@@ -18,11 +18,14 @@ const SOURCE_MAX_AHEAD_MS = 60 * 1000;
 
 /**
  * The input values that say which block started a run (RunTimesRow.blockRunInput).
- * Null for any other trigger, so a list does not read every run's input.
+ * Null for any other trigger, so a list does not read every run's input. A caller
+ * can send any input for a block run, so only values of the expected type are read.
  */
 export function blockRunInputSql(): SQL<unknown> {
   const { input, triggerSource } = workflowExecutions;
-  return sql`CASE WHEN ${triggerSource} = 'block' THEN jsonb_build_object('blockNumber', ${input}->'blockNumber', 'missedSlot', ${input}->'missedSlot', 'chainType', ${input}->'chainType', 'slot', ${input}->'slot') END`;
+  const numberOf = (key: string): SQL =>
+    sql`CASE WHEN jsonb_typeof(${input}->${key}) = 'number' THEN ${input}->${key} END`;
+  return sql`CASE WHEN ${triggerSource} = 'block' THEN jsonb_build_object('blockNumber', ${numberOf("blockNumber")}, 'missedSlot', ${input}->'missedSlot' = 'true'::jsonb, 'chainType', CASE WHEN ${input}->>'chainType' = 'solana' THEN 'solana' END, 'slot', ${numberOf("slot")}) END`;
 }
 
 /** The message field a source time was read from. */

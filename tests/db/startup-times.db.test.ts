@@ -11,7 +11,7 @@ vi.mock("@/lib/middleware/auth-helpers", async (importOriginal) => ({
   getDualAuthContext: auth,
 }));
 
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { GET as listRuns } from "@/app/api/workflows/[workflowId]/executions/route";
 import { GET as getLogs } from "@/app/api/workflows/executions/[executionId]/logs/route";
 import { GET as getStatus } from "@/app/api/workflows/executions/[executionId]/status/route";
@@ -109,7 +109,12 @@ beforeAll(async () => {
       id: `${ID}_caller`,
       triggerSource: "block",
       triggeredByCredentialType: "org_api_key",
-      input: { triggerType: "block", blockNumber: 999 },
+      input: {
+        blockNumber: "9".repeat(1000),
+        missedSlot: ["a long list"],
+        chainType: "a long name",
+        slot: { a: "long object" },
+      },
     },
     {
       ...started,
@@ -215,6 +220,13 @@ it("reads the input of block runs only", async () => {
   const inputs = new Map(rows.map((row) => [row.id, row.input]));
   expect(inputs.get(`${ID}_block`)).toMatchObject({ blockNumber: 123 });
   expect(inputs.get(`${ID}_schedule`)).toBeNull();
+  // Whatever a caller sent, only values of the expected type are read.
+  expect(inputs.get(`${ID}_caller`)).toEqual({
+    blockNumber: null,
+    missedSlot: false,
+    chainType: null,
+    slot: null,
+  });
 });
 
 it("gives the row that counts refused blocks no number, whatever block came first", async () => {
@@ -236,4 +248,14 @@ it("gives the row that counts refused blocks no number, whatever block came firs
     );
     expect(row).toMatchObject({ trigger: "block", blockNumber: null });
   }
+  const [stored] = await db
+    .select({ input: workflowExecutions.input })
+    .from(workflowExecutions)
+    .where(
+      and(
+        eq(workflowExecutions.workflowId, ID),
+        eq(workflowExecutions.status, "skipped")
+      )
+    );
+  expect(stored.input).toEqual({});
 });
