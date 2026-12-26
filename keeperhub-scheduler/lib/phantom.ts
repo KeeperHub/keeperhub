@@ -133,7 +133,12 @@ export async function createPhantomExecution(
   triggerSource: PhantomTriggerSource,
   userId?: string,
   dispatchKey?: string,
-  options: { skipIfRunning?: boolean; missedSlot?: boolean } = {},
+  options: {
+    skipIfRunning?: boolean;
+    missedSlot?: boolean;
+    /** When the thing that caused the run happened. */
+    sourceAt?: Date;
+  } = {},
 ): Promise<PhantomCreateResult> {
   try {
     const { data: result, attempts } = await apiRequestWithAttempts<{
@@ -151,6 +156,7 @@ export async function createPhantomExecution(
         status: "phantom",
         triggerSource,
         dispatchKey,
+        sourceAt: options.sourceAt,
         ...(options.skipIfRunning ? { skipIfRunning: true } : {}),
         // Lets an operator pause missed-slot runs without a restart.
         ...(options.missedSlot ? { missedSlot: true } : {}),

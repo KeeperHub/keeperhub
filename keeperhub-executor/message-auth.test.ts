@@ -227,6 +227,21 @@ describe("executorMessageSchema", () => {
     ).toBe(true);
   });
 
+  it.each(["soon", 5, null, {}, "x".repeat(10_000)])(
+    "accepts an event message with any source time: %#",
+    (sourceAt) => {
+      expect(
+        executorMessageSchema.safeParse({
+          triggerType: "event",
+          workflowId: "wf1",
+          userId: "u1",
+          triggerData: {},
+          sourceAt,
+        }).success
+      ).toBe(true);
+    }
+  );
+
   it("accepts valid manual and webhook messages", () => {
     const base = {
       workflowId: "wf1",

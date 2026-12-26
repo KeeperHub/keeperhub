@@ -189,6 +189,16 @@ function selectChain(fields: Record<string, unknown>) {
   return { from: () => ({ where: () => Promise.resolve(HISTORY_ROWS) }) };
 }
 
+// Written out: no answer may start to return these.
+const RUN_TIME_COLUMNS_HIDDEN = {
+  sourceAt: false,
+  pickedUpAt: false,
+  executionStartedAt: false,
+  startType: false,
+  startFallbackReason: false,
+  lowLatencySetting: false,
+};
+
 describe("GET /api/workflows/[workflowId]/executions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -235,7 +245,11 @@ describe("GET /api/workflows/[workflowId]/executions", () => {
       return call().then(() => {
         const [args] = mockFindMany.mock.calls[0] as [Record<string, unknown>];
         expect(args.limit).toBe(50);
-        expect(args.columns).toEqual({ input: false, output: false });
+        expect(args.columns).toEqual({
+          ...RUN_TIME_COLUMNS_HIDDEN,
+          input: false,
+          output: false,
+        });
         expect(Object.keys(args.extras as object).sort()).toEqual([
           "input",
           "output",
@@ -307,6 +321,7 @@ describe("GET /api/workflows/[workflowId]/executions", () => {
       await call("?view=summary");
       const [args] = mockFindMany.mock.calls[0] as [Record<string, unknown>];
       expect(args.columns).toEqual({
+        ...RUN_TIME_COLUMNS_HIDDEN,
         input: false,
         output: false,
         executionTrace: false,

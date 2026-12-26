@@ -76,6 +76,8 @@ import {
   NOT_MINED_YET_TEXT,
   PUBLIC_COPY_DROPPED_NEXT_STEP,
 } from "@/lib/workflow/executor/run-outcome-keys";
+import { formatDuration } from "@/lib/workflow/run-line";
+import { runPath } from "@/lib/workflow/run-links";
 import {
   groupWaitingRuns,
   WAITING_STEPS_HEADING,
@@ -151,21 +153,6 @@ function formatGasNativeExact(
     return NO_VALUE;
   }
   return `${formatWeiToDecimal(wei)} ${chains.gasSymbol(network)}`.trimEnd();
-}
-
-function formatDuration(ms: number | null): string {
-  if (ms === null) {
-    return NO_VALUE;
-  }
-  if (ms < 1000) {
-    return `${Math.round(ms)}ms`;
-  }
-  if (ms < 60_000) {
-    return `${(ms / 1000).toFixed(1)}s`;
-  }
-  const minutes = Math.floor(ms / 60_000);
-  const seconds = Math.round((ms % 60_000) / 1000);
-  return `${minutes}m ${seconds}s`;
 }
 
 // Run-level gas: a run that spent on more than one chain can't sum into one
@@ -598,6 +585,35 @@ function ExpandedStepRows({
   );
 }
 
+/** Opens and closes a row, for the keyboard and screen readers too. */
+function RowToggle({
+  expanded,
+  label,
+  onToggle,
+}: {
+  expanded: boolean;
+  label: string;
+  onToggle: () => void;
+}): ReactNode {
+  const ChevronIcon = expanded ? ChevronDown : ChevronRight;
+  return (
+    // 24px, and 44px on touch, without moving the arrow or the columns.
+    <button
+      aria-expanded={expanded}
+      aria-label={label}
+      className="-m-1 -outline-offset-2 flex size-6 items-center justify-center rounded pointer-coarse:-m-3.5 pointer-coarse:size-11"
+      onClick={(event) => {
+        // The row opens on a click too.
+        event.stopPropagation();
+        onToggle();
+      }}
+      type="button"
+    >
+      <ChevronIcon className="size-4 text-muted-foreground" />
+    </button>
+  );
+}
+
 type ExpandableRunRowProps = {
   retentionCutoff?: string | null;
   run: UnifiedRun;
@@ -646,8 +662,12 @@ function ExpandableRunRow({
     run.source === "workflow"
       ? (run.workflowName ?? "Unnamed Workflow")
       : (run.directType ?? "Direct Execution");
-
-  const ChevronIcon = expanded ? ChevronDown : ChevronRight;
+  const timeAgo = formatTimeAgo(run.startedAt);
+  const toggle = (): void => {
+    handleToggleExpand().catch(() => {
+      /* noop - the row shows that it has no steps */
+    });
+  };
 
   return (
     <>
@@ -656,18 +676,19 @@ function ExpandableRunRow({
           "group cursor-pointer transition-colors hover:bg-muted/50",
           expanded && "bg-muted/30"
         )}
-        onClick={() => {
-          handleToggleExpand().catch(() => {
-            /* noop - errors handled with toast in handlePageChange */
-          });
-        }}
+        onClick={toggle}
       >
         <td className="w-8 py-3 pl-3">
-          <ChevronIcon className="size-4 text-muted-foreground" />
+          <RowToggle
+            expanded={expanded}
+            label={`Run of ${runName}, ${STATUS_DISPLAY[run.status].label}, ${timeAgo}`}
+            onToggle={toggle}
+          />
         </td>
         <WorkflowNameCell
           isDeleted={isDeleted}
           name={runName}
+          runId={run.id}
           source={run.source}
           workflowId={run.workflowId}
         />
@@ -708,7 +729,7 @@ function ExpandableRunRow({
           {gasExpired ? "—" : runGasDisplay(run, chains)}
         </td>
         <td className="whitespace-nowrap py-3 pr-3 text-right text-sm text-muted-foreground">
-          {formatTimeAgo(run.startedAt)}
+          {timeAgo}
         </td>
       </tr>
       {expanded ? (
@@ -770,7 +791,6 @@ function WaitingGroupRow({
 
   const runName = latest.workflowName ?? "Unnamed Workflow";
   const isDeleted = isWorkflowDeleted(latest);
-  const ChevronIcon = expanded ? ChevronDown : ChevronRight;
   return (
     <>
       <tr
@@ -783,23 +803,17 @@ function WaitingGroupRow({
         title={waitingRowTitle(group, textOptions)}
       >
         <td className="w-8 py-3 pl-3">
-          <button
-            aria-expanded={expanded}
-            aria-label={`${expanded ? "Collapse" : "Expand"} waiting runs of ${runName}`}
-            className="flex items-center rounded"
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggle();
-            }}
-            type="button"
-          >
-            <ChevronIcon className="size-4 text-muted-foreground" />
-          </button>
+          <RowToggle
+            expanded={expanded}
+            label={`Waiting runs of ${runName}`}
+            onToggle={onToggle}
+          />
         </td>
         <WorkflowNameCell
           isDeleted={isDeleted}
           linkTestId="analytics-waiting-workflow-link"
           name={runName}
+          runId={latest.id}
           source={latest.source}
           workflowId={latest.workflowId}
         >
@@ -889,10 +903,11 @@ function isWorkflowDeleted(run: UnifiedRun): boolean {
   return run.workflowDeleted ?? run.workflowName === DELETED_WORKFLOW_NAME;
 }
 
-/** The Name cell: the run's name and, for a workflow run, a link that opens it in a new tab. */
+/** The Name cell: the run's name and, for a workflow run, a link that opens the run in a new tab. */
 function WorkflowNameCell({
   name,
   isDeleted,
+  runId,
   source,
   workflowId,
   linkTestId,
@@ -900,6 +915,7 @@ function WorkflowNameCell({
 }: {
   name: string;
   isDeleted: boolean;
+  runId: string;
   source: UnifiedRun["source"];
   workflowId: string | null;
   linkTestId?: string;
@@ -928,10 +944,10 @@ function WorkflowNameCell({
         ) : null}
         {source === "workflow" && workflowId && !isDeleted ? (
           <a
-            aria-label={`Open ${name} in a new tab`}
+            aria-label={`Open this run of ${name} in a new tab`}
             className="opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
             data-testid={linkTestId}
-            href={`/workflows/${workflowId}`}
+            href={runPath(workflowId, runId)}
             onClick={(event) => event.stopPropagation()}
             rel="noopener"
             target="_blank"
