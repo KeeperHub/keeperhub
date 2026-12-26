@@ -82,7 +82,7 @@ function toTotals(acc: Accumulator): RpcUsageTotals {
   const hasRequests = acc.requests > 0;
   return {
     ...counts,
-    avgLatencyMs: hasRequests ? Math.round(latencyMsSum / acc.requests) : null,
+    avgLatencyMs: hasRequests ? latencyMsSum / acc.requests : null,
     maxLatencyMs: hasRequests ? latencyMsMax : null,
   };
 }

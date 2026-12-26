@@ -23,6 +23,7 @@ import { formatError } from "./format-error";
 import type { InFlightTracker } from "./in-flight";
 import type { TokenBucketPacer } from "./pacer";
 import { abortableSleep } from "./shutdown";
+import { eventSourceAt } from "./source-time";
 
 /**
  * EventListener encapsulates a single workflow's contract-event listener.
@@ -288,7 +289,13 @@ export class EventListener {
       // across a reconnect replay, a reorg re-emit and a crash between the
       // send and the mark below; the Redis dedup is best-effort and per tx.
       const dispatchKey = `event:${this.opts.workflowId}:${this.opts.chainId}:${txHash}:${log.index}`;
-      await this.sendToSqs(payload, dispatchKey, correlationId, observedAt);
+      await this.sendToSqs(
+        payload,
+        dispatchKey,
+        correlationId,
+        observedAt,
+        eventSourceAt(log, observedAt),
+      );
 
       // Mark after the send, and after a refusal too: a refused event is
       // settled, and leaving it unmarked only buys another admission
@@ -315,6 +322,7 @@ export class EventListener {
     dispatchKey: string,
     correlationId?: string,
     observedAt?: number,
+    sourceAt?: string,
   ): Promise<void> {
     // KEEP-693: pre-create a phantom row (best-effort) so the run is visible
     // even if it never reaches the executor, and carry its id so the executor
@@ -324,6 +332,7 @@ export class EventListener {
         this.opts.workflowId,
         this.opts.userId,
         dispatchKey,
+        sourceAt,
       );
 
     // Refused on plan grounds: the executor would refuse the same run, and a
@@ -354,6 +363,7 @@ export class EventListener {
         triggerData: payload,
         correlationId,
         observedAt,
+        sourceAt,
       });
     } catch (err) {
       if (executionId) {

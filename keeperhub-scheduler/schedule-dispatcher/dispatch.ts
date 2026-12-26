@@ -330,6 +330,7 @@ export async function dispatch(from: Date, now: Date): Promise<DispatchResult> {
             "schedule",
             undefined,
             dispatchKey,
+            { sourceAt: occurrence },
           );
 
         // Refused on plan grounds: the executor would refuse the same run, so

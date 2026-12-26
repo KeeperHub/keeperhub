@@ -95,6 +95,8 @@ const dispatch = (
       organizationId: ORG_ID,
       status: "phantom",
       dispatchKey: `block:${workflowId}:1:${block}`,
+      sourceAt: now ?? new Date(),
+      lowLatencySetting: true,
     },
     now
   );
@@ -283,6 +285,8 @@ describe.skipIf(SKIP)("skip if still running (real Postgres)", () => {
     expect(result.skipped).toBe(true);
     const [row] = await skipRows(workflowId);
     expect(row.dispatchKey).toBe(`skipped-behind:${progressing.id}`);
+    // One row for many skips: no one source time or setting.
+    expect(row).toMatchObject({ sourceAt: null, lowLatencySetting: null });
   });
 
   it("finds the run still progressing when it is older than 150 stalled live rows", async () => {
@@ -759,7 +763,8 @@ describe.skipIf(SKIP)("skip if still running (real Postgres)", () => {
         db as unknown as Parameters<Claims["claimPhantomForExecution"]>[0],
         id,
         {},
-        "hash"
+        "hash",
+        { claim: null, lowLatencySetting: null }
       );
 
     async function reapedPhantom(nodes: unknown[]): Promise<string> {

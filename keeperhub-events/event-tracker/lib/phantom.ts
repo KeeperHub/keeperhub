@@ -138,6 +138,7 @@ export async function createPhantomExecution(
   workflowId: string,
   userId: string,
   dispatchKey: string,
+  sourceAt?: string,
 ): Promise<PhantomCreateResult> {
   const url = `${KEEPERHUB_API_URL}/api/internal/executions`;
   const body = JSON.stringify({
@@ -146,6 +147,7 @@ export async function createPhantomExecution(
     status: "phantom",
     triggerSource: "event",
     dispatchKey,
+    sourceAt,
   });
   try {
     const { response, attempts } = await fetchWithRetry(url, {
