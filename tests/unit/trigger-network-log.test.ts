@@ -83,6 +83,15 @@ describe("trigger step network logging", () => {
     expect(extractLogNetwork(loggedInput())).toBe("8453");
   });
 
+  it("hands the engine's start time to the progress update", async () => {
+    await triggerStep({
+      triggerData: { triggered: true },
+      _context: { ...context, engineStartedAt: 1234 },
+    });
+
+    expect(updateCurrentStep.mock.calls[0][0].engineStartedAt).toBe(1234);
+  });
+
   it("still returns only the trigger data to downstream steps", async () => {
     const result = await triggerStep({
       triggerData: { triggered: true, amount: 5 },

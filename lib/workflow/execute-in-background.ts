@@ -16,7 +16,8 @@ import { recordExecutionErrorFinalized } from "@/lib/errors/finalize-error";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { signSqsMessageAttributes } from "@/lib/sqs-message-auth";
 import { executeWorkflow } from "@/lib/workflow/executor/executor.workflow";
-import { calculateTotalSteps } from "@/lib/workflow/executor/progress";
+import { initialProgressFields } from "@/lib/workflow/executor/progress";
+import { appRunStart, runStartFields } from "@/lib/workflow/run-times";
 import type { WorkflowEdge, WorkflowNode } from "@/lib/workflow/store";
 
 let _sqsClient: SQSClient | null = null;
@@ -108,10 +109,11 @@ export async function executeWorkflowInBackground(
     // Flip the pre-created row from "pending" to "running" so every execution
     // path shares the same pending -> running -> terminal lifecycle. Guarded on
     // the current status so a fast run that already wrote a terminal status is
-    // never clobbered back to running.
+    // never clobbered back to running. The start type goes here, not with the
+    // progress below, which skips a run that was reaped and claimed again.
     await db
       .update(workflowExecutions)
-      .set({ status: "running" })
+      .set({ status: "running", ...runStartFields(await appRunStart()) })
       .where(
         and(
           eq(workflowExecutions.id, executionId),
@@ -130,15 +132,7 @@ export async function executeWorkflowInBackground(
     // on every subsequent call for the same executionId.
     await db
       .update(workflowExecutions)
-      .set({
-        totalSteps: calculateTotalSteps(nodes, edges).toString(),
-        completedSteps: "0",
-        executionTrace: [],
-        currentNodeId: null,
-        currentNodeName: null,
-        lastSuccessfulNodeId: null,
-        lastSuccessfulNodeName: null,
-      })
+      .set(initialProgressFields(nodes, edges))
       .where(
         and(
           eq(workflowExecutions.id, executionId),

@@ -140,6 +140,21 @@ describe("resolveExecutionViewAccess", () => {
     expect(result).toEqual({ mode: "full", execution });
   });
 
+  it("loads the run without the run time columns", async () => {
+    mockFindFirst.mockResolvedValue(makeExecution());
+    await resolveExecutionViewAccess(makeRequest(), EXECUTION_ID);
+    expect(mockFindFirst.mock.calls[0][0].columns).toEqual({
+      input: false,
+      output: false,
+      sourceAt: false,
+      pickedUpAt: false,
+      executionStartedAt: false,
+      startType: false,
+      startFallbackReason: false,
+      lowLatencySetting: false,
+    });
+  });
+
   it("returns notFound for an anonymous session with no access", async () => {
     const execution = makeExecution({ visibility: "private" });
     mockFindFirst.mockResolvedValue(execution);

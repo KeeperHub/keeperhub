@@ -25,6 +25,7 @@ import type { RpcEndpointUsage, RpcOrigin } from "../rpc/engine/types";
 import type { IntegrationType } from "../types/integration";
 import { generateId } from "../utils/id";
 import type { RunOutcomeCode } from "../workflow/executor/run-outcome-keys";
+import type { StartFallbackReason, StartType } from "../workflow/start-type";
 import { countedRunSql, legacyCountedRunSql } from "./counted-runs";
 
 // These enums are created by @workflow/world-postgres migrations in the public
@@ -875,6 +876,17 @@ export const workflowExecutions = pgTable(
      * never collide.
      */
     dispatchKey: text("dispatch_key"),
+    // When the run was caused, picked up and started, and how (lib/workflow/run-times.ts).
+    // Display only: quotas, billing and the reaper use started_at. Null when not known.
+    sourceAt: timestamp("source_at"),
+    pickedUpAt: timestamp("picked_up_at"),
+    executionStartedAt: timestamp("execution_started_at"),
+    startType: text("start_type").$type<StartType>(),
+    startFallbackReason: text(
+      "start_fallback_reason"
+    ).$type<StartFallbackReason>(),
+    // Low latency in the executed version; null for triggers without the setting.
+    lowLatencySetting: boolean("low_latency_setting"),
     // True when the skip_if_running switch was off as this run of a workflow that asked to skip was dispatched.
     skipSwitchOff: boolean("skip_switch_off"),
     /**

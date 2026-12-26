@@ -134,6 +134,7 @@ export async function createPhantomExecution(
   source: PhantomTriggerSource,
   caller: HmacCaller,
   dispatchKey: string,
+  sourceAt?: string,
 ): Promise<PhantomCreateResult> {
   const url = `${KEEPERHUB_API_URL}/api/internal/executions`;
   const body = JSON.stringify({
@@ -142,6 +143,7 @@ export async function createPhantomExecution(
     status: "phantom",
     triggerSource: source,
     dispatchKey,
+    sourceAt,
   });
   try {
     const { response, attempts } = await fetchWithRetry(url, {

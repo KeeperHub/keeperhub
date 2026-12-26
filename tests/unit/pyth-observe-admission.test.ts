@@ -4,10 +4,13 @@ import {
   PythAdmissionRequired,
 } from "@/lib/pyth/observe-price";
 
-const { checkDispatchAdmission } = vi.hoisted(() => ({
+const { checkDispatchAdmission, isSwitchedOff } = vi.hoisted(() => ({
   checkDispatchAdmission: vi.fn(),
+  isSwitchedOff: vi.fn(async () => false),
 }));
+vi.mock("server-only", () => ({}));
 vi.mock("@/lib/billing/dispatch-admission", () => ({ checkDispatchAdmission }));
+vi.mock("@/lib/platform-switches", () => ({ isSwitchedOff }));
 
 const nodes = [{ id: "trigger" }];
 const transaction = vi.fn();
@@ -41,6 +44,7 @@ describe("Pyth observation admission", () => {
       outcome: "observed",
     });
     expect(checkDispatchAdmission).not.toHaveBeenCalled();
+    expect(isSwitchedOff).not.toHaveBeenCalled();
     expect(transaction).toHaveBeenCalledTimes(1);
   });
 
@@ -57,9 +61,13 @@ describe("Pyth observation admission", () => {
       nodes,
     });
     const [first, second] = transaction.mock.invocationCallOrder;
-    const [admission] = checkDispatchAdmission.mock.invocationCallOrder;
-    expect(admission).toBeGreaterThan(first);
-    expect(admission).toBeLessThan(second);
+    // Both read through the default pool, so neither may run in a transaction.
+    for (const read of [checkDispatchAdmission, isSwitchedOff]) {
+      expect(read).toHaveBeenCalledTimes(1);
+      const [order] = read.mock.invocationCallOrder;
+      expect(order).toBeGreaterThan(first);
+      expect(order).toBeLessThan(second);
+    }
   });
 
   it("does not swallow other transaction failures", async () => {

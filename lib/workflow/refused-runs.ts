@@ -275,6 +275,13 @@ export async function markRunRefused<TSchema extends Record<string, unknown>>(
       billable: false,
       output: { refusals: 1 },
       completedAt: params.at,
+      // It never started, so it has no run times, like a row inserted as refused.
+      sourceAt: null,
+      pickedUpAt: null,
+      executionStartedAt: null,
+      startType: null,
+      startFallbackReason: null,
+      lowLatencySetting: null,
       ...(params.input ? { input: params.input } : {}),
     })
     .where(

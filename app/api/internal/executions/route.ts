@@ -21,6 +21,12 @@ import {
 import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
 import { getWorkflowExecutability } from "@/lib/workflow/executable";
 import { recordRefusedRun } from "@/lib/workflow/refused-runs";
+import {
+  lowLatencySettingFor,
+  newRunSourceAt,
+  recordsRunTimes,
+  sourceTimeFromIso,
+} from "@/lib/workflow/run-times";
 import { insertPhantomUnlessRunning } from "@/lib/workflow/skip-if-running";
 
 const VALID_TRIGGER_SOURCES: readonly TriggerSource[] = [
@@ -275,6 +281,9 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   const attribution = buildAttribution({ request, source });
+  const sourceAt = (await recordsRunTimes())
+    ? newRunSourceAt(sourceTimeFromIso(body.sourceAt, "source_at"))
+    : null;
 
   const values = {
     workflowId,
@@ -288,6 +297,11 @@ export async function POST(request: Request): Promise<NextResponse> {
     billable: !isPhantom,
     input: input || {},
     dispatchKey: dispatchKeyValue,
+    sourceAt,
+    lowLatencySetting: lowLatencySettingFor(
+      workflow.nodes as unknown[],
+      source
+    ),
     ...(letThroughBySwitch && { skipSwitchOff: true }),
     ...attribution,
     // Tie the run to the workflow version that fired it. For phantoms the
