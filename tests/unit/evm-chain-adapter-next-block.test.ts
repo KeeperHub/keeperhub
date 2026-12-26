@@ -193,15 +193,25 @@ describe("EvmChainAdapter.executeContractCall at the next block", () => {
     };
     mockSubmit.mockResolvedValue({ hash: "0xtxhash", response: {}, broadcast });
     const builderRpcUrls = { titan: "https://titan.example" };
+    const builderSearcher = ethers.Wallet.createRandom();
 
     const receipt = await adapter.executeContractCall(
       signer,
       { contractAddress: TARGET, abi: ABI, functionKey: "run", args: [5] },
       {} as never,
-      { gasOverrides: {}, rpcManager, simulation: {}, builderRpcUrls }
+      {
+        gasOverrides: {},
+        rpcManager,
+        simulation: {},
+        builderRpcUrls,
+        builderSearcher,
+      }
     );
 
-    expect(mockSubmit.mock.calls[0]?.[4]).toEqual({ builderRpcUrls });
+    expect(mockSubmit.mock.calls[0]?.[4]).toEqual({
+      builderRpcUrls,
+      builderSearcher,
+    });
     expect(receipt).toEqual({ ...RECEIPT, simulation: SIMULATION, broadcast });
     confirm.mockRestore();
   });

@@ -16,7 +16,12 @@ export async function loadOrgRpcPolicy(
   chainId: number
 ): Promise<OrgRpcPolicy> {
   const [row] = await db
-    .select({ ownRpcOnly: organizationRpcChainPolicy.ownRpcOnly })
+    .select({
+      ownRpcOnly: organizationRpcChainPolicy.ownRpcOnly,
+      broadcastViaKeeperhub: organizationRpcChainPolicy.broadcastViaKeeperhub,
+      buildersUnderOwnRpcOnly:
+        organizationRpcChainPolicy.buildersUnderOwnRpcOnly,
+    })
     .from(organizationRpcChainPolicy)
     .where(
       and(
@@ -25,7 +30,28 @@ export async function loadOrgRpcPolicy(
       )
     )
     .limit(1);
-  return { ownRpcOnly: row?.ownRpcOnly ?? false };
+  return {
+    ownRpcOnly: row?.ownRpcOnly ?? false,
+    broadcastViaKeeperhub: row?.broadcastViaKeeperhub ?? false,
+    buildersUnderOwnRpcOnly: row?.buildersUnderOwnRpcOnly ?? false,
+  };
+}
+
+/** Each chain's stored policy, keyed by chain id; a chain with no row is all off. */
+export async function loadOrgRpcPolicies(
+  organizationId: string
+): Promise<Map<number, Required<OrgRpcPolicy>>> {
+  const rows = await db
+    .select({
+      chainId: organizationRpcChainPolicy.chainId,
+      ownRpcOnly: organizationRpcChainPolicy.ownRpcOnly,
+      broadcastViaKeeperhub: organizationRpcChainPolicy.broadcastViaKeeperhub,
+      buildersUnderOwnRpcOnly:
+        organizationRpcChainPolicy.buildersUnderOwnRpcOnly,
+    })
+    .from(organizationRpcChainPolicy)
+    .where(eq(organizationRpcChainPolicy.organizationId, organizationId));
+  return new Map(rows.map(({ chainId, ...policy }) => [chainId, policy]));
 }
 
 /** The chains on which the organization uses only its own endpoints. */

@@ -14,6 +14,7 @@ import type {
 } from "@/lib/rpc/engine/org/http";
 import type {
   OrgRpcConfigView,
+  OrgRpcPolicyChanges,
   OrgRpcPolicyView,
 } from "@/lib/rpc/engine/org/service";
 import type { RpcConfigVerification } from "@/lib/rpc/engine/org/url-slots";
@@ -197,14 +198,15 @@ export const orgRpcApi = {
     );
   },
 
+  /** Only the settings given change. */
   setChainPolicy(
     organizationId: string,
     chainId: number,
-    ownRpcOnly: boolean
-  ): Promise<{ chainId: number; ownRpcOnly: boolean }> {
+    changes: OrgRpcPolicyChanges
+  ): Promise<{ chainId: number } & Required<OrgRpcPolicyChanges>> {
     return call(
       `/api/organizations/${encodeURIComponent(organizationId)}/rpc-policy`,
-      { method: "PUT", body: JSON.stringify({ chainId, ownRpcOnly }) }
+      { method: "PUT", body: JSON.stringify({ chainId, ...changes }) }
     );
   },
 

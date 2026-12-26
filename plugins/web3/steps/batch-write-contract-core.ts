@@ -91,6 +91,7 @@ import {
   simulateCallAtNextBlock,
   unsupportedFailure,
 } from "@/lib/web3/next-block-simulation";
+import { findOrgSearcherWallet } from "@/lib/web3/bundles/searcher-key";
 import { resolveOrganizationContext } from "@/lib/web3/resolve-org-context";
 import type { TransactionContext } from "@/lib/web3/transaction-manager";
 import { withNonceSession } from "@/lib/web3/transaction-manager";
@@ -848,6 +849,9 @@ async function batchWriteContractCoreImpl(
     simulation !== undefined && !relayRequested
       ? await builderRpcUrlsFor(rpcClient.route)
       : undefined;
+  const builderSearcher = builderRpcUrls
+    ? findOrgSearcherWallet(organizationId)
+    : undefined;
 
   return withNonceSession(txContext, walletAddress, async (session) => {
     const halted = await orgHaltRefusal(organizationId, "batch-write-contract");
@@ -891,6 +895,7 @@ async function batchWriteContractCoreImpl(
               : simulation,
           sendReport,
           builderRpcUrls,
+          builderSearcher,
         }
       );
 

@@ -306,6 +306,52 @@ describe.skipIf(SKIP)("organization RPC configs (Postgres)", () => {
     });
   });
 
+  it("changes only the policy settings it is given", async () => {
+    const viaKeeperhub = await service.setOrgRpcPolicy({
+      organizationId: ORG_ID,
+      userId: USER_ID,
+      chainId: SEPOLIA,
+      broadcastViaKeeperhub: true,
+    });
+    expect(viaKeeperhub).toMatchObject({
+      ok: true,
+      policy: {
+        chainId: SEPOLIA,
+        ownRpcOnly: true,
+        broadcastViaKeeperhub: true,
+        buildersUnderOwnRpcOnly: false,
+      },
+    });
+
+    const reopened = await service.setOrgRpcPolicy({
+      organizationId: ORG_ID,
+      userId: USER_ID,
+      chainId: SEPOLIA,
+      ownRpcOnly: false,
+    });
+    expect(reopened).toMatchObject({
+      ok: true,
+      policy: { ownRpcOnly: false, broadcastViaKeeperhub: true },
+    });
+
+    const view = await service.getOrgRpcPolicyView(ORG_ID);
+    expect(
+      view.chains.find((chain) => chain.chainId === SEPOLIA)
+    ).toMatchObject({ ownRpcOnly: false, broadcastViaKeeperhub: true });
+
+    const restored = await service.setOrgRpcPolicy({
+      organizationId: ORG_ID,
+      userId: USER_ID,
+      chainId: SEPOLIA,
+      ownRpcOnly: true,
+      broadcastViaKeeperhub: false,
+    });
+    expect(restored).toMatchObject({
+      ok: true,
+      policy: { ownRpcOnly: true, broadcastViaKeeperhub: false },
+    });
+  });
+
   it("refuses to delete the config a workflow depends on", async () => {
     const [archive] = (await service.listOrgRpcConfigs(ORG_ID)).filter(
       (config) => config.isDefault

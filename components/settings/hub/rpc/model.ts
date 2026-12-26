@@ -96,6 +96,10 @@ export type RpcChainGroup = {
   configs: OrgRpcConfigView[];
   /** Whether only the organization's own endpoints serve this chain. */
   ownRpcOnly: boolean;
+  /** On the organization's own endpoints, also send signed writes through KeeperHub's. */
+  broadcastViaKeeperhub: boolean;
+  /** With own RPC only, still send next-block writes to KeeperHub's block builders. */
+  buildersUnderOwnRpcOnly: boolean;
   /** Nodes on this chain that block or break own RPC only. */
   gaps: CoverageGap[];
 };
@@ -129,6 +133,8 @@ export function groupConfigsByChain(
       isTestnet: chain?.isTestnet ?? null,
       configs: [],
       ownRpcOnly: chainPolicy?.ownRpcOnly ?? false,
+      broadcastViaKeeperhub: chainPolicy?.broadcastViaKeeperhub ?? false,
+      buildersUnderOwnRpcOnly: chainPolicy?.buildersUnderOwnRpcOnly ?? false,
       gaps: chainPolicy?.gaps ?? [],
     };
     groups.set(chainId, group);
