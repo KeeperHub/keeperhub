@@ -179,6 +179,8 @@ type ShownRun =
 const RUNS_PAGE_SIZE = 20;
 const RUNS_POLL_INTERVAL_MS = 2000;
 
+type RunLogs = Awaited<ReturnType<typeof api.workflow.getExecutionLogs>>;
+
 type WorkflowRunsProps = {
   isActive?: boolean;
   onRefreshRef?: React.MutableRefObject<(() => Promise<void>) | null>;
@@ -1361,13 +1363,6 @@ export function WorkflowRuns({
     }
   }, [currentWorkflowId, nextCursor, loadingMore]);
 
-  // Expose refresh function via ref
-  useEffect(() => {
-    if (onRefreshRef) {
-      onRefreshRef.current = () => loadExecutions(false);
-    }
-  }, [loadExecutions, onRefreshRef]);
-
   useEffect(() => {
     loadExecutions();
   }, [loadExecutions]);
@@ -1468,26 +1463,35 @@ export function WorkflowRuns({
     []
   );
 
-  const loadExecutionLogs = useCallback(
-    async (executionId: string) => {
-      try {
-        const data = await api.workflow.getExecutionLogs(executionId);
+  // Reads a run's steps into the panel, and onto the canvas when it is selected.
+  const fetchRunLogs = useCallback(
+    async (
+      executionId: string,
+      isWanted: (data: RunLogs) => boolean = () => true
+    ): Promise<RunLogs> => {
+      const data = await api.workflow.getExecutionLogs(executionId);
+      if (isWanted(data)) {
         const mappedLogs = mapNodeLabels(data.logs, data.execution);
-        setLogs((prev) => ({
-          ...prev,
-          [executionId]: mappedLogs,
-        }));
-
-        // Update global execution logs atom if this is the selected execution
+        setLogs((prev) => ({ ...prev, [executionId]: mappedLogs }));
         if (executionId === selectedExecutionIdRef.current) {
           setExecutionLogs(createExecutionLogsMap(mappedLogs));
         }
+      }
+      return data;
+    },
+    [mapNodeLabels, setExecutionLogs]
+  );
+
+  const loadExecutionLogs = useCallback(
+    async (executionId: string) => {
+      try {
+        await fetchRunLogs(executionId);
       } catch (error) {
         console.error("Failed to load execution logs:", error);
         setLogs((prev) => ({ ...prev, [executionId]: [] }));
       }
     },
-    [mapNodeLabels, setExecutionLogs]
+    [fetchRunLogs]
   );
 
   // Rows of the list: back-to-back waiting runs share one (display only).
@@ -1553,22 +1557,12 @@ export function WorkflowRuns({
   const refreshExecutionLogs = useCallback(
     async (executionId: string) => {
       try {
-        const logsData = await api.workflow.getExecutionLogs(executionId);
-        const mappedLogs = mapNodeLabels(logsData.logs, logsData.execution);
-        setLogs((prev) => ({
-          ...prev,
-          [executionId]: mappedLogs,
-        }));
-
-        // Update global execution logs atom if this is the selected execution
-        if (executionId === selectedExecutionIdRef.current) {
-          setExecutionLogs(createExecutionLogsMap(mappedLogs));
-        }
+        await fetchRunLogs(executionId);
       } catch (error) {
         console.error(`Failed to refresh logs for ${executionId}:`, error);
       }
     },
-    [mapNodeLabels, setExecutionLogs]
+    [fetchRunLogs]
   );
 
   // A `?run=` link: the run opens in the list, or above it when not loaded there.
@@ -1596,15 +1590,10 @@ export function WorkflowRuns({
           setLoadedLink({ id, state: "missing" });
           return;
         }
-        const data = await api.workflow.getExecutionLogs(id);
-        result = linkedRunOf(id, workflowId, data);
-        if (result.state === "found") {
-          const mappedLogs = mapNodeLabels(data.logs, data.execution);
-          setLogs((prev) => ({ ...prev, [id]: mappedLogs }));
-          if (id === selectedExecutionIdRef.current) {
-            setExecutionLogs(createExecutionLogsMap(mappedLogs));
-          }
-        }
+        const asLinked = (data: RunLogs) => linkedRunOf(id, workflowId, data);
+        result = asLinked(
+          await fetchRunLogs(id, (data) => asLinked(data).state === "found")
+        );
       } catch (error) {
         console.error("Failed to load the linked run:", error);
         const missing = error instanceof ApiError && error.status === 404;
@@ -1621,7 +1610,7 @@ export function WorkflowRuns({
         );
       }
     },
-    [mapNodeLabels, setExecutionLogs]
+    [fetchRunLogs]
   );
 
   const isListed = linkedEntry !== undefined;
@@ -1637,15 +1626,26 @@ export function WorkflowRuns({
     loadLinkedRun,
   ]);
 
-  // Fewer runs than before means "Clear All": a linked run may be gone with them.
-  const lastTotalRef = useRef(total);
+  // The panel's Refresh and Clear All: the linked run above the list is read again too.
+  const linkedAboveId = linkedAbove?.id;
   useEffect(() => {
-    const isCleared = total < lastTotalRef.current;
-    lastTotalRef.current = total;
-    if (isCleared && currentWorkflowId && linkedAbove?.state === "found") {
-      loadLinkedRun(linkedAbove.id, currentWorkflowId);
+    if (onRefreshRef) {
+      onRefreshRef.current = async () => {
+        await Promise.all([
+          loadExecutions(false),
+          currentWorkflowId && linkedAboveId
+            ? loadLinkedRun(linkedAboveId, currentWorkflowId)
+            : undefined,
+        ]);
+      };
     }
-  }, [total, currentWorkflowId, linkedAbove, loadLinkedRun]);
+  }, [
+    onRefreshRef,
+    loadExecutions,
+    loadLinkedRun,
+    currentWorkflowId,
+    linkedAboveId,
+  ]);
 
   // Bring the opened run into view, once it is on screen.
   useEffect(() => {

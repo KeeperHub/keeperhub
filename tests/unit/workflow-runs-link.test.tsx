@@ -128,12 +128,14 @@ async function flush(): Promise<void> {
   }
 }
 
+const refresh: { current: (() => Promise<void>) | null } = { current: null };
+
 async function open(runId: string | null, isActive = false): Promise<void> {
   search.value = runId === null ? "tab=runs" : `tab=runs&run=${runId}`;
   await act(async () => {
     root.render(
       <Provider store={store}>
-        <WorkflowRuns isActive={isActive} />
+        <WorkflowRuns isActive={isActive} onRefreshRef={refresh} />
       </Provider>
     );
   });
@@ -190,8 +192,7 @@ describe("a link to one run", () => {
     ["the list is empty", []],
     ["a new run started since", [run("r3")]],
   ])("goes away when all runs are cleared and %s", async (_, executions) => {
-    vi.useFakeTimers();
-    await open("old-1", true);
+    await open("old-1");
     expect(container.textContent).toContain("Linked run");
     getExecutions.mockResolvedValue({
       executions,
@@ -199,11 +200,27 @@ describe("a link to one run", () => {
       total: executions.length,
     });
     getExecutionLogs.mockResolvedValue(logsOf("old-1", { deletedAt: AT }));
+    // The panel's Clear All asks for this after it deleted them.
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(2100);
+      await refresh.current?.();
     });
     expect(notice()).toBe("This run was not found");
     expect(container.textContent).not.toContain("Step of old-1");
+  });
+
+  it("is not read again when the list only gets shorter", async () => {
+    vi.useFakeTimers();
+    await open("old-1", true);
+    const before = getExecutionLogs.mock.calls.length;
+    getExecutions.mockResolvedValue({
+      executions: [run("r2"), run("r1")],
+      nextCursor: "older",
+      total: 39,
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4200);
+    });
+    expect(getExecutionLogs).toHaveBeenCalledTimes(before);
   });
 
   it("opens the group of a run that waits", async () => {
@@ -252,6 +269,14 @@ describe("a link to one run", () => {
       expect(store.get(selectedExecutionIdAtom)).toBeNull();
     }
   );
+
+  it("keeps the steps of another workflow's run off the canvas", async () => {
+    getExecutionLogs.mockResolvedValue(logsOf("x", { workflowId: "wf-2" }));
+    // Still selected from the other workflow.
+    store.set(selectedExecutionIdAtom, "x");
+    await open("x");
+    expect(store.get(executionLogsAtom)).toEqual({});
+  });
 
   it("does not ask the server for an id that no run can have", async () => {
     await open("..%2F..%2Fuser");
