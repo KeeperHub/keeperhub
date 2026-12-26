@@ -186,14 +186,17 @@ describe("a link to one run", () => {
     expect(store.get(executionLogsAtom)).toHaveProperty("n1");
   });
 
-  it("goes away with the list when all runs are cleared", async () => {
+  it.each([
+    ["the list is empty", []],
+    ["a new run started since", [run("r3")]],
+  ])("goes away when all runs are cleared and %s", async (_, executions) => {
     vi.useFakeTimers();
     await open("old-1", true);
     expect(container.textContent).toContain("Linked run");
     getExecutions.mockResolvedValue({
-      executions: [],
+      executions,
       nextCursor: null,
-      total: 0,
+      total: executions.length,
     });
     getExecutionLogs.mockResolvedValue(logsOf("old-1", { deletedAt: AT }));
     await act(async () => {
@@ -287,7 +290,11 @@ describe("a link to one run", () => {
       again?.click();
     });
     expect(again?.textContent).toBe("Loading...");
-    expect(again?.disabled).toBe(true);
+    expect(again?.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => {
+      again?.click();
+    });
+    expect(getExecutionLogs).toHaveBeenCalledTimes(2);
     answer(logsOf("old-1"));
     await flush();
     expect(notice()).toBeUndefined();

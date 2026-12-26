@@ -1625,8 +1625,6 @@ export function WorkflowRuns({
   );
 
   const isListed = linkedEntry !== undefined;
-  // "Clear All" empties the list, and the linked run goes with it: read it again.
-  const isListEmpty = executions.length === 0;
   useEffect(() => {
     if (currentWorkflowId && linkedRunId && !loading && !isListed) {
       loadLinkedRun(linkedRunId, currentWorkflowId);
@@ -1636,9 +1634,18 @@ export function WorkflowRuns({
     linkedRunId,
     loading,
     isListed,
-    isListEmpty,
     loadLinkedRun,
   ]);
+
+  // Fewer runs than before means "Clear All": a linked run may be gone with them.
+  const lastTotalRef = useRef(total);
+  useEffect(() => {
+    const isCleared = total < lastTotalRef.current;
+    lastTotalRef.current = total;
+    if (isCleared && currentWorkflowId && linkedAbove?.state === "found") {
+      loadLinkedRun(linkedAbove.id, currentWorkflowId);
+    }
+  }, [total, currentWorkflowId, linkedAbove, loadLinkedRun]);
 
   // Bring the opened run into view, once it is on screen.
   useEffect(() => {
@@ -2052,9 +2059,11 @@ export function WorkflowRuns({
             <>
               This run could not be loaded
               <Button
-                disabled={isLinkRetried}
+                // Not `disabled`: that would drop the keyboard focus.
+                aria-disabled={isLinkRetried}
+                className="aria-disabled:opacity-50"
                 onClick={async () => {
-                  if (currentWorkflowId) {
+                  if (currentWorkflowId && !isLinkRetried) {
                     setIsLinkRetried(true);
                     await loadLinkedRun(linkedAbove.id, currentWorkflowId);
                     setIsLinkRetried(false);
