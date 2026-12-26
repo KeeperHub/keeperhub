@@ -3,6 +3,7 @@ import {
   buildChildLogsLookup,
   buildIterationGroups,
   groupLogsByIteration,
+  hasMixedInnerSteps,
   type IterationLogFields,
   iterationsLengthMs,
 } from "@/lib/workflow/nodes/for-each/iteration-grouping";
@@ -872,5 +873,33 @@ describe("iterationsLengthMs", () => {
     expect(iterationsLengthMs(iterations, lookup)).toBe(3000);
     expect(iterationsLengthMs([iterations[1]], lookup)).toBeNull();
     expect(iterationsLengthMs([], lookup)).toBeNull();
+  });
+
+  it("knows when iterations at the same time mix up the steps of a loop inside", () => {
+    const inner = (iteration: number, start: number) =>
+      loop("inner", start, {
+        forEachNodeId: "outer",
+        iterationIndex: iteration,
+      });
+    const body = (index: number, time: [number, number]) =>
+      step("inner", index, time, { nodeId: "body" });
+    const parallel = loopOf([
+      loop("outer", 0),
+      inner(0, 1),
+      inner(1, 2),
+      body(0, [3, 13]),
+      body(0, [4, 9]),
+    ]);
+    expect(hasMixedInnerSteps(parallel.iterations, parallel.lookup)).toBe(true);
+    const inTurn = loopOf([
+      loop("outer", 0),
+      inner(0, 1),
+      body(0, [2, 3]),
+      body(1, [3, 4]),
+      inner(1, 5),
+      body(0, [6, 7]),
+      body(1, [7, 9]),
+    ]);
+    expect(hasMixedInnerSteps(inTurn.iterations, inTurn.lookup)).toBe(false);
   });
 });

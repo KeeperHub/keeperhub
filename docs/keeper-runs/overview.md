@@ -27,7 +27,7 @@ Click on any run to expand and view node-by-node execution details. Each step sh
 
 - **Node Name**: The trigger, action, or condition that executed
 - **Execution Time**: Time spent on that specific node (e.g., "Scheduled Trigger 0ms", "Check Balance 199ms")
-- **Loop Time**: For a For Each step and each of its iterations, the time from its first step's start to its last step's end
+- **Loop Time**: For a For Each step and each of its iterations, the time from its first step's start to its last step's end. While it still runs, the time up to the last step that ended. An iteration shows no time when loops inside iterations that ran at the same time cannot be told apart
 - **INPUT Section**: Expandable view of the data received by the node
 - **OUTPUT Section**: Expandable view of the data produced by the node
 

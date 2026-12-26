@@ -231,6 +231,29 @@ function withInnerSteps<T extends IterationLogFields>(
 }
 
 /**
+ * Whether steps of a loop inside are under the wrong iteration. They are
+ * placed by start time alone, so iterations that ran at the same time mix
+ * them up, and one step then shows twice in an inner iteration.
+ */
+export function hasMixedInnerSteps<T extends IterationLogFields>(
+  iterations: IterationGroup<T>[],
+  lookup: ChildLogsLookup<T>
+): boolean {
+  return iterations.some(({ logs }) =>
+    groupLogsByIteration(logs, lookup).some(
+      (entry) =>
+        entry.type === FOR_EACH_GROUP_TYPE &&
+        (entry.iterations.some(
+          (inner) =>
+            new Set(inner.logs.map((log) => log.nodeId)).size <
+            inner.logs.length
+        ) ||
+          hasMixedInnerSteps(entry.iterations, lookup))
+    )
+  );
+}
+
+/**
  * How long a loop or one of its iterations took: from its first step's start
  * to its last step's end, so steps that ran at the same time count once. A
  * step without an end is left out; null when none has ended.

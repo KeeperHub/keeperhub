@@ -92,6 +92,7 @@ import {
   FOR_EACH_GROUP_TYPE,
   groupLogsByIteration,
   type IterationGroup,
+  hasMixedInnerSteps,
   iterationsLengthMs,
 } from "@/lib/workflow/nodes/for-each/iteration-grouping";
 import {
@@ -766,6 +767,7 @@ function ForEachLogGroup({
   );
   // The loop's own step ends at once, so its length is that of its iterations.
   const loopMs = iterationsLengthMs(iterations, lookup);
+  const isMixed = hasMixedInnerSteps(iterations, lookup);
   const displayLog: ExecutionLog = {
     ...forEachLog,
     status: hasAnyIterationError ? "error" : forEachLog.status,
@@ -783,7 +785,9 @@ function ForEachLogGroup({
           return (
             <div key={iteration.iterationIndex}>
               <IterationHeader
-                durationMs={iterationsLengthMs([iteration], lookup)}
+                durationMs={
+                  isMixed ? null : iterationsLengthMs([iteration], lookup)
+                }
                 hasError={iteration.logs.some((l) => l.status === "error")}
                 isExpanded={isIterExpanded}
                 iterationIndex={iteration.iterationIndex}
