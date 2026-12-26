@@ -20,14 +20,14 @@ A run that never started has a Startup too: the time until it stopped. It can st
 
 | Trigger | Startup counts from |
 | --- | --- |
-| Schedule | The time the run was due |
-| Block, Event, Transfer | The time of the block. It includes the time the block needed to reach KeeperHub. When an event's block has no usable time, Startup counts from the block's arrival instead |
+| Schedule | The time the run was due. KeeperHub checks schedules once a minute, so an interval such as "every 5 minutes" can wait up to a minute for that check |
+| Block, Event, Transfer | The time of the block. It includes the time the block needed to reach KeeperHub. |
 | Block, for a missed slot | The start of the empty slot, so it always includes the 4 seconds KeeperHub waits for the block |
 | Solana block or event | The block's time, which Solana estimates |
 | Pyth Price | The time of the price update |
 | Manual, Webhook, API | The creation of the run |
 
-When KeeperHub does not know that moment, Startup counts from the creation of the run, and the Trigger delay reads "Not recorded".
+On some networks, such as Avalanche, an event does not say when its block was produced. When KeeperHub does not know that moment, Startup counts from the creation of the run, and the Trigger delay reads "Not recorded".
 
 ## The parts of Startup
 
@@ -53,7 +53,7 @@ A part can also show a word instead of a time:
 
 Look at its longest part:
 
-- **Trigger delay**: The block, event or price reached KeeperHub late, or the schedule was checked late. If a Block or Event trigger uses your own RPC endpoint, a slow endpoint adds to it. A missed-slot run always has at least 4 seconds here.
+- **Trigger delay**: The block, event or price reached KeeperHub late, or the schedule waited for the check that runs once a minute. If a Block or Event trigger uses your own RPC endpoint, a slow endpoint adds to it. A missed-slot run always has at least 4 seconds here.
 - **Queue**: Usually KeeperHub was starting many runs at that moment, which is common at a full hour. Move schedules that can run at any time a few minutes away from it.
 - **Runner start**: With Standard latency a new runner had to start. Turn on Low latency for this workflow. If it was already on, the run says [why it was not used](#why-no-warm-runner-was-available).
 

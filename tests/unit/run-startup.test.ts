@@ -275,6 +275,26 @@ describe("the three parts", () => {
     ).toEqual(["Queue: Not recorded", "Runner start: Not recorded"]);
   });
 
+  it("shows the queue of an event run nobody picked up, without a source time", () => {
+    expect(
+      partTexts(
+        run({
+          ...NEVER,
+          trigger: "event",
+          sourceAt: null,
+          triggerDelayMs: null,
+          pickedUpAt: null,
+          startupMs: 338_000,
+          queueMs: 338_000,
+        })
+      )
+    ).toEqual([
+      "Trigger delay: Not recorded",
+      "Queue: 338000 stopped",
+      "Runner start: Never started",
+    ]);
+  });
+
   it("does not say when a picked-up run stopped without an end time", () => {
     const parts = partTexts(
       run({ ...NEVER, status: "cancelled", completedAt: null, startupMs: null })
