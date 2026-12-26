@@ -7,14 +7,14 @@ import type { StartFallbackReason, StartType } from "@/lib/workflow/start-type";
  * API, the MCP tools and the screens show it.
  */
 
-export type StartState =
+type StartState =
   | "started"
   | "waiting"
   | "never_started"
   | "not_recorded"
   | "not_applicable";
 
-export type RunTrigger =
+type RunTrigger =
   | "schedule"
   | "block"
   | "slot"
@@ -107,9 +107,13 @@ const NO_STARTUP: StartupParts = {
   runnerStartMs: null,
 };
 
+function msBetween(from: number | null, to: number | null): number | null {
+  return from === null || to === null ? null : to - from;
+}
+
 /**
- * Puts the times in order first, so clocks that disagree never give a negative
- * part or a wrong sum. Null for a part that has not ended or was not recorded.
+ * Null for a part that is not known: it has not ended, was not recorded, or its
+ * times are out of order because clocks disagree.
  */
 function startupPartsOf(run: RunTimesRow, state: StartState): StartupParts {
   if (state === "not_recorded" || state === "not_applicable") {
@@ -120,31 +124,34 @@ function startupPartsOf(run: RunTimesRow, state: StartState): StartupParts {
     return NO_STARTUP;
   }
   const created = run.startedAt.getTime();
-  const source = Math.min(run.sourceAt?.getTime() ?? created, created);
+  const source =
+    run.sourceAt && run.sourceAt < run.startedAt
+      ? run.sourceAt.getTime()
+      : null;
   const stopped =
     state === "never_started" ? run.completedAt : run.executionStartedAt;
-  const end = stopped && Math.max(stopped.getTime(), created);
-  const triggerDelayMs = run.sourceAt ? created - source : null;
-  const startupMs = end === null ? null : end - source;
+  const end = stopped && stopped >= run.startedAt ? stopped.getTime() : null;
+  const triggerDelayMs = msBetween(source, created);
+  // Only a called run has no source; for any other, counting from its creation would be too short.
+  const called = CALLED_TRIGGERS.includes(triggerOf(run).trigger);
+  const startupMs = msBetween(called ? (source ?? created) : source, end);
 
   if (run.startType === "in-process") {
-    const queueMs = end === null ? null : end - created;
+    const queueMs = msBetween(created, end);
     return { startupMs, triggerDelayMs, queueMs, runnerStartMs: null };
   }
   if (!run.pickedUpAt) {
-    const queueMs =
-      end !== null && stoppedInQueue(run, state) ? end - created : null;
+    const queueMs = stoppedInQueue(run, state) ? msBetween(created, end) : null;
     return { startupMs, triggerDelayMs, queueMs, runnerStartMs: null };
   }
-  const picked = Math.min(
-    Math.max(run.pickedUpAt.getTime(), created),
-    end ?? Number.POSITIVE_INFINITY
-  );
+  const picked = run.pickedUpAt.getTime();
   return {
     startupMs,
     triggerDelayMs,
-    queueMs: picked - created,
-    runnerStartMs: end === null ? null : end - picked,
+    queueMs:
+      picked > created ? Math.min(picked, end ?? picked) - created : null,
+    runnerStartMs:
+      end !== null && picked < end ? end - Math.max(picked, created) : null,
   };
 }
 
@@ -190,7 +197,7 @@ function executionMsOf(run: RunTimesRow, state: StartState): number | null {
 }
 
 /** A run with one of these was started by a caller, whatever its trigger says. */
-export const CALLER_TRIGGERS = new Map<string | null, RunTrigger>([
+const CALLER_TRIGGERS = new Map<string | null, RunTrigger>([
   ["session", "manual"],
   ["org_api_key", "api"],
   ["oauth", "api"],

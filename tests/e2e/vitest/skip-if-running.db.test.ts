@@ -290,8 +290,8 @@ describe.skipIf(SKIP)("skip if still running (real Postgres)", () => {
     expect(row).toMatchObject({
       sourceAt: null,
       lowLatencySetting: null,
-      input: {},
     });
+    expect(row.input).toEqual({});
   });
 
   it("finds the run still progressing when it is older than 150 stalled live rows", async () => {

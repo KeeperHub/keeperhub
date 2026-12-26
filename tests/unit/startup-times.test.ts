@@ -75,26 +75,53 @@ describe("runTimesOf", () => {
   });
 
   it.each<[string, Partial<RunTimesRow>, (number | null)[]]>([
-    ["no source time", { sourceAt: null }, [31_000, null, 1000, 30_000]],
+    ["no source time", { sourceAt: null }, [null, null, 1000, 30_000]],
+    [
+      "no source time and no known trigger",
+      { sourceAt: null, triggerSource: "internal" },
+      [null, null, 1000, 30_000],
+    ],
+    ...["manual", "webhook", "mcp"].map(
+      (triggerSource): [string, Partial<RunTimesRow>, (number | null)[]] => [
+        `called, so it never has a source time (${triggerSource})`,
+        { sourceAt: null, triggerSource },
+        [31_000, null, 1000, 30_000],
+      ]
+    ),
+    [
+      "a source time stored as the run's own",
+      { sourceAt: at(2000) },
+      [null, null, 1000, 30_000],
+    ],
     [
       "a source after the run",
       { sourceAt: at(9000) },
-      [31_000, 0, 1000, 30_000],
+      [null, null, 1000, 30_000],
     ],
     [
       "picked up before it was created",
       { pickedUpAt: at(0) },
-      [33_000, 2000, 0, 31_000],
+      [33_000, 2000, null, 31_000],
+    ],
+    [
+      "created only when it was picked up",
+      { pickedUpAt: at(2000) },
+      [33_000, 2000, null, 31_000],
     ],
     [
       "picked up after it started",
       { pickedUpAt: at(50_000) },
-      [33_000, 2000, 31_000, 0],
+      [33_000, 2000, 31_000, null],
+    ],
+    [
+      "picked up when it started",
+      { pickedUpAt: at(33_000) },
+      [33_000, 2000, 31_000, null],
     ],
     [
       "started before it was created",
       { executionStartedAt: at(0) },
-      [2000, 2000, 0, 0],
+      [null, 2000, 1000, null],
     ],
     ["no pickup time", { pickedUpAt: null }, [33_000, 2000, null, null]],
     [
@@ -145,7 +172,7 @@ describe("runTimesOf", () => {
         sourceAt: null,
         completedAt: at(9000),
       },
-      [7000, null, 7000, null],
+      [null, null, 7000, null],
     ],
     [
       "never started, from before the times were recorded",
@@ -155,7 +182,7 @@ describe("runTimesOf", () => {
         sourceAt: null,
         completedAt: at(9000),
       },
-      [7000, null, null, null],
+      [null, null, null, null],
     ],
     ...["P-0001", "P-0002", "P-0003", "P-0004"].map(
       (errorCode): [string, Partial<RunTimesRow>, (number | null)[]] => [

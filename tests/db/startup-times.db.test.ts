@@ -24,6 +24,8 @@ import {
   workflowExecutions,
   workflows,
 } from "@/lib/db/schema";
+import { insertRefusedRun } from "@/lib/workflow/refused-runs";
+import { blockRunInputSql } from "@/lib/workflow/run-times";
 import { directRunTimes, type RunTimes } from "@/lib/workflow/startup-times";
 import { assertTestDatabase } from "../utils/assert-test-database";
 
@@ -109,6 +111,12 @@ beforeAll(async () => {
       triggeredByCredentialType: "org_api_key",
       input: { triggerType: "block", blockNumber: 999 },
     },
+    {
+      ...started,
+      id: `${ID}_schedule`,
+      triggerSource: "schedule",
+      input: { blockNumber: 7, missedSlot: true },
+    },
   ]);
   auth.mockResolvedValue({
     userId: ID,
@@ -119,6 +127,7 @@ beforeAll(async () => {
 
 afterAll(cleanup);
 
+const RUN_NAMES = ["block", "missed", "solana", "caller", "schedule"];
 type Run = RunTimes & { id: string };
 const request = (query = "") => new Request(`http://localhost/${query}`);
 const byId = (runs: Run[], name: string) => {
@@ -195,5 +204,36 @@ it("gives one run by itself the same times and its setting", async () => {
     });
     expect(run).not.toHaveProperty("startFallbackReason");
     expect(run).not.toHaveProperty("blockRunInput");
+  }
+});
+
+it("reads the input of block runs only", async () => {
+  const rows = await db
+    .select({ id: workflowExecutions.id, input: blockRunInputSql() })
+    .from(workflowExecutions)
+    .where(eq(workflowExecutions.workflowId, ID));
+  const inputs = new Map(rows.map((row) => [row.id, row.input]));
+  expect(inputs.get(`${ID}_block`)).toMatchObject({ blockNumber: 123 });
+  expect(inputs.get(`${ID}_schedule`)).toBeNull();
+});
+
+it("gives the row that counts refused blocks no number, whatever block came first", async () => {
+  const refused = {
+    workflowId: ID,
+    organizationId: ID,
+    userId: ID,
+    reason: "Not in the plan",
+    reasonCode: "plan_feature" as const,
+    category: "billing" as const,
+    triggerSource: "block" as const,
+    at: new Date(),
+    input: { chainType: "solana", slot: 99, blockNumber: 5 },
+  };
+  await insertRefusedRun(refused, db);
+  for (const runs of await everyList()) {
+    const row = runs.find(
+      (run) => !RUN_NAMES.includes(run.id.replace(`${ID}_`, ""))
+    );
+    expect(row).toMatchObject({ trigger: "block", blockNumber: null });
   }
 });

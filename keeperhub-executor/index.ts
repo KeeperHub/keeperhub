@@ -760,7 +760,6 @@ async function processExecutorMessage(
           category: "billing",
           triggerSource: triggerType,
           at: new Date(),
-          input: blockedInput,
         },
         db
       );
