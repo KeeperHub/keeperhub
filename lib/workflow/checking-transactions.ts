@@ -1,11 +1,11 @@
 import { isRecordableTransactionHash } from "@/lib/web3/validate-chain-tx-hash";
 
 /**
- * The longest one round of the check can take: about 104 s when no endpoint
- * answers (see LOOKUP_BUDGET_MS in verify-receipt.ts). A round reads up to 20
- * transactions of one chain, and the rounds follow each other.
+ * More than one round of the check takes: about 125 s when the endpoints stop
+ * answering during it (see LOOKUP_BUDGET_MS in verify-receipt.ts). A round
+ * reads up to 20 transactions of one chain, and the rounds follow each other.
  */
-const ROUND_MAX_MS = 2 * 60 * 1000;
+const ROUND_MAX_MS = 3 * 60_000;
 const ROUND_SIZE = 20;
 
 type StepFields = {

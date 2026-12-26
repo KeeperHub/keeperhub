@@ -72,7 +72,7 @@ describe("transactionCheckOf", () => {
     ["20 on one chain", [20], 1],
     ["21 on one chain", [21], 2],
     ["one on each of two chains", [1, 1], 2],
-  ])("ends in time for %s, two minutes a round", (_, perChain, rounds) => {
+  ])("ends in time for %s, three minutes a round", (_, perChain, rounds) => {
     const steps = perChain.flatMap((count, chain) =>
       Array.from({ length: count }, (__, index) =>
         step(`${chain}-${index}`, 5, {
@@ -81,7 +81,7 @@ describe("transactionCheckOf", () => {
       )
     );
     const check = transactionCheckOf("running", steps);
-    expect(check?.endsBy).toBe(Date.parse(at(5)) + rounds * 120_000);
+    expect(check?.endsBy).toBe(Date.parse(at(5)) + rounds * 180_000);
   });
 
   it.each([
@@ -203,7 +203,7 @@ describe("the Checking transactions line of an open run", () => {
   it("goes when the check must be over, though the run still runs", async () => {
     answer("running", [step("a", 5)]);
     await open(Date.parse(at(5)));
-    await wait(118_000);
+    await wait(178_000);
     expect(line()).toBe("Checking transactions");
     await wait(4000);
     expect(line()).toBeUndefined();
@@ -222,7 +222,7 @@ describe("the Checking transactions line of an open run", () => {
     await open(Date.parse(at(5 - 3600)));
     await wait(5000);
     expect(line()).toBe("Checking transactions");
-    await wait(120_000);
+    await wait(180_000);
     expect(line()).toBeUndefined();
   });
 
