@@ -23,7 +23,6 @@ function render(
       status="error"
       statusDotClass="bg-red-600"
       statusIcon={null}
-      statusTitle="Failed - expand for the error"
       stepCount={3}
       {...overrides}
     />
@@ -57,7 +56,7 @@ describe("RunCardHeader", () => {
   it("keeps one name while aria-expanded says whether it is open", () => {
     const button = tagWith(
       render({ isExpanded: true, status: "success" }),
-      'aria-label="Steps of run #2, succeeded"'
+      'aria-label="Steps of run #2, success"'
     );
     expect(button).toContain('aria-expanded="true"');
   });
@@ -149,7 +148,7 @@ describe("time ago on the info line", () => {
   it("lets the step count truncate, not the time ago or the duration", () => {
     const html = render({ stepCount: 120, durationMs: 100 * 60 * 60 * 1000 });
     expect(tagWith(html, 'data-testid="run-step-count"')).toContain(
-      'class="min-w-0 truncate"'
+      'class="@[15rem]:inline hidden min-w-0 truncate"'
     );
     expect(html).toContain(">100h 00m<");
     expect(html).toContain(">120 steps<");
@@ -165,7 +164,7 @@ describe("time ago on the info line", () => {
 
 describe("status button name", () => {
   it.each([
-    ["success", "succeeded"],
+    ["success", "success"],
     ["error", "failed"],
     ["system_error", "system error"],
     ["running", "running"],
@@ -176,6 +175,20 @@ describe("status button name", () => {
   ])("says %s as %s", (status, spoken) => {
     expect(render({ status })).toContain(
       `aria-label="Steps of run #2, ${spoken}"`
+    );
+  });
+});
+
+describe("status word", () => {
+  it("stands beside the number, and first in the line where that is too narrow", () => {
+    const html = render({ status: "system_error" });
+    const words = [...html.matchAll(/<span class="([^"]*)">System error</g)];
+    expect(words.map((match) => match[1])).toEqual([
+      expect.stringContaining("@[15rem]:inline hidden"),
+      expect.stringContaining("@[15rem]:hidden"),
+    ]);
+    expect(html.indexOf("System error")).toBeLessThan(
+      html.indexOf("run-time-ago")
     );
   });
 });
