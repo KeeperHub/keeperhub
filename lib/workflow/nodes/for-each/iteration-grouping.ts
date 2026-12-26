@@ -9,6 +9,8 @@
  * upstream ExecutionLog) without this module redefining it.
  */
 
+import { isTruncatedOutput } from "@/lib/workflow/output-limits";
+
 /** Discriminant value for For Each group entries in grouped log output. */
 export const FOR_EACH_GROUP_TYPE = "for-each-group" as const;
 
@@ -233,7 +235,7 @@ function withInnerSteps<T extends IterationLogFields>(
 /**
  * Whether steps of the loops inside can be under the wrong iteration. They are
  * placed by start time alone, which fails when iterations ran at the same time.
- * A For Each step's input is its settings.
+ * A For Each step's input is its settings; one too large to be sent says nothing.
  */
 export function hasMixedInnerSteps<T extends IterationLogFields>(
   forEachLog: T & { input?: unknown },
@@ -243,16 +245,14 @@ export function hasMixedInnerSteps<T extends IterationLogFields>(
     concurrency?: unknown;
     concurrencyLimit?: unknown;
   };
-  const ranAtOnce =
+  const canHaveRunAtOnce =
     concurrency === "parallel" ||
-    (concurrency === "custom" && Number(concurrencyLimit) > 1);
-  return (
-    ranAtOnce &&
-    iterations.length > 1 &&
-    iterations.some(({ logs }) =>
-      logs.some((log) => log.nodeType === "For Each")
-    )
+    (concurrency === "custom" && Number(concurrencyLimit) > 1) ||
+    isTruncatedOutput(forEachLog.input);
+  const withLoopInside = iterations.filter(({ logs }) =>
+    logs.some((log) => log.nodeType === "For Each")
   );
+  return canHaveRunAtOnce && withLoopInside.length > 1;
 }
 
 /**

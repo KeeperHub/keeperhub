@@ -134,11 +134,11 @@ describe("a loop in the Runs panel", () => {
   });
 
   it.each([
-    ["parallel", "Iteration 1", "inner loop"],
-    ["sequential", "Iteration 12s", "inner loop1s"],
+    ["parallel", "Iteration 1", "inner loop", "Iteration 1"],
+    ["sequential", "Iteration 12s", "inner loop1s", "Iteration 11s"],
   ])(
     "with %s iterations and a loop inside, shows only times it knows",
-    async (concurrency, iteration, innerLoop) => {
+    async (concurrency, iteration, innerLoop, innerIteration) => {
       getExecutionLogs.mockResolvedValue({
         execution: { id: "r1", status: "error", transactionHashes: [] },
         logs: [
@@ -159,6 +159,13 @@ describe("a loop in the Runs panel", () => {
         row("Iteration 1")?.click();
       });
       expect(row("inner loop")?.textContent).toBe(innerLoop);
+      await act(async () => {
+        row("inner loop")?.click();
+      });
+      const inner = [...container.querySelectorAll("button")].filter((button) =>
+        button.textContent?.startsWith("Iteration 1")
+      );
+      expect(inner[1]?.textContent).toBe(innerIteration);
     }
   );
 });

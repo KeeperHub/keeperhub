@@ -882,6 +882,7 @@ describe("iterationsLengthMs", () => {
     [{ concurrency: "sequential" }, false],
     [{}, false],
     [null, false],
+    [{ _truncated: true, originalSize: 2_000_000, preview: "" }, true],
   ])(
     "with the settings %j, steps of a loop inside can be mixed up: %s",
     (input, expected) => {
@@ -901,6 +902,9 @@ describe("iterationsLengthMs", () => {
         step("outer", 1, [1, 3]),
       ]);
       expect(hasMixedInnerSteps(outer, plain.iterations)).toBe(false);
+      // Only one of the iterations reached the loop inside.
+      const one = loopOf([outer, inner(0, 1), step("outer", 1, [1, 3])]);
+      expect(hasMixedInnerSteps(outer, one.iterations)).toBe(false);
     }
   );
 });
