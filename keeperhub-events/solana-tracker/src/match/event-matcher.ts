@@ -16,6 +16,8 @@ export interface EventFire {
   userId: string;
   signature: string;
   payload: SolanaEventPayload;
+  /** Unix seconds; null when the node returned none. */
+  blockTime: number | null;
 }
 
 /**
@@ -93,6 +95,7 @@ function evaluateTrigger(
     workflowId: trigger.workflowId,
     userId: trigger.userId,
     signature: tx.signature,
+    blockTime: block.blockTime,
     payload: buildSolanaEventPayload({
       programId: trigger.programId,
       signature: tx.signature,

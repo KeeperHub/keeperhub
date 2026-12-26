@@ -233,6 +233,7 @@ export class BlockIngestor {
     // The matcher fires a workflow at most once per transaction, so the
     // signature identifies the fire; there is no per-event index to add.
     const dispatchKey = `event:${fire.workflowId}:${this.registration.chainId}:${fire.signature}`;
+    const sourceAt = blockTimeIso(fire.blockTime);
     const { executionId, alreadyExisted, refused } =
       await createPhantomExecution(
         fire.workflowId,
@@ -240,6 +241,7 @@ export class BlockIngestor {
         "event",
         "events",
         dispatchKey,
+        sourceAt,
       );
     // Refused on plan grounds: the executor would refuse the same run, so skip
     // the enqueue instead of paying for the round-trip on every match. The
@@ -268,6 +270,7 @@ export class BlockIngestor {
         workflowId: fire.workflowId,
         userId: fire.userId,
         triggerData: fire.payload,
+        sourceAt,
       });
     } catch (err) {
       if (executionId) {
@@ -314,6 +317,7 @@ export class BlockIngestor {
         "block",
         "scheduler",
         dispatchKey,
+        blockTimeIso(fire.payload.blockTime),
       );
     if (refused) {
       this.log.log(
@@ -363,4 +367,10 @@ export class BlockIngestor {
       );
     }
   }
+}
+
+/** Undefined for a missing time or one no Date can hold. */
+function blockTimeIso(seconds: number | null): string | undefined {
+  const date = new Date((seconds ?? Number.NaN) * 1000);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }

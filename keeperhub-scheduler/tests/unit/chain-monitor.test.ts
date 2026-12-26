@@ -291,7 +291,7 @@ describe("ChainMonitor", () => {
         "block",
         "user-1",
         expect.stringMatching(/^block:wf-1:\d+:10$/),
-        { skipIfRunning: false },
+        { skipIfRunning: false, sourceAt: expect.any(Date) },
       );
       expect(enqueueBlockTrigger).toHaveBeenCalledWith(
         expect.objectContaining({ executionId: "exec_ph" }),
@@ -1427,7 +1427,7 @@ describe("ChainMonitor", () => {
         "block",
         "user-1",
         expect.stringMatching(/^block:wf-1:1:10$/),
-        { skipIfRunning: true },
+        { skipIfRunning: true, sourceAt: expect.any(Date) },
       );
       expect(enqueueBlockTrigger).not.toHaveBeenCalled();
       await monitor.stop();
@@ -1655,6 +1655,8 @@ describe("ChainMonitor", () => {
       expect(createPhantomExecution.mock.calls[0]?.[4]).toEqual({
         skipIfRunning: false,
         missedSlot: true,
+        // The empty slot, not the block before it.
+        sourceAt: new Date(slotStart(S0 + 1) * 1000),
       });
       await monitor.stop();
     });

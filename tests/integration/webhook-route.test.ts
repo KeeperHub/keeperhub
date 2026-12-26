@@ -174,6 +174,13 @@ vi.mock("@/lib/metrics", () => ({
   getMetricsCollector: () => ({ incrementCounter: vi.fn() }),
 }));
 
+vi.mock("@/lib/metrics/collectors/prometheus", () => ({
+  recordSourceTimeDropped: vi.fn(),
+}));
+vi.mock("@/lib/platform-switches", () => ({
+  isSwitchedOff: vi.fn().mockResolvedValue(false),
+}));
+
 vi.mock("@/lib/metrics/types", () => ({
   LabelKeys: { TRIGGER_TYPE: "trigger_type", WORKFLOW_ID: "workflow_id" },
   MetricNames: { WORKFLOW_EXECUTIONS_TOTAL: "workflow_executions_total" },

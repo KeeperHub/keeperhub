@@ -1125,6 +1125,11 @@ export class ChainMonitor {
       await createPhantomExecution(wf.id, "block", wf.userId, dispatchKey, {
         skipIfRunning: wf.skipIfRunning === true,
         ...(triggerData.missedSlot === true && { missedSlot: true }),
+        sourceAt: secondsToDate(
+          triggerData.missedSlot === true
+            ? triggerData.slotTimestamp
+            : triggerData.blockTimestamp,
+        ),
       });
 
     // Refused on plan grounds: the executor would refuse the same run. Skipping
@@ -1955,4 +1960,10 @@ export class ChainMonitor {
       `[BlockMonitor:${this.chainName}] Silent-reconnect threshold (${threshold}) reached on ${previousLabel}, flipping URL preference to ${nextLabel}`,
     );
   }
+}
+
+/** Undefined for a time no Date can hold, so a bad one never stops a dispatch. */
+function secondsToDate(seconds: number | undefined): Date | undefined {
+  const date = new Date((seconds ?? Number.NaN) * 1000);
+  return Number.isNaN(date.getTime()) ? undefined : date;
 }
