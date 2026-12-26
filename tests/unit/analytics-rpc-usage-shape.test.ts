@@ -94,7 +94,7 @@ describe("summarizeRpcUsage", () => {
       reverts: 4,
       timeouts: 1,
       failovers: 1,
-      avgLatencyMs: Math.round(3000 / 55),
+      avgLatencyMs: 3000 / 55,
       maxLatencyMs: 200,
     });
   });

@@ -34,22 +34,8 @@ import {
   SKIPPED_BILLING_TEXT,
 } from "@/lib/errors/execution-status";
 import { cn } from "@/lib/utils";
+import { formatAverageDuration } from "@/lib/workflow/run-line";
 import { ExactFigure } from "./exact-figure";
-
-export function formatDuration(ms: number | null): string {
-  if (ms === null) {
-    return "-";
-  }
-  if (ms < 1000) {
-    return `${Math.round(ms)}ms`;
-  }
-  if (ms < 60_000) {
-    return `${(ms / 1000).toFixed(1)}s`;
-  }
-  const minutes = Math.floor(ms / 60_000);
-  const seconds = Math.round((ms % 60_000) / 1000);
-  return `${minutes}m ${seconds}s`;
-}
 
 function computeDelta(current: number, previous: number): number | null {
   if (previous === 0) {
@@ -361,7 +347,7 @@ export function KpiCards(): ReactNode {
         key: "avg-duration",
         icon: <Clock className="size-5" />,
         label: "Avg Duration",
-        value: formatDuration(summary.avgDurationMs),
+        value: formatAverageDuration(summary.avgDurationMs),
         delta: durationDelta,
         deltaTooltip: deltaTooltip("average run duration"),
         invertDeltaColor: true,

@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import type { JSX } from "react";
+import type { JSX, ReactNode } from "react";
 import {
   Fragment,
   useCallback,
@@ -34,11 +34,10 @@ import {
   StepRpcEndpoints,
 } from "@/components/rpc/step-rpc-endpoint";
 import { toChecksumAddress } from "@/lib/address-utils";
-import { api, type ExecutionSummary } from "@/lib/api-client";
+import { ApiError, api, type ExecutionSummary } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
 import { getCustomerRunErrorMessage } from "@/lib/errors/customer-message";
 import {
-  NOT_LANDED_LATER,
   type NodeExecutionStatus,
 } from "@/lib/errors/execution-status";
 import {
@@ -53,7 +52,6 @@ import {
   loopPassEntryOf,
   loopPassPaidRunText,
   NOT_LANDED_STEP_POINTER,
-  NOT_MINED_YET_TEXT,
   type NodeOutcome,
   nodeOutcomeOf,
   notIncludedReasonText,
@@ -92,13 +90,24 @@ import {
   FOR_EACH_GROUP_TYPE,
   groupLogsByIteration,
   type IterationGroup,
+  hasMixedInnerSteps,
+  iterationsLengthMs,
 } from "@/lib/workflow/nodes/for-each/iteration-grouping";
 import {
   formatStoredBytes,
   isTruncatedOutput,
   MAX_STORED_OUTPUT_BYTES,
 } from "@/lib/workflow/output-limits";
+import { transactionCheckOf } from "@/lib/workflow/checking-transactions";
+import {
+  isRunId,
+  type LinkedRun,
+  linkedRunIsLive,
+  linkedRunOf,
+} from "@/lib/workflow/linked-run";
 import { refusalSummary } from "@/lib/workflow/refusal-summary";
+import { RUN_LINK_PARAM } from "@/lib/workflow/run-links";
+import { type StatusText, statusText } from "@/lib/workflow/run-status-text";
 import { runLogsDue } from "@/lib/workflow/run-polling";
 import {
   groupWaitingRuns,
@@ -119,6 +128,7 @@ import {
   currentWorkflowIdAtom,
   type ExecutionLogEntry,
   executionLogsAtom,
+  openedRunLinkAtom,
   propertiesPanelActiveTabAtom,
   runsRefreshTriggerAtom,
   selectedExecutionIdAtom,
@@ -126,7 +136,9 @@ import {
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
+import { CheckingTransactions } from "./checking-transactions";
 import { RunCardHeader, runCardStepCount } from "./run-card-header";
+import { StatusTooltip } from "./status-tooltip";
 
 type ExecutionLog = {
   id: string;
@@ -161,10 +173,17 @@ type ExecutionLog = {
 
 type WorkflowExecution = ExecutionSummary;
 
+/** A row on screen; a linked run outside the loaded list has no number. */
+type ShownRun =
+  | WaitingGroup<WorkflowExecution>
+  | { kind: "run"; run: WorkflowExecution; number: number | null };
+
 // Runs fetched per page. The panel keeps every page it has loaded and polls
 // only the first one, so this bounds what each poll costs.
 const RUNS_PAGE_SIZE = 20;
 const RUNS_POLL_INTERVAL_MS = 2000;
+
+type RunLogs = Awaited<ReturnType<typeof api.workflow.getExecutionLogs>>;
 
 type WorkflowRunsProps = {
   isActive?: boolean;
@@ -267,7 +286,7 @@ function InlineCopyButton({ text }: { text: string }) {
 
   return (
     <button
-      className="ml-1 inline-flex align-middle text-muted-foreground hover:text-foreground"
+      className="ml-1 inline-flex align-middle text-foreground/70 hover:text-foreground"
       onClick={async (e) => {
         e.stopPropagation();
         await navigator.clipboard.writeText(text);
@@ -365,7 +384,7 @@ function JsonWithLinks({ data }: { data: unknown }) {
                 </a>
                 <InlineCopyButton text={innerValue} />
                 <a
-                  className="ml-1 inline-flex align-middle text-muted-foreground hover:text-foreground"
+                  className="ml-1 inline-flex align-middle text-foreground/70 hover:text-foreground"
                   href={innerValue}
                   rel="noopener noreferrer"
                   target="_blank"
@@ -395,7 +414,7 @@ function JsonWithLinks({ data }: { data: unknown }) {
                 <InlineCopyButton text={displayValue} />
                 {explorerUrl && (
                   <a
-                    className="ml-1 inline-flex align-middle text-muted-foreground hover:text-foreground"
+                    className="ml-1 inline-flex align-middle text-foreground/70 hover:text-foreground"
                     href={explorerUrl}
                     rel="noopener noreferrer"
                     target="_blank"
@@ -423,7 +442,7 @@ function JsonWithLinks({ data }: { data: unknown }) {
                 <InlineCopyButton text={innerValue} />
                 {explorerUrl && (
                   <a
-                    className="ml-1 inline-flex align-middle text-muted-foreground hover:text-foreground"
+                    className="ml-1 inline-flex align-middle text-foreground/70 hover:text-foreground"
                     href={explorerUrl}
                     rel="noopener noreferrer"
                     target="_blank"
@@ -508,11 +527,11 @@ function CollapsibleSection({
           type="button"
         >
           {isOpen ? (
-            <ChevronDown className="h-3 w-3 text-muted-foreground" />
+            <ChevronDown className="h-3 w-3 text-foreground/70" />
           ) : (
-            <ChevronRight className="h-3 w-3 text-muted-foreground" />
+            <ChevronRight className="h-3 w-3 text-foreground/70" />
           )}
-          <span className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
+          <span className="font-medium text-foreground/70 text-xs uppercase tracking-wide">
             {title}
           </span>
         </button>
@@ -545,7 +564,7 @@ function TruncatedDataNotice({
   bytes: number;
 }) {
   return (
-    <div className="rounded-lg border bg-muted/30 px-3 py-2 text-muted-foreground text-xs">
+    <div className="rounded-lg border bg-muted/30 px-3 py-2 text-foreground/70 text-xs">
       {title} too large to display ({formatStoredBytes(bytes)}). The step
       output limit is {formatStoredBytes(MAX_STORED_OUTPUT_BYTES)}.
     </div>
@@ -673,17 +692,25 @@ function OutputDisplay({
 // buildIterationGroups, groupLogsByIteration) imported from
 // @/lib/workflow/nodes/for-each/iteration-grouping
 
-/** Sum the duration (ms) of all logs in an iteration. */
-function computeIterationDuration(
-  logs: Array<{ duration: string | null }>
-): number {
-  let total = 0;
-  for (const log of logs) {
-    if (log.duration) {
-      total += Number.parseInt(log.duration, 10);
-    }
-  }
-  return total;
+/** The length of a step, a loop or an iteration. Times are whole milliseconds, so 0 is less than one. */
+function StepLength({
+  className,
+  ms,
+}: {
+  className?: string;
+  ms: number;
+}): ReactNode {
+  return (
+    <span
+      className={cn(
+        "shrink-0 text-foreground/70 text-xs tabular-nums",
+        className
+      )}
+      title={ms === 0 ? "<1ms" : exactDuration(ms)}
+    >
+      {ms === 0 ? "<1ms" : shortDuration(ms)}
+    </span>
+  );
 }
 
 /** Expand/collapse button for a single iteration with duration and error indicator. */
@@ -697,7 +724,7 @@ function IterationHeader({
   iterationIndex: number;
   isExpanded: boolean;
   hasError: boolean;
-  durationMs: number;
+  durationMs: number | null;
   onToggle: () => void;
 }) {
   return (
@@ -707,25 +734,92 @@ function IterationHeader({
       type="button"
     >
       {isExpanded ? (
-        <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+        <ChevronDown className="h-3 w-3 shrink-0 text-foreground/70" />
       ) : (
-        <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+        <ChevronRight className="h-3 w-3 shrink-0 text-foreground/70" />
       )}
-      <span className="font-medium text-muted-foreground text-xs">
+      <span className="font-medium text-foreground/70 text-xs">
         Iteration {iterationIndex + 1}
       </span>
       {hasError && (
         <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
       )}
-      {durationMs > 0 && (
-        <span
-          className="ml-auto shrink-0 text-muted-foreground text-xs tabular-nums"
-          title={exactDuration(durationMs)}
-        >
-          {shortDuration(durationMs)}
-        </span>
+      {durationMs !== null && (
+        <StepLength className="ml-auto" ms={durationMs} />
       )}
     </button>
+  );
+}
+
+type StepListProps = {
+  /** Sorted by start. */
+  logs: ExecutionLog[];
+  lookup: ChildLogsLookup<ExecutionLog>;
+  /** These steps may belong to another iteration of the loop around them. */
+  isInsideMixed?: boolean;
+  expandedLogs: Set<string>;
+  onToggleLog: (id: string) => void;
+  getStatusIcon: (status: string) => JSX.Element;
+  getStatusDotClass: (status: string) => string;
+};
+
+/** The steps of a run or of one iteration, with their loops grouped. */
+function StepList({
+  logs,
+  lookup,
+  isInsideMixed,
+  ...shared
+}: StepListProps): ReactNode {
+  const entries = useMemo(
+    () => groupLogsByIteration(logs, lookup),
+    [logs, lookup]
+  );
+  const { expandedLogs, onToggleLog, ...status } = shared;
+  return entries.map((entry, index) => {
+    const isFirst = index === 0;
+    const isLast = index === entries.length - 1;
+    return entry.type === FOR_EACH_GROUP_TYPE ? (
+      <ForEachLogGroup
+        {...shared}
+        collectLog={entry.collectLog}
+        forEachLog={entry.forEachLog}
+        isFirst={isFirst}
+        isInsideMixed={isInsideMixed}
+        isLast={isLast}
+        iterations={entry.iterations}
+        key={entry.forEachLog.id}
+        lookup={lookup}
+      />
+    ) : (
+      <ExecutionLogEntry
+        {...status}
+        isExpanded={expandedLogs.has(entry.log.id)}
+        isFirst={isFirst}
+        isLast={isLast}
+        key={entry.log.id}
+        log={entry.log}
+        onToggle={() => onToggleLog(entry.log.id)}
+      />
+    );
+  });
+}
+
+/** Every step of a run. Give it the loaded logs as they are, so that it groups them once. */
+function RunSteps({
+  logs,
+  ...shared
+}: Omit<StepListProps, "lookup" | "isInsideMixed">): ReactNode {
+  const { sorted, lookup } = useMemo(() => {
+    const byStart = [...logs].sort(
+      (a, b) =>
+        new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime()
+    );
+    return { sorted: byStart, lookup: buildChildLogsLookup(byStart) };
+  }, [logs]);
+  return (
+    <div className="p-4">
+      <StepList {...shared} logs={sorted} lookup={lookup} />
+    </div>
   );
 }
 
@@ -737,6 +831,7 @@ function ForEachLogGroup({
   iterations,
   collectLog,
   lookup,
+  isInsideMixed = false,
   expandedLogs,
   onToggleLog,
   getStatusIcon,
@@ -748,6 +843,8 @@ function ForEachLogGroup({
   iterations: IterationGroup<ExecutionLog>[];
   collectLog: ExecutionLog | null;
   lookup: ChildLogsLookup<ExecutionLog>;
+  /** Its steps may belong to another iteration of the loop around it. */
+  isInsideMixed?: boolean;
   expandedLogs: Set<string>;
   onToggleLog: (id: string) => void;
   getStatusIcon: (status: string) => JSX.Element;
@@ -776,20 +873,34 @@ function ForEachLogGroup({
   const hasAnyIterationError = iterations.some((iteration) =>
     iteration.logs.some((l) => l.status === "error")
   );
-  const displayLog: ExecutionLog =
-    hasAnyIterationError && forEachLog.status !== "error"
-      ? { ...forEachLog, status: "error" as const }
-      : forEachLog;
+  // The loop's own step ends at once, so its length is that of its iterations.
+  const { loopMs, iterationsMs } = useMemo(
+    () => ({
+      loopMs: iterationsLengthMs(iterations, lookup),
+      iterationsMs: iterations.map((one) => iterationsLengthMs([one], lookup)),
+    }),
+    [iterations, lookup]
+  );
+  const isMixed = isInsideMixed || hasMixedInnerSteps(forEachLog, iterations);
+  const displayLog: ExecutionLog = {
+    ...forEachLog,
+    status: hasAnyIterationError ? "error" : forEachLog.status,
+    duration:
+      iterations.length > 0
+        ? (loopMs?.toString() ?? null)
+        : forEachLog.duration,
+    ...(isInsideMixed && { duration: null }),
+  };
 
   const iterationsContent =
     iterations.length > 0 ? (
       <div className="space-y-1">
-        {iterations.map((iteration) => {
+        {iterations.map((iteration, position) => {
           const isIterExpanded = expandedIterations.has(iteration.iterationIndex);
           return (
             <div key={iteration.iterationIndex}>
               <IterationHeader
-                durationMs={computeIterationDuration(iteration.logs)}
+                durationMs={isMixed ? null : iterationsMs[position]}
                 hasError={iteration.logs.some((l) => l.status === "error")}
                 isExpanded={isIterExpanded}
                 iterationIndex={iteration.iterationIndex}
@@ -797,39 +908,15 @@ function ForEachLogGroup({
               />
               {isIterExpanded && (
                 <div className="ml-4 border-border border-l pl-2">
-                  {groupLogsByIteration(iteration.logs, lookup).map(
-                    (subEntry, subIdx, subEntries) => {
-                      if (subEntry.type === FOR_EACH_GROUP_TYPE) {
-                        return (
-                          <ForEachLogGroup
-                            collectLog={subEntry.collectLog}
-                            expandedLogs={expandedLogs}
-                            forEachLog={subEntry.forEachLog}
-                            getStatusDotClass={getStatusDotClass}
-                            getStatusIcon={getStatusIcon}
-                            isFirst={subIdx === 0}
-                            isLast={subIdx === subEntries.length - 1}
-                            iterations={subEntry.iterations}
-                            key={subEntry.forEachLog.id}
-                            lookup={lookup}
-                            onToggleLog={onToggleLog}
-                          />
-                        );
-                      }
-                      return (
-                        <ExecutionLogEntry
-                          getStatusDotClass={getStatusDotClass}
-                          getStatusIcon={getStatusIcon}
-                          isExpanded={expandedLogs.has(subEntry.log.id)}
-                          isFirst={subIdx === 0}
-                          isLast={subIdx === subEntries.length - 1}
-                          key={subEntry.log.id}
-                          log={subEntry.log}
-                          onToggle={() => onToggleLog(subEntry.log.id)}
-                        />
-                      );
-                    }
-                  )}
+                  <StepList
+                    expandedLogs={expandedLogs}
+                    getStatusDotClass={getStatusDotClass}
+                    getStatusIcon={getStatusIcon}
+                    isInsideMixed={isMixed}
+                    logs={iteration.logs}
+                    lookup={lookup}
+                    onToggleLog={onToggleLog}
+                  />
                 </div>
               )}
             </div>
@@ -871,33 +958,6 @@ function ForEachLogGroup({
     </div>
   );
 }
-// Human-readable explanation for each run/step status, surfaced as a tooltip
-// so a grey or non-success dot isn't ambiguous about why a step is in that state.
-function getStatusLabel(status: string): string {
-  switch (status) {
-    case "success":
-      return "Completed successfully";
-    case "error":
-      return "Failed - expand for the error";
-    case "system_error":
-      return "System error - a platform issue, expand for details";
-    case "running":
-      return "Running";
-    case "cancelled":
-      return "Cancelled before it finished";
-    case "skipped":
-      return "Skipped - expand for the reason";
-    case "not_landed":
-      return `Not landed - a bundle was not seen in its target blocks. ${NOT_LANDED_LATER}`;
-    case "unconfirmed":
-      return `Unconfirmed - ${UNCONFIRMED_TEXT}`;
-    default:
-      return "Pending - has not run yet";
-  }
-}
-
-const UNCONFIRMED_TEXT = `a transaction was sent and ${NOT_MINED_YET_TEXT}`;
-
 // A successful bundle step that did not land, or sent nothing: shown neutral.
 const STEP_NOT_INCLUDED = "not_included";
 const STEP_PUBLIC_PENDING = "public_pending";
@@ -906,8 +966,9 @@ const STEP_WAITING = "waiting_not_before";
 
 type StepDisplay = {
   status: string;
-  title: string;
-  chip?: { label: string; testId: string; error: boolean };
+  /** The tooltip of its icon. */
+  text: StatusText;
+  chip?: { label: string; title: string; testId: string; error: boolean };
 };
 
 // The Runs panel's dot status and chip test id for each step outcome.
@@ -935,10 +996,21 @@ const OUTCOME_STEP_STYLE: Record<
   },
 };
 
+/** An outcome's title as the icon's tooltip, which has the label on its own line. */
+function outcomeText(label: string, title: string): StatusText {
+  const rest = title.startsWith(`${label}: `)
+    ? title.slice(label.length + 2)
+    : title;
+  return {
+    word: label,
+    sentence: `${rest.charAt(0).toUpperCase()}${rest.slice(1)}`,
+  };
+}
+
 /** How the Runs panel shows a step: its own status, or its bundle outcome in plain words. */
 function stepDisplay(log: ExecutionLog): StepDisplay {
   if (!log.outcome) {
-    return { status: log.status, title: getStatusLabel(log.status) };
+    return { status: log.status, text: statusText(log.status) };
   }
   const style = OUTCOME_STEP_STYLE[log.outcome];
   if (log.outcome === "waiting") {
@@ -946,8 +1018,8 @@ function stepDisplay(log: ExecutionLog): StepDisplay {
     const title = waitingStepTitle(log.output);
     return {
       status: style.status,
-      title,
-      chip: { label, testId: style.testId, error: false },
+      text: outcomeText(label, title),
+      chip: { label, title, testId: style.testId, error: false },
     };
   }
   // Only a step that sent nothing that landed has later steps worth naming.
@@ -955,11 +1027,14 @@ function stepDisplay(log: ExecutionLog): StepDisplay {
     log.outcome === "not-included" || log.outcome === "skipped-in-flight";
   const later =
     sentNothing && log.laterStepRan ? "Later steps still ran." : undefined;
+  const { label } = STEP_OUTCOME_TEXT[log.outcome];
+  const title = outcomeTitle(log, log.outcome, later);
   return {
     status: style.status,
-    title: outcomeTitle(log, log.outcome, later),
+    text: outcomeText(label, title),
     chip: {
-      label: STEP_OUTCOME_TEXT[log.outcome].label,
+      label,
+      title,
       testId: style.testId,
       error: log.outcome === "landed-late-reverted",
     },
@@ -1056,6 +1131,8 @@ function ExecutionLogEntry({
   middleContent?: React.ReactNode;
 }) {
   const shown = stepDisplay(log);
+  // The icon has no tab stop of its own: its tooltip opens with the step's focus.
+  const [isTextOpen, setIsTextOpen] = useState(false);
   const stepDurationMs = log.duration ? parseDurationMs(log.duration) : null;
   return (
     <div className="relative flex gap-3" key={log.id}>
@@ -1064,15 +1141,21 @@ function ExecutionLogEntry({
         {!isFirst && (
           <div className="absolute bottom-full h-2 w-px bg-border" />
         )}
-        <div
-          className={cn(
-            "z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-0",
-            getStatusDotClass(shown.status)
-          )}
-          title={shown.title}
+        <StatusTooltip
+          onOpenChange={setIsTextOpen}
+          open={isTextOpen}
+          sentence={shown.text.sentence}
+          word={shown.text.word}
         >
-          {getStatusIcon(shown.status)}
-        </div>
+          <div
+            className={cn(
+              "z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-0",
+              getStatusDotClass(shown.status)
+            )}
+          >
+            {getStatusIcon(shown.status)}
+          </div>
+        </StatusTooltip>
         {!isLast && (
           <div className="absolute top-[calc(0.5rem+1.25rem)] bottom-0 w-px bg-border" />
         )}
@@ -1082,7 +1165,11 @@ function ExecutionLogEntry({
       <div className="min-w-0 flex-1">
         <button
           className="group w-full rounded-lg py-2 text-left transition-colors hover:bg-muted/50"
+          onBlur={() => setIsTextOpen(false)}
           onClick={onToggle}
+          onFocus={(event) =>
+            setIsTextOpen(event.currentTarget.matches(":focus-visible"))
+          }
           type="button"
         >
           <div className="flex items-center gap-3">
@@ -1092,9 +1179,9 @@ function ExecutionLogEntry({
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="flex min-w-0 items-center gap-2">
                   {isExpanded ? (
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-foreground/70" />
                   ) : (
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-foreground/70" />
                   )}
                   {/* Opened, the full name shows, touch screens included. */}
                   <span
@@ -1106,6 +1193,10 @@ function ExecutionLogEntry({
                   >
                     {log.nodeName || log.nodeType}
                   </span>
+                  {/* A chip says it itself. */}
+                  {!shown.chip && (
+                    <span className="sr-only">{shown.text.word}</span>
+                  )}
                 </span>
                 {shown.chip && (
                   <span
@@ -1116,7 +1207,7 @@ function ExecutionLogEntry({
                         : "border-muted-foreground/50 bg-muted text-foreground"
                     )}
                     data-testid={shown.chip.testId}
-                    title={shown.title}
+                    title={shown.chip.title}
                   >
                     {shown.chip.label}
                   </span>
@@ -1130,14 +1221,7 @@ function ExecutionLogEntry({
               </div>
             </div>
 
-            {stepDurationMs !== null && (
-              <span
-                className="shrink-0 text-muted-foreground text-xs tabular-nums"
-                title={exactDuration(stepDurationMs)}
-              >
-                {shortDuration(stepDurationMs)}
-              </span>
-            )}
+            {stepDurationMs !== null && <StepLength ms={stepDurationMs} />}
           </div>
         </button>
 
@@ -1184,7 +1268,7 @@ function ExecutionLogEntry({
               </CollapsibleSection>
             )}
             {!(log.input || log.output || log.error || middleContent) && (
-              <div className="rounded-lg border bg-muted/30 py-4 text-center text-muted-foreground text-xs">
+              <div className="rounded-lg border bg-muted/30 py-4 text-center text-foreground/70 text-xs">
                 No data recorded
               </div>
             )}
@@ -1348,13 +1432,6 @@ export function WorkflowRuns({
     }
   }, [currentWorkflowId, nextCursor, loadingMore]);
 
-  // Expose refresh function via ref
-  useEffect(() => {
-    if (onRefreshRef) {
-      onRefreshRef.current = () => loadExecutions(false);
-    }
-  }, [loadExecutions, onRefreshRef]);
-
   useEffect(() => {
     loadExecutions();
   }, [loadExecutions]);
@@ -1455,26 +1532,35 @@ export function WorkflowRuns({
     []
   );
 
-  const loadExecutionLogs = useCallback(
-    async (executionId: string) => {
-      try {
-        const data = await api.workflow.getExecutionLogs(executionId);
+  // Reads a run's steps into the panel, and onto the canvas when it is selected.
+  const fetchRunLogs = useCallback(
+    async (
+      executionId: string,
+      isWanted: (data: RunLogs) => boolean = () => true
+    ): Promise<RunLogs> => {
+      const data = await api.workflow.getExecutionLogs(executionId);
+      if (isWanted(data)) {
         const mappedLogs = mapNodeLabels(data.logs, data.execution);
-        setLogs((prev) => ({
-          ...prev,
-          [executionId]: mappedLogs,
-        }));
-
-        // Update global execution logs atom if this is the selected execution
+        setLogs((prev) => ({ ...prev, [executionId]: mappedLogs }));
         if (executionId === selectedExecutionIdRef.current) {
           setExecutionLogs(createExecutionLogsMap(mappedLogs));
         }
+      }
+      return data;
+    },
+    [mapNodeLabels, setExecutionLogs]
+  );
+
+  const loadExecutionLogs = useCallback(
+    async (executionId: string) => {
+      try {
+        await fetchRunLogs(executionId);
       } catch (error) {
         console.error("Failed to load execution logs:", error);
         setLogs((prev) => ({ ...prev, [executionId]: [] }));
       }
     },
-    [mapNodeLabels, setExecutionLogs]
+    [fetchRunLogs]
   );
 
   // Rows of the list: back-to-back waiting runs share one (display only).
@@ -1540,23 +1626,142 @@ export function WorkflowRuns({
   const refreshExecutionLogs = useCallback(
     async (executionId: string) => {
       try {
-        const logsData = await api.workflow.getExecutionLogs(executionId);
-        const mappedLogs = mapNodeLabels(logsData.logs, logsData.execution);
-        setLogs((prev) => ({
-          ...prev,
-          [executionId]: mappedLogs,
-        }));
-
-        // Update global execution logs atom if this is the selected execution
-        if (executionId === selectedExecutionIdRef.current) {
-          setExecutionLogs(createExecutionLogsMap(mappedLogs));
-        }
+        await fetchRunLogs(executionId);
       } catch (error) {
         console.error(`Failed to refresh logs for ${executionId}:`, error);
       }
     },
-    [mapNodeLabels, setExecutionLogs]
+    [fetchRunLogs]
   );
+
+  // A `?run=` link: the run opens in the list, or above it when not loaded there.
+  const linkedRunId = searchParams?.get(RUN_LINK_PARAM) || null;
+  const [openedRunLink, setOpenedRunLink] = useAtom(openedRunLinkAtom);
+  const [loadedLink, setLoadedLink] = useState<LinkedRun | null>(null);
+  const linked = loadedLink?.id === linkedRunId ? loadedLink : null;
+  const linkedEntry = linkedRunId
+    ? runEntries.find((entry) =>
+        entry.kind === "waiting"
+          ? entry.runs.some((run) => run.id === linkedRunId)
+          : entry.run.id === linkedRunId
+      )
+    : undefined;
+  const linkedAbove = linkedEntry ? null : linked;
+  const [isLinkRetried, setIsLinkRetried] = useState(false);
+  const linkedCardRef = useRef<HTMLDivElement>(null);
+  const scrollToLinkedRef = useRef(false);
+
+  const loadLinkedRun = useCallback(
+    async (id: string, workflowId: string): Promise<void> => {
+      let result: LinkedRun;
+      try {
+        if (!isRunId(id)) {
+          setLoadedLink({ id, state: "missing" });
+          return;
+        }
+        const asLinked = (data: RunLogs) => linkedRunOf(id, workflowId, data);
+        result = asLinked(
+          await fetchRunLogs(id, (data) => asLinked(data).state === "found")
+        );
+      } catch (error) {
+        console.error("Failed to load the linked run:", error);
+        const missing = error instanceof ApiError && error.status === 404;
+        result = { id, state: missing ? "missing" : "failed" };
+      }
+      if (shownWorkflowIdRef.current === workflowId) {
+        // A failed refresh keeps the run that is on screen.
+        setLoadedLink((current) =>
+          result.state === "failed" &&
+          current?.id === id &&
+          current.state === "found"
+            ? current
+            : result
+        );
+      }
+    },
+    [fetchRunLogs]
+  );
+
+  const isListed = linkedEntry !== undefined;
+  useEffect(() => {
+    if (currentWorkflowId && linkedRunId && !loading && !isListed) {
+      loadLinkedRun(linkedRunId, currentWorkflowId);
+    }
+  }, [
+    currentWorkflowId,
+    linkedRunId,
+    loading,
+    isListed,
+    loadLinkedRun,
+  ]);
+
+  // The panel's Refresh and Clear All: the linked run above the list is read again too.
+  const linkedAboveId = linkedAbove?.id;
+  useEffect(() => {
+    if (onRefreshRef) {
+      onRefreshRef.current = async () => {
+        await Promise.all([
+          loadExecutions(false),
+          currentWorkflowId && linkedAboveId
+            ? loadLinkedRun(linkedAboveId, currentWorkflowId)
+            : undefined,
+        ]);
+      };
+    }
+  }, [
+    onRefreshRef,
+    loadExecutions,
+    loadLinkedRun,
+    currentWorkflowId,
+    linkedAboveId,
+  ]);
+
+  // Bring the opened run into view, once it is on screen.
+  useEffect(() => {
+    if (scrollToLinkedRef.current && linkedCardRef.current) {
+      scrollToLinkedRef.current = false;
+      linkedCardRef.current.scrollIntoView({ block: "start" });
+    }
+  });
+
+  // Open the linked run once, after the newest running one, so it stays selected.
+  useEffect(() => {
+    if (!linkedRunId) {
+      setOpenedRunLink(null);
+      return;
+    }
+    if (
+      openedRunLink === linkedRunId ||
+      !(linkedEntry || linkedAbove?.state === "found")
+    ) {
+      return;
+    }
+    setOpenedRunLink(linkedRunId);
+    scrollToLinkedRef.current = true;
+    setSelectedExecutionId(linkedRunId);
+    setExpandedRuns((current) =>
+      new Set(current).add(
+        linkedEntry?.kind === "waiting" ? linkedEntry.stateKey : linkedRunId
+      )
+    );
+    if (linkedEntry) {
+      loadExecutionLogs(linkedRunId);
+    } else {
+      // Its steps came with it.
+      setExecutionLogs(createExecutionLogsMap(logs[linkedRunId] ?? []));
+    }
+  }, [
+    linkedRunId,
+    openedRunLink,
+    linkedEntry,
+    logs,
+    setExecutionLogs,
+    linkedAbove,
+    setOpenedRunLink,
+    setSelectedExecutionId,
+    loadExecutionLogs,
+  ]);
+  const linkedIsLive = linkedRunIsLive(linkedAbove);
 
   // Poll for new executions when tab is active. Only the first page is
   // re-fetched: that is where runs start and change; older pages stay as
@@ -1581,6 +1786,9 @@ export function WorkflowRuns({
           return;
         }
         setRuns((loaded) => mergeFirstPage(loaded, page));
+        if (linkedIsLive && linkedRunId) {
+          await loadLinkedRun(linkedRunId, workflowId);
+        }
 
         // Refresh logs for expanded runs: always for running, once more for newly-terminal
         const terminalStatuses = new Set([
@@ -1622,7 +1830,15 @@ export function WorkflowRuns({
       cancelled = true;
       stop();
     };
-  }, [isActive, currentWorkflowId, expandedRuns, refreshExecutionLogs]);
+  }, [
+    isActive,
+    currentWorkflowId,
+    expandedRuns,
+    refreshExecutionLogs,
+    linkedIsLive,
+    linkedRunId,
+    loadLinkedRun,
+  ]);
 
   const toggleRun = async (executionId: string) => {
     const newExpanded = new Set(expandedRuns);
@@ -1736,50 +1952,20 @@ export function WorkflowRuns({
         new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime()
     );
 
-  const renderSteps = (executionLogs: ExecutionLog[]) => {
-    const lookup = buildChildLogsLookup(executionLogs);
-    const grouped = groupLogsByIteration(executionLogs, lookup);
-    return (
-      <div className="p-4">
-        {grouped.map((entry, entryIndex, entries) => {
-          if (entry.type === FOR_EACH_GROUP_TYPE) {
-            return (
-              <ForEachLogGroup
-                collectLog={entry.collectLog}
-                expandedLogs={expandedLogs}
-                forEachLog={entry.forEachLog}
-                getStatusDotClass={getStatusDotClass}
-                getStatusIcon={getStatusIcon}
-                isFirst={entryIndex === 0}
-                isLast={entryIndex === entries.length - 1}
-                iterations={entry.iterations}
-                key={entry.forEachLog.id}
-                lookup={lookup}
-                onToggleLog={toggleLog}
-              />
-            );
-          }
-          return (
-            <ExecutionLogEntry
-              getStatusDotClass={getStatusDotClass}
-              getStatusIcon={getStatusIcon}
-              isExpanded={expandedLogs.has(entry.log.id)}
-              isFirst={entryIndex === 0}
-              isLast={entryIndex === entries.length - 1}
-              key={entry.log.id}
-              log={entry.log}
-              onToggle={() => toggleLog(entry.log.id)}
-            />
-          );
-        })}
-      </div>
-    );
-  };
+  const renderSteps = (executionId: string) => (
+    <RunSteps
+      expandedLogs={expandedLogs}
+      getStatusDotClass={getStatusDotClass}
+      getStatusIcon={getStatusIcon}
+      logs={logs[executionId] ?? []}
+      onToggleLog={toggleLog}
+    />
+  );
 
   const renderVersionPill = (ranVersion: number | null) =>
     ranVersion === null ? null : (
       <button
-        className="flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 font-medium text-muted-foreground text-xs transition-colors hover:bg-muted hover:text-foreground"
+        className="flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 font-medium text-foreground/70 text-xs transition-colors hover:bg-muted hover:text-foreground"
         onClick={() => openRanVersion(ranVersion)}
         title={`Ran version ${ranVersion} — open in History`}
         type="button"
@@ -1799,22 +1985,25 @@ export function WorkflowRuns({
         className="overflow-hidden rounded-lg border bg-card transition-all"
         data-testid="waiting-run-group"
         key={`waiting-${group.stateKey}`}
+        ref={group === linkedEntry ? linkedCardRef : undefined}
       >
         <div className="flex w-full items-center gap-3 p-4">
-          <button
-            aria-expanded={isExpanded}
-            aria-label={`${isExpanded ? "Collapse" : "Expand"} waiting runs`}
-            className="flex size-5 shrink-0 items-center justify-center rounded-full border-0 transition-colors hover:bg-muted"
-            onClick={() => toggleWaitingGroup(group.stateKey)}
-            type="button"
+          <StatusTooltip
+            sentence="Waiting for Not before."
+            word={statusText("skipped").word}
           >
-            <div
-              className="flex size-5 items-center justify-center rounded-full border-0 bg-muted-foreground"
-              title="Skipped, waiting for Not before"
+            <button
+              aria-expanded={isExpanded}
+              aria-label={`${isExpanded ? "Collapse" : "Expand"} waiting runs`}
+              className="flex size-5 shrink-0 items-center justify-center rounded-full border-0 transition-colors hover:bg-muted"
+              onClick={() => toggleWaitingGroup(group.stateKey)}
+              type="button"
             >
-              <Clock className="h-3 w-3 text-white" />
-            </div>
-          </button>
+              <div className="flex size-5 items-center justify-center rounded-full border-0 bg-muted-foreground">
+                <Clock className="h-3 w-3 text-white" />
+              </div>
+            </button>
+          </StatusTooltip>
           <button
             aria-expanded={isExpanded}
             className="min-w-0 flex-1 overflow-hidden text-left transition-colors hover:opacity-80"
@@ -1839,7 +2028,7 @@ export function WorkflowRuns({
               </span>
             </div>
             <div
-              className="truncate font-mono text-muted-foreground text-xs"
+              className="truncate font-mono text-foreground/70 text-xs"
               data-testid="waiting-run-line"
             >
               {waitingRowLine(group, textOptions)}
@@ -1855,9 +2044,9 @@ export function WorkflowRuns({
             type="button"
           >
             {isExpanded ? (
-              <ChevronDown className="h-4 w-4 text-muted-foreground" />
+              <ChevronDown className="h-4 w-4 text-foreground/70" />
             ) : (
-              <ChevronRight className="h-4 w-4 text-muted-foreground" />
+              <ChevronRight className="h-4 w-4 text-foreground/70" />
             )}
           </button>
         </div>
@@ -1867,7 +2056,7 @@ export function WorkflowRuns({
               <Alert>
                 <Clock />
                 <AlertDescription
-                  className="flex flex-col items-start gap-1.5"
+                  className="flex flex-col items-start gap-1.5 text-foreground/70"
                   data-testid="waiting-run-details"
                 >
                   {waitingDetails(group, textOptions).map((line) => (
@@ -1878,10 +2067,10 @@ export function WorkflowRuns({
             </div>
             {latestLogs.length > 0 && (
               <>
-                <div className="px-4 pt-4 font-mono text-muted-foreground text-xs">
+                <div className="px-4 pt-4 font-mono text-foreground/70 text-xs">
                   {WAITING_STEPS_HEADING}
                 </div>
-                {renderSteps(latestLogs)}
+                {renderSteps(latest.id)}
               </>
             )}
           </div>
@@ -1900,15 +2089,55 @@ export function WorkflowRuns({
     );
   }
 
-  if (executions.length === 0) {
+  const linkNotice =
+    linkedAbove && linkedAbove.state !== "found" ? (
+      <Alert data-testid="linked-run-notice">
+        <TriangleAlert />
+        <AlertDescription className="flex flex-col items-start gap-1.5 text-foreground/70">
+          {linkedAbove.state === "missing" ? (
+            "This run was not found"
+          ) : (
+            <>
+              This run could not be loaded
+              <Button
+                // Not `disabled`: that would drop the keyboard focus.
+                aria-disabled={isLinkRetried}
+                className="aria-disabled:opacity-50"
+                onClick={async () => {
+                  if (currentWorkflowId && !isLinkRetried) {
+                    setIsLinkRetried(true);
+                    await loadLinkedRun(linkedAbove.id, currentWorkflowId);
+                    setIsLinkRetried(false);
+                  }
+                }}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                {isLinkRetried ? "Loading..." : "Try again"}
+              </Button>
+            </>
+          )}
+        </AlertDescription>
+      </Alert>
+    ) : null;
+  const shownEntries: ShownRun[] =
+    linkedAbove?.state === "found"
+      ? [{ kind: "run", run: linkedAbove.run, number: null }, ...runEntries]
+      : runEntries;
+
+  if (shownEntries.length === 0) {
     return (
-      <div data-ready={String(isReady)} data-testid="workflow-runs" className="flex flex-col items-center justify-center py-16">
+      <div data-ready={String(isReady)} data-testid="workflow-runs">
+        {linkNotice}
+        <div className="flex flex-col items-center justify-center py-16">
         <div className="mb-3 rounded-lg border border-dashed p-4">
-          <Play className="h-6 w-6 text-muted-foreground" />
+          <Play className="h-6 w-6 text-foreground/70" />
         </div>
         <div className="font-medium text-foreground text-sm">No runs yet</div>
-        <div className="mt-1 text-muted-foreground text-xs">
+        <div className="mt-1 text-foreground/70 text-xs">
           Execute your workflow to see runs here
+        </div>
         </div>
       </div>
     );
@@ -1916,7 +2145,8 @@ export function WorkflowRuns({
 
   return (
     <div data-ready={String(isReady)} data-testid="workflow-runs" className="space-y-3">
-      {runEntries.map((entry) => {
+      {linkNotice}
+      {shownEntries.map((entry) => {
         if (entry.kind === "waiting") {
           return renderWaitingGroup(entry);
         }
@@ -1973,6 +2203,7 @@ export function WorkflowRuns({
           refused && organizationId ? refusalFixLink(execution.error) : null;
         const refusedLine = refusalSummary(execution);
         const showSkipped = Boolean(skippedReason || refusedLine);
+        const check = transactionCheckOf(execution.status, executionLogs);
         const durationMs = parseDurationMs(execution.duration);
         // From the runs list, so a closed run has it too.
         const stepCount = runCardStepCount(
@@ -1990,6 +2221,7 @@ export function WorkflowRuns({
           <div
             className="overflow-hidden rounded-lg border bg-card transition-all"
             key={execution.id}
+            ref={execution.id === linkedRunId ? linkedCardRef : undefined}
           >
             <RunCardHeader
               durationMs={durationMs}
@@ -2006,7 +2238,6 @@ export function WorkflowRuns({
               status={execution.status}
               statusDotClass={getStatusDotClass(execution.status)}
               statusIcon={getStatusIcon(execution.status)}
-              statusTitle={getStatusLabel(execution.status)}
               stepCount={stepCount}
             />
 
@@ -2014,7 +2245,7 @@ export function WorkflowRuns({
               <div className="border-t bg-muted/20">
                 {/* The tooltip's exact details, for touch screens; each part
                     wraps whole. */}
-                <p className="px-4 pt-3 text-muted-foreground text-xs tabular-nums">
+                <p className="px-4 pt-3 text-foreground/70 text-xs tabular-nums">
                   {runLineTitleParts(runLine).map((part, partIndex) => (
                     <Fragment key={part}>
                       {partIndex > 0 && " · "}
@@ -2063,7 +2294,7 @@ export function WorkflowRuns({
                       {execution.status === "unconfirmed" && <Hourglass />}
                       {execution.status !== "not_landed" &&
                         execution.status !== "unconfirmed" && <SkipForward />}
-                      <AlertDescription className="flex flex-col items-start gap-1.5">
+                      <AlertDescription className="flex flex-col items-start gap-1.5 text-foreground/70">
                         {skippedReason && (
                           // A transaction hash has no break points of its own.
                           <span
@@ -2099,13 +2330,14 @@ export function WorkflowRuns({
                 )}
                 {executionLogs.length === 0 ? (
                   showRunErrorBox || showSkipped ? null : (
-                    <div className="py-8 text-center text-muted-foreground text-xs">
+                    <div className="py-8 text-center text-foreground/70 text-xs">
                       No steps recorded
                     </div>
                   )
                 ) : (
-                  renderSteps(executionLogs)
+                  renderSteps(execution.id)
                 )}
+                {check && <CheckingTransactions key={check.startedAt} {...check} />}
               </div>
             )}
           </div>
