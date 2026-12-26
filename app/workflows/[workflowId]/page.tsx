@@ -15,6 +15,11 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { ViewOnlyTooltip } from "@/components/organization/view-only-tooltip";
+import {
+  CONFIGURATION_OVERLAY_OPTIONS,
+  ConfigurationOverlay,
+} from "@/components/overlays/configuration-overlay";
+import { useOverlayActions } from "@/components/overlays/overlay-provider";
 import { Button } from "@/components/ui/button";
 import { DeletedWorkflowBanner } from "@/components/workflow/deleted-workflow-banner";
 import { NodeConfigPanel } from "@/components/workflow/node-config-panel";
@@ -53,6 +58,7 @@ import {
   rootTokenPx,
   sidePanelCookieName,
 } from "@/lib/workflow/editor/side-panel-state";
+import { RUN_LINK_PARAM } from "@/lib/workflow/run-links";
 import {
   RUNNING_POLL_MS,
   selectedRunPollMs,
@@ -184,6 +190,7 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
   const searchParams = useSearchParams();
   const router = useRouter();
   const isMobile = useIsMobile();
+  const { open: openOverlay } = useOverlayActions();
   // From md to lg the side panel has a fixed width and opens over the canvas.
   const isBelowLg = useMediaQuery(BELOW_LG_QUERY);
   const [isGenerating, setIsGenerating] = useAtom(isGeneratingAtom);
@@ -922,6 +929,21 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
     setActiveTab,
   ]);
 
+  // On phones the panel is an overlay, so a link to one run opens it.
+  const runParam = searchParams?.get(RUN_LINK_PARAM) ?? null;
+  const runLinkOverlayRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      isMobile &&
+      runParam &&
+      currentWorkflowId === workflowId &&
+      runLinkOverlayRef.current !== runParam
+    ) {
+      runLinkOverlayRef.current = runParam;
+      openOverlay(ConfigurationOverlay, {}, CONFIGURATION_OVERLAY_OPTIONS);
+    }
+  }, [isMobile, runParam, currentWorkflowId, workflowId, openOverlay]);
+
   // KEEP-323: Rehydrate the Run/Stop button when the page loads while an
   // execution is still in-flight. The toolbar's polling lives in component
   // memory, so a refresh mid-run leaves isExecutingAtom at its default
@@ -990,7 +1012,10 @@ const WorkflowEditor = ({ workflowId }: WorkflowEditorProps) => {
         }
         setCurrentExecutionId(inFlight.id);
         setIsExecuting(true);
-        setSelectedExecutionId(inFlight.id);
+        // A link to a run shows that run instead.
+        if (!new URLSearchParams(window.location.search).has(RUN_LINK_PARAM)) {
+          setSelectedExecutionId(inFlight.id);
+        }
         pollResumedExecution(inFlight.id);
       } catch (error) {
         console.error("Failed to rehydrate execution state:", error);

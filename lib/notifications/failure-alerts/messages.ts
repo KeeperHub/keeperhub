@@ -12,6 +12,7 @@ import {
   NOT_INCLUDED_REASON_TEXT,
   PUBLIC_COPY_DROPPED_NEXT_STEP,
 } from "@/lib/workflow/executor/run-outcome-keys";
+import { runsPath } from "@/lib/workflow/run-links";
 import { MAX_SUMMARY_CHARS } from "@/plugins/pagerduty/event-payload";
 import { actorLabel } from "./actor-label";
 import {
@@ -315,7 +316,7 @@ function plural(count: number, one: string, many: string): string {
 }
 
 export function runsUrl(appUrl: string, workflowId: string): string {
-  return `${appUrl}/workflows/${encodeURIComponent(workflowId)}?tab=runs`;
+  return `${appUrl}${runsPath(workflowId)}`;
 }
 
 function workflowUrl(appUrl: string, workflowId: string): string {

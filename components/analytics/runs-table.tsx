@@ -76,6 +76,7 @@ import {
   NOT_MINED_YET_TEXT,
   PUBLIC_COPY_DROPPED_NEXT_STEP,
 } from "@/lib/workflow/executor/run-outcome-keys";
+import { runPath } from "@/lib/workflow/run-links";
 import {
   groupWaitingRuns,
   WAITING_STEPS_HEADING,
@@ -668,6 +669,7 @@ function ExpandableRunRow({
         <WorkflowNameCell
           isDeleted={isDeleted}
           name={runName}
+          runId={run.id}
           source={run.source}
           workflowId={run.workflowId}
         />
@@ -800,6 +802,7 @@ function WaitingGroupRow({
           isDeleted={isDeleted}
           linkTestId="analytics-waiting-workflow-link"
           name={runName}
+          runId={latest.id}
           source={latest.source}
           workflowId={latest.workflowId}
         >
@@ -889,10 +892,11 @@ function isWorkflowDeleted(run: UnifiedRun): boolean {
   return run.workflowDeleted ?? run.workflowName === DELETED_WORKFLOW_NAME;
 }
 
-/** The Name cell: the run's name and, for a workflow run, a link that opens it in a new tab. */
+/** The Name cell: the run's name and, for a workflow run, a link that opens the run in a new tab. */
 function WorkflowNameCell({
   name,
   isDeleted,
+  runId,
   source,
   workflowId,
   linkTestId,
@@ -900,6 +904,7 @@ function WorkflowNameCell({
 }: {
   name: string;
   isDeleted: boolean;
+  runId: string;
   source: UnifiedRun["source"];
   workflowId: string | null;
   linkTestId?: string;
@@ -928,10 +933,10 @@ function WorkflowNameCell({
         ) : null}
         {source === "workflow" && workflowId && !isDeleted ? (
           <a
-            aria-label={`Open ${name} in a new tab`}
+            aria-label={`Open this run of ${name} in a new tab`}
             className="opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
             data-testid={linkTestId}
-            href={`/workflows/${workflowId}`}
+            href={runPath(workflowId, runId)}
             onClick={(event) => event.stopPropagation()}
             rel="noopener"
             target="_blank"

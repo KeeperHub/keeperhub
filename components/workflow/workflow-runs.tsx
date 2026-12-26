@@ -34,7 +34,7 @@ import {
   StepRpcEndpoints,
 } from "@/components/rpc/step-rpc-endpoint";
 import { toChecksumAddress } from "@/lib/address-utils";
-import { api, type ExecutionSummary } from "@/lib/api-client";
+import { ApiError, api, type ExecutionSummary } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
 import { getCustomerRunErrorMessage } from "@/lib/errors/customer-message";
 import {
@@ -98,7 +98,14 @@ import {
   isTruncatedOutput,
   MAX_STORED_OUTPUT_BYTES,
 } from "@/lib/workflow/output-limits";
+import {
+  isRunId,
+  type LinkedRun,
+  linkedRunIsLive,
+  linkedRunOf,
+} from "@/lib/workflow/linked-run";
 import { refusalSummary } from "@/lib/workflow/refusal-summary";
+import { RUN_LINK_PARAM } from "@/lib/workflow/run-links";
 import { runLogsDue } from "@/lib/workflow/run-polling";
 import {
   groupWaitingRuns,
@@ -119,6 +126,7 @@ import {
   currentWorkflowIdAtom,
   type ExecutionLogEntry,
   executionLogsAtom,
+  openedRunLinkAtom,
   propertiesPanelActiveTabAtom,
   runsRefreshTriggerAtom,
   selectedExecutionIdAtom,
@@ -160,6 +168,11 @@ type ExecutionLog = {
 };
 
 type WorkflowExecution = ExecutionSummary;
+
+/** A row on screen; a linked run outside the loaded list has no number. */
+type ShownRun =
+  | WaitingGroup<WorkflowExecution>
+  | { kind: "run"; run: WorkflowExecution; number: number | null };
 
 // Runs fetched per page. The panel keeps every page it has loaded and polls
 // only the first one, so this bounds what each poll costs.
@@ -1558,6 +1571,129 @@ export function WorkflowRuns({
     [mapNodeLabels, setExecutionLogs]
   );
 
+  // A `?run=` link: the run opens in the list, or above it when not loaded there.
+  const linkedRunId = searchParams?.get(RUN_LINK_PARAM) || null;
+  const [openedRunLink, setOpenedRunLink] = useAtom(openedRunLinkAtom);
+  const [loadedLink, setLoadedLink] = useState<LinkedRun | null>(null);
+  const linked = loadedLink?.id === linkedRunId ? loadedLink : null;
+  const linkedEntry = linkedRunId
+    ? runEntries.find((entry) =>
+        entry.kind === "waiting"
+          ? entry.runs.some((run) => run.id === linkedRunId)
+          : entry.run.id === linkedRunId
+      )
+    : undefined;
+  const linkedAbove = linkedEntry ? null : linked;
+  const [isLinkRetried, setIsLinkRetried] = useState(false);
+  const linkedCardRef = useRef<HTMLDivElement>(null);
+  const scrollToLinkedRef = useRef(false);
+
+  const loadLinkedRun = useCallback(
+    async (id: string, workflowId: string): Promise<void> => {
+      let result: LinkedRun;
+      try {
+        if (!isRunId(id)) {
+          setLoadedLink({ id, state: "missing" });
+          return;
+        }
+        const data = await api.workflow.getExecutionLogs(id);
+        result = linkedRunOf(id, workflowId, data);
+        if (result.state === "found") {
+          const mappedLogs = mapNodeLabels(data.logs, data.execution);
+          setLogs((prev) => ({ ...prev, [id]: mappedLogs }));
+          if (id === selectedExecutionIdRef.current) {
+            setExecutionLogs(createExecutionLogsMap(mappedLogs));
+          }
+        }
+      } catch (error) {
+        console.error("Failed to load the linked run:", error);
+        const missing = error instanceof ApiError && error.status === 404;
+        result = { id, state: missing ? "missing" : "failed" };
+      }
+      if (shownWorkflowIdRef.current === workflowId) {
+        // A failed refresh keeps the run that is on screen.
+        setLoadedLink((current) =>
+          result.state === "failed" &&
+          current?.id === id &&
+          current.state === "found"
+            ? current
+            : result
+        );
+      }
+    },
+    [mapNodeLabels, setExecutionLogs]
+  );
+
+  const isListed = linkedEntry !== undefined;
+  useEffect(() => {
+    if (currentWorkflowId && linkedRunId && !loading && !isListed) {
+      loadLinkedRun(linkedRunId, currentWorkflowId);
+    }
+  }, [
+    currentWorkflowId,
+    linkedRunId,
+    loading,
+    isListed,
+    loadLinkedRun,
+  ]);
+
+  // Fewer runs than before means "Clear All": a linked run may be gone with them.
+  const lastTotalRef = useRef(total);
+  useEffect(() => {
+    const isCleared = total < lastTotalRef.current;
+    lastTotalRef.current = total;
+    if (isCleared && currentWorkflowId && linkedAbove?.state === "found") {
+      loadLinkedRun(linkedAbove.id, currentWorkflowId);
+    }
+  }, [total, currentWorkflowId, linkedAbove, loadLinkedRun]);
+
+  // Bring the opened run into view, once it is on screen.
+  useEffect(() => {
+    if (scrollToLinkedRef.current && linkedCardRef.current) {
+      scrollToLinkedRef.current = false;
+      linkedCardRef.current.scrollIntoView({ block: "start" });
+    }
+  });
+
+  // Open the linked run once, after the newest running one, so it stays selected.
+  useEffect(() => {
+    if (!linkedRunId) {
+      setOpenedRunLink(null);
+      return;
+    }
+    if (
+      openedRunLink === linkedRunId ||
+      !(linkedEntry || linkedAbove?.state === "found")
+    ) {
+      return;
+    }
+    setOpenedRunLink(linkedRunId);
+    scrollToLinkedRef.current = true;
+    setSelectedExecutionId(linkedRunId);
+    setExpandedRuns((current) =>
+      new Set(current).add(
+        linkedEntry?.kind === "waiting" ? linkedEntry.stateKey : linkedRunId
+      )
+    );
+    if (linkedEntry) {
+      loadExecutionLogs(linkedRunId);
+    } else {
+      // Its steps came with it.
+      setExecutionLogs(createExecutionLogsMap(logs[linkedRunId] ?? []));
+    }
+  }, [
+    linkedRunId,
+    openedRunLink,
+    linkedEntry,
+    logs,
+    setExecutionLogs,
+    linkedAbove,
+    setOpenedRunLink,
+    setSelectedExecutionId,
+    loadExecutionLogs,
+  ]);
+  const linkedIsLive = linkedRunIsLive(linkedAbove);
+
   // Poll for new executions when tab is active. Only the first page is
   // re-fetched: that is where runs start and change; older pages stay as
   // loaded. The poll is serial, so a slow response delays the next request
@@ -1581,6 +1717,9 @@ export function WorkflowRuns({
           return;
         }
         setRuns((loaded) => mergeFirstPage(loaded, page));
+        if (linkedIsLive && linkedRunId) {
+          await loadLinkedRun(linkedRunId, workflowId);
+        }
 
         // Refresh logs for expanded runs: always for running, once more for newly-terminal
         const terminalStatuses = new Set([
@@ -1622,7 +1761,15 @@ export function WorkflowRuns({
       cancelled = true;
       stop();
     };
-  }, [isActive, currentWorkflowId, expandedRuns, refreshExecutionLogs]);
+  }, [
+    isActive,
+    currentWorkflowId,
+    expandedRuns,
+    refreshExecutionLogs,
+    linkedIsLive,
+    linkedRunId,
+    loadLinkedRun,
+  ]);
 
   const toggleRun = async (executionId: string) => {
     const newExpanded = new Set(expandedRuns);
@@ -1799,6 +1946,7 @@ export function WorkflowRuns({
         className="overflow-hidden rounded-lg border bg-card transition-all"
         data-testid="waiting-run-group"
         key={`waiting-${group.stateKey}`}
+        ref={group === linkedEntry ? linkedCardRef : undefined}
       >
         <div className="flex w-full items-center gap-3 p-4">
           <button
@@ -1900,9 +2048,48 @@ export function WorkflowRuns({
     );
   }
 
-  if (executions.length === 0) {
+  const linkNotice =
+    linkedAbove && linkedAbove.state !== "found" ? (
+      <Alert data-testid="linked-run-notice">
+        <TriangleAlert />
+        <AlertDescription className="flex flex-col items-start gap-1.5 text-foreground/70">
+          {linkedAbove.state === "missing" ? (
+            "This run was not found"
+          ) : (
+            <>
+              This run could not be loaded
+              <Button
+                // Not `disabled`: that would drop the keyboard focus.
+                aria-disabled={isLinkRetried}
+                className="aria-disabled:opacity-50"
+                onClick={async () => {
+                  if (currentWorkflowId && !isLinkRetried) {
+                    setIsLinkRetried(true);
+                    await loadLinkedRun(linkedAbove.id, currentWorkflowId);
+                    setIsLinkRetried(false);
+                  }
+                }}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                {isLinkRetried ? "Loading..." : "Try again"}
+              </Button>
+            </>
+          )}
+        </AlertDescription>
+      </Alert>
+    ) : null;
+  const shownEntries: ShownRun[] =
+    linkedAbove?.state === "found"
+      ? [{ kind: "run", run: linkedAbove.run, number: null }, ...runEntries]
+      : runEntries;
+
+  if (shownEntries.length === 0) {
     return (
-      <div data-ready={String(isReady)} data-testid="workflow-runs" className="flex flex-col items-center justify-center py-16">
+      <div data-ready={String(isReady)} data-testid="workflow-runs">
+        {linkNotice}
+        <div className="flex flex-col items-center justify-center py-16">
         <div className="mb-3 rounded-lg border border-dashed p-4">
           <Play className="h-6 w-6 text-muted-foreground" />
         </div>
@@ -1910,13 +2097,15 @@ export function WorkflowRuns({
         <div className="mt-1 text-muted-foreground text-xs">
           Execute your workflow to see runs here
         </div>
+        </div>
       </div>
     );
   }
 
   return (
     <div data-ready={String(isReady)} data-testid="workflow-runs" className="space-y-3">
-      {runEntries.map((entry) => {
+      {linkNotice}
+      {shownEntries.map((entry) => {
         if (entry.kind === "waiting") {
           return renderWaitingGroup(entry);
         }
@@ -1990,6 +2179,7 @@ export function WorkflowRuns({
           <div
             className="overflow-hidden rounded-lg border bg-card transition-all"
             key={execution.id}
+            ref={execution.id === linkedRunId ? linkedCardRef : undefined}
           >
             <RunCardHeader
               durationMs={durationMs}
