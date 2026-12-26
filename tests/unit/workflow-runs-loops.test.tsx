@@ -130,6 +130,8 @@ const row = (name: string): HTMLButtonElement | undefined =>
     button.textContent?.includes(name)
   );
 
+const TITLE = '[title="<1ms"]';
+
 describe("a loop in the Runs panel", () => {
   it("shows <1ms for an iteration, a loop and a step that took less", async () => {
     getExecutionLogs.mockResolvedValue({
@@ -144,6 +146,7 @@ describe("a loop in the Runs panel", () => {
     });
     await openRun();
     expect(row("quick loop")?.textContent).toBe("quick loop<1ms");
+    expect(row("quick loop")?.querySelector(TITLE)).not.toBeNull();
     await act(async () => {
       row("quick loop")?.click();
     });
@@ -151,13 +154,14 @@ describe("a loop in the Runs panel", () => {
       row("Iteration 1")?.click();
     });
     expect(row("send")?.textContent).toBe("send<1ms");
-    expect(row("send")?.querySelector('[title="<1ms"]')).not.toBeNull();
+    expect(row("send")?.querySelector(TITLE)).not.toBeNull();
     await act(async () => {
       [...container.querySelectorAll("button")]
         .find((button) => button.textContent?.startsWith("loop"))
         ?.click();
     });
     expect(row("Iteration 1")?.textContent).toBe("Iteration 1<1ms");
+    expect(row("Iteration 1")?.querySelector(TITLE)).not.toBeNull();
     expect(row("Iteration 2")?.textContent).toBe("Iteration 23s");
   });
 

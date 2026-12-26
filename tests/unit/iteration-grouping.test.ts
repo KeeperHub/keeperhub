@@ -651,6 +651,62 @@ describe("groupLogsByIteration", () => {
 // buildChildLogsLookup
 // ---------------------------------------------------------------------------
 
+describe("groupLogsByIteration with logs in any order", () => {
+  const at = (second: number): Date =>
+    new Date(Date.UTC(2025, 0, 1, 0, 0, second));
+  // Three runs of the inner loop, each with two iterations and a Collect.
+  const runs = [0, 10, 20].map((start) => ({
+    loop: makeLog({
+      nodeId: "inner",
+      nodeType: "For Each",
+      startedAt: at(start),
+      iterationIndex: start / 10,
+      forEachNodeId: "outer",
+    }),
+    steps: [0, 1].map((iterationIndex) =>
+      makeLog({
+        nodeId: "read",
+        startedAt: at(start + 1 + iterationIndex),
+        iterationIndex,
+        forEachNodeId: "inner",
+      })
+    ),
+    collect: makeLog({
+      nodeId: "collect",
+      nodeType: "Collect",
+      startedAt: at(start + 5),
+      forEachNodeId: "inner",
+    }),
+  }));
+  const [a, b, c] = runs;
+
+  it.each([
+    ["the last run first", [c, b, a]],
+    ["the runs mixed", [b, c, a]],
+  ])("gives each run of an inner loop its own steps: %s", (_label, order) => {
+    const shuffled = [
+      ...order.map((one) => one.steps[1]),
+      ...order.map((one) => one.collect),
+      ...order.map((one) => one.loop),
+      ...order.map((one) => one.steps[0]),
+    ];
+    const lookup = buildChildLogsLookup(shuffled);
+    for (const { loop, steps, collect } of runs) {
+      expect(groupLogsByIteration([loop], lookup)).toEqual([
+        {
+          type: "for-each-group",
+          forEachLog: loop,
+          iterations: steps.map((log, iterationIndex) => ({
+            iterationIndex,
+            logs: [log],
+          })),
+          collectLog: collect,
+        },
+      ]);
+    }
+  });
+});
+
 describe("buildChildLogsLookup", () => {
   it("builds child and collect maps from a flat log array", () => {
     const forEachLog = makeLog({
