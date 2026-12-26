@@ -211,3 +211,42 @@ export function groupLogsByIteration<T extends IterationLogFields>(
 
   return result;
 }
+
+/** The steps of an iteration, with those of the loops inside it. */
+function withInnerSteps<T extends IterationLogFields>(
+  logs: T[],
+  lookup: ChildLogsLookup<T>
+): T[] {
+  return groupLogsByIteration(logs, lookup).flatMap((entry) =>
+    entry.type === FOR_EACH_GROUP_TYPE
+      ? [
+          entry.forEachLog,
+          ...entry.iterations.flatMap((inner) =>
+            withInnerSteps(inner.logs, lookup)
+          ),
+          ...(entry.collectLog ? [entry.collectLog] : []),
+        ]
+      : [entry.log]
+  );
+}
+
+/**
+ * How long a loop or one of its iterations took: from its first step's start
+ * to its last step's end, so steps that ran at the same time count once. A
+ * step without an end is left out; null when none has ended.
+ */
+export function iterationsLengthMs<
+  T extends IterationLogFields & { completedAt: Date | string | null },
+>(iterations: IterationGroup<T>[], lookup: ChildLogsLookup<T>): number | null {
+  let start = Number.POSITIVE_INFINITY;
+  let end = Number.NEGATIVE_INFINITY;
+  for (const { logs } of iterations) {
+    for (const log of withInnerSteps(logs, lookup)) {
+      start = Math.min(start, new Date(log.startedAt).getTime());
+      if (log.completedAt !== null) {
+        end = Math.max(end, new Date(log.completedAt).getTime());
+      }
+    }
+  }
+  return end >= start ? end - start : null;
+}

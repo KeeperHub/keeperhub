@@ -92,6 +92,7 @@ import {
   FOR_EACH_GROUP_TYPE,
   groupLogsByIteration,
   type IterationGroup,
+  iterationsLengthMs,
 } from "@/lib/workflow/nodes/for-each/iteration-grouping";
 import {
   formatStoredBytes,
@@ -673,19 +674,6 @@ function OutputDisplay({
 // buildIterationGroups, groupLogsByIteration) imported from
 // @/lib/workflow/nodes/for-each/iteration-grouping
 
-/** Sum the duration (ms) of all logs in an iteration. */
-function computeIterationDuration(
-  logs: Array<{ duration: string | null }>
-): number {
-  let total = 0;
-  for (const log of logs) {
-    if (log.duration) {
-      total += Number.parseInt(log.duration, 10);
-    }
-  }
-  return total;
-}
-
 /** Expand/collapse button for a single iteration with duration and error indicator. */
 function IterationHeader({
   iterationIndex,
@@ -697,7 +685,7 @@ function IterationHeader({
   iterationIndex: number;
   isExpanded: boolean;
   hasError: boolean;
-  durationMs: number;
+  durationMs: number | null;
   onToggle: () => void;
 }) {
   return (
@@ -717,7 +705,7 @@ function IterationHeader({
       {hasError && (
         <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
       )}
-      {durationMs > 0 && (
+      {durationMs !== null && (
         <span
           className="ml-auto shrink-0 text-muted-foreground text-xs tabular-nums"
           title={exactDuration(durationMs)}
@@ -776,10 +764,16 @@ function ForEachLogGroup({
   const hasAnyIterationError = iterations.some((iteration) =>
     iteration.logs.some((l) => l.status === "error")
   );
-  const displayLog: ExecutionLog =
-    hasAnyIterationError && forEachLog.status !== "error"
-      ? { ...forEachLog, status: "error" as const }
-      : forEachLog;
+  // The loop's own step ends at once, so its length is that of its iterations.
+  const loopMs = iterationsLengthMs(iterations, lookup);
+  const displayLog: ExecutionLog = {
+    ...forEachLog,
+    status: hasAnyIterationError ? "error" : forEachLog.status,
+    duration:
+      iterations.length > 0
+        ? (loopMs?.toString() ?? null)
+        : forEachLog.duration,
+  };
 
   const iterationsContent =
     iterations.length > 0 ? (
@@ -789,7 +783,7 @@ function ForEachLogGroup({
           return (
             <div key={iteration.iterationIndex}>
               <IterationHeader
-                durationMs={computeIterationDuration(iteration.logs)}
+                durationMs={iterationsLengthMs([iteration], lookup)}
                 hasError={iteration.logs.some((l) => l.status === "error")}
                 isExpanded={isIterExpanded}
                 iterationIndex={iteration.iterationIndex}
