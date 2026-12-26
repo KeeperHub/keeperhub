@@ -19,7 +19,7 @@ Each run entry in the list displays:
 - **Timestamp**: When the run occurred (e.g., "just now", "2 minutes ago")
 - **Total Duration**: End-to-end execution time (e.g., "572ms")
 - **Step Count**: Number of nodes executed (e.g., "3 steps")
-- **Status**: One of Success, Failed, System error, Running, Pending, Cancelled, Skipped, Not landed or Unconfirmed. Hover its icon to see what it means. Analytics uses the same words, with two differences. It counts Unconfirmed as Running. It also shows two kinds of failure under their own name: External, a service the workflow calls, and Provider, a service KeeperHub runs on, such as an RPC endpoint.
+- **Status**: One of Success, Failed, System error, Running, Pending, Cancelled, Skipped, Not landed or Unconfirmed. Hover its icon to see what it means. Analytics uses the same words, with two differences. It counts Unconfirmed as Running. It also shows two kinds of failure under their own name: External, a service the workflow calls, and Provider, a service KeeperHub runs on, such as a KeeperHub-managed RPC endpoint.
 
 ## Run Details
 
