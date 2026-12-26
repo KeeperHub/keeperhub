@@ -1,4 +1,4 @@
-import { isRecordableTransactionHash } from "@/lib/workflow/executor/step-success-tracker";
+import { isRecordableTransactionHash } from "@/lib/web3/validate-chain-tx-hash";
 
 type StepFields = {
   nodeType: string;

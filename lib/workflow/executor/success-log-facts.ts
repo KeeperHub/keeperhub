@@ -7,6 +7,7 @@ import {
   type TransactionHashEntry,
   workflowExecutionLogs,
 } from "@/lib/db/schema";
+import { isRecordableTransactionHash } from "@/lib/web3/validate-chain-tx-hash";
 import {
   mergeSignals,
   minedFailedStepLogSql,
@@ -17,7 +18,6 @@ import {
   signalsOfStep,
 } from "./run-outcome";
 import { isPublicPendingStep } from "./run-outcome-keys";
-import { isRecordableTransactionHash } from "./step-success-tracker";
 
 /**
  * Cross-pod fallback for TransactionHashEntry reconstruction.
