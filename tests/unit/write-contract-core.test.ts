@@ -166,6 +166,11 @@ vi.mock("@/lib/rpc/engine", async (importOriginal) => ({
   },
 }));
 
+vi.mock("@/lib/web3/bundles/searcher-key", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/web3/bundles/searcher-key")>()),
+  findOrgSearcherWallet: vi.fn().mockReturnValue(undefined),
+}));
+
 vi.mock("ethers", () => ({
   ethers: {
     isAddress: vi.fn().mockReturnValue(true),
@@ -407,6 +412,7 @@ import {
   SenderNotChosenError,
 } from "@/lib/safe/sender-not-chosen";
 import { resolveSignerForNode } from "@/lib/safe/signer-resolver";
+import { findOrgSearcherWallet } from "@/lib/web3/bundles/searcher-key";
 import { GasLimitTooLowError } from "@/lib/web3/gas-limit-error";
 import {
   NextBlockSimulationUnsupportedError,
@@ -1238,6 +1244,28 @@ describe("writeContractCore simulateAt next-block", () => {
     };
     expect(optionsArg.builderRpcUrls).toEqual(builderRpcUrls);
     expect(result).toMatchObject({ success: true, broadcast });
+  });
+
+  it("signs the builder requests with the organization's searcher key", async () => {
+    const searcher = { address: "0xsearcher" };
+    vi.mocked(findOrgSearcherWallet).mockReturnValueOnce(searcher as never);
+    mockGetChainBuilderRpcUrls.mockResolvedValueOnce({
+      buildernet: "https://buildernet.example",
+    });
+    mockExecuteContractCall.mockResolvedValueOnce({
+      hash: "0xhash",
+      gasUsed: BigInt(21_000),
+      effectiveGasPrice: BigInt(1_000_000_000),
+      simulation: SIMULATION,
+    });
+
+    await writeContractCore({ ...baseInput, simulateAt: "next-block" });
+
+    expect(findOrgSearcherWallet).toHaveBeenCalledWith("org-1");
+    const optionsArg = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      builderSearcher?: unknown;
+    };
+    expect(optionsArg.builderSearcher).toBe(searcher);
   });
 
   it("does not look up block builders without next-block simulation", async () => {

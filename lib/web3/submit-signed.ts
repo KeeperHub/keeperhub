@@ -59,6 +59,8 @@ export type BroadcastInfo = {
 type SubmitSignedOptions = {
   // Also send the signed bytes to these block builders, in parallel.
   builderRpcUrls?: BuilderRpcUrls;
+  // Signs the builder requests (X-Flashbots-Signature); unsigned without it.
+  builderSearcher?: ethers.Signer;
 };
 
 export type BroadcastResult = {
@@ -228,7 +230,12 @@ export async function submitRawSignedWithFailover(
   // Never beside a private relay send, whatever the caller passed.
   const builderSends =
     options.builderRpcUrls && !hasRelayPrimary(rpcManager)
-      ? broadcastToBuilders(signedHex, expectedHash, options.builderRpcUrls)
+      ? broadcastToBuilders(
+          signedHex,
+          expectedHash,
+          options.builderRpcUrls,
+          options.builderSearcher
+        )
       : undefined;
   // Only when another endpoint may take the bytes: started before the send so
   // wait() can spot a replacement on a response we looked up.
