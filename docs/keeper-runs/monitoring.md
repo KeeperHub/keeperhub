@@ -35,7 +35,7 @@ The chart at the top of the dashboard has five views: Runs, RPC requests, Startu
 
 ## Runs Table
 
-Every run has a **Startup** and an **Execution** column. The icon before a Startup time shows whether the run used Low latency or Standard latency. Until a run starts, it shows what is set. A time without an icon means that this was not recorded, or that the run did not need a runner. "-" in the Startup column means there is no time to show, as for direct runs and older runs. Open a row to see the parts of Startup and every step.
+Every run has a **Startup** and an **Execution** column. The icon before a Startup time shows whether the run used Low latency or Standard latency. Until a run starts, it shows what is set. A time without an icon means that this was not recorded, or that the run did not need a runner. "-" in the Startup column means there is no time to show, as for direct runs, refused or skipped runs, and older runs that started. Open a row to see the parts of Startup and every step.
 
 You can filter by status, source, startup, execution, network, RPC endpoint and gas, and search by name or run ID. The **Startup** filter has two parts, and both must match:
 

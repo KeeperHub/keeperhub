@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  averageHelp,
   averageText,
   axisText,
   axisTicks,
@@ -195,6 +196,12 @@ describe("small texts", () => {
     expect(
       lowLatencyUseText({ ...workflow, lowLatencyRequestedCount: 0 })
     ).toBe("-");
+  });
+
+  it("says what an unknown trigger time does to an average with Startup", () => {
+    expect(averageHelp("startup")).toContain("counts from its creation");
+    expect(averageHelp("total")).toContain("counts from its creation");
+    expect(averageHelp("execution")).not.toContain("creation");
   });
 
   it("marks the axis with at most four round steps", () => {

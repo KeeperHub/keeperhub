@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { ExplainedText } from "@/components/ui/explained-text";
 import { useFeatureLock } from "@/hooks/use-features";
 import {
+  averageHelp,
   averageText,
   type LowLatencyNote,
   lowLatencyNote,
@@ -40,8 +41,6 @@ import { SlowestWorkflows } from "./slowest-workflows";
 import { useRunTimes } from "./use-run-times";
 
 const HELP = {
-  average:
-    "All times added up, divided by the number of workflow runs that started and ended. Direct runs, and older runs without a recorded start, are left out of this average. A run that a condition stopped after its first step counts with the time it took.",
   slowestRun:
     "The slowest of the workflow runs that started and ended. Opens in a new tab.",
   neverStarted:
@@ -140,7 +139,7 @@ function Figures({
     >
       {averages ? (
         <span className="flex flex-wrap items-center gap-x-1.5">
-          <ExplainedText text={HELP.average}>Average</ExplainedText>
+          <ExplainedText text={averageHelp(metric)}>Average</ExplainedText>
           <span className="font-semibold text-foreground text-sm">
             {averageText(averages[metric])}
           </span>

@@ -98,6 +98,15 @@ export function slowestRunText(
   );
 }
 
+/** What the average counts; an Execution has no trigger. */
+export function averageHelp(metric: RunTimesMetric): string {
+  const help =
+    "All times added up, divided by the number of workflow runs that started and ended. Direct runs, and older runs without a recorded start, are left out of this average. A run that a condition stopped after its first step counts with the time it took.";
+  return metric === "execution"
+    ? help
+    : `${help} When it is not known what time a run was triggered, it counts from its creation.`;
+}
+
 /** "Dec 21", in the reader's zone and order, like the axis. */
 export function shortDay(date: string): string {
   return new Date(date).toLocaleDateString(undefined, {
