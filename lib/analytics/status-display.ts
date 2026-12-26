@@ -1,5 +1,5 @@
 import { statusText } from "@/lib/workflow/run-status-text";
-import { FAILURE_KINDS, failureKindDescription } from "./failure-kinds";
+import { FAILURE_KINDS, type FailureKindEntry } from "./failure-kinds";
 import type { NormalizedStatus } from "./types";
 
 /**
@@ -90,15 +90,18 @@ export const STATUS_DISPLAY: Record<NormalizedStatus, StatusDisplay> = {
   },
 };
 
+/** Analytics hover text for a kind: its word, what it covers, then what to do. */
+export function failureKindDescription(kind: FailureKindEntry): string {
+  return `${STATUS_DISPLAY[kind.status].label}: ${kind.help} ${kind.advice}`;
+}
+
 /** The status filter's error rows, built from FAILURE_KINDS like the Alerts forms. */
 export const ERROR_KINDS: readonly {
   value: NormalizedStatus;
-  label: string;
   hint: string;
   description: string;
 }[] = FAILURE_KINDS.map((kind) => ({
   value: kind.status,
-  label: kind.label,
   hint: kind.hint,
   description: failureKindDescription(kind),
 }));

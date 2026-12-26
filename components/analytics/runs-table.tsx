@@ -27,16 +27,16 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { TOOLTIP_SURFACE } from "@/components/workflow/status-tooltip";
-import {
-  FAILURE_KINDS,
-  failureKindDescription,
-} from "@/lib/analytics/failure-kinds";
+import { FAILURE_KINDS } from "@/lib/analytics/failure-kinds";
 import { buildRunsQuery, runsPageCount } from "@/lib/analytics/runs-query";
 import {
   normalizeRunsResponse,
   type WireRunsResponse,
 } from "@/lib/analytics/runs-response";
-import { STATUS_DISPLAY } from "@/lib/analytics/status-display";
+import {
+  failureKindDescription,
+  STATUS_DISPLAY,
+} from "@/lib/analytics/status-display";
 import type {
   NormalizedStatus,
   RunAlert,

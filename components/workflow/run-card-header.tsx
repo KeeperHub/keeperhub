@@ -80,7 +80,7 @@ export function RunCardHeader({
       </StatusTooltip>
 
       {/* The version pill sits on the title row, so the info line has the full width. */}
-      <div className="@container relative min-w-0 flex-1">
+      <div className="relative min-w-0 flex-1">
         {/* Selecting a run also opens or closes it. */}
         <button
           aria-expanded={isExpanded}
@@ -88,10 +88,15 @@ export function RunCardHeader({
           onClick={onSelect}
           type="button"
         >
-          <div className="mb-1 flex items-center gap-2">
+          {/* The word goes under the number where it does not fit beside it and the version. */}
+          <div
+            className={cn(
+              "mb-1 flex flex-wrap items-center gap-x-2",
+              ranVersion !== null && "pr-16"
+            )}
+          >
             <span className="font-semibold text-sm">Run #{runNumber}</span>
-            {/* Beside the number where it fits beside the version too, else first on the line below. */}
-            <span className="@[15rem]:inline hidden text-foreground/70 text-xs">
+            <span className="whitespace-nowrap text-foreground/70 text-xs">
               {word}
             </span>
           </div>
@@ -101,10 +106,6 @@ export function RunCardHeader({
             title={runLineTitle(runLine)}
           >
             <span className="sr-only">{runLineSpoken(runLine)}</span>
-            <span className="@[15rem]:hidden shrink-0">{word}</span>
-            <span aria-hidden="true" className="@[15rem]:hidden">
-              ·
-            </span>
             {/* Shrinks first ("ago" wraps out of sight), never below "11mo"; then the step count truncates. */}
             <span
               aria-hidden="true"
@@ -125,13 +126,10 @@ export function RunCardHeader({
             )}
             {stepCount > 0 && (
               <>
-                {/* Beside the status word there is no room for it on a narrow card. */}
-                <span aria-hidden="true" className="@[15rem]:inline hidden">
-                  ·
-                </span>
+                <span aria-hidden="true">·</span>
                 <span
                   aria-hidden="true"
-                  className="@[15rem]:inline hidden min-w-0 truncate"
+                  className="min-w-0 truncate"
                   data-testid="run-step-count"
                 >
                   {stepCountLabel(stepCount)}

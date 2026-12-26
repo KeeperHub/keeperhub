@@ -3,14 +3,17 @@ import { STATUS_TOOLTIPS } from "@/components/analytics/runs-table";
 import {
   COUNT_SETTINGS,
   FAILURE_KINDS,
-  failureKindDescription,
   failureKindOf,
   isPlatformSideRun,
   OPTIONAL_FAILURE_KINDS,
   PLATFORM_SIDE_NAMES,
   sentCountSetting,
 } from "@/lib/analytics/failure-kinds";
-import { ERROR_KINDS, STATUS_DISPLAY } from "@/lib/analytics/status-display";
+import {
+  ERROR_KINDS,
+  failureKindDescription,
+  STATUS_DISPLAY,
+} from "@/lib/analytics/status-display";
 import {
   orgFailureAlertSettings,
   workflowFailureAlertOverrides,
@@ -24,11 +27,11 @@ const ERROR_TYPES = [...Object.values(ExecutionErrorType), null];
 
 describe("FAILURE_KINDS", () => {
   it("is what the Analytics status filter lists, in the same order", () => {
-    expect(ERROR_KINDS.map(({ value, label }) => [value, label])).toEqual([
-      ["error", "User"],
-      ["external_error", "External"],
-      ["system_error", "System"],
-      ["provider_error", "Provider"],
+    expect(ERROR_KINDS.map(({ value }) => value)).toEqual([
+      "error",
+      "external_error",
+      "system_error",
+      "provider_error",
     ]);
     expect(ERROR_KINDS.map((row) => row.hint)).toEqual([
       "the workflow itself",
@@ -98,7 +101,7 @@ describe("FAILURE_KINDS", () => {
   it("words the System help as Analytics shows it", () => {
     const system = FAILURE_KINDS.find((kind) => kind.key === "system");
     expect(system && failureKindDescription(system)).toBe(
-      "System failure: KeeperHub's own side, such as the run queue, the database, or a run stopped after it ran too long. While it lasts, the workflow may not run. There is nothing to fix in your workflow."
+      "System error: KeeperHub's own side, such as the run queue, the database, or a run stopped after it ran too long. While it lasts, the workflow may not run. There is nothing to fix in your workflow."
     );
   });
 

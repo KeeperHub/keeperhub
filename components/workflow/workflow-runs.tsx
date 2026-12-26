@@ -1809,17 +1809,17 @@ export function WorkflowRuns({
             sentence="Waiting for Not before."
             word={statusText("skipped").word}
           >
-          <button
-            aria-expanded={isExpanded}
-            aria-label={`${isExpanded ? "Collapse" : "Expand"} waiting runs`}
-            className="flex size-5 shrink-0 items-center justify-center rounded-full border-0 transition-colors hover:bg-muted"
-            onClick={() => toggleWaitingGroup(group.stateKey)}
-            type="button"
-          >
-            <div className="flex size-5 items-center justify-center rounded-full border-0 bg-muted-foreground">
-              <Clock className="h-3 w-3 text-white" />
-            </div>
-          </button>
+            <button
+              aria-expanded={isExpanded}
+              aria-label={`${isExpanded ? "Collapse" : "Expand"} waiting runs`}
+              className="flex size-5 shrink-0 items-center justify-center rounded-full border-0 transition-colors hover:bg-muted"
+              onClick={() => toggleWaitingGroup(group.stateKey)}
+              type="button"
+            >
+              <div className="flex size-5 items-center justify-center rounded-full border-0 bg-muted-foreground">
+                <Clock className="h-3 w-3 text-white" />
+              </div>
+            </button>
           </StatusTooltip>
           <button
             aria-expanded={isExpanded}

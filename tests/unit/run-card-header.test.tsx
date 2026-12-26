@@ -148,7 +148,7 @@ describe("time ago on the info line", () => {
   it("lets the step count truncate, not the time ago or the duration", () => {
     const html = render({ stepCount: 120, durationMs: 100 * 60 * 60 * 1000 });
     expect(tagWith(html, 'data-testid="run-step-count"')).toContain(
-      'class="@[15rem]:inline hidden min-w-0 truncate"'
+      'class="min-w-0 truncate"'
     );
     expect(html).toContain(">100h 00m<");
     expect(html).toContain(">120 steps<");
@@ -180,16 +180,22 @@ describe("status button name", () => {
 });
 
 describe("status word", () => {
-  it("stands beside the number, and first in the line where that is too narrow", () => {
+  it("stands once, on the title row beside the number, in one grey", () => {
     const html = render({ status: "system_error" });
     const words = [...html.matchAll(/<span class="([^"]*)">System error</g)];
     expect(words.map((match) => match[1])).toEqual([
-      expect.stringContaining("@[15rem]:inline hidden"),
-      expect.stringContaining("@[15rem]:hidden"),
+      "whitespace-nowrap text-foreground/70 text-xs",
     ]);
     expect(html.indexOf("System error")).toBeLessThan(
-      html.indexOf("run-time-ago")
+      html.indexOf('data-testid="run-line"')
     );
+  });
+
+  it("may go under the number, and keeps clear of the version", () => {
+    expect(render({ ranVersion: 12 })).toContain(
+      "flex-wrap items-center gap-x-2 pr-16"
+    );
+    expect(render({ ranVersion: null })).not.toContain("pr-16");
   });
 });
 

@@ -6,6 +6,7 @@ type FailureKindDef = {
   key: string;
   /** Its Analytics status, coloured by STATUS_DISPLAY. */
   status: NormalizedStatus;
+  /** Its name in Alerts; Analytics uses the word of its status. */
   label: string;
   /** Stored workflow_executions.status values it can have. */
   statuses: readonly WorkflowExecutionStatus[];
@@ -95,11 +96,6 @@ export type FailureKind = FailureKindEntry["key"];
 type OptionalKindEntry = Extract<FailureKindEntry, { setting: string }>;
 export type OptionalFailureKind = OptionalKindEntry["key"];
 export type CountSetting = NonNullable<FailureKindEntry["setting"]>;
-
-/** Analytics hover text for a kind: what it covers, then what to do. */
-export function failureKindDescription(kind: FailureKindEntry): string {
-  return `${kind.label} failure: ${kind.help} ${kind.advice}`;
-}
 
 /** Which optional kinds count, by setting name, as the API and the tables hold them. */
 export type CountSettings<T = boolean> = Record<CountSetting, T>;
