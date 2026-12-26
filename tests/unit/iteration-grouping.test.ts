@@ -3,7 +3,9 @@ import {
   buildChildLogsLookup,
   buildIterationGroups,
   groupLogsByIteration,
+  hasMixedInnerSteps,
   type IterationLogFields,
+  iterationsLengthMs,
 } from "@/lib/workflow/nodes/for-each/iteration-grouping";
 
 // ---------------------------------------------------------------------------
@@ -789,4 +791,120 @@ describe("buildChildLogsLookup", () => {
     expect(lookup.childLogs.size).toBe(0);
     expect(lookup.collectLogs.size).toBe(0);
   });
+});
+
+// ---------------------------------------------------------------------------
+// iterationsLengthMs
+// ---------------------------------------------------------------------------
+
+describe("iterationsLengthMs", () => {
+  type TimedLog = IterationLogFields & { completedAt: Date | null };
+  const at = (seconds: number): Date =>
+    new Date(1_735_689_600_000 + seconds * 1000);
+
+  function step(
+    loop: string | null,
+    iteration: number | null,
+    [start, end]: [number, number | null],
+    overrides: Partial<TimedLog> = {}
+  ): TimedLog {
+    return {
+      ...makeLog({ forEachNodeId: loop, iterationIndex: iteration }),
+      startedAt: at(start),
+      completedAt: end === null ? null : at(end),
+      ...overrides,
+    };
+  }
+
+  function loopOf(logs: TimedLog[]) {
+    const lookup = buildChildLogsLookup(logs);
+    const [entry] = groupLogsByIteration(logs, lookup);
+    if (entry.type !== "for-each-group") {
+      throw new Error("expected a loop");
+    }
+    return { iterations: entry.iterations, lookup };
+  }
+
+  const loop = (id: string, start: number, overrides: Partial<TimedLog> = {}) =>
+    step(null, null, [start, start], {
+      nodeId: id,
+      nodeType: "For Each",
+      ...overrides,
+    });
+
+  it("runs from the first step's start to the last step's end", () => {
+    const { iterations, lookup } = loopOf([
+      loop("fe", 0),
+      step("fe", 0, [1, 3]),
+      step("fe", 0, [5, 6]),
+      step("fe", 1, [7, 20]),
+    ]);
+    expect(iterationsLengthMs(iterations, lookup)).toBe(19_000);
+    // The gap between two steps counts too.
+    expect(iterationsLengthMs([iterations[0]], lookup)).toBe(5000);
+  });
+
+  it("counts steps that ran at the same time once", () => {
+    const { iterations, lookup } = loopOf([
+      loop("fe", 0),
+      step("fe", 0, [1, 11]),
+      step("fe", 1, [1, 9]),
+      step("fe", 2, [2, 10]),
+    ]);
+    expect(iterationsLengthMs(iterations, lookup)).toBe(10_000);
+  });
+
+  it("includes the steps of a loop inside, and its Collect", () => {
+    const { iterations, lookup } = loopOf([
+      loop("outer", 0),
+      loop("inner", 1, { forEachNodeId: "outer", iterationIndex: 0 }),
+      step("inner", 0, [2, 30]),
+      step("inner", null, [30, 31], { nodeType: "Collect" }),
+    ]);
+    expect(iterationsLengthMs(iterations, lookup)).toBe(30_000);
+  });
+
+  it("leaves out a step without an end, and has no length before one ended", () => {
+    const { iterations, lookup } = loopOf([
+      loop("fe", 0),
+      step("fe", 0, [1, 4]),
+      step("fe", 1, [5, null]),
+    ]);
+    expect(iterationsLengthMs(iterations, lookup)).toBe(3000);
+    expect(iterationsLengthMs([iterations[1]], lookup)).toBeNull();
+    expect(iterationsLengthMs([], lookup)).toBeNull();
+  });
+
+  it.each([
+    [{ concurrency: "parallel" }, true],
+    [{ concurrency: "custom", concurrencyLimit: "3" }, true],
+    [{ concurrency: "custom", concurrencyLimit: "1" }, false],
+    [{ concurrency: "sequential" }, false],
+    [{}, false],
+    [null, false],
+    [{ _truncated: true, originalSize: 2_000_000, preview: "" }, true],
+  ])(
+    "with the settings %j, steps of a loop inside can be mixed up: %s",
+    (input, expected) => {
+      const inner = (iteration: number, start: number) =>
+        loop("inner", start, {
+          forEachNodeId: "outer",
+          iterationIndex: iteration,
+        });
+      const outer = { ...loop("outer", 0), input };
+      const { iterations } = loopOf([outer, inner(0, 1), inner(1, 2)]);
+      expect(hasMixedInnerSteps(outer, iterations)).toBe(expected);
+      // One iteration, or none with a loop inside, has nothing to mix up.
+      expect(hasMixedInnerSteps(outer, iterations.slice(0, 1))).toBe(false);
+      const plain = loopOf([
+        outer,
+        step("outer", 0, [1, 2]),
+        step("outer", 1, [1, 3]),
+      ]);
+      expect(hasMixedInnerSteps(outer, plain.iterations)).toBe(false);
+      // Only one of the iterations reached the loop inside.
+      const one = loopOf([outer, inner(0, 1), step("outer", 1, [1, 3])]);
+      expect(hasMixedInnerSteps(outer, one.iterations)).toBe(false);
+    }
+  );
 });

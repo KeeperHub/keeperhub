@@ -1,0 +1,171 @@
+// @vitest-environment jsdom
+import { createStore, Provider } from "jotai";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { getExecutions, getExecutionLogs } = vi.hoisted(() => ({
+  getExecutions: vi.fn(),
+  getExecutionLogs: vi.fn(),
+}));
+
+vi.mock("server-only", () => ({}));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn() }),
+  usePathname: () => "/workflows/wf-1",
+  useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock("@/lib/auth-client", () => ({
+  authClient: { useActiveOrganization: () => ({ data: { id: "org-1" } }) },
+}));
+vi.mock("@/lib/api-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api-client")>()),
+  api: { workflow: { getExecutions, getExecutionLogs } },
+}));
+
+import { WorkflowRuns } from "@/components/workflow/workflow-runs";
+import { currentWorkflowIdAtom } from "@/lib/workflow/store";
+
+const at = (second: number): string =>
+  new Date(1_796_000_000_000 + second * 1000).toISOString();
+
+function step(
+  nodeId: string,
+  [start, end]: [number, number],
+  iterationIndex: number | null,
+  loop = "loop"
+): object {
+  return {
+    id: `${nodeId}-${iterationIndex}`,
+    executionId: "r1",
+    nodeId,
+    nodeName: nodeId,
+    nodeType: nodeId.endsWith("loop") ? "For Each" : "web3/check-balance",
+    status: "success",
+    input: {},
+    output: {},
+    error: null,
+    startedAt: at(start),
+    completedAt: at(end),
+    duration: "7",
+    iterationIndex,
+    forEachNodeId: iterationIndex === null ? null : loop,
+  };
+}
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  Object.assign(globalThis, {
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  getExecutions.mockResolvedValue({
+    executions: [
+      {
+        id: "r1",
+        workflowId: "wf-1",
+        status: "error",
+        error: null,
+        errorCategory: null,
+        errorCode: null,
+        startedAt: at(0),
+        completedAt: at(60),
+        duration: "900",
+        stepCount: 1,
+        ranVersion: null,
+      },
+    ],
+    nextCursor: null,
+    total: 1,
+  });
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.restoreAllMocks();
+});
+
+async function openRun(): Promise<void> {
+  const store = createStore();
+  store.set(currentWorkflowIdAtom, "wf-1");
+  await act(async () => {
+    root.render(
+      <Provider store={store}>
+        <WorkflowRuns />
+      </Provider>
+    );
+  });
+  await act(async () => {
+    container
+      .querySelector<HTMLButtonElement>('button[aria-label^="Steps of run"]')
+      ?.click();
+  });
+}
+
+const row = (name: string): HTMLButtonElement | undefined =>
+  [...container.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes(name)
+  );
+
+describe("a loop in the Runs panel", () => {
+  it("shows the time from its first step's start to its last step's end", async () => {
+    getExecutionLogs.mockResolvedValue({
+      execution: { id: "r1", status: "error", transactionHashes: [] },
+      logs: [
+        step("loop", [0, 0], null),
+        step("read", [1, 3], 0),
+        step("send", [13, 15], 0),
+        step("read", [16, 18], 1),
+        step("send", [18, 39], 1),
+      ],
+    });
+    await openRun();
+    expect(row("loop")?.textContent).toContain("38s");
+    await act(async () => {
+      row("loop")?.click();
+    });
+    expect(row("Iteration 1")?.textContent).toContain("14s");
+    expect(row("Iteration 2")?.textContent).toContain("23s");
+  });
+
+  it.each([
+    ["parallel", "Iteration 1", "inner loop", "Iteration 1"],
+    ["sequential", "Iteration 12s", "inner loop1s", "Iteration 11s"],
+  ])(
+    "with %s iterations and a loop inside, shows only times it knows",
+    async (concurrency, iteration, innerLoop, innerIteration) => {
+      getExecutionLogs.mockResolvedValue({
+        execution: { id: "r1", status: "error", transactionHashes: [] },
+        logs: [
+          { ...step("loop", [0, 0], null), input: { concurrency } },
+          { ...step("inner loop", [1, 1], 0), id: "inner-0" },
+          { ...step("read", [2, 3], 0, "inner loop"), id: "read-0" },
+          { ...step("inner loop", [4, 4], 1), id: "inner-1" },
+          { ...step("read", [5, 13], 0, "inner loop"), id: "read-1" },
+        ],
+      });
+      await openRun();
+      expect(row("loop")?.textContent).toContain("12s");
+      await act(async () => {
+        row("loop")?.click();
+      });
+      expect(row("Iteration 1")?.textContent).toBe(iteration);
+      await act(async () => {
+        row("Iteration 1")?.click();
+      });
+      expect(row("inner loop")?.textContent).toBe(innerLoop);
+      await act(async () => {
+        row("inner loop")?.click();
+      });
+      const inner = [...container.querySelectorAll("button")].filter((button) =>
+        button.textContent?.startsWith("Iteration 1")
+      );
+      expect(inner[1]?.textContent).toBe(innerIteration);
+    }
+  );
+});

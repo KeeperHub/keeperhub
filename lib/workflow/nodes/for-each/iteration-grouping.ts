@@ -9,6 +9,8 @@
  * upstream ExecutionLog) without this module redefining it.
  */
 
+import { isTruncatedOutput } from "@/lib/workflow/output-limits";
+
 /** Discriminant value for For Each group entries in grouped log output. */
 export const FOR_EACH_GROUP_TYPE = "for-each-group" as const;
 
@@ -210,4 +212,66 @@ export function groupLogsByIteration<T extends IterationLogFields>(
   }
 
   return result;
+}
+
+/** The steps of an iteration, with those of the loops inside it. */
+function withInnerSteps<T extends IterationLogFields>(
+  logs: T[],
+  lookup: ChildLogsLookup<T>
+): T[] {
+  return groupLogsByIteration(logs, lookup).flatMap((entry) =>
+    entry.type === FOR_EACH_GROUP_TYPE
+      ? [
+          entry.forEachLog,
+          ...entry.iterations.flatMap((inner) =>
+            withInnerSteps(inner.logs, lookup)
+          ),
+          ...(entry.collectLog ? [entry.collectLog] : []),
+        ]
+      : [entry.log]
+  );
+}
+
+/**
+ * Whether steps of the loops inside can be under the wrong iteration. They are
+ * placed by start time alone, which fails when iterations ran at the same time.
+ * A For Each step's input is its settings; one too large to be sent says nothing.
+ */
+export function hasMixedInnerSteps<T extends IterationLogFields>(
+  forEachLog: T & { input?: unknown },
+  iterations: IterationGroup<T>[]
+): boolean {
+  const { concurrency, concurrencyLimit } = (forEachLog.input ?? {}) as {
+    concurrency?: unknown;
+    concurrencyLimit?: unknown;
+  };
+  const canHaveRunAtOnce =
+    concurrency === "parallel" ||
+    (concurrency === "custom" && Number(concurrencyLimit) > 1) ||
+    isTruncatedOutput(forEachLog.input);
+  const withLoopInside = iterations.filter(({ logs }) =>
+    logs.some((log) => log.nodeType === "For Each")
+  );
+  return canHaveRunAtOnce && withLoopInside.length > 1;
+}
+
+/**
+ * How long a loop or one of its iterations took: from its first step's start
+ * to its last step's end, so steps that ran at the same time count once. A
+ * step without an end is left out; null when none has ended.
+ */
+export function iterationsLengthMs<
+  T extends IterationLogFields & { completedAt: Date | string | null },
+>(iterations: IterationGroup<T>[], lookup: ChildLogsLookup<T>): number | null {
+  let start = Number.POSITIVE_INFINITY;
+  let end = Number.NEGATIVE_INFINITY;
+  for (const { logs } of iterations) {
+    for (const log of withInnerSteps(logs, lookup)) {
+      start = Math.min(start, new Date(log.startedAt).getTime());
+      if (log.completedAt !== null) {
+        end = Math.max(end, new Date(log.completedAt).getTime());
+      }
+    }
+  }
+  return end >= start ? end - start : null;
 }
