@@ -30,7 +30,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import type { OrgRpcConfigView } from "@/lib/rpc/engine/org/service";
+import type {
+  OrgRpcConfigView,
+  OrgRpcPolicyChanges,
+} from "@/lib/rpc/engine/org/service";
 import type {
   RpcConfigUrlSlot,
   RpcUrlCheck,
@@ -39,6 +42,7 @@ import { cn } from "@/lib/utils";
 import { timeAgo } from "../relative-time";
 import { ChainOwnRpcOnly } from "./chain-own-rpc-only";
 import { ChainBadges } from "./chain-picker";
+import { ChainSendOptions } from "./chain-send-options";
 import {
   chainGroupHealth,
   filledSlots,
@@ -56,6 +60,11 @@ export type RpcConfigActions = {
   onEdit: (config: OrgRpcConfigView) => void;
   onDelete: (config: OrgRpcConfigView) => void;
   onSetOwnRpcOnly: (chainId: number, ownRpcOnly: boolean) => Promise<void>;
+  onSetSendOption: (
+    chainId: number,
+    changes: OrgRpcPolicyChanges,
+    label: string
+  ) => Promise<void>;
 };
 
 const UNREADABLE_NOTE =
@@ -340,6 +349,11 @@ function ChainRow({
           chainName={chainName}
           group={group}
           onChange={actions.onSetOwnRpcOnly}
+        />
+        <ChainSendOptions
+          canManage={canManage}
+          group={group}
+          onChange={actions.onSetSendOption}
         />
         {group.configs.length === 0 ? (
           <p className="text-muted-foreground text-xs">

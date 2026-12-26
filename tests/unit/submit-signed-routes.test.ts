@@ -389,6 +389,44 @@ describe("send route reporting", () => {
 });
 
 describe("broadcast to extra RPCs", () => {
+  it("never sends twice to a fallback that already took the bytes as an extra", async () => {
+    const { broadcastCalls } = stubManaged({
+      broadcast: (url) =>
+        url === PUBLIC_URL
+          ? Promise.reject(rpcRefusal("primary down"))
+          : accepted(),
+    });
+    extras({ [EXTRA_A]: () => rpcResult(HASH) });
+
+    const out = await send(manager({ fallback: EXTRA_A, extras: [EXTRA_A] }));
+
+    expect(out.error).toBeUndefined();
+    expect(out.result).toMatchObject({
+      hash: HASH,
+      broadcast: { via: "fallback" },
+    });
+    expect(broadcastCalls).not.toContain(EXTRA_A);
+    expect(safeFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends to that fallback when its extra copy was refused", async () => {
+    const { broadcastCalls } = stubManaged({
+      broadcast: (url) =>
+        url === PUBLIC_URL
+          ? Promise.reject(rpcRefusal("primary down"))
+          : accepted(),
+    });
+    extras({ [EXTRA_A]: () => httpStatus(503) });
+
+    const out = await send(manager({ fallback: EXTRA_A, extras: [EXTRA_A] }));
+
+    expect(out.result).toMatchObject({
+      hash: HASH,
+      broadcast: { via: "fallback" },
+    });
+    expect(broadcastCalls).toContain(EXTRA_A);
+  });
+
   it("sends to the active RPC and every extra URL", async () => {
     stubManaged({ broadcast: accepted });
     extras({

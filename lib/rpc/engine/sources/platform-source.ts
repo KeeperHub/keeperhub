@@ -138,13 +138,13 @@ export function createDbPlatformRpcSource(
 
 /**
  * KeeperHub's block builder endpoints for the route's chain. None for an
- * own-RPC-only route, which never leaves the organization's endpoints.
+ * own-RPC-only route, unless the organization lets it send to builders.
  * Builders are optional, so a failed lookup returns undefined.
  */
 export async function builderRpcUrlsFor(
   route: RpcRoute
 ): Promise<BuilderRpcUrls | undefined> {
-  if (route.ownRpcOnly) {
+  if (route.ownRpcOnly && route.buildersUnderOwnRpcOnly !== true) {
     return undefined;
   }
   const { chainId } = route.chain;
