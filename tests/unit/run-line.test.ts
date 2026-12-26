@@ -115,6 +115,13 @@ describe("formatDuration", () => {
 describe("formatAverageDuration", () => {
   it.each([
     [null, "-"],
+    [0, "0ms"],
+    [0.5, "0.5ms"],
+    [0.54, "0.54ms"],
+    [0.567, "0.567ms"],
+    [0.5674, "0.567ms"],
+    [1, "1ms"],
+    [45.67, "45ms"],
     [850.4, "850ms"],
     [SECOND, "1.0s"],
     [12_690, "12.6s"],

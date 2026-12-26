@@ -98,8 +98,11 @@ export function formatDuration(ms: number | null): string {
   return ms === null ? "-" : shortDuration(ms);
 }
 
-/** The same for an average, which keeps one decimal up to a minute: "12.6s". */
+/** The same for an average: "0.54ms" under 1 ms, and one decimal from a second up to a minute, "12.6s". */
 export function formatAverageDuration(ms: number | null): string {
+  if (ms !== null && ms > 0 && ms < 1) {
+    return `${Number(ms.toFixed(3))}ms`;
+  }
   if (ms === null || ms < SECOND_MS || ms >= MINUTE_MS) {
     return formatDuration(ms);
   }
