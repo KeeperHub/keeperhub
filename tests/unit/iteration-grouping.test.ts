@@ -891,6 +891,22 @@ describe("iterationsLengthMs", () => {
       body(0, [4, 9]),
     ]);
     expect(hasMixedInnerSteps(parallel.iterations, parallel.lookup)).toBe(true);
+    // The second list was empty, so no step is there twice.
+    const planned = (
+      iteration: number,
+      start: number,
+      arrayLength: number
+    ) => ({
+      ...inner(iteration, start),
+      output: { arrayLength, maxIterations: 5 },
+    });
+    const oneEmpty = loopOf([
+      loop("outer", 0),
+      planned(0, 1, 1),
+      planned(1, 2, 0),
+      body(0, [3, 13]),
+    ]);
+    expect(hasMixedInnerSteps(oneEmpty.iterations, oneEmpty.lookup)).toBe(true);
     const inTurn = loopOf([
       loop("outer", 0),
       inner(0, 1),

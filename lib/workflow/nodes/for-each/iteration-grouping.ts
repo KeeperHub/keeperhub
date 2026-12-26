@@ -230,24 +230,37 @@ function withInnerSteps<T extends IterationLogFields>(
   );
 }
 
+/** How many iterations a For Each step was about to run, from its output. */
+function plannedIterations(output: unknown): number {
+  const { arrayLength, maxIterations } = (output ?? {}) as {
+    arrayLength?: unknown;
+    maxIterations?: unknown;
+  };
+  return Math.min(
+    typeof arrayLength === "number" ? arrayLength : Number.POSITIVE_INFINITY,
+    typeof maxIterations === "number" ? maxIterations : Number.POSITIVE_INFINITY
+  );
+}
+
 /**
  * Whether steps of a loop inside are under the wrong iteration. They are
  * placed by start time alone, so iterations that ran at the same time mix
- * them up, and one step then shows twice in an inner iteration.
+ * them up. It shows when a step is twice in an inner iteration, or when a
+ * loop has more iterations than it was about to run.
  */
-export function hasMixedInnerSteps<T extends IterationLogFields>(
-  iterations: IterationGroup<T>[],
-  lookup: ChildLogsLookup<T>
-): boolean {
+export function hasMixedInnerSteps<
+  T extends IterationLogFields & { output?: unknown },
+>(iterations: IterationGroup<T>[], lookup: ChildLogsLookup<T>): boolean {
   return iterations.some(({ logs }) =>
     groupLogsByIteration(logs, lookup).some(
       (entry) =>
         entry.type === FOR_EACH_GROUP_TYPE &&
-        (entry.iterations.some(
-          (inner) =>
-            new Set(inner.logs.map((log) => log.nodeId)).size <
-            inner.logs.length
-        ) ||
+        (entry.iterations.length > plannedIterations(entry.forEachLog.output) ||
+          entry.iterations.some(
+            (inner) =>
+              new Set(inner.logs.map((log) => log.nodeId)).size <
+              inner.logs.length
+          ) ||
           hasMixedInnerSteps(entry.iterations, lookup))
     )
   );

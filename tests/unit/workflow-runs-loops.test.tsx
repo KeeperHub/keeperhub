@@ -32,14 +32,15 @@ const at = (second: number): string =>
 function step(
   nodeId: string,
   [start, end]: [number, number],
-  iterationIndex: number | null
+  iterationIndex: number | null,
+  loop = "loop"
 ): object {
   return {
     id: `${nodeId}-${iterationIndex}`,
     executionId: "r1",
     nodeId,
     nodeName: nodeId,
-    nodeType: nodeId === "loop" ? "For Each" : "web3/check-balance",
+    nodeType: nodeId.endsWith("loop") ? "For Each" : "web3/check-balance",
     status: "success",
     input: {},
     output: {},
@@ -48,7 +49,7 @@ function step(
     completedAt: at(end),
     duration: "7",
     iterationIndex,
-    forEachNodeId: iterationIndex === null ? null : "loop",
+    forEachNodeId: iterationIndex === null ? null : loop,
   };
 }
 
@@ -89,6 +90,28 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+async function openRun(): Promise<void> {
+  const store = createStore();
+  store.set(currentWorkflowIdAtom, "wf-1");
+  await act(async () => {
+    root.render(
+      <Provider store={store}>
+        <WorkflowRuns />
+      </Provider>
+    );
+  });
+  await act(async () => {
+    container
+      .querySelector<HTMLButtonElement>('button[aria-label^="Steps of run"]')
+      ?.click();
+  });
+}
+
+const row = (name: string): HTMLButtonElement | undefined =>
+  [...container.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes(name)
+  );
+
 describe("a loop in the Runs panel", () => {
   it("shows the time from its first step's start to its last step's end", async () => {
     getExecutionLogs.mockResolvedValue({
@@ -101,29 +124,32 @@ describe("a loop in the Runs panel", () => {
         step("send", [18, 39], 1),
       ],
     });
-    const store = createStore();
-    store.set(currentWorkflowIdAtom, "wf-1");
-    await act(async () => {
-      root.render(
-        <Provider store={store}>
-          <WorkflowRuns />
-        </Provider>
-      );
-    });
-    await act(async () => {
-      container
-        .querySelector<HTMLButtonElement>('button[aria-label^="Steps of run"]')
-        ?.click();
-    });
-    const row = (name: string): HTMLButtonElement | undefined =>
-      [...container.querySelectorAll("button")].find((button) =>
-        button.textContent?.includes(name)
-      );
+    await openRun();
     expect(row("loop")?.textContent).toContain("38s");
     await act(async () => {
       row("loop")?.click();
     });
     expect(row("Iteration 1")?.textContent).toContain("14s");
     expect(row("Iteration 2")?.textContent).toContain("23s");
+  });
+
+  it("shows no iteration time when the steps of a loop inside are mixed up", async () => {
+    getExecutionLogs.mockResolvedValue({
+      execution: { id: "r1", status: "error", transactionHashes: [] },
+      logs: [
+        step("loop", [0, 0], null),
+        { ...step("inner loop", [1, 1], 0), id: "inner-0" },
+        { ...step("inner loop", [2, 2], 1), id: "inner-1" },
+        { ...step("read", [3, 13], 0, "inner loop"), id: "read-0" },
+        { ...step("read", [4, 9], 0, "inner loop"), id: "read-1" },
+      ],
+    });
+    await openRun();
+    expect(row("loop")?.textContent).toContain("12s");
+    await act(async () => {
+      row("loop")?.click();
+    });
+    expect(row("Iteration 1")?.textContent).toBe("Iteration 1");
+    expect(row("Iteration 2")?.textContent).toBe("Iteration 2");
   });
 });
