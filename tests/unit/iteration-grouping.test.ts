@@ -647,10 +647,6 @@ describe("groupLogsByIteration", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// buildChildLogsLookup
-// ---------------------------------------------------------------------------
-
 describe("groupLogsByIteration with logs in any order", () => {
   const at = (second: number): Date =>
     new Date(Date.UTC(2025, 0, 1, 0, 0, second));
@@ -706,6 +702,10 @@ describe("groupLogsByIteration with logs in any order", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// buildChildLogsLookup
+// ---------------------------------------------------------------------------
 
 describe("buildChildLogsLookup", () => {
   it("builds child and collect maps from a flat log array", () => {
