@@ -73,7 +73,7 @@ Every run also says how long it waited before it started and how long it then wo
 | Field | Meaning |
 |-------|---------|
 | `startState` | `started`; `waiting` (not started yet); `never_started` (it ended before its first step); `not_recorded` (no start time, for example a run from before these fields existed); `not_applicable` (a direct execution) |
-| `trigger` | What started the run: `schedule`, `block`, `slot` (a Solana block), `missed-slot`, `event` (also a Transfer trigger), `price`, `webhook`, `manual`, `api` (also MCP), or `null` when not known |
+| `trigger` | What started the run: `schedule`, `block`, `slot` (a Solana block), `missed-slot`, `event` (also a Transfer or State threshold trigger), `price`, `webhook`, `manual`, `api` (also MCP), or `null` when not known |
 | `blockNumber` | The block of a `block` run, or the slot of a `slot` run. `null` for every other run. A row that stands for many refused or skipped blocks has no number, and its `trigger` is always `block` |
 | `sourceAt` | When the thing that caused the run happened. See the table below |
 | `pickedUpAt` | When KeeperHub took the run from the queue |
@@ -95,17 +95,18 @@ Every run also says how long it waited before it started and how long it then wo
 
 | Trigger | `sourceAt` |
 |---------|------------|
-| Schedule | The planned time, on the full minute |
+| Schedule | The time the run was due. KeeperHub checks schedules once a minute, so an interval such as "every 5 minutes" can wait up to a minute for that check |
 | Block | The block's timestamp. The wait therefore includes the time the block needed to reach KeeperHub |
 | Block, for a missed slot | The start of the empty slot. The wait includes at least 4 seconds, in which KeeperHub waits for a late block |
-| Event, Transfer | The timestamp of the event's block, or the time that block arrived when the node returns no usable one |
+| Event, Transfer | The timestamp of the event's block. `null` when the node returns no usable one, as on Avalanche |
+| State threshold | `null`. The wait counts from `startedAt`, and does not include the time the block needed to reach KeeperHub |
 | Solana block and event | The block time the node returns, which is an estimate |
 | Pyth Price | The publish time of the price |
 | Manual, webhook, API, MCP | `null`. The wait counts from `startedAt` |
 
 What the longest part of a slow startup tells you:
 
-- **`triggerDelayMs`:** the block, event or price reached KeeperHub late, or the schedule was checked late. For a Block or Event trigger on your own RPC endpoint, a slow endpoint adds to it. A missed-slot run always has at least 4 seconds here.
+- **`triggerDelayMs`:** the block, event or price reached KeeperHub late, or the schedule waited for the check that runs once a minute. For a Block or Event trigger on your own RPC endpoint, a slow endpoint adds to it. A missed-slot run always has at least 4 seconds here.
 - **`queueMs`:** usually KeeperHub was starting many runs at that moment, which is common on the full hour. Move schedules that can run at any time a few minutes away from it.
 - **`runnerStartMs`:** for a `standard` run, a new runner had to start. For Schedule, Block, Event, Transfer and Pyth Price triggers you can turn on Low latency in the trigger's settings (`executionPriority` in the [trigger reference](/plugins/reference/triggers)), a paid plan feature. When it was already on, `lowLatencyFallbackReason` says why this run did not use it.
 

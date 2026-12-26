@@ -136,11 +136,22 @@ describe("runTimesOf", () => {
       [7000, null, null, null],
     ],
     [
-      "never started, from before the times were recorded",
+      "never picked up, without a source time (P-0005)",
       {
         ...QUEUED,
         status: "system_error",
         errorCode: "P-0005",
+        triggerSource: "event",
+        sourceAt: null,
+        completedAt: at(9000),
+      },
+      [7000, null, 7000, null],
+    ],
+    [
+      "never started, from before the times were recorded",
+      {
+        ...QUEUED,
+        status: "system_error",
         sourceAt: null,
         completedAt: at(9000),
       },

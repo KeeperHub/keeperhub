@@ -1,12 +1,12 @@
 /** How a run got its runner (workflow_executions.start_type). */
-export const START_TYPES = ["low-latency", "standard", "in-process"] as const;
+const START_TYPES = ["low-latency", "standard", "in-process"] as const;
 export type StartType = (typeof START_TYPES)[number];
 
 /**
  * Why a standard start was not a Low latency one. `not_requested`: it could
  * have been, but the setting is off. Null: Low latency does not apply.
  */
-export const START_FALLBACK_REASONS = [
+const START_FALLBACK_REASONS = [
   "none_free",
   "org_limited",
   "not_entitled",

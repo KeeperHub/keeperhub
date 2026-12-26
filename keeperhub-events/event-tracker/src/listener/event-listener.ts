@@ -178,8 +178,8 @@ export class EventListener {
       topic0: eventFragment.topicHash,
       // Registered with the tracker so shutdown can wait for it. `onLog`
       // swallows its own errors, so the tracked promise never rejects.
-      handler: (log, arrivedAt) => {
-        const dispatch = this.onLog(log, arrivedAt);
+      handler: (log) => {
+        const dispatch = this.onLog(log);
         return this.opts.inFlight
           ? this.opts.inFlight.track(dispatch)
           : dispatch;
@@ -214,7 +214,7 @@ export class EventListener {
     });
   }
 
-  private async onLog(log: ethers.Log, arrivedAt?: number): Promise<void> {
+  private async onLog(log: ethers.Log): Promise<void> {
     try {
       const parsed = parseEventLog(this.opts.eventsAbiStrings, log);
       if (!parsed || parsed.name !== this.opts.eventName) {
@@ -294,7 +294,7 @@ export class EventListener {
         dispatchKey,
         correlationId,
         observedAt,
-        eventSourceAt(log, arrivedAt, observedAt),
+        eventSourceAt(log, observedAt),
       );
 
       // Mark after the send, and after a refusal too: a refused event is
