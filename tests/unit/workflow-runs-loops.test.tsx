@@ -131,20 +131,32 @@ const row = (name: string): HTMLButtonElement | undefined =>
   );
 
 describe("a loop in the Runs panel", () => {
-  it("shows no time for an iteration that took none", async () => {
+  it("shows <1ms for an iteration, a loop and a step that took less", async () => {
     getExecutionLogs.mockResolvedValue({
       execution: { id: "r1", status: "error", transactionHashes: [] },
       logs: [
         step("loop", [0, 0], null),
         step("read", [1, 1], 0),
-        step("read", [2, 5], 1),
+        { ...step("read", [2, 5], 1), id: "read-1" },
+        step("quick loop", [6, 6], null),
+        { ...step("send", [7, 7], 0, "quick loop"), duration: "0" },
       ],
     });
     await openRun();
+    expect(row("quick loop")?.textContent).toBe("quick loop<1ms");
     await act(async () => {
-      row("loop")?.click();
+      row("quick loop")?.click();
     });
-    expect(row("Iteration 1")?.textContent).toBe("Iteration 1");
+    await act(async () => {
+      row("Iteration 1")?.click();
+    });
+    expect(row("send")?.textContent).toBe("send<1ms");
+    await act(async () => {
+      [...container.querySelectorAll("button")]
+        .find((button) => button.textContent?.startsWith("loop"))
+        ?.click();
+    });
+    expect(row("Iteration 1")?.textContent).toBe("Iteration 1<1ms");
     expect(row("Iteration 2")?.textContent).toBe("Iteration 23s");
   });
 

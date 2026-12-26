@@ -675,6 +675,27 @@ function OutputDisplay({
 // buildIterationGroups, groupLogsByIteration) imported from
 // @/lib/workflow/nodes/for-each/iteration-grouping
 
+/** The length of a step, a loop or an iteration. Times are whole milliseconds, so 0 is less than one. */
+function StepLength({
+  className,
+  ms,
+}: {
+  className?: string;
+  ms: number;
+}): ReactNode {
+  return (
+    <span
+      className={cn(
+        "shrink-0 text-muted-foreground text-xs tabular-nums",
+        className
+      )}
+      title={ms === 0 ? "<1ms" : exactDuration(ms)}
+    >
+      {ms === 0 ? "<1ms" : shortDuration(ms)}
+    </span>
+  );
+}
+
 /** Expand/collapse button for a single iteration with duration and error indicator. */
 function IterationHeader({
   iterationIndex,
@@ -706,13 +727,8 @@ function IterationHeader({
       {hasError && (
         <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
       )}
-      {durationMs !== null && durationMs > 0 && (
-        <span
-          className="ml-auto shrink-0 text-muted-foreground text-xs tabular-nums"
-          title={exactDuration(durationMs)}
-        >
-          {shortDuration(durationMs)}
-        </span>
+      {durationMs !== null && (
+        <StepLength className="ml-auto" ms={durationMs} />
       )}
     </button>
   );
@@ -1184,14 +1200,7 @@ function ExecutionLogEntry({
               </div>
             </div>
 
-            {stepDurationMs !== null && (
-              <span
-                className="shrink-0 text-muted-foreground text-xs tabular-nums"
-                title={exactDuration(stepDurationMs)}
-              >
-                {shortDuration(stepDurationMs)}
-              </span>
-            )}
+            {stepDurationMs !== null && <StepLength ms={stepDurationMs} />}
           </div>
         </button>
 
