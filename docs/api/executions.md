@@ -73,7 +73,7 @@ Every run also says how long it waited before it started and how long it then wo
 | Field | Meaning |
 |-------|---------|
 | `startState` | `started`; `waiting` (not started yet); `never_started` (it ended before its first step); `not_recorded` (no start time, for example a run from before these fields existed); `not_applicable` (a direct execution) |
-| `trigger` | What started the run: `schedule`, `block`, `slot` (a Solana block), `missed-slot`, `event` (also a Transfer or State threshold trigger), `price`, `webhook`, `manual`, `api` (also MCP), or `null` when not known |
+| `trigger` | What started the run: `schedule`, `block`, `slot` (a Solana block), `missed-slot`, `event` (also a Transfer trigger), `price`, `webhook`, `manual`, `api` (also MCP), or `null` when not known |
 | `blockNumber` | The block of a `block` run, or the slot of a `slot` run. `null` for every other run. A row that stands for many refused or skipped blocks has no number, and its `trigger` is always `block` |
 | `sourceAt` | When the thing that caused the run happened. See the table below |
 | `pickedUpAt` | When KeeperHub took the run from the queue |
@@ -99,7 +99,6 @@ Every run also says how long it waited before it started and how long it then wo
 | Block | The block's timestamp. The wait therefore includes the time the block needed to reach KeeperHub |
 | Block, for a missed slot | The start of the empty slot. The wait includes at least 4 seconds, in which KeeperHub waits for a late block |
 | Event, Transfer | The timestamp of the event's block. `null` when the node returns no usable one, as on Avalanche |
-| State threshold | `null`. The wait counts from `startedAt`, and does not include the time the block needed to reach KeeperHub |
 | Solana block and event | The block time the node returns, which is an estimate |
 | Pyth Price | The publish time of the price |
 | Manual, webhook, API, MCP | `null`. The wait counts from `startedAt` |
