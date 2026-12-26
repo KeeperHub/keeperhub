@@ -1,5 +1,4 @@
 import {
-  scheduleSourceTime,
   sourceTimeFromIso,
   sourceTimeFromSeconds,
 } from "../lib/workflow/run-times";
@@ -9,7 +8,7 @@ import type { ExecutorMessage } from "./types";
 export function messageSourceTime(message: ExecutorMessage): Date | null {
   switch (message.triggerType) {
     case "schedule":
-      return scheduleSourceTime(message.triggerTime, "trigger_time");
+      return sourceTimeFromIso(message.triggerTime, "trigger_time");
     case "block": {
       // Messages that fail the schema still arrive while HMAC mode only warns.
       const data = message.triggerData as

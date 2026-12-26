@@ -272,11 +272,12 @@ describe("EventListener", () => {
       await listener.start();
 
       const txHash = `0x${"a".repeat(64)}`;
-      const arrivedAt = Date.now() - 2000;
-      const sourceAt = new Date(arrivedAt).toISOString();
+      const seconds = Math.floor(Date.now() / 1000) - 12;
+      const sourceAt = new Date(seconds * 1000).toISOString();
       await providerMock.capturedHandler!(
-        makeLog({ txHash, sender: SENDER, value: 7n }),
-        arrivedAt,
+        Object.assign(makeLog({ txHash, sender: SENDER, value: 7n }), {
+          blockTimestamp: `0x${seconds.toString(16)}`,
+        }),
       );
 
       expect(createPhantomExecution).toHaveBeenCalledWith(

@@ -50,20 +50,12 @@ describe("messageSourceTime", () => {
     expect(sourceTime(message)).toEqual(new Date(seconds * 1000));
   });
 
-  it("uses a schedule's next full minute", () => {
+  it("keeps a schedule's time as sent, not rounded to a minute", () => {
     const minute = Math.floor(Date.now() / 60_000) * 60_000;
-    expect(
-      sourceTime({
-        triggerType: "schedule",
-        triggerTime: new Date(minute - 100).toISOString(),
-      })
-    ).toEqual(new Date(minute));
-    expect(
-      sourceTime({
-        triggerType: "schedule",
-        triggerTime: new Date(minute).toISOString(),
-      })
-    ).toEqual(new Date(minute));
+    const triggerTime = new Date(minute - 42_000).toISOString();
+    expect(sourceTime({ triggerType: "schedule", triggerTime })).toEqual(
+      new Date(triggerTime)
+    );
   });
 
   it.each([
