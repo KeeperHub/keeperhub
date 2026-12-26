@@ -598,6 +598,35 @@ function ExpandedStepRows({
   );
 }
 
+/** Opens and closes a row, for the keyboard and screen readers too. */
+function RowToggle({
+  expanded,
+  label,
+  onToggle,
+}: {
+  expanded: boolean;
+  label: string;
+  onToggle: () => void;
+}): ReactNode {
+  const ChevronIcon = expanded ? ChevronDown : ChevronRight;
+  return (
+    // 24px, and 44px on touch, without moving the arrow or the columns.
+    <button
+      aria-expanded={expanded}
+      aria-label={label}
+      className="-m-1 -outline-offset-2 flex size-6 items-center justify-center rounded pointer-coarse:-m-3.5 pointer-coarse:size-11"
+      onClick={(event) => {
+        // The row opens on a click too.
+        event.stopPropagation();
+        onToggle();
+      }}
+      type="button"
+    >
+      <ChevronIcon className="size-4 text-muted-foreground" />
+    </button>
+  );
+}
+
 type ExpandableRunRowProps = {
   retentionCutoff?: string | null;
   run: UnifiedRun;
@@ -646,8 +675,12 @@ function ExpandableRunRow({
     run.source === "workflow"
       ? (run.workflowName ?? "Unnamed Workflow")
       : (run.directType ?? "Direct Execution");
-
-  const ChevronIcon = expanded ? ChevronDown : ChevronRight;
+  const timeAgo = formatTimeAgo(run.startedAt);
+  const toggle = (): void => {
+    handleToggleExpand().catch(() => {
+      /* noop - the row shows that it has no steps */
+    });
+  };
 
   return (
     <>
@@ -656,14 +689,14 @@ function ExpandableRunRow({
           "group cursor-pointer transition-colors hover:bg-muted/50",
           expanded && "bg-muted/30"
         )}
-        onClick={() => {
-          handleToggleExpand().catch(() => {
-            /* noop - errors handled with toast in handlePageChange */
-          });
-        }}
+        onClick={toggle}
       >
         <td className="w-8 py-3 pl-3">
-          <ChevronIcon className="size-4 text-muted-foreground" />
+          <RowToggle
+            expanded={expanded}
+            label={`Run of ${runName}, ${STATUS_DISPLAY[run.status].label}, ${timeAgo}`}
+            onToggle={toggle}
+          />
         </td>
         <WorkflowNameCell
           isDeleted={isDeleted}
@@ -708,7 +741,7 @@ function ExpandableRunRow({
           {gasExpired ? "—" : runGasDisplay(run, chains)}
         </td>
         <td className="whitespace-nowrap py-3 pr-3 text-right text-sm text-muted-foreground">
-          {formatTimeAgo(run.startedAt)}
+          {timeAgo}
         </td>
       </tr>
       {expanded ? (
@@ -770,7 +803,6 @@ function WaitingGroupRow({
 
   const runName = latest.workflowName ?? "Unnamed Workflow";
   const isDeleted = isWorkflowDeleted(latest);
-  const ChevronIcon = expanded ? ChevronDown : ChevronRight;
   return (
     <>
       <tr
@@ -783,18 +815,11 @@ function WaitingGroupRow({
         title={waitingRowTitle(group, textOptions)}
       >
         <td className="w-8 py-3 pl-3">
-          <button
-            aria-expanded={expanded}
-            aria-label={`${expanded ? "Collapse" : "Expand"} waiting runs of ${runName}`}
-            className="flex items-center rounded"
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggle();
-            }}
-            type="button"
-          >
-            <ChevronIcon className="size-4 text-muted-foreground" />
-          </button>
+          <RowToggle
+            expanded={expanded}
+            label={`Waiting runs of ${runName}`}
+            onToggle={onToggle}
+          />
         </td>
         <WorkflowNameCell
           isDeleted={isDeleted}
