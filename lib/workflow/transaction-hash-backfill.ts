@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import type { TransactionHashEntry } from "@/lib/db/schema";
-import { isRecordableTransactionHash } from "@/lib/workflow/executor/step-success-tracker";
+import { isRecordableTransactionHash } from "@/lib/web3/validate-chain-tx-hash";
 
 /**
  * One-time backfill of `workflow_executions.transaction_hashes` for successful
