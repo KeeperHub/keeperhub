@@ -354,7 +354,7 @@ describe("the three parts", () => {
 
 describe("the help of a part", () => {
   it.each([
-    [{}, "once a minute"],
+    [{}, "up to a minute"],
     [{ trigger: "event", sourceAt: null, triggerDelayMs: null }, "not known"],
   ] satisfies [Partial<RunWithTimes>, string][])(
     "explains the Trigger delay of %o",
@@ -395,12 +395,15 @@ describe("the moment in the hover text", () => {
       run().sourceAt,
     ],
     ["none for a refused run", { ...REFUSED, sourceAt: null }, null],
-  ] satisfies [string, Partial<RunWithTimes>, unknown][])(
-    "is %s",
-    (_label, overrides, expected) => {
-      expect(runLineOf(run(overrides), 0).causedAt).toBe(expected);
-    }
-  );
+  ] satisfies [
+    string,
+    Partial<RunWithTimes>,
+    string | Date | null | undefined,
+  ][])("is %s", (_label, overrides, expected) => {
+    expect(runLineOf(run(overrides), 0).causedAt).toEqual(
+      expected && new Date(expected)
+    );
+  });
 });
 
 describe("the Execution heading", () => {
@@ -447,8 +450,11 @@ describe("the first line", () => {
     const options = { timeZone: "Europe/Bucharest" };
     expect(causedAtText(run(), options)).toBe("Dec 22, 2026, 23:00:00 GMT+2");
     expect(causedAtText(run({ sourceAt: null }), options)).toBe(
-      "Dec 22, 2026, 23:00:02 GMT+2"
+      "created Dec 22, 2026, 23:00:02 GMT+2"
     );
+    expect(
+      causedAtText(run({ trigger: "manual", sourceAt: null }), options)
+    ).toBe("Dec 22, 2026, 23:00:02 GMT+2");
   });
 });
 

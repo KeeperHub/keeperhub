@@ -25,7 +25,7 @@ Hover over the line for the exact time and the run's Startup and Execution.
 
 ## Run Details
 
-Click on any run to open it. The first line says what caused the run and when, in your browser's time zone. If a schedule was set in a time zone with a different clock, hover over or tap the line for the schedule's own time.
+Click on any run to open it. The first line says what caused the run and when, in your browser's time zone. When that time is not known, it says when the run was created. If a schedule was set in a time zone with a different clock, hover over or tap the line for the schedule's own time.
 
 Below it are two groups:
 

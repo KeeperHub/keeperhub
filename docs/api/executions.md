@@ -95,7 +95,7 @@ Every run also says how long it waited before it started and how long it then wo
 
 | Trigger | `sourceAt` |
 |---------|------------|
-| Schedule | The time the run was due. A schedule set to "Every N minutes" is checked once a minute, so its runs can wait up to a minute for the check. A preset such as "Every 15 minutes" or a cron expression hardly waits |
+| Schedule | The time the run was due. A schedule set to "Every N minutes" is checked once a minute, so its runs can wait up to a minute for the check. A preset such as "Every 15 minutes" or a five-field cron expression hardly waits |
 | Block | The block's timestamp. The wait therefore includes the time the block needed to reach KeeperHub |
 | Block, for a missed slot | The start of the empty slot. The wait includes at least 4 seconds, in which KeeperHub waits for a late block |
 | Event, Transfer | The timestamp of the event's block. `null` when the node returns no usable one, as on Avalanche |
