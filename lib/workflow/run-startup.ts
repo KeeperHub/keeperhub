@@ -280,15 +280,22 @@ function momentsOf(run: RunWithTimes, now: number): Moments {
       end: Math.max(now, picked ?? created),
     };
   }
+  return { source, created, picked, end: endOf(run, source, created) };
+}
+
+/** When it started, or stopped without a start; also when its whole Startup is not known. */
+function endOf(
+  run: RunWithTimes,
+  source: number,
+  created: number
+): number | null {
+  if (run.startupMs != null) {
+    return source + run.startupMs;
+  }
   const stopped =
     run.startState === "started" ? run.executionStartedAt : run.completedAt;
   const end = stopped == null ? null : msOf(stopped);
-  return {
-    source,
-    created,
-    picked,
-    end: end !== null && end >= created ? end : null,
-  };
+  return end !== null && end >= created ? end : null;
 }
 
 /**
