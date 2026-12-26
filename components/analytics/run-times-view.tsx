@@ -48,9 +48,11 @@ const HELP = {
 } as const;
 
 const EMPTY_TEXT: Record<RunTimesMetric, string> = {
-  startup: "No startup times recorded in this range. Runs whose trigger time is not known are left out.",
+  startup:
+    "No startup times recorded in this range. Runs whose trigger time is not known are left out.",
   execution: "No execution times recorded in this range",
-  total: "No total run times recorded in this range. Runs whose trigger time is not known are left out.",
+  total:
+    "No total run times recorded in this range. Runs whose trigger time is not known are left out.",
 };
 
 /** The change against the period before: faster is green, slower is red. */
