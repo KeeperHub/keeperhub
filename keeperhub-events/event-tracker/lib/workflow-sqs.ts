@@ -26,7 +26,7 @@ export interface WorkflowEventTrigger {
   correlationId?: string;
   /** Epoch ms when the event was first observed by the tracker. */
   observedAt?: number;
-  /** When the block was produced, or reached the tracker (ISO). */
+  /** When the block was produced (ISO); absent when the log does not say. */
   sourceAt?: string;
 }
 

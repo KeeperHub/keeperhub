@@ -299,6 +299,13 @@ describe.skipIf(SKIP)("recordRefusedRun (real Postgres)", () => {
         userId: USER_ID,
         status: "pending",
         input: {},
+        // As a run refused after its claim has them.
+        sourceAt: new Date(),
+        pickedUpAt: new Date(),
+        executionStartedAt: new Date(),
+        startType: "standard",
+        startFallbackReason: "none_free",
+        lowLatencySetting: true,
       })
       .returning({ id: workflowExecutions.id });
     await clearQueue(workflowId);
@@ -323,6 +330,12 @@ describe.skipIf(SKIP)("recordRefusedRun (real Postgres)", () => {
       error: "Unpaid",
       billable: false,
       output: { refusals: 1 },
+      sourceAt: null,
+      pickedUpAt: null,
+      executionStartedAt: null,
+      startType: null,
+      startFallbackReason: null,
+      lowLatencySetting: null,
     });
     expect(await queued(workflowId)).toBe(true);
 

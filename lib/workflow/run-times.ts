@@ -16,7 +16,6 @@ import { CALLER_TRIGGERS } from "@/lib/workflow/startup-times";
 
 const SOURCE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const SOURCE_MAX_AHEAD_MS = 60 * 1000;
-const MINUTE_MS = 60 * 1000;
 
 /**
  * The input values that say which block started a run (RunTimesRow.blockRunInput).
@@ -33,7 +32,7 @@ export function blockRunInputSql(): SQL<unknown> {
 }
 
 /** The message field a source time was read from. */
-export type SourceTimeField =
+type SourceTimeField =
   | "source_at"
   | "trigger_time"
   | "block_time"
@@ -94,16 +93,6 @@ export function sourceTimeFromIso(
     field,
     now
   );
-}
-
-/** Schedules run at minute precision, so a schedule's time is its next full minute. */
-export function scheduleSourceTime(
-  value: unknown,
-  field: SourceTimeField,
-  now: number = Date.now()
-): Date | null {
-  const time = sourceTimeFromIso(value, field, now);
-  return time && new Date(Math.ceil(time.getTime() / MINUTE_MS) * MINUTE_MS);
 }
 
 /** Whether Low latency is on in this version; null when this trigger has no such setting. */

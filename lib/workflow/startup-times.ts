@@ -148,16 +148,22 @@ function startupPartsOf(run: RunTimesRow, state: StartState): StartupParts {
   };
 }
 
+/** The reaper's code for a run that nobody picked up. */
+const NEVER_PICKED_UP_CODE = "P-0005";
 /** Codes of a run that may have been picked up before it failed to start. */
 const PICKED_UP_CODES = ["P-0001", "P-0002", "P-0003", "P-0004"];
 const CALLED_TRIGGERS: (RunTrigger | null)[] = ["manual", "webhook", "api"];
 
 /**
- * Whether a run without a pickup time really ended in the queue. Not known
- * when its times were not recorded: an older run, or the run_times switch.
+ * Whether a run without a pickup time really ended in the queue. Without the
+ * code that says so, not known when its times were not recorded: an older run,
+ * the run_times switch, or an event without a source time.
  * Only a run that left the queue can be cancelled.
  */
 function stoppedInQueue(run: RunTimesRow, state: StartState): boolean {
+  if (run.errorCode === NEVER_PICKED_UP_CODE) {
+    return true;
+  }
   return (
     state === "never_started" &&
     run.status !== "cancelled" &&

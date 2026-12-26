@@ -2,7 +2,6 @@ import type { LookupFunction } from "node:net";
 import { ethers } from "ethers";
 import { WebSocket } from "ws";
 import { logger } from "../../lib/utils/logger";
-import { BlockArrivals } from "./block-arrivals";
 import {
   type Aggregate3Result,
   MULTICALL3_ADDRESS,
@@ -253,11 +252,7 @@ class GetLogsTimeoutError extends Error {}
  */
 export const STATE_CALL_TIMEOUT_MS = 30_000;
 
-/** `arrivedAt`: when the log's block was announced here, if it was. */
-export type LogHandler = (
-  log: ethers.Log,
-  arrivedAt?: number,
-) => void | Promise<void>;
+export type LogHandler = (log: ethers.Log) => void | Promise<void>;
 
 /**
  * Delivery of one state subscription's sample. `result` carries the raw call
@@ -268,7 +263,6 @@ export type LogHandler = (
 export type StateCallHandler = (
   result: Aggregate3Result,
   blockNumber: number,
-  arrivedAt?: number,
 ) => void | Promise<void>;
 
 /**
@@ -547,10 +541,6 @@ interface ChainEntry {
   lastProcessedBlock: number | null;
   /** Highest block number the subscription has reported. */
   headBlock: number | null;
-  /** When recent blocks were announced. Survives a reconnect, like the mark. */
-  arrivals: BlockArrivals;
-  /** Highest block ever served. Unlike the mark, a rewind does not lower it. */
-  highestServed: number;
   /** When the last `eth_getLogs` request for this chain was issued. */
   lastRequestAt: number | null;
   /** Armed when blocks are owed but the minimum interval has not elapsed. */
@@ -1085,8 +1075,6 @@ export class ChainProviderManager {
       blockIntervalFirstSampleAt: null,
       lastProcessedBlock: null,
       headBlock: null,
-      arrivals: new BlockArrivals(GETLOGS_MAX_CATCHUP_BLOCKS),
-      highestServed: Number.NEGATIVE_INFINITY,
       lastRequestAt: null,
       catchUpTimer: null,
       draining: false,
@@ -1287,15 +1275,6 @@ export class ChainProviderManager {
       const now = Date.now();
       this.recordBlockInterval(entry, now);
       entry.lastBlockAt = now;
-      entry.arrivals.record(
-        blockNumber,
-        now,
-        blockNumber <=
-          Math.max(
-            coveredBlock(entry) ?? Number.NEGATIVE_INFINITY,
-            entry.highestServed,
-          ),
-      );
       if (entry.headBlock === null || blockNumber > entry.headBlock) {
         entry.headBlock = blockNumber;
       } else {
@@ -1499,7 +1478,6 @@ export class ChainProviderManager {
           : await this.processBlockRange(entry, from, to);
       if (served) {
         entry.lastProcessedBlock = to;
-        entry.highestServed = Math.max(entry.highestServed, to);
       }
       // Sampled at the head rather than at `to`: `to` can trail the head on a
       // chain that is catching up, and a state trigger wants the current
@@ -1547,10 +1525,12 @@ export class ChainProviderManager {
    * height without anything ever fetching the replacement.
    */
   private rewindForReorg(entry: ChainEntry, blockNumber: number): void {
-    const covered = coveredBlock(entry);
-    if (covered === null) {
+    const mark = entry.lastProcessedBlock;
+    if (mark === null) {
       return;
     }
+    const covered =
+      entry.drainingTo === null ? mark : Math.max(mark, entry.drainingTo);
     if (blockNumber > covered) {
       // Nothing has requested it yet, so the next drain fetches it post-reorg
       // on its own.
@@ -1989,7 +1969,6 @@ export class ChainProviderManager {
     }
 
     const blockTag = `0x${blockNumber.toString(16)}`;
-    const arrivedAt = entry.arrivals.get(blockNumber);
     const status = await this.probeMulticall3(entry, provider);
     if (entry.provider !== provider) {
       return;
@@ -2010,7 +1989,7 @@ export class ChainProviderManager {
           return;
         }
         try {
-          await sub.handler(result, blockNumber, arrivedAt);
+          await sub.handler(result, blockNumber);
         } catch (err) {
           this.log.warn(
             `[ChainProviderManager] chain=${entry.chainId} state subscriber handler threw: ${String(err)}`,
@@ -2417,7 +2396,6 @@ export class ChainProviderManager {
     // stall dispatch to every other subscriber on the same log, compounding
     // latency linearly with listener count. Each handler's errors are
     // isolated so one rejection does not abort the others.
-    const arrivedAt = entry.arrivals.get(Number(log.blockNumber));
     const matching: Subscriber[] = [];
     for (const sub of entry.subscribers) {
       if (sub.address === logAddr && sub.topic0 === logTopic0) {
@@ -2427,7 +2405,7 @@ export class ChainProviderManager {
     await Promise.all(
       matching.map(async (sub) => {
         try {
-          await sub.handler(log, arrivedAt);
+          await sub.handler(log);
         } catch (err) {
           this.log.warn(
             `[ChainProviderManager] chain=${entry.chainId} subscriber handler threw: ${String(err)}`,
@@ -2436,14 +2414,6 @@ export class ChainProviderManager {
       }),
     );
   }
-}
-
-/** Highest block already served, or being served by the drain in flight. */
-function coveredBlock(entry: ChainEntry): number | null {
-  const mark = entry.lastProcessedBlock;
-  return mark === null || entry.drainingTo === null
-    ? mark
-    : Math.max(mark, entry.drainingTo);
 }
 
 function sleep(ms: number): Promise<void> {

@@ -240,6 +240,8 @@ describe.skipIf(!process.env.PYTH_TEST_DATABASE_URL)(
         triggerSource: "upstream",
         userId,
         organizationId,
+        sourceAt: new Date((baseTime + 1) * 1000),
+        lowLatencySetting: false,
       });
       expect(execution.input).toMatchObject({
         speculative: true,
@@ -344,6 +346,9 @@ describe.skipIf(!process.env.PYTH_TEST_DATABASE_URL)(
         errorCategory: "billing",
         errorType: "user",
         output: { refusals: 1 },
+        // Empty on every refused row, whatever the trigger.
+        sourceAt: null,
+        lowLatencySetting: null,
       });
       const [checkpoint] = await db
         .select()

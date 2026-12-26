@@ -266,18 +266,6 @@ async function observeInTransaction(
           billable: false,
           input: { ...evaluated.signal, configHash: command.configHash },
           dispatchKey,
-          sourceAt: recordTimes
-            ? newRunSourceAt(
-                sourceTimeFromSeconds(
-                  evaluated.signal.publishTime,
-                  "publish_time"
-                )
-              )
-            : null,
-          lowLatencySetting: lowLatencySettingFor(
-            workflow.nodes as unknown[],
-            "upstream"
-          ),
           // Same refused shape as recordRefusedRun; one row per signal here.
           ...(refusal
             ? {
@@ -288,7 +276,20 @@ async function observeInTransaction(
                 startedAt: now,
                 completedAt: now,
               }
-            : {}),
+            : {
+                sourceAt: recordTimes
+                  ? newRunSourceAt(
+                      sourceTimeFromSeconds(
+                        evaluated.signal.publishTime,
+                        "publish_time"
+                      )
+                    )
+                  : null,
+                lowLatencySetting: lowLatencySettingFor(
+                  workflow.nodes as unknown[],
+                  "upstream"
+                ),
+              }),
           executedWorkflowHash: hashWorkflowDefinition(
             workflow.nodes,
             workflow.edges
