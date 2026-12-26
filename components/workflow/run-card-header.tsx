@@ -106,7 +106,7 @@ export function RunCardHeader({
             <span className="font-semibold text-sm">Run #{runNumber}</span>
           </div>
           <div
-            className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-muted-foreground text-xs tabular-nums"
+            className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-foreground/70 text-xs tabular-nums"
             data-testid="run-line"
             title={runLineTitle(runLine)}
           >
@@ -148,7 +148,7 @@ export function RunCardHeader({
           // On touch its target grows up into the card padding, never onto the info line.
           <button
             aria-label={`v${ranVersion}: ran version ${ranVersion}, open in History`}
-            className="absolute top-0 right-0 flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 font-medium text-muted-foreground text-xs transition-colors hover:bg-muted hover:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-top-2.75 pointer-coarse:after:right-0 pointer-coarse:after:bottom-0 pointer-coarse:after:-left-1"
+            className="absolute top-0 right-0 flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 font-medium text-foreground/70 text-xs transition-colors hover:bg-muted hover:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-top-2.75 pointer-coarse:after:right-0 pointer-coarse:after:bottom-0 pointer-coarse:after:-left-1"
             onClick={() => onOpenVersion(ranVersion)}
             title={`Ran version ${ranVersion}: open in History`}
             type="button"
@@ -166,9 +166,9 @@ export function RunCardHeader({
         type="button"
       >
         {isExpanded ? (
-          <ChevronDown className="h-4 w-4 text-muted-foreground" />
+          <ChevronDown className="h-4 w-4 text-foreground/70" />
         ) : (
-          <ChevronRight className="h-4 w-4 text-muted-foreground" />
+          <ChevronRight className="h-4 w-4 text-foreground/70" />
         )}
       </button>
     </div>

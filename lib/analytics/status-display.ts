@@ -64,7 +64,7 @@ export const STATUS_DISPLAY: Record<NormalizedStatus, StatusDisplay> = {
   skipped: {
     label: "Skipped",
     dot: "bg-muted-foreground",
-    badge: "bg-muted text-muted-foreground border-border",
+    badge: "bg-muted text-foreground/70 border-border",
     chartColor: "var(--color-muted-foreground)",
   },
   // A bundle in the run was not seen in its target blocks: muted badge, but its own
@@ -72,7 +72,7 @@ export const STATUS_DISPLAY: Record<NormalizedStatus, StatusDisplay> = {
   not_landed: {
     label: "Not landed",
     dot: "bg-teal-500",
-    badge: "bg-muted text-muted-foreground border-border",
+    badge: "bg-muted text-foreground/70 border-border",
     chartColor: "var(--color-teal-500)",
   },
   running: {

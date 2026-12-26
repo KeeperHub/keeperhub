@@ -65,7 +65,7 @@ function ChartTooltip({
   return (
     <div className="rounded-lg border bg-background px-3 py-2 shadow-md">
       <p className="mb-1 text-sm font-medium">{data.network}</p>
-      <div className="space-y-0.5 text-xs text-muted-foreground">
+      <div className="space-y-0.5 text-xs text-foreground/70">
         <p>Gas: {formatGasAsEth(data.gasWei, decimals)}</p>
         <p>Executions: {data.executions}</p>
         <p>Success: {data.successCount}</p>
@@ -100,7 +100,7 @@ function GasChartContent({
 
   if (isEmpty) {
     return (
-      <div className="flex h-[250px] items-center justify-center text-sm text-muted-foreground">
+      <div className="flex h-[250px] items-center justify-center text-sm text-foreground/70">
         No gas data for this period
       </div>
     );
@@ -116,7 +116,11 @@ function GasChartContent({
         />
         <XAxis
           axisLine={false}
-          tick={{ fill: "var(--color-muted-foreground)", fontSize: 12 }}
+          tick={{
+            fill: "var(--color-foreground)",
+            fillOpacity: 0.7,
+            fontSize: 12,
+          }}
           tickFormatter={(value: number) => value.toFixed(decimals)}
           tickLine={false}
           type="number"
@@ -124,7 +128,11 @@ function GasChartContent({
         <YAxis
           axisLine={false}
           dataKey="network"
-          tick={{ fill: "var(--color-muted-foreground)", fontSize: 12 }}
+          tick={{
+            fill: "var(--color-foreground)",
+            fillOpacity: 0.7,
+            fontSize: 12,
+          }}
           tickLine={false}
           type="category"
           width={100}
