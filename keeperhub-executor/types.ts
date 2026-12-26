@@ -54,7 +54,7 @@ export type EventMessage = {
   // trackers, in which case the executor mints its own.
   correlationId?: string;
   observedAt?: number;
-  /** When the event's block was produced, or reached the tracker (ISO). */
+  /** When the event's block was produced (ISO); absent when that is not known. */
   sourceAt?: string;
 };
 
