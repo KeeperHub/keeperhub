@@ -34,6 +34,7 @@ import {
   publicCopyNotLandedReason,
   RUN_OUTCOME_REASON,
 } from "@/lib/workflow/executor/run-outcome-keys";
+import { statusText } from "@/lib/workflow/run-status-text";
 import { currentWorkflowIdAtom, executionLogsAtom } from "@/lib/workflow/store";
 
 function run(
@@ -168,9 +169,12 @@ describe("a bundle step's public copy in the Runs panel", () => {
       ],
     });
     await render();
-    const dot = container.querySelector('[title^="Unconfirmed - "]');
-    expect(dot?.getAttribute("title")).toBe(
-      "Unconfirmed - a transaction was sent and is not mined yet; KeeperHub settles the run once it is mined or dropped. If it is mined, the wallet pays its gas, even if it reverts."
+    expect(
+      container.querySelector('button[aria-label$=", unconfirmed"]')
+    ).not.toBeNull();
+    const { word, sentence } = statusText("unconfirmed");
+    expect(`${word}: ${sentence}`).toBe(
+      "Unconfirmed: A transaction was sent and is not mined yet; KeeperHub settles the run once it is mined or dropped. If it is mined, the wallet pays its gas, even if it reverts."
     );
     await openRun("Run #1");
     expect(byTestId("run-outcome-reason")?.textContent).toBe(
@@ -183,7 +187,7 @@ describe("a bundle step's public copy in the Runs panel", () => {
     );
     // Never the green "Completed successfully".
     expect(
-      container.querySelector('[title="Completed successfully"]')
+      container.querySelector('button[aria-label$=", success"]')
     ).toBeNull();
   });
 

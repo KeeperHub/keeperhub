@@ -19,7 +19,7 @@ Each run entry in the list displays:
 - **Timestamp**: When the run occurred (e.g., "just now", "2 minutes ago")
 - **Total Duration**: End-to-end execution time (e.g., "572ms")
 - **Step Count**: Number of nodes executed (e.g., "3 steps")
-- **Status Indicator**: Green checkmark for successful runs
+- **Status**: One of Success, Failed, System error, Running, Pending, Cancelled, Skipped, Not landed or Unconfirmed. Hover its icon to see what it means. Analytics uses the same words, but counts Unconfirmed as Running and names failures outside KeeperHub External or Provider
 
 ## Run Details
 

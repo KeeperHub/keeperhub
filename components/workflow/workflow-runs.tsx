@@ -38,7 +38,6 @@ import { api, type ExecutionSummary } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
 import { getCustomerRunErrorMessage } from "@/lib/errors/customer-message";
 import {
-  NOT_LANDED_LATER,
   type NodeExecutionStatus,
 } from "@/lib/errors/execution-status";
 import {
@@ -53,7 +52,6 @@ import {
   loopPassEntryOf,
   loopPassPaidRunText,
   NOT_LANDED_STEP_POINTER,
-  NOT_MINED_YET_TEXT,
   type NodeOutcome,
   nodeOutcomeOf,
   notIncludedReasonText,
@@ -99,6 +97,7 @@ import {
   MAX_STORED_OUTPUT_BYTES,
 } from "@/lib/workflow/output-limits";
 import { refusalSummary } from "@/lib/workflow/refusal-summary";
+import { type StatusText, statusText } from "@/lib/workflow/run-status-text";
 import { runLogsDue } from "@/lib/workflow/run-polling";
 import {
   groupWaitingRuns,
@@ -127,6 +126,7 @@ import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { RunCardHeader, runCardStepCount } from "./run-card-header";
+import { StatusTooltip } from "./status-tooltip";
 
 type ExecutionLog = {
   id: string;
@@ -871,33 +871,6 @@ function ForEachLogGroup({
     </div>
   );
 }
-// Human-readable explanation for each run/step status, surfaced as a tooltip
-// so a grey or non-success dot isn't ambiguous about why a step is in that state.
-function getStatusLabel(status: string): string {
-  switch (status) {
-    case "success":
-      return "Completed successfully";
-    case "error":
-      return "Failed - expand for the error";
-    case "system_error":
-      return "System error - a platform issue, expand for details";
-    case "running":
-      return "Running";
-    case "cancelled":
-      return "Cancelled before it finished";
-    case "skipped":
-      return "Skipped - expand for the reason";
-    case "not_landed":
-      return `Not landed - a bundle was not seen in its target blocks. ${NOT_LANDED_LATER}`;
-    case "unconfirmed":
-      return `Unconfirmed - ${UNCONFIRMED_TEXT}`;
-    default:
-      return "Pending - has not run yet";
-  }
-}
-
-const UNCONFIRMED_TEXT = `a transaction was sent and ${NOT_MINED_YET_TEXT}`;
-
 // A successful bundle step that did not land, or sent nothing: shown neutral.
 const STEP_NOT_INCLUDED = "not_included";
 const STEP_PUBLIC_PENDING = "public_pending";
@@ -906,8 +879,9 @@ const STEP_WAITING = "waiting_not_before";
 
 type StepDisplay = {
   status: string;
-  title: string;
-  chip?: { label: string; testId: string; error: boolean };
+  /** The tooltip of its icon. */
+  text: StatusText;
+  chip?: { label: string; title: string; testId: string; error: boolean };
 };
 
 // The Runs panel's dot status and chip test id for each step outcome.
@@ -935,10 +909,21 @@ const OUTCOME_STEP_STYLE: Record<
   },
 };
 
+/** An outcome's title as the icon's tooltip, which has the label on its own line. */
+function outcomeText(label: string, title: string): StatusText {
+  const rest = title.startsWith(`${label}: `)
+    ? title.slice(label.length + 2)
+    : title;
+  return {
+    word: label,
+    sentence: `${rest.charAt(0).toUpperCase()}${rest.slice(1)}`,
+  };
+}
+
 /** How the Runs panel shows a step: its own status, or its bundle outcome in plain words. */
 function stepDisplay(log: ExecutionLog): StepDisplay {
   if (!log.outcome) {
-    return { status: log.status, title: getStatusLabel(log.status) };
+    return { status: log.status, text: statusText(log.status) };
   }
   const style = OUTCOME_STEP_STYLE[log.outcome];
   if (log.outcome === "waiting") {
@@ -946,8 +931,8 @@ function stepDisplay(log: ExecutionLog): StepDisplay {
     const title = waitingStepTitle(log.output);
     return {
       status: style.status,
-      title,
-      chip: { label, testId: style.testId, error: false },
+      text: outcomeText(label, title),
+      chip: { label, title, testId: style.testId, error: false },
     };
   }
   // Only a step that sent nothing that landed has later steps worth naming.
@@ -955,11 +940,14 @@ function stepDisplay(log: ExecutionLog): StepDisplay {
     log.outcome === "not-included" || log.outcome === "skipped-in-flight";
   const later =
     sentNothing && log.laterStepRan ? "Later steps still ran." : undefined;
+  const { label } = STEP_OUTCOME_TEXT[log.outcome];
+  const title = outcomeTitle(log, log.outcome, later);
   return {
     status: style.status,
-    title: outcomeTitle(log, log.outcome, later),
+    text: outcomeText(label, title),
     chip: {
-      label: STEP_OUTCOME_TEXT[log.outcome].label,
+      label,
+      title,
       testId: style.testId,
       error: log.outcome === "landed-late-reverted",
     },
@@ -1056,6 +1044,8 @@ function ExecutionLogEntry({
   middleContent?: React.ReactNode;
 }) {
   const shown = stepDisplay(log);
+  // The icon has no tab stop of its own: its tooltip opens with the step's focus.
+  const [isTextOpen, setIsTextOpen] = useState(false);
   const stepDurationMs = log.duration ? parseDurationMs(log.duration) : null;
   return (
     <div className="relative flex gap-3" key={log.id}>
@@ -1064,15 +1054,21 @@ function ExecutionLogEntry({
         {!isFirst && (
           <div className="absolute bottom-full h-2 w-px bg-border" />
         )}
-        <div
-          className={cn(
-            "z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-0",
-            getStatusDotClass(shown.status)
-          )}
-          title={shown.title}
+        <StatusTooltip
+          onOpenChange={setIsTextOpen}
+          open={isTextOpen}
+          sentence={shown.text.sentence}
+          word={shown.text.word}
         >
-          {getStatusIcon(shown.status)}
-        </div>
+          <div
+            className={cn(
+              "z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-0",
+              getStatusDotClass(shown.status)
+            )}
+          >
+            {getStatusIcon(shown.status)}
+          </div>
+        </StatusTooltip>
         {!isLast && (
           <div className="absolute top-[calc(0.5rem+1.25rem)] bottom-0 w-px bg-border" />
         )}
@@ -1082,7 +1078,11 @@ function ExecutionLogEntry({
       <div className="min-w-0 flex-1">
         <button
           className="group w-full rounded-lg py-2 text-left transition-colors hover:bg-muted/50"
+          onBlur={() => setIsTextOpen(false)}
           onClick={onToggle}
+          onFocus={(event) =>
+            setIsTextOpen(event.currentTarget.matches(":focus-visible"))
+          }
           type="button"
         >
           <div className="flex items-center gap-3">
@@ -1106,6 +1106,10 @@ function ExecutionLogEntry({
                   >
                     {log.nodeName || log.nodeType}
                   </span>
+                  {/* A chip says it itself. */}
+                  {!shown.chip && (
+                    <span className="sr-only">{shown.text.word}</span>
+                  )}
                 </span>
                 {shown.chip && (
                   <span
@@ -1116,7 +1120,7 @@ function ExecutionLogEntry({
                         : "border-muted-foreground/50 bg-muted text-foreground"
                     )}
                     data-testid={shown.chip.testId}
-                    title={shown.title}
+                    title={shown.chip.title}
                   >
                     {shown.chip.label}
                   </span>
@@ -1801,6 +1805,10 @@ export function WorkflowRuns({
         key={`waiting-${group.stateKey}`}
       >
         <div className="flex w-full items-center gap-3 p-4">
+          <StatusTooltip
+            sentence="Waiting for Not before."
+            word={statusText("skipped").word}
+          >
           <button
             aria-expanded={isExpanded}
             aria-label={`${isExpanded ? "Collapse" : "Expand"} waiting runs`}
@@ -1808,13 +1816,11 @@ export function WorkflowRuns({
             onClick={() => toggleWaitingGroup(group.stateKey)}
             type="button"
           >
-            <div
-              className="flex size-5 items-center justify-center rounded-full border-0 bg-muted-foreground"
-              title="Skipped, waiting for Not before"
-            >
+            <div className="flex size-5 items-center justify-center rounded-full border-0 bg-muted-foreground">
               <Clock className="h-3 w-3 text-white" />
             </div>
           </button>
+          </StatusTooltip>
           <button
             aria-expanded={isExpanded}
             className="min-w-0 flex-1 overflow-hidden text-left transition-colors hover:opacity-80"
@@ -2006,7 +2012,6 @@ export function WorkflowRuns({
               status={execution.status}
               statusDotClass={getStatusDotClass(execution.status)}
               statusIcon={getStatusIcon(execution.status)}
-              statusTitle={getStatusLabel(execution.status)}
               stepCount={stepCount}
             />
 

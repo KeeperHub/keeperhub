@@ -26,6 +26,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { TOOLTIP_SURFACE } from "@/components/workflow/status-tooltip";
 import {
   FAILURE_KINDS,
   failureKindDescription,
@@ -93,11 +94,6 @@ const NON_DIGIT_RE = /\D/;
 
 /** Placeholder for a cell whose value does not apply to this row. */
 const NO_VALUE = "-";
-
-// The default tooltip surface inverts the page; run details read better on the
-// same panel the rest of the table uses. The arrow goes with it.
-const TOOLTIP_SURFACE =
-  "border bg-popover text-popover-foreground shadow-md [&>span]:hidden";
 
 const CHAIN_LIST = new Intl.ListFormat("en-US", {
   style: "long",

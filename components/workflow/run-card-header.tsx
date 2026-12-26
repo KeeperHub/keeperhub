@@ -3,6 +3,7 @@
 import { ChevronDown, ChevronRight, GitBranch } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { statusText } from "@/lib/workflow/run-status-text";
 import {
   runLineSpoken,
   runLineTitle,
@@ -10,22 +11,7 @@ import {
   shortTimeAgo,
   stepCountLabel,
 } from "@/lib/workflow/run-line";
-
-// A run's status in a word or two, for the status button's name.
-const SPOKEN_STATUS: Record<string, string> = {
-  success: "succeeded",
-  error: "failed",
-  system_error: "system error",
-  running: "running",
-  cancelled: "cancelled",
-  skipped: "skipped",
-  not_landed: "not landed",
-  unconfirmed: "unconfirmed",
-};
-
-function spokenRunStatus(status: string): string {
-  return SPOKEN_STATUS[status] ?? "pending";
-}
+import { StatusTooltip } from "./status-tooltip";
 
 /** The step count a card shows: an open run's loaded logs can be a poll ahead of the list. */
 export function runCardStepCount(
@@ -42,7 +28,6 @@ export function runCardStepCount(
 type RunCardHeaderProps = {
   runNumber: number;
   status: string;
-  statusTitle: string;
   statusDotClass: string;
   statusIcon: ReactNode;
   isExpanded: boolean;
@@ -58,7 +43,6 @@ type RunCardHeaderProps = {
 export function RunCardHeader({
   runNumber,
   status,
-  statusTitle,
   statusDotClass,
   statusIcon,
   isExpanded,
@@ -71,30 +55,32 @@ export function RunCardHeader({
   onOpenVersion,
 }: RunCardHeaderProps) {
   const runLine = { startedAt, durationMs, stepCount };
+  const { word, sentence } = statusText(status);
   const stepsName = `Steps of run #${runNumber}`;
   return (
     <div className="flex w-full items-center gap-3 p-4">
       {/* Grows to 44px on touch without moving the card's content. */}
-      <button
-        aria-expanded={isExpanded}
-        aria-label={`${stepsName}, ${spokenRunStatus(status)}`}
-        className="flex size-6 shrink-0 items-center justify-center rounded-full border-0 transition-colors hover:bg-muted pointer-coarse:-m-2.5 pointer-coarse:size-11"
-        onClick={onToggle}
-        type="button"
-      >
-        <div
-          className={cn(
-            "flex size-5 items-center justify-center rounded-full border-0",
-            statusDotClass
-          )}
-          title={statusTitle}
+      <StatusTooltip sentence={sentence} word={word}>
+        <button
+          aria-expanded={isExpanded}
+          aria-label={`${stepsName}, ${word.toLowerCase()}`}
+          className="flex size-6 shrink-0 items-center justify-center rounded-full border-0 transition-colors hover:bg-muted pointer-coarse:-m-2.5 pointer-coarse:size-11"
+          onClick={onToggle}
+          type="button"
         >
-          {statusIcon}
-        </div>
-      </button>
+          <div
+            className={cn(
+              "flex size-5 items-center justify-center rounded-full border-0",
+              statusDotClass
+            )}
+          >
+            {statusIcon}
+          </div>
+        </button>
+      </StatusTooltip>
 
       {/* The version pill sits on the title row, so the info line has the full width. */}
-      <div className="relative min-w-0 flex-1">
+      <div className="@container relative min-w-0 flex-1">
         {/* Selecting a run also opens or closes it. */}
         <button
           aria-expanded={isExpanded}
@@ -104,6 +90,10 @@ export function RunCardHeader({
         >
           <div className="mb-1 flex items-center gap-2">
             <span className="font-semibold text-sm">Run #{runNumber}</span>
+            {/* Beside the number where it fits beside the version too, else first on the line below. */}
+            <span className="@[15rem]:inline hidden text-foreground/70 text-xs">
+              {word}
+            </span>
           </div>
           <div
             className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-muted-foreground text-xs tabular-nums"
@@ -111,6 +101,10 @@ export function RunCardHeader({
             title={runLineTitle(runLine)}
           >
             <span className="sr-only">{runLineSpoken(runLine)}</span>
+            <span className="@[15rem]:hidden shrink-0">{word}</span>
+            <span aria-hidden="true" className="@[15rem]:hidden">
+              ·
+            </span>
             {/* Shrinks first ("ago" wraps out of sight), never below "11mo"; then the step count truncates. */}
             <span
               aria-hidden="true"
@@ -131,10 +125,13 @@ export function RunCardHeader({
             )}
             {stepCount > 0 && (
               <>
-                <span aria-hidden="true">·</span>
+                {/* Beside the status word there is no room for it on a narrow card. */}
+                <span aria-hidden="true" className="@[15rem]:inline hidden">
+                  ·
+                </span>
                 <span
                   aria-hidden="true"
-                  className="min-w-0 truncate"
+                  className="@[15rem]:inline hidden min-w-0 truncate"
                   data-testid="run-step-count"
                 >
                   {stepCountLabel(stepCount)}
