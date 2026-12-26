@@ -63,13 +63,18 @@ function runsOf(
 
 const RUNS_FROM = sql`FROM ${workflows} JOIN ${workflowExecutions} ON ${workflowExecutions.workflowId} = ${workflows.id}`;
 
-/** The runs every graph counts: they stored their start, and have ended. */
-function endedRuns(query: RunTimesQuery, period: Period, columns: SQL): SQL {
+/** The runs a graph counts: they stored their start, have ended, and their time is known. */
+function countedRuns(query: RunTimesQuery, period: Period, columns: SQL): SQL {
+  const known =
+    query.metric === "execution"
+      ? sql``
+      : sql`AND ${startedStartupMs} IS NOT NULL`;
   return sql`SELECT ${workflowExecutions.workflowId} AS workflow_id,
       ${startedStartupMs} AS startup_ms, ${startedExecutionMs} AS execution_ms, ${columns}
     ${RUNS_FROM}
     WHERE ${runsOf(query, period)} AND ${startedSql}
-      AND ${workflowExecutions.status} NOT IN ('phantom', 'pending', 'running', 'unconfirmed')`;
+      AND ${workflowExecutions.status} NOT IN ('phantom', 'pending', 'running', 'unconfirmed')
+      ${known}`;
 }
 
 type GroupRow = {
@@ -109,7 +114,7 @@ function loadGroups(
              AVG(runner_ms) FILTER (WHERE could_use) AS runner_ms,
              COUNT(*) FILTER (WHERE used OR missed) AS requested,
              COUNT(*) FILTER (WHERE used) AS used
-        FROM (${endedRuns(query, period, columns)}) AS ended
+        FROM (${countedRuns(query, period, columns)}) AS ended
        WHERE execution_ms IS NOT NULL
        GROUP BY GROUPING SETS ((bucket), (workflow_id), ())`)
   );
@@ -168,7 +173,7 @@ async function loadPreviousAverages(
       Pick<GroupRow, "workflow_id" | "startup_ms" | "execution_ms">
     >(sql`
       SELECT workflow_id, AVG(startup_ms) AS startup_ms, AVG(execution_ms) AS execution_ms
-        FROM (${endedRuns(query, period, sql`${workflowExecutions.startedAt}`)}) AS ended
+        FROM (${countedRuns(query, period, sql`${workflowExecutions.startedAt}`)}) AS ended
        WHERE execution_ms IS NOT NULL
        GROUP BY GROUPING SETS ((workflow_id), ())`)
   );
@@ -381,7 +386,7 @@ async function computeRunTimes(
               workflowName: slowestRun.workflowName,
               runCount: Number(row.runs),
               averageMs: now.averageMs ?? 0,
-              averageStartupMs: now.averageStartupMs ?? 0,
+              averageStartupMs: now.averageStartupMs,
               averageExecutionMs: now.averageExecutionMs ?? 0,
               previousAverageMs: before?.averageMs ?? null,
               previousAverageStartupMs: before?.averageStartupMs ?? null,

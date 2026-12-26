@@ -19,8 +19,17 @@ function msBetween(from: SQLWrapper, to: SQLWrapper): SQL {
 }
 
 const created = whole(runs.startedAt);
-const source = sql`LEAST(COALESCE(${whole(runs.sourceAt)}, ${created}), ${created})`;
-const started = sql`GREATEST(${whole(runs.executionStartedAt)}, ${created})`;
+/** Started by a caller, so it never has a source time. */
+const called = sql`(${runs.triggeredByCredentialType} IN ('session', 'org_api_key', 'oauth') OR ${runs.triggerSource} IN ('manual', 'webhook', 'mcp'))`;
+/** Null when it is not known when the run was triggered. */
+const source = sql`CASE WHEN ${whole(runs.sourceAt)} < ${created} THEN ${whole(runs.sourceAt)} WHEN ${called} THEN ${created} END`;
+
+/** A time after the creation of the run; null for an earlier one, which cannot be right. */
+function sinceCreated(time: SQLWrapper): SQL {
+  return sql`CASE WHEN ${whole(time)} >= ${created} THEN ${whole(time)} END`;
+}
+
+const started = sinceCreated(runs.executionStartedAt);
 
 const noStepBegan = sql`(COALESCE(${runs.currentNodeId}, '') = '' AND COALESCE(${runs.completedSteps}, '') !~ '[1-9]')`;
 
@@ -36,8 +45,10 @@ export const waitingSql = sql`(${runs.executionStartedAt} IS NULL AND ${runs.sta
 
 export const startedStartupMs = msBetween(source, started);
 
-/** Null when the run did not store when it stopped. */
-export const neverStartedStartupMs = sql`CASE WHEN ${runs.completedAt} IS NOT NULL THEN ${msBetween(source, sql`GREATEST(${whole(runs.completedAt)}, ${created})`)} END`;
+export const neverStartedStartupMs = msBetween(
+  source,
+  sinceCreated(runs.completedAt)
+);
 
 /** What a waiting run has waited until `now`. */
 export function waitingStartupMs(now: Date): SQL {
@@ -48,7 +59,7 @@ export function waitingStartupMs(now: Date): SQL {
 }
 
 /** `runnerStartMs` of a run with a runner of its own; an in-process run has none. */
-export const runnerStartMs = sql`CASE WHEN ${runs.pickedUpAt} IS NOT NULL THEN ${msBetween(sql`LEAST(GREATEST(${whole(runs.pickedUpAt)}, ${created}), ${started})`, started)} END`;
+export const runnerStartMs = sql`CASE WHEN ${whole(runs.pickedUpAt)} < ${started} THEN ${msBetween(sql`GREATEST(${whole(runs.pickedUpAt)}, ${created})`, started)} END`;
 
 /** `executionMs` of a run that started, from the columns of its index alone. */
 export const startedExecutionMs = sql`CASE

@@ -102,6 +102,16 @@ describe("the averages of a slowest workflow", () => {
     expect(previousAverageText(workflow, "total")).toBe("14.6s");
   });
 
+  it("has an Execution also when no Startup is known", () => {
+    const unknown = {
+      ...workflow,
+      averageStartupMs: null,
+      previousAverageStartupMs: null,
+    };
+    expect(workflowAverageText(unknown, "execution")).toBe("2.0s");
+    expect(previousAverageText(unknown, "execution")).toBe("2.0s");
+  });
+
   it("has a dash without a period before", () => {
     const first = {
       ...workflow,
@@ -199,9 +209,9 @@ describe("small texts", () => {
   });
 
   it("says what an unknown trigger time does to an average with Startup", () => {
-    expect(averageHelp("startup")).toContain("counts from its creation");
-    expect(averageHelp("total")).toContain("counts from its creation");
-    expect(averageHelp("execution")).not.toContain("creation");
+    expect(averageHelp("startup")).toContain("is not known is left out");
+    expect(averageHelp("total")).toContain("is not known is left out");
+    expect(averageHelp("execution")).not.toContain("not known");
   });
 
   it("marks the axis with at most four round steps", () => {

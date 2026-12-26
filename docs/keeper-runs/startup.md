@@ -27,7 +27,7 @@ A run that never started has a Startup too: the time until it stopped. It can st
 | Pyth Price | The time of the price update |
 | Manual, Webhook, API | The creation of the run |
 
-Some nodes, for example on Avalanche, do not say when an event's block was produced. When KeeperHub does not know that moment, Startup counts from the creation of the run, and the Trigger delay reads "Not recorded".
+Some nodes, for example on Avalanche, do not say when an event's block was produced. A run that starts because a value crossed a limit has no such moment either. Its Trigger delay then reads "Not recorded" and its Startup shows "-", but the other parts are still shown.
 
 ## The parts of Startup
 
@@ -45,7 +45,7 @@ A part can also show a word instead of a time:
 | Never started | The run ended before this part |
 | None | The run was started by hand, by a webhook or through the API, so there is no trigger delay |
 | Not needed | The run did not need a runner of its own |
-| Not recorded | The time is not known |
+| Not recorded | The time is not known, or the clocks that measured it do not agree |
 
 "stopped" after a part's name means that the run ended in this part and never started.
 

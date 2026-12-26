@@ -241,7 +241,7 @@ GET /api/analytics/run-times
 
 Returns how long workflow runs waited before their first step (startup), how long their steps took (execution), or both together (total): averages, slowest runs and slowest workflows. See [run times](/api/executions#run-times) for what each length includes.
 
-It counts workflow runs created in the range that started and have ended. Direct executions, runs that never started and older runs without a recorded start are left out, so the averages can differ from `avgDurationMs` in the summary. The startup of a run without a `sourceAt` counts from its creation, so it leaves out any trigger delay.
+It counts workflow runs created in the range that started and have ended. Direct executions, runs that never started and older runs without a recorded start are left out, so the averages can differ from `avgDurationMs` in the summary. A run whose `startupMs` is `null`, for example because it is not known when it was triggered, counts only for `metric=execution`. With that metric, `averageStartupMs` is the average of the runs whose startup is known, or `null`.
 
 ### Query Parameters
 

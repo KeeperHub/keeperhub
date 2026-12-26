@@ -28,7 +28,7 @@ const STEPS = 20;
 
 const INDEXES = {
   idx_workflow_executions_started:
-    "(workflow_id, started_at DESC) INCLUDE (id, status, error_type, duration, completed_at, source_at, picked_up_at, execution_started_at, start_type, start_fallback_reason) WHERE deleted_at IS NULL AND execution_started_at IS NOT NULL",
+    "(workflow_id, started_at DESC) INCLUDE (id, status, error_type, duration, completed_at, source_at, picked_up_at, execution_started_at, start_type, start_fallback_reason, trigger_source, triggered_by_credential_type) WHERE deleted_at IS NULL AND execution_started_at IS NOT NULL",
   idx_workflow_executions_never_started:
     "(workflow_id, started_at DESC) WHERE deleted_at IS NULL AND execution_started_at IS NULL AND status IN ('error', 'system_error', 'cancelled')",
 };

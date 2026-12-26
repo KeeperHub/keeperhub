@@ -29,13 +29,13 @@ The chart at the top of the dashboard has five views: Runs, RPC requests, Startu
 - Each bar is the average per run for one time step. A step without runs is a gap.
 - Above the graph are the average, its change from the previous period and the slowest run. Startup times also shows how many runs never started.
 - The three graphs count workflow runs that started and ended. Direct runs, runs that never started and older runs without a recorded start are left out. A run that a condition stopped after its first step counts with the short time it took, so many of them lower the average. The **Avg Execution** card counts all runs, so it can differ.
-- A Startup counts from the creation of the run when KeeperHub does not know [the moment that caused it](/keeper-runs/startup#where-startup-begins). Such a run leaves out its trigger delay, so compare a workflow with itself rather than with one on another trigger or network.
+- When KeeperHub does not know [the moment that caused a run](/keeper-runs/startup#where-startup-begins), its Startup is not known. Such a run counts only for Execution times.
 - **Slowest workflows** under a graph lists the five workflows with the highest average.
 - While the time range starts before the first recorded run, the graph says since when times are recorded.
 
 ## Runs Table
 
-Every run has a **Startup** and an **Execution** column. The icon before a Startup time shows whether the run used Low latency or Standard latency. Until a run starts, it shows what is set. A time without an icon means that this was not recorded, or that the run did not need a runner. "-" in the Startup column means there is no time to show, as for direct runs, refused or skipped runs, and older runs that started. Open a row to see the parts of Startup and every step.
+Every run has a **Startup** and an **Execution** column. The icon before a Startup time shows whether the run used Low latency or Standard latency. Until a run starts, it shows what is set. A time without an icon means that this was not recorded, or that the run did not need a runner. "-" in the Startup column means there is no time to show, as for direct runs, refused or skipped runs, older runs that started, and runs whose trigger time is not known. Open a row to see the parts of Startup and every step.
 
 You can filter by status, source, startup, execution, network, RPC endpoint and gas, and search by name or run ID. The **Startup** filter has two parts, and both must match:
 

@@ -33,12 +33,12 @@ function LatencyExplanation({ run }: { run: UnifiedRun }): ReactNode {
   );
 }
 
-/** Latency icon, then time. Without an icon its place stays empty. */
+/** Latency icon, then time or a dash. Without an icon its place stays empty. */
 export function StartupCell({ run }: { run: UnifiedRun }): ReactNode {
   const waiting = run.startState === "waiting";
   const startupMs = shownStartupMs(run, useCountingNow(waiting));
   const latency = latencyOf(run);
-  if (startupMs === null) {
+  if (startupMs === null && !latency) {
     return NO_VALUE;
   }
   return (
@@ -57,7 +57,7 @@ export function StartupCell({ run }: { run: UnifiedRun }): ReactNode {
         <span className="w-4.5 shrink-0" />
       )}
       <span aria-hidden={waiting ? true : undefined}>
-        {startupLength(startupMs)}
+        {startupMs === null ? NO_VALUE : startupLength(startupMs)}
       </span>
       {waiting && <span className="sr-only">waiting to start</span>}
     </span>

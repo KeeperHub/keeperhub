@@ -11,7 +11,7 @@ vi.mock("@/lib/middleware/auth-helpers", async (importOriginal) => ({
   getDualAuthContext: auth,
 }));
 
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { GET as listRuns } from "@/app/api/workflows/[workflowId]/executions/route";
 import { GET as getLogs } from "@/app/api/workflows/executions/[executionId]/logs/route";
 import { GET as getStatus } from "@/app/api/workflows/executions/[executionId]/status/route";
@@ -24,6 +24,8 @@ import {
   workflowExecutions,
   workflows,
 } from "@/lib/db/schema";
+import { insertRefusedRun } from "@/lib/workflow/refused-runs";
+import { blockRunInputSql } from "@/lib/workflow/run-times";
 import { directRunTimes, type RunTimes } from "@/lib/workflow/startup-times";
 import { assertTestDatabase } from "../utils/assert-test-database";
 
@@ -107,7 +109,18 @@ beforeAll(async () => {
       id: `${ID}_caller`,
       triggerSource: "block",
       triggeredByCredentialType: "org_api_key",
-      input: { triggerType: "block", blockNumber: 999 },
+      input: {
+        blockNumber: "9".repeat(1000),
+        missedSlot: ["a long list"],
+        chainType: "a long name",
+        slot: { a: "long object" },
+      },
+    },
+    {
+      ...started,
+      id: `${ID}_schedule`,
+      triggerSource: "schedule",
+      input: { blockNumber: 7, missedSlot: true },
     },
   ]);
   auth.mockResolvedValue({
@@ -119,6 +132,7 @@ beforeAll(async () => {
 
 afterAll(cleanup);
 
+const RUN_NAMES = ["block", "missed", "solana", "caller", "schedule"];
 type Run = RunTimes & { id: string };
 const request = (query = "") => new Request(`http://localhost/${query}`);
 const byId = (runs: Run[], name: string) => {
@@ -196,4 +210,52 @@ it("gives one run by itself the same times and its setting", async () => {
     expect(run).not.toHaveProperty("startFallbackReason");
     expect(run).not.toHaveProperty("blockRunInput");
   }
+});
+
+it("reads the input of block runs only", async () => {
+  const rows = await db
+    .select({ id: workflowExecutions.id, input: blockRunInputSql() })
+    .from(workflowExecutions)
+    .where(eq(workflowExecutions.workflowId, ID));
+  const inputs = new Map(rows.map((row) => [row.id, row.input]));
+  expect(inputs.get(`${ID}_block`)).toMatchObject({ blockNumber: 123 });
+  expect(inputs.get(`${ID}_schedule`)).toBeNull();
+  // Whatever a caller sent, only values of the expected type are read.
+  expect(inputs.get(`${ID}_caller`)).toEqual({
+    blockNumber: null,
+    missedSlot: false,
+    chainType: null,
+    slot: null,
+  });
+});
+
+it("gives the row that counts refused blocks no number, whatever block came first", async () => {
+  const refused = {
+    workflowId: ID,
+    organizationId: ID,
+    userId: ID,
+    reason: "Not in the plan",
+    reasonCode: "plan_feature" as const,
+    category: "billing" as const,
+    triggerSource: "block" as const,
+    at: new Date(),
+    input: { chainType: "solana", slot: 99, blockNumber: 5 },
+  };
+  await insertRefusedRun(refused, db);
+  for (const runs of await everyList()) {
+    const row = runs.find(
+      (run) => !RUN_NAMES.includes(run.id.replace(`${ID}_`, ""))
+    );
+    expect(row).toMatchObject({ trigger: "block", blockNumber: null });
+  }
+  const [stored] = await db
+    .select({ input: workflowExecutions.input })
+    .from(workflowExecutions)
+    .where(
+      and(
+        eq(workflowExecutions.workflowId, ID),
+        eq(workflowExecutions.status, "skipped")
+      )
+    );
+  expect(stored.input).toEqual({});
 });

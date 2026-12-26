@@ -16,7 +16,7 @@
 --   SET statement_timeout = 0;
 --   CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_workflow_executions_started
 --     ON workflow_executions USING btree (workflow_id, started_at DESC)
---     INCLUDE (id, status, error_type, duration, completed_at, source_at, picked_up_at, execution_started_at, start_type, start_fallback_reason)
+--     INCLUDE (id, status, error_type, duration, completed_at, source_at, picked_up_at, execution_started_at, start_type, start_fallback_reason, trigger_source, triggered_by_credential_type)
 --     WHERE deleted_at IS NULL AND execution_started_at IS NOT NULL;
 --   CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_workflow_executions_never_started
 --     ON workflow_executions USING btree (workflow_id, started_at DESC)
@@ -30,7 +30,7 @@
 
 CREATE INDEX IF NOT EXISTS "idx_workflow_executions_started"
   ON "workflow_executions" USING btree ("workflow_id", "started_at" DESC)
-  INCLUDE ("id", "status", "error_type", "duration", "completed_at", "source_at", "picked_up_at", "execution_started_at", "start_type", "start_fallback_reason")
+  INCLUDE ("id", "status", "error_type", "duration", "completed_at", "source_at", "picked_up_at", "execution_started_at", "start_type", "start_fallback_reason", "trigger_source", "triggered_by_credential_type")
   WHERE "deleted_at" IS NULL AND "execution_started_at" IS NOT NULL;
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "idx_workflow_executions_never_started"

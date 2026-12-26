@@ -102,11 +102,18 @@ function randomRuns(count: number): Stored[] {
       errorCategory: pick([null, "billing", "validation"], next()),
       errorCode: pick([null, "P-0001"], next()),
       billable: next() % 2 === 0,
-      triggerSource: pick([null, "schedule", "manual"], next()),
-      sourceAt: at(pick([null, -4000, -14_950, 300], next())),
-      pickedUpAt: at(pick([null, -20, 1000, 40_000], next())),
+      triggerSource: pick(
+        [null, "schedule", "event", "manual", "webhook", "mcp"],
+        next()
+      ),
+      triggeredByCredentialType: pick(
+        [null, null, null, "session", "org_api_key", "oauth", "webhook_key"],
+        next()
+      ),
+      sourceAt: at(pick([null, -4000, -14_950, 0, 300], next())),
+      pickedUpAt: at(pick([null, -20, 0, 1000, 40_000], next())),
       executionStartedAt: started
-        ? at(pick([-50, 40, 1000, 5000, 15_000, 15_050, 60_000], next()))
+        ? at(pick([-50, 0, 40, 1000, 5000, 15_000, 15_050, 60_000], next()))
         : null,
       startType: started
         ? pick(
@@ -154,10 +161,9 @@ function shown(run: Stored): Shown {
     times.startState === "started" ||
     times.startState === "waiting" ||
     (times.startState === "never_started" && !isRefusedRun(row));
-  const source = Math.min(
-    run.sourceAt?.getTime() ?? Number.POSITIVE_INFINITY,
-    (run.startedAt as Date).getTime()
-  );
+  // Known until now as it is known until a start: ask for a run that starts now.
+  const now = new Date();
+  const untilNow = runTimesOf({ ...row, executionStartedAt: now }, "run");
   const setting = { true: "low-latency", false: "standard" }[
     String(run.lowLatencySetting)
   ];
@@ -172,7 +178,7 @@ function shown(run: Stored): Shown {
       times.startType === "standard" &&
       ![null, "not_requested"].includes(times.lowLatencyFallbackReason),
     startupMs:
-      times.startState === "waiting" ? Date.now() - source : times.startupMs,
+      times.startState === "waiting" ? untilNow.startupMs : times.startupMs,
     executionMs: times.executionMs,
   };
 }
@@ -228,6 +234,7 @@ beforeAll(async () => {
     completedAt: new Date(NOW),
     executionStartedAt: new Date(NOW - 1000),
     startType: "standard" as const,
+    triggerSource: "manual",
   };
   await db.insert(workflowExecutions).values([
     { ...slow, id: `${ID}_deleted`, workflowId: `${ID}_a`, deletedAt: now },
@@ -448,6 +455,12 @@ describe("run times", () => {
     return await response.json();
   }
 
+  // A run whose Startup is not known counts for Execution only.
+  const countedBy = (metric: string): Shown[] =>
+    metric === "execution"
+      ? ENDED
+      : ENDED.filter((run) => run.startupMs !== null);
+
   it.each(["startup", "execution", "total"] as const)(
     "%s equals a direct calculation",
     async (metric) => {
@@ -458,10 +471,12 @@ describe("run times", () => {
           execution: run.executionMs as number,
           total: (run.startupMs as number) + (run.executionMs as number),
         })[metric];
-      expect(answer.runCount).toBe(ENDED.length);
-      expect(answer.averageMs).toBeCloseTo(average(ENDED.map(value)), 3);
-      const highest = Math.max(...ENDED.map(value));
-      const newest = ENDED.filter((run) => value(run) === highest)
+      const counted = countedBy(metric);
+      expect(answer.runCount).toBe(counted.length);
+      expect(answer.averageMs).toBeCloseTo(average(counted.map(value)), 3);
+      const highest = Math.max(...counted.map(value));
+      const newest = counted
+        .filter((run) => value(run) === highest)
         .map((run) => RUNS.find((r) => r.id === run.id) as Stored)
         .sort(
           (a, b) =>
@@ -473,7 +488,7 @@ describe("run times", () => {
         createdAt: (newest.startedAt as Date).toISOString(),
       });
       expect(answer.buckets.reduce((sum, b) => sum + b.runCount, 0)).toBe(
-        ENDED.length
+        counted.length
       );
       const empty = answer.buckets.find((bucket) => bucket.runCount === 0);
       expect(empty).toMatchObject({
@@ -481,7 +496,7 @@ describe("run times", () => {
         averageExecutionMs: null,
         slowestRun: null,
       });
-      const alpha = ENDED.filter(
+      const alpha = counted.filter(
         (run) => RUNS.find((r) => r.id === run.id)?.workflowId === `${ID}_a`
       );
       const row = answer.slowestWorkflows.find(
@@ -490,7 +505,7 @@ describe("run times", () => {
       expect(row?.runCount).toBe(alpha.length);
       expect(row?.averageMs).toBeCloseTo(average(alpha.map(value)), 3);
       expect(row?.averageStartupMs).toBeCloseTo(
-        average(alpha.map((run) => run.startupMs as number)),
+        average(alpha.flatMap((run) => run.startupMs ?? [])),
         3
       );
       expect(row?.averageExecutionMs).toBeCloseTo(
@@ -504,7 +519,9 @@ describe("run times", () => {
 
   it("has the Low latency counts and never started runs for startup only", async () => {
     const started = new Map(RUNS.map((run) => [run.id, run]));
-    const could = ENDED.filter((run) => {
+    const counted = countedBy("startup");
+    expect(counted.length).toBeLessThan(ENDED.length);
+    const could = counted.filter((run) => {
       const row = started.get(run.id) as Stored;
       return (
         row.startType === "standard" &&
@@ -526,10 +543,10 @@ describe("run times", () => {
       average(runner),
       3
     );
-    const used = ENDED.filter((run) => run.latency === "low-latency").length;
+    const used = counted.filter((run) => run.latency === "low-latency").length;
     expect(answer.lowLatencyUsedCount).toBe(used);
     expect(answer.lowLatencyRequestedCount).toBe(
-      used + ENDED.filter((run) => run.missed).length
+      used + counted.filter((run) => run.missed).length
     );
     // Only from the first recorded run on.
     const first = Math.min(

@@ -65,6 +65,7 @@ const NEVER: Partial<RunWithTimes> = {
   startState: "never_started",
   completedAt: at(340_000),
   startupMs: 340_000,
+  runnerStartMs: 337_000,
 };
 const REFUSED: Partial<RunWithTimes> = {
   ...NEVER,
@@ -72,6 +73,16 @@ const REFUSED: Partial<RunWithTimes> = {
   startupMs: null,
   triggerDelayMs: null,
   queueMs: null,
+  runnerStartMs: null,
+  pickedUpAt: null,
+  lowLatencySetting: null,
+};
+/** An event whose block has no usable time. */
+const NO_SOURCE: Partial<RunWithTimes> = {
+  trigger: "event",
+  sourceAt: null,
+  triggerDelayMs: null,
+  startupMs: null,
 };
 const OLD: Partial<RunWithTimes> = {
   ...WAITING,
@@ -108,10 +119,25 @@ describe("what a run used", () => {
     expect(latencyOf(run(REFUSED))).toBeNull();
     expect(latencyOf(run(OLD))).toBeNull();
     expect(hasStartup(run(REFUSED))).toBe(false);
+    // An expired price signal keeps its times.
+    expect(hasStartup(run({ ...NEVER, ...NO_SOURCE, status: "skipped" }))).toBe(
+      false
+    );
     // Refused by the plan before such runs were stored as skipped.
     expect(hasStartup(run({ ...REFUSED, status: "error" }))).toBe(false);
     expect(hasStartup(run(OLD))).toBe(false);
   });
+
+  it.each([
+    ["its pickup", { lowLatencySetting: null, queueMs: null }],
+    ["its queue", { lowLatencySetting: null, pickedUpAt: null }],
+    ["its setting", { queueMs: null, pickedUpAt: null }],
+  ])(
+    "keeps the Startup of a failed run of which only %s is known",
+    (_, over) => {
+      expect(hasStartup(run({ ...NEVER, ...NO_SOURCE, ...over }))).toBe(true);
+    }
+  );
 
   it("is Pending until it starts", () => {
     expect(shownRunStatus(run(WAITING))).toBe("pending");
@@ -281,6 +307,60 @@ describe("the three parts", () => {
     ).toEqual(["Queue: Not recorded", "Runner start: Not recorded"]);
   });
 
+  it("gives no total, only the other parts, without a source time", () => {
+    const started = run(NO_SOURCE);
+    expect(partTexts(started)).toEqual([
+      "Trigger delay: Not recorded",
+      "Queue: 1000",
+      "Runner start: 30000",
+    ]);
+    expect(shownStartupMs(started, SOURCE)).toBeNull();
+    const now = SOURCE + 12_000;
+    const waiting = run({ ...WAITING, ...NO_SOURCE });
+    expect(partTexts(waiting, now)[2]).toBe("Runner start: 9000 counting");
+    expect(shownStartupMs(waiting, now)).toBeNull();
+    const never = run({ ...NEVER, ...NO_SOURCE });
+    expect(partTexts(never)[2]).toBe("Runner start: 337000 stopped");
+    expect(shownStartupMs(never, SOURCE)).toBeNull();
+  });
+
+  it("starts the runner at the creation of a run created only at its pickup", () => {
+    const late = { pickedUpAt: at(1500), queueMs: null, runnerStartMs: 31_000 };
+    expect(partTexts(run(late))).toEqual([
+      "Trigger delay: 2000",
+      "Queue: Not recorded",
+      "Runner start: 31000",
+    ]);
+    expect(
+      partTexts(
+        run({ ...WAITING, ...late, runnerStartMs: null }),
+        SOURCE + 12_000
+      )
+    ).toEqual([
+      "Trigger delay: 2000",
+      "Queue: Not recorded",
+      "Runner start: 10000 counting",
+    ]);
+  });
+
+  it("gives no runner time when the pickup is later than the start", () => {
+    const odd = {
+      pickedUpAt: at(50_000),
+      queueMs: 31_000,
+      runnerStartMs: null,
+    };
+    expect(partTexts(run(odd))[2]).toBe("Runner start: Not recorded");
+  });
+
+  it("gives no length for a start before the creation", () => {
+    const odd = {
+      executionStartedAt: at(0),
+      startupMs: null,
+      runnerStartMs: null,
+    };
+    expect(shownStartupMs(run(odd), SOURCE)).toBeNull();
+  });
+
   it("shows the queue of an event run nobody picked up, without a source time", () => {
     expect(
       partTexts(
@@ -290,7 +370,7 @@ describe("the three parts", () => {
           sourceAt: null,
           triggerDelayMs: null,
           pickedUpAt: null,
-          startupMs: 338_000,
+          startupMs: null,
           queueMs: 338_000,
         })
       )
@@ -303,7 +383,13 @@ describe("the three parts", () => {
 
   it("does not say when a picked-up run stopped without an end time", () => {
     const parts = partTexts(
-      run({ ...NEVER, status: "cancelled", completedAt: null, startupMs: null })
+      run({
+        ...NEVER,
+        status: "cancelled",
+        completedAt: null,
+        startupMs: null,
+        runnerStartMs: null,
+      })
     );
     expect(parts[2]).toBe("Runner start: Not recorded");
   });

@@ -27,6 +27,7 @@ export function averageText(ms: number): string {
 }
 
 export type ShownAverages = {
+  /** Not shown for Execution, whose runs can all be without a known Startup. */
   startup: number;
   execution: number;
   /** The sum of the two shown values, so they add up on the screen. */
@@ -38,10 +39,10 @@ export function shownAverages(of: {
   averageStartupMs: number | null;
   averageExecutionMs: number | null;
 }): ShownAverages | null {
-  if (of.averageStartupMs === null || of.averageExecutionMs === null) {
+  if (of.averageExecutionMs === null) {
     return null;
   }
-  const startup = cutAverage(of.averageStartupMs);
+  const startup = cutAverage(of.averageStartupMs ?? 0);
   const execution = cutAverage(of.averageExecutionMs);
   return { startup, execution, total: startup + execution };
 }
@@ -104,7 +105,7 @@ export function averageHelp(metric: RunTimesMetric): string {
     "All times added up, divided by the number of workflow runs that started and ended. Direct runs, and older runs without a recorded start, are left out of this average. A run that a condition stopped after its first step counts with the time it took.";
   return metric === "execution"
     ? help
-    : `${help} A run whose trigger time is not known counts from its creation, so it can look shorter.`;
+    : `${help} A run whose trigger time is not known is left out too.`;
 }
 
 /** "Dec 21", in the reader's zone and order, like the axis. */

@@ -417,7 +417,8 @@ export type SlowestWorkflow = {
   workflowName: string;
   runCount: number;
   averageMs: number;
-  averageStartupMs: number;
+  /** Null when it is not known for any of the runs; only for `execution`. */
+  averageStartupMs: number | null;
   averageExecutionMs: number;
   previousAverageMs: number | null;
   previousAverageStartupMs: number | null;
