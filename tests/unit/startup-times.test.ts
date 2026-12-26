@@ -185,15 +185,33 @@ describe("runTimesOf", () => {
       [null, 2000, 1000, null],
     ],
     [
-      "skipped before it started",
-      { ...QUEUED, status: "skipped", completedAt: at(2000) },
+      "an expired price signal, which keeps its source time",
+      {
+        ...QUEUED,
+        status: "skipped",
+        triggerSource: "upstream",
+        completedAt: at(2000),
+      },
       [null, null, null, null],
     ],
     [
-      "refused by the plan",
+      "refused before it started",
+      {
+        ...QUEUED,
+        status: "skipped",
+        sourceAt: null,
+        lowLatencySetting: null,
+        completedAt: at(2000),
+      },
+      [null, null, null, null],
+    ],
+    [
+      "refused by the plan, an older row",
       {
         ...QUEUED,
         status: "error",
+        sourceAt: null,
+        lowLatencySetting: null,
         errorCategory: "billing",
         billable: false,
         completedAt: at(2000),

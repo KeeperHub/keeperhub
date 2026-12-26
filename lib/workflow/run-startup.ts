@@ -298,11 +298,30 @@ export function shownStartupMs(run: RunWithTimes, now: number): number | null {
 
 type StartupPartName = "Trigger delay" | "Queue" | "Runner start";
 
-export const STARTUP_PART_HELP: Record<StartupPartName, string> = {
+const STARTUP_PART_HELP: Record<StartupPartName, string> = {
   "Trigger delay": "Time until KeeperHub created the run.",
   Queue: "Time until KeeperHub picked the run up.",
   "Runner start": "Time until the runner was ready to work.",
 };
+
+/** What a part means, and for the Trigger delay why it is long or missing. */
+export function startupPartHelp(
+  name: StartupPartName,
+  run: RunWithTimes
+): string {
+  const help = STARTUP_PART_HELP[name];
+  if (name !== "Trigger delay") {
+    return help;
+  }
+  if (run.triggerDelayMs == null) {
+    return CALLED.includes(run.trigger)
+      ? help
+      : `${help} It is not known when this run was triggered, so Startup counts from its creation.`;
+  }
+  return run.trigger === "schedule"
+    ? `${help} A schedule set to "Every N minutes" is checked once a minute.`
+    : help;
+}
 
 export type StartupPart = {
   name: StartupPartName;
@@ -430,7 +449,9 @@ export function runLineOf(run: RunWithTimes, stepCount: number): RunLine {
   const known = hasStartup(run);
   return {
     startedAt: run.startedAt,
-    causedAt: known ? new Date(causedAt(run)) : null,
+    causedAt:
+      run.sourceAt ??
+      (known && CALLED.includes(run.trigger) ? run.startedAt : null),
     state: (known && LINE_STATES[run.startState ?? ""]) || "unknown",
     startupMs:
       run.startState === "waiting" ? null : shownStartupMs(run, Date.now()),

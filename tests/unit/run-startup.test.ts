@@ -6,10 +6,12 @@ import {
   latencyOf,
   type RunWithTimes,
   runCause,
+  runLineOf,
   scheduleTimeNote,
   shownRunStatus,
   shownStartupMs,
   startupAction,
+  startupPartHelp,
   startupParts,
   startupSentence,
 } from "@/lib/workflow/run-startup";
@@ -68,6 +70,8 @@ const REFUSED: Partial<RunWithTimes> = {
   ...NEVER,
   status: "skipped",
   startupMs: null,
+  triggerDelayMs: null,
+  queueMs: null,
 };
 const OLD: Partial<RunWithTimes> = {
   ...WAITING,
@@ -104,6 +108,8 @@ describe("what a run used", () => {
     expect(latencyOf(run(REFUSED))).toBeNull();
     expect(latencyOf(run(OLD))).toBeNull();
     expect(hasStartup(run(REFUSED))).toBe(false);
+    // Refused by the plan before such runs were stored as skipped.
+    expect(hasStartup(run({ ...REFUSED, status: "error" }))).toBe(false);
     expect(hasStartup(run(OLD))).toBe(false);
   });
 
@@ -344,6 +350,57 @@ describe("the three parts", () => {
       "Runner start: Not needed",
     ]);
   });
+});
+
+describe("the help of a part", () => {
+  it.each([
+    [{}, "once a minute"],
+    [{ trigger: "event", sourceAt: null, triggerDelayMs: null }, "not known"],
+  ] satisfies [Partial<RunWithTimes>, string][])(
+    "explains the Trigger delay of %o",
+    (overrides, expected) => {
+      expect(startupPartHelp("Trigger delay", run(overrides))).toContain(
+        expected
+      );
+      expect(startupPartHelp("Queue", run(overrides))).not.toContain(expected);
+    }
+  );
+
+  it.each([
+    { trigger: "event" },
+    { trigger: "manual", sourceAt: null, triggerDelayMs: null },
+  ] satisfies Partial<RunWithTimes>[])("adds nothing for %o", (overrides) => {
+    expect(startupPartHelp("Trigger delay", run(overrides))).toBe(
+      "Time until KeeperHub created the run."
+    );
+  });
+});
+
+describe("the moment in the hover text", () => {
+  it.each([
+    ["the source time", {}, run().sourceAt],
+    [
+      "none for an event without a source time",
+      { trigger: "event", sourceAt: null, triggerDelayMs: null },
+      null,
+    ],
+    [
+      "the creation of a run started by hand",
+      { trigger: "manual", sourceAt: null, triggerDelayMs: null },
+      run().startedAt,
+    ],
+    [
+      "the source time of an expired price signal",
+      { ...REFUSED, trigger: "price" },
+      run().sourceAt,
+    ],
+    ["none for a refused run", { ...REFUSED, sourceAt: null }, null],
+  ] satisfies [string, Partial<RunWithTimes>, unknown][])(
+    "is %s",
+    (_label, overrides, expected) => {
+      expect(runLineOf(run(overrides), 0).causedAt).toBe(expected);
+    }
+  );
 });
 
 describe("the Execution heading", () => {
