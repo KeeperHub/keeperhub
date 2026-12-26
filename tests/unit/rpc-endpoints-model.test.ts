@@ -144,8 +144,20 @@ describe("groupConfigsByChain", () => {
       [ethereum, base],
       {
         chains: [
-          { chainId: 1, ownRpcOnly: false, gaps: [blocking] },
-          { chainId: 8453, ownRpcOnly: true, gaps: [] },
+          {
+            chainId: 1,
+            ownRpcOnly: false,
+            broadcastViaKeeperhub: false,
+            buildersUnderOwnRpcOnly: false,
+            gaps: [blocking],
+          },
+          {
+            chainId: 8453,
+            ownRpcOnly: true,
+            broadcastViaKeeperhub: false,
+            buildersUnderOwnRpcOnly: false,
+            gaps: [],
+          },
         ],
       }
     );
@@ -185,7 +197,17 @@ describe("filterChainGroups", () => {
       config({ id: "s", chainId: sepolia.chainId, name: "Test node" }),
     ],
     [ethereum, base, sepolia],
-    { chains: [{ chainId: sepolia.chainId, ownRpcOnly: true, gaps: [] }] }
+    {
+      chains: [
+        {
+          chainId: sepolia.chainId,
+          ownRpcOnly: true,
+          broadcastViaKeeperhub: false,
+          buildersUnderOwnRpcOnly: false,
+          gaps: [],
+        },
+      ],
+    }
   );
   const ids = (found: { chainId: number }[]): number[] =>
     found.map((group) => group.chainId);

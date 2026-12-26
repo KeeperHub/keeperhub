@@ -87,10 +87,23 @@ export const updateRpcConfigBody = z.object({
     .optional(),
 });
 
-export const rpcPolicyBody = z.object({
-  chainId: z.number().int().positive(),
-  ownRpcOnly: z.boolean(),
-});
+export const rpcPolicyBody = z
+  .object({
+    chainId: z.number().int().positive(),
+    ownRpcOnly: z.boolean().optional(),
+    broadcastViaKeeperhub: z.boolean().optional(),
+    buildersUnderOwnRpcOnly: z.boolean().optional(),
+  })
+  .refine(
+    (body) =>
+      body.ownRpcOnly !== undefined ||
+      body.broadcastViaKeeperhub !== undefined ||
+      body.buildersUnderOwnRpcOnly !== undefined,
+    {
+      message:
+        "Give at least one of ownRpcOnly, broadcastViaKeeperhub or buildersUnderOwnRpcOnly.",
+    }
+  );
 
 const ACCESS_RULES: Readonly<
   Record<RpcAccess, { roles: typeof ORG_ANY_MEMBER; scope: OAuthScope }>
