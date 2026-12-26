@@ -5,7 +5,7 @@ import {
   tzOffsetMinutes,
 } from "@/lib/web3/unix-time-display";
 import { type RunLine, shortDuration } from "./run-line";
-import type { RunTimes, RunTrigger } from "./startup-times";
+import type { RunTimes } from "./startup-times";
 
 /**
  * What an opened run says about its Startup and Execution: names, sentences,
@@ -15,6 +15,8 @@ import type { RunTimes, RunTrigger } from "./startup-times";
 const SECOND_MS = 1000;
 /** From here a length is the difference of two clock times in whole seconds. */
 const WHOLE_SECONDS_FROM_MS = 10 * SECOND_MS;
+
+type RunTrigger = NonNullable<RunTimes["trigger"]>;
 
 /** Partial: a server from before these fields can still answer during a deploy. */
 export type RunWithTimes = Partial<RunTimes> & {
@@ -32,12 +34,15 @@ export function shownRunStatus(run: RunWithTimes): string {
   return run.startState === "waiting" ? "pending" : run.status;
 }
 
-/** Refused or skipped: it was never going to start, so it has no Startup. */
-function isRefused(run: RunWithTimes): boolean {
+/** Refused or skipped, so it was never going to start, or nothing about its start is known. */
+function hasNoTimes(run: RunWithTimes): boolean {
   return (
-    run.startState === "never_started" &&
     run.startupMs == null &&
-    (run.status === "skipped" || run.completedAt !== null)
+    (run.status === "skipped" ||
+      (run.completedAt !== null &&
+        run.pickedUpAt == null &&
+        run.queueMs == null &&
+        run.lowLatencySetting == null))
   );
 }
 
@@ -45,7 +50,7 @@ export function hasStartup(run: RunWithTimes): boolean {
   return (
     run.startState === "waiting" ||
     run.startState === "started" ||
-    (run.startState === "never_started" && !isRefused(run))
+    (run.startState === "never_started" && !hasNoTimes(run))
   );
 }
 
@@ -255,6 +260,7 @@ export function scheduleTimeNote(
 }
 
 type Moments = {
+  /** The run's creation when the real moment is not known. */
   source: number;
   created: number;
   /** Null while in the queue, or when it was not recorded. */
@@ -274,11 +280,14 @@ function momentsOf(run: RunWithTimes, now: number): Moments {
       end: Math.max(now, picked ?? created),
     };
   }
+  const stopped =
+    run.startState === "started" ? run.executionStartedAt : run.completedAt;
+  const end = stopped == null ? null : msOf(stopped);
   return {
     source,
     created,
     picked,
-    end: run.startupMs == null ? null : source + run.startupMs,
+    end: end !== null && end >= created ? end : null,
   };
 }
 
@@ -296,7 +305,9 @@ function shownMs(from: number, to: number, whole: boolean): number {
 /** The Startup every screen shows, in milliseconds; null when it is not known. */
 export function shownStartupMs(run: RunWithTimes, now: number): number | null {
   const { source, end } = momentsOf(run, now);
-  if (!hasStartup(run) || end === null) {
+  const knowsSource =
+    run.triggerDelayMs != null || CALLED.includes(run.trigger);
+  if (!(hasStartup(run) && knowsSource) || end === null) {
     return null;
   }
   return shownMs(source, end, end - source >= WHOLE_SECONDS_FROM_MS);
@@ -322,7 +333,7 @@ export function startupPartHelp(
   if (run.triggerDelayMs == null) {
     return CALLED.includes(run.trigger)
       ? help
-      : `${help} It is not known when this run was triggered, so Startup counts from its creation.`;
+      : `${help} It is not known for this run, so its whole Startup is not known either.`;
   }
   return run.trigger === "schedule"
     ? `${help} A schedule set to "Every N minutes" can wait up to a minute.`
@@ -389,9 +400,16 @@ export function startupParts(run: RunWithTimes, now: number): StartupPart[] {
     const stopped =
       neverStarted && (!wasPicked || run.startType === "in-process");
     queue = part("Queue", created, picked, stopped ? "stopped" : "done");
-  } else if (waiting && end !== null) {
+  } else if (waiting && !wasPicked && end !== null) {
     queue = part("Queue", created, end, "counting");
   }
+
+  // A run can be created only when it is picked up, a moment after the pickup.
+  const pickedUpAt = run.pickedUpAt == null ? null : msOf(run.pickedUpAt);
+  const runnerFrom =
+    pickedUpAt !== null && (waiting || run.runnerStartMs != null)
+      ? Math.max(pickedUpAt, created)
+      : null;
 
   const noRunner =
     run.startType === "in-process" ||
@@ -399,14 +417,14 @@ export function startupParts(run: RunWithTimes, now: number): StartupPart[] {
   let runner = word("Runner start", "Not recorded");
   if (noRunner) {
     runner = word("Runner start", "Not needed");
-  } else if (picked !== null && wasPicked && end !== null) {
+  } else if (runnerFrom !== null && end !== null) {
     let state: "done" | "counting" | "stopped" = "done";
     if (waiting) {
       state = "counting";
     } else if (neverStarted) {
       state = "stopped";
     }
-    runner = part("Runner start", picked, end, state);
+    runner = part("Runner start", runnerFrom, end, state);
   } else if (waiting) {
     runner = word("Runner start", "Not yet");
   } else if (neverStarted && picked !== null && !wasPicked) {
