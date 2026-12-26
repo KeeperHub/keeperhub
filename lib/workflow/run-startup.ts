@@ -180,15 +180,21 @@ export function causedAt(run: RunWithTimes): number {
   return msOf(run.sourceAt ?? run.startedAt);
 }
 
-/** "Dec 22, 2026, 23:00:00 GMT+2", in the reader's zone. */
+/** Whether causedAt is the real moment: a called run is created when it is triggered. */
+function knowsCause(run: RunWithTimes): boolean {
+  return run.sourceAt != null || CALLED.includes(run.trigger);
+}
+
+/** "Dec 22, 2026, 23:00:00 GMT+2", in the reader's zone; "created Dec 22, ..." when the cause's time is not known. */
 export function causedAtText(
   run: RunWithTimes,
   options?: { timeZone?: string }
 ): string {
-  return formatDateTimeWithZone(causedAt(run) / SECOND_MS, {
+  const at = formatDateTimeWithZone(causedAt(run) / SECOND_MS, {
     ...options,
     locale: "en-US",
   });
+  return knowsCause(run) ? at : `created ${at}`;
 }
 
 /** "23:00:33", in the reader's zone. */
@@ -449,9 +455,7 @@ export function runLineOf(run: RunWithTimes, stepCount: number): RunLine {
   const known = hasStartup(run);
   return {
     startedAt: run.startedAt,
-    causedAt:
-      run.sourceAt ??
-      (known && CALLED.includes(run.trigger) ? run.startedAt : null),
+    causedAt: knowsCause(run) ? new Date(causedAt(run)) : null,
     state: (known && LINE_STATES[run.startState ?? ""]) || "unknown",
     startupMs:
       run.startState === "waiting" ? null : shownStartupMs(run, Date.now()),
