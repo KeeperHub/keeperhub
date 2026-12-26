@@ -123,9 +123,16 @@ describe("text of the run screens", () => {
   });
 
   it("keeps a step's type apart from its name in Analytics", () => {
-    const source = readFileSync("components/analytics/runs-table.tsx", "utf8");
-    expect(source).toMatch(
-      /text-foreground\/60">\s*\(\{step\.nodeType\}\)<\/span>/
+    const type = elementsOf("components/analytics/runs-table.tsx", "span").find(
+      (span) => span.parent.getText().endsWith("({step.nodeType})</span>")
+    );
+    const name = type?.parent.parent;
+    if (!(type && name && ts.isJsxElement(name))) {
+      throw new Error("the type is not inside the name");
+    }
+    expect(attributeOf(type, "className")).toContain("text-foreground/60");
+    expect(attributeOf(name.openingElement, "className")).toContain(
+      "text-foreground/70"
     );
   });
 });
