@@ -29,8 +29,8 @@ import {
   analyticsRpcUsageAtom,
 } from "@/lib/atoms/analytics";
 import { cn } from "@/lib/utils";
+import { formatAverageDuration, formatDuration } from "@/lib/workflow/run-line";
 import { ExactFigure } from "./exact-figure";
-import { formatDuration } from "./kpi-cards";
 import {
   ChartSkeleton,
   ChartTooltip,
@@ -109,7 +109,7 @@ function summaryParts(summary: RpcUsageSummary): SummaryPart[] {
     },
     {
       key: "latency",
-      text: `avg latency ${formatDuration(summary.avgLatencyMs)}, max ${formatDuration(summary.maxLatencyMs)}`,
+      text: `avg latency ${formatAverageDuration(summary.avgLatencyMs)}, max ${formatDuration(summary.maxLatencyMs)}`,
     },
   ];
 }

@@ -76,6 +76,7 @@ import {
   NOT_MINED_YET_TEXT,
   PUBLIC_COPY_DROPPED_NEXT_STEP,
 } from "@/lib/workflow/executor/run-outcome-keys";
+import { formatDuration } from "@/lib/workflow/run-line";
 import {
   groupWaitingRuns,
   WAITING_STEPS_HEADING,
@@ -151,21 +152,6 @@ function formatGasNativeExact(
     return NO_VALUE;
   }
   return `${formatWeiToDecimal(wei)} ${chains.gasSymbol(network)}`.trimEnd();
-}
-
-function formatDuration(ms: number | null): string {
-  if (ms === null) {
-    return NO_VALUE;
-  }
-  if (ms < 1000) {
-    return `${Math.round(ms)}ms`;
-  }
-  if (ms < 60_000) {
-    return `${(ms / 1000).toFixed(1)}s`;
-  }
-  const minutes = Math.floor(ms / 60_000);
-  const seconds = Math.round((ms % 60_000) / 1000);
-  return `${minutes}m ${seconds}s`;
 }
 
 // Run-level gas: a run that spent on more than one chain can't sum into one

@@ -73,11 +73,14 @@ function spokenTimeAgo(date: string | Date, now: Date = new Date()): string {
   return parts === null ? "just now" : `${plural(parts.count, parts.unit)} ago`;
 }
 
-/** "850ms", "40s", "2m 05s", "1h 05m". */
+/** "850ms", "2.3s", "40s", "2m 05s", "1h 05m"; always rounded down. */
 export function shortDuration(ms: number): string {
   const whole = Math.max(0, Math.floor(ms));
   if (whole < SECOND_MS) {
     return `${whole}ms`;
+  }
+  if (whole < 10 * SECOND_MS) {
+    return `${Math.floor(whole / 100) / 10}s`;
   }
   if (whole < MINUTE_MS) {
     return `${Math.floor(whole / SECOND_MS)}s`;
@@ -90,11 +93,27 @@ export function shortDuration(ms: number): string {
   return `${Math.floor(whole / HOUR_MS)}h ${twoDigits(minutes)}m`;
 }
 
-/** "850 milliseconds", "40 seconds", "2 minutes 5 seconds", "1 hour 5 minutes". */
+/** What a table cell or a sentence writes for a length: a dash when there is none. */
+export function formatDuration(ms: number | null): string {
+  return ms === null ? "-" : shortDuration(ms);
+}
+
+/** The same for an average, which keeps one decimal up to a minute: "12.6s". */
+export function formatAverageDuration(ms: number | null): string {
+  if (ms === null || ms < SECOND_MS || ms >= MINUTE_MS) {
+    return formatDuration(ms);
+  }
+  return `${(Math.floor(ms / 100) / 10).toFixed(1)}s`;
+}
+
+/** "850 milliseconds", "2.3 seconds", "40 seconds", "2 minutes 5 seconds", "1 hour 5 minutes". */
 function spokenDuration(ms: number): string {
   const whole = Math.max(0, Math.floor(ms));
   if (whole < SECOND_MS) {
     return plural(whole, "millisecond");
+  }
+  if (whole < 10 * SECOND_MS) {
+    return plural(Math.floor(whole / 100) / 10, "second");
   }
   if (whole < MINUTE_MS) {
     return plural(Math.floor(whole / SECOND_MS), "second");
