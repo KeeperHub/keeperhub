@@ -182,6 +182,12 @@ describe("the Startup and Execution columns", () => {
           executionMs: undefined,
           durationMs: 4200,
         }),
+        run("event", {
+          trigger: "event",
+          sourceAt: null,
+          triggerDelayMs: null,
+          startupMs: null,
+        }),
         run("old", {
           startState: "not_recorded",
           startupMs: null,
@@ -199,6 +205,8 @@ describe("the Startup and Execution columns", () => {
     expect(cell("never", "execution")).toBe("-");
     expect(cell("hand", "startup")).toBe("0.3s");
     expect(cell("before", "execution")).toBe("4.2s");
+    // Its trigger time is not known, but its latency is.
+    expect(cell("event", "startup")).toBe("Standard latency-");
     expect(cell("old", "startup")).toBe("-");
     expect(container.textContent).toContain("Pending");
   });
