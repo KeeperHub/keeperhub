@@ -95,13 +95,17 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function show(executionPriority?: string, triggerType = "Pyth Price"): void {
+function show(
+  executionPriority?: string,
+  triggerType = "Pyth Price",
+  disabled = false
+): void {
   act(() => {
     root.render(
       <Provider store={store}>
         <TriggerConfig
           config={{ triggerType, executionPriority }}
-          disabled={false}
+          disabled={disabled}
           onUpdateConfig={onUpdateConfig}
         />
       </Provider>
@@ -202,6 +206,12 @@ describe("Startup latency", () => {
     expect(document.activeElement?.id).toBe("executionPriority");
     expect(container.querySelector('[data-open="true"]')).not.toBeNull();
     expect(store.get(focusStartupLatencyAtom)).toBe(false);
+  });
+
+  it("stays closed on arrival while it cannot be changed", () => {
+    store.set(focusStartupLatencyAtom, true);
+    show(undefined, undefined, true);
+    expect(container.querySelector('[data-open="true"]')).toBeNull();
   });
 
   it("is only on triggers that support it", () => {
