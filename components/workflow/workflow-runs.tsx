@@ -2421,6 +2421,7 @@ export function WorkflowRuns({
                     run={execution}
                     startupOpen={startupOpen[execution.id]}
                     steps={steps}
+                    stepsEndedAt={check?.startedAt ?? null}
                     stoppedBarClass={getStatusDotClass(status)}
                   />
                   {check && <CheckingTransactions key={check.startedAt} {...check} />}

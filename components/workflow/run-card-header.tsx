@@ -49,6 +49,14 @@ type RunCardHeaderProps = {
   onOpenVersion: (version: number) => void;
 };
 
+/** The title row's space for the pills over its end. */
+function pillRoom(hasLatency: boolean, hasVersion: boolean): string | false {
+  if (hasLatency) {
+    return hasVersion ? "pr-25.5" : "pr-10";
+  }
+  return hasVersion && "pr-16";
+}
+
 export function RunCardHeader({
   runNumber,
   status,
@@ -100,11 +108,11 @@ export function RunCardHeader({
           onClick={onSelect}
           type="button"
         >
-          {/* The word goes under the number where it does not fit beside it and the version. */}
+          {/* The word goes under the number where it does not fit beside it and the pills. */}
           <div
             className={cn(
               "mb-1 flex flex-wrap items-center gap-x-2",
-              ranVersion !== null && "pr-16"
+              pillRoom(latency !== null, ranVersion !== null)
             )}
           >
             <span className="font-semibold text-sm">{isLinked ? "Linked run" : `Run #${runNumber}`}</span>

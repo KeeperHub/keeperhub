@@ -233,12 +233,17 @@ describe("status word", () => {
     );
   });
 
-  it("may go under the number, and keeps clear of the version", () => {
-    expect(render({ ranVersion: 12 })).toContain(
-      "flex-wrap items-center gap-x-2 pr-16"
-    );
-    expect(render({ ranVersion: null })).not.toContain("pr-16");
-  });
+  it.each([
+    ["no pill", {}, "gap-x-2"],
+    ["the version", { ranVersion: 12 }, "gap-x-2 pr-16"],
+    ["the latency", { latency: "low" }, "gap-x-2 pr-10"],
+    ["both", { latency: "low", ranVersion: 12 }, "gap-x-2 pr-25.5"],
+  ] as const)(
+    "may go under the number, and keeps clear of %s",
+    (_, pills, classes) => {
+      expect(render(pills)).toContain(`flex-wrap items-center ${classes}"`);
+    }
+  );
 });
 
 describe("runCardStepCount", () => {

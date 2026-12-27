@@ -35,7 +35,7 @@ The first entry shows your trigger node:
 
 Each action node shows:
 - Action name and type
-- Execution duration in milliseconds
+- Execution duration
 - Input data received from previous nodes
 - Output data generated
 - Any errors encountered

@@ -207,6 +207,53 @@ describe("an opened run", () => {
     expect(container.textContent).not.toContain("Check balance");
   });
 
+  it("holds Execution at the last step's end while its transactions are checked", async () => {
+    vi.useFakeTimers({ now: Date.parse(at(37_000)) });
+    try {
+      const running = { status: "running", completedAt: null, duration: null };
+      const sent = {
+        ...LOGS[0],
+        completedAt: at(36_000),
+        output: { transactionHash: `0x${"ab".repeat(32)}`, chainId: 1 },
+      };
+      await show({ ...running, executionMs: null }, [sent]);
+      const advance = async (ms: number): Promise<void> => {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      };
+      await advance(0);
+      expect(button("Execution")?.textContent).toMatch(/^Execution5s/);
+      await press("Startup");
+      await advance(60_000);
+      expect(button("Execution")?.textContent).toMatch(/^Execution5s/);
+      expect(container.textContent).toContain("Checking transactions");
+      await press("Execution");
+      expect(container.textContent).toContain("Checking transactions");
+      // The line has gone by then; the time still stands.
+      await advance(180_000);
+      expect(container.textContent).not.toContain("Checking transactions");
+      expect(button("Execution")?.textContent).toMatch(/^Execution5s/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not say that a run that never started has no steps", async () => {
+    await show(
+      {
+        ...WAITING,
+        status: "system_error",
+        completedAt: at(300_000),
+        startState: "never_started",
+      },
+      []
+    );
+    await press("Steps of run #1");
+    expect(container.textContent).toContain("Never started");
+    expect(container.textContent).not.toContain("No steps recorded");
+  });
+
   it("keeps the Execution heading of a failed run without step details", async () => {
     await show({ status: "error", error: "Reverted" }, []);
     await press("Steps of run #1");

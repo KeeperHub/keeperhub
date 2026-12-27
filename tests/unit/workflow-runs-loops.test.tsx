@@ -165,6 +165,7 @@ describe("a loop in the Runs panel", () => {
     expect(row("Iteration 1")?.textContent).toBe("Iteration 1<1ms");
     expect(row("Iteration 1")?.querySelector(TITLE)).not.toBeNull();
     expect(rowText("read")).toBe("readSuccess<1ms");
+    expect(row("read")?.textContent).toMatch(/\d{2}:\d{2}:\d{2}/);
     expect(row("read")?.querySelector(TITLE)).not.toBeNull();
     expect(row("Iteration 2")?.textContent).toBe("Iteration 23s");
   });
@@ -249,6 +250,14 @@ describe("a loop in the Runs panel", () => {
         button.textContent?.startsWith("Iteration 1")
       );
       expect(inner[1]?.textContent).toBe(innerIteration);
+      // A loop's steps move in once, however deep they are.
+      await act(async () => {
+        inner[1]?.click();
+      });
+      for (const name of ["inner loop", "read"]) {
+        expect(row(name)?.className, name).toContain("pl-19.5");
+      }
+      expect(row("loop")?.className).toContain("pl-12.5");
     }
   );
 });

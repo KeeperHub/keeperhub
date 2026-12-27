@@ -24,6 +24,7 @@ vi.mock("@/lib/api-client", async (importOriginal) => ({
 }));
 
 import { WorkflowRuns } from "@/components/workflow/workflow-runs";
+import { noteServerDate } from "@/lib/server-clock";
 import { transactionCheckOf } from "@/lib/workflow/checking-transactions";
 import { currentWorkflowIdAtom } from "@/lib/workflow/store";
 
@@ -224,6 +225,19 @@ describe("the Checking transactions line of an open run", () => {
     expect(line()).toBe("Checking transactions");
     await wait(180_000);
     expect(line()).toBeUndefined();
+  });
+
+  it("shows when the device clock is an hour ahead of the server's", async () => {
+    answer("running", [step("a", 5)]);
+    vi.setSystemTime(Date.parse(at(5 + 3600)));
+    noteServerDate(new Date(at(5)).toUTCString());
+    try {
+      await open(Date.now());
+      await wait(4000);
+      expect(line()).toBe("Checking transactions");
+    } finally {
+      noteServerDate(new Date().toUTCString());
+    }
   });
 
   it("shows for a transaction kept beside a cut output", async () => {

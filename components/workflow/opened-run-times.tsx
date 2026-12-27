@@ -50,6 +50,8 @@ export function RunCause({
 
 type OpenedRunTimesProps = {
   run: RunWithTimes;
+  /** When its last step ended, while only its transactions are still checked. */
+  stepsEndedAt: number | null;
   stoppedBarClass: string;
   canEdit: boolean;
   isOffToday: boolean;
@@ -64,6 +66,7 @@ type OpenedRunTimesProps = {
 /** The Startup and Execution groups of an opened run. */
 export function OpenedRunTimes({
   run,
+  stepsEndedAt,
   stoppedBarClass,
   canEdit,
   isOffToday,
@@ -109,7 +112,7 @@ export function OpenedRunTimes({
         name="Execution"
         onToggle={steps ? () => setExecutionOpen(!executionOpen) : undefined}
         spokenValue={counting && !waiting ? "still running" : undefined}
-        value={executionValue(run, now)}
+        value={executionValue(run, Math.min(now, stepsEndedAt ?? now))}
       />
       {executionOpen && steps}
     </div>

@@ -20,7 +20,7 @@ Panel showing workflow execution history and real-time logs. Displays a list of 
 ## Anatomy
 
 1. **Runs List** -- scrollable list of execution runs
-2. **Run Item** -- run number, status dot, latency pill, version pill, time ago and step count; its times are only in the hover text and the opened run
+2. **Run Item** -- run number, status word and dot, latency pill, version pill, time ago and step count; its times are only in the hover text and the opened run
 3. **Opened run** -- the cause and its time, then two groups: Startup (closed at first; open for a run that waits or never started) and Execution (open)
 4. **Step Results** -- expandable section showing each step's outcome
 5. **Log Output** -- raw log text for each step
@@ -49,6 +49,7 @@ Panel showing workflow execution history and real-time logs. Displays a list of 
 
 - **Latency icon**: `Zap`, filled for Low latency, outlined for Standard latency, never in a status colour. 14px in the pill, 12px elsewhere.
 - **Positions** from the left edge of the body: arrows at 0, content of both groups at 22px, step circle at 22px, step name at 50px. A loop's steps move in once (circle 50px, name 78px), however deep they are.
+- **Title row**: keeps room for the pills it has (`pr-25.5` for both, `pr-16` version, `pr-10` latency); the status word goes under the number where it does not fit.
 - **Explained text** (`ExplainedText`): a dotted underline, `decoration-foreground/45`; opens on hover, focus and tap.
 - **Lengths**: milliseconds under a second (Startup and its parts: seconds, `0.1s` at least), one decimal under 10 seconds, then whole seconds, always rounded down.
 
@@ -62,6 +63,7 @@ Panel showing workflow execution history and real-time logs. Displays a list of 
 | Run never started | Startup open; the part it stopped in reads "stopped" with a bar in the status colour; Execution reads "Never started" |
 | Run idle | Neutral border, timestamp shown |
 | Run active | Blue/pulsing indicator, auto-polling |
+| Checking transactions | A small spinner and "Checking transactions" under the steps, also when Execution is closed; Execution stands still at the last step's end |
 | Run success | Green badge, all steps green |
 | Run error | Red badge, failed step highlighted; the run's error box is left to the failed step, except a late revert's loop-back line, which still shows there with the run's own message (a separate event); its refusal-fix link stays hidden |
 | Run cancelled | Gray badge, "Cancelled" label |
