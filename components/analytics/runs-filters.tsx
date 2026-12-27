@@ -41,52 +41,41 @@ import { useLazyFacet } from "./use-lazy-facet";
 
 type StatusGroup = {
   key: string;
+  /** The name of a group of several; one status goes by its own word. */
   label: string;
   members: Array<{
     value: NormalizedStatus;
-    label: string;
     hint?: string;
     description?: string;
   }>;
 };
 
+function singleStatus(value: NormalizedStatus): StatusGroup {
+  return {
+    key: value,
+    label: STATUS_DISPLAY[value].label,
+    members: [{ value }],
+  };
+}
+
 // Ordered by how often a reader reaches for them: the healthy case, then what
 // is still in flight, then the failures with their kinds nested under
 // one parent so all of them can be selected in a single click.
 const STATUS_GROUPS: StatusGroup[] = [
-  {
-    key: "success",
-    label: "Success",
-    members: [{ value: "success", label: "Success" }],
-  },
+  singleStatus("success"),
   {
     key: "in-flight",
     label: "In flight",
-    members: [
-      { value: "pending", label: "Pending" },
-      { value: "running", label: "Running" },
-    ],
+    members: [{ value: "pending" }, { value: "running" }],
   },
   {
     key: "errors",
     label: "Errors",
     members: [...ERROR_KINDS],
   },
-  {
-    key: "cancelled",
-    label: "Cancelled",
-    members: [{ value: "cancelled", label: "Cancelled" }],
-  },
-  {
-    key: "skipped",
-    label: "Skipped",
-    members: [{ value: "skipped", label: "Skipped" }],
-  },
-  {
-    key: "not_landed",
-    label: "Not landed",
-    members: [{ value: "not_landed", label: "Not landed" }],
-  },
+  singleStatus("cancelled"),
+  singleStatus("skipped"),
+  singleStatus("not_landed"),
 ];
 
 const SOURCE_OPTIONS: Array<{ value: RunSource; label: string }> = [
@@ -177,7 +166,7 @@ function StatusFilter(): ReactNode {
                   hint={member.hint}
                   indented
                   key={member.value}
-                  label={member.label}
+                  label={STATUS_DISPLAY[member.value].label}
                   onToggle={() => toggleMember(member.value)}
                 />
               ))}
@@ -255,7 +244,7 @@ function NetworkFilter(): ReactNode {
       selectedCount={networks.length}
     >
       {options.length === 0 ? (
-        <p className="px-2 py-3 text-center text-muted-foreground text-xs">
+        <p className="px-2 py-3 text-center text-foreground/70 text-xs">
           No networks in this period
         </p>
       ) : (
@@ -492,9 +481,9 @@ function SearchBox(): ReactNode {
 
   return (
     <div className="relative w-56">
-      <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
+      <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-foreground/70" />
       <Input
-        className="h-8 pl-9 text-sm"
+        className="h-8 pl-9 text-sm placeholder:text-foreground/70"
         onChange={(e) => setDraft(e.target.value)}
         placeholder="Search name or run id..."
         value={draft}
@@ -552,7 +541,7 @@ function ClearAllButton(): ReactNode {
 
   return (
     <Button
-      className="h-8 px-2 text-muted-foreground text-xs"
+      className="h-8 px-2 text-foreground/70 text-xs"
       onClick={clearAll}
       size="sm"
       variant="ghost"

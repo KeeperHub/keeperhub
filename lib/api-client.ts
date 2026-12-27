@@ -1075,6 +1075,8 @@ export const workflowApi = {
         startedAt: Date;
         completedAt: Date | null;
         duration: string | null;
+        /** Set once the run was deleted. */
+        deletedAt?: Date | null;
         // Hashes a late landing adds name the step they landed for (and, unmatched, its loop-back pass).
         transactionHashes?: Array<{
           hash?: string;
@@ -1092,7 +1094,7 @@ export const workflowApi = {
           nodes: unknown;
           edges: unknown;
         };
-      };
+      } & Partial<RunTimes>;
       logs: Array<{
         id: string;
         executionId: string;
@@ -1114,7 +1116,7 @@ export const workflowApi = {
         rpcFailedOver: boolean | null;
         rpcEndpoints: RpcEndpointUsageView[];
       }>;
-    }>(`/api/workflows/executions/${executionId}/logs`),
+    }>(`/api/workflows/executions/${encodeURIComponent(executionId)}/logs`),
 
   // Cancel a running execution
   cancelExecution: (executionId: string) =>

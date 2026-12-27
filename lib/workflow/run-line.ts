@@ -93,6 +93,23 @@ export function shortDuration(ms: number): string {
   return `${Math.floor(whole / HOUR_MS)}h ${twoDigits(minutes)}m`;
 }
 
+/** What a table cell or a sentence writes for a length: a dash when there is none. */
+export function formatDuration(ms: number | null): string {
+  return ms === null ? "-" : shortDuration(ms);
+}
+
+/** The same for an average: "0.54ms" under 1 ms, and one decimal from a second up to a minute, "12.6s". */
+export function formatAverageDuration(ms: number | null): string {
+  if (ms !== null && ms > 0 && ms < 1) {
+    const floored = Math.floor(ms * 1000) / 1000;
+    return floored === 0 ? "<0.001ms" : `${floored}ms`;
+  }
+  if (ms === null || ms < SECOND_MS || ms >= MINUTE_MS) {
+    return formatDuration(ms);
+  }
+  return `${(Math.floor(ms / 100) / 10).toFixed(1)}s`;
+}
+
 /** "850 milliseconds", "2.3 seconds", "40 seconds", "2 minutes 5 seconds", "1 hour 5 minutes". */
 function spokenDuration(ms: number): string {
   const whole = Math.max(0, Math.floor(ms));

@@ -27,16 +27,16 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import {
-  FAILURE_KINDS,
-  failureKindDescription,
-} from "@/lib/analytics/failure-kinds";
+import { FAILURE_KINDS } from "@/lib/analytics/failure-kinds";
 import { buildRunsQuery, runsPageCount } from "@/lib/analytics/runs-query";
 import {
   normalizeRunsResponse,
   type WireRunsResponse,
 } from "@/lib/analytics/runs-response";
-import { STATUS_DISPLAY } from "@/lib/analytics/status-display";
+import {
+  failureKindDescription,
+  STATUS_DISPLAY,
+} from "@/lib/analytics/status-display";
 import type {
   NormalizedStatus,
   RunAlert,
@@ -77,6 +77,8 @@ import {
   NOT_MINED_YET_TEXT,
   PUBLIC_COPY_DROPPED_NEXT_STEP,
 } from "@/lib/workflow/executor/run-outcome-keys";
+import { formatDuration } from "@/lib/workflow/run-line";
+import { runPath } from "@/lib/workflow/run-links";
 import {
   groupWaitingRuns,
   WAITING_STEPS_HEADING,
@@ -147,21 +149,6 @@ function formatGasNativeExact(
     return NO_VALUE;
   }
   return `${formatWeiToDecimal(wei)} ${chains.gasSymbol(network)}`.trimEnd();
-}
-
-function formatDuration(ms: number | null): string {
-  if (ms === null) {
-    return NO_VALUE;
-  }
-  if (ms < 1000) {
-    return `${Math.round(ms)}ms`;
-  }
-  if (ms < 60_000) {
-    return `${(ms / 1000).toFixed(1)}s`;
-  }
-  const minutes = Math.floor(ms / 60_000);
-  const seconds = Math.round((ms % 60_000) / 1000);
-  return `${minutes}m ${seconds}s`;
 }
 
 // Run-level gas: a run that spent on more than one chain can't sum into one
@@ -331,7 +318,7 @@ function AlertSentChip({
   return (
     <a
       className={cn(
-        "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-muted-foreground text-xs hover:bg-muted hover:text-foreground",
+        "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-foreground/70 text-xs hover:bg-muted hover:text-foreground",
         alert.state === "failed" && "border-destructive/50 text-destructive"
       )}
       data-state={alert.state}
@@ -383,7 +370,7 @@ function CopyErrorButton({ text }: { text: string }): ReactNode {
       <TooltipTrigger asChild>
         <button
           aria-label="Copy error message"
-          className="shrink-0 rounded p-0.5 text-muted-foreground transition hover:text-foreground"
+          className="shrink-0 rounded p-0.5 text-foreground/70 transition hover:text-foreground"
           onClick={handleCopy}
           type="button"
         >
@@ -437,24 +424,22 @@ function StepLogRow({ step }: StepLogRowProps): ReactNode {
               getStepStatusColor(step.status)
             )}
           />
-          <span className="min-w-0 truncate text-xs text-muted-foreground">
+          <span className="min-w-0 truncate text-xs text-foreground/70">
             {step.nodeName}
-            <span className="ml-1.5 text-muted-foreground/60">
-              ({step.nodeType})
-            </span>
+            <span className="ml-1.5 text-foreground/60">({step.nodeType})</span>
           </span>
           <StepRpcEndpoint linked step={step} />
           <StepRpcEndpointsInline step={step} />
           {step.error ? <StepErrorMessage message={step.error} /> : null}
         </div>
       </td>
-      <td className="whitespace-nowrap py-1.5 pr-3 text-xs text-muted-foreground">
+      <td className="whitespace-nowrap py-1.5 pr-3 text-xs text-foreground/70">
         {formatDuration(step.durationMs)}
       </td>
-      <td className="whitespace-nowrap py-1.5 pr-3 text-xs text-muted-foreground">
+      <td className="whitespace-nowrap py-1.5 pr-3 text-xs text-foreground/70">
         {step.network ? chains.name(step.network) : NO_VALUE}
       </td>
-      <td className="whitespace-nowrap py-1.5 pr-3 text-xs text-muted-foreground">
+      <td className="whitespace-nowrap py-1.5 pr-3 text-xs text-foreground/70">
         <span className="inline-flex items-center gap-1.5">
           {formatGasNativeExact(step.gasCostWei, step.network, chains)}
           {step.sponsored ? (
@@ -543,7 +528,7 @@ function ExpandedStepRows({
         {outcomeNote && (
           <tr>
             <td
-              className="py-2 pl-10 pr-3 text-xs text-muted-foreground"
+              className="py-2 pl-10 pr-3 text-xs text-foreground/70"
               colSpan={8}
             >
               <span className="wrap-anywhere" data-testid="run-outcome-note">
@@ -562,7 +547,7 @@ function ExpandedStepRows({
   const errorMessage = getCustomerRunErrorMessage(run) ?? outcomeNote;
   return (
     <tr>
-      <td className="py-2 pl-10 pr-3 text-xs text-muted-foreground" colSpan={8}>
+      <td className="py-2 pl-10 pr-3 text-xs text-foreground/70" colSpan={8}>
         <div className="flex items-start gap-2">
           {errorMessage ? (
             <Tooltip>
@@ -591,6 +576,35 @@ function ExpandedStepRows({
         </div>
       </td>
     </tr>
+  );
+}
+
+/** Opens and closes a row, for the keyboard and screen readers too. */
+function RowToggle({
+  expanded,
+  label,
+  onToggle,
+}: {
+  expanded: boolean;
+  label: string;
+  onToggle: () => void;
+}): ReactNode {
+  const ChevronIcon = expanded ? ChevronDown : ChevronRight;
+  return (
+    // 24px, and 44px on touch, without moving the arrow or the columns.
+    <button
+      aria-expanded={expanded}
+      aria-label={label}
+      className="-m-1 -outline-offset-2 flex size-6 items-center justify-center rounded pointer-coarse:-m-3.5 pointer-coarse:size-11"
+      onClick={(event) => {
+        // The row opens on a click too.
+        event.stopPropagation();
+        onToggle();
+      }}
+      type="button"
+    >
+      <ChevronIcon className="size-4 text-foreground/70" />
+    </button>
   );
 }
 
@@ -642,8 +656,12 @@ function ExpandableRunRow({
     run.source === "workflow"
       ? (run.workflowName ?? "Unnamed Workflow")
       : (run.directType ?? "Direct Execution");
-
-  const ChevronIcon = expanded ? ChevronDown : ChevronRight;
+  const timeAgo = formatTimeAgo(run.startedAt);
+  const toggle = (): void => {
+    handleToggleExpand().catch(() => {
+      /* noop - the row shows that it has no steps */
+    });
+  };
 
   return (
     <>
@@ -652,18 +670,19 @@ function ExpandableRunRow({
           "group cursor-pointer transition-colors hover:bg-muted/50",
           expanded && "bg-muted/30"
         )}
-        onClick={() => {
-          handleToggleExpand().catch(() => {
-            /* noop - errors handled with toast in handlePageChange */
-          });
-        }}
+        onClick={toggle}
       >
         <td className="w-8 py-3 pl-3">
-          <ChevronIcon className="size-4 text-muted-foreground" />
+          <RowToggle
+            expanded={expanded}
+            label={`Run of ${runName}, ${STATUS_DISPLAY[run.status].label}, ${timeAgo}`}
+            onToggle={toggle}
+          />
         </td>
         <WorkflowNameCell
           isDeleted={isDeleted}
           name={runName}
+          runId={run.id}
           source={run.source}
           workflowId={run.workflowId}
         />
@@ -678,7 +697,7 @@ function ExpandableRunRow({
         <td className="py-3 pr-3">
           <SourceBadge source={run.source} />
         </td>
-        <td className="whitespace-nowrap py-3 pr-3 text-sm text-muted-foreground">
+        <td className="whitespace-nowrap py-3 pr-3 text-sm text-foreground/70">
           {formatDuration(run.durationMs)}
         </td>
         {/* Network and Gas are the two columns read off the step logs, so they
@@ -688,7 +707,7 @@ function ExpandableRunRow({
             Sponsored gas comes from the credit ledger, which no pass deletes,
             and blanking it on age would hide a number that is still there. */}
         <td
-          className="whitespace-nowrap py-3 pr-3 text-sm text-muted-foreground"
+          className="whitespace-nowrap py-3 pr-3 text-sm text-foreground/70"
           title={
             networkExpired
               ? STEP_LOGS_EXPIRED_MESSAGE
@@ -698,13 +717,13 @@ function ExpandableRunRow({
           {networkExpired ? "—" : formatNetworks(run.networks, chains)}
         </td>
         <td
-          className="whitespace-nowrap py-3 pr-3 text-sm text-muted-foreground"
+          className="whitespace-nowrap py-3 pr-3 text-sm text-foreground/70"
           title={gasExpired ? STEP_LOGS_EXPIRED_MESSAGE : undefined}
         >
           {gasExpired ? "—" : runGasDisplay(run, chains)}
         </td>
-        <td className="whitespace-nowrap py-3 pr-3 text-right text-sm text-muted-foreground">
-          {formatTimeAgo(run.startedAt)}
+        <td className="whitespace-nowrap py-3 pr-3 text-right text-sm text-foreground/70">
+          {timeAgo}
         </td>
       </tr>
       {expanded ? (
@@ -766,7 +785,6 @@ function WaitingGroupRow({
 
   const runName = latest.workflowName ?? "Unnamed Workflow";
   const isDeleted = isWorkflowDeleted(latest);
-  const ChevronIcon = expanded ? ChevronDown : ChevronRight;
   return (
     <>
       <tr
@@ -779,27 +797,21 @@ function WaitingGroupRow({
         title={waitingRowTitle(group, textOptions)}
       >
         <td className="w-8 py-3 pl-3">
-          <button
-            aria-expanded={expanded}
-            aria-label={`${expanded ? "Collapse" : "Expand"} waiting runs of ${runName}`}
-            className="flex items-center rounded"
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggle();
-            }}
-            type="button"
-          >
-            <ChevronIcon className="size-4 text-muted-foreground" />
-          </button>
+          <RowToggle
+            expanded={expanded}
+            label={`Waiting runs of ${runName}`}
+            onToggle={onToggle}
+          />
         </td>
         <WorkflowNameCell
           isDeleted={isDeleted}
           linkTestId="analytics-waiting-workflow-link"
           name={runName}
+          runId={latest.id}
           source={latest.source}
           workflowId={latest.workflowId}
         >
-          <div className="font-mono text-muted-foreground text-xs">
+          <div className="font-mono text-foreground/70 text-xs">
             {waitingRowLine(group, textOptions)}
           </div>
         </WorkflowNameCell>
@@ -817,22 +829,22 @@ function WaitingGroupRow({
         <td className="py-3 pr-3">
           <SourceBadge source={latest.source} />
         </td>
-        <td className="py-3 pr-3 text-muted-foreground text-sm">{NO_VALUE}</td>
+        <td className="py-3 pr-3 text-foreground/70 text-sm">{NO_VALUE}</td>
         <td
-          className="whitespace-nowrap py-3 pr-3 text-muted-foreground text-sm"
+          className="whitespace-nowrap py-3 pr-3 text-foreground/70 text-sm"
           data-testid="analytics-waiting-network"
           title={latest.networks.map(chains.name).join(", ")}
         >
           {formatNetworks(latest.networks, chains)}
         </td>
         <td
-          className="whitespace-nowrap py-3 pr-3 text-muted-foreground text-sm"
+          className="whitespace-nowrap py-3 pr-3 text-foreground/70 text-sm"
           data-testid="analytics-waiting-gas"
         >
           {/* A run that paid gas has its own row, never a waiting one. */}
           {NO_VALUE}
         </td>
-        <td className="whitespace-nowrap py-3 pr-3 text-right text-muted-foreground text-sm">
+        <td className="whitespace-nowrap py-3 pr-3 text-right text-foreground/70 text-sm">
           {formatTimeAgo(latest.startedAt)}
         </td>
       </tr>
@@ -842,7 +854,7 @@ function WaitingGroupRow({
             <td className="p-0" colSpan={8}>
               {/* Pinned to the visible width of the scrolling table, so it wraps on a phone. */}
               <div
-                className="sticky left-0 flex w-[100cqw] flex-col gap-1 py-2 pr-3 pl-10 text-muted-foreground text-xs"
+                className="sticky left-0 flex w-[100cqw] flex-col gap-1 py-2 pr-3 pl-10 text-foreground/70 text-xs"
                 data-testid="analytics-waiting-details"
               >
                 {waitingDetails(group, textOptions).map((line) => (
@@ -858,7 +870,7 @@ function WaitingGroupRow({
             <tr>
               <td className="p-0" colSpan={8}>
                 <div
-                  className="sticky left-0 w-[100cqw] pt-2 pr-3 pl-10 font-mono text-muted-foreground text-xs"
+                  className="sticky left-0 w-[100cqw] pt-2 pr-3 pl-10 font-mono text-foreground/70 text-xs"
                   data-testid="analytics-waiting-steps-heading"
                 >
                   {WAITING_STEPS_HEADING}
@@ -885,10 +897,11 @@ function isWorkflowDeleted(run: UnifiedRun): boolean {
   return run.workflowDeleted ?? run.workflowName === DELETED_WORKFLOW_NAME;
 }
 
-/** The Name cell: the run's name and, for a workflow run, a link that opens it in a new tab. */
+/** The Name cell: the run's name and, for a workflow run, a link that opens the run in a new tab. */
 function WorkflowNameCell({
   name,
   isDeleted,
+  runId,
   source,
   workflowId,
   linkTestId,
@@ -896,6 +909,7 @@ function WorkflowNameCell({
 }: {
   name: string;
   isDeleted: boolean;
+  runId: string;
   source: UnifiedRun["source"];
   workflowId: string | null;
   linkTestId?: string;
@@ -907,14 +921,14 @@ function WorkflowNameCell({
         <span
           className={cn(
             "font-medium text-sm capitalize",
-            isDeleted && "text-muted-foreground italic line-through"
+            isDeleted && "text-foreground/70 italic line-through"
           )}
         >
           {name}
         </span>
         {source === "workflow" && isDeleted ? (
           <Badge
-            className="text-muted-foreground"
+            className="text-foreground/70"
             data-testid="analytics-run-deleted-badge"
             title="This workflow was deleted. The run history is kept."
             variant="outline"
@@ -924,15 +938,15 @@ function WorkflowNameCell({
         ) : null}
         {source === "workflow" && workflowId && !isDeleted ? (
           <a
-            aria-label={`Open ${name} in a new tab`}
+            aria-label={`Open this run of ${name} in a new tab`}
             className="opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
             data-testid={linkTestId}
-            href={`/workflows/${workflowId}`}
+            href={runPath(workflowId, runId)}
             onClick={(event) => event.stopPropagation()}
             rel="noopener"
             target="_blank"
           >
-            <ExternalLink className="size-3.5 text-muted-foreground" />
+            <ExternalLink className="size-3.5 text-foreground/70" />
           </a>
         ) : null}
       </div>
@@ -979,7 +993,7 @@ export function Pagination({
       aria-label="Pagination"
       className="flex flex-wrap items-center gap-x-2 gap-y-1"
     >
-      <span className="whitespace-nowrap font-medium text-muted-foreground text-xs tabular-nums">
+      <span className="whitespace-nowrap font-medium text-foreground/70 text-xs tabular-nums">
         {rangeStart.toLocaleString()}&ndash;{rangeEnd.toLocaleString()} of{" "}
         {total.toLocaleString()}
       </span>
@@ -1046,7 +1060,7 @@ export function RunsTableContent({
 
   if (isEmpty) {
     return (
-      <div className="py-8 text-center text-sm text-muted-foreground">
+      <div className="py-8 text-center text-sm text-foreground/70">
         No runs found for the selected filters
       </div>
     );
@@ -1058,7 +1072,7 @@ export function RunsTableContent({
     >
       <table className="min-w-[700px] w-full text-left">
         <thead>
-          <tr className="border-b text-xs text-muted-foreground">
+          <tr className="border-b text-xs text-foreground/70">
             <th className="w-8 pb-2 pl-3" />
             <th className="pb-2 pr-3 font-medium">Name</th>
             <th className="pb-2 pr-3 font-medium">Status</th>

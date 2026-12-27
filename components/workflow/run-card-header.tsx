@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { TOOLTIP_SURFACE } from "@/components/ui/explained-text";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { statusText } from "@/lib/workflow/run-status-text";
 import {
   type RunLine,
   runLineSpoken,
@@ -15,22 +16,7 @@ import {
 import { LATENCY_NAMES, type Latency } from "@/lib/workflow/run-startup";
 import { RunPill, VersionPill } from "./run-pill";
 import { LatencyIcon } from "./start-type-label";
-
-// A run's status in a word or two, for the status button's name.
-const SPOKEN_STATUS: Record<string, string> = {
-  success: "succeeded",
-  error: "failed",
-  system_error: "system error",
-  running: "running",
-  cancelled: "cancelled",
-  skipped: "skipped",
-  not_landed: "not landed",
-  unconfirmed: "unconfirmed",
-};
-
-function spokenRunStatus(status: string): string {
-  return SPOKEN_STATUS[status] ?? "pending";
-}
+import { StatusTooltip } from "./status-tooltip";
 
 /** The step count a card shows: an open run's loaded logs can be a poll ahead of the list. */
 export function runCardStepCount(
@@ -45,9 +31,9 @@ export function runCardStepCount(
 }
 
 type RunCardHeaderProps = {
-  runNumber: number;
+  /** Null for a linked run outside the loaded list, whose number is not known. */
+  runNumber: number | null;
   status: string;
-  statusTitle: string;
   statusDotClass: string;
   statusIcon: ReactNode;
   isExpanded: boolean;
@@ -66,7 +52,6 @@ type RunCardHeaderProps = {
 export function RunCardHeader({
   runNumber,
   status,
-  statusTitle,
   statusDotClass,
   statusIcon,
   isExpanded,
@@ -80,27 +65,31 @@ export function RunCardHeader({
   onOpenVersion,
 }: RunCardHeaderProps): ReactNode {
   const { startedAt, stepCount } = line;
-  const stepsName = `Steps of run #${runNumber}`;
+  const { word, sentence } = statusText(status);
+  const isLinked = runNumber === null;
+  const runName = isLinked ? "the linked run" : `run #${runNumber}`;
+  const stepsName = `Steps of ${runName}`;
   return (
     <div className="flex w-full items-center gap-3 p-4">
       {/* Grows to 44px on touch without moving the card's content. */}
-      <button
-        aria-expanded={isExpanded}
-        aria-label={`${stepsName}, ${spokenRunStatus(status)}`}
-        className="flex size-6 shrink-0 items-center justify-center rounded-full border-0 transition-colors hover:bg-muted pointer-coarse:-m-2.5 pointer-coarse:size-11"
-        onClick={onToggle}
-        type="button"
-      >
-        <div
-          className={cn(
-            "flex size-5 items-center justify-center rounded-full border-0",
-            statusDotClass
-          )}
-          title={statusTitle}
+      <StatusTooltip sentence={sentence} word={word}>
+        <button
+          aria-expanded={isExpanded}
+          aria-label={`${stepsName}, ${word.toLowerCase()}`}
+          className="flex size-6 shrink-0 items-center justify-center rounded-full border-0 transition-colors hover:bg-muted pointer-coarse:-m-2.5 pointer-coarse:size-11"
+          onClick={onToggle}
+          type="button"
         >
-          {statusIcon}
-        </div>
-      </button>
+          <div
+            className={cn(
+              "flex size-5 items-center justify-center rounded-full border-0",
+              statusDotClass
+            )}
+          >
+            {statusIcon}
+          </div>
+        </button>
+      </StatusTooltip>
 
       {/* The pills sit on the title row, so the info line has the full width. */}
       <div className="relative min-w-0 flex-1">
@@ -111,8 +100,17 @@ export function RunCardHeader({
           onClick={onSelect}
           type="button"
         >
-          <div className="mb-1 flex items-center gap-2">
-            <span className="font-semibold text-sm">Run #{runNumber}</span>
+          {/* The word goes under the number where it does not fit beside it and the version. */}
+          <div
+            className={cn(
+              "mb-1 flex flex-wrap items-center gap-x-2",
+              ranVersion !== null && "pr-16"
+            )}
+          >
+            <span className="font-semibold text-sm">{isLinked ? "Linked run" : `Run #${runNumber}`}</span>
+            <span className="whitespace-nowrap text-foreground/70 text-xs">
+              {word}
+            </span>
           </div>
           <div
             className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-foreground/70 text-xs tabular-nums"
@@ -150,7 +148,7 @@ export function RunCardHeader({
             <Tooltip>
               <TooltipTrigger asChild>
                 <RunPill
-                  aria-label={`${LATENCY_NAMES[latency]}, show startup of run #${runNumber}`}
+                  aria-label={`${LATENCY_NAMES[latency]}, show startup of ${runName}`}
                   onClick={onOpenStartup}
                 >
                   <LatencyIcon className="size-3.5" latency={latency} />
