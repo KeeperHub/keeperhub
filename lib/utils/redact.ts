@@ -112,6 +112,38 @@ function maskValue(value: string): string {
   return `${stars}${last4}`;
 }
 
+// Larger strings are left as they are, so a big payload is never parsed on every log write.
+const MAX_JSON_STRING_LENGTH = 64 * 1024;
+
+/**
+ * A JSON object or array held as a string (HTTP headers, static config) hides
+ * its keys from the walk: parse it, redact it, and re-serialize it only when
+ * something was masked, so every other string keeps its exact text.
+ */
+function redactJsonString(text: string, depth: number): string {
+  if (text.length > MAX_JSON_STRING_LENGTH) {
+    return text;
+  }
+  const start = text.trimStart()[0];
+  if (start !== "{" && start !== "[") {
+    return text;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  if (parsed === null || typeof parsed !== "object") {
+    return text;
+  }
+  const redacted = redactObject(parsed, depth + 1);
+  if (JSON.stringify(redacted) === JSON.stringify(parsed)) {
+    return text;
+  }
+  return JSON.stringify(redacted, null, text.includes("\n") ? 2 : undefined);
+}
+
 /**
  * Recursively redact sensitive data from an object
  */
@@ -132,7 +164,7 @@ function redactObject(obj: any, depth = 0): any {
   }
 
   if (typeof obj === "string") {
-    return obj;
+    return redactJsonString(obj, depth);
   }
 
   if (typeof obj === "number" || typeof obj === "boolean") {
