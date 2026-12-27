@@ -48,7 +48,7 @@ Panel showing workflow execution history and real-time logs. Displays a list of 
 ## Rules
 
 - **Latency icon**: `Zap`, filled for Low latency, outlined for Standard latency, never in a status colour. 14px in the pill, 12px elsewhere. Beside a name it teaches the icon: "Standard" and "Low" in the Startup latency row, "Low latency" in the offer's button.
-- **Low latency offer**: one row, text left and button right. Under a closed Startup it reads "Faster startup" and shows only on a run that succeeded with a Runner start of 5 seconds or more; under the Runner start of an open one it reads "Can be under 1s". The gem means that a paid plan is needed. No offer when Low latency was used or tried, for people who cannot change the workflow, or while an old version is previewed.
+- **Low latency offer**: one row, text left and button right. Under a closed Startup it reads "Faster startup" and shows only on a run that succeeded with a Runner start of 5 seconds or more; under the Runner start of an open one it reads "Can be under 1s". The gem means that a paid plan is needed. No offer when Low latency was used or tried (unless the plan did not include it), for people who cannot change the workflow, or while an old version is previewed.
 - **Positions** from the left edge of the body: arrows at 0, content of both groups at 22px, step circle at 22px, step name at 50px. A loop's steps move in once (circle 50px, name 78px), however deep they are.
 - **Title row**: keeps room for the pills it has (`pr-25.5` for both, `pr-16` version, `pr-10` latency); the status word goes under the number where it does not fit.
 - **Explained text** (`ExplainedText`): a dotted underline, `decoration-foreground/45`; opens on hover, focus and tap.

@@ -93,7 +93,12 @@ export function OpenedRunTimes({
   const { isPlanKnown, hasBilling } = useFeatureLock(
     LOW_LATENCY_START_FEATURE_ID
   );
-  const offer = startupOffer(run, { isPlanKnown, hasBilling, planLacksIt, settingToday });
+  const offer = startupOffer(run, {
+    isPlanKnown,
+    hasBilling,
+    planLacksIt,
+    settingToday,
+  });
   return (
     <div>
       {hasStartup(run) && (

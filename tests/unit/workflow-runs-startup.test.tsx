@@ -406,6 +406,17 @@ describe("the Low latency button", () => {
     expect(offer()?.textContent).toBe("Can be under 1sTurn on Low latency");
   });
 
+  it.each([
+    ["not_requested", "#standard-latency-and-low-latency"],
+    ["none_free", "#why-no-warm-runner-was-available"],
+  ])("links the docs for %s", async (reason, anchor) => {
+    await show({ lowLatencyFallbackReason: reason });
+    await press("Standard latency");
+    expect(startup()?.querySelector("a")?.getAttribute("href")).toMatch(
+      new RegExp(`${anchor}$`)
+    );
+  });
+
   it("waits inside Startup on a failed run", async () => {
     await show({ status: "error", error: "Reverted" });
     await press("Steps of run #1");
@@ -427,6 +438,7 @@ describe("the Low latency button", () => {
     await show({ ...WAITING, lowLatencySetting: true }, []);
     expect(startup()?.textContent).toContain("the plan does not include it");
     expect(startup()?.textContent).toContain("Startup latencyStandard");
+    expect(button("Standard latency, show startup")).toBeDefined();
     act(() => store.set(isWorkflowOwnerAtom, false));
     expect(startup()?.textContent).not.toContain("plan");
     expect(startup()?.textContent).toContain("Startup latencyLow if available");
