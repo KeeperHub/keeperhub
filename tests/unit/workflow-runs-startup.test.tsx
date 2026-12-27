@@ -243,7 +243,7 @@ describe("an opened run", () => {
     await show(
       {
         ...WAITING,
-        status: "system_error",
+        status: "cancelled",
         completedAt: at(300_000),
         startState: "never_started",
       },
