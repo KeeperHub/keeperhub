@@ -163,6 +163,7 @@ export function useFeatures(): UseFeaturesResult {
 
 type FeatureLock = {
   isPlanKnown: boolean;
+  hasBilling: boolean;
   /** The plan lacks the feature. False while loading, after a failed request and without billing. */
   locked: boolean;
   feature: FeatureDefinition | undefined;
@@ -170,11 +171,11 @@ type FeatureLock = {
 
 export function useFeatureLock(featureId: FeatureId): FeatureLock {
   const { snapshot } = useFeatures();
+  const hasBilling = snapshot?.billingEnabled === true;
   return {
     isPlanKnown: snapshot !== null,
-    locked:
-      snapshot?.billingEnabled === true &&
-      !snapshot.enabledFeatureIds.includes(featureId),
+    hasBilling,
+    locked: hasBilling && !snapshot.enabledFeatureIds.includes(featureId),
     feature: snapshot?.features.find((f) => f.id === featureId),
   };
 }

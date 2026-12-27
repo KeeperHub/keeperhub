@@ -140,6 +140,7 @@ import {
   executionLogsAtom,
   focusStartupPriorityAtom,
   isWorkflowOwnerAtom,
+  isWorkflowViewerAtom,
   nodesAtom,
   openedRunLinkAtom,
   previewVersionAtom,
@@ -1362,11 +1363,12 @@ export function WorkflowRuns({
   const setSelectedEdge = useSetAtom(selectedEdgeAtom);
   const setFocusStartupPriority = useSetAtom(focusStartupPriorityAtom);
   const isWorkflowOwner = useAtomValue(isWorkflowOwnerAtom);
+  const isWorkflowViewer = useAtomValue(isWorkflowViewerAtom);
   const isDeleted = useAtomValue(workflowDeletedAtAtom) !== null;
   const previewVersion = useAtomValue(previewVersionAtom);
   const { locked } = useFeatureLock(LOW_LATENCY_START_FEATURE_ID);
   // The reader's plan says nothing about another organization's workflow.
-  const planLacksLowLatency = isWorkflowOwner && locked;
+  const planLacksLowLatency = (isWorkflowOwner || isWorkflowViewer) && locked;
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -2292,7 +2294,7 @@ export function WorkflowRuns({
           executionLogs
         );
         const status = shownRunStatus(execution);
-        const latency = latencyOf(execution);
+        const latency = latencyOf(execution, planLacksLowLatency);
         const hasNotice = showRunErrorBox || showSkipped;
         let steps: React.ReactNode = null;
         // Steps can load a moment before the list knows that the run started.

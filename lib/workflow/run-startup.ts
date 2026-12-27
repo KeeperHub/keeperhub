@@ -56,8 +56,11 @@ export function hasStartup(run: RunWithTimes): boolean {
 
 export type Latency = "standard" | "low";
 
-/** What the run used; before a start, and when it never started, what was set. */
-export function latencyOf(run: RunWithTimes): Latency | null {
+/** What the run used; before a start what it can use, and when it never started what was set. */
+export function latencyOf(
+  run: RunWithTimes,
+  planLacksIt: boolean
+): Latency | null {
   if (run.startState === "started") {
     if (run.startType === "low-latency") {
       return "low";
@@ -67,7 +70,8 @@ export function latencyOf(run: RunWithTimes): Latency | null {
   if (!hasStartup(run) || run.lowLatencySetting == null) {
     return null;
   }
-  return run.lowLatencySetting ? "low" : "standard";
+  const isBlocked = run.startState === "waiting" && planLacksIt;
+  return run.lowLatencySetting && !isBlocked ? "low" : "standard";
 }
 
 export const LATENCY_NAMES: Record<Latency, string> = {
@@ -93,9 +97,7 @@ function standardSentence(run: RunWithTimes): string {
   if (CALLED.includes(run.trigger)) {
     return "Runs started by hand, by a webhook or through the API do not use Low latency.";
   }
-  return run.lowLatencySetting === false
-    ? STANDARD_SENTENCES.not_requested
-    : "This run used a new runner.";
+  return "This run used a new runner.";
 }
 
 /** The sentence under the latency; null when nothing is known. */
@@ -112,14 +114,14 @@ export function startupSentence(
     }
     return run.startType === "standard" ? standardSentence(run) : null;
   }
-  const latency = latencyOf(run);
-  if (latency === null) {
+  if (latencyOf(run, planLacksIt) === null) {
     return null;
   }
+  const wasOn = run.lowLatencySetting === true;
   if (run.startState === "never_started") {
-    return `Low latency was ${latency === "low" ? "on" : "off"}, but this run stopped before it started.`;
+    return `Low latency was ${wasOn ? "on, but" : "off, and"} this run stopped before it started.`;
   }
-  if (latency === "standard") {
+  if (!wasOn) {
     return "Low latency was off, so this run will use a new runner.";
   }
   return planLacksIt
@@ -135,14 +137,21 @@ export function startupOffer(
   context: {
     /** False until the plan is known. */
     isPlanKnown: boolean;
+    hasBilling: boolean;
     planLacksIt: boolean;
     /** The setting now; null when the trigger has none or the reader cannot change it. */
     settingToday: Latency | null;
   }
 ): StartupOffer | null {
-  const { isPlanKnown, planLacksIt, settingToday } = context;
+  const { isPlanKnown, hasBilling, planLacksIt, settingToday } = context;
+  // Null: Low latency does not apply. Without billing, whether there are warm
+  // runners is only known once a run has started.
+  const couldHelpWaiting =
+    hasBilling &&
+    (run.lowLatencySetting === false ||
+      (run.lowLatencySetting === true && planLacksIt));
   const couldHelp =
-    run.startState === "waiting" ||
+    (run.startState === "waiting" && couldHelpWaiting) ||
     (run.startState === "started" &&
       (run.lowLatencyFallbackReason === "not_requested" ||
         run.lowLatencyFallbackReason === "not_entitled") &&

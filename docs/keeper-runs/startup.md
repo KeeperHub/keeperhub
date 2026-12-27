@@ -66,9 +66,9 @@ Runs from Schedule, Event, Block, Transfer and Pyth Price triggers work on a run
 
 Low latency shortens only the Runner start, not the Trigger delay or the Queue. It comes with every paid plan. Runs started by hand, by a webhook or through the API do not use a runner, so the setting does not change them.
 
-An opened Startup shows what the run used as **Startup latency**, with the reason. The lightning icon shows the same: filled for Low latency, outlined for Standard latency. Until a run starts, the icon shows what is set. Runs that did not use a runner and older runs have no icon.
+An opened Startup shows what the run used as **Startup latency**, with the reason. The lightning icon shows the same: filled for Low latency, outlined for Standard latency. Until a run starts, they show what is set, or Standard latency when the plan does not include Low latency. Runs that did not use a runner and older runs have no icon.
 
-If a new runner made the run wait, you can turn Low latency on, or get a plan that includes it, from the run itself. The button changes future runs, not this one.
+If a new runner made the run wait, people who can change the workflow can turn Low latency on, or get a plan that includes it, from the run itself. The button changes future runs, not this one.
 
 ## Why no warm runner was available
 

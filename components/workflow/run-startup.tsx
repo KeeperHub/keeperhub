@@ -20,8 +20,15 @@ import {
 } from "@/lib/workflow/run-startup";
 import { LatencyIcon, StartTypeLabel } from "./start-type-label";
 
-const LOW_LATENCY_DOCS_URL =
-  "https://docs.keeperhub.com/keeper-runs/startup#standard-latency-and-low-latency";
+const DOCS_URL = "https://docs.keeperhub.com/keeper-runs/startup";
+
+/** Why Low latency was not used, else what the two latencies are. */
+function docsUrl(run: RunWithTimes): string {
+  const reason = run.lowLatencyFallbackReason;
+  return reason && reason !== "not_requested"
+    ? `${DOCS_URL}#why-no-warm-runner-was-available`
+    : `${DOCS_URL}#standard-latency-and-low-latency`;
+}
 
 function PartRow({
   part,
@@ -152,7 +159,7 @@ export function RunStartup({
   stoppedBarClass: string;
   planLacksIt: boolean;
 }): ReactNode {
-  const latency = latencyOf(run);
+  const latency = latencyOf(run, planLacksIt);
   const sentence = startupSentence(run, planLacksIt);
   return (
     <div className="space-y-3 pb-1 pl-5.5" data-testid="run-startup">
@@ -172,7 +179,7 @@ export function RunStartup({
             <a
               aria-label="Learn more about Low latency, opens in a new tab"
               className="whitespace-nowrap text-foreground underline underline-offset-2"
-              href={LOW_LATENCY_DOCS_URL}
+              href={docsUrl(run)}
               rel="noopener noreferrer"
               target="_blank"
             >

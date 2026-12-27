@@ -7,7 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { getExecutions, getExecutionLogs, lock, member } = vi.hoisted(() => ({
   getExecutions: vi.fn(),
   getExecutionLogs: vi.fn(),
-  lock: { isPlanKnown: true, locked: false, feature: undefined },
+  lock: {
+    isPlanKnown: true,
+    hasBilling: true,
+    locked: false,
+    feature: undefined,
+  },
   member: { isOwner: true },
 }));
 
@@ -34,6 +39,7 @@ import {
   currentWorkflowIdAtom,
   focusStartupPriorityAtom,
   isWorkflowOwnerAtom,
+  isWorkflowViewerAtom,
   nodesAtom,
   previewVersionAtom,
   propertiesPanelActiveTabAtom,
@@ -123,7 +129,7 @@ beforeEach(() => {
   (
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
-  Object.assign(lock, { isPlanKnown: true, locked: false });
+  Object.assign(lock, { isPlanKnown: true, hasBilling: true, locked: false });
   member.isOwner = true;
   store = createStore();
   store.set(currentWorkflowIdAtom, "wf-1");
@@ -420,8 +426,14 @@ describe("the Low latency button", () => {
     lock.locked = true;
     await show({ ...WAITING, lowLatencySetting: true }, []);
     expect(startup()?.textContent).toContain("the plan does not include it");
+    expect(startup()?.textContent).toContain("Startup latencyStandard");
     act(() => store.set(isWorkflowOwnerAtom, false));
     expect(startup()?.textContent).not.toContain("plan");
+    expect(startup()?.textContent).toContain("Startup latencyLow if available");
+    expect(offer()).toBeNull();
+    // A read-only member of the same organization.
+    act(() => store.set(isWorkflowViewerAtom, true));
+    expect(startup()?.textContent).toContain("the plan does not include it");
     expect(offer()).toBeNull();
   });
 

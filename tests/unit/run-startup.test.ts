@@ -104,21 +104,31 @@ function partTexts(r: RunWithTimes, now = SOURCE): string[] {
 
 describe("what a run used", () => {
   it("shows what it really used once it has started", () => {
-    expect(latencyOf(run({ lowLatencySetting: true }))).toBe("standard");
-    expect(latencyOf(run({ startType: "low-latency" }))).toBe("low");
-    expect(latencyOf(run({ startType: "in-process" }))).toBeNull();
-    expect(latencyOf(run({ startType: null }))).toBeNull();
+    expect(latencyOf(run({ lowLatencySetting: true }), false)).toBe("standard");
+    expect(latencyOf(run({ startType: "low-latency" }), false)).toBe("low");
+    expect(latencyOf(run({ startType: "in-process" }), false)).toBeNull();
+    expect(latencyOf(run({ startType: null }), false)).toBeNull();
   });
 
   it("shows the setting until then, and when it never started", () => {
-    expect(latencyOf(run({ ...WAITING, lowLatencySetting: true }))).toBe("low");
-    expect(latencyOf(run(NEVER))).toBe("standard");
-    expect(latencyOf(run({ ...WAITING, lowLatencySetting: null }))).toBeNull();
+    expect(latencyOf(run({ ...WAITING, lowLatencySetting: true }), false)).toBe(
+      "low"
+    );
+    expect(latencyOf(run(NEVER), false)).toBe("standard");
+    expect(
+      latencyOf(run({ ...WAITING, lowLatencySetting: null }), false)
+    ).toBeNull();
+  });
+
+  it("shows Standard for a waiting run whose plan lacks Low latency", () => {
+    const on = { lowLatencySetting: true };
+    expect(latencyOf(run({ ...WAITING, ...on }), true)).toBe("standard");
+    expect(latencyOf(run({ ...NEVER, ...on }), true)).toBe("low");
   });
 
   it("shows nothing for a refused run or one from before", () => {
-    expect(latencyOf(run(REFUSED))).toBeNull();
-    expect(latencyOf(run(OLD))).toBeNull();
+    expect(latencyOf(run(REFUSED), false)).toBeNull();
+    expect(latencyOf(run(OLD), false)).toBeNull();
     expect(hasStartup(run(REFUSED))).toBe(false);
     // An expired price signal keeps its times.
     const expired = {
@@ -162,14 +172,7 @@ describe("the sentence", () => {
       { ...byApi, lowLatencyFallbackReason: null, lowLatencySetting: null },
       "Runs started by hand, by a webhook or through the API do not use Low latency.",
     ],
-    [
-      { lowLatencyFallbackReason: null },
-      "Low latency was off, so this run used a new runner.",
-    ],
-    [
-      { lowLatencyFallbackReason: null, lowLatencySetting: null },
-      "This run used a new runner.",
-    ],
+    [{ lowLatencyFallbackReason: null }, "This run used a new runner."],
     [
       { startType: "in-process" },
       "This run did not need a runner, so Low latency does not apply.",
@@ -180,7 +183,7 @@ describe("the sentence", () => {
       { ...WAITING, lowLatencySetting: true },
       "Low latency was on. This run uses a warm runner if one is available.",
     ],
-    [NEVER, "Low latency was off, but this run stopped before it started."],
+    [NEVER, "Low latency was off, and this run stopped before it started."],
     [
       { ...NEVER, lowLatencySetting: true },
       "Low latency was on, but this run stopped before it started.",
@@ -215,6 +218,7 @@ describe("the sentence", () => {
 describe("the offer", () => {
   const paid = {
     isPlanKnown: true,
+    hasBilling: true,
     planLacksIt: false,
     settingToday: "standard",
   } as const;
@@ -226,6 +230,22 @@ describe("the offer", () => {
       expect(startupOffer(r, paid)).toBe("turn-on");
       expect(startupOffer(r, free)).toBe("get");
     }
+  });
+
+  it("waits for a start where it is not known to help", () => {
+    const byHand = run({
+      ...WAITING,
+      trigger: "manual",
+      lowLatencySetting: null,
+    });
+    expect(startupOffer(byHand, paid)).toBeNull();
+    expect(startupOffer(byHand, free)).toBeNull();
+    const wasOn = run({ ...WAITING, lowLatencySetting: true });
+    expect(startupOffer(wasOn, paid)).toBeNull();
+    expect(startupOffer(wasOn, free)).toBe("get");
+    const selfHosted = { ...paid, hasBilling: false };
+    expect(startupOffer(run(WAITING), selfHosted)).toBeNull();
+    expect(startupOffer(run(), selfHosted)).toBe("turn-on");
   });
 
   it("is only the plan while the setting is on", () => {

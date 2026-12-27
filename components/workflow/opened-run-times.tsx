@@ -90,8 +90,10 @@ export function OpenedRunTimes({
   const [executionOpen, setExecutionOpen] = useState(true);
   const isStartupOpen = startupOpen ?? openAtFirst;
   const startupMs = shownStartupMs(run, now);
-  const { isPlanKnown } = useFeatureLock(LOW_LATENCY_START_FEATURE_ID);
-  const offer = startupOffer(run, { isPlanKnown, planLacksIt, settingToday });
+  const { isPlanKnown, hasBilling } = useFeatureLock(
+    LOW_LATENCY_START_FEATURE_ID
+  );
+  const offer = startupOffer(run, { isPlanKnown, hasBilling, planLacksIt, settingToday });
   return (
     <div>
       {hasStartup(run) && (
