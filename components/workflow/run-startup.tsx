@@ -141,10 +141,7 @@ export function RunStartup({
               </TooltipContent>
             </Tooltip>
           )}
-          {action === "get" && (
-            <LowLatencyUpgradeButton label="Get Low latency" />
-          )}
-          {action === "upgrade" && <LowLatencyUpgradeButton label="Upgrade" />}
+          {action === "get" && <LowLatencyUpgradeButton />}
           {action === "learn-more" && (
             <Button asChild size="xs" variant="outline">
               <a

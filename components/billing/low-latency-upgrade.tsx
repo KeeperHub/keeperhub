@@ -34,18 +34,13 @@ export function LowLatencyUpgradeDialog({
   );
 }
 
-/** "Get Low latency" or "Upgrade", with the gem and its dialog. */
-export function LowLatencyUpgradeButton({
-  label,
-}: {
-  label: "Get Low latency" | "Upgrade";
-}): ReactNode {
+/** "Get Low latency", with the gem and its dialog. */
+export function LowLatencyUpgradeButton(): ReactNode {
   const [open, setOpen] = useState(false);
   const { isOwner } = useActiveMember();
   return (
     <>
       <BillingOwnerButton
-        aria-label={label === "Upgrade" ? "Upgrade to use Low latency" : label}
         canManageBilling={isOwner}
         onClick={() => setOpen(true)}
         size="xs"
@@ -56,7 +51,7 @@ export function LowLatencyUpgradeButton({
           aria-hidden="true"
           className="size-3 text-[var(--color-text-accent)]"
         />
-        {label}
+        Get Low latency
       </BillingOwnerButton>
       <LowLatencyUpgradeDialog onOpenChange={setOpen} open={open} />
     </>

@@ -117,7 +117,7 @@ export function startupSentence(
     : "Low latency is on. It is used when a warm runner is available.";
 }
 
-type StartupAction = "turn-on" | "get" | "upgrade" | "learn-more";
+type StartupAction = "turn-on" | "get" | "learn-more";
 
 /** The one button beside the latency name, or null when nothing can be done. */
 export function startupAction(
@@ -148,7 +148,7 @@ export function startupAction(
     reason === "not_entitled" ||
     (waiting && run.lowLatencySetting === true)
   ) {
-    return canOffer && planLacksIt && canEdit ? "upgrade" : null;
+    return canOffer && planLacksIt && canEdit ? "get" : null;
   }
   return reason === "none_free" ||
     reason === "org_limited" ||

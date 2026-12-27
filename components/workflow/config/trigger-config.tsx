@@ -473,11 +473,7 @@ function StartupPriorityField({
               ? "Your plan does not include Low latency, so runs use Standard latency."
               : "Low latency comes with every paid plan."}
           </p>
-          {canEdit && (
-            <LowLatencyUpgradeButton
-              label={isOn ? "Upgrade" : "Get Low latency"}
-            />
-          )}
+          {canEdit && <LowLatencyUpgradeButton />}
         </div>
       ) : (
         isOn && (

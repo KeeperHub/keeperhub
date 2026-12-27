@@ -379,6 +379,14 @@ describe("the Low latency button", () => {
     );
   });
 
+  it("offers it under the same name when it was on but not in the plan", async () => {
+    lock.locked = true;
+    await show({ lowLatencyFallbackReason: "not_entitled" });
+    await press("Standard latency");
+    expect(button("Get Low latency")).toBeDefined();
+    expect(button("Upgrade")).toBeUndefined();
+  });
+
   it("offers nothing without billing", async () => {
     lock.canOffer = false;
     await show();

@@ -161,6 +161,8 @@ describe("Startup Priority", () => {
     expect(container.textContent).toContain(
       "Your plan does not include Low latency, so runs use Standard latency."
     );
+    expect(container.textContent).toContain("Get Low latency");
+    expect(container.textContent).not.toContain("Upgrade");
   });
 
   it("says nothing about the reader's plan on another organization's workflow", () => {
@@ -168,7 +170,7 @@ describe("Startup Priority", () => {
     store.set(isWorkflowOwnerAtom, false);
     show("low-latency");
     expect(container.textContent).not.toContain("Your plan");
-    expect(container.textContent).not.toContain("Upgrade");
+    expect(container.textContent).not.toContain("Get Low latency");
   });
 
   it("tells a viewer what the plan lacks, without a button", () => {
@@ -179,7 +181,7 @@ describe("Startup Priority", () => {
     expect(container.textContent).toContain(
       "Your plan does not include Low latency"
     );
-    expect(container.textContent).not.toContain("Upgrade");
+    expect(container.textContent).not.toContain("Get Low latency");
   });
 
   it("takes the focus when a run sent the reader here, once", () => {

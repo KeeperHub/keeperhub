@@ -226,14 +226,14 @@ describe("the button", () => {
     ).toBeNull();
   });
 
-  it("offers the upgrade while the plan lacks it", () => {
+  it("offers the plan while Low latency is on but not in it", () => {
     const notEntitled = run({ lowLatencyFallbackReason: "not_entitled" });
-    expect(startupAction(notEntitled, free)).toBe("upgrade");
+    expect(startupAction(notEntitled, free)).toBe("get");
     expect(startupAction(notEntitled, paid)).toBeNull();
     expect(startupAction(notEntitled, { ...free, canEdit: false })).toBeNull();
     expect(
       startupAction(run({ ...WAITING, lowLatencySetting: true }), free)
-    ).toBe("upgrade");
+    ).toBe("get");
   });
 
   it.each([
