@@ -76,13 +76,12 @@ export const LATENCY_NAMES: Record<Latency, string> = {
 };
 
 const FALLBACK_SENTENCES = {
-  none_free: "Used instead of Low latency: no warm runner was available.",
+  none_free: "Low latency was on, but no warm runner was available.",
   org_limited:
-    "Used instead of Low latency: your organization used all its Low latency runs for that minute.",
-  not_entitled: "Used instead of Low latency: not included in your plan.",
-  unavailable:
-    "Used instead of Low latency: this KeeperHub has no warm runners.",
-  other: "Used instead of Low latency: not possible for this run.",
+    "Low latency was on, but your organization used all its Low latency runs for that minute.",
+  not_entitled: "Low latency was on, but your plan does not include it.",
+  unavailable: "Low latency was on, but this KeeperHub has no warm runners.",
+  other: "Low latency was on, but it was not possible for this run.",
   not_requested: "Used a new runner, usually ready in 10-20s.",
 } as const;
 

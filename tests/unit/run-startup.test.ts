@@ -158,7 +158,7 @@ describe("the sentence", () => {
     [{}, "Used a new runner, usually ready in 10-20s."],
     [
       { lowLatencyFallbackReason: "none_free" },
-      "Used instead of Low latency: no warm runner was available.",
+      "Low latency was on, but no warm runner was available.",
     ],
     [
       { startType: "in-process" },
@@ -185,13 +185,13 @@ describe("the sentence", () => {
       "org_limited",
       "your organization used all its Low latency runs for that minute.",
     ],
-    ["not_entitled", "not included in your plan."],
+    ["not_entitled", "your plan does not include it."],
     ["unavailable", "this KeeperHub has no warm runners."],
-    ["other", "not possible for this run."],
+    ["other", "it was not possible for this run."],
   ] as const)("says why Low latency was not used: %s", (reason, expected) => {
     expect(
       startupSentence(run({ lowLatencyFallbackReason: reason }), false)
-    ).toBe(`Used instead of Low latency: ${expected}`);
+    ).toBe(`Low latency was on, but ${expected}`);
   });
 
   it("says when the plan does not include a setting that is on", () => {
