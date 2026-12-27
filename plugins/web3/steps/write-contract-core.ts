@@ -126,7 +126,7 @@ import {
 } from "@/lib/web3/trace-executed-call";
 import {
   broadcastTransactionHash,
-  isOnChainPendingError,
+  pendingSendErrorClass,
 } from "@/lib/web3/onchain-revert";
 import { resolveSponsoredSendError } from "@/lib/web3/sponsored-send-error";
 import {
@@ -1190,7 +1190,7 @@ async function writeContractCoreImpl(
       // answer, so it wins.
       const errorClass =
         rpcRelayErrorClass(error) ??
-        (isOnChainPendingError(error) ? ExecutionErrorType.SYSTEM : undefined);
+        pendingSendErrorClass(error);
       return {
         success: false,
         ...nextBlockFailure(

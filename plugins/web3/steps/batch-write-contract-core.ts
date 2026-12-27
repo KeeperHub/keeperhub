@@ -76,8 +76,8 @@ import {
 import { maxFeeBelowBaseFeeError } from "@/lib/web3/max-fee-check";
 import {
   broadcastTransactionHash,
-  isOnChainPendingError,
   isOnChainRevertError,
+  pendingSendErrorClass,
 } from "@/lib/web3/onchain-revert";
 import type { TriggerBlock } from "@/lib/web3/next-block-limits";
 import {
@@ -930,7 +930,7 @@ async function batchWriteContractCoreImpl(
       // answer, so it wins.
       const errorClass =
         rpcRelayErrorClass(error) ??
-        (isOnChainPendingError(error) ? ExecutionErrorType.SYSTEM : undefined);
+        pendingSendErrorClass(error);
       const broadcastHash =
         broadcastTransactionHash(error) ?? receivedTransactionHash;
       const base = {

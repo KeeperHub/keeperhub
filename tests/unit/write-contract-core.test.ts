@@ -1631,6 +1631,31 @@ describe("writeContractCore broadcast with an unreadable receipt", () => {
     expect(softened).toEqual(result);
   });
 
+  it("classifies a pending send a node refused for funds as USER, still unsoftened", async () => {
+    mockExecuteContractCall.mockRejectedValueOnce(
+      new OnChainPendingError({
+        message:
+          'Transaction send outcome could not be determined (RPC failed on both endpoints. Primary: insufficient funds for intrinsic transaction cost (code=INSUFFICIENT_FUNDS). Fallback: could not coalesce error (error={ "code": -32000, "message": "already known" }))',
+        transactionHash: "0xpending",
+      })
+    );
+
+    const result = await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.transactionHash).toBe("0xpending");
+      expect(result.errorClass).toBe(ExecutionErrorType.USER);
+    }
+    expect(applyFailOnError(result, false)).toEqual(result);
+  });
+
   it("keeps a relay-determined class rather than overwriting it with SYSTEM", async () => {
     mockExecuteContractCall.mockRejectedValueOnce(
       new RpcRelayTransportError("RPC failed on primary endpoint: timeout")
