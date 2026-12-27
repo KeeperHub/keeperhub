@@ -1911,7 +1911,7 @@ export function WorkflowRuns({
   );
   const settingToday = setPriority === "low-latency" ? "low" : "standard";
 
-  /** The trigger's settings, with Startup Priority in focus. */
+  /** The trigger's settings, with Startup latency in focus. */
   const showStartupPriority = (): void => {
     if (!triggerNode) {
       return;

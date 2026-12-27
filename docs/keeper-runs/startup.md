@@ -59,7 +59,7 @@ Look at its longest part:
 
 ## Standard latency and Low latency
 
-Runs from Schedule, Event, Block, Transfer and Pyth Price triggers work on a runner. **Startup Priority** in the trigger's settings decides which one:
+Runs from Schedule, Event, Block, Transfer and Pyth Price triggers work on a runner. **Startup latency** in the trigger's settings decides which one:
 
 - **Standard latency** starts a new runner for each run. It is usually ready in 10-20 seconds.
 - **Low latency** uses a warm runner, one that is already running. It is usually ready in under 1 second.

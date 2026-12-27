@@ -411,7 +411,7 @@ function StartupPriorityField({
   return (
     <div className="space-y-2">
       <Label className="ml-1" htmlFor={EXECUTION_PRIORITY_FIELD}>
-        Startup Priority
+        Startup latency
       </Label>
       <Select
         disabled={disabled}

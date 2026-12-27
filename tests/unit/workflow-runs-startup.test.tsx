@@ -326,7 +326,7 @@ describe("an opened run", () => {
 });
 
 describe("the Low latency button", () => {
-  it("opens the trigger at Startup Priority and saves nothing", async () => {
+  it("opens the trigger at Startup latency and saves nothing", async () => {
     await show();
     await press("Standard latency");
     await press("Turn on Low latency");

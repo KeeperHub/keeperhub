@@ -114,10 +114,10 @@ function chooseLow(): void {
   act(() => button?.click());
 }
 
-describe("Startup Priority", () => {
+describe("Startup latency", () => {
   it("saves Low latency on a plan that has it", () => {
     show();
-    expect(container.textContent).toContain("Startup Priority");
+    expect(container.textContent).toContain("Startup latency");
     expect(container.textContent).not.toContain("Paid plan");
     chooseLow();
     expect(onUpdateConfig).toHaveBeenCalledWith(
@@ -192,6 +192,6 @@ describe("Startup Priority", () => {
 
   it("is only on triggers that support it", () => {
     show(undefined, "Webhook");
-    expect(container.textContent).not.toContain("Startup Priority");
+    expect(container.textContent).not.toContain("Startup latency");
   });
 });
