@@ -88,6 +88,8 @@ describe("createPhantomExecution (solana-tracker)", () => {
       "block",
       "scheduler",
       BLOCK_KEY,
+      undefined,
+      { chainType: "solana", slot: 99 },
     );
 
     const [, init] = fetchMock.mock.calls[0];
@@ -95,6 +97,7 @@ describe("createPhantomExecution (solana-tracker)", () => {
     expect(JSON.parse(init.body)).toMatchObject({
       triggerSource: "block",
       dispatchKey: BLOCK_KEY,
+      input: { chainType: "solana", slot: 99 },
     });
   });
 

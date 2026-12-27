@@ -44,7 +44,13 @@ import { redactAllUrls, redactSecretUrls } from "@/lib/rpc/scrub-rpc-urls";
 import { skipReasonOf } from "@/lib/workflow/executor/run-outcome-keys";
 import { loadWaitingRunInfo } from "@/lib/workflow/executor/waiting-runs";
 import { skippedRefusalsSql } from "@/lib/workflow/refused-runs";
+import { blockRunInputSql } from "@/lib/workflow/run-times";
 import { executionLogNotDeleted } from "@/lib/workflow/soft-delete";
+import {
+  blockTriggerOf,
+  directRunTimes,
+  runTimesOf,
+} from "@/lib/workflow/startup-times";
 import { attachAlertsSent } from "./alert-sent";
 import { analyticsCacheKey, cachedAnalytics } from "./cache";
 import { FAILURE_KINDS, failureKindOf } from "./failure-kinds";
@@ -1586,8 +1592,8 @@ export async function getUnifiedRuns(
   const nextCursor = hasMore ? (pagedRuns.at(-1)?.startedAt ?? null) : null;
 
   return {
-    runs: await attachWaitingInfo(
-      await attachAlertsSent(organizationId, pagedRuns)
+    runs: await attachBlocks(
+      await attachWaitingInfo(await attachAlertsSent(organizationId, pagedRuns))
     ),
     nextCursor,
     total,
@@ -1609,6 +1615,24 @@ async function attachWaitingInfo(runs: UnifiedRun[]): Promise<UnifiedRun[]> {
     const info = waiting.get(run.id);
     return info ? { ...run, waiting: info } : run;
   });
+}
+
+/** Which block started each block run, read from its input. */
+async function attachBlocks(runs: UnifiedRun[]): Promise<UnifiedRun[]> {
+  const blockRunIds = runs
+    .filter((run) => run.trigger === "block")
+    .map((run) => run.id);
+  if (blockRunIds.length === 0) {
+    return runs;
+  }
+  const rows = await db
+    .select({ id: workflowExecutions.id, input: blockRunInputSql() })
+    .from(workflowExecutions)
+    .where(inArray(workflowExecutions.id, blockRunIds));
+  const inputs = new Map(rows.map((row) => [row.id, row.input]));
+  return runs.map((run) =>
+    inputs.has(run.id) ? { ...run, ...blockTriggerOf(inputs.get(run.id)) } : run
+  );
 }
 
 async function fetchWorkflowRuns(
@@ -1794,6 +1818,16 @@ async function fetchWorkflowRuns(
       errorType: workflowExecutions.errorType,
       errorCategory: workflowExecutions.errorCategory,
       refusals: skippedRefusalsSql(),
+      currentNodeId: workflowExecutions.currentNodeId,
+      billable: workflowExecutions.billable,
+      triggerSource: workflowExecutions.triggerSource,
+      triggeredByCredentialType: workflowExecutions.triggeredByCredentialType,
+      sourceAt: workflowExecutions.sourceAt,
+      pickedUpAt: workflowExecutions.pickedUpAt,
+      executionStartedAt: workflowExecutions.executionStartedAt,
+      startType: workflowExecutions.startType,
+      startFallbackReason: workflowExecutions.startFallbackReason,
+      lowLatencySetting: workflowExecutions.lowLatencySetting,
     })
     .from(workflowExecutions)
     .leftJoin(workflows, eq(workflowExecutions.workflowId, workflows.id))
@@ -1845,6 +1879,8 @@ async function fetchWorkflowRuns(
     errorCategory: row.errorCategory ?? null,
     skipReason: skipReasonOf(row),
     refusals: row.refusals ?? null,
+    // attachBlocks fills in the block, only for the rows of the returned page.
+    ...runTimesOf({ ...row, blockRunInput: null }, "list"),
   }));
 }
 
@@ -1883,15 +1919,19 @@ async function fetchDirectRuns(
     .orderBy(desc(directExecutions.createdAt))
     .limit(limit);
 
+  const durationOf = (row: { createdAt: Date; completedAt: Date | null }) =>
+    row.completedAt
+      ? row.completedAt.getTime() - row.createdAt.getTime()
+      : null;
+
   return result.map((row) => ({
     id: row.id,
     source: "direct" as const,
     status: normalizeStatus(row.status, "direct"),
     startedAt: row.createdAt.toISOString(),
     completedAt: row.completedAt?.toISOString() ?? null,
-    durationMs: row.completedAt
-      ? row.completedAt.getTime() - row.createdAt.getTime()
-      : null,
+    durationMs: durationOf(row),
+    ...directRunTimes(durationOf(row)),
     workflowId: null,
     workflowName: null,
     directType: row.type as UnifiedRun["directType"],

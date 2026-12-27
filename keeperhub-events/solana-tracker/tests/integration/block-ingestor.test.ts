@@ -161,6 +161,7 @@ describe("BlockIngestor end-to-end fan-out", () => {
       "scheduler",
       "block:wf-block:101:100",
       BLOCK_ISO,
+      { chainType: "solana", slot: 100 },
     );
 
     const eventArg = mocks.enqueueEvent.mock.calls[0][2] as {

@@ -58,6 +58,7 @@ describe("GET /api/workflows/executions/[executionId]/logs bounded payloads", ()
       execution: {
         id: EXECUTION_ID,
         status: "system_error",
+        startedAt: new Date(),
         error: null,
         workflow: { organizationId: "org_1" },
       },

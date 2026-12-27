@@ -16,15 +16,17 @@ import type { StartFallbackReason, StartType } from "@/lib/workflow/start-type";
 const SOURCE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const SOURCE_MAX_AHEAD_MS = 60 * 1000;
 
-/** Left out of answers that return the whole run row. */
-export const RUN_TIME_COLUMNS_HIDDEN = {
-  sourceAt: false,
-  pickedUpAt: false,
-  executionStartedAt: false,
-  startType: false,
-  startFallbackReason: false,
-  lowLatencySetting: false,
-} as const;
+/**
+ * The input values that say which block started a run (RunTimesRow.blockRunInput).
+ * Null for any other trigger, so a list does not read every run's input. A caller
+ * can send any input for a block run, so only values of the expected type are read.
+ */
+export function blockRunInputSql(): SQL<unknown> {
+  const { input, triggerSource } = workflowExecutions;
+  const numberOf = (key: string): SQL =>
+    sql`CASE WHEN jsonb_typeof(${input}->${key}) = 'number' THEN ${input}->${key} END`;
+  return sql`CASE WHEN ${triggerSource} = 'block' THEN jsonb_build_object('blockNumber', ${numberOf("blockNumber")}, 'missedSlot', ${input}->'missedSlot' = 'true'::jsonb, 'chainType', CASE WHEN ${input}->>'chainType' = 'solana' THEN 'solana' END, 'slot', ${numberOf("slot")}) END`;
+}
 
 /** The message field a source time was read from. */
 type SourceTimeField =

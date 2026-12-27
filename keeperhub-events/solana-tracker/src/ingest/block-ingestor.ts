@@ -318,6 +318,7 @@ export class BlockIngestor {
         "scheduler",
         dispatchKey,
         blockTimeIso(fire.payload.blockTime),
+        { chainType: fire.payload.chainType, slot: fire.payload.slot },
       );
     if (refused) {
       this.log.log(

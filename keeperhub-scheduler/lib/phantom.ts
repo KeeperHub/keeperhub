@@ -16,6 +16,7 @@
  */
 
 import { ApiError, apiRequest, apiRequestWithAttempts } from "./http-client.js";
+import type { BlockMessage } from "./types.js";
 
 /** Trigger sources the scheduler reports for phantom attribution. */
 export type PhantomTriggerSource = "schedule" | "block";
@@ -138,6 +139,8 @@ export async function createPhantomExecution(
     missedSlot?: boolean;
     /** When the thing that caused the run happened. */
     sourceAt?: Date;
+    /** What started the run, until the executor writes the whole input. */
+    input?: Pick<BlockMessage["triggerData"], "blockNumber" | "missedSlot">;
   } = {},
 ): Promise<PhantomCreateResult> {
   try {
@@ -157,6 +160,7 @@ export async function createPhantomExecution(
         triggerSource,
         dispatchKey,
         sourceAt: options.sourceAt,
+        input: options.input,
         ...(options.skipIfRunning ? { skipIfRunning: true } : {}),
         // Lets an operator pause missed-slot runs without a restart.
         ...(options.missedSlot ? { missedSlot: true } : {}),

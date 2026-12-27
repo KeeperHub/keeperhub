@@ -10,6 +10,7 @@ import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import type { RpcEndpointUsage, RpcOrigin } from "@/lib/rpc/engine/types";
 import type { SkipReason } from "@/lib/workflow/executor/run-outcome-keys";
 import type { WaitingRunInfo } from "@/lib/workflow/executor/waiting-runs";
+import type { RunTimes } from "@/lib/workflow/startup-times";
 
 export type { TransactionHashEntry } from "@/lib/db/schema";
 
@@ -52,7 +53,8 @@ export type NormalizedStatus =
   | "not_landed"
   | "cancelled";
 
-export type UnifiedRun = {
+/** The times are missing only in an answer from a server older than this page. */
+export type UnifiedRun = Partial<RunTimes> & {
   id: string;
   source: RunSource;
   status: NormalizedStatus;
