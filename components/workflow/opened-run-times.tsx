@@ -2,20 +2,25 @@
 
 import { type ReactNode, useState } from "react";
 import { ExplainedText } from "@/components/ui/explained-text";
+import { useFeatureLock } from "@/hooks/use-features";
 import { useCountingNow } from "@/lib/hooks/use-counting-now";
+import { LOW_LATENCY_START_FEATURE_ID } from "@/lib/workflow/execution-priority";
 import { startupLength } from "@/lib/workflow/run-line";
 import {
   causedAtText,
   executionValue,
   hasStartup,
   isCounting,
+  type Latency,
   type RunWithTimes,
   runCause,
   scheduleTimeNote,
+  showsOfferClosed,
   shownStartupMs,
+  startupOffer,
 } from "@/lib/workflow/run-startup";
 import { GroupHeading } from "./group-heading";
-import { RunStartup } from "./run-startup";
+import { RunStartup, StartupOfferRow } from "./run-startup";
 
 /** "Triggered by schedule · Dec 22, 2026, 23:00:00 GMT+2". */
 export function RunCause({
@@ -53,8 +58,10 @@ type OpenedRunTimesProps = {
   /** When its last step ended, while only its transactions are still checked. */
   stepsEndedAt: number | null;
   stoppedBarClass: string;
-  canEdit: boolean;
-  isOffToday: boolean;
+  /** The setting now; null when the trigger has none or the reader cannot change it. */
+  settingToday: Latency | null;
+  /** The plan of the workflow's own organization lacks Low latency. */
+  planLacksIt: boolean;
   onTurnOn: () => void;
   /** What the reader chose; undefined keeps how it was when the run was opened. */
   startupOpen: boolean | undefined;
@@ -68,8 +75,8 @@ export function OpenedRunTimes({
   run,
   stepsEndedAt,
   stoppedBarClass,
-  canEdit,
-  isOffToday,
+  settingToday,
+  planLacksIt,
   onTurnOn,
   startupOpen,
   onStartupOpenChange,
@@ -83,6 +90,8 @@ export function OpenedRunTimes({
   const [executionOpen, setExecutionOpen] = useState(true);
   const isStartupOpen = startupOpen ?? openAtFirst;
   const startupMs = shownStartupMs(run, now);
+  const { isPlanKnown } = useFeatureLock(LOW_LATENCY_START_FEATURE_ID);
+  const offer = startupOffer(run, { isPlanKnown, planLacksIt, settingToday });
   return (
     <div>
       {hasStartup(run) && (
@@ -96,12 +105,17 @@ export function OpenedRunTimes({
           />
           {isStartupOpen && (
             <RunStartup
-              canEdit={canEdit}
-              isOffToday={isOffToday}
               now={now}
-              onTurnOn={onTurnOn}
+              planLacksIt={planLacksIt}
               run={run}
               stoppedBarClass={stoppedBarClass}
+            />
+          )}
+          {offer && (isStartupOpen || showsOfferClosed(run)) && (
+            <StartupOfferRow
+              isStartupOpen={isStartupOpen}
+              offer={offer}
+              onTurnOn={onTurnOn}
             />
           )}
           <div className="my-2 h-px bg-border" />

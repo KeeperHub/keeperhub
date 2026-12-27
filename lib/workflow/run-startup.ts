@@ -75,85 +75,96 @@ export const LATENCY_NAMES: Record<Latency, string> = {
   low: "Low latency",
 };
 
-const FALLBACK_SENTENCES = {
+const STANDARD_SENTENCES = {
+  not_requested: "Low latency was off, so this run used a new runner.",
   none_free: "Low latency was on, but no warm runner was available.",
   org_limited:
-    "Low latency was on, but your organization used all its Low latency runs for that minute.",
-  not_entitled: "Low latency was on, but your plan does not include it.",
+    "Low latency was on, but the organization had used its share for that minute.",
+  not_entitled: "Low latency was on, but the plan did not include it.",
   unavailable: "Low latency was on, but this KeeperHub has no warm runners.",
   other: "Low latency was on, but it was not possible for this run.",
-  not_requested: "Used a new runner, usually ready in 10-20s.",
 } as const;
 
-/** The sentence under the latency name; null when nothing is known. */
+/** Why a standard start was one; without a reason Low latency did not apply. */
+function standardSentence(run: RunWithTimes): string {
+  if (run.lowLatencyFallbackReason) {
+    return STANDARD_SENTENCES[run.lowLatencyFallbackReason];
+  }
+  if (CALLED.includes(run.trigger)) {
+    return "Runs started by hand, by a webhook or through the API do not use Low latency.";
+  }
+  return run.lowLatencySetting === false
+    ? STANDARD_SENTENCES.not_requested
+    : "This run used a new runner.";
+}
+
+/** The sentence under the latency; null when nothing is known. */
 export function startupSentence(
   run: RunWithTimes,
   planLacksIt: boolean
 ): string | null {
   if (run.startState === "started") {
     if (run.startType === "low-latency") {
-      return "Used a warm runner, usually ready in under 1s.";
+      return "Low latency was on, so this run used a warm runner.";
     }
     if (run.startType === "in-process") {
-      return "Started inside KeeperHub, without a runner.";
+      return "This run did not need a runner, so Low latency does not apply.";
     }
-    return run.startType === "standard"
-      ? FALLBACK_SENTENCES[run.lowLatencyFallbackReason ?? "not_requested"]
-      : null;
+    return run.startType === "standard" ? standardSentence(run) : null;
   }
   const latency = latencyOf(run);
   if (latency === null) {
     return null;
   }
   if (run.startState === "never_started") {
-    return `Low latency was ${latency === "low" ? "on" : "off"}.`;
+    return `Low latency was ${latency === "low" ? "on" : "off"}, but this run stopped before it started.`;
   }
   if (latency === "standard") {
-    return "Uses a new runner, usually ready in 10-20s.";
+    return "Low latency was off, so this run will use a new runner.";
   }
   return planLacksIt
-    ? "Low latency is on, but your plan does not include it."
-    : "Low latency is on. It is used when a warm runner is available.";
+    ? "Low latency was on, but the plan does not include it."
+    : "Low latency was on. This run uses a warm runner if one is available.";
 }
 
-type StartupAction = "turn-on" | "get" | "learn-more";
+export type StartupOffer = "turn-on" | "get";
 
-/** The one button beside the latency name, or null when nothing can be done. */
-export function startupAction(
+/** What an opened run offers for a slow Runner start; null when nothing would help. */
+export function startupOffer(
   run: RunWithTimes,
   context: {
-    /** Billing is on and the plan is known; until then nothing is offered. */
-    canOffer: boolean;
+    /** False until the plan is known. */
+    isPlanKnown: boolean;
     planLacksIt: boolean;
-    /** The reader may change the workflow, and its trigger has the setting, still off. */
-    canTurnOn: boolean;
-    canEdit: boolean;
+    /** The setting now; null when the trigger has none or the reader cannot change it. */
+    settingToday: Latency | null;
   }
-): StartupAction | null {
-  const { canOffer, planLacksIt, canTurnOn, canEdit } = context;
-  const waiting = run.startState === "waiting";
-  const reason =
-    run.startState === "started" ? run.lowLatencyFallbackReason : null;
-  if (
-    reason === "not_requested" ||
-    (waiting && run.lowLatencySetting === false)
-  ) {
-    if (!(canOffer && canTurnOn)) {
-      return null;
-    }
-    return planLacksIt ? "get" : "turn-on";
+): StartupOffer | null {
+  const { isPlanKnown, planLacksIt, settingToday } = context;
+  const couldHelp =
+    run.startState === "waiting" ||
+    (run.startState === "started" &&
+      (run.lowLatencyFallbackReason === "not_requested" ||
+        run.lowLatencyFallbackReason === "not_entitled") &&
+      (run.runnerStartMs == null || run.runnerStartMs >= SECOND_MS));
+  if (!(couldHelp && isPlanKnown) || settingToday === null) {
+    return null;
   }
-  if (
-    reason === "not_entitled" ||
-    (waiting && run.lowLatencySetting === true)
-  ) {
-    return canOffer && planLacksIt && canEdit ? "get" : null;
+  if (planLacksIt) {
+    return "get";
   }
-  return reason === "none_free" ||
-    reason === "org_limited" ||
-    reason === "other"
-    ? "learn-more"
-    : null;
+  return settingToday === "standard" ? "turn-on" : null;
+}
+
+const SLOW_RUNNER_START_MS = 5 * SECOND_MS;
+
+/** Whether the offer also shows while Startup is closed: never on a run that failed. */
+export function showsOfferClosed(run: RunWithTimes): boolean {
+  return (
+    run.status === "success" &&
+    run.runnerStartMs != null &&
+    run.runnerStartMs >= SLOW_RUNNER_START_MS
+  );
 }
 
 const CAUSES: Record<RunTrigger, string> = {

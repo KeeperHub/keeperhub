@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { getExecutions, getExecutionLogs, lock, member } = vi.hoisted(() => ({
   getExecutions: vi.fn(),
   getExecutionLogs: vi.fn(),
-  lock: { canOffer: true, locked: false, feature: undefined },
+  lock: { isPlanKnown: true, locked: false, feature: undefined },
   member: { isOwner: true },
 }));
 
@@ -35,6 +35,7 @@ import {
   focusStartupPriorityAtom,
   isWorkflowOwnerAtom,
   nodesAtom,
+  previewVersionAtom,
   propertiesPanelActiveTabAtom,
   selectedNodeAtom,
   type WorkflowNode,
@@ -122,7 +123,7 @@ beforeEach(() => {
   (
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
-  Object.assign(lock, { canOffer: true, locked: false });
+  Object.assign(lock, { isPlanKnown: true, locked: false });
   member.isOwner = true;
   store = createStore();
   store.set(currentWorkflowIdAtom, "wf-1");
@@ -186,6 +187,9 @@ async function press(name: string): Promise<void> {
 const startup = (): HTMLElement | null =>
   container.querySelector('[data-testid="run-startup"]');
 
+const offer = (): HTMLElement | null =>
+  container.querySelector('[data-testid="startup-offer"]');
+
 describe("an opened run", () => {
   it("shows the cause, a closed Startup and the steps", async () => {
     await show();
@@ -201,7 +205,7 @@ describe("an opened run", () => {
 
     await press("Startup");
     expect(startup()?.textContent).toContain(
-      "Used a new runner, usually ready in 10-20s."
+      "Startup latencyStandardLow latency was off, so this run used a new runner. Learn more"
     );
     await press("Execution");
     expect(container.textContent).not.toContain("Check balance");
@@ -387,11 +391,45 @@ describe("the Low latency button", () => {
     expect(button("Upgrade")).toBeUndefined();
   });
 
-  it("offers nothing without billing", async () => {
-    lock.canOffer = false;
+  it("sits under a closed Startup too, with the benefit instead of the fact", async () => {
+    await show();
+    await press("Steps of run #1");
+    expect(startup()).toBeNull();
+    expect(offer()?.textContent).toBe("Faster startupTurn on Low latency");
+    await press("Startup");
+    expect(offer()?.textContent).toBe("Can be under 1sTurn on Low latency");
+  });
+
+  it("waits inside Startup on a failed run", async () => {
+    await show({ status: "error", error: "Reverted" });
+    await press("Steps of run #1");
+    expect(offer()).toBeNull();
+    await press("Startup");
+    expect(offer()).not.toBeNull();
+  });
+
+  it("is gone while an old version is previewed", async () => {
+    await show();
+    await press("Steps of run #1");
+    expect(offer()).not.toBeNull();
+    act(() => store.set(previewVersionAtom, 3));
+    expect(offer()).toBeNull();
+  });
+
+  it("says nothing about the reader's plan on another organization's workflow", async () => {
+    lock.locked = true;
+    await show({ ...WAITING, lowLatencySetting: true }, []);
+    expect(startup()?.textContent).toContain("the plan does not include it");
+    act(() => store.set(isWorkflowOwnerAtom, false));
+    expect(startup()?.textContent).not.toContain("plan");
+    expect(offer()).toBeNull();
+  });
+
+  it("offers nothing while the plan is not known", async () => {
+    lock.isPlanKnown = false;
     await show();
     await press("Standard latency");
-    expect(button("Turn on Low latency")).toBeUndefined();
-    expect(button("Get Low latency")).toBeUndefined();
+    expect(startup()).not.toBeNull();
+    expect(offer()).toBeNull();
   });
 });

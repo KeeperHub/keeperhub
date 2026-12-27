@@ -162,19 +162,19 @@ export function useFeatures(): UseFeaturesResult {
 }
 
 type FeatureLock = {
-  /** The plan is known and billing is on: only then may a screen offer an upgrade. */
-  canOffer: boolean;
-  /** The plan lacks the feature. False while loading and after a failed request. */
+  isPlanKnown: boolean;
+  /** The plan lacks the feature. False while loading, after a failed request and without billing. */
   locked: boolean;
   feature: FeatureDefinition | undefined;
 };
 
 export function useFeatureLock(featureId: FeatureId): FeatureLock {
   const { snapshot } = useFeatures();
-  const canOffer = snapshot?.billingEnabled === true;
   return {
-    canOffer,
-    locked: canOffer && !snapshot.enabledFeatureIds.includes(featureId),
+    isPlanKnown: snapshot !== null,
+    locked:
+      snapshot?.billingEnabled === true &&
+      !snapshot.enabledFeatureIds.includes(featureId),
     feature: snapshot?.features.find((f) => f.id === featureId),
   };
 }

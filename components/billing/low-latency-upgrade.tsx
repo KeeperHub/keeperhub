@@ -2,6 +2,7 @@
 
 import { Gem } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { StartTypeLabel } from "@/components/workflow/start-type-label";
 import { useFeatureLock } from "@/hooks/use-features";
 import { useActiveMember } from "@/lib/hooks/use-organization";
 import {
@@ -12,7 +13,7 @@ import {
 import { BillingOwnerButton } from "./billing-owner-button";
 import { FeatureUpgradeDialog } from "./feature-upgrade-dialog";
 
-const UPGRADE_TEXT = `Low latency starts a run on a warm runner, one that is already running, when one is available. Only the runner start gets shorter. After the upgrade, turn it on in each workflow's trigger, under Startup Priority. It works for ${listWithAnd(LOW_LATENCY_TRIGGER_TYPES)} triggers, and your organization can use a share of the warm runners each minute.`;
+const UPGRADE_TEXT = `Only the runner start gets shorter. Trigger delay and queue stay the same. Low latency starts a run on a warm runner, one that is already running, when one is available. After the upgrade, turn it on in each workflow's trigger, under Startup Priority. It works for ${listWithAnd(LOW_LATENCY_TRIGGER_TYPES)} triggers, and your organization can use a share of the warm runners each minute.`;
 
 export function LowLatencyUpgradeDialog({
   open,
@@ -34,7 +35,7 @@ export function LowLatencyUpgradeDialog({
   );
 }
 
-/** "Get Low latency", with the gem and its dialog. */
+/** "Get Low latency", with the gem, the filled bolt and its dialog. */
 export function LowLatencyUpgradeButton(): ReactNode {
   const [open, setOpen] = useState(false);
   const { isOwner } = useActiveMember();
@@ -42,6 +43,7 @@ export function LowLatencyUpgradeButton(): ReactNode {
     <>
       <BillingOwnerButton
         canManageBilling={isOwner}
+        className="gap-1"
         onClick={() => setOpen(true)}
         size="xs"
         type="button"
@@ -51,7 +53,7 @@ export function LowLatencyUpgradeButton(): ReactNode {
           aria-hidden="true"
           className="size-3 text-[var(--color-text-accent)]"
         />
-        Get Low latency
+        Get <StartTypeLabel className="gap-1" latency="low" />
       </BillingOwnerButton>
       <LowLatencyUpgradeDialog onOpenChange={setOpen} open={open} />
     </>

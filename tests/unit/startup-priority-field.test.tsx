@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { lock, member } = vi.hoisted(() => ({
   lock: {
-    canOffer: true,
     locked: false,
     feature: { id: "automation.low-latency-start", requiredPlan: "pro" },
   },
@@ -80,7 +79,7 @@ beforeEach(() => {
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
   Element.prototype.scrollIntoView = vi.fn();
-  Object.assign(lock, { canOffer: true, locked: false });
+  Object.assign(lock, { locked: false });
   member.isOwner = true;
   store = createStore();
   container = document.createElement("div");

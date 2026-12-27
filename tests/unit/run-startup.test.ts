@@ -10,7 +10,8 @@ import {
   scheduleTimeNote,
   shownRunStatus,
   shownStartupMs,
-  startupAction,
+  showsOfferClosed,
+  startupOffer,
   startupPartHelp,
   startupParts,
   startupSentence,
@@ -150,28 +151,40 @@ describe("what a run used", () => {
 });
 
 describe("the sentence", () => {
+  const byApi = { trigger: "api", sourceAt: null } as const;
   it.each([
     [
       { startType: "low-latency" },
-      "Used a warm runner, usually ready in under 1s.",
+      "Low latency was on, so this run used a warm runner.",
     ],
-    [{}, "Used a new runner, usually ready in 10-20s."],
+    [{}, "Low latency was off, so this run used a new runner."],
     [
-      { lowLatencyFallbackReason: "none_free" },
-      "Low latency was on, but no warm runner was available.",
+      { ...byApi, lowLatencyFallbackReason: null, lowLatencySetting: null },
+      "Runs started by hand, by a webhook or through the API do not use Low latency.",
+    ],
+    [
+      { lowLatencyFallbackReason: null },
+      "Low latency was off, so this run used a new runner.",
+    ],
+    [
+      { lowLatencyFallbackReason: null, lowLatencySetting: null },
+      "This run used a new runner.",
     ],
     [
       { startType: "in-process" },
-      "Started inside KeeperHub, without a runner.",
+      "This run did not need a runner, so Low latency does not apply.",
     ],
     [{ startType: null }, null],
-    [WAITING, "Uses a new runner, usually ready in 10-20s."],
+    [WAITING, "Low latency was off, so this run will use a new runner."],
     [
       { ...WAITING, lowLatencySetting: true },
-      "Low latency is on. It is used when a warm runner is available.",
+      "Low latency was on. This run uses a warm runner if one is available.",
     ],
-    [NEVER, "Low latency was off."],
-    [{ ...NEVER, lowLatencySetting: true }, "Low latency was on."],
+    [NEVER, "Low latency was off, but this run stopped before it started."],
+    [
+      { ...NEVER, lowLatencySetting: true },
+      "Low latency was on, but this run stopped before it started.",
+    ],
     [OLD, null],
   ] satisfies [Partial<RunWithTimes>, string | null][])(
     "%o",
@@ -181,11 +194,9 @@ describe("the sentence", () => {
   );
 
   it.each([
-    [
-      "org_limited",
-      "your organization used all its Low latency runs for that minute.",
-    ],
-    ["not_entitled", "your plan does not include it."],
+    ["none_free", "no warm runner was available."],
+    ["org_limited", "the organization had used its share for that minute."],
+    ["not_entitled", "the plan did not include it."],
     ["unavailable", "this KeeperHub has no warm runners."],
     ["other", "it was not possible for this run."],
   ] as const)("says why Low latency was not used: %s", (reason, expected) => {
@@ -197,59 +208,56 @@ describe("the sentence", () => {
   it("says when the plan does not include a setting that is on", () => {
     expect(
       startupSentence(run({ ...WAITING, lowLatencySetting: true }), true)
-    ).toBe("Low latency is on, but your plan does not include it.");
+    ).toBe("Low latency was on, but the plan does not include it.");
   });
 });
 
-describe("the button", () => {
+describe("the offer", () => {
   const paid = {
-    canOffer: true,
+    isPlanKnown: true,
     planLacksIt: false,
-    canTurnOn: true,
-    canEdit: true,
-  };
+    settingToday: "standard",
+  } as const;
   const free = { ...paid, planLacksIt: true };
+  const notEntitled = run({ lowLatencyFallbackReason: "not_entitled" });
 
-  it("offers the setting only while it is off, to people who can change it", () => {
-    expect(startupAction(run(), paid)).toBe("turn-on");
-    expect(startupAction(run(WAITING), paid)).toBe("turn-on");
-    expect(startupAction(run(), free)).toBe("get");
-    expect(startupAction(run(), { ...paid, canTurnOn: false })).toBeNull();
-    expect(startupAction(run(NEVER), paid)).toBeNull();
+  it("is the setting on a plan that has it, else the plan", () => {
+    for (const r of [run(), run(WAITING), notEntitled]) {
+      expect(startupOffer(r, paid)).toBe("turn-on");
+      expect(startupOffer(r, free)).toBe("get");
+    }
   });
 
-  it("offers nothing while the plan is not known", () => {
-    const unknown = { ...paid, canOffer: false };
-    expect(startupAction(run(), unknown)).toBeNull();
-    expect(
-      startupAction(run({ lowLatencyFallbackReason: "not_entitled" }), unknown)
-    ).toBeNull();
+  it("is only the plan while the setting is on", () => {
+    expect(startupOffer(run(), { ...paid, settingToday: "low" })).toBeNull();
+    expect(startupOffer(notEntitled, { ...free, settingToday: "low" })).toBe(
+      "get"
+    );
   });
 
-  it("offers the plan while Low latency is on but not in it", () => {
-    const notEntitled = run({ lowLatencyFallbackReason: "not_entitled" });
-    expect(startupAction(notEntitled, free)).toBe("get");
-    expect(startupAction(notEntitled, paid)).toBeNull();
-    expect(startupAction(notEntitled, { ...free, canEdit: false })).toBeNull();
-    expect(
-      startupAction(run({ ...WAITING, lowLatencySetting: true }), free)
-    ).toBe("get");
+  it("is not there without a setting to change or a known plan", () => {
+    expect(startupOffer(run(), { ...free, settingToday: null })).toBeNull();
+    expect(startupOffer(run(), { ...paid, isPlanKnown: false })).toBeNull();
   });
 
   it.each([
-    ["none_free", "learn-more"],
-    ["org_limited", "learn-more"],
-    ["other", "learn-more"],
-    ["unavailable", null],
-  ] as const)("%s: %s, for everyone", (reason, expected) => {
-    expect(
-      startupAction(run({ lowLatencyFallbackReason: reason }), {
-        canOffer: false,
-        planLacksIt: false,
-        canTurnOn: false,
-        canEdit: false,
-      })
-    ).toBe(expected);
+    ["Low latency was tried", { lowLatencyFallbackReason: "none_free" }],
+    ["there are no warm runners", { lowLatencyFallbackReason: "unavailable" }],
+    ["Low latency did not apply", { lowLatencyFallbackReason: null }],
+    ["the runner was fast anyway", { runnerStartMs: 900 }],
+    ["the run never started", NEVER],
+  ] satisfies [string, Partial<RunWithTimes>][])(
+    "is not there when %s",
+    (_, overrides) => {
+      expect(startupOffer(run(overrides), free)).toBeNull();
+    }
+  );
+
+  it("shows under a closed Startup only on a slow run that succeeded", () => {
+    expect(showsOfferClosed(run({ runnerStartMs: 5000 }))).toBe(true);
+    expect(showsOfferClosed(run({ runnerStartMs: 4999 }))).toBe(false);
+    expect(showsOfferClosed(run({ runnerStartMs: null }))).toBe(false);
+    expect(showsOfferClosed(run({ status: "error" }))).toBe(false);
   });
 });
 

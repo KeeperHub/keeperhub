@@ -142,6 +142,7 @@ import {
   isWorkflowOwnerAtom,
   nodesAtom,
   openedRunLinkAtom,
+  previewVersionAtom,
   propertiesPanelActiveTabAtom,
   runsRefreshTriggerAtom,
   selectedEdgeAtom,
@@ -1362,9 +1363,10 @@ export function WorkflowRuns({
   const setFocusStartupPriority = useSetAtom(focusStartupPriorityAtom);
   const isWorkflowOwner = useAtomValue(isWorkflowOwnerAtom);
   const isDeleted = useAtomValue(workflowDeletedAtAtom) !== null;
-  const { locked: planLacksLowLatency } = useFeatureLock(
-    LOW_LATENCY_START_FEATURE_ID
-  );
+  const previewVersion = useAtomValue(previewVersionAtom);
+  const { locked } = useFeatureLock(LOW_LATENCY_START_FEATURE_ID);
+  // The reader's plan says nothing about another organization's workflow.
+  const planLacksLowLatency = isWorkflowOwner && locked;
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -1896,10 +1898,16 @@ export function WorkflowRuns({
 
   const triggerNode = nodes.find((node) => node.data.type === "trigger");
   const triggerConfig = triggerNode?.data.config;
-  const isLowLatencyOff =
-    LOW_LATENCY_TRIGGER_TYPES.includes(String(triggerConfig?.triggerType)) &&
-    readExecutionPriority(triggerConfig?.[EXECUTION_PRIORITY_FIELD]) ===
-      "standard";
+  const canChangeSetting =
+    isWorkflowOwner &&
+    !isDeleted &&
+    // The canvas then holds an old version, and changes to it are not saved.
+    previewVersion === null &&
+    LOW_LATENCY_TRIGGER_TYPES.includes(String(triggerConfig?.triggerType));
+  const setPriority = readExecutionPriority(
+    triggerConfig?.[EXECUTION_PRIORITY_FIELD]
+  );
+  const settingToday = setPriority === "low-latency" ? "low" : "standard";
 
   /** The trigger's settings, with Startup Priority in focus. */
   const showStartupPriority = (): void => {
@@ -2409,8 +2417,6 @@ export function WorkflowRuns({
                 )}
                 <div>
                   <OpenedRunTimes
-                    canEdit={isWorkflowOwner && !isDeleted}
-                    isOffToday={isLowLatencyOff}
                     onStartupOpenChange={(open) =>
                       setStartupOpen((current) => ({
                         ...current,
@@ -2418,7 +2424,9 @@ export function WorkflowRuns({
                       }))
                     }
                     onTurnOn={showStartupPriority}
+                    planLacksIt={planLacksLowLatency}
                     run={execution}
+                    settingToday={canChangeSetting ? settingToday : null}
                     startupOpen={startupOpen[execution.id]}
                     steps={steps}
                     stepsEndedAt={check?.startedAt ?? null}

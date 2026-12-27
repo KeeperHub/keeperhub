@@ -66,15 +66,17 @@ Runs from Schedule, Event, Block, Transfer and Pyth Price triggers work on a run
 
 Low latency shortens only the Runner start, not the Trigger delay or the Queue. It comes with every paid plan. Runs started by hand, by a webhook or through the API do not use a runner, so the setting does not change them.
 
-The lightning icon of a run shows what it used: filled for Low latency, outlined for Standard latency. Until a run starts, the icon shows what is set. Runs that did not use a runner and older runs have no icon.
+An opened Startup shows what the run used as **Startup latency**, with the reason. The lightning icon shows the same: filled for Low latency, outlined for Standard latency. Until a run starts, the icon shows what is set. Runs that did not use a runner and older runs have no icon.
+
+If a new runner made the run wait, you can turn Low latency on, or get a plan that includes it, from the run itself. The button changes future runs, not this one.
 
 ## Why no warm runner was available
 
 Low latency is best effort. When it is not possible, the run is not lost: it uses Standard latency, and its Startup says why.
 
 - **No warm runner was available.** All warm runners were in use at that moment. Many runs start at the same time, for example at a full hour, and it takes a moment until new warm runners are ready.
-- **Your organization used all its Low latency runs for that minute.** The warm runners are shared, so each organization can use only a part of them each minute.
-- **Not included in your plan.** Low latency was on, but your organization's plan does not have it.
+- **The organization had used its share for that minute.** The warm runners are shared, so each organization can use only a part of them each minute.
+- **The plan did not include it.** Low latency was on, but the organization's plan did not have it when the run started.
 - **This KeeperHub has no warm runners.** This can happen when you host KeeperHub yourself.
 - **Not possible for this run.** A warm runner could not take this run.
 
