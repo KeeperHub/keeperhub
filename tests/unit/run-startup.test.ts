@@ -198,7 +198,10 @@ describe("the sentence", () => {
 
   it.each([
     ["none_free", "no warm runner was available."],
-    ["org_limited", "the organization had used its share for that minute."],
+    [
+      "org_limited",
+      "the organization had used all its Low latency runs for that minute.",
+    ],
     ["not_entitled", "the plan did not include it."],
     ["unavailable", "this KeeperHub has no warm runners."],
     ["other", "it was not possible for this run."],
@@ -253,6 +256,10 @@ describe("the offer", () => {
     expect(startupOffer(notEntitled, { ...free, settingToday: "low" })).toBe(
       "get"
     );
+  });
+
+  it("is there when the length of the runner start is not known", () => {
+    expect(startupOffer(run({ runnerStartMs: null }), paid)).toBe("turn-on");
   });
 
   it("is not there without a setting to change or a known plan", () => {
@@ -598,13 +605,13 @@ describe("the schedule's own time", () => {
 
   it("is given when the schedule's clock differed", () => {
     expect(scheduleTimeNote(run(), cron("America/New_York"), READER)).toBe(
-      "Schedule time: 16:00:00, New York"
+      "In the schedule's current time zone: 16:00:00, New York"
     );
     expect(scheduleTimeNote(run(), cron("Asia/Tokyo"), READER)).toBe(
-      "Schedule time: Dec 23, 06:00:00, Tokyo"
+      "In the schedule's current time zone: Dec 23, 06:00:00, Tokyo"
     );
     expect(scheduleTimeNote(run(), cron(""), READER)).toBe(
-      "Schedule time: 21:00:00, UTC"
+      "In the schedule's current time zone: 21:00:00, UTC"
     );
   });
 

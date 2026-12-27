@@ -199,7 +199,7 @@ export const currentWorkflowShareExecutionStatusAtom = atom<boolean>(false);
 // UI state atoms
 export const propertiesPanelActiveTabAtom = atom<string>("properties");
 // Set to bring the focus to Startup latency once the trigger's settings show.
-export const focusStartupPriorityAtom = atom<boolean>(false);
+export const focusStartupLatencyAtom = atom<boolean>(false);
 // Increment to trigger an immediate Runs panel refresh (e.g. after execute)
 export const runsRefreshTriggerAtom = atom<number>(0);
 export const showMinimapAtom = atom(false);

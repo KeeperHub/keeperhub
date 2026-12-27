@@ -83,7 +83,7 @@ const STANDARD_SENTENCES = {
   not_requested: "Low latency was off, so this run used a new runner.",
   none_free: "Low latency was on, but no warm runner was available.",
   org_limited:
-    "Low latency was on, but the organization had used its share for that minute.",
+    "Low latency was on, but the organization had used all its Low latency runs for that minute.",
   not_entitled: "Low latency was on, but the plan did not include it.",
   unavailable: "Low latency was on, but this KeeperHub has no warm runners.",
   other: "Low latency was on, but it was not possible for this run.",
@@ -230,7 +230,7 @@ export function clockTime(ms: number): string {
 }
 
 /**
- * "Schedule time: 16:00:00, New York" when the schedule was set in a zone whose
+ * "In the schedule's current time zone: 16:00:00, New York" when that zone's
  * clock differed from the reader's at that moment; null otherwise.
  */
 export function scheduleTimeNote(
@@ -271,7 +271,7 @@ export function scheduleTimeNote(
     });
     const date = day(zone) === day(readerZone) ? "" : `${day(zone)}, `;
     const city = zone.split("/").at(-1)?.replaceAll("_", " ");
-    return `Schedule time: ${date}${time}, ${city}`;
+    return `In the schedule's current time zone: ${date}${time}, ${city}`;
   } catch {
     // A zone this browser does not know.
     return null;

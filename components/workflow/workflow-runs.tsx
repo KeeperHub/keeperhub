@@ -138,7 +138,7 @@ import {
   currentWorkflowIdAtom,
   type ExecutionLogEntry,
   executionLogsAtom,
-  focusStartupPriorityAtom,
+  focusStartupLatencyAtom,
   isWorkflowOwnerAtom,
   isWorkflowViewerAtom,
   nodesAtom,
@@ -1361,7 +1361,7 @@ export function WorkflowRuns({
   const [nodes, setNodes] = useAtom(nodesAtom);
   const setSelectedNode = useSetAtom(selectedNodeAtom);
   const setSelectedEdge = useSetAtom(selectedEdgeAtom);
-  const setFocusStartupPriority = useSetAtom(focusStartupPriorityAtom);
+  const setFocusStartupLatency = useSetAtom(focusStartupLatencyAtom);
   const isWorkflowOwner = useAtomValue(isWorkflowOwnerAtom);
   const isWorkflowViewer = useAtomValue(isWorkflowViewerAtom);
   const isDeleted = useAtomValue(workflowDeletedAtAtom) !== null;
@@ -1912,7 +1912,7 @@ export function WorkflowRuns({
   const settingToday = setPriority === "low-latency" ? "low" : "standard";
 
   /** The trigger's settings, with Startup latency in focus. */
-  const showStartupPriority = (): void => {
+  const showStartupLatency = (): void => {
     if (!triggerNode) {
       return;
     }
@@ -1921,7 +1921,7 @@ export function WorkflowRuns({
     );
     setSelectedEdge(null);
     setSelectedNode(triggerNode.id);
-    setFocusStartupPriority(true);
+    setFocusStartupLatency(true);
     setActiveTab("properties");
   };
 
@@ -2341,7 +2341,13 @@ export function WorkflowRuns({
 
             {isExpanded && (
               <div className="space-y-3 border-t bg-muted/20 p-4">
-                <RunCause run={execution} triggerConfig={triggerConfig} />
+                <RunCause
+                  run={execution}
+                  // The canvas then holds an old version's schedule.
+                  triggerConfig={
+                    previewVersion === null ? triggerConfig : undefined
+                  }
+                />
                 {showRunErrorBox && (
                   <div>
                     <Alert
@@ -2425,7 +2431,7 @@ export function WorkflowRuns({
                         [execution.id]: open,
                       }))
                     }
-                    onTurnOn={showStartupPriority}
+                    onTurnOn={showStartupLatency}
                     planLacksIt={planLacksLowLatency}
                     run={execution}
                     settingToday={canChangeSetting ? settingToday : null}

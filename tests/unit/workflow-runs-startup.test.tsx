@@ -37,7 +37,7 @@ vi.mock("@/lib/api-client", async (importOriginal) => ({
 import { WorkflowRuns } from "@/components/workflow/workflow-runs";
 import {
   currentWorkflowIdAtom,
-  focusStartupPriorityAtom,
+  focusStartupLatencyAtom,
   isWorkflowOwnerAtom,
   isWorkflowViewerAtom,
   nodesAtom,
@@ -129,6 +129,15 @@ beforeEach(() => {
   (
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
+  // An open tooltip measures itself; jsdom cannot.
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    }
+  );
   Object.assign(lock, { isPlanKnown: true, hasBilling: true, locked: false });
   member.isOwner = true;
   store = createStore();
@@ -260,6 +269,7 @@ describe("an opened run", () => {
       []
     );
     await press("Steps of run #1");
+    expect(startup()).not.toBeNull();
     expect(container.textContent).toContain("Never started");
     expect(container.textContent).not.toContain("No steps recorded");
   });
@@ -278,6 +288,32 @@ describe("an opened run", () => {
     await press("Steps of run #1");
     await press("Steps of run #1");
     expect(startup()).toBeNull();
+  });
+
+  it("hides steps that load before the list knows that the run started", async () => {
+    await show(WAITING, LOGS);
+    expect(container.textContent).toContain("Not yet");
+    expect(container.textContent).not.toContain("Check balance");
+  });
+
+  it("names the schedule's zone, but not of an old version on the canvas", async () => {
+    store.set(nodesAtom, [
+      {
+        ...TRIGGER,
+        data: {
+          ...TRIGGER.data,
+          config: {
+            ...TRIGGER.data.config,
+            scheduleTimezone: "Pacific/Kiritimati",
+          },
+        },
+      },
+    ]);
+    await show();
+    await press("Steps of run #1");
+    expect(button("Triggered by schedule")).toBeDefined();
+    act(() => store.set(previewVersionAtom, 3));
+    expect(button("Triggered by schedule")).toBeUndefined();
   });
 
   it("keeps Startup open when the run starts", async () => {
@@ -332,7 +368,7 @@ describe("the Low latency button", () => {
     await press("Turn on Low latency");
     expect(store.get(selectedNodeAtom)).toBe("trigger-1");
     expect(store.get(propertiesPanelActiveTabAtom)).toBe("properties");
-    expect(store.get(focusStartupPriorityAtom)).toBe(true);
+    expect(store.get(focusStartupLatencyAtom)).toBe(true);
     expect(store.get(nodesAtom)[0].data).toEqual(TRIGGER.data);
   });
 
@@ -387,6 +423,11 @@ describe("the Low latency button", () => {
     expect(button("Get Low latency")?.getAttribute("aria-disabled")).toBe(
       "true"
     );
+    await press("Get Low latency");
+    expect(document.body.textContent).toContain(
+      "Only organization owners can upgrade the plan."
+    );
+    expect(document.body.textContent).not.toContain("requires a paid plan");
   });
 
   it("offers it under the same name when it was on but not in the plan", async () => {

@@ -22,7 +22,7 @@ A run that never started has a Startup too: the time until it stopped. It can st
 | --- | --- |
 | Schedule | The time the run was due. A schedule set to "Every N minutes" is checked once a minute, so its runs can wait up to a minute for the check |
 | Block, Event, Transfer | The time of the block. It includes the time the block needed to reach KeeperHub. |
-| Block, for a missed slot | The start of the empty slot, so it always includes the 4 seconds KeeperHub waits for the block |
+| Block, for a missed slot ("Triggered by missed block") | The start of the empty slot, so it always includes the 4 seconds KeeperHub waits for the block |
 | Solana block or event | The block's time, which Solana estimates |
 | Pyth Price | The time of the price update |
 | Manual, Webhook, API | The creation of the run |
@@ -55,18 +55,18 @@ Look at its longest part:
 
 - **Trigger delay**: The block, event or price reached KeeperHub late, or the schedule waited for its check. A preset such as "Every 15 minutes", or a cron expression such as `*/5 * * * *`, waits less than "Every N minutes". If a Block or Event trigger uses your own RPC endpoint, a slow endpoint adds to it. A missed-slot run always has at least 4 seconds here.
 - **Queue**: Usually KeeperHub was starting many runs at that moment, which is common at a full hour. Move schedules that can run at any time a few minutes away from it.
-- **Runner start**: With Standard latency a new runner had to start. Turn on Low latency for this workflow. If it was already on, the run says [why it was not used](#why-no-warm-runner-was-available).
+- **Runner start**: With Standard latency a new runner had to start. Turn on Low latency in the trigger's settings, under **Startup latency**. It comes with every paid plan. If it was already on, the run says [why it was not used](#why-no-warm-runner-was-available).
 
 ## Standard latency and Low latency
 
-Runs from Schedule, Event, Block, Transfer and Pyth Price triggers work on a runner. **Startup latency** in the trigger's settings decides which one:
+A runner is the process that carries out one run. Runs from Schedule, Event, Block, Transfer and Pyth Price triggers each need one. **Startup latency** in the trigger's settings decides which one:
 
 - **Standard latency** starts a new runner for each run. It is usually ready in 10-20 seconds.
 - **Low latency** uses a warm runner, one that is already running. It is usually ready in under 1 second.
 
-Low latency shortens only the Runner start, not the Trigger delay or the Queue. It comes with every paid plan. Runs started by hand, by a webhook or through the API do not use a runner, so the setting does not change them.
+Low latency shortens only the Runner start, not the Trigger delay or the Queue. It comes with every paid plan. Runs started by hand, by a webhook or through the API do not use Low latency, so the setting does not change them.
 
-An opened Startup shows what the run used as **Startup latency**, with the reason. The lightning icon shows the same: filled for Low latency, outlined for Standard latency. Until a run starts, they show what is set, or Standard latency when the plan does not include Low latency. Runs that did not use a runner and older runs have no icon.
+An opened Startup shows what the run used as **Startup latency**, with the reason. The lightning icon shows the same: filled for Low latency, outlined for Standard latency. Until a run starts, they show what is set, or Standard latency when the plan does not include Low latency. A run that never started shows what was set. Runs that did not use a runner and older runs have no icon.
 
 If a new runner made the run wait, people who can change the workflow can turn Low latency on, or get a plan that includes it, from the run itself. The button changes future runs, not this one.
 
@@ -75,7 +75,7 @@ If a new runner made the run wait, people who can change the workflow can turn L
 Low latency is best effort. When it is not possible, the run is not lost: it uses Standard latency, and its Startup says why.
 
 - **No warm runner was available.** All warm runners were in use at that moment. Many runs start at the same time, for example at a full hour, and it takes a moment until new warm runners are ready.
-- **The organization had used its share for that minute.** The warm runners are shared, so each organization can use only a part of them each minute.
+- **The organization had used all its Low latency runs for that minute.** The warm runners are shared, so each organization can start only a limited number of runs on them each minute.
 - **The plan did not include it.** Low latency was on, but the organization's plan did not have it when the run started.
 - **This KeeperHub has no warm runners.** This can happen when you host KeeperHub yourself.
 - **Not possible for this run.** A warm runner could not take this run.

@@ -25,11 +25,13 @@ vi.mock("@/components/ui/select", () => ({
   Select: ({
     children,
     onValueChange,
+    open,
   }: {
     children: React.ReactNode;
     onValueChange: (value: string) => void;
+    open?: boolean;
   }) => (
-    <div>
+    <div data-open={open}>
       <button onClick={() => onValueChange("low-latency")} type="button">
         choose low
       </button>
@@ -64,7 +66,7 @@ vi.mock("@/components/ui/select", () => ({
 
 import { TriggerConfig } from "@/components/workflow/config/trigger-config";
 import {
-  focusStartupPriorityAtom,
+  focusStartupLatencyAtom,
   isWorkflowOwnerAtom,
   isWorkflowViewerAtom,
 } from "@/lib/workflow/store";
@@ -183,11 +185,23 @@ describe("Startup latency", () => {
     expect(container.textContent).not.toContain("Get Low latency");
   });
 
-  it("takes the focus when a run sent the reader here, once", () => {
-    store.set(focusStartupPriorityAtom, true);
+  it("does not name owners to a member on a plan that has it", () => {
+    member.isOwner = false;
+    show();
+    expect(container.textContent).not.toContain("organization owners");
+  });
+
+  it("stays closed when the reader came on their own", () => {
+    show();
+    expect(container.querySelector('[data-open="true"]')).toBeNull();
+  });
+
+  it("takes the focus and opens when a run sent the reader here, once", () => {
+    store.set(focusStartupLatencyAtom, true);
     show();
     expect(document.activeElement?.id).toBe("executionPriority");
-    expect(store.get(focusStartupPriorityAtom)).toBe(false);
+    expect(container.querySelector('[data-open="true"]')).not.toBeNull();
+    expect(store.get(focusStartupLatencyAtom)).toBe(false);
   });
 
   it("is only on triggers that support it", () => {
