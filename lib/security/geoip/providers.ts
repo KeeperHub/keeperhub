@@ -4,8 +4,8 @@
  * `../resolve-country.ts` walks `GEOIP_PROVIDERS` in order, skipping any
  * whose `isConfigured()` is false, and stops at the first usable answer.
  *
- * Default chain (no env set): ipapi.co -> ipwho.is -> freeipapi. All
- * three are free and keyless, so the system resolves locations even with
+ * Default chain (no env set): ipapi.co -> ipwho.is -> freeipapi ->
+ * ip2location.io. All four are free and keyless, so the system resolves locations even with
  * zero credentials. Setting IPINFO_TOKEN promotes ipinfo.io to the front
  * as the keyed, higher-quota primary. Setting IPAPI_KEY raises ipapi.co's
  * rate limit but doesn't change ordering.
@@ -25,11 +25,12 @@ import {
 
 async function fetchJson(
   url: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  extraHeaders: Record<string, string> = {}
 ): Promise<Record<string, unknown> | null> {
   try {
     const res = await fetch(url, {
-      headers: { accept: "application/json" },
+      headers: { accept: "application/json", ...extraHeaders },
       signal,
     });
     if (!res.ok) {
@@ -167,8 +168,43 @@ const ipinfoProvider: GeoIpProvider = {
 };
 
 /**
+ * api.ip2location.io: keyless by default (1,000 lookups a day per IP), or
+ * with an optional IP2LOCATION_IO_API_KEY sent as a Bearer token. Keyless
+ * answers carry a `message` field, which is informational, not an error.
+ * Failures come back as a non-2xx status with an `error` object, so they
+ * are treated as a miss and the chain ends.
+ */
+const ip2locationProvider: GeoIpProvider = {
+  name: "ip2location.io",
+  isConfigured: () => true,
+  lookup: async (ip, signal) => {
+    const key = process.env.IP2LOCATION_IO_API_KEY;
+    const headers: Record<string, string> = key
+      ? { authorization: `Bearer ${key}` }
+      : {};
+    const data = await fetchJson(
+      `https://api.ip2location.io/?ip=${encodeURIComponent(ip)}`,
+      signal,
+      headers
+    );
+    if (!data || data.error) {
+      return null;
+    }
+    const { latitude, longitude } = parseLatLon(data.latitude, data.longitude);
+    const location: ResolvedLocation = {
+      country: parseCountryCode(data.country_code),
+      region: pickString(data.region_name),
+      city: pickString(data.city_name),
+      latitude,
+      longitude,
+    };
+    return location;
+  },
+};
+
+/**
  * Resolution order. ipinfo first so a configured token wins; the keyless
- * trio follows as the always-available fallback. Exported so tests can
+ * trio and ip2location.io follow as the always-available fallback. Exported so tests can
  * assert the chain and the resolver can iterate it.
  */
 export const GEOIP_PROVIDERS: readonly GeoIpProvider[] = [
@@ -176,4 +212,5 @@ export const GEOIP_PROVIDERS: readonly GeoIpProvider[] = [
   ipapiCoProvider,
   ipwhoisProvider,
   freeipapiProvider,
+  ip2locationProvider,
 ];

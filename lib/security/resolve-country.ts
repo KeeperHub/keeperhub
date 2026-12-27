@@ -11,7 +11,7 @@
  * Resolution is a fallback chain of pluggable providers (see
  * `./geoip/providers.ts`): the first configured provider that returns a
  * country wins, the rest are skipped. With no credentials the keyless
- * providers (ipapi.co, ipwho.is, freeipapi) still answer, so a missing
+ * providers (ipapi.co, ipwho.is, freeipapi, ip2location.io) still answer, so a missing
  * IPINFO_TOKEN / IPAPI_KEY degrades quota, not availability.
  *
  * Because those providers need no credential, a deployment that configures

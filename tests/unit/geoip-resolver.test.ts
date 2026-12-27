@@ -43,6 +43,7 @@ function uniqueIp(): string {
 beforeEach(() => {
   delete process.env.IPINFO_TOKEN;
   delete process.env.IPAPI_KEY;
+  delete process.env.IP2LOCATION_IO_API_KEY;
   delete process.env.GEOIP_ENABLED;
 });
 
@@ -271,5 +272,98 @@ describe("GEOIP_ENABLED", () => {
 
     process.env.GEOIP_ENABLED = "0";
     expect((await resolveLocationFromIp(uniqueIp())).country).toBe("DE");
+  });
+});
+
+const IP2LOCATION_BODY = {
+  ip: "8.8.8.8",
+  country_code: "US",
+  country_name: "United States of America",
+  region_name: "California",
+  city_name: "Mountain View",
+  latitude: 37.386_05,
+  longitude: -122.083_85,
+  zip_code: "94043",
+  time_zone: "-08:00",
+  asn: "15169",
+  as: "Google LLC",
+  is_proxy: false,
+};
+
+describe("ip2location.io fallback", () => {
+  it("falls through to ip2location.io when the earlier keyless providers miss", async () => {
+    const seen: string[] = [];
+    stubFetch((url) => {
+      seen.push(url);
+      if (hostIs(url, "api.ip2location.io")) {
+        return { ok: true, body: IP2LOCATION_BODY };
+      }
+      return { ok: false, body: {} };
+    });
+    const ip = uniqueIp();
+    const result = await resolveLocationFromIp(ip);
+    expect(result).toEqual({
+      country: "US",
+      region: "California",
+      city: "Mountain View",
+      latitude: 37.386_05,
+      longitude: -122.083_85,
+    });
+    expect(seen.some((u) => hostIs(u, "freeipapi.com"))).toBe(true);
+    const call = seen.find((u) => hostIs(u, "api.ip2location.io"));
+    expect(call && new URL(call).searchParams.get("ip")).toBe(ip);
+  });
+
+  it("is not called when an earlier provider already resolved the country", async () => {
+    const seen: string[] = [];
+    stubFetch((url) => {
+      seen.push(url);
+      if (hostIs(url, "ipapi.co")) {
+        return { ok: true, body: { country_code: "GB", city: "London" } };
+      }
+      return { ok: false, body: {} };
+    });
+    await resolveLocationFromIp(uniqueIp());
+    expect(seen.some((u) => hostIs(u, "api.ip2location.io"))).toBe(false);
+  });
+
+  it("treats an ip2location.io error body as a miss", async () => {
+    stubFetch((url) => {
+      if (hostIs(url, "api.ip2location.io")) {
+        return {
+          ok: true,
+          body: {
+            error: { error_code: 10_000, error_message: "Invalid IP address." },
+          },
+        };
+      }
+      return { ok: false, body: {} };
+    });
+    const result = await resolveLocationFromIp(uniqueIp());
+    expect(result.country).toBeNull();
+  });
+
+  it("sends IP2LOCATION_IO_API_KEY as a Bearer token when it is set", async () => {
+    process.env.IP2LOCATION_IO_API_KEY = "test-key";
+    const fetchSpy = vi.fn((input: string) =>
+      Promise.resolve({
+        ok: hostIs(input, "api.ip2location.io"),
+        json: () =>
+          Promise.resolve(
+            hostIs(input, "api.ip2location.io") ? IP2LOCATION_BODY : {}
+          ),
+      } as Response)
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+    const result = await resolveLocationFromIp(uniqueIp());
+    expect(result.country).toBe("US");
+    const call = fetchSpy.mock.calls.find(([url]) =>
+      hostIs(url as string, "api.ip2location.io")
+    ) as unknown as [string, RequestInit] | undefined;
+    expect(call).toBeDefined();
+    expect(
+      (call?.[1].headers as Record<string, string> | undefined)?.authorization
+    ).toBe("Bearer test-key");
+    delete process.env.IP2LOCATION_IO_API_KEY;
   });
 });
