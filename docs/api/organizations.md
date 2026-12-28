@@ -15,7 +15,7 @@ POST /api/organizations/{organizationId}/leave
 
 Remove yourself from an organization. No request body is needed. The OAuth refresh tokens your MCP clients hold for the organization are revoked, and if it was your active organization, your session no longer has an active organization.
 
-The owner cannot leave. Transfer ownership to an admin first (see [Transfer Ownership](#transfer-ownership)); once they accept, you are an admin and can leave. Or delete the organization instead (withdraw its funds first). A `newOwnerMemberId` in the body is ignored: the owner can no longer name a successor when leaving.
+The owner cannot leave. Transfer ownership to an admin first (see [Transfer Ownership](#transfer-ownership)); once they accept, you are an admin and can leave. A `newOwnerMemberId` in the body is ignored: the owner can no longer name a successor when leaving.
 
 ### Response
 
@@ -31,12 +31,12 @@ The owner cannot leave. Transfer ownership to an admin first (see [Transfer Owne
 |--------|--------|------|
 | 401 | | Not signed in |
 | 403 | `not_member` | You are not a member of this organization |
-| 409 | `owner_must_transfer` | You are the owner; transfer ownership to an admin first, or delete the organization (withdraw its funds first) |
+| 409 | `owner_must_transfer` | You are the owner; transfer ownership to an admin first |
 | 500 | | Unexpected error |
 
 ## Transfer Ownership
 
-Ownership moves in two steps, so a wrong pick cannot hand the organization to the wrong person: the owner asks one of its admins, and nothing changes until that admin accepts from the emailed link with their own confirmation. Then the owner becomes an admin and the admin becomes the owner, and the new owner takes over the owner-only actions: withdrawing funds, exporting the organization wallet's key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting the organization. Every step is recorded in the audit log.
+Ownership moves in two steps, so a wrong pick cannot hand the organization to the wrong person: the owner asks one of its admins, and nothing changes until that admin accepts from the emailed link with their own confirmation. Then the owner becomes an admin and the admin becomes the owner, and the new owner takes over the owner-only actions: withdrawing funds, exporting the organization wallet's key, held payments, billing and plans, requiring two-factor for all members, and exporting the audit trail. Every step is recorded in the audit log.
 
 All of these endpoints take a signed-in session only (API keys are not accepted).
 

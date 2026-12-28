@@ -200,9 +200,8 @@ export function TransferOwnershipDialog({
               <li>
                 They become the <strong className="font-semibold">Owner</strong>
                 : withdrawing funds, exporting the wallet key, held payments,
-                billing and plans, requiring two-factor for all members,
-                exporting the audit trail, and deleting the organization move to
-                them.
+                billing and plans, requiring two-factor for all members, and
+                exporting the audit trail move to them.
               </li>
               <li>
                 Billing receipts move to them if the billing email is still

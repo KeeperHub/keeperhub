@@ -80,6 +80,8 @@ describe("ownership emails", () => {
     expect(sent.text).toContain(`Review the request: ${acceptUrl}`);
     expect(sent.html).toContain(`href="${acceptUrl}"`);
     expect(sent.text).toContain("decline the request or ignore this email");
+    // Deleting is switched off.
+    expect(sent.text).not.toMatch(/delet/i);
   });
 
   it("asks wallet admins to confirm with their wallet", async () => {
@@ -139,7 +141,6 @@ describe("ownership emails", () => {
       "manage billing and plans",
       "require two-factor for all members",
       "export the audit trail",
-      "delete the organization",
     ]) {
       expect(sent.text).toContain(power);
     }
@@ -171,7 +172,7 @@ describe("ownership emails", () => {
       "Sam Lee accepted your request and is now the Owner of Acme Ops. You are now an Admin"
     );
     expect(sent.text).toContain(
-      "and API keys you created now act as an Admin. Withdrawing funds, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting the organization are now up to Sam Lee."
+      "and API keys you created now act as an Admin. Withdrawing funds, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, and exporting the audit trail are now up to Sam Lee."
     );
     expect(sent.text).toContain(
       "Failure alerts now go to Sam Lee unless people are picked under Settings > Organization > Alerts > Who gets alerts."

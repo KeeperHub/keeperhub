@@ -13,7 +13,6 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
-  Trash2,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -535,7 +534,6 @@ export function ManageOrgsModal({
   const setOpen = externalOnOpenChange || setInternalOpen;
   const [activeTab, setActiveTab] = useState("organizations");
   const [showCreateForm, setShowCreateForm] = useState(defaultShowCreateForm);
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [showLeaveDialog, setShowLeaveDialog] = useState(false);
 
   // Track which org is being managed (null = list view, string = detail view)
@@ -1239,41 +1237,6 @@ export function ManageOrgsModal({
     reloadRoles,
   ]);
 
-  const handleDeleteOrg = async () => {
-    if (!managedOrg) {
-      return;
-    }
-
-    try {
-      const { error } = await authClient.organization.delete({
-        organizationId: managedOrg.id,
-      });
-
-      if (error) {
-        toast.error(error.message || "Failed to delete organization");
-        return;
-      }
-
-      setShowDeleteDialog(false);
-      setManagedOrgId(null);
-
-      // If we deleted the active org, switch to another org if available
-      await switchAwayFrom({
-        removed: managedOrg,
-        wasActive: isManagedOrgActive,
-        organizations,
-        done: "Deleted",
-        switchOrganization,
-        goHome,
-      });
-
-      refetchOrganizations();
-      router.refresh();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "An error occurred");
-    }
-  };
-
   const handleUpdateOrgName = async () => {
     if (!(managedOrgId && managedOrg)) {
       return;
@@ -1668,7 +1631,7 @@ export function ManageOrgsModal({
                       />
                     </div>
 
-                    {/* Leave/Delete Organization */}
+                    {/* Leave Organization */}
                     <div className="space-y-2 border-t pt-3">
                       {isOwner ? (
                         <>
@@ -1684,14 +1647,6 @@ export function ManageOrgsModal({
                               <ArrowRightLeft className="mr-2 h-4 w-4" />
                               Transfer ownership
                             </Link>
-                          </Button>
-                          <Button
-                            className="w-full text-destructive hover:text-destructive"
-                            onClick={() => setShowDeleteDialog(true)}
-                            variant="outline"
-                          >
-                            <Trash2 className="mr-2 h-4 w-4" />
-                            Delete Organization
                           </Button>
                         </>
                       ) : (
@@ -1815,29 +1770,6 @@ export function ManageOrgsModal({
               onClick={handleLeaveOrg}
             >
               Leave Organization
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Delete Organization Dialog */}
-      <AlertDialog onOpenChange={setShowDeleteDialog} open={showDeleteDialog}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete Organization</AlertDialogTitle>
-            <AlertDialogDescription>
-              Are you sure you want to delete {managedOrg?.name}? This action
-              cannot be undone. All workflows, credentials, and data will be
-              permanently deleted.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={handleDeleteOrg}
-            >
-              Delete Organization
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
