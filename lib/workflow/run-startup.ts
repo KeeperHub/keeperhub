@@ -4,7 +4,7 @@ import {
   formatShortTime,
   tzOffsetMinutes,
 } from "@/lib/web3/unix-time-display";
-import { type RunLine, shortDuration } from "./run-line";
+import { measuredDuration, type RunLine } from "./run-line";
 import type { RunTimes } from "./startup-times";
 
 /**
@@ -13,7 +13,7 @@ import type { RunTimes } from "./startup-times";
  */
 
 const SECOND_MS = 1000;
-/** From here a length is the difference of two clock times in whole seconds. */
+/** A Startup from this length on is shown in whole seconds, and so are its parts. */
 const WHOLE_SECONDS_FROM_MS = 10 * SECOND_MS;
 
 type RunTrigger = NonNullable<RunTimes["trigger"]>;
@@ -317,15 +317,31 @@ function endOf(
   return end !== null && end >= created ? end : null;
 }
 
+function wholeSeconds(ms: number): number {
+  return Math.floor(ms / SECOND_MS) * SECOND_MS;
+}
+
 /**
- * The length to show between two moments of a Startup. From 10 seconds on,
- * both are first cut to the second, so the parts add up to the total and match
- * the clock times beside them.
+ * The parts' lengths as shown. In whole seconds, what cutting them leaves goes
+ * to the longest part, where it matters least, so they add up to the total; not
+ * while one counts, or a finished part would change. A part under a second
+ * keeps its real length: it would read as nothing, or as a full second.
  */
-function shownMs(from: number, to: number, whole: boolean): number {
-  return whole
-    ? (Math.floor(to / SECOND_MS) - Math.floor(from / SECOND_MS)) * SECOND_MS
-    : to - from;
+function shownLengths(lengths: number[], isCounting: boolean): number[] {
+  const total = lengths.reduce((sum, ms) => sum + ms, 0);
+  if (total < WHOLE_SECONDS_FROM_MS) {
+    return lengths;
+  }
+  const shown = lengths.map((ms) => (ms < SECOND_MS ? ms : wholeSeconds(ms)));
+  if (!isCounting) {
+    const longest = lengths.indexOf(Math.max(...lengths));
+    const others = shown.reduce((sum, ms) => sum + ms, 0) - shown[longest];
+    shown[longest] = Math.max(
+      shown[longest],
+      wholeSeconds(wholeSeconds(total) - others)
+    );
+  }
+  return shown;
 }
 
 /** The Startup every screen shows, in milliseconds; null when it is not known. */
@@ -336,7 +352,8 @@ export function shownStartupMs(run: RunWithTimes, now: number): number | null {
   if (!(hasStartup(run) && knowsSource) || end === null) {
     return null;
   }
-  return shownMs(source, end, end - source >= WHOLE_SECONDS_FROM_MS);
+  const length = end - source;
+  return length < WHOLE_SECONDS_FROM_MS ? length : wholeSeconds(length);
 }
 
 type StartupPartName = "Trigger delay" | "Queue" | "Runner start";
@@ -389,7 +406,6 @@ const CALLED: readonly (RunTrigger | null | undefined)[] = [
 /** Trigger delay, Queue and Runner start: always all three, in this order. */
 export function startupParts(run: RunWithTimes, now: number): StartupPart[] {
   const { source, created, picked, end } = momentsOf(run, now);
-  const whole = end !== null && end - source >= WHOLE_SECONDS_FROM_MS;
   const part = (
     name: StartupPartName,
     from: number,
@@ -400,7 +416,7 @@ export function startupParts(run: RunWithTimes, now: number): StartupPart[] {
     return {
       name,
       at: from,
-      lengthMs: shownMs(from, to, whole),
+      lengthMs: to - from,
       from: (from - source) / total,
       to: Math.min(1, (to - source) / total),
       state,
@@ -456,7 +472,16 @@ export function startupParts(run: RunWithTimes, now: number): StartupPart[] {
   } else if (neverStarted && picked !== null && !wasPicked) {
     runner = word("Runner start", "Never started");
   }
-  return [delay, queue, runner];
+  const parts = [delay, queue, runner];
+  const timed = parts.filter((entry) => "lengthMs" in entry);
+  const lengths = shownLengths(
+    timed.map((entry) => entry.lengthMs),
+    waiting
+  );
+  for (const [i, entry] of timed.entries()) {
+    entry.lengthMs = lengths[i];
+  }
+  return parts;
 }
 
 /** The time beside the Execution heading, in words or as a length. */
@@ -468,11 +493,13 @@ export function executionValue(run: RunWithTimes, now: number): string {
     return "Never started";
   }
   if (run.executionMs != null) {
-    return shortDuration(run.executionMs);
+    return measuredDuration(run.executionMs);
   }
-  return isExecuting(run) && run.executionStartedAt
-    ? shortDuration(now - msOf(run.executionStartedAt))
-    : "-";
+  if (!(isExecuting(run) && run.executionStartedAt)) {
+    return "-";
+  }
+  const soFar = now - msOf(run.executionStartedAt);
+  return soFar < 0 ? "Not yet" : measuredDuration(soFar);
 }
 
 function isExecuting(run: RunWithTimes): boolean {

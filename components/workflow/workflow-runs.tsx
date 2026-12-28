@@ -118,8 +118,8 @@ import {
 } from "@/lib/workflow/waiting-run-groups";
 import {
   exactDuration,
+  measuredDuration,
   parseDurationMs,
-  shortDuration,
 } from "@/lib/workflow/run-line";
 import {
   EXECUTION_PRIORITY_FIELD,
@@ -728,9 +728,9 @@ function StepLength({
         "shrink-0 text-foreground/70 text-xs tabular-nums",
         className
       )}
-      title={ms === 0 ? "<1ms" : exactDuration(ms)}
+      title={ms < 1 ? measuredDuration(ms) : exactDuration(ms)}
     >
-      {ms === 0 ? "<1ms" : shortDuration(ms)}
+      {measuredDuration(ms)}
     </span>
   );
 }

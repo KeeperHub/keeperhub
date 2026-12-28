@@ -52,7 +52,7 @@ Panel showing workflow execution history and real-time logs. Displays a list of 
 - **Positions** from the left edge of the body: arrows at 0, content of both groups at 22px, step circle at 22px, step name at 50px. A loop's steps move in once (circle 50px, name 78px), however deep they are.
 - **Title row**: keeps room for the pills it has (`pr-25.5` for both, `pr-16` version, `pr-10` latency); the status word goes under the number where it does not fit.
 - **Explained text** (`ExplainedText`): a dotted underline, `decoration-foreground/45`; opens on hover, focus and tap.
-- **Lengths**: milliseconds under a second (Startup and its parts: seconds, `0.1s` at least), one decimal under 10 seconds, then whole seconds, always rounded down.
+- **Lengths**: `<1ms` for less than a millisecond, milliseconds under a second, one decimal under 10 seconds, then whole seconds, rounded down. In a finished Startup of 10 seconds or more, the longest part also gets what cutting the parts leaves, so they add up to the total; it can read up to 2 seconds longer than it was. A part under a second keeps its milliseconds.
 
 ## States
 

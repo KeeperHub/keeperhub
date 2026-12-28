@@ -230,13 +230,13 @@ describe("the Checking transactions line of an open run", () => {
   it("shows when the device clock is an hour ahead of the server's", async () => {
     answer("running", [step("a", 5)]);
     vi.setSystemTime(Date.parse(at(5 + 3600)));
-    noteServerDate(new Date(at(5)).toUTCString());
+    noteServerDate(new Date(at(5)).toUTCString(), Date.now());
     try {
       await open(Date.now());
       await wait(4000);
       expect(line()).toBe("Checking transactions");
     } finally {
-      noteServerDate(new Date().toUTCString());
+      noteServerDate(new Date().toUTCString(), Date.now());
     }
   });
 

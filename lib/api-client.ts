@@ -277,6 +277,7 @@ export function duplicateErrorMessage(
 
 // Helper function to make API calls
 async function apiCall<T>(endpoint: string, options?: RequestInit): Promise<T> {
+  const sentAt = Date.now();
   const response = await fetch(endpoint, {
     ...options,
     headers: {
@@ -284,7 +285,7 @@ async function apiCall<T>(endpoint: string, options?: RequestInit): Promise<T> {
       ...options?.headers,
     },
   });
-  noteServerDate(response.headers?.get("date") ?? null);
+  noteServerDate(response.headers?.get("date") ?? null, sentAt);
 
   if (!response.ok) {
     const error = await response

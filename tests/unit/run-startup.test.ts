@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { measuredDuration } from "@/lib/workflow/run-line";
 import {
   causedAtText,
   executionValue,
@@ -301,6 +302,7 @@ describe("the three parts", () => {
     const r = run({
       sourceAt: at(700),
       startedAt: at(2600),
+      pickedUpAt: at(3900),
       triggerDelayMs: 1900,
       queueMs: 1300,
       startupMs: 32_900,
@@ -312,6 +314,94 @@ describe("the three parts", () => {
     expect(lengths[0] + lengths[1] + lengths[2]).toBe(
       shownStartupMs(r, SOURCE)
     );
+  });
+
+  it.each([
+    // [trigger delay, queue, runner start], the total and the parts as shown.
+    ["10 seconds from x.999 are not 11", [3000, 3000, 4001], "10s", "3s 3s 4s"],
+    [
+      "what cutting leaves goes to the longest",
+      [1900, 1300, 29_700],
+      "32s",
+      "1s 1s 30s",
+    ],
+    [
+      "so a quick runner start stays quick",
+      [7900, 1900, 1200],
+      "11s",
+      "9s 1s 1s",
+    ],
+    [
+      "a part under a second stays itself",
+      [2000, 700, 30_300],
+      "33s",
+      "2s 700ms 30s",
+    ],
+    ["also when it is the last", [11_900, 1000, 300], "13s", "11s 1s 300ms"],
+    [
+      "under 10 seconds all keep a decimal",
+      [3000, 3000, 3999],
+      "9.9s",
+      "3s 3s 3.9s",
+    ],
+  ] as const)("%s", (_label, [delay, queue, runner], total, parts) => {
+    const start = 999;
+    const r = run({
+      sourceAt: at(start),
+      startedAt: at(start + delay),
+      pickedUpAt: at(start + delay + queue),
+      executionStartedAt: at(start + delay + queue + runner),
+      triggerDelayMs: delay,
+      queueMs: queue,
+      runnerStartMs: runner,
+      startupMs: delay + queue + runner,
+    });
+    expect(measuredDuration(shownStartupMs(r, SOURCE) ?? 0)).toBe(total);
+    expect(
+      startupParts(r, SOURCE)
+        .map((part) =>
+          "word" in part ? part.word : measuredDuration(part.lengthMs)
+        )
+        .join(" ")
+    ).toBe(parts);
+  });
+
+  it("counts across 10 seconds without a jump", () => {
+    const r = run({ ...QUEUED, sourceAt: at(999), startedAt: at(2999) });
+    const shown = [9900, 10_001, 10_900, 11_000].map((ms) => {
+      const now = SOURCE + 999 + ms;
+      const queue = startupParts(r, now)[1];
+      return [
+        shownStartupMs(r, now),
+        "word" in queue ? queue.word : queue.lengthMs,
+      ];
+    });
+    expect(shown).toEqual([
+      [9900, 7900],
+      [10_000, 8000],
+      [10_000, 8000],
+      [11_000, 9000],
+    ]);
+  });
+
+  it("never changes a finished part while the next one counts", () => {
+    const r = run({
+      ...WAITING,
+      startedAt: at(1900),
+      pickedUpAt: at(31_600),
+      triggerDelayMs: 1900,
+      queueMs: 29_700,
+    });
+    expect(partTexts(r, SOURCE + 32_100)).toEqual([
+      "Trigger delay: 1000",
+      "Queue: 29000",
+      "Runner start: 500 counting",
+    ]);
+    expect(partTexts(r, SOURCE + 32_700)).toEqual([
+      "Trigger delay: 1000",
+      "Queue: 29000",
+      "Runner start: 1000 counting",
+    ]);
   });
 
   it("counts the current part while waiting", () => {
@@ -551,7 +641,26 @@ describe("the Execution heading", () => {
     [REFUSED, "Never started"],
     [OLD, "900ms"],
     [{ ...OLD, executionMs: null }, "-"],
+    [{ executionMs: 0 }, "<1ms"],
     [{ status: "running", executionMs: null, completedAt: null }, "4s"],
+    [
+      {
+        status: "running",
+        executionMs: null,
+        completedAt: null,
+        executionStartedAt: at(37_000),
+      },
+      "<1ms",
+    ],
+    [
+      {
+        status: "running",
+        executionMs: null,
+        completedAt: null,
+        executionStartedAt: at(37_001),
+      },
+      "Not yet",
+    ],
   ] satisfies [Partial<RunWithTimes>, string][])(
     "%o reads %s",
     (overrides, expected) => {

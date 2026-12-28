@@ -4,13 +4,13 @@ import {
   exactDuration,
   formatAverageDuration,
   formatDuration,
+  measuredDuration,
   parseDurationMs,
   type RunLine,
   runLineSpoken,
   runLineTitle,
   shortDuration,
   shortTimeAgo,
-  startupLength,
   stepCountLabel,
 } from "@/lib/workflow/run-line";
 
@@ -98,16 +98,17 @@ describe("shortDuration", () => {
   });
 });
 
-describe("startupLength", () => {
+describe("measuredDuration", () => {
   it.each([
-    [0, "0.1s"],
-    [99, "0.1s"],
-    [250, "0.2s"],
-    [999, "0.9s"],
-    [2300, "2.3s"],
+    [0, "<1ms"],
+    [1, "1ms"],
+    [40, "40ms"],
+    [99, "99ms"],
+    [999, "999ms"],
+    [2390, "2.3s"],
     [340 * SECOND, "5m 40s"],
-  ])("%i ms reads %s, never in milliseconds", (ms, expected) => {
-    expect(startupLength(ms)).toBe(expected);
+  ])("%i ms reads %s, never more than it was and never 0", (ms, expected) => {
+    expect(measuredDuration(ms)).toBe(expected);
   });
 });
 
@@ -241,6 +242,10 @@ describe("runLineTitle", () => {
       { ...UNKNOWN, executionMs: 900, stepCount: 1 },
       "Created 22 Dec 2026, 21:00 UTC · Execution 900ms · 1 step",
     ],
+    [
+      { startupMs: 40, executionMs: 0 },
+      "Triggered 22 Dec 2026, 21:00 UTC · Startup 40ms · Execution <1ms · 3 steps",
+    ],
   ] satisfies [Partial<RunLine>, string][])("%o", (overrides, expected) => {
     expect(runLineTitle(line(overrides), GB_UTC)).toBe(expected);
   });
@@ -263,6 +268,8 @@ describe("spoken forms", () => {
   });
 
   it.each([
+    [0, "less than 1 millisecond"],
+    [1, "1 millisecond"],
     [850, "850 milliseconds"],
     [SECOND, "1 second"],
     [9990, "9.9 seconds"],
@@ -283,7 +290,7 @@ describe("spoken forms", () => {
     expect(
       runLineSpoken(line({ startedAt: ago(52 * MINUTE), startupMs: 300 }), NOW)
     ).toBe(
-      "52 minutes ago, startup 0.3 seconds, execution 900 milliseconds, 3 steps"
+      "52 minutes ago, startup 300 milliseconds, execution 900 milliseconds, 3 steps"
     );
     expect(
       runLineSpoken(line({ startedAt: ago(0), state: "waiting" }), NOW)

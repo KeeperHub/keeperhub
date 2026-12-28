@@ -5,7 +5,7 @@ import { ExplainedText } from "@/components/ui/explained-text";
 import { useFeatureLock } from "@/hooks/use-features";
 import { useCountingNow } from "@/lib/hooks/use-counting-now";
 import { LOW_LATENCY_START_FEATURE_ID } from "@/lib/workflow/execution-priority";
-import { startupLength } from "@/lib/workflow/run-line";
+import { measuredDuration } from "@/lib/workflow/run-line";
 import {
   causedAtText,
   executionValue,
@@ -108,7 +108,7 @@ export function OpenedRunTimes({
             name="Startup"
             onToggle={() => onStartupOpenChange(!isStartupOpen)}
             spokenValue={waiting ? "waiting to start" : undefined}
-            value={startupMs === null ? "-" : startupLength(startupMs)}
+            value={startupMs === null ? "-" : measuredDuration(startupMs)}
           />
           {isStartupOpen && (
             <RunStartup

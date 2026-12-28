@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { ExplainedText, TOOLTIP_SURFACE } from "@/components/ui/explained-text";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { startupLength } from "@/lib/workflow/run-line";
+import { measuredDuration } from "@/lib/workflow/run-line";
 import {
   clockTime,
   type Latency,
@@ -61,7 +61,7 @@ function PartRow({
               aria-hidden={isCounting ? true : undefined}
               className="min-w-12 text-right"
             >
-              {startupLength(timed.lengthMs)}
+              {measuredDuration(timed.lengthMs)}
             </span>
             {isCounting && (
               <span className="sr-only">not finished yet</span>

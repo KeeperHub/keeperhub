@@ -93,6 +93,11 @@ export function shortDuration(ms: number): string {
   return `${Math.floor(whole / HOUR_MS)}h ${twoDigits(minutes)}m`;
 }
 
+/** A measured time, which is never exactly 0: "<1ms", else the short one. */
+export function measuredDuration(ms: number): string {
+  return ms < 1 ? "<1ms" : shortDuration(ms);
+}
+
 /** What a table cell or a sentence writes for a length: a dash when there is none. */
 export function formatDuration(ms: number | null): string {
   return ms === null ? "-" : shortDuration(ms);
@@ -110,14 +115,17 @@ export function formatAverageDuration(ms: number | null): string {
   return `${(Math.floor(ms / 100) / 10).toFixed(1)}s`;
 }
 
-/** "850 milliseconds", "2.3 seconds", "40 seconds", "2 minutes 5 seconds", "1 hour 5 minutes". */
+/** "less than 1 millisecond", "850 milliseconds", "2.3 seconds", "40 seconds", "2 minutes 5 seconds", "1 hour 5 minutes". */
 function spokenDuration(ms: number): string {
-  const whole = Math.max(0, Math.floor(ms));
+  if (ms < 1) {
+    return "less than 1 millisecond";
+  }
+  const whole = Math.floor(ms);
   if (whole < SECOND_MS) {
     return plural(whole, "millisecond");
   }
   if (whole < 10 * SECOND_MS) {
-    return plural(tenthsOfSecond(whole), "second");
+    return plural(Math.floor(whole / 100) / 10, "second");
   }
   if (whole < MINUTE_MS) {
     return plural(Math.floor(whole / SECOND_MS), "second");
@@ -172,19 +180,6 @@ export type RunLine = {
   stepCount: number;
 };
 
-function tenthsOfSecond(ms: number): number {
-  return Math.max(1, Math.floor(ms / 100)) / 10;
-}
-
-/** Startup and its parts, always in seconds: "0.1s", "2.3s", "33s", "5m 40s". */
-export function startupLength(ms: number): string {
-  return ms < SECOND_MS ? `${tenthsOfSecond(ms)}s` : shortDuration(ms);
-}
-
-function spokenStartup(ms: number): string {
-  return ms < SECOND_MS ? `${tenthsOfSecond(ms)} seconds` : spokenDuration(ms);
-}
-
 /** A time in the reader's locale, with its zone. */
 function dateWithZone(
   date: string | Date,
@@ -203,8 +198,7 @@ function dateWithZone(
 
 /** What follows the first part of the line, in short or spoken words. */
 function runLineDetails(run: RunLine, spoken: boolean): string[] {
-  const startup = spoken ? spokenStartup : startupLength;
-  const length = spoken ? spokenDuration : shortDuration;
+  const length = spoken ? spokenDuration : measuredDuration;
   const names = spoken
     ? { startup: "startup", execution: "execution" }
     : { startup: "Startup", execution: "Execution" };
@@ -214,11 +208,11 @@ function runLineDetails(run: RunLine, spoken: boolean): string[] {
   if (run.state === "never_started") {
     return run.startupMs === null
       ? ["never started"]
-      : [`never started, stopped after ${startup(run.startupMs)}`];
+      : [`never started, stopped after ${length(run.startupMs)}`];
   }
   const parts: string[] = [];
   if (run.startupMs !== null) {
-    parts.push(`${names.startup} ${startup(run.startupMs)}`);
+    parts.push(`${names.startup} ${length(run.startupMs)}`);
   }
   if (run.executionMs !== null) {
     parts.push(`${names.execution} ${length(run.executionMs)}`);
