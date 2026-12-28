@@ -13,7 +13,7 @@
 - Nine columns. Every row that spans the table uses `COLUMN_COUNT`.
 - Startup: latency icon (tooltip, name for screen readers), then time. Without an icon its place stays empty, so times line up. "-" where there is nothing to measure.
 - The table scrolls inside its card. An opened row stays in place while it does: `sticky left-0 w-[100cqw]`.
-- An opened row is the body of a run card (`RunCause`, `OpenedRunTimes`), at most `max-w-140`. The Low latency offer opens the workflow in a new tab. The arrows of an opened row line up with the row's arrow, the names with the Name column.
+- An opened row is the body of a run card (`RunCause`, `OpenedRunTimes`), at most `max-w-140`. The Low latency offer opens the run in its workflow, in a new tab. The arrows of an opened row line up with the row's arrow, the names with the Name column.
 - The schedule's own time, which a run card shows for another time zone, is left out: the rows do not carry the schedule's settings.
 - Steps use `StepLine` and `StepRail`, shared with the Runs panel. Network, gas and RPC endpoint stand under the name, the error under them. Steps have no arrow. A loop and its iterations have the lengths they have there; with a loop inside several iterations these show none.
 - Filters stand in the order of the columns and carry their names.

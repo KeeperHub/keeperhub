@@ -470,7 +470,7 @@ function WaitingGroupRow({
 }: WaitingGroupRowProps): ReactNode {
   const chains = useChainDisplay();
   const latest = group.runs[0];
-  const [steps, setSteps] = useState<StepLog[]>([]);
+  const [steps, setSteps] = useState<StepLog[] | null>([]);
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [loadingSteps, setLoadingSteps] = useState(false);
   const textOptions = { now: new Date(), numbered: false };
@@ -486,8 +486,9 @@ function WaitingGroupRow({
       .catch(() => null)
       .then((loaded) => {
         if (!cancelled) {
-          setSteps(loaded ?? []);
-          setLoadedFor(latest.id);
+          setSteps(loaded);
+          // Not kept after an error, so opening the row again asks again.
+          setLoadedFor(loaded && latest.id);
           setLoadingSteps(false);
         }
       });
@@ -575,7 +576,7 @@ function WaitingGroupRow({
             ))}
           </div>
           {/* Only over steps (or while they load), as in the Runs panel. */}
-          {steps.length > 0 || loadingSteps ? (
+          {steps?.length || loadingSteps ? (
             <div
               className="pt-3 pb-1 pl-5.5 text-foreground/70 text-xs"
               data-testid="analytics-waiting-steps-heading"

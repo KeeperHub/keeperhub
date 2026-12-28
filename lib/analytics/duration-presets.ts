@@ -10,7 +10,7 @@ export type StartupPresetId =
   | "over30s"
   | "over1m";
 
-export type DurationPreset<Id extends string> = {
+type DurationPreset<Id extends string> = {
   id: Id;
   label: string;
   minMs?: number;

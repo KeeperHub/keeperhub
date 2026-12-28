@@ -45,9 +45,11 @@ import {
   type ChildLogsLookup,
   FOR_EACH_GROUP_TYPE,
   groupLogsByIteration,
+  hasFailedStep,
   type IterationGroup,
   iterationsLengthMs,
 } from "@/lib/workflow/nodes/for-each/iteration-grouping";
+import { runPath } from "@/lib/workflow/run-links";
 import { statusText } from "@/lib/workflow/run-status-text";
 
 const LEADING_ZEROS_RE = /^0+(?=\d)/;
@@ -223,10 +225,6 @@ function StepRow({
   );
 }
 
-function hasFailed(logs: Step[]): boolean {
-  return logs.some((log) => stepStatus(log.status).status === "error");
-}
-
 /**
  * Whether steps of the loops inside can be under the wrong iteration. Their
  * loop's settings are not here, so its iterations may have run at the same time.
@@ -267,7 +265,7 @@ function LoopIterations({
             ? null
             : iterationsLengthMs([{ iterationIndex, logs }], lookup)
         }
-        hasError={hasFailed(logs)}
+        hasError={hasFailedStep(logs, lookup)}
         isExpanded={open.has(iterationIndex)}
         iterationIndex={iterationIndex}
         nested={nested}
@@ -319,7 +317,9 @@ function StepList({
             : forEachLog.durationMs;
         const loop = (
           <StepRow
-            hasFailedChild={iterations.some(({ logs: own }) => hasFailed(own))}
+            hasFailedChild={iterations.some(({ logs: own }) =>
+              hasFailedStep(own, lookup)
+            )}
             isFirst={isFirst}
             isLast={isLast && collectLog === null}
             key={forEachLog.id}
@@ -376,7 +376,8 @@ function RunMessage({ run }: { run: UnifiedRun }): ReactNode {
 
 type OpenedRunStepsProps = {
   run: UnifiedRun;
-  steps: StepLog[];
+  /** Null when they could not be read. */
+  steps: StepLog[] | null;
   loadingSteps: boolean;
   retentionCutoff?: string | null;
 };
@@ -390,7 +391,7 @@ export function OpenedRunSteps({
 }: OpenedRunStepsProps): ReactNode {
   const logs = useMemo(
     () =>
-      steps
+      (steps ?? [])
         .map((step) => ({ ...step, startedAt: new Date(step.startedAt) }))
         .sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime()),
     [steps]
@@ -415,13 +416,13 @@ export function OpenedRunSteps({
       </div>
     );
   }
-  return (
-    <p className="py-2 pl-5.5 text-foreground/70 text-xs">
-      {stepLogsExpired(run, retentionCutoff)
-        ? STEP_LOGS_EXPIRED_MESSAGE
-        : "No step logs available"}
-    </p>
-  );
+  let reason = "No step logs available";
+  if (stepLogsExpired(run, retentionCutoff)) {
+    reason = STEP_LOGS_EXPIRED_MESSAGE;
+  } else if (steps === null) {
+    reason = "Could not load the steps. Close and open the row to try again.";
+  }
+  return <p className="py-2 pl-5.5 text-foreground/70 text-xs">{reason}</p>;
 }
 
 /** What an opened row shows: the same as the body of a run's card. */
@@ -444,11 +445,12 @@ export function OpenedRun({
       </div>
     );
   }
+  const hasSteps = steps !== null && steps.length > 0;
   const hasNoStart =
     run.startState === "waiting" || run.startState === "never_started";
   // With steps the failed one says it; an outcome is the run's own.
   const showMessage =
-    outcomeNoteOf(run) !== null || (steps.length === 0 && !loadingSteps);
+    outcomeNoteOf(run) !== null || !(hasSteps || loadingSteps);
   return (
     <div className="space-y-3">
       <RunCause run={run} triggerConfig={undefined} />
@@ -456,17 +458,15 @@ export function OpenedRun({
       <div className="max-w-140">
         <OpenedRunTimes
           onStartupOpenChange={setStartupOpen}
-          onTurnOn={{ href: `/workflows/${run.workflowId}` }}
+          onTurnOn={{ href: runPath(run.workflowId ?? "", run.id) }}
           planLacksIt={locked}
           run={run}
-          // The list does not have the setting of today; the workflow shows it.
-          settingToday={canEdit && !isDeleted ? "standard" : null}
-          startupOpen={startupOpen}
-          steps={
-            hasNoStart && steps.length === 0 ? null : (
-              <OpenedRunSteps {...props} />
-            )
+          // The list does not have the setting of today; the linked run does.
+          settingToday={
+            canEdit && run.workflowId && !isDeleted ? "standard" : null
           }
+          startupOpen={startupOpen}
+          steps={hasNoStart && !hasSteps ? null : <OpenedRunSteps {...props} />}
           // The list does not know when only transactions are still checked.
           stepsEndedAt={null}
           stoppedBarClass={STATUS_DISPLAY[run.status].dot}

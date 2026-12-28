@@ -84,6 +84,7 @@ import {
   type ChildLogsLookup,
   FOR_EACH_GROUP_TYPE,
   groupLogsByIteration,
+  hasFailedStep,
   type IterationGroup,
   hasMixedInnerSteps,
   iterationsLengthMs,
@@ -847,21 +848,21 @@ function ForEachLogGroup({
 
   const hasContent = iterations.length > 0 || collectLog !== null;
 
-  const hasAnyIterationError = iterations.some((iteration) =>
-    iteration.logs.some((l) => l.status === "error")
-  );
   // The loop's own step ends at once, so its length is that of its iterations.
-  const { loopMs, iterationsMs } = useMemo(
+  const { loopMs, iterationsMs, iterationsFailed } = useMemo(
     () => ({
       loopMs: iterationsLengthMs(iterations, lookup),
       iterationsMs: iterations.map((one) => iterationsLengthMs([one], lookup)),
+      iterationsFailed: iterations.map(({ logs }) =>
+        hasFailedStep(logs, lookup)
+      ),
     }),
     [iterations, lookup]
   );
   const isMixed = isInsideMixed || hasMixedInnerSteps(forEachLog, iterations);
   const displayLog: ExecutionLog = {
     ...forEachLog,
-    status: hasAnyIterationError ? "error" : forEachLog.status,
+    status: iterationsFailed.includes(true) ? "error" : forEachLog.status,
     duration:
       iterations.length > 0
         ? (loopMs?.toString() ?? null)
@@ -878,7 +879,7 @@ function ForEachLogGroup({
             <div key={iteration.iterationIndex}>
               <IterationHeader
                 durationMs={isMixed ? null : iterationsMs[position]}
-                hasError={iteration.logs.some((l) => l.status === "error")}
+                hasError={iterationsFailed[position]}
                 isExpanded={isIterExpanded}
                 iterationIndex={iteration.iterationIndex}
                 nested={nested}

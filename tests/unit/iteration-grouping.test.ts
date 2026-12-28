@@ -3,6 +3,7 @@ import {
   buildChildLogsLookup,
   buildIterationGroups,
   groupLogsByIteration,
+  hasFailedStep,
   hasMixedInnerSteps,
   type IterationLogFields,
   iterationsLengthMs,
@@ -991,6 +992,44 @@ describe("iterationsLengthMs", () => {
       // Only one of the iterations reached the loop inside.
       const one = loopOf([outer, inner(0, 1), step("outer", 1, [1, 3])]);
       expect(hasMixedInnerSteps(outer, one.iterations)).toBe(false);
+    }
+  );
+});
+
+describe("hasFailedStep", () => {
+  const log = (extra: Partial<IterationLogFields>, status = "success") => ({
+    ...makeLog(extra),
+    status,
+  });
+  const failed = (inner: string, collect = "success"): boolean => {
+    const logs = [
+      log({ nodeId: "outer", nodeType: "For Each" }),
+      log({
+        nodeId: "inner",
+        nodeType: "For Each",
+        forEachNodeId: "outer",
+        iterationIndex: 0,
+      }),
+      log({ forEachNodeId: "inner", iterationIndex: 0 }, inner),
+      log({ nodeType: "Collect", forEachNodeId: "inner" }, collect),
+    ];
+    const lookup = buildChildLogsLookup(logs);
+    const [outer] = groupLogsByIteration(logs, lookup);
+    if (outer.type !== "for-each-group") {
+      throw new Error("not a loop");
+    }
+    return hasFailedStep(outer.iterations[0].logs, lookup);
+  };
+
+  it.each([
+    ["success", "success", false],
+    ["error", "success", true],
+    ["failed", "success", true],
+    ["success", "error", true],
+  ])(
+    "with a step %s and a Collect %s in the loop inside: %s",
+    (inner, collect, expected) => {
+      expect(failed(inner, collect)).toBe(expected);
     }
   );
 });

@@ -128,8 +128,8 @@ export const analyticsRunsErrorAtom = atom<{
 /** True while the reader waits for another page. */
 export const analyticsPageLoadingAtom = atom(false);
 
-/** An opened row's steps. `final`: the run had ended when they were read. */
-export type OpenedRunSteps = { steps: StepLog[]; final: boolean };
+/** An opened row's steps, null when they could not be read. `final`: the run had ended by then. */
+export type OpenedRunSteps = { steps: StepLog[] | null; final: boolean };
 export const analyticsOpenedStepsAtom = atom<Record<string, OpenedRunSteps>>(
   {}
 );

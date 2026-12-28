@@ -96,7 +96,7 @@ function PartRow({
   );
 }
 
-/** Opens the setting: here, or with a link in a new tab. */
+/** Opens the setting, or links to the run in its workflow, in a new tab. */
 export type TurnOn = (() => void) | { href: string };
 
 /** One row under Startup: closed it names the benefit, open the fact about Runner start. */
@@ -151,7 +151,10 @@ export function StartupOfferRow({
             )}
           </TooltipTrigger>
           <TooltipContent className={cn(TOOLTIP_SURFACE, "max-w-xs")}>
-            Opens the setting. Applies to future runs.
+            {typeof onTurnOn === "function"
+              ? "Opens the setting."
+              : "Opens this run in its workflow, where you can turn it on."}{" "}
+            Applies to future runs.
           </TooltipContent>
         </Tooltip>
       )}

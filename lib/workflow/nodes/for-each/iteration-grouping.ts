@@ -258,6 +258,22 @@ export function hasMixedInnerSteps<T extends IterationLogFields>(
   return canHaveRunAtOnce && withLoopInside.length > 1;
 }
 
+/** Whether one of these steps failed, or one in the loops inside them. */
+export function hasFailedStep<
+  T extends IterationLogFields & { status: string },
+>(logs: T[], lookup: ChildLogsLookup<T>): boolean {
+  // Rows of a direct run say "failed".
+  const isFailed = (log: T | null): boolean =>
+    log?.status === "error" || log?.status === "failed";
+  return groupLogsByIteration(logs, lookup).some((entry) =>
+    entry.type === FOR_EACH_GROUP_TYPE
+      ? isFailed(entry.forEachLog) ||
+        isFailed(entry.collectLog) ||
+        entry.iterations.some((inner) => hasFailedStep(inner.logs, lookup))
+      : isFailed(entry.log)
+  );
+}
+
 /**
  * How long a loop or one of its iterations took: from its first step's start
  * to its last step's end, so steps that ran at the same time count once. A

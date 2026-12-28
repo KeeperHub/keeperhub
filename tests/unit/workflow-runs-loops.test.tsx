@@ -260,4 +260,21 @@ describe("a loop in the Runs panel", () => {
       expect(row("loop")?.className).toContain("pl-12.5");
     }
   );
+
+  it("shows on the closed loop and iteration that a loop inside failed", async () => {
+    getExecutionLogs.mockResolvedValue({
+      execution: { id: "r1", status: "error", transactionHashes: [] },
+      logs: [
+        step("loop", [0, 0], null),
+        step("inner loop", [1, 1], 0),
+        { ...step("read", [2, 3], 0, "inner loop"), status: "error" },
+      ],
+    });
+    await openRun();
+    expect(row("loop")?.textContent).toContain("Failed");
+    await act(async () => {
+      row("loop")?.click();
+    });
+    expect(row("Iteration 1")?.querySelectorAll("svg")).toHaveLength(2);
+  });
 });

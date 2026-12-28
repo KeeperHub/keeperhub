@@ -22,7 +22,8 @@ export async function fetchSteps(runId: string): Promise<StepLog[] | null> {
 
 type RunSteps = {
   isOpen: boolean;
-  steps: StepLog[];
+  /** Null when they could not be read. */
+  steps: StepLog[] | null;
   loading: boolean;
   toggle: () => void;
 };
@@ -66,11 +67,12 @@ export function useRunSteps(run: UnifiedRun): RunSteps {
         }
         setOpened((current) => ({
           ...current,
-          [id]: { steps: steps ?? [], final },
+          // Without steps the page's timer asks again.
+          [id]: { steps, final: final && steps !== null },
         }));
         setLoading(false);
       });
   };
 
-  return { isOpen, steps: opened?.steps ?? [], loading, toggle };
+  return { isOpen, steps: opened ? opened.steps : [], loading, toggle };
 }

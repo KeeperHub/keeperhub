@@ -37,6 +37,7 @@ import {
   analyticsRunsErrorAtom,
   analyticsStartupFilterAtom,
 } from "@/lib/atoms/analytics";
+import { serverNow } from "@/lib/server-clock";
 
 const AT = Date.now() - 60_000;
 const at = (ms: number): string => new Date(AT + ms).toISOString();
@@ -246,7 +247,7 @@ describe("the Startup and Execution columns", () => {
     expect(container.textContent).not.toContain("Can be under 1s");
   });
 
-  it("links Turn on Low latency to the workflow in a new tab, unless it is deleted", async () => {
+  it("links Turn on Low latency to the run in a new tab, unless it is deleted", async () => {
     store.set(
       analyticsRunsAtom,
       page([
@@ -264,7 +265,9 @@ describe("the Startup and Execution columns", () => {
       link.textContent?.startsWith("Turn on Low latency")
     );
     expect(links).toHaveLength(1);
-    expect(links[0].getAttribute("href")).toBe("/workflows/wf-a");
+    expect(links[0].getAttribute("href")).toBe(
+      "/workflows/wf-a?tab=runs&run=pending"
+    );
     expect(links[0].target).toBe("_blank");
   });
 });
@@ -301,53 +304,53 @@ describe("the Low latency offer of an opened row", () => {
   );
 });
 
+const step = (
+  id: string,
+  from: number,
+  to: number,
+  extra: Record<string, unknown> = {}
+): Record<string, unknown> => ({
+  id,
+  nodeId: id,
+  nodeName: id,
+  nodeType: "action",
+  status: "success",
+  startedAt: at(from),
+  completedAt: at(to),
+  durationMs: to - from,
+  error: null,
+  iterationIndex: null,
+  forEachNodeId: null,
+  network: null,
+  gasCostWei: null,
+  sponsored: false,
+  rpcOrigin: null,
+  rpcConfigId: null,
+  rpcConfigName: null,
+  rpcFailedOver: false,
+  rpcEndpoints: [],
+  ...extra,
+});
+const openWith = async (steps: Record<string, unknown>[]): Promise<void> => {
+  vi.mocked(fetch).mockImplementation(async () => Response.json(steps));
+  store.set(analyticsRunsAtom, page([run("a")]));
+  await show();
+  await act(async () =>
+    container.querySelector<HTMLElement>("tbody tr")?.click()
+  );
+};
+const iterations = (): (string | null)[] =>
+  [...container.querySelectorAll("button")]
+    .map((button) => button.textContent)
+    .filter((text) => text?.startsWith("Iteration"));
+
+const loop = { nodeType: "For Each" };
+const inside = (parent: string, iterationIndex: number) => ({
+  forEachNodeId: parent,
+  iterationIndex,
+});
+
 describe("the lengths of a loop in an opened row", () => {
-  const step = (
-    id: string,
-    from: number,
-    to: number,
-    extra: Record<string, unknown> = {}
-  ): Record<string, unknown> => ({
-    id,
-    nodeId: id,
-    nodeName: id,
-    nodeType: "action",
-    status: "success",
-    startedAt: at(from),
-    completedAt: at(to),
-    durationMs: to - from,
-    error: null,
-    iterationIndex: null,
-    forEachNodeId: null,
-    network: null,
-    gasCostWei: null,
-    sponsored: false,
-    rpcOrigin: null,
-    rpcConfigId: null,
-    rpcConfigName: null,
-    rpcFailedOver: false,
-    rpcEndpoints: [],
-    ...extra,
-  });
-  const openWith = async (steps: Record<string, unknown>[]): Promise<void> => {
-    vi.mocked(fetch).mockImplementation(async () => Response.json(steps));
-    store.set(analyticsRunsAtom, page([run("a")]));
-    await show();
-    await act(async () =>
-      container.querySelector<HTMLElement>("tbody tr")?.click()
-    );
-  };
-  const iterations = (): (string | null)[] =>
-    [...container.querySelectorAll("button")]
-      .map((button) => button.textContent)
-      .filter((text) => text?.startsWith("Iteration"));
-
-  const loop = { nodeType: "For Each" };
-  const inside = (parent: string, iterationIndex: number) => ({
-    forEachNodeId: parent,
-    iterationIndex,
-  });
-
   it("count steps that ran at the same time once", async () => {
     await openWith([
       step("loop", 0, 0, loop),
@@ -373,6 +376,97 @@ describe("the lengths of a loop in an opened row", () => {
       }),
     ]);
     expect(iterations()).toEqual(["Iteration 1", "Iteration 2"]);
+  });
+});
+
+describe("a loop inside a loop in an opened row", () => {
+  const click = (name: string): Promise<void> =>
+    act(async () =>
+      [...container.querySelectorAll("button")]
+        .find((button) => button.textContent?.startsWith(name))
+        ?.click()
+    );
+  const loopText = (index: number): string | null | undefined =>
+    container.querySelectorAll('[data-testid="analytics-step"]')[index]
+      ?.textContent;
+  const nested = (outerCount: number, status = "success") => [
+    step("loop", 0, 0, loop),
+    ...Array.from({ length: outerCount }, (_, index) => [
+      step("inner", 100 + index * 2000, 100 + index * 2000, {
+        ...loop,
+        ...inside("loop", index),
+        id: `inner${index}`,
+      }),
+      step("read", 200 + index * 2000, 1400 + index * 2000, {
+        ...inside("inner", 0),
+        id: `read${index}`,
+        status,
+      }),
+    ]).flat(),
+  ];
+
+  it("has its lengths when only one iteration has a loop", async () => {
+    await openWith(nested(1));
+    await click("Iteration 1");
+    expect(iterations()).toEqual(["Iteration 11.3s", "Iteration 11.2s"]);
+  });
+
+  it("has no lengths further in when the steps may be mixed up", async () => {
+    await openWith(nested(2));
+    await click("Iteration 1");
+    expect(iterations()).toEqual(["Iteration 1", "Iteration 1", "Iteration 2"]);
+    // The loop inside: its name and start time, then its first iteration.
+    expect(loopText(1)).toMatch(/\d{2}:\d{2}:\d{2}( [AP]M)?Iteration 1/);
+  });
+
+  it("marks the closed loop and iteration when a step inside failed", async () => {
+    await openWith(nested(1, "error"));
+    expect(loopText(0)).toContain("Failed");
+    expect(loopText(0)).toContain("Iteration 1failed");
+  });
+});
+
+describe("the text of an opened row", () => {
+  const text = (): string => container.textContent ?? "";
+  const failedRun = { status: "error", error: "Step failed" } as const;
+  const openRow = async (
+    extra: Partial<UnifiedRun>,
+    answer: () => Response
+  ): Promise<void> => {
+    vi.mocked(fetch).mockImplementation(async () => answer());
+    store.set(analyticsRunsAtom, page([run("a", extra)]));
+    await show();
+    await act(async () =>
+      container.querySelector<HTMLElement>("tbody tr")?.click()
+    );
+  };
+  const message = (): Element | null =>
+    container.querySelector('[data-testid="run-error"]');
+
+  it("has the run's message only without steps", async () => {
+    await openRow(failedRun, () => Response.json([]));
+    expect(message()).not.toBeNull();
+    expect(text()).toContain("No step logs available");
+  });
+
+  it("leaves the message to the failed step", async () => {
+    await openRow(failedRun, () => Response.json([step("read", 0, 100)]));
+    expect(message()).toBeNull();
+  });
+
+  it("says nothing about steps for a run that never started", async () => {
+    await openRow(
+      { ...PENDING, status: "system_error", startState: "never_started" },
+      () => Response.json([])
+    );
+    expect(text()).not.toContain("No step logs available");
+  });
+
+  it("says when the steps could not be loaded, and leaves them to the timer", async () => {
+    await openRow({}, () => new Response(null, { status: 500 }));
+    expect(text()).toContain("Could not load the steps.");
+    expect(text()).not.toContain("No step logs available");
+    expect(store.get(analyticsOpenedStepsAtom).a.final).toBe(false);
   });
 });
 
@@ -552,6 +646,54 @@ describe("rows that are not finished", () => {
     expect(store.get(analyticsRunsAtom)?.runs[0].status).toBe("success");
     await wait();
     expect(calls()).toHaveLength(1);
+  });
+
+  it("measure the server's clock from when the request was sent", async () => {
+    rows = [run("a", PENDING)];
+    await start();
+    // The first answer takes 40 seconds and has the time it was written at.
+    const date = new Date(Date.now() + 10_000).toUTCString();
+    vi.mocked(fetch).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(
+            () =>
+              resolve(
+                Response.json(
+                  { ...page([run("a")]), total: null },
+                  { headers: { date } }
+                )
+              ),
+            40_000
+          );
+        })
+    );
+    await act(() => vi.advanceTimersByTimeAsync(50_000));
+    expect(calls()).toHaveLength(1);
+    expect(serverNow()).toBe(Date.now());
+  });
+
+  it("ask again for steps that could not be loaded, also past one that fails", async () => {
+    rows = [run("a"), run("b")];
+    await start();
+    store.set(analyticsOpenedStepsAtom, {
+      a: { steps: null, final: false },
+      b: { steps: null, final: false },
+    });
+    const answerRows = vi.mocked(fetch).getMockImplementation();
+    vi.mocked(fetch).mockImplementation(async (target, init) => {
+      if (String(target).includes("/runs/a/steps")) {
+        return new Response(null, { status: 500 });
+      }
+      return String(target).includes("/runs/b/steps")
+        ? Response.json([])
+        : ((await answerRows?.(target, init)) as Response);
+    });
+    await wait();
+    expect(store.get(analyticsOpenedStepsAtom)).toEqual({
+      a: { steps: null, final: false },
+      b: { steps: [], final: true },
+    });
   });
 
   it("leave with their total when a full reload took too long", async () => {

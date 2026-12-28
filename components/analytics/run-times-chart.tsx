@@ -15,7 +15,6 @@ import {
   axisText,
   axisTicks,
   shownAverages,
-  slowestRunText,
 } from "@/lib/analytics/run-times-view";
 import type {
   RunTimesBucket,
@@ -119,7 +118,7 @@ function RunTimesTooltip({
       {bucket.slowestRun ? (
         <TooltipLine
           name="Slowest run"
-          value={`${slowestRunText(bucket.slowestRun, metric)}, ${bucket.slowestRun.workflowName}`}
+          value={`${averageText(bucket.slowestRun.ms)}, ${bucket.slowestRun.workflowName}`}
         />
       ) : null}
     </div>

@@ -19,7 +19,6 @@ import {
   shownAverages,
   showsLowLatencyUse,
   slowestRunHref,
-  slowestRunText,
 } from "@/lib/analytics/run-times-view";
 import type {
   RunTimesMetric,
@@ -33,6 +32,7 @@ import {
 import { useOrgAccess } from "@/lib/hooks/use-org-access";
 import { cn } from "@/lib/utils";
 import { LOW_LATENCY_START_FEATURE_ID } from "@/lib/workflow/execution-priority";
+import { statusText } from "@/lib/workflow/run-status-text";
 import { ChartLegend, TotalsLine } from "./chart-parts";
 import { NewTabLink } from "./new-tab-link";
 import { computeDelta, DeltaDisplay } from "./period-comparison";
@@ -43,8 +43,7 @@ import { useRunTimes } from "./use-run-times";
 const HELP = {
   slowestRun:
     "The slowest of the workflow runs that started and ended. Opens in a new tab.",
-  neverStarted:
-    "Runs that stopped before their first step. They have no Execution time, so this average leaves them out. They can still count toward your plan. To find them, filter by Status: System Error, Error or Cancelled. In that list they have no Execution time.",
+  neverStarted: `Runs that stopped before their first step. They have no Execution time, so this average leaves them out. They can still count toward your plan. To find them, filter by Status: ${statusText("system_error").word}, ${statusText("error").word} or ${statusText("cancelled").word}. In that list they have no Execution time.`,
 } as const;
 
 const EMPTY_TEXT: Record<RunTimesMetric, string> = {
@@ -80,13 +79,7 @@ function Change({ data }: { data: RunTimesResponse }): ReactNode {
   );
 }
 
-function SlowestRunFigure({
-  run,
-  metric,
-}: {
-  run: SlowestRun;
-  metric: RunTimesMetric;
-}): ReactNode {
+function SlowestRunFigure({ run }: { run: SlowestRun }): ReactNode {
   return (
     <span className="flex min-w-0 max-w-full items-center gap-1.5">
       <ExplainedText className="shrink-0" text={HELP.slowestRun}>
@@ -96,7 +89,7 @@ function SlowestRunFigure({
         className="shrink-0 font-semibold text-foreground text-sm"
         href={slowestRunHref(run)}
       >
-        {slowestRunText(run, metric)}
+        {averageText(run.ms)}
       </NewTabLink>
       <span className="flex min-w-0">
         <span className="truncate">{run.workflowName}</span>
@@ -165,9 +158,7 @@ function Figures({
           ]}
         />
       ) : null}
-      {averages && slowestRun ? (
-        <SlowestRunFigure metric={metric} run={slowestRun} />
-      ) : null}
+      {averages && slowestRun ? <SlowestRunFigure run={slowestRun} /> : null}
       {metric === "startup" && neverStarted > 0 ? (
         <NeverStarted count={neverStarted} />
       ) : null}

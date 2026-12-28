@@ -380,6 +380,7 @@ export function useAnalytics(): UseAnalyticsReturn {
     const rows = new Map(
       (store.get(analyticsRunsAtom)?.runs ?? []).map((run) => [run.id, run])
     );
+    let isComplete = true;
     for (const [id, opened] of Object.entries(
       store.get(analyticsOpenedStepsAtom)
     )) {
@@ -389,7 +390,8 @@ export function useAnalytics(): UseAnalyticsReturn {
       }
       const steps = await fetchSteps(id);
       if (steps === null) {
-        return false;
+        isComplete = false;
+        continue;
       }
       store.set(analyticsOpenedStepsAtom, (current) =>
         current[id]
@@ -397,7 +399,7 @@ export function useAnalytics(): UseAnalyticsReturn {
           : current
       );
     }
-    return true;
+    return isComplete;
   }, [store]);
 
   // Only the rows of the shown page, without the total and the facets.

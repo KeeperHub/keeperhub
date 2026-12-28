@@ -5,11 +5,11 @@ import { ExplainedText } from "@/components/ui/explained-text";
 import { GroupHeading } from "@/components/workflow/group-heading";
 import { BELOW_MD_QUERY, useMediaQuery } from "@/hooks/use-mobile";
 import {
+  averageText,
   lowLatencyUseText,
   PREVIOUS_PERIOD,
   previousAverageText,
   slowestRunHref,
-  slowestRunText,
   workflowAverageText,
 } from "@/lib/analytics/run-times-view";
 import type {
@@ -53,14 +53,12 @@ function WorkflowLink({ workflow }: { workflow: SlowestWorkflow }): ReactNode {
 
 function SlowestRunLink({
   workflow: { slowestRun },
-  metric,
 }: {
   workflow: SlowestWorkflow;
-  metric: RunTimesMetric;
 }): ReactNode {
   return (
     <NewTabLink href={slowestRunHref(slowestRun)}>
-      {slowestRunText(slowestRun, metric)}
+      {averageText(slowestRun.ms)}
     </NewTabLink>
   );
 }
@@ -113,7 +111,7 @@ function WorkflowTable({
                 {previousAverageText(workflow, metric)}
               </td>
               <td className="whitespace-nowrap py-2 pr-4">
-                <SlowestRunLink metric={metric} workflow={workflow} />
+                <SlowestRunLink workflow={workflow} />
               </td>
               {showsUse ? (
                 <td className="whitespace-nowrap py-2 text-right">
@@ -149,7 +147,7 @@ function WorkflowBlocks({ workflows, metric, showsUse }: ListProps): ReactNode {
             <span className="flex items-center gap-1">
               {workflow.runCount.toLocaleString("en-US")}{" "}
               {workflow.runCount === 1 ? "run" : "runs"} · slowest
-              <SlowestRunLink metric={metric} workflow={workflow} />
+              <SlowestRunLink workflow={workflow} />
             </span>
             {workflow.previousAverageMs === null ? null : (
               <span>was {previousAverageText(workflow, metric)}</span>

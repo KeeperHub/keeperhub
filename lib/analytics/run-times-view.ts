@@ -4,7 +4,6 @@ import {
   measuredDuration,
 } from "@/lib/workflow/run-line";
 import { runPath } from "@/lib/workflow/run-links";
-import { shownStartupMs } from "@/lib/workflow/run-startup";
 import type {
   RunTimesMetric,
   RunTimesResponse,
@@ -30,7 +29,10 @@ function cutAverage(ms: number): number {
   return Math.floor(ms / unit) * unit;
 }
 
-/** "<1ms", "540ms", "12.6s" with one decimal up to a minute, then "1m 15s". */
+/**
+ * "<1ms", "540ms", "12.6s" with one decimal up to a minute, then "1m 15s". The
+ * slowest run too, so that it never reads below the average beside it.
+ */
 export function averageText(ms: number): string {
   return ms < 1 ? measuredDuration(ms) : formatAverageDuration(ms);
 }
@@ -74,38 +76,6 @@ export function previousAverageText(
     averageExecutionMs: workflow.previousAverageExecutionMs,
   });
   return before ? averageText(before[metric]) : "-";
-}
-
-/** A slowest run's time, as its opened row writes it. */
-export function slowestRunText(
-  run: SlowestRun,
-  metric: RunTimesMetric
-): string {
-  if (metric === "execution") {
-    return measuredDuration(run.ms);
-  }
-  const created = Date.parse(run.createdAt);
-  const source = Math.min(
-    run.sourceAt ? Date.parse(run.sourceAt) : created,
-    created
-  );
-  const exactMs =
-    Math.max(Date.parse(run.executionStartedAt), created) - source;
-  const startupMs =
-    shownStartupMs(
-      {
-        status: "success",
-        startState: "started",
-        startedAt: run.createdAt,
-        completedAt: null,
-        triggerDelayMs: created - source,
-        startupMs: exactMs,
-      },
-      0
-    ) ?? exactMs;
-  return measuredDuration(
-    metric === "startup" ? startupMs : startupMs + run.ms - exactMs
-  );
 }
 
 /** What the average counts; an Execution has no trigger. */

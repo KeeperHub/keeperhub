@@ -175,6 +175,26 @@ describe("the run times graphs", () => {
     expect(text()).toContain("2never started");
   });
 
+  it("write the slowest run like the average, and link it above and in the list", async () => {
+    url.chart = "startup-times";
+    const slowestRun = { ...DATA.slowestWorkflows[0].slowestRun, ms: 48_900 };
+    answer = () =>
+      Response.json({
+        ...DATA,
+        slowestRun,
+        slowestWorkflows: [{ ...DATA.slowestWorkflows[0], slowestRun }],
+      });
+    await render();
+    await click("Slowest workflows");
+    const links = [...container.querySelectorAll("a")].filter((link) =>
+      link.textContent?.startsWith("48.9s")
+    );
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/workflows/wf-1?tab=runs&run=e1",
+      "/workflows/wf-1?tab=runs&run=e1",
+    ]);
+  });
+
   it("show the server's message and Retry", async () => {
     url.chart = "total-run-times";
     answer = () =>

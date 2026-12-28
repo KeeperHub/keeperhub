@@ -11,7 +11,6 @@ import {
   shownAverages,
   showsLowLatencyUse,
   slowestRunHref,
-  slowestRunText,
   workflowAverageText,
 } from "@/lib/analytics/run-times-view";
 import type {
@@ -126,20 +125,32 @@ describe("the averages of a slowest workflow", () => {
 });
 
 describe("slowest run", () => {
-  it("shows the Startup its opened row shows", () => {
-    expect(slowestRunText(slowest(), "startup")).toBe("33s");
-  });
-
-  it("adds Execution to that Startup on Total", () => {
-    expect(slowestRunText(slowest({ ms: 43_500 }), "total")).toBe("43s");
-  });
+  it.each([
+    [12_900, 0],
+    [45_700, 900],
+    [59_600, 707],
+    [14_980, 990],
+    [0, 0],
+  ])(
+    "is never below the average of a single run of %i + %i ms",
+    (startup, execution) => {
+      const averages = shownAverages({
+        averageStartupMs: startup,
+        averageExecutionMs: execution,
+      });
+      const seconds = (text: string): number => {
+        const [, minutes = "0", rest, unit] =
+          text.match(/^(?:(\d+)m )?<?([\d.]+)(ms|s)$/) ?? [];
+        return Number(minutes) * 60 + Number(rest) / (unit === "ms" ? 1000 : 1);
+      };
+      expect(seconds(averageText(startup + execution))).toBeGreaterThanOrEqual(
+        seconds(averageText(averages?.total ?? 0))
+      );
+    }
+  );
 
   it("opens that run in its workflow", () => {
     expect(slowestRunHref(slowest())).toBe("/workflows/wf-1?tab=runs&run=e1");
-  });
-
-  it("shows Execution as it is", () => {
-    expect(slowestRunText(slowest({ ms: 900 }), "execution")).toBe("900ms");
   });
 });
 
