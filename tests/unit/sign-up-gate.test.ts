@@ -46,6 +46,28 @@ describe("turns for sign-ups", () => {
     expect(await Promise.all(signUps)).toEqual([0, "failed", 2, 3, 4]);
   });
 
+  it("still runs three at once after others have waited", async () => {
+    const burst = async (): Promise<number> => {
+      let now = 0;
+      let most = 0;
+      await Promise.all(
+        Array.from({ length: 7 }, () =>
+          signUp(() =>
+            withSignUpTurn(async () => {
+              now += 1;
+              most = Math.max(most, now);
+              await settle();
+              now -= 1;
+            })
+          )
+        )
+      );
+      return most;
+    };
+    expect(await burst()).toBe(3);
+    expect(await burst()).toBe(3);
+  });
+
   it("holds no turn before or after the transaction", async () => {
     let release: () => void = () => undefined;
     const slow = new Promise<void>((resolve) => {

@@ -1,15 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { acceptInvitation, setActive, reportPageBehind } = vi.hoisted(() => ({
-  acceptInvitation: vi.fn(),
-  setActive: vi.fn(),
-  reportPageBehind: vi.fn(),
-}));
+const { acceptInvitation, setActive, reportPageBehind, held } = vi.hoisted(
+  () => ({
+    held: { now: false },
+    acceptInvitation: vi.fn(),
+    setActive: vi.fn(),
+    reportPageBehind: vi.fn(),
+  })
+);
 vi.mock("@/lib/auth-client", () => ({
   authClient: { organization: { acceptInvitation, setActive } },
 }));
 vi.mock("@/components/organization/org-switch-runner", () => ({
-  holdOrgSwitching: (work: () => Promise<unknown>) => work(),
+  holdOrgSwitching: async (work: () => Promise<unknown>) => {
+    held.now = true;
+    try {
+      return await work();
+    } finally {
+      held.now = false;
+    }
+  },
   reportPageBehind,
 }));
 
@@ -37,6 +47,18 @@ describe("accepting an invitation inside the app", () => {
     });
     expect(setActive).toHaveBeenCalledExactlyOnceWith(wentBack);
     expect(reportPageBehind).not.toHaveBeenCalled();
+  });
+
+  it("holds the switchers during both calls", async () => {
+    const seen: boolean[] = [];
+    const answer = async (): Promise<unknown> => {
+      seen.push(held.now);
+      return { data: {}, error: null };
+    };
+    acceptInvitation.mockImplementation(answer);
+    setActive.mockImplementation(answer);
+    await acceptInvitationHere(invitation, "org-1");
+    expect(seen).toEqual([true, true]);
   });
 
   it("goes back also when the accept is refused after all", async () => {
