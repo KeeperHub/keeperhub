@@ -309,6 +309,33 @@ organisation. That is the whole thing.
 
 ---
 
+## Upgrading: runs in progress
+
+A new install can skip this. It matters once: when you upgrade to the first
+version that has `WORKFLOW_STORED_RUN_CHECK_FROM` in `values.yaml`.
+
+From that version on, every workflow run records one more step at its start.
+Manual, webhook and MCP runs already in progress were recorded without it, and
+would stop halfway.
+
+To let them finish, **before you upgrade**, change the date in `values.yaml`.
+This is the one setting that is not in `.env`:
+
+```yaml
+WORKFLOW_STORED_RUN_CHECK_FROM:
+  type: kv
+  value: "2027-02-01T09:00:00Z" # UTC, keep the Z
+```
+
+- Choose a time after your upgrade will surely be finished, for example two hours
+  from now. Do not keep the date that is already there without checking it.
+- Do not set it days ahead: until then, new runs keep the old order too.
+- Once the time has passed, do not change it, and keep your value at every later
+  upgrade. A different date also stops runs in progress.
+- Remove it later, when no run from before that time is still in progress.
+
+---
+
 ## If something looks wrong
 
 These fail quietly, leaving every pod green.
