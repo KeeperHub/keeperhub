@@ -319,7 +319,7 @@ Manual, webhook and MCP runs already in progress were recorded without it, and
 would stop halfway.
 
 To let them finish, **before you upgrade**, change the date in `values.yaml`.
-This is the one setting that is not in `.env`:
+It is not one of the settings in `.env`:
 
 ```yaml
 WORKFLOW_STORED_RUN_CHECK_FROM:

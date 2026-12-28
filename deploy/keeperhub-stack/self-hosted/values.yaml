@@ -358,7 +358,18 @@ app:
       value: "0.0.0.0"
     WORKFLOW_TARGET_WORLD:
       type: kv
-      value: "@workflow/world-postgres"
+      value: "./lib/workflow/signed-world.mjs"
+    # The chart generates no key of its own for this. The signed text has a
+    # prefix of its own, so neither use accepts the other's signatures.
+    WORKFLOW_DELIVERY_HMAC_SECRET:
+      type: secret
+      name: keeperhub-shared
+      key: INTERNAL_SERVICE_HMAC_SECRET
+    # Lets an upgrade from a version without signed jobs finish its runs. See
+    # "Signed workflow jobs" in the README for when to empty it.
+    WORKFLOW_UNSIGNED_DELIVERIES:
+      type: kv
+      value: "log"
     # App runs record one more step at the start. Runs that began before this time
     # keep the old order of steps, so runs in progress survive the rollout. Keep
     # it later than the end of that rollout and do not move it once it has passed.

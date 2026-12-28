@@ -343,7 +343,23 @@ app:
       value: "0.0.0.0"
     WORKFLOW_TARGET_WORLD:
       type: kv
-      value: "@workflow/world-postgres"
+      value: "./lib/workflow/signed-world.mjs"
+    # Create it before deploy (a missing SSM param blocks the pod). To change it,
+    # follow the three deploys in .env.example; the first also needs an entry for
+    # WORKFLOW_DELIVERY_HMAC_SECRET_PREVIOUS here, with a parameter of its own.
+    WORKFLOW_DELIVERY_HMAC_SECRET:
+      type: parameterStore
+      name: workflow-delivery-hmac-secret
+      parameter_name: /eks/techops-staging/keeperhub/workflow-delivery-hmac-secret
+    # "log" also accepts jobs of stored runs without a valid signature, from
+    # before the signed release. Remove it when "[engine-delivery] accepted" is
+    # no longer logged and this finds 0: SELECT count(*) FROM
+    # graphile_worker._private_jobs WHERE attempts < max_attempts
+    # AND payload->'headers'->>'x-kh-wf-signature' IS NULL
+    # "wrong signature" lines mean that not all processes have the same secret.
+    WORKFLOW_UNSIGNED_DELIVERIES:
+      type: kv
+      value: "log"
     # App runs record one more step at the start. Runs that began before this time
     # keep the old order of steps, so runs in progress survive the rollout. Keep
     # it later than the end of that rollout and do not move it once it has passed.
