@@ -187,4 +187,15 @@ describe("useLeaveOrg", () => {
     expect(mocks.switchOrganization).toHaveBeenCalledWith("org-2", "/settings");
     expect(mocks.success).toHaveBeenCalledWith("Left Acme. Now in Beta.");
   });
+
+  it("goes to another organization after a delete, calling nothing itself", async () => {
+    mocks.switchOrganization.mockResolvedValue(true);
+    await act(async () => {
+      await state?.deleted();
+    });
+    expect(mocks.leave).not.toHaveBeenCalled();
+    expect(mocks.replace).toHaveBeenCalledWith("/settings");
+    expect(mocks.switchOrganization).toHaveBeenCalledWith("org-2", "/settings");
+    expect(mocks.success).toHaveBeenCalledWith("Deleted Acme. Now in Beta.");
+  });
 });

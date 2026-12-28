@@ -14,11 +14,13 @@ import {
 export type LeaveOrgState = {
   working: boolean;
   leave: () => Promise<void>;
+  /** After the delete window deleted it. */
+  deleted: () => Promise<void>;
 };
 
 /**
- * Leaving an organization. The owner cannot (the server refuses): they transfer
- * ownership first.
+ * Leaving an organization, and what follows once it is left or deleted. The
+ * owner cannot leave (the server refuses): they transfer ownership or delete.
  */
 export function useLeaveOrg(
   organizationId: string | null,
@@ -35,14 +37,14 @@ export function useLeaveOrg(
   // onto the one that was just removed. Replace rather than push, so back does
   // not return to a page whose organization is gone.
   const afterGone = useCallback(
-    async (wasActive: boolean): Promise<void> => {
+    async (done: "Left" | "Deleted", wasActive: boolean): Promise<void> => {
       router.replace("/settings");
       if (organizationId) {
         await switchAwayFrom({
           removed: { id: organizationId, name: organizationName },
           wasActive,
           organizations,
-          done: "Left",
+          done,
           switchOrganization,
           // From /settings, whether or not the replace above has landed yet.
           // Already on its way to /settings, which needs no organization, so
@@ -74,7 +76,7 @@ export function useLeaveOrg(
     const wasActive = currentActiveOrgId() === organizationId;
     try {
       await api.organization.leave(organizationId);
-      await afterGone(wasActive);
+      await afterGone("Left", wasActive);
     } catch (error) {
       toast.error(
         error instanceof ApiError
@@ -86,5 +88,11 @@ export function useLeaveOrg(
     }
   }, [organizationId, afterGone]);
 
-  return { leave, working };
+  // Our own route deleted it, so the auth client still holds it as active.
+  const deleted = useCallback(
+    () => afterGone("Deleted", currentActiveOrgId() === organizationId),
+    [organizationId, afterGone]
+  );
+
+  return { leave, deleted, working };
 }

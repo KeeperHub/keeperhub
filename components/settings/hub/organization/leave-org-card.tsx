@@ -1,8 +1,9 @@
 "use client";
 
-import { ArrowRightLeft, LogOut } from "lucide-react";
+import { ArrowRightLeft, LogOut, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { DeleteOrganizationDialog } from "@/components/organization/delete-organization-dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -30,9 +31,10 @@ export function LeaveOrgCard({
 }): React.ReactElement {
   const state = useLeaveOrg(organizationId, organizationName);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   // The organization drops out of the list the moment it is gone, taking its
-  // name with it, so the dialog falls back rather than reading "Leave ?".
+  // name with it, so the dialogs fall back rather than reading "Leave ?".
   const label = organizationName || "this organization";
 
   const doLeave = async (): Promise<void> => {
@@ -44,10 +46,10 @@ export function LeaveOrgCard({
     <SettingsCard
       description={
         isOwner
-          ? "An organization always has one Owner."
+          ? "Deleting removes the organization and everything in it for everyone."
           : "Leaving hands your access back."
       }
-      title="Leave"
+      title={isOwner ? "Leave or delete" : "Leave"}
     >
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -73,7 +75,43 @@ export function LeaveOrgCard({
             </Button>
           )}
         </div>
+
+        {isOwner && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+            <div className="flex min-w-0 flex-col">
+              <span className="font-medium text-sm">
+                Delete this organization
+              </span>
+              <span className="text-muted-foreground text-xs">
+                Only an organization that was never used can be deleted for now.
+                This cannot be undone.
+              </span>
+            </div>
+            <Button
+              className="shrink-0"
+              disabled={!organizationId || state.working}
+              onClick={() => setConfirmDelete(true)}
+              variant="destructive"
+            >
+              <Trash2 className="size-4" />
+              Delete
+            </Button>
+          </div>
+        )}
       </div>
+
+      {isOwner && (
+        <DeleteOrganizationDialog
+          onDeleted={state.deleted}
+          onOpenChange={setConfirmDelete}
+          open={confirmDelete}
+          organization={
+            organizationId
+              ? { id: organizationId, name: organizationName }
+              : null
+          }
+        />
+      )}
 
       <AlertDialog onOpenChange={setConfirmLeave} open={confirmLeave}>
         <AlertDialogContent>

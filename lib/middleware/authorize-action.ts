@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { type AccountKind, classifyAccountKind } from "@/lib/auth/account-kind";
+import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { db } from "@/lib/db";
 import { organization, users } from "@/lib/db/schema";
 import { checkWalletOrgMfaCompliance } from "@/lib/mfa/org-mfa-enforcement";
@@ -119,15 +120,57 @@ function roleFloorDenial(roleFloor: RoleFloor): {
   );
 }
 
-export async function authorizeAction(
-  args: AuthorizeArgs
-): Promise<AuthorizeResult> {
-  const { session, action, roleFloor, body, headers } = args;
+/**
+ * Stages 3 and 4: refuses a session still waiting for its second factor, or a
+ * person who has not set up what the action will ask for. Sends no code.
+ */
+export async function factorDenial(
+  session: AuthorizeSession,
+  organizationId?: string | null
+): Promise<NextResponse | null> {
   const { user } = session;
   const sess = session.session as {
     requiresMfa?: boolean | null;
     activeOrganizationId?: string | null;
   };
+  // Stage 4: wallet org-MFA enforcement compliance. Wallet accounts skip
+  // stage 3: their signature is the factor, enforced in stage 5.
+  if (isWalletEmail(user.email)) {
+    const compliance = await checkWalletOrgMfaCompliance({
+      userId: user.id,
+      activeOrganizationId: organizationId ?? sess.activeOrganizationId,
+    });
+    return compliance.compliant
+      ? null
+      : deny(
+          403,
+          "org_mfa_enrollment_required",
+          "Your organization requires two-factor authentication. Add a second factor to continue."
+        ).response;
+  }
+  // Stage 3: non-wallet session step-up, then enrollment.
+  if (sess.requiresMfa === true) {
+    return deny(
+      403,
+      "mfa_pending",
+      "Complete step-up verification before this action"
+    ).response;
+  }
+  if (!(await hasTwoFactor(user.id))) {
+    return deny(
+      403,
+      "mfa_not_enrolled",
+      "Enable two-factor authentication on your account before this action"
+    ).response;
+  }
+  return null;
+}
+
+export async function authorizeAction(
+  args: AuthorizeArgs
+): Promise<AuthorizeResult> {
+  const { session, action, roleFloor, body, headers } = args;
+  const { user } = session;
 
   // Stage 0: account kind.
   const accountKind = classifyAccountKind({
@@ -157,38 +200,10 @@ export async function authorizeAction(
     }
   }
 
-  // Stage 3: non-wallet enrollment + session step-up. Wallet accounts are
-  // exempt -- their signature is the factor, enforced in stage 5.
-  if (accountKind !== "wallet") {
-    if (sess.requiresMfa === true) {
-      return deny(
-        403,
-        "mfa_pending",
-        "Complete step-up verification before this action"
-      );
-    }
-    if (!(await hasTwoFactor(user.id))) {
-      return deny(
-        403,
-        "mfa_not_enrolled",
-        "Enable two-factor authentication on your account before this action"
-      );
-    }
-  }
-
-  // Stage 4: wallet org-MFA enforcement compliance.
-  if (accountKind === "wallet") {
-    const compliance = await checkWalletOrgMfaCompliance({
-      userId: user.id,
-      activeOrganizationId: args.organizationId ?? sess.activeOrganizationId,
-    });
-    if (!compliance.compliant) {
-      return deny(
-        403,
-        "org_mfa_enrollment_required",
-        "Your organization requires two-factor authentication. Add a second factor to continue."
-      );
-    }
+  // Stages 3 and 4: the factors this person must have set up.
+  const missing = await factorDenial(session, args.organizationId);
+  if (missing) {
+    return { ok: false, response: missing };
   }
 
   // Stage 5: the action step-up challenge, surfaced unchanged. Never asked

@@ -196,6 +196,54 @@ The organization wallet moves to the new owner: they become the one who can expo
 
 API keys keep working after the transfer, and each acts with its creator's current role: keys the previous owner created now have admin access, so owner-only calls such as held payments fail with them, and keys the new owner created gain those calls. A key stops working when its creator leaves the organization, is removed from it or is deactivated, so create the keys your integrations need under another account before that happens.
 
+## Delete an Organization
+
+For now, only an organization that was never used can be deleted: one without a wallet, a paid plan, or records that must be kept (such as runs, payments, spending limits or audit log entries). Both endpoints take the owner's signed-in session only (API keys are not accepted).
+
+### Check Whether It Can Be Deleted
+
+```http
+GET /api/organizations/{organizationId}/deletion
+```
+
+Changes nothing and sends no code. Returns `{ "deletable": true }`, or the refusal the delete would answer.
+
+### Delete It
+
+```http
+POST /api/organizations/{organizationId}/deletion
+```
+
+**Owner and step-up confirmation required** (`org_delete`), with the same retry protocol as [Transfer Ownership](#ask-an-admin-to-become-the-owner): send `code` and `emailOtp`, or `signature` (and any codes the wallet account turned on). The codes and the signature are valid for this organization only. Everything that refuses the delete is checked before any code is sent, and again while deleting.
+
+The organization is removed with its workflows, connections, members and invitations. The OAuth refresh tokens MCP clients hold for it are revoked. This cannot be undone. Returns `{ "deleted": true }`.
+
+#### Errors
+
+Every refusal leaves the organization as it was.
+
+| Status | `code` | When |
+|--------|--------|------|
+| 401 | `session_required` | Not signed in, or called with an API key |
+| 401 | `factors_required`, `signature_required` | Delete only: the step-up codes or signature are missing; a code has been emailed if your account uses one, and a wallet account gets a `challenge` to sign |
+| 401 | `mfa_code_invalid`, `email_code_invalid`, `wallet_signature_invalid` | Delete only: a code or the signature is wrong |
+| 401 | `wallet_not_linked` | A wallet account has no wallet linked to sign with |
+| 403 | `not_owner` | You are not the owner of this organization, or it no longer exists |
+| 403 | `mfa_not_enrolled`, `mfa_enrollment_required`, `mfa_pending` | Your account has no two-factor authentication set up, or this session has not finished it |
+| 403 | `org_mfa_enrollment_required` | You sign in with a wallet, the organization requires two-factor authentication, and your account has none |
+| 409 | `organization_has_records` | It has records that must be kept, or a plan is being bought for it |
+| 409 | `organization_has_wallet` | It has a wallet or a Safe, also an empty one |
+| 409 | `organization_has_plan` | It has a paid plan; cancel it, then wait until the paid period ends |
+| 409 | `organization_plan_changed` | The plan changed while deleting; check Billing, then try again |
+| 409 | `organization_busy` | Something else in the organization changed at the same moment; try again |
+| 429 | `rate_limited` | Too many attempts; wait the number of seconds in the `Retry-After` header, then try again |
+| 503 | `organization_plan_unreadable` | The plan could not be checked; try again later |
+| 503 | `email_send_failed` | The confirmation code could not be sent; try again |
+| 500 | `server_misconfigured` | The step-up could not run; nothing changed, try again later |
+| 500 | | Unexpected error. The organization may or may not be deleted: check your list of organizations before trying again |
+
+`/api/auth/organization/delete` is not available and answers 404.
+
 ## Every Organization Keeps an Owner
 
 An organization with other members always keeps an owner, and nobody can join while that owner's account is deactivated. The member endpoints under `/api/auth/organization/` (signed-in session only; API keys are not accepted) answer the errors below. They carry the text in `message`, not `error`, next to an uppercase `code`. Other refusals from these endpoints carry better-auth's own `code` too (for example 403 `YOU_ARE_NOT_ALLOWED_TO_UPDATE_THIS_MEMBER` when an admin changes the owner's role), except KeeperHub's role checks, such as making someone the owner outside a transfer, which carry only a `message`.

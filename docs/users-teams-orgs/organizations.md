@@ -92,13 +92,31 @@ Admins, members, and viewers can leave an organization at any time:
 The owner cannot leave. An organization has exactly one owner, so hand it to
 an admin first (see [Organization Ownership](#organization-ownership)): once
 they accept, you are an admin and can leave like anyone else. On the owner's
-General page, **Transfer ownership** under Leave opens Settings >
+General page, **Transfer ownership** under Leave or delete opens Settings >
 Organization > Users, where the transfer starts.
 
 ## Deleting an Organization
 
-Deleting an organization is switched off at the moment while we improve it. To
-stop using an organization:
+For now, only an organization that was never used can be deleted. It cannot be
+deleted yet if it has:
+
+- a wallet or a Safe, also an empty one
+- a paid plan. Cancel it under Billing; when the paid period ends, the plan no longer stands in the way
+- records that must be kept, such as runs, payments, a plan purchase that was started, spending limits or entries in its audit trail. Many changes in an organization add one, and so does signing in while it is your active organization
+
+To delete an organization that was never used, you must be its Owner and have two-factor authentication turned on under Settings > Account security (wallet accounts sign with their wallet instead). Turning it on may already count as using the organization.
+
+To delete it:
+
+1. Go to Settings > Organization > General
+2. Under Leave or delete, click **Delete**. If something stands in the way, you see it here
+3. Confirm it is you with the emailed code and your authenticator code. Wallet accounts sign with their wallet, plus any codes they turned on. Backup codes do not work here
+
+The organization is removed for everyone, with its workflows, connections,
+members and invitations. This cannot be undone. If you lost your authenticator
+or your inbox, write to human@keeperhub.com.
+
+To stop using an organization that cannot be deleted yet:
 
 1. Take its money out of other protocols, for example deposits and staking. Your workflows can still do this now
 2. The wallet page withdraws on EVM networks only, and only the tokens it shows. Send anything else, such as funds on Solana, with a workflow, or export the key and move them with another wallet
@@ -116,7 +134,7 @@ Organizations have four roles: owner, admin, member, and viewer. See [Access Con
 - **Viewers** can see workflows, run history, and settings, and change nothing. They cannot run workflows or move funds.
 - **Members** collaborate on the organization's workflows: create, edit, delete, enable, disable, and view run history.
 - **Admins** can additionally create and revoke organization API keys and view the security audit trail.
-- **Owners** control the most sensitive actions: withdrawing funds from the organization wallet, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, and exporting the audit trail.
+- **Owners** control the most sensitive actions: withdrawing funds from the organization wallet, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting an organization that was never used.
 
 ### Organization Ownership
 

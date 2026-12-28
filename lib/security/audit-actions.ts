@@ -27,6 +27,7 @@ export const AUDIT_ACTIONS = {
   memberRoleChanged: "member.role_changed",
   orgCircuitBreakerReset: "org.circuit_breaker.reset",
   orgDeactivated: "org.deactivated",
+  orgDeleted: "org.deleted",
   orgDigestSettingsChanged: "org.digest_settings_changed",
   orgFailureAlertTested: "org.failure_alert_tested",
   orgFailureAlertsChanged: "org.failure_alerts_changed",
@@ -304,6 +305,10 @@ const ACTION_MAP: Partial<Record<AuditAction, AuditActionDescription>> = {
   },
   [AUDIT_ACTIONS.orgDeactivated]: {
     phrase: "deactivated the organization",
+    kind: "remove",
+  },
+  [AUDIT_ACTIONS.orgDeleted]: {
+    phrase: "deleted the organization",
     kind: "remove",
   },
   [AUDIT_ACTIONS.orgReactivated]: {

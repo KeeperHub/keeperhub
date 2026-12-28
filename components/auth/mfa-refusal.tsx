@@ -54,13 +54,20 @@ export async function mfaRefusalOf(
 
 export function MfaRefusalNotice({
   refusal,
+  onNavigate,
 }: {
   refusal: MfaRefusal;
+  /** The link was followed, for a window that should close. */
+  onNavigate?: () => void;
 }): React.ReactElement {
   return (
     <Notice role="alert" tone="danger">
       {refusal.message}{" "}
-      <Link className="font-medium underline" href={refusal.href}>
+      <Link
+        className="font-medium underline"
+        href={refusal.href}
+        onClick={onNavigate}
+      >
         {refusal.label}
       </Link>
     </Notice>

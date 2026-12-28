@@ -206,6 +206,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/organizations/{organizationId}/deletion",
+      "route_file": "app/api/organizations/[organizationId]/deletion/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 206
+    },
+    {
+      "method": "GET",
       "path": "/api/organizations/{organizationId}/failure-alerts",
       "route_file": "app/api/organizations/[organizationId]/failure-alerts/route.ts",
       "source": "docs/api/failure-alerts.md",
@@ -504,6 +511,13 @@
       "route_file": "app/api/organizations/circuit-breaker/reset/route.ts",
       "source": "docs/api/direct-execution.md",
       "line": 848
+    },
+    {
+      "method": "POST",
+      "path": "/api/organizations/{organizationId}/deletion",
+      "route_file": "app/api/organizations/[organizationId]/deletion/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 214
     },
     {
       "method": "POST",

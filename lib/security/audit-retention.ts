@@ -1,6 +1,7 @@
-import { lt } from "drizzle-orm";
+import { and, lt, ne } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { securityAuditLog } from "@/lib/db/schema";
+import { AUDIT_ACTIONS } from "@/lib/security/audit-actions";
 import { DAY_MS } from "@/lib/utils/duration";
 
 /**
@@ -25,7 +26,13 @@ export async function purgeExpiredAuditEvents(now: Date): Promise<number> {
   const cutoff = auditRetentionCutoff(now);
   const deleted = await db
     .delete(securityAuditLog)
-    .where(lt(securityAuditLog.createdAt, cutoff))
+    .where(
+      and(
+        lt(securityAuditLog.createdAt, cutoff),
+        // Kept: the only trace that a deleted organization existed.
+        ne(securityAuditLog.action, AUDIT_ACTIONS.orgDeleted)
+      )
+    )
     .returning({ id: securityAuditLog.id });
   return deleted.length;
 }

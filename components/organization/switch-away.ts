@@ -37,6 +37,11 @@ export async function switchAwayFrom({
 }): Promise<void> {
   const next = organizations.find((org) => org.id !== removed.id);
   if (!(wasActive && next)) {
+    if (wasActive) {
+      // None is left: the page still shows the one that is gone.
+      refetchOrganizations();
+      goHome?.();
+    }
     toast.success(`${done} ${removed.name}`);
     return;
   }
@@ -49,12 +54,9 @@ export async function switchAwayFrom({
     );
     // Before the switchers are let go, so none opens an org itself.
     if (!opened) {
-      // Leaving left the session with no org, which the page has not heard
-      // (deleting tells it): reloaded, it shows none, and the switchers
-      // offer the next.
-      if (done === "Left") {
-        refetchOrganizations();
-      }
+      // The session has no org now, which the page has not heard: reloaded,
+      // it shows none, and the switchers offer the next.
+      refetchOrganizations();
       reportOpenFailure(
         next,
         `${done} ${removed.name}, but couldn't open ${next.name}.`,

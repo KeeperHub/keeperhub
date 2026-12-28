@@ -192,6 +192,30 @@ describe("codes and signatures bound to one organization", () => {
     }
   );
 
+  it("binds the emailed code of a wallet account as well", async () => {
+    const action = STEP_UP_ACTIONS.orgDelete;
+    await sql`UPDATE users SET step_up_email = 'wal@bound-codes.test' WHERE id = ${WALLET_USER}`;
+    try {
+      const signed = async (org: string, emailOtp: string): Promise<Answer> => {
+        const { challenge } = await confirm("wallet", action, org, {
+          emailOtp,
+        });
+        const signature = await WALLET.signMessage({
+          message: challenge ?? "",
+        });
+        return await confirm("wallet", action, org, { emailOtp, signature });
+      };
+      await confirm("wallet", action, ORG_A);
+      const { otp, confirms } = lastEmail();
+      expect(confirms).toContain(`Acme (${ORG_A})`);
+      expect((await signed(ORG_B, otp)).status).toBe(401);
+      expect(await signed(ORG_A, otp)).toEqual({ status: 200 });
+      expect((await signed(ORG_A, otp)).status).toBe(401);
+    } finally {
+      await sql`UPDATE users SET step_up_email = NULL WHERE id = ${WALLET_USER}`;
+    }
+  });
+
   it("needs a new signature after a rename", async () => {
     const action = STEP_UP_ACTIONS.orgDelete;
     const { challenge } = await confirm("wallet", action, ORG_A);

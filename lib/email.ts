@@ -345,6 +345,11 @@ export async function sendVerificationOTP(
   const actionText = actionTextMap[type];
   const actionPrompt = actionPromptMap[type];
 
+  // A code that names its action was asked for by somebody signed in.
+  const unasked = confirms
+    ? "If this was not you, do not share the code: somebody may be signed in to your account. Sign out your other sessions under Account security and write to human@keeperhub.com."
+    : "If you didn't request this code, you can safely ignore this email.";
+
   const text = `
 Hi there,
 
@@ -354,7 +359,7 @@ Enter this code to ${actionText}.
 ${confirms ? `\nIt confirms: ${confirms}\n` : ""}
 This code will expire in 5 minutes.
 
-If you didn't request this code, you can safely ignore this email.
+${unasked}
 
 ---
 KeeperHub - Blockchain Workflow Automation
@@ -385,7 +390,7 @@ KeeperHub - Blockchain Workflow Automation
     <hr style="border: none; border-top: 1px solid #e5e5e5; margin: 30px 0;">
 
     <p style="color: #999; font-size: 12px; margin-bottom: 0;">
-      This code will expire in 5 minutes. If you didn't request this code, you can safely ignore this email.
+      This code will expire in 5 minutes. ${unasked}
     </p>
   </div>
 

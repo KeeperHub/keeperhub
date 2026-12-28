@@ -13,6 +13,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -22,6 +23,7 @@ import { toast } from "sonner";
 import { isAddress } from "viem";
 import { acceptInvitationHere } from "@/components/organization/accept-invitation-here";
 import { createOrganization } from "@/components/organization/create-organization";
+import { DeleteOrganizationDialog } from "@/components/organization/delete-organization-dialog";
 import { ExecutionDigestSection } from "@/components/organization/execution-digest-section";
 import { MemberSessionsDialog } from "@/components/organization/member-sessions-dialog";
 import { MfaEnforcementSection } from "@/components/organization/mfa-enforcement-section";
@@ -534,6 +536,7 @@ export function ManageOrgsModal({
   const setOpen = externalOnOpenChange || setInternalOpen;
   const [activeTab, setActiveTab] = useState("organizations");
   const [showCreateForm, setShowCreateForm] = useState(defaultShowCreateForm);
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [showLeaveDialog, setShowLeaveDialog] = useState(false);
 
   // Track which org is being managed (null = list view, string = detail view)
@@ -1237,6 +1240,24 @@ export function ManageOrgsModal({
     reloadRoles,
   ]);
 
+  // After the delete window deleted it.
+  const handleDeletedOrg = async () => {
+    if (!managedOrg) {
+      return;
+    }
+    setManagedOrgId(null);
+    await switchAwayFrom({
+      removed: managedOrg,
+      wasActive: isManagedOrgActive,
+      organizations,
+      done: "Deleted",
+      switchOrganization,
+      goHome,
+    });
+    refetchOrganizations();
+    router.refresh();
+  };
+
   const handleUpdateOrgName = async () => {
     if (!(managedOrgId && managedOrg)) {
       return;
@@ -1631,7 +1652,7 @@ export function ManageOrgsModal({
                       />
                     </div>
 
-                    {/* Leave Organization */}
+                    {/* Leave/Delete Organization */}
                     <div className="space-y-2 border-t pt-3">
                       {isOwner ? (
                         <>
@@ -1647,6 +1668,14 @@ export function ManageOrgsModal({
                               <ArrowRightLeft className="mr-2 h-4 w-4" />
                               Transfer ownership
                             </Link>
+                          </Button>
+                          <Button
+                            className="w-full text-destructive hover:text-destructive"
+                            onClick={() => setShowDeleteDialog(true)}
+                            variant="outline"
+                          >
+                            <Trash2 className="mr-2 h-4 w-4" />
+                            Delete Organization
                           </Button>
                         </>
                       ) : (
@@ -1752,6 +1781,14 @@ export function ManageOrgsModal({
           </Tabs>
         </DialogContent>
       </Dialog>
+
+      <DeleteOrganizationDialog
+        onDeleted={handleDeletedOrg}
+        onNavigate={() => handleDialogOpenChange(false)}
+        onOpenChange={setShowDeleteDialog}
+        open={showDeleteDialog}
+        organization={managedOrg ?? null}
+      />
 
       {/* Leave Organization Dialog */}
       <AlertDialog onOpenChange={setShowLeaveDialog} open={showLeaveDialog}>
