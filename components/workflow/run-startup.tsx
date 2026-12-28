@@ -112,7 +112,8 @@ export function StartupOfferRow({
   return (
     <div
       className={cn(
-        "flex min-h-6 items-center justify-between gap-2 pb-1 pl-5.5 text-xs",
+        // Where both do not fit beside each other, the button goes under the text.
+        "flex min-h-6 flex-wrap items-center justify-between gap-x-2 gap-y-1 pb-1 pl-5.5 text-xs",
         isStartupOpen && "pt-1"
       )}
       data-testid="startup-offer"
