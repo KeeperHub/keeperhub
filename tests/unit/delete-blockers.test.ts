@@ -7,6 +7,7 @@ import type {
 
 const EMPTY: DeleteContents = {
   money: [],
+  leftovers: [],
   unreadableNetworks: [],
   tooManyTokens: [],
   feesNeeded: [],
@@ -29,6 +30,7 @@ const money = (verdict: MoneyItem["verdict"]): MoneyItem => ({
   address: "0x1",
   symbol: "ETH",
   amount: "1",
+  raw: "1000",
 });
 const plan = (change: Partial<DeleteContents["plan"]>) => ({
   plan: { ...EMPTY.plan, ...change },
@@ -54,6 +56,24 @@ describe("what stops a delete", () => {
     ["a debt", { debtForSupport: true }, ["debt"]],
   ])("%s", (_, change, expected) => {
     expect(deleteBlockers({ ...EMPTY, ...change })).toEqual(expected);
+  });
+
+  it("keeps to the very asset that was accepted, up to its amount", () => {
+    const token = { ...money("blocks"), tokenAddress: "0xa" };
+    const accepted = [
+      { chainId: 1, address: "0x1", tokenAddress: "0xa", raw: "1000" },
+    ];
+    const blocks = (change: Partial<MoneyItem>): string[] =>
+      deleteBlockers(
+        { ...EMPTY, money: [{ ...token, ...change }] },
+        { accepted }
+      );
+    expect(blocks({})).toEqual([]);
+    expect(blocks({ raw: "1001" })).toEqual(["money"]);
+    expect(blocks({ chainId: 10 })).toEqual(["money"]);
+    expect(blocks({ address: "0x2" })).toEqual(["money"]);
+    expect(blocks({ tokenAddress: "0xb" })).toEqual(["money"]);
+    expect(blocks({ tokenAddress: undefined })).toEqual(["money"]);
   });
 
   it("leaves out only what was just sent and settles by itself", () => {

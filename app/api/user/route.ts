@@ -20,6 +20,8 @@ import {
   type DualAuthContext,
   getDualAuthContext,
 } from "@/lib/middleware/auth-helpers";
+import { deleteLockResponse, isDeleteLock } from "@/lib/org/delete-lock";
+import { hasOpenDeleteRequest } from "@/lib/org/delete-request";
 import {
   AUDIT_ACTIONS,
   AUDIT_RESOURCE_TYPES,
@@ -138,6 +140,10 @@ export async function PATCH(request: Request) {
     const isEmailChange =
       updates.email !== undefined && updates.email !== session.user.email;
     if (isEmailChange) {
+      // Before any code is emailed; a trigger holds it for later changes.
+      if (await hasOpenDeleteRequest(session.user.id)) {
+        return deleteLockResponse();
+      }
       const validation = validateNewEmail(updates.email);
       if (!validation.ok) {
         return NextResponse.json({ error: validation.error }, { status: 400 });
@@ -262,6 +268,9 @@ export async function PATCH(request: Request) {
 
     return NextResponse.json({ success: true });
   } catch (error) {
+    if (isDeleteLock(error)) {
+      return deleteLockResponse();
+    }
     logSystemError(ErrorCategory.DATABASE, "Failed to update user", error, {
       endpoint: "/api/user",
       operation: "update",

@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isConstraintViolationOn } from "@/lib/db/errors";
 import { ErrorCategory, logSystemWarn } from "@/lib/logging";
+import { DELETE_LOCK_REPLY, isDeleteLock } from "@/lib/org/delete-lock";
 
 // No "server-only" here: lib/auth imports it, and tests load lib/auth.
 const CONSTRAINT = "member_org_keeps_owner";
@@ -14,13 +15,23 @@ export function isKeepsOwnerRefusal(error: unknown): boolean {
   return isConstraintViolationOn(error, CHECK_VIOLATION, CONSTRAINT);
 }
 
-const refusals = new AsyncLocalStorage<{ refused: boolean }>();
+type Reply = { code: string; message: string };
 
-/** From better-auth's onAPIError: marks the request the trigger refused. */
+const KEEPS_OWNER_REPLY: Reply = {
+  code: "ORGANIZATION_MUST_KEEP_OWNER",
+  message: KEEPS_OWNER_MESSAGE,
+};
+
+const refusals = new AsyncLocalStorage<{ reply: Reply | null }>();
+
+/** From better-auth's onAPIError: marks the request a trigger refused. */
 export function noteKeepsOwnerRefusal(error: unknown): void {
   const store = refusals.getStore();
+  if (store && isDeleteLock(error)) {
+    store.reply = DELETE_LOCK_REPLY;
+  }
   if (store && isKeepsOwnerRefusal(error)) {
-    store.refused = true;
+    store.reply = KEEPS_OWNER_REPLY;
     // A role change raced an ownership change: rare, worth seeing.
     logSystemWarn(
       ErrorCategory.DATABASE,
@@ -30,17 +41,17 @@ export function noteKeepsOwnerRefusal(error: unknown): void {
   }
 }
 
-/** better-auth answers that refusal with an empty 500; this makes it a 409. */
+/** better-auth answers such a refusal with an empty 500; this makes it a 409. */
 export async function withKeepsOwnerReply(
   run: () => Promise<Response>
 ): Promise<Response> {
-  const store = { refused: false };
+  const store: { reply: Reply | null } = { reply: null };
   const response = await refusals.run(store, run);
-  if (!store.refused || response.status !== 500) {
+  if (!store.reply || response.status !== 500) {
     return response;
   }
-  return Response.json(
-    { code: "ORGANIZATION_MUST_KEEP_OWNER", message: KEEPS_OWNER_MESSAGE },
-    { status: 409, headers: { "Cache-Control": "no-store" } }
-  );
+  return Response.json(store.reply, {
+    status: 409,
+    headers: { "Cache-Control": "no-store" },
+  });
 }

@@ -27,6 +27,7 @@ import type { DeleteContents } from "@/lib/org/delete-contents-types";
 
 const EMPTY: DeleteContents = {
   money: [],
+  leftovers: [],
   unreadableNetworks: [],
   tooManyTokens: [],
   feesNeeded: [],
@@ -44,10 +45,7 @@ const EMPTY: DeleteContents = {
 let container: HTMLDivElement;
 let root: Root;
 
-async function show(
-  found: Partial<DeleteContents> | Error,
-  emptyIsNotEnough = false
-): Promise<string> {
+async function show(found: Partial<DeleteContents> | Error): Promise<string> {
   if (found instanceof Error) {
     contents.mockRejectedValue(found);
   } else {
@@ -55,11 +53,7 @@ async function show(
   }
   await act(async () => {
     root.render(
-      <DeleteContentsList
-        emptyIsNotEnough={emptyIsNotEnough}
-        onNavigate={() => undefined}
-        organizationId="org-1"
-      />
+      <DeleteContentsList onNavigate={() => undefined} organizationId="org-1" />
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
@@ -93,9 +87,20 @@ it.each<[string, Partial<DeleteContents>]>([
   expect(await show(found)).not.toContain(EMPTY_TEXT);
 });
 
-it("says that emptying it is not enough, where that is so", async () => {
-  const text = "It cannot be deleted yet, even when it is empty.";
-  expect(await show({}, true)).toContain(text);
+it("shows the small rests that stay", async () => {
+  const rest = {
+    verdict: "accepted" as const,
+    chainId: 1,
+    network: "Ethereum",
+    place: "wallet" as const,
+    address: "0x1",
+    symbol: "ETH",
+    amount: "0.0001",
+    raw: "1",
+  };
+  const text = await show({ leftovers: [rest] });
+  expect(text).toContain("Small rests that stay behind");
+  expect(text).toContain("0.0001 ETH");
 });
 
 it("names what could not be read", async () => {
@@ -144,6 +149,7 @@ it("says that a price could not be read", async () => {
         symbol: "USDC",
         tokenAddress: "0xa",
         amount: "1",
+        raw: "1000",
       },
     ],
   });
@@ -160,6 +166,7 @@ it("shows 20 of many tokens, then all", async () => {
     symbol: `mint-with-a-long-name-${index}`,
     tokenAddress: `mint-with-a-long-name-${index}`,
     amount: "1",
+    raw: "1000",
   }));
   const text = await show({ money });
   expect(text).toContain("mint-with-a-long-name-19");
@@ -196,6 +203,7 @@ it("lists the money, how to move it, and tokens without a price apart", async ()
         symbol: "USDC",
         tokenAddress: "0xa",
         amount: "12.5",
+        raw: "1000",
         usd: 12.5,
       },
       {
@@ -205,6 +213,7 @@ it("lists the money, how to move it, and tokens without a price apart", async ()
         symbol: "ODD",
         tokenAddress: "0xb",
         amount: "0.0000000001",
+        raw: "1000",
       },
     ],
     feesNeeded: [{ network: "Ethereum", symbol: "ETH", amount: "0.0012" }],

@@ -12,6 +12,7 @@ import type {
   WorkflowExecutionStatus,
 } from "@/lib/errors/execution-status";
 import type { DeleteContents } from "@/lib/org/delete-contents-types";
+import type { OrganizationNotice } from "@/lib/org/delete-request-types";
 import type { Page } from "@/lib/pagination";
 import { refetchSidebarIfTriggerChanged } from "@/lib/refetch-sidebar";
 import type { RpcOrigin } from "@/lib/rpc/engine/types";
@@ -837,13 +838,49 @@ export async function isStillMember(
 /** Deletes the organization; the raw Response for the step-up branching. */
 export function postOrganizationDeletion(
   organizationId: string,
-  factors: StepUpExtra
+  factors: StepUpExtra & { name: string; confirmed?: boolean }
 ): Promise<Response> {
   return fetch(deletionPath(organizationId), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(factors),
   });
+}
+
+export function cancelOrganizationDeletion(
+  organizationId: string
+): Promise<Response> {
+  return fetch(deletionPath(organizationId), { method: "DELETE" });
+}
+
+/** What every page tells the members; null when it could not be read. */
+export async function getOrganizationNotice(
+  organizationId: string
+): Promise<OrganizationNotice | null> {
+  try {
+    const response = await fetch(`${deletionPath(organizationId)}/request`, {
+      cache: "no-store",
+    });
+    return response.ok ? ((await response.json()) as OrganizationNotice) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Resumes the active organization after everything in it was stopped. */
+export function startOrganizationAgain(): Promise<Response> {
+  return fetch("/api/organizations/circuit-breaker/reset", { method: "POST" });
+}
+
+const deletionLinkPath = (token: string): string =>
+  `/api/organization-deletions/${encodeURIComponent(token)}`;
+
+export function getDeletionLink(token: string): Promise<Response> {
+  return fetch(deletionLinkPath(token), { cache: "no-store" });
+}
+
+export function cancelDeletionLink(token: string): Promise<Response> {
+  return fetch(deletionLinkPath(token), { method: "POST" });
 }
 
 export type PendingOwnershipTransfer = {

@@ -117,6 +117,17 @@ describe("circuitBreakerResetStep", () => {
     });
   });
 
+  it("fails the step while the organization is being deleted", async () => {
+    mockReset.mockResolvedValue({ reset: false, reason: "being_deleted" });
+
+    const result = await circuitBreakerResetStep({ _context: context() });
+
+    expect(result).toMatchObject({
+      success: false,
+      error: expect.stringContaining("being deleted now"),
+    });
+  });
+
   it("fails the step when there is no organization context", async () => {
     const result = await circuitBreakerResetStep({
       _context: context({ organizationId: undefined }),

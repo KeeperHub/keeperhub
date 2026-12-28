@@ -5,6 +5,7 @@ import { ENDED_SUBSCRIPTION_STATUSES } from "@/lib/billing/constants";
 import { isBillingEnabled } from "@/lib/billing/feature-flag";
 import { db } from "@/lib/db";
 import {
+  type AcceptedRest,
   invitation,
   mcpOauthAuthCodes,
   mcpOauthRefreshTokens,
@@ -17,11 +18,7 @@ import {
   workflows,
 } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
-import {
-  HALTED_BY_DELETE,
-  releaseDeleteHalt,
-  tripOrgCircuitBreaker,
-} from "@/lib/execute/org-circuit-breaker";
+import { releaseDeleteHalt } from "@/lib/execute/org-circuit-breaker";
 import {
   forgetScopePolicies,
   retireAccessTokens,
@@ -33,9 +30,13 @@ import {
 } from "@/lib/org/cancel-runs";
 import { type DeleteBlocker, deleteBlockers } from "@/lib/org/delete-blockers";
 import { readContents } from "@/lib/org/delete-contents";
-import type { DeleteContents } from "@/lib/org/delete-contents-types";
+import type {
+  DeleteContents,
+  MoneyItem,
+} from "@/lib/org/delete-contents-types";
 import { sendDeletedNotices } from "@/lib/org/delete-notices";
 import { lockAsOwner } from "@/lib/org/delete-organization";
+import { completeDeleteRequest, stopForDelete } from "@/lib/org/delete-request";
 import type { DeletedMember } from "@/lib/org/deleted-record";
 import {
   AUDIT_ACTIONS,
@@ -49,7 +50,7 @@ import { clearShareExecutionStatus } from "@/lib/workflow/share-execution-status
 
 /**
  * Deletes an organization that is in use, in short steps that can be
- * continued: stop it, look again, finish. Nothing calls this yet.
+ * continued: stop it, look again, finish. The job in delete-job.ts calls it.
  */
 
 // Runs and transactions on their way get this long to end by themselves.
@@ -60,6 +61,12 @@ export type DeleteParams = {
   user: { id: string; email: string | null; name?: string | null };
   /** Request context for the audit entry. */
   metadata: Record<string, unknown>;
+  /** The request it runs for: only while that is open. */
+  requestId?: string;
+  /** What the Owner accepted to leave behind. */
+  accepted?: AcceptedRest[];
+  /** Where the Owner is told as well. */
+  alsoTell?: string[];
 };
 
 /** Kept by the caller between two steps. */
@@ -67,8 +74,14 @@ export type DeleteStop = { haltedAt: Date; startedAt: Date };
 
 export type StepResult =
   | { state: "waiting"; stop: DeleteStop }
-  | { state: "blocked"; blockers: DeleteBlocker[]; contents: DeleteContents }
-  /** The Owner, the plan or the halt changed meanwhile. */
+  | {
+      state: "blocked";
+      blockers: DeleteBlocker[];
+      contents: DeleteContents;
+      /** Whether this try had stopped the organization's runs. */
+      stoppedRuns: boolean;
+    }
+  /** The Owner, the plan, the halt or the request changed meanwhile. */
   | { state: "changed" }
   | { state: "deleted" };
 
@@ -121,10 +134,10 @@ async function isStillHalted(
 
 type Look =
   | Exclude<StepResult, { state: "deleted" }>
-  | { state: "clear"; subscription: Subscription };
+  | { state: "clear"; subscription: Subscription; contents: DeleteContents };
 
 async function lookAgain(
-  organizationId: string,
+  { organizationId, accepted }: DeleteParams,
   stop: DeleteStop
 ): Promise<Look> {
   if (!(await isStillHalted(organizationId, stop))) {
@@ -138,20 +151,25 @@ async function lookAgain(
   // Read before the provider is asked, to see a change after that.
   const subscription = await readSubscription(db, organizationId);
   const contents = await readContents(organizationId);
-  const blockers = deleteBlockers(contents);
+  const blockers = deleteBlockers(contents, { accepted });
   if (blockers.length === 0) {
     // Only now, so a delete that something blocks cancels no running run.
     if (timeIsUp) {
+      // Reading takes a while, and it may have been cancelled meanwhile.
+      if (!(await isStillHalted(organizationId, stop))) {
+        return { state: "changed" };
+      }
       await cancelRunningRuns(organizationId);
     }
-    return { state: "clear", subscription };
+    return { state: "clear", subscription, contents };
   }
   const settling = deleteBlockers(contents, {
+    accepted,
     sentSince: new Date(stop.startedAt.getTime() - MAX_WAIT_MS),
   });
   return settling.length === 0 && !timeIsUp
     ? { state: "waiting", stop }
-    : { state: "blocked", blockers, contents };
+    : { state: "blocked", blockers, contents, stoppedRuns: true };
 }
 
 /** Everything that gives access or starts something, switched off. */
@@ -225,7 +243,7 @@ async function finish(
   stop: DeleteStop,
   subscription: Subscription
 ): Promise<Finished | null> {
-  const { organizationId, user, metadata } = params;
+  const { organizationId, user, metadata, requestId } = params;
   return await db.transaction(async (tx) => {
     // All of them first and in this order, as leaving and a transfer lock them.
     await tx
@@ -243,6 +261,10 @@ async function finish(
       return null;
     }
     if (await hasActiveRuns(tx, organizationId)) {
+      return null;
+    }
+    // Last, so nothing refuses after it: a cancel wins or loses completely.
+    if (requestId && !(await completeDeleteRequest(tx, requestId))) {
       return null;
     }
     const deletedAt = new Date();
@@ -310,27 +332,30 @@ export async function continueDelete(
     // Only reads, so an organization that cannot be deleted keeps running.
     const contents = await readContents(organizationId);
     const blockers = deleteBlockers(contents, {
+      accepted: params.accepted,
       sentSince: new Date(Date.now() - MAX_WAIT_MS),
     });
     if (blockers.length > 0) {
-      return { state: "blocked", blockers, contents };
+      return { state: "blocked", blockers, contents, stoppedRuns: false };
     }
-    const { haltedAt } = await tripOrgCircuitBreaker({
-      organizationId,
-      reason: "The organization is being deleted",
-      byWorkflowId: HALTED_BY_DELETE,
-    });
-    stop = { haltedAt, startedAt: new Date() };
+    stop = await stopForDelete(organizationId, params.requestId);
+    if (!stop) {
+      return { state: "changed" };
+    }
   }
 
   let result: StepResult = { state: "changed" };
   let finished: Finished | null = null;
+  let unpriced: MoneyItem[] = [];
   try {
-    const look = await lookAgain(organizationId, stop);
+    const look = await lookAgain(params, stop);
     if (look.state !== "clear") {
       result = look;
       return look;
     }
+    unpriced = look.contents.money.filter(
+      ({ verdict }) => verdict === "confirm"
+    );
     finished = await finish(params, stop, look.subscription);
     result = finished ? { state: "deleted" } : { state: "changed" };
   } finally {
@@ -352,7 +377,12 @@ export async function continueDelete(
       organizationId,
       finished.members.map(({ userId }) => userId)
     );
-    await sendDeletedNotices({ organizationId, ...finished });
+    await sendDeletedNotices({
+      organizationId,
+      ...finished,
+      ownerEmails: params.alsoTell ?? [],
+      unpriced,
+    });
   }
   return result;
 }

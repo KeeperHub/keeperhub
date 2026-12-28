@@ -83,8 +83,7 @@ export function LeaveOrgCard({
                 Delete this organization
               </span>
               <span className="text-muted-foreground text-xs">
-                Only an organization that was never used can be deleted for now.
-                This cannot be undone.
+                It is deleted 72 hours after you ask. Until then you can cancel.
               </span>
             </div>
             <Button

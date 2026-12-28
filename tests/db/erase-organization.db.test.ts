@@ -108,6 +108,7 @@ describe("erasing a deleted organization", () => {
         id: `${id}-${table}`,
         role: "owner",
         workflow_id: flow,
+        ...(table === "organization_delete_request" && { status: "deleted" }),
       });
     }
     await fillTable(sql, "alert_deliveries", {

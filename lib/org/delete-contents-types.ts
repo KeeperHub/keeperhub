@@ -1,8 +1,11 @@
 /** What the check before a delete finds; shared by the server and the window. */
 
 export type MoneyItem = {
-  /** blocks: must go first. confirm: no known price. unreadable: ask later. */
-  verdict: "blocks" | "confirm" | "unreadable";
+  /**
+   * blocks: must go first. confirm: no known price. unreadable: ask later.
+   * accepted: too little to be worth moving.
+   */
+  verdict: "blocks" | "confirm" | "unreadable" | "accepted";
   chainId: number;
   network: string;
   place: "wallet" | "inactive-wallet" | "safe";
@@ -13,12 +16,16 @@ export type MoneyItem = {
   tokenAddress?: string;
   symbol: string;
   amount: string;
+  /** The same amount in the smallest unit. */
+  raw: string;
   usd?: number;
 };
 
 export type DeleteContents = {
   /** In the order to empty it: Safes, tokens, then the coin for the fees. */
   money: MoneyItem[];
+  /** Small rests that may stay behind. */
+  leftovers: MoneyItem[];
   /** Networks where something could not be read. */
   unreadableNetworks: string[];
   /** Networks where the organization added more tokens than are read. */

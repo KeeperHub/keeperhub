@@ -11,6 +11,8 @@ import {
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
+import { deleteLockResponse } from "@/lib/org/delete-lock";
+import { hasOpenDeleteRequest } from "@/lib/org/delete-request";
 import {
   invitationCancelledEvents,
   type OwnedOrg,
@@ -39,6 +41,9 @@ class OwnerMustTransfer extends Error {
     this.organizations = organizations;
   }
 }
+
+/** Thrown inside the transaction when a delete was asked for meanwhile. */
+class DeleteRequestOpen extends Error {}
 
 // Names the organizations so the page can point to their Users settings.
 const ownerRefusal = (organizations: OwnedOrg[]): NextResponse =>
@@ -106,6 +111,9 @@ export async function POST(request: Request): Promise<NextResponse> {
     }
 
     // Before the step-up, so no code is emailed for a refused deactivation.
+    if (await hasOpenDeleteRequest(userId)) {
+      return deleteLockResponse();
+    }
     const owned = await ownedOrgsWithOthers(db, userId);
     if (owned.length > 0) {
       return ownerRefusal(owned);
@@ -153,6 +161,10 @@ export async function POST(request: Request): Promise<NextResponse> {
           .update(users)
           .set({ deactivatedAt: now, updatedAt: now })
           .where(eq(users.id, userId));
+        // The row is locked now, so a delete request is seen or refused.
+        if (await hasOpenDeleteRequest(userId, tx)) {
+          throw new DeleteRequestOpen();
+        }
 
         const revokedSessions = await tx
           .delete(sessions)
@@ -234,6 +246,9 @@ export async function POST(request: Request): Promise<NextResponse> {
         await recordAuditEvents(events, tx);
       });
     } catch (cascadeError) {
+      if (cascadeError instanceof DeleteRequestOpen) {
+        return deleteLockResponse();
+      }
       if (cascadeError instanceof OwnerMustTransfer) {
         return ownerRefusal(cascadeError.organizations);
       }

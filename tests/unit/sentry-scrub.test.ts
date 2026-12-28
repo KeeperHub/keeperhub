@@ -18,6 +18,14 @@ function scrubbed<T extends object>(event: T): T {
   return event;
 }
 
+it.each(["/organization-deletion/", "/api/organization-deletions/"])(
+  "takes the token out of %s",
+  (path) => {
+    const token = "A-b_9".repeat(8);
+    expect(redactSecretText(`GET ${path}${token} 200`)).not.toContain(token);
+  }
+);
+
 describe("one field-name rule on every structured part", () => {
   it("redacts breadcrumb data, span data and tags by name", () => {
     const event = scrubbed({

@@ -48,7 +48,9 @@ async function runReset(
     return {
       success: false,
       error:
-        "Only a workflow created by an organization admin or owner can reset the circuit breaker",
+        result.reason === "being_deleted"
+          ? "The organization is being deleted now. Its Owner can cancel that."
+          : "Only a workflow created by an organization admin or owner can reset the circuit breaker",
     };
   }
 

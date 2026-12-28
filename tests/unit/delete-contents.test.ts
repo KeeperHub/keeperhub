@@ -195,6 +195,7 @@ describe("what stands in the way of a delete", () => {
     });
     expect(await readContents("org")).toEqual({
       money: [],
+      leftovers: [],
       unreadableNetworks: ["Base", "Optimism"],
       tooManyTokens: ["Polygon"],
       feesNeeded: [],

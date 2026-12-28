@@ -195,6 +195,23 @@ export async function findDeleteRefusal(
   );
 }
 
+/**
+ * Never used, empty and with nobody else in it: such an organization is
+ * deleted at once. Every other one waits first.
+ */
+export async function canDeleteAtOnce(
+  organizationId: string
+): Promise<boolean> {
+  const members = await db
+    .select({ id: member.id })
+    .from(member)
+    .where(eq(member.organizationId, organizationId))
+    .limit(2);
+  return (
+    members.length === 1 && (await findDeleteRefusal(organizationId)) === null
+  );
+}
+
 type DeleteParams = {
   organizationId: string;
   user: { id: string; email: string | null; name?: string | null };

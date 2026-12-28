@@ -15,9 +15,12 @@ import { formatWhen, TOUCH_TARGET } from "./format";
 /** Top-of-app note that alerts are paused; it goes when the pause ends or someone resumes. */
 export function FailureAlertsPausedBanner({
   organizationId,
+  row,
   until,
 }: {
   organizationId: string;
+  /** Strips above it. */
+  row: number;
   until: string;
 }): React.ReactElement {
   return (
@@ -25,6 +28,7 @@ export function FailureAlertsPausedBanner({
       className={cn(NOTICE_TONE_CLASS.warning, "px-4 sm:px-12")}
       data-testid="failure-alerts-paused-banner"
       role="status"
+      row={row}
     >
       <p className="flex min-w-0 items-center gap-2">
         <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />

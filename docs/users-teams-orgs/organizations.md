@@ -97,35 +97,48 @@ Organization > Users, where the transfer starts.
 
 ## Deleting an Organization
 
-For now, only an organization that was never used can be deleted. It cannot be
-deleted yet if it has:
+Only the Owner can delete an organization, with two-factor authentication turned on under Settings > Account security (wallet accounts sign with their wallet instead). It is deleted 72 hours after you ask. Until then it works as usual, and you can cancel.
 
-- a wallet or a Safe, also an empty one
-- a paid plan. Cancel it under Billing; when the paid period ends, the plan no longer stands in the way
-- records that must be kept, such as runs, payments, a plan purchase that was started, spending limits or entries in its audit trail. Many changes in an organization add one, and so does signing in while it is your active organization
+An organization that was never used and has no other members does not wait: it is deleted right away, and that cannot be undone.
 
-To delete an organization that was never used, you must be its Owner and have two-factor authentication turned on under Settings > Account security (wallet accounts sign with their wallet instead). Turning it on may already count as using the organization.
+### Before you start
 
-To delete it:
+- Cancel the paid plan under Billing. You do not have to wait until the paid period ends, but there is no refund for the rest of it
+- Pay open invoices and unpaid extra usage. Extra usage of the current period is charged when the period ends, also after the delete
+- Wallet accounts need a confirmed email address under Account security, because we tell you by email
+- If you became the Owner less than 7 days ago, wait until the 7 days are over
+
+Money and open payments do not stop you from starting. You have the 72 hours for them:
+
+1. Take the money out of other protocols, for example deposits and staking. Your workflows can still do this
+2. The wallet page withdraws on EVM networks only, and only the tokens it shows. Send anything else, such as funds on Solana, with a workflow, or export the key and move them with another wallet
+3. Withdraw from the Safes first, then the tokens, then the coin that pays the network fees (such as ETH). A small rest of it can stay
+
+### Ask for the deletion
 
 1. Go to Settings > Organization > General
-2. Under Leave or delete, click **Delete**. If something stands in the way, you see it here, with the money, open payments and invoices that are still in it
-3. Confirm it is you with the emailed code and your authenticator code. Wallet accounts sign with their wallet, plus any codes they turned on. Backup codes do not work here
+2. Under Leave or delete, click **Delete**. The window lists the money, payments and invoices that are still in it
+3. Confirm that you checked what KeeperHub cannot see: other tokens and NFTs, money in other protocols, networks that were switched off, and contracts that only this wallet or Safe controls
+4. Type the organization's name and click **Continue**
+5. Enter the emailed code and your authenticator code. Wallet accounts sign with their wallet, plus any codes they turned on. Backup codes do not work here
 
-The organization is removed for everyone, with its workflows, connections,
-members and invitations. This cannot be undone. If you lost your authenticator
-or your inbox, write to human@keeperhub.com.
+### While it waits
 
-To stop using an organization that cannot be deleted yet:
+Every member sees a banner with the date. The Owner gets an email at the start and again a day before the end; if that email is late, the end moves so that a day is left. To cancel, click **Cancel deletion** in the banner, or the link in the email, which works without signing in. A plan you cancelled before stays cancelled.
 
-1. Take its money out of other protocols, for example deposits and staking. Your workflows can still do this now
-2. The wallet page withdraws on EVM networks only, and only the tokens it shows. Send anything else, such as funds on Solana, with a workflow, or export the key and move them with another wallet
-3. Turn off its workflows, cancel its held payments, and revoke its API keys and agent connections, so nothing is sent on its own any more
-4. Withdraw the funds from its Safes, then from its wallet, on every network. Withdraw the coin that pays the network fees (such as ETH) last; a small rest of it can stay
-5. Cancel its plan
+Until the deletion is done or cancelled, the organization cannot be transferred, and its Owner cannot change their email address or deactivate their account.
 
-Do this before you deactivate your account: you cannot withdraw the funds
-after that. For questions, write to human@keeperhub.com.
+When the time is over, everything in the organization is stopped and it is deleted, usually within minutes. If something is still in the way, or a try fails, the organization keeps working. We email you what is in the way and try again for up to 7 days. The deletion continues by itself once it is solved. After the 7 days it is given up and the organization stays.
+
+### After the deletion
+
+Its workflows stop, queued runs are cancelled, its API keys and agent connections stop working, and all members lose access. They get an email. Runs that were cancelled do not come back, also when the deletion is stopped at the last moment.
+
+If it was a mistake, write to human@keeperhub.com within 30 days: we can restore the organization with its members and their roles. Everything in it stays stopped until its Owner clicks **Start again** in the banner and turns its workflows on. API keys and agent connections have to be made again.
+
+After the 30 days its data is erased, or once the last bill is settled if that is later. Records we must keep, such as bills and the audit trail, stay, and copies in our backups and logs go when those expire.
+
+If you lost your authenticator or your inbox, write to human@keeperhub.com.
 
 ## Roles
 
@@ -134,7 +147,7 @@ Organizations have four roles: owner, admin, member, and viewer. See [Access Con
 - **Viewers** can see workflows, run history, and settings, and change nothing. They cannot run workflows or move funds.
 - **Members** collaborate on the organization's workflows: create, edit, delete, enable, disable, and view run history.
 - **Admins** can additionally create and revoke organization API keys and view the security audit trail.
-- **Owners** control the most sensitive actions: withdrawing funds from the organization wallet, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting an organization that was never used.
+- **Owners** control the most sensitive actions: withdrawing funds from the organization wallet, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting the organization.
 
 ### Organization Ownership
 

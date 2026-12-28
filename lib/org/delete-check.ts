@@ -27,7 +27,7 @@ type Checked =
 export async function checkOwner(
   request: Request,
   context: DeletionContext,
-  limiter = deleteLimiter
+  limiter: typeof deleteLimiter | null = deleteLimiter
 ): Promise<Checked> {
   const { organizationId } = await context.params;
   const session = await auth.api.getSession({ headers: request.headers });
@@ -44,8 +44,8 @@ export async function checkOwner(
       return { ok: false, response: denial };
     }
   }
-  const rate = limiter.check(session.user.id);
-  if (!rate.allowed) {
+  const rate = limiter?.check(session.user.id);
+  if (rate && !rate.allowed) {
     return {
       ok: false,
       response: NextResponse.json(
