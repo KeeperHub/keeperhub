@@ -21,6 +21,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { isAddress } from "viem";
+import { acceptInvitationHere } from "@/components/organization/accept-invitation-here";
 import { createOrganization } from "@/components/organization/create-organization";
 import { ExecutionDigestSection } from "@/components/organization/execution-digest-section";
 import { MemberSessionsDialog } from "@/components/organization/member-sessions-dialog";
@@ -556,7 +557,8 @@ export function ManageOrgsModal({
   }, []);
 
   const { organization, switchOrganization } = useOrganization();
-  const { organizations } = useOrganizations();
+  const { organizations, refetch: refetchOrganizationList } =
+    useOrganizations();
   const {
     isOwner: isActiveOrgOwner,
     isAdmin: isActiveOrgAdmin,
@@ -619,7 +621,7 @@ export function ManageOrgsModal({
   type Invitation = {
     id: string;
     email?: string;
-    organizationId?: string;
+    organizationId: string;
     organizationName?: string;
     organization?: { name?: string };
     role?: string;
@@ -1129,16 +1131,18 @@ export function ManageOrgsModal({
 
   const handleAcceptInvitation = async (invitationId: string) => {
     setProcessingInvite(invitationId);
+    let pageBehind = false;
     try {
       // Route by the invitation's target email: wallet invites (sent to a
       // synthetic wallet email) require a signed challenge, not email-match.
       const invitation = userInvitations.find((inv) => inv.id === invitationId);
-      if (isWalletEmail(invitation?.email)) {
+      if (!invitation) {
+        return;
+      }
+      if (isWalletEmail(invitation.email)) {
         await acceptWalletInvite(invitationId);
       } else {
-        const result = await authClient.organization.acceptInvitation({
-          invitationId,
-        });
+        const result = await acceptInvitationHere(invitation, organization?.id);
         if (result.error) {
           toast.error(
             result.error.message ||
@@ -1149,13 +1153,20 @@ export function ManageOrgsModal({
           fetchInvitations();
           return;
         }
+        pageBehind = !result.stayed;
       }
 
-      toast.success("Invitation accepted! You are now a member.");
       // Remove accepted invitation from list immediately
       setUserInvitations((prev) =>
         prev.filter((inv) => inv.id !== invitationId)
       );
+      if (pageBehind) {
+        // Only the list: the page stays whole on its organization until the
+        // person picks one or reloads, as the message shown says.
+        refetchOrganizationList();
+        return;
+      }
+      toast.success("Invitation accepted! You are now a member.");
       // Refresh the organizations list so the new org appears in the dropdown
       refetchOrganizations();
       router.refresh();

@@ -362,6 +362,21 @@ describe("wrapWithSessionTokenHash", () => {
     });
   });
 
+  it("hashes inside a transaction too", async () => {
+    const outside = buildInner();
+    const inside = buildInner();
+    outside.inner.transaction = (callback) => callback(inside.inner);
+    const adapter = wrapWithSessionTokenHash(() => outside.inner)();
+    const created = await adapter.transaction((trx) =>
+      trx.create<Record<string, unknown>, { token: string }>({
+        model: "session",
+        data: { token: RAW },
+      })
+    );
+    expect(inside.mocks.create.mock.calls[0][0].data.token).toBe(HASH);
+    expect(created.token).toBe(RAW);
+  });
+
   describe("delete / deleteMany", () => {
     it("hashes session token where clauses", async () => {
       await wrapped.delete({

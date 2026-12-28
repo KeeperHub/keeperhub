@@ -293,5 +293,8 @@ function wrapAdapter(inner: DBAdapter): DBAdapter {
         where: hashTokenWhere(data.where) ?? [],
       });
     },
+    // Better Auth hands its callback another adapter, which must hash too.
+    transaction: (callback) =>
+      inner.transaction((trx) => callback(wrapAdapter(trx as DBAdapter))),
   };
 }
