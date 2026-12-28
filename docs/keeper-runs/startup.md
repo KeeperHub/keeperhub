@@ -47,7 +47,7 @@ A part can also show a word instead of a time:
 | Not needed | The run did not need a runner of its own |
 | Not recorded | The time is not known, or the clocks that measured it do not agree |
 
-From 10 seconds on, the times are in whole seconds. Once the run has started, its longest part also gets the seconds that rounding down leaves, so it can read up to 2 seconds longer than it was. The API has the exact values.
+When a Startup is 10 seconds or longer, its times are in whole seconds; only a part under a second keeps its milliseconds. Once the run has started or ended, the longest part also gets the seconds that rounding down leaves, so it can read up to 2 seconds longer than it was. The API has the exact values.
 
 "stopped" after a part's name means that the run ended in this part and never started.
 
