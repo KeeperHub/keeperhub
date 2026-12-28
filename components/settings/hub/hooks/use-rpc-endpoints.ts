@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type {
   OrgRpcConfigView,
+  OrgRpcPolicyChanges,
   OrgRpcPolicyView,
 } from "@/lib/rpc/engine/org/service";
 import {
@@ -37,7 +38,11 @@ export type RpcEndpointsState = {
   test: (configId: string) => Promise<boolean>;
   /** Checks URLs against their chain without saving them. */
   verifyUrls: (body: VerifyRpcUrlsBody) => Promise<VerifyRpcUrlsResult>;
-  setOwnRpcOnly: (chainId: number, ownRpcOnly: boolean) => Promise<void>;
+  /** Only the settings given change. */
+  setChainPolicy: (
+    chainId: number,
+    changes: OrgRpcPolicyChanges
+  ) => Promise<void>;
 };
 
 async function loadAll(organizationId: string): Promise<RpcEndpointsData> {
@@ -149,10 +154,10 @@ export function useRpcEndpoints(): RpcEndpointsState {
     [requireOrg]
   );
 
-  const setOwnRpcOnly = useCallback(
-    async (chainId: number, ownRpcOnly: boolean): Promise<void> => {
+  const setChainPolicy = useCallback(
+    async (chainId: number, changes: OrgRpcPolicyChanges): Promise<void> => {
       try {
-        await orgRpcApi.setChainPolicy(requireOrg(), chainId, ownRpcOnly);
+        await orgRpcApi.setChainPolicy(requireOrg(), chainId, changes);
       } finally {
         // A refusal carries fresh gaps too, so the card shows what it says.
         await refetch();
@@ -171,6 +176,6 @@ export function useRpcEndpoints(): RpcEndpointsState {
     remove,
     test,
     verifyUrls,
-    setOwnRpcOnly,
+    setChainPolicy,
   };
 }

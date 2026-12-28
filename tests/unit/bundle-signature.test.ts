@@ -6,6 +6,7 @@ vi.mock("server-only", () => ({}));
 import { hkdfSync } from "node:crypto";
 import {
   deriveSearcherKey,
+  findOrgSearcherWallet,
   getOrgSearcherWallet,
   ORG_CACHE_MAX,
   SearcherKeyError,
@@ -138,4 +139,19 @@ describe("getOrgSearcherWallet", () => {
     expect(searcherKeyState()).toBe("ok");
     vi.unstubAllEnvs();
   });
+});
+
+describe("findOrgSearcherWallet", () => {
+  it("is the organization's wallet when the key is set", () => {
+    expect(findOrgSearcherWallet("org-a", KEY)?.address).toBe(
+      getOrgSearcherWallet("org-a", KEY).address
+    );
+  });
+
+  it.each([undefined, "", "0x1234"])(
+    "is undefined, never a throw, for a missing or malformed key (%j)",
+    (raw) => {
+      expect(findOrgSearcherWallet("org-a", raw)).toBeUndefined();
+    }
+  );
 });

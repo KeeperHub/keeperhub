@@ -208,6 +208,7 @@ vi.mock("ethers", async () => {
 import { ethers } from "ethers";
 import { MULTICALL3_ABI } from "@/lib/contracts/multicall3";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { getOrgSearcherWallet } from "@/lib/web3/bundles/searcher-key";
 import {
   OnChainPendingError,
   OnChainRevertError,
@@ -1492,6 +1493,55 @@ describe("batch-write-contract - simulateAt next-block", () => {
     };
     expect(adapterOptions.builderRpcUrls).toEqual(builderRpcUrls);
     expect(result).toMatchObject({ success: true, broadcast });
+  });
+
+  it("signs the builder requests with the organization's searcher key when one is set", async () => {
+    const key = `0x${"11".repeat(32)}`;
+    vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", key);
+    mockGetChainBuilderRpcUrls.mockResolvedValueOnce({
+      buildernet: "https://buildernet.example",
+    });
+    mockSimulateAtNextBlock.mockResolvedValueOnce({
+      returnData: aggregate3Return([SUCCESS_RETURN, SUCCESS_RETURN]),
+      simulation: SIMULATION,
+    });
+
+    try {
+      await batchWriteContractCore(baseInput({ simulateAt: "next-block" }));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const adapterOptions = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      builderSearcher?: ethers.Wallet;
+    };
+    expect(adapterOptions.builderSearcher?.address).toBe(
+      getOrgSearcherWallet("org-1", key).address
+    );
+  });
+
+  it("sends to the builders unsigned while the searcher key is missing", async () => {
+    vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", "");
+    mockGetChainBuilderRpcUrls.mockResolvedValueOnce({
+      titan: "https://titan.example",
+    });
+    mockSimulateAtNextBlock.mockResolvedValueOnce({
+      returnData: aggregate3Return([SUCCESS_RETURN, SUCCESS_RETURN]),
+      simulation: SIMULATION,
+    });
+
+    try {
+      await batchWriteContractCore(baseInput({ simulateAt: "next-block" }));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const adapterOptions = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      builderRpcUrls?: unknown;
+      builderSearcher?: unknown;
+    };
+    expect(adapterOptions.builderRpcUrls).toBeDefined();
+    expect(adapterOptions.builderSearcher).toBeUndefined();
   });
 
   it("keeps a private-mempool send off the block builders", async () => {

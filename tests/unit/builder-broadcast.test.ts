@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { ethers } from "ethers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -81,7 +82,77 @@ describe("broadcastToBuilders", () => {
       params: [SIGNED_HEX],
     });
     expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(new Headers(init.headers).has("x-flashbots-signature")).toBe(false);
     expect(mockLogWarn).not.toHaveBeenCalled();
+  });
+
+  it("signs the request with the searcher key, one signature over the exact body", async () => {
+    mockSafeFetch.mockImplementation(() =>
+      Promise.resolve(jsonReply({ jsonrpc: "2.0", id: 1, result: HASH }))
+    );
+    const searcher = ethers.Wallet.createRandom();
+
+    await broadcastToBuilders(
+      SIGNED_HEX,
+      HASH,
+      {
+        buildernet: "https://buildernet.example",
+        titan: "https://titan.example",
+      },
+      searcher
+    );
+
+    const inits = mockSafeFetch.mock.calls.map(
+      (call) => (call as [string, RequestInit])[1]
+    );
+    const [first, second] = inits;
+    const header = new Headers(first?.headers).get("x-flashbots-signature");
+    expect(header).toBeTruthy();
+    expect(new Headers(second?.headers).get("x-flashbots-signature")).toBe(
+      header
+    );
+    expect(second?.body).toBe(first?.body);
+    const [address, signature] = (header as string).split(":");
+    expect(address).toBe(searcher.address);
+    expect(
+      ethers.verifyMessage(
+        ethers.id(first?.body as string),
+        signature as string
+      )
+    ).toBe(searcher.address);
+  });
+
+  it("still sends, unsigned, when signing fails", async () => {
+    mockSafeFetch.mockImplementation(() =>
+      Promise.resolve(jsonReply({ jsonrpc: "2.0", id: 1, result: HASH }))
+    );
+    const searcher = ethers.Wallet.createRandom();
+    vi.spyOn(searcher, "signMessage").mockRejectedValue(new Error("no key"));
+
+    const results = await broadcastToBuilders(
+      SIGNED_HEX,
+      HASH,
+      { titan: "https://titan.example" },
+      searcher
+    );
+
+    expect(results).toEqual([{ name: "titan", accepted: true }]);
+    const [, init] = mockSafeFetch.mock.calls[0] as [string, RequestInit];
+    expect(new Headers(init.headers).has("x-flashbots-signature")).toBe(false);
+  });
+
+  it("reads a null result as unclear with no hash returned, never as unreadable", async () => {
+    mockSafeFetch.mockResolvedValue(
+      jsonReply({ jsonrpc: "2.0", id: 1, result: null })
+    );
+
+    const results = await broadcastToBuilders(SIGNED_HEX, HASH, {
+      titan: "https://titan.example",
+    });
+
+    expect(results).toEqual([
+      { name: "titan", accepted: null, error: "no hash returned" },
+    ]);
   });
 
   it("accepts the hash in any case, and a builder that already has the transaction", async () => {
@@ -226,6 +297,8 @@ describe("broadcastToBuilders", () => {
       "invalid sender",
     ],
     [200, "<html>gateway</html>", null, "unreadable answer"],
+    [200, JSON.stringify({ jsonrpc: "2.0", id: 1 }), null, "unreadable answer"],
+    [400, JSON.stringify({ result: null }), null, "HTTP 400"],
   ] as const)(
     "reads HTTP %i with body %j as accepted=%s",
     async (status, body, accepted, error) => {

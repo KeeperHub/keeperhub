@@ -166,6 +166,11 @@ vi.mock("@/lib/rpc/engine", async (importOriginal) => ({
   },
 }));
 
+vi.mock("@/lib/web3/bundles/searcher-key", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/web3/bundles/searcher-key")>()),
+  findOrgSearcherWallet: vi.fn().mockReturnValue(undefined),
+}));
+
 vi.mock("ethers", () => ({
   ethers: {
     isAddress: vi.fn().mockReturnValue(true),
@@ -407,6 +412,7 @@ import {
   SenderNotChosenError,
 } from "@/lib/safe/sender-not-chosen";
 import { resolveSignerForNode } from "@/lib/safe/signer-resolver";
+import { findOrgSearcherWallet } from "@/lib/web3/bundles/searcher-key";
 import { GasLimitTooLowError } from "@/lib/web3/gas-limit-error";
 import {
   NextBlockSimulationUnsupportedError,
@@ -1240,6 +1246,28 @@ describe("writeContractCore simulateAt next-block", () => {
     expect(result).toMatchObject({ success: true, broadcast });
   });
 
+  it("signs the builder requests with the organization's searcher key", async () => {
+    const searcher = { address: "0xsearcher" };
+    vi.mocked(findOrgSearcherWallet).mockReturnValueOnce(searcher as never);
+    mockGetChainBuilderRpcUrls.mockResolvedValueOnce({
+      buildernet: "https://buildernet.example",
+    });
+    mockExecuteContractCall.mockResolvedValueOnce({
+      hash: "0xhash",
+      gasUsed: BigInt(21_000),
+      effectiveGasPrice: BigInt(1_000_000_000),
+      simulation: SIMULATION,
+    });
+
+    await writeContractCore({ ...baseInput, simulateAt: "next-block" });
+
+    expect(findOrgSearcherWallet).toHaveBeenCalledWith("org-1");
+    const optionsArg = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      builderSearcher?: unknown;
+    };
+    expect(optionsArg.builderSearcher).toBe(searcher);
+  });
+
   it("does not look up block builders without next-block simulation", async () => {
     await writeContractCore(baseInput);
 
@@ -1601,6 +1629,31 @@ describe("writeContractCore broadcast with an unreadable receipt", () => {
     const softened = applyFailOnError(result, false);
     expect(softened.success).toBe(false);
     expect(softened).toEqual(result);
+  });
+
+  it("classifies a pending send a node refused for funds as USER, still unsoftened", async () => {
+    mockExecuteContractCall.mockRejectedValueOnce(
+      new OnChainPendingError({
+        message:
+          'Transaction send outcome could not be determined (RPC failed on both endpoints. Primary: insufficient funds for intrinsic transaction cost (code=INSUFFICIENT_FUNDS). Fallback: could not coalesce error (error={ "code": -32000, "message": "already known" }))',
+        transactionHash: "0xpending",
+      })
+    );
+
+    const result = await writeContractCore({
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: VALID_ABI,
+      abiFunction: "transfer",
+      _context: { organizationId: "org-1" },
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.transactionHash).toBe("0xpending");
+      expect(result.errorClass).toBe(ExecutionErrorType.USER);
+    }
+    expect(applyFailOnError(result, false)).toEqual(result);
   });
 
   it("keeps a relay-determined class rather than overwriting it with SYSTEM", async () => {

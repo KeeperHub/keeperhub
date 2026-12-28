@@ -8,7 +8,7 @@
  * 4. Steps are recorded in workflow.workflow_steps
  *
  * Prerequisites:
- * - Docker compose dev profile running with WORKFLOW_TARGET_WORLD=@workflow/world-postgres
+ * - Docker compose dev profile running with WORKFLOW_TARGET_WORLD=./lib/workflow/signed-world.mjs
  * - WORKFLOW_POSTGRES_URL or DATABASE_URL pointing to the database
  * - world-postgres bootstrap already run against the database
  * - App running at KEEPERHUB_URL (default: http://localhost:3000)

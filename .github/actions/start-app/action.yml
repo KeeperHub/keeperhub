@@ -167,7 +167,8 @@ runs:
           "HOSTNAME=0.0.0.0" \
           "CI=true" \
           "TEST_API_KEY=${TEST_API_KEY}" \
-          "WORKFLOW_TARGET_WORLD=@workflow/world-postgres" \
+          "WORKFLOW_TARGET_WORLD=./lib/workflow/signed-world.mjs" \
+          "WORKFLOW_DELIVERY_HMAC_SECRET=ci-workflow-delivery-test-secret" \
           "SOLANA_WALLET_PROVISIONING_ENABLED=${SOLANA_WALLET_PROVISIONING_ENABLED}" \
           > /tmp/keeperhub-app.env
 
@@ -285,7 +286,8 @@ runs:
         CI: true
         TEST_API_KEY: ${{ inputs.test_api_key }}
         INTEGRATION_ENCRYPTION_KEY: ${{ inputs.integration_encryption_key }}
-        WORKFLOW_TARGET_WORLD: "@workflow/world-postgres"
+        WORKFLOW_TARGET_WORLD: "./lib/workflow/signed-world.mjs"
+        WORKFLOW_DELIVERY_HMAC_SECRET: ci-workflow-delivery-test-secret
         CHAIN_RPC_CONFIG: ${{ inputs.chain_rpc_config }}
         TURNKEY_API_PUBLIC_KEY: ${{ inputs.turnkey_api_public_key }}
         TURNKEY_API_PRIVATE_KEY: ${{ inputs.turnkey_api_private_key }}

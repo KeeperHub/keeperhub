@@ -31,8 +31,8 @@ const nextConfig = {
   env: {
     INCLUDE_TEST_ENDPOINTS: process.env.INCLUDE_TEST_ENDPOINTS ?? "",
   },
-  // The SDK loads @workflow/world-postgres via dynamic
-  // require(process.env.WORKFLOW_TARGET_WORLD) which the standalone output
+  // The SDK loads lib/workflow/signed-world.mjs, and that @workflow/world-postgres,
+  // via require(process.env.WORKFLOW_TARGET_WORLD), which the standalone output
   // tracer cannot follow. serverExternalPackages keeps it out of the bundle
   // and outputFileTracingIncludes forces it into the standalone node_modules.
   // .npmrc public-hoist-pattern hoists these from .pnpm/ to top-level
@@ -201,6 +201,7 @@ const nextConfig = {
       "./node_modules/@workflow/world/**/*",
       "./node_modules/@workflow/world-local/**/*",
       "./node_modules/@workflow/world-postgres/**/*",
+      "./lib/workflow/signed-world.mjs",
       "./node_modules/ansi-regex/**/*",
       "./node_modules/ansi-styles/**/*",
       "./node_modules/argparse/**/*",

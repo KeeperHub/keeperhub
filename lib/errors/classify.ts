@@ -146,6 +146,13 @@ const RULES: readonly Rule[] = [
     errorType: ExecutionErrorType.USER,
     code: null,
   },
+  // The author's script ran past the step's own timeout.
+  {
+    pattern: /^Code execution timed out after \d+ seconds?$/i,
+    errorCategory: ErrorCategory.VALIDATION,
+    errorType: ExecutionErrorType.USER,
+    code: null,
+  },
 
   // User-config: contract / web3 inputs the author wired up
   {
@@ -192,6 +199,21 @@ const RULES: readonly Rule[] = [
   {
     pattern: INSUFFICIENT_BALANCE_PATTERN,
     errorCategory: ErrorCategory.TRANSACTION,
+    errorType: ExecutionErrorType.USER,
+    code: null,
+  },
+  // The organization's own daily spend cap refused the send: the wei cap and
+  // its held-bundle detail, or a stablecoin limit in USD.
+  {
+    pattern: /^(Daily spending cap exceeded\b|Daily .+ limit exceeded: )/,
+    errorCategory: ErrorCategory.TRANSACTION,
+    errorType: ExecutionErrorType.USER,
+    code: null,
+  },
+  // The send's native value the author supplied is not a number, or is negative.
+  {
+    pattern: /^(Invalid value amount|Value amount must not be negative): /,
+    errorCategory: ErrorCategory.VALIDATION,
     errorType: ExecutionErrorType.USER,
     code: null,
   },

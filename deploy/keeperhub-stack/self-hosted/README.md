@@ -309,6 +309,21 @@ Every generated Secret carries `helm.sh/resource-policy: keep`, so an `--atomic`
 rollback of a failed first install does not delete the credentials the database
 was just bootstrapped with.
 
+### Signed workflow jobs
+
+The workflow engine signs the jobs it sends to the app with
+`INTERNAL_SERVICE_HMAC_SECRET`. While `WORKFLOW_UNSIGNED_DELIVERIES` is `log`, the
+app also accepts jobs of stored runs without a valid signature.
+
+- Set it to an empty value in your own values file on a new install. After the
+  first upgrade to a version with this section, or after a key change, do so once
+  the app no longer logs `[engine-delivery] accepted` and the longest-sleeping run
+  has woken.
+- Set it to `log`, and deploy that first, before you change
+  `INTERNAL_SERVICE_HMAC_SECRET` or go back to a version without signed jobs.
+- Change the image and the values file together. An older image cannot run
+  workflows with the new `WORKFLOW_TARGET_WORLD`.
+
 ## Trying it on a throwaway cluster
 
 ```bash

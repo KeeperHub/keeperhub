@@ -61,8 +61,7 @@ export async function PUT(
     const result = await setOrgRpcPolicy({
       organizationId,
       userId: caller.userId,
-      chainId: parsed.data.chainId,
-      ownRpcOnly: parsed.data.ownRpcOnly,
+      ...parsed.data,
     });
     if (!result.ok) {
       return failureResponse(result);
@@ -74,10 +73,7 @@ export async function PUT(
       organizationId,
       action: RpcAuditAction.POLICY_CHANGED,
       resourceId: organizationId,
-      after: {
-        chainId: result.policy.chainId,
-        ownRpcOnly: result.policy.ownRpcOnly,
-      },
+      after: result.policy,
     });
     return NextResponse.json(result.policy);
   } catch (error) {

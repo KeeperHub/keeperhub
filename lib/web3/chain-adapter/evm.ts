@@ -429,7 +429,12 @@ export class EvmChainAdapter implements ChainAdapter {
           options.rpcManager,
           options.sendReport,
           // Builders only for next-block sends, where the block matters.
-          simulation ? { builderRpcUrls: options.builderRpcUrls } : {}
+          simulation
+            ? {
+                builderRpcUrls: options.builderRpcUrls,
+                builderSearcher: options.builderSearcher,
+              }
+            : {}
         );
         tx = broadcast.response;
         broadcastInfo = broadcast.broadcast;

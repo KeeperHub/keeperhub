@@ -60,12 +60,23 @@ By default, KeeperHub's endpoints are the backup: a config without a fallback of
 - every step and trigger uses your configs, and a config's fallback is only the fallback you set
 - **KeeperHub endpoints** is not available on steps for that network
 - the private mempool option is available only where your config has a private transaction URL
-- a write with **Next block** set is not also sent to the block builder endpoints KeeperHub configures for the network
+- a write with **Next block** set is not also sent to the block builder endpoints KeeperHub configures for the network, unless you turn on **Send to block builders**
 - the checks a step runs on its own transactions, such as which nonce to use and whether a bundle landed, read your endpoints
 
 Two checks that KeeperHub runs for itself still read KeeperHub's providers, using only the transaction hash: the receipt of a sponsored transaction, to bill the gas KeeperHub paid, and a background check, for up to a day after a run ends, of whether a bundle it gave up on was mined later.
 
 You can turn it on for a chain once every workflow step and trigger on that chain has a config that can serve it. Event and block triggers also need a WSS endpoint. If something is missing, the settings page lists the workflows and steps that need a config first. While it is on, saving a workflow step on that chain without a config, or removing a config that a workflow depends on, is refused with the affected steps listed.
+
+## How transactions go out
+
+A step on your own endpoint sends its signed transaction to the public mempool through that endpoint, so how fast the transaction spreads depends on your provider. Some blocks are built only from the public mempool, so a provider that spreads transactions slowly can make them land later.
+
+A write with **Next block** set is also sent straight to the block builder endpoints KeeperHub configures for the network, on your endpoints as well as on KeeperHub's. Sends through a private mempool never go to builders or to other endpoints.
+
+Each EVM chain in **Settings > RPC endpoints** has one more option, which owners and admins can change:
+
+- **Also broadcast through KeeperHub**, on a chain that does not use your endpoints only: signed transactions also go out through KeeperHub's endpoints, so they reach more of the public mempool. Reads, nonce and gas checks stay on your endpoints. It is off by default.
+- **Send to block builders**, on a chain that uses your endpoints only: a write with **Next block** set also goes straight to KeeperHub's block builder endpoints. Everything else stays on your endpoints. It is off by default.
 
 ## Usage and transparency
 

@@ -14,6 +14,8 @@ type ExtraBroadcast = {
   anyAccepted: Promise<boolean>;
   /** Every extra URL's delivery, bounded by the request timeout. */
   deliveries: Promise<Delivery[]>;
+  /** One URL's delivery; undefined when the URL is not one of the extras. */
+  deliveryOf: (url: string) => Promise<Delivery> | undefined;
 };
 
 const EXTRA_BROADCAST_TIMEOUT_MS = 5000;
@@ -50,7 +52,12 @@ export function broadcastToExtraRpcs(
     }
     Promise.all(sends).then(() => resolve(false));
   });
-  return { anyAccepted, deliveries: Promise.all(sends) };
+  const byUrl = new Map(urls.map((url, index) => [url, sends[index]]));
+  return {
+    anyAccepted,
+    deliveries: Promise.all(sends),
+    deliveryOf: (url) => byUrl.get(url),
+  };
 }
 
 type SendOutcome = { delivery: Delivery; kind: string };

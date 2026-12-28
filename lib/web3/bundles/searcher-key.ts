@@ -1,6 +1,7 @@
 import "server-only";
 import { hkdfSync } from "node:crypto";
 import { ethers } from "ethers";
+import { ErrorCategory, logSystemWarn } from "@/lib/logging";
 import {
   SECP256K1_ORDER,
   type SearcherKeyState,
@@ -79,4 +80,23 @@ export function getOrgSearcherWallet(
   }
   wallets.set(organizationId, wallet);
   return wallet;
+}
+
+/** The organization's searcher wallet, or undefined (never a throw) when it cannot be had: the send then goes unsigned. */
+export function findOrgSearcherWallet(
+  organizationId: string,
+  raw: string | undefined = process.env.BUNDLE_SEARCHER_PRIVATE_KEY
+): ethers.Wallet | undefined {
+  try {
+    return getOrgSearcherWallet(organizationId, raw);
+  } catch (error) {
+    if (!(error instanceof SearcherKeyError)) {
+      logSystemWarn(
+        ErrorCategory.CONFIGURATION,
+        "[Bundle] Could not load the searcher key for builder requests",
+        error
+      );
+    }
+    return;
+  }
 }

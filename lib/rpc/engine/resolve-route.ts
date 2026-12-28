@@ -336,15 +336,34 @@ function endpointIdentity(
   ];
 }
 
-/** Extra broadcast RPCs, on a route of KeeperHub endpoints only. */
+/**
+ * Where a signed write also goes. A route of KeeperHub endpoints: the extra
+ * broadcast RPCs. A route to the organization's own: KeeperHub's primary and
+ * extras, only when its policy asks and the send is not through a private relay.
+ */
 function broadcastFor(
   parts: RouteParts,
-  platform: PlatformEndpoints
+  platform: PlatformEndpoints,
+  viaKeeperhub: boolean
 ): readonly SecretUrl[] {
   const platformOnly =
     parts.primary.origin === RpcOrigin.PLATFORM &&
     (parts.fallback?.origin ?? RpcOrigin.PLATFORM) === RpcOrigin.PLATFORM;
-  return platformOnly ? (platform.broadcast ?? []) : [];
+  if (platformOnly) {
+    return platform.broadcast ?? [];
+  }
+  if (!viaKeeperhub || parts.primary.role === RpcEndpointRole.PRIVATE) {
+    return [];
+  }
+  const seen = new Set([parts.primary.url.fingerprint]);
+  const urls: SecretUrl[] = [];
+  for (const url of [platform.httpPrimary, ...(platform.broadcast ?? [])]) {
+    if (!seen.has(url.fingerprint)) {
+      seen.add(url.fingerprint);
+      urls.push(url);
+    }
+  }
+  return urls;
 }
 
 function routeKey(
@@ -387,6 +406,7 @@ export function resolveRoute(input: ResolveRouteInput): ResolveRouteResult {
 
   let organizationId: string | null = null;
   let ownRpcOnly = false;
+  let viaKeeperhub = false;
   let partsResult: PartsResult;
 
   if (scope.kind === RpcScopeKind.PLATFORM) {
@@ -394,6 +414,7 @@ export function resolveRoute(input: ResolveRouteInput): ResolveRouteResult {
   } else {
     organizationId = scope.organizationId;
     ownRpcOnly = org.policy.ownRpcOnly;
+    viaKeeperhub = !ownRpcOnly && org.policy.broadcastViaKeeperhub === true;
     const choice = chooseConfig(scope.selection, org, chainId);
     if (!choice.ok) {
       return choice;
@@ -413,7 +434,10 @@ export function resolveRoute(input: ResolveRouteInput): ResolveRouteResult {
     return partsResult;
   }
   const { parts } = partsResult;
-  const broadcast = broadcastFor(parts, platform);
+  const broadcast =
+    purpose === RpcPurpose.SUBSCRIBE
+      ? []
+      : broadcastFor(parts, platform, viaKeeperhub);
   return {
     ok: true,
     route: {
@@ -424,6 +448,9 @@ export function resolveRoute(input: ResolveRouteInput): ResolveRouteResult {
       fallback: parts.fallback,
       organizationId,
       ownRpcOnly,
+      ...(ownRpcOnly && org.policy.buildersUnderOwnRpcOnly === true
+        ? { buildersUnderOwnRpcOnly: true }
+        : {}),
       notices: parts.notices,
       broadcast,
     },
