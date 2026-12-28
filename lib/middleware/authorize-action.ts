@@ -2,8 +2,13 @@ import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { type AccountKind, classifyAccountKind } from "@/lib/auth/account-kind";
 import { db } from "@/lib/db";
-import { users } from "@/lib/db/schema";
+import { organization, users } from "@/lib/db/schema";
 import { checkWalletOrgMfaCompliance } from "@/lib/mfa/org-mfa-enforcement";
+import { ORGANIZATION_BOUND_ACTIONS } from "@/lib/mfa/step-up-policy";
+import {
+  organizationSubject,
+  type StepUpSubject,
+} from "@/lib/mfa/step-up-subject";
 import { requireStepUp, stepUpErrorResponse } from "@/lib/mfa/wallet-step-up";
 import { getOrgRole } from "@/lib/security/org-role";
 
@@ -67,6 +72,26 @@ async function hasTwoFactor(userId: string): Promise<boolean> {
     .where(eq(users.id, userId))
     .limit(1);
   return row?.twoFactorEnabled === true;
+}
+
+/** Undefined for an action not bound to an organization; null if it is gone. */
+async function subjectOf(
+  action: string,
+  organizationId: string | null | undefined
+): Promise<StepUpSubject | null | undefined> {
+  const purpose = ORGANIZATION_BOUND_ACTIONS.get(action);
+  if (!purpose) {
+    return;
+  }
+  if (!organizationId) {
+    return null;
+  }
+  const [row] = await db
+    .select({ id: organization.id, name: organization.name })
+    .from(organization)
+    .where(eq(organization.id, organizationId))
+    .limit(1);
+  return row ? organizationSubject(purpose, row) : null;
 }
 
 function roleFloorDenial(roleFloor: RoleFloor): {
@@ -166,7 +191,12 @@ export async function authorizeAction(
     }
   }
 
-  // Stage 5: the action step-up challenge, surfaced unchanged.
+  // Stage 5: the action step-up challenge, surfaced unchanged. Never asked
+  // without its organization when the action is bound to one.
+  const subject = await subjectOf(action, args.organizationId);
+  if (subject === null) {
+    return deny(400, "no_active_organization", "No active organization");
+  }
   const stepUp = await requireStepUp({
     userId: user.id,
     email: user.email ?? "",
@@ -175,6 +205,7 @@ export async function authorizeAction(
     emailOtp: body.emailOtp,
     signature: body.signature,
     headers,
+    subject,
   });
   if (!stepUp.ok) {
     return { ok: false, response: stepUpErrorResponse(stepUp) };

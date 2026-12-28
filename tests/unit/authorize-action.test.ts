@@ -5,9 +5,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state: {
   role: string | undefined;
   twoFactorEnabled: boolean | undefined;
-} = { role: undefined, twoFactorEnabled: undefined };
+  organization: { id: string; name: string } | undefined;
+} = {
+  role: undefined,
+  twoFactorEnabled: undefined,
+  organization: undefined,
+};
 
 function rowsFor(cols: Record<string, unknown>): unknown[] {
+  if ("name" in cols) {
+    return state.organization ? [state.organization] : [];
+  }
   if ("role" in cols) {
     return state.role === undefined ? [] : [{ role: state.role }];
   }
@@ -79,6 +87,7 @@ async function codeOf(response: Response): Promise<string | undefined> {
 beforeEach(() => {
   state.role = undefined;
   state.twoFactorEnabled = undefined;
+  state.organization = undefined;
   mockCompliance.mockReset();
   mockCompliance.mockResolvedValue({ compliant: true, required: [] });
   mockRequireStepUp.mockReset();
@@ -252,5 +261,38 @@ describe("authorizeAction decision matrix", () => {
     });
     expect(res.ok).toBe(true);
     expect(mockRequireStepUp).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes the organization to the challenge of a bound action", async () => {
+    state.role = "owner";
+    state.twoFactorEnabled = true;
+    state.organization = { id: "org_1", name: "Acme" };
+    const args = {
+      ...base,
+      session: makeSession({ email: EMAIL }),
+      roleFloor: "owner",
+      organizationId: "org_1",
+    } as const;
+    await authorizeAction({ ...args, action: "org_delete" });
+    expect(mockRequireStepUp.mock.lastCall?.[0].subject).toEqual({
+      id: "org_1",
+      text: "Delete the organization Acme (org_1)",
+    });
+    await authorizeAction(args);
+    expect(mockRequireStepUp.mock.lastCall?.[0].subject).toBeUndefined();
+  });
+
+  it("never asks for codes when the bound organization is gone", async () => {
+    state.role = "owner";
+    state.twoFactorEnabled = true;
+    const res = await authorizeAction({
+      ...base,
+      action: "org_delete",
+      session: makeSession({ email: EMAIL }),
+      roleFloor: "owner",
+      organizationId: "org_1",
+    });
+    expect(res.ok).toBe(false);
+    expect(mockRequireStepUp).not.toHaveBeenCalled();
   });
 });

@@ -303,6 +303,8 @@ type VerificationOTPData = {
     | "forget-password"
     | "change-email"
     | "confirm-action";
+  /** What a "confirm-action" code confirms, shown in the email. */
+  confirms?: string;
 };
 
 /**
@@ -311,7 +313,7 @@ type VerificationOTPData = {
 export async function sendVerificationOTP(
   data: VerificationOTPData
 ): Promise<boolean> {
-  const { email, otp, type } = data;
+  const { email, otp, type, confirms } = data;
 
   const logoUrl = EMAIL_LOGO_URL;
 
@@ -349,7 +351,7 @@ Hi there,
 Your verification code is: ${otp}
 
 Enter this code to ${actionText}.
-
+${confirms ? `\nIt confirms: ${confirms}\n` : ""}
 This code will expire in 5 minutes.
 
 If you didn't request this code, you can safely ignore this email.
@@ -374,6 +376,7 @@ KeeperHub - Blockchain Workflow Automation
     <h2 style="color: #1a1a2e; margin-top: 0;">Your Verification Code</h2>
 
     <p>${actionPrompt}</p>
+    ${confirms ? `<p><strong>${escapeHtml(confirms)}</strong></p>` : ""}
 
     <div style="text-align: center; margin: 30px 0;">
       <div style="display: inline-block; background: #f5f5f5; padding: 20px 40px; border-radius: 8px; font-size: 32px; font-weight: bold; letter-spacing: 8px; font-family: monospace; color: #1a1a2e;">${otp}</div>

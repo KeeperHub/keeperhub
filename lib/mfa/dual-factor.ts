@@ -10,6 +10,10 @@ import {
   checkDualFactorRateLimit,
   resetDualFactor,
 } from "@/lib/mfa/dual-factor-rate-limit";
+import {
+  type StepUpSubject,
+  stepUpIdentifier,
+} from "@/lib/mfa/step-up-subject";
 import { verifyUserTotp } from "@/lib/security/totp-verify";
 import { generateId } from "@/lib/utils/id";
 
@@ -35,7 +39,7 @@ function constantTimeEquals(a: string, b: string): boolean {
  *     not call auth.api.verifyTOTP from this gate).
  *  2. Email OTP (`emailOtp` field): proves control of the user's
  *     inbox. Stored encrypted in verifications, identified by
- *     `mfa:<action>:<userId>`, 5-minute TTL.
+ *     `mfa:<action>:<userId>` (plus the subject, if any), 5-minute TTL.
  *
  * Flow:
  *   - First call with neither code present: server mints + emails the
@@ -91,20 +95,18 @@ type DualFactorArgs = {
   code?: string;
   emailOtp?: string;
   headers: Headers;
+  /** Set when the codes are for one organization only. */
+  subject?: StepUpSubject;
 };
 
 function generateEmailOtp(): string {
   return randomInt(100_000, 999_999).toString();
 }
 
-function identifierFor(userId: string, action: string): string {
-  return `mfa:${action}:${userId}`;
-}
-
 export async function requireDualFactor(
   args: DualFactorArgs
 ): Promise<DualFactorResult> {
-  const { userId, email, action, code, emailOtp } = args;
+  const { userId, email, action, code, emailOtp, subject } = args;
   const serverSecret = process.env.BETTER_AUTH_SECRET;
   if (!serverSecret) {
     logSystemError(
@@ -156,7 +158,7 @@ export async function requireDualFactor(
       data: otp,
     });
     const expiresAt = new Date(Date.now() + EMAIL_OTP_TTL_MINUTES * 60 * 1000);
-    const identifier = identifierFor(userId, action);
+    const identifier = stepUpIdentifier("mfa", action, userId, subject);
 
     // Replace any in-flight OTP for the same (user, action) so the
     // most recent code is the only one accepted.
@@ -176,6 +178,7 @@ export async function requireDualFactor(
       email,
       otp,
       type: "confirm-action",
+      confirms: subject?.text,
     });
     if (!sent) {
       return {
@@ -223,7 +226,7 @@ export async function requireDualFactor(
     };
   }
 
-  const identifier = identifierFor(userId, action);
+  const identifier = stepUpIdentifier("mfa", action, userId, subject);
   const [row] = await db
     .select({ id: verifications.id, value: verifications.value })
     .from(verifications)
