@@ -100,6 +100,11 @@ describe("account link and workflow keys", () => {
         INSERT INTO sessions (id, user_id, token, expires_at, created_at, updated_at)
         VALUES (${`${userId}-s`}, ${userId}, ${`${userId}-token`}, now() + interval '1 hour', now(), now())`;
     }
+    // The same user on both sides keeps the session just made.
+    await linkHook()({
+      anonymousUser: { user: { id: real } },
+      newUser: { user: { id: real } },
+    });
     await linkHook()({
       anonymousUser: { user: { id: anon } },
       newUser: { user: { id: real } },

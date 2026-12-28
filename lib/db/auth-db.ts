@@ -1,5 +1,6 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
+import { withSignUpTurn } from "../auth/sign-up-gate";
 import { getDatabaseUrl } from "./connection-utils";
 import { APP_STATEMENT_TIMEOUT_MS, db } from "./index";
 
@@ -27,5 +28,8 @@ const transactionDb = drizzle(authTransactionClient);
 
 /** `db` for Better Auth: the same pool, but its transactions have their own small one. */
 export const authDb: typeof db = Object.create(db, {
-  transaction: { value: transactionDb.transaction.bind(transactionDb) },
+  transaction: {
+    value: (...args: Parameters<typeof transactionDb.transaction>) =>
+      withSignUpTurn(() => transactionDb.transaction(...args)),
+  },
 });

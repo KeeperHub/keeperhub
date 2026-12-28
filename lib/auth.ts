@@ -368,6 +368,10 @@ const plugins = [
       // not) would leave inconsistent ownership history.
       const fromUserId = data.anonymousUser.user.id;
       const toUserId = data.newUser.user.id;
+      // Better Auth calls this before it checks for the same user.
+      if (fromUserId === toUserId) {
+        return;
+      }
 
       await db.transaction(async (tx) => {
         // Better Auth deletes the anonymous user next; its sessions end here,

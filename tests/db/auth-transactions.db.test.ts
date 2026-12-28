@@ -25,6 +25,7 @@ vi.mock("@/lib/email", async (importOriginal) => {
 import { handleOAuthUserInfo } from "better-auth/oauth2";
 import { getOrgAdapter } from "better-auth/plugins/organization";
 import { auth } from "@/lib/auth";
+import { markSignUp } from "@/lib/auth/sign-up-gate";
 import { hashSessionToken } from "@/lib/auth-session-token-hash";
 import { db } from "@/lib/db";
 import { authDb } from "@/lib/db/auth-db";
@@ -267,6 +268,24 @@ describe("Better Auth transactions", () => {
     const half =
       await sql`SELECT 1 FROM users WHERE email = ${emailOf("half")}`;
     expect(half).toHaveLength(0);
+  });
+
+  it("leaves connections free for codes while many sign up", async () => {
+    let open = 0;
+    let most = 0;
+    await Promise.all(
+      Array.from({ length: AT_ONCE }, () =>
+        markSignUp(new Request(`${BASE}/api/auth/sign-up/email`), () =>
+          authDb.transaction(async () => {
+            open += 1;
+            most = Math.max(most, open);
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            open -= 1;
+          })
+        )
+      )
+    );
+    expect(most).toBe(3);
   });
 
   it("stops a statement that runs too long, as the app's own pool does", async () => {

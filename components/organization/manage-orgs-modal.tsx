@@ -557,7 +557,8 @@ export function ManageOrgsModal({
   }, []);
 
   const { organization, switchOrganization } = useOrganization();
-  const { organizations } = useOrganizations();
+  const { organizations, refetch: refetchOrganizationList } =
+    useOrganizations();
   const {
     isOwner: isActiveOrgOwner,
     isAdmin: isActiveOrgAdmin,
@@ -620,7 +621,7 @@ export function ManageOrgsModal({
   type Invitation = {
     id: string;
     email?: string;
-    organizationId?: string;
+    organizationId: string;
     organizationName?: string;
     organization?: { name?: string };
     role?: string;
@@ -1135,13 +1136,13 @@ export function ManageOrgsModal({
       // Route by the invitation's target email: wallet invites (sent to a
       // synthetic wallet email) require a signed challenge, not email-match.
       const invitation = userInvitations.find((inv) => inv.id === invitationId);
-      if (isWalletEmail(invitation?.email)) {
+      if (!invitation) {
+        return;
+      }
+      if (isWalletEmail(invitation.email)) {
         await acceptWalletInvite(invitationId);
       } else {
-        const result = await acceptInvitationHere(
-          invitationId,
-          organization?.id
-        );
+        const result = await acceptInvitationHere(invitation, organization?.id);
         if (result.error) {
           toast.error(
             result.error.message ||
@@ -1155,13 +1156,17 @@ export function ManageOrgsModal({
         pageBehind = !result.stayed;
       }
 
-      if (!pageBehind) {
-        toast.success("Invitation accepted! You are now a member.");
-      }
       // Remove accepted invitation from list immediately
       setUserInvitations((prev) =>
         prev.filter((inv) => inv.id !== invitationId)
       );
+      if (pageBehind) {
+        // Only the list: the page stays whole on its organization until the
+        // person picks one or reloads, as the message shown says.
+        refetchOrganizationList();
+        return;
+      }
+      toast.success("Invitation accepted! You are now a member.");
       // Refresh the organizations list so the new org appears in the dropdown
       refetchOrganizations();
       router.refresh();

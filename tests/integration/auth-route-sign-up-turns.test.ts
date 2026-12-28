@@ -10,31 +10,35 @@ vi.mock("better-auth/next-js", () => ({
 }));
 
 import { POST } from "@/app/api/auth/[...all]/route";
+import { withSignUpTurn } from "@/lib/auth/sign-up-gate";
 
-it("lets three password sign-ups reach Better Auth at once", async () => {
-  const answers: (() => void)[] = [];
-  mockHandlerPost.mockImplementation(
-    () =>
-      new Promise<Response>((resolve) => {
-        answers.push(() => resolve(Response.json({ ok: true })));
-      })
-  );
-  const signUps = Array.from({ length: 4 }, () =>
-    POST(
-      new Request("http://localhost:3000/api/auth/sign-up/email", {
-        method: "POST",
-      })
+it.each([
+  ["/sign-up/email", 3],
+  ["/siwe/verify", 4],
+])("%s: %i of 4 transactions run at once", async (path, atOnce) => {
+  const ends: (() => void)[] = [];
+  mockHandlerPost.mockImplementation(() =>
+    withSignUpTurn(
+      () =>
+        new Promise<Response>((resolve) => {
+          ends.push(() => resolve(Response.json({ ok: true })));
+        })
     )
   );
-  await vi.waitFor(() => expect(answers).toHaveLength(3));
+  const answers = Array.from({ length: 4 }, () =>
+    POST(
+      new Request(`http://localhost:3000/api/auth${path}`, { method: "POST" })
+    )
+  );
+  await vi.waitFor(() => expect(ends).toHaveLength(atOnce));
   await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(answers).toHaveLength(3);
+  expect(ends).toHaveLength(atOnce);
 
-  answers[0]();
-  await vi.waitFor(() => expect(answers).toHaveLength(4));
-  for (const answer of answers) {
-    answer();
+  ends[0]();
+  await vi.waitFor(() => expect(ends).toHaveLength(4));
+  for (const end of ends) {
+    end();
   }
-  const done = await Promise.all(signUps);
+  const done = await Promise.all(answers);
   expect(done.map((response) => response.status)).toEqual([200, 200, 200, 200]);
 });
