@@ -1076,6 +1076,34 @@ app:
         failedJobsHistoryLimit: 3
         restartPolicy: OnFailure
         backoffLimit: 2
+      - name: erase-organizations
+        image:
+          repository: ${ECR_REGISTRY}/keeperhub-prod
+          tag: app-${IMAGE_TAG}
+          imagePullPolicy: Always
+        schedule: "21 7 * * *" # daily at 07:21 UTC, after the daily billing jobs
+        command: ["/bin/sh"]
+        args:
+          - "/app/deploy/scripts/reaper.sh"
+          - "http://keeperhub-common:3000/api/internal/erase-organizations"
+        env:
+          INTERNAL_SERVICE_HMAC_SECRET:
+            type: parameterStore
+            name: internal-service-hmac-secret
+            parameter_name: /eks/techops-prod/keeperhub/internal-service-hmac-secret
+        resources:
+          requests:
+            memory: "32Mi"
+            cpu: "10m"
+          limits:
+            memory: "32Mi"
+            cpu: "10m"
+        concurrencyPolicy: Forbid
+        successfulJobsHistoryLimit: 3
+        failedJobsHistoryLimit: 3
+        # No retries: the next run continues where this one stopped.
+        restartPolicy: Never
+        backoffLimit: "0"
       # KEEP-1042: age out workflow execution data. Step logs go at the window
       # the owning org's plan sells, output_raw is nulled once a run can no
       # longer resume, and run rows retire on a flat billing-safe window.
