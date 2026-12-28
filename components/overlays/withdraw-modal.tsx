@@ -19,6 +19,7 @@ import { useOverlay } from "@/components/overlays/overlay-provider";
 import { SettingsOverlay } from "@/components/overlays/settings-overlay";
 import { EmailOtpField } from "@/components/auth/email-otp-field";
 import { isWalletEmail } from "@/lib/auth/wallet-constants";
+import { paysFeeInToken } from "@/lib/web3/drain-amount";
 import { useSession } from "@/lib/auth-client";
 import { handleGuardError } from "@/lib/client/handle-guard-error";
 import {
@@ -137,6 +138,17 @@ export function WithdrawModal({
   const factorsProbedRef = useRef(false);
 
   const selectedAsset = assets[selectedAssetIndex];
+  // After Max the server sends the exact balance; what is shown is rounded.
+  const sendsAll =
+    maxReserveApplied &&
+    (selectedAsset?.type === "token" || source.kind === "safe");
+  const feeFromToken =
+    source.kind !== "safe" &&
+    selectedAsset?.tokenAddress !== undefined &&
+    paysFeeInToken(selectedAsset.chainId, selectedAsset.tokenAddress);
+  const amountText = sendsAll
+    ? `all your ${selectedAsset?.symbol} (about ${amount})`
+    : `${amount} ${selectedAsset?.symbol}`;
 
   useEffect(() => {
     if (!selectedAsset) {
@@ -170,7 +182,7 @@ export function WithdrawModal({
       ? recipient
       : walletAddress;
 
-    const key = `${selectedAsset.chainId}|${selectedAsset.tokenAddress ?? "native"}|${amount}|${estimationRecipient}`;
+    const key = `${selectedAsset.chainId}|${selectedAsset.tokenAddress ?? "native"}|${maxReserveApplied ? "max" : amount}|${estimationRecipient}`;
     if (lastEstimateKeyRef.current === key) {
       return;
     }
@@ -187,6 +199,7 @@ export function WithdrawModal({
             chainId: selectedAsset.chainId,
             tokenAddress: selectedAsset.tokenAddress,
             amount,
+            fromMax: maxReserveApplied,
             recipient: estimationRecipient,
           }),
           signal: controller.signal,
@@ -230,6 +243,7 @@ export function WithdrawModal({
     };
   }, [
     amount,
+    maxReserveApplied,
     recipient,
     selectedAsset,
     walletAddress,
@@ -240,9 +254,11 @@ export function WithdrawModal({
       return;
     }
 
-    if (selectedAsset.type === "token") {
+    // The server sends the exact balance, minus the fee where the fee comes
+    // out of the same token. A Safe sends all: the main wallet pays its fee.
+    if (selectedAsset.type === "token" || source.kind === "safe") {
       setAmount(selectedAsset.balance);
-      setMaxReserveApplied(false);
+      setMaxReserveApplied(true);
       return;
     }
 
@@ -285,7 +301,7 @@ export function WithdrawModal({
       const maxWei = balanceWei - gasCostWei;
       const newAmount = ethers.formatEther(maxWei);
 
-      lastEstimateKeyRef.current = `${selectedAsset.chainId}|native|${newAmount}|${estimationRecipient}`;
+      lastEstimateKeyRef.current = `${selectedAsset.chainId}|native|max|${estimationRecipient}`;
       setGasEstimate({
         costWei: gasCostWei,
         costEth: data.gasCostEth,
@@ -364,12 +380,9 @@ export function WithdrawModal({
       body: JSON.stringify({
         chainId: selectedAsset?.chainId,
         tokenAddress: selectedAsset?.tokenAddress,
-        amount:
-          maxReserveApplied && selectedAsset?.type === "native"
-            ? undefined
-            : amount,
+        amount: maxReserveApplied ? undefined : amount,
         recipient,
-        fromMax: maxReserveApplied && selectedAsset?.type === "native",
+        fromMax: maxReserveApplied,
         safeId: source.kind === "safe" ? source.safeId : undefined,
       }),
     });
@@ -469,13 +482,10 @@ export function WithdrawModal({
     setState("confirming");
     setErrorMessage(null);
 
-    // When Max was clicked for a native transfer, delegate the balance →
-    // reservation subtraction to the server so the final value and the gas
-    // reservation come from the same snapshot. This avoids "insufficient
-    // funds" when baseFee rises between the client's fee preview and tx
-    // submission.
-    const useServerMax =
-      maxReserveApplied && selectedAsset.type === "native";
+    // After Max the server works out the amount, so it and the fee kept back
+    // come from the same snapshot. This avoids "insufficient funds" when the
+    // fee rises after the preview, or when the shown balance is rounded up.
+    const useServerMax = maxReserveApplied;
 
     try {
       const baseBody = {
@@ -566,7 +576,7 @@ export function WithdrawModal({
         <div className="flex flex-col items-center py-8 text-center">
           <CheckCircle2 className="mb-4 size-12 text-green-500" />
           <p className="mb-2 font-medium">
-            {amount} {selectedAsset?.symbol} sent
+            Sent {amountText}
           </p>
           <p className="mb-4 text-muted-foreground text-sm">
             To: {truncateAddress(recipient)}
@@ -743,7 +753,7 @@ export function WithdrawModal({
             <p className="text-muted-foreground text-sm">
               Confirm sending{" "}
               <span className="font-medium text-foreground">
-                {amount} {selectedAsset?.symbol}
+                {amountText}
               </span>{" "}
               to{" "}
               <span className="font-mono text-foreground">
@@ -795,7 +805,7 @@ export function WithdrawModal({
             <>
               Confirm sending{" "}
               <span className="font-medium text-foreground">
-                {amount} {selectedAsset?.symbol}
+                {amountText}
               </span>{" "}
               to{" "}
               <span className="font-mono text-foreground">
@@ -945,7 +955,12 @@ export function WithdrawModal({
                 <span className="text-destructive">Unable to estimate</span>
               )}
             </div>
-            {maxReserveApplied && gasEstimate && (
+            {sendsAll && feeFromToken && (
+              <p className="text-muted-foreground text-xs">
+                The network fee is taken out of this amount.
+              </p>
+            )}
+            {maxReserveApplied && gasEstimate && selectedAsset?.type === "native" && (
               <p className="text-muted-foreground text-xs">
                 Max amount reduced to reserve {gasEstimate.costEth}{" "}
                 {gasEstimate.nativeSymbol} for the network fee.

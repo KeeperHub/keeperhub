@@ -1,8 +1,7 @@
 /**
  * KEEP-828: wallet route input schemas. The withdraw schema is the tightest
  * gate in the app (it guards a fund-moving endpoint), so it must reject bad
- * addresses, non-positive amounts, the fromMax/token conflict, and unknown
- * fields.
+ * addresses, non-positive amounts and unknown fields.
  */
 import { describe, expect, it } from "vitest";
 import { exportKeyVerifySchema, withdrawSchema } from "@/lib/schemas/wallet";
@@ -66,7 +65,7 @@ describe("withdrawSchema", () => {
     ).toBe(false);
   });
 
-  it("rejects fromMax combined with a tokenAddress (native only)", () => {
+  it("accepts fromMax for a token", () => {
     expect(
       withdrawSchema.safeParse({
         chainId: 1,
@@ -74,7 +73,7 @@ describe("withdrawSchema", () => {
         fromMax: true,
         tokenAddress: VALID_ADDRESS,
       }).success
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it("rejects a non-numeric chainId", () => {

@@ -28,6 +28,12 @@ import {
 } from "@/lib/security/audit-actions";
 import { buildAuditMetadata, recordAuditEvent } from "@/lib/security/audit-log";
 import { validateBody } from "@/lib/validate-request";
+import {
+  drainAmount,
+  drainTokenAmount,
+  extraNetworkFee,
+  paysFeeInToken,
+} from "@/lib/web3/drain-amount";
 import { getGasStrategy } from "@/lib/web3/gas-strategy";
 import { getNonceManager } from "@/lib/web3/nonce-manager";
 import {
@@ -46,6 +52,7 @@ import {
 const ERC20_TRANSFER_ABI = [
   "function transfer(address to, uint256 amount) returns (bool)",
   "function decimals() view returns (uint8)",
+  "function balanceOf(address owner) view returns (uint256)",
 ];
 
 function handleTransferError(error: unknown) {
@@ -265,7 +272,19 @@ export async function POST(request: Request) {
           }
 
           let safeAmountWei: bigint;
-          if (tokenAddress) {
+          if (tokenAddress && fromMax) {
+            // The balance as the token counts it: what the wallet page shows
+            // is rounded. The main wallet pays the fee.
+            const erc20 = new ethers.Contract(
+              tokenAddress,
+              ERC20_TRANSFER_ABI,
+              provider
+            );
+            safeAmountWei = drainAmount(
+              await erc20.balanceOf(safe.safeAddress),
+              BigInt(0)
+            );
+          } else if (tokenAddress) {
             const erc20 = new ethers.Contract(
               tokenAddress,
               ERC20_TRANSFER_ABI,
@@ -356,7 +375,7 @@ export async function POST(request: Request) {
           console.log(
             `[Withdraw] Safe-routed transaction confirmed: ${safeReceipt.hash}`
           );
-          return { txHash: safeReceipt.hash };
+          return { txHash: safeReceipt.hash, sentRaw: safeAmountWei };
         }
 
         // ------------------------------------------------------------------
@@ -373,7 +392,24 @@ export async function POST(request: Request) {
         // placeholder; native-transfer gas does not depend on value).
         let amountWei: bigint;
         let estimatedGas: bigint;
-        if (tokenAddress) {
+        let tokenBalance = BigInt(0);
+        if (tokenAddress && fromMax) {
+          const contract = new ethers.Contract(
+            tokenAddress,
+            ERC20_TRANSFER_ABI,
+            signer
+          );
+          tokenBalance = await contract.balanceOf(walletAddress);
+          // Where the fee comes out of the same token, the whole balance can
+          // never be sent, so the estimate uses the smallest amount.
+          amountWei = paysFeeInToken(chainId, tokenAddress)
+            ? BigInt(1)
+            : drainAmount(tokenBalance, BigInt(0));
+          estimatedGas = await contract.transfer.estimateGas(
+            recipientAddr,
+            amountWei
+          );
+        } else if (tokenAddress) {
           const contract = new ethers.Contract(
             tokenAddress,
             ERC20_TRANSFER_ABI,
@@ -454,11 +490,18 @@ export async function POST(request: Request) {
           // baseFee to bound against.
 
           const liveBalance = await provider.getBalance(walletAddress);
-          const reservation = gasLimit * maxFeePerGas;
-          if (liveBalance <= reservation) {
-            throw new Error("Balance is too low to cover network fee");
-          }
-          amountWei = liveBalance - reservation;
+          amountWei = drainAmount(
+            liveBalance,
+            gasLimit * maxFeePerGas +
+              (await extraNetworkFee(provider, chainId, gasLimit))
+          );
+        } else if (fromMax && tokenAddress) {
+          amountWei = drainTokenAmount(
+            tokenBalance,
+            gasLimit * maxFeePerGas,
+            chainId,
+            tokenAddress
+          );
         }
 
         console.log("[Withdraw] Gas config:", {
@@ -504,7 +547,7 @@ export async function POST(request: Request) {
 
         console.log(`[Withdraw] Transaction confirmed: ${txHash}`);
 
-        return { txHash };
+        return { txHash, sentRaw: amountWei };
       }
     );
 
@@ -520,7 +563,8 @@ export async function POST(request: Request) {
       after: {
         chainId,
         tokenAddress: tokenAddress || null,
-        amount,
+        amount: fromMax ? "max" : amount,
+        amountRaw: result.sentRaw.toString(),
         recipient: recipientAddr,
         safeId: safeId ?? null,
         txHash: result.txHash,
