@@ -462,12 +462,24 @@ describe("the text of an opened row", () => {
     expect(text()).not.toContain("No step logs available");
   });
 
-  it("says when the steps could not be loaded, and leaves them to the timer", async () => {
-    await openRow({}, () => new Response(null, { status: 500 }));
-    expect(text()).toContain("Could not load the steps.");
-    expect(text()).not.toContain("No step logs available");
-    expect(store.get(analyticsOpenedStepsAtom).a.final).toBe(false);
-  });
+  it.each([
+    ["an error", () => new Response(null, { status: 500 })],
+    [
+      "a lost connection",
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+  ])(
+    "says when the steps could not be loaded after %s",
+    async (_name, answer) => {
+      await openRow({}, answer);
+      expect(text()).toContain("Could not load the steps.");
+      expect(text()).not.toContain("No step logs available");
+      // Nothing is left for the timer: the run has ended.
+      expect(store.get(analyticsOpenedStepsAtom).a.final).toBe(true);
+    }
+  );
 });
 
 describe("the steps of an opened row", () => {
@@ -648,32 +660,33 @@ describe("rows that are not finished", () => {
     expect(calls()).toHaveLength(1);
   });
 
-  it("measure the server's clock from when the request was sent", async () => {
-    rows = [run("a", PENDING)];
-    await start();
-    // The first answer takes 40 seconds and has the time it was written at.
-    const date = new Date(Date.now() + 10_000).toUTCString();
-    vi.mocked(fetch).mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          setTimeout(
-            () =>
-              resolve(
-                Response.json(
-                  { ...page([run("a")]), total: null },
-                  { headers: { date } }
-                )
-              ),
-            40_000
-          );
-        })
-    );
-    await act(() => vi.advanceTimersByTimeAsync(50_000));
-    expect(calls()).toHaveLength(1);
-    expect(serverNow()).toBe(Date.now());
-  });
+  it.each([
+    ["the rows alone", false, 1],
+    ["everything", true, 6],
+  ])(
+    "measure the server's clock from when %s was asked",
+    async (_name, streamFailed, count) => {
+      rows = [run("a", PENDING)];
+      await start();
+      if (streamFailed) {
+        act(() => streams.at(-1)?.onerror?.());
+      }
+      // The first answer takes 40 seconds and has the time it was written at.
+      const date = new Date(Date.now() + 10_000).toUTCString();
+      vi.mocked(fetch).mockImplementation(async (target) => {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 40_000);
+        });
+        const body = String(target).includes("/runs?") ? page([run("a")]) : {};
+        return Response.json(body, { headers: { date } });
+      });
+      await act(() => vi.advanceTimersByTimeAsync(50_000));
+      expect(calls()).toHaveLength(count);
+      expect(serverNow()).toBe(Date.now());
+    }
+  );
 
-  it("ask again for steps that could not be loaded, also past one that fails", async () => {
+  it("ask again for steps past a request that fails, without a longer pause", async () => {
     rows = [run("a"), run("b")];
     await start();
     store.set(analyticsOpenedStepsAtom, {
@@ -683,7 +696,7 @@ describe("rows that are not finished", () => {
     const answerRows = vi.mocked(fetch).getMockImplementation();
     vi.mocked(fetch).mockImplementation(async (target, init) => {
       if (String(target).includes("/runs/a/steps")) {
-        return new Response(null, { status: 500 });
+        throw new TypeError("Failed to fetch");
       }
       return String(target).includes("/runs/b/steps")
         ? Response.json([])
@@ -694,6 +707,8 @@ describe("rows that are not finished", () => {
       a: { steps: null, final: false },
       b: { steps: [], final: true },
     });
+    await wait();
+    expect(asked("/runs/a/steps")).toHaveLength(2);
   });
 
   it("leave with their total when a full reload took too long", async () => {

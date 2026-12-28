@@ -191,16 +191,13 @@ async function loadRunDetails(
   if (ids.length === 0) {
     return new Map();
   }
-  const { startedAt, sourceAt, executionStartedAt } = workflowExecutions;
   const rows = await run((client) =>
     client
       .select({
         executionId: workflowExecutions.id,
         workflowId: workflows.id,
         workflowName: workflows.name,
-        startedAt,
-        sourceAt,
-        executionStartedAt,
+        startedAt: workflowExecutions.startedAt,
       })
       .from(workflowExecutions)
       .innerJoin(
@@ -222,10 +219,6 @@ async function loadRunDetails(
         workflowId: row.workflowId,
         workflowName: row.workflowName,
         createdAt: row.startedAt.toISOString(),
-        sourceAt: row.sourceAt?.toISOString() ?? null,
-        executionStartedAt: (
-          row.executionStartedAt ?? row.startedAt
-        ).toISOString(),
       },
     ])
   );

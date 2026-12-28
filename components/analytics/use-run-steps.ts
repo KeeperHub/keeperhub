@@ -16,8 +16,12 @@ export function isUnfinished(run: UnifiedRun): boolean {
 
 /** Null when the steps could not be read. */
 export async function fetchSteps(runId: string): Promise<StepLog[] | null> {
-  const response = await fetch(`/api/analytics/runs/${runId}/steps`);
-  return response.ok ? ((await response.json()) as StepLog[]) : null;
+  try {
+    const response = await fetch(`/api/analytics/runs/${runId}/steps`);
+    return response.ok ? ((await response.json()) as StepLog[]) : null;
+  } catch {
+    return null;
+  }
 }
 
 type RunSteps = {
@@ -59,19 +63,16 @@ export function useRunSteps(run: UnifiedRun): RunSteps {
     }
     setLoading(true);
     const own = opening.current;
-    fetchSteps(id)
-      .catch(() => null)
-      .then((steps) => {
-        if (own !== opening.current) {
-          return;
-        }
-        setOpened((current) => ({
-          ...current,
-          // Without steps the page's timer asks again.
-          [id]: { steps, final: final && steps !== null },
-        }));
-        setLoading(false);
-      });
+    fetchSteps(id).then((steps) => {
+      if (own !== opening.current) {
+        return;
+      }
+      setOpened((current) => ({
+        ...current,
+        [id]: { steps, final },
+      }));
+      setLoading(false);
+    });
   };
 
   return { isOpen, steps: opened ? opened.steps : [], loading, toggle };

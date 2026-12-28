@@ -376,11 +376,11 @@ export function useAnalytics(): UseAnalyticsReturn {
   );
 
   // The steps of opened rows, until they were read after the run's end.
-  const reloadOpenedSteps = useCallback(async (): Promise<boolean> => {
+  // A run whose steps cannot be read slows down nothing else.
+  const reloadOpenedSteps = useCallback(async (): Promise<void> => {
     const rows = new Map(
       (store.get(analyticsRunsAtom)?.runs ?? []).map((run) => [run.id, run])
     );
-    let isComplete = true;
     for (const [id, opened] of Object.entries(
       store.get(analyticsOpenedStepsAtom)
     )) {
@@ -390,7 +390,6 @@ export function useAnalytics(): UseAnalyticsReturn {
       }
       const steps = await fetchSteps(id);
       if (steps === null) {
-        isComplete = false;
         continue;
       }
       store.set(analyticsOpenedStepsAtom, (current) =>
@@ -399,7 +398,6 @@ export function useAnalytics(): UseAnalyticsReturn {
           : current
       );
     }
-    return isComplete;
   }, [store]);
 
   // Only the rows of the shown page, without the total and the facets.
@@ -427,7 +425,8 @@ export function useAnalytics(): UseAnalyticsReturn {
         return true;
       }
       store.set(analyticsRunsAtom, normalizeRunsResponse(rows, shown.total));
-      return await reloadOpenedSteps();
+      await reloadOpenedSteps();
+      return true;
     } catch {
       return signal?.aborted ?? false;
     }
@@ -443,7 +442,13 @@ export function useAnalytics(): UseAnalyticsReturn {
       const page =
         store.get(analyticsRunsErrorAtom)?.page ??
         store.get(analyticsRunsAtom)?.page;
-      return async () => (await loadAll(page)) && (await reloadOpenedSteps());
+      return async () => {
+        const isLoaded = await loadAll(page);
+        if (isLoaded) {
+          await reloadOpenedSteps();
+        }
+        return isLoaded;
+      };
     }
     const hasUnfinished =
       store.get(analyticsRunsErrorAtom) === null &&

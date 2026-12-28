@@ -1024,7 +1024,6 @@ describe("hasFailedStep", () => {
   it.each([
     ["success", "success", false],
     ["error", "success", true],
-    ["failed", "success", true],
     ["success", "error", true],
   ])(
     "with a step %s and a Collect %s in the loop inside: %s",

@@ -391,14 +391,11 @@ export type RpcUsageResponse = {
 /** What a run-times request measures. */
 export type RunTimesMetric = "startup" | "execution" | "total";
 
-/** A run with the moments its times are written from. */
 export type SlowestRun = {
   executionId: string;
   workflowId: string;
   workflowName: string;
   createdAt: string;
-  sourceAt: string | null;
-  executionStartedAt: string;
   /** The metric of this run, in milliseconds. */
   ms: number;
 };

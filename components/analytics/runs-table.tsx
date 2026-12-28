@@ -482,16 +482,14 @@ function WaitingGroupRow({
     }
     let cancelled = false;
     setLoadingSteps(true);
-    fetchSteps(latest.id)
-      .catch(() => null)
-      .then((loaded) => {
-        if (!cancelled) {
-          setSteps(loaded);
-          // Not kept after an error, so opening the row again asks again.
-          setLoadedFor(loaded && latest.id);
-          setLoadingSteps(false);
-        }
-      });
+    fetchSteps(latest.id).then((loaded) => {
+      if (!cancelled) {
+        setSteps(loaded);
+        // Not kept after an error, so opening the row again asks again.
+        setLoadedFor(loaded && latest.id);
+        setLoadingSteps(false);
+      }
+    });
     return () => {
       cancelled = true;
     };

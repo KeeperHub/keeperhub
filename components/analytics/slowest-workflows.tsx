@@ -150,7 +150,9 @@ function WorkflowBlocks({ workflows, metric, showsUse }: ListProps): ReactNode {
               <SlowestRunLink workflow={workflow} />
             </span>
             {workflow.previousAverageMs === null ? null : (
-              <span>was {previousAverageText(workflow, metric)}</span>
+              <span className="ml-auto">
+                was {previousAverageText(workflow, metric)}
+              </span>
             )}
           </div>
           {showsUse && workflow.lowLatencyRequestedCount > 0 ? (

@@ -48,8 +48,6 @@ function slowest(extra: Partial<SlowestRun> = {}): SlowestRun {
     workflowId: "wf-1",
     workflowName: "Price check",
     createdAt: "2026-12-21T10:00:00.800Z",
-    sourceAt: null,
-    executionStartedAt: "2026-12-21T10:00:34.300Z",
     ms: 33_500,
     ...extra,
   };

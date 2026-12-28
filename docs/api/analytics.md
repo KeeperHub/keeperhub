@@ -270,8 +270,6 @@ It counts workflow runs created in the range that started and have ended. Direct
     "workflowId": "y3y0xneior3njl90uoyih",
     "workflowName": "Rebalance vault",
     "createdAt": "2026-01-09T10:00:00.000Z",
-    "sourceAt": "2026-01-09T09:59:58.000Z",
-    "executionStartedAt": "2026-01-09T10:00:36.000Z",
     "ms": 38000
   },
   "intervalMs": 86400000,
@@ -300,8 +298,6 @@ It counts workflow runs created in the range that started and have ended. Direct
         "workflowId": "y3y0xneior3njl90uoyih",
         "workflowName": "Rebalance vault",
         "createdAt": "2026-01-09T10:00:00.000Z",
-        "sourceAt": "2026-01-09T09:59:58.000Z",
-        "executionStartedAt": "2026-01-09T10:00:36.000Z",
         "ms": 38000
       },
       "lowLatencyRequestedCount": 0,

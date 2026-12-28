@@ -60,8 +60,6 @@ const DATA: RunTimesResponse = {
         workflowId: "wf-1",
         workflowName: "Price check",
         createdAt: "2026-12-21T10:00:00.000Z",
-        sourceAt: null,
-        executionStartedAt: "2026-12-21T10:00:48.000Z",
         ms: 48_000,
       },
       lowLatencyRequestedCount: 12,

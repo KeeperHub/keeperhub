@@ -235,6 +235,16 @@ export function groupLogsByIteration<T extends IterationLogFields>(
   return result;
 }
 
+/** Whether more than one iteration has a loop inside. */
+export function hasSeveralInnerLoops<T extends IterationLogFields>(
+  iterations: IterationGroup<T>[]
+): boolean {
+  const withLoopInside = iterations.filter(({ logs }) =>
+    logs.some((log) => log.nodeType === "For Each")
+  );
+  return withLoopInside.length > 1;
+}
+
 /**
  * Whether steps of the loops inside can be under the wrong iteration. They are
  * placed by start time alone, which fails when iterations ran at the same time.
@@ -252,19 +262,14 @@ export function hasMixedInnerSteps<T extends IterationLogFields>(
     concurrency === "parallel" ||
     (concurrency === "custom" && Number(concurrencyLimit) > 1) ||
     isTruncatedOutput(forEachLog.input);
-  const withLoopInside = iterations.filter(({ logs }) =>
-    logs.some((log) => log.nodeType === "For Each")
-  );
-  return canHaveRunAtOnce && withLoopInside.length > 1;
+  return canHaveRunAtOnce && hasSeveralInnerLoops(iterations);
 }
 
 /** Whether one of these steps failed, or one in the loops inside them. */
 export function hasFailedStep<
   T extends IterationLogFields & { status: string },
 >(logs: T[], lookup: ChildLogsLookup<T>): boolean {
-  // Rows of a direct run say "failed".
-  const isFailed = (log: T | null): boolean =>
-    log?.status === "error" || log?.status === "failed";
+  const isFailed = (log: T | null): boolean => log?.status === "error";
   return groupLogsByIteration(logs, lookup).some((entry) =>
     entry.type === FOR_EACH_GROUP_TYPE
       ? isFailed(entry.forEachLog) ||

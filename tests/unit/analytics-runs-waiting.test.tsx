@@ -325,6 +325,24 @@ describe("waiting runs in the Analytics runs table", () => {
     expect(fetch).toHaveBeenCalledWith("/api/analytics/runs/w4/steps");
   });
 
+  it("says when the steps could not be loaded, and asks again when opened again", async () => {
+    const click = (): Promise<void> =>
+      act(async () => groups()[0].querySelector("button")?.click());
+    await render([waiting("w2", 1), waiting("w1", 2)]);
+    vi.mocked(fetch).mockImplementation(
+      async () => new Response(null, { status: 500 })
+    );
+    await click();
+    expect(container.textContent).toContain("Could not load the steps.");
+    vi.mocked(fetch).mockImplementation(async () => Response.json([STEP]));
+    await click();
+    await click();
+    expect(container.textContent).not.toContain("Could not load the steps.");
+    expect(
+      container.querySelectorAll('[data-testid="analytics-step"]')
+    ).toHaveLength(1);
+  });
+
   it("shows the steps heading only when the latest waiting run has steps", async () => {
     await render([waiting("w2", 1), waiting("w1", 2)]);
     await act(async () => {

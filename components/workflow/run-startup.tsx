@@ -153,7 +153,7 @@ export function StartupOfferRow({
           <TooltipContent className={cn(TOOLTIP_SURFACE, "max-w-xs")}>
             {typeof onTurnOn === "function"
               ? "Opens the setting."
-              : "Opens this run in its workflow, where you can turn it on."}{" "}
+              : "Opens this run in its workflow. If Low latency is still off, you can turn it on there, under Startup."}{" "}
             Applies to future runs.
           </TooltipContent>
         </Tooltip>

@@ -2096,10 +2096,10 @@ export function WorkflowRuns({
         // When a step already failed, its own error is shown on that step, so
         // the run-level banner would just duplicate it. Only surface the
         // run-level error when no step carries it (phantom / infra failures).
-        const hasFailedStep = executionLogs.some(
+        const stepHasError = executionLogs.some(
           (log) => log.status === "error"
         );
-        const showRunError = Boolean(runErrorMessage) && !hasFailedStep;
+        const showRunError = Boolean(runErrorMessage) && !stepHasError;
         const runErrorReasons =
           execution.status === "error" ? loopPassReasons(executionLogs) : [];
         // A late revert is its own event, not the failed step's: its message shows with its loop-back line.
