@@ -9,6 +9,28 @@ const WORKFLOW_ENTRYPOINT_IMPORT_RE =
 const WORKFLOW_ENTRYPOINT_POST_RE =
   /^export const POST = workflowEntrypoint\(workflowCode\);?$/m;
 
+/** Relative to the working directory, like the engine resolves it. */
+const SIGNED_WORLD = "./lib/workflow/signed-world.mjs";
+
+/**
+ * Makes the engine use the signed world also where the deployment names another
+ * one or none. Next runs this file before it loads the engine's routes.
+ * @returns the world inside it
+ */
+function enableSignedWorld(): string {
+  const named = process.env.WORKFLOW_TARGET_WORLD || "local";
+  if (named !== SIGNED_WORLD) {
+    if (!(named === "local" || named === "@workflow/world-postgres")) {
+      throw new Error(
+        `WORKFLOW_TARGET_WORLD "${named}" is not supported: use ${SIGNED_WORLD}`
+      );
+    }
+    process.env.WORKFLOW_SIGNED_WORLD_INNER = named;
+    process.env.WORKFLOW_TARGET_WORLD = SIGNED_WORLD;
+  }
+  return process.env.WORKFLOW_SIGNED_WORLD_INNER || "@workflow/world-postgres";
+}
+
 /**
  * Ensure special characters in postgres URL passwords are percent-encoded.
  * postgres.js parses connection strings via new URL() which requires encoding.
@@ -126,8 +148,10 @@ export async function register() {
     // is never reported as an outage. Never rejects; bounded by connectTimeout.
     await warmRateLimitRedis();
 
+    const innerWorld = enableSignedWorld();
+
     // Initialize Workflow Postgres World (pg-boss queue polling)
-    if (process.env.WORKFLOW_TARGET_WORLD === "@workflow/world-postgres") {
+    if (innerWorld === "@workflow/world-postgres") {
       const rawUrl =
         process.env.WORKFLOW_POSTGRES_URL || process.env.DATABASE_URL;
       if (rawUrl) {
@@ -144,6 +168,11 @@ export async function register() {
       if (world.start) {
         await world.start();
         console.log("[Workflow] Postgres World initialized");
+        if (process.env.WORKFLOW_UNSIGNED_DELIVERIES === "log") {
+          console.log(
+            "[Workflow] Jobs of stored runs are accepted without a valid signature (WORKFLOW_UNSIGNED_DELIVERIES=log)"
+          );
+        }
       }
     }
 
@@ -159,7 +188,7 @@ export async function register() {
     // change before attempting registration, so we don't read the stub.
     if (
       process.env.NODE_ENV !== "production" &&
-      process.env.WORKFLOW_TARGET_WORLD !== "@workflow/world-postgres"
+      innerWorld !== "@workflow/world-postgres"
     ) {
       const { readFileSync } = await import("node:fs");
       const { watch } = await import("node:fs");

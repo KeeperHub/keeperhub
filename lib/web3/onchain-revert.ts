@@ -1,4 +1,6 @@
 import "server-only";
+import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { isFundingShortfall } from "@/lib/errors/funding-shortfall";
 import { scrubSignedTransactions } from "@/lib/rpc/scrub-signed-transactions";
 
 /**
@@ -118,6 +120,23 @@ export function isOnChainPendingError(
     error instanceof Error &&
     (error as OnChainPendingError).kind === "onchain-pending"
   );
+}
+
+/**
+ * The fault domain a write step reports for a send whose outcome is unknown,
+ * or undefined when the error is not one. An unknown outcome is the
+ * platform's, unless a node answered that the wallet cannot pay: that stays
+ * the author's, whatever another endpoint said about the same bytes.
+ */
+export function pendingSendErrorClass(
+  error: unknown
+): ExecutionErrorType | undefined {
+  if (!isOnChainPendingError(error)) {
+    return;
+  }
+  return isFundingShortfall(error.message)
+    ? ExecutionErrorType.USER
+    : ExecutionErrorType.SYSTEM;
 }
 
 /**

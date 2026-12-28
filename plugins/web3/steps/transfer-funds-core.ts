@@ -75,7 +75,7 @@ import {
 } from "@/lib/web3/solana-fees";
 import {
   broadcastTransactionHash,
-  isOnChainPendingError,
+  pendingSendErrorClass,
 } from "@/lib/web3/onchain-revert";
 import { resolveSponsoredSendError } from "@/lib/web3/sponsored-send-error";
 import { executeSponsoredTransaction } from "@/lib/web3/sponsored-transaction-manager";
@@ -563,11 +563,11 @@ async function transferFundsCoreImpl(
       const rejection = classifyRevert(error);
       const broadcastHash =
         broadcastTransactionHash(error) ?? receivedTransactionHash;
-      // Attributed as a system fault so the execution log records a fault
-      // domain for it; a relay-determined class is more specific, so it wins.
+      // Records a fault domain for an in-flight send (system, or user when the
+      // wallet cannot pay); a relay-determined class is more specific, so it wins.
       const errorClass =
         rpcRelayErrorClass(error) ??
-        (isOnChainPendingError(error) ? ExecutionErrorType.SYSTEM : undefined);
+        pendingSendErrorClass(error);
       return {
         success: false,
         error: formatContractError(error, undefined, "Transaction failed"),
