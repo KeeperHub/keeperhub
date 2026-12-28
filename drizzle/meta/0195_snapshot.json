@@ -1,5 +1,5 @@
 {
-  "id": "9c122495-cd75-41e8-aeb0-57b089a41e1a",
+  "id": "7a510b3a-b8f2-4d16-a8f5-e012b46409b8",
   "prevId": "ec70e57f-3024-4e5e-b3e7-d69cf0784fa5",
   "version": "7",
   "dialect": "postgresql",
@@ -4633,6 +4633,20 @@
           "notNull": true,
           "default": false
         },
+        "broadcast_via_keeperhub": {
+          "name": "broadcast_via_keeperhub",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "builders_under_own_rpc_only": {
+          "name": "builders_under_own_rpc_only",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "changed_by": {
           "name": "changed_by",
           "type": "text",
@@ -6332,7 +6346,7 @@
       "checkConstraints": {
         "platform_switches_name_check": {
           "name": "platform_switches_name_check",
-          "value": "\"platform_switches\".\"name\" IN ('bundle_send', 'skip_if_running', 'missed_slot_runs', 'run_times')"
+          "value": "\"platform_switches\".\"name\" IN ('bundle_send', 'skip_if_running', 'missed_slot_runs')"
         }
       },
       "isRLSEnabled": false
@@ -9869,42 +9883,6 @@
         "dispatch_key": {
           "name": "dispatch_key",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "source_at": {
-          "name": "source_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "picked_up_at": {
-          "name": "picked_up_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "execution_started_at": {
-          "name": "execution_started_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "start_type": {
-          "name": "start_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "start_fallback_reason": {
-          "name": "start_fallback_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "low_latency_setting": {
-          "name": "low_latency_setting",
-          "type": "boolean",
           "primaryKey": false,
           "notNull": false
         },

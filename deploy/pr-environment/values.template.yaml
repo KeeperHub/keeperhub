@@ -174,7 +174,11 @@ env:
     value: "0.0.0.0"
   WORKFLOW_TARGET_WORLD:
     type: kv
-    value: "@workflow/world-postgres"
+    value: "./lib/workflow/signed-world.mjs"
+  WORKFLOW_DELIVERY_HMAC_SECRET:
+    type: kv
+    # Random for each PR, so that its jobs are not valid on staging.
+    value: "workflow-delivery-${ENCODED_DB_PASSWORD}"
   NEXT_PUBLIC_API_URL:
     type: kv
     value: "http://localhost:3000"

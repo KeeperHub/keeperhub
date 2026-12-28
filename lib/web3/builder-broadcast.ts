@@ -1,9 +1,11 @@
 import "server-only";
+import type { ethers } from "ethers";
 import { logWarn } from "@/lib/logging";
 import { neverReached } from "@/lib/rpc/connection-refusal";
 import type { BuilderRpcUrls } from "@/lib/rpc/rpc-config";
 import { safeFetch } from "@/lib/safe-fetch";
 import { scrubBuilderError } from "@/lib/web3/bundles/client";
+import { flashbotsSignature } from "@/lib/web3/bundles/signature";
 import { readCappedBody } from "@/lib/web3/capped-body";
 import {
   classifyRpcError,
@@ -50,20 +52,15 @@ function normalizeHash(value: string): string {
 async function sendToBuilder(
   name: string,
   url: string,
-  signedHex: string,
+  request: BuilderRequest,
   expectedHash: string
 ): Promise<BuilderBroadcastResult> {
   let response: Response;
   try {
     response = await safeFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: JSON_RPC_VERSION,
-        id: 1,
-        method: SEND_RAW_TRANSACTION,
-        params: [signedHex],
-      }),
+      headers: request.headers,
+      body: request.body,
       signal: AbortSignal.timeout(BUILDER_BROADCAST_TIMEOUT_MS),
       // Never re-send the signed bytes to wherever a redirect points.
       redirect: "manual",
@@ -98,6 +95,10 @@ async function sendToBuilder(
   }
   const body = await readCappedBody(response, MAX_RESPONSE_BYTES);
   const answer = body === undefined ? undefined : parseJsonRpcAnswer(body);
+  // Some builders (Titan) answer null to every transaction they read: it may hold the bytes.
+  if (answer?.result === null && !answer.error && status < 300) {
+    return { name, accepted: null, error: "no hash returned" };
+  }
   if (typeof answer?.result === "string") {
     // Anything but our hash (a tracking id, say) proves nothing either way.
     return normalizeHash(answer.result) === normalizeHash(expectedHash)
@@ -132,15 +133,49 @@ async function sendToBuilder(
   };
 }
 
+type BuilderRequest = { body: string; headers: Record<string, string> };
+
+// One body for every builder, so one X-Flashbots-Signature covers them all.
+async function builderRequest(
+  signedHex: string,
+  searcher: ethers.Signer | undefined
+): Promise<BuilderRequest> {
+  const body = JSON.stringify({
+    jsonrpc: JSON_RPC_VERSION,
+    id: 1,
+    method: SEND_RAW_TRANSACTION,
+    params: [signedHex],
+  });
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (searcher) {
+    try {
+      // BuilderNet refuses a request without it; the others accept it.
+      headers["x-flashbots-signature"] = await flashbotsSignature(
+        searcher,
+        body
+      );
+    } catch (error) {
+      logWarn("[BuilderBroadcast] Could not sign the builder request", {
+        error: error instanceof Error ? error.name : "unknown",
+      });
+    }
+  }
+  return { body, headers };
+}
+
 // Best-effort parallel send: failures are reported by label, never thrown.
 export async function broadcastToBuilders(
   signedHex: string,
   expectedHash: string,
-  builders: BuilderRpcUrls
+  builders: BuilderRpcUrls,
+  searcher?: ethers.Signer
 ): Promise<BuilderBroadcastResult[]> {
+  const request = await builderRequest(signedHex, searcher);
   const results = await Promise.all(
     Object.entries(builders).map(([name, url]) =>
-      sendToBuilder(name, url, signedHex, expectedHash).catch(
+      sendToBuilder(name, url, request, expectedHash).catch(
         (error: unknown): BuilderBroadcastResult => ({
           name,
           accepted: null,

@@ -358,7 +358,18 @@ app:
       value: "0.0.0.0"
     WORKFLOW_TARGET_WORLD:
       type: kv
-      value: "@workflow/world-postgres"
+      value: "./lib/workflow/signed-world.mjs"
+    # The chart generates no key of its own for this. The signed text has a
+    # prefix of its own, so neither use accepts the other's signatures.
+    WORKFLOW_DELIVERY_HMAC_SECRET:
+      type: secret
+      name: keeperhub-shared
+      key: INTERNAL_SERVICE_HMAC_SECRET
+    # Lets an upgrade from a version without signed jobs finish its runs. See
+    # "Signed workflow jobs" in the README for when to empty it.
+    WORKFLOW_UNSIGNED_DELIVERIES:
+      type: kv
+      value: "log"
     # Match production exactly. Without these the DevKit falls back to its own
     # defaults, which is the one remaining difference between this stack's
     # workflow engine configuration and prod's.

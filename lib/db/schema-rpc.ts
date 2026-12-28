@@ -78,6 +78,14 @@ export const organizationRpcChainPolicy = pgTable(
       .references(() => organization.id, { onDelete: "cascade" }),
     chainId: integer("chain_id").notNull(),
     ownRpcOnly: boolean("own_rpc_only").notNull().default(false),
+    // Also send signed writes through KeeperHub's endpoints while routed to the organization's own.
+    broadcastViaKeeperhub: boolean("broadcast_via_keeperhub")
+      .notNull()
+      .default(false),
+    // With own RPC only, still send next-block writes straight to KeeperHub's block builders.
+    buildersUnderOwnRpcOnly: boolean("builders_under_own_rpc_only")
+      .notNull()
+      .default(false),
     changedBy: text("changed_by"),
     changedAt: timestamp("changed_at").notNull().defaultNow(),
   },

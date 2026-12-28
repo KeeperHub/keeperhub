@@ -71,6 +71,8 @@ const state: RpcEndpointsState = {
         {
           chainId: 1,
           ownRpcOnly: false,
+          broadcastViaKeeperhub: false,
+          buildersUnderOwnRpcOnly: false,
           gaps: [
             {
               workflowId: "wf-1",
@@ -95,7 +97,7 @@ const state: RpcEndpointsState = {
   remove: vi.fn(),
   test: vi.fn(),
   verifyUrls: vi.fn(),
-  setOwnRpcOnly: vi.fn(),
+  setChainPolicy: vi.fn(),
 };
 
 vi.mock("@/components/settings/hub/hooks/use-rpc-endpoints", () => ({
@@ -207,6 +209,25 @@ describe("RPC endpoints section", () => {
     expect(ownOnly).not.toBeNull();
     // Turning it on waits for the listed nodes to be covered.
     expect(ownOnly?.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("lets owners and admins also broadcast through KeeperHub", async () => {
+    mocks.isAdmin = true;
+    vi.mocked(state.setChainPolicy).mockClear();
+    render();
+    expandChain();
+    const option = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Also broadcast through KeeperHub on Ethereum"]'
+    );
+    expect(option?.getAttribute("aria-checked")).toBe("false");
+    await act(async () => {
+      option?.click();
+      await Promise.resolve();
+    });
+
+    expect(state.setChainPolicy).toHaveBeenCalledWith(1, {
+      broadcastViaKeeperhub: true,
+    });
   });
 
   it("asks before disabling the default, saying Chain default steps move to KeeperHub", () => {
