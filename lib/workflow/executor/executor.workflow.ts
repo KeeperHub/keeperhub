@@ -51,6 +51,12 @@ import {
 } from "@/lib/workflow/editor/edge-handle-utils";
 import { evaluateShowWhen } from "@/lib/workflow/editor/show-when";
 import {
+  checkStoredRunStep,
+  closeUncheckedRunStep,
+  type RunIds,
+  type StoredRunCheck,
+} from "@/lib/workflow/executor/check-stored-run.step";
+import {
   buildEdgesBySource,
   buildEdgesByTarget,
   getReadyDownstreamIds,
@@ -2877,6 +2883,42 @@ export function resolveArraySource(
 
   return raw;
 }
+
+/**
+ * False only for a run that began before WORKFLOW_STORED_RUN_CHECK_FROM. Its
+ * steps are recorded without the check, so asking would break its replay.
+ * Before the first step the engine's clock is the run's start time, which the
+ * server sets and every replay repeats. Unset or not a date: always check.
+ */
+function mustCheckStoredRun(): boolean {
+  const from = Date.parse(process.env.WORKFLOW_STORED_RUN_CHECK_FROM ?? "");
+  return !(Date.now() < from);
+}
+
+async function checkStoredRun(ids: RunIds): Promise<StoredRunCheck> {
+  if (!mustCheckStoredRun()) {
+    return { allowed: true };
+  }
+  try {
+    return await checkStoredRunStep(ids);
+  } catch (error) {
+    try {
+      await closeUncheckedRunStep(ids);
+    } catch (closeError) {
+      logSystemError(
+        ErrorCategory.DATABASE,
+        "[Workflow Executor] Could not close a run whose check failed",
+        closeError,
+        {
+          execution_id: String(ids.executionId).slice(0, 64),
+          workflow_id: String(ids.workflowId).slice(0, 64),
+        }
+      );
+    }
+    throw error;
+  }
+}
+
 /**
  * Main workflow executor function
  */
@@ -2940,21 +2982,6 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
     plan: organizationPlan,
     owner_id: createdBy,
   });
-
-  // KEEP-612 detection signal. Single pass at run start covering both
-  // the static node configs and the runtime trigger payload, so an
-  // attacker who injects a pattern via webhook body or scheduled trigger
-  // input is caught at the boundary -- not just authors who bake the
-  // patterns into config. Emits one Sentry + structured-stdout event
-  // per execution. Alert-only -- never blocks.
-  scanAndReport(
-    { nodes, triggerInput },
-    {
-      workflowId,
-      executionId,
-      organizationId,
-    }
-  );
 
   const outputs: NodeOutputs = {};
   const results: Record<string, ExecutionResult> = {};
@@ -3113,6 +3140,34 @@ export async function executeWorkflow(input: WorkflowExecutionInput) {
   // once it has, every step call downstream is reached synchronously, so the
   // order they are invoked in follows the graph rather than module-load timing.
   const stepFunctions = await preloadStepFunctions(nodes);
+
+  // First step of every run, and after the preload, so that no module loading
+  // sits between this step and the next.
+  const storedRun = await checkStoredRun({
+    executionId,
+    workflowId,
+    organizationId,
+    createdBy,
+  });
+  if (!storedRun.allowed) {
+    return { success: false, results, outputs, refused: storedRun.reason };
+  }
+
+  // KEEP-612 detection signal. Single pass at run start covering both
+  // the static node configs and the runtime trigger payload, so an
+  // attacker who injects a pattern via webhook body or scheduled trigger
+  // input is caught at the boundary -- not just authors who bake the
+  // patterns into config. Emits one Sentry + structured-stdout event
+  // per execution. Alert-only -- never blocks.
+  scanAndReport(
+    { nodes, triggerInput },
+    {
+      workflowId,
+      executionId,
+      organizationId,
+    }
+  );
+
   // Regex work of every Condition in this run, loops included. The body runs
   // again on each resume, and each pass rebuilds this from zero.
   const regexRunBudget = new RegexBudget(MAX_RUN_REGEX_WORK, { scope: "run" });

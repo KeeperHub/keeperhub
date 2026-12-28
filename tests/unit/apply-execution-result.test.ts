@@ -45,6 +45,7 @@ vi.mock("../../lib/workflow/store", () => ({}));
 // default branch reads DEFAULT_SYSTEM_ERROR_CODE, so the mock must provide it.
 vi.mock("../../lib/errors/error-codes", () => ({
   DEFAULT_SYSTEM_ERROR_CODE: "C-0001",
+  REAPED_NEVER_RAN_CODES: ["P-0001", "P-0005"],
 }));
 
 vi.mock("../../keeperhub-executor/lib/serialize", () => ({
@@ -137,6 +138,23 @@ const FAILURE_RESULT_FROM_STEP = {
 describe("applyExecutionResult", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("writes neither the run nor the schedule for a refused run", async () => {
+    const db = makeMockDb();
+    const refused = {
+      success: false,
+      results: {},
+      outputs: {},
+      refused: "workflow_mismatch",
+    } as unknown as Parameters<typeof applyExecutionResult>[2];
+
+    expect(
+      await applyExecutionResult(db, "exec-1", refused, {
+        scheduleId: "sched-1",
+      })
+    ).toEqual({ errorMessage: "Run refused: workflow_mismatch" });
+    expect(db.update).not.toHaveBeenCalled();
   });
 
   describe("successful execution", () => {

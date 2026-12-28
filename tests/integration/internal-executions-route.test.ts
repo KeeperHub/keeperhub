@@ -257,6 +257,11 @@ describe("POST /api/internal/executions", () => {
 
     expect(response.status).toBe(201);
     expect(data.executionId).toBe("exec_created");
+    // The stored run check refuses a run whose row and message differ.
+    expect(insertedValues).toMatchObject({
+      workflowId: "wf_1",
+      organizationId: "org_1",
+    });
     expect(insertedValues?.status).toBe("running");
     expect(insertedValues?.billable).toBe(true);
     expect(enforceExecutionLimit).toHaveBeenCalledTimes(1);
@@ -484,6 +489,7 @@ describe("POST /api/internal/executions", () => {
         db,
         expect.objectContaining({
           workflowId: "wf_1",
+          organizationId: "org_1",
           status: "phantom",
           billable: false,
           dispatchKey: "block:wf_1:1:100",

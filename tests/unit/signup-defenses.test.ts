@@ -232,6 +232,7 @@ describe("signup defenses: captcha load-test bypass", () => {
   ) => Promise<{ response?: Response } | undefined>;
 
   const ctxStub: unknown = {
+    baseURL: "http://localhost:3000/api/auth",
     options: {},
     logger: { error: () => undefined },
   };

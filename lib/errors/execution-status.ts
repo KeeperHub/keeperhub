@@ -76,6 +76,12 @@ export const ACTIVE_RUN_STATUSES: readonly WorkflowExecutionStatus[] = [
   "running",
 ];
 
+/** A run may start from these. 'phantom' is active too, but no executor has claimed it yet. */
+export const STARTABLE_RUN_STATUSES: readonly WorkflowExecutionStatus[] = [
+  "pending",
+  "running",
+];
+
 /**
  * Status of a single node inside a run, as stored on
  * `workflow_execution_logs.status`. Deliberately narrower than
