@@ -91,9 +91,13 @@ export function ChainOwnRpcOnly({
             <span>
               {group.ownRpcOnly
                 ? `These steps have no endpoint on ${group.name} that can serve them, so they will not run:`
-                : "To turn this on, first add an endpoint that can serve each step below:"}
+                : "Turning this on would stop the steps below. Fix each one first:"}
             </span>
-            <CoverageGapList chainName={chainName} gaps={group.gaps} />
+            <CoverageGapList
+              chainName={chainName}
+              gaps={group.gaps}
+              ownRpcOnly={group.ownRpcOnly}
+            />
           </div>
         </Notice>
       )}
