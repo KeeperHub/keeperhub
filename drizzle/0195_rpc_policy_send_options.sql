@@ -1,0 +1,2 @@
+ALTER TABLE "organization_rpc_chain_policy" ADD COLUMN IF NOT EXISTS "broadcast_via_keeperhub" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "organization_rpc_chain_policy" ADD COLUMN IF NOT EXISTS "builders_under_own_rpc_only" boolean DEFAULT false NOT NULL;

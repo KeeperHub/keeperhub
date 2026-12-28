@@ -83,6 +83,38 @@ describe("classifyExecutionError", () => {
     });
   });
 
+  describe("user-config: refusals of what the author asked to send", () => {
+    it.each([
+      "Daily spending cap exceeded",
+      "Daily spending cap exceeded: part of today's total is held by Send as Bundle steps",
+      "Daily USDC limit exceeded: 90 USD used today, 20 USD requested, limit 100 USD",
+    ])("%s: transaction + user", (message) => {
+      const r = classifyExecutionError(message);
+      expect(r.errorCategory).toBe(ErrorCategory.TRANSACTION);
+      expect(r.errorType).toBe("user");
+      expect(r.code).toBeNull();
+    });
+
+    it.each([
+      "Invalid value amount: NaN",
+      "Value amount must not be negative: -1",
+    ])("%s: validation + user", (message) => {
+      const r = classifyExecutionError(message);
+      expect(r.errorCategory).toBe(ErrorCategory.VALIDATION);
+      expect(r.errorType).toBe("user");
+      expect(r.code).toBeNull();
+    });
+
+    it.each([
+      "Code execution timed out after 60 seconds",
+      "Code execution timed out after 1 second",
+    ])("%s: validation + user", (message) => {
+      const r = classifyExecutionError(message);
+      expect(r.errorCategory).toBe(ErrorCategory.VALIDATION);
+      expect(r.errorType).toBe("user");
+    });
+  });
+
   describe("user-config: workflow authoring mistakes", () => {
     it("Code execution failed: validation + user", () => {
       const r = classifyExecutionError(

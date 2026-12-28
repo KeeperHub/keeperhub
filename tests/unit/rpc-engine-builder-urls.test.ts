@@ -8,8 +8,15 @@ vi.mock("@/lib/db", () => ({ db: { select: mockSelect } }));
 import { builderRpcUrlsFor } from "@/lib/rpc/engine/sources/platform-source";
 import type { RpcRoute } from "@/lib/rpc/engine/types";
 
-function route(ownRpcOnly: boolean): RpcRoute {
-  return { chain: { chainId: 1 }, ownRpcOnly } as RpcRoute;
+function route(
+  ownRpcOnly: boolean,
+  buildersUnderOwnRpcOnly?: boolean
+): RpcRoute {
+  return {
+    chain: { chainId: 1 },
+    ownRpcOnly,
+    buildersUnderOwnRpcOnly,
+  } as RpcRoute;
 }
 
 function chainRow(row: Record<string, unknown>): void {
@@ -41,6 +48,14 @@ describe("builderRpcUrlsFor", () => {
 
     await expect(builderRpcUrlsFor(route(true))).resolves.toBeUndefined();
     expect(mockSelect).not.toHaveBeenCalled();
+  });
+
+  it("sends an own-RPC-only route to builders when the organization allows it", async () => {
+    chainRow({ builderRpcUrls: { titan: "https://titan.example" } });
+
+    await expect(builderRpcUrlsFor(route(true, true))).resolves.toEqual({
+      titan: "https://titan.example",
+    });
   });
 
   it("returns undefined when the lookup fails", async () => {

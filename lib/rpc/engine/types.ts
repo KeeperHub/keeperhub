@@ -139,6 +139,10 @@ export type OrgRpcConfig = {
 export type OrgRpcPolicy = {
   /** Never route this organization's traffic through KeeperHub endpoints. */
   ownRpcOnly: boolean;
+  /** Also send signed writes through KeeperHub's endpoints on a route to the organization's own; absent means off. */
+  broadcastViaKeeperhub?: boolean;
+  /** With own RPC only, still send next-block writes to KeeperHub's block builders; absent means off. */
+  buildersUnderOwnRpcOnly?: boolean;
 };
 
 export type OrgRpcState = {
@@ -191,10 +195,13 @@ export type RpcRoute = {
   /** The organization the traffic is attributed to, null for platform scopes. */
   organizationId: string | null;
   ownRpcOnly: boolean;
+  /** The organization lets an own-RPC-only route send to block builders; absent means off. */
+  buildersUnderOwnRpcOnly?: boolean;
   notices: readonly RpcRouteNotice[];
   /**
-   * KeeperHub's extra broadcast RPCs, on a route of KeeperHub endpoints only.
-   * A route that reaches an organization's endpoints never sends there.
+   * Where a signed write also goes, in parallel: KeeperHub's extra broadcast
+   * RPCs on a route of KeeperHub endpoints, or KeeperHub's primary and extras
+   * on a route to the organization's own when its policy asks for it.
    */
   broadcast: readonly SecretUrl[];
 };

@@ -137,19 +137,21 @@ describe("submitSignedTransactionWithFailover broadcast info and builders", () =
       { name: "titan", accepted: false, error: "busy" },
     ]);
     const report = {};
+    const searcher = ethers.Wallet.createRandom();
 
     const result = await submitSignedTransactionWithFailover(
       makeSigner(),
       TX_REQUEST,
       makeManager(asProvider(fake)),
       report,
-      { builderRpcUrls: BUILDERS }
+      { builderRpcUrls: BUILDERS, builderSearcher: searcher }
     );
 
     expect(mockBroadcastToBuilders).toHaveBeenCalledWith(
       SIGNED_HEX,
       HASH,
-      BUILDERS
+      BUILDERS,
+      searcher
     );
     expect(fake.sendRaw).toHaveBeenCalledWith(SIGNED_HEX);
     expect(result.hash).toBe(HASH);
