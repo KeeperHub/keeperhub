@@ -1,16 +1,21 @@
 "use client";
 
-import { ChevronDown, ChevronRight, GitBranch } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
+import { TOOLTIP_SURFACE } from "@/components/ui/explained-text";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { statusText } from "@/lib/workflow/run-status-text";
 import {
+  type RunLine,
   runLineSpoken,
   runLineTitle,
-  shortDuration,
   shortTimeAgo,
   stepCountLabel,
 } from "@/lib/workflow/run-line";
+import { LATENCY_NAMES, type Latency } from "@/lib/workflow/run-startup";
+import { RunPill, VersionPill } from "./run-pill";
+import { LatencyIcon } from "./start-type-label";
 import { StatusTooltip } from "./status-tooltip";
 
 /** The step count a card shows: an open run's loaded logs can be a poll ahead of the list. */
@@ -32,14 +37,25 @@ type RunCardHeaderProps = {
   statusDotClass: string;
   statusIcon: ReactNode;
   isExpanded: boolean;
-  startedAt: string | Date;
-  durationMs: number | null;
-  stepCount: number;
+  line: RunLine;
+  /** Null when nothing is known about how it started. */
+  latency: Latency | null;
+  latencySentence: string | null;
   ranVersion: number | null;
   onToggle: () => void;
   onSelect: () => void;
+  /** Opens the run with its Startup open. */
+  onOpenStartup: () => void;
   onOpenVersion: (version: number) => void;
 };
+
+/** The title row's space for the pills over its end. */
+function pillRoom(hasLatency: boolean, hasVersion: boolean): string | false {
+  if (hasLatency) {
+    return hasVersion ? "pr-25.5" : "pr-10";
+  }
+  return hasVersion && "pr-16";
+}
 
 export function RunCardHeader({
   runNumber,
@@ -47,18 +63,20 @@ export function RunCardHeader({
   statusDotClass,
   statusIcon,
   isExpanded,
-  startedAt,
-  durationMs,
-  stepCount,
+  line,
+  latency,
+  latencySentence,
   ranVersion,
   onToggle,
   onSelect,
+  onOpenStartup,
   onOpenVersion,
-}: RunCardHeaderProps) {
-  const runLine = { startedAt, durationMs, stepCount };
+}: RunCardHeaderProps): ReactNode {
+  const { startedAt, stepCount } = line;
   const { word, sentence } = statusText(status);
   const isLinked = runNumber === null;
-  const stepsName = `Steps of ${isLinked ? "the linked run" : `run #${runNumber}`}`;
+  const runName = isLinked ? "the linked run" : `run #${runNumber}`;
+  const stepsName = `Steps of ${runName}`;
   return (
     <div className="flex w-full items-center gap-3 p-4">
       {/* Grows to 44px on touch without moving the card's content. */}
@@ -81,7 +99,7 @@ export function RunCardHeader({
         </button>
       </StatusTooltip>
 
-      {/* The version pill sits on the title row, so the info line has the full width. */}
+      {/* The pills sit on the title row, so the info line has the full width. */}
       <div className="relative min-w-0 flex-1">
         {/* Selecting a run also opens or closes it. */}
         <button
@@ -90,11 +108,11 @@ export function RunCardHeader({
           onClick={onSelect}
           type="button"
         >
-          {/* The word goes under the number where it does not fit beside it and the version. */}
+          {/* The word goes under the number where it does not fit beside it and the pills. */}
           <div
             className={cn(
               "mb-1 flex flex-wrap items-center gap-x-2",
-              ranVersion !== null && "pr-16"
+              pillRoom(latency !== null, ranVersion !== null)
             )}
           >
             <span className="font-semibold text-sm">{isLinked ? "Linked run" : `Run #${runNumber}`}</span>
@@ -105,9 +123,9 @@ export function RunCardHeader({
           <div
             className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-foreground/70 text-xs tabular-nums"
             data-testid="run-line"
-            title={runLineTitle(runLine)}
+            title={runLineTitle(line)}
           >
-            <span className="sr-only">{runLineSpoken(runLine)}</span>
+            <span className="sr-only">{runLineSpoken(line)}</span>
             {/* Shrinks first ("ago" wraps out of sight), never below "11mo"; then the step count truncates. */}
             <span
               aria-hidden="true"
@@ -118,14 +136,6 @@ export function RunCardHeader({
                 part === "" ? null : <span key={part}>{part}</span>
               )}
             </span>
-            {durationMs !== null && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span aria-hidden="true" className="shrink-0">
-                  {shortDuration(durationMs)}
-                </span>
-              </>
-            )}
             {stepCount > 0 && (
               <>
                 <span aria-hidden="true">·</span>
@@ -141,18 +151,29 @@ export function RunCardHeader({
           </div>
         </button>
 
-        {ranVersion !== null && (
-          // On touch its target grows up into the card padding, never onto the info line.
-          <button
-            aria-label={`v${ranVersion}: ran version ${ranVersion}, open in History`}
-            className="absolute top-0 right-0 flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 font-medium text-foreground/70 text-xs transition-colors hover:bg-muted hover:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-top-2.75 pointer-coarse:after:right-0 pointer-coarse:after:bottom-0 pointer-coarse:after:-left-1"
-            onClick={() => onOpenVersion(ranVersion)}
-            title={`Ran version ${ranVersion}: open in History`}
-            type="button"
-          >
-            <GitBranch aria-hidden="true" className="size-3" />v{ranVersion}
-          </button>
-        )}
+        <div className="absolute top-0 right-0 flex items-center gap-1.5">
+          {latency !== null && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <RunPill
+                  aria-label={`${LATENCY_NAMES[latency]}, show startup of ${runName}`}
+                  onClick={onOpenStartup}
+                >
+                  <LatencyIcon className="size-3.5" latency={latency} />
+                </RunPill>
+              </TooltipTrigger>
+              <TooltipContent className={cn(TOOLTIP_SURFACE, "max-w-xs")}>
+                <div className="font-medium">{LATENCY_NAMES[latency]}</div>
+                {latencySentence && (
+                  <div className="text-foreground/70">{latencySentence}</div>
+                )}
+              </TooltipContent>
+            </Tooltip>
+          )}
+          {ranVersion !== null && (
+            <VersionPill onOpen={onOpenVersion} version={ranVersion} />
+          )}
+        </div>
       </div>
 
       <button
@@ -163,9 +184,9 @@ export function RunCardHeader({
         type="button"
       >
         {isExpanded ? (
-          <ChevronDown className="h-4 w-4 text-foreground/70" />
+          <ChevronDown className="size-4 text-foreground/70" />
         ) : (
-          <ChevronRight className="h-4 w-4 text-foreground/70" />
+          <ChevronRight className="size-4 text-foreground/70" />
         )}
       </button>
     </div>

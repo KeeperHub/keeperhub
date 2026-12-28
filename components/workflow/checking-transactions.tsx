@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
+import { serverNow } from "@/lib/server-clock";
 import type { TransactionCheck } from "@/lib/workflow/checking-transactions";
 import { Spinner } from "../ui/spinner";
 
@@ -17,8 +18,8 @@ export function CheckingTransactions({
 }: TransactionCheck): ReactNode {
   const [isShown, setIsShown] = useState(false);
   useEffect(() => {
-    // With a device clock that is behind, it is counted from now.
-    const left = Math.min(endsBy - Date.now(), endsBy - startedAt);
+    // With a clock that is behind, it is counted from now.
+    const left = Math.min(endsBy - serverNow(), endsBy - startedAt);
     if (left <= SHOWN_AFTER_MS) {
       setIsShown(false);
       return;
@@ -35,7 +36,7 @@ export function CheckingTransactions({
     <div role="status">
       {isShown && (
         <div
-          className="flex items-center gap-3 px-4 pb-4 text-foreground/70 text-xs"
+          className="flex items-center gap-2 pt-1.5 pl-5.5 text-foreground/70 text-xs"
           data-testid="checking-transactions"
         >
           <span

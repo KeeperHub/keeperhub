@@ -34,7 +34,10 @@ import {
   selectedExecutionIdAtom,
 } from "@/lib/workflow/store";
 
-const AT = new Date(Date.now() - 60_000).toISOString();
+// Half past a second, so that a length cut to whole seconds is always the same.
+const AT = new Date(
+  Math.floor(Date.now() / 1000) * 1000 - 59_500
+).toISOString();
 
 function run(id: string, extra: Record<string, unknown> = {}) {
   return {
@@ -186,6 +189,42 @@ describe("a link to one run", () => {
     // Its steps come with it: nothing asks for them twice.
     expect(getExecutionLogs).toHaveBeenCalledTimes(1);
     expect(store.get(executionLogsAtom)).toHaveProperty("n1");
+  });
+
+  it("shows how an older run started, as the list does", async () => {
+    getExecutionLogs.mockResolvedValue(
+      logsOf("old-1", {
+        startState: "started",
+        trigger: "block",
+        blockNumber: 26_688_466,
+        sourceAt: new Date(Date.parse(AT) - 12_300).toISOString(),
+        executionStartedAt: new Date(Date.parse(AT) + 12_000).toISOString(),
+        startupMs: 12_300,
+        triggerDelayMs: 300,
+        queueMs: 2000,
+        runnerStartMs: 10_000,
+        pickedUpAt: new Date(Date.parse(AT) + 2000).toISOString(),
+        lowLatencyFallbackReason: "none_free",
+        lowLatencySetting: true,
+        executionMs: 900,
+        startType: "standard",
+      })
+    );
+    await open("old-1");
+    expect(container.textContent).toContain("Triggered by block 26,688,466");
+    expect(container.textContent).toContain("Startup12s");
+    const pill = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Standard latency, show startup of the linked run"]'
+    );
+    await act(async () => {
+      pill?.click();
+    });
+    expect(container.textContent).toContain("no warm runner was available");
+    const parts =
+      container.querySelector('[data-testid="run-startup"]')?.textContent ?? "";
+    expect(parts).not.toContain("Not recorded");
+    expect(parts).toMatch(/Queue\S+2s/);
+    expect(parts).toMatch(/Runner start\S+10s$/);
   });
 
   it.each([

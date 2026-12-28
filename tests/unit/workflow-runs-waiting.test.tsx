@@ -212,6 +212,7 @@ describe("waiting runs in the Runs panel", () => {
       '[data-testid="waiting-run-group"]'
     );
     expect(groups).toHaveLength(1);
+    expect(groups[0].textContent).toContain("v12");
     const row = byTestId("waiting-run-row");
     // The row keeps the oldest run's number; the others keep their own.
     expect(row?.textContent).toContain("Run #2");

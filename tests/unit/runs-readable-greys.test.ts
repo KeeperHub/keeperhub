@@ -8,6 +8,11 @@ import { describe, expect, it } from "vitest";
 const FILES = [
   "components/workflow/workflow-runs.tsx",
   "components/workflow/run-card-header.tsx",
+  "components/workflow/run-pill.tsx",
+  "components/workflow/run-startup.tsx",
+  "components/workflow/opened-run-times.tsx",
+  "components/workflow/group-heading.tsx",
+  "components/workflow/start-type-label.tsx",
   "components/analytics/runs-table.tsx",
   "components/analytics/filter-popover.tsx",
   "components/analytics/runs-filters.tsx",

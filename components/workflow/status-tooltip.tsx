@@ -1,4 +1,5 @@
 import type { ComponentProps, ReactNode } from "react";
+import { TOOLTIP_SURFACE } from "@/components/ui/explained-text";
 import {
   Tooltip,
   TooltipContent,
@@ -6,10 +7,6 @@ import {
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { StatusText } from "@/lib/workflow/run-status-text";
-
-/** The page's own panel colors instead of the default inverted tooltip, without the arrow. */
-export const TOOLTIP_SURFACE =
-  "border bg-popover text-popover-foreground shadow-md [&>span]:hidden";
 
 type StatusTooltipProps = StatusText &
   Pick<ComponentProps<typeof Tooltip>, "open" | "onOpenChange"> & {

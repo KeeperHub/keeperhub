@@ -161,21 +161,22 @@ export function useFeatures(): UseFeaturesResult {
   return { snapshot, loading, error };
 }
 
-type UseFeatureResult = {
-  enabled: boolean;
-  loading: boolean;
+type FeatureLock = {
+  isPlanKnown: boolean;
+  hasBilling: boolean;
+  /** The plan lacks the feature. False while loading, after a failed request and without billing. */
+  locked: boolean;
   feature: FeatureDefinition | undefined;
 };
 
-export function useFeature(featureId: FeatureId): UseFeatureResult {
-  const { snapshot, loading } = useFeatures();
-  if (!snapshot) {
-    return { enabled: false, loading, feature: undefined };
-  }
+export function useFeatureLock(featureId: FeatureId): FeatureLock {
+  const { snapshot } = useFeatures();
+  const hasBilling = snapshot?.billingEnabled === true;
   return {
-    enabled: snapshot.enabledFeatureIds.includes(featureId),
-    loading,
-    feature: snapshot.features.find((f) => f.id === featureId),
+    isPlanKnown: snapshot !== null,
+    hasBilling,
+    locked: hasBilling && !snapshot.enabledFeatureIds.includes(featureId),
+    feature: snapshot?.features.find((f) => f.id === featureId),
   };
 }
 

@@ -10,7 +10,6 @@ import {
   Clock,
   Copy,
   ExternalLink,
-  GitBranch,
   Hourglass,
   Loader2,
   Play,
@@ -22,7 +21,6 @@ import Image from "next/image";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { JSX, ReactNode } from "react";
 import {
-  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -120,24 +118,48 @@ import {
 } from "@/lib/workflow/waiting-run-groups";
 import {
   exactDuration,
+  measuredDuration,
   parseDurationMs,
-  runLineTitleParts,
-  shortDuration,
 } from "@/lib/workflow/run-line";
+import {
+  EXECUTION_PRIORITY_FIELD,
+  LOW_LATENCY_START_FEATURE_ID,
+  LOW_LATENCY_TRIGGER_TYPES,
+  readExecutionPriority,
+} from "@/lib/workflow/execution-priority";
+import {
+  clockTime,
+  latencyOf,
+  runLineOf,
+  shownRunStatus,
+  startupSentence,
+} from "@/lib/workflow/run-startup";
 import {
   currentWorkflowIdAtom,
   type ExecutionLogEntry,
   executionLogsAtom,
+  focusStartupLatencyAtom,
+  isWorkflowOwnerAtom,
+  isWorkflowViewerAtom,
+  nodesAtom,
   openedRunLinkAtom,
+  previewVersionAtom,
   propertiesPanelActiveTabAtom,
   runsRefreshTriggerAtom,
+  selectedEdgeAtom,
   selectedExecutionIdAtom,
+  selectedNodeAtom,
+  workflowDeletedAtAtom,
 } from "@/lib/workflow/store";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
+import { useFeatureLock } from "@/hooks/use-features";
+import { GroupArrow } from "./group-heading";
+import { OpenedRunTimes, RunCause } from "./opened-run-times";
 import { CheckingTransactions } from "./checking-transactions";
 import { RunCardHeader, runCardStepCount } from "./run-card-header";
+import { VersionPill } from "./run-pill";
 import { StatusTooltip } from "./status-tooltip";
 
 type ExecutionLog = {
@@ -706,12 +728,19 @@ function StepLength({
         "shrink-0 text-foreground/70 text-xs tabular-nums",
         className
       )}
-      title={ms === 0 ? "<1ms" : exactDuration(ms)}
+      title={ms < 1 ? measuredDuration(ms) : exactDuration(ms)}
     >
-      {ms === 0 ? "<1ms" : shortDuration(ms)}
+      {measuredDuration(ms)}
     </span>
   );
 }
+
+// Where a step's circle, its line and its text begin: arrows are at the left
+// edge at every level, and a loop's steps move in once, however deep they are.
+const STEP_INSET = {
+  top: { circle: "left-5.5", line: "left-8", text: "pl-12.5" },
+  nested: { circle: "left-12.5", line: "left-15", text: "pl-19.5" },
+} as const;
 
 /** Expand/collapse button for a single iteration with duration and error indicator. */
 function IterationHeader({
@@ -719,33 +748,39 @@ function IterationHeader({
   isExpanded,
   hasError,
   durationMs,
+  nested,
   onToggle,
 }: {
   iterationIndex: number;
   isExpanded: boolean;
   hasError: boolean;
   durationMs: number | null;
+  /** In a loop inside a loop. */
+  nested: boolean;
   onToggle: () => void;
 }) {
   return (
     <button
-      className="group flex w-full items-center gap-2 rounded-lg py-1.5 text-left transition-colors hover:bg-muted/50"
+      aria-expanded={isExpanded}
+      className={cn(
+        "relative flex min-h-8 w-full items-center gap-2 text-left text-xs transition-colors hover:bg-muted/50",
+        STEP_INSET[nested ? "nested" : "top"].text
+      )}
       onClick={onToggle}
       type="button"
     >
-      {isExpanded ? (
-        <ChevronDown className="h-3 w-3 shrink-0 text-foreground/70" />
-      ) : (
-        <ChevronRight className="h-3 w-3 shrink-0 text-foreground/70" />
-      )}
-      <span className="font-medium text-foreground/70 text-xs">
-        Iteration {iterationIndex + 1}
+      <span className="absolute left-0">
+        <GroupArrow isOpen={isExpanded} />
       </span>
+      <span className="text-foreground/70">Iteration {iterationIndex + 1}</span>
       {hasError && (
-        <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
+        <>
+          <X aria-hidden="true" className="size-3 text-destructive" />
+          <span className="sr-only">failed</span>
+        </>
       )}
       {durationMs !== null && (
-        <StepLength className="ml-auto" ms={durationMs} />
+        <StepLength className="ml-auto text-foreground" ms={durationMs} />
       )}
     </button>
   );
@@ -757,6 +792,8 @@ type StepListProps = {
   lookup: ChildLogsLookup<ExecutionLog>;
   /** These steps may belong to another iteration of the loop around them. */
   isInsideMixed?: boolean;
+  /** In a loop. */
+  nested?: boolean;
   expandedLogs: Set<string>;
   onToggleLog: (id: string) => void;
   getStatusIcon: (status: string) => JSX.Element;
@@ -768,6 +805,7 @@ function StepList({
   logs,
   lookup,
   isInsideMixed,
+  nested,
   ...shared
 }: StepListProps): ReactNode {
   const entries = useMemo(
@@ -789,6 +827,7 @@ function StepList({
         iterations={entry.iterations}
         key={entry.forEachLog.id}
         lookup={lookup}
+        nested={nested}
       />
     ) : (
       <ExecutionLogEntry
@@ -798,6 +837,7 @@ function StepList({
         isLast={isLast}
         key={entry.log.id}
         log={entry.log}
+        nested={nested}
         onToggle={() => onToggleLog(entry.log.id)}
       />
     );
@@ -808,7 +848,7 @@ function StepList({
 function RunSteps({
   logs,
   ...shared
-}: Omit<StepListProps, "lookup" | "isInsideMixed">): ReactNode {
+}: Omit<StepListProps, "lookup" | "isInsideMixed" | "nested">): ReactNode {
   const { sorted, lookup } = useMemo(() => {
     const byStart = [...logs].sort(
       (a, b) =>
@@ -817,7 +857,7 @@ function RunSteps({
     return { sorted: byStart, lookup: buildChildLogsLookup(byStart) };
   }, [logs]);
   return (
-    <div className="p-4">
+    <div>
       <StepList {...shared} logs={sorted} lookup={lookup} />
     </div>
   );
@@ -838,6 +878,7 @@ function ForEachLogGroup({
   getStatusDotClass,
   isFirst,
   isLast,
+  nested = false,
 }: {
   forEachLog: ExecutionLog;
   iterations: IterationGroup<ExecutionLog>[];
@@ -851,6 +892,7 @@ function ForEachLogGroup({
   getStatusDotClass: (status: string) => string;
   isFirst: boolean;
   isLast: boolean;
+  nested?: boolean;
 }) {
   const [expandedIterations, setExpandedIterations] = useState<Set<number>>(
     new Set()
@@ -894,7 +936,7 @@ function ForEachLogGroup({
 
   const iterationsContent =
     iterations.length > 0 ? (
-      <div className="space-y-1">
+      <div>
         {iterations.map((iteration, position) => {
           const isIterExpanded = expandedIterations.has(iteration.iterationIndex);
           return (
@@ -904,10 +946,11 @@ function ForEachLogGroup({
                 hasError={iteration.logs.some((l) => l.status === "error")}
                 isExpanded={isIterExpanded}
                 iterationIndex={iteration.iterationIndex}
+                nested={nested}
                 onToggle={() => toggleIteration(iteration.iterationIndex)}
               />
               {isIterExpanded && (
-                <div className="ml-4 border-border border-l pl-2">
+                <div>
                   <StepList
                     expandedLogs={expandedLogs}
                     getStatusDotClass={getStatusDotClass}
@@ -915,6 +958,7 @@ function ForEachLogGroup({
                     isInsideMixed={isMixed}
                     logs={iteration.logs}
                     lookup={lookup}
+                    nested
                     onToggleLog={onToggleLog}
                   />
                 </div>
@@ -926,13 +970,7 @@ function ForEachLogGroup({
     ) : null;
 
   return (
-    <div className="relative">
-      {collectLog !== null && (
-        <div
-          className="absolute w-px bg-border"
-          style={{ left: "9px", top: "calc(0.5rem + 1.25rem)", bottom: 0 }}
-        />
-      )}
+    <div>
       <ExecutionLogEntry
         getStatusDotClass={getStatusDotClass}
         getStatusIcon={getStatusIcon}
@@ -941,6 +979,7 @@ function ForEachLogGroup({
         isLast={isLast && collectLog === null}
         log={displayLog}
         middleContent={iterationsContent}
+        nested={nested}
         onToggle={() => onToggleLog(forEachLog.id)}
       />
 
@@ -952,6 +991,7 @@ function ForEachLogGroup({
           isFirst={false}
           isLast={isLast}
           log={collectLog}
+          nested={nested}
           onToggle={() => onToggleLog(collectLog.id)}
         />
       )}
@@ -1119,6 +1159,7 @@ function ExecutionLogEntry({
   getStatusDotClass,
   isFirst,
   isLast,
+  nested = false,
   middleContent,
 }: {
   log: ExecutionLog;
@@ -1128,153 +1169,157 @@ function ExecutionLogEntry({
   getStatusDotClass: (status: string) => string;
   isFirst: boolean;
   isLast: boolean;
+  /** In a loop. */
+  nested?: boolean;
   middleContent?: React.ReactNode;
 }) {
   const shown = stepDisplay(log);
   // The icon has no tab stop of its own: its tooltip opens with the step's focus.
   const [isTextOpen, setIsTextOpen] = useState(false);
   const stepDurationMs = log.duration ? parseDurationMs(log.duration) : null;
+  const inset = STEP_INSET[nested ? "nested" : "top"];
   return (
-    <div className="relative flex gap-3" key={log.id}>
+    <div className="relative" key={log.id}>
       {/* Timeline connector */}
-      <div className="-ml-px relative flex flex-col items-center pt-2">
-        {!isFirst && (
-          <div className="absolute bottom-full h-2 w-px bg-border" />
+      {!isFirst && (
+        <div className={cn("absolute top-0 h-1.5 w-px bg-border", inset.line)} />
+      )}
+      {!isLast && (
+        <div
+          className={cn("absolute top-6.5 bottom-0 w-px bg-border", inset.line)}
+        />
+      )}
+      <button
+        aria-expanded={isExpanded}
+        className={cn(
+          "group relative w-full py-2 text-left text-xs transition-colors hover:bg-muted/50",
+          inset.text
         )}
+        onBlur={() => setIsTextOpen(false)}
+        onClick={onToggle}
+        onFocus={(event) =>
+          setIsTextOpen(event.currentTarget.matches(":focus-visible"))
+        }
+        type="button"
+      >
+        <span className="absolute top-2.25 left-0">
+          <GroupArrow isOpen={isExpanded} />
+        </span>
         <StatusTooltip
           onOpenChange={setIsTextOpen}
           open={isTextOpen}
           sentence={shown.text.sentence}
           word={shown.text.word}
         >
-          <div
+          <span
             className={cn(
-              "z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-0",
+              "absolute top-1.5 flex size-5 items-center justify-center rounded-full",
+              inset.circle,
               getStatusDotClass(shown.status)
             )}
           >
             {getStatusIcon(shown.status)}
-          </div>
+          </span>
         </StatusTooltip>
-        {!isLast && (
-          <div className="absolute top-[calc(0.5rem+1.25rem)] bottom-0 w-px bg-border" />
-        )}
-      </div>
-
-      {/* Step content */}
-      <div className="min-w-0 flex-1">
-        <button
-          className="group w-full rounded-lg py-2 text-left transition-colors hover:bg-muted/50"
-          onBlur={() => setIsTextOpen(false)}
-          onClick={onToggle}
-          onFocus={(event) =>
-            setIsTextOpen(event.currentTarget.matches(":focus-visible"))
-          }
-          type="button"
-        >
-          <div className="flex items-center gap-3">
-            {/* Step content */}
-            <div className="min-w-0 flex-1">
-              {/* Chips wrap under the name in a narrow panel instead of cutting it short. */}
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className="flex min-w-0 items-center gap-2">
-                  {isExpanded ? (
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-foreground/70" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-foreground/70" />
-                  )}
-                  {/* Opened, the full name shows, touch screens included. */}
-                  <span
-                    className={cn(
-                      "min-w-0 break-words font-medium text-sm transition-colors group-hover:text-foreground",
-                      !isExpanded && "line-clamp-2"
-                    )}
-                    title={log.nodeName || log.nodeType}
-                  >
-                    {log.nodeName || log.nodeType}
-                  </span>
-                  {/* A chip says it itself. */}
-                  {!shown.chip && (
-                    <span className="sr-only">{shown.text.word}</span>
-                  )}
-                </span>
-                {shown.chip && (
-                  <span
-                    className={cn(
-                      "shrink-0 rounded-full border px-2 py-0.5 font-medium text-xs",
-                      shown.chip.error
-                        ? "border-destructive/60 bg-destructive/10 text-foreground"
-                        : "border-muted-foreground/50 bg-muted text-foreground"
-                    )}
-                    data-testid={shown.chip.testId}
-                    title={shown.chip.title}
-                  >
-                    {shown.chip.label}
-                  </span>
-                )}
-                <StepRpcEndpoint step={log} />
-                {isSponsoredOutput(log.output) && (
-                  <span className="shrink-0 rounded-full border border-primary/20 bg-primary/10 px-2 py-0.5 font-medium text-primary text-xs">
-                    Gas sponsored
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {stepDurationMs !== null && <StepLength ms={stepDurationMs} />}
-          </div>
-        </button>
+        <span className="flex items-start gap-2 tabular-nums">
+          {/* Opened, the full name shows, touch screens included. */}
+          <span
+            className={cn(
+              "min-w-0 flex-1 wrap-anywhere",
+              !isExpanded && "line-clamp-2"
+            )}
+            title={log.nodeName || log.nodeType}
+          >
+            {log.nodeName || log.nodeType}
+          </span>
+          {/* A chip says it itself. */}
+          {!shown.chip && <span className="sr-only">{shown.text.word}</span>}
+          <span className="shrink-0 text-foreground/70">
+            {clockTime(new Date(log.startedAt).getTime())}
+          </span>
+          <span className="min-w-12 shrink-0 text-right">
+            {stepDurationMs !== null && (
+              <StepLength className="text-foreground" ms={stepDurationMs} />
+            )}
+          </span>
+        </span>
+        <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
+          {shown.chip && (
+            <span
+              className={cn(
+                "shrink-0 rounded-full border px-2 py-0.5 font-medium text-xs",
+                shown.chip.error
+                  ? "border-destructive/60 bg-destructive/10 text-foreground"
+                  : "border-muted-foreground/50 bg-muted text-foreground"
+              )}
+              data-testid={shown.chip.testId}
+              title={shown.chip.title}
+            >
+              {shown.chip.label}
+            </span>
+          )}
+          <StepRpcEndpoint step={log} />
+          {isSponsoredOutput(log.output) && (
+            <span className="shrink-0 rounded-full border border-primary/20 bg-primary/10 px-2 py-0.5 font-medium text-primary text-xs">
+              Gas sponsored
+            </span>
+          )}
+        </span>
+      </button>
 
         {isExpanded && (
-          <div className="mt-2 mb-2 space-y-3 px-3">
-            {isTruncatedOutput(log.input) ? (
-              <TruncatedDataNotice
-                bytes={log.input.originalSize}
-                title="Input"
-              />
-            ) : (
-              log.input !== null &&
-              log.input !== undefined && (
-                <CollapsibleSection copyData={log.input} title="Input">
-                  <pre className="overflow-auto rounded-lg border bg-muted/50 p-3 font-mono text-xs leading-relaxed">
-                    <JsonWithLinks data={log.input} />
+          <div className="space-y-3 pt-1 pb-3">
+            <div className={cn("space-y-3 empty:hidden", inset.text)}>
+              {isTruncatedOutput(log.input) ? (
+                <TruncatedDataNotice
+                  bytes={log.input.originalSize}
+                  title="Input"
+                />
+              ) : (
+                log.input !== null &&
+                log.input !== undefined && (
+                  <CollapsibleSection copyData={log.input} title="Input">
+                    <pre className="overflow-auto rounded-lg border bg-muted/50 p-3 font-mono text-xs leading-relaxed">
+                      <JsonWithLinks data={log.input} />
+                    </pre>
+                  </CollapsibleSection>
+                )
+              )}
+            </div>
+            {middleContent}
+            <div className={cn("space-y-3 empty:hidden", inset.text)}>
+              <StepRpcEndpoints step={log} />
+              {isTruncatedOutput(log.output) ? (
+                <TruncatedDataNotice
+                  bytes={log.output.originalSize}
+                  title="Output"
+                />
+              ) : (
+                log.output !== null &&
+                log.output !== undefined && (
+                  <OutputDisplay input={log.input} output={log.output} />
+                )
+              )}
+              {log.error && (
+                <CollapsibleSection
+                  copyData={log.error}
+                  defaultExpanded
+                  isError
+                  title="Error"
+                >
+                  <pre className="overflow-auto rounded-lg border border-red-500/20 bg-red-500/5 p-3 font-mono text-red-600 text-xs leading-relaxed">
+                    {log.error}
                   </pre>
                 </CollapsibleSection>
-              )
-            )}
-            {middleContent}
-            <StepRpcEndpoints step={log} />
-            {isTruncatedOutput(log.output) ? (
-              <TruncatedDataNotice
-                bytes={log.output.originalSize}
-                title="Output"
-              />
-            ) : (
-              log.output !== null &&
-              log.output !== undefined && (
-                <OutputDisplay input={log.input} output={log.output} />
-              )
-            )}
-            {log.error && (
-              <CollapsibleSection
-                copyData={log.error}
-                defaultExpanded
-                isError
-                title="Error"
-              >
-                <pre className="overflow-auto rounded-lg border border-red-500/20 bg-red-500/5 p-3 font-mono text-red-600 text-xs leading-relaxed">
-                  {log.error}
-                </pre>
-              </CollapsibleSection>
-            )}
-            {!(log.input || log.output || log.error || middleContent) && (
-              <div className="rounded-lg border bg-muted/30 py-4 text-center text-foreground/70 text-xs">
-                No data recorded
-              </div>
-            )}
+              )}
+              {!(log.input || log.output || log.error || middleContent) && (
+                <div className="rounded-lg border bg-muted/30 py-4 text-center text-foreground/70 text-xs">
+                  No data recorded
+                </div>
+              )}
+            </div>
           </div>
         )}
-      </div>
     </div>
   );
 }
@@ -1313,6 +1358,17 @@ export function WorkflowRuns({
   const [, setExecutionLogs] = useAtom(executionLogsAtom);
   const runsRefreshTrigger = useAtomValue(runsRefreshTriggerAtom);
   const setActiveTab = useSetAtom(propertiesPanelActiveTabAtom);
+  const [nodes, setNodes] = useAtom(nodesAtom);
+  const setSelectedNode = useSetAtom(selectedNodeAtom);
+  const setSelectedEdge = useSetAtom(selectedEdgeAtom);
+  const setFocusStartupLatency = useSetAtom(focusStartupLatencyAtom);
+  const isWorkflowOwner = useAtomValue(isWorkflowOwnerAtom);
+  const isWorkflowViewer = useAtomValue(isWorkflowViewerAtom);
+  const isDeleted = useAtomValue(workflowDeletedAtAtom) !== null;
+  const previewVersion = useAtomValue(previewVersionAtom);
+  const { locked } = useFeatureLock(LOW_LATENCY_START_FEATURE_ID);
+  // The reader's plan says nothing about another organization's workflow.
+  const planLacksLowLatency = (isWorkflowOwner || isWorkflowViewer) && locked;
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -1352,6 +1408,8 @@ export function WorkflowRuns({
   const [logs, setLogs] = useState<Record<string, ExecutionLog[]>>({});
   const [expandedRuns, setExpandedRuns] = useState<Set<string>>(new Set());
   const [expandedLogs, setExpandedLogs] = useState<Set<string>>(new Set());
+  // Startups the reader opened or closed, while their run is open.
+  const [startupOpen, setStartupOpen] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
 
@@ -1840,10 +1898,45 @@ export function WorkflowRuns({
     loadLinkedRun,
   ]);
 
+  const triggerNode = nodes.find((node) => node.data.type === "trigger");
+  const triggerConfig = triggerNode?.data.config;
+  const canChangeSetting =
+    isWorkflowOwner &&
+    !isDeleted &&
+    // The canvas then holds an old version, and changes to it are not saved.
+    previewVersion === null &&
+    LOW_LATENCY_TRIGGER_TYPES.includes(String(triggerConfig?.triggerType));
+  const setPriority = readExecutionPriority(
+    triggerConfig?.[EXECUTION_PRIORITY_FIELD]
+  );
+  const settingToday = setPriority === "low-latency" ? "low" : "standard";
+
+  /** The trigger's settings, with Startup latency in focus. */
+  const showStartupLatency = (): void => {
+    if (!triggerNode) {
+      return;
+    }
+    setNodes(
+      nodes.map((node) => ({ ...node, selected: node.id === triggerNode.id }))
+    );
+    setSelectedEdge(null);
+    setSelectedNode(triggerNode.id);
+    setFocusStartupLatency(true);
+    setActiveTab("properties");
+  };
+
+  const openStartup = (executionId: string): void => {
+    setStartupOpen((current) => ({ ...current, [executionId]: true }));
+    if (!expandedRuns.has(executionId)) {
+      toggleRun(executionId);
+    }
+  };
+
   const toggleRun = async (executionId: string) => {
     const newExpanded = new Set(expandedRuns);
     if (newExpanded.has(executionId)) {
       newExpanded.delete(executionId);
+      setStartupOpen(({ [executionId]: _closed, ...others }) => others);
     } else {
       newExpanded.add(executionId);
       // Load logs when expanding
@@ -1962,18 +2055,6 @@ export function WorkflowRuns({
     />
   );
 
-  const renderVersionPill = (ranVersion: number | null) =>
-    ranVersion === null ? null : (
-      <button
-        className="flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 font-medium text-foreground/70 text-xs transition-colors hover:bg-muted hover:text-foreground"
-        onClick={() => openRanVersion(ranVersion)}
-        title={`Ran version ${ranVersion} — open in History`}
-        type="button"
-      >
-        <GitBranch className="size-3" />v{ranVersion}
-      </button>
-    );
-
   // One row for back-to-back runs that waited for the same Not before.
   const renderWaitingGroup = (group: WaitingGroup<WorkflowExecution>) => {
     const latest = group.runs[0];
@@ -2034,7 +2115,9 @@ export function WorkflowRuns({
               {waitingRowLine(group, textOptions)}
             </div>
           </button>
-          {renderVersionPill(latest.ranVersion)}
+          {latest.ranVersion !== null && (
+            <VersionPill onOpen={openRanVersion} version={latest.ranVersion} />
+          )}
           <button
             aria-expanded={isExpanded}
             aria-label={isExpanded ? "Collapse" : "Expand"}
@@ -2070,7 +2153,7 @@ export function WorkflowRuns({
                 <div className="px-4 pt-4 font-mono text-foreground/70 text-xs">
                   {WAITING_STEPS_HEADING}
                 </div>
-                {renderSteps(latest.id)}
+                <div className="px-4 pb-4">{renderSteps(latest.id)}</div>
               </>
             )}
           </div>
@@ -2204,18 +2287,32 @@ export function WorkflowRuns({
         const refusedLine = refusalSummary(execution);
         const showSkipped = Boolean(skippedReason || refusedLine);
         const check = transactionCheckOf(execution.status, executionLogs);
-        const durationMs = parseDurationMs(execution.duration);
         // From the runs list, so a closed run has it too.
         const stepCount = runCardStepCount(
           execution.stepCount,
           isExpanded,
           executionLogs
         );
-        const runLine = {
-          startedAt: execution.startedAt,
-          durationMs,
-          stepCount,
-        };
+        const status = shownRunStatus(execution);
+        const latency = latencyOf(execution, planLacksLowLatency);
+        const hasNotice = showRunErrorBox || showSkipped;
+        let steps: React.ReactNode = null;
+        // Steps can load a moment before the list knows that the run started.
+        if (executionLogs.length > 0 && status !== "pending") {
+          steps = renderSteps(execution.id);
+        } else if (
+          // A notice explains a run without steps, unless it did start.
+          (!hasNotice || execution.startState === "started") &&
+          status !== "pending" &&
+          status !== "running" &&
+          execution.startState !== "never_started"
+        ) {
+          steps = (
+            <div className="py-4 text-center text-foreground/70 text-xs">
+              No steps recorded
+            </div>
+          );
+        }
 
         return (
           <div
@@ -2224,8 +2321,11 @@ export function WorkflowRuns({
             ref={execution.id === linkedRunId ? linkedCardRef : undefined}
           >
             <RunCardHeader
-              durationMs={durationMs}
               isExpanded={isExpanded}
+              latency={latency}
+              latencySentence={startupSentence(execution, planLacksLowLatency)}
+              line={runLineOf(execution, stepCount)}
+              onOpenStartup={() => openStartup(execution.id)}
               onOpenVersion={openRanVersion}
               onSelect={() => {
                 selectRun(execution.id);
@@ -2234,27 +2334,22 @@ export function WorkflowRuns({
               onToggle={() => toggleRun(execution.id)}
               ranVersion={execution.ranVersion}
               runNumber={number}
-              startedAt={execution.startedAt}
-              status={execution.status}
-              statusDotClass={getStatusDotClass(execution.status)}
-              statusIcon={getStatusIcon(execution.status)}
-              stepCount={stepCount}
+              status={status}
+              statusDotClass={getStatusDotClass(status)}
+              statusIcon={getStatusIcon(status)}
             />
 
             {isExpanded && (
-              <div className="border-t bg-muted/20">
-                {/* The tooltip's exact details, for touch screens; each part
-                    wraps whole. */}
-                <p className="px-4 pt-3 text-foreground/70 text-xs tabular-nums">
-                  {runLineTitleParts(runLine).map((part, partIndex) => (
-                    <Fragment key={part}>
-                      {partIndex > 0 && " · "}
-                      <span className="whitespace-nowrap">{part}</span>
-                    </Fragment>
-                  ))}
-                </p>
+              <div className="space-y-3 border-t bg-muted/20 p-4">
+                <RunCause
+                  run={execution}
+                  // The canvas then holds an old version's schedule.
+                  triggerConfig={
+                    previewVersion === null ? triggerConfig : undefined
+                  }
+                />
                 {showRunErrorBox && (
-                  <div className={cn("p-4", executionLogs.length > 0 && "pb-0")}>
+                  <div>
                     <Alert
                       className="border-destructive/30 bg-destructive/10"
                       data-testid="run-error"
@@ -2288,7 +2383,7 @@ export function WorkflowRuns({
                   </div>
                 )}
                 {showSkipped && (
-                  <div className={cn("p-4", executionLogs.length > 0 && "pb-0")}>
+                  <div>
                     <Alert>
                       {execution.status === "not_landed" && <CircleOff />}
                       {execution.status === "unconfirmed" && <Hourglass />}
@@ -2328,16 +2423,25 @@ export function WorkflowRuns({
                     </Alert>
                   </div>
                 )}
-                {executionLogs.length === 0 ? (
-                  showRunErrorBox || showSkipped ? null : (
-                    <div className="py-8 text-center text-foreground/70 text-xs">
-                      No steps recorded
-                    </div>
-                  )
-                ) : (
-                  renderSteps(execution.id)
-                )}
-                {check && <CheckingTransactions key={check.startedAt} {...check} />}
+                <div>
+                  <OpenedRunTimes
+                    onStartupOpenChange={(open) =>
+                      setStartupOpen((current) => ({
+                        ...current,
+                        [execution.id]: open,
+                      }))
+                    }
+                    onTurnOn={showStartupLatency}
+                    planLacksIt={planLacksLowLatency}
+                    run={execution}
+                    settingToday={canChangeSetting ? settingToday : null}
+                    startupOpen={startupOpen[execution.id]}
+                    steps={steps}
+                    stepsEndedAt={check?.startedAt ?? null}
+                    stoppedBarClass={getStatusDotClass(status)}
+                  />
+                  {check && <CheckingTransactions key={check.startedAt} {...check} />}
+                </div>
               </div>
             )}
           </div>

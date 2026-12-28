@@ -16,17 +16,27 @@ The Runs panel is located on the right side of the workflow editor. It displays 
 Each run entry in the list displays:
 
 - **Run Number**: Sequential identifier (e.g., "Run #50")
-- **Timestamp**: When the run occurred (e.g., "just now", "2 minutes ago")
-- **Total Duration**: End-to-end execution time (e.g., "572ms")
-- **Step Count**: Number of nodes executed (e.g., "3 steps")
-- **Status**: One of Success, Failed, System error, Running, Pending, Cancelled, Skipped, Not landed or Unconfirmed. Hover its icon to see what it means. Analytics uses the same words, with two differences. It counts Unconfirmed as Running. It also shows two kinds of failure under their own name: External, a service the workflow calls, and Provider, a service KeeperHub runs on, such as a KeeperHub-managed RPC endpoint.
+- **Status**: One of Success, Failed, System error, Running, Pending, Cancelled, Skipped, Not landed or Unconfirmed. A run that has not started yet is Pending. Hover its icon to see what it means. Analytics uses the same words, with two differences. It counts Unconfirmed as Running. It also shows two kinds of failure under their own name: External, a service the workflow calls, and Provider, a service KeeperHub runs on, such as a KeeperHub-managed RPC endpoint.
+- **Latency**: An outlined lightning icon for Standard latency, a filled one for Low latency. Runs started by hand, by a webhook or through the API usually have none, and neither do older runs. Hover over it for the reason, or click it to open the run's [Startup](/keeper-runs/startup)
+- **Version**: The workflow version that ran. Click it to open that version in History
+- **Time and steps**: How long ago the run was created and how many steps it has (e.g., "5m ago · 3 steps")
+
+Hover over the line for the exact time and the run's Startup and Execution.
 
 ## Run Details
 
-Click on any run to expand and view node-by-node execution details. Each step shows:
+Click on any run to open it. The first line says what caused the run and when, in your browser's time zone. When that time is not known, it says when the run was created. If a schedule was set in a time zone with a different clock, hover over or tap the line for the schedule's own time.
+
+Below it are two groups:
+
+- **Startup**: The time from that moment until the first step could begin. See [Startup and Execution](/keeper-runs/startup)
+- **Execution**: The time the steps took. It holds the steps
+
+Each step shows:
 
 - **Node Name**: The trigger, action, or condition that executed
-- **Execution Time**: Time spent on that specific node (e.g., "Scheduled Trigger `<1ms`", "Check Balance 199ms")
+- **Start**: The time the step began
+- **Execution Time**: Time spent on that specific node (e.g., "Check Balance 199ms")
 - **Loop Time**: For a For Each step and each of its iterations, the time from its first step's start to its last step's end. While it still runs, the time up to the last step that ended. When iterations run at the same time and have a loop inside, those iterations and inner loops show no time, because their steps cannot be told apart. The whole loop still shows its time
 - **INPUT Section**: Expandable view of the data received by the node
 - **OUTPUT Section**: Expandable view of the data produced by the node
