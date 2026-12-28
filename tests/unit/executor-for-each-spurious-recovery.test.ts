@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/workflow/executor/check-stored-run.step", () => ({
+  checkStoredRunStep: () => Promise.resolve({ allowed: true }),
+  closeUncheckedRunStep: () => Promise.resolve(),
+}));
 
 const MAX_RETRIES = (step: string): Error =>
   new Error(`Step "${step}" exceeded max retries (1 retry)`);

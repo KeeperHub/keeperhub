@@ -196,7 +196,9 @@ vi.mock("@/lib/workflow/executor/executor.workflow", () => ({
   executeWorkflow: vi.fn(),
 }));
 
+import { start } from "workflow/api";
 import { OPTIONS, POST } from "@/app/api/workflows/[workflowId]/webhook/route";
+import { db } from "@/lib/db";
 
 function createWebhookRequest(
   apiKey?: string,
@@ -648,6 +650,25 @@ describe("POST /api/workflows/:workflowId/webhook", () => {
         createContext(WORKFLOW_ID)
       );
       expect(response.status).toBe(200);
+      // The stored run check refuses a run whose row and message differ.
+      const { values } = vi.mocked(db.insert).mock.results.at(-1)?.value ?? {};
+      expect(values).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workflowId: WORKFLOW_ID,
+          organizationId: webhookWorkflow.organizationId,
+          status: "pending",
+        })
+      );
+      await vi.waitFor(() =>
+        expect(start).toHaveBeenLastCalledWith(expect.anything(), [
+          expect.objectContaining({
+            executionId: "exec-001",
+            workflowId: WORKFLOW_ID,
+            organizationId: webhookWorkflow.organizationId,
+            createdBy: OWNER_USER_ID,
+          }),
+        ])
+      );
       const data = await response.json();
       expect(data.executionId).toBe("exec-001");
       expect(data.status).toBe("running");

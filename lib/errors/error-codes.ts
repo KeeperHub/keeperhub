@@ -55,6 +55,16 @@ export type ErrorCode =
   | "BS-0001"
   | "ES-0001";
 
+/**
+ * Codes the reaper gives a `system_error` run that never started: P-0005 (never
+ * picked up) and P-0001 (timed out without a step log). No step ran, so such a
+ * run may still start late.
+ */
+export const REAPED_NEVER_RAN_CODES: readonly ErrorCode[] = [
+  "P-0001",
+  "P-0005",
+];
+
 export type ErrorCodeEntry = {
   code: ErrorCode;
   prefix: ErrorCodePrefix;
