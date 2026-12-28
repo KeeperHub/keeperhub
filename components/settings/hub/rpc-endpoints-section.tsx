@@ -132,7 +132,7 @@ export function RpcEndpointsSection(): React.ReactElement {
     [report]
   );
 
-  const { update, test, setOwnRpcOnly } = rpc;
+  const { update, test, setChainPolicy } = rpc;
   const actions = useMemo<RpcConfigActions>(
     () => ({
       onToggleEnabled: (config, enabled) => {
@@ -190,7 +190,7 @@ export function RpcEndpointsSection(): React.ReactElement {
       onDelete: setDeleting,
       onSetOwnRpcOnly: async (chainId, ownRpcOnly) => {
         try {
-          await setOwnRpcOnly(chainId, ownRpcOnly);
+          await setChainPolicy(chainId, { ownRpcOnly });
           toast.success(
             `${YOUR_ENDPOINTS_ONLY} is ${ownRpcOnly ? "on" : "off"} for ${chainName(chainId)}`
           );
@@ -201,8 +201,27 @@ export function RpcEndpointsSection(): React.ReactElement {
           );
         }
       },
+      onSetSendOption: async (chainId, changes, label) => {
+        try {
+          await setChainPolicy(chainId, changes);
+          const on = Object.values(changes).some(Boolean);
+          toast.success(
+            `${label} is ${on ? "on" : "off"} for ${chainName(chainId)}`
+          );
+        } catch (error) {
+          report(error, `Could not change ${label.toLowerCase()}.`);
+        }
+      },
     }),
-    [runRowAction, update, test, setOwnRpcOnly, chainName, report, ownRpcOnlyOn]
+    [
+      runRowAction,
+      update,
+      test,
+      setChainPolicy,
+      chainName,
+      report,
+      ownRpcOnlyOn,
+    ]
   );
 
   const editingChainType =

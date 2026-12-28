@@ -14,7 +14,7 @@ export function TotalsLine({
   return (
     <div
       className={cn(
-        "flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground text-xs",
+        "flex flex-wrap gap-x-3 gap-y-1 text-foreground/70 text-xs",
         className
       )}
       data-testid={testId}
@@ -41,7 +41,7 @@ export function ChartLegend({
   return (
     <div
       className={cn(
-        "flex items-center gap-4 text-muted-foreground text-xs",
+        "flex items-center gap-4 text-foreground/70 text-xs",
         className
       )}
     >

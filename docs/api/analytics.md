@@ -231,7 +231,7 @@ Usage is recorded per hour, so buckets are never narrower than one hour, and a w
 }
 ```
 
-`origin` is `org` for the organization's own endpoints and `platform` for KeeperHub endpoints, which carry `configId: null`. A breakdown row whose endpoint was removed keeps its usage with `configName: null` and `configRemoved: true`. `avgLatencyMs` and `maxLatencyMs` are `null` when there were no requests. `ownRpcOnlyChains` lists each chain on which the organization currently uses its own endpoints only, with the requests KeeperHub endpoints served on that chain in the range; `platformRequests` is expected to be `0` for each of them.
+`origin` is `org` for the organization's own endpoints and `platform` for KeeperHub endpoints, which carry `configId: null`. A breakdown row whose endpoint was removed keeps its usage with `configName: null` and `configRemoved: true`. `avgLatencyMs` and `maxLatencyMs` are `null` when there were no requests; `avgLatencyMs` can have decimals. `ownRpcOnlyChains` lists each chain on which the organization currently uses its own endpoints only, with the requests KeeperHub endpoints served on that chain in the range; `platformRequests` is expected to be `0` for each of them.
 
 ## Get Run Times
 

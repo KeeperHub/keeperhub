@@ -1,5 +1,9 @@
 import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from "@/lib/utils/duration";
-import { shortDuration, startupLength } from "@/lib/workflow/run-line";
+import {
+  formatAverageDuration,
+  measuredDuration,
+} from "@/lib/workflow/run-line";
+import { runPath } from "@/lib/workflow/run-links";
 import { shownStartupMs } from "@/lib/workflow/run-startup";
 import type {
   RunTimesMetric,
@@ -13,17 +17,22 @@ import type {
 
 const TENTH_MS = 100;
 
-/** An average is cut to 0.1s, and anything under that counts as 0.1s. */
+/** What an average writes of a time: milliseconds, tenths of a second, seconds or minutes. */
 function cutAverage(ms: number): number {
-  return Math.max(TENTH_MS, Math.floor(ms / TENTH_MS) * TENTH_MS);
+  let unit = MINUTE_MS;
+  if (ms < SECOND_MS) {
+    unit = 1;
+  } else if (ms < MINUTE_MS) {
+    unit = TENTH_MS;
+  } else if (ms < HOUR_MS) {
+    unit = SECOND_MS;
+  }
+  return Math.floor(ms / unit) * unit;
 }
 
-/** "12.6s" with one decimal up to a minute, then "1m 15s". */
+/** "<1ms", "540ms", "12.6s" with one decimal up to a minute, then "1m 15s". */
 export function averageText(ms: number): string {
-  const cut = cutAverage(ms);
-  return cut < MINUTE_MS
-    ? `${(cut / SECOND_MS).toFixed(1)}s`
-    : shortDuration(cut);
+  return ms < 1 ? measuredDuration(ms) : formatAverageDuration(ms);
 }
 
 export type ShownAverages = {
@@ -73,7 +82,7 @@ export function slowestRunText(
   metric: RunTimesMetric
 ): string {
   if (metric === "execution") {
-    return shortDuration(run.ms);
+    return measuredDuration(run.ms);
   }
   const created = Date.parse(run.createdAt);
   const source = Math.min(
@@ -94,7 +103,7 @@ export function slowestRunText(
       },
       0
     ) ?? exactMs;
-  return startupLength(
+  return measuredDuration(
     metric === "startup" ? startupMs : startupMs + run.ms - exactMs
   );
 }
@@ -150,9 +159,9 @@ export function recordedSinceText(
   return start < Date.parse(recordedSince) ? shortDay(recordedSince) : null;
 }
 
-/** Where a slowest run opens. */
+/** Opens the run in its workflow. */
 export function slowestRunHref(run: SlowestRun): string {
-  return `/workflows/${encodeURIComponent(run.workflowId)}?tab=runs`;
+  return runPath(run.workflowId, run.executionId);
 }
 
 /** "214 of 249", or a dash when no run had Low latency on. */
@@ -163,7 +172,7 @@ export function lowLatencyUseText(workflow: SlowestWorkflow): string {
 }
 
 type PlanState = {
-  /** Billing is on and the plan is known. */
+  /** Billing is on; then the plan is known. */
   canOffer: boolean;
   planLacksIt: boolean;
   /** Whether the reader may change a workflow. */

@@ -66,7 +66,7 @@ export function DeltaDisplay({
         <TooltipTrigger asChild>
           <button
             aria-label="About this percentage"
-            className="inline-flex items-center text-muted-foreground/70 transition-colors hover:text-foreground"
+            className="inline-flex items-center text-foreground/70 transition-colors hover:text-foreground"
             type="button"
           >
             <Info className="size-3" />

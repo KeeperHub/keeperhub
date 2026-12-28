@@ -49,11 +49,11 @@ export function FeatureUpgradeDialog({
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent>
         <DialogHeader>
-          <div className="flex items-center gap-2">
-            <Gem className="size-5 text-[var(--color-text-accent)]" />
+          <div className="flex items-center gap-2 px-6 sm:px-0">
+            <Gem className="size-5 shrink-0 text-[var(--color-text-accent)]" />
             <DialogTitle>{headline}</DialogTitle>
           </div>
-          <DialogDescription>
+          <DialogDescription className="text-foreground/70">
             {description ?? feature.upgradeCta ?? feature.description}
           </DialogDescription>
         </DialogHeader>

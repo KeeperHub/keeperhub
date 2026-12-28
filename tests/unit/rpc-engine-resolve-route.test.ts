@@ -547,3 +547,133 @@ describe("extra broadcast endpoints", () => {
     expect(bare.key).not.toBe(extra.key);
   });
 });
+
+describe("broadcast through KeeperHub", () => {
+  const withBroadcast: PlatformEndpoints = {
+    ...platform,
+    broadcast: [url("https://extra-broadcast.example.com/rpc")],
+  };
+
+  function policyState(policy: Partial<OrgRpcState["policy"]>): OrgRpcState {
+    return {
+      policy: { ownRpcOnly: false, ...policy },
+      configs: [config()],
+    };
+  }
+
+  function broadcastHosts(route: RpcRoute): string[] {
+    return route.broadcast.map((entry) => entry.hostname);
+  }
+
+  it("adds KeeperHub's primary and extras to an organization route when asked", () => {
+    const route = ok(
+      resolveRoute(
+        input({
+          platform: withBroadcast,
+          purpose: RpcPurpose.WRITE,
+          org: policyState({ broadcastViaKeeperhub: true }),
+        })
+      )
+    );
+    expect(route.primary.origin).toBe(RpcOrigin.ORG);
+    expect(broadcastHosts(route)).toEqual([
+      "kh-primary.example.com",
+      "extra-broadcast.example.com",
+    ]);
+  });
+
+  it("adds KeeperHub's primary when the chain has no extras", () => {
+    const route = ok(
+      resolveRoute(
+        input({
+          purpose: RpcPurpose.WRITE,
+          org: policyState({ broadcastViaKeeperhub: true }),
+        })
+      )
+    );
+    expect(broadcastHosts(route)).toEqual(["kh-primary.example.com"]);
+  });
+
+  it("stays off by default", () => {
+    const route = ok(
+      resolveRoute(input({ platform: withBroadcast, org: policyState({}) }))
+    );
+    expect(route.broadcast).toEqual([]);
+  });
+
+  it("never applies under own RPC only", () => {
+    const route = ok(
+      resolveRoute(
+        input({
+          platform: withBroadcast,
+          org: policyState({ ownRpcOnly: true, broadcastViaKeeperhub: true }),
+        })
+      )
+    );
+    expect(route.broadcast).toEqual([]);
+  });
+
+  it("never applies beside a private relay", () => {
+    const route = ok(
+      resolveRoute(
+        input({
+          platform: withBroadcast,
+          purpose: RpcPurpose.WRITE,
+          privateMempool: { strict: false },
+          org: policyState({ broadcastViaKeeperhub: true }),
+        })
+      )
+    );
+    expect(route.primary.role).toBe(RpcEndpointRole.PRIVATE);
+    expect(route.broadcast).toEqual([]);
+  });
+
+  it("never applies to subscriptions", () => {
+    const route = ok(
+      resolveRoute(
+        input({
+          platform: withBroadcast,
+          purpose: RpcPurpose.SUBSCRIBE,
+          org: policyState({ broadcastViaKeeperhub: true }),
+        })
+      )
+    );
+    expect(route.broadcast).toEqual([]);
+  });
+
+  it("keeps routes with and without it apart", () => {
+    const off = ok(resolveRoute(input({ org: policyState({}) })));
+    const on = ok(
+      resolveRoute(input({ org: policyState({ broadcastViaKeeperhub: true }) }))
+    );
+    expect(off.key).not.toBe(on.key);
+  });
+});
+
+describe("builders under own RPC only", () => {
+  function state(policy: Partial<OrgRpcState["policy"]>): OrgRpcState {
+    return { policy: { ownRpcOnly: false, ...policy }, configs: [config()] };
+  }
+
+  it("marks an own-RPC-only route whose organization allows builders", () => {
+    const route = ok(
+      resolveRoute(
+        input({
+          org: state({ ownRpcOnly: true, buildersUnderOwnRpcOnly: true }),
+        })
+      )
+    );
+    expect(route.buildersUnderOwnRpcOnly).toBe(true);
+  });
+
+  it("leaves the mark off otherwise", () => {
+    const plain = ok(
+      resolveRoute(input({ org: state({ buildersUnderOwnRpcOnly: true }) }))
+    );
+    const strict = ok(
+      resolveRoute(input({ org: state({ ownRpcOnly: true }) }))
+    );
+    expect(plain.buildersUnderOwnRpcOnly).toBeUndefined();
+    expect(strict.buildersUnderOwnRpcOnly).toBeUndefined();
+  });
+});

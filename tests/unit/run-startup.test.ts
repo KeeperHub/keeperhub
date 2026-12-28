@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { measuredDuration } from "@/lib/workflow/run-line";
 import {
   causedAtText,
   executionValue,
@@ -10,7 +11,8 @@ import {
   scheduleTimeNote,
   shownRunStatus,
   shownStartupMs,
-  startupAction,
+  showsOfferClosed,
+  startupOffer,
   startupPartHelp,
   startupParts,
   startupSentence,
@@ -103,21 +105,31 @@ function partTexts(r: RunWithTimes, now = SOURCE): string[] {
 
 describe("what a run used", () => {
   it("shows what it really used once it has started", () => {
-    expect(latencyOf(run({ lowLatencySetting: true }))).toBe("standard");
-    expect(latencyOf(run({ startType: "low-latency" }))).toBe("low");
-    expect(latencyOf(run({ startType: "in-process" }))).toBeNull();
-    expect(latencyOf(run({ startType: null }))).toBeNull();
+    expect(latencyOf(run({ lowLatencySetting: true }), false)).toBe("standard");
+    expect(latencyOf(run({ startType: "low-latency" }), false)).toBe("low");
+    expect(latencyOf(run({ startType: "in-process" }), false)).toBeNull();
+    expect(latencyOf(run({ startType: null }), false)).toBeNull();
   });
 
   it("shows the setting until then, and when it never started", () => {
-    expect(latencyOf(run({ ...WAITING, lowLatencySetting: true }))).toBe("low");
-    expect(latencyOf(run(NEVER))).toBe("standard");
-    expect(latencyOf(run({ ...WAITING, lowLatencySetting: null }))).toBeNull();
+    expect(latencyOf(run({ ...WAITING, lowLatencySetting: true }), false)).toBe(
+      "low"
+    );
+    expect(latencyOf(run(NEVER), false)).toBe("standard");
+    expect(
+      latencyOf(run({ ...WAITING, lowLatencySetting: null }), false)
+    ).toBeNull();
+  });
+
+  it("shows Standard for a waiting run whose plan lacks Low latency", () => {
+    const on = { lowLatencySetting: true };
+    expect(latencyOf(run({ ...WAITING, ...on }), true)).toBe("standard");
+    expect(latencyOf(run({ ...NEVER, ...on }), true)).toBe("low");
   });
 
   it("shows nothing for a refused run or one from before", () => {
-    expect(latencyOf(run(REFUSED))).toBeNull();
-    expect(latencyOf(run(OLD))).toBeNull();
+    expect(latencyOf(run(REFUSED), false)).toBeNull();
+    expect(latencyOf(run(OLD), false)).toBeNull();
     expect(hasStartup(run(REFUSED))).toBe(false);
     // An expired price signal keeps its times.
     const expired = {
@@ -150,28 +162,33 @@ describe("what a run used", () => {
 });
 
 describe("the sentence", () => {
+  const byApi = { trigger: "api", sourceAt: null } as const;
   it.each([
     [
       { startType: "low-latency" },
-      "Used a warm runner, usually ready in under 1s.",
+      "Low latency was on, so this run used a warm runner.",
     ],
-    [{}, "Used a new runner, usually ready in 10-20s."],
+    [{}, "Low latency was off, so this run used a new runner."],
     [
-      { lowLatencyFallbackReason: "none_free" },
-      "Used instead of Low latency: no warm runner was available.",
+      { ...byApi, lowLatencyFallbackReason: null, lowLatencySetting: null },
+      "Runs started by hand, by a webhook or through the API do not use Low latency.",
     ],
+    [{ lowLatencyFallbackReason: null }, "This run used a new runner."],
     [
       { startType: "in-process" },
-      "Started inside KeeperHub, without a runner.",
+      "This run did not need a runner, so Low latency does not apply.",
     ],
     [{ startType: null }, null],
-    [WAITING, "Uses a new runner, usually ready in 10-20s."],
+    [WAITING, "Low latency was off, so this run will use a new runner."],
     [
       { ...WAITING, lowLatencySetting: true },
-      "Low latency is on. It is used when a warm runner is available.",
+      "Low latency was on. This run uses a warm runner if one is available.",
     ],
-    [NEVER, "Low latency was off."],
-    [{ ...NEVER, lowLatencySetting: true }, "Low latency was on."],
+    [NEVER, "Low latency was off, and this run stopped before it started."],
+    [
+      { ...NEVER, lowLatencySetting: true },
+      "Low latency was on, but this run stopped before it started.",
+    ],
     [OLD, null],
   ] satisfies [Partial<RunWithTimes>, string | null][])(
     "%o",
@@ -181,75 +198,94 @@ describe("the sentence", () => {
   );
 
   it.each([
+    ["none_free", "no warm runner was available."],
     [
       "org_limited",
-      "your organization used all its Low latency runs for that minute.",
+      "the organization had used all its Low latency runs for that minute.",
     ],
-    ["not_entitled", "not included in your plan."],
+    ["not_entitled", "the plan did not include it."],
     ["unavailable", "this KeeperHub has no warm runners."],
-    ["other", "not possible for this run."],
+    ["other", "it was not possible for this run."],
   ] as const)("says why Low latency was not used: %s", (reason, expected) => {
     expect(
       startupSentence(run({ lowLatencyFallbackReason: reason }), false)
-    ).toBe(`Used instead of Low latency: ${expected}`);
+    ).toBe(`Low latency was on, but ${expected}`);
   });
 
   it("says when the plan does not include a setting that is on", () => {
     expect(
       startupSentence(run({ ...WAITING, lowLatencySetting: true }), true)
-    ).toBe("Low latency is on, but your plan does not include it.");
+    ).toBe("Low latency was on, but the plan does not include it.");
   });
 });
 
-describe("the button", () => {
+describe("the offer", () => {
   const paid = {
-    canOffer: true,
+    isPlanKnown: true,
+    hasBilling: true,
     planLacksIt: false,
-    canTurnOn: true,
-    canEdit: true,
-  };
+    settingToday: "standard",
+  } as const;
   const free = { ...paid, planLacksIt: true };
+  const notEntitled = run({ lowLatencyFallbackReason: "not_entitled" });
 
-  it("offers the setting only while it is off, to people who can change it", () => {
-    expect(startupAction(run(), paid)).toBe("turn-on");
-    expect(startupAction(run(WAITING), paid)).toBe("turn-on");
-    expect(startupAction(run(), free)).toBe("get");
-    expect(startupAction(run(), { ...paid, canTurnOn: false })).toBeNull();
-    expect(startupAction(run(NEVER), paid)).toBeNull();
+  it("is the setting on a plan that has it, else the plan", () => {
+    for (const r of [run(), run(WAITING), notEntitled]) {
+      expect(startupOffer(r, paid)).toBe("turn-on");
+      expect(startupOffer(r, free)).toBe("get");
+    }
   });
 
-  it("offers nothing while the plan is not known", () => {
-    const unknown = { ...paid, canOffer: false };
-    expect(startupAction(run(), unknown)).toBeNull();
-    expect(
-      startupAction(run({ lowLatencyFallbackReason: "not_entitled" }), unknown)
-    ).toBeNull();
+  it("waits for a start where it is not known to help", () => {
+    const byHand = run({
+      ...WAITING,
+      trigger: "manual",
+      lowLatencySetting: null,
+    });
+    expect(startupOffer(byHand, paid)).toBeNull();
+    expect(startupOffer(byHand, free)).toBeNull();
+    const wasOn = run({ ...WAITING, lowLatencySetting: true });
+    expect(startupOffer(wasOn, paid)).toBeNull();
+    expect(startupOffer(wasOn, free)).toBe("get");
+    const selfHosted = { ...paid, hasBilling: false };
+    expect(startupOffer(run(WAITING), selfHosted)).toBeNull();
+    expect(startupOffer(run(), selfHosted)).toBe("turn-on");
   });
 
-  it("offers the upgrade while the plan lacks it", () => {
-    const notEntitled = run({ lowLatencyFallbackReason: "not_entitled" });
-    expect(startupAction(notEntitled, free)).toBe("upgrade");
-    expect(startupAction(notEntitled, paid)).toBeNull();
-    expect(startupAction(notEntitled, { ...free, canEdit: false })).toBeNull();
-    expect(
-      startupAction(run({ ...WAITING, lowLatencySetting: true }), free)
-    ).toBe("upgrade");
+  it("is only the plan while the setting is on", () => {
+    expect(startupOffer(run(), { ...paid, settingToday: "low" })).toBeNull();
+    expect(startupOffer(notEntitled, { ...free, settingToday: "low" })).toBe(
+      "get"
+    );
+  });
+
+  it("is there when the length of the runner start is not known", () => {
+    expect(startupOffer(run({ runnerStartMs: null }), paid)).toBe("turn-on");
+  });
+
+  it("is not there without a setting to change or a known plan", () => {
+    expect(startupOffer(run(), { ...free, settingToday: null })).toBeNull();
+    expect(startupOffer(run(), { ...paid, isPlanKnown: false })).toBeNull();
   });
 
   it.each([
-    ["none_free", "learn-more"],
-    ["org_limited", "learn-more"],
-    ["other", "learn-more"],
-    ["unavailable", null],
-  ] as const)("%s: %s, for everyone", (reason, expected) => {
-    expect(
-      startupAction(run({ lowLatencyFallbackReason: reason }), {
-        canOffer: false,
-        planLacksIt: false,
-        canTurnOn: false,
-        canEdit: false,
-      })
-    ).toBe(expected);
+    ["Low latency was tried", { lowLatencyFallbackReason: "none_free" }],
+    ["there are no warm runners", { lowLatencyFallbackReason: "unavailable" }],
+    ["Low latency did not apply", { lowLatencyFallbackReason: null }],
+    ["the runner was fast anyway", { runnerStartMs: 900 }],
+    ["the run never started", NEVER],
+  ] satisfies [string, Partial<RunWithTimes>][])(
+    "is not there when %s",
+    (_, overrides) => {
+      expect(startupOffer(run(overrides), free)).toBeNull();
+    }
+  );
+
+  it("shows under a closed Startup only on a slow run that succeeded", () => {
+    expect(showsOfferClosed(run({ runnerStartMs: 5000 }))).toBe(true);
+    expect(showsOfferClosed(run({ runnerStartMs: 4999 }))).toBe(false);
+    expect(showsOfferClosed(run({ runnerStartMs: null }))).toBe(false);
+    expect(showsOfferClosed(run({ status: "error" }))).toBe(false);
   });
 });
 
@@ -266,6 +302,7 @@ describe("the three parts", () => {
     const r = run({
       sourceAt: at(700),
       startedAt: at(2600),
+      pickedUpAt: at(3900),
       triggerDelayMs: 1900,
       queueMs: 1300,
       startupMs: 32_900,
@@ -277,6 +314,94 @@ describe("the three parts", () => {
     expect(lengths[0] + lengths[1] + lengths[2]).toBe(
       shownStartupMs(r, SOURCE)
     );
+  });
+
+  it.each([
+    // [trigger delay, queue, runner start], the total and the parts as shown.
+    ["10 seconds from x.999 are not 11", [3000, 3000, 4001], "10s", "3s 3s 4s"],
+    [
+      "what cutting leaves goes to the longest",
+      [1900, 1300, 29_700],
+      "32s",
+      "1s 1s 30s",
+    ],
+    [
+      "so a quick runner start stays quick",
+      [7900, 1900, 1200],
+      "11s",
+      "9s 1s 1s",
+    ],
+    [
+      "a part under a second stays itself",
+      [2000, 700, 30_300],
+      "33s",
+      "2s 700ms 30s",
+    ],
+    ["also when it is the last", [11_900, 1000, 300], "13s", "11s 1s 300ms"],
+    [
+      "under 10 seconds all keep a decimal",
+      [3000, 3000, 3999],
+      "9.9s",
+      "3s 3s 3.9s",
+    ],
+  ] as const)("%s", (_label, [delay, queue, runner], total, parts) => {
+    const start = 999;
+    const r = run({
+      sourceAt: at(start),
+      startedAt: at(start + delay),
+      pickedUpAt: at(start + delay + queue),
+      executionStartedAt: at(start + delay + queue + runner),
+      triggerDelayMs: delay,
+      queueMs: queue,
+      runnerStartMs: runner,
+      startupMs: delay + queue + runner,
+    });
+    expect(measuredDuration(shownStartupMs(r, SOURCE) ?? 0)).toBe(total);
+    expect(
+      startupParts(r, SOURCE)
+        .map((part) =>
+          "word" in part ? part.word : measuredDuration(part.lengthMs)
+        )
+        .join(" ")
+    ).toBe(parts);
+  });
+
+  it("counts across 10 seconds without a jump", () => {
+    const r = run({ ...QUEUED, sourceAt: at(999), startedAt: at(2999) });
+    const shown = [9900, 10_001, 10_900, 11_000].map((ms) => {
+      const now = SOURCE + 999 + ms;
+      const queue = startupParts(r, now)[1];
+      return [
+        shownStartupMs(r, now),
+        "word" in queue ? queue.word : queue.lengthMs,
+      ];
+    });
+    expect(shown).toEqual([
+      [9900, 7900],
+      [10_000, 8000],
+      [10_000, 8000],
+      [11_000, 9000],
+    ]);
+  });
+
+  it("never changes a finished part while the next one counts", () => {
+    const r = run({
+      ...WAITING,
+      startedAt: at(1900),
+      pickedUpAt: at(31_600),
+      triggerDelayMs: 1900,
+      queueMs: 29_700,
+    });
+    expect(partTexts(r, SOURCE + 32_100)).toEqual([
+      "Trigger delay: 1000",
+      "Queue: 29000",
+      "Runner start: 500 counting",
+    ]);
+    expect(partTexts(r, SOURCE + 32_700)).toEqual([
+      "Trigger delay: 1000",
+      "Queue: 29000",
+      "Runner start: 1000 counting",
+    ]);
   });
 
   it("counts the current part while waiting", () => {
@@ -516,7 +641,26 @@ describe("the Execution heading", () => {
     [REFUSED, "Never started"],
     [OLD, "900ms"],
     [{ ...OLD, executionMs: null }, "-"],
+    [{ executionMs: 0 }, "<1ms"],
     [{ status: "running", executionMs: null, completedAt: null }, "4s"],
+    [
+      {
+        status: "running",
+        executionMs: null,
+        completedAt: null,
+        executionStartedAt: at(37_000),
+      },
+      "<1ms",
+    ],
+    [
+      {
+        status: "running",
+        executionMs: null,
+        completedAt: null,
+        executionStartedAt: at(37_001),
+      },
+      "Not yet",
+    ],
   ] satisfies [Partial<RunWithTimes>, string][])(
     "%o reads %s",
     (overrides, expected) => {
@@ -570,13 +714,13 @@ describe("the schedule's own time", () => {
 
   it("is given when the schedule's clock differed", () => {
     expect(scheduleTimeNote(run(), cron("America/New_York"), READER)).toBe(
-      "Schedule time: 16:00:00, New York"
+      "In the schedule's current time zone: 16:00:00, New York"
     );
     expect(scheduleTimeNote(run(), cron("Asia/Tokyo"), READER)).toBe(
-      "Schedule time: Dec 23, 06:00:00, Tokyo"
+      "In the schedule's current time zone: Dec 23, 06:00:00, Tokyo"
     );
     expect(scheduleTimeNote(run(), cron(""), READER)).toBe(
-      "Schedule time: 21:00:00, UTC"
+      "In the schedule's current time zone: 21:00:00, UTC"
     );
   });
 

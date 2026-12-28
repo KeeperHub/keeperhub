@@ -6,24 +6,30 @@ import { LowLatencyUpgradeButton } from "@/components/billing/low-latency-upgrad
 import { Button } from "@/components/ui/button";
 import { ExplainedText, TOOLTIP_SURFACE } from "@/components/ui/explained-text";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useFeatureLock } from "@/hooks/use-features";
 import { cn } from "@/lib/utils";
-import { LOW_LATENCY_START_FEATURE_ID } from "@/lib/workflow/execution-priority";
-import { startupLength } from "@/lib/workflow/run-line";
+import { measuredDuration } from "@/lib/workflow/run-line";
 import {
   clockTime,
+  type Latency,
   latencyOf,
   type RunWithTimes,
+  type StartupOffer,
   type StartupPart,
-  startupAction,
   startupPartHelp,
   startupParts,
   startupSentence,
 } from "@/lib/workflow/run-startup";
-import { StartTypeLabel } from "./start-type-label";
+import { LatencyIcon, StartTypeLabel } from "./start-type-label";
 
-const LOW_LATENCY_DOCS_URL =
-  "https://docs.keeperhub.com/keeper-runs/startup#why-no-warm-runner-was-available";
+const DOCS_URL = "https://docs.keeperhub.com/keeper-runs/startup";
+
+/** Why Low latency was not used, else what the two latencies are. */
+function docsUrl(run: RunWithTimes): string {
+  const reason = run.lowLatencyFallbackReason;
+  return reason && reason !== "not_requested"
+    ? `${DOCS_URL}#why-no-warm-runner-was-available`
+    : `${DOCS_URL}#standard-latency-and-low-latency`;
+}
 
 function PartRow({
   part,
@@ -56,7 +62,7 @@ function PartRow({
               aria-hidden={isCounting ? true : undefined}
               className="min-w-12 text-right"
             >
-              {startupLength(timed.lengthMs)}
+              {measuredDuration(timed.lengthMs)}
             </span>
             {isCounting && (
               <span className="sr-only">not finished yet</span>
@@ -90,92 +96,116 @@ function PartRow({
   );
 }
 
-type RunStartupProps = {
-  run: RunWithTimes;
-  now: number;
-  stoppedBarClass: string;
-  /** The reader may change this workflow. */
-  canEdit: boolean;
-  /** The workflow's trigger has the setting, and it is off today. */
-  isOffToday: boolean;
-  /** Opens the setting: here, or with a link in a new tab. */
-  onTurnOn: (() => void) | { href: string };
-};
+/** Opens the setting: here, or with a link in a new tab. */
+export type TurnOn = (() => void) | { href: string };
+
+/** One row under Startup: closed it names the benefit, open the fact about Runner start. */
+export function StartupOfferRow({
+  offer,
+  isStartupOpen,
+  onTurnOn,
+}: {
+  offer: StartupOffer;
+  isStartupOpen: boolean;
+  onTurnOn: TurnOn;
+}): ReactNode {
+  return (
+    <div
+      className={cn(
+        "flex min-h-6 items-center justify-between gap-2 pb-1 pl-5.5 text-xs",
+        isStartupOpen && "pt-1"
+      )}
+      data-testid="startup-offer"
+    >
+      <span className="text-foreground/70">
+        {isStartupOpen ? "Can be under 1s" : "Faster startup"}
+      </span>
+      {offer === "get" ? (
+        <LowLatencyUpgradeButton />
+      ) : (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            {typeof onTurnOn === "function" ? (
+              <Button
+                className="gap-1"
+                onClick={onTurnOn}
+                size="xs"
+                type="button"
+                variant="outline"
+              >
+                Turn on <StartTypeLabel className="gap-1" latency="low" />
+              </Button>
+            ) : (
+              <Button asChild className="gap-1" size="xs" variant="outline">
+                <a
+                  aria-label="Turn on Low latency, opens in a new tab"
+                  href={onTurnOn.href}
+                  rel="noopener"
+                  target="_blank"
+                >
+                  Turn on <StartTypeLabel className="gap-1" latency="low" />
+                  <ExternalLink aria-hidden="true" className="size-3" />
+                </a>
+              </Button>
+            )}
+          </TooltipTrigger>
+          <TooltipContent className={cn(TOOLTIP_SURFACE, "max-w-xs")}>
+            Opens the setting. Applies to future runs.
+          </TooltipContent>
+        </Tooltip>
+      )}
+    </div>
+  );
+}
+
+function latencyValue(run: RunWithTimes, latency: Latency): string {
+  if (latency === "standard") {
+    return "Standard";
+  }
+  return run.startState === "waiting" ? "Low if available" : "Low";
+}
 
 /** What the Startup group of an opened run shows. */
 export function RunStartup({
   run,
   now,
   stoppedBarClass,
-  canEdit,
-  isOffToday,
-  onTurnOn,
-}: RunStartupProps): ReactNode {
-  const { canOffer, locked } = useFeatureLock(LOW_LATENCY_START_FEATURE_ID);
-  const latency = latencyOf(run);
-  const sentence = startupSentence(run, locked);
-  const action = startupAction(run, {
-    canOffer,
-    planLacksIt: locked,
-    canEdit,
-    canTurnOn: canEdit && isOffToday,
-  });
+  planLacksIt,
+}: {
+  run: RunWithTimes;
+  now: number;
+  stoppedBarClass: string;
+  planLacksIt: boolean;
+}): ReactNode {
+  const latency = latencyOf(run, planLacksIt);
+  const sentence = startupSentence(run, planLacksIt);
   return (
-    <div className="space-y-2 pb-1 pl-5.5" data-testid="run-startup">
-      {latency && (
-        <div className="flex min-h-6 flex-wrap items-center justify-between gap-2 text-xs">
-          <StartTypeLabel latency={latency} />
-          {action === "turn-on" && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                {typeof onTurnOn === "function" ? (
-                  <Button
-                    onClick={onTurnOn}
-                    size="xs"
-                    type="button"
-                    variant="outline"
-                  >
-                    Turn on Low latency
-                  </Button>
-                ) : (
-                  <Button asChild size="xs" variant="outline">
-                    <a
-                      aria-label="Turn on Low latency, opens in a new tab"
-                      href={onTurnOn.href}
-                      rel="noopener"
-                      target="_blank"
-                    >
-                      Turn on Low latency
-                      <ExternalLink aria-hidden="true" className="size-3" />
-                    </a>
-                  </Button>
-                )}
-              </TooltipTrigger>
-              <TooltipContent className={cn(TOOLTIP_SURFACE, "max-w-xs")}>
-                Opens the setting. Applies to future runs.
-              </TooltipContent>
-            </Tooltip>
+    <div className="space-y-3 pb-1 pl-5.5" data-testid="run-startup">
+      {sentence && (
+        <div className="space-y-0.5 text-xs">
+          {latency && (
+            <div className="flex min-h-6 items-center justify-between gap-2">
+              <span className="text-foreground/70">Startup latency</span>
+              <span className="flex items-center gap-1.5">
+                <LatencyIcon latency={latency} />
+                {latencyValue(run, latency)}
+              </span>
+            </div>
           )}
-          {action === "get" && (
-            <LowLatencyUpgradeButton label="Get Low latency" />
-          )}
-          {action === "upgrade" && <LowLatencyUpgradeButton label="Upgrade" />}
-          {action === "learn-more" && (
-            <Button asChild size="xs" variant="outline">
-              <a
-                aria-label="Learn more about warm runners, opens in a new tab"
-                href={LOW_LATENCY_DOCS_URL}
-                rel="noopener noreferrer"
-                target="_blank"
-              >
-                Learn more
-                <ExternalLink aria-hidden="true" className="size-3" />
-              </a>
-            </Button>
-          )}
+          <p className="text-foreground/70">
+            {sentence}{" "}
+            <a
+              aria-label="Learn more about Low latency, opens in a new tab"
+              className="whitespace-nowrap text-foreground underline underline-offset-2"
+              href={docsUrl(run)}
+              rel="noopener noreferrer"
+              target="_blank"
+            >
+              Learn more
+            </a>
+          </p>
         </div>
       )}
-      {sentence && <p className="text-foreground/70 text-xs">{sentence}</p>}
       <ul className="space-y-2">
         {startupParts(run, now).map((part) => (
           <PartRow

@@ -74,6 +74,8 @@ async function processSection<T>(
   /** Shows the server's message where the reader asked, instead of a toast. */
   onTooLong?: (message: string) => void
 ): Promise<void> {
+  // The request was started for this call.
+  const sentAt = Date.now();
   if (ctx.aborted) {
     return;
   }
@@ -116,7 +118,7 @@ async function processSection<T>(
   if (!res.ok) {
     throw new Error(`${label} fetch failed: ${res.status}`);
   }
-  noteServerDate(res.headers?.get("date") ?? null);
+  noteServerDate(res.headers?.get("date") ?? null, sentAt);
   const data = (await res.json()) as T;
   if (!ctx.aborted) {
     onSuccess(data);
@@ -410,12 +412,13 @@ export function useAnalytics(): UseAnalyticsReturn {
       withoutTotal: true,
     });
     const signal = abortControllerRef.current?.signal;
+    const sentAt = Date.now();
     try {
       const response = await fetch(`/api/analytics/runs?${query}`, { signal });
       if (!response.ok) {
         return false;
       }
-      noteServerDate(response.headers?.get("date") ?? null);
+      noteServerDate(response.headers?.get("date") ?? null, sentAt);
       const rows = (await response.json()) as WireRunsResponse;
       // Another page or filter was chosen meanwhile: this answer is not its.
       if (store.get(analyticsRunsAtom) !== shown || signal?.aborted) {

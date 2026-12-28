@@ -26,27 +26,13 @@ import {
   SKIPPED_BILLING_TEXT,
 } from "@/lib/errors/execution-status";
 import { cn } from "@/lib/utils";
+import { formatAverageDuration } from "@/lib/workflow/run-line";
 import { ExactFigure } from "./exact-figure";
 import {
   COMPARISON_LABELS,
   computeDelta,
   DeltaDisplay,
 } from "./period-comparison";
-
-export function formatDuration(ms: number | null): string {
-  if (ms === null) {
-    return "-";
-  }
-  if (ms < 1000) {
-    return `${Math.round(ms)}ms`;
-  }
-  if (ms < 60_000) {
-    return `${(ms / 1000).toFixed(1)}s`;
-  }
-  const minutes = Math.floor(ms / 60_000);
-  const seconds = Math.round((ms % 60_000) / 1000);
-  return `${minutes}m ${seconds}s`;
-}
 
 // Shown on Total Runs, where a user notices runs are missing: skipped and not
 // landed runs are neither a success nor a failure, so they belong in no rate.
@@ -134,20 +120,20 @@ export function KpiCard({
             <div className="flex items-center gap-1">
               {labelHelp ? (
                 <ExplainedText
-                  className="-my-1 min-h-0 py-1 text-muted-foreground text-sm"
+                  className="-my-1 min-h-0 py-1 text-foreground/70 text-sm"
                   text={labelHelp}
                 >
                   {label}
                 </ExplainedText>
               ) : (
-                <p className="text-sm text-muted-foreground">{label}</p>
+                <p className="text-sm text-foreground/70">{label}</p>
               )}
               {tooltip ? (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <button
                       aria-label={`About ${label}`}
-                      className="inline-flex items-center text-muted-foreground/70 transition-colors hover:text-foreground"
+                      className="inline-flex items-center text-foreground/70 transition-colors hover:text-foreground"
                       type="button"
                     >
                       <Info className="size-3" />
@@ -300,7 +286,7 @@ export function KpiCards(): ReactNode {
         icon: <Clock className="size-5" />,
         label: "Avg Execution",
         labelHelp: AVERAGE_EXECUTION_HELP,
-        value: formatDuration(summary.avgDurationMs),
+        value: formatAverageDuration(summary.avgDurationMs),
         delta: durationDelta,
         deltaTooltip: deltaTooltip("average Execution"),
         invertDeltaColor: true,

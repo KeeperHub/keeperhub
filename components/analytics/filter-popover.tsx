@@ -75,7 +75,7 @@ export function FilterPopover({
               {selectedCount}
             </Badge>
           )}
-          <ChevronDown className="size-3.5 text-muted-foreground" />
+          <ChevronDown className="size-3.5 text-foreground/70" />
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -97,7 +97,7 @@ export function FilterPopover({
           ) : null}
         </div>
         <div className="flex items-center justify-between border-t px-2 py-1.5">
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-[11px] text-foreground/70">
             {selectedCount > 0 ? `${selectedCount} selected` : "Showing all"}
           </span>
           <div className="flex items-center gap-1">

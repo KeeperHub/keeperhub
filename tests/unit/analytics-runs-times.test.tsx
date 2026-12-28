@@ -4,7 +4,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { access } = vi.hoisted(() => ({ access: { canEdit: true } }));
+const { access, plan } = vi.hoisted(() => ({
+  access: { canEdit: true },
+  plan: { locked: false, isPlanKnown: true, hasBilling: true },
+}));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/hooks/use-org-access", () => ({ useOrgAccess: () => access }));
 vi.mock("next/navigation", () => {
@@ -20,7 +23,7 @@ vi.mock("@/lib/auth-client", () => {
   return { authClient: { useActiveOrganization: () => organization } };
 });
 vi.mock("@/hooks/use-features", () => ({
-  useFeatureLock: () => ({ locked: false, canOffer: true }),
+  useFeatureLock: () => plan,
 }));
 
 import { RunsTable } from "@/components/analytics/runs-table";
@@ -209,7 +212,7 @@ describe("the Startup and Execution columns", () => {
     expect(cell("pending", "execution")).toBe("-");
     expect(cell("never", "startup")).toContain("5m 40s");
     expect(cell("never", "execution")).toBe("-");
-    expect(cell("hand", "startup")).toBe("0.3s");
+    expect(cell("hand", "startup")).toBe("300ms");
     expect(cell("before", "execution")).toBe("4.2s");
     // Its trigger time is not known, but its latency is.
     expect(cell("event", "startup")).toBe("Standard latency-");
@@ -240,6 +243,7 @@ describe("the Startup and Execution columns", () => {
     access.canEdit = true;
     expect(container.textContent).toContain("Runner start");
     expect(container.textContent).not.toContain("Turn on Low latency");
+    expect(container.textContent).not.toContain("Can be under 1s");
   });
 
   it("links Turn on Low latency to the workflow in a new tab, unless it is deleted", async () => {
@@ -262,6 +266,113 @@ describe("the Startup and Execution columns", () => {
     expect(links).toHaveLength(1);
     expect(links[0].getAttribute("href")).toBe("/workflows/wf-a");
     expect(links[0].target).toBe("_blank");
+  });
+});
+
+describe("the Low latency offer of an opened row", () => {
+  const open = async (extra: Partial<UnifiedRun>): Promise<string> => {
+    store.set(analyticsRunsAtom, page([run("a", extra)]));
+    await show();
+    await act(async () =>
+      container.querySelector<HTMLElement>("tbody tr")?.click()
+    );
+    return (
+      container.querySelector('[data-testid="startup-offer"]')?.textContent ??
+      "none"
+    );
+  };
+
+  it("shows under a closed Startup after a slow Runner start", async () => {
+    expect(await open({})).toContain("Faster startup");
+  });
+
+  it.each([
+    ["a quick Runner start", { runnerStartMs: 4900 }],
+    [
+      "Low latency",
+      { startType: "low-latency", lowLatencyFallbackReason: null },
+    ],
+    ["no warm runner free", { lowLatencyFallbackReason: "none_free" }],
+  ] as [string, Partial<UnifiedRun>][])(
+    "is not there after %s",
+    async (_name, extra) => {
+      expect(await open(extra)).toBe("none");
+    }
+  );
+});
+
+describe("the lengths of a loop in an opened row", () => {
+  const step = (
+    id: string,
+    from: number,
+    to: number,
+    extra: Record<string, unknown> = {}
+  ): Record<string, unknown> => ({
+    id,
+    nodeId: id,
+    nodeName: id,
+    nodeType: "action",
+    status: "success",
+    startedAt: at(from),
+    completedAt: at(to),
+    durationMs: to - from,
+    error: null,
+    iterationIndex: null,
+    forEachNodeId: null,
+    network: null,
+    gasCostWei: null,
+    sponsored: false,
+    rpcOrigin: null,
+    rpcConfigId: null,
+    rpcConfigName: null,
+    rpcFailedOver: false,
+    rpcEndpoints: [],
+    ...extra,
+  });
+  const openWith = async (steps: Record<string, unknown>[]): Promise<void> => {
+    vi.mocked(fetch).mockImplementation(async () => Response.json(steps));
+    store.set(analyticsRunsAtom, page([run("a")]));
+    await show();
+    await act(async () =>
+      container.querySelector<HTMLElement>("tbody tr")?.click()
+    );
+  };
+  const iterations = (): (string | null)[] =>
+    [...container.querySelectorAll("button")]
+      .map((button) => button.textContent)
+      .filter((text) => text?.startsWith("Iteration"));
+
+  const loop = { nodeType: "For Each" };
+  const inside = (parent: string, iterationIndex: number) => ({
+    forEachNodeId: parent,
+    iterationIndex,
+  });
+
+  it("count steps that ran at the same time once", async () => {
+    await openWith([
+      step("loop", 0, 0, loop),
+      step("read", 100, 1100, inside("loop", 0)),
+      step("write", 200, 2100, inside("loop", 0)),
+      step("again", 2100, 2100, inside("loop", 1)),
+    ]);
+    expect(iterations()).toEqual(["Iteration 12s", "Iteration 2<1ms"]);
+    // The loop's own step took no time; the row has its iterations' 2 seconds.
+    expect(
+      container.querySelector('[data-testid="analytics-step"]')?.textContent
+    ).toContain("2s");
+  });
+
+  it("are left out where a step may be under the wrong iteration", async () => {
+    await openWith([
+      step("loop", 0, 0, loop),
+      step("inner", 100, 100, { ...loop, ...inside("loop", 0) }),
+      step("inner", 2000, 2000, {
+        ...loop,
+        ...inside("loop", 1),
+        id: "inner2",
+      }),
+    ]);
+    expect(iterations()).toEqual(["Iteration 1", "Iteration 2"]);
   });
 });
 

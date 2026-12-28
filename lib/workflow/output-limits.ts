@@ -20,6 +20,9 @@ export type TruncatedOutputMarker = {
   _truncated: true;
   originalSize: number;
   preview: string;
+  /** Kept from a step's output, when it has them. */
+  transactionHash?: unknown;
+  chainId?: unknown;
 };
 
 export function isTruncatedOutput(

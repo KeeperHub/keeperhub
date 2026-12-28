@@ -198,12 +198,14 @@ export const currentWorkflowShareExecutionStatusAtom = atom<boolean>(false);
 
 // UI state atoms
 export const propertiesPanelActiveTabAtom = atom<string>("properties");
-// Set to bring the focus to Startup Priority once the trigger's settings show.
-export const focusStartupPriorityAtom = atom<boolean>(false);
+// Set to bring the focus to Startup latency once the trigger's settings show.
+export const focusStartupLatencyAtom = atom<boolean>(false);
 // Increment to trigger an immediate Runs panel refresh (e.g. after execute)
 export const runsRefreshTriggerAtom = atom<number>(0);
 export const showMinimapAtom = atom(false);
 export const selectedExecutionIdAtom = atom<string | null>(null);
+// The run a `?run=` link last opened, so it opens once and not at each return to the tab
+export const openedRunLinkAtom = atom<string | null>(null);
 export const rightPanelWidthAtom = atom<string | null>(null);
 // Width (in viewport %) shared by the right-docked editor panels (node config
 // + version history) so they stay the same size and a resize on either keeps

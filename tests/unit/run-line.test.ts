@@ -2,13 +2,15 @@ import { describe, expect, it } from "vitest";
 
 import {
   exactDuration,
+  formatAverageDuration,
+  formatDuration,
+  measuredDuration,
   parseDurationMs,
   type RunLine,
   runLineSpoken,
   runLineTitle,
   shortDuration,
   shortTimeAgo,
-  startupLength,
   stepCountLabel,
 } from "@/lib/workflow/run-line";
 
@@ -96,16 +98,56 @@ describe("shortDuration", () => {
   });
 });
 
-describe("startupLength", () => {
+describe("measuredDuration", () => {
   it.each([
-    [0, "0.1s"],
-    [99, "0.1s"],
-    [250, "0.2s"],
-    [999, "0.9s"],
-    [2300, "2.3s"],
+    [0, "<1ms"],
+    [1, "1ms"],
+    [40, "40ms"],
+    [99, "99ms"],
+    [999, "999ms"],
+    [2390, "2.3s"],
     [340 * SECOND, "5m 40s"],
-  ])("%i ms reads %s, never in milliseconds", (ms, expected) => {
-    expect(startupLength(ms)).toBe(expected);
+  ])("%i ms reads %s, never more than it was and never 0", (ms, expected) => {
+    expect(measuredDuration(ms)).toBe(expected);
+  });
+});
+
+describe("formatDuration", () => {
+  it("writes a dash without a length, else the short one", () => {
+    expect(formatDuration(null)).toBe("-");
+    expect(formatDuration(0)).toBe("0ms");
+    expect(formatDuration(2 * MINUTE + 5 * SECOND)).toBe("2m 05s");
+  });
+
+  it.each([
+    [999.6, "999ms"],
+    [59 * SECOND + 960, "59s"],
+    [MINUTE + 59_700, "1m 59s"],
+  ])("never rounds %d ms up into the next unit", (ms, expected) => {
+    expect(formatDuration(ms)).toBe(expected);
+  });
+});
+
+describe("formatAverageDuration", () => {
+  it.each([
+    [null, "-"],
+    [0, "0ms"],
+    [0.0004, "<0.001ms"],
+    [0.001, "0.001ms"],
+    [0.5, "0.5ms"],
+    [0.54, "0.54ms"],
+    [0.567, "0.567ms"],
+    [0.5674, "0.567ms"],
+    [0.9996, "0.999ms"],
+    [1, "1ms"],
+    [45.67, "45ms"],
+    [850.4, "850ms"],
+    [SECOND, "1.0s"],
+    [12_690, "12.6s"],
+    [59_990, "59.9s"],
+    [75 * SECOND, "1m 15s"],
+  ])("%s ms reads %s", (ms, expected) => {
+    expect(formatAverageDuration(ms)).toBe(expected);
   });
 });
 
@@ -200,6 +242,10 @@ describe("runLineTitle", () => {
       { ...UNKNOWN, executionMs: 900, stepCount: 1 },
       "Created 22 Dec 2026, 21:00 UTC · Execution 900ms · 1 step",
     ],
+    [
+      { startupMs: 40, executionMs: 0 },
+      "Triggered 22 Dec 2026, 21:00 UTC · Startup 40ms · Execution <1ms · 3 steps",
+    ],
   ] satisfies [Partial<RunLine>, string][])("%o", (overrides, expected) => {
     expect(runLineTitle(line(overrides), GB_UTC)).toBe(expected);
   });
@@ -222,9 +268,13 @@ describe("spoken forms", () => {
   });
 
   it.each([
+    [0, "less than 1 millisecond"],
+    [1, "1 millisecond"],
     [850, "850 milliseconds"],
     [SECOND, "1 second"],
     [9990, "9.9 seconds"],
+    [SECOND + 100, "1.1 seconds"],
+    [2 * SECOND + 399, "2.3 seconds"],
     [40 * SECOND, "40 seconds"],
     [MINUTE, "1 minute"],
     [2 * MINUTE + 5 * SECOND, "2 minutes 5 seconds"],
@@ -240,7 +290,7 @@ describe("spoken forms", () => {
     expect(
       runLineSpoken(line({ startedAt: ago(52 * MINUTE), startupMs: 300 }), NOW)
     ).toBe(
-      "52 minutes ago, startup 0.3 seconds, execution 900 milliseconds, 3 steps"
+      "52 minutes ago, startup 300 milliseconds, execution 900 milliseconds, 3 steps"
     );
     expect(
       runLineSpoken(line({ startedAt: ago(0), state: "waiting" }), NOW)

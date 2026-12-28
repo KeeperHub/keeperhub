@@ -1,5 +1,5 @@
 /**
- * Per-workflow Startup Priority, stored on the trigger node config as
+ * Per-workflow Startup latency, stored on the trigger node config as
  * `executionPriority`. "low-latency" asks the executor to start runs on a
  * warm runner (keeperhub-executor/warm-pool.ts) instead of a new
  * per-run container. Absent or any other value means "standard".
@@ -102,7 +102,7 @@ export function lowLatencyAppliesTo(
   );
 }
 
-/** The Startup Priority a workflow asks for, read from its trigger node. */
+/** The Startup latency a workflow asks for, read from its trigger node. */
 export function getWorkflowExecutionPriority(
   nodes: readonly unknown[]
 ): ExecutionPriority {

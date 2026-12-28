@@ -308,7 +308,7 @@ export function simulationOutput(): OutputField {
 export function broadcastOutput(): OutputField {
   return {
     description:
-      "When and how the transaction was sent: { broadcastAt (ISO time the RPC accepted it), via (primary or fallback RPC), builders? }. builders is present only with Next block on a network with block builders that take single signed transactions (none by default): [{ name, accepted, error? }] per builder that was also sent the transaction, accepted true when it answered with the transaction hash or said it already had it, false when it refused or could not be reached, null when its answer was unclear. When the RPC failed but the transaction was found anyway, only builders is set (no broadcast when no builders were sent it). Absent on a failed step, on gas-sponsored or Safe sends, and on Send as Bundle (see builders).",
+      "When and how the transaction was sent: { broadcastAt (ISO time the RPC accepted it), via (primary or fallback RPC), builders? }. builders is present only with Next block on a network with block builders that take single signed transactions (Ethereum and BNB Chain): [{ name, accepted, error? }] per builder that was also sent the transaction, accepted true when it answered with the transaction hash or said it already had it, false when it refused or could not be reached, null when its answer was unclear (error \"no hash returned\" when it answered without a hash, as some builders always do). When the RPC failed but the transaction was found anyway, only builders is set (no broadcast when no builders were sent it). Absent on a failed step, on gas-sponsored or Safe sends, and on Send as Bundle (see builders).",
     field: "broadcast",
   };
 }
@@ -377,7 +377,7 @@ export function bundleOutputFields(): OutputField[] {
     {
       field: "pending",
       description:
-        "Bundle or Bundle and public only: true when a public copy was sent and is not mined yet. Then success is true, included is false, transactionHash is the public copy's hash and there is no notIncludedReason; the run ends unconfirmed until KeeperHub finds the copy mined (Success, or Error if it reverted), finds it on no RPC for three checks (Not landed), or a day passes (Error). This step's output is not updated when the run settles. Branch on included, not on success.",
+        "Bundle or Bundle and public only: true when a public copy was sent and is not mined yet. Then success is true, included is false, transactionHash is the public copy's hash and there is no notIncludedReason; the run ends unconfirmed until KeeperHub finds the copy mined (Success, or Failed if it reverted), finds it on no RPC for three checks (Not landed), or a day passes (Failed). This step's output is not updated when the run settles. Branch on included, not on success.",
     },
     {
       field: "publicCopy",

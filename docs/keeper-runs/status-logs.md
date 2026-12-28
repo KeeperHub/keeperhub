@@ -25,7 +25,7 @@ Each run contains a complete execution trace showing how data flowed through you
 
 The first entry shows your trigger node:
 - Trigger type (Scheduled, Webhook, Event, Block, Manual)
-- Execution time (typically 0ms for triggers)
+- Execution time (typically `<1ms` for triggers)
 - Trigger configuration used
 - Output data passed to the next node
 
@@ -35,7 +35,7 @@ The first entry shows your trigger node:
 
 Each action node shows:
 - Action name and type
-- Execution duration in milliseconds
+- Execution duration
 - Input data received from previous nodes
 - Output data generated
 - Any errors encountered

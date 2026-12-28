@@ -17,10 +17,7 @@ import {
 } from "@/components/ui/tooltip";
 import { GroupArrow } from "@/components/workflow/group-heading";
 import { tooLongMessage } from "@/lib/analytics/error-text";
-import {
-  FAILURE_KINDS,
-  failureKindDescription,
-} from "@/lib/analytics/failure-kinds";
+import { FAILURE_KINDS } from "@/lib/analytics/failure-kinds";
 import {
   buildRunsQuery,
   runsPageCount,
@@ -30,7 +27,10 @@ import {
   normalizeRunsResponse,
   type WireRunsResponse,
 } from "@/lib/analytics/runs-response";
-import { STATUS_DISPLAY } from "@/lib/analytics/status-display";
+import {
+  failureKindDescription,
+  STATUS_DISPLAY,
+} from "@/lib/analytics/status-display";
 import type {
   NormalizedStatus,
   RunAlert,
@@ -61,6 +61,7 @@ import {
   NOT_MINED_YET_TEXT,
   PUBLIC_COPY_DROPPED_NEXT_STEP,
 } from "@/lib/workflow/executor/run-outcome-keys";
+import { runPath } from "@/lib/workflow/run-links";
 import { shownRunStatus } from "@/lib/workflow/run-startup";
 import {
   groupWaitingRuns,
@@ -280,7 +281,7 @@ function AlertSentChip({
   return (
     <a
       className={cn(
-        "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-muted-foreground text-xs hover:bg-muted hover:text-foreground",
+        "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-foreground/70 text-xs hover:bg-muted hover:text-foreground",
         alert.state === "failed" && "border-destructive/50 text-destructive"
       )}
       data-state={alert.state}
@@ -300,6 +301,34 @@ function SourceBadge({ source }: { source: string }): ReactNode {
     <Badge className="capitalize" variant="secondary">
       {source}
     </Badge>
+  );
+}
+
+/** Opens and closes a row, for the keyboard and screen readers too. */
+function RowToggle({
+  expanded,
+  label,
+  onToggle,
+}: {
+  expanded: boolean;
+  label: string;
+  onToggle: () => void;
+}): ReactNode {
+  return (
+    // 24px, and 44px on touch, without moving the arrow or the columns.
+    <button
+      aria-expanded={expanded}
+      aria-label={label}
+      className="-m-1 -outline-offset-2 flex size-6 items-center justify-center rounded pointer-coarse:-m-3.5 pointer-coarse:size-11"
+      onClick={(event) => {
+        // The row opens on a click too.
+        event.stopPropagation();
+        onToggle();
+      }}
+      type="button"
+    >
+      <GroupArrow isOpen={expanded} />
+    </button>
   );
 }
 
@@ -325,6 +354,7 @@ function ExpandableRunRow({
     run.source === "workflow"
       ? (run.workflowName ?? "Unnamed Workflow")
       : (run.directType ?? "Direct Execution");
+  const timeAgo = formatTimeAgo(run.startedAt);
 
   return (
     <>
@@ -336,11 +366,16 @@ function ExpandableRunRow({
         onClick={toggle}
       >
         <td className="w-8.5 py-3 pl-3">
-          <GroupArrow isOpen={expanded} />
+          <RowToggle
+            expanded={expanded}
+            label={`Run of ${runName}, ${STATUS_DISPLAY[shownRunStatus(run) as NormalizedStatus].label}, ${timeAgo}`}
+            onToggle={toggle}
+          />
         </td>
         <WorkflowNameCell
           isDeleted={isDeleted}
           name={runName}
+          runId={run.id}
           source={run.source}
           workflowId={run.workflowId}
         />
@@ -374,7 +409,7 @@ function ExpandableRunRow({
             Sponsored gas comes from the credit ledger, which no pass deletes,
             and blanking it on age would hide a number that is still there. */}
         <td
-          className="whitespace-nowrap py-3 pr-3 text-sm text-muted-foreground"
+          className="whitespace-nowrap py-3 pr-3 text-sm text-foreground/70"
           title={
             networkExpired
               ? STEP_LOGS_EXPIRED_MESSAGE
@@ -384,13 +419,13 @@ function ExpandableRunRow({
           {networkExpired ? "—" : formatNetworks(run.networks, chains)}
         </td>
         <td
-          className="whitespace-nowrap py-3 pr-3 text-sm text-muted-foreground"
+          className="whitespace-nowrap py-3 pr-3 text-sm text-foreground/70"
           title={gasExpired ? STEP_LOGS_EXPIRED_MESSAGE : undefined}
         >
           {gasExpired ? "—" : runGasDisplay(run, chains)}
         </td>
-        <td className="whitespace-nowrap py-3 pr-3 text-right text-sm text-muted-foreground">
-          {formatTimeAgo(run.startedAt)}
+        <td className="whitespace-nowrap py-3 pr-3 text-right text-sm text-foreground/70">
+          {timeAgo}
         </td>
       </tr>
       {expanded ? (
@@ -475,27 +510,21 @@ function WaitingGroupRow({
         title={waitingRowTitle(group, textOptions)}
       >
         <td className="w-8.5 py-3 pl-3">
-          <button
-            aria-expanded={expanded}
-            aria-label={`${expanded ? "Collapse" : "Expand"} waiting runs of ${runName}`}
-            className="flex items-center rounded"
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggle();
-            }}
-            type="button"
-          >
-            <GroupArrow isOpen={expanded} />
-          </button>
+          <RowToggle
+            expanded={expanded}
+            label={`Waiting runs of ${runName}`}
+            onToggle={onToggle}
+          />
         </td>
         <WorkflowNameCell
           isDeleted={isDeleted}
           linkTestId="analytics-waiting-workflow-link"
           name={runName}
+          runId={latest.id}
           source={latest.source}
           workflowId={latest.workflowId}
         >
-          <div className="font-mono text-muted-foreground text-xs">
+          <div className="font-mono text-foreground/70 text-xs">
             {waitingRowLine(group, textOptions)}
           </div>
         </WorkflowNameCell>
@@ -516,20 +545,20 @@ function WaitingGroupRow({
         <td className="py-3 pr-3 text-sm">{NO_VALUE}</td>
         <td className="py-3 pr-3 text-foreground/70 text-sm">{NO_VALUE}</td>
         <td
-          className="whitespace-nowrap py-3 pr-3 text-muted-foreground text-sm"
+          className="whitespace-nowrap py-3 pr-3 text-foreground/70 text-sm"
           data-testid="analytics-waiting-network"
           title={latest.networks.map(chains.name).join(", ")}
         >
           {formatNetworks(latest.networks, chains)}
         </td>
         <td
-          className="whitespace-nowrap py-3 pr-3 text-muted-foreground text-sm"
+          className="whitespace-nowrap py-3 pr-3 text-foreground/70 text-sm"
           data-testid="analytics-waiting-gas"
         >
           {/* A run that paid gas has its own row, never a waiting one. */}
           {NO_VALUE}
         </td>
-        <td className="whitespace-nowrap py-3 pr-3 text-right text-muted-foreground text-sm">
+        <td className="whitespace-nowrap py-3 pr-3 text-right text-foreground/70 text-sm">
           {formatTimeAgo(latest.startedAt)}
         </td>
       </tr>
@@ -573,10 +602,11 @@ function isWorkflowDeleted(run: UnifiedRun): boolean {
   return run.workflowDeleted ?? run.workflowName === DELETED_WORKFLOW_NAME;
 }
 
-/** The Name cell: the run's name and, for a workflow run, a link that opens it in a new tab. */
+/** The Name cell: the run's name and, for a workflow run, a link that opens the run in a new tab. */
 function WorkflowNameCell({
   name,
   isDeleted,
+  runId,
   source,
   workflowId,
   linkTestId,
@@ -584,6 +614,7 @@ function WorkflowNameCell({
 }: {
   name: string;
   isDeleted: boolean;
+  runId: string;
   source: UnifiedRun["source"];
   workflowId: string | null;
   linkTestId?: string;
@@ -595,14 +626,14 @@ function WorkflowNameCell({
         <span
           className={cn(
             "font-medium text-sm capitalize",
-            isDeleted && "text-muted-foreground italic line-through"
+            isDeleted && "text-foreground/70 italic line-through"
           )}
         >
           {name}
         </span>
         {source === "workflow" && isDeleted ? (
           <Badge
-            className="text-muted-foreground"
+            className="text-foreground/70"
             data-testid="analytics-run-deleted-badge"
             title="This workflow was deleted. The run history is kept."
             variant="outline"
@@ -612,15 +643,15 @@ function WorkflowNameCell({
         ) : null}
         {source === "workflow" && workflowId && !isDeleted ? (
           <a
-            aria-label={`Open ${name} in a new tab`}
+            aria-label={`Open this run of ${name} in a new tab`}
             className="opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
             data-testid={linkTestId}
-            href={`/workflows/${workflowId}`}
+            href={runPath(workflowId, runId)}
             onClick={(event) => event.stopPropagation()}
             rel="noopener"
             target="_blank"
           >
-            <ExternalLink className="size-3.5 text-muted-foreground" />
+            <ExternalLink className="size-3.5 text-foreground/70" />
           </a>
         ) : null}
       </div>
@@ -669,7 +700,7 @@ export function Pagination({
       aria-label="Pagination"
       className="flex flex-wrap items-center gap-x-2 gap-y-1"
     >
-      <span className="whitespace-nowrap font-medium text-muted-foreground text-xs tabular-nums">
+      <span className="whitespace-nowrap font-medium text-foreground/70 text-xs tabular-nums">
         {rangeStart.toLocaleString()}&ndash;{rangeEnd.toLocaleString()} of{" "}
         {total.toLocaleString()}
       </span>
@@ -736,7 +767,7 @@ export function RunsTableContent({
 
   if (isEmpty) {
     return (
-      <div className="py-8 text-center text-sm text-muted-foreground">
+      <div className="py-8 text-center text-sm text-foreground/70">
         No runs found for the selected filters
       </div>
     );
@@ -748,7 +779,7 @@ export function RunsTableContent({
     >
       <table className="min-w-200 w-full text-left">
         <thead>
-          <tr className="border-b text-xs text-muted-foreground">
+          <tr className="border-b text-xs text-foreground/70">
             <th className="w-8.5 pb-2 pl-3" />
             <th className="pb-2 pr-3 font-medium">Name</th>
             <th className="pb-2 pr-3 font-medium">Status</th>

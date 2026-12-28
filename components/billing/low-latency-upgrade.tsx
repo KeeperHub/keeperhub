@@ -2,6 +2,7 @@
 
 import { Gem } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { StartTypeLabel } from "@/components/workflow/start-type-label";
 import { useFeatureLock } from "@/hooks/use-features";
 import { useActiveMember } from "@/lib/hooks/use-organization";
 import {
@@ -12,7 +13,7 @@ import {
 import { BillingOwnerButton } from "./billing-owner-button";
 import { FeatureUpgradeDialog } from "./feature-upgrade-dialog";
 
-const UPGRADE_TEXT = `Low latency starts a run on a warm runner, one that is already running, when one is available. Only the runner start gets shorter. After the upgrade, turn it on in each workflow's trigger, under Startup Priority. It works for ${listWithAnd(LOW_LATENCY_TRIGGER_TYPES)} triggers, and your organization can use a share of the warm runners each minute.`;
+const UPGRADE_TEXT = `Low latency starts a run on a warm runner, one that is already running, when one is available. The runner is then usually ready in under 1 second instead of 10-20 seconds. Trigger delay and queue stay the same. After the upgrade, set Startup latency to Low latency in each workflow's trigger, if it is not set yet. It works for ${listWithAnd(LOW_LATENCY_TRIGGER_TYPES)} triggers, and your organization has a limited number of Low latency runs each minute.`;
 
 export function LowLatencyUpgradeDialog({
   open,
@@ -34,19 +35,15 @@ export function LowLatencyUpgradeDialog({
   );
 }
 
-/** "Get Low latency" or "Upgrade", with the gem and its dialog. */
-export function LowLatencyUpgradeButton({
-  label,
-}: {
-  label: "Get Low latency" | "Upgrade";
-}): ReactNode {
+/** "Get Low latency", with the gem, the filled bolt and its dialog. */
+export function LowLatencyUpgradeButton(): ReactNode {
   const [open, setOpen] = useState(false);
   const { isOwner } = useActiveMember();
   return (
     <>
       <BillingOwnerButton
-        aria-label={label === "Upgrade" ? "Upgrade to use Low latency" : label}
         canManageBilling={isOwner}
+        className="gap-1"
         onClick={() => setOpen(true)}
         size="xs"
         type="button"
@@ -56,7 +53,7 @@ export function LowLatencyUpgradeButton({
           aria-hidden="true"
           className="size-3 text-[var(--color-text-accent)]"
         />
-        {label}
+        Get <StartTypeLabel className="gap-1" latency="low" />
       </BillingOwnerButton>
       <LowLatencyUpgradeDialog onOpenChange={setOpen} open={open} />
     </>

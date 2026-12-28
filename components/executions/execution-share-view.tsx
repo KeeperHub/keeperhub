@@ -17,6 +17,7 @@ import { api } from "@/lib/api-client";
 import { joinExplorerUrl } from "@/lib/build-explorer-url";
 import type { TransactionHashEntry } from "@/lib/db/schema";
 import { cn } from "@/lib/utils";
+import { statusText } from "@/lib/workflow/run-status-text";
 
 const TERMINAL_STATUSES = new Set([
   "success",
@@ -54,27 +55,6 @@ type StatusResponse = {
   };
   transactionHashes?: TransactionHashEntry[];
 };
-
-function getStatusLabel(status: string): string {
-  switch (status) {
-    case "success":
-      return "Success";
-    case "error":
-      return "Failed";
-    case "system_error":
-      return "System error";
-    case "running":
-      return "Running";
-    case "cancelled":
-      return "Cancelled";
-    case "skipped":
-      return "Skipped";
-    case "not_landed":
-      return "Not landed";
-    default:
-      return status;
-  }
-}
 
 function StatusIcon({ status }: { status: string }): React.ReactElement {
   switch (status) {
@@ -254,7 +234,7 @@ export function ExecutionShareView({
               )}
             >
               <StatusIcon status={statusData.status} />
-              {getStatusLabel(statusData.status)}
+              {statusText(statusData.status).word}
             </span>
           </div>
 

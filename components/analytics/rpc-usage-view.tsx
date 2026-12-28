@@ -29,9 +29,9 @@ import {
   analyticsRpcUsageAtom,
 } from "@/lib/atoms/analytics";
 import { cn } from "@/lib/utils";
+import { formatAverageDuration, formatDuration } from "@/lib/workflow/run-line";
 import { ChartLegend, TotalsLine } from "./chart-parts";
 import { ExactFigure } from "./exact-figure";
-import { formatDuration } from "./kpi-cards";
 import {
   ChartSkeleton,
   ChartTooltip,
@@ -110,7 +110,7 @@ function summaryParts(summary: RpcUsageSummary): SummaryPart[] {
     },
     {
       key: "latency",
-      text: `avg latency ${formatDuration(summary.avgLatencyMs)}, max ${formatDuration(summary.maxLatencyMs)}`,
+      text: `avg latency ${formatAverageDuration(summary.avgLatencyMs)}, max ${formatDuration(summary.maxLatencyMs)}`,
     },
   ];
 }
@@ -136,7 +136,7 @@ function OwnRpcOnlyLine({ chain }: { chain: RpcOwnOnlyChainUsage }): ReactNode {
     <li
       className={cn(
         "text-sm",
-        count > 0 ? "font-medium text-destructive" : "text-muted-foreground"
+        count > 0 ? "font-medium text-destructive" : "text-foreground/70"
       )}
       data-chain-id={chain.chainId}
       data-platform-requests={count}
@@ -163,14 +163,22 @@ function RequestsChart({
           axisLine={false}
           dataKey="timestamp"
           minTickGap={24}
-          tick={{ fill: "var(--color-muted-foreground)", fontSize: 12 }}
+          tick={{
+            fill: "var(--color-foreground)",
+            fillOpacity: 0.7,
+            fontSize: 12,
+          }}
           tickFormatter={(value: string) => formatTimestamp(value, intervalMs)}
           tickLine={false}
         />
         <YAxis
           allowDecimals={false}
           axisLine={false}
-          tick={{ fill: "var(--color-muted-foreground)", fontSize: 12 }}
+          tick={{
+            fill: "var(--color-foreground)",
+            fillOpacity: 0.7,
+            fontSize: 12,
+          }}
           tickLine={false}
           width={48}
         />
@@ -219,7 +227,7 @@ export function RpcUsageView(): ReactNode {
         <ChartLegend entries={SERIES} />
       </div>
       {projectId ? (
-        <p className="text-muted-foreground text-xs">
+        <p className="text-foreground/70 text-xs">
           These figures cover the whole organization: RPC usage is not split by
           project.
         </p>
@@ -243,7 +251,7 @@ export function RpcUsageView(): ReactNode {
 function RpcUsageEmpty(): ReactNode {
   return (
     <div
-      className="flex h-75 items-center justify-center text-muted-foreground text-sm"
+      className="flex h-75 items-center justify-center text-foreground/70 text-sm"
       data-testid="rpc-usage-empty"
     >
       No RPC requests in this range

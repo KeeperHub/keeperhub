@@ -30,7 +30,7 @@ export function followsOrgKinds(
 const isOn = (kind: FailureKindEntry, value: FailureKindsValue): boolean =>
   kind.setting ? value[kind.setting] : true;
 
-/** One checkbox per kind, named and coloured as the Analytics status filter shows them; User is always on. */
+/** One checkbox per kind, in the order and colours of the Analytics status filter; User is always on. */
 export function FailureKindsField({
   value,
   onChange,

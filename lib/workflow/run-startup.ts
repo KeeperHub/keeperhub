@@ -4,7 +4,7 @@ import {
   formatShortTime,
   tzOffsetMinutes,
 } from "@/lib/web3/unix-time-display";
-import { type RunLine, shortDuration } from "./run-line";
+import { measuredDuration, type RunLine } from "./run-line";
 import type { RunTimes } from "./startup-times";
 
 /**
@@ -13,7 +13,7 @@ import type { RunTimes } from "./startup-times";
  */
 
 const SECOND_MS = 1000;
-/** From here a length is the difference of two clock times in whole seconds. */
+/** A Startup from this length on is shown in whole seconds, and so are its parts. */
 const WHOLE_SECONDS_FROM_MS = 10 * SECOND_MS;
 
 type RunTrigger = NonNullable<RunTimes["trigger"]>;
@@ -56,8 +56,11 @@ export function hasStartup(run: RunWithTimes): boolean {
 
 export type Latency = "standard" | "low";
 
-/** What the run used; before a start, and when it never started, what was set. */
-export function latencyOf(run: RunWithTimes): Latency | null {
+/** What the run used; before a start what it can use, and when it never started what was set. */
+export function latencyOf(
+  run: RunWithTimes,
+  planLacksIt: boolean
+): Latency | null {
   if (run.startState === "started") {
     if (run.startType === "low-latency") {
       return "low";
@@ -67,7 +70,8 @@ export function latencyOf(run: RunWithTimes): Latency | null {
   if (!hasStartup(run) || run.lowLatencySetting == null) {
     return null;
   }
-  return run.lowLatencySetting ? "low" : "standard";
+  const isBlocked = run.startState === "waiting" && planLacksIt;
+  return run.lowLatencySetting && !isBlocked ? "low" : "standard";
 }
 
 export const LATENCY_NAMES: Record<Latency, string> = {
@@ -75,86 +79,101 @@ export const LATENCY_NAMES: Record<Latency, string> = {
   low: "Low latency",
 };
 
-const FALLBACK_SENTENCES = {
-  none_free: "Used instead of Low latency: no warm runner was available.",
+const STANDARD_SENTENCES = {
+  not_requested: "Low latency was off, so this run used a new runner.",
+  none_free: "Low latency was on, but no warm runner was available.",
   org_limited:
-    "Used instead of Low latency: your organization used all its Low latency runs for that minute.",
-  not_entitled: "Used instead of Low latency: not included in your plan.",
-  unavailable:
-    "Used instead of Low latency: this KeeperHub has no warm runners.",
-  other: "Used instead of Low latency: not possible for this run.",
-  not_requested: "Used a new runner, usually ready in 10-20s.",
+    "Low latency was on, but the organization had used all its Low latency runs for that minute.",
+  not_entitled: "Low latency was on, but the plan did not include it.",
+  unavailable: "Low latency was on, but this KeeperHub has no warm runners.",
+  other: "Low latency was on, but it was not possible for this run.",
 } as const;
 
-/** The sentence under the latency name; null when nothing is known. */
+/** Why a standard start was one; without a reason Low latency did not apply. */
+function standardSentence(run: RunWithTimes): string {
+  if (run.lowLatencyFallbackReason) {
+    return STANDARD_SENTENCES[run.lowLatencyFallbackReason];
+  }
+  if (CALLED.includes(run.trigger)) {
+    return "Runs started by hand, by a webhook or through the API do not use Low latency.";
+  }
+  return "This run used a new runner.";
+}
+
+/** The sentence under the latency; null when nothing is known. */
 export function startupSentence(
   run: RunWithTimes,
   planLacksIt: boolean
 ): string | null {
   if (run.startState === "started") {
     if (run.startType === "low-latency") {
-      return "Used a warm runner, usually ready in under 1s.";
+      return "Low latency was on, so this run used a warm runner.";
     }
     if (run.startType === "in-process") {
-      return "Started inside KeeperHub, without a runner.";
+      return "This run did not need a runner, so Low latency does not apply.";
     }
-    return run.startType === "standard"
-      ? FALLBACK_SENTENCES[run.lowLatencyFallbackReason ?? "not_requested"]
-      : null;
+    return run.startType === "standard" ? standardSentence(run) : null;
   }
-  const latency = latencyOf(run);
-  if (latency === null) {
+  if (latencyOf(run, planLacksIt) === null) {
     return null;
   }
+  const wasOn = run.lowLatencySetting === true;
   if (run.startState === "never_started") {
-    return `Low latency was ${latency === "low" ? "on" : "off"}.`;
+    return `Low latency was ${wasOn ? "on, but" : "off, and"} this run stopped before it started.`;
   }
-  if (latency === "standard") {
-    return "Uses a new runner, usually ready in 10-20s.";
+  if (!wasOn) {
+    return "Low latency was off, so this run will use a new runner.";
   }
   return planLacksIt
-    ? "Low latency is on, but your plan does not include it."
-    : "Low latency is on. It is used when a warm runner is available.";
+    ? "Low latency was on, but the plan does not include it."
+    : "Low latency was on. This run uses a warm runner if one is available.";
 }
 
-type StartupAction = "turn-on" | "get" | "upgrade" | "learn-more";
+export type StartupOffer = "turn-on" | "get";
 
-/** The one button beside the latency name, or null when nothing can be done. */
-export function startupAction(
+/** What an opened run offers for a slow Runner start; null when nothing would help. */
+export function startupOffer(
   run: RunWithTimes,
   context: {
-    /** Billing is on and the plan is known; until then nothing is offered. */
-    canOffer: boolean;
+    /** False until the plan is known. */
+    isPlanKnown: boolean;
+    hasBilling: boolean;
     planLacksIt: boolean;
-    /** The reader may change the workflow, and its trigger has the setting, still off. */
-    canTurnOn: boolean;
-    canEdit: boolean;
+    /** The setting now; null when the trigger has none or the reader cannot change it. */
+    settingToday: Latency | null;
   }
-): StartupAction | null {
-  const { canOffer, planLacksIt, canTurnOn, canEdit } = context;
-  const waiting = run.startState === "waiting";
-  const reason =
-    run.startState === "started" ? run.lowLatencyFallbackReason : null;
-  if (
-    reason === "not_requested" ||
-    (waiting && run.lowLatencySetting === false)
-  ) {
-    if (!(canOffer && canTurnOn)) {
-      return null;
-    }
-    return planLacksIt ? "get" : "turn-on";
+): StartupOffer | null {
+  const { isPlanKnown, hasBilling, planLacksIt, settingToday } = context;
+  // Null: Low latency does not apply. Without billing, whether there are warm
+  // runners is only known once a run has started.
+  const couldHelpWaiting =
+    hasBilling &&
+    (run.lowLatencySetting === false ||
+      (run.lowLatencySetting === true && planLacksIt));
+  const couldHelp =
+    (run.startState === "waiting" && couldHelpWaiting) ||
+    (run.startState === "started" &&
+      (run.lowLatencyFallbackReason === "not_requested" ||
+        run.lowLatencyFallbackReason === "not_entitled") &&
+      (run.runnerStartMs == null || run.runnerStartMs >= SECOND_MS));
+  if (!(couldHelp && isPlanKnown) || settingToday === null) {
+    return null;
   }
-  if (
-    reason === "not_entitled" ||
-    (waiting && run.lowLatencySetting === true)
-  ) {
-    return canOffer && planLacksIt && canEdit ? "upgrade" : null;
+  if (planLacksIt) {
+    return "get";
   }
-  return reason === "none_free" ||
-    reason === "org_limited" ||
-    reason === "other"
-    ? "learn-more"
-    : null;
+  return settingToday === "standard" ? "turn-on" : null;
+}
+
+const SLOW_RUNNER_START_MS = 5 * SECOND_MS;
+
+/** Whether the offer also shows while Startup is closed: never on a run that failed. */
+export function showsOfferClosed(run: RunWithTimes): boolean {
+  return (
+    run.status === "success" &&
+    run.runnerStartMs != null &&
+    run.runnerStartMs >= SLOW_RUNNER_START_MS
+  );
 }
 
 const CAUSES: Record<RunTrigger, string> = {
@@ -211,7 +230,7 @@ export function clockTime(ms: number): string {
 }
 
 /**
- * "Schedule time: 16:00:00, New York" when the schedule was set in a zone whose
+ * "In the schedule's current time zone: 16:00:00, New York" when that zone's
  * clock differed from the reader's at that moment; null otherwise.
  */
 export function scheduleTimeNote(
@@ -252,7 +271,7 @@ export function scheduleTimeNote(
     });
     const date = day(zone) === day(readerZone) ? "" : `${day(zone)}, `;
     const city = zone.split("/").at(-1)?.replaceAll("_", " ");
-    return `Schedule time: ${date}${time}, ${city}`;
+    return `In the schedule's current time zone: ${date}${time}, ${city}`;
   } catch {
     // A zone this browser does not know.
     return null;
@@ -298,15 +317,31 @@ function endOf(
   return end !== null && end >= created ? end : null;
 }
 
+function wholeSeconds(ms: number): number {
+  return Math.floor(ms / SECOND_MS) * SECOND_MS;
+}
+
 /**
- * The length to show between two moments of a Startup. From 10 seconds on,
- * both are first cut to the second, so the parts add up to the total and match
- * the clock times beside them.
+ * The parts' lengths as shown. In whole seconds, what cutting them leaves goes
+ * to the longest part, where it matters least, so they add up to the total; not
+ * while one counts, or a finished part would change. A part under a second
+ * keeps its real length: it would read as nothing, or as a full second.
  */
-function shownMs(from: number, to: number, whole: boolean): number {
-  return whole
-    ? (Math.floor(to / SECOND_MS) - Math.floor(from / SECOND_MS)) * SECOND_MS
-    : to - from;
+function shownLengths(lengths: number[], isCounting: boolean): number[] {
+  const total = lengths.reduce((sum, ms) => sum + ms, 0);
+  if (total < WHOLE_SECONDS_FROM_MS) {
+    return lengths;
+  }
+  const shown = lengths.map((ms) => (ms < SECOND_MS ? ms : wholeSeconds(ms)));
+  if (!isCounting) {
+    const longest = lengths.indexOf(Math.max(...lengths));
+    const others = shown.reduce((sum, ms) => sum + ms, 0) - shown[longest];
+    shown[longest] = Math.max(
+      shown[longest],
+      wholeSeconds(wholeSeconds(total) - others)
+    );
+  }
+  return shown;
 }
 
 /** The Startup every screen shows, in milliseconds; null when it is not known. */
@@ -317,7 +352,8 @@ export function shownStartupMs(run: RunWithTimes, now: number): number | null {
   if (!(hasStartup(run) && knowsSource) || end === null) {
     return null;
   }
-  return shownMs(source, end, end - source >= WHOLE_SECONDS_FROM_MS);
+  const length = end - source;
+  return length < WHOLE_SECONDS_FROM_MS ? length : wholeSeconds(length);
 }
 
 type StartupPartName = "Trigger delay" | "Queue" | "Runner start";
@@ -370,7 +406,6 @@ const CALLED: readonly (RunTrigger | null | undefined)[] = [
 /** Trigger delay, Queue and Runner start: always all three, in this order. */
 export function startupParts(run: RunWithTimes, now: number): StartupPart[] {
   const { source, created, picked, end } = momentsOf(run, now);
-  const whole = end !== null && end - source >= WHOLE_SECONDS_FROM_MS;
   const part = (
     name: StartupPartName,
     from: number,
@@ -381,7 +416,7 @@ export function startupParts(run: RunWithTimes, now: number): StartupPart[] {
     return {
       name,
       at: from,
-      lengthMs: shownMs(from, to, whole),
+      lengthMs: to - from,
       from: (from - source) / total,
       to: Math.min(1, (to - source) / total),
       state,
@@ -437,7 +472,16 @@ export function startupParts(run: RunWithTimes, now: number): StartupPart[] {
   } else if (neverStarted && picked !== null && !wasPicked) {
     runner = word("Runner start", "Never started");
   }
-  return [delay, queue, runner];
+  const parts = [delay, queue, runner];
+  const timed = parts.filter((entry) => "lengthMs" in entry);
+  const lengths = shownLengths(
+    timed.map((entry) => entry.lengthMs),
+    waiting
+  );
+  for (const [i, entry] of timed.entries()) {
+    entry.lengthMs = lengths[i];
+  }
+  return parts;
 }
 
 /** The time beside the Execution heading, in words or as a length. */
@@ -449,11 +493,13 @@ export function executionValue(run: RunWithTimes, now: number): string {
     return "Never started";
   }
   if (run.executionMs != null) {
-    return shortDuration(run.executionMs);
+    return measuredDuration(run.executionMs);
   }
-  return isExecuting(run) && run.executionStartedAt
-    ? shortDuration(now - msOf(run.executionStartedAt))
-    : "-";
+  if (!(isExecuting(run) && run.executionStartedAt)) {
+    return "-";
+  }
+  const soFar = now - msOf(run.executionStartedAt);
+  return soFar < 0 ? "Not yet" : measuredDuration(soFar);
 }
 
 function isExecuting(run: RunWithTimes): boolean {

@@ -67,6 +67,39 @@ describe("redactSensitiveData", () => {
     expect(result.result.liquidityRate).toBe("12345");
     expect(result.config.apiKey).not.toBe("secret-key");
   });
+
+  it("redacts sensitive keys inside a JSON object held as a string", () => {
+    const input = {
+      httpHeaders:
+        '{\n  "Authorization": "Bearer kh_exampleexampleexample1234"\n}',
+      value:
+        '{"API_KEY":"kh_exampleexampleexample5678","BASE_URL":"https://example.com"}',
+    };
+    const result = redactSensitiveData(input);
+
+    expect(result.httpHeaders).not.toContain("kh_exampleexampleexample");
+    expect(JSON.parse(result.httpHeaders).Authorization).toBe("********1234");
+    expect(result.httpHeaders).toContain("\n");
+    expect(result.value).not.toContain("kh_exampleexampleexample");
+    expect(JSON.parse(result.value).BASE_URL).toBe("https://example.com");
+  });
+
+  it("keeps the exact text of a JSON string with nothing to redact", () => {
+    const abi = '[ {"name":"key","type":"bytes32"} ]';
+    const body = '{\n    "amount": "10"\n}';
+    const result = redactSensitiveData({ abi, body, note: "{not json" });
+
+    expect(result.abi).toBe(abi);
+    expect(result.body).toBe(body);
+    expect(result.note).toBe("{not json");
+  });
+
+  it("is stable when applied to already redacted output", () => {
+    const once = redactSensitiveData({
+      httpHeaders: '{"Authorization":"Bearer kh_exampleexampleexample1234"}',
+    });
+    expect(redactSensitiveData(once)).toEqual(once);
+  });
 });
 
 describe("redactErrorSecrets", () => {

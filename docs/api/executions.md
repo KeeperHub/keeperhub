@@ -84,7 +84,7 @@ Every run also says how long it waited before it started and how long it then wo
 | `runnerStartMs` | The third part: until its own runner was ready |
 | `executionMs` | How long the run worked, including the time it waited for its transactions. `null` until it ends, and when it never started |
 | `startType` | `low-latency` (a warm runner), `standard` (a new runner), or `in-process` (no runner of its own). `null` means not known |
-| `lowLatencyFallbackReason` | Why a `standard` run did not use Low latency: `none_free` (no warm runner was available), `org_limited` (your organization had used its share for that minute), `not_entitled` (the plan does not include it), `unavailable` (no warm runners at that time), `other`, or `not_requested` (it could have used it, but the setting is off). `null` when it does not apply |
+| `lowLatencyFallbackReason` | Why a `standard` run did not use Low latency: `none_free` (no warm runner was available), `org_limited` (your organization had used all its Low latency runs for that minute), `not_entitled` (the plan does not include it), `unavailable` (no warm runners at that time), `other`, or `not_requested` (it could have used it, but the setting is off). `null` when it does not apply |
 | `lowLatencySetting` | Whether Low latency was on in the version the run belongs to. `null` when the trigger has no such setting, when the run did not come from its trigger, and on older runs. The list endpoints also return `null` once the run has started, because `startType` then says what it used |
 
 `null` always means missing, never 0. `startupMs` or a part can also be `null` when its times are the same or out of order, for example because clocks differ a little, or because the run was created only when it was picked up. A run refused or skipped before it started has no `startupMs` and no parts. A refused run, and the row that counts many skipped blocks, also have no `sourceAt`, `pickedUpAt`, `startType` or `lowLatencySetting`. An expired price signal is `skipped` too, but keeps its times. More values may be added to `trigger`, `startType` and `lowLatencyFallbackReason`.
@@ -293,7 +293,7 @@ Returns detailed per-node logs for an execution along with the execution row its
 
 `logs` is ordered by `timestamp` descending (most recent first).
 
-A step's `input`, `output` or `outputRaw` larger than 1 MiB is returned as `{ "_truncated": true, "originalSize": <bytes>, "preview": "<first 1024 characters>" }` in place of the value; the same limit applies when the step runs, so a step whose result would exceed it fails with an error naming the size.
+A step's `input`, `output` or `outputRaw` larger than 1 MiB is returned as `{ "_truncated": true, "originalSize": <bytes>, "preview": "<first 1024 characters>" }` in place of the value, and an output keeps its `transactionHash` and `chainId` beside those fields; the same limit applies when the step runs, so a step whose result would exceed it fails with an error naming the size.
 
 `error` is redacted when you read it here, on the execution and on each log entry. An http(s) or ws(s) URL is replaced whole with `[REDACTED-URL]` when it holds a user name or password, a query string, a fragment with a parameter (`#access_token=...`), an RPC provider host or a key-shaped path segment; in a log entry from a `web3/` step every http(s) and ws(s) URL is replaced. In other schemes the user name and password are masked and the host is kept (`postgres://[REDACTED]@host/...`). Other URLs, such as `https://docs.vendor.com/errors#rate-limit`, are returned unchanged.
 

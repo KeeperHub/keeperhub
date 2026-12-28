@@ -1,6 +1,6 @@
 /**
  * Fills a local test database with runs and measures what the run-times
- * indexes (drizzle/0196_run_times_indexes.sql) give and cost.
+ * indexes (drizzle/0197_run_times_indexes.sql) give and cost.
  * `writes` needs a copy of the database, named with _without at the end.
  *
  *   DATABASE_URL=postgresql://.../keeperhub_test_perf pnpm tsx scripts/runtime/run-times-measure.ts seed 500000

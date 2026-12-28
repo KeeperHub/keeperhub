@@ -195,12 +195,10 @@ function Note({ note }: { note: LowLatencyNote }): ReactNode {
           ? "Low latency starts runs on a warm runner when one is available."
           : null}
         {action === "turn-on"
-          ? "Your plan includes Low latency. Turn it on in a workflow's trigger, under Startup Priority."
+          ? "Your plan includes Low latency. Turn it on in a workflow's trigger, under Startup latency."
           : null}
       </p>
-      {action === "get" ? (
-        <LowLatencyUpgradeButton label="Get Low latency" />
-      ) : null}
+      {action === "get" ? <LowLatencyUpgradeButton /> : null}
     </div>
   );
 }
@@ -234,11 +232,11 @@ function LoadedTimes({
   onToggleList: () => void;
 }): ReactNode {
   const range = useAtomValue(analyticsRangeAtom);
-  const { canOffer, locked } = useFeatureLock(LOW_LATENCY_START_FEATURE_ID);
+  const { hasBilling, locked } = useFeatureLock(LOW_LATENCY_START_FEATURE_ID);
   const averages = shownAverages(data);
   const { canEdit } = useOrgAccess();
   const note = lowLatencyNote(data, {
-    canOffer,
+    canOffer: hasBilling,
     planLacksIt: locked,
     canEdit,
   });

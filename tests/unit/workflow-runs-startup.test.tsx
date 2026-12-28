@@ -7,7 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { getExecutions, getExecutionLogs, lock, member } = vi.hoisted(() => ({
   getExecutions: vi.fn(),
   getExecutionLogs: vi.fn(),
-  lock: { canOffer: true, locked: false, feature: undefined },
+  lock: {
+    isPlanKnown: true,
+    hasBilling: true,
+    locked: false,
+    feature: undefined,
+  },
   member: { isOwner: true },
 }));
 
@@ -32,9 +37,11 @@ vi.mock("@/lib/api-client", async (importOriginal) => ({
 import { WorkflowRuns } from "@/components/workflow/workflow-runs";
 import {
   currentWorkflowIdAtom,
-  focusStartupPriorityAtom,
+  focusStartupLatencyAtom,
   isWorkflowOwnerAtom,
+  isWorkflowViewerAtom,
   nodesAtom,
+  previewVersionAtom,
   propertiesPanelActiveTabAtom,
   selectedNodeAtom,
   type WorkflowNode,
@@ -122,7 +129,16 @@ beforeEach(() => {
   (
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
-  Object.assign(lock, { canOffer: true, locked: false });
+  // An open tooltip measures itself; jsdom cannot.
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    }
+  );
+  Object.assign(lock, { isPlanKnown: true, hasBilling: true, locked: false });
   member.isOwner = true;
   store = createStore();
   store.set(currentWorkflowIdAtom, "wf-1");
@@ -186,6 +202,9 @@ async function press(name: string): Promise<void> {
 const startup = (): HTMLElement | null =>
   container.querySelector('[data-testid="run-startup"]');
 
+const offer = (): HTMLElement | null =>
+  container.querySelector('[data-testid="startup-offer"]');
+
 describe("an opened run", () => {
   it("shows the cause, a closed Startup and the steps", async () => {
     await show();
@@ -201,10 +220,58 @@ describe("an opened run", () => {
 
     await press("Startup");
     expect(startup()?.textContent).toContain(
-      "Used a new runner, usually ready in 10-20s."
+      "Startup latencyStandardLow latency was off, so this run used a new runner. Learn more"
     );
     await press("Execution");
     expect(container.textContent).not.toContain("Check balance");
+  });
+
+  it("holds Execution at the last step's end while its transactions are checked", async () => {
+    vi.useFakeTimers({ now: Date.parse(at(37_000)) });
+    try {
+      const running = { status: "running", completedAt: null, duration: null };
+      const sent = {
+        ...LOGS[0],
+        completedAt: at(36_000),
+        output: { transactionHash: `0x${"ab".repeat(32)}`, chainId: 1 },
+      };
+      await show({ ...running, executionMs: null }, [sent]);
+      const advance = async (ms: number): Promise<void> => {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      };
+      await advance(0);
+      expect(button("Execution")?.textContent).toMatch(/^Execution5s/);
+      await press("Startup");
+      await advance(60_000);
+      expect(button("Execution")?.textContent).toMatch(/^Execution5s/);
+      expect(container.textContent).toContain("Checking transactions");
+      await press("Execution");
+      expect(container.textContent).toContain("Checking transactions");
+      // The line has gone by then; the time still stands.
+      await advance(180_000);
+      expect(container.textContent).not.toContain("Checking transactions");
+      expect(button("Execution")?.textContent).toMatch(/^Execution5s/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not say that a run that never started has no steps", async () => {
+    await show(
+      {
+        ...WAITING,
+        status: "cancelled",
+        completedAt: at(300_000),
+        startState: "never_started",
+      },
+      []
+    );
+    await press("Steps of run #1");
+    expect(startup()).not.toBeNull();
+    expect(container.textContent).toContain("Never started");
+    expect(container.textContent).not.toContain("No steps recorded");
   });
 
   it("keeps the Execution heading of a failed run without step details", async () => {
@@ -221,6 +288,32 @@ describe("an opened run", () => {
     await press("Steps of run #1");
     await press("Steps of run #1");
     expect(startup()).toBeNull();
+  });
+
+  it("hides steps that load before the list knows that the run started", async () => {
+    await show(WAITING, LOGS);
+    expect(container.textContent).toContain("Not yet");
+    expect(container.textContent).not.toContain("Check balance");
+  });
+
+  it("names the schedule's zone, but not of an old version on the canvas", async () => {
+    store.set(nodesAtom, [
+      {
+        ...TRIGGER,
+        data: {
+          ...TRIGGER.data,
+          config: {
+            ...TRIGGER.data.config,
+            scheduleTimezone: "Pacific/Kiritimati",
+          },
+        },
+      },
+    ]);
+    await show();
+    await press("Steps of run #1");
+    expect(button("Triggered by schedule")).toBeDefined();
+    act(() => store.set(previewVersionAtom, 3));
+    expect(button("Triggered by schedule")).toBeUndefined();
   });
 
   it("keeps Startup open when the run starts", async () => {
@@ -269,13 +362,13 @@ describe("an opened run", () => {
 });
 
 describe("the Low latency button", () => {
-  it("opens the trigger at Startup Priority and saves nothing", async () => {
+  it("opens the trigger at Startup latency and saves nothing", async () => {
     await show();
     await press("Standard latency");
     await press("Turn on Low latency");
     expect(store.get(selectedNodeAtom)).toBe("trigger-1");
     expect(store.get(propertiesPanelActiveTabAtom)).toBe("properties");
-    expect(store.get(focusStartupPriorityAtom)).toBe(true);
+    expect(store.get(focusStartupLatencyAtom)).toBe(true);
     expect(store.get(nodesAtom)[0].data).toEqual(TRIGGER.data);
   });
 
@@ -330,13 +423,78 @@ describe("the Low latency button", () => {
     expect(button("Get Low latency")?.getAttribute("aria-disabled")).toBe(
       "true"
     );
+    await press("Get Low latency");
+    expect(document.body.textContent).toContain(
+      "Only organization owners can upgrade the plan."
+    );
+    expect(document.body.textContent).not.toContain("requires a paid plan");
   });
 
-  it("offers nothing without billing", async () => {
-    lock.canOffer = false;
+  it("offers it under the same name when it was on but not in the plan", async () => {
+    lock.locked = true;
+    await show({ lowLatencyFallbackReason: "not_entitled" });
+    await press("Standard latency");
+    expect(button("Get Low latency")).toBeDefined();
+    expect(button("Upgrade")).toBeUndefined();
+  });
+
+  it("sits under a closed Startup too, with the benefit instead of the fact", async () => {
+    await show();
+    await press("Steps of run #1");
+    expect(startup()).toBeNull();
+    expect(offer()?.textContent).toBe("Faster startupTurn on Low latency");
+    await press("Startup");
+    expect(offer()?.textContent).toBe("Can be under 1sTurn on Low latency");
+  });
+
+  it.each([
+    ["not_requested", "#standard-latency-and-low-latency"],
+    ["none_free", "#why-no-warm-runner-was-available"],
+  ])("links the docs for %s", async (reason, anchor) => {
+    await show({ lowLatencyFallbackReason: reason });
+    await press("Standard latency");
+    expect(startup()?.querySelector("a")?.getAttribute("href")).toMatch(
+      new RegExp(`${anchor}$`)
+    );
+  });
+
+  it("waits inside Startup on a failed run", async () => {
+    await show({ status: "error", error: "Reverted" });
+    await press("Steps of run #1");
+    expect(offer()).toBeNull();
+    await press("Startup");
+    expect(offer()).not.toBeNull();
+  });
+
+  it("is gone while an old version is previewed", async () => {
+    await show();
+    await press("Steps of run #1");
+    expect(offer()).not.toBeNull();
+    act(() => store.set(previewVersionAtom, 3));
+    expect(offer()).toBeNull();
+  });
+
+  it("says nothing about the reader's plan on another organization's workflow", async () => {
+    lock.locked = true;
+    await show({ ...WAITING, lowLatencySetting: true }, []);
+    expect(startup()?.textContent).toContain("the plan does not include it");
+    expect(startup()?.textContent).toContain("Startup latencyStandard");
+    expect(button("Standard latency, show startup")).toBeDefined();
+    act(() => store.set(isWorkflowOwnerAtom, false));
+    expect(startup()?.textContent).not.toContain("plan");
+    expect(startup()?.textContent).toContain("Startup latencyLow if available");
+    expect(offer()).toBeNull();
+    // A read-only member of the same organization.
+    act(() => store.set(isWorkflowViewerAtom, true));
+    expect(startup()?.textContent).toContain("the plan does not include it");
+    expect(offer()).toBeNull();
+  });
+
+  it("offers nothing while the plan is not known", async () => {
+    lock.isPlanKnown = false;
     await show();
     await press("Standard latency");
-    expect(button("Turn on Low latency")).toBeUndefined();
-    expect(button("Get Low latency")).toBeUndefined();
+    expect(startup()).not.toBeNull();
+    expect(offer()).toBeNull();
   });
 });

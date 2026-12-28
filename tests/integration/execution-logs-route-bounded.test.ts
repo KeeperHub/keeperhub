@@ -3,6 +3,8 @@
  * at the database, so an oversized step arrives as a truncated marker.
  */
 
+import type { SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -92,6 +94,14 @@ describe("GET /api/workflows/executions/[executionId]/logs bounded payloads", ()
       "output",
       "outputRaw",
     ]);
+    const sqlOf = (column: string) =>
+      new PgDialect().sqlToQuery(
+        (args.extras as Record<string, SQL.Aliased>)[column].sql as SQL
+      );
+    // Both forms of an output keep its transaction; an input has none.
+    expect(sqlOf("output").params).toContain("transactionHash");
+    expect(sqlOf("outputRaw").params).toContain("transactionHash");
+    expect(sqlOf("input").params).not.toContain("transactionHash");
   });
 
   it("passes a truncated marker through redaction untouched", async () => {

@@ -36,7 +36,7 @@ import {
   readExecutionPriority,
 } from "@/lib/workflow/execution-priority";
 import {
-  focusStartupPriorityAtom,
+  focusStartupLatencyAtom,
   isWorkflowOwnerAtom,
   isWorkflowViewerAtom,
 } from "@/lib/workflow/store";
@@ -352,7 +352,7 @@ export function TriggerConfig({
         />
       )}
       {LOW_LATENCY_TRIGGER_TYPES.includes(String(config?.triggerType)) && (
-        <StartupPriorityField
+        <StartupLatencyField
           disabled={disabled}
           onUpdateConfig={onUpdateConfig}
           value={config?.[EXECUTION_PRIORITY_FIELD]}
@@ -362,17 +362,17 @@ export function TriggerConfig({
   );
 }
 
-type StartupPriorityFieldProps = {
+type StartupLatencyFieldProps = {
   value: unknown;
   disabled: boolean;
   onUpdateConfig: (key: string, value: string) => void;
 };
 
-function StartupPriorityField({
+function StartupLatencyField({
   value,
   disabled,
   onUpdateConfig,
-}: StartupPriorityFieldProps): React.ReactNode {
+}: StartupLatencyFieldProps): React.ReactNode {
   const lock = useFeatureLock(LOW_LATENCY_START_FEATURE_ID);
   // The reader's plan says nothing about another organization's workflow.
   const canEdit = useAtomValue(isWorkflowOwnerAtom);
@@ -384,15 +384,18 @@ function StartupPriorityField({
   const priority = readExecutionPriority(value);
 
   // "Turn on Low latency" in a run brings the reader here.
-  const [focusWanted, setFocusWanted] = useAtom(focusStartupPriorityAtom);
+  const [focusWanted, setFocusWanted] = useAtom(focusStartupLatencyAtom);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const [isOpen, setIsOpen] = useState(false);
   useEffect(() => {
     if (focusWanted) {
       setFocusWanted(false);
       triggerRef.current?.scrollIntoView({ block: "center" });
       triggerRef.current?.focus();
+      // Open, so nobody takes the button in the run for the switch itself.
+      setIsOpen(!disabled);
     }
-  }, [focusWanted, setFocusWanted]);
+  }, [focusWanted, setFocusWanted, disabled]);
 
   // The locked option stays listed with its gem. Choosing it opens the upgrade
   // dialog instead of saving. A value already saved is kept so it can be
@@ -411,11 +414,13 @@ function StartupPriorityField({
   return (
     <div className="space-y-2">
       <Label className="ml-1" htmlFor={EXECUTION_PRIORITY_FIELD}>
-        Startup Priority
+        Startup latency
       </Label>
       <Select
         disabled={disabled}
+        onOpenChange={setIsOpen}
         onValueChange={handleChange}
+        open={isOpen}
         value={priority}
       >
         <SelectTrigger
@@ -473,18 +478,15 @@ function StartupPriorityField({
               ? "Your plan does not include Low latency, so runs use Standard latency."
               : "Low latency comes with every paid plan."}
           </p>
-          {canEdit && (
-            <LowLatencyUpgradeButton
-              label={isOn ? "Upgrade" : "Get Low latency"}
-            />
-          )}
+          {canEdit && <LowLatencyUpgradeButton />}
         </div>
       ) : (
         isOn && (
           <p className="text-foreground/70 text-xs" id={helpId}>
-            If no warm runner is available, or your organization has used all
-            its Low latency runs for that minute, the run uses Standard latency.
-            Runs started by hand, webhook or API do not use a runner.
+            If no warm runner is available, or the organization has used all its
+            Low latency runs for that minute, the run uses Standard latency.
+            Runs started by hand, by a webhook or through the API do not use Low
+            latency.
           </p>
         )
       )}

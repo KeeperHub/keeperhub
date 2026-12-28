@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
-import type { JSX, ReactNode } from "react";
+import type { ComponentProps, JSX, ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { exactDuration, shortDuration } from "@/lib/workflow/run-line";
+import { exactDuration, measuredDuration } from "@/lib/workflow/run-line";
 import { clockTime } from "@/lib/workflow/run-startup";
 import { GroupArrow } from "./group-heading";
 
@@ -37,15 +37,56 @@ export function StepRail({
   );
 }
 
+/** The length of a step, a loop or an iteration. Times are whole milliseconds, so 0 is less than one. */
+function StepLength({
+  className,
+  ms,
+}: {
+  className?: string;
+  ms: number;
+}): ReactNode {
+  return (
+    <span
+      className={cn(
+        "shrink-0 text-foreground/70 text-xs tabular-nums",
+        className
+      )}
+      title={ms < 1 ? measuredDuration(ms) : exactDuration(ms)}
+    >
+      {measuredDuration(ms)}
+    </span>
+  );
+}
+
+/** The coloured circle at the start of a step; takes a tooltip's props too. */
+export function StepCircle({
+  nested,
+  className,
+  ...props
+}: ComponentProps<"span"> & {
+  /** In a loop. */
+  nested: boolean;
+}): JSX.Element {
+  return (
+    <span
+      {...props}
+      className={cn(
+        "absolute top-1.5 flex size-5 items-center justify-center rounded-full",
+        STEP_INSET[nested ? "nested" : "top"].circle,
+        className
+      )}
+    />
+  );
+}
+
 type StepLineProps = {
   name: string;
   startedAt: string | Date;
   durationMs: number | null;
-  icon: ReactNode;
-  iconClass: string;
-  iconTitle: string;
-  /** In a loop. */
-  nested: boolean;
+  /** A StepCircle. */
+  circle: ReactNode;
+  /** The status for screen readers, unless something else says it. */
+  spokenStatus?: string;
   /** Otherwise a long name takes two lines. */
   showFullName: boolean;
 };
@@ -55,24 +96,13 @@ export function StepLine({
   name,
   startedAt,
   durationMs,
-  icon,
-  iconClass,
-  iconTitle,
-  nested,
+  circle,
+  spokenStatus,
   showFullName,
 }: StepLineProps): JSX.Element {
   return (
     <>
-      <span
-        className={cn(
-          "absolute top-1.5 flex size-5 items-center justify-center rounded-full",
-          STEP_INSET[nested ? "nested" : "top"].circle,
-          iconClass
-        )}
-        title={iconTitle}
-      >
-        {icon}
-      </span>
+      {circle}
       <span className="flex flex-wrap items-start justify-end gap-x-2 tabular-nums">
         <span
           className={cn(
@@ -84,15 +114,15 @@ export function StepLine({
         >
           {name}
         </span>
+        {spokenStatus && <span className="sr-only">{spokenStatus}</span>}
         <span className="flex flex-wrap justify-end gap-x-2">
           <span className="text-foreground/70">
             {clockTime(new Date(startedAt).getTime())}
           </span>
-          <span
-            className="min-w-12 text-right"
-            title={durationMs === null ? undefined : exactDuration(durationMs)}
-          >
-            {durationMs === null ? "" : shortDuration(durationMs)}
+          <span className="min-w-12 text-right">
+            {durationMs !== null && (
+              <StepLength className="text-foreground" ms={durationMs} />
+            )}
           </span>
         </span>
       </span>
@@ -112,7 +142,8 @@ export function IterationHeader({
   iterationIndex: number;
   isExpanded: boolean;
   hasError: boolean;
-  durationMs: number;
+  /** Null when it is not known. */
+  durationMs: number | null;
   /** In a loop inside a loop. */
   nested: boolean;
   onToggle: () => void;
@@ -137,13 +168,8 @@ export function IterationHeader({
           <span className="sr-only">failed</span>
         </>
       )}
-      {durationMs > 0 && (
-        <span
-          className="ml-auto shrink-0 tabular-nums"
-          title={exactDuration(durationMs)}
-        >
-          {shortDuration(durationMs)}
-        </span>
+      {durationMs !== null && (
+        <StepLength className="ml-auto text-foreground" ms={durationMs} />
       )}
     </button>
   );

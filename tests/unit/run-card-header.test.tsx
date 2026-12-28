@@ -38,7 +38,6 @@ function render(overrides: Overrides = {}): string {
       status="error"
       statusDotClass="bg-red-600"
       statusIcon={null}
-      statusTitle="Failed - expand for the error"
       {...overrides}
     />
   );
@@ -71,7 +70,7 @@ describe("RunCardHeader", () => {
   it("keeps one name while aria-expanded says whether it is open", () => {
     const button = tagWith(
       render({ isExpanded: true, status: "success" }),
-      'aria-label="Steps of run #2, succeeded"'
+      'aria-label="Steps of run #2, success"'
     );
     expect(button).toContain('aria-expanded="true"');
   });
@@ -207,7 +206,7 @@ describe("time ago on the info line", () => {
 
 describe("status button name", () => {
   it.each([
-    ["success", "succeeded"],
+    ["success", "success"],
     ["error", "failed"],
     ["system_error", "system error"],
     ["running", "running"],
@@ -220,6 +219,31 @@ describe("status button name", () => {
       `aria-label="Steps of run #2, ${spoken}"`
     );
   });
+});
+
+describe("status word", () => {
+  it("stands once, on the title row beside the number, in one grey", () => {
+    const html = render({ status: "system_error" });
+    const words = [...html.matchAll(/<span class="([^"]*)">System error</g)];
+    expect(words.map((match) => match[1])).toEqual([
+      "whitespace-nowrap text-foreground/70 text-xs",
+    ]);
+    expect(html.indexOf("System error")).toBeLessThan(
+      html.indexOf('data-testid="run-line"')
+    );
+  });
+
+  it.each([
+    ["no pill", {}, "gap-x-2"],
+    ["the version", { ranVersion: 12 }, "gap-x-2 pr-16"],
+    ["the latency", { latency: "low" }, "gap-x-2 pr-10"],
+    ["both", { latency: "low", ranVersion: 12 }, "gap-x-2 pr-25.5"],
+  ] as const)(
+    "may go under the number, and keeps clear of %s",
+    (_, pills, classes) => {
+      expect(render(pills)).toContain(`flex-wrap items-center ${classes}"`);
+    }
+  );
 });
 
 describe("runCardStepCount", () => {

@@ -976,6 +976,11 @@ export class RpcProviderManager {
    * Does NOT probe the endpoint -- use resolveActiveRpcUrl() for write
    * operations where you need to verify the endpoint is reachable first.
    */
+  /** The fallback URL, or undefined when there is none. */
+  getFallbackRpcUrl(): string | undefined {
+    return this.config.fallbackRpcUrl;
+  }
+
   getCurrentRpcUrl(): string {
     return this.isUsingFallback && this.config.fallbackRpcUrl
       ? this.config.fallbackRpcUrl

@@ -7,7 +7,7 @@ import { useFeatureLock } from "@/hooks/use-features";
 import type { UnifiedRun } from "@/lib/analytics/types";
 import { useCountingNow } from "@/lib/hooks/use-counting-now";
 import { LOW_LATENCY_START_FEATURE_ID } from "@/lib/workflow/execution-priority";
-import { shortDuration, startupLength } from "@/lib/workflow/run-line";
+import { measuredDuration } from "@/lib/workflow/run-line";
 import {
   executionValue,
   isCounting,
@@ -22,7 +22,7 @@ export const NO_VALUE = "-";
 
 function LatencyExplanation({ run }: { run: UnifiedRun }): ReactNode {
   const { locked } = useFeatureLock(LOW_LATENCY_START_FEATURE_ID);
-  const latency = latencyOf(run);
+  const latency = latencyOf(run, locked);
   return (
     <>
       {latency && <p className="font-semibold">{LATENCY_NAMES[latency]}</p>}
@@ -36,8 +36,9 @@ function LatencyExplanation({ run }: { run: UnifiedRun }): ReactNode {
 /** Latency icon, then time or a dash. Without an icon its place stays empty. */
 export function StartupCell({ run }: { run: UnifiedRun }): ReactNode {
   const waiting = run.startState === "waiting";
+  const { locked } = useFeatureLock(LOW_LATENCY_START_FEATURE_ID);
   const startupMs = shownStartupMs(run, useCountingNow(waiting));
-  const latency = latencyOf(run);
+  const latency = latencyOf(run, locked);
   if (startupMs === null && !latency) {
     return NO_VALUE;
   }
@@ -57,7 +58,7 @@ export function StartupCell({ run }: { run: UnifiedRun }): ReactNode {
         <span className="w-4.5 shrink-0" />
       )}
       <span aria-hidden={waiting ? true : undefined}>
-        {startupMs === null ? NO_VALUE : startupLength(startupMs)}
+        {startupMs === null ? NO_VALUE : measuredDuration(startupMs)}
       </span>
       {waiting && <span className="sr-only">waiting to start</span>}
     </span>
@@ -69,7 +70,9 @@ export function ExecutionCell({ run }: { run: UnifiedRun }): ReactNode {
   const now = useCountingNow(counting);
   if (run.startState === undefined) {
     // A server from before the run times.
-    return run.durationMs === null ? NO_VALUE : shortDuration(run.durationMs);
+    return run.durationMs === null
+      ? NO_VALUE
+      : measuredDuration(run.durationMs);
   }
   if (run.startState === "waiting" || run.startState === "never_started") {
     return NO_VALUE;

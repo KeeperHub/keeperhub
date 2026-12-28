@@ -108,7 +108,7 @@ function SelectItem({
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Item> & {
   description?: React.ReactNode
-  /** Stands at the right end of an option with a description. */
+  /** Stands beside the label of an option with a description. */
   aside?: React.ReactNode
 }) {
   const descriptionId = React.useId()
@@ -130,9 +130,11 @@ function SelectItem({
       {description ? (
         // A visible line, not a tooltip, so keyboard and touch users see it.
         // Outside ItemText, so the closed trigger shows only the label.
-        <>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+          <div className="flex items-center justify-between gap-2">
+            <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+            {aside}
+          </div>
           <span
             className="text-muted-foreground text-xs leading-snug"
             id={descriptionId}
@@ -140,8 +142,6 @@ function SelectItem({
             {description}
           </span>
         </div>
-        {aside}
-        </>
       ) : (
         <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
       )}

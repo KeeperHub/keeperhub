@@ -24,9 +24,11 @@ import {
 import {
   IterationHeader,
   STEP_INSET,
+  StepCircle,
   StepLine,
   StepRail,
 } from "@/components/workflow/step-line";
+import { useFeatureLock } from "@/hooks/use-features";
 import { STATUS_DISPLAY } from "@/lib/analytics/status-display";
 import type { StepLog, UnifiedRun } from "@/lib/analytics/types";
 import { getCustomerRunErrorMessage } from "@/lib/errors/customer-message";
@@ -37,13 +39,16 @@ import {
 import { useCopiedFlag } from "@/lib/hooks/use-copied-flag";
 import { useOrgAccess } from "@/lib/hooks/use-org-access";
 import { cn } from "@/lib/utils";
+import { LOW_LATENCY_START_FEATURE_ID } from "@/lib/workflow/execution-priority";
 import {
   buildChildLogsLookup,
   type ChildLogsLookup,
   FOR_EACH_GROUP_TYPE,
   groupLogsByIteration,
   type IterationGroup,
+  iterationsLengthMs,
 } from "@/lib/workflow/nodes/for-each/iteration-grouping";
+import { statusText } from "@/lib/workflow/run-status-text";
 
 const LEADING_ZEROS_RE = /^0+(?=\d)/;
 const TRAILING_ZEROS_RE = /0+$/;
@@ -112,7 +117,7 @@ function CopyErrorButton({ text }: { text: string }): ReactNode {
       <TooltipTrigger asChild>
         <button
           aria-label="Copy error message"
-          className="shrink-0 rounded p-0.5 text-muted-foreground transition hover:text-foreground"
+          className="shrink-0 rounded p-0.5 text-foreground/70 transition hover:text-foreground"
           onClick={handleCopy}
           type="button"
         >
@@ -131,13 +136,12 @@ type Step = Omit<StepLog, "startedAt"> & { startedAt: Date };
 /** Step rows say "completed" or "failed" where they came from a direct run. */
 function stepStatus(status: string): { status: string; label: string } {
   if (status === "success" || status === "completed") {
-    return { status: "success", label: "Success" };
+    return { status: "success", label: statusText("success").word };
   }
   if (status === "error" || status === "failed") {
-    return { status: "error", label: "Failed" };
+    return { status: "error", label: statusText("error").word };
   }
-  const words = status.replaceAll("_", " ");
-  return { status, label: words.charAt(0).toUpperCase() + words.slice(1) };
+  return { status, label: statusText(status).word };
 }
 
 /** Network, gas and RPC endpoint, and the error, each under the name. */
@@ -197,18 +201,19 @@ function StepRow({
         )}
       >
         <StepLine
-          durationMs={step.durationMs}
-          icon={
-            <>
+          circle={
+            <StepCircle
+              className={getStatusDotClass(status)}
+              nested={nested}
+              title={label}
+            >
               {getStatusIcon(status)}
-              <span className="sr-only">{label}</span>
-            </>
+            </StepCircle>
           }
-          iconClass={getStatusDotClass(status)}
-          iconTitle={label}
+          durationMs={step.durationMs}
           name={step.nodeName || step.nodeType}
-          nested={nested}
           showFullName
+          spokenStatus={label}
           startedAt={step.startedAt}
         />
         <StepDetails step={step} />
@@ -222,11 +227,25 @@ function hasFailed(logs: Step[]): boolean {
   return logs.some((log) => stepStatus(log.status).status === "error");
 }
 
+/**
+ * Whether steps of the loops inside can be under the wrong iteration. Their
+ * loop's settings are not here, so its iterations may have run at the same time.
+ */
+function mayMixInnerSteps(iterations: IterationGroup<Step>[]): boolean {
+  const withLoopInside = iterations.filter(({ logs }) =>
+    logs.some((log) => log.nodeType === "For Each")
+  );
+  return withLoopInside.length > 1;
+}
+
 function LoopIterations({
   iterations,
+  isMixed,
   lookup,
   nested,
 }: {
+  /** The steps may belong to another iteration, so no length is right. */
+  isMixed: boolean;
   iterations: IterationGroup<Step>[];
   lookup: ChildLogsLookup<Step>;
   nested: boolean;
@@ -243,7 +262,11 @@ function LoopIterations({
   return iterations.map(({ iterationIndex, logs }) => (
     <div key={iterationIndex}>
       <IterationHeader
-        durationMs={logs.reduce((sum, log) => sum + (log.durationMs ?? 0), 0)}
+        durationMs={
+          isMixed
+            ? null
+            : iterationsLengthMs([{ iterationIndex, logs }], lookup)
+        }
         hasError={hasFailed(logs)}
         isExpanded={open.has(iterationIndex)}
         iterationIndex={iterationIndex}
@@ -251,7 +274,7 @@ function LoopIterations({
         onToggle={() => toggle(iterationIndex)}
       />
       {open.has(iterationIndex) ? (
-        <StepList logs={logs} lookup={lookup} nested />
+        <StepList isInsideMixed={isMixed} logs={logs} lookup={lookup} nested />
       ) : null}
     </div>
   ));
@@ -261,8 +284,11 @@ function LoopIterations({
 function StepList({
   logs,
   lookup,
+  isInsideMixed = false,
   nested,
 }: {
+  /** These steps may belong to another iteration of the loop around them. */
+  isInsideMixed?: boolean;
   logs: Step[];
   lookup: ChildLogsLookup<Step>;
   nested: boolean;
@@ -285,6 +311,12 @@ function StepList({
           );
         }
         const { forEachLog, iterations, collectLog } = entry;
+        const isMixed = isInsideMixed || mayMixInnerSteps(iterations);
+        // The loop's own step ends at once, so its length is its iterations'.
+        const ownMs =
+          iterations.length > 0
+            ? iterationsLengthMs(iterations, lookup)
+            : forEachLog.durationMs;
         const loop = (
           <StepRow
             hasFailedChild={iterations.some(({ logs: own }) => hasFailed(own))}
@@ -292,9 +324,10 @@ function StepList({
             isLast={isLast && collectLog === null}
             key={forEachLog.id}
             nested={nested}
-            step={forEachLog}
+            step={{ ...forEachLog, durationMs: isInsideMixed ? null : ownMs }}
           >
             <LoopIterations
+              isMixed={isMixed}
               iterations={iterations}
               lookup={lookup}
               nested={nested}
@@ -398,6 +431,7 @@ export function OpenedRun({
 }: OpenedRunStepsProps & { isDeleted: boolean }): ReactNode {
   const { run, steps, loadingSteps } = props;
   const { canEdit } = useOrgAccess();
+  const { locked } = useFeatureLock(LOW_LATENCY_START_FEATURE_ID);
   const [startupOpen, setStartupOpen] = useState<boolean>();
   if (run.source === "direct") {
     return (
@@ -421,17 +455,20 @@ export function OpenedRun({
       {showMessage && <RunMessage run={run} />}
       <div className="max-w-140">
         <OpenedRunTimes
-          canEdit={canEdit && !isDeleted}
-          isOffToday
           onStartupOpenChange={setStartupOpen}
           onTurnOn={{ href: `/workflows/${run.workflowId}` }}
+          planLacksIt={locked}
           run={run}
+          // The list does not have the setting of today; the workflow shows it.
+          settingToday={canEdit && !isDeleted ? "standard" : null}
           startupOpen={startupOpen}
           steps={
             hasNoStart && steps.length === 0 ? null : (
               <OpenedRunSteps {...props} />
             )
           }
+          // The list does not know when only transactions are still checked.
+          stepsEndedAt={null}
           stoppedBarClass={STATUS_DISPLAY[run.status].dot}
         />
       </div>

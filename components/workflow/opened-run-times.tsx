@@ -2,20 +2,25 @@
 
 import { type ReactNode, useState } from "react";
 import { ExplainedText } from "@/components/ui/explained-text";
+import { useFeatureLock } from "@/hooks/use-features";
 import { useCountingNow } from "@/lib/hooks/use-counting-now";
-import { startupLength } from "@/lib/workflow/run-line";
+import { LOW_LATENCY_START_FEATURE_ID } from "@/lib/workflow/execution-priority";
+import { measuredDuration } from "@/lib/workflow/run-line";
 import {
   causedAtText,
   executionValue,
   hasStartup,
   isCounting,
+  type Latency,
   type RunWithTimes,
   runCause,
   scheduleTimeNote,
+  showsOfferClosed,
   shownStartupMs,
+  startupOffer,
 } from "@/lib/workflow/run-startup";
 import { GroupHeading } from "./group-heading";
-import { RunStartup } from "./run-startup";
+import { RunStartup, StartupOfferRow, type TurnOn } from "./run-startup";
 
 /** "Triggered by schedule · Dec 22, 2026, 23:00:00 GMT+2". */
 export function RunCause({
@@ -50,10 +55,14 @@ export function RunCause({
 
 type OpenedRunTimesProps = {
   run: RunWithTimes;
+  /** When its last step ended, while only its transactions are still checked. */
+  stepsEndedAt: number | null;
   stoppedBarClass: string;
-  canEdit: boolean;
-  isOffToday: boolean;
-  onTurnOn: (() => void) | { href: string };
+  /** The setting now; null when the trigger has none or the reader cannot change it. */
+  settingToday: Latency | null;
+  /** The plan of the workflow's own organization lacks Low latency. */
+  planLacksIt: boolean;
+  onTurnOn: TurnOn;
   /** What the reader chose; undefined keeps how it was when the run was opened. */
   startupOpen: boolean | undefined;
   onStartupOpenChange: (open: boolean) => void;
@@ -64,9 +73,10 @@ type OpenedRunTimesProps = {
 /** The Startup and Execution groups of an opened run. */
 export function OpenedRunTimes({
   run,
+  stepsEndedAt,
   stoppedBarClass,
-  canEdit,
-  isOffToday,
+  settingToday,
+  planLacksIt,
   onTurnOn,
   startupOpen,
   onStartupOpenChange,
@@ -80,6 +90,15 @@ export function OpenedRunTimes({
   const [executionOpen, setExecutionOpen] = useState(true);
   const isStartupOpen = startupOpen ?? openAtFirst;
   const startupMs = shownStartupMs(run, now);
+  const { isPlanKnown, hasBilling } = useFeatureLock(
+    LOW_LATENCY_START_FEATURE_ID
+  );
+  const offer = startupOffer(run, {
+    isPlanKnown,
+    hasBilling,
+    planLacksIt,
+    settingToday,
+  });
   return (
     <div>
       {hasStartup(run) && (
@@ -89,16 +108,21 @@ export function OpenedRunTimes({
             name="Startup"
             onToggle={() => onStartupOpenChange(!isStartupOpen)}
             spokenValue={waiting ? "waiting to start" : undefined}
-            value={startupMs === null ? "-" : startupLength(startupMs)}
+            value={startupMs === null ? "-" : measuredDuration(startupMs)}
           />
           {isStartupOpen && (
             <RunStartup
-              canEdit={canEdit}
-              isOffToday={isOffToday}
               now={now}
-              onTurnOn={onTurnOn}
+              planLacksIt={planLacksIt}
               run={run}
               stoppedBarClass={stoppedBarClass}
+            />
+          )}
+          {offer && (isStartupOpen || showsOfferClosed(run)) && (
+            <StartupOfferRow
+              isStartupOpen={isStartupOpen}
+              offer={offer}
+              onTurnOn={onTurnOn}
             />
           )}
           <div className="my-2 h-px bg-border" />
@@ -109,7 +133,7 @@ export function OpenedRunTimes({
         name="Execution"
         onToggle={steps ? () => setExecutionOpen(!executionOpen) : undefined}
         spokenValue={counting && !waiting ? "still running" : undefined}
-        value={executionValue(run, now)}
+        value={executionValue(run, Math.min(now, stepsEndedAt ?? now))}
       />
       {executionOpen && steps}
     </div>

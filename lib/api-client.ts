@@ -277,6 +277,7 @@ export function duplicateErrorMessage(
 
 // Helper function to make API calls
 async function apiCall<T>(endpoint: string, options?: RequestInit): Promise<T> {
+  const sentAt = Date.now();
   const response = await fetch(endpoint, {
     ...options,
     headers: {
@@ -284,7 +285,7 @@ async function apiCall<T>(endpoint: string, options?: RequestInit): Promise<T> {
       ...options?.headers,
     },
   });
-  noteServerDate(response.headers?.get("date") ?? null);
+  noteServerDate(response.headers?.get("date") ?? null, sentAt);
 
   if (!response.ok) {
     const error = await response
@@ -1075,6 +1076,8 @@ export const workflowApi = {
         startedAt: Date;
         completedAt: Date | null;
         duration: string | null;
+        /** Set once the run was deleted. */
+        deletedAt?: Date | null;
         // Hashes a late landing adds name the step they landed for (and, unmatched, its loop-back pass).
         transactionHashes?: Array<{
           hash?: string;
@@ -1092,7 +1095,7 @@ export const workflowApi = {
           nodes: unknown;
           edges: unknown;
         };
-      };
+      } & Partial<RunTimes>;
       logs: Array<{
         id: string;
         executionId: string;
@@ -1114,7 +1117,7 @@ export const workflowApi = {
         rpcFailedOver: boolean | null;
         rpcEndpoints: RpcEndpointUsageView[];
       }>;
-    }>(`/api/workflows/executions/${executionId}/logs`),
+    }>(`/api/workflows/executions/${encodeURIComponent(executionId)}/logs`),
 
   // Cancel a running execution
   cancelExecution: (executionId: string) =>

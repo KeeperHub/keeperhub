@@ -16,10 +16,11 @@ import { findActionById } from "@/plugins/registry";
 import { orgRpcSource, platformRpcSource } from "../runtime";
 import {
   loadOrgRpcConfigs,
+  loadOrgRpcPolicies,
   loadOwnRpcOnlyChains,
 } from "../sources/db-org-source";
 import type { PlatformChainRecord } from "../sources/platform-source";
-import type { OrgRpcConfig } from "../types";
+import type { OrgRpcConfig, OrgRpcPolicy } from "../types";
 import {
   decodeRpcConfigUrls,
   encodeRpcConfigUrls,
@@ -747,6 +748,10 @@ export async function retestOrgRpcConfig(input: {
 export type OrgRpcChainPolicyView = {
   chainId: number;
   ownRpcOnly: boolean;
+  /** On the organization's own endpoints, also send signed writes through KeeperHub's. */
+  broadcastViaKeeperhub: boolean;
+  /** With own RPC only, still send next-block writes to KeeperHub's block builders. */
+  buildersUnderOwnRpcOnly: boolean;
   /** Nodes on this chain that would have no route under own RPC only. */
   gaps: CoverageGap[];
 };
@@ -777,14 +782,18 @@ function gapsIfOwnRpcOnly(
 export async function getOrgRpcPolicyView(
   organizationId: string
 ): Promise<OrgRpcPolicyView> {
-  const [ownRpcOnlyChains, configs, usages] = await Promise.all([
-    loadOwnRpcOnlyChains(organizationId),
+  const [policies, configs, usages] = await Promise.all([
+    loadOrgRpcPolicies(organizationId),
     loadOrgRpcConfigs(organizationId),
     loadOrgUsages(organizationId),
   ]);
   const platform = await loadPlatformRecords(usages);
+  const isSet = (policy: Required<OrgRpcPolicy>): boolean =>
+    policy.ownRpcOnly ||
+    policy.broadcastViaKeeperhub ||
+    policy.buildersUnderOwnRpcOnly;
   const chainIds = new Set([
-    ...ownRpcOnlyChains,
+    ...[...policies].filter(([, policy]) => isSet(policy)).map(([id]) => id),
     ...configs.map((config) => config.chainId),
   ]);
   return {
@@ -792,7 +801,11 @@ export async function getOrgRpcPolicyView(
       .sort((a, b) => a - b)
       .map((chainId) => ({
         chainId,
-        ownRpcOnly: ownRpcOnlyChains.has(chainId),
+        ownRpcOnly: policies.get(chainId)?.ownRpcOnly ?? false,
+        broadcastViaKeeperhub:
+          policies.get(chainId)?.broadcastViaKeeperhub ?? false,
+        buildersUnderOwnRpcOnly:
+          policies.get(chainId)?.buildersUnderOwnRpcOnly ?? false,
         gaps: gapsIfOwnRpcOnly(
           organizationId,
           chainId,
@@ -804,26 +817,33 @@ export async function getOrgRpcPolicyView(
   };
 }
 
+export type OrgRpcPolicyChanges = Partial<Required<OrgRpcPolicy>>;
+
 /**
- * Turn own RPC only on or off for one chain. Turning it on is refused while
- * any workflow node on that chain would be left without one of the
- * organization's endpoints.
+ * Change one chain's policy; only the settings given change. Turning own RPC
+ * only on is refused while any workflow node on that chain would be left
+ * without one of the organization's endpoints.
  */
-export async function setOrgRpcPolicy(input: {
-  organizationId: string;
-  userId: string;
-  chainId: number;
-  ownRpcOnly: boolean;
-}): Promise<
-  OrgRpcResult<{ policy: { chainId: number; ownRpcOnly: boolean } }>
+export async function setOrgRpcPolicy(
+  input: {
+    organizationId: string;
+    userId: string;
+    chainId: number;
+  } & OrgRpcPolicyChanges
+): Promise<
+  OrgRpcResult<{ policy: { chainId: number } & Required<OrgRpcPolicy> }>
 > {
-  if (input.ownRpcOnly) {
-    if (!(await loadEnabledChain(input.chainId))) {
-      return failure(
-        OrgRpcErrorCode.CHAIN_UNAVAILABLE,
-        `Chain ${input.chainId} is not supported.`
-      );
-    }
+  const changes = policyChanges(input);
+  if (
+    Object.values(changes).some(Boolean) &&
+    !(await loadEnabledChain(input.chainId))
+  ) {
+    return failure(
+      OrgRpcErrorCode.CHAIN_UNAVAILABLE,
+      `Chain ${input.chainId} is not supported.`
+    );
+  }
+  if (changes.ownRpcOnly) {
     const [usages, configs] = await Promise.all([
       loadOrgUsages(input.organizationId),
       loadOrgRpcConfigs(input.organizationId),
@@ -845,12 +865,12 @@ export async function setOrgRpcPolicy(input: {
     }
   }
   const now = new Date();
-  await db
+  const [row] = await db
     .insert(organizationRpcChainPolicy)
     .values({
       organizationId: input.organizationId,
       chainId: input.chainId,
-      ownRpcOnly: input.ownRpcOnly,
+      ...changes,
       changedBy: input.userId,
       changedAt: now,
     })
@@ -859,15 +879,37 @@ export async function setOrgRpcPolicy(input: {
         organizationRpcChainPolicy.organizationId,
         organizationRpcChainPolicy.chainId,
       ],
-      set: {
-        ownRpcOnly: input.ownRpcOnly,
-        changedBy: input.userId,
-        changedAt: now,
-      },
+      set: { ...changes, changedBy: input.userId, changedAt: now },
+    })
+    .returning({
+      ownRpcOnly: organizationRpcChainPolicy.ownRpcOnly,
+      broadcastViaKeeperhub: organizationRpcChainPolicy.broadcastViaKeeperhub,
+      buildersUnderOwnRpcOnly:
+        organizationRpcChainPolicy.buildersUnderOwnRpcOnly,
     });
   orgRpcSource.forgetReads(input.organizationId);
   return {
     ok: true,
-    policy: { chainId: input.chainId, ownRpcOnly: input.ownRpcOnly },
+    policy: {
+      chainId: input.chainId,
+      ownRpcOnly: row?.ownRpcOnly ?? false,
+      broadcastViaKeeperhub: row?.broadcastViaKeeperhub ?? false,
+      buildersUnderOwnRpcOnly: row?.buildersUnderOwnRpcOnly ?? false,
+    },
   };
+}
+
+// Only the settings the caller gave, so an update never resets the others.
+function policyChanges(input: OrgRpcPolicyChanges): OrgRpcPolicyChanges {
+  const changes: OrgRpcPolicyChanges = {};
+  if (input.ownRpcOnly !== undefined) {
+    changes.ownRpcOnly = input.ownRpcOnly;
+  }
+  if (input.broadcastViaKeeperhub !== undefined) {
+    changes.broadcastViaKeeperhub = input.broadcastViaKeeperhub;
+  }
+  if (input.buildersUnderOwnRpcOnly !== undefined) {
+    changes.buildersUnderOwnRpcOnly = input.buildersUnderOwnRpcOnly;
+  }
+  return changes;
 }

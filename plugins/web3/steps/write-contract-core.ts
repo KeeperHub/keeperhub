@@ -14,6 +14,7 @@ import {
   sendReportFields,
 } from "@/lib/web3/submit-signed";
 import type { SkippedTarget } from "@/lib/web3/bundles/plan";
+import { findOrgSearcherWallet } from "@/lib/web3/bundles/searcher-key";
 import type {
   BuilderReport,
   PublicCopyReport,
@@ -125,7 +126,7 @@ import {
 } from "@/lib/web3/trace-executed-call";
 import {
   broadcastTransactionHash,
-  isOnChainPendingError,
+  pendingSendErrorClass,
 } from "@/lib/web3/onchain-revert";
 import { resolveSponsoredSendError } from "@/lib/web3/sponsored-send-error";
 import {
@@ -1027,6 +1028,9 @@ async function writeContractCoreImpl(
     signerMode.kind === SIGNER_MODE.EOA
       ? await builderRpcUrlsFor(rpcClient.route)
       : undefined;
+  const builderSearcher = builderRpcUrls
+    ? findOrgSearcherWallet(organizationId)
+    : undefined;
 
   const sent = await withNonceSession(txContext, walletAddress, async (session): Promise<WriteContractResult | MinedSend<Extract<WriteContractResult, { success: true }>>> => {
     const halted = await orgHaltRefusal(organizationId, "write-contract");
@@ -1126,6 +1130,7 @@ async function writeContractCoreImpl(
             simulation,
             sendReport,
             builderRpcUrls,
+            builderSearcher,
           }
         );
       }
@@ -1185,7 +1190,7 @@ async function writeContractCoreImpl(
       // answer, so it wins.
       const errorClass =
         rpcRelayErrorClass(error) ??
-        (isOnChainPendingError(error) ? ExecutionErrorType.SYSTEM : undefined);
+        pendingSendErrorClass(error);
       return {
         success: false,
         ...nextBlockFailure(

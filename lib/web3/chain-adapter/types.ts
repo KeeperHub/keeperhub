@@ -128,4 +128,6 @@ export type TransactionOptions = {
   simulation?: NextBlockSimulationOptions;
   /** Block builders a next-block send also goes to (EVM only). */
   builderRpcUrls?: BuilderRpcUrls;
+  /** Signs the requests to those builders (EVM only). */
+  builderSearcher?: ethers.Signer;
 };

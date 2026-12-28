@@ -10,7 +10,7 @@ import {
 import { rpcConfigNamesOf } from "@/lib/rpc/engine/org/config-names";
 import { redactAllUrls, redactSecretUrls } from "@/lib/rpc/scrub-rpc-urls";
 import { redactSensitiveData } from "@/lib/utils/redact";
-import { boundedJsonb } from "@/lib/workflow/bounded-jsonb";
+import { boundedJsonb, boundedStepOutput } from "@/lib/workflow/bounded-jsonb";
 import { resolveAuthorizedExecution } from "@/lib/workflow/execution-access";
 import { isTruncatedOutput } from "@/lib/workflow/output-limits";
 import { executionLogNotDeleted } from "@/lib/workflow/soft-delete";
@@ -90,7 +90,8 @@ export async function GET(
 
     // Step payloads are bounded at the database: a value past the
     // stored-output limit arrives as the same truncated marker `truncateData`
-    // produces, so one oversized step cannot size the whole response.
+    // produces, so one oversized step cannot size the whole response. An
+    // output's marker keeps its transactionHash and chainId.
     const logs = await db.query.workflowExecutionLogs.findMany({
       where: and(
         eq(workflowExecutionLogs.executionId, executionId),
@@ -99,8 +100,8 @@ export async function GET(
       columns: { input: false, output: false, outputRaw: false },
       extras: {
         input: boundedJsonb(workflowExecutionLogs.input).as("input"),
-        output: boundedJsonb(workflowExecutionLogs.output).as("output"),
-        outputRaw: boundedJsonb(workflowExecutionLogs.outputRaw).as(
+        output: boundedStepOutput(workflowExecutionLogs.output).as("output"),
+        outputRaw: boundedStepOutput(workflowExecutionLogs.outputRaw).as(
           "output_raw"
         ),
       },

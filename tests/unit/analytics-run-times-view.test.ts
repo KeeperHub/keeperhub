@@ -10,6 +10,7 @@ import {
   recordedSinceText,
   shownAverages,
   showsLowLatencyUse,
+  slowestRunHref,
   slowestRunText,
   workflowAverageText,
 } from "@/lib/analytics/run-times-view";
@@ -58,12 +59,14 @@ function slowest(extra: Partial<SlowestRun> = {}): SlowestRun {
 describe("shown averages", () => {
   it.each([
     [12_650, 1950, "12.6s", "1.9s", "14.5s"],
-    [40, 1950, "0.1s", "1.9s", "2.0s"],
-    [40, 40, "0.1s", "0.1s", "0.2s"],
-    [200, 75_000, "0.2s", "1m 15s", "1m 15s"],
-    [59_645, 707, "59.6s", "0.7s", "1m 00s"],
+    [40, 1950, "40ms", "1.9s", "1.9s"],
+    [40.7, 40.7, "40ms", "40ms", "80ms"],
+    [200, 75_000, "200ms", "1m 15s", "1m 15s"],
+    [75_900, 75_900, "1m 15s", "1m 15s", "2m 30s"],
+    [0.4, 0.4, "<1ms", "<1ms", "<1ms"],
+    [59_645, 707, "59.6s", "707ms", "1m 00s"],
   ])(
-    "cuts %i and %i, and adds up what is shown",
+    "cuts %d and %d, and adds up what is shown",
     (startup, execution, ...texts) => {
       const shown = shownAverages({
         averageStartupMs: startup,
@@ -124,11 +127,15 @@ describe("the averages of a slowest workflow", () => {
 
 describe("slowest run", () => {
   it("shows the Startup its opened row shows", () => {
-    expect(slowestRunText(slowest(), "startup")).toBe("34s");
+    expect(slowestRunText(slowest(), "startup")).toBe("33s");
   });
 
   it("adds Execution to that Startup on Total", () => {
-    expect(slowestRunText(slowest({ ms: 43_500 }), "total")).toBe("44s");
+    expect(slowestRunText(slowest({ ms: 43_500 }), "total")).toBe("43s");
+  });
+
+  it("opens that run in its workflow", () => {
+    expect(slowestRunHref(slowest())).toBe("/workflows/wf-1?tab=runs&run=e1");
   });
 
   it("shows Execution as it is", () => {

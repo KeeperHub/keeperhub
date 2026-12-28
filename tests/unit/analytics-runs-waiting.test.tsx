@@ -4,6 +4,13 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/hooks/use-features", () => ({
+  useFeatureLock: () => ({
+    locked: false,
+    isPlanKnown: true,
+    hasBilling: true,
+  }),
+}));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
@@ -237,12 +244,12 @@ describe("waiting runs in the Analytics runs table", () => {
     ).toEqual(["false", "true"]);
   });
 
-  it("links the workflow, shows the network, and pins the details to the visible width", async () => {
+  it("links the latest run, shows the network, and pins the details to the visible width", async () => {
     await render([{ ...waiting("w2", 1), networks: ["1"] }, waiting("w1", 2)]);
     const link = container.querySelector<HTMLAnchorElement>(
       '[data-testid="analytics-waiting-workflow-link"]'
     );
-    expect(link?.getAttribute("href")).toBe("/workflows/wf-a");
+    expect(link?.getAttribute("href")).toBe("/workflows/wf-a?tab=runs&run=w2");
     expect(
       container.querySelector('[data-testid="analytics-waiting-network"]')
         ?.textContent
