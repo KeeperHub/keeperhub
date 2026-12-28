@@ -13,7 +13,16 @@ const FILES = [
   "components/workflow/opened-run-times.tsx",
   "components/workflow/group-heading.tsx",
   "components/workflow/start-type-label.tsx",
+  "components/workflow/step-line.tsx",
   "components/analytics/runs-table.tsx",
+  "components/analytics/opened-run.tsx",
+  "components/analytics/run-time-cells.tsx",
+  "components/analytics/run-times-chart.tsx",
+  "components/analytics/run-times-view.tsx",
+  "components/analytics/startup-filter.tsx",
+  "components/analytics/slowest-workflows.tsx",
+  "components/analytics/chart-parts.tsx",
+  "components/analytics/new-tab-link.tsx",
   "components/analytics/filter-popover.tsx",
   "components/analytics/runs-filters.tsx",
   "components/analytics/time-series-chart.tsx",
@@ -125,20 +134,6 @@ describe("text of the run screens", () => {
     for (const text of texts) {
       expect(attributeOf(text, "className")).toContain("text-foreground/70");
     }
-  });
-
-  it("keeps a step's type apart from its name in Analytics", () => {
-    const type = elementsOf("components/analytics/runs-table.tsx", "span").find(
-      (span) => span.parent.getText().endsWith("({step.nodeType})</span>")
-    );
-    const name = type?.parent.parent;
-    if (!(type && name && ts.isJsxElement(name))) {
-      throw new Error("the type is not inside the name");
-    }
-    expect(attributeOf(type, "className")).toContain("text-foreground/60");
-    expect(attributeOf(name.openingElement, "className")).toContain(
-      "text-foreground/70"
-    );
   });
 });
 

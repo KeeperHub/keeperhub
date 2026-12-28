@@ -19,6 +19,7 @@ import {
   analyticsTimeSeriesIntervalAtom,
 } from "@/lib/atoms/analytics";
 import { DAY_MS } from "@/lib/utils/duration";
+import { LegendDot } from "./chart-parts";
 
 // Each band reads its colour and name from the shared status palette, so it
 // matches that status's badge in the table and its swatch in the filter.
@@ -64,7 +65,10 @@ export function formatTimestamp(value: string, intervalMs: number): string {
   });
 }
 
-function formatTooltipTimestamp(value: string, intervalMs: number): string {
+export function formatTooltipTimestamp(
+  value: string,
+  intervalMs: number
+): string {
   const date = new Date(value);
   if (intervalMs >= DAY_MS) {
     return date.toLocaleDateString(undefined, {
@@ -92,20 +96,26 @@ type CustomTooltipProps = {
   payload?: TooltipPayloadEntry[];
   label?: string;
   intervalMs: number;
+  formatValue?: (value: number) => string;
 };
+
+/** The box a chart shows for the point under the pointer. */
+export const CHART_TOOLTIP_CLASS =
+  "rounded-lg border bg-background px-3 py-2 shadow-md";
 
 export function ChartTooltip({
   active,
   payload,
   label,
   intervalMs,
+  formatValue = String,
 }: CustomTooltipProps): ReactNode {
   if (!(active && payload?.length && label)) {
     return null;
   }
 
   return (
-    <div className="rounded-lg border bg-background px-3 py-2 shadow-md">
+    <div className={CHART_TOOLTIP_CLASS}>
       <p className="mb-1 text-xs text-foreground/70">
         {formatTooltipTimestamp(label, intervalMs)}
       </p>
@@ -117,13 +127,10 @@ export function ChartTooltip({
             key={entry.name}
           >
             <div className="flex items-center gap-1.5">
-              <span
-                className="inline-block size-2 rounded-full"
-                style={{ backgroundColor: entry.color }}
-              />
+              <LegendDot color={entry.color} />
               <span>{entry.name}</span>
             </div>
-            <span className="font-medium">{entry.value}</span>
+            <span className="font-medium">{formatValue(entry.value)}</span>
           </div>
         ))}
     </div>

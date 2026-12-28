@@ -11,6 +11,7 @@ import {
 import type { AuthMethod } from "@/lib/middleware/auth-helpers";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
 import { SUPPORTED_CHAIN_IDS } from "@/lib/rpc/types";
+import { START_TYPES } from "@/lib/workflow/start-type";
 import {
   buildApiCallFailedError,
   parseRetryAfterSeconds,
@@ -797,6 +798,22 @@ async function fetchExecutionData(
     callApi(internalApiBaseUrl, authHeader, logsPath, "GET"),
   ]);
   return { status: statusData, logs: logsData };
+}
+
+const RUN_LENGTH_BOUNDS = [
+  "startupMin",
+  "startupMax",
+  "executionMin",
+  "executionMax",
+] as const;
+
+function runLengthBound(description: string) {
+  return z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe(`${description}, in milliseconds`);
 }
 
 const GET_EXECUTION_SCHEMA = {
@@ -2108,6 +2125,22 @@ export function registerTools(
         .string()
         .optional()
         .describe("Time range preset (e.g. 24h, 7d, 30d)"),
+      startType: z
+        .array(z.enum(START_TYPES))
+        .optional()
+        .describe(
+          "Only runs that started this way: low-latency, standard or in-process. A run that has not started is matched by its setting"
+        ),
+      lowLatencyMissed: z
+        .boolean()
+        .optional()
+        .describe(
+          "Only runs with Low latency on that got Standard latency. With startType, runs that match either"
+        ),
+      startupMin: runLengthBound("Only runs whose startup took at least this"),
+      startupMax: runLengthBound("Only runs whose startup took less than this"),
+      executionMin: runLengthBound("Only runs that worked at least this long"),
+      executionMax: runLengthBound("Only runs that worked for less than this"),
     },
     { title: "List Executions", readOnlyHint: true, destructiveHint: false },
     scoped("list_executions", async (args) =>
@@ -2128,9 +2161,68 @@ export function registerTools(
         if (args.range) {
           params.set("range", args.range);
         }
+        for (const type of args.startType ?? []) {
+          params.append("startType", type);
+        }
+        if (args.lowLatencyMissed) {
+          params.set("lowLatencyMissed", "true");
+        }
+        for (const bound of RUN_LENGTH_BOUNDS) {
+          if (args[bound] !== undefined) {
+            params.set(bound, String(args[bound]));
+          }
+        }
         const query = params.toString();
         const path = `/api/analytics/runs${query ? `?${query}` : ""}`;
         const data = await callApi(internalApiBaseUrl, authHeader, path, "GET");
+        return {
+          content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
+        };
+      })
+    )
+  );
+
+  server.tool(
+    "get_run_times",
+    "Average startup, execution or total time of the organization's workflow runs over a time range: per time step, compared with the previous period, with the slowest runs and the five slowest workflows. For startup also how many runs could use Low latency, used it, or never started. All lengths are in milliseconds. Wraps GET /api/analytics/run-times.",
+    {
+      metric: z
+        .enum(["startup", "execution", "total"])
+        .describe(
+          "startup: the wait before the first step. execution: the steps. total: both"
+        ),
+      range: z
+        .enum(["1h", "24h", "7d", "30d", "custom"])
+        .optional()
+        .describe("Time range (default 24h). custom needs customStart"),
+      customStart: z
+        .string()
+        .optional()
+        .describe("Start of a custom range, ISO time"),
+      customEnd: z
+        .string()
+        .optional()
+        .describe("End of a custom range, ISO time (default now)"),
+      tz: z
+        .string()
+        .optional()
+        .describe("IANA time zone of the time steps (default UTC)"),
+      projectId: z.string().optional().describe("Only this project"),
+    },
+    { title: "Get Run Times", readOnlyHint: true, destructiveHint: false },
+    scoped("get_run_times", async (args) =>
+      withToolLogging("get_run_times", undefined, async () => {
+        const params = new URLSearchParams(
+          Object.entries(args).flatMap(([name, value]) =>
+            value === undefined ? [] : [[name, value]]
+          )
+        );
+        const data = await callApi(
+          internalApiBaseUrl,
+          authHeader,
+          `/api/analytics/run-times?${params}`,
+          "GET"
+        );
         return {
           content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
         };

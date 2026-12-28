@@ -10,6 +10,7 @@ import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import type { RpcEndpointUsage, RpcOrigin } from "@/lib/rpc/engine/types";
 import type { SkipReason } from "@/lib/workflow/executor/run-outcome-keys";
 import type { WaitingRunInfo } from "@/lib/workflow/executor/waiting-runs";
+import type { StartType } from "@/lib/workflow/start-type";
 import type { RunTimes } from "@/lib/workflow/startup-times";
 
 export type { TransactionHashEntry } from "@/lib/db/schema";
@@ -211,6 +212,16 @@ export type RunQueryFilters = {
   durationMinMs?: number;
   /** Exclusive upper bound on run duration, in milliseconds. */
   durationMaxMs?: number;
+  /** Any of these; a run that has not started counts as its setting. */
+  startTypes?: StartType[];
+  /** Runs with Low latency on that got Standard latency. With `startTypes`, either. */
+  lowLatencyMissed?: boolean;
+  /** Inclusive lower and exclusive upper bound on Startup, in milliseconds. */
+  startupMinMs?: number;
+  startupMaxMs?: number;
+  /** The same on Execution, which is not the stored duration. */
+  executionMinMs?: number;
+  executionMaxMs?: number;
   /** Matches a workflow name or a run id, case-insensitively. */
   search?: string;
 };
@@ -237,6 +248,9 @@ export type RunFacets = {
   rpcEndpointCounts: Record<string, number>;
   /** Names of the configs in `rpcEndpointCounts` that still exist. */
   rpcConfigNames: Record<string, string>;
+  /** Runs per latency; `standard` includes the missed ones. */
+  startTypeCounts: Partial<Record<StartType, number>>;
+  lowLatencyMissedCount: number;
 };
 
 /**
@@ -246,7 +260,7 @@ export type RunFacets = {
  * count per bucket. Only status is cheap enough to ride the dashboard's poll;
  * the other two are asked for when their dropdown is opened.
  */
-export type FacetDimension = "status" | "network" | "gas" | "rpc";
+export type FacetDimension = "status" | "network" | "gas" | "rpc" | "startup";
 
 export type RunsFilters = RunQueryFilters & {
   range: TimeRange;
@@ -284,6 +298,8 @@ export type StepLog = {
   error: string | null;
   iterationIndex: number | null;
   forEachNodeId: string | null;
+  /** A For Each step whose iterations can have run at the same time. */
+  canRunAtOnce: boolean;
   /** Chain id this step ran on, when it was an on-chain write. */
   network: string | null;
   /** Native gas cost (wei) of this step's transaction, when known. */
@@ -372,4 +388,68 @@ export type RpcUsageResponse = {
   buckets: RpcUsageBucket[];
   intervalMs: number;
   breakdown: RpcUsageBreakdownRow[];
+};
+
+/** What a run-times request measures. */
+export type RunTimesMetric = "startup" | "execution" | "total";
+
+export type SlowestRun = {
+  executionId: string;
+  workflowId: string;
+  workflowName: string;
+  createdAt: string;
+  /** The metric of this run, in milliseconds. */
+  ms: number;
+};
+
+export type RunTimesBucket = {
+  timestamp: string;
+  runCount: number;
+  /** Null when no run falls in this step. */
+  averageStartupMs: number | null;
+  averageExecutionMs: number | null;
+  slowestRun: SlowestRun | null;
+};
+
+export type SlowestWorkflow = {
+  workflowId: string;
+  workflowName: string;
+  runCount: number;
+  averageMs: number;
+  /** Null when it is not known for any of the runs; only for `execution`. */
+  averageStartupMs: number | null;
+  averageExecutionMs: number;
+  previousAverageMs: number | null;
+  previousAverageStartupMs: number | null;
+  previousAverageExecutionMs: number | null;
+  slowestRun: SlowestRun;
+  lowLatencyRequestedCount: number;
+  lowLatencyUsedCount: number;
+};
+
+/** GET /api/analytics/run-times. All lengths are exact milliseconds. */
+export type RunTimesResponse = {
+  metric: RunTimesMetric;
+  /** The organization's first run with a recorded start. */
+  recordedSince: string | null;
+  runCount: number;
+  averageMs: number | null;
+  averageStartupMs: number | null;
+  averageExecutionMs: number | null;
+  /** Null while the previous period starts before `recordedSince`. */
+  previousAverageMs: number | null;
+  previousAverageStartupMs: number | null;
+  previousAverageExecutionMs: number | null;
+  slowestRun: SlowestRun | null;
+  intervalMs: number;
+  buckets: RunTimesBucket[];
+  slowestWorkflows: SlowestWorkflow[];
+  /** The last four only for `startup`, over all workflows. */
+  couldUseLowLatency?: {
+    runCount: number;
+    averageRunnerStartMs: number | null;
+  };
+  neverStartedCount?: number;
+  lowLatencyRequestedCount?: number;
+  lowLatencyUsedCount?: number;
 };

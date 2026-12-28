@@ -1,14 +1,14 @@
 "use client";
 
-import { useAtom, useAtomValue } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { Search } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  DURATION_PRESETS,
-  type DurationPresetId,
+  EXECUTION_PRESETS,
+  type ExecutionPresetId,
 } from "@/lib/analytics/duration-presets";
 import {
   KEEPERHUB_ENDPOINT_LABEL,
@@ -21,9 +21,12 @@ import type {
   RunSource,
 } from "@/lib/analytics/types";
 import {
-  analyticsDurationFilterAtom,
+  analyticsClearRunFiltersAtom,
+  analyticsExecutionFilterAtom,
+  analyticsFacetStateAtom,
   analyticsFacetsAtom,
   analyticsGasFiltersAtom,
+  analyticsHasRunFiltersAtom,
   analyticsNetworkFiltersAtom,
   analyticsRpcEndpointFiltersAtom,
   analyticsSearchAtom,
@@ -37,6 +40,7 @@ import {
 } from "@/lib/hooks/use-chain-display";
 import { RpcOrigin } from "@/lib/rpc/engine/types";
 import { FilterCheckbox, FilterPopover, FilterRadio } from "./filter-popover";
+import { StartupFilter } from "./startup-filter";
 import { useLazyFacet } from "./use-lazy-facet";
 
 type StatusGroup = {
@@ -94,6 +98,8 @@ function toggle<T>(values: T[], value: T): T[] {
 function StatusFilter(): ReactNode {
   const [statuses, setStatuses] = useAtom(analyticsStatusFiltersAtom);
   const facets = useAtomValue(analyticsFacetsAtom).statusCounts;
+  const { status: facetState } = useAtomValue(analyticsFacetStateAtom);
+  const retry = useLazyFacet("status");
 
   const toggleMember = useCallback(
     (value: NormalizedStatus): void => {
@@ -128,8 +134,10 @@ function StatusFilter(): ReactNode {
 
   return (
     <FilterPopover
+      error={facetState?.error}
       label="Status"
       onClear={clear}
+      onRetry={retry}
       onSelectAll={selectAll}
       selectedCount={statuses.length}
     >
@@ -210,6 +218,7 @@ function NetworkFilter(): ReactNode {
   const [networks, setNetworks] = useAtom(analyticsNetworkFiltersAtom);
   const counts = useAtomValue(analyticsFacetsAtom).networkCounts;
   const loadCounts = useLazyFacet("network");
+  const facetError = useAtomValue(analyticsFacetStateAtom).network?.error;
   const chains = useChainDisplay();
   const clear = useCallback((): void => setNetworks([]), [setNetworks]);
 
@@ -237,6 +246,7 @@ function NetworkFilter(): ReactNode {
 
   return (
     <FilterPopover
+      error={facetError}
       label="Network"
       onClear={clear}
       onOpen={loadCounts}
@@ -275,6 +285,7 @@ function RpcEndpointFilter(): ReactNode {
   const { rpcEndpointCounts: counts, rpcConfigNames: names } =
     useAtomValue(analyticsFacetsAtom);
   const loadCounts = useLazyFacet("rpc");
+  const facetError = useAtomValue(analyticsFacetStateAtom).rpc?.error;
   const clear = useCallback((): void => setEndpoints([]), [setEndpoints]);
   const selectAll = useCallback(
     (): void => setEndpoints([RpcOrigin.ORG, RpcOrigin.PLATFORM]),
@@ -299,6 +310,7 @@ function RpcEndpointFilter(): ReactNode {
 
   return (
     <FilterPopover
+      error={facetError}
       label="RPC endpoint"
       onClear={clear}
       onOpen={loadCounts}
@@ -362,6 +374,7 @@ function GasFilter(): ReactNode {
   const [gas, setGas] = useAtom(analyticsGasFiltersAtom);
   const counts = useAtomValue(analyticsFacetsAtom).gasCounts;
   const loadCounts = useLazyFacet("gas");
+  const facetError = useAtomValue(analyticsFacetStateAtom).gas?.error;
   const clear = useCallback((): void => setGas([]), [setGas]);
   const selectAll = useCallback((): void => setGas(ALL_GAS), [setGas]);
 
@@ -380,6 +393,7 @@ function GasFilter(): ReactNode {
 
   return (
     <FilterPopover
+      error={facetError}
       label="Gas"
       onClear={clear}
       onOpen={loadCounts}
@@ -423,27 +437,27 @@ function GasFilter(): ReactNode {
   );
 }
 
-function DurationFilter(): ReactNode {
-  const [duration, setDuration] = useAtom(analyticsDurationFilterAtom);
-  const clear = useCallback((): void => setDuration(null), [setDuration]);
+function ExecutionFilter(): ReactNode {
+  const [execution, setExecution] = useAtom(analyticsExecutionFilterAtom);
+  const clear = useCallback((): void => setExecution(null), [setExecution]);
 
   const select = useCallback(
-    (id: DurationPresetId): void => {
-      setDuration((current) => (current === id ? null : id));
+    (id: ExecutionPresetId): void => {
+      setExecution((current) => (current === id ? null : id));
     },
-    [setDuration]
+    [setExecution]
   );
 
   return (
     <FilterPopover
-      label="Duration"
+      label="Execution"
       onClear={clear}
-      selectedCount={duration ? 1 : 0}
+      selectedCount={execution ? 1 : 0}
     >
-      <FilterRadio checked={duration === null} label="Any" onSelect={clear} />
-      {DURATION_PRESETS.map((preset) => (
+      <FilterRadio checked={execution === null} label="Any" onSelect={clear} />
+      {EXECUTION_PRESETS.map((preset) => (
         <FilterRadio
-          checked={duration === preset.id}
+          checked={execution === preset.id}
           key={preset.id}
           label={preset.label}
           onSelect={() => select(preset.id)}
@@ -498,42 +512,8 @@ function SearchBox(): ReactNode {
  * escape hatch out of a combination.
  */
 function ClearAllButton(): ReactNode {
-  const [statuses, setStatuses] = useAtom(analyticsStatusFiltersAtom);
-  const [sources, setSources] = useAtom(analyticsSourceFiltersAtom);
-  const [networks, setNetworks] = useAtom(analyticsNetworkFiltersAtom);
-  const [rpcEndpoints, setRpcEndpoints] = useAtom(
-    analyticsRpcEndpointFiltersAtom
-  );
-  const [duration, setDuration] = useAtom(analyticsDurationFilterAtom);
-  const [gas, setGas] = useAtom(analyticsGasFiltersAtom);
-  const [search, setSearch] = useAtom(analyticsSearchAtom);
-
-  const clearAll = useCallback((): void => {
-    setStatuses([]);
-    setSources([]);
-    setNetworks([]);
-    setRpcEndpoints([]);
-    setDuration(null);
-    setGas([]);
-    setSearch("");
-  }, [
-    setStatuses,
-    setSources,
-    setNetworks,
-    setRpcEndpoints,
-    setDuration,
-    setGas,
-    setSearch,
-  ]);
-
-  const active =
-    statuses.length > 0 ||
-    sources.length > 0 ||
-    networks.length > 0 ||
-    rpcEndpoints.length > 0 ||
-    duration !== null ||
-    gas.length > 0 ||
-    search.trim().length > 0;
+  const active = useAtomValue(analyticsHasRunFiltersAtom);
+  const clearAll = useSetAtom(analyticsClearRunFiltersAtom);
 
   if (!active) {
     return null;
@@ -559,7 +539,8 @@ export function RunsFilters(): ReactNode {
         <div className="h-5 w-px bg-border" />
         <StatusFilter />
         <SourceFilter />
-        <DurationFilter />
+        <StartupFilter />
+        <ExecutionFilter />
         <NetworkFilter />
         <RpcEndpointFilter />
         <GasFilter />

@@ -1,5 +1,6 @@
 "use client";
 
+import { ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
 import { LowLatencyUpgradeButton } from "@/components/billing/low-latency-upgrade";
 import { Button } from "@/components/ui/button";
@@ -95,6 +96,9 @@ function PartRow({
   );
 }
 
+/** Opens the setting, or links to the run in its workflow, in a new tab. */
+export type TurnOn = (() => void) | { href: string };
+
 /** One row under Startup: closed it names the benefit, open the fact about Runner start. */
 export function StartupOfferRow({
   offer,
@@ -103,12 +107,13 @@ export function StartupOfferRow({
 }: {
   offer: StartupOffer;
   isStartupOpen: boolean;
-  onTurnOn: () => void;
+  onTurnOn: TurnOn;
 }): ReactNode {
   return (
     <div
       className={cn(
-        "flex min-h-6 items-center justify-between gap-2 pb-1 pl-5.5 text-xs",
+        // Where both do not fit beside each other, the button goes under the text.
+        "flex min-h-6 flex-wrap items-center justify-between gap-x-2 gap-y-1 pb-1 pl-5.5 text-xs",
         isStartupOpen && "pt-1"
       )}
       data-testid="startup-offer"
@@ -121,18 +126,35 @@ export function StartupOfferRow({
       ) : (
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button
-              className="gap-1"
-              onClick={onTurnOn}
-              size="xs"
-              type="button"
-              variant="outline"
-            >
-              Turn on <StartTypeLabel className="gap-1" latency="low" />
-            </Button>
+            {typeof onTurnOn === "function" ? (
+              <Button
+                className="gap-1"
+                onClick={onTurnOn}
+                size="xs"
+                type="button"
+                variant="outline"
+              >
+                Turn on <StartTypeLabel className="gap-1" latency="low" />
+              </Button>
+            ) : (
+              <Button asChild className="gap-1" size="xs" variant="outline">
+                <a
+                  aria-label="Turn on Low latency, opens in a new tab"
+                  href={onTurnOn.href}
+                  rel="noopener"
+                  target="_blank"
+                >
+                  Turn on <StartTypeLabel className="gap-1" latency="low" />
+                  <ExternalLink aria-hidden="true" className="size-3" />
+                </a>
+              </Button>
+            )}
           </TooltipTrigger>
           <TooltipContent className={cn(TOOLTIP_SURFACE, "max-w-xs")}>
-            Opens the setting. Applies to future runs.
+            {typeof onTurnOn === "function"
+              ? "Opens the setting."
+              : "Opens this run in its workflow. If Low latency is still off, you can turn it on there, under Startup."}{" "}
+            Applies to future runs.
           </TooltipContent>
         </Tooltip>
       )}

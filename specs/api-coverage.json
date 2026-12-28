@@ -93,24 +93,31 @@
     },
     {
       "method": "GET",
+      "path": "/api/analytics/run-times",
+      "route_file": "app/api/analytics/run-times/route.ts",
+      "source": "docs/api/analytics.md",
+      "line": 239
+    },
+    {
+      "method": "GET",
       "path": "/api/analytics/runs",
       "route_file": "app/api/analytics/runs/route.ts",
       "source": "docs/api/analytics.md",
-      "line": 239
+      "line": 333
     },
     {
       "method": "GET",
       "path": "/api/analytics/runs/{executionId}/steps",
       "route_file": "app/api/analytics/runs/[id]/steps/route.ts",
       "source": "docs/api/analytics.md",
-      "line": 377
+      "line": 483
     },
     {
       "method": "GET",
       "path": "/api/analytics/spend-cap",
       "route_file": "app/api/analytics/spend-cap/route.ts",
       "source": "docs/api/analytics.md",
-      "line": 435
+      "line": 544
     },
     {
       "method": "GET",
@@ -118,7 +125,7 @@
       "route_file": "app/api/analytics/stream/route.ts",
       "streaming": true,
       "source": "docs/api/analytics.md",
-      "line": 462
+      "line": 571
     },
     {
       "method": "GET",

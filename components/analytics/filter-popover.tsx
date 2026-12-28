@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, RotateCw } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -30,6 +30,9 @@ type FilterPopoverProps = {
   onSelectAll?: () => void;
   /** Fired when the panel opens, for counts too expensive to load eagerly. */
   onOpen?: () => void;
+  /** Why the counts are missing; Retry asks for them again. */
+  error?: string | null;
+  onRetry?: () => void;
   children: ReactNode;
 };
 
@@ -40,6 +43,8 @@ export function FilterPopover({
   onClear,
   onSelectAll,
   onOpen,
+  error,
+  onRetry = onOpen,
   children,
 }: FilterPopoverProps): ReactNode {
   const slug = label.toLowerCase().replace(/\s+/g, "-");
@@ -81,6 +86,15 @@ export function FilterPopover({
         {/* Grows to the screen, so rows with a hint line do not push others out of sight. */}
         <div className="max-h-[min(28rem,calc(var(--radix-popover-content-available-height)-3rem))] overflow-y-auto p-1.5">
           {children}
+          {error ? (
+            <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-foreground/70 text-xs">
+              <span role="alert">{error}</span>
+              <Button onClick={onRetry} size="xs" variant="outline">
+                <RotateCw aria-hidden="true" className="size-3" />
+                Retry
+              </Button>
+            </div>
+          ) : null}
         </div>
         <div className="flex items-center justify-between border-t px-2 py-1.5">
           <span className="text-[11px] text-foreground/70">
@@ -122,6 +136,12 @@ type FilterCheckboxProps = {
   /** Some but not all of a group's members are selected. */
   indeterminate?: boolean;
   indented?: boolean;
+  /** Stands before the name. */
+  icon?: ReactNode;
+  /** What screen readers hear instead of the label. */
+  spokenLabel?: string;
+  /** Stands in place of the count on a choice the plan lacks. */
+  lockedBadge?: ReactNode;
   /** A few words under the label, so the row explains itself without hover (phones). */
   hint?: string;
   /** What the row means in full, shown on hover or focus. */
@@ -140,13 +160,29 @@ export function FilterCheckbox({
   checked,
   indeterminate = false,
   indented = false,
+  icon,
+  spokenLabel,
+  lockedBadge,
   hint,
   description,
   onToggle,
 }: FilterCheckboxProps): ReactNode {
+  const name = spokenLabel ? (
+    <>
+      <span aria-hidden="true">{label}</span>
+      <span className="sr-only">{spokenLabel}</span>
+    </>
+  ) : (
+    label
+  );
   const row = (
     <button
-      className={cn(FILTER_ROW_CLASS, "hover:bg-accent", indented && "pl-7")}
+      className={cn(
+        FILTER_ROW_CLASS,
+        "hover:bg-accent",
+        indented && "pl-7",
+        lockedBadge && "text-foreground/70"
+      )}
       onClick={onToggle}
       type="button"
     >
@@ -158,6 +194,7 @@ export function FilterCheckbox({
       {dot ? (
         <span className={cn("size-2 shrink-0 rounded-full", dot)} />
       ) : null}
+      {icon}
       {hint ? (
         <span
           className={cn(
@@ -165,17 +202,16 @@ export function FilterCheckbox({
             !indented && "font-medium"
           )}
         >
-          {label}
+          {name}
           <span className="text-[11px] text-foreground/70">{hint}</span>
         </span>
       ) : (
-        <span className={cn("flex-1", !indented && "font-medium")}>
-          {label}
-        </span>
+        <span className={cn("flex-1", !indented && "font-medium")}>{name}</span>
       )}
-      {count !== undefined && (
+      {lockedBadge}
+      {count !== undefined && !lockedBadge && (
         <span className="text-[11px] text-foreground/70 tabular-nums">
-          {count}
+          {count.toLocaleString("en-US")}
         </span>
       )}
     </button>
@@ -197,6 +233,26 @@ export function FilterCheckbox({
   );
 }
 
+/** A titled part of a filter that has more than one. */
+export function FilterSection({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}): ReactNode {
+  return (
+    <fieldset className="-mx-1.5 border-t px-1.5 pb-1.5 first:border-t-0">
+      <legend className="contents">
+        <span className="block px-2 pt-2 pb-1 text-foreground/70 text-xs">
+          {title}
+        </span>
+      </legend>
+      {children}
+    </fieldset>
+  );
+}
+
 type FilterRadioProps = {
   label: string;
   checked: boolean;
@@ -210,6 +266,7 @@ export function FilterRadio({
 }: FilterRadioProps): ReactNode {
   return (
     <button
+      aria-pressed={checked}
       className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-accent"
       onClick={onSelect}
       type="button"

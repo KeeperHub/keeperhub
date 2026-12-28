@@ -20,7 +20,7 @@ import {
   startupOffer,
 } from "@/lib/workflow/run-startup";
 import { GroupHeading } from "./group-heading";
-import { RunStartup, StartupOfferRow } from "./run-startup";
+import { RunStartup, StartupOfferRow, type TurnOn } from "./run-startup";
 
 /** "Triggered by schedule · Dec 22, 2026, 23:00:00 GMT+2". */
 export function RunCause({
@@ -62,7 +62,7 @@ type OpenedRunTimesProps = {
   settingToday: Latency | null;
   /** The plan of the workflow's own organization lacks Low latency. */
   planLacksIt: boolean;
-  onTurnOn: () => void;
+  onTurnOn: TurnOn;
   /** What the reader chose; undefined keeps how it was when the run was opened. */
   startupOpen: boolean | undefined;
   onStartupOpenChange: (open: boolean) => void;

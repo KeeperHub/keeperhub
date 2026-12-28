@@ -30,6 +30,7 @@ import {
 } from "@/lib/atoms/analytics";
 import { cn } from "@/lib/utils";
 import { formatAverageDuration, formatDuration } from "@/lib/workflow/run-line";
+import { ChartLegend, TotalsLine } from "./chart-parts";
 import { ExactFigure } from "./exact-figure";
 import {
   ChartSkeleton,
@@ -116,10 +117,7 @@ function summaryParts(summary: RpcUsageSummary): SummaryPart[] {
 
 function RpcSummaryLine({ summary }: { summary: RpcUsageSummary }): ReactNode {
   return (
-    <p
-      className="flex flex-wrap gap-x-3 gap-y-1 text-foreground/70 text-xs"
-      data-testid="rpc-usage-summary"
-    >
+    <TotalsLine testId="rpc-usage-summary">
       {summaryParts(summary).map((part) => (
         <ExactFigure
           data={{ "data-rpc-summary": part.key }}
@@ -128,7 +126,7 @@ function RpcSummaryLine({ summary }: { summary: RpcUsageSummary }): ReactNode {
           text={part.text}
         />
       ))}
-    </p>
+    </TotalsLine>
   );
 }
 
@@ -205,22 +203,6 @@ function RequestsChart({
   );
 }
 
-function ChartLegend(): ReactNode {
-  return (
-    <div className="flex items-center gap-4 text-xs text-foreground/70">
-      {SERIES.map((series) => (
-        <span className="flex items-center gap-1.5" key={series.key}>
-          <span
-            className="inline-block size-2 rounded-full"
-            style={{ backgroundColor: series.color }}
-          />
-          {series.name}
-        </span>
-      ))}
-    </div>
-  );
-}
-
 function hasAnyUsage(usage: RpcUsageResponse): boolean {
   const { summary } = usage;
   return (
@@ -242,7 +224,7 @@ export function RpcUsageView(): ReactNode {
     <div className="flex flex-col gap-3" data-testid="rpc-usage">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <RpcSummaryLine summary={usage.summary} />
-        <ChartLegend />
+        <ChartLegend entries={SERIES} />
       </div>
       {projectId ? (
         <p className="text-foreground/70 text-xs">

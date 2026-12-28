@@ -2,7 +2,6 @@
 
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import {
-  Ban,
   Check,
   ChevronDown,
   ChevronRight,
@@ -11,11 +10,9 @@ import {
   Copy,
   ExternalLink,
   Hourglass,
-  Loader2,
   Play,
   SkipForward,
   TriangleAlert,
-  X,
 } from "lucide-react";
 import Image from "next/image";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -84,9 +81,11 @@ import {
 } from "@/lib/workflow/execution-page-merge";
 import {
   buildChildLogsLookup,
+  canRunAtOnce,
   type ChildLogsLookup,
   FOR_EACH_GROUP_TYPE,
   groupLogsByIteration,
+  hasFailedStep,
   type IterationGroup,
   hasMixedInnerSteps,
   iterationsLengthMs,
@@ -116,11 +115,7 @@ import {
   waitingRowLine,
   waitingRowTitle,
 } from "@/lib/workflow/waiting-run-groups";
-import {
-  exactDuration,
-  measuredDuration,
-  parseDurationMs,
-} from "@/lib/workflow/run-line";
+import { parseDurationMs } from "@/lib/workflow/run-line";
 import {
   EXECUTION_PRIORITY_FIELD,
   LOW_LATENCY_START_FEATURE_ID,
@@ -128,7 +123,6 @@ import {
   readExecutionPriority,
 } from "@/lib/workflow/execution-priority";
 import {
-  clockTime,
   latencyOf,
   runLineOf,
   shownRunStatus,
@@ -158,6 +152,21 @@ import { useFeatureLock } from "@/hooks/use-features";
 import { GroupArrow } from "./group-heading";
 import { OpenedRunTimes, RunCause } from "./opened-run-times";
 import { CheckingTransactions } from "./checking-transactions";
+import {
+  getStatusDotClass,
+  getStatusIcon,
+  STEP_NOT_INCLUDED,
+  STEP_PUBLIC_PENDING,
+  STEP_SKIPPED_IN_FLIGHT,
+  STEP_WAITING,
+} from "./status-circle";
+import {
+  IterationHeader,
+  STEP_INSET,
+  StepCircle,
+  StepLine,
+  StepRail,
+} from "./step-line";
 import { RunCardHeader, runCardStepCount } from "./run-card-header";
 import { VersionPill } from "./run-pill";
 import { StatusTooltip } from "./status-tooltip";
@@ -714,78 +723,6 @@ function OutputDisplay({
 // buildIterationGroups, groupLogsByIteration) imported from
 // @/lib/workflow/nodes/for-each/iteration-grouping
 
-/** The length of a step, a loop or an iteration. Times are whole milliseconds, so 0 is less than one. */
-function StepLength({
-  className,
-  ms,
-}: {
-  className?: string;
-  ms: number;
-}): ReactNode {
-  return (
-    <span
-      className={cn(
-        "shrink-0 text-foreground/70 text-xs tabular-nums",
-        className
-      )}
-      title={ms < 1 ? measuredDuration(ms) : exactDuration(ms)}
-    >
-      {measuredDuration(ms)}
-    </span>
-  );
-}
-
-// Where a step's circle, its line and its text begin: arrows are at the left
-// edge at every level, and a loop's steps move in once, however deep they are.
-const STEP_INSET = {
-  top: { circle: "left-5.5", line: "left-8", text: "pl-12.5" },
-  nested: { circle: "left-12.5", line: "left-15", text: "pl-19.5" },
-} as const;
-
-/** Expand/collapse button for a single iteration with duration and error indicator. */
-function IterationHeader({
-  iterationIndex,
-  isExpanded,
-  hasError,
-  durationMs,
-  nested,
-  onToggle,
-}: {
-  iterationIndex: number;
-  isExpanded: boolean;
-  hasError: boolean;
-  durationMs: number | null;
-  /** In a loop inside a loop. */
-  nested: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      aria-expanded={isExpanded}
-      className={cn(
-        "relative flex min-h-8 w-full items-center gap-2 text-left text-xs transition-colors hover:bg-muted/50",
-        STEP_INSET[nested ? "nested" : "top"].text
-      )}
-      onClick={onToggle}
-      type="button"
-    >
-      <span className="absolute left-0">
-        <GroupArrow isOpen={isExpanded} />
-      </span>
-      <span className="text-foreground/70">Iteration {iterationIndex + 1}</span>
-      {hasError && (
-        <>
-          <X aria-hidden="true" className="size-3 text-destructive" />
-          <span className="sr-only">failed</span>
-        </>
-      )}
-      {durationMs !== null && (
-        <StepLength className="ml-auto text-foreground" ms={durationMs} />
-      )}
-    </button>
-  );
-}
-
 type StepListProps = {
   /** Sorted by start. */
   logs: ExecutionLog[];
@@ -912,21 +849,23 @@ function ForEachLogGroup({
 
   const hasContent = iterations.length > 0 || collectLog !== null;
 
-  const hasAnyIterationError = iterations.some((iteration) =>
-    iteration.logs.some((l) => l.status === "error")
-  );
   // The loop's own step ends at once, so its length is that of its iterations.
-  const { loopMs, iterationsMs } = useMemo(
+  const { loopMs, iterationsMs, iterationsFailed } = useMemo(
     () => ({
       loopMs: iterationsLengthMs(iterations, lookup),
       iterationsMs: iterations.map((one) => iterationsLengthMs([one], lookup)),
+      iterationsFailed: iterations.map(({ logs }) =>
+        hasFailedStep(logs, lookup)
+      ),
     }),
     [iterations, lookup]
   );
-  const isMixed = isInsideMixed || hasMixedInnerSteps(forEachLog, iterations);
+  const isMixed =
+    isInsideMixed ||
+    hasMixedInnerSteps(canRunAtOnce(forEachLog.input), iterations);
   const displayLog: ExecutionLog = {
     ...forEachLog,
-    status: hasAnyIterationError ? "error" : forEachLog.status,
+    status: iterationsFailed.includes(true) ? "error" : forEachLog.status,
     duration:
       iterations.length > 0
         ? (loopMs?.toString() ?? null)
@@ -943,7 +882,7 @@ function ForEachLogGroup({
             <div key={iteration.iterationIndex}>
               <IterationHeader
                 durationMs={isMixed ? null : iterationsMs[position]}
-                hasError={iteration.logs.some((l) => l.status === "error")}
+                hasError={iterationsFailed[position]}
                 isExpanded={isIterExpanded}
                 iterationIndex={iteration.iterationIndex}
                 nested={nested}
@@ -998,12 +937,6 @@ function ForEachLogGroup({
     </div>
   );
 }
-// A successful bundle step that did not land, or sent nothing: shown neutral.
-const STEP_NOT_INCLUDED = "not_included";
-const STEP_PUBLIC_PENDING = "public_pending";
-const STEP_SKIPPED_IN_FLIGHT = "skipped_in_flight";
-const STEP_WAITING = "waiting_not_before";
-
 type StepDisplay = {
   status: string;
   /** The tooltip of its icon. */
@@ -1180,15 +1113,7 @@ function ExecutionLogEntry({
   const inset = STEP_INSET[nested ? "nested" : "top"];
   return (
     <div className="relative" key={log.id}>
-      {/* Timeline connector */}
-      {!isFirst && (
-        <div className={cn("absolute top-0 h-1.5 w-px bg-border", inset.line)} />
-      )}
-      {!isLast && (
-        <div
-          className={cn("absolute top-6.5 bottom-0 w-px bg-border", inset.line)}
-        />
-      )}
+      <StepRail isFirst={isFirst} isLast={isLast} nested={nested} />
       <button
         aria-expanded={isExpanded}
         className={cn(
@@ -1205,44 +1130,29 @@ function ExecutionLogEntry({
         <span className="absolute top-2.25 left-0">
           <GroupArrow isOpen={isExpanded} />
         </span>
-        <StatusTooltip
-          onOpenChange={setIsTextOpen}
-          open={isTextOpen}
-          sentence={shown.text.sentence}
-          word={shown.text.word}
-        >
-          <span
-            className={cn(
-              "absolute top-1.5 flex size-5 items-center justify-center rounded-full",
-              inset.circle,
-              getStatusDotClass(shown.status)
-            )}
-          >
-            {getStatusIcon(shown.status)}
-          </span>
-        </StatusTooltip>
-        <span className="flex items-start gap-2 tabular-nums">
-          {/* Opened, the full name shows, touch screens included. */}
-          <span
-            className={cn(
-              "min-w-0 flex-1 wrap-anywhere",
-              !isExpanded && "line-clamp-2"
-            )}
-            title={log.nodeName || log.nodeType}
-          >
-            {log.nodeName || log.nodeType}
-          </span>
-          {/* A chip says it itself. */}
-          {!shown.chip && <span className="sr-only">{shown.text.word}</span>}
-          <span className="shrink-0 text-foreground/70">
-            {clockTime(new Date(log.startedAt).getTime())}
-          </span>
-          <span className="min-w-12 shrink-0 text-right">
-            {stepDurationMs !== null && (
-              <StepLength className="text-foreground" ms={stepDurationMs} />
-            )}
-          </span>
-        </span>
+        <StepLine
+          circle={
+            <StatusTooltip
+              onOpenChange={setIsTextOpen}
+              open={isTextOpen}
+              sentence={shown.text.sentence}
+              word={shown.text.word}
+            >
+              <StepCircle
+                className={getStatusDotClass(shown.status)}
+                nested={nested}
+              >
+                {getStatusIcon(shown.status)}
+              </StepCircle>
+            </StatusTooltip>
+          }
+          durationMs={stepDurationMs}
+          name={log.nodeName || log.nodeType}
+          showFullName={isExpanded}
+          // A chip says it itself.
+          spokenStatus={shown.chip ? undefined : shown.text.word}
+          startedAt={log.startedAt}
+        />
         <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
           {shown.chip && (
             <span
@@ -1983,62 +1893,6 @@ export function WorkflowRuns({
     setExpandedLogs(newExpanded);
   };
 
-  const getStatusIcon = (status: string) => {
-    switch (status) {
-      case "success":
-        return <Check className="h-3 w-3 text-white" />;
-      case "error":
-      case "system_error":
-        return <X className="h-3 w-3 text-white" />;
-      case "running":
-        return <Loader2 className="h-3 w-3 animate-spin text-white" />;
-      case "cancelled":
-        return <Ban className="h-3 w-3 text-white" />;
-      case "skipped":
-        return <SkipForward className="h-3 w-3 text-white" />;
-      case "not_landed":
-      case STEP_NOT_INCLUDED:
-        return <CircleOff className="h-3 w-3 text-white" />;
-      case "unconfirmed":
-      case STEP_PUBLIC_PENDING:
-        return <Hourglass className="h-3 w-3 text-white" />;
-      case STEP_SKIPPED_IN_FLIGHT:
-        return <SkipForward className="h-3 w-3 text-white" />;
-      case STEP_WAITING:
-        return <Clock className="h-3 w-3 text-white" />;
-      default:
-        return <Clock className="h-3 w-3 text-white" />;
-    }
-  };
-
-  const getStatusDotClass = (status: string) => {
-    switch (status) {
-      case "success":
-        return "bg-green-600";
-      case "error":
-        return "bg-red-600";
-      case "system_error":
-        return "bg-amber-600";
-      case "running":
-        return "bg-blue-600";
-      case "cancelled":
-        return "bg-orange-500";
-      // Neutral: sent nothing (refused or skipped) or not included, not a failure.
-      case "skipped":
-      case "unconfirmed":
-      case STEP_NOT_INCLUDED:
-      case STEP_SKIPPED_IN_FLIGHT:
-      case STEP_WAITING:
-      case STEP_PUBLIC_PENDING:
-        return "bg-muted-foreground";
-      // One shade darker than the swatch, like the other dots: the white icon needs 3:1.
-      case "not_landed":
-        return "bg-teal-600";
-      default:
-        return "bg-muted-foreground";
-    }
-  };
-
   const sortedLogsOf = (executionId: string): ExecutionLog[] =>
     [...(logs[executionId] ?? [])].sort(
       (a, b) =>
@@ -2245,10 +2099,10 @@ export function WorkflowRuns({
         // When a step already failed, its own error is shown on that step, so
         // the run-level banner would just duplicate it. Only surface the
         // run-level error when no step carries it (phantom / infra failures).
-        const hasFailedStep = executionLogs.some(
+        const stepHasError = executionLogs.some(
           (log) => log.status === "error"
         );
-        const showRunError = Boolean(runErrorMessage) && !hasFailedStep;
+        const showRunError = Boolean(runErrorMessage) && !stepHasError;
         const runErrorReasons =
           execution.status === "error" ? loopPassReasons(executionLogs) : [];
         // A late revert is its own event, not the failed step's: its message shows with its loop-back line.

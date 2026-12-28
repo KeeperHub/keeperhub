@@ -43,21 +43,26 @@ import { RpcOrigin } from "@/lib/rpc/engine/types";
 import { redactAllUrls, redactSecretUrls } from "@/lib/rpc/scrub-rpc-urls";
 import { skipReasonOf } from "@/lib/workflow/executor/run-outcome-keys";
 import { loadWaitingRunInfo } from "@/lib/workflow/executor/waiting-runs";
+import { canRunAtOnce } from "@/lib/workflow/nodes/for-each/iteration-grouping";
 import { skippedRefusalsSql } from "@/lib/workflow/refused-runs";
 import { blockRunInputSql } from "@/lib/workflow/run-times";
 import { executionLogNotDeleted } from "@/lib/workflow/soft-delete";
+import { readStartType } from "@/lib/workflow/start-type";
 import {
   blockTriggerOf,
   directRunTimes,
   runTimesOf,
 } from "@/lib/workflow/startup-times";
+import { executionMsSql } from "@/lib/workflow/startup-times-sql";
 import { attachAlertsSent } from "./alert-sent";
 import { analyticsCacheKey, cachedAnalytics } from "./cache";
 import { FAILURE_KINDS, failureKindOf } from "./failure-kinds";
 import { failureKindSql, failureStatusSql } from "./failure-kinds-sql";
 import { likePattern } from "./like-pattern";
 import { namedRpcEndpoints, rpcStepConfigIds } from "./rpc-usage-shape";
-import { MAX_RUN_LIMIT } from "./runs-query";
+import { hasStartupFilter, MAX_RUN_LIMIT, startupMaxPage } from "./runs-query";
+import { startupFilterArms, startupLatencyRows } from "./startup-filter";
+import { type QueryRunner, untimed, withTimeLimit } from "./time-limit";
 import type { BucketSqlInterval } from "./time-range";
 import {
   getBucketInterval,
@@ -516,6 +521,13 @@ function workflowFilterConditions(
   skipStatuses = false
 ): SQL[] {
   const conditions: SQL[] = [];
+  if (hasStartupFilter(filters)) {
+    // Materialized: with outdated statistics Postgres would search again for every run.
+    conditions.push(
+      sql`${workflowExecutions.id} IN (WITH found AS MATERIALIZED (${startupUnion(filters, scope, sql`${workflowExecutions.id}`, skipStatuses)}) SELECT id FROM found)`
+    );
+    return conditions;
+  }
   const statuses = filters.statuses ?? [];
   if (!skipStatuses && statuses.length > 0) {
     conditions.push(workflowStatusesCondition(statuses));
@@ -538,6 +550,12 @@ function workflowFilterConditions(
       sql`${workflowExecutions.duration} < ${filters.durationMaxMs}`
     );
   }
+  if (filters.executionMinMs !== undefined) {
+    conditions.push(sql`${executionMsSql} >= ${filters.executionMinMs}`);
+  }
+  if (filters.executionMaxMs !== undefined) {
+    conditions.push(sql`${executionMsSql} < ${filters.executionMaxMs}`);
+  }
   const search = filters.search?.trim();
   if (search) {
     conditions.push(workflowSearchCondition(search));
@@ -549,6 +567,70 @@ function workflowFilterConditions(
     conditions.push(gas);
   }
   return conditions;
+}
+
+/** The live runs of the organization in the window, for a raw query. */
+function liveRunsSql(scope: LogScope): SQL {
+  const project = scope.projectId
+    ? sql` AND scoped_wf.project_id = ${scope.projectId}`
+    : sql``;
+  return sql`${workflowExecutions.workflowId} IN (
+      SELECT scoped_wf.id FROM ${workflows} AS scoped_wf
+       WHERE scoped_wf.organization_id = ${scope.organizationId}${project}
+    )
+    AND ${workflowExecutions.startedAt} >= ${scope.rangeStart.toISOString()}
+    AND ${workflowExecutions.startedAt} < ${scope.rangeEnd.toISOString()}
+    AND ${workflowExecutions.deletedAt} IS NULL`;
+}
+
+function withoutStartupFilter(filters: RunQueryFilters): RunQueryFilters {
+  return {
+    ...filters,
+    startTypes: undefined,
+    lowLatencyMissed: undefined,
+    startupMinMs: undefined,
+    startupMaxMs: undefined,
+  };
+}
+
+/** The live runs that match every filter but the Startup one. */
+function otherFiltersSql(
+  filters: RunQueryFilters,
+  scope: LogScope,
+  skipStatuses = false
+): SQL {
+  return sql.join(
+    [
+      liveRunsSql(scope),
+      ...workflowFilterConditions(
+        withoutStartupFilter(filters),
+        scope,
+        skipStatuses
+      ),
+    ],
+    sql` AND `
+  );
+}
+
+/**
+ * The runs a Startup filter finds: one SELECT for each kind of run, because
+ * one condition over all three can use none of their indexes.
+ */
+function startupUnion(
+  filters: RunQueryFilters,
+  scope: LogScope,
+  columns: SQL,
+  skipStatuses = false,
+  tail: SQL = sql``
+): SQL {
+  const others = otherFiltersSql(filters, scope, skipStatuses);
+  return sql.join(
+    startupFilterArms(filters, new Date()).map(
+      (arm) =>
+        sql`(SELECT ${columns} FROM ${workflowExecutions} WHERE ${others} AND ${arm}${tail})`
+    ),
+    sql` UNION ALL `
+  );
 }
 
 function directFilterConditions(
@@ -585,6 +667,12 @@ function directFilterConditions(
   if (filters.durationMaxMs !== undefined) {
     conditions.push(sql`${directDurationMs} < ${filters.durationMaxMs}`);
   }
+  if (filters.executionMinMs !== undefined) {
+    conditions.push(sql`${directDurationMs} >= ${filters.executionMinMs}`);
+  }
+  if (filters.executionMaxMs !== undefined) {
+    conditions.push(sql`${directDurationMs} < ${filters.executionMaxMs}`);
+  }
   const search = filters.search?.trim();
   if (search) {
     conditions.push(directSearchCondition(search));
@@ -598,16 +686,19 @@ function directFilterConditions(
 
 /** Whether each source is in play, given the source filter and project scope. */
 function resolveSources(
-  sources: RunSource[] | undefined,
+  filters: RunQueryFilters,
   projectId: string | undefined
 ): { workflow: boolean; direct: boolean } {
-  const selected = sources ?? [];
+  const selected = filters.sources ?? [];
   const all = selected.length === 0;
   return {
     workflow: all || selected.includes("workflow"),
     // A project scopes to its workflows, and a direct execution belongs to no
-    // workflow, so no direct run can be in a project.
-    direct: (all || selected.includes("direct")) && !projectId,
+    // workflow, so no direct run can be in a project. It has no Startup either.
+    direct:
+      (all || selected.includes("direct")) &&
+      !projectId &&
+      !hasStartupFilter(filters),
   };
 }
 
@@ -1110,7 +1201,7 @@ export function getTimeSeries(
       organizationId,
       range,
       projectId,
-      timeZone,
+      timeZone.toLowerCase(),
     ]),
     compute
   );
@@ -1224,7 +1315,8 @@ export async function bucketSkeleton(
   rangeEnd: Date,
   intervalMs: number,
   sqlInterval: BucketSqlInterval,
-  timeZone: string
+  timeZone: string,
+  run: QueryRunner = untimed
 ): Promise<string[]> {
   if (
     (rangeEnd.getTime() - rangeStart.getTime()) / intervalMs >
@@ -1235,15 +1327,18 @@ export async function bucketSkeleton(
 
   const localStart = sql`${rangeStart.toISOString()}::timestamptz AT TIME ZONE ${timeZone}`;
   const localEnd = sql`${rangeEnd.toISOString()}::timestamptz AT TIME ZONE ${timeZone}`;
-  const rows = await db.execute<{ bucket: string }>(sql`
+  const rows = await run((client) =>
+    client.execute<{ bucket: string }>(sql`
     SELECT generate_series(
       ${truncLocal(sqlInterval, localStart)},
       ${localEnd},
       ${sqlInterval}::interval
     ) AT TIME ZONE ${timeZone} AS bucket
-  `);
+  `)
+  );
 
-  return rows.map((row) => new Date(row.bucket).toISOString());
+  // The hour a clock skips falls on the next one, which must not come twice.
+  return [...new Set(rows.map((row) => new Date(row.bucket).toISOString()))];
 }
 
 /**
@@ -1508,11 +1603,13 @@ export async function getUnifiedRuns(
     customStart?: string;
     customEnd?: string;
     projectId?: string;
+    /** False leaves the total uncounted. */
+    withTotal?: boolean;
   } = {}
 ): Promise<{
   runs: UnifiedRun[];
   nextCursor: string | null;
-  total: number;
+  total: number | null;
   page: number;
   pageSize: number;
   /**
@@ -1531,12 +1628,20 @@ export async function getUnifiedRuns(
     customStart,
     customEnd,
     projectId,
+    withTotal = true,
     ...filters
   } = options;
   const rangeStart = getTimeRangeStart(range, customStart);
   const rangeEnd = getTimeRangeEnd(customEnd);
   const pageLimit = Math.min(limit, MAX_RUN_LIMIT);
-  const wanted = resolveSources(filters.sources, projectId);
+  if (hasStartupFilter(filters)) {
+    return getStartupFilteredRuns(
+      { organizationId, rangeStart, rangeEnd, projectId },
+      filters,
+      { cursor, page, pageLimit, withTotal }
+    );
+  }
+  const wanted = resolveSources(filters, projectId);
   const offset = cursor ? 0 : (page - 1) * pageLimit;
 
   // Fetch enough rows from each source to fill the requested page after merging.
@@ -1555,7 +1660,7 @@ export async function getUnifiedRuns(
             rangeStart,
             rangeEnd,
             filters,
-            cursor,
+            cursorTime(cursor),
             fetchLimit,
             projectId
           )
@@ -1566,17 +1671,19 @@ export async function getUnifiedRuns(
             rangeStart,
             rangeEnd,
             filters,
-            cursor,
+            cursorTime(cursor),
             fetchLimit
           )
         : ([] as UnifiedRun[]),
-      getUnifiedRunsTotal(
-        organizationId,
-        rangeStart,
-        rangeEnd,
-        filters,
-        projectId
-      ),
+      withTotal
+        ? getUnifiedRunsTotal(
+            organizationId,
+            rangeStart,
+            rangeEnd,
+            filters,
+            projectId
+          )
+        : null,
       getOrgLogRetentionCutoff(organizationId, getRetentionConfig()),
     ]);
 
@@ -1592,15 +1699,135 @@ export async function getUnifiedRuns(
   const nextCursor = hasMore ? (pagedRuns.at(-1)?.startedAt ?? null) : null;
 
   return {
-    runs: await attachBlocks(
-      await attachWaitingInfo(await attachAlertsSent(organizationId, pagedRuns))
-    ),
+    runs: await attachRowInfo(organizationId, pagedRuns),
     nextCursor,
     total,
     page,
     pageSize: pageLimit,
     stepLogRetentionCutoff: stepLogRetentionCutoff?.toISOString() ?? null,
   };
+}
+
+/** A cursor is the `startedAt` of the last row, and with a Startup filter also its id. */
+function cursorTime(cursor: string | undefined): string | undefined {
+  return cursor?.split("_", 1)[0];
+}
+
+/** The rows after the cursor in the order of startupRunIds. */
+function afterCursor(cursor: string): SQL {
+  const time = cursorTime(cursor);
+  const id = cursor.slice(cursor.indexOf("_") + 1);
+  if (id === cursor) {
+    return sql` AND ${workflowExecutions.startedAt} < ${time}::timestamp`;
+  }
+  // The first condition is for the index; a stored time can have microseconds.
+  return sql` AND ${workflowExecutions.startedAt} < ${time}::timestamp + interval '1 millisecond' AND (date_trunc('milliseconds', ${workflowExecutions.startedAt}), ${workflowExecutions.id}) < (${time}::timestamp, ${id})`;
+}
+
+/** The ids of one page and the row after it, newest first. */
+async function startupRunIds(
+  filters: RunQueryFilters,
+  scope: LogScope,
+  { cursor, offset, limit }: { cursor?: string; offset: number; limit: number },
+  run: QueryRunner
+): Promise<string[]> {
+  const order = sql`ORDER BY created DESC, id DESC`;
+  const arms = startupUnion(
+    filters,
+    scope,
+    sql`${workflowExecutions.id} AS id, date_trunc('milliseconds', ${workflowExecutions.startedAt}) AS created`,
+    false,
+    sql`${cursor ? afterCursor(cursor) : sql``} ${order} LIMIT ${offset + limit}`
+  );
+  const rows = await run((client) =>
+    client.execute<{ id: string }>(
+      sql`SELECT id FROM (${arms}) AS arms ${order} LIMIT ${limit} OFFSET ${offset}`
+    )
+  );
+  return rows.map((row) => row.id);
+}
+
+/** getUnifiedRuns with a Startup filter: the ids first, then only those rows. */
+async function getStartupFilteredRuns(
+  scope: LogScope,
+  filters: RunQueryFilters,
+  options: {
+    cursor?: string;
+    page: number;
+    pageLimit: number;
+    withTotal: boolean;
+  }
+): ReturnType<typeof getUnifiedRuns> {
+  const { cursor, pageLimit } = options;
+  const { organizationId, rangeStart, rangeEnd, projectId } = scope;
+  const page = Math.min(options.page, startupMaxPage(pageLimit));
+  const inPlay = resolveSources(filters, projectId).workflow;
+  const [found, total] = inPlay
+    ? await withTimeLimit("Runs with a Startup filter", async (run) => {
+        const ids = await startupRunIds(
+          filters,
+          scope,
+          {
+            cursor,
+            offset: cursor ? 0 : (page - 1) * pageLimit,
+            limit: pageLimit + 1,
+          },
+          run
+        );
+        const rows =
+          ids.length === 0
+            ? []
+            : await fetchWorkflowRuns(
+                organizationId,
+                rangeStart,
+                rangeEnd,
+                {},
+                undefined,
+                ids.length,
+                projectId,
+                { ids, run }
+              );
+        const byId = new Map(rows.map((row) => [row.id, row]));
+        return [
+          ids.flatMap((id) => byId.get(id) ?? []),
+          options.withTotal
+            ? await getUnifiedRunsTotal(
+                organizationId,
+                rangeStart,
+                rangeEnd,
+                filters,
+                projectId,
+                run
+              )
+            : null,
+        ] as const;
+      })
+    : [[], options.withTotal ? 0 : null];
+  const pagedRuns = found.slice(0, pageLimit);
+  const last = pagedRuns.at(-1);
+  const cutoff = await getOrgLogRetentionCutoff(
+    organizationId,
+    getRetentionConfig()
+  );
+  return {
+    runs: await attachRowInfo(organizationId, pagedRuns),
+    nextCursor:
+      last && found.length > pageLimit ? `${last.startedAt}_${last.id}` : null,
+    total,
+    page,
+    pageSize: pageLimit,
+    stepLogRetentionCutoff: cutoff?.toISOString() ?? null,
+  };
+}
+
+/** What only the rows of the returned page are looked up for. */
+async function attachRowInfo(
+  organizationId: string,
+  runs: UnifiedRun[]
+): Promise<UnifiedRun[]> {
+  return await attachBlocks(
+    await attachWaitingInfo(await attachAlertsSent(organizationId, runs))
+  );
 }
 
 /** A waiting run's Not before and blocks, so the table can group back-to-back ones. */
@@ -1642,7 +1869,9 @@ async function fetchWorkflowRuns(
   filters: RunQueryFilters,
   cursor: string | undefined,
   limit: number,
-  projectId?: string
+  projectId?: string,
+  /** Rows already chosen, read through the runner that chose them. */
+  chosen?: { ids: string[]; run: QueryRunner }
 ): Promise<UnifiedRun[]> {
   // Scope to org's workflows via subquery so leftJoin still enforces org isolation
   const orgWorkflowIds = db
@@ -1672,6 +1901,10 @@ async function fetchWorkflowRuns(
       projectId,
     })
   );
+
+  if (chosen) {
+    conditions.push(inArray(workflowExecutions.id, chosen.ids));
+  }
 
   if (cursor) {
     conditions.push(lt(workflowExecutions.startedAt, new Date(cursor)));
@@ -1789,58 +2022,61 @@ async function fetchWorkflowRuns(
     .groupBy(gasCreditUsage.executionId)
     .as("gas_cost_summary");
 
-  const result = await db
-    .select({
-      id: workflowExecutions.id,
-      status: workflowExecutions.status,
-      startedAt: workflowExecutions.startedAt,
-      completedAt: workflowExecutions.completedAt,
-      duration: workflowExecutions.duration,
-      workflowId: workflowExecutions.workflowId,
-      workflowName: workflows.name,
-      workflowDeletedAt: workflows.deletedAt,
-      totalSteps: workflowExecutions.totalSteps,
-      completedSteps: workflowExecutions.completedSteps,
-      gasUsedWei: logSummary.gasUsedWei,
-      // The run row's own total, written at terminal finalize. The rollup above
-      // is the step-log sum, which empties out once retention takes the steps,
-      // and the summary tiles read this column - so without it the Gas column
-      // and the "Gas Spent" tile above it disagree on the same screen.
-      runGasUsedWei: workflowExecutions.gasUsedWei,
-      network: logSummary.network,
-      networks: logSummary.networks,
-      gasNetworks: logSummary.gasNetworks,
-      gasCostWei: gasCostSummary.gasCostWei,
-      ledgerNetworks: gasCostSummary.ledgerNetworks,
-      transactionHashes: workflowExecutions.transactionHashes,
-      error: workflowExecutions.error,
-      errorCode: workflowExecutions.errorCode,
-      errorType: workflowExecutions.errorType,
-      errorCategory: workflowExecutions.errorCategory,
-      refusals: skippedRefusalsSql(),
-      currentNodeId: workflowExecutions.currentNodeId,
-      billable: workflowExecutions.billable,
-      triggerSource: workflowExecutions.triggerSource,
-      triggeredByCredentialType: workflowExecutions.triggeredByCredentialType,
-      sourceAt: workflowExecutions.sourceAt,
-      pickedUpAt: workflowExecutions.pickedUpAt,
-      executionStartedAt: workflowExecutions.executionStartedAt,
-      startType: workflowExecutions.startType,
-      startFallbackReason: workflowExecutions.startFallbackReason,
-      lowLatencySetting: workflowExecutions.lowLatencySetting,
-    })
-    .from(workflowExecutions)
-    .leftJoin(workflows, eq(workflowExecutions.workflowId, workflows.id))
-    .leftJoin(logSummary, eq(workflowExecutions.id, logSummary.executionId))
-    .leftJoin(
-      gasCostSummary,
-      eq(workflowExecutions.id, gasCostSummary.executionId)
-    )
-    .where(and(...conditions))
-    // Secondary `id` key must match pagedExecutionIds above so the page and the
-    // gas subquery resolve started_at ties to the same rows.
-    .orderBy(desc(workflowExecutions.startedAt), desc(workflowExecutions.id))
-    .limit(limit);
+  const run = chosen?.run ?? untimed;
+  const result = await run((client) =>
+    client
+      .select({
+        id: workflowExecutions.id,
+        status: workflowExecutions.status,
+        startedAt: workflowExecutions.startedAt,
+        completedAt: workflowExecutions.completedAt,
+        duration: workflowExecutions.duration,
+        workflowId: workflowExecutions.workflowId,
+        workflowName: workflows.name,
+        workflowDeletedAt: workflows.deletedAt,
+        totalSteps: workflowExecutions.totalSteps,
+        completedSteps: workflowExecutions.completedSteps,
+        gasUsedWei: logSummary.gasUsedWei,
+        // The run row's own total, written at terminal finalize. The rollup above
+        // is the step-log sum, which empties out once retention takes the steps,
+        // and the summary tiles read this column - so without it the Gas column
+        // and the "Gas Spent" tile above it disagree on the same screen.
+        runGasUsedWei: workflowExecutions.gasUsedWei,
+        network: logSummary.network,
+        networks: logSummary.networks,
+        gasNetworks: logSummary.gasNetworks,
+        gasCostWei: gasCostSummary.gasCostWei,
+        ledgerNetworks: gasCostSummary.ledgerNetworks,
+        transactionHashes: workflowExecutions.transactionHashes,
+        error: workflowExecutions.error,
+        errorCode: workflowExecutions.errorCode,
+        errorType: workflowExecutions.errorType,
+        errorCategory: workflowExecutions.errorCategory,
+        refusals: skippedRefusalsSql(),
+        currentNodeId: workflowExecutions.currentNodeId,
+        billable: workflowExecutions.billable,
+        triggerSource: workflowExecutions.triggerSource,
+        triggeredByCredentialType: workflowExecutions.triggeredByCredentialType,
+        sourceAt: workflowExecutions.sourceAt,
+        pickedUpAt: workflowExecutions.pickedUpAt,
+        executionStartedAt: workflowExecutions.executionStartedAt,
+        startType: workflowExecutions.startType,
+        startFallbackReason: workflowExecutions.startFallbackReason,
+        lowLatencySetting: workflowExecutions.lowLatencySetting,
+      })
+      .from(workflowExecutions)
+      .leftJoin(workflows, eq(workflowExecutions.workflowId, workflows.id))
+      .leftJoin(logSummary, eq(workflowExecutions.id, logSummary.executionId))
+      .leftJoin(
+        gasCostSummary,
+        eq(workflowExecutions.id, gasCostSummary.executionId)
+      )
+      .where(and(...conditions))
+      // Secondary `id` key must match pagedExecutionIds above so the page and the
+      // gas subquery resolve started_at ties to the same rows.
+      .orderBy(desc(workflowExecutions.startedAt), desc(workflowExecutions.id))
+      .limit(limit)
+  );
 
   return result.map((row) => ({
     id: row.id,
@@ -1970,8 +2206,22 @@ async function getWorkflowRunsTotal(
   rangeStart: Date,
   rangeEnd: Date,
   filters: RunQueryFilters,
-  projectId?: string
+  projectId?: string,
+  run: QueryRunner = untimed
 ): Promise<number> {
+  if (hasStartupFilter(filters)) {
+    const arms = startupUnion(
+      filters,
+      { organizationId, rangeStart, rangeEnd, projectId },
+      sql`COUNT(*) AS value`
+    );
+    const rows = await run((client) =>
+      client.execute<{ value: string }>(
+        sql`SELECT SUM(value) AS value FROM (${arms}) AS arms`
+      )
+    );
+    return Number(rows[0]?.value) || 0;
+  }
   const conditions = [
     eq(workflows.organizationId, organizationId),
     gte(workflowExecutions.startedAt, rangeStart),
@@ -1992,11 +2242,13 @@ async function getWorkflowRunsTotal(
       projectId,
     })
   );
-  const result = await db
-    .select({ count: count() })
-    .from(workflowExecutions)
-    .innerJoin(workflows, eq(workflowExecutions.workflowId, workflows.id))
-    .where(and(...conditions));
+  const result = await run((client) =>
+    client
+      .select({ count: count() })
+      .from(workflowExecutions)
+      .innerJoin(workflows, eq(workflowExecutions.workflowId, workflows.id))
+      .where(and(...conditions))
+  );
   return Number(result[0]?.count) || 0;
 }
 
@@ -2004,7 +2256,8 @@ async function getDirectRunsTotal(
   organizationId: string,
   rangeStart: Date,
   rangeEnd: Date,
-  filters: RunQueryFilters
+  filters: RunQueryFilters,
+  run: QueryRunner
 ): Promise<number> {
   const conditions = [
     eq(directExecutions.organizationId, organizationId),
@@ -2012,10 +2265,12 @@ async function getDirectRunsTotal(
     lt(directExecutions.createdAt, rangeEnd),
     ...directFilterConditions(filters),
   ];
-  const result = await db
-    .select({ count: count() })
-    .from(directExecutions)
-    .where(and(...conditions));
+  const result = await run((client) =>
+    client
+      .select({ count: count() })
+      .from(directExecutions)
+      .where(and(...conditions))
+  );
   return Number(result[0]?.count) || 0;
 }
 
@@ -2081,23 +2336,110 @@ export function getRunFacets(
   );
 }
 
-function hasFilters(filters: RunQueryFilters): boolean {
-  return Boolean(
-    // Statuses reach this call for the network and gas dimensions, which do not
-    // lift them - and the cache key does not name them, so a status-filtered
-    // count must not be stored under, or served from, the unfiltered key.
-    (filters.statuses?.length ?? 0) > 0 ||
-      (filters.sources?.length ?? 0) > 0 ||
-      (filters.networks?.length ?? 0) > 0 ||
-      (filters.rpcEndpoints?.length ?? 0) > 0 ||
-      filters.durationMinMs !== undefined ||
-      filters.durationMaxMs !== undefined ||
-      (filters.gas?.length ?? 0) > 0 ||
-      filters.search?.trim()
+/**
+ * Every field of the filters counts, statuses too: the cache key names none of
+ * them, so filtered counts must not be stored as the unfiltered ones.
+ */
+export function hasFilters(filters: RunQueryFilters): boolean {
+  return Object.values(filters).some((value) => {
+    if (typeof value === "string") {
+      return value.trim() !== "";
+    }
+    return Array.isArray(value)
+      ? value.length > 0
+      : value !== undefined && value !== false;
+  });
+}
+
+function computeRunFacets(
+  ...args: [
+    organizationId: string,
+    range: TimeRange,
+    filters: RunQueryFilters,
+    dimensions: Set<FacetDimension>,
+    customStart?: string,
+    customEnd?: string,
+    projectId?: string,
+  ]
+): Promise<RunFacets> {
+  const [, , filters, dimensions] = args;
+  return hasStartupFilter(filters) || dimensions.has("startup")
+    ? withTimeLimit("Startup filter counts", (run) =>
+        loadRunFacets(run, ...args)
+      )
+    : loadRunFacets(untimed, ...args);
+}
+
+/** Runs per latency, whatever latency and time the Startup filter has chosen. */
+async function computeStartupFacets(
+  scope: LogScope,
+  filters: RunQueryFilters,
+  run: QueryRunner
+): Promise<Pick<RunFacets, "startTypeCounts" | "lowLatencyMissedCount">> {
+  const rows = await run((client) =>
+    client.execute<{ latency: string | null; value: string; missed: string }>(
+      sql`SELECT latency, COUNT(*) AS value, COUNT(*) FILTER (WHERE missed) AS missed
+            FROM (${startupLatencyRows(otherFiltersSql(filters, scope), new Date())}) AS arms
+           GROUP BY latency`
+    )
+  );
+  const startTypeCounts: RunFacets["startTypeCounts"] = {};
+  let lowLatencyMissedCount = 0;
+  for (const row of rows) {
+    const type = readStartType(row.latency);
+    if (type) {
+      startTypeCounts[type] = Number(row.value);
+      lowLatencyMissedCount += Number(row.missed);
+    }
+  }
+  return { startTypeCounts, lowLatencyMissedCount };
+}
+
+async function workflowStatusCounts(
+  scope: LogScope,
+  filters: RunQueryFilters,
+  run: QueryRunner
+): Promise<{ status: string; value: number | string }[]> {
+  if (hasStartupFilter(filters)) {
+    const arms = startupUnion(
+      filters,
+      scope,
+      sql`${workflowNormalizedStatus} AS status`,
+      true
+    );
+    return await run((client) =>
+      client.execute<{ status: string; value: string }>(
+        sql`SELECT status, COUNT(*) AS value FROM (${arms}) AS arms GROUP BY status`
+      )
+    );
+  }
+  const { organizationId, projectId, rangeStart, rangeEnd } = scope;
+  return await run((client) =>
+    client
+      .select({ status: workflowNormalizedStatus, value: count() })
+      .from(workflowExecutions)
+      .innerJoin(workflows, eq(workflowExecutions.workflowId, workflows.id))
+      .where(
+        and(
+          eq(workflows.organizationId, organizationId),
+          projectId ? eq(workflows.projectId, projectId) : undefined,
+          gte(workflowExecutions.startedAt, rangeStart),
+          lt(workflowExecutions.startedAt, rangeEnd),
+          // Index-only via idx_workflow_executions_workflow_started_live (0171),
+          // which carries status and error_type for the CASE above.
+          isNull(workflowExecutions.deletedAt),
+          ...workflowFilterConditions(filters, scope, true)
+        )
+      )
+      // Group by the select ordinal: the CASE carries a bound parameter, and
+      // repeating the expression here would bind a second placeholder that
+      // Postgres does not recognise as the same expression.
+      .groupBy(sql`1`)
   );
 }
 
-async function computeRunFacets(
+async function loadRunFacets(
+  run: QueryRunner,
   organizationId: string,
   range: TimeRange,
   filters: RunQueryFilters,
@@ -2108,82 +2450,76 @@ async function computeRunFacets(
 ): Promise<RunFacets> {
   const rangeStart = getTimeRangeStart(range, customStart);
   const rangeEnd = getTimeRangeEnd(customEnd);
-  const wanted = resolveSources(filters.sources, projectId);
+  const wanted = resolveSources(filters, projectId);
 
   // Both of these read the step logs, the table that took prod down when the
   // run filters walked it too eagerly, so neither is computed unless asked for.
-  const [networkCounts, gasCounts, rpcFacets] = await Promise.all([
-    dimensions.has("network")
-      ? computeNetworkFacets(
-          organizationId,
-          rangeStart,
-          rangeEnd,
-          filters,
-          projectId
-        )
-      : {},
-    dimensions.has("gas")
-      ? computeGasFacets(
-          organizationId,
-          rangeStart,
-          rangeEnd,
-          filters,
-          projectId
-        )
-      : {},
-    dimensions.has("rpc")
-      ? computeRpcEndpointFacets(
-          organizationId,
-          rangeStart,
-          rangeEnd,
-          filters,
-          projectId
-        )
-      : { rpcEndpointCounts: {}, rpcConfigNames: {} },
-  ]);
+  const [networkCounts, gasCounts, rpcFacets, startupFacets] =
+    await Promise.all([
+      dimensions.has("network")
+        ? computeNetworkFacets(
+            organizationId,
+            rangeStart,
+            rangeEnd,
+            filters,
+            projectId,
+            run
+          )
+        : {},
+      dimensions.has("gas")
+        ? computeGasFacets(
+            organizationId,
+            rangeStart,
+            rangeEnd,
+            filters,
+            projectId,
+            run
+          )
+        : {},
+      dimensions.has("rpc")
+        ? computeRpcEndpointFacets(
+            organizationId,
+            rangeStart,
+            rangeEnd,
+            filters,
+            projectId,
+            run
+          )
+        : { rpcEndpointCounts: {}, rpcConfigNames: {} },
+      dimensions.has("startup") && wanted.workflow
+        ? computeStartupFacets(
+            { organizationId, rangeStart, rangeEnd, projectId },
+            filters,
+            run
+          )
+        : { startTypeCounts: {}, lowLatencyMissedCount: 0 },
+    ]);
 
   const workflowRows =
     wanted.workflow && dimensions.has("status")
-      ? await db
-          .select({ status: workflowNormalizedStatus, value: count() })
-          .from(workflowExecutions)
-          .innerJoin(workflows, eq(workflowExecutions.workflowId, workflows.id))
-          .where(
-            and(
-              eq(workflows.organizationId, organizationId),
-              projectId ? eq(workflows.projectId, projectId) : undefined,
-              gte(workflowExecutions.startedAt, rangeStart),
-              lt(workflowExecutions.startedAt, rangeEnd),
-              // Index-only via idx_workflow_executions_workflow_started_live (0171),
-              // which carries status and error_type for the CASE above.
-              isNull(workflowExecutions.deletedAt),
-              ...workflowFilterConditions(
-                filters,
-                { organizationId, rangeStart, rangeEnd, projectId },
-                true
-              )
-            )
-          )
-          // Group by the select ordinal: the CASE carries a bound parameter, and
-          // repeating the expression here would bind a second placeholder that
-          // Postgres does not recognise as the same expression.
-          .groupBy(sql`1`)
+      ? await workflowStatusCounts(
+          { organizationId, rangeStart, rangeEnd, projectId },
+          filters,
+          run
+        )
       : [];
 
   const directRows =
     wanted.direct && dimensions.has("status")
-      ? await db
-          .select({ status: directNormalizedStatus, value: count() })
-          .from(directExecutions)
-          .where(
-            and(
-              eq(directExecutions.organizationId, organizationId),
-              gte(directExecutions.createdAt, rangeStart),
-              lt(directExecutions.createdAt, rangeEnd),
-              ...directFilterConditions(filters, true)
+      ? await run((client) =>
+          client
+            .select({ status: directNormalizedStatus, value: count() })
+            .from(directExecutions)
+            .where(
+              and(
+                eq(directExecutions.organizationId, organizationId),
+                gte(directExecutions.createdAt, rangeStart),
+                lt(directExecutions.createdAt, rangeEnd),
+                ...directFilterConditions(filters, true)
+              )
             )
-          )
-          .groupBy(sql`1`)
+            .groupBy(sql`1`)
+        )
       : [];
 
   const statusCounts: StatusFacets = {};
@@ -2192,7 +2528,13 @@ async function computeRunFacets(
     statusCounts[status] =
       (statusCounts[status] ?? 0) + (Number(row.value) || 0);
   }
-  return { statusCounts, networkCounts, gasCounts, ...rpcFacets };
+  return {
+    statusCounts,
+    networkCounts,
+    gasCounts,
+    ...rpcFacets,
+    ...startupFacets,
+  };
 }
 
 /**
@@ -2204,9 +2546,10 @@ async function computeRpcEndpointFacets(
   rangeStart: Date,
   rangeEnd: Date,
   filters: RunQueryFilters,
-  projectId?: string
+  projectId?: string,
+  run: QueryRunner = untimed
 ): Promise<Pick<RunFacets, "rpcEndpointCounts" | "rpcConfigNames">> {
-  const wanted = resolveSources(filters.sources, projectId);
+  const wanted = resolveSources(filters, projectId);
   const withoutEndpoints: RunQueryFilters = {
     ...filters,
     rpcEndpoints: undefined,
@@ -2216,7 +2559,8 @@ async function computeRpcEndpointFacets(
   // alone. The config arm's NULL group is the platform steps.
   const workflowRows = wanted.workflow
     ? (
-        await db.execute<{ endpoint: string | null; value: string }>(sql`
+        await run((client) =>
+          client.execute<{ endpoint: string | null; value: string }>(sql`
           SELECT COALESCE(${workflowExecutionLogs.rpcOrigin}, ${workflowExecutionLogs.rpcConfigId}) AS endpoint,
                  COUNT(DISTINCT ${workflowExecutions.id}) AS value
             FROM ${workflowExecutions}
@@ -2242,6 +2586,7 @@ async function computeRpcEndpointFacets(
              (${workflowExecutionLogs.rpcConfigId})
            )
         `)
+        )
       ).flatMap((row) =>
         row.endpoint
           ? [{ endpoint: row.endpoint, value: Number(row.value) }]
@@ -2253,23 +2598,25 @@ async function computeRpcEndpointFacets(
   // counts once under each.
   const directRows = wanted.direct
     ? (
-        await db
-          .select({
-            origin: directExecutions.rpcOrigin,
-            configId: directExecutions.rpcConfigId,
-            value: count(),
-          })
-          .from(directExecutions)
-          .where(
-            and(
-              eq(directExecutions.organizationId, organizationId),
-              gte(directExecutions.createdAt, rangeStart),
-              lt(directExecutions.createdAt, rangeEnd),
-              isNotNull(directExecutions.rpcOrigin),
-              ...directFilterConditions(withoutEndpoints)
+        await run((client) =>
+          client
+            .select({
+              origin: directExecutions.rpcOrigin,
+              configId: directExecutions.rpcConfigId,
+              value: count(),
+            })
+            .from(directExecutions)
+            .where(
+              and(
+                eq(directExecutions.organizationId, organizationId),
+                gte(directExecutions.createdAt, rangeStart),
+                lt(directExecutions.createdAt, rangeEnd),
+                isNotNull(directExecutions.rpcOrigin),
+                ...directFilterConditions(withoutEndpoints)
+              )
             )
-          )
-          .groupBy(directExecutions.rpcOrigin, directExecutions.rpcConfigId)
+            .groupBy(directExecutions.rpcOrigin, directExecutions.rpcConfigId)
+        )
       ).flatMap((row) =>
         [row.origin, row.configId].flatMap((endpoint) =>
           endpoint ? [{ endpoint, value: Number(row.value) }] : []
@@ -2283,10 +2630,13 @@ async function computeRpcEndpointFacets(
       (rpcEndpointCounts[row.endpoint] ?? 0) + (Number(row.value) || 0);
   }
 
-  const names = await rpcConfigNamesOf(
-    organizationId,
-    Object.keys(rpcEndpointCounts).filter(
-      (endpoint) => !RPC_ORIGINS.has(endpoint)
+  const names = await run((client) =>
+    rpcConfigNamesOf(
+      organizationId,
+      Object.keys(rpcEndpointCounts).filter(
+        (endpoint) => !RPC_ORIGINS.has(endpoint)
+      ),
+      client
     )
   );
   return { rpcEndpointCounts, rpcConfigNames: Object.fromEntries(names) };
@@ -2303,9 +2653,10 @@ async function computeNetworkFacets(
   rangeStart: Date,
   rangeEnd: Date,
   filters: RunQueryFilters,
-  projectId?: string
+  projectId?: string,
+  run: QueryRunner = untimed
 ): Promise<Record<string, number>> {
-  const wanted = resolveSources(filters.sources, projectId);
+  const wanted = resolveSources(filters, projectId);
   const withoutNetworks: RunQueryFilters = { ...filters, networks: undefined };
 
   // Driven from the run row rather than from the step logs, with each run's
@@ -2315,7 +2666,8 @@ async function computeNetworkFacets(
   // de-duplicates per run, so a chain named by both sources still counts once.
   const workflowRows = wanted.workflow
     ? (
-        await db.execute<{ network: string | null; value: string }>(sql`
+        await run((client) =>
+          client.execute<{ network: string | null; value: string }>(sql`
           SELECT net.network AS network,
                  COUNT(DISTINCT ${workflowExecutions.id}) AS value
             FROM ${workflowExecutions}
@@ -2346,23 +2698,26 @@ async function computeNetworkFacets(
            )}
            GROUP BY net.network
         `)
+        )
       ).map((row) => ({ network: row.network, value: Number(row.value) }))
     : [];
 
   const directRows = wanted.direct
-    ? await db
-        .select({ network: directExecutions.network, value: count() })
-        .from(directExecutions)
-        .where(
-          and(
-            eq(directExecutions.organizationId, organizationId),
-            gte(directExecutions.createdAt, rangeStart),
-            lt(directExecutions.createdAt, rangeEnd),
-            isNotNull(directExecutions.network),
-            ...directFilterConditions(withoutNetworks)
+    ? await run((client) =>
+        client
+          .select({ network: directExecutions.network, value: count() })
+          .from(directExecutions)
+          .where(
+            and(
+              eq(directExecutions.organizationId, organizationId),
+              gte(directExecutions.createdAt, rangeStart),
+              lt(directExecutions.createdAt, rangeEnd),
+              isNotNull(directExecutions.network),
+              ...directFilterConditions(withoutNetworks)
+            )
           )
-        )
-        .groupBy(directExecutions.network)
+          .groupBy(directExecutions.network)
+      )
     : [];
 
   const counts: Record<string, number> = {};
@@ -2384,7 +2739,8 @@ async function computeGasFacets(
   rangeStart: Date,
   rangeEnd: Date,
   filters: RunQueryFilters,
-  projectId?: string
+  projectId?: string,
+  run: QueryRunner = untimed
 ): Promise<Partial<Record<GasSpend, number>>> {
   const withoutGas: RunQueryFilters = { ...filters, gas: undefined };
   const values: GasSpend[] = ["sponsored", "wallet", "free"];
@@ -2396,7 +2752,8 @@ async function computeGasFacets(
         rangeStart,
         rangeEnd,
         { ...withoutGas, gas: [value] },
-        projectId
+        projectId,
+        run
       )
     )
   );
@@ -2413,9 +2770,10 @@ async function getUnifiedRunsTotal(
   rangeStart: Date,
   rangeEnd: Date,
   filters: RunQueryFilters,
-  projectId?: string
+  projectId?: string,
+  run: QueryRunner = untimed
 ): Promise<number> {
-  const wanted = resolveSources(filters.sources, projectId);
+  const wanted = resolveSources(filters, projectId);
 
   // Run both count queries in parallel
   const [workflowTotal, directTotal] = await Promise.all([
@@ -2425,11 +2783,12 @@ async function getUnifiedRunsTotal(
           rangeStart,
           rangeEnd,
           filters,
-          projectId
+          projectId,
+          run
         )
       : 0,
     wanted.direct
-      ? getDirectRunsTotal(organizationId, rangeStart, rangeEnd, filters)
+      ? getDirectRunsTotal(organizationId, rangeStart, rangeEnd, filters, run)
       : 0,
   ]);
 
@@ -2483,6 +2842,8 @@ export async function getStepLogs(
       error: workflowExecutionLogs.error,
       iterationIndex: workflowExecutionLogs.iterationIndex,
       forEachNodeId: workflowExecutionLogs.forEachNodeId,
+      // Only these two: the input can hold the whole list of the loop.
+      forEachSettings: sql<unknown>`CASE WHEN ${workflowExecutionLogs.nodeType} = 'For Each' THEN jsonb_build_object('concurrency', ${workflowExecutionLogs.input}->'concurrency', 'concurrencyLimit', ${workflowExecutionLogs.input}->'concurrencyLimit') END`,
       network: sql<string | null>`${stepNetwork}`,
       // Native gas cost this step's transaction incurred, preferring the
       // sponsorship ledger and falling back to what the step itself reported.
@@ -2539,6 +2900,7 @@ export async function getStepLogs(
     error: redactStepLogError(row.error, row.nodeType),
     iterationIndex: row.iterationIndex,
     forEachNodeId: row.forEachNodeId,
+    canRunAtOnce: canRunAtOnce(row.forEachSettings),
     network: row.network,
     gasCostWei: row.sponsoredGasWei ?? row.stepGasWei,
     // Only ledger-backed gas is sponsored; a step's own receipt means the

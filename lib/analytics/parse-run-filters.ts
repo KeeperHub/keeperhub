@@ -1,3 +1,4 @@
+import { START_TYPES, type StartType } from "@/lib/workflow/start-type";
 import { FAILURE_KINDS } from "./failure-kinds";
 import type {
   GasSpend,
@@ -46,6 +47,16 @@ function parseNonNegativeInt(raw: string | null): number | undefined {
   return value;
 }
 
+/** Query parameter and filter of every bound, in milliseconds. */
+const BOUNDS = [
+  ["durationMin", "durationMinMs"],
+  ["durationMax", "durationMaxMs"],
+  ["startupMin", "startupMinMs"],
+  ["startupMax", "startupMaxMs"],
+  ["executionMin", "executionMinMs"],
+  ["executionMax", "executionMaxMs"],
+] as const;
+
 /**
  * Read the run filters off a request's query string. Every dimension is
  * repeatable (`?status=error&status=system_error`), so a single value still
@@ -69,6 +80,11 @@ export function parseRunFilters(params: URLSearchParams): RunQueryFilters {
   const gas = params
     .getAll("gas")
     .filter((value): value is GasSpend => VALID_GAS.has(value as GasSpend));
+  const startTypes = params
+    .getAll("startType")
+    .filter((value): value is StartType =>
+      START_TYPES.includes(value as StartType)
+    );
   const search = params.get("search")?.trim().slice(0, MAX_SEARCH_LENGTH);
 
   return {
@@ -79,12 +95,16 @@ export function parseRunFilters(params: URLSearchParams): RunQueryFilters {
       ? { rpcEndpoints: [...new Set(rpcEndpoints)] }
       : {}),
     ...(gas.length > 0 ? { gas: [...new Set(gas)] } : {}),
-    ...(parseNonNegativeInt(params.get("durationMin")) === undefined
-      ? {}
-      : { durationMinMs: parseNonNegativeInt(params.get("durationMin")) }),
-    ...(parseNonNegativeInt(params.get("durationMax")) === undefined
-      ? {}
-      : { durationMaxMs: parseNonNegativeInt(params.get("durationMax")) }),
+    ...(startTypes.length > 0 ? { startTypes: [...new Set(startTypes)] } : {}),
+    ...(params.get("lowLatencyMissed") === "true"
+      ? { lowLatencyMissed: true }
+      : {}),
+    ...Object.fromEntries(
+      BOUNDS.flatMap(([param, filter]) => {
+        const value = parseNonNegativeInt(params.get(param));
+        return value === undefined ? [] : [[filter, value]];
+      })
+    ),
     ...(search ? { search } : {}),
   };
 }

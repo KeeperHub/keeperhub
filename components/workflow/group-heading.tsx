@@ -15,22 +15,27 @@ export function GroupHeading({
   name,
   value,
   spokenValue,
+  valueClassName,
   isOpen = false,
   onToggle,
 }: {
   name: string;
-  value: string;
+  value: ReactNode;
   /** What screen readers hear instead of a value that counts up. */
   spokenValue?: string;
+  valueClassName?: string;
   isOpen?: boolean;
   onToggle?: () => void;
 }): ReactNode {
   const content = (
     <>
-      <span className={cn("text-sm", onToggle && "font-semibold")}>{name}</span>
+      <span className={cn("shrink-0 text-sm", onToggle && "font-semibold")}>{name}</span>
       <span
         aria-hidden={spokenValue ? true : undefined}
-        className="ml-auto shrink-0 text-xs tabular-nums"
+        className={cn(
+          "ml-auto shrink-0 text-xs tabular-nums",
+          valueClassName
+        )}
       >
         {value}
       </span>
