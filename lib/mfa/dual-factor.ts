@@ -268,9 +268,19 @@ export async function requireDualFactor(
     };
   }
 
-  // Single-use: consume the row once both factors match. Subsequent
-  // calls for the same (user, action) must mint a new code.
-  await db.delete(verifications).where(eq(verifications.id, row.id));
+  // Single-use: the call that deletes the row has used the code.
+  const used = await db
+    .delete(verifications)
+    .where(eq(verifications.id, row.id))
+    .returning({ id: verifications.id });
+  if (used.length === 0) {
+    return {
+      ok: false,
+      status: 401,
+      error: "Invalid email code",
+      code: "email_code_invalid",
+    };
+  }
   resetDualFactor(userId, action);
   return { ok: true };
 }

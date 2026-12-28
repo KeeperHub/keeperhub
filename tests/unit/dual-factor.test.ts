@@ -100,7 +100,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockSendVerificationOTP.mockResolvedValue(true);
   mockInsert.mockReturnValue({ values: () => Promise.resolve(undefined) });
-  mockDelete.mockReturnValue({ where: () => Promise.resolve(undefined) });
+  mockDelete.mockReturnValue({
+    where: () =>
+      Object.assign(Promise.resolve(undefined), {
+        returning: () => Promise.resolve([{ id: "v1" }]),
+      }),
+  });
 });
 
 describe("requireDualFactor", () => {
@@ -215,6 +220,33 @@ describe("requireDualFactor", () => {
       status: 401,
       code: "email_code_invalid",
     });
+  });
+
+  it("asks for a new code when this one is used up", async () => {
+    const encrypt = (data: string) =>
+      symmetricEncrypt({ key: SERVER_SECRET, data });
+    mockSelect
+      .mockReturnValueOnce(
+        selectChain([{ secret: await encrypt(TOTP_SECRET) }])
+      )
+      .mockReturnValueOnce(
+        selectChain([{ id: "v1", value: await encrypt("123456") }])
+      );
+    mockDelete.mockReturnValue({
+      where: () => ({ returning: () => Promise.resolve([]) }),
+    });
+
+    const result = await requireDualFactor({
+      userId: "user_6",
+      email: "user@example.com",
+      action: "oauth_mfa_finalize",
+      code: totpForNow(TOTP_SECRET),
+      emailOtp: "123456",
+      headers: new Headers(),
+    });
+
+    expect(result).toMatchObject({ status: 401, code: "email_code_invalid" });
+    expect(mockResetDualFactor).not.toHaveBeenCalled();
   });
 
   // F-003: the dual-factor gate must never write the user's live TOTP

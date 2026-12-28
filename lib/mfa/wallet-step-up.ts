@@ -297,8 +297,12 @@ async function verifyEmailOtp(
   if (!constantTimeEquals(decrypted, emailOtp)) {
     return false;
   }
-  await db.delete(verifications).where(eq(verifications.id, row.id));
-  return true;
+  // Single-use: the call that deletes the row has used the code.
+  const used = await db
+    .delete(verifications)
+    .where(eq(verifications.id, row.id))
+    .returning({ id: verifications.id });
+  return used.length > 0;
 }
 
 async function requireWalletStepUp(args: {
