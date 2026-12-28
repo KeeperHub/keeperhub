@@ -303,8 +303,7 @@ export async function POST(request: Request) {
 export function DELETE(): NextResponse {
   return NextResponse.json(
     {
-      error:
-        "Deleting the organization wallet is not supported. It is removed only with its organization.",
+      error: "Deleting the organization wallet is not supported.",
       code: "wallet_delete_unsupported",
     },
     { status: 410 }
