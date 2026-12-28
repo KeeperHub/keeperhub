@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   removeMember: vi.fn(),
   updateMemberRole: vi.fn(),
   acceptInvitation: vi.fn(),
+  setActive: vi.fn(),
   listUserInvitations: vi.fn(),
   onOpenChange: vi.fn(),
   role: "owner" as "owner" | "admin" | "member",
@@ -126,6 +127,7 @@ vi.mock("@/lib/auth-client", () => ({
     organization: {
       listUserInvitations: mocks.listUserInvitations,
       acceptInvitation: mocks.acceptInvitation,
+      setActive: mocks.setActive,
       listInvitations: vi.fn().mockResolvedValue({ data: [] }),
       removeMember: mocks.removeMember,
       updateMemberRole: mocks.updateMemberRole,
@@ -376,9 +378,9 @@ describe("ManageOrgsModal received invitations", () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
 
-      expect(mocks.acceptInvitation).toHaveBeenCalledWith({
-        invitationId: "inv-9",
-      });
+      expect(mocks.acceptInvitation).toHaveBeenCalledWith(
+        expect.objectContaining({ invitationId: "inv-9" })
+      );
       expect(buttonNamed("Accept")).toBeUndefined();
       expect(document.body.textContent).toContain("No invitations");
     } finally {

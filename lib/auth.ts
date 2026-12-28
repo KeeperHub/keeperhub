@@ -370,6 +370,10 @@ const plugins = [
       const toUserId = data.newUser.user.id;
 
       await db.transaction(async (tx) => {
+        // Better Auth deletes the anonymous user next; its sessions end here,
+        // so they are gone also when that delete is refused and rolled back.
+        await tx.delete(sessions).where(eq(sessions.userId, fromUserId));
+
         // Selects the user's personal org (the one minted at signup, which is
         // always the oldest owner membership). A user is unlikely to own
         // multiple orgs at link time, but if they do the content goes into

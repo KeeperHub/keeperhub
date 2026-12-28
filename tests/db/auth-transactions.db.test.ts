@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { sql as drizzleSql } from "drizzle-orm";
 import postgres from "postgres";
 import { privateKeyToAccount } from "viem/accounts";
 import { createSiweMessage } from "viem/siwe";
@@ -21,9 +22,12 @@ vi.mock("@/lib/email", async (importOriginal) => {
   );
 });
 
+import { handleOAuthUserInfo } from "better-auth/oauth2";
 import { getOrgAdapter } from "better-auth/plugins/organization";
 import { auth } from "@/lib/auth";
 import { hashSessionToken } from "@/lib/auth-session-token-hash";
+import { db } from "@/lib/db";
+import { authDb } from "@/lib/db/auth-db";
 
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
 const PREFIX = "test-auth-tx-";
@@ -33,18 +37,22 @@ const WALLET = privateKeyToAccount(`0x${"5e".repeat(32)}`);
 const RAW_TOKEN = "raw-token-of-a-session-made-in-a-transaction";
 // More than either pool has connections.
 const AT_ONCE = 24;
+const BLOCKER = "test_auth_tx_blocker";
 
 describe("Better Auth transactions", () => {
   let sql: ReturnType<typeof postgres>;
 
   async function cleanup(): Promise<void> {
+    await sql`DROP TABLE IF EXISTS ${sql(BLOCKER)}`;
     const people = sql`SELECT id FROM users WHERE email LIKE ${`%@${DOMAIN}`} OR lower(email) LIKE ${`${WALLET.address.toLowerCase()}%`}`;
     const orgs = sql`SELECT organization_id FROM member WHERE user_id IN (${people})`;
     const ids = (await orgs).map((row) => row.organization_id as string);
     await sql`UPDATE sessions SET active_organization_id = NULL WHERE user_id IN (${people})`;
-    await sql`ALTER TABLE security_audit_log DISABLE TRIGGER USER`;
-    await sql`DELETE FROM security_audit_log WHERE organization_id = ANY(${ids}) OR actor_user_id IN (${people})`;
-    await sql`ALTER TABLE security_audit_log ENABLE TRIGGER USER`;
+    // The audit log is append-only; this role skips its guard, here only.
+    await sql.begin(async (tx) => {
+      await tx`SET LOCAL session_replication_role = 'replica'`;
+      await tx`DELETE FROM security_audit_log WHERE organization_id = ANY(${ids}) OR actor_user_id IN (${people})`;
+    });
     await sql`DELETE FROM workflows WHERE organization_id = ANY(${ids})`;
     await sql`DELETE FROM organization WHERE id = ANY(${ids}) OR slug LIKE ${`${PREFIX}%`}`;
     await sql`DELETE FROM sessions WHERE user_id IN (${people})`;
@@ -103,15 +111,14 @@ describe("Better Auth transactions", () => {
     expect(counts).toEqual({ accounts: AT_ONCE, owners: AT_ONCE });
   }, 30_000);
 
-  it("puts members and invitations back when the organization cannot be deleted", async () => {
-    await signUp("deleter");
-    const headers = await signIn("deleter");
-    // Creating it signed in writes no record, inviting somebody does.
-    const organizationId = await newOrg(headers, "deleted");
-    await auth.api.createInvitation({
-      headers,
-      body: { organizationId, email: emailOf("guest"), role: "member" },
-    });
+  it("undoes every step when the last one fails", async () => {
+    const userId = await signUp("undone");
+    const organizationId = await newOrg(await signIn("undone"), "undone");
+    await sql`INSERT INTO invitation (id, organization_id, email, role, status, expires_at, inviter_id)
+      VALUES (${`${PREFIX}inv`}, ${organizationId}, ${emailOf("guest")}, 'member', 'pending', now() + interval '1 day', ${userId})`;
+    // A table of this test's own makes the last step fail.
+    await sql`CREATE TABLE ${sql(BLOCKER)} (organization_id text REFERENCES organization (id))`;
+    await sql`INSERT INTO ${sql(BLOCKER)} VALUES (${organizationId})`;
 
     const context = (await auth.$context) as unknown as Parameters<
       typeof getOrgAdapter
@@ -119,6 +126,7 @@ describe("Better Auth transactions", () => {
     await expect(
       getOrgAdapter(context).deleteOrganization(organizationId)
     ).rejects.toThrow();
+    await sql`DROP TABLE ${sql(BLOCKER)}`;
 
     const [left] = await sql`
       SELECT (SELECT count(*)::int FROM member WHERE organization_id = ${organizationId}) AS members,
@@ -227,30 +235,46 @@ describe("Better Auth transactions", () => {
   });
 
   it("signs a new OAuth user up, or leaves nothing behind", async () => {
-    const { internalAdapter } = await auth.$context;
-    const person = (name: string) => ({
-      email: emailOf(name),
-      name,
-      emailVerified: true,
-    });
-    const { user } = await internalAdapter.createOAuthUser(person("oauth"), {
-      providerId: "github",
-      accountId: `${PREFIX}oauth`,
-    });
+    // What the callback runs once the provider has answered.
+    const context = await auth.$context;
+    const arrive = (name: string, providerId: string) =>
+      handleOAuthUserInfo(
+        { context, headers: new Headers() } as unknown as Parameters<
+          typeof handleOAuthUserInfo
+        >[0],
+        {
+          userInfo: {
+            id: `${PREFIX}${name}`,
+            email: emailOf(name),
+            name,
+            emailVerified: true,
+          },
+          account: { providerId, accountId: `${PREFIX}${name}` },
+          source: { method: "oauth", providerId: "github" },
+        } as Parameters<typeof handleOAuthUserInfo>[1]
+      );
+    const { data } = await arrive("oauth", "github");
+    const userId = data?.user.id ?? "";
+    expect(data?.session.userId).toBe(userId);
     const [row] = await sql`
-      SELECT (SELECT count(*)::int FROM accounts WHERE user_id = ${user.id}) AS accounts,
-             (SELECT count(*)::int FROM member WHERE user_id = ${user.id}) AS members`;
+      SELECT (SELECT count(*)::int FROM accounts WHERE user_id = ${userId}) AS accounts,
+             (SELECT count(*)::int FROM member WHERE user_id = ${userId}) AS members`;
     expect(row).toEqual({ accounts: 1, members: 1 });
 
     // The second step fails, so the first is undone.
-    await expect(
-      internalAdapter.createOAuthUser(person("half"), {
-        providerId: null as unknown as string,
-        accountId: `${PREFIX}half`,
-      })
-    ).rejects.toThrow();
+    const failed = await arrive("half", null as unknown as string);
+    expect(failed.error).toBe("unable to create user");
     const half =
       await sql`SELECT 1 FROM users WHERE email = ${emailOf("half")}`;
     expect(half).toHaveLength(0);
+  });
+
+  it("stops a statement that runs too long, as the app's own pool does", async () => {
+    const [row] = await authDb.transaction((tx) =>
+      tx.execute(drizzleSql`SHOW statement_timeout`)
+    );
+    const [app] = await db.execute(drizzleSql`SHOW statement_timeout`);
+    expect(row.statement_timeout).not.toBe("0");
+    expect(row).toEqual(app);
   });
 });

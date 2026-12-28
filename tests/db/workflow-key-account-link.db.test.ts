@@ -42,6 +42,7 @@ describe("account link and workflow keys", () => {
     await queryClient`DELETE FROM workflows WHERE id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM member WHERE id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM organization WHERE id LIKE ${`${PREFIX}%`}`;
+    await queryClient`DELETE FROM sessions WHERE id LIKE ${`${PREFIX}%`}`;
     await queryClient`DELETE FROM users WHERE id LIKE ${`${PREFIX}%`}`;
   }
 
@@ -91,6 +92,21 @@ describe("account link and workflow keys", () => {
   afterAll(async () => {
     await cleanup();
     await queryClient.end();
+  });
+
+  it("ends the anonymous user's sessions, and no others", async () => {
+    for (const userId of [anon, real]) {
+      await queryClient`
+        INSERT INTO sessions (id, user_id, token, expires_at, created_at, updated_at)
+        VALUES (${`${userId}-s`}, ${userId}, ${`${userId}-token`}, now() + interval '1 hour', now(), now())`;
+    }
+    await linkHook()({
+      anonymousUser: { user: { id: anon } },
+      newUser: { user: { id: real } },
+    });
+    const left = await queryClient`
+      SELECT user_id FROM sessions WHERE user_id IN (${anon}, ${real})`;
+    expect(left.map((row) => row.user_id)).toEqual([real]);
   });
 
   it("re-parents a workflow whose key exists in the target org", async () => {

@@ -21,6 +21,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { isAddress } from "viem";
+import { acceptInvitationHere } from "@/components/organization/accept-invitation-here";
 import { createOrganization } from "@/components/organization/create-organization";
 import { ExecutionDigestSection } from "@/components/organization/execution-digest-section";
 import { MemberSessionsDialog } from "@/components/organization/member-sessions-dialog";
@@ -1129,6 +1130,7 @@ export function ManageOrgsModal({
 
   const handleAcceptInvitation = async (invitationId: string) => {
     setProcessingInvite(invitationId);
+    let pageBehind = false;
     try {
       // Route by the invitation's target email: wallet invites (sent to a
       // synthetic wallet email) require a signed challenge, not email-match.
@@ -1136,9 +1138,10 @@ export function ManageOrgsModal({
       if (isWalletEmail(invitation?.email)) {
         await acceptWalletInvite(invitationId);
       } else {
-        const result = await authClient.organization.acceptInvitation({
+        const result = await acceptInvitationHere(
           invitationId,
-        });
+          organization?.id
+        );
         if (result.error) {
           toast.error(
             result.error.message ||
@@ -1149,9 +1152,12 @@ export function ManageOrgsModal({
           fetchInvitations();
           return;
         }
+        pageBehind = !result.stayed;
       }
 
-      toast.success("Invitation accepted! You are now a member.");
+      if (!pageBehind) {
+        toast.success("Invitation accepted! You are now a member.");
+      }
       // Remove accepted invitation from list immediately
       setUserInvitations((prev) =>
         prev.filter((inv) => inv.id !== invitationId)

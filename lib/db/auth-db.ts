@@ -5,7 +5,8 @@ import { APP_STATEMENT_TIMEOUT_MS, db } from "./index";
 
 // A sign-up's transaction keeps its connection while our "before" hooks read
 // through `db`. On one shared pool, enough sign-ups at once would hold every
-// connection and wait for each other forever.
+// connection and wait for each other forever. Codes and wallet sign-ins use
+// this pool too, so sign-ups take turns (lib/auth/sign-up-gate.ts).
 const globalForAuthDb = globalThis as unknown as {
   authTransactionClient: ReturnType<typeof postgres> | undefined;
 };
