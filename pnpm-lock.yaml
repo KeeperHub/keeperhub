@@ -82,7 +82,7 @@ importers:
         version: 3.1197.0
       '@coinbase/x402':
         specifier: ^2.1.0
-        version: 2.1.0(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)
+        version: 2.1.0(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)
       '@coral-xyz/anchor':
         specifier: ^0.32.1
         version: 0.32.1(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6)
@@ -175,7 +175,7 @@ importers:
         version: 1.3.53(@vercel/functions@3.12.1(@aws-sdk/credential-provider-web-identity@3.972.49)(ws@8.23.4(bufferutil@4.1.0)(utf-8-validate@6.0.6)))(bufferutil@4.1.0)(ethers@6.18.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(ioredis@5.11.1)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
       '@turnkey/sdk-server':
         specifier: ^5.2.0
-        version: 5.3.0(bufferutil@4.1.0)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
+        version: 5.3.0(bufferutil@4.1.0)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
       '@vercel/og':
         specifier: ^0.11.1
         version: 0.11.1(@types/node@24.19.5)
@@ -187,10 +187,10 @@ importers:
         version: 2.35.0
       '@x402/evm':
         specifier: ^2.35.0
-        version: 2.35.0(bufferutil@4.1.0)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)
+        version: 2.35.0(bufferutil@4.1.0)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)
       '@x402/next':
         specifier: ^2.35.0
-        version: 2.35.0(bufferutil@4.1.0)(ethers@6.18.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(mppx@0.24.2)(next@16.5.3(@babel/core@7.29.20)(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)(utf-8-validate@6.0.6)
+        version: 2.35.0(bufferutil@4.1.0)(ethers@6.18.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(mppx@0.23.5)(next@16.5.3(@babel/core@7.29.20)(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)(utf-8-validate@6.0.6)
       '@xyflow/react':
         specifier: ^12.12.1
         version: 12.12.1(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(immer@11.2.14)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -255,8 +255,8 @@ importers:
         specifier: ^12.43.0
         version: 12.43.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       mppx:
-        specifier: ^0.24.2
-        version: 0.24.2(@modelcontextprotocol/sdk@1.32.3(@cfworker/json-schema@4.1.1)(zod@4.6.7))(@x402/core@2.35.0)(@x402/evm@2.35.0)(@x402/next@2.35.0)(express@5.3.0)(hono@4.13.27)(next@16.5.3(@babel/core@7.29.20)(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)(viem@2.58.15)
+        specifier: ^0.23.5
+        version: 0.23.5(@modelcontextprotocol/sdk@1.32.3(@cfworker/json-schema@4.1.1)(zod@4.6.7))(@x402/core@2.35.0)(@x402/evm@2.35.0)(@x402/next@2.35.0)(express@5.3.0)(hono@4.13.27)(next@16.5.3(@babel/core@7.29.20)(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)(viem@2.58.15)
       nanoid:
         specifier: ^5.1.16
         version: 5.1.16
@@ -328,7 +328,7 @@ importers:
         version: 1.1.2(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       viem:
         specifier: ^2.58.15
-        version: 2.58.15(bufferutil@4.1.0)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
+        version: 2.58.15(bufferutil@4.1.0)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
       workflow:
         specifier: 4.8.19
         version: 4.8.19(@nestjs/common@11.2.15(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.15(@nestjs/common@11.2.15(reflect-metadata@0.2.2)(rxjs@7.8.2))(reflect-metadata@0.2.2)(rxjs@7.8.2))(@opentelemetry/api@1.9.1)(@swc/cli@0.7.10(@swc/core@1.15.3(@swc/helpers@0.5.24))(bare-buffer@3.7.4)(chokidar@4.0.3))(@swc/core@1.15.3(@swc/helpers@0.5.24))(@swc/helpers@0.5.24)(confbox@0.3.1)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(next@16.5.3(@babel/core@7.29.20)(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)(ws@8.23.4(bufferutil@4.1.0)(utf-8-validate@6.0.6))
@@ -346,8 +346,8 @@ importers:
         version: 3.4.8(@gnosis-guild/eth-sdk-client@0.1.6)(bufferutil@4.1.0)(utf-8-validate@6.0.6)
     devDependencies:
       '@biomejs/biome':
-        specifier: 2.6.12
-        version: 2.6.12
+        specifier: 2.5.15
+        version: 2.5.15
       '@inquirer/prompts':
         specifier: ^8.8.2
         version: 8.8.2(@types/node@24.19.5)
@@ -731,71 +731,59 @@ packages:
   '@better-fetch/fetch@1.3.3':
     resolution: {integrity: sha512-U6SlDt/GUWtK2JAxS/NhdoYTEim+EL1G5byz2TUj83KjLZBUpYzb5SmX0aXaCnbGkAjFKnV/o/0+cyXMbEcqqg==}
 
-  '@biomejs/biome@2.6.12':
-    resolution: {integrity: sha512-gOBoblH1yDwGDBlg0uk8lc+Gwynfcj38FzUljRRR+6bG8m+ehK+FjRf3NbrcwRR90v3/4lBs09/Whmfzx+viRA==}
+  '@biomejs/biome@2.5.15':
+    resolution: {integrity: sha512-WZTW4slm/pdkh92K6t/3aEN++44JD1PQ7squ7RCMLI1flHGl43DVOIGXvCjHiZgBMO1V4uYxoFNtqrIA4qGuIQ==}
     engines: {node: '>=14.21.3'}
     hasBin: true
 
-  '@biomejs/cli-android-arm64@2.6.12':
-    resolution: {integrity: sha512-IomsLUHUkuYpYpouD7AYqECfCM46xsyXemo7xjkd5C+zlcSJvjIPPa0wzzGfTfmCBUiC+rKuW9sXYn0Vfk8tpw==}
-    engines: {node: '>=14.21.3'}
-    cpu: [arm64]
-    os: [android]
-
-  '@biomejs/cli-android-x64@2.6.12':
-    resolution: {integrity: sha512-z28SizvS6u+HPCfK/S+3nTGYFyOiGxIopQfJpEJ3aoVqeGNxeFr5pT1lW7BVVMtLNa0z7ksjcee+n75V/rvg+A==}
-    engines: {node: '>=14.21.3'}
-    cpu: [x64]
-    os: [android]
-
-  '@biomejs/cli-darwin-arm64@2.6.12':
-    resolution: {integrity: sha512-vr6zQkC+ZFPbKWaoO4PKNPy/mW/zRT+OoEj4GiZhWuRQqZKECen+VY9RVeWYl6gTkiuOIQFsrjOA1M9jtimF9A==}
+  '@biomejs/cli-darwin-arm64@2.5.15':
+    resolution: {integrity: sha512-BZVzFhJ/mUvTLMYbc9x6el0o2Uv5zP7bACYyhFb6fSc1giroXm7PL0a5KqMJ9F+/BnkYRjagD/ROSDVOZ6eapg==}
     engines: {node: '>=14.21.3'}
     cpu: [arm64]
     os: [darwin]
 
-  '@biomejs/cli-darwin-x64@2.6.12':
-    resolution: {integrity: sha512-+BJVm/dCeYKnWnlsnM1NKt1Gaix31R3NN9BP9T9gTIxJe81nLmeqmtRoaD2EVdcUzmf24y5HltNxStKZA+KUGQ==}
+  '@biomejs/cli-darwin-x64@2.5.15':
+    resolution: {integrity: sha512-V5Kw63V+fVGNFhFrizDxMbGXAzZCh8kYzJpy3GI6gTapWDg7bZK9oYC9CbVgQSEdTnupz0U5Efz8Ev+5vdBBXw==}
     engines: {node: '>=14.21.3'}
     cpu: [x64]
     os: [darwin]
 
-  '@biomejs/cli-linux-arm64-musl@2.6.12':
-    resolution: {integrity: sha512-Bb+f8G090Id/nwU0JZ5wim/B5yvc8WneKrvKuSkHhBjohMhPPLB470HkcZFXMVUHo9+wDafyCwA7JdARsNTkqQ==}
+  '@biomejs/cli-linux-arm64-musl@2.5.15':
+    resolution: {integrity: sha512-tGzZUTcJCV7tj5Adh/Gn6nR4MycqA3iohq2LEcrarAgRBkU0h0OKd2UzCRkOsOYOuUGaUJb4YmqRqyy2feGGSw==}
     engines: {node: '>=14.21.3'}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@biomejs/cli-linux-arm64@2.6.12':
-    resolution: {integrity: sha512-svID4XcOK/+/UHp6g0zdxoomMs2lNKFBVq3/92w95FGUV3AWfcA6Oi/Rl8pqT6h0kUPFqlZTtd/oSlyXQIuIBQ==}
+  '@biomejs/cli-linux-arm64@2.5.15':
+    resolution: {integrity: sha512-XaG7P7eeSLYETD3K9grfB0mQmpLQZjygdbsxekWBJAg4am79fGAtRpfRyNnTvXB2fZFNnJZG3nXm7HBat0+VUw==}
     engines: {node: '>=14.21.3'}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@biomejs/cli-linux-x64-musl@2.6.12':
-    resolution: {integrity: sha512-VJfiN8dhl4X3OIqFPEArb4mDpZIkXZIQ87QuldjNgECPm7qJBYTpWxzGKHK+e5dTEYf7VxMgObzASAUZiQK2DA==}
+  '@biomejs/cli-linux-x64-musl@2.5.15':
+    resolution: {integrity: sha512-IlxUcyxilVGPsE008x13pWdkTbU3nQpP2i9b5UrbOYj6goBkKsRX1XB7yJLcV+O1H9LBchIIm4adOaVLZBX0ZQ==}
     engines: {node: '>=14.21.3'}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@biomejs/cli-linux-x64@2.6.12':
-    resolution: {integrity: sha512-EcrU1ZkYOeGu6lzA5SGqtb2VwJlU3oYg9s5e5X8stKwcPO6KnOT4pZnMAxq6T9iTUbOgT1v5TG2jLjKkM3dTAg==}
+  '@biomejs/cli-linux-x64@2.5.15':
+    resolution: {integrity: sha512-xE4iEW/3LqlYj9GFgGrFsFSH51dEEpUbYWBfeOv0q87WkUDxK2o/HhreSb7qMJqck70RVM6Lg96hgedcAYcOkA==}
     engines: {node: '>=14.21.3'}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@biomejs/cli-win32-arm64@2.6.12':
-    resolution: {integrity: sha512-1vENcqyuHk6T7BhHofv5WwEjqJe4l2GFYEsSuWdLPqeliWMuS4/DLJ7tE759KlVukKcX9W1+u22Wngfr/7w5lQ==}
+  '@biomejs/cli-win32-arm64@2.5.15':
+    resolution: {integrity: sha512-2kPKzhNlm8C+Ru3GcO0Me2ODkCBLrVOUNuyi84RJyWDVKAA4+Kjj3jMjL938lF6BRfvltC4vB2nPY9SvN51Ovg==}
     engines: {node: '>=14.21.3'}
     cpu: [arm64]
     os: [win32]
 
-  '@biomejs/cli-win32-x64@2.6.12':
-    resolution: {integrity: sha512-qhKrlRlhBo0gnkcWEgewBMBnq9Czv79vZvywR6PtVPO72KLdLF5pjsL+tOSSxXeCtHCCjObsEg+RLjF3L33sNw==}
+  '@biomejs/cli-win32-x64@2.5.15':
+    resolution: {integrity: sha512-yAzh4UqEImV6Hcy0zjUqNfJAsUhoD64FBQCdTG8Md/Z2wQeVP/ZmJ3XRYAs1g8J9fjTFyl2fCtc5FB5til47+g==}
     engines: {node: '>=14.21.3'}
     cpu: [x64]
     os: [win32]
@@ -7306,8 +7294,8 @@ packages:
       react-dom:
         optional: true
 
-  mppx@0.24.2:
-    resolution: {integrity: sha512-ml16BAN5oW6a5uE48jSbjcV/A99kFE5LLoIZRgeBAFjtYbCadkXV7QrPGNbggBlc9sT0hquCxmeQHHtttlXueA==}
+  mppx@0.23.5:
+    resolution: {integrity: sha512-n0kSeS86lX9Iz7mToVmQLZcQb2ELiEF2o/mdGAmBltH28mbi0ena3v4R75g//O81iWF730bxSBHP1FivTLfHug==}
     hasBin: true
     peerDependencies:
       '@modelcontextprotocol/sdk': '>=1.25.0'
@@ -9703,47 +9691,39 @@ snapshots:
 
   '@better-fetch/fetch@1.3.3': {}
 
-  '@biomejs/biome@2.6.12':
+  '@biomejs/biome@2.5.15':
     optionalDependencies:
-      '@biomejs/cli-android-arm64': 2.6.12
-      '@biomejs/cli-android-x64': 2.6.12
-      '@biomejs/cli-darwin-arm64': 2.6.12
-      '@biomejs/cli-darwin-x64': 2.6.12
-      '@biomejs/cli-linux-arm64': 2.6.12
-      '@biomejs/cli-linux-arm64-musl': 2.6.12
-      '@biomejs/cli-linux-x64': 2.6.12
-      '@biomejs/cli-linux-x64-musl': 2.6.12
-      '@biomejs/cli-win32-arm64': 2.6.12
-      '@biomejs/cli-win32-x64': 2.6.12
+      '@biomejs/cli-darwin-arm64': 2.5.15
+      '@biomejs/cli-darwin-x64': 2.5.15
+      '@biomejs/cli-linux-arm64': 2.5.15
+      '@biomejs/cli-linux-arm64-musl': 2.5.15
+      '@biomejs/cli-linux-x64': 2.5.15
+      '@biomejs/cli-linux-x64-musl': 2.5.15
+      '@biomejs/cli-win32-arm64': 2.5.15
+      '@biomejs/cli-win32-x64': 2.5.15
 
-  '@biomejs/cli-android-arm64@2.6.12':
+  '@biomejs/cli-darwin-arm64@2.5.15':
     optional: true
 
-  '@biomejs/cli-android-x64@2.6.12':
+  '@biomejs/cli-darwin-x64@2.5.15':
     optional: true
 
-  '@biomejs/cli-darwin-arm64@2.6.12':
+  '@biomejs/cli-linux-arm64-musl@2.5.15':
     optional: true
 
-  '@biomejs/cli-darwin-x64@2.6.12':
+  '@biomejs/cli-linux-arm64@2.5.15':
     optional: true
 
-  '@biomejs/cli-linux-arm64-musl@2.6.12':
+  '@biomejs/cli-linux-x64-musl@2.5.15':
     optional: true
 
-  '@biomejs/cli-linux-arm64@2.6.12':
+  '@biomejs/cli-linux-x64@2.5.15':
     optional: true
 
-  '@biomejs/cli-linux-x64-musl@2.6.12':
+  '@biomejs/cli-win32-arm64@2.5.15':
     optional: true
 
-  '@biomejs/cli-linux-x64@2.6.12':
-    optional: true
-
-  '@biomejs/cli-win32-arm64@2.6.12':
-    optional: true
-
-  '@biomejs/cli-win32-x64@2.6.12':
+  '@biomejs/cli-win32-x64@2.5.15':
     optional: true
 
   '@borewit/text-codec@0.2.3': {}
@@ -9799,7 +9779,7 @@ snapshots:
       picocolors: 1.1.1
       sisteransi: 1.0.5
 
-  '@coinbase/cdp-sdk@1.47.0(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)':
+  '@coinbase/cdp-sdk@1.47.0(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)':
     dependencies:
       '@solana-program/system': 0.10.0(@solana/kit@5.5.1(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@5.9.3)(utf-8-validate@6.0.6))
       '@solana-program/token': 0.9.0(@solana/kit@5.5.1(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@5.9.3)(utf-8-validate@6.0.6))
@@ -9810,7 +9790,7 @@ snapshots:
       jose: 6.3.1
       md5: 2.3.0
       uncrypto: 0.1.3
-      viem: 2.58.15(bufferutil@4.1.0)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@3.25.76)
+      viem: 2.58.15(bufferutil@4.1.0)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@3.25.76)
       zod: 3.25.76
     transitivePeerDependencies:
       - bufferutil
@@ -9822,11 +9802,11 @@ snapshots:
       - typescript
       - utf-8-validate
 
-  '@coinbase/x402@2.1.0(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)':
+  '@coinbase/x402@2.1.0(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)':
     dependencies:
-      '@coinbase/cdp-sdk': 1.47.0(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)
+      '@coinbase/cdp-sdk': 1.47.0(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)
       '@x402/core': 2.35.0
-      viem: 2.58.15(bufferutil@4.1.0)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@3.25.76)
+      viem: 2.58.15(bufferutil@4.1.0)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@3.25.76)
       zod: 3.25.76
     transitivePeerDependencies:
       - bufferutil
@@ -12193,7 +12173,7 @@ snapshots:
       '@signinwithethereum/siwe-parser': 4.2.2
     optionalDependencies:
       ethers: 6.18.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)
-      viem: 2.58.15(bufferutil@4.1.0)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
+      viem: 2.58.15(bufferutil@4.1.0)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
 
   '@sindresorhus/is@4.6.0': {}
 
@@ -13156,12 +13136,12 @@ snapshots:
       - utf-8-validate
       - zod
 
-  '@turnkey/sdk-server@5.3.0(bufferutil@4.1.0)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)':
+  '@turnkey/sdk-server@5.3.0(bufferutil@4.1.0)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)':
     dependencies:
       '@turnkey/api-key-stamper': 0.6.5
       '@turnkey/http': 3.18.1
       '@turnkey/sdk-types': 0.14.0
-      '@turnkey/wallet-stamper': 1.1.16(bufferutil@4.1.0)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
+      '@turnkey/wallet-stamper': 1.1.16(bufferutil@4.1.0)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
       buffer: 6.0.3
       cross-fetch: 3.2.0
     transitivePeerDependencies:
@@ -13193,12 +13173,12 @@ snapshots:
 
   '@turnkey/sdk-types@1.14.0': {}
 
-  '@turnkey/wallet-stamper@1.1.16(bufferutil@4.1.0)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)':
+  '@turnkey/wallet-stamper@1.1.16(bufferutil@4.1.0)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)':
     dependencies:
       '@turnkey/crypto': 2.8.14
       '@turnkey/encoding': 0.6.0
     optionalDependencies:
-      viem: 2.58.15(bufferutil@4.1.0)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
+      viem: 2.58.15(bufferutil@4.1.0)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
     transitivePeerDependencies:
       - bufferutil
       - fastslhdsa
@@ -14221,10 +14201,10 @@ snapshots:
     dependencies:
       zod: 4.6.7
 
-  '@x402/evm@2.35.0(bufferutil@4.1.0)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)':
+  '@x402/evm@2.35.0(bufferutil@4.1.0)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)':
     dependencies:
       '@x402/core': 2.35.0
-      viem: 2.58.15(bufferutil@4.1.0)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
+      viem: 2.58.15(bufferutil@4.1.0)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
       zod: 4.6.7
     transitivePeerDependencies:
       - bufferutil
@@ -14233,7 +14213,7 @@ snapshots:
       - typescript
       - utf-8-validate
 
-  '@x402/extensions@2.35.0(bufferutil@4.1.0)(ethers@6.18.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)':
+  '@x402/extensions@2.35.0(bufferutil@4.1.0)(ethers@6.18.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)':
     dependencies:
       '@noble/curves': 1.9.8
       '@scure/base': 1.2.6
@@ -14242,7 +14222,7 @@ snapshots:
       ajv: 8.20.0
       jose: 5.10.0
       tweetnacl: 1.0.3
-      viem: 2.58.15(bufferutil@4.1.0)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
+      viem: 2.58.15(bufferutil@4.1.0)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
       zod: 4.6.7
     transitivePeerDependencies:
       - bufferutil
@@ -14252,10 +14232,10 @@ snapshots:
       - typescript
       - utf-8-validate
 
-  '@x402/next@2.35.0(bufferutil@4.1.0)(ethers@6.18.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(mppx@0.24.2)(next@16.5.3(@babel/core@7.29.20)(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)(utf-8-validate@6.0.6)':
+  '@x402/next@2.35.0(bufferutil@4.1.0)(ethers@6.18.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(mppx@0.23.5)(next@16.5.3(@babel/core@7.29.20)(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)(utf-8-validate@6.0.6)':
     dependencies:
       '@x402/core': 2.35.0
-      '@x402/extensions': 2.35.0(bufferutil@4.1.0)(ethers@6.18.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)
+      '@x402/extensions': 2.35.0(bufferutil@4.1.0)(ethers@6.18.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)
       next: 16.5.3(@babel/core@7.29.20)(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     transitivePeerDependencies:
       - bufferutil
@@ -16630,17 +16610,17 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  mppx@0.24.2(@modelcontextprotocol/sdk@1.32.3(@cfworker/json-schema@4.1.1)(zod@4.6.7))(@x402/core@2.35.0)(@x402/evm@2.35.0)(@x402/next@2.35.0)(express@5.3.0)(hono@4.13.27)(next@16.5.3(@babel/core@7.29.20)(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)(viem@2.58.15):
+  mppx@0.23.5(@modelcontextprotocol/sdk@1.32.3(@cfworker/json-schema@4.1.1)(zod@4.6.7))(@x402/core@2.35.0)(@x402/evm@2.35.0)(@x402/next@2.35.0)(express@5.3.0)(hono@4.13.27)(next@16.5.3(@babel/core@7.29.20)(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)(viem@2.58.15):
     dependencies:
       ox: 0.14.65(typescript@5.9.3)(zod@4.6.7)
       structured-headers: 2.1.1
-      viem: 2.58.15(bufferutil@4.1.0)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
+      viem: 2.58.15(bufferutil@4.1.0)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
       zod: 4.6.7
     optionalDependencies:
       '@modelcontextprotocol/sdk': 1.32.3(@cfworker/json-schema@4.1.1)(zod@4.6.7)
       '@x402/core': 2.35.0
-      '@x402/evm': 2.35.0(bufferutil@4.1.0)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)
-      '@x402/next': 2.35.0(bufferutil@4.1.0)(ethers@6.18.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(mppx@0.24.2)(next@16.5.3(@babel/core@7.29.20)(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)(utf-8-validate@6.0.6)
+      '@x402/evm': 2.35.0(bufferutil@4.1.0)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)
+      '@x402/next': 2.35.0(bufferutil@4.1.0)(ethers@6.18.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(mppx@0.23.5)(next@16.5.3(@babel/core@7.29.20)(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)(utf-8-validate@6.0.6)
       express: 5.3.0
       hono: 4.13.27
       next: 16.5.3(@babel/core@7.29.20)(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -17042,7 +17022,7 @@ snapshots:
   permissionless@0.5.2(typescript@5.9.3)(viem@2.58.15):
     dependencies:
       ox: 1.10.7(typescript@5.9.3)
-      viem: 2.58.15(bufferutil@4.1.0)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
+      viem: 2.58.15(bufferutil@4.1.0)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
     transitivePeerDependencies:
       - fastslhdsa
       - typescript
@@ -18335,7 +18315,7 @@ snapshots:
       - utf-8-validate
       - zod
 
-  viem@2.58.15(bufferutil@4.1.0)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@3.25.76):
+  viem@2.58.15(bufferutil@4.1.0)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@3.25.76):
     dependencies:
       '@noble/curves': 1.9.1
       '@noble/hashes': 1.8.0
@@ -18346,7 +18326,7 @@ snapshots:
       ox: 0.16.9(typescript@5.9.3)(zod@3.25.76)
       ws: 8.23.4(bufferutil@4.1.0)(utf-8-validate@6.0.6)
     optionalDependencies:
-      mppx: 0.24.2(@modelcontextprotocol/sdk@1.32.3(@cfworker/json-schema@4.1.1)(zod@4.6.7))(@x402/core@2.35.0)(@x402/evm@2.35.0)(@x402/next@2.35.0)(express@5.3.0)(hono@4.13.27)(next@16.5.3(@babel/core@7.29.20)(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)(viem@2.58.15)
+      mppx: 0.23.5(@modelcontextprotocol/sdk@1.32.3(@cfworker/json-schema@4.1.1)(zod@4.6.7))(@x402/core@2.35.0)(@x402/evm@2.35.0)(@x402/next@2.35.0)(express@5.3.0)(hono@4.13.27)(next@16.5.3(@babel/core@7.29.20)(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)(viem@2.58.15)
       typescript: 5.9.3
     transitivePeerDependencies:
       - bufferutil
@@ -18354,7 +18334,7 @@ snapshots:
       - utf-8-validate
       - zod
 
-  viem@2.58.15(bufferutil@4.1.0)(mppx@0.24.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7):
+  viem@2.58.15(bufferutil@4.1.0)(mppx@0.23.5)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7):
     dependencies:
       '@noble/curves': 1.9.1
       '@noble/hashes': 1.8.0
@@ -18365,7 +18345,7 @@ snapshots:
       ox: 0.16.9(typescript@5.9.3)(zod@4.6.7)
       ws: 8.23.4(bufferutil@4.1.0)(utf-8-validate@6.0.6)
     optionalDependencies:
-      mppx: 0.24.2(@modelcontextprotocol/sdk@1.32.3(@cfworker/json-schema@4.1.1)(zod@4.6.7))(@x402/core@2.35.0)(@x402/evm@2.35.0)(@x402/next@2.35.0)(express@5.3.0)(hono@4.13.27)(next@16.5.3(@babel/core@7.29.20)(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)(viem@2.58.15)
+      mppx: 0.23.5(@modelcontextprotocol/sdk@1.32.3(@cfworker/json-schema@4.1.1)(zod@4.6.7))(@x402/core@2.35.0)(@x402/evm@2.35.0)(@x402/next@2.35.0)(express@5.3.0)(hono@4.13.27)(next@16.5.3(@babel/core@7.29.20)(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)(viem@2.58.15)
       typescript: 5.9.3
     transitivePeerDependencies:
       - bufferutil
