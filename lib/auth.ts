@@ -85,6 +85,7 @@ import { generateHandle } from "@/lib/utils/wallet-handle";
 import { ONBOARDING_WORKFLOW_FIXTURES } from "@/scripts/seed/fixtures/onboarding-workflows";
 import { wrapWithSessionTokenHash } from "./auth-session-token-hash";
 import { db } from "./db";
+import { authDb } from "./db/auth-db";
 import {
   accounts,
   deviceCode,
@@ -930,9 +931,11 @@ const DISABLED_AUTH_PATHS = [
 export const auth = betterAuth({
   baseURL: getBaseURL(),
   database: wrapWithSessionTokenHash(
-    drizzleAdapter(db, {
+    drizzleAdapter(authDb, {
       provider: "pg",
       schema,
+      // A write of several steps happens completely or not at all.
+      transaction: true,
     })
   ),
   logger: {
