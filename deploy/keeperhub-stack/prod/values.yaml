@@ -416,6 +416,13 @@ app:
     WORKFLOW_UNSIGNED_DELIVERIES:
       type: kv
       value: "log"
+    # App runs record one more step at the start. Runs that began before this time
+    # keep the old order of steps, so runs in progress survive the rollout. Keep
+    # it later than the end of that rollout and do not move it once it has passed.
+    # Remove it only when no run from before it is in progress.
+    WORKFLOW_STORED_RUN_CHECK_FROM:
+      type: kv
+      value: "2027-02-01T09:00:00Z"
     WORKFLOW_LOCAL_QUEUE_CONCURRENCY:
       type: kv
       value: "5000"

@@ -10,14 +10,17 @@ import {
   classifyExecutionError,
   isDefaultClassification,
 } from "../../lib/errors/classify";
-import type { ErrorCode } from "../../lib/errors/error-codes";
+import {
+  type ErrorCode,
+  REAPED_NEVER_RAN_CODES,
+} from "../../lib/errors/error-codes";
 import {
   isErrorStatus,
   statusForErrorType,
 } from "../../lib/errors/execution-status";
 import { calculateTotalSteps } from "../../lib/workflow/executor/progress";
-import { SOLANA_CHAIN_ID_LIST } from "../../lib/rpc/solana-chains";
 import type { NotExecutableReason } from "../../lib/workflow/not-executable";
+import { notSkipIfRunningWorkflow } from "../../lib/workflow/not-skip-if-running";
 import {
   markRunRefused,
   type RefusalCategory,
@@ -45,37 +48,6 @@ export type DbSchema = {
  * - "not_found":        no row with this id exists.
  */
 export type ClaimOutcome = "claimed" | "already_advanced" | "not_found";
-
-/**
- * Reaper error codes that mark a row `system_error` WITHOUT it ever having
- * dispatched: P-0005 (phantom never picked up) and P-0001 (pending timed out,
- * and the reaper only assigns it when there are NO step logs). A row in either
- * state provably produced no side effects, so a message redelivered after a
- * concurrency-requeue whose row was reaped in the meantime can safely RE-CLAIM
- * and re-run it rather than be dropped as a duplicate - which restores the
- * RequeueSignal "retry later" intent. Any other terminal/advanced state
- * (running, success, error, cancelled, or system_error from a dispatch/run
- * failure: E-0001/P-0004/E-0004) means work may have started and is dropped.
- */
-const REAPED_NEVER_RAN_CODES: ErrorCode[] = ["P-0001", "P-0005"];
-
-// Networks the switch is ignored on, as isSkipIfRunningSupported reads them.
-const SOLANA_NETWORK = SOLANA_CHAIN_ID_LIST.flatMap((id) => [
-  `@ == ${id}`,
-  `@ == "${id}"`,
-]).join(" || ");
-// A reaped phantom of a skip-if-running Block Trigger stays dead: a newer
-// dispatch may already be running, and re-running this one would overlap it.
-// On is true or "true", as resolveSwitch and the scheduler's isOn read it.
-const SKIP_IF_RUNNING_ON = `$[*] ? (@.data.type == "trigger" && @.data.config.triggerType == "Block" && !exists(@.data.config.network ? (${SOLANA_NETWORK}))) .data.config.skipIfRunning ? (@ == true || @ == "true")`;
-// Built per call: modules that import this file must not need drizzle at load.
-function notSkipIfRunningWorkflow(): SQL {
-  return sql`NOT EXISTS (
-    SELECT 1 FROM "workflows" AS "w"
-    WHERE "w"."id" = "workflow_executions"."workflow_id"
-      AND jsonb_path_exists("w"."nodes", ${SKIP_IF_RUNNING_ON}::jsonpath)
-  )`;
-}
 
 // The execution-start CAS UPDATE runs on the hot dispatch path. A
 // transient DB error there (dropped connection, statement timeout under the
@@ -374,6 +346,7 @@ export async function failExecutionAsSystemError(
  * REAPED_NEVER_RAN_CODES errorCode) so a concurrency-requeued message whose
  * phantom the reaper marked in the meantime is re-claimed and re-run rather than
  * dropped - a run that provably never dispatched, so re-running is side-effect-safe.
+ * Any other finished or advanced row may have done work and is dropped.
  * Not for a workflow whose Block Trigger has skip-if-running on: that row stays reaped.
  */
 export async function claimPhantomForExecution(
@@ -627,6 +600,12 @@ export async function applyExecutionResult(
   result: ExecuteWorkflowResult,
   opts: { scheduleId?: string }
 ): Promise<{ errorMessage: string | null }> {
+  // The row may belong to another run or be finished already, so neither it
+  // nor the schedule is touched. The reaper closes a row that stays open.
+  if (result.refused) {
+    return { errorMessage: `Run refused: ${result.refused}` };
+  }
+
   if (result.success) {
     await updateExecutionStatus(db, executionId, "success", {
       output: result.outputs,
